@@ -177,6 +177,17 @@
     "    h('div', { id: 'list' })].filter(Boolean));",
     "    h('div', { id: 'list' })]);"
    ]
+  },
+  {
+   "name": "feedback picture loses the scrolled header",
+   "check": "layout check (Chrome)",
+   "run": "full",
+   "expect": "the feedback picture, scrolled 500px",
+   "file": "web/feedback.js",
+   "replace": [
+    "if (l === 'sticky') { put(c, { position: 'relative', top: t + 'px' }); return; }",
+    "if (l === 'sticky') { Object.assign(c.style, { position: 'relative', top: t + 'px' }); return; }"
+   ]
   }
  ]
 }

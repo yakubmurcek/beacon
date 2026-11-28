@@ -22,7 +22,8 @@ interface Window {
   HUB_CS?: { exact: Record<string, string>; patterns: Record<string, string> };
   /** Re-reads the Decisions badge after an answer (hub.js). */
   hubRefreshBadge?: () => void;
-  hubFeedback?: boolean;
+  /** The feedback pen (feedback.js); copy() is the page copy its picture is drawn from, for the layout check. */
+  hubFeedback?: { copy: () => Promise<SVGElement> };
   /** Safari's prefix (older iPhones). */
   webkitAudioContext?: typeof AudioContext;
   modernScreenshot?: { domToPng: (node: Node, options?: object) => Promise<string> };
