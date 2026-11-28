@@ -107,6 +107,11 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
             'STUB_LESSON')}
+        # A run's own TASK_AGENT_* settings (the suite is run from inside a task-agent session, which sets SHARD,
+        # SERIAL, CONTROL, STATE...) would steer the agent under test: every one is cleared here, restored in tearDown.
+        self.env.update({k: v for k, v in os.environ.items() if k.startswith('TASK_AGENT_')})
+        for k in [k for k in os.environ if k.startswith('TASK_AGENT_')]:
+            os.environ.pop(k)
         os.environ.update(TASKS_URL=self.base, BEACON_AGENT_VIEW='0', TASKS_TOKEN='tok', GH_TOKEN='x', TASK_AGENT_CLAUDE=stub,
                           TASK_AGENT_TELL=tell, STUB_TOLD=self.told, TASK_AGENT_GH=gh, STUB_GH_LOG=self.gh_log,
                           TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'), TASK_AGENT_ROUTE_SINCE='0',
