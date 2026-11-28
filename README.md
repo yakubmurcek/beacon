@@ -623,7 +623,7 @@ Loose ends, every run, quietly (a task note, no Telegram):
   at most `per_day`; a later `Revert "<title>` on the base stops it for good and alarms once; the kill switch stops it.
   The rules file itself sits under a denied path, so changing it always needs his merge.
 - **After an auto-merge goes live** (task 2073, 2026-11-28): a `deploy` block in automerge.json (`vercel_project`,
-  optional `vercel_team`, `sentry_org`, `sentry_project`, `window_min` 15, `ratio` 3, `min_errors` 5) turns on the
+  optional `vercel_team` (a `team_` id or the team slug), `sentry_org`, `sentry_project`, `window_min` 15, `ratio` 3, `min_errors` 5) turns on the
   post-deploy check. Merges then need `VERCEL_TOKEN` and `SENTRY_AUTH_TOKEN` (`secrets`; scope project:read) and
   wait for the previous merge's verdict. Each `sync-prs` pass finds the merge commit's production deployment
   (`GET /v7/deployments`, `meta.githubCommitSha`), and from 5 minutes after it is ready compares the Sentry events

@@ -2625,7 +2625,11 @@ def merge_sha(pr, env):
 
 
 def vercel_team(d):
-    return f"&teamId={urllib.parse.quote(d['vercel_team'])}" if d.get('vercel_team') else ''
+    """The team the project belongs to: a `team_…` id, else the team's slug."""
+    team = d.get('vercel_team')
+    if not team:
+        return ''
+    return f"&{'teamId' if team.startswith('team_') else 'slug'}={urllib.parse.quote(team)}"
 
 
 def production_deploys(d, token):
