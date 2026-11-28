@@ -567,7 +567,8 @@ def beacon_runs(now, procs, seen, runs=None):
         rec = run_record(sid, runs)
         if not rec or sid in seen or rec.get('ended') or rec.get('pid') not in pids:
             continue
-        began = rec.get('started') if isinstance(rec.get('started'), (int, float)) else now
+        began = rec.get('started')
+        began = float(began) if isinstance(began, (int, float)) else now
         out.append({'agent': 'Claude Code', 'id': sid, 'title': short(str(rec.get('title') or '')) or None,
                     'project': None, 'branch': None, 'model': None, 'state': 'working', 'last': round(began),
                     'doing': None, 'prompt': None, 'helpers': 0, **started(sid, runs)})

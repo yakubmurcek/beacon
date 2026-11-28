@@ -220,16 +220,22 @@ class Labs:
         return {'kind': 'items', 'items': items, 'count': len(v['jobs']),
                 'week_cost': v['total']['cost'], 'share_of_all': v['total']['share_of_all']}
 
+    @staticmethod
+    def task_titles(board, live):
+        """Each started agent's task: the one its launcher named, else the one its session is linked to."""
+        out = {}
+        for x in live:
+            tid = str(x.get('started_task') or '')
+            found = [board.get(int(tid))] if tid.isdigit() else board.list('all', session=x['id'], limit=1)
+            out[x['id']] = next((t['title'] for t in found if t), None)
+        return out
+
     def agents_started(self, days=None):
         """Every agent Beacon itself started that is still open: how it started, its task, its state."""
         live = [x for m in self.store.live_now()['machines'] for x in m['sessions'] if x.get('started_by')]
         tasks = {}
         try:
-            for x in live if self.tasks else []:
-                tid = str(x.get('started_task') or '')
-                # the task its launcher named; else the one its session is linked to
-                found = [self.tasks.get(int(tid))] if tid.isdigit() else self.tasks.list('all', session=x['id'], limit=1)
-                tasks[x['id']] = next((t['title'] for t in found if t), None)
+            tasks = self.task_titles(self.tasks, live) if self.tasks else {}
         except Exception:
             log.exception('agents_started failed')
         live.sort(key=lambda x: (x.get('state') != 'working', -(x.get('last') or 0)))
