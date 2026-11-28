@@ -74,6 +74,12 @@ class DispatcherTest(unittest.TestCase):
         self.assertIsNone(self.waits(q))  # the chat shows another question: this answer waits for its turn to end
         self.assertIsNone(self.waits({**q, 'session_id': 'Claude Code:not-on-this-box'}))
 
+    def test_a_dialog_left_behind_by_a_later_prompt_does_not(self):
+        q = self.card(1)
+        self.log(said('assistant', dialog('tu-1', 'Ship 1?')), said('user', {'type': 'text', 'text': 'never mind'}),
+                 said('assistant', {'type': 'text', 'text': 'working on it'}))
+        self.assertIsNone(self.waits(q))  # killed with the dialog up and resumed: the chat works for real now
+
     def test_a_tasks_ask_card_the_dialog_repeats_counts_too(self):
         q = self.card(1, source=None, question='Ship it today?')
         self.log(said('assistant', dialog('tu-1', 'ship it  today')))
@@ -89,8 +95,8 @@ class DispatcherTest(unittest.TestCase):
         other['applied_at'] = time.time()  # the chat's own tap settled that one
         self.assertEqual(self.waits(q), ('tu-1', []))
 
-    def tick(self):
-        self.state = 'working'
+    def tick(self, state='working'):
+        self.state = state
         out = io.StringIO()
         with mock.patch.object(self.d.cli, 'call', side_effect=self.hub), mock.patch.object(self.d, 'reap'), \
                 mock.patch.object(self.d, 'task_agent_scope', return_value=[]), \
@@ -109,15 +115,40 @@ class DispatcherTest(unittest.TestCase):
         self.log(said('assistant', dialog('tu-1', 'Ship 1?')), said('user', result('tu-1')))
         self.assertEqual(self.tick(), [])  # he tapped the dialog: the chat is mid-turn for real
 
-    def test_the_fork_is_told_the_dialog_and_takes_its_other_answers(self):
+    def test_a_dialog_left_alone_so_long_it_reads_as_waiting_is_forked_without_the_grace(self):
+        self.card(1, answered_at=time.time() - 90)
+        self.log(said('assistant', dialog('tu-1', 'Ship 1?')))
+        self.assertEqual(self.tick('waiting'), [1])
+        self.log(said('assistant', {'type': 'text', 'text': 'done'}))
+        self.assertEqual(self.tick('waiting'), [])  # an idle chat with no dialog keeps its few minutes
+
+    def test_a_claude_code_in_a_terminal_held_by_the_dialog_is_not_typed_into(self):
+        q = self.card(1)
+        self.log(said('assistant', dialog('tu-1', 'Ship 1?')))
+        with mock.patch.object(self.d.cli, 'call', side_effect=self.hub), \
+                mock.patch.object(self.d.agent, 'is_live', return_value=False), \
+                mock.patch.object(self.d, 'hc_askers', return_value={ASKER: 't4'}), \
+                mock.patch.object(self.d, 'hc_deliver') as typed:
+            self.assertFalse(self.d.asker_takes(q, None, time.time(), False))
+        typed.assert_not_called()
+
+    def resume_two(self, done):
+        """The dispatcher resumes a chat whose open dialog asked two questions, both answered on the page."""
         q = self.card(1, answered_at=time.time() - 120)
         other = self.card(2, n=1, answer='No', answer_note='not before Monday')
         self.log(said('assistant', dialog('tu-1', 'Ship 1?', 'Ship 2?')))
         os.makedirs(os.path.join(self.home, 'sessions'))
         with open(os.path.join(self.home, 'sessions', f'{os.getpid()}.json'), 'w') as f:
             json.dump({'pid': os.getpid(), 'sessionId': SID}, f)
-        done = mock.Mock(returncode=0, stdout='✅ shipped', stderr='')
-        with mock.patch.object(self.d.cli, 'call', side_effect=self.hub), \
+        self.released = []
+
+        def hub(path, body=None, auth=True):
+            if path.endswith('/release'):
+                self.released.append(path)
+                return {'released': True}
+            return self.hub(path, body, auth)
+        state = tempfile.mkdtemp()
+        with mock.patch.object(self.d.cli, 'call', side_effect=hub), mock.patch.object(self.d, 'STATE', state), \
                 mock.patch.object(self.d.cli, 'session_size', return_value=(1000, 5)), \
                 mock.patch.object(self.d.os.path, 'isdir', return_value=True), \
                 mock.patch.object(self.d, 'claim', return_value=True) as claim, \
@@ -125,7 +156,18 @@ class DispatcherTest(unittest.TestCase):
                 mock.patch.object(self.d.agentrun, 'flags', return_value=[]), \
                 mock.patch.object(self.d.subprocess, 'run', return_value=done) as run, \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.d.resume(q), '')
+            why = self.d.resume(q)
+        self.assertEqual(os.listdir(os.path.join(state, 'taken')), [])  # its marks for reap() go when it ends
+        return why, other, claim, run
+
+    def test_a_fork_that_fails_gives_the_dialogs_other_answers_back(self):
+        why, _, _, _ = self.resume_two(mock.Mock(returncode=1, stdout='', stderr='boom'))
+        self.assertIn('resuming it failed', why)
+        self.assertEqual(self.released, ['/api/questions/2/release'])  # the fresh run knows only the first
+
+    def test_the_fork_is_told_the_dialog_and_takes_its_other_answers(self):
+        why, other, claim, run = self.resume_two(mock.Mock(returncode=0, stdout='✅ shipped', stderr=''))
+        self.assertEqual((why, self.released), ('', []))
         cmd = run.call_args[0][0]
         self.assertIn('--fork-session', cmd)  # the chat is open: a copy, never two writers on one log
         text = cmd[cmd.index('-p') + 1]
@@ -149,7 +191,7 @@ class TapAfterWebTest(unittest.TestCase):
         self.addCleanup(self.home.stop)
         self.card = {'id': 5, 'question': 'Ship it?', 'answer': 'Yes', 'answered_via': 'page', 'kind': 'chat',
                      'source': 'chat:sx:tu-1:0', 'applied_at': None, 'taken_by': None, 'task_id': 8,
-                     'answered_at': time.time() - 30, 'session_id': 'Claude Code:sx'}
+                     'answered_at': time.time() - 30, 'session_id': 'Claude Code:sx', 'status': 'answered'}
         self.posts = []
         self.won = True
 
@@ -163,13 +205,23 @@ class TapAfterWebTest(unittest.TestCase):
             return {'questions': [self.card] if 'status=answered' in path else []}
         return self.card
 
-    def tap(self, answer, call='tu-1'):
+    def logged(self, path, body=None, auth=True):
+        self.posts.append((path, body))
+
+    def tap(self, answer, call='tu-1', shown_ago=None):
+        log = os.path.join(os.environ['HOME'], 'log.jsonl')
+        if shown_ago is not None:
+            at = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(time.time() - shown_ago))
+            with open(log, 'w') as f:
+                f.write(json.dumps({'type': 'assistant', 'timestamp': at,
+                                    'message': {'content': [{'type': 'tool_use', 'id': call}]}}) + '\n')
         ev = {'session_id': 'sx', 'tool_use_id': call, 'cwd': '/nonexistent', 'hook_event_name': 'PostToolUse',
+              'transcript_path': log,
               'tool_input': {'questions': [{'question': 'Ship it?', 'options': [{'label': 'Yes'}, {'label': 'No'}]}]},
               'tool_response': {'answers': {'Ship it?': answer}}}
         out = io.StringIO()
         with mock.patch.object(self.cli, 'quick', side_effect=self.hub), \
-                mock.patch.object(self.cli, 'call', side_effect=AssertionError('no second card')), \
+                mock.patch.object(self.cli, 'call', side_effect=self.logged), \
                 contextlib.redirect_stdout(out):
             self.cli.hook_ask_answered(ev)
         text = out.getvalue()
@@ -209,7 +261,30 @@ class TapAfterWebTest(unittest.TestCase):
 
     def test_a_tasks_ask_card_the_dialog_repeated_is_found_by_its_words(self):
         self.card.update(source=None, applied_at=time.time(), taken_by='answer-dispatcher')
-        self.assertIn('the web answer won', self.tap('Yes', call='tu-other')['additionalContext'])
+        self.assertIn('the web answer won', self.tap('Yes', call='tu-other', shown_ago=300)['additionalContext'])
+
+    def test_an_old_card_with_the_same_words_is_not_taken_for_this_dialog(self):
+        self.card.update(source=None, applied_at=time.time(), taken_by='answer-dispatcher')
+        self.assertIsNone(self.tap('Yes', call='tu-other', shown_ago=5))  # answered before this dialog came up
+        self.assertEqual(self.posts[-1][0], '/api/questions')  # the tap is logged as its own answered card
+        self.assertEqual(self.posts[-1][1]['answer'], 'Yes')
+
+    def test_a_web_answer_he_undid_this_second_leaves_the_tap_as_the_answer(self):
+        self.won = False
+        real = self.hub
+
+        def hub(path, body=None, timeout=3):
+            if path.endswith('/answer'):
+                self.posts.append((path, body))
+                return self.card
+            out = real(path, body, timeout)
+            if path.endswith('/claim'):
+                self.card.update(status='open', answer=None)
+            return out
+        self.hub = hub
+        self.card['status'] = 'answered'
+        self.assertIsNone(self.tap('No'))
+        self.assertEqual(self.posts[-1], ('/api/questions/5/answer', {'answer': 'No', 'via': 'chat'}))
 
 
 if __name__ == '__main__':

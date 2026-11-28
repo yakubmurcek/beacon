@@ -1807,9 +1807,29 @@ def web_answered(sid, ev, i, text):
     except Exception:
         return None
     rows = [q for q in rows if q.get('answered_via') != 'chat' and q.get('kind') != 'ending']
+    shown = _dialog_shown_at(ev)  # by its words only a card he answered while this dialog was up, never an old one
     return (next((q for q in rows if q.get('source') == chat_card_source(ev, i)), None)
             or next((q for q in rows if norm(q['question']) == norm(text)  # newest first
-                     and time.time() - (q.get('answered_at') or 0) < 3 * 86400), None))
+                     and shown and (q.get('answered_at') or 0) >= shown), None))
+
+
+def _dialog_shown_at(ev):
+    """When the dialog of this hook event came up (its call's time in the transcript), or None when unknown."""
+    call_id, path = ev.get('tool_use_id'), ev.get('transcript_path')
+    if not call_id or not path:
+        return None
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 1024 * 1024))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+        for raw in reversed(lines):
+            if call_id in raw and '"tool_use"' in raw:
+                at = json.loads(raw).get('timestamp') or ''
+                return datetime.datetime.fromisoformat(at.replace('Z', '+00:00')).timestamp()
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
 
 
 def tap_after_web(q, sid, tapped):
@@ -1821,6 +1841,9 @@ def tap_after_web(q, sid, tapped):
             mine = quick(f"/api/questions/{q['id']}/claim", {'by': chat_claimer(sid)}, timeout=2).get('won')
             if not mine:
                 q = quick(f"/api/questions/{q['id']}", timeout=2)
+                if q['status'] == 'open':  # he undid the web answer this second: his tap here is the answer
+                    quick(f"/api/questions/{q['id']}/answer", {'answer': tapped, 'via': 'chat'}, timeout=5)
+                    return None
         except Exception:  # the hub slow or away: the dispatcher may still start a copy, so say what is known
             return (f"?{q['id']} ({q['question'][:80]}): he had already answered this on http://beacon/decisions "
                     f"({q['answer']!r}) before he tapped the dialog here. Another run may be carrying that out: check "

@@ -164,13 +164,20 @@ def open_dialogs(sid):
         return {}
     shown = {}
     for raw in lines:
-        if DIALOG_TOOL not in raw and 'tool_result' not in raw:
+        if DIALOG_TOOL not in raw and 'tool_result' not in raw and '"user"' not in raw:
             continue
         try:
-            content = (json.loads(raw).get('message') or {}).get('content')
+            entry = json.loads(raw)
+            content = (entry.get('message') or {}).get('content')
         except (ValueError, AttributeError):
             continue
-        for part in content if isinstance(content, list) else []:
+        if entry.get('isSidechain') or entry.get('isMeta'):  # a helper's log, or text the app adds mid-turn
+            continue
+        parts = content if isinstance(content, list) else []
+        if entry.get('type') == 'user' and not any(isinstance(x, dict) and x.get('type') == 'tool_result' for x in parts):
+            shown = {}  # a prompt of his came after: a dialog left without a result (killed, resumed) shows no more
+            continue
+        for part in parts:
             if not isinstance(part, dict):
                 continue
             if part.get('type') == 'tool_use' and part.get('name') == DIALOG_TOOL and part.get('id'):
@@ -460,10 +467,7 @@ def run(qid):
     if not claim(q):
         print(f'?{qid}: taken meanwhile, nothing to run')
         return 0
-    mark = taken_file(qid)  # a kill (reboot, OOM, the unit's time limit) skips the except below: reap() tells him
-    os.makedirs(os.path.dirname(mark), exist_ok=True)
-    with open(mark, 'w') as f:
-        json.dump({'pid': os.getpid(), 'answer': q.get('answer') or '', 'at': time.time()}, f)
+    mark = mark_taken(q)  # a kill (reboot, OOM, the unit's time limit) skips the except below: reap() tells him
     try:
         return carry_out(q)
     except BaseException as e:  # noqa: BLE001
@@ -475,6 +479,15 @@ def run(qid):
             os.remove(mark)
         except OSError:
             pass
+
+
+def mark_taken(q):
+    """This process holds q's answer: reap() gives it back once, then alarms, if the process dies with it."""
+    mark = taken_file(q['id'])
+    os.makedirs(os.path.dirname(mark), exist_ok=True)
+    with open(mark, 'w') as f:
+        json.dump({'pid': os.getpid(), 'answer': q.get('answer') or '', 'at': time.time()}, f)
+    return mark
 
 
 def taken_file(qid):
@@ -539,6 +552,8 @@ def resume(q):
     dialog = dialog_waits(q) if still_open and q.get('kind') != ENDING else None
     # one copy carries the whole dialog on: its other answers are taken here, so no second copy starts for them
     rest = [x for x in dialog[1] if claim(x)] if dialog else None
+    for x in rest or []:  # a killed run gives them back like its own answer (reap)
+        mark_taken(x)
     text = ending_prompt(q) if q.get('kind') == ENDING else answer_prompt(q, rest)
     cmd = [CLAUDE, '-p', text, '--resume', sid, *agentrun.flags('answer')]
     run_sid = sid
@@ -553,12 +568,18 @@ def resume(q):
     try:
         r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT)
         if r.returncode and not (r.stdout or '').strip():
+            for x in rest or []:  # the fresh run that follows knows only q: these go back for a run of their own
+                with contextlib.suppress(SystemExit):
+                    cli.call(f"/api/questions/{x['id']}/release", {'by': ME})
             return f"resuming it failed (exit {r.returncode}: {(r.stderr or '').strip()[:200]})"
         out = (r.stdout or '').strip() or '(it ended with no reply text)'  # exit 0, no text: it was told it may
     except subprocess.TimeoutExpired:
         out = f'⚠️ still not done after {RUN_TIMEOUT // 60} min, stopped'
     finally:
         agentrun.ended(view)
+        for x in rest or []:
+            with contextlib.suppress(OSError):
+                os.remove(taken_file(x['id']))
     if q.get('task_id'):
         try:
             what = 'tap' if q.get('kind') == ENDING else f"answer ?{q['id']}"
@@ -791,6 +812,8 @@ def asker_takes(q, task, now, dry):
             watchdog(q, now)
         return True
     term = hc_askers().get(q.get('session_id') or '')
+    if term and dialog_waits(q) is not None:
+        return False  # its terminal shows this question's dialog: typing can't land there, a fork carries it on
     if term:
         return hc_deliver(q, term, now, dry)
     return not dry and was_agent(q) and reopen(q, task)
@@ -852,7 +875,8 @@ def tick(dry=False):
             state = live.get(q['session_id'])
             # mid-turn: a fork now would be a second agent in its folder; it goes once the turn ends. Not a chat
             # held by this very question's dialog: that turn ends only when he taps there, so the fork goes now.
-            stuck = state == 'working' and q.get('kind') != ENDING and dialog_waits(q) is not None
+            # (asked of any live state: a dialog left alone for 10 minutes reads as waiting, and would get LIVE_GRACE)
+            stuck = bool(state) and q.get('kind') != ENDING and dialog_waits(q) is not None
             if state == 'working' and not stuck:
                 continue
             if state and not stuck and q.get('kind') != ENDING and now - q['answered_at'] < LIVE_GRACE:
