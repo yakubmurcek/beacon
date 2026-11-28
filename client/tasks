@@ -247,11 +247,11 @@ BASH_RULES = [
     ('delete', 'SQL delete', r'\bdrop\s+(table|database|schema|view|materialized|function|type|index|extension)\b|'
                              r'\btruncate\s+(table\s+)?["\w]|\bdelete\s+from\s+["\w]'),
     ('delete', 'delete a project', r'\bgh\s+repo\s+(delete|archive)\b|\bvercel\s+(remove|rm|project\s+rm|domains\s+rm)\b|'
-                                   r'\bsupabase\s+(projects\s+delete|db\s+reset\b(?=[^|;&\n]*\s--(linked|db-url)\b))|'
+                                   r'\bsupabase\s+(projects\s+delete|db\s+reset\b(?=[^|;&\n]*[\s\'"]--(linked|db-url)\b))|'
                                    r'\bgh\s+api\b[^\n]*\s(-x|--method)\s*delete\b|\bcurl\b[^\n]*\s(-x|--request)\s*delete\b'),
     # (a plain `supabase db reset` is the local stack: only --linked or --db-url reaches a hosted database)
     # live: production for client and public projects (his internal tools are exempt, see INTERNAL_REPOS)
-    ('live', 'production deploy', r'\bvercel\b(?!\s+(ls|list|inspect|logs?)\b)[^|;&]*\s--prod(uction)?\b|'
+    ('live', 'production deploy', r'(?<![\w.-])vercel(?![\w.])(?!\s+(ls|list|inspect|logs?)\b)[^|;&]*\s--prod(uction)?\b|'
                                   r'\bvercel\s+(promote|alias\s+set)\b|'
                                   r'\bnetlify\s+deploy\b.*--prod|\bfly(ctl)?\s+deploy\b|\bwrangler\s+(deploy|publish)\b|'
                                   r'\bfirebase\s+deploy\b|\bsupabase\s+(db\s+push|functions\s+deploy)\b|\beas\s+update\b|'
@@ -433,7 +433,7 @@ def _shared_branch(cmd, where):
     args = [a for a in (m.group(1).split() if m else []) if not a.startswith('-') and not a.startswith('2>')]
     if any(SHARED.search(' ' + a) for a in args[1:]) or '--mirror' in cmd:
         return True
-    if len(args) >= 2 and 'head' not in args[1:]:  # remote + branch(es), none shared (HEAD: whatever is checked out)
+    if len(args) >= 2 and not any(a.lstrip('+') in ('head', '@') for a in args[1:]):  # remote + branch(es), none shared (HEAD: whatever is checked out)
         return False
     return _checkout_is_shared(where)
 
@@ -491,20 +491,43 @@ def _internal(path):
     return any(f'/{r}' in path.lower() for r in INTERNAL_REPOS)
 
 
-def _rm_risky(args, where=''):
-    """rm -r of anything but scratch and build output (a relative path inside a scratch folder is scratch)."""
+def _leaves(arg):
+    """Can this argument name something outside the folder the command runs in? An absolute or home path,
+    a `..` step, a variable or a substitution (nobody here knows where those point)."""
+    return arg.startswith(('/', '~')) or '..' in arg.split('/') or '$' in arg or '`' in arg
+
+
+REMOTE = re.compile(r'(ssh|docker|podman|kubectl|su|systemd-run)\b')  # their payload runs somewhere else
+PLAIN_CD = re.compile(r'cd\s+("[^"$`]+"|\'[^\']+\'|[^\s$`\'"-][^\s$`]*)(\s+\d?>\S+)*\s*$')
+
+
+def _sure_where(lines):
+    """Does following the `cd`s tell where each command of the line runs? Not with a remote or container
+    shell on it, pushd/popd, or a cd that is not a plain `cd <path>` at the start of a command."""
+    for line in lines:
+        line = line.strip()
+        if REMOTE.match(line) or re.search(r'(^|\s)(pushd|popd)\b', line):
+            return False
+        if re.search(r'(^|[\s;(])cd(\s|$)', line) and not PLAIN_CD.match(line):
+            return False
+    return True
+
+
+def _rm_risky(args, where='', sure=True):
+    """rm -r of anything but scratch and build output (a relative path inside a scratch folder is scratch,
+    when the folder is known for sure and the path cannot leave it: no `..`, no variable, no substitution)."""
     flags, rest = args
     if not re.search(r'(^|\s)-\w*r|--recursive', flags):
         return False
     targets = [t.strip('"\'') for t in re.split(r'\s+', rest.strip()) if t and not t.startswith('-')]
     targets = [t for t in targets if t not in ('2>/dev/null', '>/dev/null', '2>&1', '||', 'true', '&&')
                and not t.startswith(('>', '2>')) and re.search(r'[\w~$*]', t) and not re.match(r'^[\d)(]+$', t)]
-    scratch = (SAFE_RM.search((where or '').lower().rstrip('/') + '/x') or '/agent-work' in (where or '')
-               or _linked_worktree(where))  # inside its own worktree a session only removes its own work
+    scratch = sure and (SAFE_RM.search((where or '').lower().rstrip('/') + '/x') or '/agent-work' in (where or '')
+                        or _linked_worktree(where))  # inside its own worktree a session only removes its own work
 
     def safe(t):
         t = t.lower()
-        return bool(SAFE_RM.search(t)) or (scratch and not t.startswith(('/', '~', '$home', '..')))
+        return bool(SAFE_RM.search(t)) or bool(scratch and not _leaves(t))
     return any(not safe(t) for t in targets) if targets else False
 
 
@@ -673,6 +696,8 @@ class _BashCall:
         self.where = _where(self.raw, cwd)
         shell, code = _executed(re.sub(r'\\\n', ' ', self.raw))
         self.cmd = shell.lower()
+        self.lines = list(zip(self.cmd.split('\n'), shell.split('\n'), strict=False))  # (matched, as typed: folders keep their case)
+        self.sure = _sure_where(self.cmd.split('\n'))
         self.body = '\n'.join(code).lower()
 
     def risk(self):
@@ -688,8 +713,8 @@ class _BashCall:
         """(the command, the folder it runs in) for every command of the line the rule hits, so one that is
         housekeeping never covers for another that is not. A hit spanning commands: the whole line, as one."""
         out, here = [], self.cwd or ''
-        for part in self.cmd.split('\n'):
-            here = _after_cd(here, part)
+        for part, typed in self.lines:
+            here = _after_cd(here, typed)
             if rx.search(part):
                 out.append((part, here))
         return out or [(self.cmd, self.where)]
@@ -711,11 +736,16 @@ class _BashCall:
         return owner in (OWN, None)
 
     def own_branch_delete(self, rx, part, here):
-        """Deleting his own feature branch through the GitHub API (curl, or `gh api`), and nothing else with it."""
-        if '\n' in part or re.search(r'\b(gh\s+repo|vercel|supabase)\s', part):
+        """Deleting his own feature branch through the GitHub API (`gh api`, or curl to api.github.com), and
+        nothing else with it: one literal branch name, not a shared one."""
+        repo = rf'repos/{re.escape(OWN.lower())}/[\w.-]+/git/refs/heads/([^\s\'"]+)'
+        if re.match(r'gh\s+api\s', part.strip()) and '\n' not in part:
+            refs = re.findall(r'(?:^|\s)/?' + repo, part)
+        elif re.match(r'curl\s', part.strip()) and '\n' not in part and part.count('://') == 1:
+            refs = re.findall(r'(?:^|[\s\'"])https://api\.github\.com/' + repo, part)
+        else:
             return False
-        refs = re.findall(rf'(?:^|[\s\'"/])repos/{re.escape(OWN.lower())}/[^/\s]+/git/refs/heads/([^\s\'"]+)', part)
-        return len(refs) == 1 and not SHARED.search(refs[0])
+        return len(refs) == 1 and bool(re.fullmatch(r'[\w.-]+(/[\w.-]+)*', refs[0])) and not SHARED.search(refs[0])
 
     def preview_protection_off(self, rx, part, here):
         return 'ssoprotection' in self.raw.lower()  # his rule: preview protection off with exactly this PATCH
@@ -724,11 +754,19 @@ class _BashCall:
         return 'database/query' in rx.pattern and not SQL_WRITE.search(self.raw.lower())  # a Management API read
 
     def in_scratch(self, rx, part, here):
-        """Scratch clones and a session's own worktree hold only its own work. The stash is one pile for every
-        worktree of a repo: emptying it, or dropping whatever is on top, is own work only in a throwaway clone."""
-        if re.search(r'\bstash\s+(clear\b|drop(\s+-\S+)*\s*$)', part):
-            return _scratch(here) and not _linked_worktree(here)
-        return _scratch(here) or _linked_worktree(here)
+        """Scratch clones and a session's own worktree hold only its own work: when the folder is known for sure
+        and the command stays in it. The stash is one pile for every worktree of a repo: emptying it, or dropping
+        whatever is on top, is own work only in a throwaway clone."""
+        if not self.sure or re.search(r'\s(-c\s|--work-tree|--git-dir)', part):  # (lowercased: -C or -c)
+            return False
+        part = re.sub(r'\d?>>?\s*&?\S*', ' ', part)  # (redirects and their targets are not arguments)
+        args = [a.strip('"\'') for a in part.split()[1:]]
+        drop = re.search(r'\bstash\s+(clear|drop)\b(.*)', part)
+        if drop:
+            entry = [a for a in drop.group(2).split() if not a.startswith('-')]
+            top = drop.group(1) == 'clear' or not entry or entry[0].strip('"\'') in ('stash@{0}', '0')
+            return _scratch(here) and not _linked_worktree(here) if top else _scratch(here) or _linked_worktree(here)
+        return not any(_leaves(a) for a in args) and (_scratch(here) or _linked_worktree(here))
 
     def own_branch_push(self, rx, part, here):
         return not _shared_branch(part, here)  # rewriting his own feature branch is housekeeping
@@ -755,9 +793,9 @@ class _BashCall:
     def delete_hit(self):
         """rm -r, rm on an external drive and find -delete, each judged where the cd's before it left off."""
         here = self.cwd or ''
-        for part in self.cmd.split('\n'):
-            here = _after_cd(here, part)
-            hit = _line_deletes(part, here)
+        for part, typed in self.lines:
+            here = _after_cd(here, typed)
+            hit = _line_deletes(part, here, self.sure)
             if hit:
                 return hit
         return None
@@ -771,11 +809,11 @@ class _BashCall:
         return None
 
 
-def _line_deletes(part, here):
-    if re.match(r'git\s', part.lstrip()):
+def _line_deletes(part, here, sure=True):
+    if re.match(r'git\s+rm\s', part.lstrip()):
         return None  # `git rm -r` takes tracked files out of the next commit: history keeps them
     m = RM_RE.search(part)
-    if m and _rm_risky(m.groups(), here):
+    if m and _rm_risky(m.groups(), here, sure):
         return 'delete', 'rm -r ' + m.group(2).strip()[:60]
     if here.lower().startswith('/volumes/') and re.search(r'(^|\s)rm\s', part):
         return 'delete', 'rm on an external drive'
@@ -914,25 +952,26 @@ def chat_yes(transcript, category, words=None):
     return None
 
 
-GATE_SCOPES = frozenset(CATEGORIES) | {'alone'}
+GATE_SCOPES = (frozenset(CATEGORIES) - {'account'}) | {'alone'}  # (no Layer 2 rule names `account`)
 
 
 def gate_setting():
     """(mode, scope) from the mode file: `shadow` (log only, the default), `off` or `enforce`, and the
     words after `enforce` that narrow where it denies: categories (`enforce delete send`) and `alone`
-    (only runs he typed nothing in: task agents, answer runs, timers). A word it does not know leaves
-    enforce whole, so a typo never opens the gate. The env can raise it to a whole enforce for one run
-    (the live test), never lower it: a nested agent can't switch the gate off for itself."""
+    (only runs he typed nothing in: task agents, answer runs, timers). A word it does not know, or a
+    misspelt `enforce…`, leaves enforce whole, so a typo never opens the gate. The env can raise it to a
+    whole enforce for one run (the live test), never lower it: a nested agent can't switch the gate off
+    for itself."""
     words = []
     for p in (os.path.expanduser('~/.claude/gate-mode'), os.path.expanduser('~/.claude-config/gate-mode')):
         try:
-            with open(p) as f:
-                words = re.split(r'[\s,:;]+', f.read().strip().lower())
+            with open(p, encoding='utf-8-sig') as f:
+                words = [w for w in re.split(r'[^a-z]+', f.read().lower()) if w]
             break
         except OSError:
             continue
-    mode, scope = (words[0] if words and words[0] else 'shadow'), frozenset(w for w in words[1:] if w)
-    if os.environ.get('GATE_MODE') == 'enforce':
+    mode, scope = (words[0] if words else 'shadow'), frozenset(words[1:])
+    if os.environ.get('GATE_MODE') == 'enforce' or (mode != 'enforce' and mode.startswith('enforce')):
         return 'enforce', frozenset()
     if mode not in ('shadow', 'enforce', 'off'):
         return 'shadow', frozenset()
@@ -945,15 +984,26 @@ def gate_mode():
     return 'partial' if scope else mode
 
 
-def gate_denies(mode, category, transcript):
-    """Does an unapproved call of this category get denied here? Whole enforce: always. Partial: inside its scope."""
+def he_typed(transcript):
+    """Is there a turn he typed or dictated anywhere in this transcript? Stops at the first one (his prompt
+    opens a chat he started); a run nobody typed in is read to its end."""
+    try:
+        with open(transcript, encoding='utf-8', errors='replace') as f:
+            return any('"user"' in line and _his_turn(line) for line in f)
+    except (OSError, TypeError):
+        return False
+
+
+def gate_denies(mode, category, transcript, scope=None):
+    """Does an unapproved call of this category get denied here? Whole enforce: always. Partial: inside its
+    scope (the one the caller read, so the log and the decision agree)."""
     if mode != 'partial':
         return mode == 'enforce'
-    scope = gate_setting()[1]
+    scope = gate_setting()[1] if scope is None else scope
     kinds = scope & frozenset(CATEGORIES)
     if kinds and category not in kinds:
         return False
-    return 'alone' not in scope or not his_words(transcript, limit=1)
+    return 'alone' not in scope or not he_typed(transcript)
 
 
 IRREVERSIBLE = ('send', 'pay', 'publish', 'delete', 'people')
@@ -1012,7 +1062,8 @@ def gate(ev, now=None, hub=None):
         return None, None
     cat, what = hit
     mode = gate_mode()
-    said = mode if mode != 'partial' else ' '.join(['enforce', *sorted(gate_setting()[1])])
+    scope = gate_setting()[1] if mode == 'partial' else frozenset()
+    said = ' '.join(['enforce', *sorted(scope)]) if scope else mode
     sid = ev.get('session_id')
     rec = {'ts': now or time.time(), 'machine': socket_host(), 'session': sid, 'tool': tool, 'category': cat,
            'what': what, 'input': (ti.get('command') if tool == 'Bash' else json.dumps(ti, ensure_ascii=False))[:500],
@@ -1033,7 +1084,7 @@ def gate(ev, now=None, hub=None):
         rec['approved'] = f'question #{h[0]}: {h[1]}'[:200]
         return None, rec
     rec['approved'] = None
-    return ('deny' if gate_denies(mode, cat, ev.get('transcript_path')) else None), rec
+    return ('deny' if gate_denies(mode, cat, ev.get('transcript_path'), scope) else None), rec
 
 
 def socket_host():
