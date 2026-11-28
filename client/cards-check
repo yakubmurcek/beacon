@@ -35,7 +35,8 @@ REPOS: str = os.environ.get('SWEEP_REPOS') or str(settings.p('projects'))  # pyr
 CLAUDE = os.environ.get('CLAUDE_BIN', 'claude')
 MODEL = os.environ.get('CHECK_MODEL', 'sonnet')
 DAY = 86400
-BATCH = 10          # cards per model call
+BATCH = 10          # cards per model call, grown up to BATCH_MAX so every open card fits under the cap
+BATCH_MAX = 20      # never more cards than this in one call: the rest wait for the next run
 MAX_CALLS = 4       # a hard cap per run: ~2 runs a day, at most 8 Sonnet calls
 OLD_DAYS = 7        # a to-do task untouched this long is read by the old-task pass
 OLD_MAX = 25        # at most this many old tasks per pass
@@ -176,19 +177,28 @@ def tasks_by_id(ids: list[int] | set[int]) -> dict[int, J]:
     return out
 
 
-def check_cards(now: float) -> tuple[list[J], int]:
-    cards: list[J] = get('/api/questions?limit=300').get('questions', [])
-    open_ = sorted([q for q in cards if q['status'] == 'open'], key=lambda q: q['created_at'])
+def check_cards(now: float, calls: int = MAX_CALLS) -> tuple[list[J], int]:
+    """Judge every open card older than an hour in at most `calls` model calls."""
+    open_: list[J] = get('/api/questions?status=open&limit=5000').get('questions', [])
+    # every status, for the evidence: an answered or withdrawn newer card on the same task often makes a card moot
+    since = min([q['created_at'] for q in open_] or [now])
+    cards: list[J] = get(f'/api/questions?status=all&since={since:.0f}&limit=5000').get('questions', [])
+    open_ = sorted(open_, key=lambda q: q['created_at'])
     open_ = [q for q in open_ if now - q['created_at'] > 3600]  # a card from the last hour: its session is on it
+    n = len(open_)
+    size = min(BATCH_MAX, max(BATCH, -(-n // max(1, calls))))
+    if n > size * calls:
+        print(f'{len(open_) - size * calls} newest cards wait for the next run (cap of {calls} calls)', file=sys.stderr)
+        open_ = open_[:size * calls]
     tasks = tasks_by_id({q['task_id'] for q in open_ if q.get('task_id')})
     decisions: list[J] = []
-    for i in range(0, len(open_), BATCH):
-        batch = open_[i:i + BATCH]
+    for i in range(0, len(open_), size):
+        batch = open_[i:i + size]
         decisions += judge(card_prompt(batch, tasks, cards, now), {q['id'] for q in batch})
     by = {q['id']: q for q in open_}
     for d in decisions:
         d['card'] = by[d['id']]
-    return decisions, len(open_)
+    return decisions, n
 
 
 def old_tasks(now: float) -> tuple[list[J], dict[int, J]]:
@@ -260,7 +270,7 @@ def main() -> None:
     ap.add_argument('--tasks', action='store_true', help='also read to-do tasks untouched for a week')
     a = ap.parse_args()
     now = time.time()
-    decisions, n_open = check_cards(now)
+    decisions, n_open = check_cards(now, MAX_CALLS - 1 if a.tasks else MAX_CALLS)  # the task pass keeps its call
     moot = [d for d in decisions if d['verdict'] == 'moot']
     print(f'{n_open} open cards, judged {len(decisions)}, moot {len(moot)}')
     for d in moot:
