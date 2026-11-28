@@ -287,6 +287,16 @@ export const namesSnapshot = pgTable(
   (t) => [check("names_snapshot_id_check", sql`${t.id} = 1`)],
 );
 
+export const steamhitsSnapshot = pgTable(
+  "steamhits_snapshot",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey(),
+    at: doublePrecision("at"),
+    data: text("data"),
+  },
+  (t) => [check("steamhits_snapshot_id_check", sql`${t.id} = 1`)],
+);
+
 export const rankDays = pgTable(
   "rank_days",
   {
@@ -487,6 +497,7 @@ export const tables = [
   jobsSeen,
   alarms,
   namesSnapshot,
+  steamhitsSnapshot,
   rankDays,
   rankReleases,
   rankMeta,

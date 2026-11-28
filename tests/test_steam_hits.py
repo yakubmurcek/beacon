@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault('BEACON_CONFIG', os.path.join(ROOT, 'config.example.json'))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
-import steam_hits as sh  # noqa: E402
+sh = importlib.import_module('steam_hits')
 
 SteamHits = importlib.import_module('steamhits').SteamHits
 Store = importlib.import_module('store').Store
@@ -35,8 +35,19 @@ class Rules(unittest.TestCase):
         self.assertEqual(sh.title('Probably Stolen - Cyberpunk Shopkeeper Sim'), 'Probably Stolen')
         self.assertEqual(sh.title('Melvor Idle 2: A RuneScape Adventure'), 'Melvor Idle 2')
         hit = sh.closest('Probably Stolen - Cyberpunk Shopkeeper Sim',
-                         [{'name': 'Cyberpunk Sandbox', 'playing': 900}, {'name': 'Might Be Stolen', 'playing': 200}])
-        self.assertEqual(hit['name'], 'Might Be Stolen')
+                         [{'name': 'Cyberpunk Sandbox', 'playing': 900}, {'name': 'Probably Stolen!', 'playing': 200}])
+        self.assertEqual(hit['name'], 'Probably Stolen!')
+
+    def test_one_generic_shared_word_is_not_a_copy(self):
+        self.assertIsNone(sh.closest('Melvor Idle 2: A RuneScape Adventure', [{'name': 'Idle Mafia Game', 'playing': 2400}]))
+        copies = [{'name': 'Moon Sweepers Obby', 'playing': 10}, {'name': 'Moon Sweepers!', 'playing': 900}]
+        hit = sh.closest('Moon Sweepers', copies)
+        self.assertEqual(hit['playing'], 900)  # the biggest qualifying copy, not the most words
+
+    def test_a_title_with_no_usable_words_is_unknown_not_open(self):
+        searched = []
+        games = sh.build([rank(1, 50000)], {'1': info('R.E.P.O.')}, lambda n: searched.append(n) or [], TODAY)
+        self.assertEqual((games[0]['open'], games[0]['roblox_checked'], searched), (False, False, []))
 
     def test_no_shared_word_is_no_match(self):
         self.assertIsNone(sh.closest('No Asteroids', [{'name': 'Adopt Me!', 'playing': 200000}]))
@@ -72,6 +83,70 @@ class Rules(unittest.TestCase):
         self.assertEqual((d['released'], d['coop'], d['genres']), ('2026-11-01', True, ['Indie']))
 
 
+class Fakes:
+    """Stand-ins for subprocess (the telegram-alarm call) and time, reporting to the test."""
+
+    def __init__(self, test):
+        self.test = test
+
+    def run(self, cmd, check=False):
+        self.test.sent.append(cmd[-1])
+        return type('R', (), {'returncode': self.test.alarm_rc})()
+
+    def sleep(self, _):
+        pass
+
+    def time(self):
+        return 2_000_000_000.0
+
+
+class Run(unittest.TestCase):
+    """main(): the store cache, the POST before any ping, and a failed ping tried again next run."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = os.path.join(self.tmp.name, 'state.json')
+        self.patch = {'STATE': self.state, 'fetch': self.fetch, 'post': self.post, 'secret': lambda n: 'tok',
+                      'subprocess': Fakes(self), 'time': Fakes(self)}
+        self.saved = {k: getattr(sh, k) for k in self.patch}
+        for k, v in self.patch.items():
+            setattr(sh, k, v)
+        self.posted, self.sent, self.alarm_rc, self.store_answers = [], [], 0, {}
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(sh, k, v)
+        self.tmp.cleanup()
+
+    def fetch(self, url):
+        if 'GetGamesByConcurrentPlayers' in url:
+            return {'response': {'ranks': [rank(1, 50000)]}}
+        if 'appdetails' in url:
+            return self.store_answers.get('1', {'1': {'success': True, 'data': {
+                'type': 'game', 'name': 'Small Hit', 'release_date': {'date': datetime.date.today().strftime('%b %d, %Y')},
+                'genres': [{'description': 'Indie'}]}}})
+        return {'searchResults': []}
+
+    def post(self, path, body, token):
+        self.posted.append(body)
+
+    def test_a_failed_ping_is_tried_again_and_a_sent_one_never(self):
+        self.alarm_rc = 1
+        sh.main()
+        self.assertEqual((len(self.posted), len(self.sent)), (1, 1))
+        self.alarm_rc = 0
+        sh.main()
+        sh.main()
+        self.assertEqual(len(self.sent), 2)  # failed once, sent once, then quiet
+        self.assertTrue(self.posted[-1]['games'][0]['open'])
+
+    def test_an_empty_store_answer_is_not_cached(self):
+        self.store_answers['1'] = {'1': None}
+        sh.main()
+        self.assertEqual(sh.load_state()['details'], {})
+        self.assertEqual(self.posted[-1]['games'], [])
+
+
 class Hub(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -98,6 +173,10 @@ class Hub(unittest.TestCase):
         v = self.hits.items()
         self.assertEqual([i['title'] for i in v['items']], ['Gap', 'Served'])
         self.assertEqual((v['items'][0]['tone'], v['open']), ('good', 1))
+
+    def test_a_game_missing_fields_still_lists(self):
+        self.hits.save({'games': [{'indie': True, 'open': True, 'roblox': {'name': 'X'}}]})
+        self.assertEqual(self.hits.items()['items'][0]['title'], '?')
 
 
 if __name__ == '__main__':

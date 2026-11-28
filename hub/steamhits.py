@@ -42,14 +42,14 @@ class SteamHits:
         """The Labs list: indie games only, open gaps first, then by Steam players now."""
         v = self.view()
         games: list[dict[str, Any]] = v['games']
-        shown = sorted((g for g in games if g.get('indie')), key=lambda g: (not g.get('open'), -(g.get('ccu') or 0)))
+        shown = sorted((g for g in games if g.get('indie')), key=lambda g: (not g.get('open'), -int(g.get('ccu') or 0)))
         items: list[dict[str, str]] = []
         for g in shown[:15]:
-            rb = g.get('roblox')
-            near = (f"closest Roblox game: {rb['name']} ({rb['playing']:,} playing)" if rb
+            rb: dict[str, Any] = g.get('roblox') or {}
+            near = (f"closest Roblox game: {rb.get('name', '?')} ({int(rb.get('playing') or 0):,} playing)" if rb
                     else 'no Roblox game by that name')
-            items.append({'title': g['name'],
-                          'sub': f"{g['ccu']:,} playing on Steam, out {g['age_days']} days · {near}",
+            items.append({'title': str(g.get('name') or '?'),
+                          'sub': f"{int(g.get('ccu') or 0):,} playing on Steam, out {g.get('age_days', '?')} days · {near}",
                           'tone': 'good' if g.get('open') else ''})
         return {'kind': 'items', 'items': items, 'count': len(items),
                 'open': sum(bool(g.get('open')) for g in games), 'at': v['at'], 'error': v.get('error')}

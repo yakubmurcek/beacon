@@ -165,15 +165,18 @@ def indie(d: J) -> bool:
 
 
 def closest(name: str, results: Iterable[J]) -> J | None:
-    """The Roblox result that shares the most title words with the Steam name (ties: more playing), or None."""
+    """The biggest Roblox result that shares the Steam title's words (all of a 1-2 word title, else half), or None.
+
+    Not just one: "Melvor Idle 2" is not served by "Idle Mafia Game". The price: a copy under a reworded name
+    ("Sweep The Moon" for Moon Sweepers) counts as no copy, so at worst a ping he can check. A title with no usable words
+    (R.E.P.O., a title only in Chinese) has nothing to match on: build() calls that unknown, not open.
+    """
     want = words(title(name))
+    need = len(want) if len(want) <= 2 else -(-len(want) // 2)
     best: J | None = None
-    key = (0, 0)
     for r in results:
-        shared = len(want & words(r.get('name')))
-        k = (shared, int(r.get('playing') or 0))
-        if shared and k > key:
-            best, key = r, k
+        if len(want & words(r.get('name'))) >= need and (best is None or r.get('playing', 0) > best.get('playing', 0)):
+            best = r
     return best
 
 
@@ -197,7 +200,8 @@ def build(ranks: list[J], info: dict[str, J], search: Callable[[str], list[J] | 
         age = (today - datetime.date.fromisoformat(d['released'])).days
         if age < 0 or age > NEW_DAYS or r.get('concurrent_in_game', 0) < MIN_CCU:
             continue
-        results = search(title(d['name']))
+        # A title with no usable words can't be matched: unknown, like a failed search.
+        results = search(title(d['name'])) if words(title(d['name'])) else None
         rb = closest(d['name'], results) if results is not None else None
         games.append({'appid': r['appid'], 'name': d['name'], 'ccu': r['concurrent_in_game'],
                       'peak_today': r.get('peak_in_game'), 'age_days': age, 'released': d['released'],
@@ -236,11 +240,14 @@ def main(dry: bool = False) -> None:
         if key in info and now - info[key].get('fetched', 0) < DETAILS_TTL:
             continue
         try:
-            raw = obj(fetch(DETAILS.format(r['appid']))).get(key)
+            raw = obj(obj(fetch(DETAILS.format(r['appid']))).get(key))
         except (OSError, ValueError, http.client.HTTPException) as e:  # one store page failing keeps its old copy
             print(f'details {key}: {e}', file=sys.stderr)
             continue
-        info[key] = {**(details(obj(raw)) or {}), 'fetched': now}
+        if not isinstance(raw.get('success'), bool):  # an empty or throttled answer: try again next run
+            print(f'details {key}: no answer', file=sys.stderr)
+            continue
+        info[key] = {**(details(raw) or {}), 'fetched': now}
         time.sleep(1.2)  # the store allows ~200 a 5 minutes
 
     def search(name: str) -> list[J] | None:
@@ -253,7 +260,7 @@ def main(dry: bool = False) -> None:
     games = build(ranks, info, search, datetime.date.today())
     unknown = sum(not g['roblox_checked'] for g in games)
     body: J = {'at': now, 'games': games,
-               'error': f'Roblox search failed for {unknown} game(s)' if unknown else None}
+               'error': f'Roblox not checked for {unknown} game(s)' if unknown else None}
     pings = to_ping(games, state.get('pinged', []))
     if dry:
         print(json.dumps(body, indent=1))
@@ -261,10 +268,14 @@ def main(dry: bool = False) -> None:
             print('PING', ping_text(g))
         return
     post('/api/steamhits', body, secret('TASKS_TOKEN'))
-    for g in pings:
-        subprocess.run(['telegram-alarm', '--from', '🎮 Roblox', ping_text(g)], check=False)
-        state.setdefault('pinged', []).append(g['appid'])
     save_state(state)
+    for g in pings:
+        sent = subprocess.run(['telegram-alarm', '--from', '🎮 Roblox', ping_text(g)], check=False).returncode == 0
+        if sent:  # a failed send is tried again next run
+            state.setdefault('pinged', []).append(g['appid'])
+            save_state(state)
+        else:
+            print(f"ping {g['name']}: telegram-alarm failed", file=sys.stderr)
     print(f"{len(games)} new hits, {sum(g['open'] for g in games)} open, {len(pings)} pinged")
 
 
