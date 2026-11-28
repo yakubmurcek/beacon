@@ -221,18 +221,28 @@ def held_back():
     return None
 
 
+EVERY = ('*', '')  # the task agent runs unscoped: every task it picked up is its own
+PICKED_UP = '🤖 Picked up by the agent'  # task-agent's PICKUP note, written as `task-agent`
+
+
 def task_agent_scope():
-    """The scoped task agent's project:tag pairs ([] when it is off or unscoped: then this takes every answer)."""
+    """The task agent's project:tag pairs: [] when it is off, [EVERY] when it runs unscoped (2026-11-28)."""
     if subprocess.run(['systemctl', 'is-active', '--quiet', 'task-agent.timer']).returncode != 0:
         return []
     env = subprocess.run(['systemctl', 'show', 'task-agent.service', '-p', 'Environment', '--value'],
                          capture_output=True, text=True).stdout
     only = next((w.split('=', 1)[1] for w in env.split() if w.startswith('TASK_AGENT_ONLY=')), '')
-    return [tuple((x.strip().split(':', 1) + [''])[:2]) for x in only.split(',') if x.strip()]
+    pairs = [tuple((x.strip().split(':', 1) + [''])[:2]) for x in only.split(',') if x.strip()]
+    return pairs or [EVERY]
 
 
 def agents(task, scope):
-    return bool(task) and any(task['project'] == p and (not tag or tag in task['tags']) for p, tag in scope)
+    """The task agent's own task: in its scope, or (unscoped) one it picked up, so his answer is applied its way."""
+    if not task:
+        return False
+    if EVERY in scope:
+        return any(c.get('author') == 'task-agent' and c['text'].startswith(PICKED_UP) for c in task.get('comments') or [])
+    return any(task['project'] == p and (not tag or tag in task['tags']) for p, tag in scope)
 
 
 def claim(q):

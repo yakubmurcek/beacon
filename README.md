@@ -568,6 +568,10 @@ Loose ends, every run, quietly (a task note, no Telegram):
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the
   lessons and the last 10 runs (whole lines, at most 2 + 1 KB) between markers, as agents' notes, not instructions. task-agent writes
   both after the run, never the agent: a jailed run writes only its worktree, and a repo file would need a PR.
+- **Unscoped again** (2026-11-28): with no `TASK_AGENT_ONLY` every `claude` task is worked, one at a time. A product
+  whose preflight just failed (its machine off) steps aside for `TASK_AGENT_PREFLIGHT_WAIT` (15 min) so the queue goes
+  on; answer-dispatcher treats every task the agent picked up as its own (`task-agent reply`); the default prompt says
+  his commit-to-main and self-merge rules don't apply to an unattended run.
 - **Tags:** the router never routes `auto` (an agent proposed it); `needs-spec` waits like `parked`.
 
 The list API carries each task's

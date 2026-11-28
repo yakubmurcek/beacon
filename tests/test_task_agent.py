@@ -259,6 +259,20 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.assertFalse(os.path.exists(self.seen + '.route'))  # no router call
 
+    def test_a_product_whose_preflight_just_failed_steps_aside_for_the_rest(self):
+        self.tasks.create({'title': 'game bug', 'tags': ['claude'], 'project': 'game', 'priority': 1})
+        self.tasks.create({'title': 'site fix', 'tags': ['claude'], 'project': 'site', 'priority': 3})
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        open(os.path.join(self.agent.STATE, 'preflight-failed-game'), 'w').close()
+        took = []
+        self.agent.work = lambda t, dry=False: took.append(t['title']) or 0
+        self.agent.main([])
+        self.assertEqual(took, ['site fix'])
+        old = time.time() - self.agent.PREFLIGHT_WAIT - 60
+        os.utime(os.path.join(self.agent.STATE, 'preflight-failed-game'), (old, old))
+        self.agent.main([])
+        self.assertEqual(took, ['site fix', 'game bug'])
+
     def test_a_failed_preflight_leaves_the_task_queued_and_unclaimed(self):
         self.app_repo({'preflight': ['sh', 'pre.sh'], 'brief': 'brief.md'},
                       [('pre.sh', 'echo studio busy >&2; exit 1\n'), ('brief.md', 'Fix it.')])
@@ -1999,6 +2013,20 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertIn('claude', self.tasks.get(ours['id'])['tags'])  # handed back to the task agent
         self.assertEqual(len(self.started), 1)  # the other one: a fresh run
         self.assertEqual([q for q in self.qs.list('answered', pending=True)], [])
+
+    def test_unscoped_the_agents_picked_up_task_is_applied_its_way(self):
+        self.d.task_agent_scope = lambda: [self.d.EVERY]
+        ours = self.tasks.create({'title': 'Fix login', 'project': 'web'})
+        self.tasks.comment(ours['id'], f'{self.d.PICKED_UP} on box (session 12345678).', 'task-agent')
+        theirs = self.tasks.create({'title': 'Web', 'project': 'web'})
+        os.environ.update(STUB_MODE='progress', STUB_TASK=str(theirs['id']))
+        for t in (ours, theirs):
+            q = self.ask_on(t, '⏳ Needs you: works now?')
+            self.call(f"/api/questions/{q['id']}/answer", {'answer': 'ok'}, self.me())
+        self.d.tick()
+        self.assertEqual(self.tasks.get(ours['id'])['comments'][-1]['text'], 'ok')
+        self.assertIn('claude', self.tasks.get(ours['id'])['tags'])  # handed back to the task agent
+        self.assertEqual(len(self.started), 1)  # the one it never picked up: a fresh run
 
     def test_mine_on_the_page_keeps_it_his(self):
         os.environ['TASK_AGENT_ONLY'] = 'app:discord'

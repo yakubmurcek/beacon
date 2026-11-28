@@ -93,6 +93,9 @@ AUTO = 'auto'  # an agent proposed it on its own: the router never routes it; on
 WAITS = ('parked', 'needs-spec')  # needs-spec: open questions left, not ready to work
 NOT_BEFORE = re.compile(r'not before:?\**\s*(\d{4}-\d{2}-\d{2})', re.I)
 ME = 'task-agent'
+# After a failed preflight (Studio's PC off), that product's tasks step aside this long so the queue isn't stuck behind
+# them; the repo's own `preflight_backoff_min` still spaces the retries (review 2026-11-28).
+PREFLIGHT_WAIT = int(os.environ.get('TASK_AGENT_PREFLIGHT_WAIT', str(15 * 60)))
 OWNER, OWNER_NAME = settings.OWNER_ID, settings.OWNER_NAME  # his notes carry OWNER as their author
 AGENT = settings.CONFIG['agent']
 PROJECTS = os.environ.get('TASK_AGENT_PROJECTS', settings.p('projects'))
@@ -581,6 +584,8 @@ you live. Work the way a senior engineer ships, in this order; no step is option
 
 - A note links a PR you (an earlier run) opened and he asked for changes: continue on that PR's
   branch (`gh pr checkout <url>`) and push to it, no second PR.
+- His rules that let a session commit straight to `main`, merge its own PR or deploy do not apply to this
+  unattended run: in every repo, this one included, you stop at an open PR.
 - Code: stop at an open PR, never merge. Note it on the task with
   `tasks note {task['id']} "👉 PR <url> (<from> → <to>): <what it does>"` and leave it doing.
 - No code needed (a check, research, an answer): do it, then `tasks done {task['id']} -m "✅ <what you found or did>"`.
@@ -2790,6 +2795,8 @@ def run(a):
         if held_back():
             return 0
     ready = queue()
+    if not a.id:  # a product whose machine failed its preflight a moment ago waits; the rest of the queue goes on
+        ready = [t for t in ready if not preflight_waits(t['project'])]
     if (paused() or TAPPED_ONLY) and not a.id and not ONLY:
         ready = [t for t in ready if tapped(t)]
     if a.id:
@@ -2804,6 +2811,14 @@ def run(a):
             print('queue empty')
         return 0
     return work(ready[0], dry=a.dry_run)
+
+
+def preflight_waits(project):
+    """True while a product's last preflight failure is younger than PREFLIGHT_WAIT (its machine is off or busy)."""
+    try:
+        return time.time() - os.path.getmtime(os.path.join(STATE, f'preflight-failed-{project}')) < PREFLIGHT_WAIT
+    except OSError:
+        return False
 
 
 def chores():
