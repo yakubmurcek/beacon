@@ -1,6 +1,6 @@
 // A question card, answerable in one tap: on the Decisions page and on the Tasks home screen
 // ("Decide"). Builds on shared.js. `onChange` runs after an answer, an undo or a dismissal.
-import { ago, api, copyText, h, markdown, showError, toast } from './shared.js';
+import { ago, api, copyText, h, markdown, openMenu, showError, toast } from './shared.js';
 import { dropProject, pname, projChip } from './names.js';
 
 // The project's own name, the same as on every hub page (names.js): "alex.example", never "Alex Example".
@@ -271,6 +271,40 @@ async function dismissQuestion(q, onChange) {
   }
 }
 
+// The task behind a card is no longer wanted: dropping it withdraws every open card on it (hub: a closed task's
+// questions are withdrawn), so one tap clears both. Resolves to the undo: the task back as it was (`touch: false`:
+// with its old date) and those cards open again.
+export async function dropTaskOf(q) {
+  const [before, open] = await Promise.all([api(`/api/tasks/${q.task_id}`), api('/api/questions?status=open&limit=500')]);
+  const cards = open.questions.filter((x) => x.task_id === q.task_id).map((x) => x.id);
+  await api(`/api/tasks/${q.task_id}`, { status: 'dropped', touch: false });
+  return async () => {
+    await api(`/api/tasks/${q.task_id}`, { status: before.status, touch: false });
+    for (const id of new Set([q.id, ...cards])) await api(`/api/questions/${id}/reopen`, {});
+  };
+}
+
+async function dropTask(q, onChange) {
+  try {
+    const undo = await dropTaskOf(q);
+    toast('Task dropped, its decisions with it', async () => {
+      try { await undo(); } catch (e) { showError(e); }
+      onChange();
+    });
+  } catch (e) {
+    showError(e);
+  }
+  onChange();
+}
+
+// ⋯ on a card that belongs to a task: the moves that end it without an answer.
+function moreButton({ onDismiss, onDropTask }) {
+  return h('button', { class: 'more qmore-btn', 'aria-label': 'More', title: 'More', onclick: (e) => {
+    e.stopPropagation();
+    openMenu(e.currentTarget, [['🗑 Not needed', onDismiss], ['🗂 Drop the whole task', onDropTask]]);
+  } }, '⋯');
+}
+
 // 👎 A card he can't answer as it stands: one tap logs it in the one log of bad cards, which every asking agent is
 // shown (2026-11-22), and opens a box right under it for what is wrong (2026-11-23: "ať tam můžu něco připsat").
 // The why goes to the asking session's task and teaches every later card a rule (hub/cardrules.py, task 1903). The
@@ -325,7 +359,7 @@ function flagNote(q, gone) {
 
 // The deck (questions.js) passes `onAnswer` and `onGone` (sent back with a 👎) to animate the card away first and
 // `foot: false` (it has its own buttons).
-export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.id}`, onAnswer = null, onGone = null, foot = true } = {}) {
+export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.id}`, onAnswer = null, onGone = null, onDismiss = null, onDropTask = null, foot = true } = {}) {
   const el = h('article', { class: `qcard${q.steps?.length ? ' todo' : ''}${q.blocking ? ' blocking' : ''}${focus ? ' focus' : ''}`, id: `q${q.id}` });
   const answer = (text) => (onAnswer ? onAnswer(text) : answerQuestion(q, text, el, onChange));
   // A card with steps is a job for his hands, not a question (2026-11-22): it reads as a to-do, and its
@@ -359,7 +393,11 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
     h('div', { class: 'qtop' }, projChip(q.project, sub), h('span', {}, ago(q.created_at)),
       q.blocking && h('span', { class: 'wait' }, 'Agent is waiting'), flagButton(q, onGone || (() => { el.classList.add('answered'); onChange(); }))),
     q.flagged_at && q.flag && h('p', { class: 'qflag-said' }, `👎 ${q.flag}`),
-    h('h3', { class: `qtext${long ? ' long' : ''}` }, h('a', { href }, todo ? title.replace(/\s*\?\s*$/, '') : title)),
+    // ⋯ floats at the title's right edge: the top line has no room left for it on a phone (it would add a row).
+    h('h3', { class: `qtext${long ? ' long' : ''}` },
+      q.task_id && q.status === 'open' && moreButton({ onDismiss: onDismiss || (() => dismissQuestion(q, onChange)),
+        onDropTask: onDropTask || (() => dropTask(q, onChange)) }),
+      h('a', { href }, todo ? title.replace(/\s*\?\s*$/, '') : title)),
     task && h('p', { class: 'qtask' }, `📋 ${task}`),
     // A by-hand card reads why → do this → done; any other card shows what to look at first.
     q.steps?.length && ctx && details.length <= STEPS_CONTEXT && ctx,

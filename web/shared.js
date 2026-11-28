@@ -154,12 +154,12 @@ export function showError(e) {
 // ------------------------------------------------------------------ toast + menu
 
 let toastTimer;
-export function toast(text, onUndo) {
+export function toast(text, onUndo, ms = 6000) {
   const el = $('toast');
   el.replaceChildren(...[h('span', {}, text), onUndo && h('button', { onclick: () => { el.hidden = true; onUndo(); } }, 'Undo')].filter(Boolean));
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 6000);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 // Copy to the clipboard. Beacon is plain http on the tailnet, where navigator.clipboard does not exist,

@@ -109,7 +109,9 @@ window.HUB_CS = {
     'if you like': 'jestli chceš', 'in Projects': 'v Projektech', 'move for you': 'tah pro tebe', 'moves for you': 'tahy pro tebe',
     'task closed': 'úkol uzavřen', 'their day passed: give each a new day or drop it': 'termín uplynul: dej každému nový den, nebo ho zahoď',
     '· no longer needed': '· už není potřeba', '← Today': '← Dnes', '✓ Done': '✓ Hotovo', '👤 Yours': '👤 Tvoje',
-    '🤖 Agent on it': '🤖 Dělá na tom agent', '🤖 Queued': '🤖 Ve frontě', 'YOUR MOVE': 'NA TAHU JSI TY', 'Then:': 'Potom:',
+    '🤖 Agent on it': '🤖 Dělá na tom agent', '🤖 Queued': '🤖 Ve frontě', '⏸ Queued, not picked up': '⏸ Ve frontě, agent to nevzal',
+    'Or clear a whole project': 'Nebo vyřiď celý projekt najednou', 'Task dropped, its decisions with it': 'Úkol je pryč, jeho rozhodnutí taky',
+    '🗑 Not needed': '🗑 Není potřeba', '🗂 Drop the whole task': '🗂 Zahodit celý úkol', 'YOUR MOVE': 'NA TAHU JSI TY', 'Then:': 'Potom:',
 
     // Decisions
     'To answer': 'K odpovědi', 'History': 'Historie', 'Learned': 'Naučené', 'Search decisions': 'Hledat rozhodnutí',
@@ -365,6 +367,13 @@ window.HUB_CS = {
     '{n} asks you': '{n} se tě ptá', '{n} ask you': '{n} se tě ptají',
     '{n} finished its turn': '{n} dokončilo tah', '{n} queued, no agent yet': '{n} ve frontě, zatím bez agenta', '{n} no agent running': '{n} bez běžícího agenta',
     '{n} untouched for {n2}+ days': '{n} bez úprav víc než {n2} dní',
+    'Queued {a}, not picked up: the agent last started a task {b} (paused, busy or at its limit)':
+      'Ve frontě {a}, agent to nevzal: naposledy začal úkol {b} (stojí, má plno nebo je na limitu)',
+    'Queued {a}, not picked up: the agent has not started a task yet (paused, busy or at its limit)':
+      'Ve frontě {a}, agent to nevzal: zatím nezačal žádný úkol (stojí, má plno nebo je na limitu)',
+    'oldest touched {t}': 'nejstarší upraven {t}', '🗑 Drop all {n}': '🗑 Zahodit všech {n}',
+    'Dropping {n} of {n2}…': 'Zahazuju {n} z {n2}…', 'Dropped {n} in {name}, {n2} in all': 'Zahozeno {n} v projektu {name}, celkem {n2}',
+    'Dropped {n} in {name}': 'Zahozeno {n} v projektu {name}',
     '{n} stopped · not yours, no alarm': '{n} zastaveno · není tvoje, bez alarmu', 'agent tasks · {n} live': 'úkoly agentů · {n} živě',
     '{n} moves for you': '{n|tah|tahy|tahů} pro tebe', '{n} move for you': '{n|tah|tahy|tahů} pro tebe',
     '{n} not contacted': '{n} neosloveno', '{n} Not contacted': '{n} neosloveno', '{n} contacted': '{n} osloveno', '{n} Contacted': '{n} osloveno',
