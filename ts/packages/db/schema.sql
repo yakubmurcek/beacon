@@ -640,6 +640,18 @@ CREATE TABLE public.session_titles (
 
 
 --
+-- Name: steamhits_snapshot; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.steamhits_snapshot (
+    id bigint NOT NULL,
+    at double precision,
+    data text,
+    CONSTRAINT steamhits_snapshot_id_check CHECK ((id = 1))
+);
+
+
+--
 -- Name: talk_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -980,6 +992,14 @@ ALTER TABLE ONLY public.session_names
 
 ALTER TABLE ONLY public.session_titles
     ADD CONSTRAINT session_titles_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: steamhits_snapshot steamhits_snapshot_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.steamhits_snapshot
+    ADD CONSTRAINT steamhits_snapshot_pkey PRIMARY KEY (id);
 
 
 --

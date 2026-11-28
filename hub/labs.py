@@ -26,6 +26,7 @@ import time
 import unicodedata
 
 from settings import OWNER_NAME
+from steamhits import SteamHits
 
 log = logging.getLogger('beacon.labs')
 
@@ -93,6 +94,7 @@ class Labs:
             store, tasks, questions, machines, rank, titles, narrator
         self.model = model or self.run_model
         self.cardrules = None  # hub/cardrules.py, set by the server
+        self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
         self.names = project_names()
         self.running = threading.BoundedSemaphore(LIMIT_RUNNING)
         self.lock = threading.Lock()
@@ -191,6 +193,9 @@ class Labs:
                  for m in self.machines.view()['machines'] if m['state'] not in ('offline', 'asleep') or m.get('always_on')]
         return {'kind': 'items', 'items': items, 'count': len(items),
                 'problems': sum(x['tone'] in ('warn', 'bad') for x in items)}
+
+    def steam_hits(self):
+        return self.steamhits.items()
 
     def ai_jobs(self, days=None):
         """Jobs that run a model by themselves (hub/aijobs.py), priciest first, with model and effort in words."""
@@ -310,6 +315,9 @@ class Labs:
         'rank': ('his AI Rank league tier, score and what lifts it next', lambda s, d: s.rank_now()),
         'ai_jobs': ('background jobs that run a model by themselves (timers, loops, agents started by agents): '
                     'machine, model, effort, runs and $ this week, priciest first', lambda s, d: s.ai_jobs()),
+        'steam_hits': ('new indie Steam hits (out under 60 days, many playing now) and the closest Roblox game for each; '
+                       'open (good) = no Roblox game with 1K+ playing yet, a chance to make the Roblox version first',
+                       lambda s, d: s.steam_hits()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
     }
     DAYS_SOURCES = ('spend_days', 'active_days', 'prompts_days', 'spend_projects', 'time_projects', 'spend_machines',
