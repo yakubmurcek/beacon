@@ -1663,7 +1663,8 @@ def tell(task, text, hint='', icon='🤖', sender='', photos=(), limit=TELL_CHAR
 # use them; the kill switch and the spend cap stop every run.
 MAX_ATTEMPTS = 2  # fix attempts per bug (a run and its after-reject retry are 2); each reply of his allows 2 more
 DAILY_USD = float(os.environ.get('TASK_AGENT_DAILY_USD', '25'))  # API-price estimate of the day's runs (8 runs ~$1-3)
-WEEK_PCT = 90  # his plan's weekly quota: past this the agent leaves the rest to him
+# His plan's weekly quota: past this the agent leaves the rest to him.
+WEEK_PCT = float(os.environ.get('TASK_AGENT_WEEK_PCT', '90'))
 FAILS_IN_A_ROW = 3  # failed runs in a row before it pauses itself (circuit breaker)
 USAGE = os.environ.get('TASK_AGENT_USAGE', '/var/lib/claude-usage/usage.json')  # the claude-usage poller's snapshot
 REMIND_DAYS, CLOSE_DAYS = 2, 7  # an unanswered report: one reminder, then closed with a note
