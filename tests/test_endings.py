@@ -351,6 +351,40 @@ class HookEndingDeliveryTest(LiveHub, unittest.TestCase):
         self.assertTrue(cli.send_ending('s1'))
         self.assertEqual(self.lines(), [('Claude Code:s1', 'Second reply.')])
 
+    def test_an_old_reply_that_lands_after_the_newer_one_is_put_right(self):
+        self.hub_down(99)
+        self.stop('⚠️ First reply.')
+        real = self.cli_saved[1]
+
+        def quick(path, body=None, timeout=3):  # the next turn's hook queues and posts while the old post is in flight
+            if body and body.get('line') == '⚠️ First reply.':
+                cli.queue_ending('s1', {**body, 'line': '✅ Second reply.', 'reply': '✅ Second reply.'})
+                cli.quick = real
+                self.assertTrue(cli.send_ending('s1'))
+            return real(path, body, timeout)
+        cli.quick = quick
+        self.assertTrue(cli.retry_ending('s1', waits=(0,)))  # the old one landed last: the newest goes again
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Second reply.')])
+
+    def test_a_failed_vault_lookup_is_looked_up_again_on_the_next_try(self):
+        del os.environ['TASKS_TOKEN']
+        run, vault = cli.subprocess.run, ['']
+
+        def fake_run(cmd, *a, **kw):
+            if list(cmd[:2]) == ['secrets', 'get']:
+                return type('R', (), {'stdout': vault[0]})()
+            return run(cmd, *a, **kw)
+        cli.subprocess.run = fake_run
+        try:
+            cli._vault = None
+            self.stop('✅ Shipped.')  # the vault gave nothing: refused by the hub, kept
+            self.assertEqual((self.lines(), self.later), ([], ['s1']))
+            vault[0] = HUB_KEY
+            self.assertTrue(cli.retry_ending('s1', waits=(0,)))  # refused once more, looks the vault up, gets through
+        finally:
+            cli.subprocess.run, cli._vault = run, None
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Shipped.')])
+
     def test_a_slow_token_lookup_never_holds_the_hook(self):
         cli.ENDING_WAIT = 0.2
         real, gate = self.cli_saved[1], __import__('threading').Event()

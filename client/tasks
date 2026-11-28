@@ -1035,12 +1035,13 @@ RETRY_AFTER_MAX = 120  # one wait at most, whatever the header asks
 _vault = None
 
 
-def token():
+def token(fresh=False):
+    """The write token: the env's, else the vault's. `fresh` looks the vault up again (the last lookup failed)."""
     global _vault
     t = os.environ.get('TASKS_TOKEN')
     if t:
         return t
-    if _vault is None:  # one vault lookup per process, not one per request
+    if _vault is None or fresh:  # one vault lookup per process, not one per request
         try:
             _vault = subprocess.run(['secrets', 'get', 'TASKS_TOKEN'], capture_output=True, text=True, timeout=20).stdout.strip()
         except (OSError, subprocess.SubprocessError):
@@ -2084,6 +2085,9 @@ def stale_box(path, sid):
     return hits[0] if hits else None
 
 
+UNDO_GRACE = 10  # seconds after an answer in which the page's undo must still work
+
+
 def stale_reason(q, sid):
     """What the Stop hook sends back for a box question he answered on the page. Naming the answer invites the
     session to act on it, so an answer nobody took yet is claimed for this chat first: answer-dispatcher then never
@@ -2092,16 +2096,24 @@ def stale_reason(q, sid):
            'next-step box tool (wrap_up) with a recap of what is true now and NO ask (or the next real question)')
     line = None
     told = _told(sid)
-    if q['id'] not in told and not q.get('handoff_at'):
+    # his 5 s undo on the page comes first (the dispatcher waits for it too): a fresh answer is not taken yet
+    settled = q.get('applied_at') or time.time() - (q.get('answered_at') or 0) >= UNDO_GRACE
+    if q['id'] not in told and not q.get('handoff_at') and settled:
         try:
             line = _answer_for_chat(q, sid)
-        except _HubSlow:
-            line = None
+        except _HubSlow:  # the claim may still have landed: ask once whose it is, never tell a chat that owns it to wait
+            try:
+                now = quick(f"/api/questions/{q['id']}", timeout=2)
+                line = said(now) if now.get('taken_by') == chat_claimer(sid) else None
+            except (OSError, ValueError, http.client.HTTPException):  # still away: his next prompt hands in what it won
+                line = None
     if not line:  # handed in before, routed to another run, or the hub too slow to say whose it is
         return (f"He already answered ?{q['id']} on the decisions page ({q['answer']}), but {box} now, then end with no "
-                f"text. Do not start carrying that answer out because of this message: it reaches the run that "
-                f"carries it out by itself.")
+                f"text. If this chat was handed that answer before, finish what it started; otherwise do not start "
+                f"carrying it out because of this message: it reaches the run that carries it out by itself.")
     _tell(sid, told | {q['id']})
+    if (read_box(sid) or {}).get('id') == q['id'] and os.path.exists(box_file(sid)):
+        os.remove(box_file(sid))  # settled here: his next prompt is not told it again
     if q.get('applied_at') and q.get('taken_by') != chat_claimer(sid):  # answer-dispatcher's run has it
         return f"{line}\n\nAlso, {box} now, then end with no text."
     return (f"He answered on the decisions page while you worked; the answer is yours to carry out now, in this "
@@ -2235,17 +2247,22 @@ def ending_file(sid):
 
 def queue_ending(sid, body):
     """The session's latest reply, kept on disk until the hub has it: a newer reply replaces an unsent older one,
-    so a late retry never puts an old reply over a new card."""
-    _write_ending(sid, {'turn': f'{time.time():.6f}-{os.getpid()}', 'sent': False, 'body': body})
+    so a late retry never puts an old reply over a new card. Only the hook writes this file."""
+    _write_json(ending_file(sid), {'turn': f'{time.time():.6f}-{os.getpid()}', 'body': body})
 
 
-def _write_ending(sid, row):
-    path = ending_file(sid)
+def _write_json(path, row):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f'{path}.{os.getpid()}.{threading.get_ident()}'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(row, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    for pause in (0.05, 0.2, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # Windows: a reader has it open this instant
+            if pause is None:
+                raise
+            time.sleep(pause)
 
 
 def _read_ending(sid):
@@ -2257,32 +2274,44 @@ def _read_ending(sid):
     return row if isinstance(row, dict) and isinstance(row.get('body'), dict) else None
 
 
+def _posted_turn(sid):
+    """The turn whose reply was posted last (its own small file: the queue file is never rewritten by a poster)."""
+    try:
+        with open(ending_file(sid) + '.sent', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def ending_sent(sid):
-    """Nothing of this session is left to post (its latest reply is on the hub, or nothing was queued)."""
+    """Nothing of this session is left to post: the reply posted last is its latest one (or none was queued)."""
     row = _read_ending(sid)
-    return not row or bool(row.get('sent'))
+    return not row or _posted_turn(sid) == row.get('turn')
 
 
 def send_ending(sid):
-    """One try at posting the queued ending. True when the hub has the session's latest reply; False when the
-    try failed, or a newer reply was queued while this one was on its way (the caller goes again)."""
+    """One try at posting the queued ending. True when the hub's card is the session's latest reply; False when
+    the try failed, or a newer reply was queued while this one was on its way: the reply posted last is then
+    not the latest, so the caller goes again and the newest lands on top, even if its own post came first."""
     row = _read_ending(sid)
-    if not row or row.get('sent'):
+    if not row or _posted_turn(sid) == row.get('turn'):
         return True
     try:
         quick('/api/endings', row['body'], timeout=3)
     except urllib.error.HTTPError as e:
         e.close()
-        if e.code not in (400, 404):  # a gateway error, or no token this time (the vault lookup failed): tried again
+        if e.code in (401, 403):
+            token(fresh=True)  # no token this time (the vault lookup failed or timed out): looked up again for the next try
+        if e.code not in (400, 404):  # a gateway error or no token: tried again
             return False
         print(f'tasks hook-stop: the hub does not take this ending ({e.code}), dropped', file=sys.stderr)
     except (OSError, ValueError, http.client.HTTPException):  # the hub away or cut off mid-answer: tried again
         return False
-    now = _read_ending(sid)
-    if now and now.get('turn') != row.get('turn'):
-        return False  # he got a newer reply meanwhile: that one is the card
-    _write_ending(sid, {**row, 'sent': True, 'body': {}})
-    return True
+    try:
+        _write_json(ending_file(sid) + '.sent', row['turn'])
+    except OSError:
+        return False
+    return ending_sent(sid)
 
 
 def retry_ending_later(sid):

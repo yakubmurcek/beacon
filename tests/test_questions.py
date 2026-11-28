@@ -990,7 +990,13 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
                 {'type': 'tool_use', 'name': 'mcp__ccd_turn__wrap_up', 'input': {'recap': 'r', 'ask': 'Udělat brzdu chytřejší?', 'actions': [{'label': 'Yes'}, {'label': 'No'}]}}]}}) + '\n')
         ev = {'session_id': 'sz', 'last_assistant_message': 'Brzda běží.', 'transcript_path': path}
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(ev)), '')  # not answered yet: the box is right
+        self.cli._write_box('sz', 1, ['Yes', 'No'])  # the box showed that very question
         self.server.Handler.questions.answer(1, {'answer': 'Yes'})  # on the page
+        fresh = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason']
+        self.assertNotIn('answered: Yes', fresh)  # seconds old: his undo on the page still works
+        self.assertEqual(self.server.Handler.questions.reopen(1)['status'], 'open')
+        self.server.Handler.questions.answer(1, {'answer': 'Yes'})
+        self.cli.UNDO_GRACE = 0
         reason = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason']
         self.assertIn('wrap_up', reason)
         # naming the answer makes the session act on it, so it is this chat's now: the dispatcher never runs it too
@@ -1000,9 +1006,10 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertFalse(self.server.Handler.questions.claim(1, 'answer-dispatcher')[0])
         again = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason']  # still the old box: handed in once
         self.assertNotIn('answered: Yes', again)
-        self.assertIn('Do not start carrying that answer out', again)
+        self.assertIn('do not start carrying it out', again)
         prompt = {'session_id': 'sz', 'prompt': 'ok', 'cwd': '/nonexistent'}
-        self.assertNotIn('?1 answered', self.run_cli('hook-prompt', stdin=json.dumps(prompt)))
+        told_again = self.run_cli('hook-prompt', stdin=json.dumps(prompt))  # neither as its own answer nor as the box's
+        self.assertNotIn('?1', told_again)
         with open(path, 'a') as f:  # the session replaced the box
             f.write(json.dumps({'type': 'assistant', 'timestamp': datetime.datetime.utcnow().isoformat() + 'Z', 'message': {'content': [
                 {'type': 'tool_use', 'name': 'mcp__ccd_turn__wrap_up', 'input': {'recap': 'Brzda běží.'}}]}}) + '\n')
@@ -1022,6 +1029,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         qs = self.server.Handler.questions
         qs.answer(1, {'answer': 'Yes'})
         self.assertTrue(qs.claim(1, 'answer-dispatcher')[0])
+        self.cli.UNDO_GRACE = 0
         ev = {'session_id': 'sy', 'last_assistant_message': 'Brzda běží.', 'transcript_path': path}
         reason = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason']
         self.assertIn('already carried it out in another run', reason)
