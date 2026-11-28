@@ -34,7 +34,7 @@
 .top { position: sticky; top: 0; z-index: 30; background: var(--glass); border-bottom: 1px solid var(--line);
   -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5); }
 .top .top-row { max-width: calc(var(--shell-w) + 2 * var(--gutter)); margin: 0 auto; padding: 12px var(--gutter); min-height: 60px;
-  display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-3); }
+  --top-gap: var(--sp-3); display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-3) var(--top-gap); }
 
 /* the logo: the tab icon and the name, first in every header; on phones it heads the page above its rows */
 .top .brand { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; height: 36px; padding-right: var(--sp-1);
@@ -93,8 +93,25 @@
 .top .top-row > .theme-toggle + .lang-toggle { margin-left: 0; }
 .lang-toggle { font: 700 var(--fs-xs)/1 var(--sans); letter-spacing: .04em; }
 
+/* the theme and CZ / EN buttons wrap as a pair, never one of them alone on a row: the first holds the room for both,
+   the second sits in it */
+@media (min-width: 901px) {
+  .top .top-row > .theme-toggle:has(+ .lang-toggle) { margin-right: calc(36px + var(--top-gap)); }
+  .top .top-row > .theme-toggle + .lang-toggle { margin-left: calc(-36px - var(--top-gap)); }
+}
+
+/* a laptop (1280 px): a main tab with a group row (System's five pages) needs the whole first line, so everything
+   sits a little closer and the CZ / EN button stays beside the theme button instead of dropping to a row of its own;
+   a bit narrower, the logo goes without its name */
+@media (min-width: 1161px) and (max-width: 1400px) {
+  .top .top-row { --top-gap: var(--sp-2); }
+  .apps .app { gap: 6px; padding: 0 var(--sp-2); }
+  .top .sys a { padding: 0 var(--sp-2); }
+}
+@media (min-width: 1161px) and (max-width: 1240px) { .top .brand span { display: none; } }
+
 /* a small laptop: the main tabs drop their icons; the page's tools move under the tabs when they don't fit */
-@media (min-width: 901px) and (max-width: 1080px) {
+@media (min-width: 901px) and (max-width: 1160px) {
   .apps .app svg { display: none; }
   .top .brand span { display: none; }
   .apps .app { padding: 0 10px; }
