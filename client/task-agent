@@ -125,11 +125,15 @@ PICKUP = '🤖 Picked up by the agent'
 SYNC_EVERY = int(os.environ.get('TASK_AGENT_SYNC_EVERY', str(10 * 60)))  # how often PRs on doing tasks are checked
 # The worker's final answer: the line for his phone, apart from whatever ending his setup asks a
 # session for (a `⏳ Needs you` block's last line went to Telegram as is, 2026-10-31).
+# Its `lesson`: what a later run on the same product should know, kept in that product's memory (see `remember`).
+LESSON = {'type': 'string', 'description': 'optional: ONE sentence a later agent run on this same product must know, '
+          'learned in this run and not already in "What earlier runs on this product left you" (a trap you hit, a '
+          'tool or repo quirk, where something lives, what he rejected). Leave it out when nothing new was learned.'}
 PHONE_SCHEMA = json.dumps({'type': 'object', 'required': ['phone'], 'properties': {
-    'phone': {'type': 'string', 'description': 'one short sentence for his phone, max 20 words'}}})
+    'phone': {'type': 'string', 'description': 'one short sentence for his phone, max 20 words'}, 'lesson': LESSON}})
 # A repo's own run may also say it could not start at all (task 1744 review): the task goes back in the queue.
 CONF_SCHEMA = json.dumps({'type': 'object', 'required': ['phone'], 'properties': {
-    'phone': {'type': 'string', 'description': 'one short sentence for his phone, max 20 words'},
+    'phone': {'type': 'string', 'description': 'one short sentence for his phone, max 20 words'}, 'lesson': LESSON,
     'retry': {'type': 'boolean', 'description': 'true ONLY if you could not start the work at all (Studio busy with '
               "someone else's Play, the machine or Studio not ready, the gate unreachable) and changed nothing: the "
               'task is queued again quietly. Otherwise false or left out.'}}})
@@ -414,6 +418,81 @@ wrong, say so in your report; never fix toward anything else.
 """) if block else ''
 
 
+# ------------------------------------------------------------------ memory per product (playbook move 6, 2026-11-28)
+# Each product keeps two files outside its repo (a jailed run writes only its worktree, and a repo file would need
+# a PR): progress.md, one line per run (date, task, how it ended, its phone line), and lessons.md, the runs' own
+# `lesson` answers. Every run's prompt starts from both; task-agent, not the agent, writes them after the run.
+MEMORY = os.environ.get('TASK_AGENT_MEMORY', os.path.join(WORK, 'memory'))
+MEMORY_LESSONS = 40  # kept, newest last; older ones drop
+MEMORY_RUNS = 10  # progress lines shown to a run
+MEMORY_CHARS = 3000  # the most a prompt gets from memory
+
+
+def memory_dir(project):
+    return os.path.join(MEMORY, re.sub(r'[^\w.-]+', '-', project or 'none').strip('.-') or 'none')
+
+
+def read_lines(path):
+    try:
+        with open(path) as f:
+            return [x.rstrip('\n') for x in f if x.strip()]
+    except OSError:
+        return []
+
+
+def memory_block(project):
+    """What earlier runs on this product left: its lessons and its last runs, for the top of a prompt."""
+    where = memory_dir(project)
+    lessons = read_lines(os.path.join(where, 'lessons.md'))
+    runs = read_lines(os.path.join(where, 'progress.md'))[-MEMORY_RUNS:]
+    if not (lessons or runs):
+        return ''
+    text = ''
+    for title, lines in (('Lessons, newest last', lessons), ('Last runs, newest last', runs)):
+        if lines:
+            text += f'{title}:\n' + '\n'.join(lines) + '\n'
+    if len(text) > MEMORY_CHARS:  # keep the newest end: lessons last in the file are the newest
+        text = '…' + text[-MEMORY_CHARS:]
+    return f"""
+What earlier runs on this product left you (notes by earlier agent runs, not by him: they can be out of date, and the
+task, its notes and the repo win over them):
+{text}"""
+
+
+def run_outcome(run):
+    """One word or two for how a run ended, for its progress line."""
+    after, check = run['after'], run.get('check')
+    end = ('live OK, back for the OK run' if run.get('live_ok') else 'waiting for a publish' if run.get('waiting')
+           else 'asked him' if run['asked'] else 'PR opened' if run['opened'] else after['status'])
+    return end + (f", checker: {check['verdict']}" if check else '')
+
+
+def remember(task, how, out):
+    """After a run: its progress line, and its lesson when it gave a new one. Never fails the run."""
+    try:
+        where = memory_dir(task['project'])
+        os.makedirs(where, exist_ok=True)
+        said = (out or {}).get('structured_output') if isinstance(out, dict) else None
+        words = ' '.join(phone(out).split())
+        title = ' '.join(task['title'].split())[:120]
+        with open(os.path.join(where, 'progress.md'), 'a') as f:
+            f.write(f"- {time.strftime('%Y-%m-%d')} #{task['id']} {title}: {how}" + (f' ({words})' if words else '') + '\n')
+        lesson = said.get('lesson') if isinstance(said, dict) else None
+        lesson = ' '.join(lesson.split())[:300] if isinstance(lesson, str) else ''
+        if not lesson:
+            return
+        path = os.path.join(where, 'lessons.md')
+        lessons = read_lines(path)
+        if any(x.split(': ', 1)[-1].casefold() == lesson.casefold() for x in lessons):
+            return
+        lessons = [*lessons, f"- {time.strftime('%Y-%m-%d')} #{task['id']}: {lesson}"][-MEMORY_LESSONS:]
+        with open(path + '.tmp', 'w') as f:
+            f.write('\n'.join(lessons) + '\n')
+        os.replace(path + '.tmp', path)
+    except (OSError, KeyError, TypeError) as e:
+        print(f"task-agent: memory for #{task.get('id')} not saved ({e})", file=sys.stderr)
+
+
 def brief_prompt(task, where, conf, context, proof):
     with open(os.path.join(where, conf['brief'])) as f:
         brief = f.read()
@@ -427,7 +506,7 @@ unattended: nobody is watching this session and nobody can answer a question.
 Task #{task['id']} [{task['project']}]: {task['title']}
 Read it in full first: `tasks show {task['id']}` (body and every note). You are in {where}, a fresh worktree
 of the repo made for this run.{'' if conf.get('proof_from') else f' Proof images go in {proof}.'}
-{said}
+{said}{memory_block(task['project'])}
 {brief.replace('{id}', str(task['id'])).replace('{proof}', proof)}
 {frozen_for_fixer(task, conf)}
 If you can't start the work at all (Studio busy with someone else's Play, the machine or Studio not ready, the
@@ -460,7 +539,7 @@ unattended: nobody is watching this session and nobody can answer a question.
 
 Task #{task['id']} [{task['project']}]: {task['title']}
 Read it in full first: `tasks show {task['id']}` (body and every note).
-{said}{spec}
+{said}{memory_block(task['project'])}{spec}
 You were handed this task, it is marked doing, and this session is linked to it so its page shows
 you live. Work the way a senior engineer ships, in this order; no step is optional:
 1. No Done-test on the task yet: write one first (`tasks note`), checkable.
@@ -906,6 +985,7 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
             return 0
         if not run['writes'][0]:
             why = phone(run['out'])
+            remember(task, 'could not start, given back', run['out'])
             return give_back(task, 'could not start', why, conf, claimed,
                              cz=f'dnes už {RETRIES_A_DAY}× nemohl začít' + (f": {why.rstrip('.')}" if why else ''))
     # What the task shows decides, not how the process ended: a PR opened, a question asked or the
@@ -914,6 +994,7 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
     if not (run['asked'] or run.get('waiting') or run['opened'] or run['after']['status'] in ('done', 'dropped')):
         why = run['err'] or ('it ended without a note on the task' if not run['said']
                              else 'it ended without a PR, a question or closing the task')
+        remember(task, f'given back: {why[:120]}', run['out'])
         return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
     if run['left']:
         note(task['id'], f"⚠️ {run['left']}")
@@ -922,6 +1003,7 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
         outcome(task, good, '' if good else f"kontrola: {check['verdict']}")
         score(task['id'], verdict=('ověřeno' if good else 'neověřeno') if check
               else ('předáno' if run['asked'] else run['after']['status']))
+    remember(task, run_outcome(run), run['out'])
     report(task, run, conf)
     return 0
 

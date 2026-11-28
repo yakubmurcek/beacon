@@ -58,6 +58,8 @@ if os.environ.get('STUB_NOTE'):
 out = {'result': 'Opened PR 7: https://github.com/o/r/pull/7\n\n✅ All done.', 'is_error': False}
 if os.environ.get('STUB_PHONE'):  # the structured answer --json-schema asks for
     out['structured_output'] = {'phone': os.environ['STUB_PHONE']}
+if os.environ.get('STUB_LESSON'):
+    out['structured_output'] = {**out.get('structured_output', {}), 'phone': 'Done.', 'lesson': os.environ['STUB_LESSON']}
 if os.environ.get('STUB_RETRY'):
     out['structured_output'] = {'phone': 'Studio je zaneprázdněné.', 'retry': True}
 print(json.dumps(out))
@@ -103,7 +105,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN',
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
             'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
-            'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR')}
+            'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
+            'STUB_LESSON')}
         os.environ.update(TASKS_URL=self.base, BEACON_AGENT_VIEW='0', TASKS_TOKEN='tok', GH_TOKEN='x', TASK_AGENT_CLAUDE=stub,
                           TASK_AGENT_TELL=tell, STUB_TOLD=self.told, TASK_AGENT_GH=gh, STUB_GH_LOG=self.gh_log,
                           TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'), TASK_AGENT_ROUTE_SINCE='0',
@@ -120,7 +123,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                           TASK_AGENT_SOCK_DIR=os.path.join(self.dir.name, 'socks'))
         for k in ('CLAUDE_CODE_SESSION_ID', 'STUB_ROUTE', 'STUB_GH_EXIT', 'STUB_GH_CHECK', 'STUB_GH_RUN', 'STUB_REVIEW',
                   'TASK_AGENT_MAX_RUNS', 'STUB_PHONE', 'STUB_GH_STATE',
-                  'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES'):
+                  'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'STUB_LESSON'):
             os.environ.pop(k, None)
         loader = importlib.machinery.SourceFileLoader('task_agent', os.path.join(ROOT, 'client', 'task-agent'))
         spec = importlib.util.spec_from_loader('task_agent', loader)
@@ -549,6 +552,43 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertNotIn('Ozpin:', told)
         ending = 'Fixed it.\n\n⏳ Needs you:\n- 👀 **Merge** → `merge`\n  *fix/x → main · the fix · preview: —*'
         self.assertEqual(self.agent.phone({'result': ending}), 'Fixed it.')
+
+    def test_a_run_starts_from_what_earlier_runs_on_its_product_left(self):
+        os.environ['STUB_LESSON'] = 'The  login check   lives in auth/guard.py.'
+        first = self.hand('Fix login', 'close', project='alpha')
+        self.agent.main([])
+        os.environ['STUB_LESSON'] = 'the login check lives in auth/guard.py.'
+        self.hand('Fix logout', 'close', project='alpha')
+        self.agent.main([])  # the same lesson again is not kept twice
+        os.environ.pop('STUB_LESSON')
+        self.hand('Fix signup', 'close', project='alpha')
+        self.agent.main([])
+        text = self.prompt_seen()
+        self.assertIn('What earlier runs on this product left you', text)
+        self.assertIn(f"#{first['id']}: The login check lives in auth/guard.py.", text)
+        self.assertIn(f"#{first['id']} Fix login: done (Done.)", text)
+        where = self.agent.memory_dir('alpha')
+        self.assertEqual(len(self.agent.read_lines(os.path.join(where, 'lessons.md'))), 1)
+        self.assertEqual(len(self.agent.read_lines(os.path.join(where, 'progress.md'))), 3)
+        self.hand('Fix the shop', 'close', project='beta')  # another product starts clean
+        self.agent.main([])
+        self.assertNotIn('What earlier runs', self.prompt_seen())
+
+    def test_memory_keeps_the_newest_lessons_and_a_short_prompt(self):
+        self.agent.MEMORY = os.path.join(self.dir.name, 'mem')
+        task = {'id': 1, 'project': '../x y', 'title': 'T'}
+        for i in range(self.agent.MEMORY_LESSONS + 5):
+            self.agent.remember(task, 'done', {'structured_output': {'phone': 'ok', 'lesson': f'lesson {i} ' + 'x' * 80}})
+        where = self.agent.memory_dir('../x y')
+        self.assertTrue(where.startswith(self.agent.MEMORY + os.sep) and '..' not in where)
+        lessons = self.agent.read_lines(os.path.join(where, 'lessons.md'))
+        self.assertEqual(len(lessons), self.agent.MEMORY_LESSONS)
+        self.assertIn(f'lesson {self.agent.MEMORY_LESSONS + 4} ', lessons[-1])
+        block = self.agent.memory_block('../x y')
+        self.assertLess(len(block), self.agent.MEMORY_CHARS + 300)
+        self.assertIn('Last runs', block)
+        self.agent.remember(task, 'done', None)  # a run with no answer still leaves its line, and nothing breaks
+        self.assertEqual(self.agent.memory_block('nothing here'), '')
 
     def test_a_move_he_tapped_goes_first_and_runs_even_paused(self):
         self.tasks.create({'title': 'urgent', 'tags': ['claude'], 'priority': 1})

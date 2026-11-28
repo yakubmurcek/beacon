@@ -563,6 +563,11 @@ Loose ends, every run, quietly (a task note, no Telegram):
   review passes (once per head); merged with `--match-head-commit`, a rollback comment first. Weekdays in `hours` only,
   at most `per_day`; a later `Revert "<title>` on the base stops it for good and alarms once; the kill switch stops it.
   The rules file itself sits under a denied path, so changing it always needs his merge.
+- **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
+  holds `progress.md`, one line per run (date, task, how it ended, its phone line), and `lessons.md`, the runs' own
+  optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the
+  lessons and the last 10 runs (at most 3 KB), marked as agents' notes the task and repo win over. task-agent writes
+  both after the run, never the agent: a jailed run writes only its worktree, and a repo file would need a PR.
 - **Tags:** the router never routes `auto` (an agent proposed it); `needs-spec` waits like `parked`.
 
 The list API carries each task's
