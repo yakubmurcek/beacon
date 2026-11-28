@@ -47,7 +47,7 @@ class SteamHits:
         for g in shown[:15]:
             rb: dict[str, Any] = g.get('roblox') or {}
             near = (f"closest Roblox game: {rb.get('name', '?')} ({int(rb.get('playing') or 0):,} playing)" if rb
-                    else 'no Roblox game by that name')
+                    else 'no Roblox game by that name (a copy under another name is not seen)')
             items.append({'title': str(g.get('name') or '?'),
                           'sub': f"{int(g.get('ccu') or 0):,} playing on Steam, out {g.get('age_days', '?')} days · {near}",
                           'tone': 'good' if g.get('open') else ''})
