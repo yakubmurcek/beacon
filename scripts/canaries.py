@@ -33,6 +33,7 @@ RUNS = {
     "fast": ["scripts/check", "--fast"],
     "full": ["scripts/check"],
     "supply-chain": ["scripts/supply-chain"],
+    "layout": [".venv/bin/python", "scripts/layout_check.py"],  # the check's last step alone: a page rule needs no test run
 }
 Canary = dict[str, Any]
 

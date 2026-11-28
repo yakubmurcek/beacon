@@ -104,6 +104,9 @@ function mapPanel(list) {
   return map.panel;
 }
 
+// a long name next to a box at the map's edge would run out of the card: it ends in "…" (the full name is in the sheet)
+const shortName = (name, max) => (name.length > max ? name.slice(0, max - 1) + '…' : name);
+
 function buildMap(list, W, key) {
   const first = !map;
   const phone = W < 600;
@@ -143,7 +146,7 @@ function buildMap(list, W, key) {
     const gap = arcR + (phone ? 5 : 8);
     const tx = x + (anchor === 'start' ? gap : anchor === 'end' ? -gap : 0);
     const ty = isHub ? y + arcR + (phone ? 20 : 26) : anchor === 'middle' ? (sin < 0 ? y - gap - (phone ? 16 : 20) : y + gap + (phone ? 10 : 14)) : y - 2;
-    const name = s('text', { x: tx, y: ty, 'text-anchor': anchor, class: 'name' }, phone && m.machine.length > 11 ? m.machine.slice(0, 10) + '…' : m.machine);
+    const name = s('text', { x: tx, y: ty, 'text-anchor': anchor, class: 'name' }, shortName(m.machine, phone ? 11 : 16));
     const det = s('text', { x: tx, y: ty + (phone ? 14 : 17), 'text-anchor': anchor, class: 'detail' });
     g.append(name, det);
     const pick = () => select(selected === m.machine ? null : m.machine);
@@ -177,7 +180,7 @@ function buildMap(list, W, key) {
   box.append(sheet);
   const sum = h('span', { class: 'sum' });
   const pulse = h('button', { class: 'map-refresh', type: 'button', title: 'Ask every box again', onclick: () => askAll() },
-    h('span', { class: 'beat' }), h('span', { class: 'when' }));
+    h('span', { class: 'beat' }), h('span', { class: 'when' }, 'live'));
   const panel = h('section', { class: 'panel map-panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Tailnet'), sum, pulse), box);
   if (first && !CALM.matches) setTimeout(() => svg.classList.remove('intro'), 2600);
@@ -191,7 +194,6 @@ function updateMap(list) {
   const needs = list.filter((m) => m.state === 'bad' || m.state === 'warn').length;
   map.sum.replaceChildren(h('strong', {}, `${online} of ${list.length}`), ' online',
     ...(needs ? [' · ', h('strong', { class: 'bad-t' }, `${needs} need${needs === 1 ? 's' : ''} a look`)] : [' · all fine']));
-  map.pulse.querySelector('.when').textContent = data && data.fetchedAt ? 'live' : '';
   let delay = 0;
   for (const m of list) {
     const sp = spots.get(m.machine);

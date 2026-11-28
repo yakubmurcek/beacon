@@ -25,7 +25,6 @@
 .map-refresh:hover { border-color: var(--good); }
 .map-refresh .beat { width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: pulse 2s infinite; }
 .map-refresh.busy .beat { animation: tm-spin .7s linear infinite; background: none; border: 2px solid var(--good); border-right-color: transparent; }
-.map-refresh .when:empty::before { content: 'live'; }
 
 .map-box { position: relative; display: flex; justify-content: center; }
 .tmap { display: block; max-width: 100%; overflow: visible; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }

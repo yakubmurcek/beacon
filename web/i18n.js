@@ -16,7 +16,7 @@
   const patterns = Object.entries(DICT.patterns).map(([en, cs]) => {
     const names = [];
     const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => { names.push(name); return /^n\d?$/.test(name) ? '([\\d.,\\s]+)' : '(.+?)'; });
-    return { re: new RegExp('^' + src + '$'), names, cs };
+    return { re: new RegExp('^' + src + '$'), names, cs, parts: en.includes(' · ') };
   });
   function fill(cs, vals) {
     return cs.replace(/\{(\w+)(?:\|([^}]*))?\}/g, (all, name, forms) => {
@@ -32,21 +32,27 @@
   function tr(text) {
     const hit = exact.get(text);
     if (hit !== undefined) return hit;
+    // "last seen 3 d ago · key expired 2 d ago" is a run of parts, each swapped on its own: a one-part pattern
+    // ("last seen {t} ago") may not swallow the whole run, or its words come out twice ("před před 3 d")
+    const run = text.includes(' · ');
+    const whole = match(text, run);
+    if (whole !== null || !run) return whole;
+    const parts = text.split(' · '), out = parts.map((x) => tr(x) ?? x);
+    return out.some((x, i) => x !== parts[i]) ? out.join(' · ') : match(text, false);
+  }
+  function match(text, run) {
     for (const p of patterns) {
+      if (run && !p.parts) continue;
       const m = p.re.exec(text);
       if (!m) continue;
       const vals = {};
       p.names.forEach((name, i) => { vals[name] = m[i + 1]; });
       return fill(p.cs, vals);
     }
-    // "CPU 4% · load 1.2 · 16 cores": a run of parts, each swapped on its own
-    if (text.includes(' · ')) {
-      const parts = text.split(' · '), out = parts.map((x) => tr(x) ?? x);
-      if (out.some((x, i) => x !== parts[i])) return out.join(' · ');
-    }
     return null;
   }
   window.hubT = (text) => tr(text) ?? text;
+  window.hubT.has = (text) => tr(text) !== null;  // the layout check asks: does the word list know this line?
 
   const SKIP = 'script,style,textarea,input,code,pre,[contenteditable],[translate="no"]';
   const done = new WeakSet();
