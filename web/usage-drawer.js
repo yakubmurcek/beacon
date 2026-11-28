@@ -39,6 +39,7 @@ function resumeCommand(full) {
   if (full.agent === 'Codex') return `codex resume ${id}`;
   if (full.agent === 'OpenCode') return `opencode -s ${id}`;
   if (full.agent === 'Grok') return `grok --resume ${id}`;
+  if (full.agent === 'oh-my-pi') return `omp --resume ${id}`;
   return null;
 }
 function copyRow(cmd, note) {

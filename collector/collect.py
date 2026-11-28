@@ -120,7 +120,7 @@ def project_of(cwd):
             return '(projects root)'
         j = idx + 2 if parts[idx + 1].lower() in ('parked', 'archive') and idx + 2 < len(parts) else idx + 1
         name = worktree_repo('/'.join(parts[:j + 1]), parts[j], p.startswith('/'))
-    elif parts and parts[-1] in ('.claude', '.grok', '.codex', '.gemini'):
+    elif parts and parts[-1] in ('.claude', '.grok', '.codex', '.gemini', '.omp'):
         return 'agent config'
     elif p.lower() in (HOME.replace('\\', '/').lower(), '/root') or len(parts) <= 2:
         return '(home)'
@@ -902,6 +902,124 @@ def muse_call(machine, sid, ctx, t, oid, e):
 MUSE_META = ('runtime.session.metadata', 'session.opened.observed')
 
 
+# ---------------------------------------------------------------- oh-my-pi
+
+OMP = 'oh-my-pi'
+OMP_SESSION_RE = re.compile(r'_([0-9a-f][0-9a-f-]{7,})(?:\.jsonl)?$')
+# Its thinking levels on the hub's effort scale (off and auto say nothing about a call).
+OMP_EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+OMP_GLYPH_RE = re.compile('[\ue000-\uf8ff\U000f0000-\U0010fffd]')  # icon-font glyphs in its titles: boxes anywhere else
+
+
+def collect_omp(state, machine, root):
+    """oh-my-pi (omp), any model: <root>/<cwd>/<started>_<id>.jsonl; a subagent's log is <started>_<id>/<Name>.jsonl
+    beside it. Moving to another folder moves the log; ids don't depend on the path, so nothing counts twice."""
+    events = []
+    for path in glob.glob(os.path.join(root, '*', '**', '*.jsonl'), recursive=True):
+        session, is_sub = omp_log_session(root, path)
+        if not session:
+            continue
+        lines, new = read_new_lines(path, state)
+        if new is None:
+            continue
+        events += OmpLog(machine, session, is_sub, new['ctx'], state.names).read(lines)
+        state.pending[path] = new
+    return events
+
+
+def omp_log_session(root, path):
+    """(the session a log belongs to, is a subagent's log); (None, False) for a file that is no session log."""
+    rel = os.path.relpath(path, root).replace('\\', '/').split('/')
+    m = OMP_SESSION_RE.search(rel[1]) if len(rel) > 1 else None
+    return (m.group(1), len(rel) > 2) if m else (None, False)
+
+
+def omp_text(msg):
+    """A message's text: a string, or the text parts of a content list."""
+    c = msg.get('content')
+    if isinstance(c, str):
+        return c
+    return '\n'.join(x.get('text') or '' for x in c or [] if isinstance(x, dict) and x.get('type') == 'text')
+
+
+def omp_title(title):
+    return OMP_GLYPH_RE.sub('', title).strip() if isinstance(title, str) else ''
+
+
+def omp_typed(msg):
+    """Whether a user message came from a human (a subagent's brief is attributed to the agent)."""
+    return msg.get('role') == 'user' and msg.get('attribution') in (None, 'user')
+
+
+def omp_usage(u):
+    """Its usage block as the hub's token fields; input is already without the cached part."""
+    w = u.get('cacheWrite') or 0
+    w1h = min(w, (u.get('cttl') or {}).get('ephemeral1h') or 0) if isinstance(u.get('cttl'), dict) else 0
+    cost = (u.get('cost') or {}).get('total') if isinstance(u.get('cost'), dict) else None
+    return {'input': u.get('input') or 0, 'output': u.get('output') or 0, 'cache_read': u.get('cacheRead') or 0,
+            'cache_write_5m': w - w1h, 'cache_write_1h': w1h,
+            'cost_reported': cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None}
+
+
+class OmpLog:
+    """The new lines of one oh-my-pi log as events. A subagent's log adds calls only, under its parent session.
+    Besides the turns, omp logs its own side calls (titles, recaps, input predictions) as `model_usage`: calls too."""
+
+    def __init__(self, machine, session, is_sub, ctx, names):
+        self.machine, self.session, self.is_sub, self.ctx, self.names = machine, session, is_sub, ctx, names
+
+    def read(self, lines):
+        events = []
+        for o in lines:
+            typ = o.get('type')
+            if typ == 'session':  # the header: this log's own id, and where it runs
+                self.ctx['own'], self.ctx['cwd'] = o.get('id'), o.get('cwd') or self.ctx.get('cwd')
+            elif typ in ('title', 'title_change'):
+                self.name(o)
+            elif typ == 'thinking_level_change':
+                self.ctx['effort'] = o.get('thinkingLevel') if o.get('thinkingLevel') in OMP_EFFORTS else None
+            elif typ in ('message', 'model_usage'):
+                t = parse_ts(o.get('timestamp'))
+                e = self.line(t, typ, o) if t is not None and o.get('id') else None
+                if e:
+                    events.append(e)
+        return events
+
+    def name(self, o):
+        """Its own generated title, or the one he typed (which wins, whichever comes later)."""
+        title = omp_title(o.get('title'))
+        if self.is_sub or not title:
+            return
+        key = f'{OMP}:{self.session}'
+        source = 'ai' if o.get('source') == 'auto' else 'custom'
+        if source == 'custom' or self.names.get(key, {}).get('source') != 'custom':
+            self.names[key] = {'session': key, 'title': title[:120], 'source': source}
+
+    def line(self, t, typ, o):
+        own = self.ctx.get('own') or self.session  # event ids stay per log: entry ids repeat across logs
+        if typ == 'model_usage':
+            return self.call(t, f'omp:{own}:{o["id"]}', o, 0)
+        msg = o.get('message') or {}
+        if msg.get('role') == 'assistant':
+            tools = sum(1 for c in msg.get('content') or [] if isinstance(c, dict) and c.get('type') == 'toolCall')
+            return self.call(t, f'omp:{own}:{o["id"]}', msg, tools, self.ctx.get('effort'))
+        text = omp_text(msg).strip() if omp_typed(msg) and not self.is_sub else ''
+        if not text:
+            return None
+        return ev(self.machine, OMP, self.session, self.ctx, t, 'prompt', id=f'omp-u:{own}:{o["id"]}', text=clip(text))
+
+    def call(self, t, eid, rec, tools, effort=None):
+        """One model call: an assistant message, or a `model_usage` side call (same fields, one level up)."""
+        u = rec.get('usage')
+        if not isinstance(u, dict) or not rec.get('model'):
+            return None
+        e = ev(self.machine, OMP, self.session, self.ctx, t, 'call', id=eid, model=rec['model'],
+               subagent=int(self.is_sub), tools=tools, **omp_usage(u))
+        if effort:
+            e['effort'] = effort
+        return e
+
+
 # ---------------------------------------------------------------- main
 
 def sources():
@@ -914,6 +1032,7 @@ def sources():
         ('opencode', lambda s, m: collect_opencode(s, m, os.path.join(HOME, '.local', 'share', 'opencode', 'opencode.db'))),
         ('antigravity', lambda s, m: collect_antigravity(s, m, brains)),
         ('muse', lambda s, m: collect_muse(s, m, os.path.join(HOME, '.local', 'share', 'muse', 'sessions'))),
+        ('omp', lambda s, m: collect_omp(s, m, os.path.join(HOME, '.omp', 'agent', 'sessions'))),
     ]
 
 

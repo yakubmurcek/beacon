@@ -3,7 +3,7 @@
 Two halves, both for the hub's AI jobs page (http://beacon/ai):
 
 - sniff(words): reads the files a job's command runs (and the scripts those name) for the marks of a
-  model call: a headless agent CLI (`claude -p`, `opencode run`, `codex exec`, `hermes`), or a provider's
+  model call: a headless agent CLI (`claude -p`, `opencode run`, `codex exec`, `omp -p`, `hermes`), or a provider's
   API host (OpenRouter, DeepSeek, Anthropic's Messages API, MiniMax, ...). Returns what it found:
   {'tools': [...], 'providers': [...], 'models': [...], 'efforts': [...]}, or None for a job that calls none.
   A hint, not the truth: the hub measures the real model, effort and cost from the runs themselves.
@@ -34,6 +34,8 @@ TOOL_MARKS = (
                                r"""|(?:from|import)\s+claude_agent_sdk|(?:from\s+|require\()["']@anthropic-ai/claude-agent-sdk""")),
     ('OpenCode', re.compile(r"""\bopencode\s+run\b|["']opencode["']\s*,\s*["']run["']""")),
     ('Codex', re.compile(r"""\bcodex\s+exec\b|["']codex["']\s*,\s*["']exec["']""")),
+    ('oh-my-pi', re.compile(r"""(?<![`\w-])omp\b[^\n|;&`]{0,120}?\s(?:-p|--print)\b"""
+                            r"""|["']omp["']\s*,[^\n\]]{0,80}?["'](?:-p|--print)["']""")),
     ('Hermes', re.compile(r"""\bhermes\s+(?:chat|gateway|run)\b|hermes_cli|["']hermes["']\s*,\s*["'](?:chat|run)["']""")),
 )
 # A provider's model API called directly (no agent CLI in between).
@@ -246,6 +248,7 @@ AGENT_EXE = (
     ('Claude Code', re.compile(r'^claude(?:\.exe)?$'), re.compile(r'@anthropic-ai[/\\]claude-code')),
     ('OpenCode', re.compile(r'^opencode(?:\.exe)?$'), None),
     ('Codex', re.compile(r'^codex(?:\.exe)?$'), None),
+    ('oh-my-pi', re.compile(r'^omp(?:\.exe)?$'), re.compile(r'(?:^|[/\\])omp$')),  # its launcher is a bun script
 )
 
 
@@ -255,7 +258,7 @@ def agent_of(args):
         return None
     exe = re.split(r'[/\\]', words[0])[-1]
     for name, rx, node in AGENT_EXE:
-        if rx.match(exe) or (node and exe.startswith('node') and len(words) > 1 and node.search(words[1])):
+        if rx.match(exe) or (node and exe.startswith(('node', 'bun')) and len(words) > 1 and node.search(words[1])):
             return name
     return None
 

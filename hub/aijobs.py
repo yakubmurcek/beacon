@@ -441,7 +441,7 @@ class AIJobs:
             'days': [round(g['days'][d], 4) for d in days],
             'last': g['last'],
             'measured': measured,
-            'unmeasurable': not measured and bool(providers or set(tools) - {'Claude Code', 'OpenCode', 'Codex'}),
+            'unmeasurable': not measured and bool(providers or set(tools) - {'Claude Code', 'OpenCode', 'Codex', 'oh-my-pi'}),
             'sample': g['sample'],
         }
 
