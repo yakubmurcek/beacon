@@ -1,6 +1,7 @@
 {
   "about": "Beacon's checks in the quality kit's terms, so `qk report` can draw Beacon next to other repos. Canary names are the ones in canaries.json; tests/test_quality_checks.py keeps the two in step.",
   "checks": [
+    { "concern": "check-contract", "tool": "scripts/check (one command; CI runs the same)", "runs": "pre-push hook + CI" },
     { "concern": "types", "tool": "pyright (per-area ratchet) + tsc strict", "runs": "every push", "canaries": ["type error", "new module not strict"] },
     { "concern": "lint", "tool": "ruff + Biome + typescript-eslint", "runs": "every push", "canaries": ["undefined name", "JS lint finding"] },
     { "concern": "format", "tool": "Biome format (ts/ workspace)", "runs": "every push" },
