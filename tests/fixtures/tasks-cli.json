@@ -402,6 +402,11 @@
      "author": "Claude Code abc12345"
     },
     true
+   ],
+   [
+    "/api/tasks/7",
+    null,
+    true
    ]
   ],
   "stdout": "noted on #7\n",
