@@ -51,6 +51,16 @@ class PolicyTest(unittest.TestCase):
         f = agentrun.flags('repo', effort='high')
         self.assertEqual(f[f.index('--effort') + 1], 'high')
 
+    def test_no_agent_can_send_mail_or_invites_in_his_name(self):
+        for name in agentrun.POLICY:
+            for printed in (True, False):
+                f = agentrun.flags(name, printed=printed)
+                off = f[f.index('--disallowedTools') + 1].split(',')
+                for tool in ('mcp__claude_ai_Gmail__send_message', 'mcp__claude_ai_Gmail__reply',
+                             'mcp__claude_ai_Gmail__forward', 'mcp__claude_ai_Google_Calendar__create_event'):
+                    self.assertIn(tool, off, name)
+                self.assertNotIn('mcp__claude_ai_Gmail__create_draft', off)  # a draft is shown to him, never sent
+
     def test_answer_runs_are_capped_in_money_and_turns(self):
         f = agentrun.flags('answer')
         self.assertEqual(f[f.index('--max-turns') + 1], '80')

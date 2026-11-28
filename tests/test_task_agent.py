@@ -509,6 +509,36 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.sweep_orphans()  # its run is over: now the pickup really is an orphan
         self.assertEqual(self.tasks.get(tid)['status'], 'todo')
 
+    def test_a_worker_sweeps_its_own_dead_pickup_while_a_sibling_is_busy(self):
+        import fcntl
+        state = os.environ['TASK_AGENT_STATE']
+        mine = self.tasks.create({'title': 'mine', 'tags': ['claude'], 'status': 'doing'})
+        self.tasks.comment(mine['id'], f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd, '
+                           f'{self.agent.WORKER}).', 'task-agent')
+        theirs = self.tasks.create({'title': 'theirs', 'tags': ['claude'], 'status': 'doing'})
+        self.tasks.comment(theirs['id'], f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 5678abcd, '
+                           'task-agent-9).', 'task-agent')
+        other = state + '-9'
+        os.makedirs(other, exist_ok=True)
+        self.agent.SIBLINGS = state + '*'
+        with open(os.path.join(other, 'lock'), 'w') as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # worker 9 is mid-run
+            self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(mine['id'])['status'], 'todo')  # its own: no need to wait for the others
+        self.assertEqual(self.tasks.get(theirs['id'])['status'], 'doing')  # another worker's: never touched
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(theirs['id'])['status'], 'doing')  # still its owner's to sweep
+
+    def test_only_worker_zero_stops_leftover_jails(self):
+        stopped = []
+        self.agent.stop_leftover_jails = lambda: stopped.append(1)
+        self.agent.SHARD = (1, 3)
+        self.agent.main([])
+        self.assertEqual(stopped, [])
+        self.agent.SHARD = (0, 3)
+        self.agent.main([])
+        self.assertEqual(stopped, [1])
+
     def test_a_run_that_breaks_off_is_given_back_not_left_doing(self):
         t = self.hand('Fix login', 'pr')
         def gone(task):

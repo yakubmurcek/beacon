@@ -572,9 +572,12 @@ Loose ends, every run, quietly (a task note, no Telegram):
   whose preflight just failed (its machine off) steps aside for `TASK_AGENT_PREFLIGHT_WAIT` (15 min) so the queue goes
   on; answer-dispatcher treats every task the agent picked up as its own (`task-agent reply`); the default prompt says
   his commit-to-main and self-merge rules don't apply to an unattended run.
+- **Nothing sent in his name** (2026-11-28): every run `agentrun.flags` starts gets `--disallowedTools` with
+  `agentrun.NO_SENDING` (Gmail send/reply/forward, Calendar invites, mail CLIs, `gh issue comment/create`); drafts stay.
 - **Parallel workers** (2026-11-28): `TASK_AGENT_SHARD=i/n` makes an instance worker i of n (own state folder and
   unit); a task goes to worker `id % n`, a `TASK_AGENT_SERIAL` product (one Studio PC) always to worker 0, and only
-  worker 0 routes and does the chores. `TASK_AGENT_CONTROL` points every worker at one folder for `pause` and `stop`.
+  worker 0 routes, does the chores and stops leftover jails. `TASK_AGENT_CONTROL` points every worker at one folder
+  for `pause`, `stop` and the breaker's streak; each pickup names its worker, which sweeps its own dead ones.
 - **Tags:** the router never routes `auto` (an agent proposed it); `needs-spec` waits like `parked`.
 
 The list API carries each task's

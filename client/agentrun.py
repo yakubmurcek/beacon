@@ -64,12 +64,25 @@ def core_rules() -> str:
         return ''
 
 
+# Nothing goes out to people in his name from an agent run (Jakub, 2026-11-28: "make sure the agents dont send mail or
+# sth on my behalf"): the send/reply/forward/invite tools of his connected accounts and the mail CLIs are off for every
+# run this module starts. Drafts stay allowed: a draft is shown to him, never sent.
+NO_SENDING = (
+    'mcp__claude_ai_Gmail__send_message', 'mcp__claude_ai_Gmail__reply', 'mcp__claude_ai_Gmail__forward',
+    'mcp__claude_ai_Google_Calendar__create_event', 'mcp__claude_ai_Google_Calendar__update_event',
+    'mcp__claude_ai_Google_Calendar__delete_event', 'mcp__claude_ai_Google_Calendar__respond_to_event',
+    'Bash(mail:*)', 'Bash(mailx:*)', 'Bash(sendmail:*)', 'Bash(msmtp:*)', 'Bash(mutt:*)', 'Bash(swaks:*)',
+    'Bash(gh issue comment:*)', 'Bash(gh issue create:*)',
+)
+
+
 def flags(trigger: str, printed: bool = True, effort: str | None = None) -> list[str]:
     """The `claude` flags the policy gives this trigger (permission mode, settings, effort, rules, caps).
     `printed`: the run is `claude -p` (a live chat is not, and takes no budget). `effort`: a repo conf's own pin,
     else EFFORT."""
     p = POLICY[trigger]
-    out: list[str] = ['--permission-mode', p['mode'], '--effort', effort or EFFORT]
+    out: list[str] = ['--permission-mode', p['mode'], '--effort', effort or EFFORT,
+                      '--disallowedTools', ','.join(NO_SENDING)]
     if p['settings'] != 'user':
         out += ['--setting-sources', '' if p['settings'] == 'none' else p['settings'], '--strict-mcp-config']
     if p.get('chrome') is False:

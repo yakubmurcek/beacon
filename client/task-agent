@@ -182,6 +182,8 @@ TAPPED_ONLY = os.environ.get('TASK_AGENT_TAPPED') == '1'
 SHARD = tuple(int(x) for x in os.environ.get('TASK_AGENT_SHARD', '0/1').split('/', 1))
 # Where the pause and the kill switch live: the first worker's state folder, so one `pause` or `stop` holds them all.
 CONTROL = os.environ.get('TASK_AGENT_CONTROL', STATE)
+WORKER = os.path.basename(STATE.rstrip('/')) or 'task-agent'  # named in its pickups: its own lock tells if it's live
+OWN_PICKUP = re.compile(r', ([\w.-]+)\)')
 SERIAL = {x.strip() for x in os.environ.get('TASK_AGENT_SERIAL', '').split(',') if x.strip()}
 
 
@@ -597,6 +599,8 @@ you live. Work the way a senior engineer ships, in this order; no step is option
 
 - A note links a PR you (an earlier run) opened and he asked for changes: continue on that PR's
   branch (`gh pr checkout <url>`) and push to it, no second PR.
+- Never send, post, reply, submit or invite anything to another person in his name: no mail, message, comment,
+  form, application or calendar invite. Write it as a draft (a file in the repo or a mail draft) and ask (⏳).
 - His rules that let a session commit straight to `main`, merge its own PR or deploy do not apply to this
   unattended run: in every repo, this one included, you stop at an open PR.
 - Code: stop at an open PR, never merge. Note it on the task with
@@ -1058,7 +1062,7 @@ def start_run(task, sid, claimed, where, repo, conf):
         score(tid, title=task['title'])
     cli.call(f'/api/tasks/{tid}/sessions', {'session_id': f'Claude Code:{sid}'})
     context = origin(task, own={f'Claude Code:{sid}'})
-    note(tid, f'{PICKUP} on {MACHINE} (session {sid[:8]})'
+    note(tid, f'{PICKUP} on {MACHINE} (session {sid[:8]}, {WORKER})'
               + (', with what he said in the session it came from.' if context else '.'))
     proof = proof_dir(tid, claimed) if conf else None
     text = brief_prompt(task, where, conf, context, proof) if conf else prompt(task, where, repo, context)
@@ -1698,7 +1702,7 @@ def start_agent():
     with contextlib.suppress(FileNotFoundError):
         os.remove(os.path.join(CONTROL, 'stopped'))
     with contextlib.suppress(FileNotFoundError):
-        os.remove(os.path.join(STATE, 'streak'))
+        os.remove(os.path.join(CONTROL, 'streak'))
 
 
 def prague_day(at=None):
@@ -1802,7 +1806,7 @@ def money_stop():
 def outcome(task, ok, why=''):
     """The circuit breaker: FAILS_IN_A_ROW failed runs in a row (handed back short, or a fix the checker did not
     verify) stop the agent until his `start`. A run that could not start is neither."""
-    path = os.path.join(STATE, 'streak')
+    path = os.path.join(CONTROL, 'streak')
     try:
         with open(path) as f:
             fails = json.load(f)
@@ -2253,18 +2257,25 @@ def sweep_orphans():
     otherwise to him. Another instance on this box (task-agent-moves, its own state and lock) may be
     mid-run: while it is, nothing is swept (2026-11-28: it reset the main agent's live task 40-60 s
     after pickup, so every Flashletter run was logged as died although it opened PRs)."""
+    sweep_dead_pickups(own=True)  # its own pickups: the run lock it holds says none of them is live
     sibs = sibling_locks()
     if sibs is None:
         return
     with sibs:
-        sweep_dead_pickups()
+        sweep_dead_pickups(own=False)
 
 
-def sweep_dead_pickups():
+def sweep_dead_pickups(own=False):
+    """`own`: only pickups this worker named itself in (2026-11-28, parallel workers: waiting for every sibling to be
+    idle starved the sweep); else the unnamed ones (older pickups, a check's notes), only while all siblings are idle."""
     for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
         n = t.get('last_note') or {}
-        mid_check = n.get('text', '').startswith(('🔎', '🔁'))  # it died while its fix was being checked
-        if not allowed(t) or n.get('author') != ME or not (n.get('text', '').startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
+        text = n.get('text', '')
+        mid_check = text.startswith(('🔎', '🔁'))  # it died while its fix was being checked
+        if not allowed(t) or n.get('author') != ME or not (text.startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
+            continue
+        named = OWN_PICKUP.search(text.split('\n', 1)[0]) if not mid_check else None
+        if (not named or named.group(1) != WORKER) if own else bool(named):
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
@@ -2774,7 +2785,8 @@ def main(argv=None):
         print('task-agent: another run is going on this box', file=sys.stderr)
         return 0
     try:
-        step('leftover jails', stop_leftover_jails)
+        if SHARD[0] == 0 and not TAPPED_ONLY:  # jailed runs are worker 0's alone: another worker would kill its live one
+            step('leftover jails', stop_leftover_jails)
         step('orphan sweep', sweep_orphans)
         return run(a)
     finally:
