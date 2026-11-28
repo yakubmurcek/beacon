@@ -51,6 +51,7 @@ from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
 from settings import browser as browser_settings
 from settings import path as settings_path
+from steamhits import SteamHits
 from store import Store, parse_filter
 from studio import Studio
 from swr import SWR
@@ -175,6 +176,7 @@ class Handler(BaseHTTPRequestHandler):
     questions = None
     machines = None
     names = None
+    steamhits: 'SteamHits | None' = None
     logins: Logins  # set in main(); a test server without it answers its routes 404
     knowledge = None
     rules = None
@@ -815,6 +817,18 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_steamhits(self, path):
+        who, body = self.writer_body()
+        if not who:
+            return
+        try:
+            hits = self.steamhits
+            if hits is None:
+                return self.send_json(404, {'error': 'steam hits are not set up here'})
+            return self.send_json(200, hits.save(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
     def post_questions(self, path):
         who, body = self.writer_body(QUESTION_BODY_MAX)
         if not who:
@@ -1079,6 +1093,7 @@ GET_ROUTES = {
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
+    '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
@@ -1162,6 +1177,7 @@ POST_ROUTES = {
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
     '/api/names': ('names', Handler.post_names),
+    '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
     '/api/notify': ('notify', Handler.post_notify),
@@ -1272,6 +1288,7 @@ def main():
     Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops)
     Handler.machines = Machines(Handler.store)
     Handler.names = Names(Handler.store)
+    Handler.steamhits = SteamHits(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now)
     Handler.knowledge = Knowledge()
     Handler.rank = Rank(Handler.store)

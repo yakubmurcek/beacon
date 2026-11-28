@@ -791,6 +791,17 @@ seen through tailscaled's sockets). `scripts/tailnet_check.py` runs on the home 
 cleanup questions on /decisions (deduped by `source`). It never removes anything; each question carries the steps.
 
 
+## Steam hits: new Steam games with no Roblox copy yet (Labs `steam_hits`, task 2071)
+
+The studio's Roblox research found that the copies that won were simple Steam hits copied within 0-3 days, so
+`scripts/steam_hits.py` runs on the home server (timer `steam-hits`, every 6 hours, no model) and looks for them:
+Steam's top 100 by players now (public charts API), store details for each (cached a week), the games out at most
+60 days, and a Roblox search for each title. A game is open when it is indie (Steam genre Indie, not Massively
+Multiplayer) and no Roblox game sharing a word of its title has 1,000+ playing. It POSTs the list to
+`/api/steamhits` (`hub/steamhits.py`, TASKS_TOKEN) and pings once per newly open game through `telegram-alarm`
+(normal level, at most 3 a run). Ask Labs "new Steam hits for Roblox?" to see the list. Limits: the top 100 starts
+around 15-20K players, and a copy under another name is not matched. `--dry` prints without posting or pinging.
+
 ## Outdated copies: every machine's checkouts, files and tools (task 1886)
 
 A bug that traces back to one box running an old copy (a clone, a copied script, the agents' CLI, a tool) shows up
