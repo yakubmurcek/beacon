@@ -403,7 +403,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
 
     def test_a_note_while_his_step_is_open_says_to_move_the_step(self):
         # Task 2011: an agent got his pick in its chat and only noted it, so Decisions kept asking him.
-        body = '## Steps\n1. 👤 Jakub says: startup or larger firm.\n2. 🤖 Write the draft.\n3. 👤 Jakub sends it.\n'
+        body = '## Steps\n1. 👤 The owner says: startup or larger firm.\n2. 🤖 Write the draft.\n3. 👤 The owner sends it.\n'
         t = self.server.Handler.tasks.create({'title': 'Cover mail', 'project': 'personal', 'body': body})
         out = self.run_cli('note', str(t['id']), 'He picked the startup')
         self.assertIn("still waits on his step 1", out)
