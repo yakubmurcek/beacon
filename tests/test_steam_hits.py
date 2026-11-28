@@ -1,6 +1,9 @@
-"""Steam hits: which new Steam games count as open (no Roblox copy yet), which ping, and how the hub keeps them."""
+"""Steam hits: which new Steam games count as open (no Roblox copy yet), which ping, and how the hub keeps them.
+
+The Roblox cases are real ones from the 2026-11-28 runs (scripts/steam_hits_cases.json scores the live step)."""
 import datetime
 import importlib
+import json
 import os
 import sys
 import tempfile
@@ -17,81 +20,145 @@ Store = importlib.import_module('store').Store
 TODAY = datetime.date(2026, 11, 28)
 
 
-def info(name, released='2026-11-20', genres=('Indie', 'Simulation')):
-    return {'name': name, 'released': released, 'genres': list(genres), 'coop': False, 'price': '$9.99'}
+def info(name, released='2026-11-20', genres=('Indie', 'Simulation'), tags=(), reviews=100):
+    return {'name': name, 'released': released, 'genres': list(genres), 'coop': False, 'price': '$9.99',
+            'tags': list(tags), 'reviews': reviews}
 
 
 def rank(appid, ccu):
-    return {'appid': appid, 'concurrent_in_game': ccu, 'peak_in_game': ccu}
+    return {'appid': appid, 'ccu': ccu, 'peak': ccu}
 
 
-class Rules(unittest.TestCase):
+def rb(name, playing=0, visits=0, universe=None):
+    return {'name': name, 'playing': playing, 'visits': visits, 'universe': universe or name, 'place': 1}
+
+
+class Words(unittest.TestCase):
     def test_release_dates_in_both_store_orders(self):
         self.assertEqual(sh.released('Oct 28, 2026'), datetime.date(2026, 10, 28))
         self.assertEqual(sh.released('28 Oct, 2026'), datetime.date(2026, 10, 28))
         self.assertIsNone(sh.released('Coming soon'))
 
-    def test_subtitle_is_dropped_for_search_and_match(self):
+    def test_subtitle_is_dropped(self):
         self.assertEqual(sh.title('Probably Stolen - Cyberpunk Shopkeeper Sim'), 'Probably Stolen')
         self.assertEqual(sh.title('Melvor Idle 2: A RuneScape Adventure'), 'Melvor Idle 2')
-        hit = sh.closest('Probably Stolen - Cyberpunk Shopkeeper Sim',
-                         [{'name': 'Cyberpunk Sandbox', 'playing': 900}, {'name': 'Probably Stolen!', 'playing': 200}])
-        self.assertEqual(hit['name'], 'Probably Stolen!')
 
-    def test_one_generic_shared_word_is_not_a_copy(self):
-        self.assertIsNone(sh.closest('Melvor Idle 2: A RuneScape Adventure', [{'name': 'Idle Mafia Game', 'playing': 2400}]))
-        copies = [{'name': 'Moon Sweepers Obby', 'playing': 10}, {'name': 'Moon Sweepers!', 'playing': 900}]
-        hit = sh.closest('Moon Sweepers', copies)
-        self.assertEqual(hit['playing'], 900)  # the biggest qualifying copy, not the most words
+    def test_dotted_titles_and_generic_plurals(self):
+        self.assertEqual(sh.distinct('R.E.P.O.'), {'repo'})
+        self.assertEqual(sh.distinct('[🎲] Roll Your Heroes'), {'roll'})  # 'heroes' is generic after its plural cut
+        self.assertEqual(sh.distinct('Melvor Idle 2'), {'melvor'})
 
-    def test_a_title_with_no_usable_words_is_unknown_not_open(self):
-        searched = []
-        games = sh.build([rank(1, 50000)], {'1': info('R.E.P.O.')}, lambda n: searched.append(n) or [], TODAY)
-        self.assertEqual((games[0]['open'], games[0]['roblox_checked'], searched), (False, False, []))
 
-    def test_no_shared_word_is_no_match(self):
-        self.assertIsNone(sh.closest('No Asteroids', [{'name': 'Adopt Me!', 'playing': 200000}]))
+class Copies(unittest.TestCase):
+    def test_one_distinctive_title_word_is_a_copy_by_name(self):
+        found = sh.copies('Probably Stolen - Cyberpunk Shopkeeper Sim', [],
+                          {'Probably Stolen': [rb('⚠️ Might Be Stolen', 208, 46189), rb('Cyberpunk Sandbox', 900)]})
+        self.assertEqual([(f['name'], f['how']) for f in found], [('⚠️ Might Be Stolen', 'name')])
 
-    def test_open_needs_a_new_indie_hit_without_a_big_roblox_copy(self):
-        details = {'1': info('Small Hit'), '2': info('Copied Hit'), '3': info('Big Studio', genres=('Sports',)),
-                   '4': info('Old Hit', released='2026-01-01'), '5': info('Tiny', ), '6': info('Unsearched')}
-        roblox = {'Small Hit': [{'name': 'Small Hit Obby', 'playing': 40}],
-                  'Copied Hit': [{'name': 'Copied Hit!', 'playing': 5000}], 'Big Studio': [], 'Unsearched': None}
-        games = sh.build([rank(1, 50000), rank(2, 40000), rank(3, 90000), rank(4, 30000), rank(5, 100), rank(6, 20000)],
-                         details, lambda n: roblox.get(n, []), TODAY)
-        by = {g['name']: g for g in games}
-        self.assertEqual(sorted(by), ['Big Studio', 'Copied Hit', 'Small Hit', 'Unsearched'])
-        self.assertTrue(by['Small Hit']['open'])
-        self.assertFalse(by['Copied Hit']['open'])
-        self.assertFalse(by['Big Studio']['open'])      # not indie: never pings
-        self.assertFalse(by['Unsearched']['open'])      # Roblox search failed: unknown, not open
-        self.assertFalse(by['Unsearched']['roblox_checked'])
+    def test_generic_words_alone_are_not_a_copy(self):
+        self.assertEqual(sh.copies('Melvor Idle 2', [], {'Melvor Idle 2': [rb('Idle Mafia Game', 2400)]}), [])
+        heroes = {'Desktop Wallet Heroes': [rb('[🎲] Roll Your Heroes', 4558)]}
+        self.assertEqual(sh.copies('Desktop Wallet Heroes', [], heroes), [])
 
-    def test_each_open_game_pings_once_biggest_first_capped(self):
-        games = [{'appid': i, 'open': True, 'ccu': i * 1000} for i in range(1, 7)]
-        games.append({'appid': 99, 'open': False, 'ccu': 1})
-        first = sh.to_ping(games, [])
-        self.assertEqual([g['appid'] for g in first], [6, 5, 4])
-        self.assertEqual([g['appid'] for g in sh.to_ping(games, [6, 5, 4])], [3, 2, 1])
+    def test_a_renamed_copy_is_found_by_a_phrase(self):
+        found = sh.copies('Probably Stolen', ['Own a Pawn Shop'],
+                          {'Probably Stolen': [], 'Own a Pawn Shop': [rb('[❄️UPD] Own a Pawn Shop', 480, 2_100_000)]})
+        self.assertEqual(found[0]['how'], 'similar')
+        self.assertTrue(sh.served(found))  # by its visits
+
+    def test_one_shared_phrase_word_is_not_enough(self):
+        found = sh.copies('Probably Stolen', ['Station Shop Tycoon'],
+                          {'Probably Stolen': [], 'Station Shop Tycoon': [rb('🔥🚘Gas Station Simulator', 11, 68641858)]})
+        self.assertEqual(found, [])
+
+    def test_a_faded_copy_still_served_the_wave(self):
+        self.assertTrue(sh.served([rb('CLIMB', 30, 5_000_000)]))
+        self.assertFalse(sh.served([rb('Might Be Stolen', 208, 46189)]))
+        faded = [rb('Small Now', 200, 10), rb('Big Once', 30, 5_000_000)]
+        self.assertEqual(sh.biggest(faded)['name'], 'Big Once')
+
+
+class Games(unittest.TestCase):
+    def look(self, results):
+        return lambda name, phrases: results.get(name)
+
+    def test_open_needs_a_new_indie_hit_that_roblox_has_not_served(self):
+        cases = {'Small Hit': [], 'Copied Hit': [dict(rb('Copied Hit!', 5000), how='name')]}
+        g = {n: sh.game(rank(5_000_000, 50000), info(n), TODAY, 5_500_000, self.look(cases), []) for n in cases}
+        self.assertTrue(g['Small Hit']['open'])
+        self.assertFalse(g['Copied Hit']['open'])
+
+    def test_not_indie_blocked_unsearched_or_relaunched_is_never_open(self):
+        look = self.look({'Studio': [], 'Casino': [], 'Old': []})
+        studio = sh.game(rank(5_000_000, 90000), info('Studio', genres=('Sports',)), TODAY, 5_500_000, look, [])
+        casino = sh.game(rank(5_000_000, 9000), info('Casino', tags=('Gambling', 'Cards')), TODAY, 5_500_000, look, [])
+        unsearched = sh.game(rank(5_000_000, 9000), info('Unsearched'), TODAY, 5_500_000, look, [])
+        old = sh.game(rank(1_203_620, 37000), info('Old', released='2026-10-15', reviews=106423), TODAY, 5_500_000, look, [])
+        self.assertEqual([x['open'] for x in (studio, casino, unsearched, old)], [False] * 4)
+        self.assertEqual((casino['blocked'], unsearched['roblox_checked'], old['relaunch']), (['Gambling'], False, True))
+
+    def test_a_big_new_hit_with_an_old_store_page_is_still_new(self):
+        # A long wishlist: an old appid, but reviews that fit its days out.
+        self.assertFalse(sh.relaunch(2_861_080, {'reviews': 3000}, 20, 5_500_000))
+        self.assertFalse(sh.relaunch(4_348_910, {'reviews': 42637}, 31, 5_500_000))  # Probably Stolen: a new page
+
+    def test_too_old_or_too_small_is_not_kept(self):
+        look = self.look({'X': []})
+        self.assertIsNone(sh.game(rank(5_000_000, 50000), info('X', released='2026-01-01'), TODAY, 5_500_000, look, []))
+        self.assertIsNone(sh.game(rank(5_000_000, 100), info('X'), TODAY, 5_500_000, look, []))
 
     def test_details_skips_unreleased_and_non_games(self):
         self.assertIsNone(sh.details({'success': True, 'data': {'type': 'dlc', 'release_date': {'date': 'Nov 1, 2026'}}}))
         self.assertIsNone(sh.details({'success': True, 'data': {'type': 'game', 'release_date': {'coming_soon': True}}}))
-        data = {'type': 'game', 'name': 'X', 'release_date': {'date': 'Nov 1, 2026'},
+        data = {'type': 'game', 'name': 'X', 'release_date': {'date': 'Nov 1, 2026'}, 'recommendations': {'total': 7},
                 'genres': [{'description': 'Indie'}], 'categories': [{'description': 'Online Co-op'}]}
         d = sh.details({'success': True, 'data': data})
-        self.assertEqual((d['released'], d['coop'], d['genres']), ('2026-11-01', True, ['Indie']))
+        self.assertEqual((d['released'], d['coop'], d['genres'], d['reviews']), ('2026-11-01', True, ['Indie'], 7))
+
+    def test_store_pages(self):
+        self.assertEqual(sh.store_tags('<a class="app_tag" href="x">\n  Shop Keeper  </a><a class="app_tag">Cyberpunk</a>'),
+                         ['Shop Keeper', 'Cyberpunk'])
+        html = 'store.steampowered.com/app/5527800/No_Asteroids/ store.steampowered.com/app/4262460/ROB/ ' \
+               'store.steampowered.com/app/5527800/No_Asteroids/'
+        self.assertEqual(sh.new_release_ids(html), [5527800, 4262460])
+
+    def test_cases_file_lists_known_copies(self):
+        with open(sh.CASES, encoding='utf-8') as f:
+            cases = json.load(f)
+        self.assertGreaterEqual(len(cases), 10)
+        self.assertTrue(all(c['appid'] and c['copies'] for c in cases))
+
+
+class Pings(unittest.TestCase):
+    def test_each_open_game_pings_once_biggest_first_capped(self):
+        games = [{'appid': i, 'open': True, 'ccu': i * 1000} for i in range(1, 7)]
+        games.append({'appid': 99, 'open': False, 'ccu': 1})
+        self.assertEqual([g['appid'] for g in sh.to_ping(games, [])], [6, 5, 4])
+        self.assertEqual([g['appid'] for g in sh.to_ping(games, [6, 5, 4])], [3, 2, 1])
+
+    def test_each_ping_starts_with_its_game_so_beacon_keeps_them_apart(self):
+        topic = importlib.import_module('notify').topic
+        for a, b in (('A Game', 'B Game'), ('Hades', 'Hades!'), ('The Long Name Of A', 'The Long Name Of B')):
+            texts = [sh.ping_text({'name': n, 'ccu': 1, 'age_days': 1, 'roblox': None, 'url': 'u'}) for n in (a, b)]
+            with self.subTest(a=a, b=b):
+                self.assertNotEqual(topic(texts[0]), topic(texts[1]))
+
+    def test_the_ping_names_the_closest_roblox_game_and_says_check(self):
+        text = sh.ping_text({'name': 'No Asteroids', 'ccu': 17577, 'age_days': 4, 'url': 'u',
+                             'roblox': {'name': 'Destroy The Asteroid!', 'playing': 29, 'visits': 337153}})
+        self.assertIn('Destroy The Asteroid! (29 playing, 337,153 visits)', text)
+        self.assertIn('Check before building', text)
 
 
 class Fakes:
-    """Stand-ins for subprocess (the telegram-alarm call) and time, reporting to the test."""
+    """Stand-ins for subprocess (the telegram-alarm and Haiku calls) and time, reporting to the test."""
 
     def __init__(self, test):
         self.test = test
 
-    def run(self, cmd, check=False):
+    def run(self, cmd, **kw):
         self.test.sent.append(cmd[-1])
-        return type('R', (), {'returncode': self.test.alarm_rc})()
+        return type('R', (), {'returncode': self.test.alarm_rc, 'stdout': ''})()
 
     def sleep(self, _):
         pass
@@ -100,40 +167,36 @@ class Fakes:
         return 2_000_000_000.0
 
 
-class Ping(unittest.TestCase):
-    def test_each_ping_starts_with_its_game_so_beacon_keeps_them_apart(self):
-        topic = importlib.import_module('notify').topic
-        for a, b in (('A Game', 'B Game'), ('Hades', 'Hades!'), ('The Long Name Of A', 'The Long Name Of B')):
-            texts = [sh.ping_text({'name': n, 'ccu': 1, 'age_days': 1, 'roblox': None, 'url': 'u'}) for n in (a, b)]
-            with self.subTest(a=a, b=b):
-                self.assertNotEqual(topic(texts[0]), topic(texts[1]))
-
-
 class Run(unittest.TestCase):
     """main(): the store cache, the POST before any ping, and a failed ping tried again next run."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.state = os.path.join(self.tmp.name, 'state.json')
-        self.patch = {'STATE': self.state, 'fetch': self.fetch, 'post': self.post, 'secret': lambda n: 'tok',
+        self.patch = {'STATE': os.path.join(self.tmp.name, 'state.json'), 'fetch': self.fetch, 'page': self.page,
+                      'post': self.post, 'secret': lambda n: 'tok', 'ask_haiku': lambda p: {'phrases': ['Small Hit Obby']},
                       'subprocess': Fakes(self), 'time': Fakes(self)}
         self.saved = {k: getattr(sh, k) for k in self.patch}
         for k, v in self.patch.items():
             setattr(sh, k, v)
-        self.posted, self.sent, self.alarm_rc, self.store_answers = [], [], 0, {}
+        self.posted, self.sent, self.alarm_rc, self.store_answer = [], [], 0, None
 
     def tearDown(self):
         for k, v in self.saved.items():
             setattr(sh, k, v)
         self.tmp.cleanup()
 
+    def page(self, url):
+        return '<a class="app_tag">Simulation</a>'
+
     def fetch(self, url):
         if 'GetGamesByConcurrentPlayers' in url:
-            return {'response': {'ranks': [rank(1, 50000)]}}
+            return {'response': {'ranks': [{'appid': 1, 'concurrent_in_game': 50000}]}}
         if 'appdetails' in url:
-            return self.store_answers.get('1', {'1': {'success': True, 'data': {
+            if self.store_answer is not None:
+                return self.store_answer
+            return {'1': {'success': True, 'data': {
                 'type': 'game', 'name': 'Small Hit', 'release_date': {'date': datetime.date.today().strftime('%b %d, %Y')},
-                'genres': [{'description': 'Indie'}]}}})
+                'genres': [{'description': 'Indie'}]}}}
         return {'searchResults': []}
 
     def post(self, path, body, token):
@@ -147,10 +210,11 @@ class Run(unittest.TestCase):
         sh.main()
         sh.main()
         self.assertEqual(len(self.sent), 2)  # failed once, sent once, then quiet
-        self.assertTrue(self.posted[-1]['games'][0]['open'])
+        g = self.posted[-1]['games'][0]
+        self.assertEqual((g['open'], g['phrases'], g['tags']), (True, ['Small Hit Obby'], ['Simulation']))
 
     def test_an_empty_store_answer_is_not_cached(self):
-        self.store_answers['1'] = {'1': None}
+        self.store_answer = {'1': None}
         sh.main()
         self.assertEqual(sh.load_state()['details'], {})
         self.assertEqual(self.posted[-1]['games'], [])
@@ -175,13 +239,17 @@ class Hub(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 self.hits.save(body)
 
-    def test_labs_list_shows_indie_open_first(self):
+    def test_labs_list_shows_indie_open_first_and_says_why_not(self):
         g = {'ccu': 1000, 'age_days': 3, 'roblox': None, 'indie': True}
-        self.hits.save({'games': [dict(g, name='Served', ccu=9000, open=False), dict(g, name='Gap', open=True),
+        self.hits.save({'games': [dict(g, name='Served', ccu=9000, open=False,
+                                       roblox={'name': 'Copy', 'playing': 5000, 'visits': 10, 'how': 'name'}),
+                                  dict(g, name='Gap', open=True), dict(g, name='Old', open=False, relaunch=True),
                                   dict(g, name='Studio', indie=False, open=False)]})
         v = self.hits.items()
-        self.assertEqual([i['title'] for i in v['items']], ['Gap', 'Served'])
+        self.assertEqual([i['title'] for i in v['items']], ['Gap', 'Served', 'Old'])
         self.assertEqual((v['items'][0]['tone'], v['open']), ('good', 1))
+        self.assertIn('Roblox copy: Copy (5,000 playing, 10 visits)', v['items'][1]['sub'])
+        self.assertIn('early-access game reaching 1.0', v['items'][2]['sub'])
 
     def test_a_game_missing_fields_still_lists(self):
         self.hits.save({'games': [{'indie': True, 'open': True, 'roblox': {'name': 'X'}}]})
