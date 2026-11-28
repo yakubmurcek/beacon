@@ -74,6 +74,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 import zoneinfo
 
@@ -2519,10 +2520,18 @@ def automerge():
             continue
         path, log, today = merged_today(rules)
         env = env or gh_env()
+        keys = deploy_keys() if rules.get('deploy') else {}
+        if rules.get('deploy'):  # first: a bad deploy is rolled back even while merges are stopped
+            watch_deploys(rules, log, keys)
+            save_log(path, log)
         if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
             save_log(path, log)
             continue
         if len(today) >= rules.get('per_day', 3) or not merge_hours(rules):
+            continue
+        held = guard_held(rules, log, keys) if rules.get('deploy') else ''
+        if held:
+            print(f"task-agent: auto-merge {rules['repo']} held: {held}", file=sys.stderr)
             continue
         merge_round(rules, env, path, log, today)
 
@@ -2543,15 +2552,191 @@ def merge_round(rules, env, path, log, today):
         today.append({'url': pr['url'], 'at': NOW()})
         log[rules['repo']] = today
         log.setdefault('_titles', {})[pr['title']] = NOW()
-        save_log(path, log)  # before anything else can fail: the day cap and the breaker need it
+        if rules.get('deploy'):
+            log.setdefault('_watch', []).append({'repo': rules['repo'], 'url': pr['url'], 'title': pr['title'],
+                                                 'sha': merge_sha(pr, env), 'at': NOW()})
+        save_log(path, log)  # before anything else can fail: the day cap, the breaker and the watch need it
         print(f"task-agent: auto-merged {pr['url']}", file=sys.stderr)
         step('auto-merge task', merged_bookkeeping, pr, task)
+        if rules.get('deploy'):
+            break  # one deploy watched at a time: the next merge waits for this one's verdict
 
 
 def save_log(path, log):
     os.makedirs(STATE, exist_ok=True)
     with open(path, 'w') as f:
         json.dump(log, f)
+
+
+# ------------------------------------------------------------------ after an auto-merge goes live (task 2073)
+# The research behind the autonomy line (ai-brain agent-playbook/automerge-*.md) named the missing guard: nothing
+# rolled a bad deploy back by itself. A repo's automerge.json `deploy` block turns it on: after each auto-merged PR's
+# production deploy, its Sentry error count is compared with the hour before; a jump of `ratio` (3x) or more calls
+# Vercel's instant rollback, stops auto-merge (`_stopped`, the same breaker a revert trips) and alarms. A Vercel
+# rollback turns off auto-assignment of production, so later merges would silently not go live: `_deploy_alarm`
+# keeps `sync-prs` failing (its unit on /machines, its OnFailure alarm) until he promotes a deployment and clears it.
+VERCEL_API = os.environ.get('TASK_AGENT_VERCEL_API', 'https://api.vercel.com')
+SENTRY_API = os.environ.get('TASK_AGENT_SENTRY_API', 'https://sentry.io')
+WATCH_FIRST = 5 * 60  # the earliest verdict after the deploy is ready; a jump this early already rolls back
+NOT_LIVE = 45 * 60  # merged this long ago and no production deploy of its commit: production is not following main
+UNCHECKED = 90 * 60  # merged this long ago and still no verdict (an API down, a key gone): nobody guarded it
+DEPLOY_KEYS = {'vercel': 'VERCEL_TOKEN', 'sentry': 'SENTRY_AUTH_TOKEN'}
+
+
+def secret(name):
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        r = subprocess.run(['secrets', 'get', name], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return r.stdout.strip() if r.returncode == 0 else ''  # a missing key prints its error, never a token
+
+
+def deploy_keys():
+    return {k: secret(name) for k, name in DEPLOY_KEYS.items()}
+
+
+def guard_held(rules, log, keys):
+    """Why no merge may happen now because of the post-deploy check ('' = it may): a key missing (no guard, no
+    merge), or an earlier merge's deploy still being watched."""
+    missing = [DEPLOY_KEYS[k] for k in DEPLOY_KEYS if not keys.get(k)]
+    if missing:
+        return f"no {' or '.join(missing)} for the post-deploy check"
+    if any(w['repo'] == rules['repo'] and not w.get('state') for w in log.get('_watch') or []):
+        return 'the last merge\'s deploy is still watched'
+    return ''
+
+
+def http_json(method, url, token, timeout=30):
+    req = urllib.request.Request(url, method=method, headers={'Authorization': f'Bearer {token}',
+                                                              'Accept': 'application/json'})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # an HTTP error raises: never read as "no errors"
+        body = r.read()
+    return json.loads(body) if body else None
+
+
+def merge_sha(pr, env):
+    try:
+        got = gh_json(['pr', 'view', pr['url'], '--json', 'mergeCommit'], env) or {}
+    except (RuntimeError, ValueError):
+        return None  # no sha: the watch can never find its deploy and alarms as not live
+    return (got.get('mergeCommit') or {}).get('oid')
+
+
+def vercel_team(d):
+    return f"&teamId={urllib.parse.quote(d['vercel_team'])}" if d.get('vercel_team') else ''
+
+
+def production_deploys(d, token):
+    """The project's latest production deployments, newest first (GET /v7/deployments)."""
+    q = f"projectId={urllib.parse.quote(d['vercel_project'])}&target=production&limit=20" + vercel_team(d)
+    got = http_json('GET', f'{VERCEL_API}/v7/deployments?{q}', token) or {}
+    return sorted(got.get('deployments') or [], key=lambda x: x.get('created') or 0, reverse=True)
+
+
+def error_count(d, token, start, end):
+    """Events Sentry received for the project in [start, end) (seconds; the project stats endpoint, 10 s buckets)."""
+    org, proj = urllib.parse.quote(d['sentry_org']), urllib.parse.quote(d['sentry_project'])
+    q = f'stat=received&resolution=10s&since={int(start)}&until={int(end)}'
+    rows = http_json('GET', f'{SENTRY_API}/api/0/projects/{org}/{proj}/stats/?{q}', token)
+    if not isinstance(rows, list):
+        raise RuntimeError(f'Sentry stats: unexpected answer {str(rows)[:80]}')
+    return sum(int(c) for _, c in rows)
+
+
+def jumped(after, after_sec, before, d):
+    """A jump: at least `min_errors` since the deploy, at a rate `ratio` times the hour before's (a quiet hour
+    counts as one error, so a handful of errors on a low-traffic app is not an infinite jump)."""
+    if after < d.get('min_errors', 5) or after_sec <= 0:
+        return False
+    return after / after_sec >= d.get('ratio', 3) * max(before, 1) / 3600
+
+
+def rollback(d, token, deploys, mine, why):
+    """Vercel instant rollback to the production deployment just before this one (all a Hobby plan allows), only
+    while this one is still the newest: rolling back past a later deploy would undo someone else's change."""
+    ready = [x for x in deploys if x.get('readyState') == 'READY']
+    if not ready or ready[0]['uid'] != mine['uid']:
+        return 'not rolled back: a newer deploy is live, check by hand'
+    prev = ready[1] if len(ready) > 1 else None
+    if not prev:
+        return 'not rolled back: no earlier production deployment'
+    q = f"description={urllib.parse.quote(why[:200])}" + vercel_team(d)
+    proj = urllib.parse.quote(d['vercel_project'])
+    try:
+        http_json('POST', f"{VERCEL_API}/v1/projects/{proj}/rollback/{prev['uid']}?{q}", token)
+    except (OSError, ValueError) as e:
+        return f'ROLLBACK FAILED ({str(e)[:80]}): roll back by hand'
+    return f"rolled back to {prev['uid']}"
+
+
+def deploy_alarm(rules, log, text):
+    """Stop auto-merge, alarm once, and keep the PR sync failing on /machines until he clears it."""
+    log['_stopped'] = log.get('_stopped') or f'{time.strftime("%Y-%m-%d %H:%M")}: {text}'
+    log['_deploy_alarm'] = f'{time.strftime("%Y-%m-%d %H:%M")}: {text}'
+    name = rules['repo'].rsplit('/', 1)[-1]
+    send(['--key', f"deploy-alarm-{rules['repo']}", f'⛔ {name}: {text}. Auto-merge zastaven. Po rollbacku Vercel '
+          'nepouští nové merge živě, dokud nedáš Promote (vercel promote) a nesmažeš _stopped a _deploy_alarm '
+          'v automerged.json.'])
+
+
+def watch_deploys(rules, log, keys):
+    """Every auto-merged PR of this repo still without a verdict: its production deploy found by commit, then after
+    WATCH_FIRST its errors since it went live against the hour before, until `window_min` (15) minutes are judged."""
+    d = rules['deploy']
+    window = d.get('window_min', 15) * 60
+    for w in log.get('_watch') or []:
+        if w['repo'] != rules['repo'] or w.get('state'):
+            continue
+        try:
+            watch_one(rules, log, keys, d, window, w)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as e:  # fail safe: no rollback on a guess
+            print(f"task-agent: post-deploy check of {w['url']} skipped: {str(e)[:200]}", file=sys.stderr)
+        if not w.get('state') and NOW() - w['at'] > UNCHECKED:
+            w['state'] = 'unchecked'
+            deploy_alarm(rules, log, f"„{w['title']}“ se nedalo zkontrolovat po nasazení (Vercel/Sentry nedostupné)")
+
+
+def watch_one(rules, log, keys, d, window, w):
+    if not keys.get('vercel') or not keys.get('sentry'):
+        return  # no verdict: UNCHECKED alarms
+    deploys = production_deploys(d, keys['vercel'])
+    mine = next((x for x in deploys if w.get('sha') and (x.get('meta') or {}).get('githubCommitSha') == w['sha']), None)
+    if not mine:
+        if NOW() - w['at'] > NOT_LIVE:
+            w['state'] = 'not live'
+            deploy_alarm(rules, log, f"„{w['title']}“ se do {NOT_LIVE // 60} min nenasadil na produkci")
+        return
+    if mine.get('readyState') in ('ERROR', 'CANCELED'):
+        w['state'] = 'build failed'  # production kept the deploy before it; the PR's revert is his call
+        print(f"task-agent: {w['url']}: its production build failed, production unchanged", file=sys.stderr)
+        return
+    if mine.get('readyState') != 'READY' or not mine.get('ready'):
+        return
+    ready = mine['ready'] / 1000
+    if NOW() - ready < WATCH_FIRST:
+        return
+    end = min(NOW(), ready + window)
+    after = error_count(d, keys['sentry'], ready, end)
+    before = error_count(d, keys['sentry'], ready - 3600, ready)
+    w.update(deploy=mine['uid'], errors_after=after, errors_before=before, judged_sec=round(end - ready))
+    if jumped(after, end - ready, before, d):
+        why = f"{after} chyb za {round((end - ready) / 60)} min po „{w['title']}“, předtím {before} za hodinu"
+        w['state'] = 'rolled back'
+        w['rollback'] = rollback(d, keys['vercel'], deploys, mine, f"task-agent: error jump after {w['url']}")
+        deploy_alarm(rules, log, f"{why}; {w['rollback']}")
+    elif end >= ready + window:
+        w['state'] = 'ok'
+
+
+def deploy_alarms():
+    """The open deploy alarm, if any: `sync-prs` exits failing with it, so /machines and the unit alarm show it."""
+    try:
+        with open(os.path.join(STATE, 'automerged.json')) as f:
+            return json.load(f).get('_deploy_alarm') or ''
+    except (OSError, ValueError, AttributeError):
+        return ''
 
 
 def pr_state(url, env):
@@ -2791,6 +2976,10 @@ def main(argv=None):
         if not stopped():  # the kill switch stops merges too; the PR check below still runs
             step('auto-merge', automerge)
         sync_prs(force=True)
+        alarm = deploy_alarms()
+        if alarm:
+            print(f'task-agent: error: auto-merge stopped after a deploy: {alarm}', file=sys.stderr)
+            return 1
         return 0
     if argv[:1] == ['scorecard']:
         return show_scorecard(argv[1:])

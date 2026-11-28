@@ -622,6 +622,18 @@ Loose ends, every run, quietly (a task note, no Telegram):
   review passes (once per head); merged with `--match-head-commit`, a rollback comment first. Weekdays in `hours` only,
   at most `per_day`; a later `Revert "<title>` on the base stops it for good and alarms once; the kill switch stops it.
   The rules file itself sits under a denied path, so changing it always needs his merge.
+- **After an auto-merge goes live** (task 2073, 2026-11-28): a `deploy` block in automerge.json (`vercel_project`,
+  optional `vercel_team`, `sentry_org`, `sentry_project`, `window_min` 15, `ratio` 3, `min_errors` 5) turns on the
+  post-deploy check. Merges then need `VERCEL_TOKEN` and `SENTRY_AUTH_TOKEN` (`secrets`; scope project:read) and
+  wait for the previous merge's verdict. Each `sync-prs` pass finds the merge commit's production deployment
+  (`GET /v7/deployments`, `meta.githubCommitSha`), and from 5 minutes after it is ready compares the Sentry events
+  since then (project stats endpoint) with the hour before. At least `min_errors` at `ratio` times the earlier rate
+  (a quiet hour counts as one error) calls Vercel's instant rollback to the deployment just before it (only while it is
+  still the newest one), stops auto-merge (`_stopped`) and alarms once. The same happens when no deploy shows up
+  within 45 minutes or no verdict is possible within 90 (an API down). No guess ever rolls back. A rollback turns
+  off production auto-assign, so `_deploy_alarm` keeps `task-agent sync-prs` failing (its unit is red on `/machines`,
+  its OnFailure alarm fires) until he runs `vercel promote` and removes `_stopped` and `_deploy_alarm` from
+  `automerged.json`.
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
   holds `progress.md`, one line per run (date, task, how it ended, its phone line), and `lessons.md`, the runs' own
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the

@@ -2342,3 +2342,143 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.agent.automerge()
         self.assertEqual((self.merged, len(self.gates)), ([], 1))
+
+
+class PostDeployCheckTest(AutoMergeTest):
+    """After an auto-merge goes live (task 2073): a Sentry error jump rolls Vercel back, stops merges and alarms.
+    Vercel and Sentry are fakes: no network."""
+
+    RULES: ClassVar[dict] = dict(AutoMergeTest.RULES, deploy={
+        'vercel_project': 'app', 'sentry_org': 'o', 'sentry_project': 'app', 'window_min': 15, 'ratio': 3, 'min_errors': 5})
+
+    def setUp(self):
+        super().setUp()
+        self.agent.deploy_keys = lambda: {'vercel': 'v', 'sentry': 's'}
+        real = self.agent.gh_json
+        def gh_json(args, env):
+            if args[:2] == ['pr', 'view'] and 'mergeCommit' in args:
+                return {'mergeCommit': {'oid': 'merge' + args[2].rsplit('/', 1)[-1]}}
+            return real(args, env)
+        self.agent.gh_json = gh_json
+        self.deploys = [{'uid': 'dpl_old', 'readyState': 'READY', 'ready': 1000, 'created': 900,
+                         'meta': {'githubCommitSha': 'old'}}]
+        self.errors = lambda start, end: 0  # Sentry: errors in [start, end)
+        self.calls = []
+        def http(method, url, token, timeout=30):
+            self.calls.append((method, url))
+            if '/v7/deployments' in url:
+                return {'deployments': self.deploys}
+            if '/stats/' in url:
+                q = dict(x.split('=') for x in url.split('?', 1)[1].split('&'))
+                n = self.errors(int(q['since']), int(q['until']))
+                if isinstance(n, Exception):
+                    raise n
+                return [[int(q['since']), n]]
+            if '/rollback/' in url:
+                return None
+            raise AssertionError(url)
+        self.agent.http_json = http
+
+    def go_live(self, at):
+        """PR 1's merge commit as the newest production deployment, ready at `at` (seconds)."""
+        self.deploys.insert(0, {'uid': 'dpl_new', 'readyState': 'READY', 'ready': at * 1000, 'created': at * 1000,
+                                'meta': {'githubCommitSha': 'merge1'}})
+
+    def later(self, sec):
+        now = self.agent.NOW()
+        self.agent.NOW = lambda: now + sec
+
+    def log(self):
+        with open(os.path.join(self.dir.name, 'automerged.json')) as f:
+            return json.load(f)
+
+    def rollbacks(self):
+        return [u for m, u in self.calls if m == 'POST']
+
+    def test_an_error_jump_rolls_back_stops_merges_and_alarms(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        live = self.agent.NOW() + 120
+        self.go_live(live)
+        self.errors = lambda s, e: 40 if s >= live else 2  # 40 in the minutes after vs 2 in the hour before
+        self.later(8 * 60)
+        self.prs = [self.pr(2, 'fix: b')]
+        self.agent.automerge()
+        self.assertEqual(len(self.rollbacks()), 1)
+        self.assertIn('/v1/projects/app/rollback/dpl_old', self.rollbacks()[0])
+        log = self.log()
+        self.assertEqual(log['_watch'][0]['state'], 'rolled back')
+        self.assertTrue(log['_stopped'] and log['_deploy_alarm'])
+        self.assertIn('Promote', self.sent[-1][-1])
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])  # PR 2 never merges
+        self.assertEqual(len(self.rollbacks()), 1)
+        self.assertTrue(self.agent.deploy_alarms())  # sync-prs fails: /machines shows it
+
+    def test_no_jump_ends_the_watch_quietly_and_merges_go_on(self):
+        self.prs = [self.pr(1, 'fix: a'), self.pr(2, 'fix: b')]
+        self.agent.automerge()
+        self.assertEqual(len(self.merged), 1)  # the second waits for the first one's verdict
+        live = self.agent.NOW() + 60
+        self.go_live(live)
+        self.errors = lambda s, e: 3 if s >= live else 12  # a steady trickle
+        self.later(17 * 60)
+        self.agent.automerge()
+        self.assertEqual(self.log()['_watch'][0]['state'], 'ok')
+        self.assertEqual((self.rollbacks(), self.sent), ([], []))
+        self.assertEqual(len(self.merged), 2)
+        self.assertEqual(self.agent.deploy_alarms(), '')
+
+    def test_a_few_errors_after_a_quiet_hour_is_not_a_jump(self):
+        d = self.RULES['deploy']
+        self.assertFalse(self.agent.jumped(4, 900, 0, d))  # below min_errors
+        self.assertTrue(self.agent.jumped(5, 900, 0, d))
+        self.assertTrue(self.agent.jumped(30, 900, 40, d))  # 2 a min vs 0.67 a min: exactly 3x is a jump
+        self.assertFalse(self.agent.jumped(30, 900, 41, d))  # just under it is not
+
+    def test_an_api_error_never_rolls_back_but_alarms_when_nobody_could_check(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.go_live(self.agent.NOW() + 60)
+        self.errors = lambda s, e: OSError('Sentry 503')
+        self.later(10 * 60)
+        self.agent.automerge()
+        self.assertEqual((self.rollbacks(), self.sent), ([], []))
+        self.later(90 * 60)
+        self.agent.automerge()
+        self.assertEqual(self.rollbacks(), [])
+        self.assertEqual(self.log()['_watch'][0]['state'], 'unchecked')
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_merge_that_never_goes_live_alarms(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.later(50 * 60)
+        self.agent.automerge()
+        self.assertEqual(self.log()['_watch'][0]['state'], 'not live')
+        self.assertIn('nenasadil', self.sent[-1][-1])
+
+    def test_no_keys_no_merge(self):
+        self.agent.deploy_keys = lambda: {'vercel': '', 'sentry': 's'}
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), ([], []))
+
+    def test_never_rolls_back_past_a_newer_deploy(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        live = self.agent.NOW() + 60
+        self.go_live(live)
+        self.deploys.insert(0, {'uid': 'dpl_his', 'readyState': 'READY', 'ready': (live + 60) * 1000,
+                                'created': (live + 60) * 1000, 'meta': {'githubCommitSha': 'his'}})
+        self.errors = lambda s, e: 50 if s >= live else 0
+        self.later(8 * 60)
+        self.agent.automerge()
+        self.assertEqual(self.rollbacks(), [])
+        self.assertIn('newer deploy', self.log()['_watch'][0]['rollback'])
+        self.assertTrue(self.log()['_stopped'])
+
+
+for _name in list(vars(AutoMergeTest)):  # the inherited setUp only: the merge rules' own tests run once, above
+    if _name.startswith('test') and _name not in PostDeployCheckTest.__dict__:
+        setattr(PostDeployCheckTest, _name, None)
