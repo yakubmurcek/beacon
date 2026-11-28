@@ -572,6 +572,9 @@ Loose ends, every run, quietly (a task note, no Telegram):
   whose preflight just failed (its machine off) steps aside for `TASK_AGENT_PREFLIGHT_WAIT` (15 min) so the queue goes
   on; answer-dispatcher treats every task the agent picked up as its own (`task-agent reply`); the default prompt says
   his commit-to-main and self-merge rules don't apply to an unattended run.
+- **Parallel workers** (2026-11-28): `TASK_AGENT_SHARD=i/n` makes an instance worker i of n (own state folder and
+  unit); a task goes to worker `id % n`, a `TASK_AGENT_SERIAL` product (one Studio PC) always to worker 0, and only
+  worker 0 routes and does the chores. `TASK_AGENT_CONTROL` points every worker at one folder for `pause` and `stop`.
 - **Tags:** the router never routes `auto` (an agent proposed it); `needs-spec` waits like `parked`.
 
 The list API carries each task's

@@ -259,6 +259,27 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.assertFalse(os.path.exists(self.seen + '.route'))  # no router call
 
+    def test_parallel_workers_split_the_queue_and_a_serial_product_stays_on_one(self):
+        made = [self.tasks.create({'title': f'task {i}', 'tags': ['claude'], 'project': 'site'}) for i in range(4)]
+        game = self.tasks.create({'title': 'game bug', 'tags': ['claude'], 'project': 'game'})
+        self.agent.SERIAL = {'game'}
+        shares = []
+        for i in range(2):
+            self.agent.SHARD = (i, 2)
+            shares.append({t['id'] for t in self.agent.queue()})
+        self.assertFalse(shares[0] & shares[1])
+        self.assertEqual(shares[0] | shares[1], {t['id'] for t in [*made, game]})
+        self.assertIn(game['id'], shares[0])
+        routed = []
+        self.agent.route = lambda *a, **k: routed.append(1)
+        self.agent.SHARD = (1, 2)
+        self.agent.chores()  # worker 1 never routes
+        self.assertEqual(routed, [])
+        self.agent.CONTROL = os.path.join(self.dir.name, 'first')  # one pause holds every worker
+        self.agent.pause('pause')
+        self.assertTrue(self.agent.paused())
+        self.assertFalse(os.path.exists(os.path.join(self.agent.STATE, 'paused')))
+
     def test_a_product_whose_preflight_just_failed_steps_aside_for_the_rest(self):
         self.tasks.create({'title': 'game bug', 'tags': ['claude'], 'project': 'game', 'priority': 1})
         self.tasks.create({'title': 'site fix', 'tags': ['claude'], 'project': 'site', 'priority': 3})

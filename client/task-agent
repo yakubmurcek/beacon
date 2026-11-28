@@ -176,6 +176,19 @@ TAPPED = re.compile(r'^Beacon move: \S+$', re.M)
 # TASK_AGENT_TAPPED=1: an instance that works only those (task-agent-moves on the home server, its own state and lock),
 # so a tap never waits behind, or depends on, the scoped game agent.
 TAPPED_ONLY = os.environ.get('TASK_AGENT_TAPPED') == '1'
+# Parallel workers (2026-11-28, his "do all of them, now"): TASK_AGENT_SHARD=i/n makes this instance worker i of n,
+# each with its own state folder and unit. A task goes to worker id % n; a SERIAL product (one Studio PC, one dev copy)
+# always to worker 0, so two runs never share its machine. Only worker 0 routes and does the chores.
+SHARD = tuple(int(x) for x in os.environ.get('TASK_AGENT_SHARD', '0/1').split('/', 1))
+# Where the pause and the kill switch live: the first worker's state folder, so one `pause` or `stop` holds them all.
+CONTROL = os.environ.get('TASK_AGENT_CONTROL', STATE)
+SERIAL = {x.strip() for x in os.environ.get('TASK_AGENT_SERIAL', '').split(',') if x.strip()}
+
+
+def my_share(t):
+    """This worker's task (always true with one worker)."""
+    i, n = SHARD
+    return n <= 1 or (i == 0 if t['project'] in SERIAL else t['id'] % n == i)
 # The systemd service this instance runs as: the usage brake freezes it by that name.
 SELF_UNIT = os.environ.get('TASK_AGENT_UNIT') or ('task-agent-moves' if TAPPED_ONLY else 'task-agent')
 
@@ -187,7 +200,7 @@ def tapped(t):
 def queue():
     tasks = cli.call('/api/tasks?status=todo&limit=2000', auth=False)['tasks']
     today = time.strftime('%Y-%m-%d')
-    ready = [t for t in tasks if TAG in t['tags'] and allowed(t) and not any(w in t['tags'] for w in WAITS)
+    ready = [t for t in tasks if TAG in t['tags'] and allowed(t) and my_share(t) and not any(w in t['tags'] for w in WAITS)
              and not any(d > today for d in NOT_BEFORE.findall(t.get('body') or ''))]
     return sorted(ready, key=lambda t: (not tapped(t), t.get('priority') or 5, (t.get('due') or '9999')[:16], t['created_at']))
 
@@ -1667,7 +1680,7 @@ CRITERIA_HEAD = re.compile(r'^#{1,4}\s*(hotovo když|done when)\b.*$', re.I | re
 def stopped():
     """The kill switch (his `stop` on Telegram) or the circuit breaker: why the agent is stopped, or ''."""
     try:
-        with open(os.path.join(STATE, 'stopped')) as f:
+        with open(os.path.join(CONTROL, 'stopped')) as f:
             return f.read().strip() or 'stopped'
     except OSError:
         return ''
@@ -1675,15 +1688,15 @@ def stopped():
 
 def stop_agent(why, by=OWNER):
     """No new runs until `start`. Runs going now are stopped too (their task goes back with what they changed)."""
-    os.makedirs(STATE, exist_ok=True)
-    with open(os.path.join(STATE, 'stopped'), 'w') as f:
+    os.makedirs(CONTROL, exist_ok=True)
+    with open(os.path.join(CONTROL, 'stopped'), 'w') as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {by}: {why}\n")
     stop_leftover_jails()
 
 
 def start_agent():
     with contextlib.suppress(FileNotFoundError):
-        os.remove(os.path.join(STATE, 'stopped'))
+        os.remove(os.path.join(CONTROL, 'stopped'))
     with contextlib.suppress(FileNotFoundError):
         os.remove(os.path.join(STATE, 'streak'))
 
@@ -2769,15 +2782,15 @@ def main(argv=None):
 
 
 def paused():
-    return os.path.exists(os.path.join(STATE, 'paused'))
+    return os.path.exists(os.path.join(CONTROL, 'paused'))
 
 
 def pause(cmd):
     """He can stop the agent working on its own (2026-11-01: "for now no agents autonomously").
     A file in the state folder, so it survives reboots and deploys; resume deletes it."""
-    path = os.path.join(STATE, 'paused')
+    path = os.path.join(CONTROL, 'paused')
     if cmd == 'pause':
-        os.makedirs(STATE, exist_ok=True)
+        os.makedirs(CONTROL, exist_ok=True)
         with open(path, 'w') as f:
             f.write(time.strftime('%Y-%m-%d %H:%M\n'))
     elif cmd == 'resume' and paused():
@@ -2822,7 +2835,10 @@ def preflight_waits(project):
 
 
 def chores():
-    """The passes of a scheduled run before any task is worked; which ones depends on this agent's scope."""
+    """The passes of a scheduled run before any task is worked; which ones depends on this agent's scope. Worker 0
+    only, so n workers never route or sync the same task twice."""
+    if SHARD[0] != 0:
+        return
     # His answers on http://beacon/decisions are answer-dispatcher's (task 1776): it calls `reply` for this agent's tasks.
     if ONLY:
         step('stale reports', stale_reports)
