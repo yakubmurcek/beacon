@@ -75,7 +75,9 @@ def ask_haiku(batch):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     dry = '--dry-run' in argv
-    missed = cli.call(f'/api/endings/missed?hours={HOURS}&limit={BATCH * MAX_CALLS + 60}', auth=False).get('missed') or []
+    missed = cli.call(f'/api/endings/missed?hours={HOURS}&limit={BATCH * MAX_CALLS + 60}').get('missed') or []
+    if any(m.get('line') is None for m in missed):  # the hub hides a session's words from a caller without the token
+        raise SystemExit('endings-backstop: the hub sent the turns without their lines (no or wrong TASKS_TOKEN)')
     open_q = {q.get('session_id') for q in cli.call('/api/questions?status=open&limit=1000', auth=False).get('questions') or []}
     todo = [m for m in missed if m['session_id'] not in open_q]
     print(f'{len(missed)} turns with no card in {HOURS} h, {len(missed) - len(todo)} already a decision')

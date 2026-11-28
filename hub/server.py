@@ -28,7 +28,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
-from aijobs import AIJobs
+from aijobs import AIJobs, without_prompts
 from beacon_mcp import BeaconMCP
 from buildlog import BuildLog
 from cardrules import CardRules
@@ -152,6 +152,7 @@ TASK_BODY_MAX = 1024 * 1024
 CACHE = SWR()  # the slow reads (usage days, meta, power): see hub/swr.py
 # Today's numbers are served at most a minute old (older ones wait for a rebuild); a past day hardly changes.
 FRESH = lambda today: dict(fresh=15, stale=60) if today else dict(fresh=300, stale=3600)  # noqa: E731
+FINISHED_STEP = 'Using StructuredOutput'  # collector/live.py: the last step of a workflow or batch run
 TASK_PATH = re.compile(r'^/api/tasks/(\d+)(?:/(comments|sessions))?$')
 QUESTION_PATH = re.compile(r'^/api/questions/(\d+)'
                            r'(?:/(answer|reopen|withdraw|applied|claim|release|waiting|handoff|see|flag|later))?$')
@@ -282,6 +283,9 @@ class Handler(BaseHTTPRequestHandler):
             self.narrator.annotate(live)  # `now`: what a working agent does, in one plain sentence
         if self.machines:
             live['alarms'] = self.machines.health  # the home server's hub-watch checks the alarm path is alive
+        if not self.task_writer():  # any other tailnet device: who runs where and in what state, not the words
+            for m in live['machines']:
+                m['sessions'] = [self.without_words(x) for x in m['sessions']]
         return self.send_json(200, live)
 
     def get_outreach_logo(self, path, q):
@@ -317,11 +321,44 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def without_text(session):
-        out = {**session, 'first_prompt': None}
+        return Handler.without_name({**session, 'first_prompt': None})
+
+    @staticmethod
+    def without_name(out):
+        """Drops a session's name unless it is its task's title (in place: pass a copy)."""
         if out.get('title_from') != 'task':
             out.pop('title', None)
             out.pop('title_from', None)
         return out
+
+    @staticmethod
+    def without_words(session):
+        """A live session for a caller who is not him (task 2089): no last prompt, no current step or steps (they
+        quote its replies and commands), no sentence written from them; state, project, model and times stay.
+        The one step that marks a finished batch run stays: it is a tool's name, nobody's words, and the public
+        counter of running agents drops such a run by it."""
+        doing = session.get('doing') if session.get('doing') == FINISHED_STEP else None
+        out = Handler.without_name({**session, 'doing': doing, 'prompt': None, 'steps': []})
+        if 'title' in session:
+            out.setdefault('title', None)  # the key stays, as for the other fields
+        out.pop('now', None)
+        return out
+
+    @staticmethod
+    def without_card_text(card):
+        """An ending card or a missed turn without the session's name and words, or the answer he tapped or typed."""
+        out = {**card, 'title': None, 'line': None}
+        out.pop('title_from', None)
+        if 'next' in out:
+            out.update(next=None, actions=[], acted=None)
+        return out
+
+    @staticmethod
+    def without_agent_words(lead):
+        session = (lead.get('agent') or {}).get('session')
+        if not session or not session.get('doing'):
+            return lead
+        return {**lead, 'agent': {**lead['agent'], 'session': {**session, 'doing': None}}}
 
     def get_search(self, path, q):
         """Sessions whose prompts contain the words, with the matching snippet: his text, so gated like a session."""
@@ -582,8 +619,10 @@ class Handler(BaseHTTPRequestHandler):
         if not t:
             return self.send_json(404, {'error': 'not found'})
         live = {x['id']: x for mach in self.store.live_now()['machines'] for x in mach['sessions']}
+        own = self.task_writer()  # a session's name and steps are its words: his, like /api/live
         for s in t['sessions']:
             x = live.get(s['session_id']) or {}
+            x = x if own else self.without_words(x)
             s.update(state=x.get('state'), machine=x.get('machine'), title=x.get('title'), doing=x.get('doing'),
                      steps=x.get('steps') or [])
         return self.send_json(200, t)
@@ -1079,6 +1118,41 @@ def since(q):
     return float(q['since']) if q.get('since') else None
 
 
+# Reads that stay open to the tailnet, without a session's words for a caller who is not him (task 2089).
+def _get_meta(h, path, q):
+    """0.2 s to build: served from the last build, rebuilt behind it. Its `live` strip is /api/live's sessions."""
+    meta = CACHE.get('meta', h.store.meta, fresh=10, stale=60)
+    if not h.task_writer():
+        meta = {**meta, 'live': [h.without_words(x) for x in meta.get('live') or []]}
+    return h.send_json(200, meta)
+
+
+def _get_ai(h, path, q):
+    """AI jobs (http://beacon/ai); a job known only by a prompt is named from it, so only for him or the token."""
+    view = h.aijobs.view()
+    return h.send_json(200, view if h.task_writer() else without_prompts(view))
+
+
+def _get_endings(h, path, q):
+    """The feed's stuck and done cards (task 1857), or the turns with no card yet (the backstop's list). A card's
+    name and lines are the session's words: any other tailnet device gets the cards without them."""
+    if path.endswith('/missed'):
+        key, rows = 'missed', h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))
+    else:
+        key, rows = 'endings', h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))
+    if not h.task_writer():
+        rows = [h.without_card_text(e) for e in rows]
+    return h.send_json(200, {key: rows})
+
+
+def _get_outreach(h, path, q):
+    """Every lead and research report; the session working a lead says what it does only to him or the token."""
+    view = h.outreach.view()
+    if not h.task_writer():
+        view = {**view, 'leads': [h.without_agent_words(x) for x in view.get('leads') or []]}
+    return h.send_json(200, view)
+
+
 def _view(service, method):
     """A route that answers with one service method's view, as JSON."""
     return lambda h, path, q: h.send_json(200, getattr(getattr(h, service), method)())
@@ -1106,14 +1180,10 @@ GET_ROUTES = {
         200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
     '/api/live': (None, Handler.get_live),
     '/api/rank': ('rank', _view('rank', 'get')),  # AI Rank: http://beacon/rank and the Home tile
-    '/api/ai': ('aijobs', _view('aijobs', 'view')),  # AI jobs: http://beacon/ai
-    # the feed's stuck and done cards (task 1857)
-    '/api/endings': ('endings', lambda h, path, q: h.send_json(
-        200, {'endings': h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))})),
-    '/api/endings/missed': ('endings', lambda h, path, q: h.send_json(
-        200, {'missed': h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))})),
-    # 0.2 s to build: served from the last build, rebuilt behind it
-    '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
+    '/api/ai': ('aijobs', _get_ai),
+    '/api/endings': ('endings', _get_endings),
+    '/api/endings/missed': ('endings', _get_endings),
+    '/api/meta': (None, _get_meta),
     '/api/machines': ('machines', _view('machines', 'view')),
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
     # what a collector reports and which copies to update
@@ -1123,7 +1193,7 @@ GET_ROUTES = {
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
-    '/api/outreach': ('outreach', _view('outreach', 'view')),  # every lead and research report
+    '/api/outreach': ('outreach', _get_outreach),
     '/outreach/doc': ('outreach', lambda h, path, q: h.send_doc(q.get('p', ''))),  # one research file, read-only
     '/outreach/logo': (None, Handler.get_outreach_logo),
     '/api/day': (None, Handler.get_day),

@@ -258,7 +258,7 @@ class EndingsServerTest(LiveHub, unittest.TestCase):
         code, e = self.call('/api/endings', {'session_id': 'x', 'line': '✅ Shipped', 'actions': ['Go ahead']},
                             {'Authorization': 'Bearer tok'})
         self.assertEqual(code, 201)
-        code, out = self.call('/api/endings')
+        code, out = self.call('/api/endings', headers=self.me())
         self.assertEqual([x['line'] for x in out['endings']], ['Shipped'])
         code, out = self.call(f"/api/endings/{e['id']}/act", {'label': 'Go ahead'}, self.me())
         self.assertEqual((code, out['question']['answered_via']), (200, 'page'))

@@ -1,6 +1,7 @@
 """Every GET route answers with the same status, with and without each service and login: pins the router."""
 import http.client
 import json
+import time
 import unittest
 from unittest import mock
 
@@ -165,6 +166,148 @@ class SessionTextTest(LiveHub, unittest.TestCase):
             self.assertEqual(con.getresponse().status, 401)
         finally:
             con.close()
+
+
+class OpenReadsTest(LiveHub, unittest.TestCase):
+    """The reads that stay open to the tailnet say who runs where, never what a session said (task 2089)."""
+    SID = 'Claude Code:s1'
+
+    def setUp(self):
+        super().setUp()
+        from endings import Endings
+        h = self.server.Handler
+        now = time.time()
+        h.store.ingest('devbox', [], live={'scanned_at': now, 'sessions': [
+            {'id': 's1', 'agent': 'Claude Code', 'project': 'demo', 'title': 'Secret name', 'state': 'working',
+             'last': now - 5, 'doing': '$ cat secret.txt', 'prompt': 'my secret plan', 'helpers': 2,
+             'steps': [{'at': now - 9, 'text': 'Reading secret.txt'}]}]})
+        self.task = h.tasks.create({'title': 'Ship the page', 'project': 'demo'})['id']
+        h.tasks.link(self.task, self.SID)
+        self.endings = Endings(h.store, h.questions)
+        self.endings.post({'session_id': self.SID, 'line': '✅ the secret is out', 'next': 'read the secret',
+                           'title': 'Secret name', 'machine': 'devbox', 'project': 'demo'})
+        self.endings.saw('devbox', [{'id': 'Claude Code:s2', 'agent': 'Claude Code', 'project': 'demo', 'state': 'waiting',
+                                     'title': 'Secret name', 'doing': 'the secret answer', 'last': now - 5}])
+        cache = mock.patch.object(self.server, 'CACHE', type(self.server.CACHE)())  # no build of another test's hub
+        cache.start()
+        self.addCleanup(cache.stop)
+        self.others = ({'X-Forwarded-For': '100.100.9.9'}, {'X-Forwarded-For': self.SERVER_IP}, {})
+
+    def reads(self, path, services=None):
+        """(what each other caller gets, what he and the token get)."""
+        with mock.patch.multiple(self.server.Handler, create=True, endings=self.endings, **(services or {})):
+            got = [[self.call(path, headers=h) for h in who] for who in (self.others, (self.me(), AGENT))]
+        self.assertEqual({status for group in got for status, _ in group}, {200}, path)
+        return [[body for _, body in group] for group in got]
+
+    def test_the_live_view_keeps_who_runs_where_without_the_words(self):
+        theirs, his = self.reads('/api/live')
+        for body in theirs:
+            s = body['machines'][0]['sessions'][0]
+            self.assertEqual((s['id'], s['state'], s['project'], s['helpers']), (self.SID, 'working', 'demo', 2))
+            self.assertEqual((s['doing'], s['prompt'], s['steps'], s['title'], s.get('now')), (None, None, [], None, None))
+            self.assertNotIn('ecret', json.dumps(body))
+        for body in his:
+            s = body['machines'][0]['sessions'][0]
+            self.assertEqual((s['doing'], s['prompt']), ('$ cat secret.txt', 'my secret plan'))
+            self.assertEqual(s['steps'][0]['text'], 'Reading secret.txt')
+
+    def test_a_step_that_is_only_a_tool_name_stays(self):
+        """The public counter of running agents drops a finished batch run by its last step, with no token."""
+        now = time.time()
+        steps = ('Using StructuredOutput', 'Using Postgres', 'Using StructuredOutput: secret')
+        self.server.Handler.store.ingest('devbox', [], live={'scanned_at': now, 'sessions': [
+            {'id': f's{i}', 'agent': 'Claude Code', 'project': 'demo', 'state': 'working', 'last': now - i, 'doing': doing}
+            for i, doing in enumerate(steps)]})
+        theirs, _ = self.reads('/api/live')
+        for body in theirs:
+            self.assertEqual([s['doing'] for s in body['machines'][0]['sessions']], ['Using StructuredOutput', None, None])
+            self.assertEqual({s['title'] for s in body['machines'][0]['sessions']}, {None})  # the key stays
+
+    def test_a_sentence_written_from_its_steps_goes_too(self):
+        class Narrator:
+            def annotate(self, live):
+                for m in live['machines']:
+                    for x in m['sessions']:
+                        x['now'], x['role'] = 'Reading the secret file', 'look'
+        theirs, his = self.reads('/api/live', {'narrator': Narrator()})
+        self.assertEqual([b['machines'][0]['sessions'][0].get('now') for b in his], ['Reading the secret file'] * 2)
+        for body in theirs:
+            self.assertNotIn('ecret', json.dumps(body))
+            self.assertEqual(body['machines'][0]['sessions'][0]['role'], 'look')
+
+    def test_every_open_read_with_live_sessions_in_it(self):
+        for path in ('/api/meta', f'/api/tasks/{self.task}', '/api/endings', '/api/endings?status=all', '/api/endings/missed'):
+            theirs, his = self.reads(path)
+            for body in theirs:
+                self.assertNotIn('ecret', json.dumps(body), path)
+            for body in his:
+                self.assertIn('ecret', json.dumps(body), path)
+            # he read it first this time: the next stranger still gets it without the words
+            self.assertNotIn('ecret', json.dumps(self.reads(path)[0][0]), path)
+
+    def test_a_task_still_says_which_session_works_it(self):
+        theirs, his = self.reads(f'/api/tasks/{self.task}')
+        for body in theirs:
+            s = body['sessions'][0]
+            self.assertEqual((s['session_id'], s['state'], s['machine'], s['title'], s['doing'], s['steps']),
+                             (self.SID, 'working', 'devbox', None, None, []))
+        self.assertEqual(his[0]['sessions'][0]['steps'][0]['text'], 'Reading secret.txt')
+
+    def test_cards_keep_their_state_without_the_name_and_lines(self):
+        theirs, his = self.reads('/api/endings')
+        for body in theirs:
+            e = body['endings'][0]
+            self.assertEqual((e['session_id'], e['state'], e['project'], e['title'], e['line'], e['next'], e['actions']),
+                             (self.SID, 'done', 'demo', None, None, None, []))
+        self.assertEqual((his[0]['endings'][0]['line'], his[0]['endings'][0]['next']), ('the secret is out', 'read the secret'))
+
+    def test_the_answer_he_typed_on_a_card_stays_his(self):
+        with self.endings.store.connect() as con:
+            con.execute("UPDATE endings SET acted = 'send the secret offer', cleared_at = 1")
+        theirs, his = self.reads('/api/endings?status=all')
+        self.assertEqual([b['endings'][0]['acted'] for b in theirs], [None] * 3)
+        self.assertEqual(his[0]['endings'][0]['acted'], 'send the secret offer')
+
+    def test_a_task_title_is_the_one_name_that_stays(self):
+        class Names:
+            def annotate(self, sessions):
+                for s in sessions or []:
+                    s['title'], s['title_from'] = 'Ship the page', 'task'
+        theirs, _ = self.reads('/api/live', {'titles': Names()})
+        self.assertEqual([b['machines'][0]['sessions'][0]['title'] for b in theirs], ['Ship the page'] * 3)
+
+    def test_ai_jobs_named_from_a_prompt_get_the_name_of_their_kind(self):
+        class Jobs:
+            def view(self):
+                return dict(view)
+        view = {'total': {'cost': 3.0}, 'jobs': [
+            {'id': 'devbox/systemd:nightly', 'machine': 'devbox', 'name': 'Nightly', 'linked': True, 'cost': 1.0},
+            {'id': 'devbox/prompt:read my secret plan', 'machine': 'devbox', 'name': 'Read my secret plan.',
+             'linked': False, 'cost': 1.5},
+            {'id': 'devbox/loop:check the secret', 'machine': 'devbox', 'name': 'Loop: check the secret',
+             'linked': False, 'cost': 0.5},
+            {'id': 'hub/voice', 'machine': 'hub', 'name': 'Voice', 'cost': 0.0}]}
+        theirs, his = self.reads('/api/ai', {'aijobs': Jobs()})
+        for body in theirs:
+            self.assertNotIn('ecret', json.dumps(body))
+            self.assertEqual([(j['name'], j['cost']) for j in body['jobs']], [
+                ('Nightly', 1.0), ('Sessions another agent started', 1.5), ('Loop in a session', 0.5), ('Voice', 0.0)])
+            self.assertEqual(len({j['id'] for j in body['jobs']}), 4)
+            self.assertRegex(body['jobs'][1]['id'], r'^devbox/prompt:[0-9a-f]{12}$')
+        self.assertEqual(his, [view, view])
+        self.assertEqual(view['jobs'][1]['name'], 'Read my secret plan.')  # the build itself is untouched
+
+    def test_a_lead_says_an_agent_works_it_but_not_what_it_does(self):
+        class Leads:
+            def view(self):
+                return {'leads': [{'name': 'Acme', 'agent': {'task': 7, 'title': 'Write the draft', 'session': {
+                    'state': 'working', 'machine': 'devbox', 'doing': 'Writing the secret offer'}}}, {'name': 'Bolt'}]}
+        theirs, his = self.reads('/api/outreach', {'outreach': Leads()})
+        for body in theirs:
+            self.assertEqual(body['leads'][0]['agent']['session'], {'state': 'working', 'machine': 'devbox', 'doing': None})
+            self.assertEqual(body['leads'][1], {'name': 'Bolt'})
+        self.assertEqual(his[0]['leads'][0]['agent']['session']['doing'], 'Writing the secret offer')
 
 
 if __name__ == '__main__':
