@@ -102,7 +102,7 @@ function mapPanel(list) {
 }
 
 // a long name next to a box at the map's edge would run out of the card: it ends in "…" (the full name is in the sheet)
-const shortName = (name, max) => (name.length > max ? name.slice(0, max - 1) + '…' : name);
+const shortName = (name, max) => (name.length > max ? `${name.slice(0, max - 1)}…` : name);
 
 function buildMap(list, W, key) {
   const first = !map;
