@@ -147,6 +147,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         return day.replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
 
     def tearDown(self):
+        for k in [k for k in os.environ if k.startswith('TASK_AGENT_')]:  # a test's own, then the run's put back
+            os.environ.pop(k)
         for k, v in self.env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -2071,7 +2073,6 @@ class AnswerDispatcherTest(TaskAgentTest):
 
     def test_the_scoped_agents_task_is_applied_its_way(self):
         os.environ['TASK_AGENT_ONLY'] = 'app:discord'
-        self.addCleanup(os.environ.pop, 'TASK_AGENT_ONLY', None)
         self.d.task_agent_scope = lambda: [('app', 'discord')]
         ours = self.tasks.create({'title': 'Bug', 'project': 'app', 'tags': ['discord']})
         theirs = self.tasks.create({'title': 'Web', 'project': 'web'})
@@ -2101,7 +2102,6 @@ class AnswerDispatcherTest(TaskAgentTest):
 
     def test_mine_on_the_page_keeps_it_his(self):
         os.environ['TASK_AGENT_ONLY'] = 'app:discord'
-        self.addCleanup(os.environ.pop, 'TASK_AGENT_ONLY', None)
         self.d.task_agent_scope = lambda: [('app', 'discord')]
         t = self.tasks.create({'title': 'Bug', 'project': 'app', 'tags': ['discord', 'claude']})
         q = self.ask_on(t)
