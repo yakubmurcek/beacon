@@ -7,7 +7,7 @@ secret...). For each, a throwaway worktree of HEAD gets the change as one commit
 commit before it, and the canary passes only when the check fails AND prints the expected text, so a check that
 breaks for another reason does not count. The tools are borrowed from this checkout (.venv, node_modules, .tools).
 
-    scripts/canaries.py                 # all of them (~1 min each, the coverage one ~4 min)
+    scripts/canaries.py                 # all of them (~1 min each, the full-check ones ~4-8 min)
     scripts/canaries.py --only "type error" --json out.json
 
 Exit 0 when every canary was caught; the JSON lists each with its result, for the quality report.
@@ -116,7 +116,7 @@ def main() -> int:
         mark = "✓" if result["caught"] else "✗"
         print(f"{mark} {result['name']:<24} {result['check']:<28} {result['result']} ({result['seconds']} s)", flush=True)
         if result["tail"]:
-            print("   " + result["tail"].strip().replace("\n", "\n   ")[-800:])
+            print("   " + result["tail"].strip().replace("\n", "\n   ")[-800:], flush=True)
     if args.json:
         Path(args.json).write_text(json.dumps({"at": time.time(), "results": results}, indent=1) + "\n")
     missed = [r["name"] for r in results if not r["caught"]]

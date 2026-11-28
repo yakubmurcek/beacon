@@ -60,10 +60,10 @@
    "check": "not-loosened guard",
    "run": "fast",
    "expect": "changes a check's configuration",
-   "file": "ruff.strict.toml",
+   "file": "ruff.toml",
    "replace": [
-    "max-complexity = 15",
-    "max-complexity = 40"
+    "select = [\"F\", \"E9\"]",
+    "select = [\"E9\"]"
    ]
   },
   {
@@ -73,9 +73,9 @@
    "expect": "loosens quality-baseline.json",
    "file": "quality-baseline.json",
    "json_bump": [
-    "at_most",
-    "pyright hub",
-    1
+    "at_least",
+    "coverage hub %",
+    -1
    ]
   },
   {
@@ -150,11 +150,8 @@
    "check": "coverage ratchet",
    "run": "full",
    "expect": "lowers test coverage",
-   "file": "tests/test_names.py",
-   "replace": [
-    "class NamesSnapshot(unittest.TestCase):",
-    "class NamesSnapshot:"
-   ]
+   "file": "tests/test_knowledge.py",
+   "append": "\n\ndef load_tests(loader, tests, pattern):\n    return unittest.TestSuite()\n"
   },
   {
    "name": "progress bar disagrees with its counter",
