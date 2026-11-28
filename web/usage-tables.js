@@ -128,6 +128,8 @@ export function renderProjects(d) {
     h('span', { class: 'bf-r' }, h('i', { style: `width:${((r.cost || 0) / maxCost) * 100}%;--c:${c}` }),
       h('span', { class: 'bf-v' }, costCell(r))));
   };
+  // no project worked: the card says so, like its neighbours, instead of showing two column titles over nothing
+  if (!rows.length) { $('projects').replaceChildren(h('p', { class: 'muted' }, 'Nothing here.')); return; }
   $('projects').replaceChildren(
     h('div', { class: 'bf-head' }, h('span', null, 'agent time'), h('span'), h('span', null, 'API value')),
     ...shown.map(line),

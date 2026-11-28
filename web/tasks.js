@@ -312,7 +312,8 @@ function viewHome() {
   return [
     stats,
     hero ? heroCard(hero) : h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
-      h('h2', {}, 'Nothing on you'), h('p', {}, 'The agents have it. Pick something from Up next if you want.')),
+      h('h2', {}, 'Nothing on you'), // the hint names Up next only when that section is on the page
+      h('p', {}, later.length ? 'The agents have it. Pick something from Up next if you want.' : 'The agents have it.')),
     mine.length > 1 && section('Then', mine.slice(1), { mine: true, limit: MINE_CAP, step: 10, noCount: true }),
     lateN > 0 && h('nav', { class: 'jump' }, jump('#/triage/late', `${lateN} late`, 'their day passed: give each a new day or drop it')),
     section('Up next', later, { limit: NEXT_CAP, moreHref: '#/backlog', more: 'in Projects' }),
