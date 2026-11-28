@@ -107,24 +107,129 @@ class LaunchersTest(unittest.TestCase):
     def test_no_launcher_sets_its_own_permission_mode_or_caps(self):
         for name in LAUNCHERS:
             src = self.source(name)
-            for flag in ('--permission-mode', '--max-budget-usd', '--max-turns', '--dangerously-skip-permissions',
-                         '--append-system-prompt'):
-                self.assertNotIn(f"'{flag}'", src, f'{name} sets {flag} itself: take it from agentrun.flags')
+            for one_shot in starts(src):  # a plain model call with nothing loaded is not an agent
+                src = src.replace(one_shot, '')
+            for flag in agentrun.OWNED:
+                self.assertFalse(f"'{flag}'" in src, f'{name} sets {flag} itself: the policy sets it')
 
-    def test_every_agent_start_takes_the_policy(self):
-        """Each `claude` agent command in a launcher carries agentrun.flags(...): a new start path that skips the
-        policy fails here."""
+    def test_no_launcher_builds_an_agent_command_itself(self):
+        """The only `[CLAUDE, ...]` left in a launcher is a plain model one-shot with nothing loaded and no tools;
+        every agent's command comes out of agentrun.start. A new start path that skips it fails here."""
+        loose = 0
         for name in LAUNCHERS:
             src = self.source(name)
-            cmds = starts(src)
-            policed = [s for s in cmds if 'agentrun.flags(' in s]
-            loose = [s for s in cmds if 'agentrun.flags(' not in s]
-            self.assertTrue(policed, f'{name} starts no agent through the policy')
-            for s in loose:  # only a one-shot with nothing loaded and no tools may skip it
+            self.assertNotIn('agentrun.flags(', src, f'{name} builds its own command: start it with agentrun.start')
+            self.assertNotIn('agentrun.command(', src, f'{name} skips the run record: start it with agentrun.start')
+            self.assertIn('agentrun.start(', src, f'{name} starts no agent through the one start')
+            for s in starts(src):
+                loose += 1
                 self.assertIn("'--setting-sources', ''", s, f'{name}: {s[:120]}')
                 self.assertIn("'--tools', ''", s, f'{name}: {s[:120]}')
-        self.assertEqual(sum(len([s for s in starts(self.source(n)) if 'agentrun.flags(' not in s])
-                             for n in LAUNCHERS), ONE_SHOTS)
+            # the binary goes nowhere else: its definition, the one-shots, and agentrun's own calls
+            uses = [line.strip() for line in src.split('\n') if re.search(r'\bCLAUDE\b(?!\.md)', line)
+                    and not line.lstrip().startswith('#')]
+            for line in uses:
+                self.assertTrue(line.startswith('CLAUDE = ') or '[CLAUDE,' in line or 'claude=CLAUDE' in line
+                                or re.search(r'agentrun\.merge_gate\(.*\bCLAUDE\b', line), f'{name}: {line[:120]}')
+        self.assertEqual(loose, ONE_SHOTS)
+
+    def test_every_trigger_of_the_policy_is_started_by_a_launcher(self):
+        """Each trigger's name sits in a launcher next to its agentrun.start (task-agent picks one of three in a
+        line of its own); `review` is the merge gate's own run inside agentrun."""
+        srcs = ''.join(self.source(n) for n in LAUNCHERS)
+        direct = set(re.findall(r"agentrun\.start\(\s*'(\w+)'", srcs))
+        picked = set(re.findall(r"'(\w+)'", re.search(r'\n    trigger = (.*)\n', self.source('task-agent')).group(1)))
+        self.assertIn('agentrun.start(trigger,', self.source('task-agent'))
+        self.assertEqual(direct | picked | {'review'}, set(agentrun.POLICY))
+
+
+class StartTest(unittest.TestCase):
+    """agentrun.start / command: the one way an agent starts."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.old = os.environ.get('BEACON_AGENTS_DIR'), agentrun.HC
+        os.environ['BEACON_AGENTS_DIR'], agentrun.HC = self.dir.name, os.path.join(self.dir.name, 'no-hc')
+
+    def tearDown(self):
+        os.environ.pop('BEACON_AGENTS_DIR')
+        if self.old[0] is not None:
+            os.environ['BEACON_AGENTS_DIR'] = self.old[0]
+        agentrun.HC = self.old[1]
+        self.dir.cleanup()
+
+    def record(self, sid):
+        with open(agentrun.run_file(sid)) as f:
+            return json.load(f)
+
+    def test_every_trigger_starts_under_its_policy(self):
+        for trigger in agentrun.POLICY:
+            seen = []
+            got = agentrun.start(trigger, lambda cmd, seen=seen: seen.append(cmd) or 'result', claude='claude',
+                                 sid='11111111-aaaa', title='A title', task=7, prompt='do it')
+            self.assertEqual(got, 'result', trigger)  # the launcher's own result passes through
+            cmd = seen[0]
+            self.assertEqual(cmd[cmd.index('--permission-mode') + 1], agentrun.POLICY[trigger]['mode'], trigger)
+            self.assertEqual('-p' in cmd, trigger != 'live', trigger)
+            self.assertEqual('--max-budget-usd' in cmd, trigger != 'live', trigger)
+            self.assertIn('--disallowedTools', cmd, trigger)
+            rec = self.record('11111111-aaaa')
+            self.assertEqual((rec['trigger'], rec['task'], rec['title']), (trigger, 7, 'A title'))
+            self.assertGreaterEqual(rec['ended'], rec['started'])
+
+    def test_the_record_says_running_while_it_runs_and_ended_even_when_the_run_fails(self):
+        def run(cmd):
+            self.assertIsNone(self.record('22222222')['ended'])
+            raise subprocess.TimeoutExpired(cmd, 1)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            agentrun.start('task', run, claude='claude', sid='22222222', title='x', prompt='p')
+        self.assertIsNotNone(self.record('22222222')['ended'])
+
+    def test_a_launcher_cannot_override_the_policy(self):
+        for flag in ('--permission-mode', '--max-budget-usd', '--dangerously-skip-permissions', '--setting-sources'):
+            with self.assertRaises(ValueError, msg=flag):
+                agentrun.command('claude', 'task', prompt='p', extra=[flag, 'x'])
+        # a repo conf may still narrow its tools and pin its model
+        cmd = agentrun.command('claude', 'repo', prompt='p', extra=['--tools', 'Read', '--model', 'opus'])
+        self.assertEqual(cmd[-4:], ['--tools', 'Read', '--model', 'opus'])
+
+    def test_fresh_resumed_and_forked_sessions(self):
+        self.assertEqual(agentrun.command('claude', 'answer', prompt='p', sid='s1')[:5],
+                         ['claude', '-p', 'p', '--session-id', 's1'])
+        resumed = agentrun.command('claude', 'answer', prompt='p', sid='s1', resume='s1')
+        self.assertEqual(resumed[3:5], ['--resume', 's1'])
+        self.assertNotIn('--fork-session', resumed)
+        forked = agentrun.command('claude', 'answer', prompt='p', sid='s2', resume='s1')
+        self.assertEqual(forked[3:8], ['--resume', 's1', '--fork-session', '--session-id', 's2'])
+        live = agentrun.command('claude', 'live', sid='s1', resume='s1', extra=['--remote-control', 'Name'])
+        self.assertEqual(live[:3], ['claude', '--resume', 's1'])
+        self.assertNotIn('-p', live)
+
+    def test_no_value_can_be_swallowed_by_a_list_flag(self):
+        """--disallowedTools, --tools and --mcp-config take lists: whatever follows one must be a flag."""
+        for trigger in agentrun.POLICY:
+            cmd = agentrun.command('claude', trigger, prompt='p', sid='s', name='N', extra=['--output-format', 'json'])
+            for flag in ('--disallowedTools', '--tools'):
+                if flag in cmd and cmd.index(flag) + 2 < len(cmd):
+                    self.assertTrue(cmd[cmd.index(flag) + 2].startswith('--'), (trigger, flag))
+
+    def test_a_herdr_tab_only_for_a_run_without_a_terminal_of_its_own(self):
+        log = os.path.join(self.dir.name, 'hc.log')
+        agentrun.HC = os.path.join(self.dir.name, 'hc')
+        with open(agentrun.HC, 'w') as f:
+            f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {log}\n')
+        os.chmod(agentrun.HC, 0o700)
+        old, agentrun.VIEW_DIR = agentrun.VIEW_DIR, os.path.join(self.dir.name, 'Beacon agents')
+        try:
+            agentrun.start('live', lambda cmd: 0, claude='claude', sid='33333333', title='Chat', home='/home')
+            self.assertFalse(os.path.exists(log))
+            agentrun.start('answer', lambda cmd: 0, claude='claude', sid='33333333', title='Chat', task=9,
+                           prompt='p', home='/home')
+            with open(log) as f:
+                self.assertIn('beacon.trigger=answer --label beacon.task=9', f.read())
+        finally:
+            agentrun.VIEW_DIR = old
+        self.assertEqual(agentrun.labels('live', None), ['--label', 'beacon.trigger=live', '--label', 'beacon.task='])
 
 
 class ViewTest(unittest.TestCase):

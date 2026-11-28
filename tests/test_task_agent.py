@@ -100,7 +100,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             f.write('#!/bin/sh\nfor last; do :; done\nprintf "%s\\n===\\n" "$last" >> "$STUB_TOLD"\n')
         os.chmod(tell, 0o755)
         self.env = {k: os.environ.get(k) for k in (
-            'BEACON_AGENT_VIEW',
+            'BEACON_AGENT_VIEW', 'BEACON_AGENTS_DIR',
             'TASKS_URL', 'TASKS_TOKEN', 'CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASK_AGENT_CLAUDE', 'TASK_AGENT_TELL',
             'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN',
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
@@ -112,7 +112,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.env.update({k: v for k, v in os.environ.items() if k.startswith('TASK_AGENT_')})
         for k in [k for k in os.environ if k.startswith('TASK_AGENT_')]:
             os.environ.pop(k)
-        os.environ.update(TASKS_URL=self.base, BEACON_AGENT_VIEW='0', TASKS_TOKEN='tok', GH_TOKEN='x', TASK_AGENT_CLAUDE=stub,
+        os.environ.update(TASKS_URL=self.base, BEACON_AGENT_VIEW='0', BEACON_AGENTS_DIR=os.path.join(self.dir.name, 'agents'),
+                          TASKS_TOKEN='tok', GH_TOKEN='x', TASK_AGENT_CLAUDE=stub,
                           TASK_AGENT_TELL=tell, STUB_TOLD=self.told, TASK_AGENT_GH=gh, STUB_GH_LOG=self.gh_log,
                           TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'), TASK_AGENT_ROUTE_SINCE='0',
                           TASK_AGENT_ROUTE_GRACE='0',
@@ -196,6 +197,15 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn(sid.split(':', 1)[1], seen['argv'])
         self.assertIn('auto', seen['argv'])
         self.assertEqual(os.path.realpath(seen['cwd']), os.path.realpath(self.dir.name))  # no repo for it: the projects folder
+        self.assertEqual(self.started(sid.split(':', 1)[1]), ('task', t['id']))  # through the one start (task 2043)
+
+    def started(self, sid):
+        """(trigger, task) of the run's record: what client/agentrun.py's start leaves for every agent."""
+        import json
+        with open(os.path.join(os.environ['BEACON_AGENTS_DIR'], 'runs', sid + '.json')) as f:
+            rec = json.load(f)
+        self.assertIsNotNone(rec['ended'])
+        return rec['trigger'], rec['task']
 
     def test_a_question_goes_back_to_him(self):
         t = self.hand('Pick a plan', 'ask')
@@ -696,6 +706,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.agent.main([]), 0)
         self.assertTrue(os.path.exists(self.seen))  # the tapped one ran
         self.assertNotEqual(self.tasks.get(tap['id'])['status'], 'todo')
+        sid = self.tasks.get(tap['id'])['sessions'][0]['session_id'].split(':', 1)[1]
+        self.assertEqual(self.started(sid), ('move', tap['id']))  # the same start, its own trigger
         self.assertEqual([t['title'] for t in self.agent.queue() if self.agent.tapped(t)], [])  # the fake needs his tag, not 'auto'
 
     def test_the_moves_instance_works_only_tapped_moves(self):
@@ -1793,6 +1805,7 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertEqual(self.qs.get(q['id'])['taken_by'], 'answer-dispatcher')
         # task 1944: the run shows on its task page, where its steps can be followed live
         self.assertIn('Claude Code:sess1', [s['session_id'] for s in self.tasks.get(t['id'])['sessions']])
+        self.assertEqual(self.started('sess1'), ('answer', t['id']))  # through the one start (task 2043)
 
     def test_a_forked_run_gets_its_own_id_linked_to_the_task(self):
         home = os.path.join(self.dir.name, 'claude-home')

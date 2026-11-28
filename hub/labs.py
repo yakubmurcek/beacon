@@ -57,6 +57,11 @@ STOP = set('a an the and or of to in on for is are was be me my i you it this th
            'with at by from show tell give get have has whats je jsem se na v ve a co kolik jak mi mam ma to za '
            'please now right currently'.split())
 
+# How Beacon started an agent (client/agentrun.py's triggers), in his words.
+STARTED = {'task': 'a task handed to the agent', 'move': 'a next move he tapped', 'repo': 'a task in a repo jail',
+           'check': 'the check after a repo run', 'answer': 'his answer on a card', 'live': 'a live chat'}
+
+
 
 def fold(s):
     s = unicodedata.normalize('NFKD', str(s or '').lower())
@@ -215,6 +220,26 @@ class Labs:
         return {'kind': 'items', 'items': items, 'count': len(v['jobs']),
                 'week_cost': v['total']['cost'], 'share_of_all': v['total']['share_of_all']}
 
+    def agents_started(self, days=None):
+        """Every agent Beacon itself started that is still open: how it started, its task, its state."""
+        live = [x for m in self.store.live_now()['machines'] for x in m['sessions'] if x.get('started_by')]
+        tasks = {}
+        try:
+            for x in live if self.tasks else []:
+                for t in self.tasks.list('all', session=x['id'], limit=1):
+                    tasks[x['id']] = t['title']
+        except Exception:
+            log.exception('agents_started failed')
+        live.sort(key=lambda x: (x.get('state') != 'working', -(x.get('last') or 0)))
+        items = [{'title': clip(x.get('title') or self.pname(x.get('project')), 70),
+                  'sub': clip(' · '.join(filter(None, [STARTED.get(x['started_by'], x['started_by']),
+                                                        tasks.get(x['id']) and 'task: ' + tasks[x['id']],
+                                                        x.get('machine'), x.get('state')])), 140),
+                  'tone': 'good' if x.get('state') == 'working' else 'warn' if x.get('state') == 'waiting' else ''}
+                 for x in live]
+        return {'kind': 'items', 'items': items, 'count': len(items),
+                'working': sum(x.get('state') == 'working' for x in live)}
+
     def ai_jobs_spend(self, days=None):
         aj = getattr(self, 'aijobs', None)
         jobs = aj.view()['jobs'] if aj else []
@@ -320,6 +345,10 @@ class Labs:
                        'called) has 1K+ playing or 1M+ visits; still say to check before building',
                        lambda s, d: s.steam_hits()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
+        'agents_started': ('agents Beacon itself started that are open now (every one starts the same way, under one '
+                           'policy): how each started (a task handed over, a next move he tapped, his answer on a card, '
+                           'a repo run or its check, a live chat), its task, machine and state',
+                           lambda s, d: s.agents_started()),
     }
     DAYS_SOURCES = ('spend_days', 'active_days', 'prompts_days', 'spend_projects', 'time_projects', 'spend_machines',
                     'spend_models', 'users_days', 'money_days')

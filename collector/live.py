@@ -534,6 +534,22 @@ def after_turn(state, reg, helpers_busy, procs):
     return None
 
 
+# Where the hub's launchers (client/agentrun.py) record each agent they start: <dir>/runs/<session id>.json.
+AGENT_RUNS = os.path.join(os.environ.get('BEACON_AGENTS_DIR', '/var/lib/beacon-agents'), 'runs')
+STARTED_BY = ('task', 'move', 'repo', 'check', 'answer', 'live')
+
+
+def started_by(sid, runs=None):
+    """How Beacon started this session (a task handed over, a tapped move, his answer, …); None when he, or
+    anything else, did."""
+    try:
+        with open(os.path.join(runs or AGENT_RUNS, re.sub(r'[^A-Za-z0-9-]', '', sid) + '.json'), encoding='utf-8') as f:
+            trigger = json.load(f).get('trigger')
+    except (OSError, ValueError, AttributeError):
+        return None
+    return trigger if trigger in STARTED_BY else None
+
+
 def claude_live(now, roots, procs, jobs=None, registry=None):
     jobs = jobs or {}
     registry = registry or {}
@@ -630,7 +646,7 @@ def claude_live(now, roots, procs, jobs=None, registry=None):
         out.append({'agent': 'Claude Code', 'id': sid, 'title': short(title),
                     'project': project_of(r['cwd'] or reg.get('cwd')), 'branch': r['branch'], 'model': r['model'],
                     'state': state, 'last': round(last), 'doing': doing, 'prompt': r['prompt'],
-                    'helpers': helpers, 'steps': r.get('steps') or []})
+                    'helpers': helpers, 'steps': r.get('steps') or [], 'started_by': started_by(sid)})
     for p, cwd in unmatched:
         if not cwd:
             # Windows gives no cwd: nothing would say what this process is.

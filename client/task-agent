@@ -840,6 +840,19 @@ def login_lasts(seconds):
     return left() > seconds
 
 
+def conf_flags(conf, where):
+    """What a repo's (or its checker's) own conf adds to its run's command: only its MCP servers, its guard hooks on
+    top of the repo's and its tool list. Its pinned model goes to agentrun.start (`model=`), so a default change in
+    the CLI never silently changes who fixes his bugs."""
+    out = []
+    for key, flag in (('mcp_config', '--mcp-config'), ('settings', '--settings')):
+        if conf.get(key):
+            out += [flag, os.path.join(where, conf[key])]
+    if conf.get('tools'):
+        out += ['--tools', ','.join(conf['tools'])]
+    return out
+
+
 def run_claude(task, sid, where, text, conf=None, proof=None):
     env = gh_env()
     env.pop('CLAUDE_CODE_SESSION_ID', None)  # its own id comes from --session-id
@@ -848,23 +861,13 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
         # every live worker (2026-11-28, 20:36 and 20:50).
         env.pop(k)
     trigger = 'repo' if conf else 'move' if tapped(task) else 'task'
-    cmd = [CLAUDE, '-p', text, '--session-id', sid, *agentrun.flags(trigger, effort=(conf or {}).get('effort'),
-                                                                 model=(conf or {}).get('model')),
-           '--output-format', 'json',
-           '--json-schema', CONF_SCHEMA if conf else PHONE_SCHEMA,
-           '--name', task['title'][:60]]  # the session is called by its task, like `tasks doing` names one
+    extra = ['--output-format', 'json', '--json-schema', CONF_SCHEMA if conf else PHONE_SCHEMA]
     timeout = TIMEOUT
     began = time.time()
     home = ((conf or {}).get('jail') or {}).get('config_dir') or os.path.join(os.path.expanduser('~'), '.claude')
     unit = proxy = None
-    if conf:  # the repo's own run: only its MCP servers, its guard hooks on top of the repo's, no browser
-        if conf.get('mcp_config'):
-            cmd += ['--mcp-config', os.path.join(where, conf['mcp_config'])]
-        if conf.get('settings'):
-            cmd += ['--settings', os.path.join(where, conf['settings'])]
-        if conf.get('tools'):
-            cmd += ['--tools', ','.join(conf['tools'])]
-        # never his user settings (they authorize push, ssh), but his core rules: the 'repo' policy
+    if conf:  # the repo's own run: never his user settings (they authorize push, ssh), but his core rules: the 'repo' policy
+        extra += conf_flags(conf, where)
         env.pop('GH_TOKEN', None)
         env.update({k: str(v) for k, v in (conf.get('env') or {}).items()})
         env['_CONF_ENV'] = ' '.join(list(conf.get('env') or {}) + ([conf['proof_env']] if conf.get('proof_env') else []))
@@ -877,11 +880,18 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
             unit = JAIL_UNIT.format(id=task['id'])
             stop_unit(unit)  # a leftover of an earlier run of this task
             proxy = TaskProxy(task['id'], sid, os.path.join(SOCK_DIR, f"{task['id']}.sock")).start()
+
+    def go(cmd):
+        if unit:
             cmd = jailed(cmd, env, where, conf['jail'], timeout, unit, proxy.path)
+        return run_timed(cmd, timeout, unit, alive=lambda: transcript_mtime(home, sid), stall=STALL, cwd=where, env=env)
     out = None
-    view = agentrun.show(sid, task['title'], trigger, task['id'], home)  # his Herdr app follows it (task 2043)
     try:
-        r = run_timed(cmd, timeout, unit, alive=lambda: transcript_mtime(home, sid), stall=STALL, cwd=where, env=env)
+        # the one start (task 2043): the policy's command, the run's record, its tab in his Herdr app. The session
+        # is called by its task, like `tasks doing` names one.
+        r = agentrun.start(trigger, go, claude=CLAUDE, sid=sid, prompt=text, name=task['title'],
+                           effort=(conf or {}).get('effort'), model=(conf or {}).get('model'), extra=extra, title=task['title'], task=task['id'],
+                           home=home)
     except subprocess.TimeoutExpired as e:
         return None, (f'stalled: nothing happened for {STALL // 60} min, stopped' if isinstance(e, Stalled)
                       else f'stopped after {timeout // 60} min')
@@ -890,7 +900,6 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
             stop_unit(unit)
         if proxy:
             proxy.stop()
-        agentrun.ended(view)
         with contextlib.suppress(Exception):  # the ledger never breaks a run
             try:
                 out = json.loads(r.stdout)
@@ -1306,11 +1315,9 @@ def verify(task, conf, claimed, proof, round_no):
             brief = f.read().replace('{id}', str(tid)).replace('{input}', os.path.join(where, CHECK_INPUT))
         csid = str(uuid.uuid4())
         log_run()
-        cmd = [CLAUDE, '-p', brief, '--session-id', csid, *agentrun.flags('check', effort=cconf.get('effort'),
-                                                                     model=cconf.get('model')),
-               '--output-format', 'json',
-               '--json-schema', CHECK_SCHEMA, '--mcp-config', os.path.join(where, cconf['mcp_config']),
-               '--tools', ','.join(cconf.get('tools') or ['Read', 'Glob', 'Grep', 'ToolSearch'])]
+        extra = ['--output-format', 'json', '--json-schema', CHECK_SCHEMA,
+                 *conf_flags({**cconf, 'settings': None,  # read-only by default, never the fixer's hooks
+                              'tools': cconf.get('tools') or ['Read', 'Glob', 'Grep', 'ToolSearch']}, where)]
         env = gh_env()
         for k in ('CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASKS_TOKEN', 'TASKS_URL'):
             env.pop(k, None)  # no hub at all: it can't read the fixer's notes
@@ -1322,11 +1329,15 @@ def verify(task, conf, claimed, proof, round_no):
         stop_unit(unit)
         # A config dir of its own each time: an earlier check's transcript (the first round's) is never there.
         home = os.path.join(cconf['jail']['config_dir'], f'{tid}-{round_no}-{int(started)}')
-        cmd = jailed(cmd, env, where, dict(cconf['jail'], config_dir=home), timeout, unit)
+
+        def go(cmd):
+            cmd = jailed(cmd, env, where, dict(cconf['jail'], config_dir=home), timeout, unit)
+            return run_timed(cmd, timeout, unit, alive=lambda: transcript_mtime(home, csid), stall=STALL,
+                             cwd=where, env=env)
         whole = None
         try:
-            r = run_timed(cmd, timeout, unit, alive=lambda: transcript_mtime(home, csid), stall=STALL,
-                          cwd=where, env=env)
+            r = agentrun.start('check', go, claude=CLAUDE, sid=csid, prompt=brief, effort=cconf.get('effort'),
+                               model=cconf.get('model'), extra=extra, title=f"Check: {task['title']}", task=tid, home=home)
             whole = json.loads(r.stdout)
             said = whole.get('structured_output')
         except subprocess.TimeoutExpired as e:

@@ -258,15 +258,23 @@ def run(sid: str) -> int:
     if not meta:
         raise SystemExit(f'beacon-agent: no agent {sid}')
     f = folder(sid)
-    cmd: list[str] = [CLAUDE, '--resume' if meta['resume'] else '--session-id', sid, '--remote-control', meta['name'],
-           '--mcp-config', os.path.join(f, 'mcp.json'), '--dangerously-load-development-channels', 'server:beacon',
-           *agentrun.flags('live', printed=False), '--settings', os.path.join(f, 'settings.json')]
+    return int(agentrun.start(
+        'live', lambda cmd: live(sid, meta, cmd), claude=CLAUDE, sid=sid, resume=sid if meta['resume'] else None,
+        extra=['--remote-control', meta['name'], '--mcp-config', os.path.join(f, 'mcp.json'),
+               '--dangerously-load-development-channels', 'server:beacon', '--settings', os.path.join(f, 'settings.json')],
+        title=meta['name'], task=meta.get('task')))
+
+
+def live(sid: str, meta: J, cmd: list[str]) -> int:
+    """The chat itself, from the command the one start built, until its session is gone."""
+    f = folder(sid)
     env: dict[str, str] = {'BEACON_AGENT': '1', 'BEACON_AGENT_SID': sid, 'BEACON_TASK': str(meta.get('task') or ''),
            'BEACON_AGENTS_DIR': STATE, 'IS_SANDBOX': '1', 'BEACON_ENDINGS': '1'}
     stop(sid)
     hc('rm', term(sid))  # a finished one under the same name
     r = hc('run', '--bg', '--json', '--name', term(sid), '--cwd', meta['cwd'], '--no-parent', '--outlive-parent',
            '--label', f'herdr.space={SPACE}', '--label', f'herdr.tab={SPACE}-{sid[:8]}',
+           *agentrun.labels('live', meta.get('task')),
            '--', 'env', *(f'{k}={v}' for k, v in env.items()), *cmd, timeout=60)
     if r.returncode:
         mark(sid, 'broken')

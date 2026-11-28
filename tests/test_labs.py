@@ -52,6 +52,19 @@ class LabsTest(unittest.TestCase):
         lab.digest = lambda: "- spend_days: test"
         return lab
 
+    def test_agents_beacon_started_are_one_list_with_how_each_started(self):
+        lab = Labs(self.store, model=scripted(FIRST))
+        self.store.live_now = lambda: {"machines": [{"machine": "devbox", "sessions": [
+            {"id": "Claude Code:a", "title": "Write the draft", "state": "working", "started_by": "move", "last": 2,
+             "machine": "devbox"},
+            {"id": "Claude Code:b", "title": "Pick the logo", "state": "waiting", "started_by": "answer", "last": 1},
+            {"id": "Claude Code:c", "title": "His own chat", "state": "working", "started_by": None}]}]}
+        got = lab.source("agents_started")
+        self.assertEqual((got["count"], got["working"]), (2, 1))  # his own chat is not one of them
+        self.assertEqual(got["items"][0]["title"], "Write the draft")
+        self.assertEqual(got["items"][0]["sub"], "a next move he tapped · devbox · working")
+        self.assertIn("his answer on a card", got["items"][1]["sub"])
+
     def test_first_answer_streams_cards_and_is_saved(self):
         lab = self.labs(scripted(FIRST))
         events = list(lab.ask("How much did I spend this week?"))
