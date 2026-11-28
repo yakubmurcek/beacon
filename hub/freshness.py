@@ -71,7 +71,7 @@ class Sources:
     @staticmethod
     def _gh(repo):
         out = subprocess.run(['gh', 'api', f'repos/{repo}/commits/HEAD', '--jq', '.sha + " " + .commit.committer.date'],
-                             capture_output=True, text=True, timeout=15)
+                             capture_output=True, text=True, timeout=15, check=False)
         if out.returncode != 0:
             return None
         sha, _, date = out.stdout.strip().partition(' ')
@@ -105,9 +105,9 @@ class Sources:
                 return got
         try:
             raw = subprocess.run(['gh', 'api', f'repos/{repo}/contents/{source}', '-H', 'Accept: application/vnd.github.raw'],
-                                 capture_output=True, timeout=15)
+                                 capture_output=True, timeout=15, check=False)
             when = subprocess.run(['gh', 'api', f'repos/{repo}/commits?path={source}&per_page=1',
-                                   '--jq', '.[0].commit.committer.date'], capture_output=True, text=True, timeout=15)
+                                   '--jq', '.[0].commit.committer.date'], capture_output=True, text=True, timeout=15, check=False)
             from datetime import datetime
             got = (hashlib.sha256(raw.stdout).hexdigest(),
                    datetime.fromisoformat(when.stdout.strip().replace('Z', '+00:00')).timestamp()) \
@@ -134,7 +134,7 @@ class Sources:
             return None
         try:
             out = subprocess.run(['git', '-C', ROOT, 'log', '-1', '--format=%ct', '--', source],
-                                 capture_output=True, text=True, timeout=5)
+                                 capture_output=True, text=True, timeout=5, check=False)
             changed = int(out.stdout.strip() or 0)
         except (OSError, subprocess.SubprocessError, ValueError):
             changed = 0
@@ -157,7 +157,7 @@ class Sources:
         """[(sha256, commit time)] of a hub checkout file's last HISTORY versions, newest first; cached per latest commit."""
         try:
             log = subprocess.run(['git', '-C', ROOT, 'log', f'-{HISTORY}', '--format=%H %ct', '--', source],
-                                 capture_output=True, text=True, timeout=5)
+                                 capture_output=True, text=True, timeout=5, check=False)
         except (OSError, subprocess.SubprocessError):
             return None
         commits = [line.split() for line in log.stdout.splitlines() if line.strip()]
@@ -171,7 +171,7 @@ class Sources:
         hist = []
         for sha, when in commits:
             try:
-                blob = subprocess.run(['git', '-C', ROOT, 'show', f'{sha}:{source}'], capture_output=True, timeout=5)
+                blob = subprocess.run(['git', '-C', ROOT, 'show', f'{sha}:{source}'], capture_output=True, timeout=5, check=False)
             except (OSError, subprocess.SubprocessError):
                 return None
             if blob.returncode != 0:  # the file was deleted or renamed in this commit: no older versions to match
