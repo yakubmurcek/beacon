@@ -64,7 +64,7 @@ def core_rules() -> str:
         return ''
 
 
-# Nothing goes out to people in his name from an agent run (Jakub, 2026-11-28: "make sure the agents dont send mail or
+# Nothing goes out to people in his name from an agent run (the owner, 2026-11-28: "make sure the agents dont send mail or
 # sth on my behalf"): the send/reply/forward/invite tools of his connected accounts and the mail CLIs are off for every
 # run this module starts. Drafts stay allowed: a draft is shown to him, never sent.
 NO_SENDING = (
