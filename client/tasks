@@ -207,7 +207,8 @@ SAFE_RM = re.compile(r'^(/tmp/|/var/tmp/|/private/tmp/|/var/folders/|/mnt/|\$\{?
                      r'\$\{?work|\$\{?out|\$\{?build|\$\{?(d|t|td|dir|tmpd|w|wt|sp)\}?(/|$)|\./?$|'
                      r'(/root|~|\$home)/agent-work/|(/root|~|\$home)/\.cache/)|(^|/)(node_modules|dist|build|\.next|\.nuxt|\.cache|'
                      r'__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|coverage|target|out|\.turbo|\.parcel-cache|'
-                     r'deriveddata|\.expo|\.vercel|\.svelte-kit|tmp|temp|\.tmp|scratch|\.venv|venv|pods|test-results|playwright-report)(/|$)|'
+                     r'deriveddata|\.expo|\.vercel|\.svelte-kit|tmp|temp|\.tmp|scratch|\.venv|venv|pods|test-results|'
+                     r'playwright-report)(/|$)|'
                      r'\.(log|tmp|pyc|o|zip|tar|tgz|gz|png|jpg|webp|mp4|mov|wav|mp3)$|^/tmp$')
 OWN = settings.OWNER['github']
 CLIENT_UNITS = tuple(settings.CONFIG['agent'].get('client_units') or ())
@@ -246,11 +247,12 @@ BASH_RULES = [
     ('delete', 'SQL delete', r'\bdrop\s+(table|database|schema|view|materialized|function|type|index|extension)\b|'
                              r'\btruncate\s+(table\s+)?["\w]|\bdelete\s+from\s+["\w]'),
     ('delete', 'delete a project', r'\bgh\s+repo\s+(delete|archive)\b|\bvercel\s+(remove|rm|project\s+rm|domains\s+rm)\b|'
-                                   r'\bsupabase\s+(projects\s+delete|db\s+reset\b(?=[^|;&\n]*\s--(linked|db-url)\b))|'  # (a plain reset is the local stack)
-                                   
+                                   r'\bsupabase\s+(projects\s+delete|db\s+reset\b(?=[^|;&\n]*\s--(linked|db-url)\b))|'
                                    r'\bgh\s+api\b[^\n]*\s(-x|--method)\s*delete\b|\bcurl\b[^\n]*\s(-x|--request)\s*delete\b'),
+    # (a plain `supabase db reset` is the local stack: only --linked or --db-url reaches a hosted database)
     # live: production for client and public projects (his internal tools are exempt, see INTERNAL_REPOS)
-    ('live', 'production deploy', r'\bvercel\b(?!\s+(ls|list|inspect|logs?)\b)[^|;&]*\s--prod(uction)?\b|\bvercel\s+(promote|alias\s+set)\b|'
+    ('live', 'production deploy', r'\bvercel\b(?!\s+(ls|list|inspect|logs?)\b)[^|;&]*\s--prod(uction)?\b|'
+                                  r'\bvercel\s+(promote|alias\s+set)\b|'
                                   r'\bnetlify\s+deploy\b.*--prod|\bfly(ctl)?\s+deploy\b|\bwrangler\s+(deploy|publish)\b|'
                                   r'\bfirebase\s+deploy\b|\bsupabase\s+(db\s+push|functions\s+deploy)\b|\beas\s+update\b|'
                                   r'\bgit\s+push\s+heroku\b|\bheroku\s+releases'),

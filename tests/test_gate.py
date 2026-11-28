@@ -186,7 +186,7 @@ class ReplayMissesTest(unittest.TestCase):
                 self.assertEqual(bool(T.risky_call('Bash', {'command': 'git push -f origin HEAD'}, d)), risky, branch)
 
     def test_a_sessions_own_worktree_is_its_own_work_but_the_stash_is_shared(self):
-        with tempfile.TemporaryDirectory(dir=os.path.expanduser('~'), prefix='.gate-test-') as d:  # /tmp is scratch anyway
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser('~'), prefix='.gate-test-') as d:  # (the temp folder is scratch)
             main, mine = os.path.join(d, 'weddings'), os.path.join(d, 'weddings-fix')
             os.makedirs(os.path.join(main, '.git', 'worktrees', 'weddings-fix'))
             os.makedirs(os.path.join(mine, 'web'))
@@ -274,9 +274,10 @@ class HookTest(unittest.TestCase):
         self.assertEqual(d['permissionDecision'], 'deny')
         self.assertIn('jeho ano', d['permissionDecisionReason'])
         self.assertIn('tasks ask', d['permissionDecisionReason'])
-        self.assertNotIn('/tmp', d['permissionDecisionReason'])
+        self.assertNotIn(T.HINT['delete'], d['permissionDecisionReason'])
         wipe = {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/weddings'}}
-        self.assertIn('/tmp', json.loads(self.run_hook(wipe, 'enforce')[0])['hookSpecificOutput']['permissionDecisionReason'])
+        why = json.loads(self.run_hook(wipe, 'enforce')[0])['hookSpecificOutput']['permissionDecisionReason']
+        self.assertTrue(why.endswith(T.HINT['delete']))
         out, log = self.run_hook({**self.EV, 'tool_input': {'command': 'ls'}}, 'enforce')
         self.assertEqual(out, '')
         log.assert_not_called()
