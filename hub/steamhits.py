@@ -46,8 +46,14 @@ class SteamHits:
         items: list[dict[str, str]] = []
         for g in shown[:15]:
             rb: dict[str, Any] = g.get('roblox') or {}
-            near = (f"closest Roblox game: {rb.get('name', '?')} ({int(rb.get('playing') or 0):,} playing)" if rb
-                    else 'no Roblox game by that name (a copy under another name is not seen)')
+            visits = f", {int(rb['visits']):,} visits" if rb.get('visits') else ''
+            kind = 'Roblox copy' if rb.get('how') == 'name' else 'similar Roblox game'
+            near = (f"{kind}: {rb.get('name', '?')} ({int(rb.get('playing') or 0):,} playing{visits})" if rb
+                    else 'no similar Roblox game found')
+            if g.get('relaunch'):
+                near += ' · an early-access game reaching 1.0, not new'
+            elif g.get('blocked'):
+                near += ' · not allowed on Roblox (' + ', '.join(g['blocked']) + ')'
             items.append({'title': str(g.get('name') or '?'),
                           'sub': f"{int(g.get('ccu') or 0):,} playing on Steam, out {g.get('age_days', '?')} days · {near}",
                           'tone': 'good' if g.get('open') else ''})

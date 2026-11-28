@@ -817,13 +817,22 @@ cleanup questions on /decisions (deduped by `source`). It never removes anything
 ## Steam hits: new Steam games with no Roblox copy yet (Labs `steam_hits`, task 2071)
 
 The studio's Roblox research found that the copies that won were simple Steam hits copied within 0-3 days, so
-`scripts/steam_hits.py` runs on the home server (timer `steam-hits`, every 6 hours, no model) and looks for them:
-Steam's top 100 by players now (public charts API), store details for each (cached a week), the games out at most
-60 days, and a Roblox search for each title. A game is open when it is indie (Steam genre Indie, not Massively
-Multiplayer) and no Roblox game sharing a word of its title has 1,000+ playing. It POSTs the list to
-`/api/steamhits` (`hub/steamhits.py`, TASKS_TOKEN) and pings once per newly open game through `telegram-alarm`
-(normal level, at most 3 a run). Ask Labs "new Steam hits for Roblox?" to see the list. Limits: the top 100 starts
-around 15-20K players, and a copy under another name is not matched. `--dry` prints without posting or pinging.
+`scripts/steam_hits.py` runs on the home server (timer `steam-hits`, every 6 hours) and looks for them:
+- Candidates: Steam's top 100 by players plus the store's popular new releases (players asked per app), out at
+  most 60 days with 2,000+ playing. Store details and tags cached a week.
+- Not new: an early-access game reaching 1.0 (its store page says "Early Access Release"). Not allowed:
+  gambling, drug and sexual tags or sexual content descriptors (Roblox Rules of Conduct). Neither is ever open,
+  and neither costs a Haiku call.
+- Roblox: the title and four phrases a renamed copy would use (Haiku, once per game, at most 10 a run), each
+  searched; a copy by name shares half the title's distinctive words (both of a two-word title), a similar game
+  two words of a phrase. Any failed search leaves the game unknown: never open, never pinged.
+  Visits count as well as players now, so a copy that faded still served the wave.
+- Open: indie, new, allowed, searched, and nothing found with 1,000+ playing or 1M+ visits. It POSTs the list to
+  `/api/steamhits` (`hub/steamhits.py`, TASKS_TOKEN) and pings once per newly open game (`telegram-alarm`, at
+  most 3 a run). Ask Labs "new Steam hits for Roblox?".
+- `--backtest` scores the Roblox step on Steam hits with known Roblox copies (`scripts/steam_hits_cases.json`):
+  2 of 12 served before the phrases and visits (2026-11-28), 10 of 12 after; the two left open (Probably Stolen,
+  Megabonk) have only small copies. `--dry` prints without posting or pinging.
 
 ## Outdated copies: every machine's checkouts, files and tools (task 1886)
 

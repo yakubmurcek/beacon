@@ -316,8 +316,8 @@ class Labs:
         'ai_jobs': ('background jobs that run a model by themselves (timers, loops, agents started by agents): '
                     'machine, model, effort, runs and $ this week, priciest first', lambda s, d: s.ai_jobs()),
         'steam_hits': ('new indie Steam hits (out under 60 days, many playing now) and the closest Roblox game for each; '
-                       'open (good) = no Roblox game named like it has 1K+ playing; a copy under another name is not seen, '
-                       'so say to check before building',
+                       'open (good) = no Roblox copy or similar game (searched by its name and by what a copy would be '
+                       'called) has 1K+ playing or 1M+ visits; still say to check before building',
                        lambda s, d: s.steam_hits()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
     }
