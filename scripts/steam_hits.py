@@ -266,8 +266,8 @@ def shares(want: set[str], name: str | None) -> bool:
 
 def copies(name: str, phrases: list[str], results: dict[str, list[J]]) -> list[J]:
     """The Roblox games that look like this Steam game: by its title (every distinctive word of a 1-2 word
-    title, or the last one of a two-word title when it has 6+ letters; else half), or by one of the phrases
-    (two of its distinctive words). results: query -> search results."""
+    title, else half), or by one of the phrases (two of its distinctive words); a game sharing only the 6+ letter
+    last word of a two-word title is kept as 'word', shown but not counted. results: query -> search results."""
     want = distinct(title(name))
     need = len(want) if len(want) <= 2 else -(-len(want) // 2)  # 'Blue Lock' is no copy of Blue Prince
     head = [w for w in word_list(title(name)) if w in want][-1:] if len(want) == 2 else []
@@ -276,18 +276,27 @@ def copies(name: str, phrases: list[str], results: dict[str, list[J]]) -> list[J
     for query, rs in results.items():
         for r in rs:
             got = distinct(r.get('name'))
-            by_name = bool(want) and (len(want & got) >= need or bool(head and head[0] in got))
+            by_name = bool(want) and len(want & got) >= need
+            by_word = not by_name and bool(head and head[0] in got)
             by_phrase = query != title(name) and shares(distinct(query), r.get('name'))
-            if by_name or by_phrase:
+            how = 'name' if by_name else 'similar' if by_phrase else 'word' if by_word else ''
+            if how:
                 key = r.get('universe') or r.get('name')
                 prev = found.get(key)
-                if not prev or (by_name and prev['how'] != 'name'):
-                    found[key] = {**r, 'how': 'name' if by_name else 'similar'}
-    return sorted(found.values(), key=lambda r: (-int(r.get('playing') or 0), -int(r.get('visits') or 0)))
+                if not prev or RANK[how] < RANK[prev['how']]:
+                    found[key] = {**r, 'how': how}
+    return sorted(found.values(),
+                  key=lambda r: (r['how'] == 'word', -int(r.get('playing') or 0), -int(r.get('visits') or 0)))
+
+
+RANK = {'name': 0, 'similar': 1, 'word': 2}
 
 
 def served(found: Iterable[J]) -> bool:
-    return any(int(r.get('playing') or 0) >= COPY_CCU or int(r.get('visits') or 0) >= COPY_VISITS for r in found)
+    """A copy or similar game big enough to have taken the wave. A game sharing only the last word of a
+    two-word title ('Stolen Car Tycoon' for Probably Stolen) is shown but never counts."""
+    return any(r.get('how') != 'word' and (int(r.get('playing') or 0) >= COPY_CCU
+                                           or int(r.get('visits') or 0) >= COPY_VISITS) for r in found)
 
 
 def biggest(found: list[J]) -> J | None:
@@ -356,6 +365,8 @@ def to_ping(games: list[J], pinged: Iterable[int]) -> list[J]:
 
 def roblox_look(name: str, phrases: list[str]) -> list[J] | None:
     """Search Roblox for the title and each phrase; the copies with their visits. None when any part failed."""
+    if not words(title(name)):  # a title in another script can't be searched by name: unknown, never open
+        return None
     results: dict[str, list[J]] = {}
     for q in [title(name), *phrases[:4]]:
         if not words(q) or q in results:
@@ -386,7 +397,8 @@ def phrases_for(appid: int, d: J, cache: dict[str, list[str]], budget: list[int]
         return []
     budget[0] -= 1
     answer = ask_haiku(PHRASES_PROMPT.format(name=d['name'], tags=', '.join(d.get('tags') or []), about=d.get('about', '')))
-    got = [str(p).strip() for p in cast(list[Any], (answer or {}).get('phrases') or []) if str(p).strip()][:4]
+    raw = (answer or {}).get('phrases')
+    got = [str(p).strip() for p in cast(list[Any], raw) if str(p).strip()][:4] if isinstance(raw, list) else []
     if got:
         cache[key] = got
     return got
@@ -395,7 +407,8 @@ def phrases_for(appid: int, d: J, cache: dict[str, list[str]], budget: list[int]
 def store_info(appid: int, info: dict[str, J], now: float) -> J | None:
     """Store details plus tags, from the cache while fresh. None while it can't be read."""
     key = str(appid)
-    if key in info and now - info[key].get('fetched', 0) < DETAILS_TTL:
+    fresh = key in info and 'early_access' in info[key]  # entries cached before the page fields count as stale
+    if fresh and now - info[key].get('fetched', 0) < DETAILS_TTL:
         return info[key]
     try:
         raw = obj(obj(fetch(DETAILS.format(appid))).get(key))

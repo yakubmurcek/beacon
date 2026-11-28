@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -62,7 +63,12 @@ class Copies(unittest.TestCase):
     def test_a_two_word_title_matches_on_a_long_last_word(self):
         found = sh.copies('Probably Stolen - Cyberpunk Shopkeeper Sim', [],
                           {'Probably Stolen': [rb('⚠️ Might Be Stolen', 208, 46189), rb('Probably Fine', 900)]})
-        self.assertEqual([(f['name'], f['how']) for f in found], [('⚠️ Might Be Stolen', 'name')])
+        self.assertEqual([(f['name'], f['how']) for f in found], [('⚠️ Might Be Stolen', 'word')])
+
+    def test_a_last_word_match_is_shown_but_never_serves(self):
+        found = sh.copies('Blue Prince', [], {'Blue Prince': [rb('Prince Simulator', 50000), rb('Blue Prince Obby', 3)]})
+        self.assertEqual([f['how'] for f in found], ['name', 'word'])
+        self.assertFalse(sh.served(found))
 
     def test_generic_words_alone_are_not_a_copy(self):
         self.assertEqual(sh.copies('Melvor Idle 2', [], {'Melvor Idle 2': [rb('Idle Mafia Game', 2400)]}), [])
@@ -85,6 +91,48 @@ class Copies(unittest.TestCase):
         self.assertFalse(sh.served([rb('Might Be Stolen', 208, 46189)]))
         faded = [rb('Small Now', 200, 10), rb('Big Once', 30, 5_000_000)]
         self.assertEqual(sh.biggest(faded)['name'], 'Big Once')
+
+
+class Look(unittest.TestCase):
+    def setUp(self):
+        self.calls, self.fail = [], ''
+        self.fetch, self.sleep = sh.fetch, sh.time.sleep
+        sh.time.sleep = lambda s: None
+        sh.fetch = self.fake
+
+    def tearDown(self):
+        sh.fetch, sh.time.sleep = self.fetch, self.sleep
+
+    def fake(self, url):
+        self.calls.append(url)
+        if self.fail and self.fail in url:
+            raise OSError('down')
+        if 'games.roblox.com' in url:
+            return {'data': [{'id': 7, 'visits': 2_000_000}]}
+        return {'searchResults': [{'contents': [{'name': 'Small Hit Obby', 'universeId': 7, 'playerCount': 5}]}]}
+
+    def test_visits_are_added(self):
+        found = sh.roblox_look('Small Hit', ['Hit Obby Fun'])
+        self.assertEqual([(f['name'], f['visits']) for f in found or []], [('Small Hit Obby', 2_000_000)])
+
+    def test_a_failed_search_or_visits_call_is_unknown(self):
+        for part in ('omni-search', 'games.roblox.com'):
+            self.fail = part
+            self.assertIsNone(sh.roblox_look('Small Hit', ['Hit Obby Fun']), part)
+
+    def test_a_title_with_no_latin_words_is_unknown(self):
+        self.assertIsNone(sh.roblox_look('逃离鸭科夫', ['Duck Escape']))
+        self.assertEqual(self.calls, [])
+
+    def test_phrases_that_are_not_a_list_are_dropped(self):
+        ask = sh.ask_haiku
+        sh.ask_haiku = lambda prompt: {'phrases': 'Sweep The Moon'}
+        try:
+            cache: dict = {}
+            self.assertEqual(sh.phrases_for(1, info('X'), cache, [5]), [])
+            self.assertEqual(cache, {})
+        finally:
+            sh.ask_haiku = ask
 
 
 class Games(unittest.TestCase):
@@ -234,6 +282,11 @@ class Run(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)  # failed once, sent once, then quiet
         g = self.posted[-1]['games'][0]
         self.assertEqual((g['open'], g['phrases'], g['tags']), (True, ['Small Hit Obby'], ['Simulation']))
+
+    def test_an_entry_cached_before_the_page_fields_is_fetched_again(self):
+        sh.save_state({'details': {'1': {'name': 'Small Hit', 'fetched': time.time(), 'genres': ['Indie']}}})
+        sh.main()
+        self.assertIn('early_access', sh.load_state()['details']['1'])
 
     def test_a_store_page_failing_is_not_cached(self):
         self.page_fails = True
