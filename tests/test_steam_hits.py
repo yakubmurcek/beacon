@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault('BEACON_CONFIG', os.path.join(ROOT, 'config.example.json'))
@@ -105,9 +106,10 @@ class Look(unittest.TestCase):
 
     def fake(self, url):
         self.calls.append(url)
-        if self.fail and self.fail in url:
+        host = urllib.parse.urlsplit(url).hostname
+        if self.fail == host:
             raise OSError('down')
-        if 'games.roblox.com' in url:
+        if host == 'games.roblox.com':
             return {'data': [{'id': 7, 'visits': 2_000_000}]}
         return {'searchResults': [{'contents': [{'name': 'Small Hit Obby', 'universeId': 7, 'playerCount': 5}]}]}
 
@@ -116,7 +118,7 @@ class Look(unittest.TestCase):
         self.assertEqual([(f['name'], f['visits']) for f in found or []], [('Small Hit Obby', 2_000_000)])
 
     def test_a_failed_search_or_visits_call_is_unknown(self):
-        for part in ('omni-search', 'games.roblox.com'):
+        for part in ('apis.roblox.com', 'games.roblox.com'):
             self.fail = part
             self.assertIsNone(sh.roblox_look('Small Hit', ['Hit Obby Fun']), part)
 
