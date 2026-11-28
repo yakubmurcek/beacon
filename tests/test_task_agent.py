@@ -121,6 +121,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.systemctl_log = os.path.join(self.dir.name, 'systemctl.log')
         os.environ.update(TASK_AGENT_SYSTEMCTL=systemctl, STUB_SYSTEMCTL_LOG=self.systemctl_log,
                           TASK_AGENT_SOCK_DIR=os.path.join(self.dir.name, 'socks'))
+        for k in [k for k in os.environ if k.startswith('TASK_AGENT_') and k not in self.env]:
+            self.env[k] = os.environ.pop(k)  # a worker's settings (a run inside a live worker) never reach the tests
         for k in ('CLAUDE_CODE_SESSION_ID', 'STUB_ROUTE', 'STUB_GH_EXIT', 'STUB_GH_CHECK', 'STUB_GH_RUN', 'STUB_REVIEW',
                   'TASK_AGENT_MAX_RUNS', 'STUB_PHONE', 'STUB_GH_STATE',
                   'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'STUB_LESSON'):
@@ -508,6 +510,19 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             self.assertEqual(self.tasks.get(tid)['status'], 'doing')
         self.agent.sweep_orphans()  # its run is over: now the pickup really is an orphan
         self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+
+    def test_a_runs_agent_never_sees_the_workers_settings(self):
+        os.environ['TASK_AGENT_CONTROL'] = '/somewhere/live'
+        self.addCleanup(os.environ.pop, 'TASK_AGENT_CONTROL', None)
+        seen = {}
+        def fake(cmd, timeout, unit=None, alive=None, stall=None, **kw):
+            seen.update(kw['env'])
+            return subprocess.CompletedProcess(cmd, 0, '{}', '')
+        import subprocess
+        self.agent.run_timed = fake
+        t = self.hand('Fix login', 'close')
+        self.agent.run_claude(self.tasks.get(t['id']), 'sid', self.dir.name, 'text')
+        self.assertFalse([k for k in seen if k.startswith('TASK_AGENT_')])
 
     def test_a_worker_sweeps_its_own_dead_pickup_while_a_sibling_is_busy(self):
         import fcntl
@@ -2147,6 +2162,8 @@ class AutoMergeTest(unittest.TestCase):
         import datetime
         import tempfile
         self.dir = tempfile.TemporaryDirectory()
+        for k in [k for k in os.environ if k.startswith('TASK_AGENT_')]:  # a live worker's settings stay out
+            self.addCleanup(os.environ.__setitem__, k, os.environ.pop(k))
         loader = importlib.machinery.SourceFileLoader('task_agent_am', os.path.join(ROOT, 'client', 'task-agent'))
         spec = importlib.util.spec_from_loader('task_agent_am', loader)
         self.agent = importlib.util.module_from_spec(spec)

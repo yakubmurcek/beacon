@@ -843,6 +843,10 @@ def login_lasts(seconds):
 def run_claude(task, sid, where, text, conf=None, proof=None):
     env = gh_env()
     env.pop('CLAUDE_CODE_SESSION_ID', None)  # its own id comes from --session-id
+    for k in [k for k in env if k.startswith('TASK_AGENT_')]:
+        # A worker's own settings never reach the agent: its run of Beacon's tests read TASK_AGENT_CONTROL and paused
+        # every live worker (2026-11-28, 20:36 and 20:50).
+        env.pop(k)
     trigger = 'repo' if conf else 'move' if tapped(task) else 'task'
     cmd = [CLAUDE, '-p', text, '--session-id', sid, *agentrun.flags(trigger, effort=(conf or {}).get('effort')),
            '--output-format', 'json',
