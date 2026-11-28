@@ -2,7 +2,7 @@
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
 import { $, ago, api, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip } from './names.js';
-import { dropTaskOf, projectName, qCard } from './qcards.js';
+import { draftEdited, draftOf, dropTaskOf, projectName, qCard } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
 
@@ -45,7 +45,7 @@ async function load() {
   const changed = sig !== state.sig;
   state.sig = sig;
   if (!changed || !['open', 'finished'].includes(current().view)) return;
-  if (deck.dragging || deck.busy || (document.activeElement?.matches('.answer-own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
+  if (deck.dragging || deck.busy || draftEdited() || (document.activeElement?.matches('.answer-own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
   render();
 }
 // What the deck shows of each question: a new one, a reworded one or a new screenshot repaints, nothing else.
@@ -333,7 +333,7 @@ function deckAnswer(q, text, el) {
   const note = own && own !== text ? own : null;
   const next = nextAfter(q);
   deck.done += 1;
-  send(q, `/api/questions/${q.id}/answer`, { answer: text, note }, `Sent: ${text}`,
+  send(q, `/api/questions/${q.id}/answer`, { answer: text, note, draft: draftOf(el) }, `Sent: ${text}`,
     () => { deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
   dropOpen(q.id);
   fly(el, 'up', () => { deck.cur = next ? next.id : null; render(); });

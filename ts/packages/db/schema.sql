@@ -467,7 +467,9 @@ CREATE TABLE public.questions (
     lint text DEFAULT '[]'::text NOT NULL,
     flag text,
     flagged_at double precision,
-    later_until double precision
+    later_until double precision,
+    draft text,
+    draft_final text
 );
 
 

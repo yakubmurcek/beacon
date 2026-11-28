@@ -644,6 +644,9 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `tasks wait` (task 1884): it re-woke the session at every shell timeout and burned the usage limit;
   `tasks wait` now stops after 10 minutes and is only for a chat he is in live. `--blocking`, or no default at all, means the agent holds the work that depends on it. An asker that decides to hold the work after asking runs `tasks block ID`: the same card turns blocking (never withdrawn and asked twice).
   `-k` is a short kind (merge, scope, design, naming, copy…) that groups like questions.
+  `--draft FILE` (task 1904) puts a text that goes out under his name (a cover note, a mail) on the card in a box he
+  can edit; his answer brings the text back as he left it (`draft_final`, empty when he did not change it) and the
+  dispatcher's run is told to send exactly that. A draft card needs no `--step` for "send it": the agent sends after his tap.
 - **Every other question lands here too.** A task agent or router `⏳` note on a task becomes a
   question (kind `task`); his note on that task, wherever he wrote it (a Telegram reply lands as
   his note), answers it. Closing the

@@ -252,6 +252,7 @@ def answer_prompt(q, rest=None):
                      "page instead, so the dialog has no result in your history. Treat the answer above as its result. "
                      "You are a copy of that chat carrying it on; the chat itself is told the web answer won if he "
                      "taps the old dialog later.")
+    parts += draft_lines(q)
     if cli.switch_line(q):
         parts.append(f"You already went on with {q['default_answer']!r}; he picked {q['answer']!r}: switch it now, "
                      f"yourself (nobody else will).")
@@ -349,6 +350,22 @@ def note(tid, text):
     cli.call(f'/api/tasks/{tid}/comments', {'text': text, 'author': ME})
 
 
+def draft_lines(q):
+    """A card that carried a draft (`tasks ask --draft`): the text he approved is the one that goes out."""
+    if not q.get('draft'):
+        return []
+    if q.get('answered_via') != 'page':  # a relay, a rule or a note never showed him the text: no send on that
+        return [f"The card carried a draft he could edit, but this answer did not come from the card itself (via "
+                f"{q.get('answered_via')}), so he has not approved a text: send nothing. If his answer asks for changes, "
+                f"redraft; then ask again the same way (`tasks ask ... --draft <file>`) and end the turn."]
+    if q.get('draft_final'):
+        return [f"The card showed a draft he could edit, and he edited it. If his answer means it goes out, send exactly "
+                f"his text below, word for word (his words win over the draft and over any file with the old one; put "
+                f"his text into that file too):\n\n{q['draft_final']}",
+                f"The draft as the agent wrote it (only to compare, never to send):\n\n{q['draft']}"]
+    return [f"The card showed this draft in a box he could edit, and he left it as it was:\n\n{q['draft']}"]
+
+
 def asked(q, task):
     """What a decision's answer adds to the run's prompt: the question, his answer, and who asked it."""
     parts = [f"The question: {q['question']}"]
@@ -359,6 +376,7 @@ def asked(q, task):
     parts.append(f"His answer: {q['answer']}")
     if q.get('answer_note'):
         parts.append(f"His note: {q['answer_note']}")
+    parts += draft_lines(q)
     if q.get('standing'):
         parts.append('He marked it as a standing rule: also write it as a one-line rule where it belongs '
                      '(project CLAUDE.md, or the global one for cross-project).')

@@ -1769,6 +1769,35 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.d.tick()  # taken: never a second run
         self.assertEqual(self.started, [q['id']])
 
+    def test_his_edited_draft_is_the_text_the_run_sends(self):
+        # task 1904: a cover note on the card, he fixes a few words and taps Send; the run sends his words
+        t = self.tasks.create({'title': 'Send the Acme application', 'project': 'web', 'body': '## Goal\nApply.'})
+        q = self.qs.create({'question': 'Send the Acme application?', 'options': ['Send', 'Skip'], 'task_id': t['id'],
+                            'project': 'web', 'blocking': True, 'draft': 'Hi,\nI build React apps.\nJakub'})
+        os.environ.update(STUB_MODE='progress', STUB_TASK=str(t['id']))
+        edited = {'answer': 'Send', 'draft': 'Hello,\nI build React apps.\nJakub'}
+        self.call(f"/api/questions/{q['id']}/answer", edited, self.me())
+        self.d.tick()
+        with open(self.seen) as f:
+            seen = json.load(f)
+        p = seen['argv'][seen['argv'].index('-p') + 1]
+        self.assertIn('he edited it', p)
+        self.assertLess(p.index('Hello,\nI build React apps.'), p.index('Hi,\nI build React apps.'))  # his text first
+        notes = self.tasks.get(t['id'])['comments']
+        self.assertIn('He edited the draft', next(c['text'] for c in notes if c['author'] == 'decisions'))
+
+    def test_a_draft_he_left_as_it_was_goes_out_as_written(self):
+        q = {'question': 'Send it?', 'answer': 'Send', 'draft': 'Hi,\nJakub', 'draft_final': None, 'answered_via': 'page'}
+        lines = self.d.draft_lines(q)
+        self.assertEqual(len(lines), 1)
+        self.assertIn('left it as it was', lines[0])
+        # a relay, a rule or his note never showed him the text: nothing goes out on that
+        for via in ('cli', 'rule', 'task'):
+            lines = self.d.draft_lines(dict(q, answered_via=via, draft_final='Hello'))
+            self.assertIn('send nothing', lines[0])
+            self.assertNotIn('Hello', lines[0])
+        self.assertEqual(self.d.draft_lines({'question': 'x?', 'answer': 'y'}), [])
+
     def test_an_answer_resumes_the_session_that_asked(self):
         # task 1884: sessions end their turn after asking; the answer brings that same session back
         home = os.path.join(self.dir.name, 'claude-home')

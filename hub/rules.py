@@ -454,6 +454,8 @@ class Rules:
     def apply_to(self, q):
         """A new question: an active rule that decides it answers it, logged with why. A risky
         question only ever by a rule in his own words; unsure means he gets asked as usual."""
+        if q.get('draft'):
+            return None  # a text that goes out under his name: only his own eyes on the card approve it (task 1904)
         rules = self.candidates(q)
         if not rules:
             return None
