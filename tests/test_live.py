@@ -238,6 +238,7 @@ class ClaudeLiveTest(unittest.TestCase):
         self.assertEqual(sorted(got), ['busy', 'finished', 'fresh', 'old-cc', 'quiet'])
         self.assertEqual(got['finished']['state'], 'done')  # the registry says idle, the reply says nothing is left
         self.assertEqual(got['old-cc']['state'], 'waiting')  # no status reported: quiet and open
+        self.assertIsNone(got['old-cc']['title'])  # Claude Code's derived "projects-96" is no name
         self.assertEqual((got['quiet']['state'], got['quiet']['title']), ('waiting', 'Agent architecture'))
         self.assertAlmostEqual(got['quiet']['last'], self.now - 60, delta=2)
         self.assertEqual(got['busy']['state'], 'working')
@@ -272,12 +273,14 @@ class ClaudeLiveTest(unittest.TestCase):
 
     def test_jobs_are_read_from_state_files(self):
         jobs = os.path.join(self.tmp.name, 'jobs')
-        for name, state in (('a', 'blocked'), ('b', 'done')):
+        for name, state, source in (('a', 'blocked', 'user'), ('b', 'done', 'user'), ('c', 'blocked', 'derived')):
             os.makedirs(os.path.join(jobs, name))
             with open(os.path.join(jobs, name, 'state.json'), 'w') as f:
-                json.dump({'sessionId': 'sess-' + name, 'state': state, 'name': name.upper()}, f)
+                json.dump({'sessionId': 'sess-' + name, 'state': state, 'name': name.upper(), 'nameSource': source}, f)
+        # a derived name (Claude Code's folder+hex stand-in) is no name
         self.assertEqual(live.claude_jobs(jobs), {'sess-a': {'over': False, 'name': 'A'},
-                                                  'sess-b': {'over': True, 'name': 'B'}})
+                                                  'sess-b': {'over': True, 'name': 'B'},
+                                                  'sess-c': {'over': False, 'name': None}})
 
 
 class OtherAgentsTest(unittest.TestCase):

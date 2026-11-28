@@ -451,7 +451,8 @@ def claude_jobs(jobs_dir):
             continue
         for key in ('sessionId', 'resumeSessionId'):
             if d.get(key):
-                jobs[d[key]] = {'over': d.get('state') in JOB_OVER, 'name': d.get('name')}
+                jobs[d[key]] = {'over': d.get('state') in JOB_OVER,
+                                'name': d.get('name') if d.get('nameSource') != 'derived' else None}
     return jobs
 
 
@@ -484,7 +485,9 @@ def claude_registry(sessions_dir, procs):
             continue
         stamp = d.get('statusUpdatedAt') or d.get('updatedAt') or d.get('startedAt')
         out[d['sessionId']] = {
-            'status': d.get('status'), 'cwd': d.get('cwd'), 'name': d.get('name'), 'pid': d['pid'],
+            # A 'derived' name is Claude Code's folder+hex stand-in ("beacon-7c"): it says nothing, so it is no name.
+            'status': d.get('status'), 'cwd': d.get('cwd'), 'pid': d['pid'],
+            'name': d.get('name') if d.get('nameSource') != 'derived' else None,
             'named': d.get('nameSource') == 'user',
             'since': stamp / 1000 if isinstance(stamp, (int, float)) else None,
         }
