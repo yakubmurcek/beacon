@@ -182,7 +182,7 @@ def check_cards(now: float, calls: int = MAX_CALLS) -> tuple[list[J], int]:
     open_: list[J] = get('/api/questions?status=open&limit=5000').get('questions', [])
     # every status, for the evidence: an answered or withdrawn newer card on the same task often makes a card moot
     since = min([q['created_at'] for q in open_] or [now])
-    cards: list[J] = get(f'/api/questions?status=all&since={since:.0f}&limit=5000').get('questions', [])
+    cards: list[J] = get(f'/api/questions?status=all&since={int(since)}&limit=5000').get('questions', [])
     open_ = sorted(open_, key=lambda q: q['created_at'])
     open_ = [q for q in open_ if now - q['created_at'] > 3600]  # a card from the last hour: its session is on it
     n = len(open_)
