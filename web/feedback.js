@@ -120,7 +120,7 @@
           // !important: the library also writes each clone's place as inset-block/inset-inline, and where those come
           // later in the style than top/left they win, sending the header back to the top of the page (night theme,
           // where the backdrop canvas changes what it writes; task 1964)
-          const put = (c, css) => Object.entries(css).forEach(([k, v]) => c.style.setProperty(k, v, 'important'));
+          const put = (c, css) => { for (const [k, v] of Object.entries(css)) c.style.setProperty(k, v, 'important'); };
           clone.querySelectorAll('[data-fb-pin]').forEach((c) => {
             const [l, t, cw, ch] = c.dataset.fbPin.split(',');
             if (l === 'sticky') { put(c, { position: 'relative', top: t + 'px' }); return; }
