@@ -5,6 +5,9 @@ import { $, ago, api, closeMenu, DAY, h, markdown, openMenu, pragueToday, setDec
 import { pname, projChip, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
 const PRIORITY = { 1: 'urgent', 2: 'high', 3: 'normal', 4: 'low' };
 const STALE_DAYS = 14;

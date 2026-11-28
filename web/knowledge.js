@@ -3,6 +3,9 @@
 // Calls lists every recorded call, opened by speaker. Reads /api/knowledge/* (hub/knowledge.py).
 // Every text from the corpus goes in as text nodes, never as HTML: mail bodies carry raw markup.
 import { $, ago, api, esc, h, pragueToday, showError, snap, styled } from './shared.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('knowledge');  // the page's next moves, one tap away (hub/moves.py)
 
 const SRC = {
   'icloud-mail': { label: 'Mail', color: 'var(--s1)' },
