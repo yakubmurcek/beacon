@@ -8,18 +8,20 @@ Runs on the home server as the steam-hits timer (every 6 hours).
      releases" (store.steampowered.com/explore/new/), whose players come from GetNumberOfCurrentPlayers. The
      second list is what finds small hits (Playrooms peaked at 3.6K on Steam; its Roblox copy reached 26.8K).
   2. Store details and tags for each, cached a week. Kept: games out at most NEW_DAYS days, MIN_CCU+ playing.
-  3. Not new: an early-access game reaching 1.0 reads as days old (Enshrouded, "44 days", 106K reviews). A game
-     whose store page is far older than the newest ones (appid under half the biggest seen) and that has more
-     than RELAUNCH_REVIEWS_PER_DAY reviews per day since its date is marked `relaunch` and never open.
-  4. Blocked: Roblox bans simulated gambling, drugs and sexual content (Rules of Conduct); those tags are `blocked`.
+  3. Not new: an early-access game reaching 1.0 reads as days old (Enshrouded, "44 days", 106K reviews). Its store
+     page still shows "Early Access Release" (a long-wishlisted new game's doesn't): marked `relaunch`, never open.
+  4. Blocked: Roblox bans simulated gambling, drugs and sexual content (Rules of Conduct): those tags, or Steam's
+     sexual-content descriptors, are `blocked`.
   5. Roblox search: the title, plus up to four phrases a Roblox copy would be called, written once per game by
      Haiku (`claude -p`, at most MAX_PHRASES_RUN new games a run, cached for good): copies are usually renamed
      ("Sweep The Moon" for Moon Sweepers, "Own a Pawn Shop" for Probably Stolen).
-     A result is a copy by name when it shares a distinctive word of the title (not a GENERIC one like idle or
-     heroes); a similar game when it shares the distinctive words of a phrase. Visits (games.roblox.com) count
+     A result is a copy by name when it has every distinctive word of a 1-2 word title, else half (not GENERIC
+     ones like idle or heroes: 'Blue Lock' is no copy of Blue Prince); a similar game when it shares two
+     distinctive words of a phrase. Visits (games.roblox.com) count
      as well as players now: a copy that peaked and faded still served the wave (CLIMB: 11.8K peak, 30 live).
-  6. Open = indie, not blocked, not a relaunch, searched, and no copy or similar game with COPY_CCU+ playing or
-     COPY_VISITS+ visits. A game that turns open pings him once (telegram-alarm), at most MAX_PING a run.
+  6. Open = indie, not blocked, not a relaunch, fully searched (title, phrases, visits: any part failing makes
+     it unknown, retried next run), and no copy or similar game with COPY_CCU+ playing or COPY_VISITS+ visits.
+     A game that turns open pings him once (telegram-alarm), at most MAX_PING a run.
 
 POSTs {"at", "games", "error"} to /api/steamhits. Steam's chart failing fails the run (the unit's OnFailure
 alarm); one store page or Roblox search failing marks only that game as unknown.
@@ -58,7 +60,6 @@ NEW_DAYS = 60            # "new": out at most this long
 MIN_CCU = 2000           # "hit": at least this many playing now
 COPY_CCU = 1000          # a Roblox game this big now already serves it
 COPY_VISITS = 1_000_000  # ... or one that got this many visits, even if it faded
-RELAUNCH_REVIEWS_PER_DAY = 300
 DETAILS_TTL = 7 * 86400  # store details are refetched this often
 MAX_PING = 3             # pings per run, at most
 MAX_PHRASES_RUN = 10     # new Haiku calls per run, at most
@@ -72,9 +73,10 @@ GENERIC = frozenset({'game', 'simulator', 'sim', 'idle', 'hero', 'heroes', 'tyco
                      'clicker', 'survival', 'survive', 'adventure', 'battle', 'world', 'legend', 'quest', 'tower',
                      'defense', 'escape', 'run', 'rpg', 'story', 'life', 'new', 'super', 'mega', 'ultimate', 'pro',
                      'party', 'together', 'friend', 'friends', 'online', 'multiplayer', 'co', 'op', 'coop', 'upd',
-                     'update', 'beta', 'alpha', 'release', 'event', 'free', 'player', 'players', 'mode'})
+                     'update', 'beta', 'alpha', 'release', 'event', 'free', 'player', 'players', 'mode', '2x', '3x'})
 BLOCKED_TAGS = frozenset({'Gambling', 'Casino', 'Pachinko', 'Drugs', 'Sexual Content', 'Nudity', 'NSFW', 'Hentai',
                           'Mature'})
+SEXUAL_DESCRIPTORS = frozenset({3, 4})  # Steam: adult-only sexual content, frequent nudity or sexual content
 COOP = frozenset({'Online Co-op', 'Co-op', 'LAN Co-op', 'Shared/Split Screen Co-op'})
 PHRASES_PROMPT = '''A Roblox developer is making a Roblox version of this new Steam game. Roblox copies are
 usually renamed after what you do in them ("Sweep The Moon" for Moon Sweepers, "Own a Pawn Shop" for a
@@ -169,15 +171,17 @@ def save_state(state: J) -> None:
 
 # ---------------------------------------------------------------- rules
 
-def words(name: str | None) -> set[str]:
+def word_list(name: str | None) -> list[str]:
+    """The words in order, lower case, accents and plural s dropped."""
     s = unicodedata.normalize('NFKD', str(name or '').lower())
     s = ''.join(c for c in s if not unicodedata.combining(c))
-    out: set[str] = set()
-    for w in re.findall(r'[a-z0-9]+', s.replace('.', '')):  # R.E.P.O. -> repo
-        if w in STOP or len(w) < 2:
-            continue
-        out.add(w[:-1] if len(w) > 3 and w.endswith('s') and not w.endswith('ss') else w)
-    return out
+    return [w[:-1] if len(w) > 3 and w.endswith('s') and not w.endswith('ss') else w
+            for w in re.findall(r'[a-z0-9]+', s.replace('.', ''))  # R.E.P.O. -> repo
+            if w not in STOP and len(w) >= 2]
+
+
+def words(name: str | None) -> set[str]:
+    return set(word_list(name))
 
 
 def distinct(name: str | None) -> set[str]:
@@ -212,8 +216,13 @@ def details(raw: J | None) -> J | None:
     return {'name': d.get('name') or '', 'released': day.isoformat() if day else None,
             'genres': [str(g.get('description', '')) for g in objs(d.get('genres'))][:4],
             'coop': bool(cats & COOP), 'reviews': int(obj(d.get('recommendations')).get('total') or 0),
-            'about': str(d.get('short_description') or '')[:400],
+            'about': str(d.get('short_description') or '')[:400], 'sexual': sexual(d),
             'price': price.get('final_formatted') or ('Free' if d.get('is_free') else None)}
+
+
+def sexual(d: J) -> bool:
+    ids = cast(list[Any], obj(d.get('content_descriptors')).get('ids') or [])
+    return bool(SEXUAL_DESCRIPTORS & {int(i) for i in ids if str(i).isdigit()})
 
 
 def store_tags(html: str) -> list[str]:
@@ -241,12 +250,12 @@ def indie(d: J) -> bool:
 
 
 def blocked(d: J) -> list[str]:
-    return sorted(set(d.get('tags') or []) & BLOCKED_TAGS)
+    return sorted((set(d.get('tags') or []) & BLOCKED_TAGS) | ({'Sexual Content'} if d.get('sexual') else set()))
 
 
-def relaunch(appid: int, d: J, age: int, newest_appid: int) -> bool:
-    """An early-access game reaching 1.0: an old store page and more reviews than days out could give."""
-    return appid < newest_appid // 2 and d.get('reviews', 0) / max(age, 1) > RELAUNCH_REVIEWS_PER_DAY
+def early_access_before(html: str) -> bool:
+    """The store page of a game that left early access still names its "Early Access Release" date."""
+    return 'Early Access Release' in html
 
 
 def shares(want: set[str], name: str | None) -> bool:
@@ -256,14 +265,18 @@ def shares(want: set[str], name: str | None) -> bool:
 
 
 def copies(name: str, phrases: list[str], results: dict[str, list[J]]) -> list[J]:
-    """The Roblox games that look like this Steam game: by its title (half its distinctive words, e.g. 'stolen'
-    of Probably Stolen), or by one of the phrases (two of its distinctive words). results: query -> search results."""
+    """The Roblox games that look like this Steam game: by its title (every distinctive word of a 1-2 word
+    title, or the last one of a two-word title when it has 6+ letters; else half), or by one of the phrases
+    (two of its distinctive words). results: query -> search results."""
     want = distinct(title(name))
-    need = -(-len(want) // 2)  # half the title's distinctive words: 'stolen' of Probably Stolen
+    need = len(want) if len(want) <= 2 else -(-len(want) // 2)  # 'Blue Lock' is no copy of Blue Prince
+    head = [w for w in word_list(title(name)) if w in want][-1:] if len(want) == 2 else []
+    head = [w for w in head if len(w) >= 6]  # 'Might Be Stolen' copies Probably Stolen
     found: dict[Any, J] = {}
     for query, rs in results.items():
         for r in rs:
-            by_name = bool(want) and len(want & distinct(r.get('name'))) >= need
+            got = distinct(r.get('name'))
+            by_name = bool(want) and (len(want & got) >= need or bool(head and head[0] in got))
             by_phrase = query != title(name) and shares(distinct(query), r.get('name'))
             if by_name or by_phrase:
                 key = r.get('universe') or r.get('name')
@@ -295,7 +308,7 @@ def roblox_results(answer: J | None) -> list[J]:
     return out
 
 
-def game(r: J, d: J, today: datetime.date, newest_appid: int, look: Callable[[str, list[str]], list[J] | None],
+def game(r: J, d: J, today: datetime.date, look: Callable[[str, list[str]], list[J] | None],
          phrases: list[str]) -> J | None:
     """One kept game with its Roblox look, or None when it is not new or not a hit."""
     if not d.get('released'):
@@ -303,10 +316,11 @@ def game(r: J, d: J, today: datetime.date, newest_appid: int, look: Callable[[st
     age = (today - datetime.date.fromisoformat(d['released'])).days
     if age < 0 or age > NEW_DAYS or r.get('ccu', 0) < MIN_CCU:
         return None
-    found = look(d['name'], phrases)
-    rb = biggest(found or [])
-    again = relaunch(r['appid'], d, age, newest_appid)
+    again = bool(d.get('early_access'))
     bad = blocked(d)
+    # A partial look (no phrases yet, a search or the visits call failed) is unknown, not open: tried again next run.
+    found = look(d['name'], phrases) if phrases else None
+    rb = biggest(found or [])
     checked = found is not None
     return {'appid': r['appid'], 'name': d['name'], 'ccu': r['ccu'], 'peak_today': r.get('peak'), 'age_days': age,
             'released': d['released'], 'genres': d['genres'], 'tags': (d.get('tags') or [])[:6], 'coop': d['coop'],
@@ -341,7 +355,7 @@ def to_ping(games: list[J], pinged: Iterable[int]) -> list[J]:
 # ---------------------------------------------------------------- live steps
 
 def roblox_look(name: str, phrases: list[str]) -> list[J] | None:
-    """Search Roblox for the title and each phrase; the copies with their visits. None when the title search failed."""
+    """Search Roblox for the title and each phrase; the copies with their visits. None when any part failed."""
     results: dict[str, list[J]] = {}
     for q in [title(name), *phrases[:4]]:
         if not words(q) or q in results:
@@ -350,10 +364,8 @@ def roblox_look(name: str, phrases: list[str]) -> list[J] | None:
             results[q] = roblox_results(fetch(ROBLOX.format(urllib.parse.quote(q))))
         except (OSError, ValueError, http.client.HTTPException) as e:
             print(f'roblox {q}: {e}', file=sys.stderr)
-            if q == title(name):
-                return None
-    if not results:
-        return None
+            return None
+        time.sleep(0.5)
     found = copies(name, phrases, results)
     ids = [str(r['universe']) for r in found if r.get('universe')][:50]
     if ids:
@@ -362,6 +374,7 @@ def roblox_look(name: str, phrases: list[str]) -> list[J] | None:
             found = [{**r, 'visits': visits.get(r.get('universe'))} for r in found]
         except (OSError, ValueError, http.client.HTTPException) as e:
             print(f'roblox visits {name}: {e}', file=sys.stderr)
+            return None
     return found
 
 
@@ -386,20 +399,18 @@ def store_info(appid: int, info: dict[str, J], now: float) -> J | None:
         return info[key]
     try:
         raw = obj(obj(fetch(DETAILS.format(appid))).get(key))
+        if not isinstance(raw.get('success'), bool):  # an empty or throttled answer: try again next run
+            return info.get(key)
+        d = details(raw) or {}
+        if d:  # the page's tags and early-access mark: without them the game can't be judged, so nothing is cached
+            html = page(STORE_PAGE.format(appid))
+            d['tags'], d['early_access'] = store_tags(html), early_access_before(html)
     except (OSError, ValueError, http.client.HTTPException) as e:
         print(f'details {key}: {e}', file=sys.stderr)
         return info.get(key)
-    if not isinstance(raw.get('success'), bool):  # an empty or throttled answer: try again next run
-        return info.get(key)
-    d = details(raw) or {}
-    if d:
-        try:
-            d['tags'] = store_tags(page(STORE_PAGE.format(appid)))
-        except (OSError, ValueError, http.client.HTTPException) as e:
-            print(f'tags {key}: {e}', file=sys.stderr)
-            d['tags'] = []
+    finally:
+        time.sleep(1.2)  # the store allows ~200 a 5 minutes, failures included
     info[key] = {**d, 'fetched': now}
-    time.sleep(1.2)  # the store allows ~200 a 5 minutes
     return info[key]
 
 
@@ -435,7 +446,10 @@ def backtest() -> None:
     for c in cases:
         d = store_info(int(c['appid']), state.setdefault('details', {}), time.time()) or {}
         ph = phrases_for(int(c['appid']), d, state.setdefault('phrases', {}), budget) if d else []
-        found = roblox_look(d.get('name') or c['name'], ph) or []
+        looked = roblox_look(d.get('name') or c['name'], ph)
+        if looked is None:
+            print(f"FAILED            {c['name']}: a Roblox search failed")
+        found = looked or []
         known = [r for r in found if any(k.lower() in r['name'].lower() for k in c['copies'])]
         hit += served(found)
         named += bool(known)
@@ -456,7 +470,6 @@ def main(dry: bool = False) -> None:
     cache: dict[str, list[str]] = state.setdefault('phrases', {})
     budget = [MAX_PHRASES_RUN]
     today = datetime.date.today()
-    newest = max(r['appid'] for r in ranks)
     games: list[J] = []
     for r in ranks:
         if r['ccu'] < MIN_CCU:
@@ -465,11 +478,12 @@ def main(dry: bool = False) -> None:
         if not d or not d.get('name'):
             continue
         age_ok = d.get('released') and 0 <= (today - datetime.date.fromisoformat(d['released'])).days <= NEW_DAYS
-        ph = phrases_for(r['appid'], d, cache, budget) if age_ok and indie(d) else []
-        g = game(r, d, today, newest, roblox_look, ph)
+        worth = age_ok and indie(d) and not blocked(d) and not d.get('early_access')
+        ph = phrases_for(r['appid'], d, cache, budget) if worth else []
+        g = game(r, d, today, roblox_look, ph)
         if g:
             games.append(g)
-    unknown = sum(not g['roblox_checked'] for g in games)
+    unknown = sum(not g['roblox_checked'] for g in games if g['indie'] and not g['relaunch'] and not g['blocked'])
     body: J = {'at': now, 'games': games,
                'error': f'Roblox not checked for {unknown} game(s)' if unknown else None}
     pings = to_ping(games, state.get('pinged', []))
@@ -479,8 +493,8 @@ def main(dry: bool = False) -> None:
             print('PING', ping_text(g))
         save_state(state)  # the cache only: nothing is posted or pinged
         return
+    save_state(state)  # the store and phrase caches survive a failed POST
     post('/api/steamhits', body, secret('TASKS_TOKEN'))
-    save_state(state)
     for g in pings:
         sent = subprocess.run(['telegram-alarm', '--from', '🎮 Roblox', ping_text(g)], check=False).returncode == 0
         if sent:  # a failed send is tried again next run

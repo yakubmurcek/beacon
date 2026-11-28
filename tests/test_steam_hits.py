@@ -20,9 +20,9 @@ Store = importlib.import_module('store').Store
 TODAY = datetime.date(2026, 11, 28)
 
 
-def info(name, released='2026-11-20', genres=('Indie', 'Simulation'), tags=(), reviews=100):
+def info(name, released='2026-11-20', genres=('Indie', 'Simulation'), tags=(), early_access=False, sexual=False):
     return {'name': name, 'released': released, 'genres': list(genres), 'coop': False, 'price': '$9.99',
-            'tags': list(tags), 'reviews': reviews}
+            'tags': list(tags), 'early_access': early_access, 'sexual': sexual}
 
 
 def rank(appid, ccu):
@@ -50,9 +50,18 @@ class Words(unittest.TestCase):
 
 
 class Copies(unittest.TestCase):
-    def test_one_distinctive_title_word_is_a_copy_by_name(self):
+    def test_a_copy_by_name_drops_the_subtitle(self):
+        found = sh.copies('Moon Sweepers - Cleaning Co-op', [],
+                          {'Moon Sweepers': [rb('🌑Moon Sweepers', 2), rb('Cleaning Co-op Tycoon', 900)]})
+        self.assertEqual([(f['name'], f['how']) for f in found], [('🌑Moon Sweepers', 'name')])
+
+    def test_a_two_word_title_needs_both_words(self):
+        found = sh.copies('Blue Prince', [], {'Blue Prince': [rb('Blue Lock: Rivals ⚽ [UPD]', 90000)]})
+        self.assertEqual(found, [])
+
+    def test_a_two_word_title_matches_on_a_long_last_word(self):
         found = sh.copies('Probably Stolen - Cyberpunk Shopkeeper Sim', [],
-                          {'Probably Stolen': [rb('⚠️ Might Be Stolen', 208, 46189), rb('Cyberpunk Sandbox', 900)]})
+                          {'Probably Stolen': [rb('⚠️ Might Be Stolen', 208, 46189), rb('Probably Fine', 900)]})
         self.assertEqual([(f['name'], f['how']) for f in found], [('⚠️ Might Be Stolen', 'name')])
 
     def test_generic_words_alone_are_not_a_copy(self):
@@ -79,41 +88,50 @@ class Copies(unittest.TestCase):
 
 
 class Games(unittest.TestCase):
+    PH = ('A Phrase',)
+
     def look(self, results):
         return lambda name, phrases: results.get(name)
 
     def test_open_needs_a_new_indie_hit_that_roblox_has_not_served(self):
         cases = {'Small Hit': [], 'Copied Hit': [dict(rb('Copied Hit!', 5000), how='name')]}
-        g = {n: sh.game(rank(5_000_000, 50000), info(n), TODAY, 5_500_000, self.look(cases), []) for n in cases}
+        g = {n: sh.game(rank(5_000_000, 50000), info(n), TODAY, self.look(cases), self.PH) for n in cases}
         self.assertTrue(g['Small Hit']['open'])
         self.assertFalse(g['Copied Hit']['open'])
 
     def test_not_indie_blocked_unsearched_or_relaunched_is_never_open(self):
-        look = self.look({'Studio': [], 'Casino': [], 'Old': []})
-        studio = sh.game(rank(5_000_000, 90000), info('Studio', genres=('Sports',)), TODAY, 5_500_000, look, [])
-        casino = sh.game(rank(5_000_000, 9000), info('Casino', tags=('Gambling', 'Cards')), TODAY, 5_500_000, look, [])
-        unsearched = sh.game(rank(5_000_000, 9000), info('Unsearched'), TODAY, 5_500_000, look, [])
-        old = sh.game(rank(1_203_620, 37000), info('Old', released='2026-10-15', reviews=106423), TODAY, 5_500_000, look, [])
-        self.assertEqual([x['open'] for x in (studio, casino, unsearched, old)], [False] * 4)
-        self.assertEqual((casino['blocked'], unsearched['roblox_checked'], old['relaunch']), (['Gambling'], False, True))
+        look = self.look({'Studio': [], 'Casino': [], 'Adult': [], 'Old': []})
+        studio = sh.game(rank(5, 90000), info('Studio', genres=('Sports',)), TODAY, look, self.PH)
+        casino = sh.game(rank(5, 9000), info('Casino', tags=('Gambling', 'Cards')), TODAY, look, self.PH)
+        adult = sh.game(rank(5, 9000), info('Adult', sexual=True), TODAY, look, self.PH)
+        unsearched = sh.game(rank(5, 9000), info('Unsearched'), TODAY, look, self.PH)
+        old = sh.game(rank(1_203_620, 37000), info('Old', released='2026-10-15', early_access=True), TODAY, look, self.PH)
+        self.assertEqual([x['open'] for x in (studio, casino, adult, unsearched, old)], [False] * 5)
+        self.assertEqual((casino['blocked'], adult['blocked'], unsearched['roblox_checked'], old['relaunch']),
+                         (['Gambling'], ['Sexual Content'], False, True))
 
-    def test_a_big_new_hit_with_an_old_store_page_is_still_new(self):
-        # A long wishlist: an old appid, but reviews that fit its days out.
-        self.assertFalse(sh.relaunch(2_861_080, {'reviews': 3000}, 20, 5_500_000))
-        self.assertFalse(sh.relaunch(4_348_910, {'reviews': 42637}, 31, 5_500_000))  # Probably Stolen: a new page
+    def test_no_phrases_yet_is_unknown_not_open(self):
+        g = sh.game(rank(5, 9000), info('Small Hit'), TODAY, self.look({'Small Hit': []}), [])
+        self.assertEqual((g['open'], g['roblox_checked']), (False, False))
+
+    def test_early_access_mark_on_the_store_page(self):
+        self.assertTrue(sh.early_access_before('<b>Early Access Release Date:</b> Jan 24, 2024'))
+        self.assertFalse(sh.early_access_before('<b>Release Date:</b> Oct 28, 2026'))
 
     def test_too_old_or_too_small_is_not_kept(self):
         look = self.look({'X': []})
-        self.assertIsNone(sh.game(rank(5_000_000, 50000), info('X', released='2026-01-01'), TODAY, 5_500_000, look, []))
-        self.assertIsNone(sh.game(rank(5_000_000, 100), info('X'), TODAY, 5_500_000, look, []))
+        self.assertIsNone(sh.game(rank(5, 50000), info('X', released='2026-01-01'), TODAY, look, self.PH))
+        self.assertIsNone(sh.game(rank(5, 100), info('X'), TODAY, look, self.PH))
 
     def test_details_skips_unreleased_and_non_games(self):
         self.assertIsNone(sh.details({'success': True, 'data': {'type': 'dlc', 'release_date': {'date': 'Nov 1, 2026'}}}))
         self.assertIsNone(sh.details({'success': True, 'data': {'type': 'game', 'release_date': {'coming_soon': True}}}))
         data = {'type': 'game', 'name': 'X', 'release_date': {'date': 'Nov 1, 2026'}, 'recommendations': {'total': 7},
-                'genres': [{'description': 'Indie'}], 'categories': [{'description': 'Online Co-op'}]}
+                'genres': [{'description': 'Indie'}], 'categories': [{'description': 'Online Co-op'}],
+                'content_descriptors': {'ids': [1, 4]}}
         d = sh.details({'success': True, 'data': data})
-        self.assertEqual((d['released'], d['coop'], d['genres'], d['reviews']), ('2026-11-01', True, ['Indie'], 7))
+        self.assertEqual((d['released'], d['coop'], d['genres'], d['reviews'], d['sexual']),
+                         ('2026-11-01', True, ['Indie'], 7, True))
 
     def test_store_pages(self):
         self.assertEqual(sh.store_tags('<a class="app_tag" href="x">\n  Shop Keeper  </a><a class="app_tag">Cyberpunk</a>'),
@@ -178,7 +196,7 @@ class Run(unittest.TestCase):
         self.saved = {k: getattr(sh, k) for k in self.patch}
         for k, v in self.patch.items():
             setattr(sh, k, v)
-        self.posted, self.sent, self.alarm_rc, self.store_answer = [], [], 0, None
+        self.posted, self.sent, self.alarm_rc, self.store_answer, self.page_fails, self.post_fails = [], [], 0, None, False, False
 
     def tearDown(self):
         for k, v in self.saved.items():
@@ -186,6 +204,8 @@ class Run(unittest.TestCase):
         self.tmp.cleanup()
 
     def page(self, url):
+        if self.page_fails:
+            raise OSError('store page down')
         return '<a class="app_tag">Simulation</a>'
 
     def fetch(self, url):
@@ -200,6 +220,8 @@ class Run(unittest.TestCase):
         return {'searchResults': []}
 
     def post(self, path, body, token):
+        if self.post_fails:
+            raise OSError('hub down')
         self.posted.append(body)
 
     def test_a_failed_ping_is_tried_again_and_a_sent_one_never(self):
@@ -212,6 +234,18 @@ class Run(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)  # failed once, sent once, then quiet
         g = self.posted[-1]['games'][0]
         self.assertEqual((g['open'], g['phrases'], g['tags']), (True, ['Small Hit Obby'], ['Simulation']))
+
+    def test_a_store_page_failing_is_not_cached(self):
+        self.page_fails = True
+        sh.main()
+        self.assertEqual(sh.load_state()['details'], {})  # tags and the early-access mark are needed to judge it
+
+    def test_a_failed_post_keeps_the_caches_and_pings_nothing(self):
+        self.post_fails = True
+        with self.assertRaises(OSError):
+            sh.main()
+        state = sh.load_state()
+        self.assertEqual((list(state['details']), state['phrases'], self.sent), (['1'], {'1': ['Small Hit Obby']}, []))
 
     def test_an_empty_store_answer_is_not_cached(self):
         self.store_answer = {'1': None}

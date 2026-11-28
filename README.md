@@ -817,10 +817,12 @@ The studio's Roblox research found that the copies that won were simple Steam hi
 `scripts/steam_hits.py` runs on the home server (timer `steam-hits`, every 6 hours) and looks for them:
 - Candidates: Steam's top 100 by players plus the store's popular new releases (players asked per app), out at
   most 60 days with 2,000+ playing. Store details and tags cached a week.
-- Not new: an early-access game reaching 1.0 (old store page and more than 300 reviews a day since its date).
-  Not allowed: gambling, drug and sexual tags (Roblox Rules of Conduct). Neither is ever open.
+- Not new: an early-access game reaching 1.0 (its store page says "Early Access Release"). Not allowed:
+  gambling, drug and sexual tags or sexual content descriptors (Roblox Rules of Conduct). Neither is ever open,
+  and neither costs a Haiku call.
 - Roblox: the title and four phrases a renamed copy would use (Haiku, once per game, at most 10 a run), each
-  searched; a copy by name shares half the title's distinctive words, a similar game two words of a phrase.
+  searched; a copy by name shares half the title's distinctive words (both of a two-word title), a similar game
+  two words of a phrase. Any failed search leaves the game unknown: never open, never pinged.
   Visits count as well as players now, so a copy that faded still served the wave.
 - Open: indie, new, allowed, searched, and nothing found with 1,000+ playing or 1M+ visits. It POSTs the list to
   `/api/steamhits` (`hub/steamhits.py`, TASKS_TOKEN) and pings once per newly open game (`telegram-alarm`, at
