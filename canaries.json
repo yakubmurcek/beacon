@@ -60,10 +60,10 @@
    "check": "not-loosened guard",
    "run": "fast",
    "expect": "changes a check's configuration",
-   "file": "ruff.strict.toml",
+   "file": "ruff.toml",
    "replace": [
-    "max-complexity = 15",
-    "max-complexity = 40"
+    "select = [\"F\", \"E9\"]",
+    "select = [\"E9\"]"
    ]
   },
   {

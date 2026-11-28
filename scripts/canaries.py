@@ -116,7 +116,7 @@ def main() -> int:
         mark = "✓" if result["caught"] else "✗"
         print(f"{mark} {result['name']:<24} {result['check']:<28} {result['result']} ({result['seconds']} s)", flush=True)
         if result["tail"]:
-            print("   " + result["tail"].strip().replace("\n", "\n   ")[-800:])
+            print("   " + result["tail"].strip().replace("\n", "\n   ")[-800:], flush=True)
     if args.json:
         Path(args.json).write_text(json.dumps({"at": time.time(), "results": results}, indent=1) + "\n")
     missed = [r["name"] for r in results if not r["caught"]]
