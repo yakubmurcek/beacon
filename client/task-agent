@@ -911,7 +911,7 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
     # What the task shows decides, not how the process ended: a PR opened, a question asked or the
     # task closed stands even if the run errored after it; anything else would sit doing with
     # nobody on it, so it goes back.
-    if not (run['asked'] or run['opened'] or run['after']['status'] in ('done', 'dropped')):
+    if not (run['asked'] or run.get('waiting') or run['opened'] or run['after']['status'] in ('done', 'dropped')):
         why = run['err'] or ('it ended without a note on the task' if not run['said']
                              else 'it ended without a PR, a question or closing the task')
         return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
@@ -949,6 +949,7 @@ def task_outcome(tid, claimed, sid, conf):
     mine = [c for c in said if c['author'] == f'Claude Code {sid[:8]}'] if conf else said
     return {'after': after, 'said': said, 'mine': mine,
             'asked': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith('⏳'),
+            'waiting': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith(WAITING),
             'opened': after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)}
 
 
@@ -963,8 +964,20 @@ def check_the_fix(task, conf, claimed, base, run):
         check = refix_after_reject(task, conf, claimed, base, run, check)
     run['check'] = check
     note(tid, check_note(check))
-    if run['asked']:  # the question again, after the verdict (its first copy was held while the check ran)
+    if run['asked'] and check['verdict'] == 'pass' and live_judged(task, conf):
+        note(tid, f'{LIVE_OK}: místo testu v Play rozhoduje nezávislá kontrola (a u chyby ze živé hry pak živá '
+                  'statistika; pravidlo z 2026-11-28). Agent teď odstraní přepínač jen-pro-testovací-kopii; oprava '
+                  'pak půjde ven s příštím vydáním.')
+        run['live_ok'] = True
+    elif run['asked']:  # the question again, after the verdict (its first copy was held while the check ran)
         note(tid, run['mine'][-1]['text'])
+
+
+def live_judged(task, conf):
+    """A task whose checker pass stands in for his Play (the repo's `checker_decides`: tag -> a line its body must
+    hold, '' for none; e.g. a `stats` task only with a ScriptError key, which the live stats can judge later)."""
+    rules = (conf or {}).get('checker_decides') or {}
+    return any(tag in task.get('tags', []) and (need or '') in (task.get('body') or '') for tag, need in rules.items())
 
 
 def refix_after_reject(task, conf, claimed, base, run, check):
@@ -998,7 +1011,13 @@ def report(task, run, conf):
         if check['verdict'] != 'pass':
             words = f'⚠️ Neověřeno: {words}'
         pics = check['photos'] or pics
-    if run['asked']:
+    if run.get('live_ok') or run.get('waiting'):
+        # Nothing for him: the OK run next (back in the queue), or the fix waits for a publish and the live stats.
+        tags = [t for t in after['tags'] if t not in (TAG, WAIT_TAG)]
+        cli.call(f"/api/tasks/{task['id']}", {'status': 'todo', 'tags': [*tags, TAG]} if run.get('live_ok')
+                 else {'status': 'doing', 'tags': [*tags, WAIT_TAG]})
+        tell(task, short(words, TELL_CHARS, CZ_MORE) + changed, sender=sender, photos=pics, limit=None, quiet=True)
+    elif run['asked']:
         # It needs him: back on his list (without the tag, so it isn't picked up again until he
         # answers, which hands it back).
         cli.call(f"/api/tasks/{task['id']}", {'status': 'todo', 'tags': [t for t in after['tags'] if t != TAG]})
@@ -1036,6 +1055,14 @@ def collect_shots(conf, proof, since, src_key='proof_from'):
 CHECK_UNIT = 'cts-check-{id}'
 CHECK_INPUT = 'check-input'  # the checker's whole view of the fix, written into its fresh worktree
 CLAIM = re.compile(r'^⏳\s*(?:Needs you:)?\s*(otestuj|ověř|vyzkoušej)', re.I)
+# A live error's fix is judged by the live stats, not by his Play (autonomy line he approved 2026-11-28, ai-brain
+# agent-playbook/autonomy-line.md): on the checker's pass task-agent notes LIVE_OK (its own word, never his) and hands
+# the task back for the fixer's OK run, which ends with a WAITING note; the task then waits, tagged WAIT_TAG, until
+# game-stats-signals sees the error gone after a publish (done) or still there (back to the agent).
+LIVE_OK = '✅ Ověřeno kontrolou'
+WAITING = '📦'
+WAIT_TAG = 'publish-wait'
+HANDED_BACK = '📈 Po vydání chyba pořád padá'  # game-stats-signals' note when the live error outlived the publish
 CHECK_SCHEMA = json.dumps({'type': 'object', 'required': ['verdict', 'saw', 'why', 'reproduced_without_fix', 'criteria'],
                            'properties': {
     'reproduced_without_fix': {'type': 'boolean', 'description': 'true only if YOU saw the reported bug in your own '
@@ -1667,11 +1694,18 @@ def outcome(task, ok, why=''):
              'Napiš start, až to bude zase v pořádku.', sender=conf.get('from', ''), limit=None)
 
 
+def phase_start(comments):
+    """Index of the first note after the newest reset: his word, the stale close, the checker's pass (LIVE_OK: the
+    OK run starts fresh) or the live stats' hand-back (HANDED_BACK: the fix did not hold after a publish)."""
+    return max([i + 1 for i, c in enumerate(comments) if c['author'] == OWNER
+                or (c['author'] == ME and c['text'].startswith((STALE, LIVE_OK)))
+                or c['text'].startswith(HANDED_BACK)] or [0])
+
+
 def attempts(comments):
     """Fix attempts since his last word on the task (or the stale close): a pickup or an after-reject retry each,
     a run that could not start none. Counted from the task's own notes, so it holds across days and machines."""
-    start = max([i + 1 for i, c in enumerate(comments) if c['author'] == OWNER
-                 or (c['author'] == ME and c['text'].startswith(STALE))] or [0])
+    start = phase_start(comments)
     n = 0
     for c in comments[start:]:
         if c['author'] != ME:
@@ -1685,8 +1719,7 @@ def attempts(comments):
 
 def tried(comments):
     """What the attempts since his last word did, one line each, for his phone."""
-    start = max([i + 1 for i, c in enumerate(comments) if c['author'] == OWNER
-                 or (c['author'] == ME and c['text'].startswith(STALE))] or [0])
+    start = phase_start(comments)
     out = []
     for c in comments[start:]:
         first = c['text'].strip().splitlines()[0] if c['text'].strip() else ''

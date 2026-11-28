@@ -540,6 +540,13 @@ Loose ends, every run, quietly (a task note, no Telegram):
   question is withdrawn during the check and asked again after it). One Telegram message at
   the end says what the checker saw (`🔎 Nezávislá kontrola: ✅ ověřeno` / `⚠️ neověřeno`). Why:
   clean-the-snow `docs/research/independent-checker-2026-11-21.md`.
+- **When the checker decides** (autonomy line he approved 2026-11-28, ai-brain `agent-playbook/autonomy-line.md`): for
+  tasks matching the repo's `checker_decides` (tag → a line the body must hold; Clean the Snow: `stats` with a
+  `stats-key: ScriptError:` line, and `discord`), a checker pass stands in for his Play: task-agent notes
+  `✅ Ověřeno kontrolou` (its own word) and queues the fixer's OK run, which strips the dev-only switch. A `stats` fix then
+  ends with a `📦` note and waits, tagged `publish-wait`, until game-stats-signals (the game box's stats job) sees a publish
+  and a full day after it: the script's errors at most max(2, 5 %) of the day before → done with both numbers, else
+  `📈 Po vydání chyba pořád padá` and back to the agent. That pass and that hand-back each start a new attempt count.
 - **Its guardrails** (task 1744, 2026-11-21): at most 2 fix attempts per bug (counted from the task's notes;
   his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a $25
   day cap at API prices, his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in

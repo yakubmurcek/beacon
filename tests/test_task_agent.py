@@ -989,10 +989,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
 
     # ---------------------------------------------------------------- the independent checker (task 1744)
 
-    def checker_run(self, ask='⏳ Needs you: Otestuj: Play → F8 → Castle → Key → dveře se otevřou', write=True):
+    def checker_run(self, ask='⏳ Needs you: Otestuj: Play → F8 → Castle → Key → dveře se otevřou', write=True, **more):
         gate = os.path.join(self.dir.name, 'gate')
         os.makedirs(gate, exist_ok=True)
-        t = self.conf_run(writes_from=gate, checker={'brief': 'brief.md', 'mcp_config': 'brief.md',
+        t = self.conf_run(writes_from=gate, **more, checker={'brief': 'brief.md', 'mcp_config': 'brief.md',
                                                      'writes_log': os.path.join(gate, 'gate-writes.jsonl'),
                                                      'jail': {'config_dir': os.path.join(self.dir.name, 'chome')}})
         os.environ['STUB_NOTE'] = ask
@@ -1027,6 +1027,40 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         got = self.tasks.get(t['id'])
         self.assertEqual(got['status'], 'todo')
         self.assertTrue(any(c['text'].startswith('🔎 Nezávislá kontrola: ✅') for c in got['comments']))
+
+    def test_a_live_error_s_pass_goes_to_the_ok_run_not_to_his_play(self):
+        t = self.checker_run(checker_decides={'discord': ''})
+        self.fake_verify('pass')
+        self.agent.main([])
+        got = self.tasks.get(t['id'])
+        self.assertEqual(got['status'], 'todo')
+        self.assertIn('claude', got['tags'])  # queued again: the fixer's OK run strips its dev-only split
+        self.assertTrue(got['comments'][-1]['text'].startswith(self.agent.LIVE_OK), got['comments'][-1])
+        self.assertEqual(got['comments'][-1]['author'], 'task-agent')  # its own word, never his
+        self.assertNotIn('👉 Otestuj', self.messages()[-1])
+
+    def test_an_ok_run_that_says_it_waits_for_a_publish_waits_tagged(self):
+        t = self.checker_run(ask='📦 Čeká na vydání: klíč zůstane po resetu.', checker_decides={'discord': ''})
+        self.agent.main([])
+        got = self.tasks.get(t['id'])
+        self.assertEqual(got['status'], 'doing')
+        self.assertIn('publish-wait', got['tags'])
+        self.assertNotIn('claude', got['tags'])
+        self.assertFalse(got['comments'][-1]['text'].startswith('⚠️'), got['comments'][-1])  # not given back
+
+    def test_the_checker_pass_and_the_live_hand_back_start_a_new_attempt_count(self):
+        me, live_ok = self.agent.ME, self.agent.LIVE_OK
+        pick = f'{self.agent.PICKUP} on x (session 1)'
+        notes = [(me, pick), (me, '🔁 Kontrola opravu zamítla'), (me, live_ok + ': x')]
+        self.assertEqual(self.agent.attempts([{'author': a, 'text': x} for a, x in notes]), 0)
+        notes += [(me, pick), ('agent', self.agent.HANDED_BACK + ': 30 → 25'), (me, pick)]
+        self.assertEqual(self.agent.attempts([{'author': a, 'text': x} for a, x in notes]), 1)
+
+    def test_a_stats_task_without_an_error_key_keeps_his_play(self):
+        conf = {'checker_decides': {'stats': 'stats-key: ScriptError:'}}
+        self.assertTrue(self.agent.live_judged({'tags': ['stats'], 'body': 'stats-key: ScriptError:Prompts:391'}, conf))
+        self.assertFalse(self.agent.live_judged({'tags': ['stats'], 'body': 'stats-key: Tracking:ScriptErrorText'}, conf))
+        self.assertFalse(self.agent.live_judged({'tags': ['discord'], 'body': ''}, conf))
 
     def test_a_reject_goes_back_to_the_fixer_once_then_says_neovereno(self):
         t = self.checker_run()
