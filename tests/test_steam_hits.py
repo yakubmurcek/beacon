@@ -100,6 +100,15 @@ class Fakes:
         return 2_000_000_000.0
 
 
+class Ping(unittest.TestCase):
+    def test_each_ping_starts_with_its_game_so_beacon_keeps_them_apart(self):
+        topic = importlib.import_module('notify').topic
+        for a, b in (('A Game', 'B Game'), ('Hades', 'Hades!'), ('The Long Name Of A', 'The Long Name Of B')):
+            texts = [sh.ping_text({'name': n, 'ccu': 1, 'age_days': 1, 'roblox': None, 'url': 'u'}) for n in (a, b)]
+            with self.subTest(a=a, b=b):
+                self.assertNotEqual(topic(texts[0]), topic(texts[1]))
+
+
 class Run(unittest.TestCase):
     """main(): the store cache, the POST before any ping, and a failed ping tried again next run."""
 
