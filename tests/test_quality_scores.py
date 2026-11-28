@@ -73,7 +73,30 @@ class ScoreJudge(unittest.TestCase):
                              {'coverage collector %': 52.7})
 
     def test_without_update_the_file_is_left_alone(self):
-        self.assertEqual(self.judge({'pyright hub': 3}, 'at_most', {'pyright hub': 5}), (0, {'pyright hub': 5}))
+        self.assertEqual(self.judge({'pyright hub': 3}, 'at_most', {'pyright hub': 5})[1], {'pyright hub': 5})
+        self.assertEqual(self.judge({'pyright hub': 5}, 'at_most', {'pyright hub': 5}), (0, {'pyright hub': 5}))
+
+    def test_a_type_baseline_behind_the_count_fails_until_updated(self):
+        # One error of slack is one new error nobody sees (the 'type error' canary stayed green that way).
+        self.assertEqual(self.judge({'pyright hub': 4}, 'at_most', {'pyright hub': 5})[0], 1)
+        self.assertEqual(self.judge({'pyright hub': 4}, 'at_most', {'pyright hub': 5}, update=True), (0, {'pyright hub': 4}))
+
+    def test_a_coverage_floor_may_lag_by_the_slack_and_no_more(self):
+        held = {'coverage hub %': 70.0}
+        self.assertEqual(self.judge({'coverage hub %': 70.0 + scores.COVERAGE_SLACK}, 'at_least', held)[0], 0)
+        self.assertEqual(self.judge({'coverage hub %': 70.1 + scores.COVERAGE_SLACK}, 'at_least', held)[0], 1)
+        self.assertEqual(self.judge({'coverage hub %': 75.0}, 'at_least', held, update=True), (0, {'coverage hub %': 75.0}))
+
+    def test_a_machine_dependent_floor_is_only_behind_in_ci(self):
+        held = {'coverage collector %': 50.0}
+        with mock.patch.dict(os.environ, {'GITHUB_ACTIONS': ''}):
+            self.assertEqual(self.judge({'coverage collector %': 54.1}, 'at_least', held)[0], 0)
+        with mock.patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}):
+            self.assertEqual(self.judge({'coverage collector %': 54.1}, 'at_least', held)[0], 1)
+
+    def test_worse_wins_over_behind(self):
+        code, held = self.judge({'pyright hub': 6, 'pyright client': 1}, 'at_most', {'pyright hub': 5, 'pyright client': 9})
+        self.assertEqual((code, held), (1, {'pyright hub': 5, 'pyright client': 9}))
 
 
 class Areas(unittest.TestCase):

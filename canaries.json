@@ -150,11 +150,8 @@
    "check": "coverage ratchet",
    "run": "full",
    "expect": "lowers test coverage",
-   "file": "tests/test_names.py",
-   "replace": [
-    "class NamesSnapshot(unittest.TestCase):",
-    "class NamesSnapshot:"
-   ]
+   "file": "tests/test_knowledge.py",
+   "append": "\n\ndef load_tests(loader, tests, pattern):\n    return unittest.TestSuite()\n"
   },
   {
    "name": "progress bar disagrees with its counter",

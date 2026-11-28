@@ -11,6 +11,10 @@ quality-baseline.json keeps two sections next to the lint counts:
     scripts/scores.py types      # pyright per area vs the ceiling
     --update                     # writes the better numbers back; never a worse one
 
+A baseline that lags behind today's number is slack a regression hides in (pyright client was held at 114 while the
+real count went 87 → 95 unseen), so a lagging baseline fails too, until `--update` is run and committed: a type
+error count at any distance, coverage once it is more than COVERAGE_SLACK points above its floor.
+
 New Python modules carry `# pyright: strict` (scripts/check enforces it), so they start at zero type errors.
 """
 
@@ -40,6 +44,11 @@ COVERED = ("hub", "collector", "client")  # scripts/ is tooling, mostly run by h
 # The collectors probe the machine they run on (/proc, installed tools), so a richer box covers more of them.
 # Their floor moves only on CI's measure, or a box would set one CI can't meet.
 MACHINE_DEPENDENT = ("coverage collector %",)
+# How far a measure may run ahead of its baseline before the check fails as "baseline behind". Type error counts are
+# whole numbers the pre-push hook measures: none. Coverage rises a little with most changes and is only measured by
+# the full run, so it gets half a point; a drop of more than that (plus rounding) is always caught.
+COVERAGE_SLACK = 0.5
+SLACK = {"at_least": COVERAGE_SLACK, "at_most": 0.0}
 
 
 Baseline = dict[str, dict[str, float]]
@@ -93,12 +102,14 @@ def type_errors() -> dict[str, float]:
 
 
 def judge(now: Mapping[str, float], section: str, update: bool) -> int:
-    """Compare today's numbers with the baseline section; 1 when one got worse."""
+    """Compare today's numbers with the baseline section; 1 when one got worse, or (without `update`) when the
+    baseline is further behind today's number than SLACK allows."""
     data = load()
     held = data.setdefault(section, {})
     higher = section == "at_least"
     worse: list[str] = []
     better: list[str] = []
+    behind: list[str] = []
     for key, value in sorted(now.items()):
         old = held.get(key)
         if old is None:
@@ -111,6 +122,8 @@ def judge(now: Mapping[str, float], section: str, update: bool) -> int:
         elif value != old:
             better.append(f"{key}: {old} → {value}")
             held[key] = value
+            if round(abs(value - old), 1) > SLACK[section]:
+                behind.append(f"{key}: {value}, baseline {old}")
     for line in [f"  {k}: {v}" for k, v in sorted(now.items())]:
         print(line)
     if worse:
@@ -121,6 +134,12 @@ def judge(now: Mapping[str, float], section: str, update: bool) -> int:
     if better and update:
         save(data)
         print("baseline moved: " + "; ".join(better))
+    elif behind:
+        what = "coverage" if higher else "types"
+        print(f"The baseline is behind today's numbers, and a regression can hide in the gap. Run "
+              f"`scripts/scores.py {what} --update` and commit quality-baseline.json:")
+        print("\n".join(f"  {b}" for b in behind))
+        return 1
     elif better:
         print("better than the baseline (" + "; ".join(better) + "): run with --update and commit quality-baseline.json")
     return 0

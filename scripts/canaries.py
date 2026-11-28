@@ -7,7 +7,7 @@ secret...). For each, a throwaway worktree of HEAD gets the change as one commit
 commit before it, and the canary passes only when the check fails AND prints the expected text, so a check that
 breaks for another reason does not count. The tools are borrowed from this checkout (.venv, node_modules, .tools).
 
-    scripts/canaries.py                 # all of them (~1 min each, the coverage one ~4 min)
+    scripts/canaries.py                 # all of them (~1 min each, the full-check ones ~4-8 min)
     scripts/canaries.py --only "type error" --json out.json
 
 Exit 0 when every canary was caught; the JSON lists each with its result, for the quality report.

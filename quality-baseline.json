@@ -1,13 +1,13 @@
 {
  "at_least": {
-  "coverage client %": 80.6,
-  "coverage collector %": 50.0,
-  "coverage hub %": 81.7
+  "coverage client %": 81.8,
+  "coverage collector %": 51.2,
+  "coverage hub %": 81.9
  },
  "at_most": {
-  "pyright client": 114,
+  "pyright client": 95,
   "pyright collector": 9,
-  "pyright hub": 247,
+  "pyright hub": 246,
   "pyright scripts": 3
  },
  "lint": {
