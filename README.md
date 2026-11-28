@@ -556,7 +556,7 @@ Loose ends, every run, quietly (a task note, no Telegram):
   re-checks Studio's Team Create before the checker. `task-agent scorecard` (per bug: runs, minutes, cost, verdict,
   his answer; Mondays a Czech summary); a report he leaves unanswered is recalled after 2 days, closed after 7.
 - **Merges below the autonomy line** (`sync-prs`, every 10 minutes; he chose it 2026-11-28 after the research in
-  ai-brain `agent-playbook/automerge-*.md`): a repo's `.claude/agent/automerge.json` lets the agents' own PRs (its
+  ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets the agents' own PRs (its
   `authors`, never a fork) into its production `base` by themselves when the title's kind is listed (no breaking `!`),
   no file (old or new name, any case) matches `deny_paths`, no test is weakened (fewer lines, deleted, renamed away,
   `.skip`/`.only` added), it is small, up to date with the base, has at least `min_checks` checks all green and a fresh

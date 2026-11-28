@@ -2024,8 +2024,8 @@ class AutoMergeTest(unittest.TestCase):
         loader.exec_module(self.agent)
         self.agent.STATE = self.dir.name
         self.agent.PROJECTS = os.path.join(self.dir.name, 'projects')
-        os.makedirs(os.path.join(self.agent.PROJECTS, 'app', '.claude', 'agent'))
-        with open(os.path.join(self.agent.PROJECTS, 'app', '.claude', 'agent', 'automerge.json'), 'w') as f:
+        os.makedirs(os.path.join(self.agent.PROJECTS, 'app', '.agent'))
+        with open(os.path.join(self.agent.PROJECTS, 'app', '.agent', 'automerge.json'), 'w') as f:
             json.dump(self.RULES, f)
         back_to_wednesday = -((datetime.date.today().weekday() - 2) % 7)
         self.agent.NOW = lambda: TaskAgentTest.prague(10, days=back_to_wednesday)  # a weekday, 10:00

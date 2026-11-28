@@ -2156,18 +2156,21 @@ def sweep_dead_pickups():
 # Autonomy line he approved 2026-11-28 (ai-brain agent-playbook/autonomy-line.md): a repo's `.claude/agent/automerge.json`
 # lets its fix/refactor PRs merge without him when every required check is green on current main and a fresh reviewer
 # passes them; anything touching data, auth, billing, AI prompts, dependencies or the checks themselves stays his.
-AUTOMERGE_FILE = os.path.join('.claude', 'agent', 'automerge.json')
+# Tracked in the repo: `.agent/` where `.claude/` is gitignored (Flashletter), else `.claude/agent/`.
+AUTOMERGE_FILES = (os.path.join('.agent', 'automerge.json'), os.path.join('.claude', 'agent', 'automerge.json'))
 ROLLBACK = ('Rollback: Vercel instant rollback to the previous production deployment, then a revert of this squash '
             'commit (merged by the agent under the autonomy line, 2026-11-28).')
 
 
 def automerge_rules(repo_dir):
-    try:
-        with open(os.path.join(repo_dir, AUTOMERGE_FILE)) as f:
-            rules = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return rules if isinstance(rules, dict) and rules.get('repo') else None
+    for name in AUTOMERGE_FILES:
+        try:
+            with open(os.path.join(repo_dir, name)) as f:
+                rules = json.load(f)
+        except (OSError, ValueError):
+            continue
+        return rules if isinstance(rules, dict) and rules.get('repo') else None
+    return None
 
 
 TESTS = re.compile(r'(\.test\.|\.spec\.|(^|/)(tests?|e2e|__tests__)/)', re.I)
@@ -2346,8 +2349,8 @@ def automerge():
     """Every repo with an automerge.json: its open PRs below the line, oldest first, up to `per_day` merges a day,
     in its merge hours, and never again after one of its merges was reverted (the breaker)."""
     env = None
-    for conf_path in sorted(glob.glob(os.path.join(PROJECTS, '*', AUTOMERGE_FILE))):
-        rules = automerge_rules(os.path.dirname(os.path.dirname(os.path.dirname(conf_path))))
+    for repo_dir in sorted(glob.glob(os.path.join(PROJECTS, '*', ''))):
+        rules = automerge_rules(repo_dir)
         if not rules:
             continue
         path, log, today = merged_today(rules)
