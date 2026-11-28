@@ -555,6 +555,14 @@ Loose ends, every run, quietly (a task note, no Telegram):
   him, no fix); its `suite` runs right before the fixer and after its claimed fix (worse = rejected); its `lock`
   re-checks Studio's Team Create before the checker. `task-agent scorecard` (per bug: runs, minutes, cost, verdict,
   his answer; Mondays a Czech summary); a report he leaves unanswered is recalled after 2 days, closed after 7.
+- **Merges below the autonomy line** (`sync-prs`, every 10 minutes; he chose it 2026-11-28 after the research in
+  ai-brain `agent-playbook/automerge-*.md`): a repo's `.claude/agent/automerge.json` lets the agents' own PRs (its
+  `authors`, never a fork) into its production `base` by themselves when the title's kind is listed (no breaking `!`),
+  no file (old or new name, any case) matches `deny_paths`, no test is weakened (fewer lines, deleted, renamed away,
+  `.skip`/`.only` added), it is small, up to date with the base, has at least `min_checks` checks all green and a fresh
+  review passes (once per head); merged with `--match-head-commit`, a rollback comment first. Weekdays in `hours` only,
+  at most `per_day`; a later `Revert "<title>` on the base stops it for good and alarms once; the kill switch stops it.
+  The rules file itself sits under a denied path, so changing it always needs his merge.
 - **Tags:** the router never routes `auto` (an agent proposed it); `needs-spec` waits like `parked`.
 
 The list API carries each task's

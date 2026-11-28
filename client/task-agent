@@ -2152,6 +2152,241 @@ def sweep_dead_pickups():
         print(f"task-agent: #{t['id']} was left mid-run; {'queued again' if again else 'given back'}", file=sys.stderr)
 
 
+# ------------------------------------------------------------------ merges below the autonomy line
+# Autonomy line he approved 2026-11-28 (ai-brain agent-playbook/autonomy-line.md): a repo's `.claude/agent/automerge.json`
+# lets its fix/refactor PRs merge without him when every required check is green on current main and a fresh reviewer
+# passes them; anything touching data, auth, billing, AI prompts, dependencies or the checks themselves stays his.
+AUTOMERGE_FILE = os.path.join('.claude', 'agent', 'automerge.json')
+ROLLBACK = ('Rollback: Vercel instant rollback to the previous production deployment, then a revert of this squash '
+            'commit (merged by the agent under the autonomy line, 2026-11-28).')
+
+
+def automerge_rules(repo_dir):
+    try:
+        with open(os.path.join(repo_dir, AUTOMERGE_FILE)) as f:
+            rules = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return rules if isinstance(rules, dict) and rules.get('repo') else None
+
+
+TESTS = re.compile(r'(\.test\.|\.spec\.|(^|/)(tests?|e2e|__tests__)/)', re.I)
+# Added lines that switch a test off or narrow a run: `.skip(`, `.only(`, `xit(`, `xdescribe(`, `.todo(`.
+SILENCED = re.compile(r'^\+.*(\.(skip|only|todo|fixme)\(|\bx(it|describe|test)\()', re.M)
+TITLE = re.compile(r'^(\w+)(\([^)]*\))?(!)?: ')
+
+
+def paths_of(f):
+    return [x for x in (f.get('filename'), f.get('previous_filename')) if x]
+
+
+def weakens_tests(files):
+    """Test files the PR weakens: more lines out than in, deleted or renamed away, or a test switched off
+    (research 2026-11-28: changes may not weaken their own checks)."""
+    weak = []
+    for f in files:
+        was, now = f.get('previous_filename') or f['filename'], f['filename']
+        if not (TESTS.search(was) or TESTS.search(now)):
+            continue
+        if (f.get('deletions', 0) > f.get('additions', 0) or f.get('status') == 'removed'
+                or (TESTS.search(was) and not TESTS.search(now)) or SILENCED.search(f.get('patch') or '')):
+            weak.append(was)
+    return weak
+
+
+def merge_hours(rules):
+    """Inside the repo's merge hours (local weekdays): someone is around when a merge breaks something."""
+    now = datetime.datetime.fromtimestamp(NOW(), zoneinfo.ZoneInfo(settings.TIMEZONE))
+    lo, hi = rules.get('hours', [9, 17])
+    return now.weekday() < 5 and lo <= now.hour < hi
+
+
+def below_line(pr, rules):
+    """Why this PR may not merge on its own ('' = it may), from the PR alone: its title's kind (a breaking `!` never),
+    a draft, its base (only the production branch, which carries the required checks), its author (only the
+    agents' login, never a fork: the repo may be public)."""
+    kind = TITLE.match(pr.get('title') or '')
+    if not kind or kind.group(1) not in rules.get('types', []) or kind.group(3):
+        return f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"
+    if pr.get('isDraft'):
+        return 'a draft'
+    if pr.get('baseRefName') != rules.get('base', 'main'):
+        return f"its base is {pr.get('baseRefName')}, not {rules.get('base', 'main')}"
+    if pr.get('isCrossRepository') or ((pr.get('author') or {}).get('login') not in rules.get('authors', [])):
+        return 'not the agents\' own PR'
+    return ''
+
+
+def files_problem(files, rules):
+    """Why the PR's files keep it his ('' = none): a denied path (old or new name, any case), too many lines, more
+    files than were listed, or a weakened test."""
+    deny = [re.compile(pat, re.I) for pat in rules.get('deny_paths', [])]
+    hit = [x for f in files for x in paths_of(f) if any(d.search(x) for d in deny)]
+    if hit:
+        return f'it touches {hit[0]}' + (f' (+{len(hit) - 1})' if len(hit) > 1 else '')
+    if sum(f.get('additions', 0) + f.get('deletions', 0) for f in files) > rules.get('max_lines', 400) \
+            or len(files) > rules.get('max_files', 30):
+        return 'too big to merge on its own'
+    weak = weakens_tests(files)
+    return f'it weakens {weak[0]}' if weak else ''
+
+
+def pr_files(pr, rules, env):
+    """Every file of the PR with its old name, status and patch (REST, all pages; the list call drops renames)."""
+    n = pr['url'].rsplit('/', 1)[-1]
+    r = subprocess.run([GH, 'api', '--paginate', '--jq', '.[] | tojson', f"repos/{rules['repo']}/pulls/{n}/files?per_page=100"],
+                       env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:  # the box's gh (2.46) has no --slurp: one JSON file per line instead
+        raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+    return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+
+
+def check_count(pr, env):
+    got = gh_json(['pr', 'view', pr['url'], '--json', 'statusCheckRollup'], env) or {}
+    return len(got.get('statusCheckRollup') or [])
+
+
+def merged_today(rules):
+    path = os.path.join(STATE, 'automerged.json')
+    try:
+        with open(path) as f:
+            log = json.load(f)
+    except (OSError, ValueError):
+        log = {}
+    return path, log, [x for x in log.get(rules['repo'], []) if x.get('at', 0) > NOW() - 86400]
+
+
+def gh_json(args, env):
+    r = subprocess.run([GH, *args], env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+    return json.loads(r.stdout or 'null')
+
+
+def task_of(url):
+    """The doing task whose notes carry this PR (the review reads its goal), else one made from the PR itself."""
+    for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
+        if url in ((t.get('last_note') or {}).get('text') or ''):
+            return cli.call(f"/api/tasks/{t['id']}", auth=False)
+    return None
+
+
+def up_to_date(pr, repo, env):
+    """True when the PR's branch has every commit of its base; else asks GitHub to bring it up to date (its checks
+    then run again on the new head, and the next pass looks again)."""
+    cmp = gh_json(['api', f"repos/{repo}/compare/{pr['baseRefName']}...{pr['headRefOid']}"], env)
+    if not cmp.get('behind_by'):
+        return True
+    subprocess.run([GH, 'pr', 'update-branch', pr['url']], env=env, capture_output=True, text=True, timeout=120, check=False)
+    return False
+
+
+def automerge_one(pr, rules, env, tried):
+    """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
+    exactly the head that was checked and reviewed."""
+    if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
+        return False
+    if check_count(pr, env) < rules.get('min_checks', 1):
+        return False  # none yet (just pushed) or none at all: never read as green
+    task = task_of(pr['url'])
+    ok, why = agentrun.merge_gate(pr['url'], task or {'title': pr['title'], 'body': pr.get('body') or ''}, GH, CLAUDE, env)
+    if ok is None:
+        return False  # checks still run
+    tried[pr['url']] = pr['headRefOid']
+    if not ok:
+        print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
+        return False
+    if stopped():
+        return False  # the kill switch came while it reviewed
+    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
+    r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
+                        pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:
+        print(f"task-agent: auto-merge {pr['url']} failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
+        return False
+    return task or {}
+
+
+def merged_bookkeeping(pr, task):
+    """The merged PR's task: a note with the rollback, then done. A hub blip here never loses the merge's record."""
+    if task:
+        note(task['id'], f"✅ Merged {pr['url']} by itself: below the autonomy line, every check green on current main, "
+                         'an independent review passed. ' + ROLLBACK)
+        cli.call(f"/api/tasks/{task['id']}", {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
+
+
+def reverted(rules, log, env):
+    """An auto-merged PR that a later commit on main reverts (`Revert "<title>"`): the breaker trips."""
+    mine = log.get('_titles') or {}
+    if not mine:
+        return ''
+    since = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(min(mine.values())))
+    for c in gh_json(['api', f"repos/{rules['repo']}/commits?since={since}&per_page=100"], env) or []:
+        head = (c.get('commit') or {}).get('message', '').split('\n', 1)[0]
+        hit = next((t for t in mine if head.startswith(f'Revert "{t}')), None)
+        if hit:
+            return hit
+    return ''
+
+
+def breaker_tripped(rules, log, env):
+    """Stopped for good (until `_stopped` is removed from STATE/automerged.json) once a merge it made was reverted."""
+    if log.get('_stopped'):
+        return True
+    hit = reverted(rules, log, env)
+    if not hit:
+        return False
+    log['_stopped'] = f'{time.strftime("%Y-%m-%d %H:%M")}: reverted "{hit}"'
+    send(['--key', f"automerge-stopped-{rules['repo']}", f"⛔ Auto-merge {rules['repo'].rsplit('/', 1)[-1]} zastaven: "
+          f"změnu „{hit}“ někdo vrátil (revert). Dál se nic nemerguje samo, dokud to nepovolíš."])
+    return True
+
+
+def automerge():
+    """Every repo with an automerge.json: its open PRs below the line, oldest first, up to `per_day` merges a day,
+    in its merge hours, and never again after one of its merges was reverted (the breaker)."""
+    env = None
+    for conf_path in sorted(glob.glob(os.path.join(PROJECTS, '*', AUTOMERGE_FILE))):
+        rules = automerge_rules(os.path.dirname(os.path.dirname(os.path.dirname(conf_path))))
+        if not rules:
+            continue
+        path, log, today = merged_today(rules)
+        env = env or gh_env()
+        if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
+            save_log(path, log)
+            continue
+        if len(today) >= rules.get('per_day', 3) or not merge_hours(rules):
+            continue
+        merge_round(rules, env, path, log, today)
+
+
+def merge_round(rules, env, path, log, today):
+    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json',
+                   'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository'], env)
+    tried = log.setdefault('_reviewed', {})
+    for pr in sorted(prs, key=lambda p: p['createdAt']):
+        if len(today) >= rules.get('per_day', 3) or stopped():
+            break
+        if below_line(pr, rules) or files_problem(pr_files(pr, rules, env), rules):
+            continue
+        task = automerge_one(pr, rules, env, tried)
+        save_log(path, log)  # the review it spent counts even when the merge did not happen
+        if task is False:
+            continue
+        today.append({'url': pr['url'], 'at': NOW()})
+        log[rules['repo']] = today
+        log.setdefault('_titles', {})[pr['title']] = NOW()
+        save_log(path, log)  # before anything else can fail: the day cap and the breaker need it
+        print(f"task-agent: auto-merged {pr['url']}", file=sys.stderr)
+        step('auto-merge task', merged_bookkeeping, pr, task)
+
+
+def save_log(path, log):
+    os.makedirs(STATE, exist_ok=True)
+    with open(path, 'w') as f:
+        json.dump(log, f)
+
+
 def pr_state(url, env):
     try:
         r = subprocess.run([GH, 'pr', 'view', url, '--json', 'state', '-q', '.state'], env=env,
@@ -2386,6 +2621,8 @@ def main(argv=None):
         print('Agent zase běží.' if was else 'Agent už běží.')
         return 0
     if argv[:1] == ['sync-prs']:  # its own timer (task-pr-sync): runs whatever mode the agent is in (task 1828)
+        if not stopped():  # the kill switch stops merges too; the PR check below still runs
+            step('auto-merge', automerge)
         sync_prs(force=True)
         return 0
     if argv[:1] == ['scorecard']:

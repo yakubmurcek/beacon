@@ -9,6 +9,7 @@ import sys
 import time
 import tempfile
 import unittest
+from typing import ClassVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_tasks import ROOT, LiveHub  # noqa: E402
@@ -2004,3 +2005,149 @@ class AnswerDispatcherTest(TaskAgentTest):
 for _name in dir(TaskAgentTest):  # the dispatcher's tests only, not the task agent's again
     if _name.startswith('test') and _name not in AnswerDispatcherTest.__dict__:
         setattr(AnswerDispatcherTest, _name, None)
+
+
+class AutoMergeTest(unittest.TestCase):
+    """Merges below the autonomy line (2026-11-28): which PRs, when, and the breaker. No hub, gh or model calls."""
+
+    RULES: ClassVar[dict] = {'repo': 'o/app', 'types': ['fix', 'refactor'],
+                             'deny_paths': ['^migrations/', 'billing', '^biome\\.json$'],
+             'max_lines': 400, 'per_day': 2, 'hours': [9, 17], 'authors': ['bot'], 'base': 'main'}
+
+    def setUp(self):
+        import datetime
+        import tempfile
+        self.dir = tempfile.TemporaryDirectory()
+        loader = importlib.machinery.SourceFileLoader('task_agent_am', os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader('task_agent_am', loader)
+        self.agent = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.agent)
+        self.agent.STATE = self.dir.name
+        self.agent.PROJECTS = os.path.join(self.dir.name, 'projects')
+        os.makedirs(os.path.join(self.agent.PROJECTS, 'app', '.claude', 'agent'))
+        with open(os.path.join(self.agent.PROJECTS, 'app', '.claude', 'agent', 'automerge.json'), 'w') as f:
+            json.dump(self.RULES, f)
+        back_to_wednesday = -((datetime.date.today().weekday() - 2) % 7)
+        self.agent.NOW = lambda: TaskAgentTest.prague(10, days=back_to_wednesday)  # a weekday, 10:00
+        self.sent, self.merged, self.gates, self.commits, self.files, self.prs = [], [], [], [], {}, []
+        self.agent.send = self.sent.append
+        self.agent.gh_env = lambda: {}
+        self.agent.task_of = lambda url: None
+        self.agent.up_to_date = lambda pr, repo, env: True
+        def gh_json(args, env):
+            if args[:2] == ['pr', 'list']:
+                return self.prs
+            if args[:2] == ['pr', 'view']:
+                return {'statusCheckRollup': [{'name': 'ci'}]}
+            return self.commits
+        self.agent.gh_json = gh_json
+        self.agent.pr_files = self.one_file
+        def gate(url, task, gh, claude, env):
+            self.gates.append(url)
+            return True, 'green'
+        self.addCleanup(setattr, self.agent.agentrun, 'merge_gate', self.agent.agentrun.merge_gate)  # shared module
+        self.agent.agentrun.merge_gate = gate
+        real_run = self.agent.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
+                self.merged.append(cmd[3])
+                self.assertIn('--match-head-commit', cmd)
+            if cmd[0] == self.agent.GH:
+                return self.agent.subprocess.CompletedProcess(cmd, 0, '', '')
+            return real_run(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        self.addCleanup(setattr, self.agent.subprocess, 'run', real_run)
+        self.addCleanup(self.dir.cleanup)
+
+    def one_file(self, pr, rules, env):
+        return [self.file('lib/x.ts')]
+
+    @staticmethod
+    def file(name, adds=5, dels=1, **kw):
+        return dict({'filename': name, 'additions': adds, 'deletions': dels, 'status': 'modified', 'patch': ''}, **kw)
+
+    def pr(self, n, title, **kw):
+        return dict({'url': f'https://github.com/o/app/pull/{n}', 'title': title, 'body': '', 'isDraft': False,
+                     'headRefOid': f'sha{n}', 'baseRefName': 'main', 'createdAt': f'2026-11-{n:02d}',
+                     'author': {'login': 'bot'}, 'isCrossRepository': False}, **kw)
+
+    def test_only_the_agents_own_fixes_to_production_qualify(self):
+        def line(**kw):
+            return self.agent.below_line(self.pr(1, kw.pop('title', 'fix(editor): x'), **kw), self.RULES)
+        self.assertEqual(line(), '')
+        self.assertIn('kind', line(title='feat(editor): new button'))
+        self.assertIn('kind', line(title='fix!: breaking'))
+        self.assertIn('kind', line(title='fix(db)!: drop users'))
+        self.assertIn('base', line(baseRefName='fix/other'))
+        self.assertIn('own', line(author={'login': 'stranger'}))
+        self.assertIn('own', line(isCrossRepository=True))
+
+    def test_files_that_keep_it_his(self):
+        f, rules = self.file, self.RULES
+        def problem(*files):
+            return self.agent.files_problem(list(files), rules)
+        self.assertEqual(problem(f('lib/x.ts')), '')
+        self.assertIn('migrations/1.sql', problem(f('migrations/1.sql')))
+        self.assertIn('Lib/Billing', problem(f('Lib/Billing/stripe.ts')))
+        moved = f('archive/x.txt', 0, 0, status='renamed', previous_filename='migrations/x.sql')
+        self.assertIn('migrations/x.sql', problem(moved))
+        self.assertIn('too big', problem(f('lib/x.ts', 500)))
+        self.assertIn('weakens', problem(f('lib/a.test.ts', 1, 9)))
+        self.assertIn('weakens', problem(f('lib/a.test.ts', 0, 30, status='removed')))
+        self.assertIn('weakens', problem(f('lib/a.ts.bak', 0, 0, status='renamed', previous_filename='lib/a.test.ts')))
+        self.assertIn('weakens', problem(f('e2e/a.spec.ts', 1, 1, patch="-  test('x', () => {\n+  test.skip('x', () => {")))
+        self.assertEqual(problem(f('lib/a.test.ts', 9, 1)), '')
+
+    def test_merges_oldest_first_up_to_the_day_cap(self):
+        self.prs = [self.pr(3, 'fix: c'), self.pr(1, 'fix: a'), self.pr(2, 'feat: b'), self.pr(4, 'fix: d')]
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1', 'https://github.com/o/app/pull/3'])
+        self.agent.automerge()
+        self.assertEqual(len(self.merged), 2)  # the day's two are used
+
+    def test_nothing_merges_outside_working_hours(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        now = self.agent.NOW()
+        self.agent.NOW = lambda: now + 9 * 3600  # 19:00
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+
+    def test_no_checks_yet_is_not_green(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        real = self.agent.gh_json
+        def none_yet(args, env):
+            return {'statusCheckRollup': []} if args[:2] == ['pr', 'view'] else real(args, env)
+        self.agent.gh_json = none_yet
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), ([], []))
+
+    def test_a_reverted_merge_stops_every_later_one_and_tells_him_once(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.commits = [{'commit': {'message': 'Revert "fix: a (#1)"\n\nThis reverts commit sha1.'}}]
+        self.prs = [self.pr(2, 'fix: b')]
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('zastaven', self.sent[0][-1])
+
+    def test_a_merge_is_recorded_even_when_its_task_cannot_be_closed(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.task_of = lambda url: {'id': 5, 'tags': []}
+        def down(*a, **k):
+            raise RuntimeError('hub down')
+        self.agent.note = down
+        self.agent.automerge()
+        with open(os.path.join(self.dir.name, 'automerged.json')) as f:
+            self.assertIn('fix: a', json.load(f)['_titles'])
+
+    def test_a_failed_review_is_not_asked_again_for_the_same_head(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        def fails(url, *a):
+            self.gates.append(url)
+            return False, 'review found x'
+        self.agent.agentrun.merge_gate = fails
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual((self.merged, len(self.gates)), ([], 1))
