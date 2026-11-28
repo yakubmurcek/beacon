@@ -208,8 +208,9 @@ class StartTest(unittest.TestCase):
     def test_no_value_can_be_swallowed_by_a_list_flag(self):
         """--disallowedTools, --tools and --mcp-config take lists: whatever follows one must be a flag."""
         for trigger in agentrun.POLICY:
-            cmd = agentrun.command('claude', trigger, prompt='p', sid='s', name='N', extra=['--output-format', 'json'])
-            for flag in ('--disallowedTools', '--tools'):
+            cmd = agentrun.command('claude', trigger, prompt='p', sid='s', name='N',
+                                   extra=['--mcp-config', 'm.json', '--output-format', 'json'])
+            for flag in ('--disallowedTools', '--tools', '--mcp-config'):
                 if flag in cmd and cmd.index(flag) + 2 < len(cmd):
                     self.assertTrue(cmd[cmd.index(flag) + 2].startswith('--'), (trigger, flag))
 

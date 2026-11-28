@@ -197,9 +197,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn(sid.split(':', 1)[1], seen['argv'])
         self.assertIn('auto', seen['argv'])
         self.assertEqual(os.path.realpath(seen['cwd']), os.path.realpath(self.dir.name))  # no repo for it: the projects folder
-        self.assertEqual(self.started(sid.split(':', 1)[1]), ('task', t['id']))  # through the one start (task 2043)
+        self.assertEqual(self.run_record(sid.split(':', 1)[1]), ('task', t['id']))  # through the one start (task 2043)
 
-    def started(self, sid):
+    def run_record(self, sid):
         """(trigger, task) of the run's record: what client/agentrun.py's start leaves for every agent."""
         import json
         with open(os.path.join(os.environ['BEACON_AGENTS_DIR'], 'runs', sid + '.json')) as f:
@@ -707,7 +707,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertTrue(os.path.exists(self.seen))  # the tapped one ran
         self.assertNotEqual(self.tasks.get(tap['id'])['status'], 'todo')
         sid = self.tasks.get(tap['id'])['sessions'][0]['session_id'].split(':', 1)[1]
-        self.assertEqual(self.started(sid), ('move', tap['id']))  # the same start, its own trigger
+        self.assertEqual(self.run_record(sid), ('move', tap['id']))  # the same start, its own trigger
         self.assertEqual([t['title'] for t in self.agent.queue() if self.agent.tapped(t)], [])  # the fake needs his tag, not 'auto'
 
     def test_the_moves_instance_works_only_tapped_moves(self):
@@ -1805,7 +1805,7 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertEqual(self.qs.get(q['id'])['taken_by'], 'answer-dispatcher')
         # task 1944: the run shows on its task page, where its steps can be followed live
         self.assertIn('Claude Code:sess1', [s['session_id'] for s in self.tasks.get(t['id'])['sessions']])
-        self.assertEqual(self.started('sess1'), ('answer', t['id']))  # through the one start (task 2043)
+        self.assertEqual(self.run_record('sess1'), ('answer', t['id']))  # through the one start (task 2043)
 
     def test_a_forked_run_gets_its_own_id_linked_to_the_task(self):
         home = os.path.join(self.dir.name, 'claude-home')

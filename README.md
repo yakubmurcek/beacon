@@ -932,9 +932,11 @@ an agent through one function, `agentrun.start(trigger, run, …)` in [client/ag
   gate's `review`) the permission mode, whose settings load, the rules appended, the cap in $ and turns, the effort.
   `command` builds the whole `claude` command from it; a launcher adds only what it alone knows (its output schema,
   its MCP config, a repo conf's tool list) and gets an error when it tries to set a flag the policy owns.
-- **One record per run**: `<BEACON_AGENTS_DIR>/runs/<session id>.json` (trigger, task, title, started, ended). The
-  collector reads it, so every session Beacon started carries `started_by` on `/api/live`, and the Labs source
-  `agents_started` lists them in one answer ("which agents did Beacon start?"): how each started, its task, state.
+- **One record per run**: `<BEACON_AGENTS_DIR>/runs/<session id>.json` (trigger, task, title, started, ended, the
+  launcher's pid). The collector reads it, so every session Beacon started carries `started_by` and `started_task`
+  on `/api/live`; a jailed run or its check, whose transcript sits in a config dir of its own, is listed from the
+  record alone while its launcher lives. The Labs source `agents_started` lists them all in one answer ("which
+  agents did Beacon start?"): how each started, its task, machine and state.
 - **One window**: a run with no terminal of its own gets a tab in the Herdr space "Beacon agents" that follows its
   transcript; a live chat is its own tab there. Both carry the labels `beacon.trigger` and `beacon.task`.
 - **The launcher keeps the running**: its jail, timeout, usage-brake holds and terminal are the `run(cmd)` it hands in;

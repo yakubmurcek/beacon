@@ -226,8 +226,10 @@ class Labs:
         tasks = {}
         try:
             for x in live if self.tasks else []:
-                for t in self.tasks.list('all', session=x['id'], limit=1):
-                    tasks[x['id']] = t['title']
+                tid = str(x.get('started_task') or '')
+                # the task its launcher named; else the one its session is linked to
+                found = [self.tasks.get(int(tid))] if tid.isdigit() else self.tasks.list('all', session=x['id'], limit=1)
+                tasks[x['id']] = next((t['title'] for t in found if t), None)
         except Exception:
             log.exception('agents_started failed')
         live.sort(key=lambda x: (x.get('state') != 'working', -(x.get('last') or 0)))

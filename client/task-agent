@@ -1317,6 +1317,7 @@ def verify(task, conf, claimed, proof, round_no):
         log_run()
         extra = ['--output-format', 'json', '--json-schema', CHECK_SCHEMA,
                  *conf_flags({**cconf, 'settings': None,  # read-only by default, never the fixer's hooks
+                              'mcp_config': cconf['mcp_config'],  # a checker conf without one fails here, before a run
                               'tools': cconf.get('tools') or ['Read', 'Glob', 'Grep', 'ToolSearch']}, where)]
         env = gh_env()
         for k in ('CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASKS_TOKEN', 'TASKS_URL'):

@@ -117,7 +117,7 @@ def flags(trigger: str, printed: bool | None = None, effort: str | None = None,
 # ------------------------------------------------------------------ the one start
 
 STATE_DIR = os.environ.get('BEACON_AGENTS_DIR', '/var/lib/beacon-agents')
-RUNS_KEPT = 7 * 86400  # a run's record outlives the run by this long
+RUNS_KEPT = 30 * 86400  # a run's record outlives the run by this long
 
 
 # The flags only the policy sets. `--tools` and `--settings` stay a repo conf's to narrow (its own tool list, its
@@ -185,7 +185,7 @@ def record(sid: str, **fields: Any) -> None:
             json.dump({**old, 'sid': sid, **fields}, f)
         os.replace(path + '.new', path)
         for other in glob.glob(os.path.join(os.path.dirname(path), '*.json')):
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError):  # by its last start or end; a chat open longer has long lost its launcher
                 if time.time() - os.path.getmtime(other) > RUNS_KEPT:
                     os.remove(other)
     except OSError:
@@ -208,8 +208,8 @@ def start(trigger: str, run: Callable[[list[str]], Any], *, claude: str, title: 
         raise ValueError('agentrun: a run starts under a session id of its own')
     cmd = command(claude, trigger, **how)
     headless = bool(POLICY[trigger].get('printed', True))
-    record(sid, trigger=trigger, task=task, title=title[:120], started=time.time(), ended=None)
-    view = show(sid, title[:60], trigger, task, home) if headless and home else ''
+    record(sid, trigger=trigger, task=task, title=title[:120], started=time.time(), ended=None, pid=os.getpid())
+    view = show(sid, title, trigger, task, home) if headless and home else ''
     try:
         return run(cmd)
     finally:

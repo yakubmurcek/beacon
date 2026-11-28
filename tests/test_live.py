@@ -118,14 +118,26 @@ class ClaudeLiveTest(unittest.TestCase):
             json.dump({'sid': 'tapped', 'trigger': 'move', 'task': 7}, f)
         with open(os.path.join(runs, 'odd.json'), 'w') as f:
             json.dump({'sid': 'odd', 'trigger': 'rm -rf'}, f)
+        with open(os.path.join(runs, 'jailed.json'), 'w') as f:  # its transcript sits in a config dir of its own
+            json.dump({'sid': 'jailed', 'trigger': 'check', 'task': 9, 'title': 'Check: the fix', 'pid': 4242,
+                       'started': self.now - 60, 'ended': None}, f)
+        with open(os.path.join(runs, 'over.json'), 'w') as f:
+            json.dump({'sid': 'over', 'trigger': 'repo', 'pid': 4242, 'ended': self.now}, f)
+        with open(os.path.join(runs, 'dead.json'), 'w') as f:  # its launcher was killed before it could say ended
+            json.dump({'sid': 'dead', 'trigger': 'repo', 'pid': 1, 'ended': None}, f)
         self.session('tapped', [self.prompt('write the draft')])
         self.session('his', [self.prompt('hi')])
         old, live.AGENT_RUNS = live.AGENT_RUNS, runs
         try:
             got = self.run_live()
-            self.assertEqual((got['tapped']['started_by'], got['his']['started_by']), ('move', None))
-            self.assertIsNone(live.started_by('odd'))  # only a trigger the policy knows
-            self.assertIsNone(live.started_by('../../etc/passwd'))
+            self.assertEqual((got['tapped']['started_by'], got['tapped']['started_task']), ('move', '7'))
+            self.assertEqual((got['his']['started_by'], got['his']['started_task']), (None, None))
+            self.assertEqual(live.run_record('odd'), {})  # only a trigger the policy knows
+            self.assertEqual(live.run_record('../../etc/passwd'), {})
+            extra = live.beacon_runs(self.now, [{'pid': 4242}], set(got))
+            self.assertEqual([(x['id'], x['started_by'], x['started_task'], x['state'], x['title']) for x in extra],
+                             [('jailed', 'check', '9', 'working', 'Check: the fix')])
+            self.assertEqual(live.beacon_runs(self.now, [{'pid': 4242}], {'jailed'}), [])  # never listed twice
         finally:
             live.AGENT_RUNS = old
 
@@ -466,9 +478,11 @@ class HubLiveTest(unittest.TestCase):
         return dict({'agent': 'Claude Code', 'id': sid, 'project': 'demo', 'state': state, 'last': time.time() - 30}, **kw)
 
     def test_how_beacon_started_a_session_reaches_the_live_view(self):
-        self.store.ingest('mac', [], 2, {}, self.snap(self.sess('a', 'working', started_by='answer'), self.sess('b', 'waiting')))
+        self.store.ingest('mac', [], 2, {}, self.snap(self.sess('a', 'working', started_by='answer', started_task='7'),
+                                                self.sess('b', 'waiting')))
         got = {s['id']: s for s in self.store.live_now()['machines'][0]['sessions']}
-        self.assertEqual((got['Claude Code:a']['started_by'], got['Claude Code:b']['started_by']), ('answer', None))
+        self.assertEqual((got['Claude Code:a']['started_by'], got['Claude Code:a']['started_task']), ('answer', '7'))
+        self.assertEqual(got['Claude Code:b']['started_by'], None)
 
     def test_latest_snapshot_per_machine_with_session_ids_matching_events(self):
         self.store.ingest('mac', [], 2, {}, self.snap(self.sess('a', 'working', doing='Editing x.py')))
