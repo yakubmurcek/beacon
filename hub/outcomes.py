@@ -155,9 +155,10 @@ class Period:
         through = (src.get('through_by') or {}).get(key) or src.get('through')
         age = age_note(src_name, src, self.start, self.end, self.now, through)
         val, state, age = self.value(src, src_name, key, age, through)
+        home = SOURCES[LINK_OF.get(key) or src_name]  # the platform this part names and links
         part = {'label': label, 'short': SHORT.get(label, label),
-                'value': val, 'unit': unit, 'source': SOURCES[LINK_OF.get(key, src_name)][0],
-                'link': SOURCES[LINK_OF.get(key, src_name)][1], 'ok': val is not None, 'state': state, 'age': age}
+                'value': val, 'unit': unit, 'source': home[0],
+                'link': home[1], 'ok': val is not None, 'state': state, 'age': age}
         if key == 'robux_kc' and part['ok'] and self.robux_ever < DEVEX_MIN:
             # shown, but not money yet: Roblox pays out only from 30,000 earned Robux (DevEx)
             part['counted'] = False
