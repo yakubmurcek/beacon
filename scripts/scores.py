@@ -49,6 +49,8 @@ MACHINE_DEPENDENT = ("coverage collector %",)
 # whole numbers the pre-push hook measures: none. Coverage rises a little with most changes and is only measured by
 # the full run, so it gets half a point; a drop of more than that (plus rounding) is always caught.
 COVERAGE_SLACK = 0.5
+# The pinned tools scripts/check installed; the "baseline is behind" message gives a command that runs as printed.
+TOOLS_PATH = 'PATH=".venv/bin:node_modules/.bin:$PATH"'
 SLACK = {"at_least": COVERAGE_SLACK, "at_most": 0.0}
 
 
@@ -138,8 +140,9 @@ def judge(now: Mapping[str, float], section: str, update: bool) -> int:
         print("baseline moved: " + "; ".join(better))
     elif behind:
         what = "coverage" if higher else "types"
-        print(f"The baseline is behind today's numbers, and a regression can hide in the gap. Run "
-              f"`scripts/scores.py {what} --update` and commit quality-baseline.json:")
+        print(f"The baseline is behind today's numbers, and a regression can hide in the gap. Run {TOOLS_PATH} "
+              f"python scripts/scores.py {what} --update (coverage: after scripts/check left its data) "
+              "and commit quality-baseline.json:")
         print("\n".join(f"  {b}" for b in behind))
         return 1
     elif better:

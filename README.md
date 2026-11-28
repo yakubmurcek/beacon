@@ -133,7 +133,8 @@ A baseline that lags is slack a regression hides in: by 2026-11-28 pyright clien
 count went 87 → 95 unseen, and the `type error` and `coverage drop` canaries stayed green. So the check now also
 fails when a baseline is behind: a lint count or a type error count at any distance (the pre-push hook measures
 both), coverage once it is more than half a point above its floor (`COVERAGE_SLACK` in `scripts/scores.py`; most changes move coverage
-a little, and only the full run measures it). The message names the `--update` command to run and commit.
+a little, and only the full run measures it). The message gives the `--update` command to run (with the pinned tools on PATH) and commit. pyright counts for Linux on every machine
+(`pythonPlatform` in `pyrightconfig.json`), so a Mac or Windows checkout measures what CI does.
 The collector floor is exempt from "behind" (the machine moves it); it still fails on a drop.
 
 The privacy test (`tests/test_no_personal_data.py`) runs everywhere: the deployment's names are committed only as

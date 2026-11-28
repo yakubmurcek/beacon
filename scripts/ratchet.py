@@ -174,7 +174,8 @@ def main() -> int:
     elif gained:
         behind = ", ".join(f"{rule} {n} → {lowered.get(rule, 0)}" for rule, n in baseline.items() if lowered.get(rule, 0) != n)
         print(f"Quality ratchet: {gained} findings fixed, so the baseline is behind and a new finding can hide in the gap "
-              f"({behind}). Run scripts/ratchet.py --update and commit quality-baseline.json.")
+              f"({behind}). Run PATH=\".venv/bin:node_modules/.bin:$PATH\" python scripts/ratchet.py --update "
+              "and commit quality-baseline.json.")
         return 1
     else:
         print(f"ratchet ok ({sum(baseline.values())} known findings, none new)")

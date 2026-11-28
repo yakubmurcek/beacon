@@ -121,6 +121,15 @@ class ScoreJudge(unittest.TestCase):
         self.assertEqual(self.judge({'coverage hub %': 70.1 + scores.COVERAGE_SLACK}, 'at_least', held)[0], 1)
         self.assertEqual(self.judge({'coverage hub %': 75.0}, 'at_least', held, update=True), (0, {'coverage hub %': 75.0}))
 
+    def test_the_behind_message_gives_the_command_for_its_section(self):
+        for section, key, now, what in (('at_least', 'coverage hub %', 75.0, 'coverage'), ('at_most', 'pyright hub', 3, 'types')):
+            tmp = Path(tempfile.mkdtemp()) / 'quality-baseline.json'
+            tmp.write_text(json.dumps({'lint': {}, section: {key: 70.0 if section == 'at_least' else 5}}))
+            with mock.patch.object(scores, 'BASELINE', tmp), mock.patch('builtins.print') as shown:
+                self.assertEqual(scores.judge({key: now}, section, False), 1)
+            said = ' '.join(str(call.args[0]) for call in shown.call_args_list)
+            self.assertIn(f'python scripts/scores.py {what} --update', said)
+
     def test_a_machine_dependent_floor_is_never_behind(self):
         # The runner's tools move it, and off CI `--update` would not write it: "behind" would have no way out.
         held = {'coverage collector %': 50.0}
