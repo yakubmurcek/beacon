@@ -29,6 +29,7 @@ start (Anthropic's lock against downloaded channels; personal plans have no allo
 alarms on any screen it does not know. Standard library only.
 """
 import argparse
+import contextlib
 import glob
 import importlib.machinery
 import importlib.util
@@ -75,6 +76,7 @@ CONFIRM_TEXT = 'I am using this for local development'  # the dev-channel warnin
 TRUST_TEXT = 'Yes, I trust this folder'
 READY_TEXTS = ('/remote-control is active', '? for shortcuts', 'bypass permissions on')
 BUSY_TEXT = 'esc to interrupt'  # the status line while a turn runs: never ended mid-turn
+START_S = 180  # a start gets this long to show its prompt (`run` gives up at 90 s) before reap may judge it
 BEAT_STALE = 180  # s without a channel heartbeat (after the start) and the agent counts as not live
 BROKEN_HOLD = 3600  # s a broken agent is not reopened for an answer; the old path carries it out meanwhile
 INSTRUCTIONS = (
@@ -126,6 +128,13 @@ def is_live(sid: str | None) -> bool:
         return False
     started = age(sid, 'ready') < 90 or not os.path.exists(os.path.join(folder(sid), 'ready'))
     return has_session(sid) and (started or age(sid, 'beat') < BEAT_STALE)
+
+
+def starting(sid: str | None) -> bool:
+    """Its start is under way: started lately and its prompt has not shown yet (`start` clears the old mark)."""
+    sid = bare(sid)
+    meta: J = read(sid, 'meta.json', {}) if sid else {}
+    return not os.path.exists(os.path.join(folder(sid), 'ready')) and time.time() - (meta.get('started') or 0) < START_S
 
 
 def broken_lately(sid: str) -> bool:
@@ -305,6 +314,8 @@ def reap() -> None:
         if not has_session(sid):
             continue
         meta: J = read(sid, 'meta.json', {})
+        if starting(sid):
+            continue  # the confirm, the channel's first beat: `run` ends a start that fails
         if not os.path.exists(os.path.join(folder(sid), 'broken')) and age(sid, 'ready') > 90 \
                 and age(sid, 'beat') > BEAT_STALE:
             mark(sid, 'broken')
@@ -357,19 +368,30 @@ class Channel:
                 self.send({'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': f'no {meth}'}})
 
     def push(self, content: str, card: str) -> bool:
-        """Push one message and wait for the session's transcript to record it; True once it landed."""
+        """Push one message and wait for the session's transcript to record it; True once it landed. A session
+        mid-turn takes it into its queue and reads it at its next step: that one is waited for as long as the turn
+        runs (2026-11-29: 45 s into a long command the answer counted as lost and the working agent was ended)."""
         path = transcript(self.sid)
         start = os.path.getsize(path) if path and os.path.exists(path) else 0
         self.send({'jsonrpc': '2.0', 'method': 'notifications/claude/channel',
                    'params': {'content': content, 'meta': {'card': card}}})
         deadline = time.time() + CONFIRM_WAIT
-        while time.time() < deadline:
-            time.sleep(1)
-            mark(self.sid, 'beat')
-            path = path or transcript(self.sid)
-            if path and landed(path, start, card):
-                return True
-        return False
+        try:
+            while True:
+                time.sleep(1)
+                mark(self.sid, 'beat')
+                path = path or transcript(self.sid)
+                if path and landed(path, start, card):
+                    return True
+                if time.time() < deadline:
+                    continue
+                if not (path and queued(path, start, card) and BUSY_TEXT in screen(self.sid)):
+                    return False
+                write(self.sid, 'queued.json', [card])  # answer-dispatcher's watchdog leaves it (holds())
+                deadline = time.time() + CONFIRM_WAIT  # the turn's end starts a last full wait
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(folder(self.sid), 'queued.json'))
 
     def broken(self, why: str, then: str = 'the answer dispatcher carries it out the old way instead') -> None:
         mark(self.sid, 'broken')
@@ -432,27 +454,51 @@ class Channel:
                 pass
 
 
-def landed(path: str, start: int, card: str) -> bool:
-    """The session recorded the push: a user entry from the channel carrying this card, after `start`. The
-    queue's own enqueue line names the card too, so only the delivered entry counts."""
+def entries(path: str, start: int, card: str) -> list[J]:
+    """The transcript's entries after `start` that name this card."""
     try:
         with open(path, 'rb') as f:
             f.seek(start)
             lines = f.read().splitlines()
     except OSError:
-        return False
-    want = f'card="{card}"'
+        return []
+    out: list[J] = []
     for line in lines:
-        if want.encode() not in line.replace(b'\\"', b'"'):
+        if f'card="{card}"'.encode() not in line.replace(b'\\"', b'"'):
             continue
-        try:
-            e: J = json.loads(line)
-        except ValueError:
-            continue
-        if e.get('type') == 'user' and cast(J, e.get('origin') or {}).get('kind') == 'channel' \
-                and want in json.dumps(cast(J, e.get('message') or {}).get('content'), ensure_ascii=False).replace('\\"', '"'):
+        with contextlib.suppress(ValueError):
+            e: Any = json.loads(line)
+            if isinstance(e, dict):
+                out.append(cast(J, e))
+    return out
+
+
+def names(content: Any, card: str) -> bool:
+    return f'card="{card}"' in json.dumps(content, ensure_ascii=False).replace('\\"', '"')
+
+
+def landed(path: str, start: int, card: str) -> bool:
+    """The session recorded the push, after `start`: idle, a user entry from the channel carrying this card;
+    mid-turn, the queued message handed to the running turn at its next step (an attachment of the same origin).
+    The queue's own enqueue line names the card too, so only the delivered entry counts."""
+    for e in entries(path, start, card):
+        got: J = cast(J, e.get('attachment') or {}) if e.get('type') == 'attachment' else e
+        text: Any = got.get('prompt') if e.get('type') == 'attachment' else cast(J, e.get('message') or {}).get('content')
+        if (e.get('type') == 'user' or got.get('type') == 'queued_command') \
+                and cast(J, got.get('origin') or {}).get('kind') == 'channel' and names(text, card):
             return True
     return False
+
+
+def queued(path: str, start: int, card: str) -> bool:
+    """The session took the push into its queue (it is mid-turn): not in the chat yet, not lost either."""
+    return any(e.get('type') == 'queue-operation' and e.get('operation') == 'enqueue'
+               and names(e.get('content'), card) for e in entries(path, start, card))
+
+
+def holds(sid: str | None, card: Any) -> bool:
+    """A live agent's channel has this answer waiting in the session's queue for its running turn to read."""
+    return str(card) in [str(c) for c in read(bare(sid), 'queued.json', []) or []]
 
 
 HIS_HANDS = ('page', 'task')  # his own login (hub/questions.py APPROVAL_VIA); an agent can log only cli or chat
