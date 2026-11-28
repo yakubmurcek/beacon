@@ -30,6 +30,7 @@ from settings import CONFIG
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEAD_EVERY = 600          # seconds between GitHub head lookups per repo
 DEFAULT_GRACE_H = 26      # a daily refresh plus slack
+HISTORY = 50            # versions of a hub file read to date a copy (hub/freshness.py Sources.behind)
 HOOK_WINDOW = 2 * 86400   # cards looked at for the hook check
 HOOK_MIN_MISSED = 3       # backstop-filled turns, with no hook card, before a machine counts as deaf
 
@@ -139,6 +140,47 @@ class Sources:
             changed = 0
         return digest, changed or time.time()
 
+    def behind(self, source, copy_sha):
+        """When a copy of a file in the hub's checkout started missing changes: the time of the first commit after the
+        newest version that matches the copy, or of the oldest commit read when none matches (a hand edit, a copy older
+        than the window). None when the history can't be read. Measured from the latest change instead, a source that
+        changes every day kept a three-day-old copy inside its grace for good (task 1846, 2026-11-28)."""
+        hist = self.history(source)
+        if not hist:
+            return None
+        for i, (digest, _) in enumerate(hist):
+            if digest == copy_sha:
+                return hist[i - 1][1] if i else None  # i == 0: the copy is the newest version
+        return hist[-1][1]
+
+    def history(self, source):
+        """[(sha256, commit time)] of a hub checkout file's last HISTORY versions, newest first; cached per latest commit."""
+        try:
+            log = subprocess.run(['git', '-C', ROOT, 'log', f'-{HISTORY}', '--format=%H %ct', '--', source],
+                                 capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        commits = [line.split() for line in log.stdout.splitlines() if line.strip()]
+        if log.returncode != 0 or not commits:
+            return None
+        key = f'history:{source}'
+        with self._lock:
+            got = self._heads.get(key)
+            if got and got[0] == commits[0][0]:
+                return got[1]
+        hist = []
+        for sha, when in commits:
+            try:
+                blob = subprocess.run(['git', '-C', ROOT, 'show', f'{sha}:{source}'], capture_output=True, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if blob.returncode != 0:  # the file was deleted or renamed in this commit: no older versions to match
+                break
+            hist.append((hashlib.sha256(blob.stdout).hexdigest(), int(when)))
+        with self._lock:
+            self._heads[key] = (commits[0][0], hist)
+        return hist
+
 
 def check(machine, fresh, sources, now):
     """Problems for one machine's `fresh` report: [{key, text, since, fix?}]. `since` is when it went stale."""
@@ -170,12 +212,15 @@ def check(machine, fresh, sources, now):
         if not applies(f, machine) or f['name'] not in files:
             continue
         src = sources.repo_file(f['repo'], f['source'], now) if f.get('repo') else sources.file(f['source'])
-        if not src or files[f['name']].get('sha256') == src[0]:
+        mine = files[f['name']].get('sha256')
+        if not src or mine == src[0]:
             continue
-        if now - src[1] < 3600 * f.get('grace_h', DEFAULT_GRACE_H):
+        # A hub file is dated from the first change the copy lacks; a GitHub one only from its latest change.
+        since = (None if f.get('repo') else sources.behind(f['source'], mine)) or src[1]
+        if now - since < 3600 * f.get('grace_h', DEFAULT_GRACE_H):
             continue
-        out.append({'key': f"drift:{machine}:{f['name']}", 'since': src[1], 'name': f['name'],
-                    'text': f"{f['name']} is an old copy (the source changed {round((now - src[1]) / 3600)} h ago)"})
+        out.append({'key': f"drift:{machine}:{f['name']}", 'since': since, 'name': f['name'],
+                    'text': f"{f['name']} is an old copy (missing changes from {round((now - since) / 3600)} h ago)"})
     return out
 
 
