@@ -299,15 +299,41 @@ class Handler(BaseHTTPRequestHandler):
     def get_day(self, path, q):
         """0.7 s to build: the last build at once, a fresh one behind it."""
         date, filt = q.get('date') or self.store.today(), parse_filter(q)
-        return self.send_json(200, CACHE.get(('day', date, filt), lambda: self.titled(self.store.day(date, filt)),
-                                             **FRESH(date >= self.store.today())))
+        return self.send_json(200, self.own_text(CACHE.get(
+            ('day', date, filt), lambda: self.titled(self.store.day(date, filt)), **FRESH(date >= self.store.today()))))
 
     def get_range(self, path, q):
         a, b, filt = q['from'], q['to'], parse_filter(q)
-        return self.send_json(200, CACHE.get(('range', a, b, filt), lambda: self.titled(self.store.range(a, b, filt)),
-                                             **FRESH(b >= self.store.today())))
+        return self.send_json(200, self.own_text(CACHE.get(
+            ('range', a, b, filt), lambda: self.titled(self.store.range(a, b, filt)), **FRESH(b >= self.store.today()))))
+
+    def own_text(self, data):
+        """A day or range for this caller: what he typed (each session's first prompt, and a name written from
+        it) only for him or an agent with the token. Any other tailnet device gets the numbers and a task's
+        title, which /api/tasks shows anyway; the cached build is never changed."""
+        if self.task_writer() or not isinstance(data.get('sessions'), list):
+            return data
+        return {**data, 'sessions': [self.without_text(s) for s in data['sessions']]}
+
+    @staticmethod
+    def without_text(session):
+        out = {**session, 'first_prompt': None}
+        if out.get('title_from') != 'task':
+            out.pop('title', None)
+            out.pop('title_from', None)
+        return out
+
+    def get_search(self, path, q):
+        """Sessions whose prompts contain the words, with the matching snippet: his text, so gated like a session."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.store.search(q['q'][:200], q['from'], q['to']))
 
     def get_session(self, path, q):
+        """One session with every prompt in full. Only he (his tailnet login) or an agent with the token reads it,
+        like Knowledge; any other tailnet device gets a 401."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
         s = self.store.session(q.get('machine'), q['session'])
         return self.send_json(200 if s else 404, s or {'error': 'not found'})
 
@@ -1102,7 +1128,7 @@ GET_ROUTES = {
     '/outreach/logo': (None, Handler.get_outreach_logo),
     '/api/day': (None, Handler.get_day),
     '/api/range': (None, Handler.get_range),
-    '/api/search': (None, lambda h, path, q: h.send_json(200, h.store.search(q['q'][:200], q['from'], q['to']))),
+    '/api/search': (None, Handler.get_search),
     '/api/session': (None, Handler.get_session),
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
