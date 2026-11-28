@@ -93,6 +93,13 @@ class OutcomesTest(unittest.TestCase):
         v = outcomes.build({"2026-11-17": {"roblox_visits": 100}}, [], self.sources(reach=src), "2026-11-22", NOW, NOW - 60)
         self.assertEqual(part(card(v, "month", "reach"), "Roblox visits")["age"], "counted since 16 Nov")
 
+    def test_each_reach_part_links_its_own_platform(self):
+        v = outcomes.build({"2026-11-21": {"roblox_visits": 50, "tiktok_views": 9}}, [], self.sources(), "2026-11-22", NOW, NOW - 60)
+        c = card(v, "week", "reach")
+        self.assertEqual(part(c, "Roblox visits")["link"], outcomes.LINKS["roblox"])
+        self.assertEqual(part(c, "Roblox visits")["source"], "Roblox")
+        self.assertEqual(part(c, "TikTok views")["link"], outcomes.LINKS["reach"])
+
     def test_one_stale_part_does_not_take_down_its_neighbour(self):
         reach = dict(OK, down={"tiktok_views": "TikTok last read 20 Nov"})
         v = outcomes.build({"2026-11-21": {"roblox_visits": 50, "tiktok_views": 9}}, [], self.sources(reach=reach), "2026-11-22", NOW, NOW - 60)

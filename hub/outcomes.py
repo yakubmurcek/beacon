@@ -56,6 +56,7 @@ PARTS = [
     ('emails', 'Sent', 'emails_sent', 'mail', 'count'),
     ('calls', 'Recorded', 'calls', 'calls', 'count'),
 ]
+LINK_OF = {'roblox_visits': 'roblox'}  # a part whose source reads several platforms names and links its own platform
 SHORT = {'TikTok views': 'TikTok', 'Roblox visits': 'Roblox', 'App Store views': 'App Store', 'Roblox new players': 'Roblox',
          'App downloads': 'App Store', 'Roblox buyers': 'Roblox', 'App purchases': 'App Store', 'Robux, his half': 'Robux'}  # on the card, the card says what
 CARDS = [  # key, label, emoji, unit
@@ -155,8 +156,8 @@ class Period:
         age = age_note(src_name, src, self.start, self.end, self.now, through)
         val, state, age = self.value(src, src_name, key, age, through)
         part = {'label': label, 'short': SHORT.get(label, label),
-                'value': val, 'unit': unit, 'source': SOURCES[src_name][0],
-                'link': SOURCES[src_name][1], 'ok': val is not None, 'state': state, 'age': age}
+                'value': val, 'unit': unit, 'source': SOURCES[LINK_OF.get(key, src_name)][0],
+                'link': SOURCES[LINK_OF.get(key, src_name)][1], 'ok': val is not None, 'state': state, 'age': age}
         if key == 'robux_kc' and part['ok'] and self.robux_ever < DEVEX_MIN:
             # shown, but not money yet: Roblox pays out only from 30,000 earned Robux (DevEx)
             part['counted'] = False
