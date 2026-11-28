@@ -585,10 +585,20 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(len(lessons), self.agent.MEMORY_LESSONS)
         self.assertIn(f'lesson {self.agent.MEMORY_LESSONS + 4} ', lessons[-1])
         block = self.agent.memory_block('../x y')
-        self.assertLess(len(block), self.agent.MEMORY_CHARS + 300)
+        self.assertLess(len(block), sum(self.agent.MEMORY_CHARS) + 500)
         self.assertIn('Last runs', block)
-        self.agent.remember(task, 'done', None)  # a run with no answer still leaves its line, and nothing breaks
+        self.assertIn('Lessons, newest last:\n- ', block)  # whole lines only, the newest kept
+        self.assertIn(f'lesson {self.agent.MEMORY_LESSONS + 4} ', block)
+        self.agent.remember({'id': 2, 'project': '../x y', 'title': None}, 'done', None)  # no answer, no title: a line
+        self.assertIn('#2 : done', self.agent.read_lines(os.path.join(where, 'progress.md'))[-1])
         self.assertEqual(self.agent.memory_block('nothing here'), '')
+        with open(os.path.join(where, 'lessons.md'), 'ab') as f:
+            f.write(b'- \xff broken bytes\n')
+        self.assertIn('broken bytes', self.agent.memory_block('../x y'))  # a bad byte never stops a run
+        self.agent.remember(task, 'PR opened', {'structured_output': {'lesson': 'first try'}},
+                            {'structured_output': {'phone': 'second', 'lesson': 'second try'}})
+        self.assertEqual([x.rsplit(': ', 1)[-1] for x in self.agent.read_lines(os.path.join(where, 'lessons.md'))[-2:]],
+                         ['first try', 'second try'])
 
     def test_a_move_he_tapped_goes_first_and_runs_even_paused(self):
         self.tasks.create({'title': 'urgent', 'tags': ['claude'], 'priority': 1})

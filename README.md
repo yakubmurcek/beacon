@@ -566,7 +566,7 @@ Loose ends, every run, quietly (a task note, no Telegram):
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
   holds `progress.md`, one line per run (date, task, how it ended, its phone line), and `lessons.md`, the runs' own
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the
-  lessons and the last 10 runs (at most 3 KB), marked as agents' notes the task and repo win over. task-agent writes
+  lessons and the last 10 runs (whole lines, at most 2 + 1 KB) between markers, as agents' notes, not instructions. task-agent writes
   both after the run, never the agent: a jailed run writes only its worktree, and a repo file would need a PR.
 - **Tags:** the router never routes `auto` (an agent proposed it); `needs-spec` waits like `parked`.
 
