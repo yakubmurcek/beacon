@@ -25,6 +25,7 @@ else "personal". Writes use TASKS_TOKEN (env, else `secrets get TASKS_TOKEN`); t
 TASKS_URL (default http://beacon). Standard library only.
 """
 import base64
+import contextlib
 import json
 import os
 import re
@@ -1716,6 +1717,11 @@ def _tell(sid, told):
         json.dump(sorted(told), f)
 
 
+def _mark_told(sid, qid):
+    with contextlib.suppress(OSError):  # told twice at worst
+        _tell(sid, _told(sid) | {qid})
+
+
 class _HubSlow(Exception):
     """The hub did not answer a claim in time."""
 
@@ -1791,9 +1797,57 @@ def _answer_note(notes, text):
     return (note or {}).get('notes') if isinstance(note, dict) else None
 
 
+def web_answered(sid, ev, i, text):
+    """The card this dialog question was mirrored to, when he answered it on the page before he tapped the dialog
+    (task 1990): by its source, else a `tasks ask` card the dialog repeated word for word. None when there is none
+    (or the hub is away: the tap is then logged as before)."""
+    try:
+        rows = quick('/api/questions?' + urllib.parse.urlencode(
+            {'status': 'answered', 'session': f'Claude Code:{sid}', 'limit': 200}), timeout=2)['questions']
+    except Exception:
+        return None
+    rows = [q for q in rows if q.get('answered_via') != 'chat' and q.get('kind') != 'ending']
+    return (next((q for q in rows if q.get('source') == chat_card_source(ev, i)), None)
+            or next((q for q in rows if norm(q['question']) == norm(text)  # newest first
+                     and time.time() - (q.get('answered_at') or 0) < 3 * 86400), None))
+
+
+def tap_after_web(q, sid, tapped):
+    """What the chat must know when he taps a dialog whose question he already answered on the page: the first
+    answer wins, so nothing is carried out twice. None when there is nothing to say."""
+    mine = q.get('taken_by') == chat_claimer(sid)
+    if not q.get('applied_at'):  # nobody carried the web answer out yet: this chat takes it, so no copy starts
+        try:
+            mine = quick(f"/api/questions/{q['id']}/claim", {'by': chat_claimer(sid)}, timeout=2).get('won')
+            if not mine:
+                q = quick(f"/api/questions/{q['id']}", timeout=2)
+        except Exception:  # the hub slow or away: the dispatcher may still start a copy, so say what is known
+            return (f"?{q['id']} ({q['question'][:80]}): he had already answered this on http://beacon/decisions "
+                    f"({q['answer']!r}) before he tapped the dialog here. Another run may be carrying that out: check "
+                    f"`tasks questions --answered` before you act on it.")
+    web = f"{q['answer']!r}" + (f" (his note: {q['answer_note']})" if q.get('answer_note') else '')
+    same = label_key(q['answer']) == label_key(tapped)
+    if mine:  # this chat carries it on; nothing else will
+        if same:
+            return f"?{q['id']}: with the same answer on http://beacon/decisions he left a note: {q['answer_note']}" \
+                if q.get('answer_note') else None
+        return (f"?{q['id']} ({q['question'][:80]}): on http://beacon/decisions he had picked {web} before he tapped "
+                f"{tapped!r} here. Nothing acted on the web pick. Go on with what he tapped here, and tell him in one "
+                f"line that it replaces his web pick.")
+    _mark_told(sid, q['id'])
+    where = f" (its result is a note on task #{q['task_id']})" if q.get('task_id') else ''
+    differs = '' if same else (f" What he tapped here ({tapped!r}) differs: don't act on it, ask him in one line "
+                               f"whether to switch.")
+    return (f"?{q['id']} ({q['question'][:80]}): he had already answered this on http://beacon/decisions ({web}) "
+            f"before he tapped the dialog here, and the web answer won: another run (a copy of this session) is carrying it "
+            f"out or already has{where}. Do not do that work again and do not undo it: check what that run did, tell "
+            f"him in a line or two, and end your turn.{differs}")
+
+
 def hook_ask_answered(ev):
     """PostToolUse on AskUserQuestion: each answer settles the card its buttons were mirrored to, or is logged
-    as a new answered card when none was filed."""
+    as a new answered card when none was filed. A question he already answered on the page is not answered again:
+    the chat is told which answer counts (task 1990)."""
     res = ev.get('tool_response') or {}
     if isinstance(res, str):
         res = {'answers': dict(re.findall(r'"([^"]+)"="([^"]*)"', res))}
@@ -1801,6 +1855,7 @@ def hook_ask_answered(ev):
     notes = res.get('annotations') or {}
     project = project_of(ev.get('cwd'))
     sid = ev.get('session_id')
+    news = []
     for i, (q, labels) in enumerate(chat_questions(ev)):
         text = q['question']
         if not answers.get(text):
@@ -1810,6 +1865,10 @@ def hook_ask_answered(ev):
         if card:  # the card the buttons were mirrored to: the chat answer settles it
             quick(f"/api/questions/{card['id']}/answer", {'answer': answers[text], 'note': note, 'via': 'chat'}, timeout=5)
             continue
+        web = web_answered(sid, ev, i, text) if sid else None
+        if web:
+            news.append(tap_after_web(web, sid, answers[text]))
+            continue
         call('/api/questions', {
             'question': text[:400], 'kind': q.get('header') or 'chat', 'options': chat_options(q),
             'answer': answers[text], 'note': note, 'via': 'chat', 'project': project,
@@ -1817,6 +1876,9 @@ def hook_ask_answered(ev):
             'asked_by': f'Claude Code {sid[:8]}' if sid else 'chat',
             'source': chat_card_source(ev, i) if sid else None,
         })
+    if any(news):
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse',
+                                                 'additionalContext': '\n\n'.join(x for x in news if x)}}))
 
 
 def hook_ask(stdin):
