@@ -119,6 +119,12 @@ class Alarms(Box):
         self.age('live', 3 * machines.SILENT_SEC)  # asleep: neither fixed nor told again
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [])
+        for free in (105, 40, 105):  # hovering at the line: no fixed line, no second alarm
+            self.push('gamer', [job('sync')], disks=[dict(full, free=free)])
+            self.m.tick(send=self.send)
+        self.push('gamer', [job('sync')], disks=[])  # a pass without numbers is not a fix
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
         self.push('gamer', [job('sync')], disks=[dict(full, free=130)])
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [('machine:gamer:disk:ok', '🟢 fixed: gamer: disk C: 96% full')])
@@ -130,6 +136,9 @@ class Alarms(Box):
         self.assertEqual(self.sent, [])
         problems = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')['problems']
         self.assertIn('disk / 96% full', problems)  # still shown on the page
+        self.push('devbox', [job('disk-watch', 'failed')], disks=[{'mount': '/', 'size': 1000, 'free': 40}])
+        self.m.tick(send=self.send)  # its own watch is broken: the hub tells
+        self.assertEqual([k for k, _ in self.sent], ['machine:devbox:disk'])
 
     def test_a_package_job_is_shown_never_alarmed(self):
         self.baseline()

@@ -67,6 +67,7 @@ STALE_SCAN_SEC = 1800     # an online machine whose job scan has not changed thi
 GONE_KEEP_SEC = 7 * 86400  # a job that vanished is shown (and alarmed once) for a week
 EVERY_SEC = 86400         # one Telegram line per problem per day
 DISK_WATCH_JOB = 'disk-watch'  # a machine running this job cleans its own disk and tells him itself
+DISK_ROOMY = 0.12         # a told full disk is fixed with this share free, not at 10%: no 🔴🟢 flapping at the line
 JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6}
 STATE_ORDER = {'bad': 0, 'warn': 1, 'ok': 2, 'asleep': 3, 'offline': 4}
 BEHIND_SEC = 4 * 3600     # a box missing a commit this old (updates run hourly): its updater is stuck
@@ -169,7 +170,8 @@ def online_alarms(m, now):
     if stale and m['always_on']:
         out[f'machine:{name}:scan'] = (f'🔴 {name}: {stale[0]}\n👉 reply here: fix the job scan on {name}', now, True)
     full = [p for p in m['problems'] if p.startswith('disk ')]
-    if full and not any(j['name'] == DISK_WATCH_JOB for j in m['jobs']):  # 2026-11-22: a PC at 96% was only shown
+    watched = any(j['name'] == DISK_WATCH_JOB and j['status'] not in ('failed', 'gone') for j in m['jobs'])
+    if full and not watched:  # 2026-11-22: a PC at 96% was only shown
         out[f'machine:{name}:disk'] = (f"🔴 {name}: {', '.join(full)}\n👉 reply here: free space on {name}", now, True)
     for d in m.get('drift') or []:  # an outdated copy (hub/freshness.py): its grace is already spent
         out[d['key']] = (f"🔴 {name}: {d['text']}\n👉 reply here: update {d['name']} on {name}", d.get('since') or now, True)
@@ -229,6 +231,12 @@ def disk_problems(stats):
         if d.get('size') and d['free'] / d['size'] < 0.1:
             out.append(f"disk {d['mount']} {round(100 - 100 * d['free'] / d['size'])}% full")
     return out
+
+
+def has_room(stats):
+    """Whether every disk it reports is clearly under the full line (no numbers: not known, so no)."""
+    disks = [d for d in (stats or {}).get('disks') or [] if d.get('size')]
+    return bool(disks) and all(d['free'] / d['size'] >= DISK_ROOMY for d in disks)
 
 
 def machine_state(m, mine, reported, now):
@@ -501,7 +509,10 @@ class Machines:
         """A quiet 🟢 for each told problem that is no longer wrong and really fixed."""
         listed = {(m['machine'], j['id']): j for m in view['machines'] for j in m['jobs']}
         online = {m['machine'] for m in view['machines'] if m['online']}
+        roomy = {m['machine'] for m in view['machines'] if has_room(m['stats'])}
         for k, r in gone.items():
+            if k.endswith(':disk') and k.split(':')[1] not in roomy:
+                continue  # just under the line, or no numbers this pass: still told, not fixed
             fixed = is_fixed(k, r, listed, online)
             if fixed is None:  # no longer listed and no longer shown as gone: let it go quietly
                 self._delete(k)
