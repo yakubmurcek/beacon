@@ -217,7 +217,8 @@ def build(ranks: list[J], info: dict[str, J], search: Callable[[str], list[J] | 
 def ping_text(g: J) -> str:
     rb: J | None = g['roblox']
     near = f"closest Roblox game by name: {rb['name']}, {rb['playing']:,} playing" if rb else 'no Roblox game by that name'
-    return (f"🎮 New Steam hit, no Roblox copy yet: {g['name']}, {g['ccu']:,} playing, out {g['age_days']} days; "
+    # The name leads: Beacon folds notices whose first words match into one (hub/notify.py topic()).
+    return (f"🎮 {g['name']}: new Steam hit, no Roblox copy yet. {g['ccu']:,} playing, out {g['age_days']} days; "
             f"{near}. {g['url']}")
 
 
