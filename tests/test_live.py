@@ -344,10 +344,13 @@ class OtherAgentsTest(unittest.TestCase):
         # Long ago; a side call written just now is not activity.
         log('old', msg(live.LIVE_WITHIN + 60, 'user', text('long ago'), attribution='user'),
             reply(live.LIVE_WITHIN + 50, 'Done then.'), side)
+        log('stalled', msg(live.WORKING_STALL + 60, 'user', text('go'), attribution='user'))
+        log('odd', ask, [], 'x', {'type': 'message', 'message': 'text'}, {'type': 'message', 'timestamp': 'soon', 'message': {}},
+            {'type': 'message', 'message': {'role': 'assistant', 'content': 7, 'model': 3, 'stopReason': 'stop'}})
         got = {s['id']: s for s in live.omp_live(self.now, root)}
         self.assertEqual({k: v['state'] for k, v in got.items()},
                          {'working': 'working', 'waiting': 'waiting', 'alldone': 'done', 'stopped': 'waiting',
-                          'closed': 'done', 'resumed': 'working', 'unasked': 'done'})
+                          'closed': 'done', 'resumed': 'working', 'unasked': 'done', 'stalled': 'idle', 'odd': 'waiting'})
         w = got['working']
         self.assertEqual((w['agent'], w['title'], w['project'], w['model'], w['doing'], w['prompt'], w['helpers']),
                          ('oh-my-pi', 'DEMO: Ship it', 'demo', 'claude-opus-5-5', 'Running the tests', 'ship it', 1))

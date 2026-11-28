@@ -30,7 +30,8 @@ import time
 import urllib.parse
 from datetime import datetime
 
-from collect import HOME, OMP, claude_prompt_text, codex_request, omp_text, omp_title, omp_typed, project_of, redact
+import collect
+from collect import HOME, claude_prompt_text, codex_request, parse_ts, project_of, redact
 
 log = logging.getLogger('live')
 
@@ -811,23 +812,24 @@ def omp_live(now, root):
     for path in glob.glob(os.path.join(root, '*', '*.jsonl')):
         try:
             st = os.stat(path)
-        except OSError:
+            if now - st.st_mtime > LIVE_WITHIN:
+                continue
+            s = omp_session(path, st)
+            fresh = [p for p in glob.glob(os.path.join(path[:-len('.jsonl')], '*.jsonl'))
+                     if os.path.basename(p) != 'changes.jsonl' and now - os.path.getmtime(p) < HELPER_ACTIVE]
+        except (OSError, AttributeError, KeyError, TypeError, ValueError) as e:  # one odd log never blanks the others
+            log.warning('omp: %s skipped: %s: %s', os.path.basename(path), type(e).__name__, e)
             continue
-        if now - st.st_mtime > LIVE_WITHIN:
-            continue
-        s = omp_session(path, st)
         idle = max(0, now - s['last'])
         if not s['id'] or idle > LIVE_WITHIN or (s['closed'] and not s['ended']):
             continue
-        fresh = [p for p in glob.glob(os.path.join(path[:-len('.jsonl')], '*.jsonl'))
-                 if os.path.basename(p) != 'changes.jsonl' and now - os.path.getmtime(p) < HELPER_ACTIVE]
         if not s['asked']:
             state = 'done'  # opened, never given a prompt: nothing waits
         elif s['closed']:
             state = 'done'
         else:
             state = derive_state(idle, s['ended'], says_done(s['reply']))
-        out.append({'agent': OMP, 'id': s['id'], 'title': short(s['title']), 'project': project_of(s['cwd']),
+        out.append({'agent': collect.OMP, 'id': s['id'], 'title': short(s['title']), 'project': project_of(s['cwd']),
                     'branch': None, 'model': s['model'], 'state': state, 'last': round(s['last']),
                     'doing': s['doing'], 'prompt': s['prompt'], 'helpers': 0 if s['ended'] else len(fresh)})
     return out
@@ -844,24 +846,25 @@ def omp_session(path, st):
             o = json.loads(raw)
         except ValueError:
             continue
+        if not isinstance(o, dict):
+            continue
         if o.get('type') == 'session':
             s['id'], s['cwd'] = o.get('id'), o.get('cwd')
         elif o.get('type') == 'title':
-            s['title'] = omp_title(o.get('title')) or None
+            s['title'] = collect.omp_title(o.get('title')) or None
     seen = None  # the last row of the conversation: its side calls and renames are not activity
     for o in read_tail(path, st.st_size):
-        typ = o.get('type')
+        typ = o.get('type') if isinstance(o, dict) else None
         if typ == 'title_change':
-            s['title'] = omp_title(o.get('title')) or s['title']
+            s['title'] = collect.omp_title(o.get('title')) or s['title']
         elif typ == 'model_change':
             s['model'] = str(o.get('model') or '').split('/', 1)[-1] or s['model']
         elif typ == 'custom' and o.get('customType') == 'session_exit':
             s['closed'] = True
-        elif typ == 'message':
-            seen = o.get('timestamp') or seen
-            omp_message(s, o.get('message') or {})
-    t = datetime.fromisoformat(seen.replace('Z', '+00:00')).timestamp() if isinstance(seen, str) else None
-    s['last'] = min(t, st.st_mtime) if t else st.st_mtime
+        elif typ == 'message' and isinstance(o.get('message'), dict):
+            seen = (parse_ts(o['timestamp']) if isinstance(o.get('timestamp'), str) else None) or seen
+            omp_message(s, o['message'])
+    s['last'] = min(seen, st.st_mtime) if seen else st.st_mtime
     return s
 
 
@@ -869,13 +872,14 @@ def omp_message(s, msg):
     role = msg.get('role')
     if role == 'user':
         s['closed'], s['ended'], s['reply'] = False, False, None
-        if omp_typed(msg):
-            s['asked'], s['prompt'] = True, short(omp_text(msg)) or s['prompt']
+        if collect.omp_typed(msg):
+            s['asked'], s['prompt'] = True, short(collect.omp_text(msg)) or s['prompt']
     elif role == 'assistant':
-        s['closed'], s['asked'], s['model'] = False, True, msg.get('model') or s['model']
-        calls = [c for c in msg.get('content') or [] if isinstance(c, dict) and c.get('type') == 'toolCall']
+        s['closed'], s['asked'] = False, True
+        s['model'] = msg['model'] if isinstance(msg.get('model'), str) and msg['model'] else s['model']
+        calls = collect.omp_parts(msg, 'toolCall')
         s['ended'] = msg.get('stopReason') != 'toolUse'
-        text = omp_text(msg)
+        text = collect.omp_text(msg)
         if calls:  # it says in its own words what each call is for
             s['doing'] = short(calls[-1].get('intent')) or describe_tool(calls[-1].get('name'), calls[-1].get('arguments'))
         elif msg.get('stopReason') == 'aborted':

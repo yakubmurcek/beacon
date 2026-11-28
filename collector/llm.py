@@ -34,7 +34,7 @@ TOOL_MARKS = (
                                r"""|(?:from|import)\s+claude_agent_sdk|(?:from\s+|require\()["']@anthropic-ai/claude-agent-sdk""")),
     ('OpenCode', re.compile(r"""\bopencode\s+run\b|["']opencode["']\s*,\s*["']run["']""")),
     ('Codex', re.compile(r"""\bcodex\s+exec\b|["']codex["']\s*,\s*["']exec["']""")),
-    ('oh-my-pi', re.compile(r"""(?<![`\w-])omp\b[^\n|;&`]{0,120}?\s(?:-p|--print)\b"""
+    ('oh-my-pi', re.compile(r"""(?<![`\w./~-])omp(?=\s)[^\n|;&`#]{0,120}?\s(?:-p|--print)\b"""
                             r"""|["']omp["']\s*,[^\n\]]{0,80}?["'](?:-p|--print)["']""")),
     ('Hermes', re.compile(r"""\bhermes\s+(?:chat|gateway|run)\b|hermes_cli|["']hermes["']\s*,\s*["'](?:chat|run)["']""")),
 )

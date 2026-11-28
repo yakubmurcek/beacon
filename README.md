@@ -212,7 +212,7 @@ login). Phone Claude and ChatGPT connect from their own servers, so they need it
 | OpenCode | `~/.local/share/opencode/opencode.db` | yes | what OpenCode logs; its $0 for subscription or free-tier calls counts as unpriced |
 | Antigravity | `~/.gemini/antigravity*/brain/*/…/transcript*.jsonl` | not logged there | — |
 | Muse | `~/.local/share/muse/sessions/**/session.jsonl` | yes | unpriced |
-| oh-my-pi (omp), any model | `~/.omp/agent/sessions/<cwd>/*.jsonl` (subagents, `<session>/<Name>.jsonl`, fold into their parent session; its own side calls for titles, recaps and input predictions count as calls) | yes | what omp logs (for Claude models that is Anthropic's list price) |
+| oh-my-pi (omp), any model | `~/.omp/agent/sessions/<cwd>/*.jsonl` (subagents, `<session>/<Name>.jsonl`, fold into their parent session; a fork's copied history is counted once; its own side calls for titles, recaps and input predictions count as calls) | yes | what omp logs (for Claude models that is Anthropic's list price) |
 
 A **prompt** is what a person typed to an agent. Not counted: Codex's own action
 reviews, `!` shell commands, permission replies, injected reminders and Claude Code's

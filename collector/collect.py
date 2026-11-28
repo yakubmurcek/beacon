@@ -913,11 +913,12 @@ OMP_GLYPH_RE = re.compile('[\ue000-\uf8ff\U000f0000-\U0010fffd]')  # icon-font g
 
 def collect_omp(state, machine, root):
     """oh-my-pi (omp), any model: <root>/<cwd>/<started>_<id>.jsonl; a subagent's log is <started>_<id>/<Name>.jsonl
-    beside it. Moving to another folder moves the log; ids don't depend on the path, so nothing counts twice."""
+    beside it. Moving to another folder moves the log, and a fork copies the history into a new log: event ids
+    come from the entry itself (its id and time), never the path or the log, so nothing counts twice."""
     events = []
     for path in glob.glob(os.path.join(root, '*', '**', '*.jsonl'), recursive=True):
         session, is_sub = omp_log_session(root, path)
-        if not session:
+        if not session or os.path.basename(path) == 'changes.jsonl':  # its list of edited files, no session
             continue
         lines, new = read_new_lines(path, state)
         if new is None:
@@ -934,12 +935,18 @@ def omp_log_session(root, path):
     return (m.group(1), len(rel) > 2) if m else (None, False)
 
 
+def omp_parts(msg, kind):
+    """A message's content parts of one type ('text', 'toolCall')."""
+    c = msg.get('content')
+    return [x for x in c if isinstance(x, dict) and x.get('type') == kind] if isinstance(c, list) else []
+
+
 def omp_text(msg):
     """A message's text: a string, or the text parts of a content list."""
     c = msg.get('content')
     if isinstance(c, str):
         return c
-    return '\n'.join(x.get('text') or '' for x in c or [] if isinstance(x, dict) and x.get('type') == 'text')
+    return '\n'.join(x['text'] for x in omp_parts(msg, 'text') if isinstance(x.get('text'), str))
 
 
 def omp_title(title):
@@ -953,12 +960,15 @@ def omp_typed(msg):
 
 def omp_usage(u):
     """Its usage block as the hub's token fields; input is already without the cached part."""
-    w = u.get('cacheWrite') or 0
-    w1h = min(w, (u.get('cttl') or {}).get('ephemeral1h') or 0) if isinstance(u.get('cttl'), dict) else 0
-    cost = (u.get('cost') or {}).get('total') if isinstance(u.get('cost'), dict) else None
-    return {'input': u.get('input') or 0, 'output': u.get('output') or 0, 'cache_read': u.get('cacheRead') or 0,
-            'cache_write_5m': w - w1h, 'cache_write_1h': w1h,
-            'cost_reported': cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None}
+    def n(v):
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else 0
+
+    w = n(u.get('cacheWrite'))
+    w1h = min(w, n(u['cttl'].get('ephemeral1h'))) if isinstance(u.get('cttl'), dict) else 0
+    cost = n(u['cost'].get('total')) if isinstance(u.get('cost'), dict) else 0
+    # No cost, or the $0 a copied call carries in a cloned session: not a price (and never one that replaces a real one).
+    return {'input': n(u.get('input')), 'output': n(u.get('output')), 'cache_read': n(u.get('cacheRead')),
+            'cache_write_5m': w - w1h, 'cache_write_1h': w1h, 'cost_reported': cost or None}
 
 
 class OmpLog:
@@ -971,19 +981,27 @@ class OmpLog:
     def read(self, lines):
         events = []
         for o in lines:
-            typ = o.get('type')
-            if typ == 'session':  # the header: this log's own id, and where it runs
-                self.ctx['own'], self.ctx['cwd'] = o.get('id'), o.get('cwd') or self.ctx.get('cwd')
-            elif typ in ('title', 'title_change'):
-                self.name(o)
-            elif typ == 'thinking_level_change':
-                self.ctx['effort'] = o.get('thinkingLevel') if o.get('thinkingLevel') in OMP_EFFORTS else None
-            elif typ in ('message', 'model_usage'):
-                t = parse_ts(o.get('timestamp'))
-                e = self.line(t, typ, o) if t is not None and o.get('id') else None
-                if e:
-                    events.append(e)
+            try:
+                e = self.row(o) if isinstance(o, dict) else None
+            except (AttributeError, KeyError, TypeError, ValueError) as err:  # one odd row never loses the rest
+                log.warning('omp: a row skipped in %s: %s: %s', self.session, type(err).__name__, err)
+                continue
+            if e:
+                events.append(e)
         return events
+
+    def row(self, o):
+        typ = o.get('type')
+        if typ == 'session':  # the header: where it runs
+            self.ctx['cwd'] = o.get('cwd') or self.ctx.get('cwd')
+        elif typ in ('title', 'title_change'):
+            self.name(o)
+        elif typ == 'thinking_level_change':
+            self.ctx['effort'] = o.get('thinkingLevel') if o.get('thinkingLevel') in OMP_EFFORTS else None
+        elif typ in ('message', 'model_usage') and isinstance(o.get('id'), str) and isinstance(o.get('timestamp'), str):
+            t = parse_ts(o['timestamp'])
+            return self.line(t, typ, o) if t is not None else None
+        return None
 
     def name(self, o):
         """Its own generated title, or the one he typed (which wins, whichever comes later)."""
@@ -996,25 +1014,31 @@ class OmpLog:
             self.names[key] = {'session': key, 'title': title[:120], 'source': source}
 
     def line(self, t, typ, o):
-        own = self.ctx.get('own') or self.session  # event ids stay per log: entry ids repeat across logs
+        # An entry's id is 8 random characters, kept (with its time) by every copy of the entry: a fork's log
+        # repeats its parent's history under a new session id, and the hub keeps one event for both.
+        key = f'{o["id"]}:{round(t * 1000)}'
         if typ == 'model_usage':
-            return self.call(t, f'omp:{own}:{o["id"]}', o, 0)
-        msg = o.get('message') or {}
+            return self.call(t, 'omp:' + key, o, 0)
+        msg = o.get('message')
+        if not isinstance(msg, dict):
+            return None
         if msg.get('role') == 'assistant':
-            tools = sum(1 for c in msg.get('content') or [] if isinstance(c, dict) and c.get('type') == 'toolCall')
-            return self.call(t, f'omp:{own}:{o["id"]}', msg, tools, self.ctx.get('effort'))
+            return self.call(t, 'omp:' + key, msg, len(omp_parts(msg, 'toolCall')), self.ctx.get('effort'))
         text = omp_text(msg).strip() if omp_typed(msg) and not self.is_sub else ''
         if not text:
             return None
-        return ev(self.machine, OMP, self.session, self.ctx, t, 'prompt', id=f'omp-u:{own}:{o["id"]}', text=clip(text))
+        return ev(self.machine, OMP, self.session, self.ctx, t, 'prompt', id='omp-u:' + key, text=clip(text))
 
     def call(self, t, eid, rec, tools, effort=None):
         """One model call: an assistant message, or a `model_usage` side call (same fields, one level up)."""
         u = rec.get('usage')
-        if not isinstance(u, dict) or not rec.get('model'):
+        if not isinstance(u, dict) or not isinstance(rec.get('model'), str) or not rec['model']:
             return None
+        tokens = omp_usage(u)
+        if not any(v for k, v in tokens.items() if k != 'cost_reported'):
+            return None  # stopped before the model answered: nothing was used
         e = ev(self.machine, OMP, self.session, self.ctx, t, 'call', id=eid, model=rec['model'],
-               subagent=int(self.is_sub), tools=tools, **omp_usage(u))
+               subagent=int(self.is_sub), tools=tools, **tokens)
         if effort:
             e['effort'] = effort
         return e

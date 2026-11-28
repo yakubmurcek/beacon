@@ -75,7 +75,9 @@ class SniffTest(unittest.TestCase):
     def test_a_headless_omp_run_is_a_model_call(self):
         ai = llm.sniff(['/bin/sh', script(self.d, 'nightly.sh', 'omp --model deepseek/deepseek-chat -p "Sum up the day"\n')])
         self.assertEqual(ai['tools'], ['oh-my-pi'])
-        self.assertIsNone(llm.sniff(['/bin/sh', script(self.d, 'build.sh', 'gcc -fopenmp -p main.c\nomp --version\n')]))
+        for i, line in enumerate(('gcc -fopenmp -p main.c', 'omp --version', 'tar czf x.tgz ~/.omp --exclude cache -p',
+                                  'ls ~/.omp/agent/sessions -p', 'pip install omp-tools -p', '#pragma omp parallel for -p')):
+            self.assertIsNone(llm.sniff(['/bin/sh', script(self.d, f'other{i}.sh', line + '\n')]), line)
 
 
 class AIJobsTest(unittest.TestCase):
