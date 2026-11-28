@@ -31,6 +31,8 @@ Alarms (only where HUB_ALARMS=1, i.e. the live hub), through telegram-alarm:
     OnFailure alarm did (a lost or skipped unit-alarm, like the DNS-at-boot loss of 2026-11-21,
     still reaches him), overdue, hung (a timer's run going 6 h), or gone;
   - an always-on machine that stops reporting for 10 min (tailscale-only ones: offline 30 min);
+  - a disk over 90% full on any machine that is online, unless that machine runs its own disk-watch job
+    (it cleans first and tells him itself);
   - each once per 24 h while it stays bad, a quiet 🟢 line after a good run (not a scan that caught it running);
   - the first run sends one summary of everything already broken instead of a line each.
 """
@@ -64,6 +66,7 @@ HUNG_SEC = 6 * 3600       # a timer's run going this long is hung
 STALE_SCAN_SEC = 1800     # an online machine whose job scan has not changed this long: the scan is broken
 GONE_KEEP_SEC = 7 * 86400  # a job that vanished is shown (and alarmed once) for a week
 EVERY_SEC = 86400         # one Telegram line per problem per day
+DISK_WATCH_JOB = 'disk-watch'  # a machine running this job cleans its own disk and tells him itself
 JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6}
 STATE_ORDER = {'bad': 0, 'warn': 1, 'ok': 2, 'asleep': 3, 'offline': 4}
 BEHIND_SEC = 4 * 3600     # a box missing a commit this old (updates run hourly): its updater is stuck
@@ -158,12 +161,16 @@ def offline_alarm(m, now):
 
 
 def online_alarms(m, now):
-    """{key: (text, since, ready)} for an online machine: a stopped job scan, outdated copies, its own broken jobs."""
+    """{key: (text, since, ready)} for an online machine: a stopped job scan, a full disk, outdated copies, its own
+    broken jobs."""
     name = m['machine']
     out = {}
     stale = [p for p in m['problems'] if p.startswith('its job list stopped')]
     if stale and m['always_on']:
         out[f'machine:{name}:scan'] = (f'🔴 {name}: {stale[0]}\n👉 reply here: fix the job scan on {name}', now, True)
+    full = [p for p in m['problems'] if p.startswith('disk ')]
+    if full and not any(j['name'] == DISK_WATCH_JOB for j in m['jobs']):  # 2026-11-22: a PC at 96% was only shown
+        out[f'machine:{name}:disk'] = (f"🔴 {name}: {', '.join(full)}\n👉 reply here: free space on {name}", now, True)
     for d in m.get('drift') or []:  # an outdated copy (hub/freshness.py): its grace is already spent
         out[d['key']] = (f"🔴 {name}: {d['text']}\n👉 reply here: update {d['name']} on {name}", d.get('since') or now, True)
     for j in m['jobs']:

@@ -36,9 +36,9 @@ class Box(unittest.TestCase):
         self.sent.append((key, text))
         return True
 
-    def push(self, name, jobs, at=None):
+    def push(self, name, jobs, at=None, disks=()):
         at = at or time.time()
-        self.m.save(name, {'stats': {'disks': []}, 'versions': {}, 'jobs': jobs, 'jobs_at': at})
+        self.m.save(name, {'stats': {'disks': list(disks)}, 'versions': {}, 'jobs': jobs, 'jobs_at': at})
         with self.store.connect() as con:
             con.execute('INSERT OR REPLACE INTO live(machine, seen_at, sessions) VALUES (?, ?, ?)', (name, at, '[]'))
 
@@ -107,6 +107,29 @@ class Alarms(Box):
         self.m.tick(send=self.send)
         self.assertEqual(self.keys(), ['job:devbox:systemd:sync'])
         self.assertTrue(self.sent[0][1].startswith('🔴 devbox: sync keeps failing'))
+
+    def test_a_full_disk_is_told_once_and_fixed_when_it_has_room(self):
+        self.baseline()
+        full = {'mount': 'C:', 'size': 1000, 'free': 40}
+        self.push('gamer', [job('sync')], disks=[full])
+        self.m.tick(send=self.send)
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [('machine:gamer:disk', '🔴 gamer: disk C: 96% full\n👉 reply here: free space on gamer')])
+        self.sent.clear()
+        self.age('live', 3 * machines.SILENT_SEC)  # asleep: neither fixed nor told again
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        self.push('gamer', [job('sync')], disks=[dict(full, free=130)])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [('machine:gamer:disk:ok', '🟢 fixed: gamer: disk C: 96% full')])
+
+    def test_a_machine_with_its_own_disk_watch_is_not_told_twice(self):
+        self.baseline()
+        self.push('devbox', [job('disk-watch')], disks=[{'mount': '/', 'size': 1000, 'free': 40}])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        problems = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')['problems']
+        self.assertIn('disk / 96% full', problems)  # still shown on the page
 
     def test_a_package_job_is_shown_never_alarmed(self):
         self.baseline()
