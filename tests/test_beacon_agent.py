@@ -108,21 +108,43 @@ class DeliveryTest(unittest.TestCase):
                 if n[0] == land_after:
                     f.write(json.dumps({'type': 'user', 'origin': {'kind': 'channel'}, 'message': {
                         'content': f'<channel source="beacon" card="{card}">Blue</channel>'}}) + '\n')
-            held.append(agent.holds(SID, card))
+            held.append(agent.holds(SID))
+        self.addCleanup(ch.release)
         with mock.patch.object(agent.time, 'sleep', side_effect=tick), mock.patch.object(agent, 'CONFIRM_WAIT', 0), \
-                mock.patch.object(agent, 'screen', side_effect=screens):
-            return ch.push('Blue', card), held
+                mock.patch.object(agent, 'screen', side_effect=screens) as looks:
+            return ch.push('Blue', card), held, looks.call_count, ch
 
     def test_a_busy_session_keeps_the_answer_queued_until_its_turn_reads_it(self):
-        ok, held = self.queue_then('82', [agent.BUSY_TEXT] * 3, land_after=4)
+        ok, held, _, ch = self.queue_then('82', [agent.BUSY_TEXT] * 3, land_after=4)
         self.assertTrue(ok)
         self.assertEqual(held, [False, True, True, True])  # the dispatcher's watchdog leaves it meanwhile
-        self.assertFalse(agent.holds(SID, '82'))  # and not after it landed
+        self.assertTrue(agent.holds(SID))  # still held until the claim is made (the channel's loop releases it)
+        ch.release()
+        self.assertFalse(agent.holds(SID))
+
+    def test_the_turns_end_gives_a_last_wait_before_it_counts_as_lost(self):
+        """The look that finds the turn over may fall between the dequeue and the entry: one more wait, no look."""
+        ok, _, looks, _ = self.queue_then('84', [agent.BUSY_TEXT, 'idle'], land_after=3)
+        self.assertTrue(ok)
+        self.assertEqual(looks, 2)
 
     def test_a_queued_answer_an_idle_session_never_reads_is_not_delivered(self):
-        ok, _ = self.queue_then('83', [agent.BUSY_TEXT, '❯ '], land_after=99)
+        ok, _, looks, _ = self.queue_then('83', [agent.BUSY_TEXT, 'idle'], land_after=99)
         self.assertFalse(ok)
-        self.assertFalse(agent.holds(SID, '83'))
+        self.assertEqual(looks, 2)
+
+    def test_a_failed_look_is_not_an_idle_session(self):
+        ok, _, _, _ = self.queue_then('85', ['', '', agent.BUSY_TEXT], land_after=4)
+        self.assertTrue(ok)
+        ok, _, looks, _ = self.queue_then('86', [''] * 9, land_after=99)  # blind three times: given up, not forever
+        self.assertFalse(ok)
+        self.assertEqual(looks, 3)
+
+    def test_a_turn_past_the_cap_stops_holding_the_answer(self):
+        with mock.patch.object(agent, 'QUEUE_MAX', -1):
+            ok, held, looks, _ = self.queue_then('87', [agent.BUSY_TEXT] * 9, land_after=99)
+        self.assertFalse(ok)
+        self.assertEqual((looks, any(held)), (1, False))
 
     def test_a_push_that_never_lands_is_not_delivered(self):
         ch = agent.Channel(SID, out=io.StringIO())

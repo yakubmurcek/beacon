@@ -76,6 +76,7 @@ CONFIRM_TEXT = 'I am using this for local development'  # the dev-channel warnin
 TRUST_TEXT = 'Yes, I trust this folder'
 READY_TEXTS = ('/remote-control is active', '? for shortcuts', 'bypass permissions on')
 BUSY_TEXT = 'esc to interrupt'  # the status line while a turn runs: never ended mid-turn
+QUEUE_MAX = float(os.environ.get('BEACON_AGENTS_QUEUE_MAX', 2 * 3600))  # s an answer waits in a running turn's queue
 START_S = 180  # a start gets this long to show its prompt (`run` gives up at 90 s) before reap may judge it
 BEAT_STALE = 180  # s without a channel heartbeat (after the start) and the agent counts as not live
 BROKEN_HOLD = 3600  # s a broken agent is not reopened for an answer; the old path carries it out meanwhile
@@ -210,7 +211,7 @@ def start(task: int | None = None, brief: str | None = None, resume: str | None 
     t: J | None = cli.call(f'/api/tasks/{task}', auth=False) if task else None
     cwd = cwd or (os.path.join(PROJECTS, t['project']) if t and os.path.isdir(os.path.join(PROJECTS, t['project'])) else PROJECTS)
     name = (name or (t or {}).get('title') or 'Beacon agent')[:60]
-    for f in ('broken', 'ready', 'beat', 'live.json'):
+    for f in ('broken', 'ready', 'beat', 'live.json', 'queued.json'):
         try:
             os.remove(os.path.join(folder(sid), f))
         except OSError:
@@ -226,10 +227,14 @@ def start(task: int | None = None, brief: str | None = None, resume: str | None 
         {'type': 'command', 'command': f'{shlex.quote(sys.executable)} {shlex.quote(me)} hook-ask'}]}]}})
     unit = f'{UNIT}{task or "x"}-{sid[:8]}'
     subprocess.run(['systemctl', 'reset-failed', unit], capture_output=True)
-    subprocess.run(['systemd-run', '--no-block', '--collect', '--unit', unit,
-                    f'--description=Beacon agent: {name}', '--setenv=HOME=/root',
-                    f"--setenv=PATH={os.environ.get('PATH', '/usr/bin:/bin')}",
-                    f'--setenv=BEACON_AGENTS_DIR={STATE}', me, 'run', sid], check=True, capture_output=True, text=True)
+    try:
+        subprocess.run(['systemd-run', '--no-block', '--collect', '--unit', unit,
+                        f'--description=Beacon agent: {name}', '--setenv=HOME=/root',
+                        f"--setenv=PATH={os.environ.get('PATH', '/usr/bin:/bin')}",
+                        f'--setenv=BEACON_AGENTS_DIR={STATE}', me, 'run', sid], check=True, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        mark(sid, 'broken')  # no start is under way: his answer goes the old way at once, not after START_S
+        raise
     if task:
         try:
             cli.call(f'/api/tasks/{task}/sessions', {'session_id': f'Claude Code:{sid}'})
@@ -375,23 +380,29 @@ class Channel:
         start = os.path.getsize(path) if path and os.path.exists(path) else 0
         self.send({'jsonrpc': '2.0', 'method': 'notifications/claude/channel',
                    'params': {'content': content, 'meta': {'card': card}}})
-        deadline = time.time() + CONFIRM_WAIT
-        try:
-            while True:
-                time.sleep(1)
-                mark(self.sid, 'beat')
-                path = path or transcript(self.sid)
-                if path and landed(path, start, card):
-                    return True
-                if time.time() < deadline:
-                    continue
-                if not (path and queued(path, start, card) and BUSY_TEXT in screen(self.sid)):
-                    return False
-                write(self.sid, 'queued.json', [card])  # answer-dispatcher's watchdog leaves it (holds())
-                deadline = time.time() + CONFIRM_WAIT  # the turn's end starts a last full wait
-        finally:
-            with contextlib.suppress(OSError):
-                os.remove(os.path.join(folder(self.sid), 'queued.json'))
+        deadline, cap, last, blind = time.time() + CONFIRM_WAIT, time.time() + QUEUE_MAX, False, 0
+        while True:
+            time.sleep(1)
+            mark(self.sid, 'beat')
+            path = path or transcript(self.sid)
+            if path and landed(path, start, card):
+                return True
+            if time.time() < deadline:
+                continue
+            if last or not (path and queued(path, start, card)):
+                return False
+            look = screen(self.sid)
+            blind = 0 if look.strip() else blind + 1  # a failed read says nothing: look again, three times at most
+            if time.time() < cap and (BUSY_TEXT in look or 0 < blind < 3):
+                write(self.sid, 'queued.json', [card])  # answer-dispatcher's watchdog leaves this agent (holds())
+            else:
+                last = True  # the turn ended (or ran past the cap): one last full wait for it to read its queue
+            deadline = time.time() + CONFIRM_WAIT
+
+    def release(self) -> None:
+        """Nothing waits in the session's queue any more (landed and claimed, or given up)."""
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(folder(self.sid), 'queued.json'))
 
     def broken(self, why: str, then: str = 'the answer dispatcher carries it out the old way instead') -> None:
         mark(self.sid, 'broken')
@@ -410,6 +421,8 @@ class Channel:
                 print(f'beacon-agent channel: {e}', file=sys.stderr)
             except Exception as e:  # never let the thread die quietly
                 print(f'beacon-agent channel: {type(e).__name__}: {e}', file=sys.stderr)
+            finally:
+                self.release()  # only after the claim: the watchdog never sees a landed answer as stuck
             time.sleep(POLL)
 
     def tick(self) -> None:
@@ -496,9 +509,10 @@ def queued(path: str, start: int, card: str) -> bool:
                and names(e.get('content'), card) for e in entries(path, start, card))
 
 
-def holds(sid: str | None, card: Any) -> bool:
-    """A live agent's channel has this answer waiting in the session's queue for its running turn to read."""
-    return str(card) in [str(c) for c in read(bare(sid), 'queued.json', []) or []]
+def holds(sid: str | None) -> bool:
+    """A live agent's channel has an answer waiting in the session's queue for its running turn to read (its
+    later answers wait behind that one): none of them is stuck. Ends at QUEUE_MAX, so a hung turn still alarms."""
+    return bool(read(bare(sid), 'queued.json'))
 
 
 HIS_HANDS = ('page', 'task')  # his own login (hub/questions.py APPROVAL_VIA); an agent can log only cli or chat

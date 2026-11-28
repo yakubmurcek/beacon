@@ -694,7 +694,7 @@ def asker_takes(q, task, now, dry):
     if q.get('waited_at') and now - q['waited_at'] < BEAT:
         return True
     if agent.is_live(q.get('session_id')):  # a live Beacon agent (in hc too): its channel pushes it, never typed twice
-        if not dry and not agent.holds(q.get('session_id'), q['id']):  # in its queue until its turn reads it: not stuck
+        if not dry and not agent.holds(q.get('session_id')):  # in its queue until its turn reads it: not stuck
             watchdog(q, now)
         return True
     term = hc_askers().get(q.get('session_id') or '')
