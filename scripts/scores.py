@@ -13,7 +13,8 @@ quality-baseline.json keeps two sections next to the lint counts:
 
 A baseline that lags behind today's number is slack a regression hides in (pyright client was held at 114 while the
 real count went 87 → 95 unseen), so a lagging baseline fails too, until `--update` is run and committed: a type
-error count at any distance, coverage once it is more than COVERAGE_SLACK points above its floor.
+error count at any distance, coverage once it is more than COVERAGE_SLACK points above its floor (the
+machine-dependent collector floor is exempt: it only ever fails on a drop).
 
 New Python modules carry `# pyright: strict` (scripts/check enforces it), so they start at zero type errors.
 """
@@ -122,7 +123,8 @@ def judge(now: Mapping[str, float], section: str, update: bool) -> int:
         elif value != old:
             better.append(f"{key}: {old} → {value}")
             held[key] = value
-            if round(abs(value - old), 1) > SLACK[section]:
+            # A machine-dependent floor is never "behind": the runner's installed tools move it with no code change.
+            if key not in MACHINE_DEPENDENT and round(abs(value - old), 1) > SLACK[section]:
                 behind.append(f"{key}: {value}, baseline {old}")
     for line in [f"  {k}: {v}" for k, v in sorted(now.items())]:
         print(line)

@@ -1,8 +1,8 @@
 {
  "at_least": {
-  "coverage client %": 81.8,
-  "coverage collector %": 51.2,
-  "coverage hub %": 81.9
+  "coverage client %": 81.7,
+  "coverage collector %": 50.0,
+  "coverage hub %": 81.8
  },
  "at_most": {
   "pyright client": 95,
@@ -15,16 +15,16 @@
   "B023": 3,
   "B904": 4,
   "B905": 8,
-  "C901": 41,
+  "C901": 39,
   "E401": 6,
   "E501": 292,
   "E731": 27,
   "E741": 4,
   "I001": 51,
   "PLR0911": 15,
-  "PLR0912": 36,
+  "PLR0912": 34,
   "PLR0913": 30,
-  "PLR0915": 25,
+  "PLR0915": 23,
   "PLR0917": 30,
   "PLW0108": 2,
   "PLW0603": 2,

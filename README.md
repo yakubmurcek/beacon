@@ -49,7 +49,7 @@ git config core.hooksPath .githooks # once per clone: every push runs `scripts/c
 | Step | Tool | Rule |
 |---|---|---|
 | Lint | `ruff check` (`ruff.toml`) | zero findings: syntax errors, undefined and unused names |
-| Quality ratchet | `scripts/ratchet.py`: ruff with `ruff.strict.toml` (complexity 15, size limits, bugbear, security, imports, modern syntax) and Biome on `web/` (`biome.json`) | new code meets the strict rules; old code may not get worse. Findings are counted per rule in `quality-baseline.json`; a fix lowers the count with `scripts/ratchet.py --update`, nothing ever raises it |
+| Quality ratchet | `scripts/ratchet.py`: ruff with `ruff.strict.toml` (complexity 15, size limits, bugbear, security, imports, modern syntax) and Biome on `web/` (`biome.json`) | new code meets the strict rules; old code may not get worse. Findings are counted per rule in `quality-baseline.json`; a fix lowers the count with `scripts/ratchet.py --update` (the check fails until that is committed: a baseline above the real count hides the next finding), nothing ever raises it |
 | Type errors | `scripts/scores.py types`: pyright, basic mode (`pyrightconfig.json`) | errors counted per area (hub, collector, client, scripts) in `quality-baseline.json` `at_most`, may only go down; a count below its baseline fails too until `scripts/scores.py types --update` is committed (slack hides the next error); a new module starts with `# pyright: strict` |
 | Copy-paste | `jscpd` (`.jscpd.json`) | under 1% duplicated lines (0.27% on 2026-11-24) |
 | Checks not loosened | git diff against `origin/main` | a change may not delete or skip tests, add `noqa` / `biome-ignore` / `type: ignore` / `pyright: ignore`, edit a check's config or loosen the baseline (a count up, a score down), unless a commit line `Quality-exception: <why>` puts the reason on record |
@@ -131,9 +131,10 @@ back with `scripts/scores.py types --update`; coverage, after `scripts/check` le
 
 A baseline that lags is slack a regression hides in: by 2026-11-28 pyright client was held at 114 while the real
 count went 87 → 95 unseen, and the `type error` and `coverage drop` canaries stayed green. So the check now also
-fails when a baseline is behind: a type error count at any distance (the pre-push hook measures it), coverage once
-it is more than half a point above its floor (`COVERAGE_SLACK` in `scripts/scores.py`; most changes move coverage
+fails when a baseline is behind: a lint count or a type error count at any distance (the pre-push hook measures
+both), coverage once it is more than half a point above its floor (`COVERAGE_SLACK` in `scripts/scores.py`; most changes move coverage
 a little, and only the full run measures it). The message names the `--update` command to run and commit.
+The collector floor is exempt from "behind" (the machine moves it); it still fails on a drop.
 
 The privacy test (`tests/test_no_personal_data.py`) runs everywhere: the deployment's names are committed only as
 salted hashes (`tests/fixtures/personal-words.json`) and every word in the tracked files is checked against them.
