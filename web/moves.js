@@ -22,7 +22,7 @@ const POLL = 20000;  // the agent's line keeps up while the page is open
 
 /** @param {any} a the agent on a move */
 function agentLine(a) {
-  const link = `/#/task/${a.task}`;
+  const link = `/tasks#/task/${a.task}`;
   const row = (cls, icon, word, text) => h('a', { class: `nm-agent ${cls}`, href: link }, icon,
     h('span', null, h('b', null, word), text), ic('arrow'));
   if (a.waiting) return row('wait', ic('bot'), 'Needs you', a.note.replace(/^⏳\s*(Needs you:)?\s*/, '') || a.title);
@@ -72,7 +72,7 @@ export function mountMoves(page) {
           body: JSON.stringify({ page, move: m.id, note: note.value }) });
         const out = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(out.error || `The hub answered ${r.status}`);
-        asking = null; busy = false; await load();
+        asking = null; busy = false; draw(); await load();
       } catch (e) {
         busy = false; go.disabled = false; go.lastChild.textContent = 'Try again';
         err.textContent = e.message; err.hidden = false;

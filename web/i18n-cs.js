@@ -237,7 +237,7 @@ window.HUB_CS = {
     // Inbox (every notice, and which reached the phone)
     'Inbox': 'Schránka', 'Beacon · Inbox': 'Beacon · Schránka', 'Unread': 'Nepřečtené', 'Pushes today': 'Na mobil dnes',
     'notices you have not opened': 'zprávy, které jsi neotevřel', 'Waiting': 'Čeká', 'go out in the next digest': 'odejdou v dalším souhrnu',
-    'Channel': 'Kanál', 'None': 'Žádný', 
+    'Channel': 'Kanál', 'None': 'Žádný',
     'Notices that came in, and the pushes that reached the phone': 'Kolik zpráv přišlo a kolik jich došlo na mobil',
     'Fixed by itself: never pings': 'Samo opravené: nikdy nepípne',
     'Reached the phone': 'Došlo na mobil', 'Waits for the next digest': 'Čeká na další souhrn', 'Inbox only': 'Jen ve schránce',
@@ -404,9 +404,9 @@ window.HUB_CS = {
     'Price {n} job shown at $0': 'Ocenit {n|úlohu|úlohy|úloh} za 0 $',
     'Hand {n} urgent tasks to the agent': 'Předat agentovi {n|naléhavý úkol|naléhavé úkoly|naléhavých úkolů}',
     'Re-check {n} cards older than 3 days': 'Znovu prověřit {n|kartu starší|karty starší|karet starších} než 3 dny',
-    'Price {n} jobs shown at $0': 'Ocenit {n|úlohu|úlohy|úloh} za 0 $', 'Cut the cost of {name}': 'Zlevnit {name}',
-    "{n} % of this week's AI spend": '{n} % týdenní útraty za AI', 'Find why {name} stopped': 'Zjistit, proč se {name} zastavil',
-    'nothing new for {n} days': 'nic nového {n|den|dny|dní}', 'Make “{name}” a lasting view': 'Udělat z „{name}“ stálý pohled',
-    'asked {n} times': 'zeptal ses {n}×', 'Fix {a} on {b}': 'Opravit {a} na {b}', 'Update {a} on {b}': 'Aktualizovat {a} na {b}',
+    'Price {n} jobs shown at $0': 'Ocenit {n|úlohu|úlohy|úloh} za 0 $',
+    "{n} % of this week's AI spend": '{n} % týdenní útraty za AI',
+    'nothing new for {n} days': 'už {n|den|dny|dní} nic nového',
+    'asked {n} times': 'zeptal ses {n}×',
   },
 };

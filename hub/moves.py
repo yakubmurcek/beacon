@@ -76,7 +76,7 @@ with one clear question.
 
 def decisions_moves(questions: Any, now: float) -> list[Move]:
     """Cards waiting on him for days: re-check the facts, so the ones the world already settled are marked."""
-    rows = [q for q in questions.list(status='open', limit=500) if now - (q.get('created_at') or now) > CARDS_OLD]
+    rows = [q for q in questions.awake(limit=500) if now - (q.get('created_at') or now) > CARDS_OLD]
     if not rows:
         return []
     names = '\n'.join(f"- card {q['id']}: {q['question'][:140]}" for q in rows[:30])
@@ -285,6 +285,8 @@ class Moves:
             a = agents.pop(m['id'], None)
             if a and a['fresh']:
                 continue  # just done: the data catches up within minutes
+            if a and a['status'] == 'done':
+                a = None  # done a while ago and the data still asks for it: the button is back
             rows.append({k: m[k] for k in ('id', 'label', 'why', 'icon')} | ({'agent': a} if a else {}))
         for mid, a in agents.items():
             if a['status'] != 'done' or a['waiting']:
