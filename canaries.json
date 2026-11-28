@@ -73,9 +73,9 @@
    "expect": "loosens quality-baseline.json",
    "file": "quality-baseline.json",
    "json_bump": [
-    "at_most",
-    "pyright hub",
-    1
+    "at_least",
+    "coverage hub %",
+    -1
    ]
   },
   {
