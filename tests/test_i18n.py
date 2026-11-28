@@ -32,7 +32,8 @@ class Czech(unittest.TestCase):
         """A hint written in a stylesheet (content: '...') never reaches the word list, so it stays English."""
         for f in WEB.glob('*.css'):
             for text in re.findall(r'content:\s*[\'"]([^\'"]*)[\'"]', f.read_text()):
-                self.assertIsNone(re.search(r'[A-Za-z]{3}', text), f'{f.name}: content: {text!r} cannot be translated; put it in the page')
+                self.assertIsNone(re.search(r'[A-Za-z]{3}', text),
+                                  f'{f.name}: content: {text!r} cannot be translated; put it in the page')
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_a_run_of_parts_is_swapped_part_by_part(self):
@@ -41,11 +42,12 @@ class Czech(unittest.TestCase):
               "global.MutationObserver=class{observe(){}};"
               "require(process.argv[1]);require(process.argv[2]);"
               "console.log(JSON.stringify(process.argv.slice(3).map(window.hubT)))")
-        said = ['last seen 36 d ago · key expired 35 d ago', 'last seen 2 h ago', 'offline · 13 h', 'CPU 4% · load 1.2 · 16 cores']
+        said = ['last seen 36 d ago · key expired 35 d ago', 'last seen 2 h ago', 'offline · 13 h',
+                'CPU 4% · load 1.2 · 16 cores']
         out = subprocess.run(['node', '-e', js, str(WEB / 'i18n-cs.js'), str(WEB / 'i18n.js'), *said],
                              capture_output=True, text=True, check=True).stdout
-        self.assertEqual(json.loads(out), ['naposledy viděn před 36 d · klíč vypršel před 35 d', 'naposledy viděn před 2 h',
-                                           'offline · 13 h', 'CPU 4% · zátěž 1.2 · 16 jader'])
+        self.assertEqual(json.loads(out), ['naposledy viděn před 36 d · klíč vypršel před 35 d',
+                                           'naposledy viděn před 2 h', 'offline · 13 h', 'CPU 4% · zátěž 1.2 · 16 jader'])
 
 
 if __name__ == '__main__':
