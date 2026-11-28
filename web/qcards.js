@@ -302,7 +302,7 @@ function moreButton({ onDismiss, onDropTask }) {
   return h('button', { class: 'more qmore-btn', 'aria-label': 'More', title: 'More', onclick: (e) => {
     e.stopPropagation();
     openMenu(e.currentTarget, [['🗑 Not needed', onDismiss], ['🗂 Drop the whole task', onDropTask]]);
-  } }, '⋯');
+  } }, '···');
 }
 
 // 👎 A card he can't answer as it stands: one tap logs it in the one log of bad cards, which every asking agent is
