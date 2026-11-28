@@ -177,6 +177,104 @@
     "    h('div', { id: 'list' })].filter(Boolean));",
     "    h('div', { id: 'list' })]);"
    ]
+  },
+  {
+   "name": "header button on a row of its own",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "the header breaks onto a second row",
+   "file": "web/hub.css",
+   "replace": [
+    "  .apps .app { gap: 6px; padding: 0 var(--sp-2); }",
+    "  .apps .app { gap: 6px; padding: 0 var(--sp-5); }"
+   ]
+  },
+  {
+   "name": "control under a pinned layer",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a control is covered",
+   "file": "web/hub.css",
+   "append": "\n@media (max-width: 900px) { .fb-toggle { right: auto; left: 8px; bottom: 8px; } }\n"
+  },
+  {
+   "name": "sentence with its amount missing",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a broken sentence",
+   "file": "web/team.js",
+   "replace": [
+    "if (c.key === 'money' && c.burn && c.value != null) {",
+    "if (c.key === 'money' && c.burn) {"
+   ]
+  },
+  {
+   "name": "placeholder longer than its field",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a placeholder is longer than its field",
+   "file": "web/i18n-cs.js",
+   "replace": [
+    "'Zeptej se na cokoli o studiu'",
+    "'Zeptej se na cokoli o svém studiu a o všem kolem'"
+   ]
+  },
+  {
+   "name": "text cut with no ellipsis",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "text is cut off",
+   "file": "web/hub.css",
+   "append": "\n.top .sys a { max-width: 40px; overflow: hidden; justify-content: flex-start; }\n"
+  },
+  {
+   "name": "text too small to read",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "text too small to read",
+   "file": "web/hub.css",
+   "append": "\n.top .sys a { font-size: 7px; }\n"
+  },
+  {
+   "name": "table with only its header",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a table shows only its header",
+   "file": "web/power.js",
+   "replace": [
+    "      $('plugs').replaceChildren(emptyRow('No data yet', 7)); $('apps')",
+    "      $('apps')"
+   ]
+  },
+  {
+   "name": "button with no name",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a button has no name",
+   "file": "web/team.js",
+   "append": "\ndocument.querySelector('main')?.append(document.createElement('button'));\n"
+  },
+  {
+   "name": "count chips that do not add up",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "count chips do not add up",
+   "file": "web/outreach.js",
+   "replace": [
+    "x.w, h('b', null, String(x.n)))));",
+    "x.w, h('b', null, String(x.n + 1)))));"
+   ]
+  },
+  {
+   "name": "English line left in Czech",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "English left in the Czech look",
+   "file": "web/i18n-cs.js",
+   "replace": [
+    "    'The agents have it.': 'Agenti to mají.',\n",
+    ""
+   ]
   }
  ]
 }

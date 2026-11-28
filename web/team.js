@@ -56,7 +56,7 @@ function card(c) {
   const age = ageLine(c);
   const isOpen = open === c.key;
   let bar = null;
-  if (c.key === 'money' && c.burn) {
+  if (c.key === 'money' && c.burn && c.value != null) {  // no amount read: no bar, or the line would start with "of"
     const pct = Math.min(100, Math.max(c.value ? 2 : 0, ((c.value || 0) / c.burn.low) * 100));
     bar = h('div', { class: 'burn' },
       h('div', { class: 'burn-track' }, h('i', { style: `width:${pct}%` })),
@@ -101,7 +101,8 @@ function renderResults() {
       h('h1', null, 'Results'),
       h('nav', { class: 'period', 'aria-label': 'Period' }, PERIODS.map(([k, label]) => h('button', { type: 'button', class: k === period ? 'on' : null,
         'aria-pressed': String(k === period), onclick: () => { period = k; try { localStorage.setItem('hub.outcomes.period', k); } catch { /* blocked */ } renderResults(); } }, label)))),
-    out.stale ? h('p', { class: 'res-stale' }, `⚠️ Numbers last came in ${mins == null ? 'never' : mins < 120 ? mins + ' min' : Math.round(mins / 60) + ' h'} ago: the rank collector stopped`) : null,
+    out.stale ? h('p', { class: 'res-stale' }, mins == null ? '⚠️ No numbers have come in yet: the rank collector has not reported'
+      : `⚠️ Numbers last came in ${mins < 120 ? mins + ' min' : Math.round(mins / 60) + ' h'} ago: the rank collector stopped`) : null,
     // the open card's sources right under its own row (the grid backfills the row around it)
     h('div', { class: 'res-grid' }, cards.flatMap((c) => (c === sel ? [card(c), detail(c)] : [card(c)])))].filter(Boolean));
 }

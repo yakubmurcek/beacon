@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # pyright: strict
-"""Start a throwaway hub with made-up data, then draw and measure every page (scripts/layout_check.mjs).
+"""Start a throwaway hub, full of made-up data and then empty, and draw and measure every page each time
+(scripts/layout_check.mjs).
 
   python3 scripts/layout_check.py                  # what scripts/check runs
   python3 scripts/layout_check.py --shots DIR      # also keep a picture of every page
@@ -76,10 +77,20 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# The data each pass draws the pages with: the longest text agents write and many items, then a hub nobody has used
+# yet (empty states are where a page shows a bare header, "never ago" or a sentence with its number missing).
+STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('empty', None)]
+
+
 def main() -> int:
-    with throwaway_hub(seed=[]) as (hub, env):
-        return subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, *sys.argv[1:]],
-                              env=env, cwd=ROOT, check=False).returncode
+    worst = 0
+    for name, seed in STATES:
+        with throwaway_hub(seed=seed) as (hub, env):
+            code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name,
+                                   *sys.argv[1:]], env=env, cwd=ROOT, check=False).returncode
+        worst = max(worst, code)
+    return worst
+
 
 if __name__ == '__main__':
     sys.exit(main())
