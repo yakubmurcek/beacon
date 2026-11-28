@@ -746,11 +746,13 @@ class Questions:
             return q
         if q['applied_at']:
             raise ValueError('status: the agent already took this answer')
-        with self.store.connect() as con:
-            con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = NULL, standing = 0, '
-                        'answered_via = NULL, answered_at = NULL, handoff_at = NULL, handoff_reason = NULL, '
-                        'later_until = NULL, updated_at = ? '
-                        'WHERE id = ?', ('open', time.time(), qid))
+        with self.store.connect() as con:  # only while nobody has taken it: a claim that lands now wins (task 1899)
+            cur = con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = NULL, standing = 0, '
+                              'answered_via = NULL, answered_at = NULL, handoff_at = NULL, handoff_reason = NULL, '
+                              'later_until = NULL, updated_at = ? '
+                              'WHERE id = ? AND applied_at IS NULL', ('open', time.time(), qid))
+        if not cur.rowcount:  # claimed between the read above and the write: it stays answered, a run has it
+            raise ValueError('status: the agent already took this answer')
         return self.get(qid)
 
     def later(self, qid, off=False):

@@ -25,6 +25,7 @@ def load(name, path):
 
 
 cli = load('tasks_cli_endings', os.path.join(ROOT, 'client', 'tasks'))
+HUB_KEY, BAD_KEY = 'tok', 'wrong'  # what LiveHub's hub accepts from an agent, and what it refuses
 
 
 class EndingsStoreTest(unittest.TestCase):
@@ -263,6 +264,127 @@ class EndingsServerTest(LiveHub, unittest.TestCase):
         code, out = self.call(f"/api/endings/{e['id']}/act", {'label': 'Go ahead'}, self.me())
         self.assertEqual((code, out['question']['answered_via']), (200, 'page'))
         self.assertEqual(self.call('/api/endings')[1]['endings'], [])
+
+
+class HookEndingDeliveryTest(LiveHub, unittest.TestCase):
+    """The Stop hook's card gets through: a miss is queued and tried again, the newest reply wins (task 1899)."""
+
+    def setUp(self):
+        super().setUp()
+        self.server.Handler.endings = Endings(self.server.Handler.store, self.server.Handler.questions)
+        self.env = {k: os.environ.get(k) for k in ('TASKS_TOKEN', 'HOME', 'TASKS_HOOKS')}
+        self.home = tempfile.TemporaryDirectory()
+        os.environ.update({'TASKS_TOKEN': HUB_KEY, 'HOME': self.home.name, 'TASKS_HOOKS': '1'})
+        self.cli_saved = (cli.URL, cli.quick, cli.retry_ending_later, cli.ENDING_WAIT)
+        cli.URL = self.base
+        self.later = []
+        cli.retry_ending_later = self.later.append  # the detached helper, run by hand below
+
+    def tearDown(self):
+        cli.URL, cli.quick, cli.retry_ending_later, cli.ENDING_WAIT = self.cli_saved
+        for k, v in self.env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self.home.cleanup()
+        self.server.Handler.endings = None
+        super().tearDown()
+
+    def lines(self):
+        return [(e['session_id'], e['line']) for e in self.server.Handler.endings.feed(include_cleared=True)]
+
+    def stop(self, reply, sid='s1'):
+        cli.post_ending({'session_id': sid, 'cwd': self.home.name}, reply)
+
+    def hub_down(self, times):
+        real, left = self.cli_saved[1], [times]
+
+        def quick(path, body=None, timeout=3):
+            if path == '/api/endings' and body is not None and left[0]:
+                left[0] -= 1
+                raise ConnectionRefusedError('the hub is restarting')
+            return real(path, body, timeout)
+        cli.quick = quick
+
+    def test_a_reply_is_posted_inside_the_hook(self):
+        self.stop('✅ Shipped.')
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Shipped.')])
+        self.assertEqual(self.later, [])
+        self.assertTrue(cli.ending_sent('s1'))
+
+    def test_a_missed_post_is_retried_in_the_background(self):
+        self.hub_down(2)
+        self.stop('⚠️ Tests fail.')
+        self.assertEqual((self.lines(), self.later), ([], ['s1']))  # not on the hub, handed to the helper
+        self.assertTrue(cli.retry_ending('s1', waits=(0, 0)))  # its second try gets through
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Tests fail.')])
+        self.assertTrue(cli.retry_ending('s1', waits=()))  # nothing left: no second post
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_the_helper_gives_up_and_leaves_it_queued(self):
+        self.hub_down(99)
+        self.stop('✅ Done.')
+        self.assertFalse(cli.retry_ending('s1', waits=(0,)))
+        self.assertFalse(cli.ending_sent('s1'))
+
+    def test_a_late_retry_posts_the_newest_reply_not_the_one_it_was_started_for(self):
+        self.hub_down(1)
+        self.stop('⚠️ First reply.')
+        self.stop('✅ Second reply.')  # the hub is back: the next turn's card lands
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Second reply.')])
+        self.assertTrue(cli.retry_ending('s1', waits=()))  # the first turn's helper wakes up late
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Second reply.')])
+
+    def test_a_reply_queued_while_an_older_one_is_on_its_way_is_sent_next(self):
+        self.hub_down(99)
+        self.stop('⚠️ First reply.')
+        real = self.cli_saved[1]
+
+        def quick(path, body=None, timeout=3):  # the next turn ends while the first post is in flight
+            out = real(path, body, timeout)
+            if body and body.get('line') == '⚠️ First reply.':
+                cli.queue_ending('s1', {**body, 'line': '✅ Second reply.', 'reply': '✅ Second reply.'})
+            return out
+        cli.quick = quick
+        self.assertFalse(cli.send_ending('s1'))  # posted the old one, but a newer one is waiting
+        self.assertTrue(cli.send_ending('s1'))
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Second reply.')])
+
+    def test_a_slow_token_lookup_never_holds_the_hook(self):
+        cli.ENDING_WAIT = 0.2
+        real, gate = self.cli_saved[1], __import__('threading').Event()
+
+        def quick(path, body=None, timeout=3):
+            if path == '/api/endings' and body is not None:
+                gate.wait(5)  # the vault lookup hangs
+            return real(path, body, timeout)
+        cli.quick = quick
+        t = time.monotonic()
+        self.stop('✅ Shipped.')
+        self.assertLess(time.monotonic() - t, 2)
+        self.assertEqual(self.later, ['s1'])
+        gate.set()
+        for _ in range(100):  # the hook's own try lands once the lookup returns (while the test's home still stands)
+            if cli.ending_sent('s1'):
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Shipped.')])
+
+    def test_a_token_that_was_not_found_is_tried_again_not_dropped(self):
+        os.environ['TASKS_TOKEN'] = BAD_KEY
+        self.stop('✅ Shipped.')
+        self.assertEqual((self.lines(), self.later), ([], ['s1']))
+        os.environ['TASKS_TOKEN'] = HUB_KEY
+        self.assertTrue(cli.retry_ending('s1', waits=()))
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Shipped.')])
+
+    def test_the_helper_runs_from_the_command_line(self):
+        self.hub_down(1)
+        self.stop('✅ Shipped.')
+        cli.quick = self.cli_saved[1]
+        cli.main(['hook-stop', '--post', 's1'])
+        self.assertEqual(self.lines(), [('Claude Code:s1', 'Shipped.')])
 
 
 class HookEndingTest(unittest.TestCase):

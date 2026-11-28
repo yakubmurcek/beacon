@@ -115,6 +115,22 @@ class QuestionsStoreTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.qs.reopen(q['id'])
 
+    def test_an_undo_never_reopens_an_answer_claimed_meanwhile(self):
+        q = self.qs.create({'question': 'x?', 'options': ['a', 'b']})
+        self.qs.answer(q['id'], {'answer': 'b'})
+        read = self.qs.get
+
+        def claimed_after_the_read(qid):  # the dispatcher's claim lands between reopen's read and its write
+            row = read(qid)
+            self.qs.get = read
+            self.assertTrue(self.qs.claim(qid, 'answer-dispatcher')[0])
+            return row
+        self.qs.get = claimed_after_the_read
+        with self.assertRaises(ValueError):
+            self.qs.reopen(q['id'])
+        q = self.qs.get(q['id'])
+        self.assertEqual((q['status'], q['answer'], q['taken_by']), ('answered', 'b', 'answer-dispatcher'))
+
     def test_a_question_answered_elsewhere_is_logged_once(self):
         f = {'question': 'Stripe?', 'options': ['Yes', 'No'], 'answer': 'Yes', 'via': 'chat', 'source': 'chat:s:t:0'}
         self.assertEqual(self.qs.create(f)['id'], self.qs.create(f)['id'])
@@ -346,6 +362,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.cli = importlib.util.module_from_spec(spec)
         loader.exec_module(self.cli)
         self.cli.URL = self.base
+        self.cli.retry_ending_later = lambda sid: None  # no detached helper outlives a test
 
     def tearDown(self):
         for k, v in self.env.items():
@@ -976,10 +993,40 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.server.Handler.questions.answer(1, {'answer': 'Yes'})  # on the page
         reason = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason']
         self.assertIn('wrap_up', reason)
+        # naming the answer makes the session act on it, so it is this chat's now: the dispatcher never runs it too
+        self.assertIn('?1 answered: Yes', reason)
+        q = self.server.Handler.questions.get(1)
+        self.assertEqual(q['taken_by'], 'Claude Code:sz (chat)')
+        self.assertFalse(self.server.Handler.questions.claim(1, 'answer-dispatcher')[0])
+        again = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason']  # still the old box: handed in once
+        self.assertNotIn('answered: Yes', again)
+        self.assertIn('Do not start carrying that answer out', again)
+        prompt = {'session_id': 'sz', 'prompt': 'ok', 'cwd': '/nonexistent'}
+        self.assertNotIn('?1 answered', self.run_cli('hook-prompt', stdin=json.dumps(prompt)))
         with open(path, 'a') as f:  # the session replaced the box
             f.write(json.dumps({'type': 'assistant', 'timestamp': datetime.datetime.utcnow().isoformat() + 'Z', 'message': {'content': [
                 {'type': 'tool_use', 'name': 'mcp__ccd_turn__wrap_up', 'input': {'recap': 'Brzda běží.'}}]}}) + '\n')
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(ev)), '')
+
+    def test_a_box_answer_the_dispatcher_took_is_not_handed_to_the_chat_again(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        os.environ['CLAUDE_CODE_SESSION_ID'] = 'sy'
+        self.run_cli('ask', 'Smarter brake?', '-o', 'Yes', '-o', 'No')
+        del os.environ['CLAUDE_CODE_SESSION_ID']
+        path = os.path.join(os.environ['HOME'], 't.jsonl')
+        box_at = datetime.datetime.utcfromtimestamp(time.time() - 60).isoformat() + 'Z'
+        with open(path, 'w') as f:
+            f.write(json.dumps({'type': 'assistant', 'timestamp': box_at, 'message': {'content': [
+                {'type': 'tool_use', 'name': 'mcp__ccd_turn__wrap_up',
+                 'input': {'recap': 'r', 'ask': 'Smarter brake?', 'actions': [{'label': 'Yes'}, {'label': 'No'}]}}]}}) + '\n')
+        qs = self.server.Handler.questions
+        qs.answer(1, {'answer': 'Yes'})
+        self.assertTrue(qs.claim(1, 'answer-dispatcher')[0])
+        ev = {'session_id': 'sy', 'last_assistant_message': 'Brzda běží.', 'transcript_path': path}
+        reason = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason']
+        self.assertIn('already carried it out in another run', reason)
+        self.assertIn('wrap_up', reason)
+        self.assertEqual(qs.get(1)['taken_by'], 'answer-dispatcher')
 
     def test_an_open_question_is_shown_in_the_box_and_never_filed_twice(self):
         os.environ['HOME'] = tempfile.mkdtemp()
