@@ -3292,7 +3292,28 @@ def refuse_unfit_ask(a, opts):
         sys.exit(f'tasks: refused: the question is {len(a.question.strip())} chars, keep it under {ASK_MAX}: only the '
                  'question itself. Put the rest in -c as 2-4 short markdown bullets, each starting with an emoji '
                  '("- 💰 costs 0 Kč", "- ⏱️ 10 min of your time"), and option details in -o "Label :: detail".')
+    refuse_dev_words(a, opts)
     refuse_unseen(a, opts)
+
+
+# Words about how code ships, which he never reads (2026-11-29: "most of them look like some PRs, I have no idea
+# what to do with that"; answers "idk what you're talking about", "i have no idea whats that"). Merge order, stacking,
+# rebases and CI are the agent's own calls.
+DEV_WORDS = re.compile(r'\b(?:PRs?\s*#?\d+|pull requests?|rebas(?:e|ed|ing)|retarget\w*|worktrees?|tsc|'
+                       r'merg(?:e|ed|ing)\s+(?:PR|the\s+PR|order|first|#)|stacked\s+on|'
+                       r'(?-i:CI)\s+(?:checks?|is|was|green|red|passes|passed|fails?|failed))\b', re.I)
+
+
+def refuse_dev_words(a, opts):
+    """A card worded in how code ships (PR numbers, merge, rebase, CI) is refused: he judges what changes for users,
+    clients or money, never the mechanics."""
+    text, _ = ask_words(a, opts)  # the question and its options; the context may carry a task's own (dev) name
+    hit = DEV_WORDS.search(text)
+    if hit:
+        sys.exit(f'tasks: refused: "{hit.group(0)}" is how code ships, and he never reads code. Merge order, stacking, '
+                 'rebases and CI are yours to decide: do it, no card. Only his say (money, auth, a database change, going '
+                 'public, a look) gets a card, and then in plain words about what changes for him or his users '
+                 '("Only your own devices can read your Claude chats: OK?"), never a PR number.')
 
 
 SOUND_EXT = ('.mp3', '.m4a', '.wav', '.ogg')
