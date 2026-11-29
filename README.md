@@ -720,12 +720,18 @@ own per-lead moves (`POST /api/outreach/move`).
 | AI jobs | jobs that ran but cost $0; one job ≥ 25 % of the week's spend | Price them; cut its cost |
 | Knowledge | a source with nothing new for 3+ days | Find why it stopped |
 | Labs | a saved answer asked 3+ times | Make it a lasting data source |
+| Money (`/budget`, task 2082) | merchants left in Other with 300 Kč+ a year each; the month on screen 15 %+ over a usual one by the same day | Sort them (a `budget` task); find what grew |
 
 A tap asks once for an optional note, then `POST /api/moves` (`page`, `move`, `note`; his login only) files a task
 tagged `claude` from the brief the hub builds now, never from the page; a move with an open task is refused. The task
 ends with `Beacon move: <page>/<id>`, which ties it back: the row shows the agent instead of the button (queued,
 working with its session, done) and, when it sticks, "Needs you" with its `⏳` note, which is also a card on
 Decisions. `GET /api/moves?page=` (his login or `TASKS_TOKEN`) is what the row draws.
+
+Money lives in the budget repo, which draws the same row itself (`src/components/next-moves.tsx`) against this
+`/api/moves`. Budget only states facts at `GET /budget/api/next` (merchants nobody named, the month against its
+usual pace); the hub reads them through `BUDGET_URL` (cached a minute, nothing offered for a minute when budget is
+down), picks the moves and writes the brief, and files the task under the `budget` project.
 
 ## Approval gate (task 1764)
 

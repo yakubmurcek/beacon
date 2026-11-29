@@ -21,13 +21,18 @@ MARK = 'Beacon move:'
 RECENT = 600  # seconds a finished move stays hidden: the page's data may take a scan to show the result
 KEEP_DONE = 2 * 86400  # a done move's line shows this long
 MAX = 2  # moves a page shows at most: more is clutter
-PAGES = ('tasks', 'decisions', 'machines', 'ai', 'knowledge', 'labs')
-PROJECT = 'beacon'  # the agent's task is about Beacon's own data
+PAGES = ('tasks', 'decisions', 'machines', 'ai', 'knowledge', 'labs', 'money')
+PROJECT = 'beacon'  # the agent's task is about Beacon's own data…
+PROJECTS = {'money': 'budget'}  # …except a passed-through app's page: its moves are that repo's work
 
 CARDS_OLD = 3 * 86400  # a card open this long is worth a fresh look
 SOURCE_QUIET = 3 * 86400  # a Knowledge source with nothing newer than this has stopped
 LABS_ASKS = 3  # a Labs answer asked this often wants to be a lasting view
 COST_SHARE = 0.25  # one job taking this share of the week's AI spend is worth cutting
+MONEY_MERCHANT = 300  # Kč a year: a merchant left in Other that took less is not worth naming
+MONEY_NAMED = 12  # merchants a sorting brief names, biggest first
+MONEY_OVER = 0.15  # the month on screen this far over a usual one by the same day is worth a look
+MONEY_QUIET = 60  # seconds the Money page offers nothing after budget did not answer, instead of waiting on it again
 
 
 def items(x: Any) -> list[Any]:
@@ -211,6 +216,87 @@ numbers, no model call each time.
     return out
 
 
+def _kc(n: float) -> str:
+    return f'{round(n):,}'.replace(',', ' ') + ' Kč'
+
+
+class Money:
+    """Budget's own facts for the Money page (its GET /budget/api/next, on the box it runs on): `fetch` returns them.
+
+    Budget only states facts (merchants nobody named, the month against a usual one); which of them is worth a move
+    and what the agent is told is decided here, like every other page. Budget not answering: no moves for a minute,
+    so the row's 20 s poll never waits on a box that is down."""
+
+    def __init__(self, fetch: Callable[[], dict[str, Any]]):
+        self.fetch = fetch
+        self.failed_at = 0.0
+
+    def facts(self) -> dict[str, Any]:
+        if time.time() - self.failed_at < MONEY_QUIET:
+            return {}
+        try:
+            return self.fetch()
+        except Exception:
+            self.failed_at = time.time()
+            raise
+
+
+def money_moves(money: Any, now: float) -> list[Move]:
+    """Merchants left in Other nobody named, and a month running well over a usual one: name them; find what grew."""
+    facts: dict[str, Any] = money.facts()
+    out: list[Move] = []
+    unsorted: dict[str, Any] = facts.get('unsorted') or {}
+    top: list[dict[str, Any]] = [u for u in items(unsorted.get('top')) if (u.get('spent') or 0) >= MONEY_MERCHANT]
+    if top:
+        total = float(sum(float(u['spent']) for u in top))
+        names = '\n'.join(f"- {u['merchant']}: {_kc(u['spent'])} in {_n(u.get('count') or 0, 'payment')}"
+                          + (f" (best guess: {u['guess']})" if u.get('guess') else '') for u in top[:MONEY_NAMED])
+        out.append(_move('sort-other', f'Sort {_n(len(top), "merchant")} out of Other',
+                         f'{_kc(total)} this year with no category', f"""
+## Goal
+The merchants below no longer sit in Other on the Money page (/budget): each has its real category, or waits on him
+with one clear question.
+
+## Steps
+1. In the budget repo, read how categories work (README, src/lib/categorize.ts: the rules) first.
+2. A merchant whose category is clear from its name or its payments: a rule in src/lib/categorize.ts (bump
+   RULES_VERSION so the live data is re-sorted once), with a test; ship it as a PR.
+3. Never change a merchant he already decided (picked in the dropdown, or *Keep in Other*): the rules never
+   outrank those.
+4. The ones you cannot name for sure: one `⏳ Needs you:` note listing them, a question he answers in a word each.
+
+## Merchants in Other (last 12 months, {_kc(total)})
+{names}
+""", icon='tag', title=f'Sort {_n(len(top), "merchant")} out of Other on Money'))
+    m: dict[str, Any] = facts.get('month') or {}
+    typical = float(m.get('typical') or 0)
+    spent = float(m.get('spent') or 0)
+    if typical > 0 and spent >= typical * (1 + MONEY_OVER):
+        over = round((spent / typical - 1) * 100)
+        cut = f" by day {m['day']}" if m.get('partial') else ''
+        moved: list[dict[str, Any]] = items(m.get('grew'))
+        grew = '\n'.join(f"- {g['category']}: {_kc(g['now'])} against {_kc(g['before'])} the month before"
+                         for g in moved) or '- (no category grew against the month before)'
+        out.append(_move('grew-' + slug(m.get('month')), f"Find what grew in {m['label']}",
+                         f'{over} % over a usual month{cut}', f"""
+## Goal
+He knows in two lines why {m['label']} cost {_kc(spent)}{cut}, {over} % over a usual month ({_kc(typical)}):
+which payments made the difference, and whether any of them repeats.
+
+## Steps
+1. Read the month on the Money page (/budget?month={m['month']}) and its transactions in budget's data (the
+   categories below grew most against the month before, cut at the same day).
+2. Name the few payments that make the gap: one-off (a trip, a repair) or new and recurring (a subscription,
+   a price rise). A payment sitting in the wrong category is a rule fix in src/lib/categorize.ts, as a PR.
+3. Finish with `tasks done` and the answer in the message: the payments, their amounts, one-off or recurring.
+   Never move money, cancel or contact anyone: that is his call.
+
+## What grew
+{grew}
+""", icon='chart', title=f"Find what grew in {m['label']} on Money"))
+    return out[:MAX]
+
+
 SOURCES: dict[str, tuple[str, Callable[[Any, float], list[Move]]]] = {
     'tasks': ('tasks', tasks_moves),
     'decisions': ('questions', decisions_moves),
@@ -218,6 +304,7 @@ SOURCES: dict[str, tuple[str, Callable[[Any, float], list[Move]]]] = {
     'ai': ('aijobs', ai_moves),
     'knowledge': ('knowledge', knowledge_moves),
     'labs': ('labs', labs_moves),
+    'money': ('money', money_moves),
 }
 
 
@@ -225,7 +312,7 @@ class Moves:
     def __init__(self, tasks: Any, live: Callable[[], dict[str, Any]] | None = None, **services: Any):
         self.tasks = tasks
         self.live = live  # () -> the live sessions view, to show the agent working a move
-        self.services = services  # questions, machines, aijobs, knowledge, labs: whatever this box has
+        self.services = services  # questions, machines, aijobs, knowledge, labs, money: whatever this box has
         self.lock = threading.Lock()  # two taps (two tabs) never file the same move twice
 
     def offered(self, page: str, now: float | None = None) -> list[Move]:
@@ -310,6 +397,6 @@ class Moves:
             if note:
                 body += f'\n\n## His note (from the {page} page)\n{note}'
             body += f'\n\n{MARK} {page}/{mid}\n'
-            fields = {'title': mv['title'], 'body': body, 'project': PROJECT, 'tags': ['claude'],
+            fields = {'title': mv['title'], 'body': body, 'project': PROJECTS.get(page, PROJECT), 'tags': ['claude'],
                       'status': 'todo', 'priority': 2}
             return self.tasks.create(fields, author) if author else self.tasks.create(fields)

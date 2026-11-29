@@ -9,7 +9,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-from moves import MARK, Moves, machine_problem  # noqa: E402
+from moves import MARK, Money, Moves, machine_problem  # noqa: E402
 from questions import Questions  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
@@ -46,6 +46,17 @@ class FakeLabs:
     def views(self):
         return [{'key': 'spend-week', 'title': 'Spend this week', 'asks': 5, 'questions': ['what did I spend?']},
                 {'key': 'once', 'title': 'Once', 'asks': 1, 'questions': []}]
+
+
+def money_facts(spent=16000.0, typical=10000.0, unsorted=None):
+    """Budget's GET /budget/api/next, in its shape (budget's src/lib/next.ts); merchants made up."""
+    top = unsorted if unsorted is not None else [
+        {'merchant': 'XYZ S.R.O.', 'spent': 900, 'count': 2, 'guess': 'Shopping'},
+        {'merchant': 'KIOSK 12', 'spent': 100, 'count': 1, 'guess': None}]
+    return {'through': '2026-08-22',
+            'unsorted': {'merchants': len(top), 'spent': sum(u['spent'] for u in top), 'top': top},
+            'month': {'month': '2026-08', 'label': 'August 2026', 'partial': True, 'day': 22, 'spent': spent,
+                      'typical': typical, 'grew': [{'category': 'Eating out', 'now': 8000, 'before': 2000, 'delta': 6000}]}}
 
 
 FAIL = '🔴 devbox: nightly-sync keeps failing\n👉 reply here: fix nightly-sync on devbox'
@@ -146,6 +157,38 @@ class MovesTest(unittest.TestCase):
         self.tasks.create({'title': 'y', 'body': 'Outreach lead: gyms / Fit Life\nOutreach move: draft\n', 'status': 'doing'})
         self.assertEqual(self.moves.agents('machines'), {})
         self.assertEqual(list(self.moves.agents('tasks')), ['hand-high'])
+
+    def test_money_offers_sorting_and_what_grew_from_budgets_facts(self):
+        facts = money_facts()
+        moves = Moves(self.tasks, money=Money(lambda: facts))
+        got = [(m['id'], m['label'], m['why']) for m in moves.view('money')['moves']]
+        self.assertEqual(got, [('sort-other', 'Sort 1 merchant out of Other', '900 Kč this year with no category'),
+                               ('grew-2026-08', 'Find what grew in August 2026', '60 % over a usual month by day 22')])
+        brief = moves.offered('money')[0]['brief']
+        self.assertIn('XYZ S.R.O.: 900 Kč in 2 payments (best guess: Shopping)', brief)
+        self.assertNotIn('KIOSK', brief)  # under the threshold: not worth naming
+        self.assertIn('Eating out: 8 000 Kč against 2 000 Kč', moves.offered('money')[1]['brief'])
+        # a tap is budget's work, not Beacon's
+        t = moves.hand('money', 'sort-other', note='Rohlik is groceries', author='owner')
+        self.assertEqual((t['project'], t['tags'], t['title']), ('budget', ['claude'], 'Sort 1 merchant out of Other on Money'))
+        self.assertTrue(t['body'].rstrip().endswith(f'{MARK} money/sort-other'))
+        self.assertEqual(moves.view('money')['moves'][0]['agent']['task'], t['id'])
+
+    def test_money_offers_nothing_when_nothing_is_implied_or_budget_is_down(self):
+        calm = Moves(self.tasks, money=Money(lambda: money_facts(spent=11000, unsorted=[])))
+        self.assertEqual(calm.view('money')['moves'], [])  # 10 % over a usual month, nothing in Other
+        self.assertEqual(Moves(self.tasks, money=Money(lambda: {'through': None, 'unsorted': {'top': []},
+                                                                 'month': None})).view('money')['moves'], [])
+        calls = []
+
+        def down():
+            calls.append(1)
+            raise OSError('budget is not answering')
+        money = Money(down)
+        self.assertEqual(Moves(self.tasks, money=money).view('money')['moves'], [])
+        self.assertEqual(Moves(self.tasks, money=money).view('money')['moves'], [])
+        self.assertEqual(len(calls), 1)  # the next polls do not wait on a box that is down
+        self.assertEqual(Moves(self.tasks).view('money')['moves'], [])  # no budget on this box
 
     def test_machine_problem_words(self):
         self.assertEqual(machine_problem('job:devbox:x', FAIL), ('Fix nightly-sync on devbox', 'nightly-sync keeps failing'))

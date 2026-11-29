@@ -39,7 +39,7 @@ from labs import Labs
 from logins import Logins
 from machines import Machines
 from machines import telegram as machines_telegram
-from moves import Moves
+from moves import Money, Moves
 from names import Names
 from narrate import Narrator
 from outcomes import Outcomes
@@ -1297,6 +1297,13 @@ def start_background():
     threading.Thread(target=warm, daemon=True).start()
 
 
+def money_facts():
+    """Budget's facts behind the Money page's next moves (task 2082), from the box it runs on: a minute old at most,
+    so the row's poll from every open tab costs budget one read a minute."""
+    base = apps.PREFIXES['/budget']
+    return CACHE.get(('money-next', base), lambda: apps.fetch_json(base, '/budget/api/next', timeout=5), fresh=60, stale=300)
+
+
 def main():
     # One line per record on stdout: journald keeps the time, so the format doesn't.
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format='%(levelname)s %(name)s: %(message)s')
@@ -1333,6 +1340,7 @@ def main():
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
+    sources['money'] = Money(money_facts)  # the Money page (/budget) states its facts; the hub picks its moves
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
     Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
