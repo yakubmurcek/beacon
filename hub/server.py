@@ -666,7 +666,8 @@ class Handler(BaseHTTPRequestHandler):
         or task under his name answers that task's open cards and counts as his OK, so an agent's token never
         may (the Telegram bridge that once did is gone; task 1963, 2026-11-24)."""
         author = (str(body.get('author') or '').strip() or (OWNER_ID if who == 'owner' else 'agent'))[:80]
-        if who != 'owner' and author.casefold() == OWNER_ID.casefold():
+        claimed = (author, str(body.get('asked_by') or '').strip())  # a card's asker is a signature too
+        if who != 'owner' and OWNER_ID.casefold() in (n.casefold() for n in claimed):
             self.send_json(403, {'error': 'forbidden: only his own device signs as him'})
             return None
         return author

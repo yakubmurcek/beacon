@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'scripts')]
 
 from store import Store  # noqa: E402
-from tasks import OWNER_ID, Tasks, split_paste  # noqa: E402
+from tasks import Tasks, split_paste  # noqa: E402
 from questions import Questions  # noqa: E402
 
 DAY = 86400
@@ -222,6 +222,7 @@ class TasksServerTest(LiveHub, unittest.TestCase):
 
     def test_only_his_own_device_signs_as_him(self):
         """A note or task under his name answers its task's open cards: an agent's token never signs with it."""
+        OWNER_ID = sys.modules['settings'].OWNER_ID  # loaded by the hub modules above, from config.example.json
         tok = {'Authorization': 'Bearer tok'}
         dt = '## Goal\nx\n## Done-test\ny\n## Steps\n1. z'
         _, t = self.call('/api/tasks', {'title': 'mine'}, self.me())
@@ -230,6 +231,7 @@ class TasksServerTest(LiveHub, unittest.TestCase):
             self.assertEqual(self.call(notes, {'text': 'merge', 'author': owner}, tok)[0], 403)
             self.assertEqual(self.call('/api/tasks', {'title': 'Ship it', 'body': dt, 'author': owner}, tok)[0], 403)
             self.assertEqual(self.call('/api/questions', dict(ask, author=owner), tok)[0], 403)
+            self.assertEqual(self.call('/api/questions', dict(ask, asked_by=owner), tok)[0], 403)
         for blank in ('', '  ', None):  # no name given: an agent's write is the agent's, never his
             self.assertEqual(self.call(notes, {'text': 'blank', 'author': blank}, tok)[0], 201)
         self.assertEqual(self.call(notes, {'text': 'started', 'author': 'Claude Code ab'}, tok)[0], 201)
