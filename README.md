@@ -678,11 +678,13 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   deck. A session in a folder outside git (an Unreal game) files under that folder's name, like the usage
   collector names it.
 - **Relevance check** (`client/cards-check`, task 1989): twice a day Sonnet (at most 4 calls a run) reads every
-  open card older than an hour next to its task's latest notes, newer cards on that task and the machines' live
-  state, and withdraws the moot ones (what it asked already happened, can no longer matter, or the machine is fine
+  open card older than an hour (10 to 20 cards a call; past 20 a call the newest wait for the next run) next to
+  its task's latest notes, newer cards on that task (answered or withdrawn too) and the machines' live state,
+  and withdraws the moot ones (what it asked already happened, can no longer matter, or the machine is fine
   again) with the reason on the card and its task; age alone never counts. Age is only the fallback: a card nobody
-  answered in 7 days leaves the deck. The morning run (`--tasks`) also reads to-do tasks untouched for a week and
-  files one "Park N old tasks?" card; nothing is parked before his yes, and a task proposed once waits a month.
+  answered in 7 days leaves the deck. With `--tasks` (both timer runs; that pass keeps one of the 4 calls) it
+  also reads to-do tasks untouched for a week and files one "Park N old tasks?" card; nothing is parked before
+  his yes, and a task proposed once waits a month.
 - **Card rules** (`hub/cardrules.py`): the owner's rules about cards (a file outside the repo, settings
   `paths.card_rules`, `- ` lines under `## Rules`) plus one rule per 👎: Haiku reads the flagged card once (with
   his words, or after a few minutes without them) and either names the rule it already broke (a repeat) or
@@ -850,7 +852,8 @@ on `/machines` as a problem and one Telegram line, instead of being found by luc
 - The collector reports local facts only (HEAD, commit time, branch, dirtiness; file sha256), every 10 minutes, from
   the list at `GET /api/freshness?machine=<name>`. It makes no network call for the facts themselves, so a box whose
   login broke still reports.
-- The hub compares on its own GitHub login. A copy lacking a change older than its grace is a problem; a clean
+- The hub compares on its own GitHub login. A copy lacking a change older than its grace is a problem (a file of the
+  hub's own checkout is dated from the first change it lacks, so a source that keeps changing can't hide it); a clean
   checkout is pulled by its collector first (`pull` in that answer), so an alarm means the self-fix failed.
 - No list needed: a machine whose session cards all came from the nightly backstop (dead hooks), a collector that
   stopped updating, and a source the hub itself can't read are problems too.

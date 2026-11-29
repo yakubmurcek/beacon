@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'hub'))
@@ -61,9 +62,22 @@ Evidence is one short line (max 200 chars), in English, quoting only what you ve
 it is, task # + its note). Read and search only; edit nothing."""
 
 
-def get(path):
-    with urllib.request.urlopen(URL + path, timeout=30) as r:
-        d = json.load(r)
+def get(path, wait=300, pause=15):
+    """GET a hub path. The run that catches up after a boot starts before the tailnet resolves names
+    (2026-11-28 09:32: 'Temporary failure in name resolution'), so an unreachable hub is retried for
+    `wait` seconds; an HTTP error answer is real and raises at once."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with urllib.request.urlopen(URL + path, timeout=30) as r:
+                d = json.load(r)
+            break
+        except urllib.error.HTTPError:
+            raise
+        except OSError:  # URLError (no name, refused) and timeouts
+            if time.monotonic() + pause > deadline:
+                raise
+            time.sleep(pause)
     return d.get('tasks', d) if isinstance(d, dict) else d
 
 

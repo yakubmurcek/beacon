@@ -49,5 +49,41 @@ class ClosedLineTest(unittest.TestCase):
                 self.assertLessEqual(len(head), 70)
 
 
+class GetTest(unittest.TestCase):
+    """The hub read waits out a network that is not up yet (the catch-up run right after a boot)."""
+
+    def setUp(self):
+        self.real = sweep.urllib.request.urlopen
+        self.addCleanup(setattr, sweep.urllib.request, 'urlopen', self.real)
+
+    def fake(self, failures):
+        import io
+        calls = []
+
+        def urlopen(url, timeout=None):
+            calls.append(url)
+            if len(calls) <= len(failures):
+                raise failures[len(calls) - 1]
+            return io.BytesIO(b'{"tasks": [{"id": 1}]}')
+        sweep.urllib.request.urlopen = urlopen
+        return calls
+
+    def test_name_resolution_failure_is_retried(self):
+        calls = self.fake([sweep.urllib.error.URLError('Temporary failure in name resolution')] * 2)
+        self.assertEqual(sweep.get('/api/tasks', wait=1, pause=0), [{'id': 1}])
+        self.assertEqual(len(calls), 3)
+
+    def test_gives_up_after_the_wait(self):
+        self.fake([sweep.urllib.error.URLError('down')] * 1000)
+        with self.assertRaises(sweep.urllib.error.URLError):
+            sweep.get('/api/tasks', wait=0, pause=0.01)
+
+    def test_http_error_raises_at_once(self):
+        calls = self.fake([sweep.urllib.error.HTTPError('u', 500, 'boom', {}, None)])
+        with self.assertRaises(sweep.urllib.error.HTTPError):
+            sweep.get('/api/tasks', wait=60, pause=0)
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
