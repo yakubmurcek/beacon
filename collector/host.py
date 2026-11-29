@@ -687,7 +687,7 @@ def report(cache_path, now=None, hub=None, machine=None):
     """This machine for the hub: stats every call, jobs and versions from a cache refreshed on its own clock."""
     now = now or time.time()
     try:
-        with open(cache_path) as f:  # NOSONAR(pythonsecurity:S8707): beside the operator's own --state file
+        with open(cache_path) as f:  # NOSONAR(S8707): beside the operator's own --state file
             cache = json.load(f)
     except (OSError, ValueError):
         cache = {}
@@ -713,9 +713,9 @@ def report(cache_path, now=None, hub=None, machine=None):
         log.warning('serve: %s: %s', type(e).__name__, e)
     try:
         tmp = cache_path + '.tmp'
-        with open(tmp, 'w') as f:  # NOSONAR(pythonsecurity:S8707): beside the operator's own --state file
+        with open(tmp, 'w') as f:  # NOSONAR(S8707): beside the operator's own --state file
             json.dump(cache, f)
-        os.replace(tmp, cache_path)  # NOSONAR(pythonsecurity:S8707): beside the operator's own --state file
+        os.replace(tmp, cache_path)  # NOSONAR(S8707): beside the operator's own --state file
     except OSError:
         pass
     return out
