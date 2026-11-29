@@ -51,6 +51,8 @@ if os.environ.get('STUB_WRITES'):  # a Studio write the gate logged during the r
 if mode == 'hang':
     import time
     time.sleep(30)
+if os.environ.get('STUB_WARN'):  # the CLI's own warning on stderr (MCP servers blocked by policy, …)
+    print(os.environ['STUB_WARN'], file=sys.stderr)
 if mode == 'crash':
     sys.exit(3)
 if os.environ.get('STUB_NOTE'):
@@ -104,7 +106,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'TASKS_URL', 'TASKS_TOKEN', 'CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASK_AGENT_CLAUDE', 'TASK_AGENT_TELL',
             'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN',
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
-            'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
+            'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_WARN', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
             'STUB_LESSON')}
         os.environ.update(TASKS_URL=self.base, BEACON_AGENT_VIEW='0', TASKS_TOKEN='tok', GH_TOKEN='x', TASK_AGENT_CLAUDE=stub,
@@ -583,6 +585,39 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.tasks.get(t['id'])
         self.assertEqual((t['status'], t['tags']), ('todo', []))
         self.assertIn('without a PR, a question or closing the task', t['comments'][-1]['text'])
+
+    def test_a_harness_warning_is_never_the_reason_on_his_phone(self):
+        t = self.hand('Fix login', 'crash')
+        os.environ['STUB_WARN'] = ('Warning: claude.ai MCP servers blocked by enterprise policy: claude.ai Figma, '
+                                   'claude.ai PostHog')
+        self.assertEqual(self.agent.main([]), 1)
+        told = open(self.told).read()
+        self.assertNotIn('Warning', told)
+        self.assertIn('The agent stopped short: its run ended on an error (the details are on the task).', told)
+
+    def test_a_plain_reason_reaches_him_as_is_and_a_raw_one_as_a_sentence(self):
+        pw = self.agent.plain_why
+        self.assertEqual(pw('stopped after 80 min (unsaved work left in atlas:/root/agent-work/task-1-2)'),
+                         'stopped after 80 min (its unsaved work is kept on atlas)')
+        self.assertEqual(pw('it ended without a note on the task'), 'it ended without a note on the task')
+        self.assertEqual(pw("the run broke off (KeyError: 'x')"), 'its run ended on an error (the details are on the task)')
+        self.assertEqual(pw('could not set up its repo: fatal: …'), 'it could not set up its repo (the details are on the task)')
+
+    def test_a_pr_with_no_phone_line_still_reads_as_a_sentence(self):
+        t = self.hand('Fix login', 'pr')
+        real = self.agent.run_claude
+        self.agent.run_claude = lambda *a: ({**real(*a)[0], 'result': '✅ All done.'}, None)
+        self.assertEqual(self.agent.main([]), 0)
+        told = open(self.told).read()
+        self.assertNotIn('see the task', told)
+        self.assertIn('A PR is ready; what it does is on the task.\nMerge it, or tell me what to change.', told)
+
+    def test_the_title_on_line_one_is_cut_at_a_word(self):
+        title = 'Restore drill: the vault backup is restored on a spare disk and tested restored files'
+        self.agent.tell({'id': 567, 'title': title}, 'news')
+        head = self.messages()[-1].split('\n', 1)[0]
+        self.assertTrue(head.endswith('… (#567)'), head)
+        self.assertTrue(title.startswith(head[2:-len('… (#567)')] + ' '), head)
 
     def pr_task(self, *notes, status='doing'):
         t = self.tasks.create({'title': 'Fix login', 'tags': ['claude'], 'status': status})

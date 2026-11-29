@@ -206,10 +206,23 @@ class Pings(unittest.TestCase):
 
     def test_each_ping_starts_with_its_game_so_beacon_keeps_them_apart(self):
         topic = importlib.import_module('notify').topic
-        for a, b in (('A Game', 'B Game'), ('Hades', 'Hades!'), ('The Long Name Of A', 'The Long Name Of B')):
+        for a, b in (('A Game', 'B Game'), ('Hades', 'Hades!'), ('The Long Name A', 'The Long Name B')):
             texts = [sh.ping_text({'name': n, 'ccu': 1, 'age_days': 1, 'roblox': None, 'url': 'u'}) for n in (a, b)]
             with self.subTest(a=a, b=b):
                 self.assertNotEqual(topic(texts[0]), topic(texts[1]))
+
+    def test_the_headline_starts_with_the_emoji_and_fits_a_lock_screen(self):
+        name = 'Probably Stolen - Cyberpunk Shopkeeper Sim Deluxe Edition With Every Expansion Pack'
+        text = sh.ping_text({'name': name, 'ccu': 47042, 'age_days': 5, 'roblox': None, 'url': 'u'})
+        head, rest = text.split('\n', 1)
+        self.assertTrue(head.startswith('🎮 Probably Stolen'), head)
+        self.assertLessEqual(len(head), 70)
+        self.assertTrue(head.endswith('…: new Steam hit'), head)
+        cut = head[2:head.index('…')]
+        self.assertEqual((name[:len(cut)], name[len(cut)]), (cut, ' '), 'cut at a word, not mid-word')
+        self.assertIn('47,042 playing', rest)
+        short = sh.ping_text({'name': 'Reshine', 'ccu': 1, 'age_days': 1, 'roblox': None, 'url': 'u'})
+        self.assertEqual(short.split('\n', 1)[0], '🎮 Reshine: new Steam hit')
 
     def test_the_ping_names_the_closest_roblox_game_and_says_check(self):
         text = sh.ping_text({'name': 'No Asteroids', 'ccu': 17577, 'age_days': 4, 'url': 'u',

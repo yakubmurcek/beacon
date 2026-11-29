@@ -341,16 +341,25 @@ def game(r: J, d: J, today: datetime.date, look: Callable[[str, list[str]], list
             'open': indie(d) and not again and not bad and checked and not served(found or [])}
 
 
+TITLE_CHARS = 70  # line 1 is the notice's headline: what a lock screen shows
+
+
 def ping_text(g: J) -> str:
+    """Line 1, the headline: 🎮, the game, "new Steam hit" in at most TITLE_CHARS; line 2 the numbers and the link."""
     rb: J | None = g['roblox']
     if rb:
         visits = f", {int(rb['visits']):,} visits" if rb.get('visits') else ''
-        near = f"biggest similar Roblox game: {rb['name']} ({rb['playing']:,} playing{visits})"
+        near = f"no big Roblox copy; the biggest similar Roblox game: {rb['name']} ({rb['playing']:,} playing{visits})"
     else:
         near = 'no similar Roblox game found'
-    # The name leads, with no emoji before it: Beacon folds notices whose first five words match into one
-    # (hub/notify.py topic()), so only two games sharing their first five words would fold (--from carries the 🎮).
-    return (f"{g['name']}: new Steam hit, no big Roblox copy found. {g['ccu']:,} playing, out {g['age_days']} days; "
+    # The name comes right after the emoji: Beacon folds notices whose first five words match into one
+    # (hub/notify.py topic()), so only two games sharing their first four words would fold.
+    tail = ': new Steam hit'
+    name = ' '.join(str(g['name']).split())
+    room = TITLE_CHARS - len('🎮 ') - len(tail)
+    if len(name) > room:
+        name = (name[:room - 1].rsplit(' ', 1)[0] if ' ' in name[:room - 1] else name[:room - 1]).rstrip(' -:,;') + '…'
+    return (f"🎮 {name}{tail}\n{g['ccu']:,} playing, out {g['age_days']} days; "
             f"{near}. Check before building. {g['url']}")
 
 

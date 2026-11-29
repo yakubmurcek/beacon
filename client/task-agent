@@ -898,7 +898,7 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
                 out = None
             spend(task['id'], 'fixer', sid, run_cost(out, home, sid), (time.time() - began) / 60)
     if not isinstance(out, dict):
-        return None, (r.stderr or r.stdout or f'exit {r.returncode}').strip()[-400:]
+        return None, (not_warnings(r.stderr) or r.stdout or f'exit {r.returncode}').strip()[-400:]
     if out.get('is_error') or r.returncode != 0:
         return None, str(out.get('result') or f'exit {r.returncode}').strip()[-400:]
     return out, None
@@ -912,6 +912,12 @@ ENDING = ('✅', '⏳', '*', '- ', '• ', '|', '#', '🚧', '🔀', '🚀', '�
 def last_line(text):
     lines = [x.strip() for x in (text or '').strip().splitlines() if x.strip() and not x.strip().startswith(ENDING)]
     return lines[-1][:300] if lines else ''
+
+
+def not_warnings(text):
+    """stderr without the CLI's own `Warning:` lines (2026-11-28: "Warning: claude.ai MCP servers blocked by
+    enterprise policy: …" went to his phone 13 times as the reason a run stopped)."""
+    return '\n'.join(x for x in (text or '').splitlines() if not re.match(r'\s*warning\b', x, re.I)).strip()
 
 
 def phone(out):
@@ -1135,7 +1141,7 @@ def report(task, run, conf):
     """Tell him how it ended: a question first, a PR to merge, or quiet news."""
     sender = (conf or {}).get('from', '')
     after, check = run['after'], run['check']
-    words = phone(run['out']) or f"{after['status']}: see the task"
+    words = phone(run['out']) or no_words(run)
     changed = f"\n🛠️ Změny v testovací kopii: {writes_line(run['writes'])}." if conf else ''
     pics = photos(run['proof'])
     if check:
@@ -1166,6 +1172,15 @@ def report(task, run, conf):
         tell(task, short(words, TELL_CHARS, CZ_MORE) + changed, sender=sender, photos=pics, limit=None, quiet=True)
     else:
         tell(task, words, sender=sender, photos=photos(run['proof']), quiet=True)
+
+
+def no_words(run):
+    """His line when the run left no phone line of its own: what the task shows, in a plain sentence."""
+    if run.get('opened'):
+        return 'A PR is ready; what it does is on the task.'
+    if run['after']['status'] == 'done':
+        return 'Done; the result is on the task.'
+    return 'The agent finished; what it did is on the task.'
 
 
 def collect_shots(conf, proof, since, src_key='proof_from'):
@@ -1608,6 +1623,20 @@ def photos(proof):
             for k, cz in (('before', 'před'), ('after', 'po')) if k in found]
 
 
+PLAIN_WHY = re.compile(r'(it ended without|stopped after \d+ min|stalled: |could not start)')
+
+
+def plain_why(why):
+    """The reason for his phone: one of the agent's own plain reasons as is; a raw error (the CLI's stderr, an
+    exception) becomes a plain sentence, the raw text stays in the task note."""
+    why = re.sub(r'unsaved work left in ([^:\s]+):[^\s)]+', r'its unsaved work is kept on \1', not_warnings(why))
+    if PLAIN_WHY.match(why):
+        return why
+    if why.startswith('could not set up its repo'):
+        return 'it could not set up its repo (the details are on the task)'
+    return 'its run ended on an error (the details are on the task)'
+
+
 def give_back(task, why, words='', conf=None, since=None, cz=None):
     tid = task['id']
     tags = [t for t in task['tags'] if t != TAG]
@@ -1615,7 +1644,7 @@ def give_back(task, why, words='', conf=None, since=None, cz=None):
     if not conf:
         note(tid, f'⚠️ The agent stopped without finishing: {why}.' + (f'\n\nIts last words: {words}' if words else '')
              + '\n\nBack with you: a reply with more detail hands it back to the agent.')
-        tell(task, f'The agent stopped short: {why}.', 'Tell me a little more and it tries again, or say mine.')
+        tell(task, f'The agent stopped short: {plain_why(why)}.', 'Tell me a little more and it tries again, or say mine.')
         return 1
     # A repo's own run: in Czech, with what it changed in Studio before it stopped, so nothing is silent.
     with contextlib.suppress(Exception):
@@ -1645,7 +1674,7 @@ def tell(task, text, hint='', icon='🤖', sender='', photos=(), limit=TELL_CHAR
     # message's end: Hermes quotes only the first 500 chars of a replied-to message. 2026-11-22.
     if sender and icon == '🤖':
         icon = sender.split(' ', 1)[0]
-    msg = f"{icon} {task['title'][:60]} (#{task['id']})\n{text}" + (f'\n{hint}' if hint else '')
+    msg = f"{icon} {short(task['title'], 60, '…')} (#{task['id']})\n{text}" + (f'\n{hint}' if hint else '')
     head = ['--from', sender] if sender else []
     sends = []
     for i, pic in enumerate(photos):

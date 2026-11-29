@@ -270,10 +270,18 @@ def main():
         print(f'closed {n}, parked {len(park)}')
         if a.days and n:  # one line to him per night that closed something, so a wrong close gets seen
             subprocess.run(['telegram-alarm', '--from', '🧹 Tasks',
-                            f'{n} úkolů zavřeno jako hotové podle důkazů (poznámka auto-triage). Špatně? tasks todo ID.'],
+                            closed_line(n)],
                            capture_output=True)
     if FAILED and not decisions:
         sys.exit(f'tasks-sweep: every model call failed ({len(FAILED)}): is the Claude login alive?')
+
+
+def closed_line(n):
+    """His one line for a night that closed something: emoji first, plain Czech, no command to type."""
+    word = '1 úkol zavřen jako hotový' if n == 1 else f'{n} úkoly zavřeny jako hotové' if 2 <= n <= 4 \
+        else f'{n} úkolů zavřeno jako hotové'
+    return (f'🧹 {word} podle důkazů\n'
+            'Špatně? Otevři ho v Beaconu a dej Znovu otevřít; důvod je v poznámce auto-triage.')
 
 
 if __name__ == '__main__':
