@@ -771,7 +771,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         log = open(self.gh_log).read()
         self.assertIn('pr merge https://github.com/o/r/pull/7 --squash --delete-branch', log)
         t = self.tasks.get(tid)
-        self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'decisions'))
+        self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'decisions-reply'))
 
     def test_merge_waits_for_green_checks(self):
         tid = self.with_pr()
@@ -851,7 +851,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main(['reply', str(t['id']), 'yearly,', 'and', 'no', 'trial'])
         t = self.tasks.get(t['id'])
         last = t['comments'][-1]
-        self.assertEqual((last['text'], last['author']), ('yearly, and no trial', 'decisions'))
+        self.assertEqual((last['text'], last['author']), ('yearly, and no trial', 'decisions-reply'))
         self.assertEqual([x['id'] for x in self.agent.queue()], [t['id']])
 
 
@@ -870,7 +870,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.agent.main(['reply', str(t['id']), 'yearly'])
         notes = self.tasks.get(t['id'])['comments']
-        self.assertEqual([c['author'] for c in notes if c['text'] == 'yearly'], ['decisions'])
+        self.assertEqual([c['author'] for c in notes if c['text'] == 'yearly'], ['decisions-reply'])
         self.assertNotIn(A.OWNER, [c['author'] for c in notes])
         self.assertEqual(A.attempts([*notes, {'author': A.ME, 'text': A.PICKUP}]), 1)  # counted from his word on
 
@@ -880,7 +880,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main(['reply', str(t['id']), 'drop'])
         t = self.tasks.get(t['id'])
         self.assertEqual((t['status'], t['comments'][-1]['author'], t['comments'][-1]['text'][:10]),
-                         ('dropped', 'decisions', '🗑️ Dropped'))
+                         ('dropped', 'decisions-reply', '🗑️ Dropped'))
 
     def test_long_words_are_cut_for_the_phone(self):
         long = 'because ' * 60

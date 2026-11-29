@@ -97,8 +97,8 @@ ME = 'task-agent'
 PREFLIGHT_WAIT = int(os.environ.get('TASK_AGENT_PREFLIGHT_WAIT', str(15 * 60)))
 OWNER, OWNER_NAME = settings.OWNER_ID, settings.OWNER_NAME  # his notes carry OWNER as their author
 # His answers from the Decisions page, applied here (`reply`): the hub refuses an agent signing as OWNER, so they carry
-# the page's own author, and every "his word" check reads both.
-RELAY = 'decisions'
+# a name of their own, and every "his word" check reads both.
+RELAY = 'decisions-reply'  # its own name: the hub's 'decisions' notes (🧹 stale, 👎, ✅ He decided) are not his word
 HIS = (OWNER, RELAY)
 AGENT = settings.CONFIG['agent']
 PROJECTS = os.environ.get('TASK_AGENT_PROJECTS', settings.p('projects'))
