@@ -11,6 +11,7 @@ The browser is Google Chrome when the box has it ($CHROME overrides), else Playw
 """
 import contextlib
 import http.client
+import json
 import os
 import shutil
 import socket
@@ -27,6 +28,24 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         return s.getsockname()[1]
+
+
+# Made-up leads for Outreach, written where its brain checkout would be (hub/outreach.py OUTREACH_BRAIN), so the page
+# never draws the box's real lists. One sits in a state outside the page's known list: its chip must still be counted.
+LEADS = [
+    {'name': 'Bakery Example', 'project': 'business', 'town': 'Brno', 'status': 'sent', 'touched': '2026-11-19'},
+    {'name': 'Gym Example', 'project': 'business', 'town': 'Praha', 'status': 'not contacted'},
+    {'name': 'Cafe Example', 'project': 'business', 'town': 'Ostrava', 'status': 'replied'},
+    {'name': 'Garage Example', 'project': 'business', 'town': 'Plzeň', 'status': 'waiting'},
+]
+
+
+def seed_brain(brain: str, leads: bool) -> None:
+    out = os.path.join(brain, 'knowledge', 'reference', 'outreach')
+    os.makedirs(out)
+    if leads:
+        with open(os.path.join(out, 'leads.json'), 'w', encoding='utf-8') as f:
+            json.dump({'leads': LEADS}, f)
 
 
 def wait_up(port: int, proc: subprocess.Popen[bytes], seconds: float = 20) -> None:
@@ -57,7 +76,9 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
     hub = f'http://127.0.0.1:{port}'
     tmp = tempfile.mkdtemp(prefix='beacon-layout-')
     env = {**os.environ, 'BEACON_CONFIG': os.path.join(root, 'config.example.json'), 'USAGE_PORT': str(port),
-           'USAGE_DB': os.path.join(tmp, 'usage.db'), 'TASKS_TOKEN': 'layout-check', 'HUB': hub}
+           'USAGE_DB': os.path.join(tmp, 'usage.db'), 'TASKS_TOKEN': 'layout-check', 'HUB': hub,
+           'OUTREACH_BRAIN': os.path.join(tmp, 'brain'), 'OUTREACH_PROJECTS': os.path.join(tmp, 'projects')}
+    seed_brain(env['OUTREACH_BRAIN'], leads=seed is not None)
     for k in ('TASKS_OWNER', 'USAGE_TOKEN', 'HUB_ALARMS', 'VAPID_PRIVATE_KEY'):
         env.pop(k, None)
     chrome = shutil.which('google-chrome')

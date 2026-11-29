@@ -53,8 +53,15 @@
   }
   // has: the layout check asks whether the word list knows a line
   // (in a run of parts, every part with words in it must be known: one swapped part does not cover the others)
-  const has = (text) => exact.has(text) || match(text, text.includes(' · ')) !== null
-    || (text.includes(' · ') && text.split(' · ').every((x) => !/[A-Za-z]{3}/.test(x) || has(x)));
+  // (and like tr: when no part is known on its own, a one-part pattern may still take the whole run)
+  const has = (text) => {
+    const run = text.includes(' · ');
+    if (exact.has(text) || match(text, run) !== null) return true;
+    if (!run) return false;
+    const parts = text.split(' · ');
+    if (parts.every((x) => !/[A-Za-z]{3}/.test(x) || has(x))) return true;
+    return parts.every((x) => (tr(x) ?? x) === x) && match(text, false) !== null;
+  };
   window.hubT = Object.assign((text) => tr(text) ?? text, { has });
 
   const SKIP = 'script,style,textarea,input,code,pre,[contenteditable],[translate="no"]';
