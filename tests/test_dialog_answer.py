@@ -236,7 +236,7 @@ class TapAfterWebTest(unittest.TestCase):
         self.assertIn('task #8', said['additionalContext'])
         self.assertNotIn('differs', said['additionalContext'])
         self.assertEqual(self.posts, [])
-        self.assertEqual(self.cli._told('sx')[1], {5})  # his next prompt there does not repeat it
+        self.assertEqual(self.cli._told('sx'), {5})  # his next prompt there does not repeat it
 
     def test_a_different_tap_after_the_copy_started_is_asked_not_acted_on(self):
         self.card.update(applied_at=time.time(), taken_by='answer-dispatcher')
