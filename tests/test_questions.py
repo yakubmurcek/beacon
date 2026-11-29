@@ -43,6 +43,26 @@ class QuestionsStoreTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.qs.create({'question': 'Q?', 'steps': bad})
 
+    def test_a_draft_comes_back_as_he_left_it(self):
+        # task 1904: the card's text box; only a real edit is kept, whitespace alone is no edit
+        t = self.tasks.create({'title': 'Send the Acme application'})
+        q = self.qs.create({'question': 'Send it?', 'options': ['Send', 'Skip'], 'task_id': t['id'], 'draft': 'Hi,\nJakub\n'})
+        self.assertEqual((q['draft'], q['draft_final']), ('Hi,\nJakub', None))
+        a = self.qs.answer(q['id'], {'answer': 'Send', 'draft': 'Hi,\nJakub'})
+        self.assertIsNone(a['draft_final'])
+        self.qs.reopen(q['id'])
+        a = self.qs.answer(q['id'], {'answer': 'Send', 'draft': 'Hello there,\nJakub'})
+        self.assertEqual(a['draft_final'], 'Hello there,\nJakub')
+        self.qs.reopen(q['id'])
+        with self.assertRaises(ValueError):  # he cleared the box: no text to send
+            self.qs.answer(q['id'], {'answer': 'Send', 'draft': '  \n'})
+        a = self.qs.answer(q['id'], {'answer': 'Send'})  # a relay sends no box: his edit before the undo stands
+        self.assertEqual(a['draft_final'], 'Hello there,\nJakub')
+        plain = self.qs.create({'question': 'Ship it?', 'options': ['Yes']})
+        self.assertIsNone(self.qs.answer(plain['id'], {'answer': 'Yes', 'draft': 'stray'})['draft_final'])  # no draft asked
+        with self.assertRaises(ValueError):
+            self.qs.create({'question': 'Send it?', 'options': ['Send'], 'draft': 'x' * 20001})
+
     def test_the_first_option_is_the_agents_default(self):
         q = self.qs.create({'question': 'Squash or merge?', 'options': ['Squash', {'label': 'Merge', 'detail': 'keeps history'}],
                             'kind': 'Merge Style', 'project': 'budget'})
@@ -384,6 +404,16 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         finally:
             sys.stdin = saved
         return out.getvalue()
+
+    def test_ask_with_a_draft_file(self):
+        path = os.path.join(self.tmp.name, 'note.md')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('Hi,\nI build React apps.\n')
+        self.run_cli('ask', 'Send the Acme application?', '-o', 'Send', '-o', 'Skip', '--blocking', '-k', 'send', '--draft', path,
+                     '--no-see', 'the text is on the card')
+        self.assertEqual(self.server.Handler.questions.get(1)['draft'], 'Hi,\nI build React apps.')
+        with self.assertRaises(SystemExit):
+            self.run_cli('ask', 'Send it?', '-o', 'Send', '--draft', os.path.join(self.tmp.name, 'missing.md'))
 
     def test_ask_then_wait_until_he_answers(self):
         out = self.run_cli('ask', 'Squash or rebase?', '-o', 'Squash :: one commit', '-o', 'Rebase', '-k', 'tech-choice', '-p', 'budget')

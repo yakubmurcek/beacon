@@ -68,6 +68,8 @@ export const questions = pgTable(
     flag: text("flag"),
     flaggedAt: doublePrecision("flagged_at"),
     laterUntil: doublePrecision("later_until"),
+    draft: text("draft"),
+    draftFinal: text("draft_final"),
   },
   (t) => [index("questions_status").on(t.status, t.updatedAt), index("questions_task").on(t.taskId, t.status)],
 );

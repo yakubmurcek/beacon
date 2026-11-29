@@ -116,6 +116,16 @@ class RulesTest(unittest.TestCase):
                             'kind': 'setup', 'project': 'linux-setup'})
         self.assertEqual(self.qs.get(q['id'])['answered_via'], 'rule')
 
+    def test_no_rule_ever_answers_a_card_with_a_draft(self):
+        # task 1904: a text that goes out under his name is approved only by his eyes on the card
+        ask = {'question': 'Send the Acme application?', 'options': ['Send'], 'kind': 'send', 'project': 'job-search'}
+        q = self.qs.create(ask)
+        self.qs.answer(q['id'], {'answer': 'Send', 'standing': True}, via='cli')
+        n = len(self.model.calls)
+        q = self.qs.create(dict(ask, draft='Hi,\nJakub'))
+        self.assertEqual(self.qs.get(q['id'])['status'], 'open')
+        self.assertEqual(len(self.model.calls), n)
+
     def test_unsure_means_he_is_asked(self):
         self.model.match = False
         self.ask_answer('Which shell config tool for the box setup script?')

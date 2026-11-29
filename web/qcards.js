@@ -244,11 +244,17 @@ function stepsBlock(q) {
   return el;
 }
 
+// The card's draft as he left it (`tasks ask --draft`), sent back with his answer: the text that goes out.
+export const draftOf = (el) => /** @type {HTMLTextAreaElement | null} */ (el.querySelector('.qdraft textarea'))?.value ?? null;
+// A draft he has typed into: a repaint would throw his words away.
+export const draftEdited = () => [...document.querySelectorAll('.qdraft textarea')].some(
+  (t) => /** @type {HTMLTextAreaElement} */ (t).value !== /** @type {HTMLTextAreaElement} */ (t).defaultValue);
+
 async function answerQuestion(q, text, el, onChange, onUndo) {
   const own = el.querySelector('.answer-own input');
   const note = own && own.value.trim() && own.value.trim() !== text ? own.value.trim() : null;
   try {
-    await api(`/api/questions/${q.id}/answer`, { answer: text, note });
+    await api(`/api/questions/${q.id}/answer`, { answer: text, note, draft: draftOf(el) });
     el.classList.add('answered');
     toast(`Sent: ${text}`, async () => {
       try { await api(`/api/questions/${q.id}/reopen`, {}); } catch (e) { showError(e); }
@@ -357,6 +363,20 @@ function flagNote(q, gone) {
   return form;
 }
 
+// A text that goes out under his name (a cover note, a mail): he reads it on the card and fixes a few words himself
+// before he taps Send (2026-11-23: "not white or black"). What he leaves in the box goes back with his answer.
+// His words per card, kept while the page lives: a repaint, a swipe to the next card and back, or an undo never
+// throws them away.
+const edits = new Map();
+function draftBox(q) {
+  if (!q.draft) return null;
+  const box = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: 12, 'aria-label': 'The text that goes out', spellcheck: 'true' }));
+  box.defaultValue = q.draft_final || q.draft;  // an undone answer keeps his edits
+  if (edits.has(q.id)) box.value = edits.get(q.id);
+  box.addEventListener('input', () => edits.set(q.id, box.value));
+  return h('label', { class: 'qdraft' }, h('span', { class: 'qdraft-head' }, '✏️ The text that goes out: edit it here'), box);
+}
+
 // The deck (questions.js) passes `onAnswer` and `onGone` (sent back with a 👎) to animate the card away first and
 // `foot: false` (it has its own buttons).
 export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.id}`, onAnswer = null, onGone = null, onDismiss = null, onDropTask = null, foot = true } = {}) {
@@ -402,6 +422,7 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
     // A by-hand card reads why → do this → done; any other card shows what to look at first.
     q.steps?.length && ctx && details.length <= STEPS_CONTEXT && ctx,
     !(q.steps?.length && details.length <= STEPS_CONTEXT) && ctx && (details.length > LONG_CONTEXT ? h('details', { class: 'more-info' }, h('summary', {}, 'More details'), ctx) : ctx),
+    draftBox(q),
     forAgent && h('details', { class: 'more-info' }, h('summary', {}, 'For the agent'),
       shortLinks(h('div', { class: 'md qcontext', html: markdown(forAgent) }))),
   ].filter(Boolean));

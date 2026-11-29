@@ -1246,6 +1246,17 @@ def read_text(v):
     return sys.stdin.read() if v == '-' else v
 
 
+def read_draft(v):
+    """`--draft`: a file's text, or stdin for '-'."""
+    if v == '-':
+        return sys.stdin.read()
+    try:
+        with open(v, encoding='utf-8') as f:
+            return f.read()
+    except OSError as e:
+        sys.exit(f'tasks: --draft: {e}')
+
+
 def parse_set(pairs):
     out = {}
     for p in pairs:
@@ -3048,6 +3059,9 @@ def ask_parser(sub):
                          '(sign, pay, top up, turn on a setting, make a key, send a mail: then one "Firm :: mailto:…?subject=…&body=…" '
                          'step per recipient, and the mail text itself in -c): then ids, error codes and script names go '
                          'after a "---" line in -c, never in the question or the options')
+    ak.add_argument('--draft', metavar='FILE|-', help='a text he reviews before it goes out (cover note, mail): the card '
+                    'shows it in a box he can edit, and his answer brings back the text as he left it (`tasks questions --json`: '
+                    'draft_final, empty when he left it as it was). Only the text that goes out, not your notes')
     ak.add_argument('--no-see', metavar='WHY', help='a look-sounding question with truly nothing to see or open (no link exists), and why')
     ak.add_argument('--json', action='store_true')
     ak.set_defaults(run=cmd_ask)
@@ -3329,6 +3343,9 @@ def refuse_unseen(a, opts):
                  '(the picture stays as a preview). Nothing to open at all (a game in the editor, a sound)? '
                  '--no-see "why" (his 👎 four times on 2026-11-23..24: "nedal jsi mi zase link").')
     hands = needs_hands(text, kind)
+    # A card with --draft: the agent sends the text after his tap, so "send it" is no job for his hands.
+    if hands and getattr(a, 'draft', None) and re.match(r'(send|po[sš]l|ode[sš]l)', hands, re.I):
+        hands = None
     if hands and not any(x.get('url') for x in step_items(a.step)):
         sys.exit(f'tasks: refused: "{hands}" means he has to do something by hand, on his phone, without opening '
                  'Claude. Give him a checklist: --step "Open Agreements :: <exact page link>" --step "Tap Accept on Paid '
@@ -3342,7 +3359,8 @@ def ask_body(a, opts):
             'blocking': a.blocking, 'project': a.project or current_project(), 'strict': True}
     steps = step_items(a.step)
     extra = (('see', see_items(a.see) if a.see else None), ('see_none', a.no_see), ('steps', steps),
-             ('default', a.default), ('context', read_text(a.context) if a.context else None), ('task_id', a.task))
+             ('default', a.default), ('context', read_text(a.context) if a.context else None), ('task_id', a.task),
+             ('draft', read_draft(a.draft) if a.draft else None))
     body.update({k: v for k, v in extra if v})
     sid = session_id()
     if sid:

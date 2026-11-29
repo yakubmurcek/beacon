@@ -15,6 +15,13 @@
       "when": 1795884740966,
       "tag": "0001_strange_micromax",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795898856566,
+      "tag": "0002_late_yellowjacket",
+      "breakpoints": true
     }
   ]
 }

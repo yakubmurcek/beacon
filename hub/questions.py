@@ -87,7 +87,10 @@ COLUMNS = (('blocking_reason', 'TEXT'), ('asked_blocking', 'INTEGER NOT NULL DEF
            ('see', "TEXT NOT NULL DEFAULT '[]'"), ('see_none', 'TEXT'), ('harvested_at', 'REAL'),
            ('handoff_at', 'REAL'), ('handoff_reason', 'TEXT'), ('project_asked', 'INTEGER NOT NULL DEFAULT 0'),
            ('steps', "TEXT NOT NULL DEFAULT '[]'"), ('lint', "TEXT NOT NULL DEFAULT '[]'"),
-           ('flag', 'TEXT'), ('flagged_at', 'REAL'), ('later_until', 'REAL'))
+           ('flag', 'TEXT'), ('flagged_at', 'REAL'), ('later_until', 'REAL'),
+           # A text he reviews before it goes out (a cover note, a mail): the card shows it in a box he can edit, and his
+           # answer brings back the text as he left it, which is what gets sent (2026-11-23: "maybe edit it myself, a few words").
+           ('draft', 'TEXT'), ('draft_final', 'TEXT'))
 # A card he can't answer without opening something (2026-11-22, four bare "Kdy to bude opravené?"): checked on every
 # ask by these words, logged with his own 👎 flags in one place (`bad()`, Labs "bad_questions"); `tasks ask` is
 # refused on them so the asking agent fixes the card before he ever sees it.
@@ -539,6 +542,7 @@ class Questions:
             context=text(fields.get('context'), 'context', TEXT_MAX) or '',
             asked_by=str(fields.get('asked_by') or '')[:80],
             see_none=text(fields.get('see_none'), 'see_none', 300),
+            draft=text(fields.get('draft'), 'draft', TEXT_MAX),
             note=text(fields.get('note'), 'note', TEXT_MAX),
             created_at=created_at(fields.get('created_at')),
         )
@@ -577,6 +581,7 @@ class Questions:
             'steps': json.dumps(ask['steps']),
             'lint': json.dumps(lint),
             'see_none': ask['see_none'],
+            'draft': ask['draft'],
             'project': self.tasks.project(ask['project']) if self.tasks is not None else (ask['project'] or 'personal'),
             'question': ask['question'],
             'context': ask['context'],
@@ -702,6 +707,8 @@ class Questions:
         line = f"✅ He decided ?{q['id']} „{q['question'][:160]}“: {q['answer']}"
         if q.get('answer_note'):
             line += f"\n{q['answer_note']}"
+        if q.get('draft_final'):
+            line += f"\nHe edited the draft; the text he approved:\n{q['draft_final']}"
         self.tasks.comment(q['task_id'], line, ANSWER_AUTHOR)
         if q.get('taken_by') != DISPATCHER:  # taken by its live chat: the filed task held only the question
             self.drop_emptied(q['task_id'], 'done')
@@ -718,6 +725,13 @@ class Questions:
         if q['status'] != 'open':
             raise ValueError(f'status: this question is already {q["status"]}')
         answer = text(fields.get('answer'), 'answer', TEXT_MAX, required=True)
+        # The card's draft as he left it. None sent back (an older page, a relay): what he left before an undo stands.
+        final = q.get('draft_final')
+        if q.get('draft') and 'draft' in fields and fields['draft'] is not None:
+            if not str(fields['draft']).strip():  # he cleared the box: that is no text to send
+                raise ValueError('draft: the box is empty; write what to change instead, or Skip')
+            edited = text(fields['draft'], 'draft', TEXT_MAX) or ''
+            final = edited if edited.strip() != q['draft'].strip() else None
         via = answered_via(fields.get('via'), via, hands)
         now = time.time()
         # Taken at once only when he answered in the asking session's own chat (it carries on); every other
@@ -725,9 +739,9 @@ class Questions:
         applied = now if via == 'chat' else None
         with self.store.connect() as con:
             cur = con.execute('UPDATE questions SET status = ?, answer = ?, answer_note = ?, standing = ?, answered_via = ?, '
-                        'answered_at = ?, applied_at = ?, updated_at = ? WHERE id = ? AND status = ?',
+                        'answered_at = ?, applied_at = ?, draft_final = ?, updated_at = ? WHERE id = ? AND status = ?',
                         ('answered', answer, text(fields.get('note'), 'note', TEXT_MAX), int(bool(fields.get('standing'))),
-                         via, now, applied, now, qid, 'open'))
+                         via, now, applied, final, now, qid, 'open'))
         if not cur.rowcount:  # answered in the meantime, by another device or a relay
             raise ValueError('status: this question was just answered')
         q = self.get(qid)
