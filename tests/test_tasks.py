@@ -289,6 +289,31 @@ class TasksServerTest(LiveHub, unittest.TestCase):
             with open(os.path.join(web, rel), 'rb') as f:  # as they are, apart from the versions on their CSS and JS links
                 self.assertEqual(re.sub(rb'\?v=\w+"', b'"', page), re.sub(rb'\?v=\w+"', b'"', f.read()), f'{host}{path}')
 
+    def test_the_list_says_when_the_agent_last_picked_a_task_up(self):
+        tasks = self.server.Handler.tasks
+        for i in range(6):
+            tasks.create({'title': f't{i}', 'updated_at': 1000 + i})
+        code, got = self.call('/api/tasks')
+        self.assertEqual((code, got['agent_pickup']), (200, None))
+        tasks.comment(3, '🤖 Picked up by the agent on devbox (session x)', author='task-agent', at=5000)
+        tasks.comment(4, '🤖 Picked up by the agent on devbox (session y)', author='task-agent', at=7000)
+        tasks.comment(5, '🤖 Picked up by the agent, said someone else', author='guest', at=9000)
+        tasks.comment(5, 'A note that is no pickup', author='task-agent', at=9500)
+        self.assertEqual(self.call('/api/tasks')[1]['agent_pickup'], 7000)
+        self.assertEqual(self.call('/api/tasks?brief=1')[1]['agent_pickup'], 7000)
+
+    def test_an_undo_can_put_a_task_back_without_touching_it(self):
+        t = self.server.Handler.tasks.create({'title': 'old', 'updated_at': 1000})
+        _, gone = self.call(f"/api/tasks/{t['id']}", {'status': 'dropped', 'touch': False}, self.me())
+        self.assertEqual((gone['status'], gone['updated_at']), ('dropped', 1000))
+        self.assertIsNotNone(gone['closed_at'])
+        _, back = self.call(f"/api/tasks/{t['id']}", {'status': 'todo', 'touch': False}, self.me())
+        self.assertEqual((back['status'], back['closed_at'], back['updated_at']), ('todo', None, 1000))  # still stale
+        _, same = self.call(f"/api/tasks/{t['id']}", {'touch': False}, self.me())  # nothing to write
+        self.assertEqual(same['updated_at'], 1000)
+        _, kept = self.call(f"/api/tasks/{t['id']}", {}, self.me())  # "keep" still touches
+        self.assertGreater(kept['updated_at'], 1000)
+
 
 class TasksCliTest(LiveHub, unittest.TestCase):
     """The `tasks` command against a real hub: what an agent runs."""

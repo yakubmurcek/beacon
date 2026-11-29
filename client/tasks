@@ -25,10 +25,12 @@ else "personal". Writes use TASKS_TOKEN (env, else `secrets get TASKS_TOKEN`); t
 TASKS_URL (default http://beacon). Standard library only.
 """
 import base64
+import contextlib
 import json
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
 
@@ -1034,12 +1036,13 @@ RETRY_AFTER_MAX = 120  # one wait at most, whatever the header asks
 _vault = None
 
 
-def token():
+def token(fresh=False):
+    """The write token: the env's, else the vault's. `fresh` looks the vault up again (the last lookup failed)."""
     global _vault
     t = os.environ.get('TASKS_TOKEN')
     if t:
         return t
-    if _vault is None:  # one vault lookup per process, not one per request
+    if _vault is None or fresh:  # one vault lookup per process, not one per request
         try:
             _vault = subprocess.run(['secrets', 'get', 'TASKS_TOKEN'], capture_output=True, text=True, timeout=20).stdout.strip()
         except (OSError, subprocess.SubprocessError):
@@ -1678,12 +1681,7 @@ def own_answers(sid):
     rows = quick('/api/questions?' + urllib.parse.urlencode({'status': 'answered', 'limit': 300}), timeout=2)['questions']
     mine = [q for q in rows if q.get('session_id') == f'Claude Code:{sid}' and q.get('kind') != 'ending'
             and q.get('answered_via') != 'chat' and not q.get('handoff_at') and time.time() - (q.get('answered_at') or 0) < 3 * 86400]
-    told_file = os.path.join(os.path.expanduser('~/.cache/tasks-hook'), f'{sid}.told')
-    try:
-        with open(told_file) as f:
-            told = set(json.load(f))
-    except (OSError, ValueError):
-        told = set()
+    told = _told(sid)
     lines = []
     for q in mine:
         if q['id'] in told:
@@ -1696,10 +1694,32 @@ def own_answers(sid):
             lines.append(line)
             told.add(q['id'])
     if lines:
-        os.makedirs(os.path.dirname(told_file), exist_ok=True)
-        with open(told_file, 'w') as f:
-            json.dump(sorted(told), f)
+        _tell(sid, told)
     return '\n\n'.join(lines)
+
+
+def _told_file(sid):
+    return os.path.join(os.path.expanduser('~/.cache/tasks-hook'), f'{sid}.told')
+
+
+def _told(sid):
+    """The answers this chat was already handed (question ids)."""
+    try:
+        with open(_told_file(sid)) as f:
+            return set(json.load(f))
+    except (OSError, ValueError):
+        return set()
+
+
+def _tell(sid, told):
+    os.makedirs(os.path.dirname(_told_file(sid)), exist_ok=True)
+    with open(_told_file(sid), 'w') as f:
+        json.dump(sorted(told), f)
+
+
+def _mark_told(sid, qid):
+    with contextlib.suppress(OSError):  # told twice at worst
+        _tell(sid, _told(sid) | {qid})
 
 
 class _HubSlow(Exception):
@@ -1777,9 +1797,80 @@ def _answer_note(notes, text):
     return (note or {}).get('notes') if isinstance(note, dict) else None
 
 
+def web_answered(sid, ev, i, text):
+    """The card this dialog question was mirrored to, when he answered it on the page before he tapped the dialog
+    (task 1990): by its source, else a `tasks ask` card the dialog repeated word for word. None when there is none
+    (or the hub is away: the tap is then logged as before)."""
+    try:
+        rows = quick('/api/questions?' + urllib.parse.urlencode(
+            {'status': 'answered', 'session': f'Claude Code:{sid}', 'limit': 200}), timeout=2)['questions']
+    except Exception:
+        return None
+    rows = [q for q in rows if q.get('answered_via') != 'chat' and q.get('kind') != 'ending']
+    shown = _dialog_shown_at(ev)  # by its words only a card he answered while this dialog was up, never an old one
+    return (next((q for q in rows if q.get('source') == chat_card_source(ev, i)), None)
+            or next((q for q in rows if norm(q['question']) == norm(text)  # newest first
+                     and shown and (q.get('answered_at') or 0) >= shown), None))
+
+
+def _dialog_shown_at(ev):
+    """When the dialog of this hook event came up (its call's time in the transcript), or None when unknown."""
+    call_id, path = ev.get('tool_use_id'), ev.get('transcript_path')
+    if not call_id or not path:
+        return None
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 1024 * 1024))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+        for raw in reversed(lines):
+            if call_id in raw and '"tool_use"' in raw:
+                at = json.loads(raw).get('timestamp') or ''
+                return datetime.datetime.fromisoformat(at.replace('Z', '+00:00')).timestamp()
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def tap_after_web(q, sid, tapped):
+    """What the chat must know when he taps a dialog whose question he already answered on the page: the first
+    answer wins, so nothing is carried out twice. None when there is nothing to say."""
+    mine = q.get('taken_by') == chat_claimer(sid)
+    if not q.get('applied_at'):  # nobody carried the web answer out yet: this chat takes it, so no copy starts
+        try:
+            mine = quick(f"/api/questions/{q['id']}/claim", {'by': chat_claimer(sid)}, timeout=2).get('won')
+            if not mine:
+                q = quick(f"/api/questions/{q['id']}", timeout=2)
+                if q['status'] == 'open':  # he undid the web answer this second: his tap here is the answer
+                    quick(f"/api/questions/{q['id']}/answer", {'answer': tapped, 'via': 'chat'}, timeout=5)
+                    return None
+        except Exception:  # the hub slow or away: the dispatcher may still start a copy, so say what is known
+            return (f"?{q['id']} ({q['question'][:80]}): he had already answered this on http://beacon/decisions "
+                    f"({q['answer']!r}) before he tapped the dialog here. Another run may be carrying that out: check "
+                    f"`tasks questions --answered` before you act on it.")
+    web = f"{q['answer']!r}" + (f" (his note: {q['answer_note']})" if q.get('answer_note') else '')
+    same = label_key(q['answer']) == label_key(tapped)
+    if mine:  # this chat carries it on; nothing else will
+        if same:
+            return f"?{q['id']}: with the same answer on http://beacon/decisions he left a note: {q['answer_note']}" \
+                if q.get('answer_note') else None
+        return (f"?{q['id']} ({q['question'][:80]}): on http://beacon/decisions he had picked {web} before he tapped "
+                f"{tapped!r} here. Nothing acted on the web pick. Go on with what he tapped here, and tell him in one "
+                f"line that it replaces his web pick.")
+    _mark_told(sid, q['id'])
+    where = f" (its result is a note on task #{q['task_id']})" if q.get('task_id') else ''
+    differs = '' if same else (f" What he tapped here ({tapped!r}) differs: don't act on it, ask him in one line "
+                               f"whether to switch.")
+    return (f"?{q['id']} ({q['question'][:80]}): he had already answered this on http://beacon/decisions ({web}) "
+            f"before he tapped the dialog here, and the web answer won: another run (a copy of this session) is carrying it "
+            f"out or already has{where}. Do not do that work again and do not undo it: check what that run did, tell "
+            f"him in a line or two, and end your turn.{differs}")
+
+
 def hook_ask_answered(ev):
     """PostToolUse on AskUserQuestion: each answer settles the card its buttons were mirrored to, or is logged
-    as a new answered card when none was filed."""
+    as a new answered card when none was filed. A question he already answered on the page is not answered again:
+    the chat is told which answer counts (task 1990)."""
     res = ev.get('tool_response') or {}
     if isinstance(res, str):
         res = {'answers': dict(re.findall(r'"([^"]+)"="([^"]*)"', res))}
@@ -1787,6 +1878,7 @@ def hook_ask_answered(ev):
     notes = res.get('annotations') or {}
     project = project_of(ev.get('cwd'))
     sid = ev.get('session_id')
+    news = []
     for i, (q, labels) in enumerate(chat_questions(ev)):
         text = q['question']
         if not answers.get(text):
@@ -1796,6 +1888,10 @@ def hook_ask_answered(ev):
         if card:  # the card the buttons were mirrored to: the chat answer settles it
             quick(f"/api/questions/{card['id']}/answer", {'answer': answers[text], 'note': note, 'via': 'chat'}, timeout=5)
             continue
+        web = web_answered(sid, ev, i, text) if sid else None
+        if web:
+            news.append(tap_after_web(web, sid, answers[text]))
+            continue
         call('/api/questions', {
             'question': text[:400], 'kind': q.get('header') or 'chat', 'options': chat_options(q),
             'answer': answers[text], 'note': note, 'via': 'chat', 'project': project,
@@ -1803,6 +1899,9 @@ def hook_ask_answered(ev):
             'asked_by': f'Claude Code {sid[:8]}' if sid else 'chat',
             'source': chat_card_source(ev, i) if sid else None,
         })
+    if any(news):
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse',
+                                                 'additionalContext': '\n\n'.join(x for x in news if x)}}))
 
 
 def hook_ask(stdin):
@@ -2071,6 +2170,41 @@ def stale_box(path, sid):
     return hits[0] if hits else None
 
 
+UNDO_GRACE = 10  # seconds after an answer in which the page's undo must still work
+
+
+def stale_reason(q, sid):
+    """What the Stop hook sends back for a box question he answered on the page. Naming the answer invites the
+    session to act on it, so an answer nobody took yet is claimed for this chat first: answer-dispatcher then never
+    carries it out a second time (task 1899). One it may not take here is named without the invitation."""
+    box = ('the app still shows your old next-step box with that question, and he can answer it again. Call the '
+           'next-step box tool (wrap_up) with a recap of what is true now and NO ask (or the next real question)')
+    line = None
+    told = _told(sid)
+    # his 5 s undo on the page comes first (the dispatcher waits for it too): a fresh answer is not taken yet
+    settled = q.get('applied_at') or time.time() - (q.get('answered_at') or 0) >= UNDO_GRACE
+    if q['id'] not in told and not q.get('handoff_at') and settled:
+        try:
+            line = _answer_for_chat(q, sid)
+        except _HubSlow:  # the claim may still have landed: ask once whose it is, never tell a chat that owns it to wait
+            try:
+                now = quick(f"/api/questions/{q['id']}", timeout=2)
+                line = said(now) if now.get('taken_by') == chat_claimer(sid) else None
+            except (OSError, ValueError, http.client.HTTPException):  # still away: his next prompt hands in what it won
+                line = None
+    if not line:  # handed in before, routed to another run, or the hub too slow to say whose it is
+        return (f"He already answered ?{q['id']} on the decisions page ({q['answer']}), but {box} now, then end with no "
+                f"text. If this chat was handed that answer before, finish what it started; otherwise do not start "
+                f"carrying it out because of this message: it reaches the run that carries it out by itself.")
+    _tell(sid, told | {q['id']})
+    if (read_box(sid) or {}).get('id') == q['id'] and os.path.exists(box_file(sid)):
+        os.remove(box_file(sid))  # settled here: his next prompt is not told it again
+    if q.get('applied_at') and q.get('taken_by') != chat_claimer(sid):  # answer-dispatcher's run has it
+        return f"{line}\n\nAlso, {box} now, then end with no text."
+    return (f"He answered on the decisions page while you worked; the answer is yours to carry out now, in this "
+            f"turn:\n{line}\n\nUntil then {box} once it is carried out.")
+
+
 def left_open_reason(reply, linked, path, sid=None):
     """Land the plane (2026-11-22: sessions are disposable, he does not read them): a reply that starts
     with ⚠️ (work is left) or ❓ (he must decide) ends only once that is in a task or on http://beacon/decisions.
@@ -2159,7 +2293,8 @@ def _next_step(lines, first):
 
 def post_ending(ev, reply):
     """The Stop hook's first step, before anything may return early: this reply, as its session's card.
-    One short try; a hub that is down loses one card (the nightly backstop finds it), never the session."""
+    One short try inside the hook; a miss (the hub down or restarting, a slow token lookup) is tried again in
+    the background for a few minutes, and never holds the session."""
     sid = ev.get('session_id')
     if not _ending_wanted(ev, reply):
         return
@@ -2175,11 +2310,112 @@ def post_ending(ev, reply):
         names = log_titles(path, 64 * 1024) if path else []
     except Exception:  # noqa: BLE001
         names = []
-    quick('/api/endings', {
+    queue_ending(sid, {
         'session_id': f'Claude Code:{sid}', 'line': first, 'next': nxt, 'actions': labels,
         'reply': (reply or '')[:6000], 'project': project_of(cwd), 'cwd': cwd, 'machine': socket_host(),
         'title': names[-1] if names else None, 'agent': 'Claude Code',
-    }, timeout=2)
+    })
+    try_once = threading.Thread(target=send_ending, args=(sid,), daemon=True)
+    try_once.start()
+    try_once.join(ENDING_WAIT)
+    if not ending_sent(sid):  # the hub away or the token lookup slow: the hook goes on, the card follows by itself
+        retry_ending_later(sid)
+
+
+ENDING_WAIT = 4  # seconds of a Stop hook (10 s in all) its card may take: the token lookup alone can cost 3
+ENDING_RETRIES = (2, 5, 15, 30, 60, 120)  # the background tries after a miss: a hub restart is over within these
+
+
+def ending_file(sid):
+    return os.path.join(os.path.expanduser('~/.cache/tasks-hook'), f'{sid}.ending')
+
+
+def queue_ending(sid, body):
+    """The session's latest reply, kept on disk until the hub has it: a newer reply replaces an unsent older one,
+    so a late retry never puts an old reply over a new card. Only the hook writes this file."""
+    _write_json(ending_file(sid), {'turn': f'{time.time():.6f}-{os.getpid()}', 'body': body})
+
+
+def _write_json(path, row):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f'{path}.{os.getpid()}.{threading.get_ident()}'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(row, f, ensure_ascii=False)
+    for pause in (0.05, 0.2, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # Windows: a reader has it open this instant
+            if pause is None:
+                raise
+            time.sleep(pause)
+
+
+def _read_ending(sid):
+    try:
+        with open(ending_file(sid), encoding='utf-8') as f:
+            row = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return row if isinstance(row, dict) and isinstance(row.get('body'), dict) else None
+
+
+def _posted_turn(sid):
+    """The turn whose reply was posted last (its own small file: the queue file is never rewritten by a poster)."""
+    try:
+        with open(ending_file(sid) + '.sent', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def ending_sent(sid):
+    """Nothing of this session is left to post: the reply posted last is its latest one (or none was queued)."""
+    row = _read_ending(sid)
+    return not row or _posted_turn(sid) == row.get('turn')
+
+
+def send_ending(sid):
+    """One try at posting the queued ending. True when the hub's card is the session's latest reply; False when
+    the try failed, or a newer reply was queued while this one was on its way: the reply posted last is then
+    not the latest, so the caller goes again and the newest lands on top, even if its own post came first."""
+    row = _read_ending(sid)
+    if not row or _posted_turn(sid) == row.get('turn'):
+        return True
+    try:
+        quick('/api/endings', row['body'], timeout=3)
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code in (401, 403):
+            token(fresh=True)  # no token this time (the vault lookup failed or timed out): looked up again for the next try
+        if e.code not in (400, 404):  # a gateway error or no token: tried again
+            return False
+        print(f'tasks hook-stop: the hub does not take this ending ({e.code}), dropped', file=sys.stderr)
+    except (OSError, ValueError, http.client.HTTPException):  # the hub away or cut off mid-answer: tried again
+        return False
+    try:
+        _write_json(ending_file(sid) + '.sent', row['turn'])
+    except OSError:
+        return False
+    return ending_sent(sid)
+
+
+def retry_ending_later(sid):
+    """Post the queued ending from a detached helper, so a hub that restarts or a slow token lookup costs the
+    session nothing and still gets its card within minutes (it used to wait for the nightly backstop)."""
+    kw = {'creationflags': 0x08000000 | 0x00000200} if os.name == 'nt' else {'start_new_session': True}
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), 'hook-stop', '--post', sid],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     env={**os.environ, 'TASKS_URL': URL}, **kw)
+
+
+def retry_ending(sid, waits=None):
+    """The detached helper: tries until the hub has the latest reply or the waits run out (then the nightly
+    backstop is the last net). Returns whether it got through."""
+    for wait in (0, *(ENDING_RETRIES if waits is None else waits)):
+        time.sleep(wait)
+        if send_ending(sid):
+            return True
+    return ending_sent(sid)
 
 
 def hook_stop(stdin):
@@ -2232,11 +2468,7 @@ class _StopCheck:
         except Exception:
             stale = None
         if stale:
-            print(json.dumps({'decision': 'block', 'reason': (
-                f"He already answered ?{stale['id']} on the decisions page ({stale['answer']}), but the app still shows "
-                f"your old next-step box with that question, and he can answer it again. Call the next-step box tool "
-                f"(wrap_up) now with a recap of what is true now and NO ask (or the next real question), then end "
-                f"with no text.")}))
+            print(json.dumps({'decision': 'block', 'reason': stale_reason(stale, self.sid)}))
             return
         # No waiter reminder any more (task 1884): a session with an open question just ends its turn, and
         # answer-dispatcher resumes it when he answers.
@@ -2867,8 +3099,11 @@ def question_parsers(sub):
 
 def hook_parsers(sub):
     """The Claude Code hooks: each reads its event from stdin."""
-    for name, hook in (('hook-ask', hook_ask), ('hook-stop', hook_stop), ('hook-prompt', hook_prompt)):
+    for name, hook in (('hook-ask', hook_ask), ('hook-prompt', hook_prompt)):
         sub.add_parser(name, help=argparse.SUPPRESS).set_defaults(run=lambda a, hook=hook: hook(sys.stdin))
+    hs = sub.add_parser('hook-stop', help=argparse.SUPPRESS)
+    hs.add_argument('--post', metavar='SESSION')  # the detached helper: post that session's queued ending
+    hs.set_defaults(run=lambda a: retry_ending(a.post) if a.post else hook_stop(sys.stdin))
     sub.add_parser('hook-gate', help=argparse.SUPPRESS).set_defaults(run=lambda a: sys.exit(hook_gate(sys.stdin)))
     hn = sub.add_parser('hook-name', help=argparse.SUPPRESS)
     hn.add_argument('--bg', nargs=2, metavar=('SESSION', 'LOG'))

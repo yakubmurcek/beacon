@@ -28,7 +28,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
-from aijobs import AIJobs
+from aijobs import AIJobs, without_prompts
 from beacon_mcp import BeaconMCP
 from buildlog import BuildLog
 from cardrules import CardRules
@@ -39,6 +39,7 @@ from labs import Labs
 from logins import Logins
 from machines import Machines
 from machines import telegram as machines_telegram
+from moves import Moves
 from names import Names
 from narrate import Narrator
 from outcomes import Outcomes
@@ -152,6 +153,7 @@ TASK_BODY_MAX = 1024 * 1024
 CACHE = SWR()  # the slow reads (usage days, meta, power): see hub/swr.py
 # Today's numbers are served at most a minute old (older ones wait for a rebuild); a past day hardly changes.
 FRESH = lambda today: dict(fresh=15, stale=60) if today else dict(fresh=300, stale=3600)  # noqa: E731
+FINISHED_STEP = 'Using StructuredOutput'  # collector/live.py: the last step of a workflow or batch run
 TASK_PATH = re.compile(r'^/api/tasks/(\d+)(?:/(comments|sessions))?$')
 QUESTION_PATH = re.compile(r'^/api/questions/(\d+)'
                            r'(?:/(answer|reopen|withdraw|applied|claim|release|waiting|handoff|see|flag|later))?$')
@@ -178,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
     names = None
     steamhits: 'SteamHits | None' = None
     logins: Logins  # set in main(); a test server without it answers its routes 404
+    moves: Moves  # set in main(), like logins
     knowledge = None
     rules = None
     endings = None
@@ -282,6 +285,9 @@ class Handler(BaseHTTPRequestHandler):
             self.narrator.annotate(live)  # `now`: what a working agent does, in one plain sentence
         if self.machines:
             live['alarms'] = self.machines.health  # the home server's hub-watch checks the alarm path is alive
+        if not self.task_writer():  # any other tailnet device: who runs where and in what state, not the words
+            for m in live['machines']:
+                m['sessions'] = [self.without_words(x) for x in m['sessions']]
         return self.send_json(200, live)
 
     def get_outreach_logo(self, path, q):
@@ -317,17 +323,44 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def without_text(session):
-        out = {**session, 'first_prompt': None}
+        return Handler.without_name({**session, 'first_prompt': None})
+
+    @staticmethod
+    def without_name(out):
+        """Drops a session's name unless it is its task's title (in place: pass a copy)."""
         if out.get('title_from') != 'task':
             out.pop('title', None)
             out.pop('title_from', None)
         return out
 
-    def get_search(self, path, q):
-        """Sessions whose prompts contain the words, with the matching snippet: his text, so gated like a session."""
-        if not self.task_writer():
-            return self.send_json(401, {'error': 'unauthorized'})
-        return self.send_json(200, self.store.search(q['q'][:200], q['from'], q['to']))
+    @staticmethod
+    def without_words(session):
+        """A live session for a caller who is not him (task 2089): no last prompt, no current step or steps (they
+        quote its replies and commands), no sentence written from them; state, project, model and times stay.
+        The one step that marks a finished batch run stays: it is a tool's name, nobody's words, and the public
+        counter of running agents drops such a run by it."""
+        doing = session.get('doing') if session.get('doing') == FINISHED_STEP else None
+        out = Handler.without_name({**session, 'doing': doing, 'prompt': None, 'steps': []})
+        if 'title' in session:
+            out.setdefault('title', None)  # the key stays, as for the other fields
+        out.pop('now', None)
+        return out
+
+    @staticmethod
+    def without_card_text(card):
+        """An ending card or a missed turn without the session's name and words, or the answer he tapped or typed."""
+        out = {**card, 'title': None, 'line': None}
+        out.pop('title_from', None)
+        if 'next' in out:
+            out.update(next=None, actions=[], acted=None)
+        return out
+
+    @staticmethod
+    def without_agent_words(lead):
+        session = (lead.get('agent') or {}).get('session')
+        if not session or not session.get('doing'):
+            return lead
+        return {**lead, 'agent': {**lead['agent'], 'session': {**session, 'doing': None}}}
 
     def get_session(self, path, q):
         """One session with every prompt in full. Only he (his tailnet login) or an agent with the token reads it,
@@ -568,7 +601,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_task_list(self, path, q):
         rows = self.tasks.list(q.get('status') or 'open', q.get('project'), q.get('q'), q.get('due'),
                                q.get('stale') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
-        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows})
+        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows,
+                                    'agent_pickup': self.tasks.last_pickup()})
 
     def get_task_auth(self, path, q):
         """The vault's probe for TASKS_TOKEN, and a CLI self-check."""
@@ -582,8 +616,10 @@ class Handler(BaseHTTPRequestHandler):
         if not t:
             return self.send_json(404, {'error': 'not found'})
         live = {x['id']: x for mach in self.store.live_now()['machines'] for x in mach['sessions']}
+        own = self.task_writer()  # a session's name and steps are its words: his, like /api/live
         for s in t['sessions']:
             x = live.get(s['session_id']) or {}
+            x = x if own else self.without_words(x)
             s.update(state=x.get('state'), machine=x.get('machine'), title=x.get('title'), doing=x.get('doing'),
                      steps=x.get('steps') or [])
         return self.send_json(200, t)
@@ -721,6 +757,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(201, self.notify.post(body))
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def get_moves(self, path, q):
+        """A page's next moves (hub/moves.py): his own login or an agent's token, like his saved Labs answers."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        try:
+            return self.send_json(200, self.moves.view(q.get('page') or ''))
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+
+    def post_moves(self, path):
+        """A tap on a page's next move: the hub files the task for the agent, from the move it offers now."""
+        who, body = self.writer_body()
+        if not who or body is None:
+            return
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he hands a move to the agent'})
+        try:
+            t = self.moves.hand(str(body.get('page') or ''), str(body.get('move') or ''), body.get('note') or '', OWNER_ID)
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        return self.send_json(201, {'task': t['id'], 'title': t['title']})
 
     def post_tasks(self, path):
         who, body = self.writer_body()
@@ -1079,6 +1139,48 @@ def since(q):
     return float(q['since']) if q.get('since') else None
 
 
+# Reads that stay open to the tailnet, without a session's words for a caller who is not him (task 2089).
+def _get_search(h, path, q):
+    """Sessions whose prompts contain the words, with the matching snippet: his text, so gated like a session."""
+    if not h.task_writer():
+        return h.send_json(401, {'error': 'unauthorized'})
+    return h.send_json(200, h.store.search(q['q'][:200], q['from'], q['to']))
+
+
+def _get_meta(h, path, q):
+    """0.2 s to build: served from the last build, rebuilt behind it. Its `live` strip is /api/live's sessions."""
+    meta = CACHE.get('meta', h.store.meta, fresh=10, stale=60)
+    if not h.task_writer():
+        meta = {**meta, 'live': [h.without_words(x) for x in meta.get('live') or []]}
+    return h.send_json(200, meta)
+
+
+def _get_ai(h, path, q):
+    """AI jobs (http://beacon/ai); a job known only by a prompt is named from it, so only for him or the token."""
+    view = h.aijobs.view()
+    return h.send_json(200, view if h.task_writer() else without_prompts(view))
+
+
+def _get_endings(h, path, q):
+    """The feed's stuck and done cards (task 1857), or the turns with no card yet (the backstop's list). A card's
+    name and lines are the session's words: any other tailnet device gets the cards without them."""
+    if path.endswith('/missed'):
+        key, rows = 'missed', h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))
+    else:
+        key, rows = 'endings', h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))
+    if not h.task_writer():
+        rows = [h.without_card_text(e) for e in rows]
+    return h.send_json(200, {key: rows})
+
+
+def _get_outreach(h, path, q):
+    """Every lead and research report; the session working a lead says what it does only to him or the token."""
+    view = h.outreach.view()
+    if not h.task_writer():
+        view = {**view, 'leads': [h.without_agent_words(x) for x in view.get('leads') or []]}
+    return h.send_json(200, view)
+
+
 def _view(service, method):
     """A route that answers with one service method's view, as JSON."""
     return lambda h, path, q: h.send_json(200, getattr(getattr(h, service), method)())
@@ -1106,14 +1208,10 @@ GET_ROUTES = {
         200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
     '/api/live': (None, Handler.get_live),
     '/api/rank': ('rank', _view('rank', 'get')),  # AI Rank: http://beacon/rank and the Home tile
-    '/api/ai': ('aijobs', _view('aijobs', 'view')),  # AI jobs: http://beacon/ai
-    # the feed's stuck and done cards (task 1857)
-    '/api/endings': ('endings', lambda h, path, q: h.send_json(
-        200, {'endings': h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))})),
-    '/api/endings/missed': ('endings', lambda h, path, q: h.send_json(
-        200, {'missed': h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))})),
-    # 0.2 s to build: served from the last build, rebuilt behind it
-    '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
+    '/api/ai': ('aijobs', _get_ai),
+    '/api/endings': ('endings', _get_endings),
+    '/api/endings/missed': ('endings', _get_endings),
+    '/api/meta': (None, _get_meta),
     '/api/machines': ('machines', _view('machines', 'view')),
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
     # what a collector reports and which copies to update
@@ -1123,12 +1221,13 @@ GET_ROUTES = {
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
-    '/api/outreach': ('outreach', _view('outreach', 'view')),  # every lead and research report
+    '/api/outreach': ('outreach', _get_outreach),
+    '/api/moves': ('moves', Handler.get_moves),  # a page's next moves, one tap from the agent (task 1960)
     '/outreach/doc': ('outreach', lambda h, path, q: h.send_doc(q.get('p', ''))),  # one research file, read-only
     '/outreach/logo': (None, Handler.get_outreach_logo),
     '/api/day': (None, Handler.get_day),
     '/api/range': (None, Handler.get_range),
-    '/api/search': (None, Handler.get_search),
+    '/api/search': (None, _get_search),
     '/api/session': (None, Handler.get_session),
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
@@ -1199,6 +1298,7 @@ TALK_ACTIONS = {
 # set on this box answers 404. Every handler checks its own caller: a writer, a collector, or the MCP key.
 POST_ROUTES = {
     '/api/outreach/move': (None, Handler.post_outreach_move),
+    '/api/moves': ('moves', Handler.post_moves),
     '/api/feedback': ('feedback', Handler.post_feedback),
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
@@ -1329,6 +1429,9 @@ def main():
     Handler.questions.cardrules = Handler.labs.cardrules = Handler.cardrules
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
+    # every page's next moves (task 1960): each page's own service is its data source
+    sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
+    Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
     Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
     start_notify(os.environ.get('HUB_ALARMS') == '1', loops)

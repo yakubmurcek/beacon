@@ -17,6 +17,7 @@ Direct API callers (no log of their own) show the model their script names and "
 """
 import bisect
 import datetime
+import hashlib
 import json
 import logging
 import re
@@ -119,6 +120,23 @@ def prompt_label(text):
     first = re.split(r'(?<=[.!?:])\s', t, maxsplit=1)[0]
     return (first[:90] + '…') if len(first) > 90 else first
 
+
+
+UNNAMED = {'loop': 'Loop in a session', 'prompt': 'Sessions another agent started'}
+
+
+def without_prompts(view):
+    """The page's data for a caller who may not read what he typed (task 2089): a job known only by a prompt
+    (`linked` false) is named and keyed from that prompt's first words, or from its session's own name, so it
+    gets the plain name of its kind and a key that says nothing. The numbers stay; the cached build is not changed."""
+    def plain(x):
+        if x.get('linked', True):
+            return x
+        kind = x['id'].split('/', 1)[-1].split(':', 1)[0]
+        mark = hashlib.sha256(x['id'].encode()).hexdigest()[:12]
+        return {**x, 'id': f"{x['machine']}/{kind}:{mark}", 'name': UNNAMED.get(kind, UNNAMED['prompt'])}
+    jobs = [plain(x) for x in view.get('jobs') or []]
+    return {**view, 'jobs': jobs}
 
 
 def listed_jobs(hosts):
@@ -441,7 +459,7 @@ class AIJobs:
             'days': [round(g['days'][d], 4) for d in days],
             'last': g['last'],
             'measured': measured,
-            'unmeasurable': not measured and bool(providers or set(tools) - {'Claude Code', 'OpenCode', 'Codex'}),
+            'unmeasurable': not measured and bool(providers or set(tools) - {'Claude Code', 'OpenCode', 'Codex', 'oh-my-pi'}),
             'sample': g['sample'],
         }
 
@@ -529,9 +547,9 @@ class AIJobs:
     @staticmethod
     def name_of(gid, job, g):
         if gid.startswith('loop:'):
-            return g['label'] or 'Loop in a session'
+            return g['label'] or UNNAMED['loop']
         if gid.startswith('prompt:'):
-            return g['label'] or 'Sessions another agent started'
+            return g['label'] or UNNAMED['prompt']
         name = gid.split(':', 1)[1].rsplit('\\', 1)[-1]  # a Windows task sits under a folder path (\\Name)
         name = re.sub('^' + re.escape(LAUNCHD_PREFIX), '', name)
         if ' ' in name:  # already words ("Smash the Car session"): keep its capitals

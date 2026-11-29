@@ -1,6 +1,9 @@
 // AI jobs (http://beacon/ai): every job that runs a model by itself, on which model and effort, what it costs.
 // Data: GET /api/ai (hub/aijobs.py), the last 7 days at API list prices. Refreshes every 2 minutes.
 import { $, ago, api, esc, showError, snap } from './shared.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('ai');  // the page's next moves, one tap away (hub/moves.py)
 
 const SHOW = 10;  // jobs shown before "show the smaller ones"
 let last = null;

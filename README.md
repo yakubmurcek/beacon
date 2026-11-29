@@ -212,6 +212,7 @@ login). Phone Claude and ChatGPT connect from their own servers, so they need it
 | OpenCode | `~/.local/share/opencode/opencode.db` | yes | what OpenCode logs; its $0 for subscription or free-tier calls counts as unpriced |
 | Antigravity | `~/.gemini/antigravity*/brain/*/…/transcript*.jsonl` | not logged there | — |
 | Muse | `~/.local/share/muse/sessions/**/session.jsonl` | yes | unpriced |
+| oh-my-pi (omp), any model | `~/.omp/agent/sessions/<cwd>/*.jsonl` (subagents, `<session>/<Name>.jsonl`, fold into their parent session; a fork's copied history is counted once; its own side calls for titles, recaps and input predictions count as calls) | yes | what omp logs (for Claude models that is Anthropic's list price) |
 
 A **prompt** is what a person typed to an agent. Not counted: Codex's own action
 reviews, `!` shell commands, permission replies, injected reminders and Claude Code's
@@ -290,8 +291,23 @@ that day (and warms for the last 800 days on start), so a year view takes millis
 prompt snippets) answer only his tailnet login or `Authorization: Bearer $TASKS_TOKEN`, like Knowledge; any other
 tailnet device, one of the tailnet's tagged servers included, gets a 401, so a script reading them sends the token.
 `/api/day` and `/api/range` stay open for the numbers, but for such a caller every session's `first_prompt` is
-`null` and a name written from it is left out (a linked task's title stays). Still open to the whole tailnet: `/api/live` (the wall reads it), which carries each running session's
-name, current step and the first 300 characters of its last prompt.
+`null` and a name written from it is left out (a linked task's title stays).
+
+**Live sessions, cards and AI jobs without their words (task 2089).** For a caller who is not him and sends no
+token, these reads answer as before, minus what a session said or was told. (Decision cards on `/api/questions` and
+the Team headlines on `/api/team` are still open as they were.)
+
+| Read | Left out |
+|---|---|
+| `/api/live`, the `live` strip of `/api/meta` | `prompt`, `doing` (but `Using StructuredOutput`), `steps` (empty), `now`, and `title` unless it is a task's |
+| `/api/tasks/<id>` | each linked session's `title`, `doing`, `steps` (its state and machine stay) |
+| `/api/endings`, `/api/endings/missed` | each card's `title`, `line`, `next`, `actions`, `acted` |
+| `/api/ai` | the name and key of a job known only by a prompt (`linked: false`): the name of its kind and a hash |
+| `/api/outreach` | `doing` of the session working a lead |
+
+So a server-side reader that shows or matches those words sends `Authorization: Bearer $TASKS_TOKEN`: the wall
+(Lighthouse) and `client/endings-backstop` do. One that only counts sessions or checks the hub is alive (hub-watch,
+the deck, the public site's counter of running agents) needs nothing.
 
 Speed rules (2026-11-22): a read that takes more than ~0.1 s to build (`/api/ai`, `/api/day`, `/api/range`,
 `/api/meta`, `/api/power`) goes through [hub/swr.py](hub/swr.py): the last build is served at once and rebuilt
@@ -325,7 +341,7 @@ latest snapshot per machine:
   `done` (its turn is over and its reply's last line is `✅ All done.` or `✅ You can close
   this session`, or it was opened and never given a prompt: still open, nothing left to do) or `idle` (mid-turn but quiet for 10
   minutes: stalled). Read from turn markers where the agent writes them (Claude Code, Codex,
-  Hermes), from recency otherwise (OpenCode, Grok, Antigravity, Muse). A reply ending in a
+  Hermes, oh-my-pi), from recency otherwise (OpenCode, Grok, Antigravity, Muse). A reply ending in a
   `⏳ Needs you:` list stays `waiting`. The "Running now" strip leaves `done` sessions out.
 - **Which sessions count**: for Claude Code, every session in its own registry
   (`~/.claude/sessions/<pid>.json`, one file per running session of any kind: terminal,
@@ -444,9 +460,15 @@ that name, it serves [web/tasks.html](web/tasks.html) at `/`. The tailnet name i
 - **Backlog**: every open task, a chip per project (old `#/projects`, `#/project/<name>` land here).
 - **Clean up**: one card at a time with keys. *Untouched* (parked or 14+ days: keep, in a week,
   drop), *Late* (its day passed: today, in a week, no date, drop), *Marked high* (not urgent / yes).
+  Under the *Untouched* card the same pile by project, each with **Drop all**: one tap, and one Undo
+  (20 s) puts every task back with its old date (`touch: false`), so they stay in this pile, and reopens the
+  decision cards the drop withdrew.
 - **Hand to agent** (on a task's page, in its `⋯` menu, in Clean up) tags it `claude`,
   his go-ahead, and sets it to `todo`; Take back removes the tag. The task page then shows the
   agent live (refreshed every 15 s): its state and what it is doing, the PR it opened, its notes.
+  A queued task says "picks it up within a minute" only while that is true: once one has waited over
+  15 minutes and the agent started nothing in that time (its last pickup note: `agent_pickup` on `GET /api/tasks`), its line
+  and pill say it is not being picked up and when the agent last started a task (paused, busy or at its limit).
 - **Capture**: one line, `Call the plumber #house-cleanup !1 zítra 14:00`. `#project`, `!1`–`!4`,
   a day (`today/dnes`, `tomorrow/zítra`, a weekday EN/CS, `24.12.`, `2026-12-24`, `next week`) and
   a time come out of the title and show as chips while typing. Enter adds.
@@ -459,7 +481,8 @@ that name, it serves [web/tasks.html](web/tasks.html) at `/`. The tailnet name i
 
 API (JSON): `GET /api/tasks?status=open|all|todo,doing&project=&q=&due=today&stale=1`,
 `GET /api/tasks/<id>`, `GET /api/tasks/projects`, `POST /api/tasks` (create),
-`POST /api/tasks/<id>` (update fields), `POST /api/tasks/<id>/comments`,
+`POST /api/tasks/<id>` (update fields; `"touch": false` leaves `updated_at` alone, for an undo),
+`POST /api/tasks/<id>/comments`,
 `POST /api/tasks/<id>/sessions` (link a session id). Reads are open on the tailnet like the rest
 of the hub; writes need `Authorization: Bearer $TASKS_TOKEN`, or a request from his own device: the hub asks
 tailscaled's LocalAPI (`whois`) who holds the address `tailscale serve` forwarded in `X-Forwarded-For`, and that
@@ -483,7 +506,9 @@ session that filed it to mark it `doing` if it is its own work): a cheap tool-le
 model call (Sonnet, effort low, his setup not loaded) reads the task, its notes and what he typed
 in the session that filed it, and decides `agent` (it gets the `claude` tag and is worked), his
 (a `🧭 Yours:` note, no message), or `ask` (a `⏳` question, sent to Telegram). Tasks filed before
-2026-10-07 22:00 (the ClickUp backlog) are never routed. Everything the agent says reaches him
+2026-10-07 22:00 (the ClickUp backlog) are never routed. Every run it starts names its model (`client/agentrun.py` `MODEL`, Opus, at
+medium effort): never the CLI's default, and never Fable, even when a repo conf asks for it (2026-11-29: the
+default became Fable overnight and 72 unattended runs used it). Everything the agent says reaches him
 as one short Telegram message from the Hermes bot, starting `🤖 #<id>` or `🧭 #<id>` and saying what a
 reply does (the agent's words are capped at 200 characters; the rest stays on the task). He replies in Telegram; Hermes sees the replied-to text and runs
 `task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
@@ -648,6 +673,14 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
   AskUserQuestion he answered in a chat is logged by a PostToolUse hook (`tasks hook-ask`).
+  While its dialog shows, the same buttons are a card (PreToolUse). An answer he gives on that card instead
+  (task 1990) can't reach the chat: a dialog holds its turn until he taps it there. answer-dispatcher reads the
+  chat's transcript, sees the dialog still has no result and forks the chat with his answer at once (one fork for
+  all questions of the dialog, once none is open), instead of waiting for a turn that can't end; a Claude Code in a
+  herdr-core terminal is forked the same way while the dialog holds its terminal. Chats on another machine are not
+  covered (their transcript is not on the dispatcher's box). A later tap on the
+  old dialog is told by the PostToolUse hook that the web answer won and a copy carries it on; a tap before any fork
+  started takes the answer for the chat itself, so no fork starts.
   The same hook files a question shown in the desktop app's next-step box (`mcp__ccd_turn__wrap_up`: buttons =
   options, the first = default, tied to the session's task); his next prompt answers it when it equals a button, else the
   session is told it is still open (`tasks hook-prompt`).
@@ -662,7 +695,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
 - **The page** (plain words, no slugs or machine names, so it never reads like a dev tool): questions
   the agent stopped on first, then the ones it is going on with; each card has the project name, the
   question, big answer buttons with the agent's pick marked *Suggested*, his own words with a send
-  arrow, *Remember for next time* (a standing rule) and *Not needed* (withdraw). Long context folds
+  arrow, *Remember for next time* (a standing rule) and *Not needed* (withdraw). A card on a task has `⋯` by its
+  title: *Not needed*, or *Drop the whole task* (the task and every open card on it; Undo brings all back). Long context folds
   under *More details*. Undo works until the agent took the answer.
   On a computer the card's own-answer box has the cursor, and in it (while empty) 1-9 picks that answer
   and ← → move between cards; the phone keeps taps and swipes.
@@ -680,11 +714,13 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   deck. A session in a folder outside git (an Unreal game) files under that folder's name, like the usage
   collector names it.
 - **Relevance check** (`client/cards-check`, task 1989): twice a day Sonnet (at most 4 calls a run) reads every
-  open card older than an hour next to its task's latest notes, newer cards on that task and the machines' live
-  state, and withdraws the moot ones (what it asked already happened, can no longer matter, or the machine is fine
+  open card older than an hour (10 to 20 cards a call; past 20 a call the newest wait for the next run) next to
+  its task's latest notes, newer cards on that task (answered or withdrawn too) and the machines' live state,
+  and withdraws the moot ones (what it asked already happened, can no longer matter, or the machine is fine
   again) with the reason on the card and its task; age alone never counts. Age is only the fallback: a card nobody
-  answered in 7 days leaves the deck. The morning run (`--tasks`) also reads to-do tasks untouched for a week and
-  files one "Park N old tasks?" card; nothing is parked before his yes, and a task proposed once waits a month.
+  answered in 7 days leaves the deck. With `--tasks` (both timer runs; that pass keeps one of the 4 calls) it
+  also reads to-do tasks untouched for a week and files one "Park N old tasks?" card; nothing is parked before
+  his yes, and a task proposed once waits a month.
 - **Card rules** (`hub/cardrules.py`): the owner's rules about cards (a file outside the repo, settings
   `paths.card_rules`, `- ` lines under `## Rules`) plus one rule per 👎: Haiku reads the flagged card once (with
   his words, or after a few minutes without them) and either names the rule it already broke (a repeat) or
@@ -710,6 +746,27 @@ project (`/budget` and `/lighthouse` go to their own repos) with the page, scree
 his last taps and the page's recent errors. It also files a `feedback` card born answered with his words, so the
 answer dispatcher starts a run on it like any answer: no phone ping, never an approval, never a card rule. No
 screenshot (a browser that can't draw the page): he attaches one with the clip.
+
+## Next moves on every page (task 1960)
+
+Tasks, Decisions, Machines, AI jobs, Knowledge and Labs each show one slim "Next" row under the header with at most
+two moves the page's own data implies (`hub/moves.py`, drawn by `web/moves.js`); no move, no row. Outreach has its
+own per-lead moves (`POST /api/outreach/move`).
+
+| Page | When | Move |
+|---|---|---|
+| Tasks | high-priority to-dos without the `claude` tag | Hand them to the agent (it tags what it can do, asks on the rest) |
+| Decisions | cards open 3+ days | Re-check them (facts only, never answers or withdraws a card) |
+| Machines | a problem past its grace (`Machines.problems`) | Fix it (top two, longest broken first) |
+| AI jobs | jobs that ran but cost $0; one job ≥ 25 % of the week's spend | Price them; cut its cost |
+| Knowledge | a source with nothing new for 3+ days | Find why it stopped |
+| Labs | a saved answer asked 3+ times | Make it a lasting data source |
+
+A tap asks once for an optional note, then `POST /api/moves` (`page`, `move`, `note`; his login only) files a task
+tagged `claude` from the brief the hub builds now, never from the page; a move with an open task is refused. The task
+ends with `Beacon move: <page>/<id>`, which ties it back: the row shows the agent instead of the button (queued,
+working with its session, done) and, when it sticks, "Needs you" with its `⏳` note, which is also a card on
+Decisions. `GET /api/moves?page=` (his login or `TASKS_TOKEN`) is what the row draws.
 
 ## Approval gate (task 1764)
 
@@ -795,10 +852,10 @@ list prices. Under System. Built so he can see which jobs run on Opus vs Sonnet 
 
 - **Which jobs call a model** (collector/llm.py `sniff`, run with each 2-minute job scan in host.py): the job's
   command and the scripts it names (one level down, comments and backticked prose ignored) are read for
-  `claude -p`, `opencode run`, `codex exec`, Hermes, or a provider's API host (OpenRouter, DeepSeek, Anthropic
+  `claude -p`, `opencode run`, `codex exec`, `omp -p`, Hermes, or a provider's API host (OpenRouter, DeepSeek, Anthropic
   Messages, MiniMax, OpenAI, Gemini, Ollama...). Each job row gets `ai: {tools, providers, models, efforts, prompts}`
   (`prompts`: the first three words of each prompt a script sends). Never a hand-kept list.
-- **Which job a run belongs to** (`llm.runs`, every collector run): each running claude/opencode/codex process
+- **Which job a run belongs to** (`llm.runs`, every collector run): each running claude/opencode/codex/omp process
   is put on its systemd unit (`/proc/<pid>/cgroup`) or launchd label (`XPC_SERVICE_NAME`), with its session id
   from `~/.claude/sessions/<pid>.json`. Sent as `host.llm_runs`; the hub keeps them in `job_runs`. Remote
   Control units are his own sessions, never a job. Windows: not linked (a scheduled task leaves no mark).
@@ -852,7 +909,8 @@ on `/machines` as a problem and one Telegram line, instead of being found by luc
 - The collector reports local facts only (HEAD, commit time, branch, dirtiness; file sha256), every 10 minutes, from
   the list at `GET /api/freshness?machine=<name>`. It makes no network call for the facts themselves, so a box whose
   login broke still reports.
-- The hub compares on its own GitHub login. A copy lacking a change older than its grace is a problem; a clean
+- The hub compares on its own GitHub login. A copy lacking a change older than its grace is a problem (a file of the
+  hub's own checkout is dated from the first change it lacks, so a source that keeps changing can't hide it); a clean
   checkout is pulled by its collector first (`pull` in that answer), so an alarm means the self-fix failed.
 - No list needed: a machine whose session cards all came from the nightly backstop (dead hooks), a collector that
   stopped updating, and a source the hub itself can't read are problems too.
@@ -904,6 +962,8 @@ into the running session. Typing in the app reaches the same session. One agent,
 - The channel polls the hub for answers to its own session's cards (and taps on its reply cards), pushes each, waits
   for the session's transcript to record it (`<channel source="beacon" card="ID">`), and only then claims it. One that
   never lands marks the agent broken, alarms, and answer-dispatcher's old path carries it out: never lost.
+  An agent mid-turn takes the answer into its queue and reads it at its next step (or when the turn ends): the
+  channel waits for that as long as the turn runs, and the watchdog leaves it meanwhile.
 - answer-dispatcher leaves a live agent's answers to its channel (the 15-minute watchdog still watches them); an
   agent that ended (idle past 2 h, a reboot) is reopened live by his answer (`claude --resume`, same conversation).
   Five live at most (~460 MB each).
@@ -931,6 +991,9 @@ into that same terminal, whatever the harness: Claude Code on his subscription, 
 - Agents on machines the home server's core added (`hc machine add <box>`) are reached as `<machine>/<t>` too.
 - A terminal that is gone falls back to the existing routes (live Beacon agent, resume,
   fresh run). A plain shell is never typed into.
+- oh-my-pi sessions count like any other agent's: the collector reads their logs (see "What gets read") into
+  /usage and the live view, with turn markers, so the nightly endings backstop writes their ending cards too
+  (omp has no Stop hook). A job that runs `omp -p` shows on /ai like one that runs `claude -p`.
 
 ## Endings: every session ending is a card (task 1857)
 
@@ -950,6 +1013,12 @@ next-step box's, else "Go ahead"). One card per session ([hub/endings.py](hub/en
   that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 200k tokens),
   else a fresh run with the card's reply as context (Mac and the Windows PC sessions, for now).
 - `claude -p` automations post no card, except answer-dispatcher's runs (`BEACON_ENDINGS=1`); `TASKS_HOOKS=0` never.
+- Getting through: the hook first writes the reply to `~/.cache/tasks-hook/<session>.ending`, then gives the post 4 s
+  of its own time. A miss (the hub restarting, a slow token lookup) is tried again by a detached helper
+  (`tasks hook-stop --post <session>`, for about 4 minutes); every try posts the newest queued reply, so a late one
+  never puts an old reply over a new card. Only what is still unsent after that waits for the backstop.
+- A fork answer-dispatcher starts (the asking chat was still open) posts its ending under its own session id, on
+  purpose: a tap on that card then resumes the fork, which holds the turns the original chat never saw.
 - Backstop: every live snapshot records each session whose turn ended (`ending_seen`); `GET /api/endings/missed`
   lists those with no card. `client/endings-backstop` (the home server, nightly timer) posts marked lines as they are and sends
   the rest to one Haiku call (40 a call, 3 calls max); nothing missed, no call.
