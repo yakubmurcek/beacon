@@ -36,6 +36,10 @@ USD = float(os.environ.get('TASK_AGENT_RUN_USD', '40'))  # one run's ceiling, AP
 # Every agent Beacon starts runs at this effort unless a repo's conf pins its own (his call 2026-11-28: was the
 # CLI's default, high).
 EFFORT = os.environ.get('TASK_AGENT_EFFORT', 'medium')
+# ... and on this model, never the CLI's default (his call 2026-11-29: the default became Fable overnight and 72
+# unattended runs used it, "make sure nothing can run fable on its own"). A trigger or repo conf may pick a
+# cheaper model; Fable never: it falls back to this one.
+MODEL = os.environ.get('TASK_AGENT_MODEL', 'opus')
 
 # What each trigger gets. mode: --permission-mode. settings: whose settings load ('user' = his full setup with the
 # studio rules and skills; 'project' = only the repo's own; 'none' = nothing). rules: text appended to the system
@@ -76,21 +80,25 @@ NO_SENDING = (
 )
 
 
-def flags(trigger: str, printed: bool = True, effort: str | None = None) -> list[str]:
-    """The `claude` flags the policy gives this trigger (permission mode, settings, effort, rules, caps).
-    `printed`: the run is `claude -p` (a live chat is not, and takes no budget). `effort`: a repo conf's own pin,
-    else EFFORT."""
+def model_for(wanted: str | None) -> str:
+    """The model a run gets: the one asked for, MODEL when none, and never Fable."""
+    m = wanted or MODEL
+    return 'opus' if 'fable' in m.lower() else m
+
+
+def flags(trigger: str, printed: bool = True, effort: str | None = None, model: str | None = None) -> list[str]:
+    """The `claude` flags the policy gives this trigger (permission mode, settings, model, effort, rules, caps).
+    `printed`: the run is `claude -p` (a live chat is not, and takes no budget). `effort` / `model`: a repo conf's
+    own pin, else the trigger's model, else EFFORT / MODEL."""
     p = POLICY[trigger]
-    out: list[str] = ['--permission-mode', p['mode'], '--effort', effort or EFFORT,
-                      '--disallowedTools', ','.join(NO_SENDING)]
+    out: list[str] = ['--permission-mode', p['mode'], '--model', model_for(model or p.get('model')),
+                      '--effort', effort or EFFORT, '--disallowedTools', ','.join(NO_SENDING)]
     if p['settings'] != 'user':
         out += ['--setting-sources', '' if p['settings'] == 'none' else p['settings'], '--strict-mcp-config']
     if p.get('chrome') is False:
         out += ['--no-chrome']
     if 'tools' in p:
         out += ['--tools', p['tools']]
-    if p.get('model'):
-        out += ['--model', p['model']]
     if p.get('rules') == 'core' and core_rules():
         out += ['--append-system-prompt', core_rules()]
     if printed and p.get('budget'):

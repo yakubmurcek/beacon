@@ -476,7 +476,9 @@ session that filed it to mark it `doing` if it is its own work): a cheap tool-le
 model call (Sonnet, effort low, his setup not loaded) reads the task, its notes and what he typed
 in the session that filed it, and decides `agent` (it gets the `claude` tag and is worked), his
 (a `🧭 Yours:` note, no message), or `ask` (a `⏳` question, sent to Telegram). Tasks filed before
-2026-10-07 22:00 (the ClickUp backlog) are never routed. Everything the agent says reaches him
+2026-10-07 22:00 (the ClickUp backlog) are never routed. Every run it starts names its model (`client/agentrun.py` `MODEL`, Opus, at
+medium effort): never the CLI's default, and never Fable, even when a repo conf asks for it (2026-11-29: the
+default became Fable overnight and 72 unattended runs used it). Everything the agent says reaches him
 as one short Telegram message from the Hermes bot, starting `🤖 #<id>` or `🧭 #<id>` and saying what a
 reply does (the agent's words are capped at 200 characters; the rest stays on the task). He replies in Telegram; Hermes sees the replied-to text and runs
 `task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
