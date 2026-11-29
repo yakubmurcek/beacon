@@ -597,7 +597,7 @@ Neither needs the Mac on: the hub and gbrain run on the hub's server, so a task 
 context once the Mac sleeps, provided it was awake for those few minutes after filing. Work
 that exists only on the Mac (uncommitted, unpushed) is out of the agent's reach.
 A task with no Done-test gets one written into its body first, or a `⏳` question.
-The brief's first step tells the agent to open every skill its rules or skill list name for that kind of work: with only the numbered steps it opened the right skill in 9 of 22 test requests, with that line in 22.
+The brief (and a repo's own brief, ahead of its steps) first tells the agent to open every skill its rules or skill list name for that kind of work: with only the numbered steps it opened the right skill in 9 of 22 test requests, with that line in 22.
 Before any PR: the repo's check green, a docs pass, and an independent review of the diff by a fresh subagent that never saw its reasoning (or the code-review skill at `medium`), every finding fixed or answered in the PR body.
 
 An older tracker's open tasks were imported once (`source = <tracker>:<id>` keeps them traceable).

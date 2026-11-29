@@ -323,6 +323,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         argv = json.load(open(self.seen))['argv']
         self.assertIn(f"Repro task {t['id']}, shots in", argv[argv.index('-p') + 1])
         self.assertNotIn('ship-task', argv[argv.index('-p') + 1])
+        # A repo's own brief gets the same skills-first line, ahead of its steps.
+        brief = argv[argv.index('-p') + 1]
+        self.assertLess(brief.index('open (Skill tool) every skill'), brief.index('Repro task'))
         for flag in ('--settings', '--mcp-config', '--strict-mcp-config', '--no-chrome'):
             self.assertIn(flag, argv)
         told = open(self.told).read()

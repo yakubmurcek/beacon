@@ -550,6 +550,8 @@ Task #{task['id']} [{task['project']}]: {task['title']}
 Read it in full first: `tasks show {task['id']}` (body and every note). You are in {where}, a fresh worktree
 of the repo made for this run.{'' if conf.get('proof_from') else f' Proof images go in {proof}.'}
 {said}{memory_block(task['project'])}
+Before anything else, open (Skill tool) every skill that your rules or the skill list name for this
+kind of work. The steps below set the order of the work; they do not replace them.
 {brief.replace('{id}', str(task['id'])).replace('{proof}', proof)}
 {frozen_for_fixer(task, conf)}
 If you can't start the work at all (Studio busy with someone else's Play, the machine or Studio not ready, the
