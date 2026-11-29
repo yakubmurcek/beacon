@@ -587,7 +587,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('without a PR, a question or closing the task', t['comments'][-1]['text'])
 
     def test_a_harness_warning_is_never_the_reason_on_his_phone(self):
-        t = self.hand('Fix login', 'crash')
+        self.hand('Fix login', 'crash')
         os.environ['STUB_WARN'] = ('Warning: claude.ai MCP servers blocked by enterprise policy: claude.ai Figma, '
                                    'claude.ai PostHog')
         self.assertEqual(self.agent.main([]), 1)
@@ -604,7 +604,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(pw('could not set up its repo: fatal: …'), 'it could not set up its repo (the details are on the task)')
 
     def test_a_pr_with_no_phone_line_still_reads_as_a_sentence(self):
-        t = self.hand('Fix login', 'pr')
+        self.hand('Fix login', 'pr')
         real = self.agent.run_claude
         self.agent.run_claude = lambda *a: ({**real(*a)[0], 'result': '✅ All done.'}, None)
         self.assertEqual(self.agent.main([]), 0)
