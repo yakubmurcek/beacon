@@ -352,8 +352,8 @@ def ping_text(g: J) -> str:
         near = f"no big Roblox copy; the biggest similar Roblox game: {rb['name']} ({rb['playing']:,} playing{visits})"
     else:
         near = 'no similar Roblox game found'
-    # The name comes right after the emoji: Beacon folds notices whose first five words match into one
-    # (hub/notify.py topic()), so only two games sharing their first four words would fold.
+    # The name comes right after the emoji: Beacon folds notices whose first five words (the emoji not counted)
+    # match into one (hub/notify.py topic()), so only two games sharing their first five words would fold.
     tail = ': new Steam hit'
     name = ' '.join(str(g['name']).split())
     room = TITLE_CHARS - len('🎮 ') - len(tail)

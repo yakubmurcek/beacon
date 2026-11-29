@@ -281,7 +281,7 @@ def closed_line(n):
     word = '1 úkol zavřen jako hotový' if n == 1 else f'{n} úkoly zavřeny jako hotové' if 2 <= n <= 4 \
         else f'{n} úkolů zavřeno jako hotové'
     return (f'🧹 {word} podle důkazů\n'
-            'Špatně? Otevři ho v Beaconu a dej Znovu otevřít; důvod je v poznámce auto-triage.')
+            'Špatně? Odškrtni ho v Beaconu; důvod je v poznámce auto-triage.')
 
 
 if __name__ == '__main__':

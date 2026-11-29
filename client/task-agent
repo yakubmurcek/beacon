@@ -1632,9 +1632,11 @@ def plain_why(why):
     why = re.sub(r'unsaved work left in ([^:\s]+):[^\s)]+', r'its unsaved work is kept on \1', not_warnings(why))
     if PLAIN_WHY.match(why):
         return why
+    kept = re.search(r'its unsaved work is kept on [^\s)]+', why)
+    tail = f', {kept.group(0)}' if kept else ''
     if why.startswith('could not set up its repo'):
-        return 'it could not set up its repo (the details are on the task)'
-    return 'its run ended on an error (the details are on the task)'
+        return f'it could not set up its repo (the details are on the task{tail})'
+    return f'its run ended on an error (the details are on the task{tail})'
 
 
 def give_back(task, why, words='', conf=None, since=None, cz=None):

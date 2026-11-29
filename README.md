@@ -865,7 +865,7 @@ One way anything reaches the owner's phone. Senders post a notice; the hub decid
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window.
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws the held alarm with its key.
 - At most 8 pushes a day in all; normal ones never 22:00 to 8:00. The same key within
-  its `every`, or the same first five words within 6 h, counts as a repeat of the first notice.
+  its `every`, or the same first five words (a leading emoji not counted) within 6 h, counts as a repeat of the first notice.
 
 Every notice lands in the inbox page (read/unread, filters, the week's notices vs pushes against the cap).
 

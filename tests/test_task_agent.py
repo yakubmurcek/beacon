@@ -602,6 +602,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                          'stopped after 80 min (its unsaved work is kept on devbox)')
         self.assertEqual(pw('it ended without a note on the task'), 'it ended without a note on the task')
         self.assertEqual(pw("the run broke off (KeyError: 'x')"), 'its run ended on an error (the details are on the task)')
+        self.assertEqual(pw('exit 3 (unsaved work left in devbox:/root/agent-work/task-1-2)'),
+                         'its run ended on an error (the details are on the task, its unsaved work is kept on devbox)')
         self.assertEqual(pw('could not set up its repo: fatal: …'), 'it could not set up its repo (the details are on the task)')
 
     def test_a_pr_with_no_phone_line_still_reads_as_a_sentence(self):
