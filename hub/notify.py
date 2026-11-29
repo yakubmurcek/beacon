@@ -141,7 +141,8 @@ class Notify:
         if resolved:
             level = 'inbox'  # a self-fixed failure never pings
         row = {'created_at': now, 'level': level, 'title': title, 'body': body, 'link': clean(n.get('link'), 500),
-               'source': clean(n.get('source'), 80), 'key': key, 'topic': topic(title, agent_fixes(key, title)), 'alone': int(bool(n.get('alone'))),
+               'source': clean(n.get('source'), 80), 'key': key, 'topic': topic(title, agent_fixes(key, title)),
+               'alone': int(bool(n.get('alone'))),
                'state': 'kept' if level == 'inbox' else 'held'}
         with self.lock, self.store.connect() as con:
             if resolved and key:  # its alarm, still waiting for a digest, is old news now
