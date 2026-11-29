@@ -694,7 +694,7 @@ def asker_takes(q, task, now, dry):
     if q.get('waited_at') and now - q['waited_at'] < BEAT:
         return True
     if agent.is_live(q.get('session_id')):  # a live Beacon agent (in hc too): its channel pushes it, never typed twice
-        if not dry:
+        if not dry and not agent.holds(q.get('session_id')):  # in its queue until its turn reads it: not stuck
             watchdog(q, now)
         return True
     term = hc_askers().get(q.get('session_id') or '')
@@ -717,7 +717,7 @@ def reopen(q, task):
     meta = agent.read(sid, 'meta.json') or {}
     if agent.broken_lately(sid):
         return False  # broken in the last hour: the old path carries it out
-    if agent.unit_running(sid) or time.time() - (meta.get('started') or 0) < 300:
+    if agent.unit_running(sid) or agent.starting(sid):
         return True  # its start is under way (this answer or the one before it): the channel delivers once ready
     size, _ = cli.session_size(sid)
     if not path or not cwd or not os.path.isdir(cwd) or (size and size >= cli.BIG_CONTEXT) \

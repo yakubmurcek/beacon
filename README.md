@@ -902,6 +902,8 @@ into the running session. Typing in the app reaches the same session. One agent,
 - The channel polls the hub for answers to its own session's cards (and taps on its reply cards), pushes each, waits
   for the session's transcript to record it (`<channel source="beacon" card="ID">`), and only then claims it. One that
   never lands marks the agent broken, alarms, and answer-dispatcher's old path carries it out: never lost.
+  An agent mid-turn takes the answer into its queue and reads it at its next step (or when the turn ends): the
+  channel waits for that as long as the turn runs, and the watchdog leaves it meanwhile.
 - answer-dispatcher leaves a live agent's answers to its channel (the 15-minute watchdog still watches them); an
   agent that ended (idle past 2 h, a reboot) is reopened live by his answer (`claude --resume`, same conversation).
   Five live at most (~460 MB each).
