@@ -108,7 +108,7 @@ function inspect() {
   // when those wrap; never on a row of their own
   if (innerWidth > 900) {
     const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
-    const mates = [...document.querySelectorAll('.top .top-row > :is(.brand, .tabs, .tools)')].filter(shown).map(mid);
+    const mates = [...document.querySelectorAll('.top .top-row > :is(.brand, .apps, .sys, .tabs, .tools)')].filter(shown).map(mid);
     for (const el of document.querySelectorAll('.top .top-row > button')) {
       if (shown(el) && !mates.some((y) => Math.abs(y - mid(el)) < 14)) out.rows.push(name(el));
     }
