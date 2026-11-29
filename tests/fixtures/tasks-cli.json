@@ -616,6 +616,16 @@
   "stdout": "",
   "exit": "tasks: refused: the question is 130 chars, keep it under 120: only the question itself. Put the rest in -c as 2-4 short markdown bullets, each starting with an emoji (\"- 💰 costs 0 Kč\", \"- ⏱️ 10 min of your time\"), and option details in -o \"Label :: detail\"."
  },
+ "ask dev words refused": {
+  "requests": [],
+  "stdout": "",
+  "exit": "tasks: refused: \"PR #43\" is how code ships, and he never reads code. Merge order, stacking, rebases and CI are yours to decide: do it, no card. Only his say (money, auth, a database change, going public, a look) gets a card, and then in plain words about what changes for him or his users (\"Only your own devices can read your Claude chats: OK?\"), never a PR number."
+ },
+ "ask dev words in context": {
+  "requests": [],
+  "stdout": "",
+  "exit": "tasks: refused: \"rebase\" is how code ships, and he never reads code. Merge order, stacking, rebases and CI are yours to decide: do it, no card. Only his say (money, auth, a database change, going public, a look) gets a card, and then in plain words about what changes for him or his users (\"Only your own devices can read your Claude chats: OK?\"), never a PR number."
+ },
  "ask look refused": {
   "requests": [],
   "stdout": "",

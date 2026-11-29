@@ -118,6 +118,8 @@ CASES = [
     ('ask other work', ['ask', 'Which name?', '-p', 'other'],
      {'/api/questions': {**QUESTION, 'project_asked': True, 'project': 'other'}}),
     ('ask too long', ['ask', 'x' * 130], {}),
+    ('ask dev words refused', ['ask', 'PR #43 is stacked on #42; merge #42 first?'], {}),
+    ('ask dev words in context', ['ask', 'Which name?', '-c', '- 🔁 needs a rebase on main'], {}),
     ('ask look refused', ['ask', 'Does the landing page look good?'], {}),
     ('ask look seen', ['ask', 'Does the landing page look good?', '--see', 'http://beacon', '--no-see', 'n/a'], {}),
     ('ask hands refused', ['ask', 'Sign the agreement?', '-o', 'Done'], {}),
