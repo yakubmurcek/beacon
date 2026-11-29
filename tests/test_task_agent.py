@@ -598,8 +598,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
 
     def test_a_plain_reason_reaches_him_as_is_and_a_raw_one_as_a_sentence(self):
         pw = self.agent.plain_why
-        self.assertEqual(pw('stopped after 80 min (unsaved work left in atlas:/root/agent-work/task-1-2)'),
-                         'stopped after 80 min (its unsaved work is kept on atlas)')
+        self.assertEqual(pw('stopped after 80 min (unsaved work left in devbox:/root/agent-work/task-1-2)'),
+                         'stopped after 80 min (its unsaved work is kept on devbox)')
         self.assertEqual(pw('it ended without a note on the task'), 'it ended without a note on the task')
         self.assertEqual(pw("the run broke off (KeyError: 'x')"), 'its run ended on an error (the details are on the task)')
         self.assertEqual(pw('could not set up its repo: fatal: …'), 'it could not set up its repo (the details are on the task)')
