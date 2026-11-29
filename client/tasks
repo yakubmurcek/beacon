@@ -2795,10 +2795,14 @@ def _start_naming(sid, path, headless=False, prompt=None):
     except OSError:
         open(marker, 'a').close()
     kw = {'creationflags': 0x08000000 | 0x00000200} if os.name == 'nt' else {'start_new_session': True}
-    with _naming_log() as err:
+    err = _naming_log()
+    try:
         subprocess.Popen([sys.executable, os.path.abspath(__file__), 'hook-name', '--bg', sid, path]
                          + (['--headless'] if headless else []) + (['--prompt', prompt[:500]] if prompt else []),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, **kw)
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err or subprocess.DEVNULL, **kw)
+    finally:
+        if err:
+            err.close()
 
 
 NAMING_LOG_MAX = 256 * 1024
@@ -2806,13 +2810,16 @@ NAMING_LOG_MAX = 256 * 1024
 
 def _naming_log():
     """Where the background naming's stderr lines go (no terminal sees them): one small file, started over
-    once it outgrows NAMING_LOG_MAX."""
+    once it outgrows NAMING_LOG_MAX. None when it can't be opened: the naming still runs, only unlogged."""
     log = os.path.join(NAMES_DIR, '.naming.log')
     try:
         big = os.path.getsize(log) > NAMING_LOG_MAX
     except OSError:
         big = False
-    return open(log, 'w' if big else 'a', encoding='utf-8')
+    try:
+        return open(log, 'w' if big else 'a', encoding='utf-8')
+    except OSError:
+        return None
 
 
 def rename_for_task(title):
