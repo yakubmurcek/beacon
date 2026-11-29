@@ -49,6 +49,19 @@ class Czech(unittest.TestCase):
         self.assertEqual(json.loads(out), ['naposledy viděn před 36 d · klíč vypršel před 35 d',
                                            'naposledy viděn před 2 h', 'offline · 13 h', 'CPU 4% · zátěž 1.2 · 16 jader'])
 
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_has_knows_what_tr_swaps_whole(self):
+        """No part known alone, yet a one-part pattern takes the whole run: tr swaps it, so the layout check's has()
+        must call it known, or a translated line is reported as English."""
+        js = ("global.window={};global.document={documentElement:{}};"
+              "global.MutationObserver=class{observe(){}};"
+              "require(process.argv[1]);require(process.argv[2]);"
+              "console.log(JSON.stringify(process.argv.slice(3).map((s) => [window.hubT(s) !== s, window.hubT.has(s)])))")
+        said = ['last ran soon · maybe ago', 'Normal ones never at night, late · later to 7:00', 'foo bar · baz qux']
+        out = subprocess.run(['node', '-e', js, str(WEB / 'i18n-cs.js'), str(WEB / 'i18n.js'), *said],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [[True, True], [True, True], [False, False]])
+
 
 if __name__ == '__main__':
     unittest.main()

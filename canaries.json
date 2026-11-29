@@ -263,7 +263,7 @@
    "pages": "/team"
   },
   {
-   "name": "count chips that do not add up (needs leads on the box)",
+   "name": "count chips that do not add up",
    "check": "layout check (Chrome)",
    "run": "layout",
    "expect": "count chips do not add up",

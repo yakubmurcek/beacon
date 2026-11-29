@@ -328,7 +328,8 @@ function madeUpHere(text, data) {
 // Part of something the hub's API sent, or holding it: what agents wrote. What the hub sent in its own words
 // ("never read") is not an agent's text and stays a suspect.
 const ownMemo = new Map();
-function fromData(text, data) {
+function fromData(line, data) {
+  const text = line.endsWith('…') ? line.slice(0, -1) : line;  // a label the page shortened ("ondejs-macbo…") is still the API's
   for (const s of data) {
     if (!(s.length >= text.length ? s.includes(text) : s.length >= 8 && text.includes(s))) continue;
     if (!ownMemo.has(s)) ownMemo.set(s, own(s));
@@ -392,8 +393,9 @@ for (const view of VIEWS) {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     const data = new Set();  // every string the hub's API sent this look's pages
+    const bodies = [];  // read before the text is judged: a body still on its way would make its words look like the hub's
     page.on('response', (r) => {
-      if (/\/api\/|\/config\.js/.test(r.url())) r.text().then((body) => { try { strings(JSON.parse(body.replace(/^[^[{]*/, '').replace(/[^\]}]*$/, '')), data); } catch { /* not JSON */ } }, () => {});
+      if (/\/api\/|\/config\.js/.test(r.url())) bodies.push(r.text().then((body) => { try { strings(JSON.parse(body.replace(/^[^[{]*/, '').replace(/[^\]}]*$/, '')), data); } catch { /* not JSON */ } }, () => {}));
     });
     const seen = [];
     for (const path of ONLY) {
@@ -411,6 +413,7 @@ for (const view of VIEWS) {
       for (const b of m.bars) problems.push(`${label}: a progress bar disagrees with its counter: ${b}`);
       if (m.overflow > 1) problems.push(`${label}: the page is ${m.overflow}px wider than the screen`);
       const seenBy = await page.evaluate(inspect);
+      await Promise.all(bodies);
       for (const [k, list] of Object.entries(seenBy)) {
         for (const x of list) {
           if (k === 'twice') { if (!fromData(x[0], data)) problems.push(`${label}: ${SAYS.words}: ${x[1]}`); }  // "bye bye" in a task title is his
