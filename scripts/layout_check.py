@@ -77,7 +77,8 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
     tmp = tempfile.mkdtemp(prefix='beacon-layout-')
     env = {**os.environ, 'BEACON_CONFIG': os.path.join(root, 'config.example.json'), 'USAGE_PORT': str(port),
            'USAGE_DB': os.path.join(tmp, 'usage.db'), 'TASKS_TOKEN': 'layout-check', 'HUB': hub,
-           'OUTREACH_BRAIN': os.path.join(tmp, 'brain'), 'OUTREACH_PROJECTS': os.path.join(tmp, 'projects')}
+           'OUTREACH_BRAIN': os.path.join(tmp, 'brain'), 'OUTREACH_PROJECTS': os.path.join(tmp, 'projects'),
+           'POWER_URL': f'http://127.0.0.1:{free_port()}'}  # a meter nobody runs: Power draws its silent state
     seed_brain(env['OUTREACH_BRAIN'], leads=seed is not None)
     for k in ('TASKS_OWNER', 'USAGE_TOKEN', 'HUB_ALARMS', 'VAPID_PRIVATE_KEY'):
         env.pop(k, None)
