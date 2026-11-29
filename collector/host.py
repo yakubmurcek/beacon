@@ -622,7 +622,8 @@ def probe(url):
     import urllib.request
     ctx = None
     if url.startswith('https+insecure://'):  # tailscale serve's own scheme: https, certificate not checked
-        url, ctx = 'https://' + url[len('https+insecure://'):], ssl._create_unverified_context()  # NOSONAR(python:S5527): the backend's self-signed cert has no CA to check; only the status code is read
+        # NOSONAR(python:S5527) on the next line: the backend's self-signed cert has no CA to check; only the status code is read
+        url, ctx = 'https://' + url[len('https+insecure://'):], ssl._create_unverified_context()  # NOSONAR
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={'Connection': 'close'}), timeout=2,
                                     context=ctx):

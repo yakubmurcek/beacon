@@ -81,7 +81,8 @@ def label_of(text):
     lead = re.match(r'^([^:`]{1,80}):\s+(?=\S)', t)
     if lead and ('(' in lead.group(1) or lead.group(1).split()[0].strip(',').lower() in OWNER_NAMES):
         t = t[lead.end():]
-    t = re.split(r'[(;]|(?<=\s)[–—-]\s|(?<=\w)[.:]\s|,\s(?=(?:then|and)\b)', t)[0].strip().rstrip('.:,')  # spaces before a cut: strip()
+    # spaces before a cut are dropped by strip()
+    t = re.split(r'[(;]|(?<=\s)[–—-]\s|(?<=\w)[.:]\s|,\s(?=(?:then|and)\b)', t)[0].strip().rstrip('.:,')
     if len(t) > 48:
         t = t[:47].rsplit(' ', 1)[0].rstrip(',;:') + '…'
     return t[:1].upper() + t[1:] if t else 'Next step'

@@ -261,7 +261,8 @@ class Machines:
         try:
             self._save(machine, host)
         except Exception as e:  # a bad host block must never fail the push (the collector would resend forever)
-            log.warning('%s: host block not stored: %s: %s', str(machine).replace('\r', ' ').replace('\n', ' '), type(e).__name__, e)
+            safe = str(machine).replace('\r', ' ').replace('\n', ' ')
+            log.warning('%s: host block not stored: %s: %s', safe, type(e).__name__, e)
 
     def _save(self, machine, host):
         now = time.time()

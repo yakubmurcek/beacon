@@ -453,7 +453,8 @@ def main():
     if '--dry' in sys.argv:
         print(json.dumps(payload, indent=1, sort_keys=True))
         return
-    req = urllib.request.Request(hub.rstrip('/') + '/api/rank/ingest', data=json.dumps(payload).encode(),  # NOSONAR(pythonsecurity:S5144): the hub the operator's own config names
+    # NOSONAR(pythonsecurity:S5144) on the next line: the hub the operator's own config names
+    req = urllib.request.Request(hub.rstrip('/') + '/api/rank/ingest', data=json.dumps(payload).encode(),  # NOSONAR
                                  headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['token']})
     with urllib.request.urlopen(req, timeout=60) as r:
         res = json.loads(r.read())

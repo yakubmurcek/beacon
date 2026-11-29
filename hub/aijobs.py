@@ -106,7 +106,8 @@ def prompt_key(text):
     for rx, name in KNOWN_PROMPTS:
         if rx.search(t):
             return name.lower()
-    t = re.sub(r'/tmp/\S+|https?://\S+|\b[0-9a-f]{8}-[0-9a-f-]{27}\b', ' ', t)  # NOSONAR(python:S5443): a pattern that takes temp paths out of text, no file is touched
+    # NOSONAR(python:S5443) on the next line: a pattern that takes temp paths out of text, no file is touched
+    t = re.sub(r'/tmp/\S+|https?://\S+|\b[0-9a-f]{8}-[0-9a-f-]{27}\b', ' ', t)  # NOSONAR
     t = re.sub(r'[#?]?\d[\d.:-]*', ' ', t.lower())
     words = re.findall(r'[\w\']+', t)
     return ' '.join(words[:5]) or None
@@ -120,8 +121,10 @@ def prompt_label(text):
         if rx.search(t):
             return name
     t = re.sub(r'`[^`]*`|https?://\S+', '', t)
-    t = ' '.join(re.sub(r'/tmp/\S+\s*', '', t).split())  # NOSONAR(python:S5443): a pattern that takes temp paths out of text, no file is touched
-    t = re.sub(r' ?(?:for |on )?\d{4}-\d{2}-\d{2}\b| ?\((?:#|\?|task )\d[^)]*\)| ?[#?]\d+\b', '', t)  # one space each: split above
+    # NOSONAR(python:S5443) on the next line: a pattern that takes temp paths out of text, no file is touched
+    t = ' '.join(re.sub(r'/tmp/\S+\s*', '', t).split())  # NOSONAR
+    # one space each: whitespace was collapsed above
+    t = re.sub(r' ?(?:for |on )?\d{4}-\d{2}-\d{2}\b| ?\((?:#|\?|task )\d[^)]*\)| ?[#?]\d+\b', '', t)
     t = ' '.join(t.split())
     first = re.split(r'(?<=[.!?:])\s', t, maxsplit=1)[0]
     return (first[:90] + '…') if len(first) > 90 else first

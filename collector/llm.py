@@ -69,7 +69,8 @@ PATH_RE = re.compile(r"""(?:(?<=[\s"'=(:])|^)((?:~|\$HOME|\$\{HOME\}|/)[\w./@+-]
 COMMENT_RE = re.compile(r'^\s*(?:#|//|--|;|\*|/\*)')
 # Directories whose files are programs of his, worth reading; never interpreters or system libraries.
 SKIP_DIRS = ('/usr/bin/', '/bin/', '/usr/sbin/', '/sbin/', '/usr/lib/', '/lib/', '/opt/homebrew/bin/',
-             '/opt/homebrew/Cellar/', '/System/', '/Library/', '/proc/', '/dev/', '/etc/', '/tmp/', '/var/')  # NOSONAR(python:S5443): path prefixes to skip, no file is touched
+             # NOSONAR(python:S5443) on the next line: path prefixes to skip, no file is touched
+             '/opt/homebrew/Cellar/', '/System/', '/Library/', '/proc/', '/dev/', '/etc/', '/tmp/', '/var/')  # NOSONAR
 
 
 def expand(p):

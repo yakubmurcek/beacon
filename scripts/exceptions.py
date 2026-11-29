@@ -21,7 +21,8 @@ MARK = "Quality-exception:"
 
 
 def exceptions(rev: str) -> list[dict[str, str]]:
-    out = subprocess.run(["git", "log", "--format=%h%x1f%as%x1f%s%x1f%B%x1e", f"--grep=^{MARK}", rev],  # NOSONAR(S8705): --rev from the operator's own command line, list argv, no shell
+    # NOSONAR(S8705) on the next line: --rev from the operator's own command line, list argv, no shell
+    out = subprocess.run(["git", "log", "--format=%h%x1f%as%x1f%s%x1f%B%x1e", f"--grep=^{MARK}", rev],  # NOSONAR
                          cwd=ROOT, capture_output=True, text=True, check=True).stdout
     found: list[dict[str, str]] = []
     for record in filter(str.strip, out.split("\x1e")):
@@ -41,7 +42,8 @@ def main() -> int:
         print(f"{item['date']} {item['commit']} {item['subject'][:70]}\n    why: {item['why']}")
     print(f"{len(found)} exceptions on {args.rev}")
     if args.json:
-        Path(args.json).write_text(json.dumps({"rev": args.rev, "exceptions": found}, indent=1) + "\n")  # NOSONAR(S8707): --json is the operator's own CLI path (local script)
+        # NOSONAR(S8707) on the next line: --json is the operator's own CLI path (local script)
+        Path(args.json).write_text(json.dumps({"rev": args.rev, "exceptions": found}, indent=1) + "\n")  # NOSONAR
     return 0
 
 

@@ -65,7 +65,8 @@ def clean(prompt):
 
 
 def key_of(project, prompt):
-    return hashlib.sha1(f'{project}\0{clean(prompt)[:300]}'.encode(), usedforsecurity=False).hexdigest()[:20]  # stored keys: stays sha1
+    # stored keys: stays sha1, a new hash would re-title every session
+    return hashlib.sha1(f'{project}\0{clean(prompt)[:300]}'.encode(), usedforsecurity=False).hexdigest()[:20]
 
 
 def ask_haiku(prompt, timeout=120):

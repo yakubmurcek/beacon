@@ -130,7 +130,9 @@ def save_lint(lint: dict[str, int]) -> None:
 def baseline_raised(rev: str) -> bool:
     """Whether quality-baseline.json allows worse numbers than it did at `rev`: more of a lint rule or a type
     error count (`at_most`), less coverage or mutation score (`at_least`), or a score dropped altogether."""
-    old = subprocess.run(["git", "-C", str(ROOT), "show", f"{rev}:{BASELINE.name}"], capture_output=True, text=True, check=False)  # NOSONAR(S8705): REV from scripts/check or the operator, list argv, no shell
+    # NOSONAR(S8705) on the next line: REV from scripts/check or the operator, list argv, no shell
+    old = subprocess.run(["git", "-C", str(ROOT), "show", f"{rev}:{BASELINE.name}"],  # NOSONAR
+                         capture_output=True, text=True, check=False)
     if old.returncode:
         return False  # no baseline at that commit yet: nothing to compare
     before, now = sections(json.loads(old.stdout)), sections(json.loads(BASELINE.read_text()))

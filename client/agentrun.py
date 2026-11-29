@@ -283,7 +283,8 @@ def watch(sid: str, home: str, pid: int, title: str, since: float = 0.0, done: s
     began, path, pos = time.time(), None, 0
     while time.time() - began < WATCH_MAX:
         if path is None:
-            hits = glob.glob(os.path.join(home, 'projects', '*', sid + '.jsonl'))  # NOSONAR(pythonsecurity:S8707): home and sid come from this file's own launcher, not a user
+            # NOSONAR(pythonsecurity:S8707) on the next line: home and sid come from this file's own launcher, not a user
+            hits = glob.glob(os.path.join(home, 'projects', '*', sid + '.jsonl'))  # NOSONAR
             path = hits[0] if hits else None
         if path:
             try:
@@ -308,7 +309,8 @@ def watch(sid: str, home: str, pid: int, title: str, since: float = 0.0, done: s
             print('■ The run ended. Its result is on the task in Beacon.', flush=True)
             with contextlib.suppress(OSError):
                 if done:
-                    os.remove(done)  # NOSONAR(pythonsecurity:S8707): the marker file this file's own launcher created and passed in
+                    # NOSONAR(pythonsecurity:S8707) on the next line: the marker file this file's own launcher made
+                    os.remove(done)  # NOSONAR
             time.sleep(LINGER)
             return 0
         time.sleep(2)

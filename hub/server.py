@@ -212,7 +212,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         if not self.head:
-            self.wfile.write(body)  # NOSONAR(pythonsecurity:S5131): json.dumps output served as application/json with nosniff, never rendered as HTML
+            # NOSONAR(pythonsecurity:S5131) on the next line: json.dumps output served as application/json with nosniff, never
+            # rendered as HTML
+            self.wfile.write(body)  # NOSONAR
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -1368,7 +1370,8 @@ def main():
     port = int(os.environ.get('USAGE_PORT', '4829'))
     httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     httpd.daemon_threads = True
-    log.info('agent usage hub on http://127.0.0.1:%s/ (db %s)', port, db)  # NOSONAR(python:S5332): a log line naming the loopback address it binds
+    # NOSONAR(python:S5332) on the next line: a log line naming the loopback address it binds
+    log.info('agent usage hub on http://127.0.0.1:%s/ (db %s)', port, db)  # NOSONAR
     httpd.serve_forever()
 
 
