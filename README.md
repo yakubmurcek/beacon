@@ -899,7 +899,11 @@ on `/machines` as a problem and one Telegram line, instead of being found by luc
 
 One way anything reaches the owner's phone. Senders post a notice; the hub decides what buzzes (`hub/notify.py`):
 
-- **urgent** (his hands needed now): pushed at once with sound, day or night, at most 4 a day, 15 min apart; the same trouble buzzes as urgent once a day.
+- **urgent** (his hands needed now: a box offline, a login dead, keys to enter): pushed at once with sound, day or night, at most 4 a day, 15 min apart; the same trouble buzzes as urgent once a day.
+- A failure an agent fixes itself is never urgent, whatever its sender asked: keys `drift:` (an outdated copy, a
+  stale collector), `job:` and `failed-` (a job that keeps failing), `disk-` (a disk filling up), and red CI ("fails its
+  checks") go as normal. A keyed 🔴 failure also waits 1 h before a digest may carry it, so its 🟢 can withdraw it;
+  numbered copies (`task-agent-5`, `task-agent-9`) count as one trouble.
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window.
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws the held alarm with its key.
 - At most 8 pushes a day in all; normal ones never 22:00 to 8:00. The same key within
