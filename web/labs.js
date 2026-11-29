@@ -1,5 +1,8 @@
 // Labs: ask Beacon in words or by voice; the answer streams in as cards (hub/labs.py writes the catalog).
 // Everything the model wrote goes in through textContent, never as markup.
+import { mountMoves } from './moves.js';
+
+mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 (function () {
   const $ = (id) => document.getElementById(id);
   const thread = $('thread'), hello = $('hello'), form = $('composer'), input = /** @type {HTMLInputElement} */ ($('q')), mic = $('mic'),

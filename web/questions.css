@@ -31,6 +31,8 @@
   border-radius: var(--r-pill); padding: 3px 10px; white-space: nowrap; }
 .qtext { margin: 0; font: 700 20px/1.25 var(--display); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .qtext a { text-decoration: none; }
+.qtext .qmore-btn { float: right; width: 32px; height: 32px; margin-left: var(--sp-2); padding: 0; border: 1px solid var(--line);
+  border-radius: var(--r-pill); font: 600 18px/1 var(--sans); letter-spacing: 0; }
 .qtext.long { font: 600 17px/1.35 var(--sans); letter-spacing: 0; }
 .qtask { margin: -8px 0 0; font-size: 13px; color: var(--muted); }
 /* The details read like the desktop app: plain bullets in body text, numbered steps, nothing folded. */

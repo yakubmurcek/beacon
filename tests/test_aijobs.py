@@ -68,6 +68,16 @@ class SniffTest(unittest.TestCase):
         self.assertEqual(llm.agent_of('/root/.local/bin/claude -p hi'), 'Claude Code')
         self.assertIsNone(llm.agent_of('timeout 2h /root/.local/bin/claude -p hi'))
         self.assertEqual(llm.agent_of('opencode run x'), 'OpenCode')
+        self.assertEqual(llm.agent_of('bun /home/x/.bun/bin/omp -p hi'), 'oh-my-pi')  # its launcher is a bun script
+        self.assertEqual(llm.agent_of('omp'), 'oh-my-pi')
+        self.assertIsNone(llm.agent_of('bun /srv/app/server.js --name omp'))
+
+    def test_a_headless_omp_run_is_a_model_call(self):
+        ai = llm.sniff(['/bin/sh', script(self.d, 'nightly.sh', 'omp --model deepseek/deepseek-chat -p "Sum up the day"\n')])
+        self.assertEqual(ai['tools'], ['oh-my-pi'])
+        for i, line in enumerate(('gcc -fopenmp -p main.c', 'omp --version', 'tar czf x.tgz ~/.omp --exclude cache -p',
+                                  'ls ~/.omp/agent/sessions -p', 'pip install omp-tools -p', '#pragma omp parallel for -p')):
+            self.assertIsNone(llm.sniff(['/bin/sh', script(self.d, f'other{i}.sh', line + '\n')]), line)
 
 
 class AIJobsTest(unittest.TestCase):

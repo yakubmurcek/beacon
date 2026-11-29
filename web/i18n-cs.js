@@ -109,7 +109,9 @@ window.HUB_CS = {
     'if you like': 'jestli chceš', 'in Projects': 'v Projektech', 'move for you': 'tah pro tebe', 'moves for you': 'tahy pro tebe',
     'task closed': 'úkol uzavřen', 'their day passed: give each a new day or drop it': 'termín uplynul: dej každému nový den, nebo ho zahoď',
     '· no longer needed': '· už není potřeba', '← Today': '← Dnes', '✓ Done': '✓ Hotovo', '👤 Yours': '👤 Tvoje',
-    '🤖 Agent on it': '🤖 Dělá na tom agent', '🤖 Queued': '🤖 Ve frontě', 'YOUR MOVE': 'NA TAHU JSI TY', 'Then:': 'Potom:',
+    '🤖 Agent on it': '🤖 Dělá na tom agent', '🤖 Queued': '🤖 Ve frontě', '⏸ Queued, not picked up': '⏸ Ve frontě, agent to nevzal',
+    'Or clear a whole project': 'Nebo vyřiď celý projekt najednou', 'Task dropped, its decisions with it': 'Úkol je pryč, jeho rozhodnutí taky',
+    '🗑 Not needed': '🗑 Není potřeba', '🗂 Drop the whole task': '🗂 Zahodit celý úkol', 'YOUR MOVE': 'NA TAHU JSI TY', 'Then:': 'Potom:',
 
     // Decisions
     'To answer': 'K odpovědi', 'History': 'Historie', 'Learned': 'Naučené', 'Search decisions': 'Hledat rozhodnutí',
@@ -237,7 +239,7 @@ window.HUB_CS = {
     // Inbox (every notice, and which reached the phone)
     'Inbox': 'Schránka', 'Beacon · Inbox': 'Beacon · Schránka', 'Unread': 'Nepřečtené', 'Pushes today': 'Na mobil dnes',
     'notices you have not opened': 'zprávy, které jsi neotevřel', 'Waiting': 'Čeká', 'go out in the next digest': 'odejdou v dalším souhrnu',
-    'Channel': 'Kanál', 'None': 'Žádný', 
+    'Channel': 'Kanál', 'None': 'Žádný',
     'Notices that came in, and the pushes that reached the phone': 'Kolik zpráv přišlo a kolik jich došlo na mobil',
     'Fixed by itself: never pings': 'Samo opravené: nikdy nepípne',
     'Reached the phone': 'Došlo na mobil', 'Waits for the next digest': 'Čeká na další souhrn', 'Inbox only': 'Jen ve schránce',
@@ -316,8 +318,8 @@ window.HUB_CS = {
       'Červené tečky jsou poznámky od agentů, šedé chaty s Claude kolem jejich projektu, čáry vazby mezi nimi;',
     'calls hang off the people who spoke in them. Type to light a note up, Enter searches mail, messages, chats and calls too.':
       'hovory visí na lidech, kteří v nich mluvili. Piš a poznámka se rozsvítí, Enter hledá i v mailech, zprávách, chatech a hovorech.',
-    "API value is the list price of the tokens used (Claude and MiniMax-M3 from their makers' published rates; Grok and OpenCode use the cost they log themselves, except a $0 on a subscription call). Subscriptions bill differently. Models without a verified price show as unpriced instead of guessed.":
-      'Hodnota v API je ceníková cena použitých tokenů (Claude a MiniMax-M3 podle cen od výrobců; Grok a OpenCode podle ceny, kterou si samy logují, kromě 0 $ u volání v předplatném). Předplatné se účtuje jinak. Modely bez ověřené ceny jsou bez ceny, nehádáme.', 'The ladder': 'Žebříček', 'What went out': 'Co šlo ven', 'Same as 30 days ago': 'Stejně jako před 30 dny',
+    "API value is the list price of the tokens used (Claude and MiniMax-M3 from their makers' published rates; Grok, OpenCode and oh-my-pi use the cost they log themselves, except a $0 on a subscription call). Subscriptions bill differently. Models without a verified price show as unpriced instead of guessed.":
+      'Hodnota v API je ceníková cena použitých tokenů (Claude a MiniMax-M3 podle cen od výrobců; Grok, OpenCode a oh-my-pi podle ceny, kterou si samy logují, kromě 0 $ u volání v předplatném). Předplatné se účtuje jinak. Modely bez ověřené ceny jsou bez ceny, nehádáme.', 'The ladder': 'Žebříček', 'What went out': 'Co šlo ven', 'Same as 30 days ago': 'Stejně jako před 30 dny',
     'Nothing went out in the last 30 days.': 'Za posledních 30 dní nic nevyšlo.', 'Not read: its source is down': 'Nenačteno: zdroj nejede', 'not read': 'nenačteno',
     'a day, last 30 days': 'za den, posledních 30 dní', 'your rank each day (tier + LP)': 'tvoje pozice každý den (úroveň + LP)', '⚠️ Drops a tier on': '⚠️ Spadne o úroveň',
 'LP: how far toward the next tier in the last 30 days, 0-100': 'LP: jak daleko k další úrovni za posledních 30 dní, 0–100',
@@ -332,6 +334,13 @@ window.HUB_CS = {
     'his merged pull requests on GitHub (mechanics)': 'jeho sloučené pull requesty na GitHubu (mechanika)',
     'sessions with a prompt he typed (mechanics)': 'session s promptem, který napsal (mechanika)',
     'money that is his (his half of cashable Robux, App Store, invoiced) minus ads, in Kč': 'peníze, které jsou jeho (jeho polovina vybratelných Robuxů, App Store, fakturace) mínus reklamy, v Kč',
+    // Next moves (web/moves.js)
+    'Next moves': 'Další kroky', 'Agent working': 'Agent pracuje', 'Agent done': 'Agent hotov', 'Needs you': 'Potřebuje tě',
+    'Queued': 'Ve frontě', 'the agent starts within a minute': 'agent začne do minuty', 'Back with you': 'Zpátky u tebe',
+    'Handing over…': 'Předávám…', 'Try again': 'Zkusit znovu', 'An agent does it now and shows here.': 'Agent to udělá hned a ukáže to tady.',
+    'Anything the agent should know? (optional)': 'Má agent něco vědět? (nepovinné)',
+    'high priority, nobody on them': 'vysoká priorita, nikdo na nich nedělá', 'waiting on you for days': 'čekají na tebe už dny',
+    'they ran, but cost nothing here': 'běžely, ale tady nestojí nic',
   },
   patterns: {
     '{n} days left': 'zbývá {n} {n|den|dny|dní}',
@@ -365,6 +374,13 @@ window.HUB_CS = {
     '{n} asks you': '{n} se tě ptá', '{n} ask you': '{n} se tě ptají',
     '{n} finished its turn': '{n} dokončilo tah', '{n} queued, no agent yet': '{n} ve frontě, zatím bez agenta', '{n} no agent running': '{n} bez běžícího agenta',
     '{n} untouched for {n2}+ days': '{n} bez úprav víc než {n2} dní',
+    'Queued {a}, not picked up: the agent last started a task {b} (paused, busy or at its limit)':
+      'Ve frontě {a}, agent to nevzal: naposledy začal úkol {b} (stojí, má plno nebo je na limitu)',
+    'Queued {a}, not picked up: the agent has not started a task yet (paused, busy or at its limit)':
+      'Ve frontě {a}, agent to nevzal: zatím nezačal žádný úkol (stojí, má plno nebo je na limitu)',
+    'oldest touched {t}': 'nejstarší upraven {t}', '🗑 Drop all {n}': '🗑 Zahodit všech {n}',
+    'Dropping {n} of {n2}…': 'Zahazuju {n} z {n2}…', 'Dropped {n} in {name}, {n2} in all': 'Zahozeno {n} v projektu {name}, celkem {n2}',
+    'Dropped {n} in {name}': 'Zahozeno {n} v projektu {name}',
     '{n} stopped · not yours, no alarm': '{n} zastaveno · není tvoje, bez alarmu', 'agent tasks · {n} live': 'úkoly agentů · {n} živě',
     '{n} moves for you': '{n|tah|tahy|tahů} pro tebe', '{n} move for you': '{n|tah|tahy|tahů} pro tebe',
     '{n} not contacted': '{n} neosloveno', '{n} Not contacted': '{n} neosloveno', '{n} contacted': '{n} osloveno', '{n} Contacted': '{n} osloveno',
@@ -392,5 +408,14 @@ window.HUB_CS = {
     '{d} {a} in the {n} days to {e}, {b} the week before': '{d} {a} za {n} dní do {e}, {b} týden předtím',
     '📅 {x}': '📅 {x}', 'Next: {x}': 'Další: {x}', 'of {a} Kč costs so far this week': 'z {a} Kč nákladů tento týden zatím',
     'Needs a look · {n}': 'Potřebuje kontrolu · {n}', 'Run {n}': 'Běh {n}',
+    'Hand {n} urgent task to the agent': 'Předat agentovi {n|naléhavý úkol|naléhavé úkoly|naléhavých úkolů}',
+    'Re-check {n} card older than 3 days': 'Znovu prověřit {n|kartu starší|karty starší|karet starších} než 3 dny',
+    'Price {n} job shown at $0': 'Ocenit {n|úlohu|úlohy|úloh} za 0 $',
+    'Hand {n} urgent tasks to the agent': 'Předat agentovi {n|naléhavý úkol|naléhavé úkoly|naléhavých úkolů}',
+    'Re-check {n} cards older than 3 days': 'Znovu prověřit {n|kartu starší|karty starší|karet starších} než 3 dny',
+    'Price {n} jobs shown at $0': 'Ocenit {n|úlohu|úlohy|úloh} za 0 $',
+    "{n} % of this week's AI spend": '{n} % týdenní útraty za AI',
+    'nothing new for {n} days': 'už {n|den|dny|dní} nic nového',
+    'asked {n} times': 'zeptal ses {n}×',
   },
 };

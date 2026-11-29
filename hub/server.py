@@ -39,6 +39,7 @@ from labs import Labs
 from logins import Logins
 from machines import Machines
 from machines import telegram as machines_telegram
+from moves import Moves
 from names import Names
 from narrate import Narrator
 from outcomes import Outcomes
@@ -179,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
     names = None
     steamhits: 'SteamHits | None' = None
     logins: Logins  # set in main(); a test server without it answers its routes 404
+    moves: Moves  # set in main(), like logins
     knowledge = None
     rules = None
     endings = None
@@ -605,7 +607,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_task_list(self, path, q):
         rows = self.tasks.list(q.get('status') or 'open', q.get('project'), q.get('q'), q.get('due'),
                                q.get('stale') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
-        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows})
+        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows,
+                                    'agent_pickup': self.tasks.last_pickup()})
 
     def get_task_auth(self, path, q):
         """The vault's probe for TASKS_TOKEN, and a CLI self-check."""
@@ -760,6 +763,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(201, self.notify.post(body))
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def get_moves(self, path, q):
+        """A page's next moves (hub/moves.py): his own login or an agent's token, like his saved Labs answers."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        try:
+            return self.send_json(200, self.moves.view(q.get('page') or ''))
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+
+    def post_moves(self, path):
+        """A tap on a page's next move: the hub files the task for the agent, from the move it offers now."""
+        who, body = self.writer_body()
+        if not who or body is None:
+            return
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he hands a move to the agent'})
+        try:
+            t = self.moves.hand(str(body.get('page') or ''), str(body.get('move') or ''), body.get('note') or '', OWNER_ID)
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        return self.send_json(201, {'task': t['id'], 'title': t['title']})
 
     def post_tasks(self, path):
         who, body = self.writer_body()
@@ -1194,6 +1221,7 @@ GET_ROUTES = {
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
     '/api/outreach': ('outreach', _get_outreach),
+    '/api/moves': ('moves', Handler.get_moves),  # a page's next moves, one tap from the agent (task 1960)
     '/outreach/doc': ('outreach', lambda h, path, q: h.send_doc(q.get('p', ''))),  # one research file, read-only
     '/outreach/logo': (None, Handler.get_outreach_logo),
     '/api/day': (None, Handler.get_day),
@@ -1269,6 +1297,7 @@ TALK_ACTIONS = {
 # set on this box answers 404. Every handler checks its own caller: a writer, a collector, or the MCP key.
 POST_ROUTES = {
     '/api/outreach/move': (None, Handler.post_outreach_move),
+    '/api/moves': ('moves', Handler.post_moves),
     '/api/feedback': ('feedback', Handler.post_feedback),
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
@@ -1399,6 +1428,9 @@ def main():
     Handler.questions.cardrules = Handler.labs.cardrules = Handler.cardrules
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
+    # every page's next moves (task 1960): each page's own service is its data source
+    sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
+    Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
     Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
     start_notify(os.environ.get('HUB_ALARMS') == '1', loops)

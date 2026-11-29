@@ -2,8 +2,11 @@
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
 import { $, ago, api, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip } from './names.js';
-import { projectName, qCard } from './qcards.js';
+import { dropTaskOf, projectName, qCard } from './qcards.js';
 import './viewer.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('decisions');  // the page's next moves, one tap away (hub/moves.py)
 
 const state = { open: [], endings: [], gone: [], loaded: false };
 // Later (2026-11-24: "at least 5 hours of quiet"): the hub keeps later_until on the card, so it stays away on every
@@ -298,6 +301,10 @@ const sent = new Map();
 let loadSoon = 0;
 const refreshSoon = () => { clearTimeout(loadSoon); loadSoon = setTimeout(load, 1500); };
 function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) {
+  sendWith(q, () => api(path, body).then(() => () => api(undoPath, undoBody)), label, back);
+}
+/** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
+function sendWith(q, act, label, back) {
   const s = { done: null };
   sent.set(q.id, s);
   const comeBack = () => {
@@ -308,11 +315,12 @@ function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reo
     if (current().view === 'open') render();
     refreshSoon();
   };
-  const req = api(path, body).then(() => { s.done = Date.now(); return true; },
-    (e) => { showError(e); comeBack(); return false; });  // not sent: the card comes back instead of vanishing
+  const req = act().then((undo) => { s.done = Date.now(); return undo; },
+    (e) => { showError(e); comeBack(); return null; });  // not sent: the card comes back instead of vanishing
   toast(label, async () => {
-    if (!(await req)) return;
-    try { await api(undoPath, undoBody); } catch (e) { return showError(e); }
+    const undo = await req;
+    if (!undo) return;
+    try { await undo(); } catch (e) { return showError(e); }
     comeBack();
   });
   req.then(refreshSoon);
@@ -347,6 +355,16 @@ function deckDismiss(q, el) {
   const next = nextAfter(q);
   send(q, `/api/questions/${q.id}/withdraw`, { note: 'dismissed by him: not needed' }, 'Removed: not needed',
     () => { deck.cur = q.id; });
+  dropOpen(q.id);
+  fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
+}
+
+// ⋯ > Drop the whole task: the task goes, and with it every open card on it (the others leave on the next load).
+function deckDropTask(q, el) {
+  settle();
+  if (sent.has(q.id)) return;
+  const next = nextAfter(q);
+  sendWith(q, () => dropTaskOf(q), 'Task dropped, its decisions with it', () => { deck.cur = q.id; });
   dropOpen(q.id);
   fly(el, 'up', () => { deck.cur = next ? next.id : null; render(); });
 }
@@ -429,7 +447,8 @@ function viewOpen() {
     fresh.length === 1 ? `New: ${fresh[0].question}` : `${fresh.length} new decisions · show the newest`);
   const chip = (key, label, n) => h('button', { class: `chip${deck.filter === key ? ' on' : ''}`,
     onclick: () => { deck.filter = key; deck.cur = null; render(); } }, label, h('span', { class: 'n' }, String(n)));
-  const c = qCard(q, { onChange: load, foot: false, onAnswer: (text) => deckAnswer(q, text, c), onGone: () => deckGone(q, c) });
+  const c = qCard(q, { onChange: load, foot: false, onAnswer: (text) => deckAnswer(q, text, c), onGone: () => deckGone(q, c),
+    onDismiss: () => deckDismiss(q, c), onDropTask: () => deckDropTask(q, c) });
   c.classList.add('deck-card');
   if (deck.shown !== q.id) c.classList.add('deal');  // the same card repainted stays still
   deck.shown = q.id;
