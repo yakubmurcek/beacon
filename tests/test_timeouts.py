@@ -33,13 +33,14 @@ def sources():
 
 
 def untimed():
-    """`subprocess.run/check_output/check_call/call(...)` with no `timeout=`, as path:line."""
+    """`subprocess.run/check_output/check_call/call(...)` with no `timeout=` (or `timeout=None`), as path:line."""
     out = []
     for p in sources():
         for n in ast.walk(ast.parse(p.read_text(), str(p))):
             if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in BLOCKING
                     and isinstance(n.func.value, ast.Name) and n.func.value.id == 'subprocess'
-                    and not any(k.arg == 'timeout' for k in n.keywords)):
+                    and not any(k.arg == 'timeout' and not (isinstance(k.value, ast.Constant) and k.value.value is None)
+                                for k in n.keywords)):
                 out.append(f'{p.relative_to(ROOT)}:{n.lineno}')
     return out
 

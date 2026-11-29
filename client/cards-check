@@ -220,15 +220,16 @@ def comments_of(t: J) -> list[J]:
     return t.get('comments') or []
 
 
-HELPER_TIMEOUT = 60  # tasks and secrets answer in seconds; a hung one must not stall the check
+HELPER_TIMEOUT = 60  # `secrets get` answers in seconds; a hung one must not stall the check
+TASKS_TIMEOUT = 420  # `tasks` waits out a frozen hub for up to 5 min itself (client/tasks RETRY_BUDGET): never cut that
 
 
 def run(*args: str) -> 'subprocess.CompletedProcess[str]':
     """One `tasks` call; hung, it reads as a failed one (exit 124), so the check goes on."""
     try:
-        r = subprocess.run(['tasks', *args], capture_output=True, text=True, check=False, timeout=HELPER_TIMEOUT)
+        r = subprocess.run(['tasks', *args], capture_output=True, text=True, check=False, timeout=TASKS_TIMEOUT)
     except subprocess.TimeoutExpired:
-        r = subprocess.CompletedProcess(['tasks', *args], 124, '', f'timed out after {HELPER_TIMEOUT}s')
+        r = subprocess.CompletedProcess(['tasks', *args], 124, '', f'timed out after {TASKS_TIMEOUT}s')
     if r.returncode:
         print(f"tasks {args[0]} {args[1]}: {r.stderr.strip()[:300]}", file=sys.stderr)
     return r

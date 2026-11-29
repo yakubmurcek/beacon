@@ -221,16 +221,18 @@ def parkable(tasks, decided):
             and t['updated_at'] - t['created_at'] < DAY]
 
 
-HELPER_TIMEOUT = 60  # tasks, secrets and telegram-alarm answer in seconds; a hung one must not stall the night
+HELPER_TIMEOUT = 60  # secrets and telegram-alarm answer in seconds; a hung one must not stall the night
+TASKS_TIMEOUT = 420  # `tasks` waits out a frozen hub for up to 5 min itself (client/tasks RETRY_BUDGET): never cut that
 
 
 def helper(cmd, **kw):
     """A helper command with a time limit: hung, it reads as a failed one (exit 124), so the sweep goes on."""
+    limit = TASKS_TIMEOUT if cmd[0] == 'tasks' else HELPER_TIMEOUT
     try:
-        return subprocess.run(cmd, timeout=HELPER_TIMEOUT, **kw)
+        return subprocess.run(cmd, timeout=limit, **kw)
     except subprocess.TimeoutExpired:
-        print(f'{cmd[0]} {cmd[1] if len(cmd) > 1 else ""}: no answer in {HELPER_TIMEOUT}s', file=sys.stderr)
-        return subprocess.CompletedProcess(cmd, 124, '', f'timed out after {HELPER_TIMEOUT}s')
+        print(f'{cmd[0]} {cmd[1] if len(cmd) > 1 else ""}: no answer in {limit}s', file=sys.stderr)
+        return subprocess.CompletedProcess(cmd, 124, '', f'timed out after {limit}s')
 
 
 def apply(decisions, park):
