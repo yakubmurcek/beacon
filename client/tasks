@@ -251,7 +251,7 @@ BASH_RULES = [
                                    r'\bgh\s+api\b[^\n]*\s(-x|--method)\s*delete\b|\bcurl\b[^\n]*\s(-x|--request)\s*delete\b'),
     # (a plain `supabase db reset` is the local stack: only --linked or --db-url reaches a hosted database)
     # live: production for client and public projects (his internal tools are exempt, see INTERNAL_REPOS)
-    ('live', 'production deploy', r'(?<![\w.-])vercel(?![\w.])(?!\s+(ls|list|inspect|logs?)\b)[^|;&]*\s--prod(uction)?\b|'
+    ('live', 'production deploy', r'(?<![\w.-])vercel(?![\w-]|\.(?!cmd\b|exe\b))(\.\w+)?(?!\s+(ls|list|inspect|logs?)\b)[^|;&]*\s--prod(uction)?\b|'
                                   r'\bvercel\s+(promote|alias\s+set)\b|'
                                   r'\bnetlify\s+deploy\b.*--prod|\bfly(ctl)?\s+deploy\b|\bwrangler\s+(deploy|publish)\b|'
                                   r'\bfirebase\s+deploy\b|\bsupabase\s+(db\s+push|functions\s+deploy)\b|\beas\s+update\b|'
@@ -433,7 +433,8 @@ def _shared_branch(cmd, where):
     args = [a for a in (m.group(1).split() if m else []) if not a.startswith('-') and not a.startswith('2>')]
     if any(SHARED.search(' ' + a) for a in args[1:]) or '--mirror' in cmd:
         return True
-    if len(args) >= 2 and not any(a.lstrip('+') in ('head', '@') for a in args[1:]):  # remote + branch(es), none shared (HEAD: whatever is checked out)
+    # remote + branch(es), none shared (HEAD or @: whatever is checked out, so look)
+    if len(args) >= 2 and not any(a.lstrip('+') in ('head', '@') for a in args[1:]):
         return False
     return _checkout_is_shared(where)
 
@@ -474,7 +475,7 @@ def _after_cd(here, line):
     if not c:
         return here
     d = os.path.expanduser(c.group(1).strip('"\''))
-    return d if os.path.isabs(d) else os.path.join(here, d)
+    return os.path.normpath(d if os.path.isabs(d) else os.path.join(here, d))  # (`cd ..` really leaves)
 
 
 def _here_of(cmd, rx, cwd):
@@ -493,41 +494,63 @@ def _internal(path):
 
 def _leaves(arg):
     """Can this argument name something outside the folder the command runs in? An absolute or home path,
-    a `..` step, a variable or a substitution (nobody here knows where those point)."""
-    return arg.startswith(('/', '~')) or '..' in arg.split('/') or '$' in arg or '`' in arg
+    a `..` step, a variable, a substitution or a brace list (nobody here knows where those point)."""
+    arg = re.sub(r'[\'"\\]', '', arg)
+    dots = any(seg[:1] in ('.', '?', '[') and re.search(r'[*?\[]', seg) for seg in arg.split('/'))  # (`.[.]` is `..`)
+    return arg.startswith(('/', '~')) or '..' in arg.split('/') or any(c in arg for c in '$`{') or dots
 
 
-REMOTE = re.compile(r'(ssh|docker|podman|kubectl|su|systemd-run)\b')  # their payload runs somewhere else
-PLAIN_CD = re.compile(r'cd\s+("[^"$`]+"|\'[^\']+\'|[^\s$`\'"-][^\s$`]*)(\s+\d?>\S+)*\s*$')
+# Words that run a command somewhere else, or move where it runs, in a way the cd-following below cannot see.
+ELSEWHERE = re.compile(r'(^|[\s/;&|(])(ssh|rsh|mosh|su|chroot|nsenter|wsl|lxc|kubectl|podman|systemd-run|pushd|popd|bash|sh|zsh|'
+                       r'eval|exec|xargs|find)(\s|$)|\bdocker\s+(exec|run)\b|\benv\s+(-c|--chdir)|\bsudo\s+(-d|--chdir)|'
+                       r'\bgit_(dir|work_tree)\b|--work-tree|--git-dir|\(\s*cd\b|(^|[\s;&|(])(source|\.|alias|function)\s|\(\)\s*\{', re.I)
+CD_REWRITTEN = re.compile(r'(?<![\w./-])cd\s+[^\s;&|]*[\'"\\*?\[{]')  # a cd whose path the shell puts together
+PLAIN_CD = re.compile(r'cd\s+[^\s$`\'"-][^\s$`]*\s*(\d?>\S+\s*)*$')
 
 
-def _sure_where(lines):
-    """Does following the `cd`s tell where each command of the line runs? Not with a remote or container
-    shell on it, pushd/popd, or a cd that is not a plain `cd <path>` at the start of a command."""
-    for line in lines:
-        line = line.strip()
-        if REMOTE.match(line) or re.search(r'(^|\s)(pushd|popd)\b', line):
+def _sure_where(raw):
+    """Does following the `cd`s tell for sure where every command of this line runs? Only on a plain line: no
+    shell inside a shell, no other box or container, no pushd, and every `cd` a plain `cd <path>` that always
+    happens (first on the line or after `;`) or, after `&&`, with nothing but its own `&&` chain behind it."""
+    text = HEREDOC.sub(' ', re.sub(r'\\\n', ' ', raw))
+    if CD_REWRITTEN.search(text):
+        return False
+    # A quoted message is text (a `cd` or `find` in it does nothing); a quoted single word is still a word.
+    text = re.sub(r"(['\"])(.*?)\1", lambda m: ' ' if re.search(r'\s', m.group(2)) else m.group(2), text, flags=re.S)
+    if ELSEWHERE.search(text) or re.search(r'\bgit\b[^|;&\n]*\s-C\s', text):
+        return False
+    if re.search(r'(?<![&>])&(?![&>])', text):
+        return False  # a list sent to the background takes its cd with it
+    for m in re.finditer(r'(?<![\w./-])cd(?![\w./-])', text):
+        before, after = text[:m.start()].rstrip(' \t'), text[m.start():]
+        rest = re.split(r'&&|\|\||[;&|\n]', after, maxsplit=1)[0]
+        behind = after[len(rest):]
+        if not PLAIN_CD.match(rest) or re.match(r'\s*(\|(?!\|)|&(?!&)|\|\|)', behind):
             return False
-        if re.search(r'(^|[\s;(])cd(\s|$)', line) and not PLAIN_CD.match(line):
+        if before.endswith('&&'):
+            if re.search(r'[;\n]|\|\||&(?!&)', behind.replace('&&', '')):
+                return False
+        elif before and before[-1] not in ';\n':
             return False
     return True
 
 
-def _rm_risky(args, where='', sure=True):
-    """rm -r of anything but scratch and build output (a relative path inside a scratch folder is scratch,
-    when the folder is known for sure and the path cannot leave it: no `..`, no variable, no substitution)."""
+def _rm_risky(args, where='', sure=False):
+    """rm -r of anything but scratch and build output (a relative path inside a scratch folder is scratch; inside
+    a session's own worktree too, when the folder is known for sure and the path cannot leave it)."""
     flags, rest = args
     if not re.search(r'(^|\s)-\w*r|--recursive', flags):
         return False
     targets = [t.strip('"\'') for t in re.split(r'\s+', rest.strip()) if t and not t.startswith('-')]
     targets = [t for t in targets if t not in ('2>/dev/null', '>/dev/null', '2>&1', '||', 'true', '&&')
                and not t.startswith(('>', '2>')) and re.search(r'[\w~$*]', t) and not re.match(r'^[\d)(]+$', t)]
-    scratch = sure and (SAFE_RM.search((where or '').lower().rstrip('/') + '/x') or '/agent-work' in (where or '')
-                        or _linked_worktree(where))  # inside its own worktree a session only removes its own work
+    scratch = SAFE_RM.search((where or '').lower().rstrip('/') + '/x') or '/agent-work' in (where or '')
+    mine = sure and _linked_worktree(where)  # inside its own worktree a session only removes its own work
 
     def safe(t):
         t = t.lower()
-        return bool(SAFE_RM.search(t)) or bool(scratch and not _leaves(t))
+        return (bool(SAFE_RM.search(t)) or bool(scratch and not t.startswith(('/', '~', '$home', '..')))
+                or bool(mine and not _leaves(t)))
     return any(not safe(t) for t in targets) if targets else False
 
 
@@ -696,8 +719,9 @@ class _BashCall:
         self.where = _where(self.raw, cwd)
         shell, code = _executed(re.sub(r'\\\n', ' ', self.raw))
         self.cmd = shell.lower()
-        self.lines = list(zip(self.cmd.split('\n'), shell.split('\n'), strict=False))  # (matched, as typed: folders keep their case)
-        self.sure = _sure_where(self.cmd.split('\n'))
+        # (the line as matched, the line as typed: folders keep their case)
+        self.lines = list(zip(self.cmd.split('\n'), shell.split('\n'), strict=False))
+        self.sure = _sure_where(self.raw)
         self.body = '\n'.join(code).lower()
 
     def risk(self):
@@ -754,19 +778,20 @@ class _BashCall:
         return 'database/query' in rx.pattern and not SQL_WRITE.search(self.raw.lower())  # a Management API read
 
     def in_scratch(self, rx, part, here):
-        """Scratch clones and a session's own worktree hold only its own work: when the folder is known for sure
-        and the command stays in it. The stash is one pile for every worktree of a repo: emptying it, or dropping
-        whatever is on top, is own work only in a throwaway clone."""
-        if not self.sure or re.search(r'\s(-c\s|--work-tree|--git-dir)', part):  # (lowercased: -C or -c)
-            return False
+        """Scratch clones hold only the session's own work, and so does its own linked worktree when the folder
+        is known for sure and the command stays in it. The stash is one pile for every worktree of a repo:
+        emptying it, or dropping whatever is on top, is own work only in a throwaway clone."""
         part = re.sub(r'\d?>>?\s*&?\S*', ' ', part)  # (redirects and their targets are not arguments)
-        args = [a.strip('"\'') for a in part.split()[1:]]
         drop = re.search(r'\bstash\s+(clear|drop)\b(.*)', part)
         if drop:
             entry = [a for a in drop.group(2).split() if not a.startswith('-')]
-            top = drop.group(1) == 'clear' or not entry or entry[0].strip('"\'') in ('stash@{0}', '0')
-            return _scratch(here) and not _linked_worktree(here) if top else _scratch(here) or _linked_worktree(here)
-        return not any(_leaves(a) for a in args) and (_scratch(here) or _linked_worktree(here))
+            named = entry and re.fullmatch(r'stash@\{[1-9]\d*\}|[1-9]\d*|\$\{?\w+\}?', entry[0].strip('"\''))
+            if drop.group(1) == 'clear' or not named:  # (one entry it looked up, by number or in a variable, is its own)
+                return _scratch(here) and not _linked_worktree(here)
+        if _scratch(here):
+            return True
+        paths = [] if re.search(r'\b(reset|stash)\b', part) else part.split()[2:]  # (a ref cannot leave the checkout)
+        return self.sure and _linked_worktree(here) and not any(_leaves(a) for a in paths)
 
     def own_branch_push(self, rx, part, here):
         return not _shared_branch(part, here)  # rewriting his own feature branch is housekeeping
@@ -809,7 +834,7 @@ class _BashCall:
         return None
 
 
-def _line_deletes(part, here, sure=True):
+def _line_deletes(part, here, sure=False):
     if re.match(r'git\s+rm\s', part.lstrip()):
         return None  # `git rm -r` takes tracked files out of the next commit: history keeps them
     m = RM_RE.search(part)
@@ -965,16 +990,16 @@ def gate_setting():
     words = []
     for p in (os.path.expanduser('~/.claude/gate-mode'), os.path.expanduser('~/.claude-config/gate-mode')):
         try:
-            with open(p, encoding='utf-8-sig') as f:
+            with open(p, encoding='utf-8-sig', errors='replace') as f:
                 words = [w for w in re.split(r'[^a-z]+', f.read().lower()) if w]
             break
         except OSError:
             continue
     mode, scope = (words[0] if words else 'shadow'), frozenset(words[1:])
-    if os.environ.get('GATE_MODE') == 'enforce' or (mode != 'enforce' and mode.startswith('enforce')):
+    if os.environ.get('GATE_MODE') == 'enforce':
         return 'enforce', frozenset()
-    if mode not in ('shadow', 'enforce', 'off'):
-        return 'shadow', frozenset()
+    if mode not in ('shadow', 'enforce', 'off'):  # (unreadable: an `enforce…` anywhere in it stays a whole enforce)
+        return ('enforce' if any(w.startswith('enforce') for w in words) else 'shadow'), frozenset()
     return mode, (scope if mode == 'enforce' and scope <= GATE_SCOPES else frozenset())
 
 

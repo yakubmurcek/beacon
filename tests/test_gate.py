@@ -175,12 +175,13 @@ class ReplayMissesTest(unittest.TestCase):
                 ('gh api -X DELETE repos/example-user/x/branches/main/protection', 'delete'),
                 ('git rm -rq docs && rm -rf ~/projects/weddings', 'delete'), ('supabase db reset "--linked"', 'delete'),
                 ('git submodule foreach rm -rf src', 'delete'), ('/usr/local/bin/vercel --prod', 'live'),
+                ('vercel.cmd --prod', 'live'),
                 ('for b in main dev; do gh api -X DELETE repos/example-user/x/git/refs/heads/$b; done', 'delete'),
                 ('gh api -X DELETE repos/example-user/x/git/refs/heads/$(git branch --show-current)', 'delete'),
                 ('gh api -X DELETE repos/example-user/x/git/refs/heads/main?x=1', 'delete'),
                 ('gh api -X DELETE repos/example-user/x/git/refs/heads/main/', 'delete'),
                 ('curl -X DELETE https://api.example.com/repos/example-user/x/git/refs/heads/feat', 'delete'),
-                ('curl -X DELETE https://api.example.com/v1/customers/1?next=/repos/example-user/x/git/refs/heads/feat', 'delete')):
+                ('curl -X DELETE https://api.example.com/v1/c/1?next=/repos/example-user/x/git/refs/heads/feat', 'delete')):
             hit = bash(cmd)
             self.assertTrue(hit, cmd)
             self.assertEqual(hit[0], cat, cmd)
@@ -218,18 +219,46 @@ class ReplayMissesTest(unittest.TestCase):
                         'rm -rf sub/../../weddings', 'rm -rf ./../weddings', 'rm -rf $PWD/../weddings', 'rm -rf "$OLDPWD"',
                         'rm -rf $REPO', 'rm -rf ${MAIN_CHECKOUT}/src', 'rm -rf "$(git rev-parse --git-common-dir)"',
                         'git stash drop 2>/dev/null', 'git stash drop > /dev/null', 'git stash drop stash@{0}',
-                        'git stash drop 0', 'while git stash drop stash@{0}; do :; done'):
+                        'git stash drop 0', 'while git stash drop stash@{0}; do :; done', 'git stash drop ../weddings',
+                        'cd "."./weddings && git clean -fd', "cd '..' && git clean -fd", 'cd .[.] && git clean -fd',
+                        '. ./env.sh; git clean -fd', 'alias cd=true; cd web; git clean -fd', 'git checkout -- .[.]',
+                        'cd .. && rm -rf weddings', 'cd ../.. && rm -rf projects', 'cd web/../.. && rm -rf weddings',
+                        'cd .. && git clean -fdx', "/usr/bin/ssh box 'rm -rf app'", 'tailscale ssh box rm -rf app',
+                        "/usr/local/bin/docker exec db sh -c 'rm -rf data'", 'chroot /mnt/root rm -rf data',
+                        f'GIT_DIR={main}/.git GIT_WORK_TREE={main} git reset --hard',
+                        f'export GIT_WORK_TREE={main} GIT_DIR={main}/.git; git clean -fdx',
+                        f'env -C {main} git reset --hard', f'env --chdir={main} rm -rf src', f'sudo -D {main} rm -rf src',
+                        'rm -rf {src,../weddings}', 'rm -rf .{.,}/weddings', 'git clean -fdx -- {a,../weddings}',
+                        'rm -rf \\../weddings', 'rm -rf \\~/projects', 'rm -rf ."."/weddings', "rm -rf '..'/weddings"):
                 hit = T.risky_call('Bash', {'command': cmd}, mine)
                 self.assertEqual(hit and hit[0], 'delete', cmd)
             for cmd in (f'cd {mine} && git reset --hard', f'cd {mine}/web 2>/dev/null && rm -rf gen', 'git clean -fd >/dev/null'):
                 self.assertIsNone(T.risky_call('Bash', {'command': cmd}, mine), cmd)
             self.assertIsNone(T.risky_call('Bash', {'command': f'cd {mine} && git push -f'}, main))  # its own branch
+            for cmd in (f'(cd {mine} && ls); git reset --hard', f'(cd {mine} && ls); rm -rf src',  # a cd that does not last
+                        f"bash -c 'cd {mine} && ls'; git reset --hard", f'cd {mine} && ls & git reset --hard',
+                        f'false && cd {mine}; rm -rf src', f'ls || cd {mine}; git reset --hard'):
+                hit = T.risky_call('Bash', {'command': cmd}, main)
+                self.assertEqual(hit and hit[0], 'delete', cmd)
+            for cmd in (f'git fetch -q && cd {mine} && git reset -q --hard origin/main && ls',
+                        f'cd {mine}; git commit -qm "try: cd and find things" && git reset -q --hard HEAD~1',
+                        'git reset --hard $(git merge-base HEAD origin/main)', 'git reset --hard "$BASE"'):
+                self.assertIsNone(T.risky_call('Bash', {'command': cmd}, main if 'cd ' in cmd.split('"')[0] else mine), cmd)
+
+    def test_scratch_folders_pass_what_they_passed_before(self):
+        """The stricter reading belongs to the worktree pass alone: task agents' everyday lines stay quiet."""
+        for cwd in ('/root/agent-work/task-5-1', os.path.join(tempfile.gettempdir(), 'build-x')):
+            for cmd in ('rm -rf site && docker compose up -d', 'docker build -t x . && rm -rf artifacts', 'rm -rf gen; ssh box uptime',
+                        "git reset --hard origin/main; ssh box 'systemctl status hub'", 'git checkout -- "$f"',
+                        'git reset --hard $(git merge-base HEAD origin/main)', 'git -c core.hooksPath=/dev/null reset --hard',
+                        'for f in a b; do rm -rf gen/$f; done', 'cd - >/dev/null; rm -rf gen', 'npm run cd && rm -rf gen'):
+                self.assertIsNone(T.risky_call('Bash', {'command': cmd}, cwd), f'{cmd} in {cwd}')
 
     def test_a_sessions_own_worktree_is_its_own_work_but_the_stash_is_shared(self):
         with tempfile.TemporaryDirectory(dir=os.path.expanduser('~'), prefix='.gate-test-') as d:  # (the temp folder is scratch)
             main, mine = self.checkouts(d)
             for cmd in ('git reset -q --hard origin/main', 'git checkout -- web/app.css', 'git clean -fd',
-                        'git stash apply -q abc123 && git stash drop -q stash@{1}'):
+                        'git stash apply -q abc123 && git stash drop -q stash@{1}', 'git stash drop -q $ref'):
                 self.assertIsNone(T.risky_call('Bash', {'command': cmd}, mine), cmd)
                 self.assertEqual(T.risky_call('Bash', {'command': cmd}, main)[0], 'delete', cmd)
             self.assertIsNone(T.risky_call('Bash', {'command': 'git reset --hard'}, os.path.join(mine, 'web')))
@@ -397,7 +426,7 @@ class HookTest(unittest.TestCase):
     def test_a_scope_word_it_does_not_know_leaves_enforce_whole(self):
         self.assertEqual(self.scoped('enforce deletes', self.EV), ('deny', 'enforce', 'enforce'))
         self.assertEqual(self.scoped('enforce account', self.EV)[::2], ('deny', 'enforce'))  # no rule names it
-        for typo in ('enforced', 'enforce_all', '"enforce"', '\ufeffenforce'):
+        for typo in ('enforced', 'enforce_all', '"enforce"', '\ufeffenforce', 'mode: enforce'):
             self.assertEqual(self.scoped(typo, self.EV)[::2], ('deny', 'enforce'), typo)
         self.assertEqual(self.scoped('enforce-live', self.EV)[::2], ('deny', 'partial'))
         self.assertEqual(self.scoped('enforce live', self.EV, typed='ano, nasaď to')[0], 'pass')  # his yes still wins
@@ -419,7 +448,8 @@ class HookTest(unittest.TestCase):
             for scope, want in (({'publish'}, 'deny'), ({'delete'}, ''), ({'alone'}, 'deny')):
                 out = io.StringIO()
                 ev = {**self.EV, 'tool_input': {'command': 'npm publish'}}
-                with mock.patch.object(T, 'gate_setting', return_value=('enforce', frozenset(scope))), mock.patch('sys.stdout', out):
+                setting = mock.patch.object(T, 'gate_setting', return_value=('enforce', frozenset(scope)))
+                with setting, mock.patch('sys.stdout', out):
                     T.hook_gate(io.StringIO(json.dumps(ev)))
                 self.assertEqual('deny' if out.getvalue() else '', want, scope)
 

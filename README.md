@@ -734,9 +734,10 @@ the hub loads the same file through [hub/gate.py](hub/gate.py)) judges both:
   stays gated, and so does emptying the stash, which every worktree of a repo shares), `git rm`,
   a force push or delete of a branch that is not shared, a local `supabase db reset`. Each command
   on a line is judged by itself, so one that is housekeeping never covers for one that is not.
-  The folder-based passes hold only when the gate knows for sure where a command runs and that it
-  stays there: not with `ssh`/`docker` on the line, `pushd`, a `cd` it cannot follow, `git -C`, or an
-  argument with `..`, a variable or a substitution in it.
+  The worktree pass holds only on a plain line, where the gate knows for sure which folder a command
+  runs in and that it stays there: no `ssh`, container or shell inside a shell, no `pushd`, sourced
+  script or `git -C`, every `cd` a plain path that always happens, and no path argument with `..`, a
+  variable, a substitution, braces or a dot-glob. Anything else is judged as it was before.
 - **Not covered**: Claude in Chrome clicks (no meaning in the input), Codex/OpenCode/cloud
   sessions, the task-agent jail (`--setting-sources project`; the jail has no keys and its own
   guard), an agent forging its own transcript.
