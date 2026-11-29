@@ -251,7 +251,8 @@ BASH_RULES = [
                                    r'\bgh\s+api\b[^\n]*\s(-x|--method)\s*delete\b|\bcurl\b[^\n]*\s(-x|--request)\s*delete\b'),
     # (a plain `supabase db reset` is the local stack: only --linked or --db-url reaches a hosted database)
     # live: production for client and public projects (his internal tools are exempt, see INTERNAL_REPOS)
-    ('live', 'production deploy', r'(?<![\w.-])vercel(?![\w-]|\.(?!cmd\b|exe\b))(\.\w+)?(?!\s+(ls|list|inspect|logs?)\b)[^|;&]*\s--prod(uction)?\b|'
+    ('live', 'production deploy', r'(?<![\w.-])vercel(?![\w-]|\.(?!cmd\b|exe\b))(\.\w+)?(?!\s+(ls|list|inspect|logs?)\b)'
+                                  r'[^|;&]*\s--prod(uction)?\b|'
                                   r'\bvercel\s+(promote|alias\s+set)\b|'
                                   r'\bnetlify\s+deploy\b.*--prod|\bfly(ctl)?\s+deploy\b|\bwrangler\s+(deploy|publish)\b|'
                                   r'\bfirebase\s+deploy\b|\bsupabase\s+(db\s+push|functions\s+deploy)\b|\beas\s+update\b|'
@@ -503,7 +504,8 @@ def _leaves(arg):
 # Words that run a command somewhere else, or move where it runs, in a way the cd-following below cannot see.
 ELSEWHERE = re.compile(r'(^|[\s/;&|(])(ssh|rsh|mosh|su|chroot|nsenter|wsl|lxc|kubectl|podman|systemd-run|pushd|popd|bash|sh|zsh|'
                        r'eval|exec|xargs|find)(\s|$)|\bdocker\s+(exec|run)\b|\benv\s+(-c|--chdir)|\bsudo\s+(-d|--chdir)|'
-                       r'\bgit_(dir|work_tree)\b|--work-tree|--git-dir|\(\s*cd\b|(^|[\s;&|(])(source|\.|alias|function)\s|\(\)\s*\{', re.I)
+                       r'\bgit_(dir|work_tree)\b|--work-tree|--git-dir|\(\s*cd\b|(^|[\s;&|(])(source|\.|alias|function)\s|'
+                       r'\(\)\s*\{', re.I)
 CD_REWRITTEN = re.compile(r'(?<![\w./-])cd\s+[^\s;&|]*[\'"\\*?\[{]')  # a cd whose path the shell puts together
 PLAIN_CD = re.compile(r'cd\s+[^\s$`\'"-][^\s$`]*\s*(\d?>\S+\s*)*$')
 

@@ -248,7 +248,8 @@ class ReplayMissesTest(unittest.TestCase):
     def test_scratch_folders_pass_what_they_passed_before(self):
         """The stricter reading belongs to the worktree pass alone: task agents' everyday lines stay quiet."""
         for cwd in ('/root/agent-work/task-5-1', os.path.join(tempfile.gettempdir(), 'build-x')):
-            for cmd in ('rm -rf site && docker compose up -d', 'docker build -t x . && rm -rf artifacts', 'rm -rf gen; ssh box uptime',
+            for cmd in ('rm -rf site && docker compose up -d', 'docker build -t x . && rm -rf artifacts',
+                        'rm -rf gen; ssh box uptime',
                         "git reset --hard origin/main; ssh box 'systemctl status hub'", 'git checkout -- "$f"',
                         'git reset --hard $(git merge-base HEAD origin/main)', 'git -c core.hooksPath=/dev/null reset --hard',
                         'for f in a b; do rm -rf gen/$f; done', 'cd - >/dev/null; rm -rf gen', 'npm run cd && rm -rf gen'):
