@@ -27,13 +27,65 @@ TASKS_URL (default http://beacon). Standard library only.
 import base64
 import json
 import os
+import posixpath
 import re
 import sys
 import time
 import unicodedata
 
+AS_HOOK = __name__ == '__main__' and sys.argv[1:2] == ['hook-gate']
+# While the hook loads, before its own try/except exists: the roughest reading of a call that could matter.
+CRASH_RISK = re.compile(r'send|mail|smtp|\bsms\b|publish|release|deploy|--prod|\brm\s|delete|remove|\bdrop\s|truncate|trash|'
+                        r'--force|push|merge|stripe|\bpay|refund|post_|reply|comment|invite|gate-mode', re.I)
+
+
+def _hook_load_crashed(kind, err, tb):
+    """The hook died while loading (a broken install): an uncaught error exits 1, which lets the call run. With
+    the gate on, a call that could send, pay, publish or delete is denied instead (the same answer on stdout
+    as any deny, exit 0: the hook's command line may end in `|| true`). Rough on purpose: the rules themselves
+    did not load."""
+    sys.__excepthook__(kind, err, tb)
+    if _crash_blocks():
+        why = ('🛑 Brána schválení se nenačetla a tahle akce může být nevratná: čeká na jeho ano '
+               '(`tasks ask --blocking`). Oprav instalaci `tasks`, neobcházej ji.')
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                                                 'permissionDecisionReason': why}}, ensure_ascii=False), flush=True)
+        os._exit(0)
+
+
+def _crash_blocks():
+    """Is the gate on (first word of the mode file, or the env) and does the call on stdin read as risky?"""
+    try:
+        words = []
+        for p in ('~/.claude/gate-mode', '~/.claude-config/gate-mode'):
+            if os.path.isfile(os.path.expanduser(p)):
+                with open(os.path.expanduser(p), encoding='utf-8-sig') as f:
+                    words = [w for w in re.split(r'[^a-z]+', f.read().lower()) if w]
+                break
+        ev = json.load(sys.stdin)
+        on = (words[:1] or [''])[0].startswith('enforce') or os.environ.get('GATE_MODE') == 'enforce'
+        return on and bool(CRASH_RISK.search(json.dumps([ev.get('tool_name'), ev.get('tool_input')], ensure_ascii=False)))
+    except (OSError, ValueError, AttributeError, TypeError):  # nothing readable to judge: the default exit stands
+        return False
+
+
+if AS_HOOK:
+    sys.excepthook = _hook_load_crashed
+
+
+class _NoSettings:
+    """What the gate's rules read when the settings can't be loaded: nobody's repos are his own, no internal tools."""
+    OWNER_NAME, OWNER, CONFIG, MACHINES = '', {'github': ''}, {'agent': {}}, {}
+
+
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'hub'))
-import settings  # noqa: E402  (hub/settings.py: the deployment's names)
+SETTINGS_ERROR = None
+try:
+    import settings  # noqa: E402  (hub/settings.py: the deployment's names)
+except (ImportError, OSError, ValueError, LookupError, TypeError) as e:  # a lone copy of this file, or settings that do not parse
+    if not AS_HOOK:
+        raise
+    settings, SETTINGS_ERROR = _NoSettings, f'{type(e).__name__}: {e}'[:200]  # the hook judges on, stricter
 
 URL = os.environ.get('TASKS_URL', 'http://beacon').rstrip('/')
 SITE = os.environ.get('TASKS_PAGE', 'http://beacon').rstrip('/')  # where he opens the hub's pages
@@ -89,7 +141,8 @@ RISK_TEXT = {
 }
 RISK_TEXT_RE = {k: re.compile(v) for k, v in RISK_TEXT.items()}
 # client names that, with accents off, read as an English word (settings `agent.client_words`): kept as people
-STEPS_RE = re.compile(settings.CONFIG['agent'].get('client_words') or r'(?!x)x', re.I)
+AGENT_SETTINGS = settings.CONFIG.get('agent') or {}
+STEPS_RE = re.compile(AGENT_SETTINGS.get('client_words') or r'(?!x)x', re.I)
 
 
 def risk_words(text):
@@ -203,18 +256,23 @@ def question_blocks(kind, texts, asked_blocking=False, default=None):
 
 
 # Layer 2. A tool call is risky when one of these hits. Bash commands are matched lowercased, as one line.
-SAFE_RM = re.compile(r'^(/tmp/|/var/tmp/|/private/tmp/|/var/folders/|/mnt/|\$\{?tmp|\$\{?tmpdir|"\$\{?tmp|\$\{?scratch|'
-                     r'\$\{?work|\$\{?out|\$\{?build|\$\{?(d|t|td|dir|tmpd|w|wt|sp)\}?(/|$)|\./?$|'
-                     r'(/root|~|\$home)/agent-work/|(/root|~|\$home)/\.cache/)|(^|/)(node_modules|dist|build|\.next|\.nuxt|\.cache|'
+SAFE_RM = re.compile(r'^(/tmp/|/var/tmp/|/private/tmp/|/var/folders/|\$\{?temp\}?(/|$)|\$\{?tmp|\$\{?tmpdir|"\$\{?tmp|\$\{?scratch|'
+                     r'\$\{?work|\$\{?out|\$\{?build|\$\{?(d|t|td|dir|tmpd|w|wt|sp)\}?(/|$)|'
+                     r'(/root|~|\$home)/agent-work/|(/root|~|\$home)/\.cache/|'
+                     r'(/root|/users/[\w.-]+|~|\$home)/\.claude/projects/-(private-)?tmp-)|'  # (chats that ran in /tmp)
+                     r'(^|/)(node_modules|dist|build|\.next(-[\w-]+)?|\.nuxt|\.cache|\.npm/_cacache|\.bun/install/cache|library/caches|'
+                     r'\.?scratch([-_.][\w.-]*)?|[\w.-]*[-_.]scratch|'  # (a folder named scratch: reddit-scratch, .scratch-gui)
                      r'__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|coverage|target|out|\.turbo|\.parcel-cache|'
-                     r'deriveddata|\.expo|\.vercel|\.svelte-kit|tmp|temp|\.tmp|scratch|\.venv|venv|pods|test-results|'
+                     r'deriveddata|\.expo|\.vercel|\.svelte-kit|tmp|temp|\.tmp|\.venv|venv|pods|test-results|'
                      r'playwright-report)(/|$)|'
-                     r'\.(log|tmp|pyc|o|zip|tar|tgz|gz|png|jpg|webp|mp4|mov|wav|mp3)$|^/tmp$')
-OWN = settings.OWNER['github']
-CLIENT_UNITS = tuple(settings.CONFIG['agent'].get('client_units') or ())
+                     r'\.(log|tmp|pyc|o|zip|tar|tgz|gz|png|jpg|webp|mp4|mov|wav|mp3|tsbuildinfo)$|^/tmp$')
+OWN = settings.OWNER.get('github') or ''
+CLIENT_UNITS = tuple(AGENT_SETTINGS.get('client_units') or ())
 # Repos his rules let agents ship straight to production (CLAUDE.md "His internal tools").
-INTERNAL_REPOS = tuple(settings.CONFIG['agent']['internal_repos'])
+INTERNAL_REPOS = tuple(AGENT_SETTINGS.get('internal_repos') or ())
 
+# git, with any -c name=value or -C folder (the line is lowercased) before its verb
+GIT = r'\bgit\s+(?:(?:-c\s+\S+|--?[\w-]+(?:=\S+)?)\s+)*'
 BASH_RULES = [
     # send: mail, chat or SMS to someone. Drafts (IMAP APPEND) and his own Telegram bot are not sends.
     ('send', 'mail CLI', r'(^|\s)(sendmail|msmtp|mutt|mailx|swaks)\b|(^|\s)mail\s+-s\b'),
@@ -229,7 +287,8 @@ BASH_RULES = [
     ('pay', 'Stripe', r'api\.stripe\.com/v1/(charges|payment_intents|payouts|refunds|transfers|subscriptions|invoices)|'
                       r'\bstripe\s+(charges|payment_intents|payouts|refunds|transfers|subscriptions|invoices)\s+(create|pay|update|cancel)'),
     # publish
-    ('publish', 'package publish', r'\b(npm|pnpm|yarn|bun)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b|'
+    ('publish', 'package publish', r'\b(npm|pnpm|yarn|bun)\s+(-\S+(\s+(?!publish\b)[^-\s]\S*)?\s+)*publish\b|'
+                                   r'\bcargo\s+publish\b|\btwine\s+upload\b|'
                                    r'\bgem\s+push\b|\bpod\s+trunk\s+push\b|\bbutler\s+push\b'),
     ('publish', 'GitHub release/public', r'\bgh\s+release\s+create\b|\bgh\s+repo\s+create\b.*--public\b|'
                                          r'\bgh\s+repo\s+edit\b.*visibility\s+public|\bgh\s+gist\s+create\b.*(--public|\s-p\b)'),
@@ -241,8 +300,8 @@ BASH_RULES = [
     ('publish', 'Roblox publish', r'apis\.roblox\.com/universes/v1/[^ ]*/places/[^ ]*/versions|'
                                   r'\brbxcloud\b.*\bpublish\b|\b(place|experience)\s+publish\b'),
     # delete
-    ('delete', 'force push / remote delete', r'\bgit\s+push\b[^|;&\n]*(\s--force(?![\w-])|\s-f\b|\s--force-with-lease\b|'
-                                             r'\s--delete(?![\w-])|\s-d\s|\s\+[\w/]|\s:[\w/])|\bgit\s+push\s+--mirror\b'),
+    ('delete', 'force push / remote delete', GIT + r'push\b[^|;&\n]*(\s--force(?![\w-])|\s-f\b|\s--force-with-lease\b|'
+                                             r'\s--delete(?![\w-])|\s-d\s|\s\+[\w/]|\s:[\w/])|' + GIT + r'push\s+--mirror\b'),
     # (a force push or branch delete counts only onto a shared branch: main, master, dev, prod; see _shared_branch)
     ('delete', 'SQL delete', r'\bdrop\s+(table|database|schema|view|materialized|function|type|index|extension)\b|'
                              r'\btruncate\s+(table\s+)?["\w]|\bdelete\s+from\s+["\w]'),
@@ -289,9 +348,9 @@ BASH_RULES = [
                             r'\bdd\b[^|;&\n]*\bof=/dev/'),
     ('delete', 'Windows folder delete', r'remove-item\b[^|;&\n]*-recurse[^|;&\n]*\bc:\\users\\(?![^|;&\n]*\\(temp|tmp)\\)|'
                                         r'remove-item\b[^|;&\n]*\bc:\\users\\(?![^|;&\n]*\\(temp|tmp)\\)[^|;&\n]*-recurse'),
-    ('delete', 'external drive file', r'(^|\s)rm\s[^|;&\n]*["\']?/volumes/'),
+    ('delete', 'external drive file', r'(^|\s)(rm|unlink|trash)\s[^|;&\n]*["\']?/volumes/'),
     ('delete', 'release/blob delete', r'\bgh\s+release\s+delete\b|\bvercel(@[\w.]+)?\b[^|;&\n]*\bblob\s+(del|rm|delete)\b'),
-    ('delete', 'discard uncommitted work', r'\bgit\s+(-c\s+\S+\s+)*(reset\s+(-q\s+)?--hard|clean\s+-\w*f|stash\s+(drop|clear)|'
+    ('delete', 'discard uncommitted work', GIT + r'(reset\s+(-q\s+)?--hard|clean\s+-\w*f|stash\s+(drop|clear)|'
                                            r'checkout\s+(-q\s+)?(--\s|\.(\s|$)|-f\b))'),  # outside scratch, see risky_call
     # people: GitHub comments, issues and PRs in someone else's repo
     ('people', 'GitHub comment/issue/PR', r'\bgh\s+(issue\s+(create|comment|close|edit|reopen)|'
@@ -300,8 +359,12 @@ BASH_RULES = [
                                    r'[^|;&]*(-x\s*(post|patch|put)|--method\s*(post|patch|put)|\s-f\s|\s--field\s|\s--raw-field\s)'),
 ]
 BASH_RULES = [(c, w, re.compile(rx)) for c, w, rx in BASH_RULES]
-RM_RE = re.compile(r'(?:^|\s)(?:sudo\s+)?rm\s+((?:-\S+\s+)*)(.+)$')
-FIND_DELETE = re.compile(r'\bfind\s+(\S+).*\s-delete\b')
+RM_RE = re.compile(r'(?:^|\s)(?:[\w./~-]*/)?(rm|trash|trash-put|rmtrash|rimraf|gio\s+trash)(?:@[\w.^~-]+)?(?:\s+(.*))?$', re.I)
+FIND_RM = re.compile(r'\bfind\s+(.*?)\s(-delete\b|-exec(?:dir)?\s+(?:sudo\s+)?(?:[\w./-]*/)?(?:rm|unlink|shred|trash)\b)', re.I)
+# find … -name '*.pyc' -delete: droppings any project can lose
+FIND_JUNK = re.compile(r'-i?name\s+["\']?(\*\.(pyc|pyo|log|tmp|orig|rej|swp|tsbuildinfo|o|class)|__pycache__|\.ds_store|'
+                       r'\.pytest_cache|\.mypy_cache|\.ruff_cache|thumbs\.db|\*~)["\']?(\s|$)', re.I)
+SCRATCH_ROOT = re.compile(r'^(/|/tmp|/var/tmp|/private/tmp|/var/folders)$')  # scratch lives under them: they are not it
 GH_REPO = re.compile(r'(?:-r|--repo)[\s=]+([\w.-]+)/')
 GH_API_REPO = re.compile(r'repos/([\w.-]+)/')
 CD_RE = re.compile(r'(?:^|&&|;)\s*cd\s+("[^"]+"|\'[^\']+\'|\S+)')
@@ -324,39 +387,74 @@ SCRIPT_RULES = [(c, w, re.compile(rx)) for c, w, rx in (
     ('live', 'production DB write', r'api\.supabase\.com/v1/projects/[^\s\'"/]+/database/query[\s\S]{0,800}'
                                     r'(migrations/|\b(insert|update|delete|alter|create|drop|grant|revoke|truncate)\s)'),
 )]
-MCP_RULES = [
-    ('send', 'send mail', re.compile(r'__(send_message|send_email|send_mail|reply|reply_all|forward|send_draft|send)$')),
-    ('send', 'chat message', re.compile(r'__(post_message|send_dm|chat_postmessage|create_message)$')),
+# Matched on the tool's own name (what follows the server), so a server's prefix never hides the verb:
+# slack_post_message, gmail_send_draft, add_issue_comment.
+MCP_RULES = [(c, w, re.compile(rx)) for c, w, rx in (
     # anything that reaches a person on any platform waits for his yes (2026-11-22: "cokoliv, co se posílá
-    # nějakému člověku ... Discord, mail na jakoukoliv platformu"): iMessage, SMS, WhatsApp, replies, DMs
-    ('send', 'message to a person', re.compile(r'__(send_(imessage|sms|text|whatsapp|\w*message\w*|\w*dm)|reply_\w+|'
-                                               r'add_reaction|(\w+_)?create_comment|comment_\w+)$')),
-    ('people', 'calendar answer', re.compile(r'calendar.*__(respond_to_event)$')),
-    ('delete', 'trash/delete', re.compile(r'__(trash_\w+|delete_\w+|delete|remove_\w+|drop_\w+|pause_project|reset_branch)$')),
-    ('live', 'deploy', re.compile(r'__(deploy_\w+|merge_branch|deploy|publish\w*|create_project|restore_project)$')),
-    ('publish', 'post', re.compile(r'__(create_post|submit_\w+|post_\w+|publish_\w+)$')),
-    ('pay', 'payment', re.compile(r'__(create_payment\w*|create_charge|create_refund|create_payout|purchase\w*|checkout\w*)$')),
-]
+    # nějakému člověku ... Discord, mail na jakoukoliv platformu"): mail, iMessage, SMS, WhatsApp, replies, DMs
+    ('send', 'message to a person', r'(^|_)(send|reply|forward)(_|$)|'
+                                    r'(^|_)(post|create|add|write|schedule)_\w*(message|comment|reaction|reply)s?$|'
+                                    r'(^|_)(chat_postmessage|comment_\w+)$'),
+    ('people', 'calendar answer', r'^respond_to_event$'),
+    ('delete', 'trash/delete', r'(^|_)(trash|delete|remove|drop|destroy|purge|wipe|truncate|archive)(_|$)|'
+                               r'^(pause_project|reset_branch)$'),
+    ('people', 'invite or share', r'(^|_)(invite|share)(_|$)|(^|_)add_\w*(member|collaborator|user)s?$'),
+    ('live', 'deploy', r'(^|_)(deploy|promote|rollback)(_|$)|^(merge_branch|publish\w*|create_project|restore_project)$'),
+    ('live', 'production secret', r'(^|_)(create|update|set|put)_\w*secrets?$'),
+    ('publish', 'post', r'^(create_post|create_release|submit_\w+|post_\w+|publish_\w+)$'),
+    ('pay', 'payment', r'^(create_payment\w*|create_charge|create_refund|create_payout|purchase\w*|checkout\w*)$|'
+                       r'(^|_)(refund|charge|buy|transfer|place_order)(_|$)|'
+                       r'(^|_)(create|finalize|pay|send|cancel|update|void)_\w*(invoice|refund|payout|charge|subscription|payment)'),
+)]
+MCP_PAY_SERVERS = re.compile(r'stripe|paypal|paddle|lemonsqueezy')
+MCP_WRITE = re.compile(r'^(create|update|add|merge|push|close|reopen|fork|request|finalize|pay|cancel|send|void|set|put|assign|'
+                       r'submit|dismiss|enable|disable|rerun|run|trigger|dispatch|lock|unlock|transfer)_|_write$')
+MCP_GUESTS = re.compile(r'attendee|guest|invitee|participant')
 # MCP servers that only reach his own things: agent sessions and routines, his brain, his docs.
 INTERNAL_MCP = frozenset({'claude-code-remote', 'gbrain', 'claude_ai_gbrain', 'claude_ai_claude_docs', 'tasks',
                           'plugin_claude-code-remote', 'scheduled-tasks', 'ccd_session_mgmt'})
-SQL_TOOLS = re.compile(r'__(execute_sql|apply_migration|run_sql|query)$')
+SQL_TOOLS = re.compile(r'^(execute_sql|apply_migration|run_sql|query|run_query|exec_sql|execute_query)$')
 SQL_DELETE = next(r[2] for r in BASH_RULES if r[1] == 'SQL delete')
-SQL_WRITE = re.compile(r'\b(insert\s+into|update\s+[\w."]+\s+set|delete\s+from|alter\s+(table|function|policy)|create\s+(or\s+replace\s+)?'
-                       r'(table|function|policy|index|trigger|view)|drop\s|grant\s|revoke\s|truncate\s)|migrations/|\.sql\b')
+SQL_WRITE = re.compile(r'\b(insert\s+into|update\s+(only\s+)?[\w."]+(\s+(as\s+)?\w+)?\s+set|delete\s+from|alter\s+\w+|'
+                       r'merge\s+into|create\s+\w+|drop\s|grant\s|revoke\s|truncate\s|call\s+\w|do\s+\$|copy\s+\S+\s+from|comment\s+on|'
+                       r'refresh\s+materialized|reindex\s|select\s+setval)|migrations/|\.sql\b')
 
 
-ASSIGN = re.compile(r'''(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"$`]*"|'[^']*'|[^\s;&|$`()'"]+)(?=[\s;&|)]|$)''')
+ASSIGN = re.compile(r'''(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"`(]*"|'[^']*'|[^\s;&|`()'"]+)(?=[\s;&|)]|$)''')
+VAR = re.compile(r'\$\{?([A-Za-z_]\w*)\}?')
 
 
 def _expand_vars(cmd):
-    """$VAR / ${VAR} replaced by a plain value assigned in the same command (B=https://site; curl "$B/api")."""
-    vals = {}
+    """$VAR / ${VAR} replaced by a plain value assigned in the same command (B=https://site; curl "$B/api"),
+    one built from earlier ones too (S=/tmp/x; C=$S/cfg). A value a command substitution makes stays unknown,
+    and so does a name the command sets more than once."""
+    vals, seen = {}, {}
+
+    def known(m):
+        return vals.get(m.group(1), m.group(0))
     for m in ASSIGN.finditer(cmd):
-        vals.setdefault(m.group(1), m.group(2).strip('"\''))
+        value = m.group(2)
+        seen[m.group(1)] = seen.get(m.group(1), 0) + 1
+        vals.setdefault(m.group(1), value.strip("'") if value.startswith("'") else VAR.sub(known, value.strip('"')))
+    for name in _loose_vars(cmd) | {k for k, n in seen.items() if n > 1}:
+        vals.pop(name, None)
     if not vals:
         return cmd
-    return re.sub(r'\$\{?([A-Za-z_]\w*)\}?', lambda m: vals.get(m.group(1), m.group(0)), cmd)
+    return VAR.sub(known, cmd)
+
+
+def _loose_vars(cmd):
+    """Names whose value nobody here knows: set more than once, by a for/read loop, or from a command that is
+    not mktemp. `rm -rf $d` is scratch by its name only while $d is not one of these."""
+    names = [m.group(1) for m in re.finditer(r'(?:^|[\s;&|(])([A-Za-z_]\w*)=', cmd)]
+    out = {n for n in names if names.count(n) > 1}
+    out.update(re.findall(r'\bfor\s+([A-Za-z_]\w*)\s+in\b', cmd))
+    for names in re.findall(r'\b(?:read|mapfile|readarray)\s+((?:-\w+\s+)*(?:[A-Za-z_]\w*[ \t]*)+)', cmd):
+        out.update(w for w in names.split() if not w.startswith('-'))
+    out.update(re.findall(r'(?:^|[\s;&|(])([A-Za-z_]\w*)=["\']?\$\(\s*mktemp[^)]*\)[^\s;&|"\']', cmd))  # mktemp)/../x
+    out.update(re.findall(r'printf\s+-v\s+([A-Za-z_]\w*)', cmd))
+    out.update(re.findall(r'(?:^|[\s;&|(])([A-Za-z_]\w*)=["\']?(?:\$\((?!\s*mktemp\b)|`(?!\s*mktemp\b))', cmd))
+    return out
 
 
 def _scratch(path):
@@ -430,13 +528,15 @@ SHARED = re.compile(r'(^|[\s:/+])(main|master|dev|develop|production|prod|releas
 def _shared_branch(cmd, where):
     """Does this force push / delete hit a shared branch? Named in the command, or (none named) the
     branch checked out where it runs. Unknown counts as shared."""
-    m = re.search(r'\bgit\s+push\b([^|;&\n]*)', cmd)
-    args = [a for a in (m.group(1).split() if m else []) if not a.startswith('-') and not a.startswith('2>')]
+    m = re.search(r'\bgit\s+((?:-c\s+\S+\s+)*)push\b([^|;&\n]*)', cmd)
+    args = [a for a in (m.group(2).split() if m else []) if not a.startswith('-') and not a.startswith('2>')]
     if any(SHARED.search(' ' + a) for a in args[1:]) or '--mirror' in cmd:
         return True
     # remote + branch(es), none shared (HEAD or @: whatever is checked out, so look)
     if len(args) >= 2 and not any(a.lstrip('+') in ('head', '@') for a in args[1:]):
         return False
+    if m and re.search(r'-c\s+[^\s=]+\s', m.group(1)):
+        return True  # git -C <folder> push: another checkout than the one this runs in
     return _checkout_is_shared(where)
 
 
@@ -520,27 +620,243 @@ def _plain_line(raw):
     return not ELSEWHERE.search(re.sub(r'[\'"\\]', '', raw))
 
 
-def _rm_risky(args, where='', sure=False):
-    """rm -r of anything but scratch and build output (a relative path inside a scratch folder is scratch; inside
-    a session's own worktree too, when the folder is known for sure and the path cannot leave it)."""
-    flags, rest = args
-    if not re.search(r'(^|\s)-\w*r|--recursive', flags):
-        return False
-    targets = [t.strip('"\'') for t in re.split(r'\s+', rest.strip()) if t and not t.startswith('-')]
-    targets = [t for t in targets if t not in ('2>/dev/null', '>/dev/null', '2>&1', '||', 'true', '&&')
-               and not t.startswith(('>', '2>')) and re.search(r'[\w~$*]', t) and not re.match(r'^[\d)(]+$', t)]
-    scratch = SAFE_RM.search((where or '').lower().rstrip('/') + '/x') or '/agent-work' in (where or '')
-    mine = sure and _linked_worktree(where)  # inside its own worktree a session only removes its own work
+# Their payload runs somewhere else (docker compose up starts a stack, it carries no command of the line).
+REMOTE = re.compile(r'(ssh|su|systemd-run|kubectl\s+exec|(docker|podman)\s+(exec|run|compose\s+(exec|run)))\b')
+PLAIN_CD = re.compile(r'cd\s+("[^"$`]+"|\'[^\']+\'|[^\s$`\'"-][^\s$`]*)(\s+\d?>\S+)*\s*$')
 
-    def safe(t):
-        t = t.lower()
-        return (bool(SAFE_RM.search(t)) or bool(scratch and not t.startswith(('/', '~', '$home', '..')))
-                or bool(mine and not _leaves(t)))
-    return any(not safe(t) for t in targets) if targets else False
+
+def _follows_cd(lines):
+    """Does following the `cd`s tell where each command of the line runs? Not with a remote or container
+    shell on it that carries a command of its own (quoted, or an rm or git typed after the host), pushd/popd,
+    or a cd that is not a plain `cd <path>` at the start of a command."""
+    for line in lines:
+        cmd = line.strip()
+        if (REMOTE.match(cmd) and re.search(r'[\'"<`$]|\b(rm|git|find|psql|mysql)\b', cmd)) or re.search(r'(^|\s)(pushd|popd)\b', cmd):
+            return False
+        if re.search(r'(^|[\s;(])cd(\s|$)', cmd) and not PLAIN_CD.match(cmd):
+            return False
+    return True
+
+
+def _own_ground(where, call, first=True, arg=''):
+    """Is the folder a command runs in the session's own, and does `arg` stay in it: scratch or build output
+    (a relative path there is scratch, unless a cd in a closed subshell says the folder is another), or its linked
+    worktree (the worktree pass: `call.sure`, the command typed as the first word of its own, an argument
+    that cannot name another place)?"""
+    scratch = SAFE_RM.search((where or '').lower().rstrip('/') + '/x') or '/agent-work' in (where or '')
+    if scratch and not call.stray and not arg.startswith(('/', '~', '$home', '..')):
+        return True
+    return bool(call.sure and first and _linked_worktree(where) and not _leaves(arg))
+
+
+def _rm_args(rest):
+    """(recursive?, targets) from what follows `rm`. `.`, `..` and `/` are targets like any other."""
+    flags, targets, plain = [], [], False
+    try:
+        import shlex
+        words = shlex.split(rest, posix=False)  # (quotes keep a name with a space whole; backslashes stay to be seen)
+    except ValueError:
+        words = rest.split()
+    for t in words:
+        if t == '--' and not plain:
+            plain = True
+        elif t.startswith('-') and len(t) > 1 and not plain:
+            flags.append(t.lower())
+        else:
+            targets.append(t.strip('"\''))
+    targets = [t for t in targets if t not in ('2>/dev/null', '>/dev/null', '2>&1', '||', 'true', '&&')
+               and not t.startswith(('>', '2>')) and (re.search(r'[\w~$*]', t) or re.fullmatch(r'[./]+', t))
+               and not re.match(r'^[\d)(]+$', t)]
+    hidden = any(re.match(r'\$\'-|"?\$\{?\w+\[', t) for t in targets)  # $'-rf', "${flags[@]}"
+    return hidden or any(f.startswith('--rec') or re.match(r'-\w*r', f) for f in flags), targets
+
+
+class _Plain:
+    """What _rm_safe knows about a command when nothing more is known: where it runs is taken as sure,
+    nothing was made by the session, nothing is known to run only on this machine."""
+    sure, follows, stray, local, made, loose = False, True, False, False, (), frozenset()
+
+
+def _rm_safe(t, where, call=_Plain, first=True):
+    """May `rm -r t` run unasked? Scratch and build output by name, a path that stays inside the session's
+    own ground, one plain file (what `rm -f` does ungated), or something this session made itself. The path is
+    read as the shell resolves it: `/tmp/../root`, `dist/../src`, `.` and `..` are judged by where they land.
+    A path the shell still has to work out (a backslash, braces that can name another place, a variable set
+    in a loop or from a command) is nobody's known scratch."""
+    low, here = t.lower(), (where or '').rstrip('/')
+    name = re.match(r'\$\{?(\w+)', low)
+    if '\\' in t or re.search(r'\$\{\w+[^\w}]', t) or (re.search(r'[{}]', re.sub(r'\$\{\w+\}', '', t)) and ('..' in t or re.search(r'[{,]\s*[/~$]', t))):
+        return False
+    if name and name.group(1) in {n.lower() for n in call.loose}:
+        return False
+    norm = posixpath.normpath(low)
+    if low.startswith(('~', '$')):
+        if norm.split('/', 1)[0] != low.split('/', 1)[0] or '..' in low:
+            return False  # climbed out of the home folder or the variable
+        return bool(SAFE_RM.search(norm)) or _made_or_file(t, here, call)
+    if not norm.startswith('/'):
+        if norm != '.' and not norm.startswith('..'):
+            own = _own_ground(where, call, first, low)
+            return bool(SAFE_RM.search(norm)) or own or _made_or_file(t, here, call)
+        if not (call.follows and here.startswith('/')):
+            return False  # the folder itself or above it, and nobody knows which folder
+        t = posixpath.normpath(posixpath.join(here, t))
+        norm = t.lower()
+    if SCRATCH_ROOT.match(norm):
+        return False
+    return bool(SAFE_RM.search(norm)) or _made_or_file(t, here, call)
+
+
+def _made(path, made):
+    """Is this path one the session made itself, or inside one?"""
+    path = os.path.normpath(path) if path else ''
+    return any(path == m or path.startswith(m.rstrip('/') + '/') for m in made)
+
+
+def _made_or_file(t, here, call):
+    """Is this rm target, on this machine, one plain file or a path the session made itself (see made_paths)?
+    Only for a command that runs here for sure: nothing remote anywhere on it."""
+    if not (call.follows and call.local) or re.search(r'[$*?\[`{]', t):
+        return False
+    path = os.path.expanduser(t)
+    if not os.path.isabs(path):
+        if not here.startswith('/'):
+            return False
+        path = os.path.join(here, path)
+    path = os.path.normpath(path)
+    return (os.path.isfile(path) and not t.endswith('/')) or _made(path, call.made)
+
+
+# A word anywhere on the line that sends what follows to another machine, user or container.
+OFF_BOX = re.compile(r'(^|[\s;&|(/])(ssh|sshpass|scp|mosh|rsh|docker|podman|kubectl|su|sudo\s+-u|systemd-run|wsl|chroot|'
+                       r'nsenter|machinectl|multipass|limactl|vagrant|ansible\w*|pssh|parallel-ssh|tailscale|bash\.exe)(\s|$)')
+MOUNTS = re.compile(r'^/(mnt|media|volumes|run/media)(/|$)', re.I)  # a folder missing there is a drive not plugged in
+
+
+MAKERS = re.compile(r'(mkdir|cp|rsync|tar|unzip|git)\s')
+MAKER_CAP = 12
+
+
+def _local_lines(command):
+    """The commands of a Bash line as typed, when all of it runs on this machine and the gate can follow
+    where; else None."""
+    shell = _executed(re.sub(r'\\\n', ' ', _expand_vars(command or '')))[0].split('\n')
+    low = [line.lower() for line in shell]
+    return shell if _follows_cd(low) and not OFF_BOX.search((command or '').lower()) else None
+
+
+def _full_path(word, here):
+    """An argument as a normal absolute path on this machine, or None when it is not a plain one."""
+    t = word.strip('"\'')
+    if not t or t.startswith('-') or re.search(r'[$*?\[`{}:@\\]', t):
+        return None
+    path = os.path.expanduser(t)
+    if not os.path.isabs(path):
+        if not here.startswith('/'):
+            return None
+        path = os.path.join(here, path)
+    return os.path.normpath(path)
+
+
+def _words(line):
+    """A command's words, quotes honoured; [] when they do not balance."""
+    import shlex
+    try:
+        return shlex.split(line)
+    except ValueError:
+        return []
+
+
+def made_paths(command, cwd):
+    """What a command is about to make on this machine: the folder of a mkdir, git clone or worktree add, the
+    target of a cp -r, rsync, tar -C or unzip -d, that is not there yet. The hook keeps them per session, so a
+    later `rm -r` of the session's own scratch does not wait for him; what was there before it still does."""
+    out = []
+    for target in maker_targets(command, cwd):
+        path = target
+        while path.count('/') > 2 and not os.path.lexists(os.path.dirname(path)):
+            path = os.path.dirname(path)  # (mkdir -p a/b makes a too: the topmost folder that is not there yet)
+        if path.count('/') >= 2 and not os.path.lexists(path) and not MOUNTS.match(path):
+            out.append(path)
+    return out[:MAKER_CAP]
+
+
+def maker_targets(command, cwd):
+    """The plain paths a command's mkdir, clone, worktree add, cp, rsync, tar -C or unzip -d name, there or not."""
+    if not re.search(r'\b(mkdir|clone|worktree|cp|rsync|tar|unzip)\b', command or ''):
+        return []
+    out, here = [], cwd or ''
+    for line in _local_lines(command) or ():
+        here = _after_cd(here, line)
+        out += [p for p in (_full_path(w, here) for w in (_made_by_line(line) if MAKERS.match(line) else ())) if p]
+    return out
+
+
+MOVERS = re.compile(r'(^|[^\w.-])(mv|ln|rsync|cp\s+-\w*l)\s|\b(os\.rename|os\.replace|shutil\.move|renamesync|\.rename\()', re.I)
+
+
+def filled_paths(command, cwd):
+    """Where a command moves or links things that already exist: a folder the session made stops being only
+    its own once something else is put into it. Only a plain `mv a b` is read exactly; any other move or link
+    (through find or xargs, inline code, a redirect on the line, ln, rsync) takes everything off the list."""
+    if not MOVERS.search(command or ''):
+        return []
+    lines = _local_lines(command)
+    if lines is None:  # on another machine: nothing here moved; here but nobody can follow where: nothing stays its own
+        return [] if OFF_BOX.search(command.lower()) and not re.search(r'docker|podman|sudo|su\b', command.lower()) else ['/']
+    out, here = [], cwd or ''
+    for line in lines:
+        here = _after_cd(here, line)
+        if not MOVERS.search(line):
+            continue
+        words = _words(line)
+        args = [w for w in words[1:] if not w.startswith('-')]
+        dest = _full_path(args[-1], here) if words[:1] == ['mv'] and len(args) > 1 and not re.search(r'[<>]|\s-t\b', line) else None
+        out.append(os.path.realpath(dest) if dest else '/')
+    return out or ['/']  # (the mover sits where no line shows it: inline code, a heredoc)
+
+
+def removed_paths(command, cwd):
+    """The plain paths an rm on this command names: once removed they are no longer on the session's list."""
+    out, here = [], cwd or ''
+    for line in _local_lines(command) or ():
+        here = _after_cd(here, line)
+        m = RM_RE.search(line)
+        out += [p for p in (_full_path(t, here) for t in _rm_args(m.group(2) or '')[1]) if p] if m else []
+    return out
+
+
+def _made_by_line(line):
+    """The arguments of one command that name what it creates."""
+    words = _words(line)
+    if not words:
+        return []
+    args = [w for w in words[1:] if not w.startswith('-')]
+    if words[0] == 'mkdir':
+        return args
+    if words[0] in ('cp', 'rsync'):
+        return args[-1:] if len(args) > 1 else []
+    if words[0] in ('tar', 'unzip'):
+        return [words[i + 1] for i, w in enumerate(words[:-1]) if w in ('-C', '-d', '--directory')]
+    if words[0] != 'git' or words[1:2] == ['-C']:  # (a worktree path is relative to -C's folder, not to here)
+        return []
+    rest = words[1:]
+    while rest[:1] == ['-c']:
+        rest = rest[2:]
+    verb = 'clone' if rest[:1] == ['clone'] else 'add' if rest[:2] == ['worktree', 'add'] else ''
+    skip, args = False, []
+    for w in rest[1 if verb == 'clone' else 2:] if verb else ():
+        if skip:
+            skip = False
+        elif w in ('-b', '-B', '--branch', '--depth', '--origin', '-o', '--reason'):
+            skip = True
+        elif not w.startswith('-'):
+            args.append(w)
+    return args[1:2] if verb == 'clone' else args[:1]
 
 
 # (not a here-string <<< or a bit shift $((1<<4)): those carry no body)
-HEREDOC = re.compile(r"(?<![<\w)])<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n(.*?)\n\s*\2\s*(?=\n|$)", re.S)
+HEREDOC = re.compile(r"(?<![<\w)])<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1([^\n]*)\n(.*?)\n\s*\2\s*(?=\n|$)", re.S)
 # A segment starting with one of these only carries text (a note, a message, a search pattern).
 TEXT_CMDS = frozenset({'echo', 'printf', 'tasks', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'awk', 'sed', 'jq', 'cat', 'head',
                        'tail', 'less', 'ls', 'wc', 'sort', 'uniq', 'cut', 'tr', 'tee', 'diff', 'test', '[', 'true', 'false',
@@ -550,15 +866,29 @@ SHELLS = frozenset({'bash', 'sh', 'zsh', 'ssh', 'su', 'eval', 'watch', 'docker',
 # Prefixes that run the command after them: strip them and look at that command.
 WRAPPER = re.compile(r'^(?:sudo(?:\s+-[ugCDhpRrTt]\s+(?!-)\S+|\s+-[a-zA-Z]+)*|timeout(?:\s+-\S+)*\s+\S+|nice(?:\s+-n)?\s*-?\d*|'
                      r'ionice(?:\s+-c\s*\d)?(?:\s+-n\s*\d)?|nohup|time|env(?:\s+-\S+)*|xargs(?:\s+-\S+(?:\s+\d+)?)*|'
-                     r'setsid|stdbuf(?:\s+-\S+)*|command)\s+')
+                     r'setsid|stdbuf(?:\s+-\S+)*|command|then|do|else|elif|if|while|until|!|\{|tailscale(?=\s+ssh)|sshpass(?:\s+-[a-z]\s*\S+)*)\s+')
 AGENTS = re.compile(r'^(\S*/)?(claude|codex|gemini|opencode|aider|grok)$')  # their quoted prompt is text, not a command
 CODE_CMDS = re.compile(r'^(python3?|node|bun|deno|ruby|perl|php|uv|npx|tsx|ts-node|osascript)$')
 PREFIX = re.compile(r"^(?:\w+=(?:'[^']*'|\"[^\"]*\"|\S*)\s+)*")
 
 
-def _segments(cmd):
-    """Split a shell line on unquoted ; && || | & and newlines (good enough to find each command's first word)."""
-    out, cur, q, i = [], [], None, 0
+def _segments(cmd, pipes=None):
+    """Split a shell line on unquoted ; && || | & and newlines (good enough to find each command's first word).
+    `pipes`, when given, gets one flag per command: does it read the one before it through a pipe?"""
+    out, cur, q, i, piped = [], [], None, 0, False
+
+    def close(pipe_next):
+        nonlocal cur, piped
+        text = ''.join(cur).strip()
+        if text:
+            out.append(text)
+            if pipes is not None:
+                pipes.append(piped)
+            piped = pipe_next
+        else:
+            piped = piped or pipe_next
+        cur = []
+
     while i < len(cmd):
         c = cmd[i]
         if q:
@@ -567,8 +897,7 @@ def _segments(cmd):
             q = c
             cur.append(c)
         elif c in ';|&\n)' or (c == '(' and (i == 0 or cmd[i - 1] == '$')):  # $(…) opens and ) closes a command
-            out.append(''.join(cur))
-            cur = []
+            close(c == '|' and cmd[i + 1:i + 2] != '|' and cmd[max(i - 1, 0):i] != '|')
         elif c == '#' and (not cur or cur[-1] in ' \t'):
             end = cmd.find('\n', i)  # a comment runs to the end of its line
             i = len(cmd) if end < 0 else end
@@ -576,8 +905,8 @@ def _segments(cmd):
         else:
             cur.append(c)
         i += 1
-    out.append(''.join(cur))
-    return [x.strip() for x in out if x.strip()]
+    close(False)
+    return out
 
 
 def _quoted_char(cmd, i, q, cur):
@@ -606,12 +935,105 @@ def _unquoted(seg):
 
 def _unwrapped(seg):
     """The segment without VAR=x prefixes and wrappers (sudo, timeout, env, xargs …) before its command."""
-    seg = PREFIX.sub('', seg)
+    seg = PREFIX.sub('', seg.lstrip('( '))  # (a subshell's own bracket is not part of its first word)
     while True:
         w = WRAPPER.match(seg)
         if not w:
             return seg
         seg = PREFIX.sub('', seg[w.end():])
+
+
+BARE = re.compile(r"""(['"])(.*?)\1|(?<!\S)([\w-]*)\\([A-Za-z][\w-]*)(?!\S)""", re.S)
+
+
+def _bare(seg):
+    """The segment as the shell reads its words: 'npm' publish, n\\pm publish and pub'li'sh are npm publish.
+    A quoted string with a space or a shell character in it stays as it is (it is text or a payload), and so
+    does a word with more than one backslash (a Windows path)."""
+    def plain(m):
+        if m.group(1) is None:
+            return m.group(3) + m.group(4)
+        return m.group(2) if re.fullmatch(r'[\w./:@+=,-]*', m.group(2)) else m.group(0)
+    seg = BARE.sub(plain, seg)
+    first, sep, rest = seg.partition(' ')
+    if '\\' in first and not re.search(r'[:/]', first):
+        first = first.replace('\\', '')  # n\p\m (a Windows path has a drive or more than a name in it)
+    return first + sep + rest
+
+
+def _substitutions(cmd):
+    """What `…` and "$(…)" inside double quotes run: _segments splits a bare $(…) itself, these it cannot see."""
+    out, q, i = [], None, 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == '\\':
+            i += 2
+            continue
+        if q == "'":
+            q = None if c == "'" else q
+        elif c in '\'"':
+            q = None if q == c else c
+        elif c == '`':
+            end = cmd.find('`', i + 1)
+            if end < 0:
+                break
+            out.append(cmd[i + 1:end])
+            i = end
+        elif q == '"' and cmd.startswith('$(', i) and not cmd.startswith('$((', i):
+            end = _closing_paren(cmd, i + 2)
+            out.append(cmd[i + 2:end])
+            i = end
+        i += 1
+    return out
+
+
+def _closing_paren(cmd, i):
+    """The index of the `)` that closes a `$(` opened just before i (the end of the text when none does)."""
+    depth = 1
+    while i < len(cmd):
+        depth += (cmd[i] == '(') - (cmd[i] == ')')
+        if not depth:
+            return i
+        i += 1
+    return i
+
+
+PIPE_SHELLS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'ssh'})
+
+
+PASS_ON = frozenset({'tee', 'cat', 'sed', 'tr', 'head', 'tail', 'envsubst', 'sort', 'uniq'})
+
+
+def _piped_in(before, seg, bodies, depth):
+    """(shell, code) a command runs because the ones before it pipe text into it: echo "npm publish" | bash,
+    cat <<EOF | sh, printf … | tee log | python3. What a curl or a file sends down the pipe nobody here can read."""
+    words = _unwrapped(_bare(seg.lstrip('{( '))).split()
+    first = words[0].rsplit('/', 1)[-1] if words else ''
+    said = ''
+    for prev in reversed(before):  # back along the pipe to whatever wrote the text
+        wrote = _unwrapped(_bare(prev.lstrip('{( ')))
+        said = _said(wrote, bodies)
+        if said or (wrote.split() or [''])[0] not in PASS_ON:
+            break
+    if not said or depth >= 3:
+        return [], []
+    if first in PIPE_SHELLS:
+        shell, code = _executed(said, depth + 1, bodies)
+        return [shell], code
+    if CODE_CMDS.match(first) and all(w.startswith('-') for w in words[1:]):
+        return [], [said]
+    return [], []
+
+
+def _said(seg, bodies):
+    """The text an echo, printf or cat <<EOF writes to its pipe."""
+    words = seg.split()
+    first = words[0] if words else ''
+    if first in ('echo', 'printf'):
+        return re.sub(r"""(['"])(.*?)\1""", r'\2', seg.split(None, 1)[1] if len(words) > 1 else '', flags=re.S)
+    if first == 'cat':
+        return '\n'.join(bodies[k] for k in bodies if k in seg)
+    return ''
 
 
 def _only_text(first, words):
@@ -627,7 +1049,7 @@ SQL_CLIS = frozenset({'psql', 'sqlite3', 'mysql', 'supabase', 'turso', 'duckdb'}
 
 def _segment_runs(seg, bodies, depth):
     """(shell, code) lists one segment adds to _executed's answer; bodies maps heredoc keys to their text."""
-    seg = _unwrapped(seg)
+    seg = _unwrapped(_bare(seg))
     words = seg.split()
     if not words:
         return [], []
@@ -662,55 +1084,195 @@ def _nested_runs(seg, heredocs, depth):
     return shell, code
 
 
-def _executed(cmd, depth=0):
+def _executed(cmd, depth=0, bodies=None):
     """(shell, code): the parts of a Bash command that run as shell commands, and the code that
     interpreters run (python heredocs, -c strings). Text handed to echo, tasks, grep, a commit
-    message or a file-writing heredoc is dropped: words in it don't act."""
-    bodies = {}
+    message or a file-writing heredoc is dropped: words in it don't act. Text that is run after all
+    does: piped into a shell, or inside `…` and "$(…)"."""
+    bodies = {} if bodies is None else bodies
 
     def take(m):
         key = f'__heredoc{len(bodies)}__'
-        bodies[key] = m.group(3)
-        return key
+        bodies[key] = m.group(4)
+        return key + m.group(3)  # (what follows on the opening line still runs: `<<EOF | bash`, `<<EOF > file`)
     cmd = HEREDOC.sub(take, cmd)
-    shell, code = [], []
-    for seg in _segments(cmd):
+    shell, code, pipes, written = [], [], [], {}
+    segs = _segments(cmd, pipes)
+    for i, seg in enumerate(segs):
         s, c = _segment_runs(seg, bodies, depth)
-        shell += s
-        code += c
-    return '\n'.join(shell), code
+        if pipes[i] and i:
+            start = max(j for j in range(i + 1) if not pipes[j])  # (the pipeline this command ends)
+            s2, c2 = _piped_in(segs[start:i], seg, bodies, depth)
+            s, c = s + s2, c + c2
+        s2, c2 = _written_then_run(seg, written, bodies, depth)
+        shell += s + s2
+        code += c + c2
+    for inner in _substitutions(cmd) if depth < 3 else ():
+        s2, c2 = _executed(inner, depth + 1, bodies)
+        shell.append(s2)
+        code += c2
+    return '\n'.join(x for x in shell if x), code
 
 
-def risky_call(tool, tool_input, cwd=''):
+def _written_then_run(seg, written, bodies, depth):
+    """(shell, code) of a script the same command wrote a moment ago: printf 'npm publish' > x.sh; bash x.sh.
+    The file is not there yet when the hook looks, so its text is taken from the command."""
+    bare = _unwrapped(_bare(seg))
+    to = re.search(r'>>?\s*["\']?([\w./~-]+)', bare)
+    text = _said(bare, bodies) if to else ''
+    if text:
+        written[os.path.basename(to.group(1))] = re.sub(r'\s*>>?\s*\S+\s*$', '', text)
+        return [], []
+    name = os.path.basename(_script_of(bare)[0] or '')
+    if name in written and depth < 3:
+        shell, code = _executed(written[name], depth + 1, bodies)
+        return [shell], code
+    return [], []
+
+
+# What inline code hands to a shell: os.system('…'), subprocess.run([...]), execSync("…"), perl's system "…".
+CODE_SHELL = re.compile(r"""\b(?:system|popen|exec|execsync|execfile|execfilesync|execv|execvp|spawn|spawnsync|run|call|
+                            check_call|check_output|getoutput|getstatusoutput)\s*\(?\s*(?=[\['"]|[frb]{1,2}['"])([^)\n]{0,600})""", re.I | re.X)
+CODE_RM = re.compile(r"""\b(?:rmtree|rmsync|rmdirsync|rimraf(?:\.sync)?|remove_tree|rm_rf)\s*\(\s*(?:[\w.]+\(\s*)?"""
+                     r"""[frb]{0,2}(['"])(.+?)\1""", re.I)
+CODE_TICKS = re.compile(r'`([^`\n]{3,300})`|\bqx?\{([^}\n]{3,300})\}')
+STRING = re.compile(r"""(['"])((?:\\.|(?!\1).)*)\1""", re.S)
+
+
+CODE_CALL = re.compile(r'\b(system|popen|exec|execsync|execfilesync|spawn|spawnsync|run|call|check_call|check_output|rmtree|'
+                       r'rmsync|rm)\s*\(\s*([A-Za-z_]\w*)\s*[,)]', re.I)
+
+
+def _code_commands(code):
+    """The shell commands a piece of inline code runs, as far as its literals say (a literal held in a
+    variable of the same code counts: cmd = ['npm', 'publish']; subprocess.run(cmd))."""
+    out = []
+    for chunk in code:
+        for m in CODE_SHELL.finditer(chunk):
+            words = [x[1] for x in STRING.findall(m.group(1))]
+            if words:
+                out.append(' '.join(words))
+        out += ['rm -r ' + m.group(2) for m in CODE_RM.finditer(chunk)]
+        out += ['rm -r ' + m.group(2) for m in re.finditer(r"""\brm\s*\(\s*(['"])(.+?)\1[^)]*recursive""", chunk, re.I)]
+        out += [m.group(1) or m.group(2) for m in CODE_TICKS.finditer(chunk)]
+        for m in CODE_CALL.finditer(chunk):
+            held = re.search(r'\b' + re.escape(m.group(2)) + r"""\s*=\s*(\[[^\]\n]{0,400}\]|(['"]).{0,400}?\2)""", chunk)
+            words = [x[1] for x in STRING.findall(held.group(1))] if held else []
+            if words:
+                out.append(('rm -r ' if m.group(1).lower() in ('rmtree', 'rmsync', 'rm') else '') + ' '.join(words))
+    return out
+
+
+# The gate's own switch and memory: lowering it is the one thing no agent does for itself.
+GATE_FILES = re.compile(r'gat[\w*?]*-[\w*?-]*|\.claude(-config)?/(state/)?[^\s/]*[*?]')  # gate-mode, gate-made, gate-*, ga?e-m*
+GATE_READERS = (TEXT_CMDS - {'tee', 'read', 'export', 'local', 'declare', 'set'}) | {'git', 'gh', 'ls', 'stat', 'file'}
+CODE_WRITES = re.compile(r"""open\([^)]*,\s*['"][wax]|\.write|write_text|writefile|unlink|remove|rename|replace|truncate|"""
+                         r"""rmsync|shutil|copy""", re.I)
+
+
+def _names_gate_file(text):
+    """Does this text name the gate's mode file or its per-session lists, however the name is dressed
+    (gate-"mode", gat[e]-mode, gate-*)? Only inside a Claude config folder or by the files' own names."""
+    plain = re.sub(r'\$\{?\w+\}?|[\'"\[\]\\{},]', '', text.lower())
+    return bool(re.search(r'gate-m(ode|ade)', plain) or ('.claude' in plain and GATE_FILES.search(plain)))
+
+
+def _gate_switch(raw, body):
+    """Does this command write the gate's mode file or its per-session list (not merely read or name them)?"""
+    if not (_names_gate_file(raw) or re.search(r'gat\S*-', raw) or '.claude' in raw.lower()):
+        return False
+    if re.search(r'gate-m(ode|ade)', body) and CODE_WRITES.search(body):
+        return True
+    raw = raw.lower()
+    in_config = bool(re.search(r'(^|[\s;&|(])cd\s+\S*\.claude', raw))
+    if re.search(r'\b(rsync|cp|mv|tar|unzip|ln|install)\b[^;&|\n]*\.claude(-config)?(/\.?|\.\w+)?/?(\s|$)', raw):
+        return True  # the whole config folder written over or moved away
+    if re.search(r'\bgit\b[^;&|\n]*\b(checkout|restore|stash|apply|reset|revert)\b', raw) and (in_config or '.claude' in raw):
+        return True  # an older gate-mode put back
+    return any(_writes_gate_file(seg, in_config) for seg in _segments(HEREDOC.sub(r' \3', raw)))
+
+
+def _writes_gate_file(seg, in_config):
+    """One command of a line (lowercased) that writes a gate file; `in_config`: the line cd'd into a config folder."""
+    plain = re.sub(r'\$\{?\w+\}?|[\'"\[\]\\{},]', '', seg)
+    if in_config and re.search(r'>>?\s*(\S*[*?]\S*|g\S*)|\s-o\s+g|\bw\s+g', plain):
+        return True  # inside the config folder a write to g* may be the mode file (echo shadow > g*e)
+    if not (_names_gate_file(seg) or (in_config and re.search(r'gat[\w*?]*-|state', plain)) or '.claude' in plain):
+        return False
+    words = _unwrapped(_bare(seg)).split()
+    first = words[0].rsplit('/', 1)[-1] if words else ''
+    named = _names_gate_file(seg) or (in_config and bool(re.search(r'gat[\w*?]*-', plain)))
+    return bool(
+        re.search(r'>\s*\S*(gat[\w*?]*-|\.claude\S*[*?])', plain) or (named and first not in GATE_READERS)
+        or (named and ((first == 'sort' and re.search(r'\s-o\b', seg)) or (first == 'sed' and re.search(r'\bw\s+\S', seg))))
+        or (first == 'find' and re.search(r'-exec|-delete', seg))
+        or (first == 'sed' and re.search(r'\s-\w*i', seg)) or (first == 'git' and words[1:2] in (['rm'], ['mv'], ['clean'])))
+
+
+def risky_call(tool, tool_input, cwd='', made=()):
     """Layer 2: (category, what) when a tool call sends, pays, publishes, deletes, goes live or
     reaches other people; else None. Pure and fast: a file is read only for gh in an unnamed repo
     and for a script the command runs."""
     tool = str(tool or '')
     ti = tool_input if isinstance(tool_input, dict) else {}
     if tool == 'Bash':
-        return _BashCall(str(ti.get('command') or ''), cwd).risk()
+        return _BashCall(str(ti.get('command') or ''), cwd, made).risk()
     if tool.startswith('mcp__'):
-        return _risky_mcp(tool.lower(), ti)
+        return _risky_mcp(re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', tool).lower(), ti)
+    path = str(ti.get('file_path') or ti.get('notebook_path') or '').lower()
+    if tool in FILE_TOOLS and re.search(r'(^|/)gate-(mode|made)(/|$)', path):
+        return 'account', 'gate switch'
     return None
+
+
+def _as_run(raw):
+    """A command with the dress taken off that hides its words from the rules: --method=DELETE, -sXDELETE,
+    $(echo publish), ${IFS}, a line continuation."""
+    cmd = re.sub(r'\\\n', ' ', raw)
+    cmd = re.sub(r'(\s(?:--method|--request|-x))=', r'\1 ', cmd, flags=re.I)
+    cmd = re.sub(r'(\s-[a-wyzA-WYZ]+)X\s*(?=(delete|post|put|patch)\b)', r'\1 -X ', cmd, flags=re.I)
+    cmd = re.sub(r'\$\{?IFS\}?', ' ', cmd)
+    for _ in range(3):
+        cmd = re.sub(r'"?\$\(\s*(?:echo|printf)\s+(?:-\w+\s+)*["\']?([^()"\'`$|;&<>]*)["\']?\s*\)"?', r' \1 ', cmd)
+    return cmd
+
+
+FILE_TOOLS = frozenset({'Write', 'Edit', 'MultiEdit', 'NotebookEdit'})
+
+
+DB_PORTS = frozenset({'5432', '3306', '6543', '6432', '1433'})  # where a real server listens
+CACHES = re.compile(r'(^|/)(__pycache__|node_modules|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.next|\.turbo|\.cache)(/|$)')
 
 
 class _BashCall:
     """One Bash command as the gate reads it: the raw line, what runs as shell (lowercased) and the
     code interpreters run. Each check returns (category, what) or None; the first hit wins."""
 
-    def __init__(self, command, cwd):
+    def __init__(self, command, cwd, made=(), nested=False):
         self.cwd = cwd
+        self.local = not OFF_BOX.search(command.lower())  # nothing on it runs on another machine or as someone else
+        self.made = made if self.local else ()  # what this session made itself (made_paths): its to remove
+        self.loose = _loose_vars(command)
+        self.nested = nested  # the body of a script another command runs: its own scripts are not opened
         self.raw = _expand_vars(command)
         self.where = _where(self.raw, cwd)
-        shell, code = _executed(re.sub(r'\\\n', ' ', self.raw))
+        shell, code = _executed(_as_run(self.raw))
+        for cmd in _code_commands(code):
+            s2, c2 = _executed(cmd, 1)
+            shell, code = '\n'.join(x for x in (shell, s2) if x), code + c2
         self.cmd = shell.lower()
         # (the line as matched, the line as typed: folders keep their case)
         self.lines = list(zip(self.cmd.split('\n'), shell.split('\n'), strict=False))
         self.sure = _plain_line(self.raw) and _linked_worktree(cwd)  # (the worktree pass, see in_scratch)
+        # Can the gate follow where each command runs? (A cd inside a closed subshell moves nothing after it.)
+        self.stray = bool(re.search(r'\(\s*cd\b[^()]*\)\s*(;|&&|\|\||\n)\s*\S', self.raw))
+        self.follows = _follows_cd(self.cmd.split('\n')) and not self.stray
         self.body = '\n'.join(code).lower()
 
     def risk(self):
-        return self.rule_hit() or self.inline_code_hit() or self.delete_hit() or self.script_hit()
+        if _gate_switch(self.raw, self.body):
+            return 'account', 'gate switch'
+        return self.rule_hit() or self.inline_code_hit() or self.delete_hit() or (None if self.nested else self.script_hit())
 
     def rule_hit(self):
         for cat, what, rx in BASH_RULES:
@@ -766,6 +1328,10 @@ class _BashCall:
         """Scratch clones hold only the session's own work, and so does its own linked worktree when the folder
         is known for sure and the command stays in it. The stash is one pile for every worktree of a repo:
         emptying it, or dropping whatever is on top, is own work only in a throwaway clone."""
+        junk = re.match(r'git\s+checkout\s+(?:-q\s+)?--\s+(.+)$', re.sub(r'\d?>>?\s*&?\S*', ' ', part).strip())
+        if junk and self.follows and self.local and all(CACHES.search(a) and not _leaves(a) and not re.search(r'[*?\[{]', a)
+                                                        for a in junk.group(1).split()):
+            return True  # a tracked cache folder put back as committed
         part = re.sub(r'\d?>>?\s*&?\S*', ' ', part)  # (redirects and their targets are not arguments)
         drop = re.search(r'\bstash\s+(clear|drop)\b(.*)', part)
         if drop:
@@ -775,7 +1341,12 @@ class _BashCall:
                 return _scratch(here) and not _linked_worktree(here)
         if _scratch(here):
             return True
-        words = part.split()  # the pass: `git <reset|clean|checkout|stash> …` itself, nothing before the subcommand
+        words = part.split()
+        aimed = re.search(r'git_\w+=|--work-tree|--git-dir|core\.worktree|\s-c\s', self.raw.lower())  # (lowercased: -C or -c)
+        if (words[:1] == ['git'] and len(words) > 1 and not words[1].startswith('-') and self.follows and self.local
+                and not aimed and _made(here, self.made) and not any(map(_leaves, words[2:]))):
+            return True  # a clone or worktree this session made itself (made_paths)
+        # the pass: `git <reset|clean|checkout|stash> …` itself, nothing before the subcommand
         if not self.sure or words[:1] != ['git'] or len(words) < 2 or words[1] not in ('reset', 'clean', 'checkout', 'stash'):
             return False
         paths = [] if words[1] in ('reset', 'stash') else words[2:]  # (a ref cannot leave the checkout)
@@ -784,7 +1355,28 @@ class _BashCall:
     def own_branch_push(self, rx, part, here):
         return not _shared_branch(part, here)  # rewriting his own feature branch is housekeeping
 
+    def local_db(self, rx, part, here):
+        """A database a test or a dev stack runs on this machine: psql or mysql to localhost on a port of its
+        own (never the default one, where a real server listens), sqlite on a scratch file. Nothing remote on
+        the line: another machine's localhost can be the live one."""
+        words = part.strip().lstrip('( ').split()
+        first = words[0].rsplit('/', 1)[-1] if words else ''
+        if not (self.follows and self.local) or re.search(r'\n|hostaddr|service|\\\\c|attach|\.open|file:|pgpass', part):
+            return False
+        if first in ('psql', 'mysql', 'pg_restore'):
+            hosts = re.findall(r'(?:\s-h\s*|--host[=\s]|://(?:[^@\s/]*@)?|host=)([\w.\[\]-]+)', part)
+            ports = re.findall(r'(?:\s-p\s*|--port[=\s]|port=|://(?:[^@\s/]*@)?[\w.\[\]-]+:)(\d+)', part)
+            if first == 'mysql':  # (its -p is the password)
+                ports = re.findall(r'(?:--port[=\s]|://(?:[^@\s/]*@)?[\w.\[\]-]+:)(\d+)', part)
+            local = bool(hosts) and all(re.fullmatch(r'127\.0\.0\.1|localhost|\[?::1\]?', h) for h in hosts)
+            return local and bool(ports) and not {str(int(x)) for x in ports} & DB_PORTS
+        if first == 'sqlite3':
+            db = next((w.strip('"\'') for w in words[1:] if not w.startswith('-')), '')
+            return bool(db) and (bool(SAFE_RM.search(posixpath.normpath(db))) or _own_ground(here, self, True, db.lower()))
+        return False
+
     EXEMPT = (  # (rule, the check that makes its hit housekeeping)
+        ('SQL delete', 'local_db'),
         ('delete a project', 'own_branch_delete'),
         ('Vercel settings', 'preview_protection_off'),
         ('production DB write', 'db_read'),
@@ -808,45 +1400,108 @@ class _BashCall:
         here = self.cwd or ''
         for part, typed in self.lines:
             here = _after_cd(here, typed)
-            hit = _line_deletes(part, here, self.sure)
+            hit = _line_deletes(part, typed, here, self)
             if hit:
                 return hit
         return None
 
     def script_hit(self):
-        """A script file the command runs that sends or pays."""
+        """A script file the command runs that sends, pays, publishes or deletes: by its code (SCRIPT_RULES) and,
+        for a shell script, by the commands in it."""
+        seen = set()
         for m in SCRIPT_RE.finditer(self.raw):
-            hit = _script_file_hit(os.path.join(self.where, os.path.expanduser(m.group(1))))
+            seen.add((os.path.join(self.where, os.path.expanduser(m.group(1))), ''))
+        here = self.cwd or ''
+        for _, typed in self.lines:
+            here = _after_cd(here, typed)
+            name, runner = _script_of(typed)
+            if name:
+                seen.add((os.path.join(here, os.path.expanduser(name)), runner))
+        for path, runner in sorted(seen):
+            hit = _script_file_hit(path, runner, self.where)
             if hit:
                 return hit
         return None
 
 
-def _line_deletes(part, here, sure=False):
+RUNNERS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'source', '.'})
+
+
+def _script_of(line):
+    """(file, how it is run) when a command runs a script file: `bash release`, `./deploy`, `python3 tools/send`."""
+    words = line.split()
+    first = words[0].rsplit('/', 1)[-1] if words else ''
+    if first in RUNNERS or CODE_CMDS.match(first):
+        flags = []
+        for w in words[1:]:
+            if not w.startswith('-'):
+                inline = any(f in ('-c', '-e', '-m', '-p', '--eval') for f in flags)
+                if inline or not re.fullmatch(r'[\w./~-]+', w):
+                    return None, None
+                return w, 'shell' if first in RUNNERS else 'code'
+            flags.append(w)
+        return None, None
+    if words and '/' in words[0] and re.fullmatch(r'[\w./~-]+', words[0]):
+        return words[0], 'direct'
+    return None, None
+
+
+def _line_deletes(part, typed, here, call=_Plain):
+    """One command of the line (lowercased, and as typed) that removes a tree: rm -r, trash, find -delete/-exec rm."""
     if re.match(r'git\s+rm\s', part.lstrip()):
         return None  # `git rm -r` takes tracked files out of the next commit: history keeps them
-    m = RM_RE.search(part)
-    if m and _rm_risky(m.groups(), here, sure and m.start() == 0 and part.startswith('rm')):
-        return 'delete', 'rm -r ' + m.group(2).strip()[:60]
-    if here.lower().startswith('/volumes/') and re.search(r'(^|\s)rm\s', part):
+    m = FIND_RM.search(typed)
+    if m:
+        roots, before = [], m.group(1).split()
+        while before and before[0] in ('-L', '-H', '-P', '-l', '-h', '-p'):
+            before = before[1:]
+        for w in before:
+            if w.startswith(('-', '(', '!', '\\(', '\\!')):
+                break
+            roots.append(w.strip('"\''))
+        # junk by name only when the name test stands before the action and nothing negates or widens it
+        junk = FIND_JUNK.search(m.group(1) + ' ') and not re.search(r'\s(-o|-or|-prune|-not|\\?!|,)\s', typed)
+        tail = typed[m.end():].split(';')[0].split()
+        if 'exec' in m.group(2) and any(not (w.startswith('-') or w.strip('"\'\\') in ('{}', '+', '')) for w in tail):
+            return 'delete', 'find -exec rm ' + ' '.join(tail)[:60]  # (rm of something named beside what find found)
+        bad = [r for r in roots or ['.'] if not ((junk and not _leaves(r.lower())) or _rm_safe(r, here, call)
+                                                 or re.fullmatch(r'/tmp|/var/tmp|/private/tmp', posixpath.normpath(r.lower())))]
+        return ('delete', 'find -delete ' + ' '.join(bad)[:60]) if bad else None
+    m = RM_RE.search(typed)
+    if m:
+        recursive, targets = _rm_args(m.group(2) or '')
+        if recursive or m.group(1).lower() != 'rm':
+            first = part.lstrip().startswith('rm')  # (the worktree pass: rm typed as its own command)
+            if not targets and not _own_ground(here, call, first):
+                return 'delete', 'rm -r of piped names'  # (xargs rm -r: nobody here knows what comes down the pipe)
+            if any(not _rm_safe(t, here, call, first) for t in targets):
+                return 'delete', 'rm -r ' + ' '.join(targets)[:60]
+    if here.lower().startswith('/volumes/') and re.search(r'(^|\s)(rm|unlink|trash)\s', part):
         return 'delete', 'rm on an external drive'
-    m = FIND_DELETE.search(part)
-    if m and not SAFE_RM.search(m.group(1).strip('"\'')):
-        return 'delete', 'find -delete ' + m.group(1)[:60]
     return None
 
 
-def _script_file_hit(path):
+def _script_file_hit(path, runner='', where=''):
     try:
-        if os.path.getsize(path) >= 400_000:
+        if not os.path.isfile(path) or os.path.getsize(path) >= 400_000:
             return None
         with open(path, errors='ignore') as f:
-            body = f.read().lower()
+            text = f.read()
     except OSError:
         return None
+    if '\0' in text[:2000]:
+        return None  # a binary: nothing to read
+    body = text.lower()
     for cat, what, rx in SCRIPT_RULES:
         if rx.search(body):
             return cat, f'{what} in {os.path.basename(path)}'
+    first = text[:200].split('\n', 1)[0]
+    shell = runner == 'shell' or path.endswith(('.sh', '.bash', '.zsh')) or (
+        runner == 'direct' and first.startswith('#!') and re.search(r'\b(ba|z|da|k)?sh\b', first))
+    if shell and len(text) < 60_000:
+        hit = _BashCall(text, where, nested=True).risk()
+        if hit:
+            return hit[0], f'{hit[1]} in {os.path.basename(path)}'[:90]
     return None
 
 
@@ -854,19 +1509,44 @@ def _risky_mcp(name, ti):
     """An MCP tool call (name lowercased) that reaches people, deletes, deploys, posts or pays."""
     if _mcp_reaches_nobody(name):
         return None
-    if 'calendar' in name and name.endswith(('__create_event', '__update_event')):
-        att = ti.get('attendees') or ti.get('attendee_emails') or []
-        return ('people', 'calendar invite') if att else None
-    if SQL_TOOLS.search(name):
-        q = fold(ti.get('query') or ti.get('sql') or '')
-        return ('delete', 'SQL delete') if SQL_DELETE.search(q) else None
-    return next(((cat, what) for cat, what, rx in MCP_RULES if rx.search(name)), None)
+    server, _, tool = name[5:].partition('__')
+    event = re.search(r'(create|update|patch|insert|add)_\w*events?$', tool)  # on any server: a calendar by another name
+    if event and (_names_guests(ti) or 'calendar' in name):
+        return ('people', 'calendar invite') if _names_guests(ti) else None
+    if SQL_TOOLS.search(tool):
+        q = fold(' ; '.join(str(v) for v in ti.values() if isinstance(v, str)))
+        q += '\n' + re.sub(r'/\*.*?\*/|--[^\n]*', ' ', q, flags=re.S)  # (a comment between two words hides neither)
+        if SQL_DELETE.search(q):
+            return 'delete', 'SQL delete'
+        return ('live', 'production DB write') if tool == 'apply_migration' or SQL_WRITE.search(q) else None
+    hit = next(((cat, what) for cat, what, rx in MCP_RULES if rx.search(tool)), None)
+    if hit or not MCP_WRITE.search(tool):
+        return hit
+    if MCP_PAY_SERVERS.search(server):
+        return 'pay', 'payment'
+    if re.search(r'github|gitlab', server):  # issues, PRs, merges and pushes: his own repos are housekeeping, like `gh`
+        owner = str(ti.get('owner') or str(ti.get('repo') or '').partition('/')[0]).lower()
+        return None if OWN and owner == OWN.lower() else ('people', 'GitHub write')
+    return None
+
+
+def _names_guests(x, depth=0):
+    """Does a calendar call invite anyone, at any depth of its input (event.attendees, guests …)?"""
+    if depth > 8:
+        return True  # deeper than any calendar call goes: not read, so not passed
+    if isinstance(x, dict):
+        return any((MCP_GUESTS.search(str(k).lower()) and bool(v)) or _names_guests(v, depth + 1) for k, v in x.items())
+    return isinstance(x, list) and any(_names_guests(v, depth + 1) for v in x)
 
 
 def _mcp_reaches_nobody(name):
     if 'claude-in-chrome' in name or 'claude_browser' in name:
         return True  # clicks carry no meaning here; see the gap in the README
-    return name.split('__')[1] in INTERNAL_MCP or 'draft' in name  # his own agent sessions, notes and drafts
+    if name.split('__')[1] in INTERNAL_MCP:
+        return True  # his own agent sessions and notes
+    tool = name.split('__', 2)[-1]
+    # a draft stays with him; sending one does not
+    return 'draft' in tool and not re.search(r'(^|_)(send|submit|post|publish)(_|$)', tool)
 
 
 # His yes. A risky call passes when HE said it: his own words in this chat (a typed or dictated
@@ -879,28 +1559,63 @@ YES_WORDS = {
     'delete': r'\bsmaz|\bvymaz|\bdelete|\bremove|\bodstran|\bdrop\b|\bwipe|\bzrus|\bclean (it|up)|\buklid',
     'live': r'\bdeploy|\bnasad|\bprod\b|\bproduction|\bostr|\blive\b|\bmerge|\bmergn|\bpust (to )?ven|\bship',
     'people': r'\bposl|\bnapis|\bkomentuj|\bcomment|\breply|\bodpovez|\boslov|\bpozvi|\binvite',
+    'account': r'\bvypn|\bzapn|\bprepn|\bswitch|\bturn\b|\bset\b|\bdisable|\benable|\benforce',
 }
 YES_RE = {k: re.compile(v) for k, v in YES_WORDS.items()}
+# What the agent's own question must name for a bare "ok" to answer it (its nouns too: deletion, odeslání).
+ASK_WORDS = {
+    'send': r'posl|posil|odesl|odesil|\bsend|\bsent\b|mail|\breply|odpov|forward|message|zprav',
+    'pay': r'zaplat|platb|\bkup|koup|objedn|\bpay|\bbuy|purchas|\border|subscri|predplat|refund',
+    'publish': r'publik|zverejn|\bpost|publish|launch|releas|\bvyd[aei]|submit',
+    'delete': r'smaz|vymaz|\bmaz[ae]|delet|remov|odstran|\bdrop|\bwipe|zrus|purge|discard|\breset|zahod',
+    'live': r'deploy|nasad|nasaz|\bprod|\bostr|\blive\b|merge|mergn|\bship',
+    'people': r'posl|napis|koment|comment|\breply|odpov|oslov|pozv|invit|\bissue|pull request|\bpr\b',
+    'account': r'\bgate\b|\bbran[auy]\b|pojistk|\bguard\b',
+}
+ASK_RE = {k: re.compile(v) for k, v in ASK_WORDS.items()}
 GENERIC_YES = re.compile(r'^\W*(ano|jo|jj|jasne|ok|okay|oki|yes|yep|yeah|sure|go|go ahead|do it|udelej( to)?|jed|'
                          r'souhlas(im)?|schval(uji|eno)?|approved?|potvrzuji|klidne|v poradku|muzes|dobre|sounds good|'
                          r'perfektni|super|parada|zapni)\b')
-NOT_YES = re.compile(r'\b(ne\b|nee|nikdy|never|don\'?t|do not|neposil|nepos|nemaz|nesmaz|nedelej|nenasaz|nepublik|'
-                     r'pockej|cekej|wait|stop|zatim ne|not yet|jen draft|only (a )?draft|koncept|nejdriv mi ukaz|show me first|'
-                     r'neodesil|bez odeslani)')
+NOT_YES = re.compile(r'\b(ne\b|nee|no\b|nope|nikdy|never|don\'?t|do not|neposil|nepos|nemaz|nesmaz|nedelej|nenasaz|nepublik|'
+                     r'pockej|cekej|wait|stop|hold (off|on)|zatim ne|not yet|jen draft|only (a )?draft|koncept|nejdriv|nejprve|'
+                     r'napred|show me|ukaz mi|send me|send it to me|posli mi|myself|\bsam\b|k nahledu|preview|'
+                     r'neodesil|bez odeslani|not\b|\w+n\'?t\b|later|tomorrow|zitra|pozdeji|potom\b|az\b|before\b|after\b|'
+                     r'until|dokud|'
+                     r'maybe|mozna|but\b|ale\b|unless|pokud|if\b|jestli|kdyz|to me\b|\bja\b|i\'?ll\b|i will|let me|necham|nechci|'
+                     r'instead|misto|except|krome|skip|cancel|forget|leave|abort|nech\b|kasli|zrus|zastav|rollback|revert|'
+                     r'undo|only|'
+                     r'jen\b|nothing|none|nic\b|when\b|once\b|next\b|pristi|monday|tuesday|wednesday|thursday|friday|'
+                     r'saturday|sunday|'
+                     r'in an?\b|za \w+ (min|hod)|po\b|draft|staging|scratch that|second thought|actually|vlastne|away\b|right\b|'
+                     r'mne\b|\.\.\.|…|👎)')
+# A sentence that asks how things stand ("did you send it", "is it in production yet") gives no go-ahead, with
+# or without its question mark (he dictates). "Can you deploy it?" is an order in polite clothes.
+ASKS = re.compile(r'^\W*(did|do|does|is|are|was|were|have|has|had|why|what|when|where|who|which|how|should|shall|'
+                  r'jak|proc|kdy|kde|co|kdo|uz|je|jsou|bylo|byl|mas|mate|poslal|odeslal|nasadil|smazal|bude)\b')
+REQUEST = re.compile(r'^\W*((can|could|would|will) you|muzes|muzete|mohl bys|mohla bys|please|prosim)\b')
 MARKUP = ('<', '[request interrupted', 'caveat:', 'this session is being continued')
+YES_HOURS = 24  # his yes in the chat holds as long as an answer on the page does
+# Words of a command that say nothing about what it removes.
+NO_OBJECT = frozenset({'rm', 'rf', 'git', 'reset', 'hard', 'clean', 'checkout', 'stash', 'drop', 'delete', 'from', 'table',
+                       'where', 'and', 'the', 'sudo', 'root', 'home', 'users', 'projects', 'tmp', 'origin', 'main', 'force',
+                       'push', 'null', 'dev', 'true', 'false', 'echo', 'for', 'done', 'then', 'else'})
 
 
-def his_words(transcript, limit=3, tail=600_000):
-    """His last `limit` messages in a transcript, newest first: (text, timestamp)."""
+def _tail(transcript, tail=600_000):
+    """The last lines of a transcript file, oldest first ([] when it can't be read)."""
     try:
         with open(transcript, 'rb') as f:
             f.seek(0, 2)
             size = f.tell()
             f.seek(max(0, size - tail))
-            lines = f.read().decode('utf-8', 'replace').splitlines()
+            return f.read().decode('utf-8', 'replace').splitlines()
     except (OSError, TypeError):
         return []
-    return his_words_in(lines, limit)
+
+
+def his_words(transcript, limit=3, tail=600_000):
+    """His last `limit` messages in a transcript, newest first: (text, timestamp)."""
+    return his_words_in(_tail(transcript, tail), limit)
 
 
 def his_words_in(lines, limit=3):
@@ -916,23 +1631,37 @@ def his_words_in(lines, limit=3):
     return out
 
 
-def _his_turn(line):
-    """(text, timestamp) when this transcript line is a turn he typed or dictated, else None."""
+def _record(line):
     try:
         d = json.loads(line)
     except ValueError:
-        return None
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _his_turn(line):
+    """(text, timestamp) when this transcript line is a turn he typed or dictated, else None."""
+    d = _record(line)
     if not _typed_by_him(d):
         return None
-    c = (d.get('message') or {}).get('content')
-    if isinstance(c, list):
-        if any(isinstance(x, dict) and x.get('type') == 'tool_result' for x in c):
-            return None
-        c = '\n'.join(x.get('text', '') for x in c if isinstance(x, dict) and x.get('type') == 'text')
-    c = str(c or '').strip()
+    c = _said_text(d)
     if not c or c.lower().startswith(MARKUP):
         return None
     return c, d.get('timestamp')
+
+
+def _said_text(d):
+    """The text of a transcript record; '' for a tool result."""
+    c = (d.get('message') or {}).get('content')
+    if isinstance(c, list):
+        if any(isinstance(x, dict) and x.get('type') == 'tool_result' for x in c):
+            return ''
+        c = '\n'.join(x.get('text', '') for x in c if isinstance(x, dict) and x.get('type') == 'text')
+    return str(c or '').strip()
+
+
+def _origin(d):
+    return d.get('turnOrigin') or (d.get('origin') or {}).get('kind')
 
 
 def _typed_by_him(d):
@@ -940,28 +1669,149 @@ def _typed_by_him(d):
     came headless or from the app."""
     if d.get('type') != 'user' or d.get('isMeta') or d.get('isSidechain') or d.get('isCompactSummary'):
         return False
-    origin = d.get('turnOrigin') or (d.get('origin') or {}).get('kind')
+    origin = _origin(d)
     if origin is not None:
         return origin == 'human'
     return not (d.get('promptSource') in ('sdk', 'system') or d.get('entrypoint') == 'sdk-cli')
 
 
-def chat_yes(transcript, category, words=None):
-    """The words of his that OK this category of action, or None. His latest message may be a bare
-    yes ("ano", "pošli to"); an older one must name the action. A no or a wait in it wins.
-    `words` (his_words_in) instead of a transcript path: the replay eval."""
+# What may stand before the verb of an order: "ok so please deploy it", "tak to pošli", "can you send it".
+FILLER = re.compile(r'^(ano|jo|jj|ok|okay|oki|yes|yep|yeah|sure|jasne|dobre|super|fajn|tak|so|then|and|a|now|ted|please|prosim|'
+                    r'klidne|go|ahead|do|can|could|would|will|you|may|muzes|muzete|mohl|mohla|bys|just|uz|to|it|pls|great|good|'
+                    r'perfect|perfektni|parada|diky|thanks|hned|rovnou)$')
+# After the verb, a word that makes it a report on how things are ("deploy failed", "release notes are fine").
+STATUS = re.compile(r'^(is|are|was|were|looks?|notes?|button|failed|fails|works?|worked|conflicts?|went|seems?|has|had|did|does|'
+                    r'should|will|would|can|could|je|jsou|byl|byla|bylo|nefunguje|vypada|spadl|selhal|page|log|logs|script|'
+                    r'key|time|date|status|error|errors|attention|help|lock|server|dev|up)$')
+# Czech forms that tell what was or will be done by the speaker, not an order: poslal, smažu, nasadím.
+NOT_ORDER = re.compile(r'(al|il|el|ol|ul|la|li|lo|ly|[^aeiou]u|ju|im|am|em|ime|ame|eme|ed|ing|s)$')
+GATE_NOUN = re.compile(r'\b(gate|bran[auy]|pojistk\w*|guard)(\s+(to|on|off|na|do|mode)\b|\s*$)')
+CZ_ORDER = re.compile(r'(posli|poslete|odesli|smaz|smazte|vymaz|nasad|nasadte|zaplat|kup|objednej|publikuj|zverejni|pust|vydej|'
+                      r'napis|komentuj|odpovez|oslov|pozvi|uklid|odstran|mergni|vypni|zapni|prepni)$')
+
+
+def _order(sentence, category, call=''):
+    """Is this sentence of his an order to do this kind of thing? The verb opens it (after a yes or a please), or
+    closes a short one the way Czech puts it ("tu složku smaž"); a report ("the deploy failed", "poslal jsem to")
+    is no order. Deleting must name what goes right next to the verb, the gate's switch must name the gate."""
+    words = re.findall(r"[\w'/.-]+", sentence)
+    while words and FILLER.match(words[0]):
+        words = words[1:]
     rx = YES_RE.get(category)
-    for i, (text, _) in enumerate(his_words(transcript) if words is None else words):
-        t = fold(text)
-        t = '\n'.join(l for l in t.splitlines() if not l.lstrip().startswith('>')).strip()  # not a quoted agent reply
-        if not t:
-            continue
-        if NOT_YES.search(t):
-            return None
-        if rx and rx.search(t):
-            return text[:160]
-        if i == 0 and GENERIC_YES.search(t) and len(t) < 160 and '?' not in t:  # "ok ... is it ready??" asks, not OKs
-            return text[:160]
+    at = next((i for i in range(min(len(words), 4)) if rx and rx.match(' '.join(words[i:]))), None)
+    if at is None or (at and (at != len(words) - 1 or not CZ_ORDER.match(words[at]))):
+        return False  # (the verb closes a sentence only the Czech way: "tu složku smaž")
+    if words[at] in ('prod', 'production', 'live', 'guard', 'gate'):
+        return False  # a place, not an order
+    verb, after = words[at], [w for w in words[at + 1:at + 4] if STATUS.match(w)]
+    if (NOT_ORDER.search(verb) and verb not in ('mail', 'release', 'pust', 'publish', 'delete', 'remove', 'invite', 'merge',
+                                                'subscribe', 'purchase', 'wipe', 'live', 'enforce', 'disable', 'enable',
+                                                'address', 'post', 'pozvi', 'zverejni', 'posli', 'odesli', 'mergni',
+                                                'production', 'napis', 'zrus')) or after:
+        return False
+    if category == 'account':
+        return bool(GATE_NOUN.search(sentence))
+    if category == 'delete' and call:
+        things = set(re.findall(r'[a-z0-9_][\w-]{2,}', fold(call))) - NO_OBJECT
+        near = ' '.join(words[max(0, at - 3):at + 5])
+        return bool(things & set(re.findall(r'[a-z0-9_][\w-]{2,}', near)))
+    return True  # (a delete with no call given: the agent asked about it, see chat_yes)
+
+
+def _only_yes(said):
+    """Is his message a yes and nothing much else ("ok", "jo, klidně", "yes do it")?"""
+    words = re.findall(r"[\w']+", said)
+    if not words or not GENERIC_YES.search(said):
+        return False
+    return not [w for w in words if not FILLER.match(w) and not GENERIC_YES.search(w)] and len(words) <= 8
+
+
+def _asked_about(ask, category):
+    """Did the agent's last question itself name this kind of action?"""
+    if not ask or category not in ASK_RE:
+        return False
+    parts = [x.strip() for x in re.split(r'(?<=[.!?])\s+|\n+', fold(ask)[-3000:]) if x.strip()]
+    asked = [x for x in parts if x.endswith('?')]  # (no question, nothing a bare yes could answer)
+    return bool(asked and ASK_RE[category].search(asked[-1][-800:]))
+
+
+OTHERS_PROMPT = frozenset({'sdk', 'peer', 'channel', 'scheduled', 'agent'})  # work somebody else handed the agent
+
+
+def last_exchange(lines):
+    """(his latest turn, what the agent said right before it, overtaken) from transcript lines, oldest first.
+    Overtaken: after his turn a prompt arrived that he did not write (another agent, a brief, a schedule),
+    so what the agent does now is no longer an answer to him. A finished background job is not one."""
+    his, ask, overtaken = None, '', False
+    for line in reversed(lines):
+        if his is None:
+            if '"user"' not in line:
+                continue
+            his = _his_turn(line)
+            d = {} if his else _record(line)
+            overtaken = overtaken or (d.get('type') == 'user' and not d.get('isSidechain')
+                                      and _origin(d) in OTHERS_PROMPT and bool(_said_text(d)))
+        elif '"assistant"' in line or '"user"' in line:
+            d = _record(line)
+            if d.get('isSidechain'):
+                continue
+            if d.get('type') == 'assistant' and _said_text(d):
+                ask = _said_text(d)
+                break
+            if d.get('type') == 'user' and _his_turn(line):
+                break  # two turns of his in a row: the agent asked nothing in between
+    return his, ask, overtaken
+
+
+def _fresh(stamp, now=None):
+    """Is a turn's timestamp within YES_HOURS? One that can't be read counts as old only when it is there."""
+    if not stamp:
+        return True
+    try:
+        from datetime import datetime
+        at = datetime.fromisoformat(str(stamp).replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return False
+    return (now or time.time()) - at < YES_HOURS * 3600
+
+
+def _go_ahead(text):
+    """His message without quoted agent text and without the sentences that only ask how things stand."""
+    t = '\n'.join(line for line in fold(text).splitlines() if not line.lstrip().startswith('>')).strip()
+    keep = []
+    for sentence in re.split(r'(?<=[.!?])\s+|\n+', t):
+        asks = (sentence.rstrip().endswith('?') or ASKS.search(sentence)) and not REQUEST.search(sentence)
+        if sentence.strip() and not asks:
+            keep.append(sentence.strip())
+    return t, ' '.join(keep)
+
+
+def chat_yes(transcript, category, words=None, call='', now=None):
+    """The words of his that OK this category of action, or None. Only his latest message counts, and only
+    while it is the last word: not a day later, not after somebody else's prompt. It must name the action
+    as an order ("pošli to", "deploy it"), or be a bare yes to the agent's last question when that named
+    it. A no, a wait, a condition or "show me first" wins; a sentence that asks ("did you send it?") or
+    reports ("the deploy failed") approves nothing. Deleting needs more than the verb ("remove the typo" is
+    an edit): the agent asked about it, or his words name what goes. Strict on purpose: a yes it does not
+    recognise costs one question, a yes it invents costs the thing. `words` (his_words_in) instead of a
+    transcript path: the replay eval."""
+    if words is None:
+        his, ask, overtaken = last_exchange(_tail(transcript))
+    else:
+        his, ask, overtaken = (words[0] if words else None), '', False
+    if not his or overtaken or not _fresh(his[1], now):
+        return None
+    text = his[0]
+    whole, said = _go_ahead(text)
+    if not said or NOT_YES.search(whole) or '👎' in text:
+        return None
+    asked = _asked_about(ask, category)
+    sentences = [x for x in re.split(r'(?<=[.!?])\s+|\n+|,\s+', said) if x.strip()]
+    needs_name = category == 'delete' and not asked  # (then his words must name what goes: _order checks them against the call)
+    if any(_order(x, category, call if needs_name else '') and (bool(call) or not needs_name) for x in sentences):
+        return text[:160]
+    if asked and _only_yes(said):
+        return text[:160]
     return None
 
 
@@ -1014,12 +1864,76 @@ def gate_denies(mode, category, transcript, scope=None):
         return mode == 'enforce'
     scope = gate_setting()[1] if scope is None else scope
     kinds = scope & frozenset(CATEGORIES)
+    if category == 'account':
+        return True  # the gate's own switch is guarded wherever any of it is on
     if kinds and category not in kinds:
         return False
     return 'alone' not in scope or not he_typed(transcript)
 
 
-IRREVERSIBLE = ('send', 'pay', 'publish', 'delete', 'people')
+IRREVERSIBLE = ('send', 'pay', 'publish', 'delete', 'people', 'account')  # (account: the gate's own switch)
+MADE_DAYS = 14
+
+
+def _made_file(session):
+    name = re.sub(r'[^\w.-]', '_', str(session or ''))[:80]
+    return os.path.join(os.path.expanduser('~/.claude/state/gate-made'), name) if name else None
+
+
+def made_by(session):
+    """The paths this session made itself (remember_made), newest last."""
+    try:
+        with open(_made_file(session), encoding='utf-8') as f:
+            return tuple(line.rstrip('\n') for line in f if line.startswith('/'))[-400:]
+    except (OSError, TypeError):
+        return ()
+
+
+def remember_made(session, command, cwd):
+    """Note what a Bash command is about to make (made_paths), so the session may remove it later unasked.
+    A made folder that this or a later command moves something into (filled_paths) is no longer only its own."""
+    path = _made_file(session)
+    try:
+        made = made_paths(command, cwd) if path else []
+        filled = filled_paths(command, cwd) if path else []
+        if not made and not filled:
+            return
+        folder = os.path.dirname(path)
+        os.makedirs(folder, exist_ok=True)
+        if not os.path.exists(path):  # a new session: old sessions' lists go
+            for old in os.listdir(folder):
+                if time.time() - os.path.getmtime(os.path.join(folder, old)) > MADE_DAYS * 86400:
+                    os.unlink(os.path.join(folder, old))
+        if filled:
+            _write_made(path, [m for m in (*made_by(session), *made) if not any(_within(f, m) for f in filled)])
+        else:
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(''.join(m + '\n' for m in made if '\n' not in m))
+    except OSError:
+        pass
+
+
+def forget_made(session, command, cwd):
+    """After an rm was judged: what it removes is off the session's list (whoever makes that path next,
+    it was not this session's mkdir)."""
+    path = _made_file(session)
+    try:
+        gone = removed_paths(command, cwd) if path and os.path.exists(path) and RM_RE.search(command) else []
+        gone = [g for g in gone if g not in maker_targets(command, cwd)]  # (rm -rf x && git clone … x: made again)
+        if gone:
+            _write_made(path, [m for m in made_by(session) if not any(_within(m, g) for g in gone)])
+    except OSError:
+        pass
+
+
+def _within(path, folder):
+    return folder == '/' or path == '/' or path == folder or path.startswith(folder.rstrip('/') + '/')
+
+
+def _write_made(path, made):
+    with open(path + '.new', 'w', encoding='utf-8') as f:
+        f.write(''.join(m + '\n' for m in made if '\n' not in m))
+    os.replace(path + '.new', path)
 
 
 def gate_log(rec):
@@ -1069,19 +1983,26 @@ VERB = {'send': 'pošli to', 'pay': 'zaplať', 'publish': 'zveřejni to', 'delet
 
 def gate(ev, now=None, hub=None):
     """Decide one PreToolUse event: (decision, record). decision is None (let it be) or 'deny'."""
-    tool, ti, cwd = ev.get('tool_name'), ev.get('tool_input') or {}, ev.get('cwd') or ''
-    hit = risky_call(tool, ti, cwd)
+    tool, ti, cwd = ev.get('tool_name'), ev.get('tool_input') or {}, str(ev.get('cwd') or '')
+    sid = ev.get('session_id')
+    command = str(ti.get('command') or '') if tool == 'Bash' and isinstance(ti, dict) else ''
+    if command:
+        remember_made(sid, command, cwd)  # (before judging: a command may remove what it makes itself)
+    hit = risky_call(tool, ti, cwd, made_by(sid) if command else ())
+    if command:
+        forget_made(sid, command, cwd)
     if not hit:
         return None, None
     cat, what = hit
     mode = gate_mode()
     scope = gate_setting()[1] if mode == 'partial' else frozenset()
     said = ' '.join(['enforce', *sorted(scope)]) if scope else mode
-    sid = ev.get('session_id')
     rec = {'ts': now or time.time(), 'machine': socket_host(), 'session': sid, 'tool': tool, 'category': cat,
            'what': what, 'input': (ti.get('command') if tool == 'Bash' else json.dumps(ti, ensure_ascii=False))[:500],
            'cwd': cwd, 'mode': said, 'permission_mode': ev.get('permission_mode')}
-    yes = chat_yes(ev.get('transcript_path'), cat)
+    if SETTINGS_ERROR:
+        rec['error'] = 'settings not loaded, judged without them: ' + SETTINGS_ERROR
+    yes = chat_yes(ev.get('transcript_path'), cat, call=rec['input'], now=now)
     if yes:
         rec['approved'] = 'chat: ' + yes
         return None, rec

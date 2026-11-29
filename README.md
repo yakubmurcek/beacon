@@ -716,11 +716,24 @@ the hub loads the same file through [hub/gate.py](hub/gate.py)) judges both:
   English, accents ignored). The agent's `--blocking` can raise that, never lower it. Each
   question stores `gate_blocking` and `blocking_reason`.
 - **Actions (Layer 2, `tasks hook-gate`).** A global PreToolUse hook (shared Claude settings,
-  matcher `Bash|mcp__.*`) looks only at what a command runs (not text for `echo`, `tasks`,
-  `grep`, commit messages or file heredocs; inside `ssh`/`bash -c` payloads and inline code).
-  A risky call passes only with his yes: his own words in that chat (a turn he typed, never a
-  brief another agent wrote) or a question about it he answered on the page or a task in the
-  last day (`GET /api/gate/approval`). It never prints `allow`.
+  matcher `Bash|mcp__.*`; add `Write|Edit` for the gate's own files, below) looks only at what a
+  command runs: not text for `echo`, `tasks`, `grep`, commit messages or file heredocs, but text
+  that is run after all (piped into a shell, inside backticks or `"$(…)"`), `ssh`/`bash -c`
+  payloads, inline code and what it hands to a shell (`os.system`, `execSync`), and a script file
+  the command runs, with or without an extension. Command words are read as the shell reads them
+  (`'npm' publish`, `\rm`), paths as it resolves them (`/tmp/../root`, `.`, `..`).
+  A risky call passes only with his yes: a question about it he answered on the page or a task in
+  the last day (`GET /api/gate/approval`), or his own words in that chat. It never prints `allow`.
+- **His yes in the chat** is his latest turn only (typed or dictated, never a brief another agent
+  wrote), not older than a day and not overtaken by a prompt somebody else wrote after it. It
+  orders the action ("pošli to", "deploy it": the verb opens the sentence, or closes a short Czech
+  one), or is a bare "ok" and little else to the agent's last question when that question named it.
+  A no, a wait, a condition ("after the tests", "if", "later", "but") or "show me first" wins; a
+  sentence that asks ("did you send it?") or reports ("the deploy failed", "pošlu to sám") approves
+  nothing; "can you deploy it?" is an order. A delete needs more than the verb ("remove the typo"
+  is an edit): the agent asked about it, or his words name what goes right next to the verb. The
+  gate's own switch needs a switch verb and the gate named. Strict on purpose: a yes it does not
+  recognise costs one question, a yes it invents costs the thing.
 - **Mode**: `~/.claude/gate-mode` (`shadow`, the default, or `enforce`; on the hub's server it also
   decides Layer 1). Shadow only logs: `~/.claude/state/gate.jsonl` and `GET /api/gate/log`.
   Enforce denies with a Czech message saying how to ask. Hub down: irreversible waits, a
@@ -739,9 +752,37 @@ the hub loads the same file through [hub/gate.py](hub/gate.py)) judges both:
   nothing that runs commands elsewhere (`ssh`, `sudo`, a container, a nested shell, `find`, `xargs`),
   no `rm` or `git` inside quotes or a heredoc, and no path argument with `..`, a variable, a
   substitution, braces or a dot-glob. Any other line is judged as if the pass did not exist.
+  Also its own: what the session made itself (the hook notes, per session in
+  `~/.claude/state/gate-made/`, each folder a `mkdir`, `git clone`, `git worktree add`, `cp`, `rsync`,
+  `tar -C` or `unzip -d` is about to create that is not there yet; what was there before the session
+  stays gated, a made folder something is later moved or linked into leaves the list, and so does
+  one it removed), one plain file (`rm -rf x.json` is `rm -f`), a folder named scratch
+  (`scratch`, `x-scratch`, `.scratch-gui`), a tracked cache folder (`__pycache__`, `node_modules` …)
+  checked out again, and SQL on a database at localhost on a port of its own (never 5432, 3306 or
+  another default one, where a real server listens) or in a scratch sqlite file. These hold only on
+  a line the gate can follow (plain `cd`s, no closed subshell with a `cd`) with nothing on it that
+  runs elsewhere (`ssh`, `tailscale ssh`, a container, `sudo -u`): another machine's path of the
+  same name is not the session's. A target the shell still has to work out (a backslash, a brace
+  list that names another place, a variable set in a loop, twice, or from a command other than
+  `mktemp`) is never scratch by its name.
+- **Read as the shell runs it**: quotes, backslashes, `$(echo …)` and `${IFS}` around a command's
+  words, text piped into a shell (also through `tee` or a `{ group; }`), a script the same command
+  writes and then runs, a script file without an extension, inline code that shells out or removes a
+  tree (also with the command held in a variable), `find … -delete`/`-exec rm`, `trash`, `/bin/rm`.
+- **The gate guards itself**: writing `gate-mode` or the `gate-made` lists (a redirect, `tee`, `sed -i`,
+  `rm`, `cp`, inline code, the Write and Edit tools once the hook's matcher names them; by any
+  spelling: `gate-*`, `gate-"mode"`, `gat[e]-mode`) is a gated action of its own in every enforce,
+  scoped or not, and waits even when the hub is down. If the hook cannot load its settings (a lone
+  copy of the file, a config that does not parse) it judges on without them, stricter: nobody's repo
+  is his own and no tool is internal. If it dies while loading for any other reason and the mode is
+  enforce, a call that reads as risky is denied instead of let through.
 - **Not covered**: Claude in Chrome clicks (no meaning in the input), Codex/OpenCode/cloud
   sessions, the task-agent jail (`--setting-sources project`; the jail has no keys and its own
-  guard), an agent forging its own transcript.
+  guard), an agent forging its own transcript, a script fetched and run in one go
+  (`curl … | bash`), encoded text (`base64 -d | sh`), an agent editing the hook's settings or the
+  `tasks` file itself, a hook command that swallows the hook's failure (`|| true`, a missing
+  `tasks` on the PATH, the hook's timeout), the Write and Edit tools while the matcher is
+  `Bash|mcp__.*` only.
 - **Replay eval**: the gate is tuned on labelled real calls with replay scripts kept outside this repo
   (the calls are private).
 
