@@ -4,6 +4,9 @@ import { $, ago, api, h, markdown, setDecisionsBadge, showError, snap, toast } f
 import { pname, projChip } from './names.js';
 import { projectName, qCard } from './qcards.js';
 import './viewer.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('decisions');  // the page's next moves, one tap away (hub/moves.py)
 
 const state = { open: [], endings: [], gone: [], loaded: false };
 // Later (2026-11-24: "at least 5 hours of quiet"): the hub keeps later_until on the card, so it stays away on every

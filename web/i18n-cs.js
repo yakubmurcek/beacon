@@ -237,7 +237,7 @@ window.HUB_CS = {
     // Inbox (every notice, and which reached the phone)
     'Inbox': 'Schránka', 'Beacon · Inbox': 'Beacon · Schránka', 'Unread': 'Nepřečtené', 'Pushes today': 'Na mobil dnes',
     'notices you have not opened': 'zprávy, které jsi neotevřel', 'Waiting': 'Čeká', 'go out in the next digest': 'odejdou v dalším souhrnu',
-    'Channel': 'Kanál', 'None': 'Žádný', 
+    'Channel': 'Kanál', 'None': 'Žádný',
     'Notices that came in, and the pushes that reached the phone': 'Kolik zpráv přišlo a kolik jich došlo na mobil',
     'Fixed by itself: never pings': 'Samo opravené: nikdy nepípne',
     'Reached the phone': 'Došlo na mobil', 'Waits for the next digest': 'Čeká na další souhrn', 'Inbox only': 'Jen ve schránce',
@@ -332,6 +332,13 @@ window.HUB_CS = {
     'his merged pull requests on GitHub (mechanics)': 'jeho sloučené pull requesty na GitHubu (mechanika)',
     'sessions with a prompt he typed (mechanics)': 'session s promptem, který napsal (mechanika)',
     'money that is his (his half of cashable Robux, App Store, invoiced) minus ads, in Kč': 'peníze, které jsou jeho (jeho polovina vybratelných Robuxů, App Store, fakturace) mínus reklamy, v Kč',
+    // Next moves (web/moves.js)
+    'Next moves': 'Další kroky', 'Agent working': 'Agent pracuje', 'Agent done': 'Agent hotov', 'Needs you': 'Potřebuje tě',
+    'Queued': 'Ve frontě', 'the agent starts within a minute': 'agent začne do minuty', 'Back with you': 'Zpátky u tebe',
+    'Handing over…': 'Předávám…', 'Try again': 'Zkusit znovu', 'An agent does it now and shows here.': 'Agent to udělá hned a ukáže to tady.',
+    'Anything the agent should know? (optional)': 'Má agent něco vědět? (nepovinné)',
+    'high priority, nobody on them': 'vysoká priorita, nikdo na nich nedělá', 'waiting on you for days': 'čekají na tebe už dny',
+    'they ran, but cost nothing here': 'běžely, ale tady nestojí nic',
   },
   patterns: {
     '{n} days left': 'zbývá {n} {n|den|dny|dní}',
@@ -392,5 +399,14 @@ window.HUB_CS = {
     '{d} {a} in the {n} days to {e}, {b} the week before': '{d} {a} za {n} dní do {e}, {b} týden předtím',
     '📅 {x}': '📅 {x}', 'Next: {x}': 'Další: {x}', 'of {a} Kč costs so far this week': 'z {a} Kč nákladů tento týden zatím',
     'Needs a look · {n}': 'Potřebuje kontrolu · {n}', 'Run {n}': 'Běh {n}',
+    'Hand {n} urgent task to the agent': 'Předat agentovi {n|naléhavý úkol|naléhavé úkoly|naléhavých úkolů}',
+    'Re-check {n} card older than 3 days': 'Znovu prověřit {n|kartu starší|karty starší|karet starších} než 3 dny',
+    'Price {n} job shown at $0': 'Ocenit {n|úlohu|úlohy|úloh} za 0 $',
+    'Hand {n} urgent tasks to the agent': 'Předat agentovi {n|naléhavý úkol|naléhavé úkoly|naléhavých úkolů}',
+    'Re-check {n} cards older than 3 days': 'Znovu prověřit {n|kartu starší|karty starší|karet starších} než 3 dny',
+    'Price {n} jobs shown at $0': 'Ocenit {n|úlohu|úlohy|úloh} za 0 $',
+    "{n} % of this week's AI spend": '{n} % týdenní útraty za AI',
+    'nothing new for {n} days': 'už {n|den|dny|dní} nic nového',
+    'asked {n} times': 'zeptal ses {n}×',
   },
 };

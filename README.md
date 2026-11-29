@@ -708,6 +708,27 @@ his last taps and the page's recent errors. It also files a `feedback` card born
 answer dispatcher starts a run on it like any answer: no phone ping, never an approval, never a card rule. No
 screenshot (a browser that can't draw the page): he attaches one with the clip.
 
+## Next moves on every page (task 1960)
+
+Tasks, Decisions, Machines, AI jobs, Knowledge and Labs each show one slim "Next" row under the header with at most
+two moves the page's own data implies (`hub/moves.py`, drawn by `web/moves.js`); no move, no row. Outreach has its
+own per-lead moves (`POST /api/outreach/move`).
+
+| Page | When | Move |
+|---|---|---|
+| Tasks | high-priority to-dos without the `claude` tag | Hand them to the agent (it tags what it can do, asks on the rest) |
+| Decisions | cards open 3+ days | Re-check them (facts only, never answers or withdraws a card) |
+| Machines | a problem past its grace (`Machines.problems`) | Fix it (top two, longest broken first) |
+| AI jobs | jobs that ran but cost $0; one job ≥ 25 % of the week's spend | Price them; cut its cost |
+| Knowledge | a source with nothing new for 3+ days | Find why it stopped |
+| Labs | a saved answer asked 3+ times | Make it a lasting data source |
+
+A tap asks once for an optional note, then `POST /api/moves` (`page`, `move`, `note`; his login only) files a task
+tagged `claude` from the brief the hub builds now, never from the page; a move with an open task is refused. The task
+ends with `Beacon move: <page>/<id>`, which ties it back: the row shows the agent instead of the button (queued,
+working with its session, done) and, when it sticks, "Needs you" with its `⏳` note, which is also a card on
+Decisions. `GET /api/moves?page=` (his login or `TASKS_TOKEN`) is what the row draws.
+
 ## Approval gate (task 1764)
 
 An agent never sends, pays, publishes, deletes, goes live or reaches other people on its own

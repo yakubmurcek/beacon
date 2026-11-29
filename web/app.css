@@ -325,3 +325,53 @@ html.fb-open, html.fb-open body { overflow: hidden; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .new-here .dot { display: inline-block; margin-right: var(--sp-2); vertical-align: middle; }
 .apps .badge.hub-ping { animation: pop-in var(--t-slow) var(--ease) 3; }
+
+/* Next moves (web/moves.js): one slim row under the header with what the page's data says to do next */
+.next-moves { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 14px; padding: 8px 10px; border-radius: var(--r-lg);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.next-moves[hidden] { display: none; }
+.next-moves .ic { display: inline-flex; width: 15px; height: 15px; flex: none; }
+.next-moves .ic svg { width: 100%; height: 100%; }
+.nm-head { display: inline-flex; align-items: center; gap: 5px; height: 34px; flex: none; font: 700 12px/1 var(--sans);
+  letter-spacing: .04em; text-transform: uppercase; color: var(--accent-ink); }
+.nm-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; flex: 1; }
+.nm-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: 100%; padding: 6px 13px 6px 11px;
+  border-radius: var(--r-pill); border: 1px solid var(--line-strong); background: var(--panel); color: var(--text);
+  font: 650 13px/1.2 var(--sans); text-align: left; cursor: pointer; transition: transform var(--t-fast) var(--ease); }
+.nm-btn:hover { transform: translateY(-1px); }
+.nm-btn .ic { color: var(--accent-ink); }
+.nm-btn.go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-1); }
+.nm-btn.go .ic { color: inherit; }
+.nm-btn.ghost { border-color: transparent; background: none; color: var(--muted); }
+.nm-btn:disabled { opacity: .6; cursor: default; transform: none; }
+.nm-l { min-width: 0; overflow-wrap: anywhere; }
+.nm-why { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+.nm-why::before { content: '·'; margin-right: 6px; }
+.nm-ask { display: grid; gap: 8px; flex: 1; min-width: 0; }
+.nm-q { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--muted); }
+.nm-q b { color: var(--text); font: 700 14px/1.2 var(--sans); }
+.nm-q .ic { color: var(--accent-ink); }
+.nm-note { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; border-radius: var(--r-md); border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); font: 14px/1.4 var(--sans); }
+.nm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nm-err { font-size: 12.5px; color: var(--bad); }
+.nm-agent { display: flex; align-items: center; gap: 9px; flex: 1 1 260px; min-width: 0; padding: 7px 11px; border-radius: var(--r-md);
+  border: 1px solid var(--line); background: var(--panel); color: var(--text); text-decoration: none; }
+.nm-agent span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.nm-agent b { color: var(--text); font: 700 13px/1.2 var(--sans); }
+.nm-agent > .ic:first-child { color: var(--accent-ink); }
+.nm-agent > .ic:last-child { width: 14px; height: 14px; color: var(--muted); }
+.nm-agent .pulse { flex: none; background: var(--cyan); }
+.nm-agent.live { background: color-mix(in srgb, var(--cyan) 12%, var(--panel)); border-color: color-mix(in srgb, var(--cyan) 40%, transparent); }
+.nm-agent.queued { background: color-mix(in srgb, var(--cyan) 7%, var(--panel)); }
+.nm-agent.wait { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.nm-agent.wait > .ic:first-child { color: var(--warn); }
+.nm-agent.done > .ic:first-child { color: var(--good); }
+@media (max-width: 560px) {
+  .next-moves { flex-direction: column; gap: 4px; }
+  .nm-head { height: auto; }
+  .nm-list { width: 100%; }
+  .nm-btn { flex-wrap: wrap; row-gap: 1px; }
+  .nm-why { flex-basis: 100%; padding-left: 21px; }
+  .nm-why::before { content: none; }
+}

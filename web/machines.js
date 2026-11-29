@@ -2,6 +2,9 @@
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
 import { $, api, DAY, h, showError, snap } from './shared.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('machines');  // the page's next moves, one tap away (hub/moves.py)
 
 const HUB = window.BEACON.hub.machine;
 // a job whose description is only its machine's name ("devbox: …") says nothing more than the card does
