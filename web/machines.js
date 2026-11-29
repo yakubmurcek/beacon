@@ -179,7 +179,7 @@ function buildMap(list, W, key) {
   const sheet = h('aside', { class: 'map-sheet', hidden: true, 'aria-live': 'polite' });
   box.append(sheet);
   const sum = h('span', { class: 'sum' });
-  const pulse = h('button', { class: 'map-refresh', type: 'button', title: 'Ask every box again', onclick: () => askAll() },
+  const pulse = h('button', { class: 'map-refresh', type: 'button', title: 'Ask every box again', 'aria-label': 'Ask every box again', onclick: () => askAll() },
     h('span', { class: 'beat' }), h('span', { class: 'when' }, 'live'));
   const panel = h('section', { class: 'panel map-panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Tailnet'), sum, pulse), box);
