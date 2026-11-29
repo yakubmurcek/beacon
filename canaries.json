@@ -187,7 +187,8 @@
    "replace": [
     "  .apps .app { gap: 6px; padding: 0 var(--sp-2); }",
     "  .apps .app { gap: 6px; padding: 0 var(--sp-5); }"
-   ]
+   ],
+   "pages": "/team,/machines"
   },
   {
    "name": "control under a pinned layer",
@@ -195,7 +196,8 @@
    "run": "layout",
    "expect": "a control is covered",
    "file": "web/hub.css",
-   "append": "\n@media (max-width: 900px) { .fb-toggle { right: auto; left: 8px; bottom: 8px; } }\n"
+   "append": "\n@media (max-width: 900px) { .fb-toggle { right: auto; left: 8px; bottom: 8px; } }\n",
+   "pages": "/team,/tasks"
   },
   {
    "name": "sentence with its amount missing",
@@ -206,7 +208,8 @@
    "replace": [
     "if (c.key === 'money' && c.burn && c.value != null) {",
     "if (c.key === 'money' && c.burn) {"
-   ]
+   ],
+   "pages": "/team"
   },
   {
    "name": "placeholder longer than its field",
@@ -217,7 +220,8 @@
    "replace": [
     "'Zeptej se na cokoli o studiu'",
     "'Zeptej se na cokoli o svém studiu a o všem kolem'"
-   ]
+   ],
+   "pages": "/labs"
   },
   {
    "name": "text cut with no ellipsis",
@@ -225,7 +229,8 @@
    "run": "layout",
    "expect": "text is cut off",
    "file": "web/hub.css",
-   "append": "\n.top .sys a { max-width: 40px; overflow: hidden; justify-content: flex-start; }\n"
+   "append": "\n.top .sys a { max-width: 40px; overflow: hidden; justify-content: flex-start; }\n",
+   "pages": "/team,/machines"
   },
   {
    "name": "text too small to read",
@@ -233,7 +238,8 @@
    "run": "layout",
    "expect": "text too small to read",
    "file": "web/hub.css",
-   "append": "\n.top .sys a { font-size: 7px; }\n"
+   "append": "\n.top .sys a { font-size: 7px; }\n",
+   "pages": "/team,/machines"
   },
   {
    "name": "table with only its header",
@@ -244,7 +250,8 @@
    "replace": [
     "      $('plugs').replaceChildren(emptyRow('No data yet', 7)); $('apps')",
     "      $('apps')"
-   ]
+   ],
+   "pages": "/power"
   },
   {
    "name": "button with no name",
@@ -252,10 +259,11 @@
    "run": "layout",
    "expect": "a button has no name",
    "file": "web/team.js",
-   "append": "\ndocument.querySelector('main')?.append(document.createElement('button'));\n"
+   "append": "\ndocument.querySelector('main')?.append(document.createElement('button'));\n",
+   "pages": "/team"
   },
   {
-   "name": "count chips that do not add up",
+   "name": "count chips that do not add up (needs leads on the box)",
    "check": "layout check (Chrome)",
    "run": "layout",
    "expect": "count chips do not add up",
@@ -263,7 +271,8 @@
    "replace": [
     "x.w, h('b', null, String(x.n)))));",
     "x.w, h('b', null, String(x.n + 1)))));"
-   ]
+   ],
+   "pages": "/outreach"
   },
   {
    "name": "English line left in Czech",
@@ -274,7 +283,8 @@
    "replace": [
     "    'The agents have it.': 'Agenti to mají.',\n",
     ""
-   ]
+   ],
+   "pages": "/tasks"
   }
  ]
 }

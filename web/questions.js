@@ -249,6 +249,7 @@ function putOff(q, el) {
     `/api/questions/${q.id}/later`, { off: true });
   state.open = state.open.map((x) => (x.id === q.id ? { ...x, later_until: until } : x));
   state.sig = fullSig();
+  showCount();
   fly(el, 'left', () => { deck.cur = next ? next.id : null; render(); });
 }
 
@@ -259,6 +260,7 @@ function restingLine() {
   const back = async () => {
     state.open = state.open.map((x) => (resting(x) ? { ...x, later_until: null } : x));
     state.sig = fullSig();
+    showCount();
     render();
     try { await Promise.all(r.map((q) => api(`/api/questions/${q.id}/later`, { off: true }))); } catch (e) { showError(e); }
     refreshSoon();
