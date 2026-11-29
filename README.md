@@ -948,6 +948,12 @@ next-step box's, else "Go ahead"). One card per session ([hub/endings.py](hub/en
   that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 200k tokens),
   else a fresh run with the card's reply as context (Mac and the Windows PC sessions, for now).
 - `claude -p` automations post no card, except answer-dispatcher's runs (`BEACON_ENDINGS=1`); `TASKS_HOOKS=0` never.
+- Getting through: the hook first writes the reply to `~/.cache/tasks-hook/<session>.ending`, then gives the post 4 s
+  of its own time. A miss (the hub restarting, a slow token lookup) is tried again by a detached helper
+  (`tasks hook-stop --post <session>`, for about 4 minutes); every try posts the newest queued reply, so a late one
+  never puts an old reply over a new card. Only what is still unsent after that waits for the backstop.
+- A fork answer-dispatcher starts (the asking chat was still open) posts its ending under its own session id, on
+  purpose: a tap on that card then resumes the fork, which holds the turns the original chat never saw.
 - Backstop: every live snapshot records each session whose turn ended (`ending_seen`); `GET /api/endings/missed`
   lists those with no card. `client/endings-backstop` (the home server, nightly timer) posts marked lines as they are and sends
   the rest to one Haiku call (40 a call, 3 calls max); nothing missed, no call.
