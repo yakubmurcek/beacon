@@ -144,7 +144,8 @@ class State:
     def __init__(self, path):
         self.path = path
         try:
-            with open(path, encoding='utf-8') as f:  # NOSONAR(S8707): the operator's own --state file
+            # NOSONAR(S8707) on the next line: the operator's own --state file
+            with open(path, encoding='utf-8') as f:  # NOSONAR
                 self.data = json.load(f)
         except (OSError, ValueError):
             self.data = {}
