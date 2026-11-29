@@ -890,7 +890,8 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
         # the one start (task 2043): the policy's command, the run's record, its tab in his Herdr app. The session
         # is called by its task, like `tasks doing` names one.
         r = agentrun.start(trigger, go, claude=CLAUDE, sid=sid, prompt=text, name=task['title'],
-                           effort=(conf or {}).get('effort'), model=(conf or {}).get('model'), extra=extra, title=task['title'], task=task['id'],
+                           effort=(conf or {}).get('effort'), model=(conf or {}).get('model'), extra=extra,
+                           title=task['title'], task=task['id'],
                            home=home)
     except subprocess.TimeoutExpired as e:
         return None, (f'stalled: nothing happened for {STALL // 60} min, stopped' if isinstance(e, Stalled)
@@ -1338,7 +1339,8 @@ def verify(task, conf, claimed, proof, round_no):
         whole = None
         try:
             r = agentrun.start('check', go, claude=CLAUDE, sid=csid, prompt=brief, effort=cconf.get('effort'),
-                               model=cconf.get('model'), extra=extra, title=f"Check: {task['title']}", task=tid, home=home)
+                               model=cconf.get('model'), extra=extra, title=f"Check: {task['title']}", task=tid,
+                               home=home)
             whole = json.loads(r.stdout)
             said = whole.get('structured_output')
         except subprocess.TimeoutExpired as e:
