@@ -69,7 +69,7 @@ def hub(path, body=None, token=None):
 def probe(name):
     """True when http://<name>/ answers like a working app (any status but a gateway error)."""
     try:
-        with urllib.request.urlopen(urllib.request.Request(f'http://{name}/', headers={'Connection': 'close'}),
+        with urllib.request.urlopen(urllib.request.Request(f'http://{name}/', headers={'Connection': 'close'}),  # NOSONAR(S5332): tailnet host, WireGuard already encrypts it
                                     timeout=6):
             return True
     except urllib.error.HTTPError as e:
@@ -189,12 +189,12 @@ def flags(names, now, kept=frozenset()):
             g = sorted(set(group))
             if len(g) > 1:
                 out.append({'kind': 'duplicate', 'names': g, 'source': key('dup', machine, b, *g),
-                            'text': f'{" and ".join("http://" + n for n in g)} open the same app on {machine}'})
+                            'text': f'{" and ".join("http://" + n for n in g)} open the same app on {machine}'})  # NOSONAR(S5332): alarm text naming a tailnet link, no request
     for x in names:
         if len(x['ready_on']) > 1:
             out.append({'kind': 'two-boxes', 'names': [x['name']],
                         'source': key('two', x['name'], *sorted(x['ready_on'])),
-                        'text': f'http://{x["name"]} is served by both {" and ".join(sorted(x["ready_on"]))}'})
+                        'text': f'http://{x["name"]} is served by both {" and ".join(sorted(x["ready_on"]))}'})  # NOSONAR(S5332): alarm text naming a tailnet link, no request
     left = sorted(f'{x["name"]}@{h}' for x in names if x['ready_on'] for h in x['hosts']
                   if h not in x['ready_on'] and f'{x["name"]}@{h}' not in kept)
     if left:
@@ -211,12 +211,12 @@ def flags(names, now, kept=frozenset()):
         g = sorted(x['name'] for x in names if x['state'] == state_ and x['kind'] == kind and x['name'] not in kept)
         if g:
             out.append({'kind': f'{state_}-{kind}', 'names': g, 'source': key(f'{state_}-{kind}', *g),
-                        'text': f'{len(g)} {what}' if len(g) > 1 else f'http://{g[0]}: {one}'})
+                        'text': f'{len(g)} {what}' if len(g) > 1 else f'http://{g[0]}: {one}'})  # NOSONAR(S5332): alarm text naming a tailnet link, no request
     for x in names:
         if x['state'] == 'down' and x['down_since'] and now - x['down_since'] >= DOWN_SEC:
             out.append({'kind': 'down', 'names': [x['name']],
                         'source': key('down', x['name'], str(int(x['down_since']))),
-                        'text': f'http://{x["name"]} is down ({x["why"]})'})
+                        'text': f'http://{x["name"]} is down ({x["why"]})'})  # NOSONAR(S5332): alarm text naming a tailnet link, no request
     return out
 
 

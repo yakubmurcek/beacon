@@ -118,7 +118,7 @@ def main() -> int:
         if result["tail"]:
             print("   " + result["tail"].strip().replace("\n", "\n   ")[-800:])
     if args.json:
-        Path(args.json).write_text(json.dumps({"at": time.time(), "results": results}, indent=1) + "\n")
+        Path(args.json).write_text(json.dumps({"at": time.time(), "results": results}, indent=1) + "\n")  # NOSONAR(S8707): --json is the operator's own CLI path (local script)
     missed = [r["name"] for r in results if not r["caught"]]
     summary = f"{len(results) - len(missed)} of {len(results)} canaries caught"
     print(f"\n{summary}; missed: {', '.join(missed)}" if missed else f"\n{summary}")

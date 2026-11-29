@@ -12,7 +12,7 @@ export const VIEWS = [
 export const MODES = [{ theme: 'paper', lang: 'en' }, { theme: 'cyber', lang: 'cs' }];
 
 function playwright() {
-  for (const root of [process.cwd() + '/', execSync('npm root -g').toString().trim() + '/']) {
+  for (const root of [process.cwd() + '/', execSync('npm root -g').toString().trim() + '/']) {  // NOSONAR(S4036): local dev helper: finds the operator's own global npm on their PATH
     for (const name of ['playwright-core', 'playwright']) {
       try { return createRequire(root)(name); } catch { /* next */ }
     }
