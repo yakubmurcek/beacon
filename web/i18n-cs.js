@@ -353,7 +353,7 @@ window.HUB_CS = {
     'Graph of the brain notes': 'Graf poznámek',
     'AI mentioned': 'AI zmíněno', 'AI-native': 'AI v základu', 'AI daily': 'AI denně', 'No AI': 'Bez AI',
     "Ad closed: don't send": 'Inzerát stažený: neposílat', 'Ad closed: skip it': 'Inzerát stažený: přeskoč',
-    'Age': 'Stáří', 'Chance': 'Šance', 'Field': 'Obor', 'Open role': 'Volná pozice', 'Posted': 'Zveřejněno', 'State': 'Stav', 'Where': 'Kde',
+    'Age': 'Stáří', 'Chance': 'Šance', 'Field': 'Obor', 'Open role': 'Volná pozice', 'Posted': 'Zveřejněno', 'State': 'Stav', 'Where': 'Kde', 'Town': 'Město', 'Type': 'Typ',
     'High chance': 'Vysoká šance', 'Medium chance': 'Střední šance', 'Low chance': 'Nízká šance',
     'Meeting set': 'Schůzka domluvená', 'Not contacted yet': 'Zatím neosloveno', 'They replied': 'Odpověděli',
     'In progress': 'Rozpracováno', 'Single firms': 'Jednotlivé firmy', 'notes': 'poznámky',
