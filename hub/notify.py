@@ -55,6 +55,7 @@ AGENT_FIXES = ('drift:',    # an outdated checkout, an old tool copy, a collecto
                'job:',      # a scheduled job that keeps failing or did not run (hub/machines.py)
                'failed-',   # a systemd unit's OnFailure alarm on a box ("failed-<unit>.service")
                'disk-')     # a disk filling up (the box's disk-watch)
+HANDS_KEYS = (':sources',)  # drift:<hub>:sources is the hub's GitHub login gone: his hands (hub/machines.py _lag)
 AGENT_FIX_WORDS = ('fails its checks',)  # red CI on main, sent without a key
 DIGEST_LINES = 5
 
@@ -140,7 +141,7 @@ class Notify:
         if resolved:
             level = 'inbox'  # a self-fixed failure never pings
         row = {'created_at': now, 'level': level, 'title': title, 'body': body, 'link': clean(n.get('link'), 500),
-               'source': clean(n.get('source'), 80), 'key': key, 'topic': topic(title), 'alone': int(bool(n.get('alone'))),
+               'source': clean(n.get('source'), 80), 'key': key, 'topic': topic(title, agent_fixes(key, title)), 'alone': int(bool(n.get('alone'))),
                'state': 'kept' if level == 'inbox' else 'held'}
         with self.lock, self.store.connect() as con:
             if resolved and key:  # its alarm, still waiting for a digest, is old news now
@@ -328,13 +329,17 @@ def first_of(*senders):
     return send
 
 
-def topic(title):
-    """A title's first words, numbered copies folded (task-agent-5 and task-agent-9 failing are one trouble)."""
-    return re.sub(r'(?<=[a-z])-\d+\b', '', ' '.join(title.lower().split()[:TOPIC_WORDS]))
+def topic(title, fold=False):
+    """A title's first words. `fold` (agent work only): numbered copies are one trouble (task-agent-5 and task-agent-9
+    failing); never for his hands, where pi-1 and pi-2 offline are two."""
+    words = ' '.join(title.lower().split()[:TOPIC_WORDS])
+    return re.sub(r'(?<=[a-z])-\d+\b', '', words) if fold else words
 
 
 def agent_fixes(key, title):
     """A failure an agent can fix by itself: never worth waking him for."""
+    if key.endswith(HANDS_KEYS):
+        return False
     return key.startswith(AGENT_FIXES) or any(w in title.lower() for w in AGENT_FIX_WORDS)
 
 

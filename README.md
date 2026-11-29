@@ -903,7 +903,7 @@ One way anything reaches the owner's phone. Senders post a notice; the hub decid
 - A failure an agent fixes itself is never urgent, whatever its sender asked: keys `drift:` (an outdated copy, a
   stale collector), `job:` and `failed-` (a job that keeps failing), `disk-` (a disk filling up), and red CI ("fails its
   checks") go as normal. A keyed 🔴 failure also waits 1 h before a digest may carry it, so its 🟢 can withdraw it;
-  numbered copies (`task-agent-5`, `task-agent-9`) count as one trouble.
+  numbered copies of agent work (`task-agent-5`, `task-agent-9`) count as one trouble; `drift:<hub>:sources` (the hub's GitHub login) stays urgent.
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window.
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws the held alarm with its key.
 - At most 8 pushes a day in all; normal ones never 22:00 to 8:00. The same key within

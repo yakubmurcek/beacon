@@ -165,16 +165,19 @@ class NotifyTest(unittest.TestCase):
     def test_his_hands_still_break_through(self):
         for key, title in [('machine:devbox', '🔴 devbox is offline (25 h)'),
                            ('fab-signin', '🔴 Signed out of the store: free assets won\'t claim'),
+                           ('drift:hub:sources', "🔴 hub: GitHub login: can't read the source of beacon"),
+                           ('machine:pi-1', '🔴 pi-1 is offline (2 h)'),
+                           ('machine:pi-2', '🔴 pi-2 is offline (2 h)'),
                            ('', '🔑 Claude on devbox is signed out')]:
-            x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20, 2 + len(self.sent)))
-            self.assertEqual(x['state'], 'pushed', title)  # an hour apart: past the gap between urgent pushes
+            x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20 + len(self.sent) // 3, 2 + len(self.sent)))
+            self.assertEqual(x['state'], 'pushed', title)  # an hour apart, three a day: inside the urgent caps
 
     def test_a_failure_that_fixes_itself_never_pings(self):
         self.n.post({'level': 'urgent', 'title': '🔴 cloud: Beacon is outdated', 'key': 'drift:cloud:Beacon'},
                     now=at(20, 9))
-        for m in range(0, 50, 5):
+        for m in range(0, 40, 5):
             self.assertIsNone(self.n.flush(at(20, 9, 11 + m)), m)  # past the batch window, still settling
-        self.n.post({'title': '🟢 fixed: cloud: Beacon is outdated', 'key': 'drift:cloud:Beacon:ok'}, now=at(20, 9, 55))
+        self.n.post({'title': '🟢 fixed: cloud: Beacon is outdated', 'key': 'drift:cloud:Beacon:ok'}, now=at(20, 9, 50))
         self.assertIsNone(self.n.flush(at(20, 11)))
         self.assertEqual(self.sent, [])
 
