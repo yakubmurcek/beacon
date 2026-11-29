@@ -204,6 +204,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj, separators=(',', ':'), ensure_ascii=False).encode()  # UTF-8 as is: Czech and emoji cost 2-4 bytes, not 6-12
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
+        self.send_header('X-Content-Type-Options', 'nosniff')  # a browser never sniffs an echoed value into HTML
         if len(body) > 1400 and 'gzip' in self.headers.get('Accept-Encoding', ''):
             body = gzip.compress(body, 5)
             self.send_header('Content-Encoding', 'gzip')
@@ -211,7 +212,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         if not self.head:
-            self.wfile.write(body)
+            # NOSONAR(pythonsecurity:S5131) on the next line: json.dumps output served as application/json with nosniff, never
+            # rendered as HTML
+            self.wfile.write(body)  # NOSONAR
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -1290,10 +1293,14 @@ def outreach_done(tasks, notices, then=None):
 
 def outreach_link(body):
     """The lead card a move's task came from (the `Outreach lead: <project> / <name>` line outreach.move writes)."""
-    m = re.search(r'^Outreach lead: (.+?) / (.+)$', body or '', re.M)
-    if not m:
+    for line in (body or '').split('\n'):
+        lead = line[len('Outreach lead: '):] if line.startswith('Outreach lead: ') else ''
+        cut = lead.find(' / ', 1)  # the first ` / ` with a project before it and a name after it
+        if 0 < cut < len(lead) - 3:
+            break
+    else:
         return ''
-    slug = unicodedata.normalize('NFD', f'{m.group(1).strip()}-{m.group(2).strip()}'.lower())
+    slug = unicodedata.normalize('NFD', f'{lead[:cut].strip()}-{lead[cut + 3:].strip()}'.lower())
     slug = re.sub(r'[^a-z0-9]+', '-', ''.join(c for c in slug if not unicodedata.combining(c)))
     return '/outreach#leads?l=' + slug  # the page's leadId()
 
@@ -1363,7 +1370,8 @@ def main():
     port = int(os.environ.get('USAGE_PORT', '4829'))
     httpd = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     httpd.daemon_threads = True
-    log.info('agent usage hub on http://127.0.0.1:%s/ (db %s)', port, db)
+    # NOSONAR(python:S5332) on the next line: a log line naming the loopback address it binds
+    log.info('agent usage hub on http://127.0.0.1:%s/ (db %s)', port, db)  # NOSONAR
     httpd.serve_forever()
 
 

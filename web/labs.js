@@ -42,7 +42,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     return short ? s : s + ' ' + unit;
   }
   function delta(now, prev, span) {
-    if (prev == null || !isFinite(prev) || prev === 0 || typeof now !== 'number') return null;
+    if (prev == null || !Number.isFinite(Number(prev)) || prev === 0 || typeof now !== 'number') return null;
     const p = Math.round((now - prev) / prev * 100);
     const word = /7/.test(span || '') ? 'last week' : /30/.test(span || '') ? 'the 30 days before' : 'before';
     if (Math.abs(p) < 3) return { text: 'about the same as ' + word, tone: '' };
@@ -351,7 +351,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     }
     if (a.pill.classList.contains('thinking') || a.pill.classList.contains('updating')) setPill(a, a.cards ? 'Live' : '', a.cards ? 'live' : '');
     history.push({ q, title: a.title.textContent, say: a.say });
-    loadViews();
+    void loadViews();
     return a;
   }
 
@@ -631,7 +631,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   // renders each sentence in a few seconds starts talking at once instead of after the whole brief.
   function pieces(text) {
     const out = [];
-    for (const s of String(text).match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || []) {
+    for (const s of String(text).match(/[^.!?]+(?:[.!?]+["')\]]*\s*|$)/g) || []) {
       const last = out.length - 1;
       if (last >= 0 && out[last].length + s.length < 90) out[last] += s; else out.push(s);
     }
@@ -762,7 +762,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     tapToHear.hidden = true;
     state('', '');
     heard.hidden = true;
-    if (T.wake) { state('Say “Hey Beacon”', 'wake'); wakeLoop(); }
+    if (T.wake) { state('Say “Hey Beacon”', 'wake'); void wakeLoop(); }
   }
 
   // An always-on screen: short turns checked for "Beacon"; what follows the name is the first thing he asked.
@@ -774,8 +774,8 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       if (!t || T.on) continue;
       let text = '';
       try { text = await hear(t, 'wake'); } catch (e) { heard.hidden = false; heard.textContent = e.message; await new Promise((r) => setTimeout(r, 60000)); continue; }
-      const m = text.match(/\bbeacon\b[\s,.!?]*(.*)$/i);
-      if (m) { T.waking = false; startTalk(m[1].trim()); return; }
+      const m = text.match(/\bbeacon\b[\s,.!?]*([^\s,.!?].*)?$/i);
+      if (m) { T.waking = false; void startTalk((m[1] || '').trim()); return; }
     }
     T.waking = false;
   }
@@ -793,7 +793,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       removeEventListener('keydown', go, true);
       if (!wake) return startTalk();
       audioUnlock();
-      if (await openMic()) { state('Say “Hey Beacon”', 'wake'); wakeLoop(); }
+      if (await openMic()) { state('Say “Hey Beacon”', 'wake'); void wakeLoop(); }
     };
     addEventListener('pointerdown', go, true);
     addEventListener('keydown', go, true);
@@ -802,20 +802,20 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   mic.addEventListener('click', () => {
     if (T.on && mic.classList.contains('speaking')) { if (T.cut) T.cut(); }  // cut in: it listens again
     else if (T.on) endTalk();
-    else startTalk();
+    else void startTalk();
   });
   addEventListener('keydown', (e) => {
     if (e.code !== 'Space' || e.repeat || /** @type {Element} */ (e.target).closest('input, textarea, button, a')) return;
     e.preventDefault();
-    if (T.on) endTalk(); else startTalk();
+    if (T.on) endTalk(); else void startTalk();
   });
 
-  form.addEventListener('submit', (e) => { e.preventDefault(); ask(input.value); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); void ask(input.value); });
 
   // ?q= opens with a question (a link from anywhere, or a shortcut on the phone)
   const first = params.get('q');
-  loadViews();
-  if (first) ask(first);
+  void loadViews();
+  if (first) void ask(first);
   // Opened by the short http name: hop to the secure one now, so the one tap there starts the talk.
   const toTalk = params.has('talk') || params.get('listen') === 'wake';
   if (toTalk && !window.isSecureContext && location.hostname !== 'localhost' && HTTPS) location.replace(HTTPS + '/labs' + location.search);

@@ -137,7 +137,8 @@ def main() -> int:
     args = parser.parse_args()
     report = build(args.state)
     if args.json:
-        Path(args.json).write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
+        # NOSONAR(S8707) on the next line: --json is the operator's own CLI path (local script)
+        Path(args.json).write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")  # NOSONAR
     sys.stdout.write(markdown(report))
     return 0
 

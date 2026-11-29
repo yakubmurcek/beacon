@@ -46,7 +46,7 @@ async function load() {
   state.sig = sig;
   if (!changed || !['open', 'finished'].includes(current().view)) return;
   if (deck.dragging || deck.busy || (document.activeElement?.matches('.answer-own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
-  render();
+  void render();
 }
 // What the deck shows of each question: a new one, a reworded one or a new screenshot repaints, nothing else.
 const sigOf = (qs) => qs.map((q) => `${q.id}:${q.updated_at || ''}:${q.blocking ? 1 : 0}:${(q.see || []).length}:${resting(q) ? 1 : 0}`).join(',');
@@ -58,7 +58,7 @@ function dropOpen(id) { state.open = state.open.filter((x) => x.id !== id); stat
 
 // The card itself (answer, dismiss, project names): qcards.js.
 // On its own page (#/q/<id>) an answer shows as decided at once; the deck repaints from load().
-const card = (q, focus) => qCard(q, { focus, onChange: () => { load(); if (current().view === 'q') render(); } });
+const card = (q, focus) => qCard(q, { focus, onChange: () => { void load(); if (current().view === 'q') void render(); } });
 
 // ------------------------------------------------------------------ history
 
@@ -95,18 +95,18 @@ function flyOut(el, then) {
 function clearEnding(e, el) {
   flyOut(el, async () => {
     state.gone = [...(state.gone || []), e.id];
-    render();
+    void render();
     try {
       await api(`/api/endings/${e.id}/clear`, {});
       toast(e.state === 'done' ? 'Got it' : 'Dismissed', async () => {
         try { await api(`/api/endings/${e.id}/unclear`, {}); } catch (err) { showError(err); }
         state.gone = (state.gone || []).filter((x) => x !== e.id);
-        load();
+        void load();
       });
     } catch (err) {
       state.gone = (state.gone || []).filter((x) => x !== e.id);
       showError(err);
-      render();
+      void render();
     }
   });
 }
@@ -116,14 +116,14 @@ function actEnding(e, label, el, words) {
   el.querySelectorAll('button, input').forEach((b) => { b.disabled = true; });
   flyOut(el, async () => {
     state.gone = [...(state.gone || []), e.id];
-    render();
+    void render();
     try {
       await api(`/api/endings/${e.id}/act`, words ? { words } : { label });
       toast(`Sent ${words ? 'your reply' : `„${label}“`} to the session. Its new card lands here once it ran.`);
     } catch (err) {
       state.gone = (state.gone || []).filter((x) => x !== e.id);
       showError(err);
-      render();
+      void render();
     }
   });
 }
@@ -163,23 +163,23 @@ function viewFinished() {
   const clearAll = h('button', { class: 'ebtn quiet small', onclick: async () => {
     const ids = done.map((e) => e.id);
     state.gone = [...(state.gone || []), ...ids];
-    render();
+    void render();
     try {
       await api('/api/endings/clear', { ids });
       toast(`Cleared ${ids.length} finished`, async () => {
         try { await api('/api/endings/unclear', { ids }); } catch (err) { showError(err); }
         state.gone = state.gone.filter((x) => !ids.includes(x));
-        load();
+        void load();
       });
     } catch (err) { showError(err); }
-    load();
+    void load();
   } }, 'Clear all');
   const shown = feed.open ? done : done.slice(0, DONE_SHOWN);
   return [h('p', { class: 'crumb' }, h('a', { href: '#/' }, '← Decisions')),
     h('section', { class: 'feed' }, h('div', { class: 'fgroup' },
       h('div', { class: 'fhead' }, h('h2', {}, '✅ Finished lately', h('span', { class: 'n' }, String(done.length))), done.length > 1 && clearAll),
       done.length ? shown.map(endingCard) : h('p', { class: 'muted' }, 'Nothing finished lately.'),
-      done.length > shown.length && h('button', { class: 'ebtn quiet more', onclick: () => { feed.open = true; render(); } },
+      done.length > shown.length && h('button', { class: 'ebtn quiet more', onclick: () => { feed.open = true; void render(); } },
         `Show ${done.length - shown.length} more`)))];
 }
 
@@ -212,7 +212,7 @@ function jumpFresh() {
   deck.filter = 'all';
   deck.proj = null;
   deck.cur = newest;
-  render();
+  void render();
 }
 function pile() {
   return awake().filter((q) => (deck.filter === 'all' || q.blocking) && (!deck.proj || projKey(q) === deck.proj))
@@ -227,7 +227,7 @@ function projRow() {
   for (const q of awake()) counts.set(projKey(q), (counts.get(projKey(q)) || 0) + 1);
   if (deck.proj && !counts.has(deck.proj)) deck.proj = null;
   if (counts.size < 2) return null;
-  const pick = (p) => { deck.proj = deck.proj === p ? null : p; deck.cur = null; render(); };
+  const pick = (p) => { deck.proj = deck.proj === p ? null : p; deck.cur = null; void render(); };
   return h('div', { class: 'proj-row', role: 'group', 'aria-label': 'Projects' },
     ...[...counts].sort((a, b) => b[1] - a[1] || pname(a[0]).localeCompare(pname(b[0]))).map(([p, n]) =>
       h('button', { class: `pf${deck.proj === p ? ' on' : ''}${deck.proj && deck.proj !== p ? ' off' : ''}`, 'aria-pressed': String(deck.proj === p), onclick: () => pick(p) },
@@ -247,7 +247,7 @@ function putOff(q, el) {
     `/api/questions/${q.id}/later`, { off: true });
   state.open = state.open.map((x) => (x.id === q.id ? { ...x, later_until: until } : x));
   state.sig = fullSig();
-  fly(el, 'left', () => { deck.cur = next ? next.id : null; render(); });
+  fly(el, 'left', () => { deck.cur = next ? next.id : null; void render(); });
 }
 
 // The cards resting under Later: one quiet line under the deck; a tap brings them all back now.
@@ -257,19 +257,19 @@ function restingLine() {
   const back = async () => {
     state.open = state.open.map((x) => (resting(x) ? { ...x, later_until: null } : x));
     state.sig = fullSig();
-    render();
+    void render();
     try { await Promise.all(r.map((q) => api(`/api/questions/${q.id}/later`, { off: true }))); } catch (e) { showError(e); }
     refreshSoon();
   };
   const first = Math.min(...r.map((q) => q.later_until));
   return h('p', { class: 'hub-links' }, `⏭ ${r.length} put off till ${clock(first)} · `,
-    h('a', { href: '#/', onclick: (e) => { e.preventDefault(); back(); } }, 'bring back now'));
+    h('a', { href: '#/', onclick: (e) => { e.preventDefault(); void back(); } }, 'bring back now'));
 }
 
 // A card flies off in 150 ms; a key, tap or swipe meanwhile lands it at once instead of being dropped
 // (2026-11-22: "takes so long and doesn't update on every key").
 let flying = null;
-function fly(el, dir, then) {
+function fly(el, dir, after) {
   settle();
   deck.busy = true;
   const x = dir === 'up' ? 0 : (dir === 'right' ? 1 : -1) * (window.innerWidth + 200);
@@ -278,7 +278,7 @@ function fly(el, dir, then) {
   el.style.transition = 'transform .15s ease-in, opacity .15s ease-in';
   el.style.transform = `translate(${x}px, ${y}px) rotate(${dir === 'up' ? 0 : dir === 'right' ? 18 : -18}deg)`;
   el.style.opacity = '0';
-  flying = { then, timer: setTimeout(settle, 150) };
+  flying = { after, timer: setTimeout(settle, 150) };
 }
 function settle() {
   if (!flying) return;
@@ -286,7 +286,7 @@ function settle() {
   flying = null;
   clearTimeout(f.timer);
   deck.busy = false;
-  f.then();
+  f.after();
 }
 
 // The card after q: the next one not put off yet, else the deck ends (viewOpen shows the end).
@@ -312,7 +312,7 @@ function sendWith(q, act, label, back) {
     state.open = [{ ...q, later_until: null }, ...state.open.filter((x) => x.id !== q.id)];
     back();
     state.sig = fullSig();
-    if (current().view === 'open') render();
+    if (current().view === 'open') void render();
     refreshSoon();
   };
   const req = act().then((undo) => { s.done = Date.now(); return undo; },
@@ -323,7 +323,7 @@ function sendWith(q, act, label, back) {
     try { await undo(); } catch (e) { return showError(e); }
     comeBack();
   });
-  req.then(refreshSoon);
+  void req.then(refreshSoon);
 }
 
 function deckAnswer(q, text, el) {
@@ -336,7 +336,7 @@ function deckAnswer(q, text, el) {
   send(q, `/api/questions/${q.id}/answer`, { answer: text, note }, `Sent: ${text}`,
     () => { deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
   dropOpen(q.id);
-  fly(el, 'up', () => { deck.cur = next ? next.id : null; render(); });
+  fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
 }
 
 // Sent back with a 👎 and his words (already answered by the flag call): the card just leaves.
@@ -346,7 +346,7 @@ function deckGone(q, el) {
   const next = nextAfter(q);
   deck.done += 1;
   dropOpen(q.id);
-  fly(el, 'up', () => { deck.cur = next ? next.id : null; render(); });
+  fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
 }
 
 function deckDismiss(q, el) {
@@ -366,7 +366,7 @@ function deckDropTask(q, el) {
   const next = nextAfter(q);
   sendWith(q, () => dropTaskOf(q), 'Task dropped, its decisions with it', () => { deck.cur = q.id; });
   dropOpen(q.id);
-  fly(el, 'up', () => { deck.cur = next ? next.id : null; render(); });
+  fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
 }
 
 // One way in for keys and the round buttons: lands a flying card first, then acts on the card now shown.
@@ -380,7 +380,7 @@ function deckAct(what) {
   else if (what === 'dismiss') deckDismiss(p[i], c);
   else if (p.length > 1) {
     const d = what === 'next' ? 1 : -1;
-    fly(c, d > 0 ? 'left' : 'right', () => { deck.cur = p[(i + d + p.length) % p.length].id; render(); });
+    fly(c, d > 0 ? 'left' : 'right', () => { deck.cur = p[(i + d + p.length) % p.length].id; void render(); });
   }
 }
 
@@ -446,14 +446,14 @@ function viewOpen() {
     h('span', { class: 'dot', 'aria-hidden': 'true' }),
     fresh.length === 1 ? `New: ${fresh[0].question}` : `${fresh.length} new decisions · show the newest`);
   const chip = (key, label, n) => h('button', { class: `chip${deck.filter === key ? ' on' : ''}`,
-    onclick: () => { deck.filter = key; deck.cur = null; render(); } }, label, h('span', { class: 'n' }, String(n)));
+    onclick: () => { deck.filter = key; deck.cur = null; void render(); } }, label, h('span', { class: 'n' }, String(n)));
   const c = qCard(q, { onChange: load, foot: false, onAnswer: (text) => deckAnswer(q, text, c), onGone: () => deckGone(q, c),
     onDismiss: () => deckDismiss(q, c), onDropTask: () => deckDropTask(q, c) });
   c.classList.add('deck-card');
   if (deck.shown !== q.id) c.classList.add('deal');  // the same card repainted stays still
   deck.shown = q.id;
   c.prepend(h('div', { class: 'stamp', 'aria-hidden': 'true' }));
-  const go = (d) => { deck.cur = p[(i + d + p.length) % p.length].id; render(); };
+  const go = (d) => { deck.cur = p[(i + d + p.length) % p.length].id; void render(); };
   makeSwipeable(c, go);
   return [
     freshPill,
@@ -495,7 +495,7 @@ async function viewOne(id) {
       q.answer_note && !gone && h('p', { class: 'note' }, ruleNote(q.answer_note)),
       !gone && h('p', { class: 'muted carried' }, q.applied_at ? `Carried out · the agent took it ${ago(q.applied_at)}` : 'Waiting for the agent to take it'),
       !gone && !q.applied_at && h('button', { class: 'skip', onclick: async () => {
-        try { await api(`/api/questions/${q.id}/reopen`, {}); render(); load(); } catch (e) { showError(e); }
+        try { await api(`/api/questions/${q.id}/reopen`, {}); void render(); void load(); } catch (e) { showError(e); }
       } }, 'Change my answer'),
       q.context && h('details', { class: 'qmore' }, h('summary', {}, 'Details'), h('div', { class: 'md qcontext', html: markdown(q.context) }))),
     links];
@@ -556,7 +556,7 @@ const RULE_STATUS = { proposed: 'Waiting for your yes', declined: 'You said no' 
 const ruleNote = (note) => (note || '').replace(/^Pravidlo #\d+:\s*(.)/, (_, c) => `Why: ${c.toUpperCase()}`);  // the hub's note names the rule by number
 
 async function ruleAction(path, body) {
-  try { await api(path, body); render(); } catch (e) { showError(e); }
+  try { await api(path, body); void render(); } catch (e) { showError(e); }
 }
 
 // One stacked bar per week: you (blue) on top of what a rule answered for you (orange).
@@ -594,7 +594,7 @@ function ruleCard(r, focus) {
     h('input', { value: r.summary, 'aria-label': 'Rule' }), h('input', { value: r.answer, 'aria-label': 'Answer it gives' }),
     h('button', { class: 'opt pick', onclick: () => {
       const [s, a] = edit.querySelectorAll('input');
-      ruleAction(`/api/rules/${r.id}`, { summary: s.value.trim(), answer: a.value.trim() });
+      void ruleAction(`/api/rules/${r.id}`, { summary: s.value.trim(), answer: a.value.trim() });
     } }, 'Save'));
   const live = ['active', 'off'].includes(r.status);
   const used = r.answered
@@ -784,7 +784,7 @@ function searchNow() {
   const { view, arg } = current();
   if (view === 'search' || (view === 'log' && !arg)) {
     history.replaceState(null, '', hash);  // no hashchange: one history step for the whole search
-    render();
+    void render();
   } else location.hash = hash;
 }
 $('search').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(searchNow, 120); });
@@ -833,9 +833,9 @@ window.addEventListener('hashchange', render);
 const last = snap.get('decisions');
 const lastEnds = snap.get('endings');
 if (Array.isArray(lastEnds)) state.endings = lastEnds;
-if (Array.isArray(last)) { state.open = last; state.loaded = true; state.sig = fullSig(); const n = awake().length; $('open-count').textContent = n ? String(n) : ''; render(); }
-load();
+if (Array.isArray(last)) { state.open = last; state.loaded = true; state.sig = fullSig(); const n = awake().length; $('open-count').textContent = n ? String(n) : ''; void render(); }
+void load();
 // the log loads its own rows; one card's own page fetches its card (blank on a phone with no snapshot yet, 2026-11-23)
-if (current().view !== 'open' && !(current().view === 'q' && Array.isArray(last))) render();
+if (current().view !== 'open' && !(current().view === 'q' && Array.isArray(last))) void render();
 // Fresh questions arrive on their own; not while he types an answer.
-setInterval(() => { if (!document.hidden && !/** @type {HTMLInputElement | null} */ (document.activeElement)?.value) load(); }, 15000);
+setInterval(() => { if (!document.hidden && !/** @type {HTMLInputElement | null} */ (document.activeElement)?.value) void load(); }, 15000);

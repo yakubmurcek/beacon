@@ -160,7 +160,7 @@ function card(x) {
     else { st.open = open ? null : x.id; render(); }
   };
   return h('article', { class: `notice ${x.level}${x.read_at ? '' : ' unread'}`, tabindex: 0, onclick: go,
-    onkeydown: (e) => { if (e.key === 'Enter') go(); } },
+    onkeydown: (e) => { if (e.key === 'Enter') void go(); } },
     h('div', { class: 'icon', 'aria-hidden': 'true' }, icon || lvIcon),
     h('div', { class: 'main' },
       h('div', { class: 'title' }, text, x.repeats ? h('span', { class: 'rep' }, `×${x.repeats + 1}`) : null),
@@ -184,7 +184,7 @@ function render() {
       onclick: () => { st.filter = k; render(); } }, tr(label), h('b', null, counts[k]))),
     d.unread ? h('button', { class: 'linkish', type: 'button', onclick: async () => {
       await markRead({ all: true }).catch((e) => { $('error').textContent = e.message; $('error').hidden = false; });
-      painted = ''; load();
+      painted = ''; void load();
     } }, '✓ ', tr('Mark all read')) : null);
   const list = rows.length ? h('section', { class: 'list' }, rows.map(card))
     : h('p', { class: 'empty muted' }, st.filter === 'unread' ? tr('All read.') : tr('Nothing here.'));
@@ -194,6 +194,6 @@ function render() {
 }
 
 pingState().then(render, () => {});
-load();
-setInterval(() => { if (!document.hidden) load(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });

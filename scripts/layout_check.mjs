@@ -42,8 +42,8 @@ function measure([count, live]) {
     const range = document.createRange(); range.selectNodeContents(el);
     const text = range.getBoundingClientRect();
     const cs = getComputedStyle(el);
-    const need = Math.max(text.width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), parseFloat(cs.minWidth) || 0);
-    if (r.width > need + 3 || r.height > text.height + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 3) {
+    const need = Math.max(text.width + Number.parseFloat(cs.paddingLeft) + Number.parseFloat(cs.paddingRight), Number.parseFloat(cs.minWidth) || 0);
+    if (r.width > need + 3 || r.height > text.height + Number.parseFloat(cs.paddingTop) + Number.parseFloat(cs.paddingBottom) + 3) {
       pills.push(`"${el.textContent.trim()}" is ${Math.round(r.width)}x${Math.round(r.height)}px, its text needs ${Math.round(need)}px wide`);
     }
   }

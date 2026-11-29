@@ -57,7 +57,11 @@ RUNNING = ('starting', 'waiting', 'checking')
 
 
 def box_dir(box: str) -> str:
-    return os.path.join(RUN_DIR, box)
+    """RUN_DIR/<box>: a box name is one plain path part, never a way out of RUN_DIR."""
+    name = os.path.basename(box)
+    if name != box or name in ('', '.', '..'):
+        raise ValueError(f'not a box name: {box!r}')
+    return os.path.join(RUN_DIR, name)
 
 
 def read_status(box: str) -> Status | None:
@@ -285,6 +289,7 @@ class Logins:
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == 'run' and sys.argv[2] in BOXES:
-        sys.exit(run(sys.argv[2]))
+    named = next((b for b in BOXES if len(sys.argv) == 3 and sys.argv[1] == 'run' and b == sys.argv[2]), None)
+    if named is not None:  # the settings' own name for the box, not the argument
+        sys.exit(run(named))
     sys.exit(f'usage: {sys.argv[0]} run <box>   (boxes: {", ".join(BOXES) or "none in the settings"})')

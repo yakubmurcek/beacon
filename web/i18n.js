@@ -24,7 +24,7 @@
       if (v === undefined) return all;
       if (!forms) return tr(v) ?? v;
       const [one, few, many] = forms.split('|');
-      const num = parseFloat(String(v).replace(/[\s,]/g, ''));
+      const num = Number.parseFloat(String(v).replace(/[\s,]/g, ''));
       const cat = Number.isInteger(num) ? rules.select(num) : 'many';
       return v + ' ' + (cat === 'one' ? one : cat === 'few' ? few : many);
     });

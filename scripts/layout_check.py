@@ -78,7 +78,8 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
 
 def main() -> int:
     with throwaway_hub(seed=[]) as (hub, env):
-        return subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, *sys.argv[1:]],
+        # NOSONAR(S8705) on the next line: forwards the operator's own flags to the node check, list argv, no shell
+        return subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, *sys.argv[1:]],  # NOSONAR
                               env=env, cwd=ROOT, check=False).returncode
 
 if __name__ == '__main__':

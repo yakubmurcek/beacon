@@ -29,6 +29,12 @@ class Logins(unittest.TestCase):
         self.ends: dict[str, float | None] = {'devbox': NOW + 30 * DAY}
         self.l = logins.Logins(self.sent.append, 'https://hub', spawn=self.spawned.append, expiry=lambda b: self.ends[b])
 
+    def test_a_box_name_never_leaves_the_run_dir(self):
+        self.assertEqual(logins.box_dir('devbox'), os.path.join(self.dir.name, 'devbox'))
+        for bad in ('../etc', 'a/b', '..', ''):
+            with self.assertRaises(ValueError):
+                logins.box_dir(bad)
+
     def test_states(self):
         self.assertEqual(logins.state(None, NOW), 'unknown')
         self.assertEqual(logins.state(0, NOW), 'out')

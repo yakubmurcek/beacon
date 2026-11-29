@@ -243,7 +243,7 @@ class Talk:
         text = ' '.join(str(text or '').split())[:1200]
         if not text:
             raise VoiceError('nothing to say')
-        h = hashlib.sha1(f'{VOICE}|{STYLE}|{PC_URL}|{TTS_URL}|{text}'.encode()).hexdigest()
+        h = hashlib.sha256(f'{VOICE}|{STYLE}|{PC_URL}|{TTS_URL}|{text}'.encode()).hexdigest()
         hit = self.cache.get(h)
         if hit:
             return hit

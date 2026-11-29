@@ -109,12 +109,12 @@ export function go(changes, opts) {
   const top = 'view' in changes && changes.view !== state.view;
   Object.assign(state, changes);
   if (state.meta && state.date > state.meta.today) state.date = state.meta.today;
-  load({ push: true, top, ...opts });
+  void load({ push: true, top, ...opts });
 }
 export function setFilter(key, value) {
   state.filter = { ...state.filter, [key]: state.filter[key] === value ? null : value };
   hideTip();
-  load({ push: true });
+  void load({ push: true });
 }
 
 // Matches on the listed fields show at once; the hub then adds sessions whose later prompts match.

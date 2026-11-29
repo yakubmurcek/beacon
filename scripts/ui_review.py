@@ -59,7 +59,8 @@ def shoot(out: Path, root: Path, pages: list[str] | None) -> None:
     only = ['--pages', ','.join(pages)] if pages else []
     for state, seed, flags in STATES:
         with throwaway_hub(str(root), seed) as (hub, env):
-            subprocess.run(['node', str(ROOT / 'scripts' / 'ui_states.mjs'), hub, str(out), state, *flags, *only],
+            # NOSONAR(S8705) on the next line: --only pages from the operator's command line, list argv, no shell
+            subprocess.run(['node', str(ROOT / 'scripts' / 'ui_states.mjs'), hub, str(out), state, *flags, *only],  # NOSONAR
                            env=env, cwd=str(ROOT), check=True)
 
 
@@ -165,8 +166,9 @@ def main() -> int:
               'cost_usd': round(sum(r['cost_usd'] for r in reviews), 3),
               'errors': errors,
               'findings': findings, 'reviews': reviews}
-    out.mkdir(parents=True, exist_ok=True)
-    (out / 'findings.json').write_text(json.dumps(report, indent=1, ensure_ascii=False) + '\n')
+    out.mkdir(parents=True, exist_ok=True)  # NOSONAR(S8707): --out is the operator's own CLI path (local script)
+    # NOSONAR(S8707) on the next line: --out is the operator's own CLI path (local script)
+    (out / 'findings.json').write_text(json.dumps(report, indent=1, ensure_ascii=False) + '\n')  # NOSONAR
     for f in findings:
         print(f"{f['page']:<22} {f['state']:<6} {f['look']:<9} {f.get('size', ''):<7} {f.get('kind', ''):<8} "
               f"{f.get('confidence', ''):<4} {f.get('what', '')}")

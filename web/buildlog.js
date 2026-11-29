@@ -222,7 +222,7 @@ let lastKey = null;
 window.addEventListener('hashchange', () => {
   const r = route();
   if (!r.session && game && game.game.key === r.key && lastKey === r.key) { renderGame(); restoreScroll(); }
-  else load();
+  else void load();
   lastKey = r.key;
 });
 let gameScroll = 0;
@@ -230,4 +230,4 @@ window.addEventListener('scroll', () => { if (!route().session) gameScroll = win
 function restoreScroll() { requestAnimationFrame(() => window.scrollTo(0, gameScroll)); }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('lightbox').hidden = true; });
 if (games && route().key) { lastKey = route().key; }
-load();
+void load();
