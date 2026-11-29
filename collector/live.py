@@ -77,7 +77,7 @@ def read_tail(path, size):
 # The global agent rules end every session with "✅ All done." or "⏳ Needs you: …"; an
 # older wording was "✅ You can close this session". Only the reply's last line counts, so
 # a ✅ bullet above a "⏳ Needs you" list does not.
-DONE_LINE = re.compile(r'^\s*✅\s*\**\s*(all done|you can close this session)', re.I)
+DONE_LINE = re.compile(r'^\s*✅\s*(?:\*+\s*)?(all done|you can close this session)', re.I)
 
 
 def says_done(text):
@@ -106,14 +106,14 @@ def list_processes():
     procs = []
     for line in out.splitlines():
         # lstart is a fixed-width ctime string: "Fri Jul 31 09:26:04 2026"
-        m = re.match(r'^\s*(\d+)\s+(\d+)\s+(.{24})\s+(.*)$', line)
-        if not m:
+        f = line.split(None, 2)
+        if len(f) < 3 or not (f[0].isdecimal() and f[1].isdecimal()) or len(f[2]) < 25 or not f[2][24].isspace():
             continue
         try:
-            started = time.mktime(time.strptime(m.group(3).strip(), '%a %b %d %H:%M:%S %Y'))
+            started = time.mktime(time.strptime(f[2][:24].strip(), '%a %b %d %H:%M:%S %Y'))
         except ValueError:
             started = None
-        procs.append({'pid': int(m.group(1)), 'ppid': int(m.group(2)), 'started': started, 'args': m.group(4)})
+        procs.append({'pid': int(f[0]), 'ppid': int(f[1]), 'started': started, 'args': f[2][25:].lstrip()})
     return procs
 
 
@@ -493,7 +493,22 @@ def claude_registry(sessions_dir, procs):
 
 
 # A background shell job of a Claude Code session: `zsh -c source …/shell-snapshots/snapshot-… && eval '<cmd>' …`
-SNAPSHOT_EVAL = re.compile(r"shell-snapshots[/\\]snapshot-.*?eval '(.*?)'(?: <| &&|$)")
+SNAPSHOT_MARKS = ('shell-snapshots/snapshot-', 'shell-snapshots\\snapshot-')
+
+
+def snapshot_eval(args):
+    """The <cmd> of a background shell job of a Claude Code session, None for any other process."""
+    lines = args.split('\n')
+    last = len(lines) - (2 if len(lines) > 1 and not lines[-1] else 1)  # a line break at the very end ends it too
+    for n, line in enumerate(lines):
+        mark = min((i for i in (line.find(m) for m in SNAPSHOT_MARKS) if i >= 0), default=-1)
+        start = line.find("eval '", mark + len(SNAPSHOT_MARKS[0])) if mark >= 0 else -1
+        quote = line.find("'", start + 6) if start >= 0 else -1
+        while quote >= 0:  # the first quote that closes it: before ` <`, ` &&` or the end
+            if line.startswith((' <', ' &&'), quote + 1) or (quote + 1 == len(line) and n >= last):
+                return line[start + 6:quote]
+            quote = line.find("'", quote + 1)
+    return None
 DECISION_WAIT = re.compile(r'(^|[\s/])tasks\s+wait\b')
 
 
@@ -509,9 +524,9 @@ def background_jobs(pid, procs):
             if p['pid'] in seen:
                 continue
             seen.add(p['pid'])
-            m = SNAPSHOT_EVAL.search(p['args'])
-            if m:
-                out.append(m.group(1))
+            cmd = snapshot_eval(p['args'])
+            if cmd is not None:
+                out.append(cmd)
                 continue  # its own children belong to that job
             todo.append(p['pid'])
     return out

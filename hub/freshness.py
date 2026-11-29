@@ -55,7 +55,7 @@ def inventory(machine):
 
 
 def version_tuple(text):
-    m = re.search(r'(\d+)\.(\d+)\.(\d+)', text or '')
+    m = re.search(r'(?<!\d)(\d+)\.(\d+)\.(\d+)', text or '')  # a number's start only: one try per digit run
     return tuple(int(x) for x in m.groups()) if m else None
 
 

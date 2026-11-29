@@ -85,8 +85,15 @@ def codex_request(text):
     return body or text
 
 
+def _trim_run(m):
+    """A whitespace run up to its last line break is one line break (trailing spaces and blank lines out)."""
+    run = m.group()
+    cut = run.rfind('\n')
+    return '\n' + run[cut + 1:] if cut > 0 else run
+
+
 def clip(text):
-    text = re.sub(r'\s+\n', '\n', redact((text or '').strip()))
+    text = re.sub(r'\s+', _trim_run, redact((text or '').strip()))
     return text[:PROMPT_MAX]
 
 
@@ -95,8 +102,10 @@ def worktree_repo(path, name, absolute):
     its `.git` is a file pointing into `<repo>/.git/worktrees/`."""
     try:
         with open(('/' if absolute else '') + path + '/.git') as f:
-            m = re.match(r'gitdir:\s*(.+?)/\.git/worktrees/', f.read())
-        return re.split(r'[\\/]', m.group(1).rstrip('/\\'))[-1] if m else name
+            text = f.read()
+        line = text[len('gitdir:'):].lstrip().split('\n', 1)[0] if text.startswith('gitdir:') else ''
+        cut = line.find('/.git/worktrees/', 1)
+        return re.split(r'[\\/]', line[:cut].rstrip('/\\'))[-1] if cut > 0 else name
     except OSError:
         return name
 
@@ -135,7 +144,7 @@ class State:
     def __init__(self, path):
         self.path = path
         try:
-            with open(path, encoding='utf-8') as f:
+            with open(path, encoding='utf-8') as f:  # NOSONAR(pythonsecurity:S8707): the operator's own --state file
                 self.data = json.load(f)
         except (OSError, ValueError):
             self.data = {}

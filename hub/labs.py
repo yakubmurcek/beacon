@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import unicodedata
@@ -520,7 +521,7 @@ HIS QUESTION: {q}'''
                               '--strict-mcp-config', '--no-chrome', '--no-session-persistence',
                               '--output-format', 'stream-json', '--verbose', '--include-partial-messages'],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True,
-                             cwd='/tmp', env={**os.environ, 'HOME': os.path.expanduser('~'), 'TASKS_HOOKS': '0'})
+                             cwd=tempfile.gettempdir(), env={**os.environ, 'HOME': os.path.expanduser('~'), 'TASKS_HOOKS': '0'})
         timer = threading.Timer(TIMEOUT, p.kill)
         timer.start()
         try:

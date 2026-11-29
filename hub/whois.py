@@ -16,7 +16,7 @@ import time
 from typing import NamedTuple
 
 SOCKETS = ('/run/tailscale/tailscaled.sock', '/var/run/tailscale/tailscaled.sock')
-TAILNET = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
+TAILNET = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))  # NOSONAR(python:S1313): Tailscale's fixed address ranges, not a host
 CACHE_SECONDS = 60  # a device keeps its address; one LocalAPI call a minute per device, not one per request
 LOOPBACK = ('127.0.0.1', '::1', '::ffff:127.0.0.1')
 
