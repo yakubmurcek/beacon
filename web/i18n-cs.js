@@ -374,6 +374,7 @@ window.HUB_CS = {
     '{n} days left': 'zbývá {n} {n|den|dny|dní}',
     '✅ Signed in · {n} days left': '✅ Přihlášeno · zbývá {n} {n|den|dny|dní}',
     "Didn't work: {name}": 'Nevyšlo to: {name}',
+    'Sent: {name}': 'Odesláno: {name}',
     'ends {name}': 'končí {name}',
     'Sent {name}, waiting for a reply': 'Odesláno {name}, čeká se na odpověď',
     'Later: back at {name}': 'Později: vrátí se v {name}',
