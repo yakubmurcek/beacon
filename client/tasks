@@ -3299,15 +3299,16 @@ def refuse_unfit_ask(a, opts):
 # Words about how code ships, which he never reads (2026-11-29: "most of them look like some PRs, I have no idea
 # what to do with that"; answers "idk what you're talking about", "i have no idea whats that"). Merge order, stacking,
 # rebases and CI are the agent's own calls.
-DEV_WORDS = re.compile(r'\b(?:PRs?\s*#?\d+|pull request|merg(?:e|ed|ing)|rebas\w*|stacked|retarget\w*|(?-i:CI)|'
-                       r'commits?|worktree|lint|tsc|unit tests?)\b', re.I)
+DEV_WORDS = re.compile(r'\b(?:PRs?\s*#?\d+|pull requests?|rebas(?:e|ed|ing)|retarget\w*|worktrees?|tsc|'
+                       r'merg(?:e|ed|ing)\s+(?:PR|the\s+PR|order|first|#)|stacked\s+on|'
+                       r'(?-i:CI)\s+(?:checks?|is|was|green|red|passes|passed|fails?|failed))\b', re.I)
 
 
 def refuse_dev_words(a, opts):
     """A card worded in how code ships (PR numbers, merge, rebase, CI) is refused: he judges what changes for users,
     clients or money, never the mechanics."""
-    text, _ = ask_words(a, opts)
-    hit = DEV_WORDS.search('\n'.join([text, a.context or '']))
+    text, _ = ask_words(a, opts)  # the question and its options; the context may carry a task's own (dev) name
+    hit = DEV_WORDS.search(text)
     if hit:
         sys.exit(f'tasks: refused: "{hit.group(0)}" is how code ships, and he never reads code. Merge order, stacking, '
                  'rebases and CI are yours to decide: do it, no card. Only his say (money, auth, a database change, going '
