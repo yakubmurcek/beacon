@@ -99,7 +99,7 @@ export function mountMoves(page) {
         ic(m.icon), h('span', { class: 'nm-l' }, m.label), m.why ? h('span', { class: 'nm-why' }, m.why) : null))));
   }
 
-  load();
+  void load();
   setInterval(load, POLL);
   document.addEventListener('visibilitychange', load);
 }
