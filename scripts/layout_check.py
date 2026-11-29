@@ -88,7 +88,7 @@ def main() -> int:
         with throwaway_hub(seed=seed) as (hub, env):
             code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name,
                                    *sys.argv[1:]], env=env, cwd=ROOT, check=False).returncode
-        worst = max(worst, code)
+        worst = worst or (1 if code else 0)  # a run killed by a signal has a negative code: red too
     return worst
 
 

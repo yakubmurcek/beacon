@@ -51,8 +51,11 @@
     }
     return null;
   }
-  window.hubT = (text) => tr(text) ?? text;
-  window.hubT.has = (text) => tr(text) !== null;  // the layout check asks: does the word list know this line?
+  // has: the layout check asks whether the word list knows a line
+  // (in a run of parts, every part with words in it must be known: one swapped part does not cover the others)
+  const has = (text) => exact.has(text) || match(text, text.includes(' · ')) !== null
+    || (text.includes(' · ') && text.split(' · ').every((x) => !/[A-Za-z]{3}/.test(x) || has(x)));
+  window.hubT = Object.assign((text) => tr(text) ?? text, { has });
 
   const SKIP = 'script,style,textarea,input,code,pre,[contenteditable],[translate="no"]';
   const done = new WeakSet();
@@ -72,7 +75,7 @@
     for (const a of ATTRS) {
       const v = el.getAttribute(a);
       if (!v) continue;
-      const out = tr(v.trim());
+      const out = tr(v.trim().replace(/\s+/g, ' '));  // as for text: two spaces in the page's source are one
       if (out !== null && out !== v) el.setAttribute(a, out);
     }
   }
@@ -91,7 +94,7 @@
       else if (m.type === 'characterData') text(m.target);
       else if (m.type === 'attributes') {
         const el = /** @type {Element} */ (m.target);
-        const out = tr((el.getAttribute(m.attributeName) || '').trim());
+        const out = tr((el.getAttribute(m.attributeName) || '').trim().replace(/\s+/g, ' '));
         if (out !== null && out !== el.getAttribute(m.attributeName)) el.setAttribute(m.attributeName, out);
       }
     }
