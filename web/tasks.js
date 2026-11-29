@@ -558,7 +558,7 @@ async function dropAll(project, tasks, btn) {
   state.tasks = state.tasks.filter((t) => !ids.has(t.id));
   state.sig = null;
   bulk.running = false;
-  render();
+  void render();
   if (!gone.length) return;
   const run = ++bulk.n;
   setTimeout(() => { if (run === bulk.n) { bulk.gone = []; bulk.cards = []; } }, BULK_UNDO_MS);  // the offer is over

@@ -353,7 +353,7 @@ function deckDismiss(q, el) {
   send(q, `/api/questions/${q.id}/withdraw`, { note: 'dismissed by him: not needed' }, 'Removed: not needed',
     () => { deck.cur = q.id; });
   dropOpen(q.id);
-  fly(el, 'up', () => { deck.cur = next ? next.id : null; render(); });
+  fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
 }
 
 // ⋯ > Drop the whole task: the task goes, and with it every open card on it (the others leave on the next load).
