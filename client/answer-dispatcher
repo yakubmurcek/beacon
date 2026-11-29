@@ -7,8 +7,11 @@ answer is an event on that task. A systemd timer runs this every minute
 
   - the asker is mid-turn in an open chat: left alone until that turn ends (never two agents on one folder); an
     open, idle chat gets a few minutes, then a fork carries it on and his next prompt there is told so
-    (`tasks hook-prompt`). Other work (another project) or a big, cold session goes to a fresh run
-    (ai-brain claude-code-session-size, 2026-11-22). A short live `tasks wait` (10 min at most) still claims it;
+    (`tasks hook-prompt`). A chat that still shows the very question as a dialog with buttons (task 1990) can't
+    end its turn or read anything until he taps it there: a fork carries his web answer on at once, and a later tap
+    on that dialog is told the web answer won (`tasks hook-ask`). Other work (another project) or a big, cold
+    session goes to a fresh run (ai-brain claude-code-session-size, 2026-11-22). A short live `tasks wait` (10 min
+    at most) still claims it;
   - the task is the scoped task agent's (TASK_AGENT_ONLY): `task-agent reply` applies it (merge,
     drop, mine, or noted and handed back), as his Telegram reply would;
   - he picked what a non-blocking asker already went on with: taken, nothing to run;
@@ -43,6 +46,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 import uuid
 
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'hub'))
@@ -135,6 +139,89 @@ def session_open(sid):
     return False
 
 
+DIALOG_TOOL = 'AskUserQuestion'  # the chat's question dialog: its buttons are mirrored to a card (`tasks hook-ask`)
+TAIL = 4 * 1024 * 1024  # a waiting dialog is the last thing in its transcript; transcripts reach many MB
+
+
+def dialog_call(q):
+    """The dialog call a card was mirrored from (its source is `chat:<session>:<call id>:<n>`), else ''."""
+    parts = (q.get('source') or '').split(':')
+    return parts[2] if len(parts) == 4 and parts[0] == 'chat' else ''
+
+
+def open_dialogs(sid):
+    """Question dialogs the session's chat still shows: {call id: [its questions]} for every dialog call in its
+    transcript that has no result yet. {} when its log is not on this box."""
+    path, _ = session_log(sid)
+    if not path:
+        return {}
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - TAIL))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return {}
+    shown = {}
+    for raw in lines:
+        if DIALOG_TOOL not in raw and 'tool_result' not in raw and '"user"' not in raw:
+            continue
+        try:
+            entry = json.loads(raw)
+            content = (entry.get('message') or {}).get('content')
+        except (ValueError, AttributeError):
+            continue
+        if entry.get('isSidechain') or entry.get('isMeta'):  # a helper's log, or text the app adds mid-turn
+            continue
+        parts = content if isinstance(content, list) else []
+        if entry.get('type') == 'user' and not any(isinstance(x, dict) and x.get('type') == 'tool_result' for x in parts):
+            shown = {}  # a prompt of his came after: a dialog left without a result (killed, resumed) shows no more
+            continue
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            if part.get('type') == 'tool_use' and part.get('name') == DIALOG_TOOL and part.get('id'):
+                asks = (part.get('input') or {}).get('questions') or []
+                shown[part['id']] = [x.get('question') or '' for x in asks if isinstance(x, dict)]
+            elif part.get('type') == 'tool_result':
+                shown.pop(part.get('tool_use_id'), None)
+    return shown
+
+
+def in_dialog(q, shown):
+    """The call id of the open dialog (one of `shown`) that shows card q: mirrored from it, or a `tasks ask` card the
+    dialog repeats word for word (`tasks hook-ask` reuses that card). '' when none does."""
+    call = dialog_call(q)
+    if call:
+        return call if call in shown else ''
+    return next((c for c, asks in shown.items() if cli.norm(q.get('question')) in map(cli.norm, asks)), '')
+
+
+def dialog_cards(q, call, shown):
+    """The other cards of the same open dialog (it asks up to four questions at once), any status."""
+    try:
+        rows = cli.call('/api/questions?' + urllib.parse.urlencode(
+            {'status': 'all', 'session': q['session_id'], 'limit': 200}), auth=False).get('questions') or []
+    except SystemExit:
+        return None
+    return [x for x in rows if x['id'] != q['id'] and in_dialog(x, {call: shown[call]}) == call]
+
+
+def dialog_waits(q):
+    """Why his answer can go on now although its chat is mid-turn: (call id, the dialog's other answers nobody took
+    yet). The chat shows this very question as a dialog, so its turn can't end and nothing reaches it until he taps
+    there (task 1990: ?410 sat answered for hours). None while it can't be told, or while another question of the
+    same dialog is still open: one fork carries the whole dialog on, never one fork per question."""
+    shown = open_dialogs(q.get('session_id'))
+    call = in_dialog(q, shown)
+    if not call:
+        return None
+    rest = dialog_cards(q, call, shown)
+    if rest is None or any(x['status'] == 'open' for x in rest):
+        return None
+    return call, [x for x in rest if x['status'] == 'answered' and not x.get('applied_at')]
+
+
 # A task he carries out step by step (task 1891): each "Done" brings his next steps, until its Done-test.
 STEPS_LEFT = ("A task with 👤 steps still left for him: ask his next 1-3 as a card "
               "(`tasks ask --task ID -o Done --step …`) and end ❓.")
@@ -150,12 +237,21 @@ def ending_prompt(q):
             f"at most 3 short lines more, the last one the next step.\n\n{ctx}")
 
 
-def answer_prompt(q):
-    """What the asking session reads when it is resumed with his answer to its own question (task 1884)."""
+def answer_prompt(q, rest=None):
+    """What the asking session reads when it is resumed with his answer to its own question (task 1884). `rest`:
+    None, or the other answers of the question dialog its chat still shows (task 1990), [] when q was its only one."""
     parts = [f"{settings.OWNER_NAME} answered your question ?{q['id']} on http://beacon/decisions: „{q['question']}“ "
              f"-> „{q['answer']}“."]
     if q.get('answer_note'):
         parts.append(f"His note: {q['answer_note']}")
+    for x in rest or []:
+        parts.append(f"In the same dialog he also answered ?{x['id']} „{x['question']}“ -> „{x['answer']}“."
+                     + (f" His note: {x['answer_note']}" if x.get('answer_note') else ''))
+    if rest is not None:
+        parts.append("You asked it as a dialog with buttons and the chat still shows that dialog: he answered on the "
+                     "page instead, so the dialog has no result in your history. Treat the answer above as its result. "
+                     "You are a copy of that chat carrying it on; the chat itself is told the web answer won if he "
+                     "taps the old dialog later.")
     if cli.switch_line(q):
         parts.append(f"You already went on with {q['default_answer']!r}; he picked {q['answer']!r}: switch it now, "
                      f"yourself (nobody else will).")
@@ -371,10 +467,7 @@ def run(qid):
     if not claim(q):
         print(f'?{qid}: taken meanwhile, nothing to run')
         return 0
-    mark = taken_file(qid)  # a kill (reboot, OOM, the unit's time limit) skips the except below: reap() tells him
-    os.makedirs(os.path.dirname(mark), exist_ok=True)
-    with open(mark, 'w') as f:
-        json.dump({'pid': os.getpid(), 'answer': q.get('answer') or '', 'at': time.time()}, f)
+    mark = mark_taken(q)  # a kill (reboot, OOM, the unit's time limit) skips the except below: reap() tells him
     try:
         return carry_out(q)
     except BaseException as e:  # noqa: BLE001
@@ -386,6 +479,15 @@ def run(qid):
             os.remove(mark)
         except OSError:
             pass
+
+
+def mark_taken(q):
+    """This process holds q's answer: reap() gives it back once, then alarms, if the process dies with it."""
+    mark = taken_file(q['id'])
+    os.makedirs(os.path.dirname(mark), exist_ok=True)
+    with open(mark, 'w') as f:
+        json.dump({'pid': os.getpid(), 'answer': q.get('answer') or '', 'at': time.time()}, f)
+    return mark
 
 
 def taken_file(qid):
@@ -446,10 +548,16 @@ def resume(q):
                 f"cold would cost more than a fresh start")
     if not cwd or not os.path.isdir(cwd):  # its worktree went (merged and removed): --resume can't find it there
         return "the session that asked worked in a folder that is gone (merged and removed)"
-    text = ending_prompt(q) if q.get('kind') == ENDING else answer_prompt(q)
+    still_open = session_open(q['session_id'])
+    dialog = dialog_waits(q) if still_open and q.get('kind') != ENDING else None
+    # one copy carries the whole dialog on: its other answers are taken here, so no second copy starts for them
+    rest = [x for x in dialog[1] if claim(x)] if dialog else None
+    for x in rest or []:  # a killed run gives them back like its own answer (reap)
+        mark_taken(x)
+    text = ending_prompt(q) if q.get('kind') == ENDING else answer_prompt(q, rest)
     cmd = [CLAUDE, '-p', text, '--resume', sid, *agentrun.flags('answer')]
     run_sid = sid
-    if session_open(q['session_id']):
+    if still_open:
         run_sid = str(uuid.uuid4())  # named up front, so the task page can follow the copy while it works
         cmd += ['--fork-session', '--session-id', run_sid]  # still open in the app: a copy, never two writers on one log
     link_run(q.get('task_id'), run_sid)
@@ -460,12 +568,18 @@ def resume(q):
     try:
         r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT)
         if r.returncode and not (r.stdout or '').strip():
+            for x in rest or []:  # the fresh run that follows knows only q: these go back for a run of their own
+                with contextlib.suppress(SystemExit):
+                    cli.call(f"/api/questions/{x['id']}/release", {'by': ME})
             return f"resuming it failed (exit {r.returncode}: {(r.stderr or '').strip()[:200]})"
         out = (r.stdout or '').strip() or '(it ended with no reply text)'  # exit 0, no text: it was told it may
     except subprocess.TimeoutExpired:
         out = f'⚠️ still not done after {RUN_TIMEOUT // 60} min, stopped'
     finally:
         agentrun.ended(view)
+        for x in rest or []:
+            with contextlib.suppress(OSError):
+                os.remove(taken_file(x['id']))
     if q.get('task_id'):
         try:
             what = 'tap' if q.get('kind') == ENDING else f"answer ?{q['id']}"
@@ -698,6 +812,8 @@ def asker_takes(q, task, now, dry):
             watchdog(q, now)
         return True
     term = hc_askers().get(q.get('session_id') or '')
+    if term and dialog_waits(q) is not None:
+        return False  # its terminal shows this question's dialog: typing can't land there, a fork carries it on
     if term:
         return hc_deliver(q, term, now, dry)
     return not dry and was_agent(q) and reopen(q, task)
@@ -757,9 +873,13 @@ def tick(dry=False):
             if live is None:
                 live = live_sessions()
             state = live.get(q['session_id'])
-            if state == 'working':
-                continue  # mid-turn: a fork now would be a second agent in its folder; it goes once the turn ends
-            if state and q.get('kind') != ENDING and now - q['answered_at'] < LIVE_GRACE:
+            # mid-turn: a fork now would be a second agent in its folder; it goes once the turn ends. Not a chat
+            # held by this very question's dialog: that turn ends only when he taps there, so the fork goes now.
+            # (asked of any live state: a dialog left alone for 10 minutes reads as waiting, and would get LIVE_GRACE)
+            stuck = bool(state) and q.get('kind') != ENDING and dialog_waits(q) is not None
+            if state == 'working' and not stuck:
+                continue
+            if state and not stuck and q.get('kind') != ENDING and now - q['answered_at'] < LIVE_GRACE:
                 continue  # its chat is open: his next prompt there takes it (`tasks hook-prompt`)
         if agents(task, scope):  # the scoped task agent's own task: applied its way, as a Telegram reply
             if dry:

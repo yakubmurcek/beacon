@@ -644,6 +644,14 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
   AskUserQuestion he answered in a chat is logged by a PostToolUse hook (`tasks hook-ask`).
+  While its dialog shows, the same buttons are a card (PreToolUse). An answer he gives on that card instead
+  (task 1990) can't reach the chat: a dialog holds its turn until he taps it there. answer-dispatcher reads the
+  chat's transcript, sees the dialog still has no result and forks the chat with his answer at once (one fork for
+  all questions of the dialog, once none is open), instead of waiting for a turn that can't end; a Claude Code in a
+  herdr-core terminal is forked the same way while the dialog holds its terminal. Chats on another machine are not
+  covered (their transcript is not on the dispatcher's box). A later tap on the
+  old dialog is told by the PostToolUse hook that the web answer won and a copy carries it on; a tap before any fork
+  started takes the answer for the chat itself, so no fork starts.
   The same hook files a question shown in the desktop app's next-step box (`mcp__ccd_turn__wrap_up`: buttons =
   options, the first = default, tied to the session's task); his next prompt answers it when it equals a button, else the
   session is told it is still open (`tasks hook-prompt`).
