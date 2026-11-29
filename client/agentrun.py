@@ -5,8 +5,10 @@ Four launchers start Claude Code on his behalf: task-agent (a task handed to it,
 jailed run in one of his repos, the check after it), answer-dispatcher (his answer on Decisions resumes or starts
 a run) and beacon-agent (the live chat in a herdr-core terminal). Until 2026-11-25 each wrote its own `claude`
 flags, and they drifted: a brief that pointed at deleted skills, jailed runs that never saw his core rules,
-answer runs with no spending cap. Here is the one table of what each trigger gets, and the one builder every
-launcher takes its flags from (tests/test_agentrun.py proves each launcher does).
+answer runs with no spending cap. Here is the one table of what each trigger gets and the one way an agent
+starts: `start` builds the whole `claude` command from that table, records the run (how it started, for which
+task) and hands the command to the launcher's own runner (a jail, a timeout, a terminal). No launcher writes a
+`claude` agent command itself (tests/test_agentrun.py proves it).
 
 Merging is never an agent's own call: `merge_gate` passes a PR only when its checks are green and a fresh
 reviewer, a separate model run that sees only the diff and the task's done-test, says it holds (his studio rule,
@@ -28,7 +30,8 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Any, cast
+from collections.abc import Callable
+from typing import Any, TypedDict, Unpack, cast
 
 J = dict[str, Any]  # one task or one check as JSON gives it
 
@@ -53,7 +56,7 @@ POLICY: dict[str, J] = {
     # answer runs keep bypass for now: the auto classifier refuses an agent's push to main (2026-11-24), which
     # answer runs in his notes repos need; moving them to auto waits for a trial of one answer flow under it.
     'answer': {'mode': 'bypassPermissions', 'settings': 'user', 'budget': USD, 'turns': 80},
-    'live': {'mode': 'bypassPermissions', 'settings': 'user'},
+    'live': {'mode': 'bypassPermissions', 'settings': 'user', 'printed': False},  # a chat in a terminal, not `-p`
     'review': {'mode': 'default', 'settings': 'none', 'budget': 2.0, 'model': 'sonnet', 'tools': '', 'chrome': False},
 }
 
@@ -86,11 +89,14 @@ def model_for(wanted: str | None) -> str:
     return 'opus' if 'fable' in m.lower() else m
 
 
-def flags(trigger: str, printed: bool = True, effort: str | None = None, model: str | None = None) -> list[str]:
+def flags(trigger: str, printed: bool | None = None, effort: str | None = None,
+          model: str | None = None) -> list[str]:
     """The `claude` flags the policy gives this trigger (permission mode, settings, model, effort, rules, caps).
-    `printed`: the run is `claude -p` (a live chat is not, and takes no budget). `effort` / `model`: a repo conf's
-    own pin, else the trigger's model, else EFFORT / MODEL."""
+    `printed`: the run is `claude -p` (a live chat is not, and takes no budget); the policy's own word when not
+    given. `effort` / `model`: a repo conf's own pin, else the trigger's model, else EFFORT / MODEL."""
     p = POLICY[trigger]
+    if printed is None:
+        printed = bool(p.get('printed', True))
     out: list[str] = ['--permission-mode', p['mode'], '--model', model_for(model or p.get('model')),
                       '--effort', effort or EFFORT, '--disallowedTools', ','.join(NO_SENDING)]
     if p['settings'] != 'user':
@@ -106,6 +112,109 @@ def flags(trigger: str, printed: bool = True, effort: str | None = None, model: 
     if printed and p.get('turns'):
         out += ['--max-turns', str(p['turns'])]
     return out
+
+
+# ------------------------------------------------------------------ the one start
+
+STATE_DIR = os.environ.get('BEACON_AGENTS_DIR', '/var/lib/beacon-agents')
+RUNS_KEPT = 30 * 86400  # a run's record outlives the run by this long
+
+
+# The flags only the policy sets. `--tools` and `--settings` stay a repo conf's to narrow (its own tool list, its
+# guard hooks), unless the policy names them for that trigger; a conf's pinned model comes in as `How.model`.
+OWNED = frozenset(('--permission-mode', '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
+                   '--model',
+                   '--max-budget-usd', '--max-turns', '--append-system-prompt', '--system-prompt', '--effort',
+                   '--setting-sources', '--disallowedTools', '--disallowed-tools', '--allowedTools',
+                   '--allowed-tools'))
+
+
+class How(TypedDict, total=False):
+    """What a launcher says about one run; everything else is the policy's."""
+    sid: str | None  # the run's own session id
+    resume: str | None  # the session it carries on; with another `sid` the run is a copy (a fork)
+    prompt: str | None  # left out when it comes on stdin, or the run is a live chat
+    name: str | None  # the session's name in --resume and the usage page
+    effort: str | None  # a repo conf's own pin
+    model: str | None  # a repo conf's own pin (never Fable: model_for)
+    extra: list[str]  # what only this launcher knows (its output schema, its MCP config, a repo's tool list)
+
+
+def command(claude: str, trigger: str, **how: Unpack[How]) -> list[str]:
+    """The whole `claude` command of one agent run, from the policy and what the launcher says (`How`). A forked
+    run is never a second writer on the log of the session it resumes. The policy's own flags can't be set in
+    `extra`."""
+    prompt, sid, resume, name = how.get('prompt'), how.get('sid'), how.get('resume'), how.get('name')
+    extra = how.get('extra') or []
+    p = POLICY[trigger]
+    taken = sorted(set(extra) & OWNED)
+    if taken:
+        raise ValueError(f"agentrun: {', '.join(taken)} is the policy's to set, not a launcher's")
+    cmd = [claude]
+    if p.get('printed', True):
+        cmd += ['-p'] if prompt is None else ['-p', prompt]
+    if resume:
+        cmd += ['--resume', resume]
+        if sid and sid != resume:
+            cmd += ['--fork-session', '--session-id', sid]
+    elif sid:
+        cmd += ['--session-id', sid]
+    cmd += flags(trigger, effort=how.get('effort'), model=how.get('model'))
+    if name:
+        cmd += ['--name', name[:60]]
+    return cmd + list(extra)
+
+
+def run_file(sid: str) -> str:
+    # the folder is read at each call: a test's own BEACON_AGENTS_DIR holds for a launcher loaded before it was set
+    return os.path.join(os.environ.get('BEACON_AGENTS_DIR') or STATE_DIR, 'runs',
+                        re.sub(r'[^A-Za-z0-9-]', '', sid) + '.json')
+
+
+def record(sid: str, **fields: Any) -> None:
+    """The run's record on this box (how it started, its task, when), merged into what is there: the collector
+    reads it, so Beacon shows every agent with its trigger. Never in a run's way."""
+    path = run_file(sid)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        old: J = {}
+        with contextlib.suppress(OSError, ValueError), open(path, encoding='utf-8') as f:
+            got: Any = json.load(f)
+            old = cast(J, got) if isinstance(got, dict) else {}
+        with open(path + '.new', 'w', encoding='utf-8') as f:
+            json.dump({**old, 'sid': sid, **fields}, f)
+        os.replace(path + '.new', path)
+        for other in glob.glob(os.path.join(os.path.dirname(path), '*.json')):
+            with contextlib.suppress(OSError):  # by its last start or end; a chat open longer has long lost its launcher
+                if time.time() - os.path.getmtime(other) > RUNS_KEPT:
+                    os.remove(other)
+    except OSError:
+        pass
+
+
+def labels(trigger: str, task: int | str | None) -> list[str]:
+    """What a run's Herdr terminal says about it: how it started and for which task."""
+    return ['--label', f'beacon.trigger={trigger}', '--label', f'beacon.task={task or ""}']
+
+
+def start(trigger: str, run: Callable[[list[str]], Any], *, claude: str, title: str, task: int | str | None = None,
+          home: str | None = None, **how: Unpack[How]) -> Any:
+    """The one way a Beacon agent starts, whatever asked for it (a task handed over, a move he tapped, his answer
+    on a card, a jailed repo run and its check, a live chat): the policy's command (`command`, with `how`), the
+    run's record, its Herdr tab when it has no terminal of its own, then `run(cmd)`, the launcher's own runner,
+    whose result (or error) passes through. `home`: the Claude config dir the run's transcript lands in."""
+    sid = how.get('sid')
+    if not sid:
+        raise ValueError('agentrun: a run starts under a session id of its own')
+    cmd = command(claude, trigger, **how)
+    headless = bool(POLICY[trigger].get('printed', True))
+    record(sid, trigger=trigger, task=task, title=title[:120], started=time.time(), ended=None, pid=os.getpid())
+    view = show(sid, title, trigger, task, home) if headless and home else ''
+    try:
+        return run(cmd)
+    finally:
+        ended(view)
+        record(sid, ended=time.time())
 
 
 # ------------------------------------------------------------------ the merge gate
@@ -164,9 +273,9 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple
               "secret or personal data that should not be in the repo. List each real problem as one finding.")
     env = {k: v for k, v in env.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
-        r = subprocess.run([claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA,
-                            '--name', f"Review: {task.get('title') or pr}"[:60]], input=prompt, env=env,
-                           capture_output=True, text=True, timeout=300, check=False)  # the gate fits the dispatcher's 600 s
+        r = subprocess.run(command(claude, 'review', name=f"Review: {task.get('title') or pr}",
+                                   extra=['--output-format', 'json', '--json-schema', REVIEW_SCHEMA]), input=prompt,
+                           env=env, capture_output=True, text=True, timeout=300, check=False)  # fits the dispatcher's 600 s
         out: J = json.loads(r.stdout or '{}')
         verdict: J = out.get('structured_output') or json.loads(out.get('result') or '{}')
     except (ValueError, OSError, subprocess.SubprocessError, TypeError) as e:
@@ -198,7 +307,7 @@ SPACE = 'beacon-agents'  # the Herdr space of every Beacon agent (client/beacon-
 WATCH_MAX = 6 * 3600  # a tab never outlives this
 LINGER = 10 * 60  # an ended run's tab stays this long, so its last lines can be read
 # A new Herdr space takes its name from its first terminal's folder: a viewer that opens it names it right.
-VIEW_DIR = os.path.join(os.environ.get('BEACON_AGENTS_DIR', '/var/lib/beacon-agents'), 'Beacon agents')
+VIEW_DIR = os.path.join(STATE_DIR, 'Beacon agents')
 
 
 def view_name(sid: str) -> str:
@@ -224,7 +333,7 @@ def show(sid: str, title: str, trigger: str, task: int | str | None, home: str) 
         return ''
     cmd = [HC, 'run', '--bg', '--json', '--rm', '--name', name, '--cwd', VIEW_DIR, '--no-parent', '--outlive-parent',
            '--label', f'herdr.space={SPACE}', '--label', f'herdr.tab={SPACE}-{name}',
-           '--label', f'beacon.trigger={trigger}', '--label', f'beacon.task={task or ""}',
+           *labels(trigger, task),
            '--', sys.executable, os.path.realpath(__file__), 'watch', sid, home, str(os.getpid()),
            f"{title} · {trigger}" + (f' · task {task}' if task else ''), f'{time.time() - 5:.0f}', marker(name)]
     try:

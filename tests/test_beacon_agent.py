@@ -382,9 +382,22 @@ class RunTest(unittest.TestCase):
         with mock.patch.object(agent.subprocess, 'run', return_value=done()), \
                 mock.patch.object(agent, 'get_ready', return_value=True), \
                 mock.patch.object(agent, 'has_session', side_effect=[True, False]), \
-                mock.patch.object(agent.time, 'sleep'):
+                mock.patch.object(agent.time, 'sleep'), mock.patch.object(agent, 'hc', return_value=done()) as hc:
             self.assertEqual(agent.run(sid), 0)
         self.assertIsNone(agent.read(sid, 'live.json'))
+        # through the one start (task 2043): the policy's command in its terminal, labelled like every agent, recorded
+        argv = next(c.args for c in hc.call_args_list if c.args[0] == 'run')
+        self.assertIn('beacon.trigger=live', argv)
+        self.assertIn('beacon.task=3', argv)
+        cmd = argv[argv.index(agent.CLAUDE):]
+        self.assertEqual(cmd[1:3], ('--resume', sid))
+        self.assertEqual(cmd[cmd.index('--permission-mode') + 1], agent.agentrun.POLICY['live']['mode'])
+        self.assertNotIn('-p', cmd)
+        self.assertEqual(cmd[cmd.index('--remote-control') + 1], 'X')
+        with open(agent.agentrun.run_file(sid)) as f:
+            rec = json.load(f)
+        self.assertEqual((rec['trigger'], rec['task']), ('live', 3))
+        self.assertIsNotNone(rec['ended'])
 
     def test_an_unknown_agent_is_refused(self):
         with self.assertRaises(SystemExit):

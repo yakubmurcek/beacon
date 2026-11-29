@@ -555,18 +555,19 @@ def resume(q):
     for x in rest or []:  # a killed run gives them back like its own answer (reap)
         mark_taken(x)
     text = ending_prompt(q) if q.get('kind') == ENDING else answer_prompt(q, rest)
-    cmd = [CLAUDE, '-p', text, '--resume', sid, *agentrun.flags('answer')]
     run_sid = sid
     if still_open:
-        run_sid = str(uuid.uuid4())  # named up front, so the task page can follow the copy while it works
-        cmd += ['--fork-session', '--session-id', run_sid]  # still open in the app: a copy, never two writers on one log
+        # still open in the app: a copy, never two writers on one log; named up front, so the task page can follow
+        # the copy while it works
+        run_sid = str(uuid.uuid4())
     link_run(q.get('task_id'), run_sid)
-    view = agentrun.show(run_sid, f"Answer: {q.get('question') or ''}"[:60], 'answer', q.get('task_id'),
-                         CLAUDE_HOME)  # his Herdr app follows it (task 2043)
     # BEACON_QID: an old habit of `tasks wait N` in its history sees the answer as its own to carry out, not "done elsewhere"
     env = dict(os.environ, IS_SANDBOX='1', BEACON_ENDINGS='1', BEACON_QID=str(q['id']))
     try:
-        r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT)
+        r = agentrun.start('answer', lambda cmd: subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True,
+                                                                timeout=RUN_TIMEOUT),
+                           claude=CLAUDE, sid=run_sid, resume=sid, prompt=text,
+                           title=f"Answer: {q.get('question') or ''}", task=q.get('task_id'), home=CLAUDE_HOME)
         if r.returncode and not (r.stdout or '').strip():
             for x in rest or []:  # the fresh run that follows knows only q: these go back for a run of their own
                 with contextlib.suppress(SystemExit):
@@ -576,7 +577,6 @@ def resume(q):
     except subprocess.TimeoutExpired:
         out = f'⚠️ still not done after {RUN_TIMEOUT // 60} min, stopped'
     finally:
-        agentrun.ended(view)
         for x in rest or []:
             with contextlib.suppress(OSError):
                 os.remove(taken_file(x['id']))
@@ -634,19 +634,16 @@ def carry_out(q):
         return 0
     sid = str(uuid.uuid4())
     link_run((task or {}).get('id'), sid)
-    view = agentrun.show(sid, ((task or {}).get('title') or f"Answer: {q.get('question') or ''}")[:60], 'answer',
-                         (task or {}).get('id'), CLAUDE_HOME)  # his Herdr app follows it (task 2043)
     env = dict(os.environ, IS_SANDBOX='1', BEACON_ENDINGS='1')  # its result is a card in the feed too
+    name = (task or {}).get('title') or f"Answer: {q.get('question') or ''}"
     try:
-        name = (task or {}).get('title') or f"Answer: {q.get('question') or ''}"
-        r = subprocess.run([CLAUDE, '-p', prompt(q, task), '--session-id', sid, *agentrun.flags('answer'),
-                            '--name', name[:60]],
-                           cwd=cwd, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT)
+        r = agentrun.start('answer', lambda cmd: subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True,
+                                                                timeout=RUN_TIMEOUT),
+                           claude=CLAUDE, sid=sid, prompt=prompt(q, task), name=name, title=name,
+                           task=(task or {}).get('id'), home=CLAUDE_HOME)
         out = (r.stdout or '').strip() or f'⚠️ no reply (exit {r.returncode}): {(r.stderr or "").strip()[:300]}'
     except subprocess.TimeoutExpired:
         out = f'⚠️ still not done after {RUN_TIMEOUT // 60} min, stopped'
-    finally:
-        agentrun.ended(view)
     if task:
         try:
             note(task['id'], f"🤖 Resumed after his answer ?{qid} („{q['answer'][:80]}“):\n{out[:3000]}")

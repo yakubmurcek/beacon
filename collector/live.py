@@ -534,6 +534,47 @@ def after_turn(state, reg, helpers_busy, procs):
     return None
 
 
+# Where the hub's launchers (client/agentrun.py) record each agent they start: <dir>/runs/<session id>.json.
+AGENT_RUNS = os.path.join(os.environ.get('BEACON_AGENTS_DIR', '/var/lib/beacon-agents'), 'runs')
+STARTED_BY = ('task', 'move', 'repo', 'check', 'answer', 'live')
+
+
+def run_record(sid, runs=None):
+    """The record of the run Beacon started this session in ({} when he, or anything else, started it), with only
+    a trigger the policy knows."""
+    try:
+        with open(os.path.join(runs or AGENT_RUNS, re.sub(r'[^A-Za-z0-9-]', '', sid) + '.json'), encoding='utf-8') as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) and rec.get('trigger') in STARTED_BY else {}
+
+
+def started(sid, runs=None):
+    """What a live session says about its start: how (the trigger) and for which task."""
+    rec = run_record(sid, runs)
+    task = rec.get('task')
+    return {'started_by': rec.get('trigger'), 'started_task': str(task) if isinstance(task, int) else None}
+
+
+def beacon_runs(now, procs, seen, runs=None):
+    """Runs Beacon started whose transcript no scan above finds (a jailed repo run and its check keep a Claude
+    config dir of their own): one working session each, while the launcher that waits on it lives."""
+    pids = {p['pid'] for p in procs}
+    out = []
+    for path in glob.glob(os.path.join(runs or AGENT_RUNS, '*.json')):
+        sid = os.path.splitext(os.path.basename(path))[0]
+        rec = run_record(sid, runs)
+        if not rec or sid in seen or rec.get('ended') or rec.get('pid') not in pids:
+            continue
+        began = rec.get('started')
+        began = float(began) if isinstance(began, (int, float)) else now
+        out.append({'agent': 'Claude Code', 'id': sid, 'title': short(str(rec.get('title') or '')) or None,
+                    'project': None, 'branch': None, 'model': None, 'state': 'working', 'last': round(began),
+                    'doing': None, 'prompt': None, 'helpers': 0, **started(sid, runs)})
+    return out
+
+
 def claude_live(now, roots, procs, jobs=None, registry=None):
     jobs = jobs or {}
     registry = registry or {}
@@ -630,7 +671,7 @@ def claude_live(now, roots, procs, jobs=None, registry=None):
         out.append({'agent': 'Claude Code', 'id': sid, 'title': short(title),
                     'project': project_of(r['cwd'] or reg.get('cwd')), 'branch': r['branch'], 'model': r['model'],
                     'state': state, 'last': round(last), 'doing': doing, 'prompt': r['prompt'],
-                    'helpers': helpers, 'steps': r.get('steps') or []})
+                    'helpers': helpers, 'steps': r.get('steps') or [], **started(sid)})
     for p, cwd in unmatched:
         if not cwd:
             # Windows gives no cwd: nothing would say what this process is.
@@ -947,5 +988,6 @@ def snapshot(now=None):
             sessions.extend(fn())
         except Exception as e:  # one broken source must not blank the others
             log.warning('%s: %s: %s', name, type(e).__name__, e)
+    sessions.extend(beacon_runs(now, procs, {s['id'] for s in sessions}))
     sessions.sort(key=lambda s: (RANK[s['state']], -s['last']))
     return {'scanned_at': round(now), 'sessions': sessions}

@@ -582,7 +582,7 @@ Loose ends, every run, quietly (a task note, no Telegram):
   whose preflight just failed (its machine off) steps aside for `TASK_AGENT_PREFLIGHT_WAIT` (15 min) so the queue goes
   on; answer-dispatcher treats every task the agent picked up as its own (`task-agent reply`); the default prompt says
   his commit-to-main and self-merge rules don't apply to an unattended run.
-- **Nothing sent in his name** (2026-11-28): every run `agentrun.flags` starts gets `--disallowedTools` with
+- **Nothing sent in his name** (2026-11-28): every run `agentrun.start` starts gets `--disallowedTools` with
   `agentrun.NO_SENDING` (Gmail send/reply/forward, Calendar invites, mail CLIs, `gh issue comment/create`); drafts stay.
 - **Parallel workers** (2026-11-28): `TASK_AGENT_SHARD=i/n` makes an instance worker i of n (own state folder and
   unit); a task goes to worker `id % n`, a `TASK_AGENT_SERIAL` product (one Studio PC) always to worker 0, and only
@@ -919,6 +919,35 @@ machine alarms call it in process, and a tapped Outreach move's task closing pos
 lead card. The channel is Web Push to the home-screen app (`hub/webpush.py`, `web/sw.js`; needs `cryptography` and
 `VAPID_PRIVATE_KEY`; the page must be opened on the `hub.https` name), with the old Telegram sender as the fallback
 until a phone has subscribed.
+
+## One start for every agent (task 2043)
+
+Three programs start Claude Code for him: [client/task-agent](client/task-agent) (a task handed over, a next move he
+tapped, a jailed run in one of his repos and the check after it), [client/answer-dispatcher](client/answer-dispatcher)
+(his answer on a card: the asking session resumed, a copy of it, or a fresh run) and
+[client/beacon-agent](client/beacon-agent) (a live chat). They grew one at a time and drifted, so all of them now start
+an agent through one function, `agentrun.start(trigger, run, …)` in [client/agentrun.py](client/agentrun.py):
+
+- **One policy table** (`POLICY`): per trigger (`task`, `move`, `repo`, `check`, `answer`, `live`, and the merge
+  gate's `review`) the permission mode, whose settings load, the rules appended, the cap in $ and turns, the effort.
+  `command` builds the whole `claude` command from it; a launcher adds only what it alone knows (its output schema,
+  its MCP config, a repo conf's tool list) and gets an error when it tries to set a flag the policy owns.
+- **One record per run**: `<BEACON_AGENTS_DIR>/runs/<session id>.json` (trigger, task, title, started, ended, the
+  launcher's pid). The collector reads it, so every session Beacon started carries `started_by` and `started_task`
+  on `/api/live`; a jailed run or its check, whose transcript sits in a config dir of its own, is listed from the
+  record alone while its launcher lives. The Labs source `agents_started` lists them all in one answer ("which
+  agents did Beacon start?"): how each started, its task, machine and state.
+- **One window**: a run with no terminal of its own gets a tab in the Herdr space "Beacon agents" that follows its
+  transcript; a live chat is its own tab there. Both carry the labels `beacon.trigger` and `beacon.task`.
+- **The launcher keeps the running**: its jail, timeout, usage-brake holds and terminal are the `run(cmd)` it hands in;
+  systemd stays the supervisor (/machines and /ai see every run as before).
+- **Merging is never an agent's call**: `agentrun.merge_gate` (green checks, then a fresh reviewer that sees only the
+  diff and the task) stands before every merge task-agent makes.
+- `tests/test_agentrun.py` fails when a launcher writes a `claude` agent command itself, sets a policy flag, or a
+  trigger of the table is started by no launcher. The plain model one-shots (routing, titles, Labs) are not agents
+  and stay as they are: nothing loaded, no tools.
+- Still on `bypassPermissions`: `answer` and `live` (the auto classifier refuses the push to `main` his notes repos
+  need); the table says so next to them.
 
 ## Live agents: answers land in the chat that asked (task 1996)
 
