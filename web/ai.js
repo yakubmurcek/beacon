@@ -10,7 +10,7 @@ let last = null;
 let showAll = false;
 
 const money = (v) => (v >= 100 ? `$${Math.round(v)}` : v >= 10 ? `$${v.toFixed(0)}` : v >= 0.995 ? `$${v.toFixed(2)}` : v > 0 ? `${Math.max(1, Math.round(v * 100))}¢` : '$0');
-const plural = (k, one, many) => `${k.toLocaleString('en')} ${k === 1 ? one : many || one + 's'}`;
+const plural = (k, one, many) => `${Number(k).toLocaleString('en')} ${k === 1 ? one : many || one + 's'}`;
 const WEEKDAY = (d) => new Date(d + 'T12:00:00').toLocaleDateString(window.hubLocale || 'en', { weekday: 'short' });
 
 // One color per model family, the same on every mark.
@@ -172,5 +172,5 @@ async function load() {
 
 // paint the last snapshot at once; an old one that no longer fits the page just waits for the fresh data
 try { const kept = snap.get('ai'); if (kept) show(kept); } catch { painted = ''; }
-load();
-setInterval(() => { if (!document.hidden) load(); }, 120000);
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, 120000);

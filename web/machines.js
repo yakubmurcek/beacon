@@ -274,7 +274,7 @@ function askAll() {
     for (const sp of map.spots.values()) if (!sp.isHub && sp.g.classList.contains('up')) setTimeout(() => blip(sp), 250 + sp.len * 1.4);
   }
   map.pulse.classList.add('busy');
-  load().finally(() => setTimeout(() => map && map.pulse.classList.remove('busy'), 400));
+  void load().finally(() => setTimeout(() => map && map.pulse.classList.remove('busy'), 400));
 }
 
 function select(name) {
@@ -378,8 +378,10 @@ const isBad = (j) => BAD_JOB.has(j.status);
 const jobKey = (name) => name.replace(/^com\.(yakub|lightdrop)\./, '').replace(/@.*/, '').replace(/^claude remote control\b.*/i, 'claude-remote-control')
   .toLowerCase().replace(/[\s_.]+/g, '-');
 function folder(name) {  // claude-remote-control@beacon -> beacon; "Claude remote control snow" -> snow
-  const at = name.match(/@(.+)$/) || name.match(/^claude remote control\s+(.+)$/i);
-  return at ? at[1] : null;
+  const i = name.indexOf('@');
+  if (i >= 0 && i < name.length - 1) return name.slice(i + 1);
+  const rc = name.match(/^claude remote control\s+(\S.*)$/i);
+  return rc ? rc[1] : null;
 }
 const upper = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 function title(j) {
@@ -387,7 +389,7 @@ function title(j) {
   if (!d || COMMAND.test(d) || SCHEDULE.test(d)) {
     return upper(j.name.replace(/^com\.(yakub|lightdrop|google|adobe)\./, '').replace(/@.*/, '').replace(/[-_.]+/g, ' ').trim());
   }
-  const lead = d.match(/^([^:]{2,40}):\s+(.+)$/);  // "tasks-sweep: close open tasks…": the unit's own name says nothing
+  const lead = d.match(/^([^:]{2,40}):\s+(\S.*)$/);  // "tasks-sweep: close open tasks…": the unit's own name says nothing
   if (lead && jobKey(lead[1]) === jobKey(j.name)) return upper(lead[2]);
   return d;
 }
@@ -549,7 +551,7 @@ async function startLogin(box) {
   try {
     await api(`/api/logins/${encodeURIComponent(box)}/start`, {});
   } catch (e) { showError(e); }
-  pollLogins();
+  void pollLogins();
 }
 
 async function sendCode(box) {
@@ -557,7 +559,7 @@ async function sendCode(box) {
     await api(`/api/logins/${encodeURIComponent(box)}/code`, { code: codes[box] || '' });
     delete codes[box];
   } catch (e) { showError(e); }
-  pollLogins();
+  void pollLogins();
 }
 
 async function pollLogins() {
@@ -584,7 +586,7 @@ function flowBlock(b) {
   return h('ol', { class: 'login-steps' },
     h('li', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, 'Open the sign-in page ↗')),
     h('li', {}, 'Approve, then copy the code it shows'),
-    h('li', {}, h('form', { class: 'login-form', onsubmit: (e) => { e.preventDefault(); sendCode(b.machine); } },
+    h('li', {}, h('form', { class: 'login-form', onsubmit: (e) => { e.preventDefault(); void sendCode(b.machine); } },
       input, h('button', { type: 'submit', class: 'primary' }, 'Sign in'))));
 }
 
@@ -603,7 +605,7 @@ function openLogin(box) {  // a notice's link (#/login/<box>): straight to that 
   const b = (logins?.boxes || []).find((x) => x.machine === box);
   if (!b || autoLogin === box || FLOW_ON.has(b.flow?.state)) return;
   autoLogin = box;
-  startLogin(box);
+  void startLogin(box);
 }
 
 function showLogins(view) {  // on top of the overview, above the map: a sign-in is the one thing here he acts on
@@ -641,7 +643,7 @@ function jobsView(list) {
   const pairs = list.flatMap((m) => (m.jobs || []).map((j) => ({ j, m: m.machine })));
   if (!pairs.length) return h('p', { class: 'muted empty' }, 'No machine reported any jobs yet.');
   const own = merge(pairs.filter((p) => p.j.own));
-  const count = (f) => own.filter(f).length;
+  const count = (f) => own.filter((it) => f(it)).length;
   const tiles = [['bad', count((it) => BAD_JOB.has(it.status)), 'need a look'], ['run', count((it) => it.status === 'running'), 'running now'],
     ['ok', count((it) => !BAD_JOB.has(it.status) && it.status !== 'running'), 'fine, waiting'],
     ['quiet', merge(pairs.filter((p) => !p.j.own)).length, 'built into the system']]
@@ -764,9 +766,9 @@ async function load() {
 
 if (data) data.fetchedAt = data.fetchedAt || Date.now() / 1000;
 render();  // last data first, no blank page
-load();
-setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
 window.addEventListener('hashchange', () => render(true));
 let resizeTimer, lastWidth = innerWidth;  // phones fire resize on scroll (the address bar): redraw only on a new width
 window.addEventListener('resize', () => {

@@ -28,7 +28,13 @@ export function sessName(x) {
   const q = (x.first_prompt || '').replace(/^\[(scheduled|mid-run)\] /, '').replace(/[`*_#>]/g, '').trim();
   if (!q) return pname(x.project);
   const cut = q.split(/(?<=[.!?])\s|\n/)[0];
-  return cut.length > 48 ? cut.slice(0, 46).replace(/\s+\S*$/, '') + '…' : cut;
+  return cut.length > 48 ? dropLastWord(cut.slice(0, 46)) + '…' : cut;
+}
+// The text without its last, maybe cut-off word and the spaces before it (one word only: unchanged).
+function dropLastWord(s) {
+  let i = s.length;
+  while (i > 0 && !/\s/.test(s[i - 1])) i--;
+  return i > 0 ? s.slice(0, i).trimEnd() : s;
 }
 export const swatch = (color) => h('i', { class: 'sw', style: `background:${color}` });
 
@@ -53,9 +59,10 @@ export function fmtMin(m) {
   if (m < 60) return m + 'm';
   return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm';
 }
-export let TZ = window.BEACON.timezone;  // settings `timezone`, through /config.js; /api/meta confirms it
+let TZ = window.BEACON.timezone;  // settings `timezone`, through /config.js; /api/meta confirms it
 /** The hub's own timezone, once /api/meta (or the last snapshot of it) says it. */
 export function setTZ(tz) { TZ = tz || TZ; }
+export const getTZ = () => TZ;
 export const fmtTime = (ts) => new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(new Date(ts * 1000));
 export const fmtDateTime = (ts) => new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(ts * 1000));
 // The date (in the hub's time zone) a timestamp falls on, as YYYY-MM-DD.

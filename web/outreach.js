@@ -612,7 +612,7 @@ addEventListener('scroll', hideSelChip, true);
 let polling = 0;
 function keepWatching() {  // while an agent works a lead, the page refreshes itself
   const busy = (data.leads || []).some((r) => r.agent && r.agent.status !== 'done');
-  if (busy && !polling) polling = setInterval(() => { if (!document.hidden) load(); }, 15000);
+  if (busy && !polling) polling = setInterval(() => { if (!document.hidden) void load(); }, 15000);
   if (!busy && polling) { clearInterval(polling); polling = 0; }
 }
 
@@ -740,7 +740,7 @@ readHash();
 data = snap.get('outreach');
 if (!data) try { data = JSON.parse(localStorage.getItem('outreach.snap')); } catch { data = null; }
 try { render(); painted = data ? JSON.stringify(data) : ''; } catch { data = null; painted = ''; }  // a snapshot that no longer fits waits for fresh data
-load();
+void load();
 document.querySelectorAll('.views a').forEach((/** @type {HTMLElement} */ a) => a.addEventListener('click', (e) => {
   e.preventDefault();
   if (st.view === a.dataset.v) return;
@@ -750,4 +750,4 @@ document.querySelectorAll('.views a').forEach((/** @type {HTMLElement} */ a) => 
 // phones: Outreach is the last Home tab, scrolled into sight once the header has its theme button
 addEventListener('load', () => { const t = document.querySelector('.top .tabs'); if (t) t.scrollLeft = t.scrollWidth; });
 addEventListener('hashchange', () => { readHash(); render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });

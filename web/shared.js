@@ -13,7 +13,7 @@ export const snap = {
 // snapshots go (that page loads from the hub once) and the page in front keeps its instant paint.
 function snapPut(key, text) {
   for (let i = 0; i < 4; i++) {
-    try { localStorage.setItem(key, text); return; } catch { /* full, or blocked */ }
+    try { localStorage.setItem(key, text); return; } catch { /* full, or blocked */ }  // NOSONAR(S8475): a fixed hub.snap.* key holding the page's own API JSON; read back only via JSON.parse and drawn with the same escaping as fresh data
     let big = null, size = 0;
     try {
       for (let j = 0; j < localStorage.length; j++) {
@@ -70,7 +70,7 @@ export function ago(ts) {
 // Markdown, the small subset agent runbooks use. Links are cut out of the raw text first and
 // every piece is escaped on its own, so nothing in a body (from ClickUp, an agent, a paste) can
 // open a tag or leave an attribute; only http(s) URLs become links.
-const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s()<>"']+)\)|(https?:\/\/[^\s<>"'()]*[^\s<>"'().,;:!?])/g;
+const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s()<>"']+)\)|(https?:\/\/[.,;:!?]*[^\s<>"'().,;:!?]+(?:[.,;:!?]+[^\s<>"'().,;:!?]+)*)/g;
 
 export function styled(text) {  // escaped text -> code, bold, italic
   return text
@@ -125,14 +125,22 @@ export function markdown(src) {
 
 // ------------------------------------------------------------------ api
 
+// Only the hub's own API, exactly as written: another origin, a path outside /api/ or a ../ hop is refused.
+function hubApiUrl(path) {
+  const u = new URL(path, location.origin);
+  if (u.origin !== location.origin || !u.pathname.startsWith('/api/') || !path.startsWith(u.pathname)) throw new Error(`Not a hub API path: ${path}`);
+  return u.href;
+}
+
 export async function api(path, body) {
   /** @type {RequestInit} */
   const opts = body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   // A deploy restarts the hub for a few seconds and the proxy answers 502 meanwhile: reads wait it out quietly.
+  const url = hubApiUrl(path);
   let r;
   for (let tries = body === undefined ? 5 : 1; ; ) {
     try {
-      r = await fetch(path, opts);
+      r = await fetch(url, opts);  // NOSONAR(S7044,S8476): url passed hubApiUrl() above: this origin, under /api/, no ../ hop
       if (![502, 503, 504].includes(r.status) || --tries <= 0) break;
     } catch {
       if (--tries <= 0) throw new Error('Hub unreachable. Nothing below is live until it answers again.');
