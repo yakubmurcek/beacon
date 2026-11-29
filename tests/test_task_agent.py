@@ -105,8 +105,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'BEACON_AGENT_VIEW',
             'TASKS_URL', 'TASKS_TOKEN', 'CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASK_AGENT_CLAUDE', 'TASK_AGENT_TELL',
             'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN',
-            'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
-            'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_WARN', 'STUB_GH_STATE',
+            'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS', 'STUB_WARN',
+            'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
             'STUB_LESSON')}
         os.environ.update(TASKS_URL=self.base, BEACON_AGENT_VIEW='0', TASKS_TOKEN='tok', GH_TOKEN='x', TASK_AGENT_CLAUDE=stub,
@@ -591,7 +591,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         os.environ['STUB_WARN'] = ('Warning: claude.ai MCP servers blocked by enterprise policy: claude.ai Figma, '
                                    'claude.ai PostHog')
         self.assertEqual(self.agent.main([]), 1)
-        told = open(self.told).read()
+        with open(self.told) as f:
+            told = f.read()
         self.assertNotIn('Warning', told)
         self.assertIn('The agent stopped short: its run ended on an error (the details are on the task).', told)
 
@@ -608,7 +609,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         real = self.agent.run_claude
         self.agent.run_claude = lambda *a: ({**real(*a)[0], 'result': '✅ All done.'}, None)
         self.assertEqual(self.agent.main([]), 0)
-        told = open(self.told).read()
+        with open(self.told) as f:
+            told = f.read()
         self.assertNotIn('see the task', told)
         self.assertIn('A PR is ready; what it does is on the task.\nMerge it, or tell me what to change.', told)
 
