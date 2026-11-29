@@ -92,7 +92,7 @@ function measure([count, live]) {
 
 // Runs in the page: what the AI reviewer used to find by eye. Each list holds one line per problem.
 function inspect() {
-  const out = { rows: [], covered: [], words: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [], foreign: [] };
+  const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [], foreign: [] };
   const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const said = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
   const cls = (el) => (el.getAttribute('class') || '').trim().split(/\s+/)[0];
@@ -107,10 +107,10 @@ function inspect() {
   // the header's round buttons (feedback, theme, CZ / EN) sit on the logo's line, or beside the page's own tools
   // when those wrap; never on a row of their own
   if (innerWidth > 900) {
-    const row = (el) => { const r = el.getBoundingClientRect(); return Math.round((r.top + r.height / 2) / 12); };
-    const mates = [...document.querySelectorAll('.top .top-row > :is(.brand, .tabs, .tools)')].filter(shown).map(row);
+    const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+    const mates = [...document.querySelectorAll('.top .top-row > :is(.brand, .tabs, .tools)')].filter(shown).map(mid);
     for (const el of document.querySelectorAll('.top .top-row > button')) {
-      if (shown(el) && !mates.includes(row(el))) out.rows.push(name(el));
+      if (shown(el) && !mates.some((y) => Math.abs(y - mid(el)) < 14)) out.rows.push(name(el));
     }
   }
 
@@ -147,7 +147,7 @@ function inspect() {
     // broken sentences
     const twice = t.match(/(?<![\p{L}\d])(\p{L}{3,}) \1(?![\p{L}\d])/u);
     if (/\bnever ago\b/i.test(t)) out.words.push(`"${t.slice(0, 60)}" in ${where}: no time to count from`);
-    if (twice) out.words.push(`"${t.slice(0, 60)}" in ${where}: "${twice[1]}" twice`);
+    if (twice) out.twice.push([t, `"${t.slice(0, 60)}" in ${where}: "${twice[1]}" twice`]);
     if (/^(of|z|ze) \S/.test(t)) {
       // "of 9 costs" as a line's first words, and no number in the line before it: the amount it is "of" is missing
       let first = true;
@@ -156,8 +156,11 @@ function inspect() {
         for (let p = block.previousSibling; p && first; p = p.previousSibling) if (p.textContent.trim()) first = false;
         if (!/^inline/.test(getComputedStyle(block.parentElement).display)) break;
       }
-      let before = block.parentElement?.previousElementSibling;
-      while (before && !(shown(before) && before.textContent.trim())) before = before.previousElementSibling;
+      // the amount: the nearest thing with words before the line, in its own box or up to three boxes out
+      let before = null;
+      for (let box = block.parentElement, up = 0; box && !before && up < 3; box = box.parentElement, up++) {
+        for (let p = box.previousElementSibling; p && !before; p = p.previousElementSibling) if (shown(p) && p.textContent.trim()) before = p;
+      }
       if (first && !/\d/.test(before?.textContent || '')) {
         out.words.push(`"${t.slice(0, 60)}" in ${where}: starts with "${t.split(' ')[0]}", the amount before it is missing`);
       }
@@ -195,12 +198,15 @@ function inspect() {
     if (px >= 1 && px < 9 && /[\p{L}\d]{2}/u.test(t)) out.tiny.push(`"${t.slice(0, 40)}" in ${where} is drawn at ${px.toFixed(1)}px`);
     // Czech: a line the word list has no entry for (the script keeps only the hub's own lines, see ownLines)
     if (window.hubT?.has && /[A-Za-z]{3}/.test(t) && t.length <= 600 && !el.closest('code, pre, textarea, [contenteditable], [translate="no"]')
-      && !window.hubT.has(t)) out.foreign.push([t, where]);
+      && !window.hubT.has(t)) {
+      // a run of parts is judged part by part: one Czech part must not hide an English one beside it
+      for (const part of t.includes(' · ') ? t.split(' · ') : [t]) if (!window.hubT.has(part)) out.foreign.push([part, where]);
+    }
   }
   for (const el of document.querySelectorAll('[placeholder], [title], [aria-label]')) {
     if (!shown(el) || !window.hubT?.has) continue;
     for (const a of ['placeholder', 'title', 'aria-label']) {
-      const v = (el.getAttribute(a) || '').trim();
+      const v = (el.getAttribute(a) || '').trim().replace(/\s+/g, ' ');
       if (/[A-Za-z]{3}/.test(v) && !window.hubT.has(v)) out.foreign.push([v, `${el.localName}[${a}]`]);
     }
   }
@@ -239,8 +245,43 @@ function inspect() {
   return out;
 }
 
+// Every string in a script, read the way the language does: comments skipped, and a quote or backtick inside a
+// regex (/[`*_#>]/) or a comment (// the agent's) not taken for a string's start.
+function jsStrings(src) {
+  const found = [];
+  let last = '';  // the last character of code: a "/" after one of these starts a regex, not a division
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i < 0) break; continue; }
+    if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2) + 1; if (i < 1) break; continue; }
+    if (c === '/' && (!last || '(,=:[!&|?{};+-*<>~^%'.includes(last) || /\b(return|typeof|case)\s*$/.test(src.slice(Math.max(0, i - 8), i)))) {
+      let set = false;
+      for (i++; i < src.length && (set || src[i] !== '/') && src[i] !== '\n'; i++) {
+        if (src[i] === '\\') i++; else if (src[i] === '[') set = true; else if (src[i] === ']') set = false;
+      }
+      last = '/';
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1;
+      for (; j < src.length && src[j] !== c && (c === '`' || src[j] !== '\n'); j++) {
+        if (src[j] === '\\') j++;
+        else if (c === '`' && src[j] === '$' && src[j + 1] === '{') {  // ${...}: to its closing brace, strings inside it included
+          let depth = 0;
+          for (; j < src.length; j++) { if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break; }
+        }
+      }
+      found.push(src.slice(i + 1, j));
+      i = j; last = c;
+      continue;
+    }
+    if (c.trim()) last = c;
+  }
+  return found;
+}
+
 // The hub's own English lines: every string the pages' and the hub's sources hold, to tell them from what agents wrote
-// (a task title stays as written). A template's ${...} or {...} matches anything, but then two whole words must be
+// (a task title stays as written). A template's ${...} or {...} matches anything, but then three whole words must be
 // fixed around it.
 function ownLines() {
   const exact = new Set();
@@ -250,7 +291,7 @@ function ownLines() {
     if (!/[A-Za-z]{3}/.test(text) || text.length > 300) return;
     const parts = text.split(new RegExp(hole, 'g'));
     if (parts.length === 1) { exact.add(text); return; }
-    if ((parts.join(' ').match(/[A-Za-z]{2,}/g) || []).length < 2) return;
+    if ((parts.join(' ').match(/[A-Za-z]{2,}/g) || []).length < 3) return;  // "{x} so far" would match what agents write
     loose.push(new RegExp('^' + parts.map((part) => part.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')).join('.+?') + '$'));
   };
   const web = new URL('../web/', import.meta.url);
@@ -261,8 +302,11 @@ function ownLines() {
       for (const m of src.replace(/<(script|style)[\s\S]*?<\/\1>/g, '').matchAll(/>([^<>]+)<|(?:placeholder|title|aria-label)="([^"]+)"/g)) add(m[1] || m[2]);
       continue;
     }
-    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
-    for (const m of code.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)) add(m[1] ?? m[2] ?? m[3]);
+    for (const lit of jsStrings(src)) {
+      add(lit);
+      // a string of markup (`<p class="note">No runs this week.</p>`): the words between its tags are lines too
+      if (lit.includes('<')) for (const t of lit.matchAll(/>([^<>]+)</g)) add(t[1]);
+    }
   }
   // what the hub itself answers in words ("not read", "the power meter is not answering")
   const hub = new URL('../hub/', import.meta.url);
@@ -279,9 +323,18 @@ function ownLines() {
 // (no "to", "on", "no", "by", "a", "do": Czech has them too)
 const EVERYDAY = /\b(the|this|that|is|are|was|not|yet|of|in|for|with|from|ago|last|next|never|every|all|and|or|has|have|when|week|day|days|read|sent|before|since|until)\b/i;
 function madeUpHere(text, data) {
-  if (!/^[\x20-\x7E…·–—’“”]+$/.test(text) || text.split(' ').length < 2 || !EVERYDAY.test(text)) return false;
-  for (const s of data) if (s.length >= text.length ? s.includes(text) : s.length >= 8 && text.includes(s)) return false;
-  return true;
+  return /^[\x20-\x7E…·–—’“”]+$/.test(text) && text.split(' ').length > 1 && EVERYDAY.test(text) && !fromData(text, data);
+}
+// Part of something the hub's API sent, or holding it: what agents wrote. What the hub sent in its own words
+// ("never read") is not an agent's text and stays a suspect.
+const ownMemo = new Map();
+function fromData(text, data) {
+  for (const s of data) {
+    if (!(s.length >= text.length ? s.includes(text) : s.length >= 8 && text.includes(s))) continue;
+    if (!ownMemo.has(s)) ownMemo.set(s, own(s));
+    if (!ownMemo.get(s)) return true;
+  }
+  return false;
 }
 function strings(value, into) {
   if (typeof value === 'string') { if (value.trim().length > 2) into.add(value.trim().replace(/\s+/g, ' ')); }
@@ -332,7 +385,9 @@ const problems = [];
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 for (const view of VIEWS) {
   for (const mode of MODES) {
-    const ctx = await context(browser, view, mode, { 'hub.decisionsOpen': COUNT });
+    // the test hub's token stands in for the owner's tailnet login: pages show what he sees, not "not allowed"
+    const auth = process.env.TASKS_TOKEN ? { extraHTTPHeaders: { Authorization: `Bearer ${process.env.TASKS_TOKEN}` } } : {};
+    const ctx = await context(browser, view, mode, { 'hub.decisionsOpen': COUNT }, auth);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -358,7 +413,8 @@ for (const view of VIEWS) {
       const seenBy = await page.evaluate(inspect);
       for (const [k, list] of Object.entries(seenBy)) {
         for (const x of list) {
-          if (k !== 'foreign') problems.push(`${label}: ${SAYS[k]}: ${x}`);
+          if (k === 'twice') { if (!fromData(x[0], data)) problems.push(`${label}: ${SAYS.words}: ${x[1]}`); }  // "bye bye" in a task title is his
+          else if (k !== 'foreign') problems.push(`${label}: ${SAYS[k]}: ${x}`);
           else if (own(x[0]) || madeUpHere(x[0], data)) problems.push(`${label}: ${SAYS[k]}: "${x[0].slice(0, 70)}" in ${x[1]}`);
         }
       }
