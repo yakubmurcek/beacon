@@ -195,6 +195,18 @@ CREATE TABLE public.events (
 
 
 --
+-- Name: eventscout_snapshot; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.eventscout_snapshot (
+    id bigint NOT NULL,
+    at double precision,
+    data text,
+    CONSTRAINT eventscout_snapshot_id_check CHECK ((id = 1))
+);
+
+
+--
 -- Name: gate_log; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -816,6 +828,14 @@ ALTER TABLE ONLY public.endings
 
 ALTER TABLE ONLY public.events
     ADD CONSTRAINT events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: eventscout_snapshot eventscout_snapshot_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.eventscout_snapshot
+    ADD CONSTRAINT eventscout_snapshot_pkey PRIMARY KEY (id);
 
 
 --

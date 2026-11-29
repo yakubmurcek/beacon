@@ -876,6 +876,15 @@ The studio's Roblox research found that the copies that won were simple Steam hi
   2 of 12 served before the phrases and visits (2026-11-28), 10 of 12 after; the two left open (Probably Stolen,
   Megabonk) have only small copies. `--dry` prints without posting or pinging.
 
+## Event list: the weekly scored in-person events (Labs `events_week`, task 2102)
+
+A weekly job on the home server (the event scout, outside this repo) asks a model for in-person events in the next
+six weeks, each scored 1-10 for finding clients and for finding a job. It sends the top three new ones to the phone
+and POSTs the whole list to `/api/eventscout` (`hub/eventscout.py`, TASKS_TOKEN; the last post wins, table
+`eventscout_snapshot`). GET `/api/eventscout` returns it as posted. The Labs source `events_week` lists the events
+from today on, best score first, green at 6+, each row a link to the event page (a list row's `url`, http(s) only).
+The phone message links to `/labs?q=…`, so the list opens as a Labs answer.
+
 ## Outdated copies: every machine's checkouts, files and tools (task 1886)
 
 A bug that traces back to one box running an old copy (a clone, a copied script, the agents' CLI, a tool) shows up
