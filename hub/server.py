@@ -544,7 +544,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_task_list(self, path, q):
         rows = self.tasks.list(q.get('status') or 'open', q.get('project'), q.get('q'), q.get('due'),
                                q.get('stale') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
-        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows})
+        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows,
+                                    'agent_pickup': self.tasks.last_pickup()})
 
     def get_task_auth(self, path, q):
         """The vault's probe for TASKS_TOKEN, and a CLI self-check."""

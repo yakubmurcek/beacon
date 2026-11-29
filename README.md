@@ -438,9 +438,15 @@ that name, it serves [web/tasks.html](web/tasks.html) at `/`. The tailnet name i
 - **Backlog**: every open task, a chip per project (old `#/projects`, `#/project/<name>` land here).
 - **Clean up**: one card at a time with keys. *Untouched* (parked or 14+ days: keep, in a week,
   drop), *Late* (its day passed: today, in a week, no date, drop), *Marked high* (not urgent / yes).
+  Under the *Untouched* card the same pile by project, each with **Drop all**: one tap, and one Undo
+  (20 s) puts every task back with its old date (`touch: false`), so they stay in this pile, and reopens the
+  decision cards the drop withdrew.
 - **Hand to agent** (on a task's page, in its `⋯` menu, in Clean up) tags it `claude`,
   his go-ahead, and sets it to `todo`; Take back removes the tag. The task page then shows the
   agent live (refreshed every 15 s): its state and what it is doing, the PR it opened, its notes.
+  A queued task says "picks it up within a minute" only while that is true: once one has waited over
+  15 minutes and the agent started nothing in that time (its last pickup note: `agent_pickup` on `GET /api/tasks`), its line
+  and pill say it is not being picked up and when the agent last started a task (paused, busy or at its limit).
 - **Capture**: one line, `Call the plumber #house-cleanup !1 zítra 14:00`. `#project`, `!1`–`!4`,
   a day (`today/dnes`, `tomorrow/zítra`, a weekday EN/CS, `24.12.`, `2026-12-24`, `next week`) and
   a time come out of the title and show as chips while typing. Enter adds.
@@ -453,7 +459,8 @@ that name, it serves [web/tasks.html](web/tasks.html) at `/`. The tailnet name i
 
 API (JSON): `GET /api/tasks?status=open|all|todo,doing&project=&q=&due=today&stale=1`,
 `GET /api/tasks/<id>`, `GET /api/tasks/projects`, `POST /api/tasks` (create),
-`POST /api/tasks/<id>` (update fields), `POST /api/tasks/<id>/comments`,
+`POST /api/tasks/<id>` (update fields; `"touch": false` leaves `updated_at` alone, for an undo),
+`POST /api/tasks/<id>/comments`,
 `POST /api/tasks/<id>/sessions` (link a session id). Reads are open on the tailnet like the rest
 of the hub; writes need `Authorization: Bearer $TASKS_TOKEN`, or a request from his own device: the hub asks
 tailscaled's LocalAPI (`whois`) who holds the address `tailscale serve` forwarded in `X-Forwarded-For`, and that
@@ -666,7 +673,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
 - **The page** (plain words, no slugs or machine names, so it never reads like a dev tool): questions
   the agent stopped on first, then the ones it is going on with; each card has the project name, the
   question, big answer buttons with the agent's pick marked *Suggested*, his own words with a send
-  arrow, *Remember for next time* (a standing rule) and *Not needed* (withdraw). Long context folds
+  arrow, *Remember for next time* (a standing rule) and *Not needed* (withdraw). A card on a task has `⋯` by its
+  title: *Not needed*, or *Drop the whole task* (the task and every open card on it; Undo brings all back). Long context folds
   under *More details*. Undo works until the agent took the answer.
   On a computer the card's own-answer box has the cursor, and in it (while empty) 1-9 picks that answer
   and ← → move between cards; the phone keeps taps and swipes.
