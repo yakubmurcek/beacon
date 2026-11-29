@@ -276,14 +276,17 @@ def at(entry: J) -> float:
         return 0.0
 
 
+SAFE_SID = re.compile(r'[A-Za-z0-9_-]{1,100}')  # a session id: one plain name part, never a path
+
+
 def watch(sid: str, home: str, pid: int, title: str, since: float = 0.0, done: str = '') -> int:
     """Inside the Herdr tab: the run's transcript as it grows (lines from `since` on: a resumed or forked session's
     history stays out), until the run is marked ended or the launcher waiting on it is gone."""
     print(f'\033]0;{title[:60]}\007🤖 {title}', flush=True)  # the terminal title
     began, path, pos = time.time(), None, 0
     while time.time() - began < WATCH_MAX:
-        if path is None:
-            # NOSONAR(pythonsecurity:S8707) on the next line: home and sid come from this file's own launcher, not a user
+        if path is None and SAFE_SID.fullmatch(sid):
+            # NOSONAR(pythonsecurity:S8707) on the next line: sid is checked to be one plain name part, home is the launcher's
             hits = glob.glob(os.path.join(home, 'projects', '*', sid + '.jsonl'))  # NOSONAR
             path = hits[0] if hits else None
         if path:

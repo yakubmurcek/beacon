@@ -66,7 +66,7 @@ $('export').addEventListener('click', () => downloadCsv('sessions',
 $('export-projects').addEventListener('click', () => {
   const d = state.data;
   const rows = isRange()
-    ? d.days.flatMap((x) => Object.keys({ ...x.active_by_project, ...x.cost_by_project }).sort((a, b) => a.localeCompare(b))
+    ? d.days.flatMap((x) => Object.keys({ ...x.active_by_project, ...x.cost_by_project }).sort((a, b) => (a < b ? -1 : Number(a > b)))
       .filter((p) => x.active_by_project[p] || x.cost_by_project[p])
       .map((p) => [x.date, p, x.active_by_project[p] || 0, (x.cost_by_project[p] || 0).toFixed(2)]))
     : d.by_project.map((p) => [state.date, p.name, p.active_min, p.cost.toFixed(2)]);
