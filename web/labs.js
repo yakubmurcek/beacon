@@ -25,6 +25,16 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     return e;
   }
 
+  // A list row's title; a source row may carry its page (an event's link), only http(s), so a row never runs script.
+  function rowTitle(x) {
+    const title = el('div', 'lc-row-title'), text = x.title || x.label || '';
+    if (typeof x.url !== 'string' || !/^https?:\/\//i.test(x.url)) { title.textContent = text; return title; }
+    const a = /** @type {HTMLAnchorElement} */ (el('a', '', text));
+    a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    title.appendChild(a);
+    return title;
+  }
+
   // ------------------------------------------------------------ numbers in words he reads at sight
 
   function fmt(v, unit, short) {
@@ -102,14 +112,14 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       head(card, c);
       const d = c.data;
       const items = ((d && d.items) || c.items || []).map((x) => (typeof x === 'string' ? { title: x } : x));
-      const lim = c.limit || 6;
+      const lim = c.limit || d?.limit || 6;  // a source may ask for its whole list (the event list)
       if (!items.length) { card.appendChild(el('p', 'lc-empty', 'Nothing here right now.')); return card; }
       const ul = el('ul', 'lc-rows');
       for (const x of items.slice(0, lim)) {
         const li = el('li', 'tone-' + (x.tone || 'none'));
         li.appendChild(el('span', 'lc-dot'));
         const t = el('div', 'lc-row-t');
-        t.appendChild(el('div', 'lc-row-title', x.title || x.label || ''));
+        t.appendChild(rowTitle(x));
         if (x.sub) t.appendChild(el('div', 'lc-row-sub', x.sub));
         li.appendChild(t);
         if (x.value != null) li.appendChild(el('span', 'lc-row-v', fmt(x.value, c.unit)));

@@ -30,6 +30,7 @@ export const SQLITE_DDL: readonly string[] = [
   "CREATE TABLE alarms (key TEXT PRIMARY KEY, text TEXT, first_bad REAL, sent_at REAL)",
   "CREATE TABLE names_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL, data TEXT)",
   "CREATE TABLE steamhits_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL, data TEXT)",
+  "CREATE TABLE eventscout_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL, data TEXT)",
   "CREATE TABLE rank_days (day TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY (day, key))",
   "CREATE TABLE rank_releases (key TEXT PRIMARY KEY, day TEXT NOT NULL, kind TEXT, what TEXT)",
   "CREATE TABLE rank_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",

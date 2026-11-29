@@ -25,6 +25,7 @@ import threading
 import time
 import unicodedata
 
+from eventscout import EventScout
 from settings import OWNER_NAME
 from steamhits import SteamHits
 
@@ -95,6 +96,7 @@ class Labs:
         self.model = model or self.run_model
         self.cardrules = None  # hub/cardrules.py, set by the server
         self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
+        self.eventscout = EventScout(store)  # its events_week source: the weekly event scout posts into it
         self.names = project_names()
         self.running = threading.BoundedSemaphore(LIMIT_RUNNING)
         self.lock = threading.Lock()
@@ -196,6 +198,9 @@ class Labs:
 
     def steam_hits(self):
         return self.steamhits.items()
+
+    def events_week(self):
+        return self.eventscout.items()
 
     def ai_jobs(self, days=None):
         """Jobs that run a model by themselves (hub/aijobs.py), priciest first, with model and effort in words."""
@@ -319,6 +324,10 @@ class Labs:
                        'open (good) = no Roblox copy or similar game (searched by its name and by what a copy would be '
                        'called) has 1K+ playing or 1M+ visits; still say to check before building',
                        lambda s, d: s.steam_hits()),
+        'events_week': ('in-person events (meetups, conferences, networking) in the next six weeks from the weekly event '
+                        'scout, best first: each scored 1-10 for finding clients and for finding a job, worth going (good) = '
+                        '6+; each row links to the event. Show it as a list with limit 40 so he sees the whole week\'s list',
+                        lambda s, d: s.events_week()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
     }
     DAYS_SOURCES = ('spend_days', 'active_days', 'prompts_days', 'spend_projects', 'time_projects', 'spend_machines',
