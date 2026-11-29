@@ -373,6 +373,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('on laptop', p)
         self.assertNotIn('has no Done-test', p)
         self.assertIn('An independent review of your diff', p)
+        # The brief's own steps crowded the skills out: measured on 22 requests, the right skill
+        # opened 9 times with the steps alone and 22 times with this line in front of them.
+        self.assertIn('open (Skill tool) every skill', p)
+        self.assertLess(p.index('open (Skill tool) every skill'), p.index('1. No Done-test on the task yet'))
         self.assertNotIn('ship-task', p)
         self.assertIn('with what he said', self.tasks.get(t['id'])['comments'][0]['text'])
 
