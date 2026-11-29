@@ -192,6 +192,10 @@ of quiet hangs up. His answer goes through Labs, so it is drawn as cards and rea
   (said or tapped) calls `POST /api/talk/act`. Nothing sends, pays or submits.
 - Cost: every heard and spoken second is counted in `talk_usage`, capped at `TALK_DAY_MINUTES` (30) a day, and
   shows on `/ai` as "Talk to Beacon (voice)".
+- Siri (spike, 2026-11-29): `scripts/talk_shortcut.py` builds an iOS Shortcut that wakes the voice, dictates, then
+  plays the brief through `/api/talk/brief` and `/api/talk/say` one sentence at a time (device `siri` in
+  `talk_usage`). No token: the hub knows the owner's phone by its tailnet login. Send short lines only: one long
+  text keeps the single-GPU voice busy past the hub's timeout, and the next lines miss too.
 
 ## Beacon inside Claude and ChatGPT (MCP Apps)
 
