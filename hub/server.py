@@ -665,7 +665,7 @@ class Handler(BaseHTTPRequestHandler):
         """The name a write is signed with, or None once the 403 is sent. Only his own device signs as him: a note
         or task under his name answers that task's open cards and counts as his OK, so an agent's token never
         may (the Telegram bridge that once did is gone; task 1963, 2026-11-24)."""
-        author = str(body.get('author') or (OWNER_ID if who == 'owner' else 'agent')).strip()[:80]
+        author = (str(body.get('author') or '').strip() or (OWNER_ID if who == 'owner' else 'agent'))[:80]
         if who != 'owner' and author.casefold() == OWNER_ID.casefold():
             self.send_json(403, {'error': 'forbidden: only his own device signs as him'})
             return None
@@ -738,7 +738,7 @@ class Handler(BaseHTTPRequestHandler):
         if not who:
             return
         author = self.signed_author(who, body)
-        if not author:
+        if author is None:
             return
         m = TASK_PATH.match(path)
         if path != '/api/tasks' and not m:
@@ -875,7 +875,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == '/api/questions':
                 author = self.signed_author(who, body)
-                if not author:
+                if author is None:
                     return None
                 return self.send_json(201, self.questions.create(body, author, hands=who == 'owner'))
             m = QUESTION_PATH.match(path)

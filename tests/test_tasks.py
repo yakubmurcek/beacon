@@ -16,9 +16,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'scripts')]
 
 from store import Store  # noqa: E402
-from tasks import Tasks, split_paste  # noqa: E402
+from tasks import OWNER_ID, Tasks, split_paste  # noqa: E402
 from questions import Questions  # noqa: E402
-from settings import OWNER_ID  # noqa: E402
 
 DAY = 86400
 
@@ -231,10 +230,12 @@ class TasksServerTest(LiveHub, unittest.TestCase):
             self.assertEqual(self.call(notes, {'text': 'merge', 'author': owner}, tok)[0], 403)
             self.assertEqual(self.call('/api/tasks', {'title': 'Ship it', 'body': dt, 'author': owner}, tok)[0], 403)
             self.assertEqual(self.call('/api/questions', dict(ask, author=owner), tok)[0], 403)
+        for blank in ('', '  ', None):  # no name given: an agent's write is the agent's, never his
+            self.assertEqual(self.call(notes, {'text': 'blank', 'author': blank}, tok)[0], 201)
         self.assertEqual(self.call(notes, {'text': 'started', 'author': 'Claude Code ab'}, tok)[0], 201)
         self.assertEqual(self.call(notes, {'text': 'ok'}, self.me())[0], 201)
         self.assertEqual([(c['author'], c['text']) for c in self.call(f"/api/tasks/{t['id']}")[1]['comments']],
-                         [('Claude Code ab', 'started'), (OWNER_ID, 'ok')])
+                         [*[('agent', 'blank')] * 3, ('Claude Code ab', 'started'), (OWNER_ID, 'ok')])
 
     def test_another_site_cannot_write_with_his_login(self):
         me = self.me()
