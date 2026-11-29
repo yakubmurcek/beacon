@@ -5,7 +5,16 @@ import { dropProject, pname, projChip } from './names.js';
 
 // The project's own name, the same as on every hub page (names.js): "alex.example", never "Alex Example".
 export const projectName = (slug) => (!slug || slug === 'personal' ? 'Personal' : pname(slug));
-const optionLabel = (o) => o.label.replace(/\s*\(recommended\)\s*$/i, '');
+// Some regexes here are written out by hand: as regexes they backtrack (super-linear) on long runs of spaces.
+// `.` in a regex stops at these line breaks, `\s` does not; trim() strips exactly what `\s` matches.
+const BREAK = /[\n\r\u2028\u2029]/;
+const isSpace = (c) => c !== undefined && c.trim() === '';
+// s without a closing `tail` (lower case) and the spaces around it: what /\s*tail\s*$/i removes.
+const dropEnd = (s, tail) => {
+  const t = s.trimEnd();
+  return t.slice(-tail.length).toLowerCase() === tail ? t.slice(0, -tail.length).trimEnd() : s;
+};
+const optionLabel = (o) => dropEnd(o.label, '(recommended)');
 const LONG_CONTEXT = 700;  // only a long recap folds under "More details"; bullets show by default
 const STEPS_CONTEXT = 1400; // a by-hand card shows its why and the text he sends (a mail) open, not folded
 const SHORT_TITLE = 100;   // a question this long or shorter is the title as it is
@@ -22,11 +31,46 @@ const LIST_TITLE = 120;    // past this, "Lead in three words: a, b, c?" becomes
 
 // A long title sheds what reads better under it: a long "(…)" aside, a link, a ": a, b, c?" list.
 const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+// s without every match of re and the spaces right before it, each match handed to take (a /\s*…/g replace).
+function cutOut(s, re, take) {
+  let out = '', last = 0;
+  for (const m of s.matchAll(re)) { out += s.slice(last, m.index).trimEnd(); take(m); last = m.index + m[0].length; }
+  return out + s.slice(last);
+}
+// What /\s+(.+)$/ leaves for the (.+) after a colon: at least one space, then text without a line break.
+function afterSpace(r) {
+  let w = 0;
+  while (isSpace(r[w])) w++;
+  if (!w) return null;
+  const x = w < r.length ? r.slice(w) : w > 1 ? r[w - 1] : '';
+  return x && !BREAK.test(x) ? x : null;
+}
+// /^((?:\S+\s+){2,}\S+?):\s+(.+?)(\?)?$/: the last word ending in ":" after at least two words, then the list.
+function listSplit(t) {
+  if (isSpace(t[0])) return null;
+  for (let i = t.length - 2; i > 0; i--) {
+    if (t[i] !== ':' || !isSpace(t[i + 1]) || isSpace(t[i - 1])) continue;
+    const head = t.slice(0, i), x = afterSpace(t.slice(i + 1));
+    if (x === null || head.split(/\s+/).length < 3) continue;
+    const q = x.length > 1 && x.endsWith('?');
+    return [t, head, q ? x.slice(0, -1) : x, q ? '?' : undefined];
+  }
+  return null;
+}
+// /^(.{2,max}?):\s+(.+)$/: the first ":" past two characters (and within max) that a space and some text follow.
+function leadIn(s, max) {
+  for (let i = 0; i <= max && i < s.length && !BREAK.test(s[i]); i++) {
+    if (i < 2 || s[i] !== ':') continue;
+    const x = afterSpace(s.slice(i + 1));
+    if (x !== null) return [s, s.slice(0, i), x];
+  }
+  return null;
+}
 function trimTitle(title, rest) {
   if (title.length <= SHORT_TITLE) return title;
-  title = title.replace(/\s*\(([^()]{25,})\)/g, (_, aside) => { rest.push(cap(aside)); return ''; });
-  title = title.replace(/\s*(https?:\/\/\S+)/g, (_, url) => { rest.push(`🔗 ${url}`); return ''; });
-  const list = title.length > LIST_TITLE && title.match(/^((?:\S+\s+){2,}\S+?):\s+(.+?)(\?)?$/);
+  title = cutOut(title, /\(([^()]{25,})\)/g, (m) => rest.push(cap(m[1])));
+  title = cutOut(title, /https?:\/\/\S+/g, (m) => rest.push(`🔗 ${m[0]}`));
+  const list = title.length > LIST_TITLE && listSplit(title);
   if (list) {
     const items = list[2].split(/,\s+(?:and\s+|a\s+|or\s+|nebo\s+)?/);
     if (items.length >= 3) { rest.unshift(...items.map(cap)); return list[1] + (list[3] || ''); }
@@ -36,9 +80,9 @@ function trimTitle(title, rest) {
 // The words that only say "here come steps": dropped, the numbers say it. Any other lead ("Order:") stays on top.
 const STEP_WORDS = /^(otestuj|test|try|steps?|kroky|postup|how to test|vyzkoušej)$/i;
 function steps(sentence) {
-  const parts = sentence.split(/\s*→\s*/).map((x) => x.trim()).filter(Boolean);
+  const parts = sentence.split('→').map((x) => x.trim()).filter(Boolean);
   if (parts.length < 3) return `- ${cue(sentence)}`;
-  const lead = parts[0].match(/^(.{2,40}?):\s+(.+)$/);  // "Otestuj: Play" → the first step is "Play"
+  const lead = leadIn(parts[0], 40);  // "Otestuj: Play" → the first step is "Play"
   if (lead) parts[0] = lead[2];
   // Short clicks in a row are one step ("Play → F8 → Me → Money"); the expected result gets a ✅.
   const merged = [];
@@ -52,12 +96,20 @@ function steps(sentence) {
 // What should happen at the end of a test: "má se stisknout", "do minuty se objeví", "should open".
 const RESULT = /^(má se|mělo by|měl by|měla by|should|expect|you should see|do minuty|do \d+ s|uvidíš|objeví se)/i;
 // A bullet that is only "Draft: <link>" or "PR: <link>" gets a 🔗 in front, so it reads as "open this".
-const cue = (x) => (/^[^\s:]{1,20}:\s+https?:\/\/\S+\s*\.?$/.test(x) ? `🔗 ${x.replace(/\s+\.$/, '')}` : x);
+// (/^[^\s:]{1,20}:\s+https?:\/\/\S+\s*\.?$/ and /\s+\.$/ written so they cannot backtrack.)
+const LINK_ONLY = /^[^\s:]{1,20}:\s+https?:\/\/\S+$/;
+const cue = (x) => {
+  const dot = x.endsWith('.') ? x.slice(0, -1).trimEnd() : null;
+  if (!LINK_ONLY.test(x.trimEnd()) && !(dot !== null && LINK_ONLY.test(dot))) return x;
+  return `🔗 ${dot !== null && isSpace(x[x.length - 2]) ? dot : x}`;
+};
 // A recap written as one paragraph of prose is a wall on a phone: each sentence becomes a bullet, a
 // "→" chain numbered steps. Paragraphs already in markdown (lists, headings, code, tables) stay as written.
+// Any line of it starts as markdown (split by hand: with the `m` flag `^\s*` backtracks across the lines).
+const mdLine = (para) => para.split(/(?<=[\r\u2028\u2029])/).some((l) => /^\s*([-*+]\s|\d+[.)]\s|#|\||```|>)/.test(l));
 function bulletize(md) {
   return md.split(/\n{2,}/).map((para) => {
-    if (/^\s*([-*+]\s|\d+[.)]\s|#|\||```|>)/m.test(para) || para.includes('\n')) return para;
+    if (para.includes('\n') || mdLine(para)) return para;
     const sentences = para.split(SENTENCE_END).map((x) => x.trim()).filter(Boolean);
     if (sentences.length < 2 && !/→.*→/.test(para)) return para;
     return sentences.map(steps).join('\n');
@@ -87,11 +139,24 @@ function dropShown(el, q) {
   return el;
 }
 
+// /^Task #\d+:\s*(.*)(\n|$)/ by hand: [the task's title, where its line ends], or null.
+function taskHead(s) {
+  const head = /^Task #\d+:/.exec(s);
+  if (!head) return null;
+  let w = head[0].length, e;
+  while (isSpace(s[w])) w++;
+  for (e = w; e < s.length && !BREAK.test(s[e]); e++);
+  if (e === s.length || s[e] === '\n') return [s.slice(w, e), e + (s[e] === '\n' ? 1 : 0)];
+  const nl = s.lastIndexOf('\n', w - 1);  // the text stops at another break: the spaces give back their last "\n"
+  return nl >= head[0].length ? ['', nl + 1] : null;
+}
+
 function splitQuestion(q) {
   let context = String(q.context || '');
   let task = '';
-  context = context.replace(/^Task #\d+:\s*(.*)(\n|$)/, (_, t) => { task = t.trim(); return ''; })
-    .replace(/(^|\n)Task: #\d+ ([^\n;]*)[^\n]*/, (_, nl, t) => { task = task || t.trim(); return nl; })
+  const head = taskHead(context);
+  if (head) { task = head[0].trim(); context = context.slice(head[1]); }
+  context = context.replace(/(^|\n)Task: #\d+ ([^\n;]*)[^\n]*/, (_, nl, t) => { task = task || t.trim(); return nl; })
     .replace(/_Asked in the session's next-step box\._/, '')
     .trim();
   const cut = context.search(/\n-{3,}\n|\n?\*\*How to remove\*\*/);
@@ -110,7 +175,7 @@ function splitQuestion(q) {
     // "Team page: where is each project…?": a short lead-in stays, it says what the question is about
   } else {
     const first = sentences[0];
-    const lead = first.match(/^(.{2,60}?):\s+(.+)$/);
+    const lead = leadIn(first, 60);
     if (lead && /→/.test(lead[2])) {  // "Otestuj: Play → F8 → …": the steps are the details
       title = task ? `${lead[1]}: ${task}` : lead[1];
       if (task) task = '';
@@ -176,10 +241,44 @@ function seeBlock(q) {
 
 // A command in a step is a chip he taps to copy (2026-11-23: "I can't copy the terminal command"). Agents
 // wrap it in backticks; an older step reading "in Terminal: secrets set KEY, then paste" is found too.
-const CMD_LEAD = /^(.*?\b(?:terminal|run|type)\s*:\s*)(.+?)(\s*(?:,\s*(?:then|and)\b|;|\s+then\b).*)?$/i;
+// [lead, command, rest]: the match of /^(.*?\b(?:terminal|run|type)\s*:\s*)(.+?)(\s*(?:,\s*(?:then|and)\b|;|\s+then\b).*)?$/i,
+// found by hand (that regex's lazy groups backtrack).
+function cmdLead(s) {
+  const lastBreak = Math.max(...['\n', '\r', '\u2028', '\u2029'].map((c) => s.lastIndexOf(c)));
+  const spaceEnd = (i) => { while (isSpace(s[i])) i++; return i; };
+  // where ", then …", "; …" or " then …" starts the rest of the line, up to its end
+  const tail = (p) => {
+    const w = spaceEnd(p);
+    let end = -1;
+    if (s[w] === ',') {
+      const u = spaceEnd(w + 1), m = /^(?:then|and)(?!\w)/i.exec(s.slice(u, u + 5));
+      if (m) end = u + m[0].length;
+    } else if (s[w] === ';') end = w + 1;
+    else if (w > p && /^then(?!\w)/i.test(s.slice(w, w + 5))) end = w + 4;
+    return end > lastBreak;
+  };
+  const rest = (q) => {
+    for (let p = q + 1; p <= s.length && !BREAK.test(s[p - 1]); p++) {
+      if (tail(p)) return [s.slice(q, p), s.slice(p)];
+      if (p === s.length) return [s.slice(q, p), undefined];
+    }
+    return null;
+  };
+  for (let k = 0; k < s.length && !BREAK.test(s[k]); k++) {
+    if (k > 0 && /\w/.test(s[k - 1])) continue;
+    const kw = /^(?:terminal|run|type)/i.exec(s.slice(k, k + 8));
+    const c = kw ? spaceEnd(k + kw[0].length) : -1;
+    if (s[c] !== ':') continue;
+    for (let q = spaceEnd(c + 1); q > c; q--) {
+      const r = rest(q);
+      if (r) return [s, s.slice(0, q), r[0], r[1]];
+    }
+  }
+  return null;
+}
 function stepParts(text) {
   if (text.includes('`')) return text.split('`').map((s, i) => (i % 2 ? { cmd: s } : s)).filter((x) => x && (x.cmd || x.length));
-  const m = text.match(CMD_LEAD);
+  const m = cmdLead(text);
   return m ? [m[1], { cmd: m[2].trim() }, m[3] || ''].filter((x) => x) : [text];
 }
 function cmdChip(cmd) {
@@ -397,7 +496,7 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
     h('h3', { class: `qtext${long ? ' long' : ''}` },
       q.task_id && q.status === 'open' && moreButton({ onDismiss: onDismiss || (() => dismissQuestion(q, onChange)),
         onDropTask: onDropTask || (() => dropTask(q, onChange)) }),
-      h('a', { href }, todo ? title.replace(/\s*\?\s*$/, '') : title)),
+      h('a', { href }, todo ? dropEnd(title, '?') : title)),
     task && h('p', { class: 'qtask' }, `📋 ${task}`),
     // A by-hand card reads why → do this → done; any other card shows what to look at first.
     q.steps?.length && ctx && details.length <= STEPS_CONTEXT && ctx,

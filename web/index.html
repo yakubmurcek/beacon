@@ -36,7 +36,7 @@
         <div class="datenav">
         <button id="prev" aria-label="Previous" title="Previous (←)">‹</button>
         <button id="date-label" title="Pick a date"></button>
-        <input type="date" id="date-input" tabindex="-1" aria-hidden="true">
+        <input type="date" id="date-input" tabindex="-1" aria-hidden="true" aria-label="Pick a date">
         <button id="next" aria-label="Next" title="Next (→)">›</button>
         <button id="today" title="Today (T)">Today</button>
       </div>
@@ -139,7 +139,7 @@
     <section class="panel" id="sessions-panel">
       <div class="panel-head">
         <h2 id="sessions-title">Sessions</h2>
-        <input id="search" type="search" placeholder="Search project, agent, prompt…  /">
+        <input id="search" type="search" placeholder="Search project, agent, prompt…  /" aria-label="Search sessions">
         <button id="export" class="export" title="Download the sessions listed here (filters and search applied) as CSV. Sessions that overlap each count their own active time.">CSV</button>
       </div>
       <div id="sessions" class="feed"></div>
