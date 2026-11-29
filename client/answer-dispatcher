@@ -359,9 +359,10 @@ def draft_lines(q):
                 f"{q.get('answered_via')}), so he has not approved a text: send nothing. If his answer asks for changes, "
                 f"redraft; then ask again the same way (`tasks ask ... --draft <file>`) and end the turn."]
     if q.get('draft_final'):
-        return [f"The card showed a draft he could edit, and he edited it. If his answer means it goes out, send exactly "
-                f"his text below, word for word (his words win over the draft and over any file with the old one; put "
-                f"his text into that file too):\n\n{q['draft_final']}",
+        return [f"The card showed a draft he could edit, and he edited it. Put his text below into the draft's file "
+                f"first, whatever his answer: his words win over the draft and over any file with the old one. If his "
+                f"answer means it goes out, send exactly that text, word for word. If it asks for changes, redraft "
+                f"starting from his text, never from the old draft:\n\n{q['draft_final']}",
                 f"The draft as the agent wrote it (only to compare, never to send):\n\n{q['draft']}"]
     return [f"The card showed this draft in a box he could edit, and he left it as it was:\n\n{q['draft']}"]
 

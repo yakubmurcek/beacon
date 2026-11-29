@@ -730,8 +730,8 @@ class Questions:
         if q.get('draft') and 'draft' in fields and fields['draft'] is not None:
             if not str(fields['draft']).strip():  # he cleared the box: that is no text to send
                 raise ValueError('draft: the box is empty; write what to change instead, or Skip')
-            final = text(fields['draft'], 'draft', TEXT_MAX)
-            final = final if final.strip() != q['draft'].strip() else None
+            edited = text(fields['draft'], 'draft', TEXT_MAX) or ''
+            final = edited if edited.strip() != q['draft'].strip() else None
         via = answered_via(fields.get('via'), via, hands)
         now = time.time()
         # Taken at once only when he answered in the asking session's own chat (it carries on); every other
