@@ -186,12 +186,17 @@ class StartTest(unittest.TestCase):
         self.assertIsNotNone(self.record('22222222')['ended'])
 
     def test_a_launcher_cannot_override_the_policy(self):
-        for flag in ('--permission-mode', '--max-budget-usd', '--dangerously-skip-permissions', '--setting-sources'):
+        for flag in ('--permission-mode', '--max-budget-usd', '--dangerously-skip-permissions', '--setting-sources',
+                     '--model'):
             with self.assertRaises(ValueError, msg=flag):
                 agentrun.command('claude', 'task', prompt='p', extra=[flag, 'x'])
-        # a repo conf may still narrow its tools and pin its model
-        cmd = agentrun.command('claude', 'repo', prompt='p', extra=['--tools', 'Read', '--model', 'opus'])
-        self.assertEqual(cmd[-4:], ['--tools', 'Read', '--model', 'opus'])
+        # a repo conf may still narrow its tools and pin its model, which comes through the policy (never Fable)
+        cmd = agentrun.command('claude', 'repo', prompt='p', model='sonnet', extra=['--tools', 'Read'])
+        self.assertEqual(cmd[-2:], ['--tools', 'Read'])
+        self.assertEqual(cmd[cmd.index('--model') + 1], 'sonnet')
+        self.assertEqual(cmd.count('--model'), 1)
+        fable = agentrun.command('claude', 'repo', prompt='p', model='claude-fable-5-2')
+        self.assertEqual(fable[fable.index('--model') + 1], 'opus')
 
     def test_fresh_resumed_and_forked_sessions(self):
         self.assertEqual(agentrun.command('claude', 'answer', prompt='p', sid='s1')[:5],
