@@ -10,7 +10,7 @@ import { cap, CLICK, count, fmtMin, fmtShare, fmtTok, fmtUsd, fmtUsdAxis, niceHo
 // Both metrics stack by project: the question is where the money and the time went.
 // (By model family it was one color: Opus is nearly all of the value.)
 // Agents are few and fixed, so each keeps one color; the legend names them.
-const AGENT_COLORS = { 'Claude Code': 2, Codex: 1, Antigravity: 3, OpenCode: 4, Muse: 7, Grok: 8 };
+const AGENT_COLORS = { 'Claude Code': 2, Codex: 1, Antigravity: 3, OpenCode: 4, 'oh-my-pi': 5, Muse: 7, Grok: 8 };
 const agentColor = (a) => slotColor(AGENT_COLORS[a]);
 
 // Who drove the tokens (hub/store.py aggregate()), from most hands-on to most autonomous.

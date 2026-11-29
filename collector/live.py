@@ -13,7 +13,7 @@ A session is one of four states:
 
 State comes from turn markers where an agent writes them (Claude Code, Codex, Hermes),
 not from timing: a long tool call leaves a log quiet for minutes while the agent is busy.
-Agents with no marker (OpenCode, Grok, Antigravity, Muse) fall back to recency.
+Agents with no marker (OpenCode, Grok, Antigravity, Muse) fall back to recency. oh-my-pi marks them too.
 
 Each session also says what it is doing ("Editing store.py", "$ npm test") and the last
 thing a human asked it, so a viewer can tell the sessions apart at a glance.
@@ -30,7 +30,8 @@ import time
 import urllib.parse
 from datetime import datetime
 
-from collect import HOME, claude_prompt_text, codex_request, project_of, redact
+import collect
+from collect import HOME, claude_prompt_text, codex_request, parse_ts, project_of, redact
 
 log = logging.getLogger('live')
 
@@ -309,7 +310,7 @@ def _describe_shell(inp):
 def _describe_tool(name, inp):
     inp = inp if isinstance(inp, dict) else {}
     name = str(name or '')
-    if name in ('Bash', 'shell', 'exec_command', 'local_shell', 'run_terminal_cmd'):
+    if name in ('Bash', 'bash', 'shell', 'exec_command', 'local_shell', 'run_terminal_cmd'):
         return _describe_shell(inp)
     if name in ('Edit', 'MultiEdit', 'NotebookEdit', 'str_replace', 'edit'):
         return f'Editing {_path_name(inp.get("file_path") or inp.get("path") or inp.get("notebook_path")) or "a file"}'
@@ -801,6 +802,93 @@ def hermes_live(now, db_path):
         con.close()
 
 
+# ---------------------------------------------------------------- oh-my-pi
+
+def omp_live(now, root):
+    """oh-my-pi (omp) sessions, any model. A turn ends with an assistant message that asks for no tool; a typed
+    message or a tool call opens one. A session he closed after its last reply is `done` (its ending still
+    reaches the hub), one closed mid-turn is not listed."""
+    out = []
+    for path in glob.glob(os.path.join(root, '*', '*.jsonl')):
+        try:
+            st = os.stat(path)
+            if now - st.st_mtime > LIVE_WITHIN:
+                continue
+            s = omp_session(path, st)
+            fresh = [p for p in glob.glob(os.path.join(path[:-len('.jsonl')], '*.jsonl'))
+                     if os.path.basename(p) != 'changes.jsonl' and now - os.path.getmtime(p) < HELPER_ACTIVE]
+        except (OSError, AttributeError, KeyError, TypeError, ValueError) as e:  # one odd log never blanks the others
+            log.warning('omp: %s skipped: %s: %s', os.path.basename(path), type(e).__name__, e)
+            continue
+        idle = max(0, now - s['last'])
+        if not s['id'] or idle > LIVE_WITHIN or (s['closed'] and not s['ended']):
+            continue
+        if not s['asked']:
+            state = 'done'  # opened, never given a prompt: nothing waits
+        elif s['closed']:
+            state = 'done'
+        else:
+            state = derive_state(idle, s['ended'], says_done(s['reply']))
+        out.append({'agent': collect.OMP, 'id': s['id'], 'title': short(s['title']), 'project': project_of(s['cwd']),
+                    'branch': None, 'model': s['model'], 'state': state, 'last': round(s['last']),
+                    'doing': s['doing'], 'prompt': s['prompt'], 'helpers': 0 if s['ended'] else len(fresh)})
+    return out
+
+
+def omp_session(path, st):
+    """What one oh-my-pi log says: its header (the first two lines), then the turn its tail is in."""
+    s = {'id': None, 'cwd': None, 'title': None, 'model': None, 'last': st.st_mtime, 'ended': False, 'closed': False,
+         'asked': st.st_size > TAIL_BYTES, 'reply': None, 'doing': None, 'prompt': None}
+    with open(path, 'rb') as f:
+        head = [f.readline(), f.readline()]
+    for raw in head:
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(o, dict):
+            continue
+        if o.get('type') == 'session':
+            s['id'], s['cwd'] = o.get('id'), o.get('cwd')
+        elif o.get('type') == 'title':
+            s['title'] = collect.omp_title(o.get('title')) or None
+    seen = None  # the last row of the conversation: its side calls and renames are not activity
+    for o in read_tail(path, st.st_size):
+        typ = o.get('type') if isinstance(o, dict) else None
+        if typ == 'title_change':
+            s['title'] = collect.omp_title(o.get('title')) or s['title']
+        elif typ == 'model_change':
+            s['model'] = str(o.get('model') or '').split('/', 1)[-1] or s['model']
+        elif typ == 'custom' and o.get('customType') == 'session_exit':
+            s['closed'] = True
+        elif typ == 'message' and isinstance(o.get('message'), dict):
+            seen = (parse_ts(o['timestamp']) if isinstance(o.get('timestamp'), str) else None) or seen
+            omp_message(s, o['message'])
+    s['last'] = min(seen, st.st_mtime) if seen else st.st_mtime
+    return s
+
+
+def omp_message(s, msg):
+    role = msg.get('role')
+    if role == 'user':
+        s['closed'], s['ended'], s['reply'] = False, False, None
+        if collect.omp_typed(msg):
+            s['asked'], s['prompt'] = True, short(collect.omp_text(msg)) or s['prompt']
+    elif role == 'assistant':
+        s['closed'], s['asked'] = False, True
+        s['model'] = msg['model'] if isinstance(msg.get('model'), str) and msg['model'] else s['model']
+        calls = collect.omp_parts(msg, 'toolCall')
+        s['ended'] = msg.get('stopReason') != 'toolUse'
+        text = collect.omp_text(msg)
+        if calls:  # it says in its own words what each call is for
+            s['doing'] = short(calls[-1].get('intent')) or describe_tool(calls[-1].get('name'), calls[-1].get('arguments'))
+        elif msg.get('stopReason') == 'aborted':
+            s['doing'] = 'Stopped by you'
+        else:
+            s['doing'] = short(text) or short(msg.get('errorMessage')) or s['doing']
+        s['reply'] = text if s['ended'] and msg.get('stopReason') == 'stop' else None
+
+
 # ---------------------------------------------------------------- agents with no turn markers
 
 def recency_live(now, agent, paths, project_from, id_from=lambda p: os.path.basename(os.path.dirname(p))):
@@ -842,6 +930,7 @@ def snapshot(now=None):
                                        claude_registry(os.path.join(HOME, '.claude', 'sessions'), procs))),
         ('codex', lambda: codex_live(now, os.path.join(HOME, '.codex', 'sessions'))),
         ('opencode', lambda: opencode_live(now, os.path.join(HOME, '.local', 'share', 'opencode', 'opencode.db'), procs)),
+        ('omp', lambda: omp_live(now, os.path.join(HOME, '.omp', 'agent', 'sessions'))),
         ('hermes', lambda: hermes_live(now, os.path.join(HOME, '.hermes', 'state.db'))),
         ('grok', lambda: recency_live(now, 'Grok', glob.glob(os.path.join(HOME, '.grok', 'sessions', '*', '*', 'updates.jsonl')),
                                       grok_project)),

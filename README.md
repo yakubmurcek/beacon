@@ -212,6 +212,7 @@ login). Phone Claude and ChatGPT connect from their own servers, so they need it
 | OpenCode | `~/.local/share/opencode/opencode.db` | yes | what OpenCode logs; its $0 for subscription or free-tier calls counts as unpriced |
 | Antigravity | `~/.gemini/antigravity*/brain/*/…/transcript*.jsonl` | not logged there | — |
 | Muse | `~/.local/share/muse/sessions/**/session.jsonl` | yes | unpriced |
+| oh-my-pi (omp), any model | `~/.omp/agent/sessions/<cwd>/*.jsonl` (subagents, `<session>/<Name>.jsonl`, fold into their parent session; a fork's copied history is counted once; its own side calls for titles, recaps and input predictions count as calls) | yes | what omp logs (for Claude models that is Anthropic's list price) |
 
 A **prompt** is what a person typed to an agent. Not counted: Codex's own action
 reviews, `!` shell commands, permission replies, injected reminders and Claude Code's
@@ -318,7 +319,7 @@ latest snapshot per machine:
   `done` (its turn is over and its reply's last line is `✅ All done.` or `✅ You can close
   this session`, or it was opened and never given a prompt: still open, nothing left to do) or `idle` (mid-turn but quiet for 10
   minutes: stalled). Read from turn markers where the agent writes them (Claude Code, Codex,
-  Hermes), from recency otherwise (OpenCode, Grok, Antigravity, Muse). A reply ending in a
+  Hermes, oh-my-pi), from recency otherwise (OpenCode, Grok, Antigravity, Muse). A reply ending in a
   `⏳ Needs you:` list stays `waiting`. The "Running now" strip leaves `done` sessions out.
 - **Which sessions count**: for Claude Code, every session in its own registry
   (`~/.claude/sessions/<pid>.json`, one file per running session of any kind: terminal,
@@ -813,10 +814,10 @@ list prices. Under System. Built so he can see which jobs run on Opus vs Sonnet 
 
 - **Which jobs call a model** (collector/llm.py `sniff`, run with each 2-minute job scan in host.py): the job's
   command and the scripts it names (one level down, comments and backticked prose ignored) are read for
-  `claude -p`, `opencode run`, `codex exec`, Hermes, or a provider's API host (OpenRouter, DeepSeek, Anthropic
+  `claude -p`, `opencode run`, `codex exec`, `omp -p`, Hermes, or a provider's API host (OpenRouter, DeepSeek, Anthropic
   Messages, MiniMax, OpenAI, Gemini, Ollama...). Each job row gets `ai: {tools, providers, models, efforts, prompts}`
   (`prompts`: the first three words of each prompt a script sends). Never a hand-kept list.
-- **Which job a run belongs to** (`llm.runs`, every collector run): each running claude/opencode/codex process
+- **Which job a run belongs to** (`llm.runs`, every collector run): each running claude/opencode/codex/omp process
   is put on its systemd unit (`/proc/<pid>/cgroup`) or launchd label (`XPC_SERVICE_NAME`), with its session id
   from `~/.claude/sessions/<pid>.json`. Sent as `host.llm_runs`; the hub keeps them in `job_runs`. Remote
   Control units are his own sessions, never a job. Windows: not linked (a scheduled task leaves no mark).
@@ -952,6 +953,9 @@ into that same terminal, whatever the harness: Claude Code on his subscription, 
 - Agents on machines the home server's core added (`hc machine add <box>`) are reached as `<machine>/<t>` too.
 - A terminal that is gone falls back to the existing routes (live Beacon agent, resume,
   fresh run). A plain shell is never typed into.
+- oh-my-pi sessions count like any other agent's: the collector reads their logs (see "What gets read") into
+  /usage and the live view, with turn markers, so the nightly endings backstop writes their ending cards too
+  (omp has no Stop hook). A job that runs `omp -p` shows on /ai like one that runs `claude -p`.
 
 ## Endings: every session ending is a card (task 1857)
 
