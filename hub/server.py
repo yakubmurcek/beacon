@@ -362,12 +362,6 @@ class Handler(BaseHTTPRequestHandler):
             return lead
         return {**lead, 'agent': {**lead['agent'], 'session': {**session, 'doing': None}}}
 
-    def get_search(self, path, q):
-        """Sessions whose prompts contain the words, with the matching snippet: his text, so gated like a session."""
-        if not self.task_writer():
-            return self.send_json(401, {'error': 'unauthorized'})
-        return self.send_json(200, self.store.search(q['q'][:200], q['from'], q['to']))
-
     def get_session(self, path, q):
         """One session with every prompt in full. Only he (his tailnet login) or an agent with the token reads it,
         like Knowledge; any other tailnet device gets a 401."""
@@ -1146,6 +1140,13 @@ def since(q):
 
 
 # Reads that stay open to the tailnet, without a session's words for a caller who is not him (task 2089).
+def _get_search(h, path, q):
+    """Sessions whose prompts contain the words, with the matching snippet: his text, so gated like a session."""
+    if not h.task_writer():
+        return h.send_json(401, {'error': 'unauthorized'})
+    return h.send_json(200, h.store.search(q['q'][:200], q['from'], q['to']))
+
+
 def _get_meta(h, path, q):
     """0.2 s to build: served from the last build, rebuilt behind it. Its `live` strip is /api/live's sessions."""
     meta = CACHE.get('meta', h.store.meta, fresh=10, stale=60)
@@ -1226,7 +1227,7 @@ GET_ROUTES = {
     '/outreach/logo': (None, Handler.get_outreach_logo),
     '/api/day': (None, Handler.get_day),
     '/api/range': (None, Handler.get_range),
-    '/api/search': (None, Handler.get_search),
+    '/api/search': (None, _get_search),
     '/api/session': (None, Handler.get_session),
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
