@@ -207,10 +207,15 @@ class ReplayMissesTest(unittest.TestCase):
             f.write('ref: refs/heads/feat/fix\n')
         return main, mine
 
-    def test_the_worktree_exemption_cannot_be_pointed_at_another_place(self):
-        """From its own worktree a session still may not reach the main checkout, another box or the shared stash."""
+    def test_the_worktree_pass_is_a_plain_rm_or_git_in_the_sessions_own_worktree(self):
+        """From its own worktree a session still may not reach the main checkout, another worktree, another box or
+        the shared stash: anything but a plain line is judged as if the pass did not exist."""
         with tempfile.TemporaryDirectory(dir=os.path.expanduser('~'), prefix='.gate-test-') as d:
             main, mine = self.checkouts(d)
+            other = os.path.join(d, 'weddings-other')
+            os.makedirs(other)
+            with open(os.path.join(other, '.git'), 'w') as f:
+                f.write(f'gitdir: {main}/.git/worktrees/weddings-other\n')
             for cmd in (f'git -C {main} reset --hard', f'git -C {main} clean -fdx', f'pushd {main} && git reset --hard',
                         f'if true; then cd {main}; fi; git reset --hard', f'cd -- {main} && git reset --hard',
                         'cd "$(dirname "$(git rev-parse --git-common-dir)")" && git clean -fdx',
@@ -229,21 +234,30 @@ class ReplayMissesTest(unittest.TestCase):
                         f'export GIT_WORK_TREE={main} GIT_DIR={main}/.git; git clean -fdx',
                         f'env -C {main} git reset --hard', f'env --chdir={main} rm -rf src', f'sudo -D {main} rm -rf src',
                         'rm -rf {src,../weddings}', 'rm -rf .{.,}/weddings', 'git clean -fdx -- {a,../weddings}',
-                        'rm -rf \\../weddings', 'rm -rf \\~/projects', 'rm -rf ."."/weddings', "rm -rf '..'/weddings"):
+                        'rm -rf \\../weddings', 'rm -rf \\~/projects', 'rm -rf ."."/weddings', "rm -rf '..'/weddings",
+                        f'cd {other} && git reset --hard', 'cd ../weddings-other && git clean -fdx', f'cd {other} && rm -rf src',
+                        f'out="$(cd {main} && git clean -fdx)"', f'out="$(cd {main} && rm -rf src)"',
+                        'git checkout -- ../weddings/reset.css', 'git clean -fdx ../weddings/stash',
+                        'git clean -fdx ../weddings reset',
+                        f'git -c core.worktree={main} reset --hard', f'git config core.worktree {main}; git reset --hard',
+                        'sudo -i rm -rf data', 'sudo -iu deploy git clean -fdx', 'docker compose run --rm web rm -rf data',
+                        'doas -u x rm -rf data', 'adb shell rm -rf data', 'watch -n1 "rm -rf data"',
+                        'export CDPATH=..; cd weddings; git clean -fdx', 'cd ~- && git clean -fdx', '"cd" .. && rm -rf weddings',
+                        'c\\d .. && rm -rf weddings', 'cd web/typo ; git clean -fdx'):
                 hit = T.risky_call('Bash', {'command': cmd}, mine)
                 self.assertEqual(hit and hit[0], 'delete', cmd)
-            for cmd in (f'cd {mine} && git reset --hard', f'cd {mine}/web 2>/dev/null && rm -rf gen', 'git clean -fd >/dev/null'):
-                self.assertIsNone(T.risky_call('Bash', {'command': cmd}, mine), cmd)
-            self.assertIsNone(T.risky_call('Bash', {'command': f'cd {mine} && git push -f'}, main))  # its own branch
-            for cmd in (f'(cd {mine} && ls); git reset --hard', f'(cd {mine} && ls); rm -rf src',  # a cd that does not last
+            for cmd in (f'(cd {mine} && ls); git reset --hard', f'(cd {mine} && ls); rm -rf src',  # a cd is never followed there
                         f"bash -c 'cd {mine} && ls'; git reset --hard", f'cd {mine} && ls & git reset --hard',
-                        f'false && cd {mine}; rm -rf src', f'ls || cd {mine}; git reset --hard'):
+                        f'false && cd {mine}; rm -rf src', f'(true; cd {mine}); git reset --hard',
+                        f'cd {mine}/nonexistent; rm -rf src',
+                        f'cd {mine} && git reset --hard', f'x=$(true; cd {mine}); git clean -fdx'):
                 hit = T.risky_call('Bash', {'command': cmd}, main)
                 self.assertEqual(hit and hit[0], 'delete', cmd)
-            for cmd in (f'git fetch -q && cd {mine} && git reset -q --hard origin/main && ls',
-                        f'cd {mine}; git commit -qm "try: cd and find things" && git reset -q --hard HEAD~1',
-                        'git reset --hard $(git merge-base HEAD origin/main)', 'git reset --hard "$BASE"'):
-                self.assertIsNone(T.risky_call('Bash', {'command': cmd}, main if 'cd ' in cmd.split('"')[0] else mine), cmd)
+            for cmd in ('git clean -fd >/dev/null', 'git fetch -q && git reset -q --hard origin/main && ls',
+                        'git commit -qm "try: a message" && git reset -q --hard HEAD~1', 'rm -rf gen web/gen; ls',
+                        'git reset --hard $(git merge-base HEAD origin/main)', 'git reset --hard "$BASE"', 'git checkout .'):
+                self.assertIsNone(T.risky_call('Bash', {'command': cmd}, mine), cmd)
+            self.assertIsNone(T.risky_call('Bash', {'command': 'git push -f'}, mine))  # its own branch
 
     def test_scratch_folders_pass_what_they_passed_before(self):
         """The stricter reading belongs to the worktree pass alone: task agents' everyday lines stay quiet."""

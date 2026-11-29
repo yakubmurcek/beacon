@@ -501,40 +501,23 @@ def _leaves(arg):
     return arg.startswith(('/', '~')) or '..' in arg.split('/') or any(c in arg for c in '$`{') or dots
 
 
-# Words that run a command somewhere else, or move where it runs, in a way the cd-following below cannot see.
-ELSEWHERE = re.compile(r'(^|[\s/;&|(])(ssh|rsh|mosh|su|chroot|nsenter|wsl|lxc|kubectl|podman|systemd-run|pushd|popd|bash|sh|zsh|'
-                       r'eval|exec|xargs|find)(\s|$)|\bdocker\s+(exec|run)\b|\benv\s+(-c|--chdir)|\bsudo\s+(-d|--chdir)|'
-                       r'\bgit_(dir|work_tree)\b|--work-tree|--git-dir|\(\s*cd\b|(^|[\s;&|(])(source|\.|alias|function)\s|'
-                       r'\(\)\s*\{', re.I)
-CD_REWRITTEN = re.compile(r'(?<![\w./-])cd\s+[^\s;&|]*[\'"\\*?\[{]')  # a cd whose path the shell puts together
-PLAIN_CD = re.compile(r'cd\s+[^\s$`\'"-][^\s$`]*\s*(\d?>\S+\s*)*$')
+# The worktree pass is an allow-list: a line with any of these on it is judged as if the pass did not exist.
+# Words that run a command somewhere else or move where it runs, and every form of `cd`.
+ELSEWHERE = re.compile(r'(^|[\s/;&|(])(ssh|rsh|mosh|su|sudo|doas|env|chroot|nsenter|wsl|lxc|kubectl|podman|docker|adb|limactl|'
+                       r'heroku|systemd-run|watch|pushd|popd|bash|sh|zsh|eval|exec|xargs|find|source|alias|function|'
+                       r'cd|config)(\s|$|[;&|)<>])|(^|[;&|(])\s*\.\s|\bgit_\w+=|\bcdpath\b|core\.worktree|--work-tree|'
+                       r'--git-dir|\(\)\s*\{', re.I)
+SHELL_QUOTED = re.compile(r"""(['"])(.*?)\1""", re.S)
 
 
-def _sure_where(raw):
-    """Does following the `cd`s tell for sure where every command of this line runs? Only on a plain line: no
-    shell inside a shell, no other box or container, no pushd, and every `cd` a plain `cd <path>` that always
-    happens (first on the line or after `;`) or, after `&&`, with nothing but its own `&&` chain behind it."""
-    text = HEREDOC.sub(' ', re.sub(r'\\\n', ' ', raw))
-    if CD_REWRITTEN.search(text):
+def _plain_line(raw):
+    """Is this a line the worktree pass can trust? No `cd` in any spelling (so every command runs in the
+    session's own folder), nothing that runs commands elsewhere, and no `rm` or `git` inside quotes or a
+    heredoc, where another command could be the one that runs it."""
+    texts = [m.group(2) for m in SHELL_QUOTED.finditer(raw)] + [m.group(3) for m in HEREDOC.finditer(raw)]
+    if any(re.search(r'\b(rm|git)\s', t) for t in texts):
         return False
-    # A quoted message is text (a `cd` or `find` in it does nothing); a quoted single word is still a word.
-    text = re.sub(r"(['\"])(.*?)\1", lambda m: ' ' if re.search(r'\s', m.group(2)) else m.group(2), text, flags=re.S)
-    if ELSEWHERE.search(text) or re.search(r'\bgit\b[^|;&\n]*\s-C\s', text):
-        return False
-    if re.search(r'(?<![&>])&(?![&>])', text):
-        return False  # a list sent to the background takes its cd with it
-    for m in re.finditer(r'(?<![\w./-])cd(?![\w./-])', text):
-        before, after = text[:m.start()].rstrip(' \t'), text[m.start():]
-        rest = re.split(r'&&|\|\||[;&|\n]', after, maxsplit=1)[0]
-        behind = after[len(rest):]
-        if not PLAIN_CD.match(rest) or re.match(r'\s*(\|(?!\|)|&(?!&)|\|\|)', behind):
-            return False
-        if before.endswith('&&'):
-            if re.search(r'[;\n]|\|\||&(?!&)', behind.replace('&&', '')):
-                return False
-        elif before and before[-1] not in ';\n':
-            return False
-    return True
+    return not ELSEWHERE.search(re.sub(r'[\'"\\]', '', raw))
 
 
 def _rm_risky(args, where='', sure=False):
@@ -723,7 +706,7 @@ class _BashCall:
         self.cmd = shell.lower()
         # (the line as matched, the line as typed: folders keep their case)
         self.lines = list(zip(self.cmd.split('\n'), shell.split('\n'), strict=False))
-        self.sure = _sure_where(self.raw)
+        self.sure = _plain_line(self.raw) and _linked_worktree(cwd)  # (the worktree pass, see in_scratch)
         self.body = '\n'.join(code).lower()
 
     def risk(self):
@@ -792,8 +775,11 @@ class _BashCall:
                 return _scratch(here) and not _linked_worktree(here)
         if _scratch(here):
             return True
-        paths = [] if re.search(r'\b(reset|stash)\b', part) else part.split()[2:]  # (a ref cannot leave the checkout)
-        return self.sure and _linked_worktree(here) and not any(_leaves(a) for a in paths)
+        words = part.split()  # the pass: `git <reset|clean|checkout|stash> …` itself, nothing before the subcommand
+        if not self.sure or words[:1] != ['git'] or len(words) < 2 or words[1] not in ('reset', 'clean', 'checkout', 'stash'):
+            return False
+        paths = [] if words[1] in ('reset', 'stash') else words[2:]  # (a ref cannot leave the checkout)
+        return _linked_worktree(here) and not any(_leaves(a) for a in paths)
 
     def own_branch_push(self, rx, part, here):
         return not _shared_branch(part, here)  # rewriting his own feature branch is housekeeping
@@ -840,7 +826,7 @@ def _line_deletes(part, here, sure=False):
     if re.match(r'git\s+rm\s', part.lstrip()):
         return None  # `git rm -r` takes tracked files out of the next commit: history keeps them
     m = RM_RE.search(part)
-    if m and _rm_risky(m.groups(), here, sure):
+    if m and _rm_risky(m.groups(), here, sure and m.start() == 0 and part.startswith('rm')):
         return 'delete', 'rm -r ' + m.group(2).strip()[:60]
     if here.lower().startswith('/volumes/') and re.search(r'(^|\s)rm\s', part):
         return 'delete', 'rm on an external drive'
