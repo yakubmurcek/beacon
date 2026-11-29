@@ -413,7 +413,7 @@ for (const view of VIEWS) {
       for (const b of m.bars) problems.push(`${label}: a progress bar disagrees with its counter: ${b}`);
       if (m.overflow > 1) problems.push(`${label}: the page is ${m.overflow}px wider than the screen`);
       const seenBy = await page.evaluate(inspect);
-      await Promise.all(bodies);
+      await Promise.race([Promise.all(bodies), page.waitForTimeout(5000)]);  // a body that never ends (a stream) cannot stall the run
       for (const [k, list] of Object.entries(seenBy)) {
         for (const x of list) {
           if (k === 'twice') { if (!fromData(x[0], data)) problems.push(`${label}: ${SAYS.words}: ${x[1]}`); }  // "bye bye" in a task title is his
