@@ -64,6 +64,7 @@ class TalkTest(unittest.TestCase):
                      'next': 'Read the draft'},
                     {'name': 'Gone', 'project': 'jobs', 'status': 'drafted', 'touched': '2026-11-01',
                      'next': "Don't send: closed"},
+                    {'name': 'Shut', 'project': 'jobs', 'status': 'drafted', 'touched': '2026-11-01', 'ad': 'closed'},
                     {'name': 'Cora', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-30'},
                     {'name': 'Dyn', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-30'},
                     {'name': 'Old', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-02'},
@@ -78,6 +79,7 @@ class TalkTest(unittest.TestCase):
         b = self.talk.brief('desk', speaker=True)
         self.assertFalse(b['say'].endswith('What first?'))
         self.assertEqual(len(b['decisions']), 2)
+        self.assertIsNone(self.talk.last_brief())  # the talk page still says what finished since its own last brief
 
     def test_a_broken_lead_list_costs_only_its_lines(self):
         class Broken:

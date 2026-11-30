@@ -362,7 +362,7 @@ class Talk:
         answered = [x['name'] for x in leads if x.get('status') in ('replied', 'meeting')]
         if answered:
             out.append(f'Waiting on your answer: {join_names(answered)}.')
-        ready = [x['name'] for x in leads if x.get('status') == 'drafted'
+        ready = [x['name'] for x in leads if x.get('status') == 'drafted' and x.get('ad') != 'closed'
                  and not str(x.get('next') or '').lower().startswith("don't send")]
         if ready:
             out.append(f'{say_count(len(ready), "draft is", "drafts are").capitalize()} ready to send'
@@ -430,7 +430,8 @@ class Talk:
         if not speaker:
             parts.append('What first?')
         text = ' '.join(parts)
-        self.log('brief', 0, device)
+        if not speaker:  # a desk button's brief leaves "since last time" to the talk page, which names what finished
+            self.log('brief', 0, device)
         cards = [{'type': 'say', 'text': text}] + cards
         return {'say': text, 'cards': self.labs.resolve(cards) if self.labs else cards,
                 'decisions': [{'id': q['id'], 'question': q['question'],
