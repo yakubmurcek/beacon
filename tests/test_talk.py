@@ -66,13 +66,18 @@ class TalkTest(unittest.TestCase):
                      'next': "Don't send: closed"},
                     {'name': 'Cora', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-30'},
                     {'name': 'Dyn', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-30'},
-                    {'name': 'Old', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-02'}]}
+                    {'name': 'Old', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-02'},
+                    # a list rewritten today as a whole: its rows are not new finds
+                    {'name': 'Ema', 'project': 'web', 'status': 'not contacted', 'touched': '2026-11-30'}]}
         self.talk.outreach = Leads()
         lines = self.talk.lead_sentences(today='2026-11-30')
         self.assertEqual(lines, ['Waiting on your answer: Acme.', 'One draft is ready to send: Bolt.',
                                  'Job search: two new leads today.'])
+        for q in ('One?', 'Two?', 'Three?'):
+            self.qs.create({'question': q, 'options': ['Yes', 'No']})
         b = self.talk.brief('desk', speaker=True)
         self.assertFalse(b['say'].endswith('What first?'))
+        self.assertEqual(len(b['decisions']), 2)
 
     def test_a_broken_lead_list_costs_only_its_lines(self):
         class Broken:

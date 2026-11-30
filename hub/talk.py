@@ -367,11 +367,15 @@ class Talk:
         if ready:
             out.append(f'{say_count(len(ready), "draft is", "drafts are").capitalize()} ready to send'
                        + (f', including {join_names(ready[:2])}.' if len(ready) > 2 else f': {join_names(ready)}.'))
-        new = {}
+        new, waiting = {}, {}
         for x in leads:
-            if x.get('status') == 'not contacted' and x.get('touched') == today:
-                new.setdefault(x['project'], []).append(x['name'])
+            if x.get('status') == 'not contacted':
+                waiting[x['project']] = waiting.get(x['project'], 0) + 1
+                if x.get('touched') == today:
+                    new.setdefault(x['project'], []).append(x['name'])
         for project, found in new.items():
+            if len(found) == waiting[project]:  # the whole list was rewritten today, nothing was found
+                continue
             out.append(f'{names.get(project, project)}: {say_count(len(found), "new lead", "new leads")} today.')
         return out
 
@@ -387,7 +391,7 @@ class Talk:
         if self.tasks:
             done = [t for t in self.tasks.list('done', limit=200) if (t.get('closed_at') or t.get('updated_at') or 0) >= since]
         if done:
-            names = ', '.join(t['title'] for t in done[:2])
+            names = '' if speaker else ', '.join(t['title'] for t in done[:2])
             parts.append(f'Since last time, your agents finished {say_count(len(done), "task", "tasks")}'
                          + (f', including {names}.' if names else '.'))
             cards.append({'type': 'list', 'title': 'Done since last brief',
@@ -400,7 +404,7 @@ class Talk:
         if self.questions:
             qs = self.questions.awake(limit=100)
             qs.sort(key=lambda q: (not q.get('blocking'), -(q.get('created_at') or 0)))
-            decisions = qs[:3]
+            decisions = qs[:2 if speaker else 3]
         if decisions:
             order = ['First', 'Second', 'Third']
             n_all = len(self.questions.awake())
