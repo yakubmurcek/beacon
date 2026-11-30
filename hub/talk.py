@@ -52,6 +52,7 @@ WARM_COST = GPU_PER_MIN * 5.5
 MISS_ALARM = 3  # own-voice misses in a row before Telegram hears (once a day)
 MAX_AUDIO = 4 * 1024 * 1024
 WORDS_PER_SECOND = 2.6
+OUTREACH_WAIT = 4  # seconds the brief waits for the lead list before leaving its lines out
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS talk_usage (
@@ -370,19 +371,29 @@ class Talk:
 
     # ------------------------------------------------------------ the brief
 
-    def last_brief(self):
+    def last_brief(self, kind='brief'):
         with self.store.connect() as con:
-            r = con.execute("SELECT MAX(at) FROM talk_usage WHERE kind = 'brief'").fetchone()[0]
+            r = con.execute('SELECT MAX(at) FROM talk_usage WHERE kind = ?', (kind,)).fetchone()[0]
         return r
 
     def lead_sentences(self, today=None):
         """Outreach in a few spoken lines: who answered him, drafts ready to send, leads found today."""
         if not self.outreach:
             return []
-        try:
-            view = self.outreach.view()
-        except Exception as e:  # a broken lead list costs its lines, never the brief
-            log.warning('brief: outreach failed: %r', e)
+        got = {}
+
+        def read():
+            try:
+                got['view'] = self.outreach.view()
+            except Exception as e:  # a broken lead list costs its lines, never the brief
+                log.warning('brief: outreach failed: %r', e)
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        reader.join(OUTREACH_WAIT)  # a slow lead list costs its lines, never a brief that keeps him waiting
+        view = got.get('view')
+        if view is None:
+            if reader.is_alive():
+                log.warning('brief: outreach took over %ss, left out', OUTREACH_WAIT)
             return []
         today = today or datetime.date.today().isoformat()
         names = {p['id']: p['name'] for p in view.get('projects') or []}
@@ -412,7 +423,9 @@ class Talk:
         """What happened since the last brief, what waits for him, who is working; ends on 'What first?'.
         speaker: a device with no mic (a desk speaker's button) gets the lines only, no question at the end."""
         now = time.time()
-        since = self.last_brief() or now - 86400
+        # each place keeps its own "since last time": the desk button and the talk page are heard apart
+        mark = 'brief-speaker' if speaker else 'brief'
+        since = self.last_brief(mark) or now - 86400
         since = max(since, now - 3 * 86400)
         parts, cards = [], []
 
@@ -459,8 +472,7 @@ class Talk:
         if not speaker:
             parts.append('What first?')
         text = ' '.join(parts)
-        if not speaker:  # a desk button's brief leaves "since last time" to the talk page, which names what finished
-            self.log('brief', 0, device)
+        self.log(mark, 0, device)
         cards = [{'type': 'say', 'text': text}] + cards
         return {'say': text, 'cards': self.labs.resolve(cards) if self.labs else cards,
                 'decisions': [{'id': q['id'], 'question': q['question'],

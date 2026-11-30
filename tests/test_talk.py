@@ -3,7 +3,10 @@ os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.pa
 import json
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'hub'))
 import talk  # noqa: E402
@@ -80,6 +83,21 @@ class TalkTest(unittest.TestCase):
         self.assertFalse(b['say'].endswith('What first?'))
         self.assertEqual(len(b['decisions']), 2)
         self.assertIsNone(self.talk.last_brief())  # the talk page still says what finished since its own last brief
+        self.assertIsNotNone(self.talk.last_brief('brief-speaker'))  # the desk box keeps its own mark
+
+    def test_a_slow_lead_list_is_left_out_of_the_brief(self):
+        gate = threading.Event()
+
+        class Slow:
+            def view(self):
+                gate.wait(10)
+                return {'projects': [], 'leads': [{'name': 'Late', 'project': 'x', 'status': 'meeting'}]}
+        self.talk.outreach = Slow()
+        began = time.time()
+        with mock.patch.object(talk, 'OUTREACH_WAIT', 0.2):
+            self.assertEqual(self.talk.lead_sentences(), [])
+        gate.set()
+        self.assertLess(time.time() - began, 2)
 
     def test_a_broken_lead_list_costs_only_its_lines(self):
         class Broken:
