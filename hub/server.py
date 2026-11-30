@@ -1204,7 +1204,7 @@ QUESTION_ACTIONS = {
 # Labs talk's JSON actions (hearing a recorded turn is the one raw-audio POST).
 TALK_ACTIONS = {
     '/api/talk/say': Handler.talk_say,
-    '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device)),
+    '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device, speaker=bool(body.get('speaker')))),
     '/api/talk/act': lambda h, talk, body, device: h.send_json(200, talk.act(body, device)),
     # a talk page opened: the own voice loads while he taps
     '/api/talk/warm': lambda h, talk, body, device: h.send_json(200, {'ok': True, 'warming': talk.warm()}),
@@ -1350,7 +1350,7 @@ def main():
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
-    Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks)
+    Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks, outreach=Handler.outreach)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
     start_notify(os.environ.get('HUB_ALARMS') == '1', loops)
     live = os.environ.get('HUB_ALARMS') == '1'

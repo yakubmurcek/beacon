@@ -110,14 +110,22 @@ def http(req, timeout=30):
             time.sleep(0.5)
 
 
+def join_names(names):
+    names = [n for n in dict.fromkeys(names) if n]
+    if len(names) < 2:
+        return ''.join(names)
+    return ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
 def say_count(n, one, many):
     words = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
     return f'{words[n] if n < len(words) else n} {one if n == 1 else many}'
 
 
 class Talk:
-    def __init__(self, store, labs=None, questions=None, tasks=None, opener=None):
+    def __init__(self, store, labs=None, questions=None, tasks=None, opener=None, outreach=None):
         self.store, self.labs, self.questions, self.tasks = store, labs, questions, tasks
+        self.outreach = outreach  # the hub's Outreach: who answered, drafts ready to send, leads found today
         self.http = opener or http
         self.cache = {}  # text hash -> (audio, type): the filler line and repeats cost nothing
         self.lock = threading.Lock()
@@ -338,8 +346,38 @@ class Talk:
             r = con.execute("SELECT MAX(at) FROM talk_usage WHERE kind = 'brief'").fetchone()[0]
         return r
 
-    def brief(self, device=None):
-        """What happened since the last brief, what waits for him, who is working; ends on 'What first?'."""
+    def lead_sentences(self, today=None):
+        """Outreach in a few spoken lines: who answered him, drafts ready to send, leads found today."""
+        if not self.outreach:
+            return []
+        try:
+            view = self.outreach.view()
+        except Exception as e:  # a broken lead list costs its lines, never the brief
+            log.warning('brief: outreach failed: %r', e)
+            return []
+        today = today or datetime.date.today().isoformat()
+        names = {p['id']: p['name'] for p in view.get('projects') or []}
+        leads = view.get('leads') or []
+        out = []
+        answered = [x['name'] for x in leads if x.get('status') in ('replied', 'meeting')]
+        if answered:
+            out.append(f'Waiting on your answer: {join_names(answered)}.')
+        ready = [x['name'] for x in leads if x.get('status') == 'drafted'
+                 and not str(x.get('next') or '').lower().startswith("don't send")]
+        if ready:
+            out.append(f'{say_count(len(ready), "draft is", "drafts are").capitalize()} ready to send'
+                       + (f', including {join_names(ready[:2])}.' if len(ready) > 2 else f': {join_names(ready)}.'))
+        new = {}
+        for x in leads:
+            if x.get('status') == 'not contacted' and x.get('touched') == today:
+                new.setdefault(x['project'], []).append(x['name'])
+        for project, found in new.items():
+            out.append(f'{names.get(project, project)}: {say_count(len(found), "new lead", "new leads")} today.')
+        return out
+
+    def brief(self, device=None, speaker=False):
+        """What happened since the last brief, what waits for him, who is working; ends on 'What first?'.
+        speaker: a device with no mic (a desk speaker's button) gets the lines only, no question at the end."""
         now = time.time()
         since = self.last_brief() or now - 86400
         since = max(since, now - 3 * 86400)
@@ -376,14 +414,17 @@ class Talk:
         else:
             parts.append('No decisions wait for you.')
 
-        if self.labs:
+        parts.extend(self.lead_sentences())
+
+        if self.labs and not speaker:
             live = self.labs.source('sessions_live') or {}
             working = live.get('working') or 0
             if working:
                 parts.append(f'{say_count(working, "agent is", "agents are").capitalize()} working right now.')
                 cards.append({'type': 'list', 'title': 'Working now', 'source': 'sessions_live', 'limit': 5})
 
-        parts.append('What first?')
+        if not speaker:
+            parts.append('What first?')
         text = ' '.join(parts)
         self.log('brief', 0, device)
         cards = [{'type': 'say', 'text': text}] + cards

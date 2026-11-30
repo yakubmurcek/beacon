@@ -55,6 +55,33 @@ class TalkTest(unittest.TestCase):
         # the next brief starts from this one: nothing new finished since
         self.assertIn('Nothing new finished', self.talk.brief()['say'])
 
+    def test_a_speaker_brief_reads_outreach_and_asks_nothing(self):
+        class Leads:
+            def view(self):
+                return {'projects': [{'id': 'jobs', 'name': 'Job search'}], 'leads': [
+                    {'name': 'Acme', 'project': 'jobs', 'status': 'meeting', 'touched': '2026-11-01'},
+                    {'name': 'Bolt', 'project': 'jobs', 'status': 'drafted', 'touched': '2026-11-01',
+                     'next': 'Read the draft'},
+                    {'name': 'Gone', 'project': 'jobs', 'status': 'drafted', 'touched': '2026-11-01',
+                     'next': "Don't send: closed"},
+                    {'name': 'Cora', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-30'},
+                    {'name': 'Dyn', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-30'},
+                    {'name': 'Old', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-02'}]}
+        self.talk.outreach = Leads()
+        lines = self.talk.lead_sentences(today='2026-11-30')
+        self.assertEqual(lines, ['Waiting on your answer: Acme.', 'One draft is ready to send: Bolt.',
+                                 'Job search: two new leads today.'])
+        b = self.talk.brief('desk', speaker=True)
+        self.assertFalse(b['say'].endswith('What first?'))
+
+    def test_a_broken_lead_list_costs_only_its_lines(self):
+        class Broken:
+            def view(self):
+                raise OSError('gone')
+        self.talk.outreach = Broken()
+        self.assertEqual(self.talk.lead_sentences(), [])
+        self.assertTrue(self.talk.brief()['say'].endswith('What first?'))
+
     def test_hear_sends_the_clip_and_counts_its_minutes(self):
         text = self.talk.hear(b'\x1a\x45webm', 'audio/webm;codecs=opus', 6, device='desk')
         self.assertEqual(text, 'Brief me.')
