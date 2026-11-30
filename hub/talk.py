@@ -384,7 +384,7 @@ class Talk:
 
         def read():
             try:
-                got['view'] = outreach.view()
+                got['view'] = getattr(outreach, 'leads_view', outreach.view)()
             except Exception as e:  # a broken lead list costs its lines, never the brief
                 log.warning('brief: outreach failed: %r', e)
         reader = threading.Thread(target=read, daemon=True)
