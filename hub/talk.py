@@ -380,11 +380,11 @@ class Talk:
         """Outreach in a few spoken lines: who answered him, drafts ready to send, leads found today."""
         if not self.outreach:
             return []
-        got = {}
+        got, outreach = {}, self.outreach
 
         def read():
             try:
-                got['view'] = self.outreach.view()
+                got['view'] = outreach.view()
             except Exception as e:  # a broken lead list costs its lines, never the brief
                 log.warning('brief: outreach failed: %r', e)
         reader = threading.Thread(target=read, daemon=True)
