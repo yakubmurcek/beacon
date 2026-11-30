@@ -25,6 +25,7 @@ import sys
 import threading
 import unicodedata
 import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
@@ -56,7 +57,7 @@ from steamhits import SteamHits
 from store import Store, parse_filter
 from studio import Studio
 from swr import SWR
-from talk import CapReached, Talk, VoiceError
+from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
 from whois import Whois, peer_address
@@ -313,6 +314,19 @@ class Handler(BaseHTTPRequestHandler):
         s = self.store.session(q.get('machine'), q['session'])
         return self.send_json(200 if s else 404, s or {'error': 'not found'})
 
+    def get_talk_mirror(self, path, q):
+        """A speaker box's talk, live for an open Labs page (long poll, his login or the token only)."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        mirror = getattr(self, 'mirror', None)
+        if not mirror:
+            return self.send_json(200, {'seq': 0, 'events': []})
+        try:
+            after = int(q.get('after', '-1'))
+        except ValueError:
+            after = -1
+        return self.send_json(200, mirror.since(after))
+
     def get_labs_views(self, path, q):
         """Labs: his saved answers (his own questions: owner only, like Knowledge)."""
         if not self.task_writer():
@@ -451,13 +465,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Accel-Buffering', 'no')
         self.end_headers()
         self.close_connection = True
+        # a speaker box asks out loud: an open Labs page shows the same answer live, without speaking it
+        mirror = getattr(self, 'mirror', None) if self.headers.get('X-Talk-Mirror') == '1' else None
+        turn = uuid.uuid4().hex[:12]
+        if mirror:
+            mirror.push({'type': 'asked', 'turn': turn, 'q': str(body.get('q') or '')[:500],
+                         'device': (self.headers.get('X-Talk-Device') or '')[:20]})
         try:
             for ev in labs.ask(str(body.get('q') or ''), body.get('history') if isinstance(body.get('history'), list) else None,
                                str(body['key']) if body.get('key') else None):
+                if mirror:
+                    mirror.push({'type': 'event', 'turn': turn, 'event': ev})
                 self.wfile.write((json.dumps(ev, ensure_ascii=False, separators=(',', ':')) + '\n').encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass  # he asked something else, or left
+        finally:
+            if mirror:
+                mirror.push({'type': 'end', 'turn': turn})
 
     def talk_writer(self, path):
         """His login or the token, or None once refused. Another site's page must not answer his decisions or spend
@@ -1150,6 +1175,7 @@ GET_ROUTES = {
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
     '/api/labs/views': (None, Handler.get_labs_views),
+    '/api/talk/mirror': (None, Handler.get_talk_mirror),  # a speaker box's talk, live on an open Labs page
     '/api/rules': (None, Handler.get_rules),
     '/api/gate/approval': (None, Handler.get_gate_approval),
     '/api/gate/log': (None, Handler.get_gate_log),
@@ -1350,6 +1376,7 @@ def main():
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
+    Handler.mirror = Mirror()
     Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks, outreach=Handler.outreach)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
     start_notify(os.environ.get('HUB_ALARMS') == '1', loops)

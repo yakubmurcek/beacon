@@ -122,6 +122,35 @@ def say_count(n, one, many):
     return f'{words[n] if n < len(words) else n} {one if n == 1 else many}'
 
 
+class Mirror:
+    """A talk held by a speaker box (a Pi with a mic) shown live on any open Labs page: his words and the answer's cards.
+    Memory only, last 200 events; a page long-polls from the newest one, so with no page open nothing waits."""
+
+    KEEP = 200
+
+    def __init__(self):
+        self.events = []  # [(seq, event)]
+        self.seq = 0
+        self.cond = threading.Condition()
+
+    def push(self, ev):
+        with self.cond:
+            self.seq += 1
+            self.events.append((self.seq, ev))
+            del self.events[:-self.KEEP]
+            self.cond.notify_all()
+
+    def since(self, after, wait=25.0):
+        """Events after seq `after` (waits up to `wait` s for one); after < 0 starts at the newest."""
+        with self.cond:
+            if after < 0:
+                return {'seq': self.seq, 'events': []}
+            if after > self.seq:  # the hub restarted: start over from now
+                return {'seq': self.seq, 'events': []}
+            self.cond.wait_for(lambda: self.seq > after, timeout=wait)
+            return {'seq': self.seq, 'events': [dict(ev, seq=n) for n, ev in self.events if n > after]}
+
+
 class Talk:
     def __init__(self, store, labs=None, questions=None, tasks=None, opener=None, outreach=None):
         self.store, self.labs, self.questions, self.tasks = store, labs, questions, tasks

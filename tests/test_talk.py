@@ -89,6 +89,20 @@ class TalkTest(unittest.TestCase):
         self.assertEqual(self.talk.lead_sentences(), [])
         self.assertTrue(self.talk.brief()['say'].endswith('What first?'))
 
+    def test_the_mirror_hands_an_open_page_only_what_came_after_it(self):
+        m = talk.Mirror()
+        m.push({'type': 'asked', 'turn': 'a', 'q': 'old'})
+        start = m.since(-1)  # a page opens: it starts at the newest, never replays old talks
+        self.assertEqual(start, {'seq': 1, 'events': []})
+        m.push({'type': 'asked', 'turn': 'b', 'q': 'How many?'})
+        got = m.since(start['seq'], wait=0)
+        self.assertEqual([e['q'] for e in got['events']], ['How many?'])
+        self.assertEqual(m.since(got['seq'], wait=0.01)['events'], [])  # nothing new: an empty answer after the wait
+        self.assertEqual(m.since(99, wait=0)['events'], [])  # a seq from before a hub restart starts over
+        for i in range(talk.Mirror.KEEP + 5):
+            m.push({'type': 'event', 'turn': 'c', 'n': i})
+        self.assertEqual(len(m.events), talk.Mirror.KEEP)
+
     def test_hear_sends_the_clip_and_counts_its_minutes(self):
         text = self.talk.hear(b'\x1a\x45webm', 'audio/webm;codecs=opus', 6, device='desk')
         self.assertEqual(text, 'Brief me.')

@@ -812,8 +812,46 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 
   form.addEventListener('submit', (e) => { e.preventDefault(); ask(input.value); });
 
+  // A talk held out loud on a speaker box (a Pi with a mic): its questions and answers appear here live, silently.
+  // The box is the voice; this page is only the screen. Nothing runs on the box's side when no page is open.
+  function mirrorEvent(turns, ev) {
+    if (ev.type === 'asked') {
+      hello.hidden = true;
+      document.body.classList.add('has-thread');
+      const a = answerBlock(ev.q);
+      a.turn.querySelector('.lab-q').dataset.from = ev.device || 'speaker';
+      turns.set(ev.turn, a);
+      a.turn.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    const a = turns.get(ev.turn);
+    if (!a) return;
+    if (ev.type === 'event') { handle(a, ev.event); return; }
+    if (ev.type !== 'end') return;
+    if (a.pill.classList.contains('thinking') || a.pill.classList.contains('updating')) setPill(a, a.cards ? 'Live' : '', a.cards ? 'live' : '');
+    history.push({ q: a.turn.querySelector('.lab-q').textContent, title: a.title.textContent, say: a.say });
+    turns.delete(ev.turn);
+  }
+
+  async function mirrorLoop() {
+    const turns = new Map();
+    let after = -1;
+    for (;;) {
+      try {
+        const r = await fetch(`/api/talk/mirror?after=${after}`);
+        if (r.status === 401) return;  // not his login: nothing to show
+        const j = await r.json();
+        after = j.seq;
+        for (const ev of j.events || []) mirrorEvent(turns, ev);
+      } catch {
+        await new Promise((res) => setTimeout(res, 5000));  // the hub restarts or the network drops: try again soon
+      }
+    }
+  }
+
   // ?q= opens with a question (a link from anywhere, or a shortcut on the phone)
   const first = params.get('q');
+  mirrorLoop();
   loadViews();
   if (first) ask(first);
   // Opened by the short http name: hop to the secure one now, so the one tap there starts the talk.
