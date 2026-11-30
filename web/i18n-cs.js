@@ -308,7 +308,7 @@ window.HUB_CS = {
     'Say “Hey Beacon”': 'Řekni „Hey Beacon“', 'Shall I?': 'Mám?', 'Speaking': 'Mluvím', 'Speaking · tap the mic to cut in': 'Mluvím · klepnutím na mikrofon mě přerušíš',
     'Tap once to start listening': 'Klepni a začnu poslouchat', 'Tap to talk': 'Klepni a mluv', 'That did not go through.': 'Neprošlo to.',
     'The answer broke off. Try again.': 'Odpověď se přerušila. Zkus to znovu.', 'Thinking': 'Přemýšlím', 'Thinking…': 'Přemýšlím…', 'Try asking': 'Zkus se zeptat',
-    'Updating': 'Aktualizuju', 'What needs me right now?': 'Co teď potřebuje mě?', 'Yes, do it': 'Ano, udělej to', 'about the same as': 'zhruba stejně jako',
+    'Updating': 'Aktualizuju', 'What needs me right now?': 'Co teď potřebuje mě?', 'Yes, do it': 'Ano, udělej to', 'Answer it out loud on the speaker.': 'Odpověz nahlas u reproduktoru.', 'about the same as': 'zhruba stejně jako',
     'and last month?': 'a minulý měsíc?', 'asked once': 'zeptáno jednou', 'no voice': 'bez hlasu', 'refused, asked a tap': 'odmítnuto, chce klepnutí',
     'the clip did not play': 'nahrávka se nepřehrála', '▶ Tap to hear': '▶ Klepni a poslechni si', '✓ Answered:': '✓ Odpovězeno:',
 

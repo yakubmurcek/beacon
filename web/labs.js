@@ -137,6 +137,10 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       // a decision Beacon would answer for him: read back, done only on his yes (here or said aloud)
       const card = el('div', 'lc lc-act');
       card.appendChild(el('p', '', c.text));
+      if (c.spoken) {  // asked on a speaker box: his "yes" there answers it, so no second way to answer here
+        card.appendChild(el('p', 'lc-note', 'Answer it out loud on the speaker.'));
+        return card;
+      }
       const row = el('div', 'lc-act-row');
       const yes = el('button', 'lc-chip lc-yes', 'Yes, do it');
       const no = el('button', 'lc-chip', 'No');
@@ -814,23 +818,44 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 
   // A talk held out loud on a speaker box (a Pi with a mic): its questions and answers appear here live, silently.
   // The box is the voice; this page is only the screen. Nothing runs on the box's side when no page is open.
-  function mirrorEvent(turns, ev) {
-    if (ev.type === 'asked') {
-      hello.hidden = true;
-      document.body.classList.add('has-thread');
-      const a = answerBlock(ev.q);
-      a.turn.querySelector('.lab-q').dataset.from = ev.device || 'speaker';
-      turns.set(ev.turn, a);
-      a.turn.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-    const a = turns.get(ev.turn);
-    if (!a) return;
-    if (ev.type === 'event') { handle(a, ev.event); return; }
-    if (ev.type !== 'end') return;
+  function mirrorAsked(turns, ev) {
+    hello.hidden = true;
+    document.body.classList.add('has-thread');
+    const a = answerBlock(ev.q);
+    a.turn.querySelector('.lab-q').dataset.from = ev.device || 'speaker';
+    turns.set(ev.turn, a);
+    a.turn.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function mirrorEnd(turns, ev, a) {
     if (a.pill.classList.contains('thinking') || a.pill.classList.contains('updating')) setPill(a, a.cards ? 'Live' : '', a.cards ? 'live' : '');
     history.push({ q: a.turn.querySelector('.lab-q').textContent, title: a.title.textContent, say: a.say });
     turns.delete(ev.turn);
+    loadViews();  // a view the spoken question saved shows in the list
+  }
+
+  function mirrorEvent(turns, ev) {
+    if (ev.type === 'asked') return mirrorAsked(turns, ev);
+    const a = turns.get(ev.turn);
+    if (!a) return;
+    if (ev.type === 'end') return mirrorEnd(turns, ev, a);
+    if (ev.type !== 'event') return;
+    const e = ev.event;
+    if (e.type === 'card' && e.card && e.card.type === 'act') e.card.spoken = true;
+    handle(a, e);
+  }
+
+  const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+
+  // one long poll: the seq to ask from next
+  async function mirrorOnce(turns, after) {
+    const r = await fetch(`/api/talk/mirror?after=${after}`);
+    if (!r.ok) throw new Error(String(r.status));  // a passing login hiccup (401) or a restart: back off, retry
+    const j = await r.json();
+    const events = j.events || [];
+    for (const ev of events) mirrorEvent(turns, ev);
+    if (j.seq === after && !events.length) await pause(1000);  // never spin on an empty answer
+    return j.seq;
   }
 
   async function mirrorLoop() {
@@ -838,13 +863,9 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     let after = -1;
     for (;;) {
       try {
-        const r = await fetch(`/api/talk/mirror?after=${after}`);
-        if (r.status === 401) return;  // not his login: nothing to show
-        const j = await r.json();
-        after = j.seq;
-        for (const ev of j.events || []) mirrorEvent(turns, ev);
+        after = await mirrorOnce(turns, after);
       } catch {
-        await new Promise((res) => setTimeout(res, 5000));  // the hub restarts or the network drops: try again soon
+        await pause(15000);  // the hub restarts, the network drops or the login blinks: try again
       }
     }
   }
