@@ -174,6 +174,14 @@ class DeskOverHttpTest(LiveHub, unittest.TestCase):
         self.assertEqual(out['say'], 'Služba pro řeč odmítla přihlášení hubu.')
         code, out = self.call('/api/talk/intent', {'text': 'x', 'expect': 'sing'}, self.agent())
         self.assertEqual((code, out['say']), (400, 'The desk sent the hub something it could not use.'))
+        class Desk:  # the desk's switch store (task 2205) wins over Talk.feature_on once the hub has one
+            enabled = staticmethod({'steer_agent'}.__contains__)
+        self.server.Handler.desk = Desk()
+        self.addCleanup(lambda: delattr(self.server.Handler, 'desk'))
+        code, out = self.call('/api/talk/intent', {'text': 'dvojka', 'options': OPTS}, self.agent())
+        self.assertFalse(out['enabled'])
+        code, out = self.call('/api/talk/intent', {'text': 'tell polish: go', 'sessions': SESSIONS}, self.agent())
+        self.assertTrue(out['enabled'])
         code, _ = self.call('/api/talk/intent', {'text': 'ano'})  # nobody's token: refused before any parsing
         self.assertNotEqual(code, 200)
 

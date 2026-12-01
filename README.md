@@ -204,7 +204,7 @@ of quiet hangs up. His answer goes through Labs, so it is drawn as cards and rea
   a card answer ("ano", "teď ne", "dvojka", own words), a confirm (only a clear yes), steering ("řekni <session>:
   <message>", matched to the names given), dictation ("nový úkol: …" / "poznámka: …"), the evening handoff and the
   playtest narrator. It sends nothing; each intent names the desk switch it needs and whether it is on (all off
-  until `Talk.feature_on` is wired to the desk switches of task 2205).
+  until the hub has the desk switches of task 2205: `Handler.desk.enabled(key)`, picked up by itself).
 
 ## Beacon inside Claude and ChatGPT (MCP Apps)
 

@@ -1246,13 +1246,19 @@ QUESTION_ACTIONS = {
     'applied': lambda qs, qid, body, who: qs.applied(qid),
 }
 
+def desk_switch(h, talk):
+    """Is a desk feature on: the desk's switches (hub/desk.py, task 2205) once the hub has them, else Talk.feature_on."""
+    desk = getattr(h, 'desk', None)
+    return getattr(desk, 'enabled', None) or getattr(talk, 'feature_on', None)
+
+
 # Labs talk's JSON actions (hearing a recorded turn is the one raw-audio POST).
 TALK_ACTIONS = {
     '/api/talk/say': Handler.talk_say,
     '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device, speaker=bool(body.get('speaker')))),
     '/api/talk/act': lambda h, talk, body, device: h.send_json(200, talk.act(body, device)),
     # the desk's heard words -> one intent and its read-back line; sends nothing (hub/voicedesk.py)
-    '/api/talk/intent': lambda h, talk, body, device: h.send_json(200, voicedesk.understand(body, getattr(talk, 'feature_on', None))),
+    '/api/talk/intent': lambda h, talk, body, device: h.send_json(200, voicedesk.understand(body, desk_switch(h, talk))),
     # a talk page opened: the own voice loads while he taps
     '/api/talk/warm': lambda h, talk, body, device: h.send_json(200, {'ok': True, 'warming': talk.warm()}),
     '/api/talk/played': Handler.talk_played,
