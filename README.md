@@ -771,6 +771,20 @@ the hub loads the same file through [hub/gate.py](hub/gate.py)) judges both:
   decides Layer 1). Shadow only logs: `~/.claude/state/gate.jsonl` and `GET /api/gate/log`.
   Enforce denies with a Czech message saying how to ask. Hub down: irreversible waits, a
   production deploy goes on (logged). `GATE_MODE=enforce` raises it for one run, never lowers it.
+  Words after `enforce` narrow where Layer 2 denies, the rest is still logged: categories
+  (`enforce delete send`) and `alone`, only runs he typed nothing in (task agents, answer runs,
+  timers: `enforce alone`, or both, `enforce alone delete`). A narrowed enforce leaves Layer 1 as in
+  shadow; a word the gate does not know leaves enforce whole, so a typo never opens it.
+- **Own work is not a delete**: scratch and build output (`/tmp`, `node_modules`, `test-results` …), a
+  session's own linked worktree (`git reset --hard`, `git clean`, a relative `rm -r`; the main checkout
+  stays gated, and so does emptying the stash, which every worktree of a repo shares), `git rm`,
+  a force push or delete of a branch that is not shared, a local `supabase db reset`. Each command
+  on a line is judged by itself, so one that is housekeeping never covers for one that is not.
+  The worktree pass is an allow-list: a plain `rm -r` or `git reset|clean|checkout|stash` typed as its
+  own command, in a session whose own folder is that worktree, on a line with no `cd` in any form,
+  nothing that runs commands elsewhere (`ssh`, `sudo`, a container, a nested shell, `find`, `xargs`),
+  no `rm` or `git` inside quotes or a heredoc, and no path argument with `..`, a variable, a
+  substitution, braces or a dot-glob. Any other line is judged as if the pass did not exist.
 - **Not covered**: Claude in Chrome clicks (no meaning in the input), Codex/OpenCode/cloud
   sessions, the task-agent jail (`--setting-sources project`; the jail has no keys and its own
   guard), an agent forging its own transcript.

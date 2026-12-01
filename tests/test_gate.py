@@ -152,6 +152,138 @@ class ReplayMissesTest(unittest.TestCase):
                     "cat <<'EOF'\nunclosed body\nvercel --prod --yes"):
             self.assertEqual((T.risky_call('Bash', {'command': cmd}, '/root/projects/weddings') or [None])[0], 'live', cmd)
 
+    def test_a_week_of_false_alarms_passes(self):
+        """What the shadow log flagged in its first week that deleted, sent or deployed nothing (task 2055)."""
+        for cmd in ('git rm -rq docs scripts/old-cleanup', 'rm -rf test-results; pnpm exec playwright test',
+                    'npx supabase db reset 2>&1 | tail -4', 'pnpm exec supabase db reset --workdir .sb',
+                    'vercel ls weddings --prod 2>&1 | head -8', 'vercel inspect https://weddings-abc123.vercel.app --prod',
+                    'curl -X DELETE https://api.github.com/repos/example-user/x/git/refs/heads/feat/old',
+                    'git push -q origin HEAD:main; git push -q -f origin feat/quality',
+                    'git push origin HEAD:main && git push -q origin --delete collector',
+                    'gh api -X DELETE repos/example-user/lighthouse/git/refs/heads/wip/office-phone'):
+            self.assertIsNone(bash(cmd), cmd)
+        self.assertIsNone(T.risky_call('mcp__ccd_session_mgmt__send_message', {'session_id': 'local_1', 'message': 'hi'}))
+
+    def test_their_risky_twins_are_still_caught(self):
+        for cmd, cat in (
+                ('supabase db reset --linked', 'delete'), ('supabase db reset --db-url postgres://x', 'delete'),
+                ('vercel --prod --yes; vercel ls weddings --prod', 'live'),
+                ('git push -q origin feat/x; git push -f origin main', 'delete'),
+                ('git push origin --delete collector; git push origin --delete dev', 'delete'),
+                ('gh api -X DELETE repos/example-user/weddings/git/refs/heads/dev', 'delete'),
+                ('gh api -X DELETE repos/example-user/x/git/refs/heads/wip/a; gh repo delete example-user/x --yes', 'delete'),
+                ('gh api -X DELETE repos/example-user/x/branches/main/protection', 'delete'),
+                ('git rm -rq docs && rm -rf ~/projects/weddings', 'delete'), ('supabase db reset "--linked"', 'delete'),
+                ('git submodule foreach rm -rf src', 'delete'), ('/usr/local/bin/vercel --prod', 'live'),
+                ('vercel.cmd --prod', 'live'),
+                ('for b in main dev; do gh api -X DELETE repos/example-user/x/git/refs/heads/$b; done', 'delete'),
+                ('gh api -X DELETE repos/example-user/x/git/refs/heads/$(git branch --show-current)', 'delete'),
+                ('gh api -X DELETE repos/example-user/x/git/refs/heads/main?x=1', 'delete'),
+                ('gh api -X DELETE repos/example-user/x/git/refs/heads/main/', 'delete'),
+                ('curl -X DELETE https://api.example.com/repos/example-user/x/git/refs/heads/feat', 'delete'),
+                ('curl -X DELETE https://api.example.com/v1/c/1?next=/repos/example-user/x/git/refs/heads/feat', 'delete')):
+            hit = bash(cmd)
+            self.assertTrue(hit, cmd)
+            self.assertEqual(hit[0], cat, cmd)
+
+    def test_a_force_push_of_head_asks_which_branch_is_checked_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, '.git'))
+            for branch, risky in (('main', True), ('feat/x', False)):
+                with open(os.path.join(d, '.git', 'HEAD'), 'w') as f:
+                    f.write(f'ref: refs/heads/{branch}\n')
+                for cmd in ('git push -f origin HEAD', 'git push origin +HEAD', 'git push -f origin @'):
+                    self.assertEqual(bool(T.risky_call('Bash', {'command': cmd}, d)), risky, f'{cmd} on {branch}')
+
+    @staticmethod
+    def checkouts(d):
+        """A main checkout and a session's linked worktree of it under d (capitals: folders keep their case)."""
+        main, mine = os.path.join(d, 'weddings'), os.path.join(d, 'Weddings-Fix')
+        os.makedirs(os.path.join(main, '.git', 'worktrees', 'Weddings-Fix'))
+        os.makedirs(os.path.join(mine, 'web'))
+        with open(os.path.join(mine, '.git'), 'w') as f:
+            f.write(f'gitdir: {main}/.git/worktrees/Weddings-Fix\n')
+        with open(os.path.join(main, '.git', 'worktrees', 'Weddings-Fix', 'HEAD'), 'w') as f:
+            f.write('ref: refs/heads/feat/fix\n')
+        return main, mine
+
+    def test_the_worktree_pass_is_a_plain_rm_or_git_in_the_sessions_own_worktree(self):
+        """From its own worktree a session still may not reach the main checkout, another worktree, another box or
+        the shared stash: anything but a plain line is judged as if the pass did not exist."""
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser('~'), prefix='.gate-test-') as d:
+            main, mine = self.checkouts(d)
+            other = os.path.join(d, 'weddings-other')
+            os.makedirs(other)
+            with open(os.path.join(other, '.git'), 'w') as f:
+                f.write(f'gitdir: {main}/.git/worktrees/weddings-other\n')
+            for cmd in (f'git -C {main} reset --hard', f'git -C {main} clean -fdx', f'pushd {main} && git reset --hard',
+                        f'if true; then cd {main}; fi; git reset --hard', f'cd -- {main} && git reset --hard',
+                        'cd "$(dirname "$(git rev-parse --git-common-dir)")" && git clean -fdx',
+                        'git clean -fdx ../weddings', 'git checkout -- ../weddings/x', "ssh box 'rm -rf app'",
+                        "ssh box 'cd app && rm -rf data'", "docker exec db sh -c 'rm -rf data'", "ssh box 'git reset --hard'",
+                        'rm -rf sub/../../weddings', 'rm -rf ./../weddings', 'rm -rf $PWD/../weddings', 'rm -rf "$OLDPWD"',
+                        'rm -rf $REPO', 'rm -rf ${MAIN_CHECKOUT}/src', 'rm -rf "$(git rev-parse --git-common-dir)"',
+                        'git stash drop 2>/dev/null', 'git stash drop > /dev/null', 'git stash drop stash@{0}',
+                        'git stash drop 0', 'while git stash drop stash@{0}; do :; done', 'git stash drop ../weddings',
+                        'cd "."./weddings && git clean -fd', "cd '..' && git clean -fd", 'cd .[.] && git clean -fd',
+                        '. ./env.sh; git clean -fd', 'alias cd=true; cd web; git clean -fd', 'git checkout -- .[.]',
+                        'cd .. && rm -rf weddings', 'cd ../.. && rm -rf projects', 'cd web/../.. && rm -rf weddings',
+                        'cd .. && git clean -fdx', "/usr/bin/ssh box 'rm -rf app'", 'tailscale ssh box rm -rf app',
+                        "/usr/local/bin/docker exec db sh -c 'rm -rf data'", 'chroot /mnt/root rm -rf data',
+                        f'GIT_DIR={main}/.git GIT_WORK_TREE={main} git reset --hard',
+                        f'export GIT_WORK_TREE={main} GIT_DIR={main}/.git; git clean -fdx',
+                        f'env -C {main} git reset --hard', f'env --chdir={main} rm -rf src', f'sudo -D {main} rm -rf src',
+                        'rm -rf {src,../weddings}', 'rm -rf .{.,}/weddings', 'git clean -fdx -- {a,../weddings}',
+                        'rm -rf \\../weddings', 'rm -rf \\~/projects', 'rm -rf ."."/weddings', "rm -rf '..'/weddings",
+                        f'cd {other} && git reset --hard', 'cd ../weddings-other && git clean -fdx', f'cd {other} && rm -rf src',
+                        f'out="$(cd {main} && git clean -fdx)"', f'out="$(cd {main} && rm -rf src)"',
+                        'git checkout -- ../weddings/reset.css', 'git clean -fdx ../weddings/stash',
+                        'git clean -fdx ../weddings reset',
+                        f'git -c core.worktree={main} reset --hard', f'git config core.worktree {main}; git reset --hard',
+                        'sudo -i rm -rf data', 'sudo -iu deploy git clean -fdx', 'docker compose run --rm web rm -rf data',
+                        'doas -u x rm -rf data', 'adb shell rm -rf data', 'watch -n1 "rm -rf data"',
+                        'export CDPATH=..; cd weddings; git clean -fdx', 'cd ~- && git clean -fdx', '"cd" .. && rm -rf weddings',
+                        'c\\d .. && rm -rf weddings', 'cd web/typo ; git clean -fdx'):
+                hit = T.risky_call('Bash', {'command': cmd}, mine)
+                self.assertEqual(hit and hit[0], 'delete', cmd)
+            for cmd in (f'(cd {mine} && ls); git reset --hard', f'(cd {mine} && ls); rm -rf src',  # a cd is never followed there
+                        f"bash -c 'cd {mine} && ls'; git reset --hard", f'cd {mine} && ls & git reset --hard',
+                        f'false && cd {mine}; rm -rf src', f'(true; cd {mine}); git reset --hard',
+                        f'cd {mine}/nonexistent; rm -rf src',
+                        f'cd {mine} && git reset --hard', f'x=$(true; cd {mine}); git clean -fdx'):
+                hit = T.risky_call('Bash', {'command': cmd}, main)
+                self.assertEqual(hit and hit[0], 'delete', cmd)
+            for cmd in ('git clean -fd >/dev/null', 'git fetch -q && git reset -q --hard origin/main && ls',
+                        'git commit -qm "try: a message" && git reset -q --hard HEAD~1', 'rm -rf gen web/gen; ls',
+                        'git reset --hard $(git merge-base HEAD origin/main)', 'git reset --hard "$BASE"', 'git checkout .'):
+                self.assertIsNone(T.risky_call('Bash', {'command': cmd}, mine), cmd)
+            self.assertIsNone(T.risky_call('Bash', {'command': 'git push -f'}, mine))  # its own branch
+
+    def test_scratch_folders_pass_what_they_passed_before(self):
+        """The stricter reading belongs to the worktree pass alone: task agents' everyday lines stay quiet."""
+        for cwd in ('/root/agent-work/task-5-1', os.path.join(tempfile.gettempdir(), 'build-x')):
+            for cmd in ('rm -rf site && docker compose up -d', 'docker build -t x . && rm -rf artifacts',
+                        'rm -rf gen; ssh box uptime',
+                        "git reset --hard origin/main; ssh box 'systemctl status hub'", 'git checkout -- "$f"',
+                        'git reset --hard $(git merge-base HEAD origin/main)', 'git -c core.hooksPath=/dev/null reset --hard',
+                        'for f in a b; do rm -rf gen/$f; done', 'cd - >/dev/null; rm -rf gen', 'npm run cd && rm -rf gen'):
+                self.assertIsNone(T.risky_call('Bash', {'command': cmd}, cwd), f'{cmd} in {cwd}')
+
+    def test_a_sessions_own_worktree_is_its_own_work_but_the_stash_is_shared(self):
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser('~'), prefix='.gate-test-') as d:  # (the temp folder is scratch)
+            main, mine = self.checkouts(d)
+            for cmd in ('git reset -q --hard origin/main', 'git checkout -- web/app.css', 'git clean -fd',
+                        'git stash apply -q abc123 && git stash drop -q stash@{1}', 'git stash drop -q $ref'):
+                self.assertIsNone(T.risky_call('Bash', {'command': cmd}, mine), cmd)
+                self.assertEqual(T.risky_call('Bash', {'command': cmd}, main)[0], 'delete', cmd)
+            self.assertIsNone(T.risky_call('Bash', {'command': 'git reset --hard'}, os.path.join(mine, 'web')))
+            self.assertIsNone(T.risky_call('Bash', {'command': 'rm -rf mutants web/gen'}, mine))
+            self.assertEqual(T.risky_call('Bash', {'command': 'rm -rf mutants web/gen'}, main)[0], 'delete')
+            self.assertEqual(T.risky_call('Bash', {'command': f'rm -rf mutants {main}/web'}, mine)[0], 'delete')
+            for cmd in ('git stash clear', 'git stash drop', 'git stash drop -q'):
+                self.assertEqual(T.risky_call('Bash', {'command': cmd}, mine)[0], 'delete', cmd)
+            self.assertEqual(T.risky_call('Bash', {'command': f'cd {main} && git reset --hard'}, mine)[0], 'delete')
+
     def test_a_question_is_not_a_yes(self):
         words = [("Okay Hermes is responding so everything's correct now. I can close. This is it, fixed and ready??", None)]
         self.assertIsNone(T.chat_yes(None, 'delete', words=words))
@@ -222,6 +354,10 @@ class HookTest(unittest.TestCase):
         self.assertEqual(d['permissionDecision'], 'deny')
         self.assertIn('jeho ano', d['permissionDecisionReason'])
         self.assertIn('tasks ask', d['permissionDecisionReason'])
+        self.assertNotIn(T.HINT['delete'], d['permissionDecisionReason'])
+        wipe = {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/weddings'}}
+        why = json.loads(self.run_hook(wipe, 'enforce')[0])['hookSpecificOutput']['permissionDecisionReason']
+        self.assertTrue(why.endswith(T.HINT['delete']))
         out, log = self.run_hook({**self.EV, 'tool_input': {'command': 'ls'}}, 'enforce')
         self.assertEqual(out, '')
         log.assert_not_called()
@@ -268,6 +404,69 @@ class HookTest(unittest.TestCase):
                     f.write('shadow')
                 with mock.patch.dict(os.environ, {'GATE_MODE': 'enforce'}):
                     self.assertEqual(T.gate_mode(), 'enforce')  # but can raise it (the live test)
+
+    def scoped(self, setting, ev, typed=None, env=None, pad=0):
+        """The hook's answer with `setting` in the mode file; `typed` puts a turn of his in the transcript,
+        `pad` that many bytes of the agent's own work after it; `env` is GATE_MODE."""
+        turns = ([('human', typed)] if typed else []) + [('sdk', 'You are the task agent. Nobody is watching this run.')]
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {'HOME': home}, clear=False), \
+                mock.patch.object(T, 'gate_log') as log, mock.patch.object(T, 'hub_yes', return_value=None):
+            os.environ.pop('GATE_MODE', None)
+            if env:
+                os.environ['GATE_MODE'] = env
+            os.makedirs(os.path.join(home, '.claude'))
+            with open(os.path.join(home, '.claude', 'gate-mode'), 'w') as f:
+                f.write(setting + '\n')
+            path = transcript(*turns)
+            with open(path, 'a') as f:
+                f.write(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'x' * pad}]}}) + '\n')
+            out = io.StringIO()
+            with mock.patch('sys.stdout', out):
+                T.hook_gate(io.StringIO(json.dumps({**ev, 'transcript_path': path})))
+            os.unlink(path)
+            return ('deny' if out.getvalue() else 'pass'), log.call_args[0][0]['mode'], T.gate_mode()
+
+    def test_enforce_can_be_narrowed_to_kinds_and_to_runs_he_is_not_in(self):
+        deploy, wipe = self.EV, {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/weddings'}}
+        self.assertEqual(self.scoped('enforce delete, send', wipe), ('deny', 'enforce delete send', 'partial'))
+        self.assertEqual(self.scoped('enforce delete send', deploy)[0], 'pass')  # live is only logged
+        self.assertEqual(self.scoped('enforce alone', wipe)[0], 'deny')  # a run nobody typed in
+        self.assertEqual(self.scoped('enforce alone', deploy)[0], 'deny')
+        self.assertEqual(self.scoped('enforce alone', wipe, typed='the header looks off on the phone')[0], 'pass')
+        self.assertEqual(self.scoped('enforce alone delete', deploy)[0], 'pass')
+        self.assertEqual(self.scoped('enforce alone delete', wipe)[0], 'deny')
+        self.assertEqual(self.scoped('enforce', wipe, typed='the header looks off')[::2], ('deny', 'enforce'))
+        self.assertEqual(self.scoped('shadow delete', wipe)[::2], ('pass', 'shadow'))
+
+    def test_a_scope_word_it_does_not_know_leaves_enforce_whole(self):
+        self.assertEqual(self.scoped('enforce deletes', self.EV), ('deny', 'enforce', 'enforce'))
+        self.assertEqual(self.scoped('enforce account', self.EV)[::2], ('deny', 'enforce'))  # no rule names it
+        for typo in ('enforced', 'enforce_all', '"enforce"', '\ufeffenforce', 'mode: enforce'):
+            self.assertEqual(self.scoped(typo, self.EV)[::2], ('deny', 'enforce'), typo)
+        self.assertEqual(self.scoped('enforce-live', self.EV)[::2], ('deny', 'partial'))
+        self.assertEqual(self.scoped('enforce live', self.EV, typed='ano, nasaď to')[0], 'pass')  # his yes still wins
+
+    def test_the_env_raises_a_narrowed_enforce_to_whole_and_never_lowers_it(self):
+        self.assertEqual(self.scoped('enforce delete', self.EV, env='enforce')[::2], ('deny', 'enforce'))
+        wipe = {**self.EV, 'tool_input': {'command': 'rm -rf ~/projects/weddings'}}
+        for env in ('shadow', 'off', 'enforce live'):
+            self.assertEqual(self.scoped('enforce delete', wipe, env=env)[::2], ('deny', 'partial'), env)
+
+    def test_alone_reads_past_the_transcripts_tail_for_a_turn_he_typed(self):
+        self.assertEqual(self.scoped('enforce alone', self.EV, typed='the header looks off', pad=700_000)[0], 'pass')
+        self.assertEqual(self.scoped('enforce alone', self.EV, pad=700_000)[0], 'deny')
+        self.assertEqual(self.scoped('enforce alone', {**self.EV, 'transcript_path': None})[0], 'deny')
+
+    def test_a_crash_inside_a_narrowed_enforce_denies_only_what_its_scope_holds(self):
+        with mock.patch.object(T, 'gate', side_effect=RuntimeError('boom')), mock.patch.object(T, 'gate_log'), \
+                mock.patch.object(T, 'gate_mode', return_value='partial'):
+            for scope, want in (({'publish'}, 'deny'), ({'delete'}, ''), ({'alone'}, 'deny')):
+                out = io.StringIO()
+                ev = {**self.EV, 'tool_input': {'command': 'npm publish'}}
+                setting = mock.patch.object(T, 'gate_setting', return_value=('enforce', frozenset(scope)))
+                with setting, mock.patch('sys.stdout', out):
+                    T.hook_gate(io.StringIO(json.dumps(ev)))
+                self.assertEqual('deny' if out.getvalue() else '', want, scope)
 
     def test_fast_enough(self):
         ev = json.dumps({**self.EV, 'tool_input': {'command': 'ls -la'}})
