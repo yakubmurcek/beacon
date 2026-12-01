@@ -79,6 +79,9 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
            'USAGE_DB': os.path.join(tmp, 'usage.db'), 'TASKS_TOKEN': 'layout-check', 'HUB': hub,
            'OUTREACH_BRAIN': os.path.join(tmp, 'brain'), 'OUTREACH_PROJECTS': os.path.join(tmp, 'projects'),
            'POWER_URL': f'http://127.0.0.1:{free_port()}'}  # a meter nobody runs: Power draws its silent state
+    # Knowledge's sources stay out of reach as on CI: the box's own notes and mail never reach a picture
+    env.update(BRAIN_DIR=os.path.join(tmp, 'no-brain'), CORPUS_DIR=os.path.join(tmp, 'no-corpus'),
+               GBRAIN_BIN=os.path.join(tmp, 'no-gbrain'))
     seed_brain(env['OUTREACH_BRAIN'], leads=seed is not None)
     for k in ('TASKS_OWNER', 'USAGE_TOKEN', 'HUB_ALARMS', 'VAPID_PRIVATE_KEY'):
         env.pop(k, None)

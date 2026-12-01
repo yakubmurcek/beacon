@@ -152,7 +152,7 @@ window.HUB_CS = {
       '🌙 Noční kontrola běží ve 23:00 a čte tvoje odpovědi za posledních 30 dní. Její první běh se ukáže tady.',
     'Done, it works': 'Hotovo, funguje to', 'Flag taken back': 'Označení vzato zpátky', 'For the agent': 'Pro agenta', 'Listen': 'Poslechnout',
     'Makes no sense': 'Nedává smysl', 'Sent back: its agent asks again as a new card': 'Posláno zpět: agent se zeptá znovu novou kartou', 'Makes no sense: its agent asks again, and every later card learns from it': 'Nedává smysl: agent se zeptá znovu a další karty se z toho poučí',
-    'More details': 'Víc podrobností', 'Not needed': 'Není potřeba', 'Or write your own answer': 'Nebo napiš vlastní odpověď', 'Play': 'Přehrát',
+    'More details': 'Víc podrobností', 'Not needed': 'Není potřeba', 'Or write your own answer': 'Nebo napiš svou odpověď', 'Play': 'Přehrát',
     'Removed': 'Odebráno', 'Sent: its agent asks again, and later cards learn the rule': 'Odesláno: agent se zeptá znovu a další karty se pravidlo naučí',
     'Suggested': 'Navrženo', 'What is wrong': 'Co je špatně', 'What is wrong? No later card repeats it': 'Co je špatně? Žádná další karta to nezopakuje',
     'Write what is wrong: later cards learn it': 'Napiš, co je špatně: další karty se to naučí', 'Write your answer': 'Napiš odpověď',
@@ -179,7 +179,7 @@ window.HUB_CS = {
     'Search everything the agents know': 'Hledej ve všem, co agenti vědí', 'Search mail, messages, chats, calls, notes': 'Hledej v mailech, zprávách, chatech, hovorech, poznámkách',
     'Brain notes': 'Poznámky v mozku', 'Claude chats': 'Chaty s Claude', 'Core': 'Základ', 'Feedback': 'Zpětná vazba',
     'Filter calls by name or topic': 'Filtruj hovory podle jména nebo tématu', 'Filter notes, Enter searches inside them': 'Filtruj poznámky, Enter hledá v jejich textu',
-    'Find a note, Enter searches everything': 'Najdi poznámku, Enter hledá všude', 'Hermes bot': 'Hermes bot', 'Mail': 'Mail', 'Note': 'Poznámka',
+    'Find a note, Enter for all': 'Najdi poznámku, Enter = vše', 'Hermes bot': 'Hermes bot', 'Mail': 'Mail', 'Note': 'Poznámka',
     'Only you can read this page: open it as http://beacon on your own tailnet login.': 'Tuhle stránku čteš jen ty: otevři ji jako http://beacon pod svým přihlášením do tailnetu.',
     'Reference': 'Reference', '· newest first': '· nejnovější nahoře', 'Counting what the agents know…': 'Počítám, co agenti vědí…',
 
@@ -292,7 +292,7 @@ window.HUB_CS = {
     'PC idle': 'PC v klidu',
 
     // Labs
-    'Ask Beacon': 'Zeptej se Beaconu', 'Ask anything about your studio': 'Zeptej se na cokoli o studiu', 'Labs · experiment': 'Labs · pokus',
+    'Ask Beacon': 'Zeptej se Beaconu', 'Ask about your studio': 'Zeptej se na studio', 'Labs · experiment': 'Labs · pokus',
     'Talk to Beacon (or press Space)': 'Mluv s Beaconem (nebo zmáčkni mezerník)',
     'Tap the mic and say “brief me”, or type what you want to know. The answer is drawn for you, and remembered: ask again and it opens straight away with fresh numbers.':
       'Klepni na mikrofon a řekni „shrň mi to“, nebo napiš, co chceš vědět. Odpověď se ti nakreslí a zapamatuje: zeptáš se znovu a otevře se hned s čerstvými čísly.',
@@ -363,7 +363,8 @@ window.HUB_CS = {
     'The agents have it.': 'Agenti to mají.',
     'last 7 days': 'posledních 7 dní', 'last 24 h': 'posledních 24 h', 'asleep or off': 'spí nebo je vypnutý',
     'recorded calls': 'nahraných hovorů', 'notes in the brain': 'poznámek v mozku', 'Notes changed lately': 'Naposledy změněné poznámky',
-    'All notes →': 'Všechny poznámky →', 'corpus not on this machine': 'korpus na tomhle stroji není', 'beacon': 'beacon',
+    'All notes →': 'Všechny poznámky →', 'corpus not on this machine': 'korpus na tomhle stroji není',
+    'beacon': 'beacon',
     "Tasks and sessions are Beacon's own.": 'Úkoly a session jsou z Beaconu.',
     '🌐 web': '🌐 web', '🎮 Roblox': '🎮 Roblox', '📱 App Store': '📱 App Store',
     '⚠️ No numbers have come in yet: the rank collector has not reported': '⚠️ Zatím nepřišla žádná čísla: sběrač se ještě neozval',
@@ -371,6 +372,8 @@ window.HUB_CS = {
     'No model runs without a person this week.': 'Tento týden neběžel žádný model bez člověka.',
   },
   patterns: {
+    '{name}: ai-brain not on this machine': '{name}: ai-brain na tomhle stroji není',
+    '{name}: gbrain not on this machine': '{name}: gbrain na tomhle stroji není',
     'moved to {name}': 'přesunuto na {name}',
     '{n} days left': 'zbývá {n} {n|den|dny|dní}',
     '✅ Signed in · {n} days left': '✅ Přihlášeno · zbývá {n} {n|den|dny|dní}',
