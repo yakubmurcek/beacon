@@ -77,7 +77,6 @@ STATE_ORDER = {'bad': 0, 'warn': 1, 'ok': 2, 'asleep': 3, 'offline': 4}
 BEHIND_SEC = 4 * 3600     # a box missing a commit this old (updates run hourly): its updater is stuck
 DISK_FULL_PCT = 90        # a disk this full, as the card shows it (rounded), is a problem
 DISK_WARN_PCT = 80        # ...and this full is drawn in the warning colour
-SAME_POOL_BYTES = 64 * 2 ** 20  # mounts of one ZFS pool report its free space, give or take a write between reads
 MAIN_MOUNTS = ('/', '/System/Volumes/Data')  # the system disk, on Linux and on a Mac
 WHY_MAX = 140             # a failed job's reason on a card: one plain sentence, not a log
 # Tailscale names its relays by airport-style codes; the page says the city (unknown codes stay as they are)
@@ -286,23 +285,20 @@ def disk_label(mount):
 
 def plain_disks(disks):
     """Each disk once, with the one used-% both the card and the alarm read (rounded as shown, so a bar that reads
-    90 % is always a problem). A ZFS snapshot (…/.zfs/snapshot/…) is not a disk, and the datasets of one pool share its
-    free space, so they are one disk: its free bytes once, the space each dataset holds added up."""
+    90 % is always a problem). A ZFS snapshot (…/.zfs/snapshot/…) is not a disk, and the datasets of one pool (the
+    collector names it) share its free space, so they are one disk: its free bytes once, the space each dataset holds
+    added up. A collector too old to name pools: mounts with exactly the same free bytes are one disk."""
     real = [d for d in disks or [] if isinstance(d, dict) and d.get('size') and isinstance(d.get('free'), (int, float))
             and '/.zfs/' not in str(d.get('mount'))]
     # the pool's own mount first: the one the most others sit under (/srv/data over /srv/data/models), then the shortest
     def under(d):
         return sum(str(o['mount']).startswith(str(d['mount']).rstrip('/') + '/') for o in real)
-    pools = []
+    pools = {}
     for d in sorted(real, key=lambda d: (-under(d), len(str(d['mount'])), str(d['mount']))):
-        pool = next((p for p in pools if abs(p[0]['free'] - d['free']) <= SAME_POOL_BYTES), None)
-        if pool:
-            pool.append(d)
-        else:
-            pools.append([d])
-    pools.sort(key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', str(p[0]['mount'])))
+        pools.setdefault(('pool', d['pool']) if d.get('pool') else ('free', d['free']), []).append(d)
+    groups = sorted(pools.values(), key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', str(p[0]['mount'])))
     out = []
-    for pool in pools:
+    for pool in groups:
         free = pool[0]['free']
         size = free + sum(max(0, d['size'] - d['free']) for d in pool)
         pct = round(100 * (size - free) / size) if size else 0
@@ -318,12 +314,18 @@ def disk_problems(stats):
             for d in (stats or {}).get('disks') or [] if d.get('pct', 0) >= DISK_FULL_PCT]
 
 
-UUID = re.compile(r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]*')  # a session id, often cut short in a table column
+# a session id or a Windows GUID (any case, braces or not): four groups and at least the start of the fifth, as a table
+# column often cuts it short; a date or a short hex token ('20261201-0930') is neither
+UUID = re.compile(r'\{?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1,12}\b\}?', re.I)
+TABLE_ROW = re.compile(r'\S {2,}\S')  # columns padded with spaces: a row of a status table, not a sentence
+FAILED = ('red', 'failed', 'fail', 'error', 'broken')  # a JSON report's word for a step that failed
+SAYS_WHY = ('error', 'message', 'reason', 'detail', 'msg', 'stderr')  # a JSON report's key for what went wrong
 
 
 def plain_why(why):
-    """A failed job's reason in plain words: a JSON report becomes its failed steps, a table row with a session id
-    keeps only what follows the id, a Windows result code reads as a number, and it is one short line."""
+    """A failed job's reason in plain words, for its card (the alarms and moves keep the whole text): a JSON report
+    becomes its failed steps (else what it says went wrong, else its words), a table row with a session id keeps only
+    what follows the id, other ids are dropped, a Windows result code reads as a number, and it is one short line."""
     text = str(why or '').strip()
     if not text:
         return None
@@ -333,13 +335,16 @@ def plain_why(why):
         except ValueError:
             data = None
         if data is not None:
-            bad = [f'{k} {v}' for k, v in walk_words(data) if str(v).lower() in ('red', 'failed', 'fail', 'error', 'broken')]
-            return ', '.join(bad) or None
+            words = [(k, v) for k, v in walk_words(data) if not re.fullmatch(r'[0-9a-f]{7,64}', str(v))]  # no hashes
+            bad = [f'{k} {v}' for k, v in words if str(v).lower() in FAILED]
+            said = [str(v) for k, v in words if str(k).lower() in SAYS_WHY and isinstance(v, str) and v.strip()]
+            text = ', '.join(bad or said or [f'{k} {v}' for k, v in words if isinstance(v, str) and v.strip()])
     ids = list(UUID.finditer(text))
-    if ids:
-        text = text[ids[-1].end():].strip()
+    if ids and TABLE_ROW.search(text[:ids[-1].start()]) and text[ids[-1].end():].strip():
+        text = text[ids[-1].end():]
+    text = UUID.sub('', text)
     text = re.sub(r'\blast result 0x([0-9a-f]+)\b', lambda m: f'ended with error {int(m.group(1), 16)}', text, flags=re.I)
-    text = re.sub(r'\s+', ' ', text).strip()
+    text = re.sub(r'\s+', ' ', text).strip().rstrip(' ,;:')
     if len(text) > WHY_MAX:
         text = text[:WHY_MAX].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
     return text or None
@@ -373,6 +378,9 @@ def page_job(j):
     and ai only when it calls a model."""
     out = {k: round(j[k]) if isinstance(j.get(k), float) else j.get(k) for k in PAGE_JOB_KEYS if j.get(k) is not None}
     out['own'] = bool(j.get('own', True))
+    out.pop('why', None)
+    if why := plain_why(j.get('why')):  # the alarms and moves read the whole reason from view(); the card one short line
+        out['why'] = why
     if isinstance(j.get('ai'), dict) and j['ai'].get('tools'):
         out['ai'] = True
     return out
@@ -617,7 +625,6 @@ class Machines:
             status = 'overdue'
             j['why'] = why
         j['status'] = status
-        j['why'] = plain_why(j.get('why'))
         if status == 'failed':
             j['bad_since'] = seen['bad_since'] if seen else None
         else:

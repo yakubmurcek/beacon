@@ -134,7 +134,8 @@ def tailnet(**kw):
 def hub_lines():
     """Every line hub/machines.py (and hub/moves.py from its alarms) writes about a machine, made by the hub's own
     functions, so a new English line in one of them fails here until it has its Czech."""
-    jobs = [job('failed'), job('failed', kind='schtask', next_run=None), job('overdue'), job('gone'), job('gone', kind='daemon')]
+    jobs = [job('failed'), job('failed', kind='schtask', next_run=None), job('overdue'), job('gone'), job('gone', kind='daemon'),
+            job('failed', name='Nightly Backup', kind='schtask', next_run=NOW + 3600)]  # a Windows task: spaces in its name
     lines = [machines.problem_text(j) for j in jobs]
     lines += [machines.gone_job('x', {'name': 'x', 'kind': k, 'last_seen': NOW})['why'] for k in ('timer', 'daemon')]
     for reported in (True, False):
@@ -210,19 +211,22 @@ class MachinesInCzech(unittest.TestCase):
         js = r"""
 import { createRequire } from 'node:module';
 const [words, cs, i18n, input] = process.argv.slice(1);
-global.window = {}; global.document = { documentElement: {} }; global.MutationObserver = class { observe() {} };
+const { machines, lines, now, hub, boxes, prose } = JSON.parse(input);
+global.window = { BEACON: { machines: boxes } }; global.document = { documentElement: {} };
+global.MutationObserver = class { observe() {} };
 const require = createRequire(cs);
 require(cs); require(i18n);
 const w = await import('file://' + words);
-const { machines, lines, now, hub } = JSON.parse(input);
 const page = machines.flatMap((m) => [w.detail(m, now), w.routeWords(m, hub), w.seenWords(m.tailscale, now),
   w.keyWords(m.tailscale, now, 30 * 86400), ...w.deviceWords(m, now, 30 * 86400)]).filter(Boolean);
 page.push(w.needsWords(1), w.needsWords(3));
 const known = (x) => window.hubT.has(x);
-console.log(JSON.stringify({ details: machines.map((m) => w.detail(m, now)),
+console.log(JSON.stringify({ details: machines.map((m) => w.detail(m, now)), prose: prose.map(window.hubT),
   missing: [...new Set([...page, ...lines].filter((x) => !known(x)))] }));
 """
-        data = {'machines': page_view(), 'lines': hub_lines(), 'now': NOW, 'hub': 'cloud'}
+        data = {'machines': page_view(), 'lines': hub_lines(), 'now': NOW, 'hub': 'cloud',
+                'boxes': list(json.loads((WEB.parent / 'config.example.json').read_text())['machines']),
+                'prose': ['Fix Nightly Backup on devbox', 'Fix the alarm on phones', 'Update the docs on mobile']}
         out = subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js, str(WEB / 'machines-words.js'),
                               str(WEB / 'i18n-cs.js'), str(WEB / 'i18n.js'), json.dumps(data)],
                              capture_output=True, text=True, check=True).stdout
@@ -230,6 +234,12 @@ console.log(JSON.stringify({ details: machines.map((m) => w.detail(m, now)),
 
     def test_every_machine_line_has_its_czech(self):
         self.assertEqual(self.said()['missing'], [])
+
+    def test_a_job_with_spaces_but_never_a_sentence(self):
+        """'Fix Nightly Backup on devbox' (a move from a Windows task) is Czech; 'Fix the alarm on phones', a line an
+        agent wrote, stays as written: the box slot takes only the deployment's machines."""
+        self.assertEqual(self.said()['prose'], ['Oprav Nightly Backup na devbox', 'Fix the alarm on phones',
+                                                'Update the docs on mobile'])
 
     def test_the_map_says_a_word_or_a_number_under_a_name(self):
         """'nightly-check keeps fail…' under a box was a problem sentence cut short; the sheet has it whole."""

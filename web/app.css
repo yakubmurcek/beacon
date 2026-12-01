@@ -140,6 +140,11 @@ input[type=search], input[type=text], textarea { background: var(--panel); borde
 .empty-state .empty-ic { font-size: var(--fs-3xl); line-height: 1; }
 .empty-state .empty-text { margin: 0; font-weight: 600; }
 .empty-state .empty-next { margin: 0; color: var(--muted); font-size: var(--fs-md); }
+/* a small pill button on a phone keeps its look and takes a finger's tap from around it (scripts/layout_check.mjs taps) */
+@media (max-width: 600px) {
+  .tap { position: relative; z-index: 1; }
+  .tap::after { content: ''; position: absolute; inset: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-1)); }
+}
 .chart .empty { color: var(--muted); font-size: 13px; padding: var(--sp-12) var(--sp-3); text-align: center; margin: 0; }
 .hit { fill: transparent; cursor: pointer; }
 .hit:hover { fill: var(--hover); }

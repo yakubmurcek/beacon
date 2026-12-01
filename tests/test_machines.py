@@ -440,14 +440,32 @@ class Disks(unittest.TestCase):
         free = 375 * GB
         disks = machines.plain_disks([
             {'mount': '/', 'size': 121 * GB, 'free': 34 * GB},
-            {'mount': '/srv/data', 'size': free + 3 * GB, 'free': free},
-            {'mount': '/srv/media', 'size': free + 31 * GB, 'free': free},
-            {'mount': '/srv/data/archive', 'size': free + 198 * GB, 'free': free + 12345},  # read a moment later
-            {'mount': '/srv/data/models', 'size': free + 1302 * GB, 'free': free},
-            {'mount': '/srv/data/github/.zfs/snapshot/gh-2026-12-01', 'size': free + 5 * GB, 'free': free + 393216}])
+            {'mount': '/srv/data', 'size': free + 3 * GB, 'free': free, 'pool': 'tank'},
+            {'mount': '/srv/media', 'size': free + 31 * GB, 'free': free, 'pool': 'tank'},
+            {'mount': '/srv/data/archive', 'size': free + 198 * GB, 'free': free + 12345, 'pool': 'tank'},  # read a moment later
+            {'mount': '/srv/data/models', 'size': free + 1302 * GB, 'free': free, 'pool': 'tank'},
+            {'mount': '/srv/data/github/.zfs/snapshot/gh-2026-12-01', 'size': free + 5 * GB, 'free': free + 393216,
+             'pool': 'tank'}])
         self.assertEqual([(d['label'], d['pct'], d['state']) for d in disks],
                          [('Main disk', 72, 'ok'), ('Disk data', 80, 'warn')])
         self.assertEqual(disks[1]['size'], free + (3 + 31 + 198 + 1302) * GB - 12345)  # each dataset's used space, the free once
+
+    def test_two_full_disks_stay_two(self):
+        """Two nearly full drives free about the same few MB: each keeps its own meter, its own size (a free-space
+        match within 64 MB merged them into one made-up disk)."""
+        disks = machines.plain_disks([{'mount': 'D:\\', 'size': 2000 * GB, 'free': 20 * 10 ** 6},
+                                      {'mount': 'E:\\', 'size': 1000 * GB, 'free': 50 * 10 ** 6},
+                                      {'mount': '/srv/a', 'size': 500 * GB, 'free': 9 * GB, 'pool': 'one'},
+                                      {'mount': '/srv/b', 'size': 500 * GB, 'free': 9 * GB, 'pool': 'two'}])
+        self.assertEqual([(d['label'], d['size']) for d in disks],
+                         [('Disk a', 500 * GB), ('Disk b', 500 * GB), ('Disk D:', 2000 * GB), ('Disk E:', 1000 * GB)])
+
+    def test_an_old_collector_merges_only_the_same_free_space(self):
+        """A collector from before pools were named: bind mounts of one disk report its free bytes exactly."""
+        disks = machines.plain_disks([{'mount': '/srv/data', 'size': 100 * GB, 'free': 40 * GB},
+                                      {'mount': '/srv/data/x', 'size': 100 * GB, 'free': 40 * GB},
+                                      {'mount': '/srv/other', 'size': 100 * GB, 'free': 40 * GB + 1}])
+        self.assertEqual([d['label'] for d in disks], ['Disk data', 'Disk other'])
 
     def test_labels_are_words_not_paths(self):
         labels = [d['label'] for d in machines.plain_disks([
@@ -475,7 +493,7 @@ class Disks(unittest.TestCase):
 
 
 ROOT_WEB = __import__('pathlib').Path(ROOT) / 'web'
-HEXISH = __import__('re').compile(r'\b[0-9a-f]{7,}\b|\{"|\b[0-9a-f]{8}-[0-9a-f]{4}-')
+HEXISH = __import__('re').compile(r'\b[0-9a-f]{7,}\b|\{"|\b[0-9a-f]{8}-[0-9a-f]{4}-', __import__('re').I)
 
 
 class PlainWords(unittest.TestCase):
@@ -490,6 +508,13 @@ class PlainWords(unittest.TestCase):
             'last result 0x1': 'ended with error 1',
             'rsync: the archive disk refused the connection': 'rsync: the archive disk refused the connection',
             '{"ok": true}': None, '': None, None: None,
+            # a report with no failed step still says why: its error, else its words (never its hashes)
+            '{"error": "timeout talking to api", "step": "upload"}': 'timeout talking to api',
+            '{"commit": "ff42746", "step": "upload"}': 'step upload',
+            # an id inside a sentence goes, the sentence stays; a date is no id; a Windows GUID in capitals is one
+            'Write failed for 53d7052a-2c39-4368-8c17-1f24': 'Write failed for',
+            'backup 20261201-0930 snapshot failed: disk full': 'backup 20261201-0930 snapshot failed: disk full',
+            'task {6F9619FF-8B86-D011-B42D-00C04FC964FF} failed': 'task failed',
         }
         for raw, said in cases.items():
             self.assertEqual(machines.plain_why(raw), said, raw)
@@ -537,8 +562,24 @@ class Api(Box):
         self.assertEqual(devbox['versions'], {'os': 'Ubuntu 26.04 LTS', 'collector': '2026-12-01'})
         for said in [*devbox['versions'].values(), *devbox['problems'], *(j.get('why') or '' for j in devbox['jobs'])]:
             self.assertIsNone(HEXISH.search(said), said)
-        # the view the alarms, moves and Labs read keeps everything
-        self.assertIn('code', next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')['jobs'][0])
+        self.assertEqual({j.get('why') for j in devbox['jobs']}, {'sync red'})
+        # the view the alarms, moves and Labs read keeps everything, the job's reason as the job said it
+        full = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')['jobs'][0]
+        self.assertIn('code', full)
+        self.assertEqual(full['why'], '{"at": 1, "steps": {"sync": "red"}}')
+
+    def test_the_jobs_view_groups_what_the_hub_sends(self):
+        """The page's own grouping (web/machines-words.js purpose) on the hub's job shape: a job that calls a model is in
+        'AI agents at work' (the hub sent ai: true, the page read ai.tools, and the group was always empty)."""
+        jobs = next(m for m in self.view()['machines'] if m['machine'] == 'devbox')['jobs']
+        js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(JSON.parse(input).map(w.purpose)));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(jobs)],
+                                      capture_output=True, text=True, check=True).stdout
+        groups = json.loads(out)
+        self.assertEqual([g == 'ai' for g in groups], [bool(j.get('ai')) for j in jobs])
+        self.assertEqual(groups.count('ai'), 28)
 
     def test_a_box_with_110_jobs_stays_small(self):
         self.assertLess(len(json.dumps(self.view())), 30_000)

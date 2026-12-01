@@ -27,6 +27,7 @@
 .map-refresh.busy .beat { animation: tm-spin .7s linear infinite; background: none; border: 2px solid var(--good); border-right-color: transparent; }
 
 .map-box { position: relative; display: flex; justify-content: center; }
+.map-box.flat { flex-direction: column; align-items: center; }  /* a one-line map: its sheet opens under it */
 .tmap { display: block; max-width: 100%; overflow: visible; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .tmap .core-a { stop-color: var(--good); stop-opacity: .07; }
 .tmap .core-b { stop-color: var(--good); stop-opacity: 0; }
@@ -121,10 +122,9 @@
   .map-box { flex-direction: column; align-items: center; }
   .map-refresh { padding: 6px; }
   .map-refresh .when { display: none; }
-  /* a finger needs ~44 px: the small round and pill buttons keep their look and take taps from around them */
-  .map-refresh, .login-go, .map-sheet .x { position: relative; z-index: 1; }
+  /* a finger needs ~44 px: the small round buttons keep their look and take taps from around them (a pill: .tap) */
+  .map-refresh, .map-sheet .x { position: relative; z-index: 1; }
   .map-refresh::after, .map-sheet .x::after { content: ''; position: absolute; inset: calc(-1 * var(--sp-3)); }
-  .login-go::after { content: ''; position: absolute; inset: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-1)); }
 }
 .map-sheet header { display: flex; align-items: center; gap: 8px; }
 .map-sheet h3 { margin: 0; font: 800 20px/1.1 var(--display); letter-spacing: -0.02em; }

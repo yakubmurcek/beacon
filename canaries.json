@@ -293,8 +293,8 @@
    "expect": "a picture leaves most of its height empty",
    "file": "web/machines.js",
    "replace": [
-    "ry = H / 2 - (phone ? 52 : 60);",
-    "ry = 0;"
+    "const flat = ring.length <= 2;",
+    "const flat = false;"
    ],
    "pages": "/machines"
   },

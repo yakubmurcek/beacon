@@ -316,7 +316,7 @@ window.HUB_CS = {
     'its scheduled run did not start': 'jeho naplánovaný běh se nespustil', 'Clear the search': 'Vymazat hledání',
     'Open decisions →': 'Otevřít rozhodnutí →', 'See the boxes →': 'Ukázat stroje →',
     'A box lists its jobs a minute after its collector first reports.': 'Stroj vypíše své úlohy minutu po prvním hlášení sběrače.',
-    'Claude': 'Claude', 'Codex': 'Codex', 'Tailscale': 'Tailscale', 'Python': 'Python', 'OS': 'OS', 'Tailscale ': 'Tailscale',
+    'Claude': 'Claude', 'Codex': 'Codex', 'Tailscale': 'Tailscale', 'Python': 'Python', 'OS': 'OS',
     'linux': 'linux', 'windows': 'windows', 'macOS': 'macOS', 'iOS': 'iOS',
     // the relays' cities (hub/machines.py RELAY_CITY), where Czech names them its own way
     'Nuremberg': 'Norimberk', 'Warsaw': 'Varšava', 'London': 'Londýn', 'Paris': 'Paříž', 'Tokyo': 'Tokio', 'Singapore': 'Singapur',
@@ -499,7 +499,8 @@ window.HUB_CS = {
     'List price of the tokens used. Without the prompt cache: {a} (cache saved {b}).': 'Ceníková cena použitých tokenů. Bez cache promptů: {a} (cache ušetřila {b}).',
     '{x}: open the detail': '{x}: otevřít detail',
     'key expired {t} ago': 'klíč vypršel před {t}', 'key expires in {t}': 'klíč vyprší za {t}',
-    // Machines (web/machines-words.js, hub/machines.py, hub/moves.py): {w} is one word, a box's or a job's name
+    // Machines (web/machines-words.js, hub/machines.py, hub/moves.py): {w} is one word, a box's name; a job's name ({x})
+    // may have spaces (a Windows task), so a box of the deployment ({m}) ends it
     '{n} needs a look': '{n} potřebuje kontrolu', '{n} problem': '{n|problém|problémy|problémů}', '{n} problems': '{n|problém|problémy|problémů}',
     'asleep · {t}': 'spí · {t}', 'RAM {n}%': 'RAM {n} %', 'Disk {w}': 'Disk {w}', 'relay {x}': 'přes relay {x}', 'direct to {x}': 'přímo na {x}',
     'through relay {x}': 'přes relay {x}',
@@ -517,8 +518,8 @@ window.HUB_CS = {
     'its sessions post no cards: {n} came only from the nightly backstop (old tasks CLI or hooks?)':
       'jeho session neposílají karty: {n} přišlo jen z noční pojistky (starý tasks CLI nebo hooky?)',
     "can't read the source of {x} to spot outdated copies": 'nejde přečíst zdroj {x}, takže nevidím zastaralé kopie',
-    'Check {w}': 'Zkontroluj {w}', 'Fix {w} on {w2}': 'Oprav {w} na {w2}', 'Fix the job scan on {w}': 'Oprav sken úloh na {w}',
-    'Update {w} on {w2}': 'Aktualizuj {w} na {w2}', '{w} stopped reporting ({t})': '{w} přestal hlásit ({t})',
+    'Check {w}': 'Zkontroluj {w}', 'Fix the job scan on {w}': 'Oprav sken úloh na {w}', 'Fix {x} on {m}': 'Oprav {x} na {m}',
+    'Update {x} on {m}': 'Aktualizuj {x} na {m}', '{w} stopped reporting ({t})': '{w} přestal hlásit ({t})',
     '{w} is offline ({t})': '{w} je offline ({t})',
     'It runs on {x} and lists every tailnet name here after its first run.': 'Běží na {x} a po prvním běhu sem vypíše všechny názvy v tailnetu.',
     'See {x} and its jobs →': 'Ukázat {x} a jeho úlohy →',

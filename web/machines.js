@@ -3,7 +3,7 @@
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
 import { $, api, DAY, emptyState, h, showError, snap } from './shared.js';
 import { mountMoves } from './moves.js';
-import { detail as detailWords, deviceWords, keyWords, needsWords, routeWords, seenWords, span, versionRows } from './machines-words.js';
+import { detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
 
 mountMoves('machines');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -89,11 +89,12 @@ function buildMap(list, W, key) {
   const first = !map;
   const phone = W < 600;
   const ring = ringOrder(list);
-  // one or two boxes and the hub sit on one line: a short card, not a tall ring around empty space
+  // one or two boxes and the hub sit on one line, the card as high as what it draws (no tall ring around empty space):
+  // the boxes' names above the line on a phone (beside the boxes on a desktop), the hub's below it
   const flat = ring.length <= 2;
-  const H = flat ? (phone ? 200 : 220) : phone ? 400 : 460;
-  const cx = W / 2, cy = H / 2;
-  const rx = W / 2 - (phone ? 44 : 150), ry = H / 2 - (phone ? 52 : 60);
+  const H = flat ? (phone ? 136 : 144) : phone ? 400 : 460;
+  const cx = W / 2, cy = flat ? (phone ? 64 : 52) : H / 2;
+  const rx = W / 2 - (phone ? 44 : 150), ry = flat ? (phone ? 26 : 30) : H / 2 - (phone ? 52 : 60);
   const hubM = list.find((m) => m.machine === HUB);
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'tmap' + (first && !CALM.matches ? ' intro' : ''),
     role: 'img', 'aria-label': `Tailnet map: every machine and how it reaches ${HUB}` });
@@ -125,7 +126,8 @@ function buildMap(list, W, key) {
     const anchor = isHub || phone ? 'middle' : cos > 0.35 ? 'start' : cos < -0.35 ? 'end' : 'middle';
     const gap = arcR + (phone ? 5 : 8);
     const tx = x + (anchor === 'start' ? gap : anchor === 'end' ? -gap : 0);
-    const ty = isHub ? y + arcR + (phone ? 20 : 26) : anchor === 'middle' ? (sin < 0 ? y - gap - (phone ? 16 : 20) : y + gap + (phone ? 10 : 14)) : y - 2;
+    const above = sin < 0 || flat;  // on the line, a name under a box would share the hub's row
+    const ty = isHub ? y + arcR + (phone ? 20 : 26) : anchor === 'middle' ? (above ? y - gap - (phone ? 16 : 20) : y + gap + (phone ? 10 : 14)) : y - 2;
     // room for the name: to the card's nearer edge (centred) or to its own edge (beside the box), at ~0.6 em a letter
     const room = anchor === 'middle' ? 2 * Math.min(tx, W - tx) - 8 : anchor === 'start' ? W - tx - 4 : tx - 4;
     const name = s('text', { x: tx, y: ty, 'text-anchor': anchor, class: 'name' },
@@ -142,7 +144,8 @@ function buildMap(list, W, key) {
   };
 
   ring.forEach((m, i) => {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / ring.length + (ring.length % 2 ? 0 : Math.PI / ring.length);
+    // around the ring from the top; on the line: right, then left
+    const a = flat ? i * Math.PI : -Math.PI / 2 + (i * 2 * Math.PI) / ring.length + (ring.length % 2 ? 0 : Math.PI / ring.length);
     const cos = Math.cos(a), sin = Math.sin(a);
     const x = cx + rx * cos, y = cy + ry * sin;
     // drawn from the box to the hub: dashes flow inward, the way reports travel
@@ -158,7 +161,7 @@ function buildMap(list, W, key) {
   if (hubM) spots.set(HUB, place(hubM, cx, cy, 0, 0, 0, true));
 
   svg.addEventListener('click', () => select(null));
-  const box = h('div', { class: 'map-box' }, svg);
+  const box = h('div', { class: 'map-box' + (flat ? ' flat' : '') }, svg);
   const sheet = h('aside', { class: 'map-sheet', hidden: true, 'aria-live': 'polite' });
   box.append(sheet);
   const sum = h('span', { class: 'sum' });
@@ -167,7 +170,7 @@ function buildMap(list, W, key) {
   const panel = h('section', { class: 'panel map-panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Tailnet'), sum, pulse), box);
   if (first && !CALM.matches) setTimeout(() => svg.classList.remove('intro'), 2600);
-  return { key, panel, svg, box, sheet, sum, pulse, packets, spots, W, H, cx, cy, phone, firstData: true };
+  return { key, panel, svg, box, sheet, sum, pulse, packets, spots, W, H, cx, cy, phone, flat, firstData: true };
 }
 
 function updateMap(list) {
@@ -271,7 +274,7 @@ function select(name) {
   fillSheet(m);
   // the sheet sits on the far side from the box (under the map on a phone), so the box stays in view
   const sp = map.spots.get(name);
-  const side = map.phone ? 'below' : sp.x > map.W / 2 ? 'left' : 'right';
+  const side = map.phone || map.flat ? 'below' : sp.x > map.W / 2 ? 'left' : 'right';  // a short map has no room beside
   map.sheet.dataset.side = side;
   map.sheet.hidden = false;
   requestAnimationFrame(() => {
@@ -352,15 +355,6 @@ function versions(m) {
 const JOB_ORDER = { failed: 0, overdue: 1, gone: 2, running: 3, ok: 4, never: 5, unknown: 6, moved: 7 };
 const COMMAND = /^["']|\\|\.exe\b|^(conhost|powershell|pwsh|\/usr|\/opt|\/bin)/i;  // a Windows task's "description" is often its command line
 const SCHEDULE = /^(every (\d+) s|always on|calendar|on demand)$/;  // a launchd agent's "description" is its schedule
-/** @type {[string, string, (j: any, text: string) => boolean][]} */
-const PURPOSE = [  // first match wins; checked against the live job list so "Other" stays small
-  ['always', 'Apps and servers', (j) => j.kind === 'daemon' || j.desc === 'always on' || (j.kind === 'schtask' && j.status === 'running' && !j.next_run)],
-  ['chore', 'Cleanup', (j) => /sweep|reaper|archiv|clean|follow-main|organiz|brake|guard/i.test(j.name)],
-  ['watch', 'Watchers and alarms', (j, t) => /\b(watch|alarm|alert|check|checks|monitor|health)\b|telegram/i.test(t)],
-  ['ai', 'AI agents at work', (j) => j.ai && j.ai.tools && j.ai.tools.length],
-  ['sync', 'Sync and backups', (j, t) => /sync|backup|snapshot|push|pull|zaloha|copy|corpus|ingest|collect|update/i.test(t)],
-  ['other', 'Data and helpers', () => true],
-];
 const PURPOSE_HINT = { always: 'always on', chore: 'tidy up after agents', watch: 'tell you when it breaks',
   ai: 'call a model', sync: 'keep boxes in step', other: 'numbers and small helpers' };
 
@@ -393,7 +387,6 @@ function often(sec) {  // timers drift a little: 3590 s reads "hourly", not "eve
   if (Math.abs(sec - 3600) < 120) return 'hourly';
   return 'every ' + (sec >= 3300 && sec < 2 * DAY ? `${Math.round(sec / 3600)} h` : span(sec));
 }
-const purpose = (j) => PURPOSE.find(([, , test]) => test(j, `${j.name} ${j.desc || ''}`))[0];
 
 /** One row per job key: the same job on four boxes, or the same server for seven folders. */
 function merge(pairs) {
@@ -581,7 +574,7 @@ function loginRow(b, own = true) {
   return h('li', { class: `login st-${st}`, id: own ? `login-${b.machine}` : null },
     h('div', { class: 'login-head' }, h('span', { class: 'dot' }), h('strong', {}, b.machine),
       h('span', { class: 'muted' }, loginText(b)),
-      busy ? null : h('button', { type: 'button', class: st === 'ok' ? 'login-go' : 'login-go primary', onclick: () => startLogin(b.machine) }, 'Sign in')),
+      busy ? null : h('button', { type: 'button', class: st === 'ok' ? 'login-go tap' : 'login-go tap primary', onclick: () => startLogin(b.machine) }, 'Sign in')),
     flowBlock(b));
 }
 
@@ -794,7 +787,7 @@ function route() {
 
 /** The next move when a search hides everything: clear it. */
 function clearSearch() {
-  return h('button', { type: 'button', class: 'login-go', onclick: () => {
+  return h('button', { type: 'button', class: 'tap', onclick: () => {
     /** @type {HTMLInputElement} */ ($('search')).value = '';
     query = '';
     render();

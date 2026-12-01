@@ -65,3 +65,17 @@ export function versionRows(v) {
   return [['OS', v.os], ['Claude', v.claude && v.claude.replace(' (Claude Code)', '')], ['Codex', v.codex && v.codex.replace('codex-cli ', '')],
     ['Tailscale', v.tailscale], ['Python', v.python], ['Collector', v.collector]].filter(([, x]) => x);
 }
+
+// ---- what a job is for: the Jobs view's groups (tests/test_machines.py runs these on the hub's own job shape)
+
+/** @type {[string, string, (j: any, text: string) => boolean][]} */
+export const PURPOSE = [  // first match wins; checked against the live job list so "Other" stays small
+  ['always', 'Apps and servers', (j) => j.kind === 'daemon' || j.desc === 'always on' || (j.kind === 'schtask' && j.status === 'running' && !j.next_run)],
+  ['chore', 'Cleanup', (j) => /sweep|reaper|archiv|clean|follow-main|organiz|brake|guard/i.test(j.name)],
+  ['watch', 'Watchers and alarms', (j, t) => /\b(watch|alarm|alert|check|checks|monitor|health)\b|telegram/i.test(t)],
+  ['ai', 'AI agents at work', (j) => !!j.ai],  // the hub sends ai: true for a job that calls a model (page_job)
+  ['sync', 'Sync and backups', (j, t) => /sync|backup|snapshot|push|pull|zaloha|copy|corpus|ingest|collect|update/i.test(t)],
+  ['other', 'Data and helpers', () => true],
+];
+/** The group a job of /api/machines goes in. @param {any} j */
+export const purpose = (j) => PURPOSE.find(([, , test]) => test(j, `${j.name} ${j.desc || ''}`))[0];

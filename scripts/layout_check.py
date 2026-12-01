@@ -7,7 +7,7 @@
   python3 scripts/layout_check.py --shots DIR      # also keep a picture of every page
 
 Runs on config.example.json and a temporary database, on a free port; nothing real is read or written: no model
-calls, no tailnet devices, ssh or GitHub, no notes, lists or call archive of the box it runs on (offline()).
+calls, no real tailnet devices (a made-up tailnet with data), ssh or GitHub, no notes, lists or call archive of the box it runs on (offline()).
 The browser is Google Chrome when the box has it ($CHROME overrides), else Playwright's own Chromium.
 """
 import argparse
@@ -70,9 +70,10 @@ def wait_up(port: int, proc: subprocess.Popen[bytes], seconds: float = 20) -> No
 
 # Programs the hub runs that reach outside this box (a box over ssh, the tailnet, GitHub, the phone, the key store,
 # the model): a throwaway hub finds stubs first on its PATH. Each logs its call to STUB_LOG and answers like a box
-# that is away; tailscale answers "no devices".
+# that is away; tailscale answers with the made-up tailnet in TAILNET (seed_tailnet), else "no devices".
 STUBS = ('ssh', 'tailscale', 'gh', 'telegram-alarm', 'secrets', 'claude')
 STUB_LOG = 'stub-calls.log'
+TAILNET = 'tailnet.json'
 
 
 def stubs(tmp: str) -> str:
@@ -81,12 +82,43 @@ def stubs(tmp: str) -> str:
     os.makedirs(folder)
     log = os.path.join(tmp, STUB_LOG)
     for name in STUBS:
-        answer = 'echo "{}"; exit 0' if name == 'tailscale' else 'exit 255' if name == 'ssh' else 'exit 1'
+        tailnet = f'cat "{os.path.join(tmp, TAILNET)}" 2>/dev/null || echo "{{}}"; exit 0'
+        answer = tailnet if name == 'tailscale' else 'exit 255' if name == 'ssh' else 'exit 1'
         path = os.path.join(folder, name)
         with open(path, 'w') as f:
             f.write(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n{answer}\n')
         os.chmod(path, 0o700)
     return folder
+
+
+# The made-up tailnet of a hub with data, so /machines draws its ring from this list and never from the tailnet of
+# the box the check runs on (a box with no tailnet drew another map than one with fourteen boxes): the example
+# settings' always-on machines and more, a long name, asleep, offline, relayed and expiring ones. An empty hub sees
+# no tailnet: its map is the hub and its two always-on boxes on one line.
+# (No box named like one of the page's own words, "phone" or "laptop": the Czech check would take its name for English.)
+TAILNET_EXTRA = ['gamer', 'nas', 'tv', 'tablet', 'printer', 'build-runner-01', 'living-room-media-server']
+
+
+def seed_tailnet(tmp: str) -> None:
+    """Writes what the tailscale stub answers to `tailscale status --json` (stubs())."""
+    with open(os.path.join(ROOT, 'config.example.json'), encoding='utf-8') as f:
+        conf = json.load(f)
+    hub = conf['hub']['machine']
+    now = time.time()
+
+    def iso(t: float) -> str:
+        return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
+
+    def node(i: int, name: str) -> dict[str, object]:
+        online = i % 4 != 3
+        return {'DNSName': f'{name}.tail0000.ts.net.', 'Online': online, 'OS': ['linux', 'windows', 'macOS', 'iOS'][i % 4],
+                'LastSeen': '0001-01-01T00:00:00Z' if online else iso(now - (i + 1) * 3 * 3600),
+                'TailscaleIPs': [f'100.64.0.{i + 1}'], 'Relay': ['fra', 'hel', 'xyz'][i % 3],
+                'CurAddr': f'192.0.2.{i + 1}:41641' if i % 2 else '', 'KeyExpiry': iso(now + (5 if i == 2 else 120) * 86400)}
+
+    names = [n for n, m in conf['machines'].items() if n != hub and m.get('always_on')] + TAILNET_EXTRA
+    with open(os.path.join(tmp, TAILNET), 'w', encoding='utf-8') as f:
+        json.dump({'Self': node(0, hub), 'Peer': {f'peer{i}': node(i, n) for i, n in enumerate(names, 1)}}, f)
 
 
 def settings(root: str, tmp: str) -> str:
@@ -153,6 +185,8 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
         for k in ('TASKS_OWNER', 'HUB_ALARMS', 'VAPID_PRIVATE_KEY'):
             env.pop(k, None)
         seed_brain(env['OUTREACH_BRAIN'], leads=seed is not None)  # made-up leads, never the box's own
+        if seed is not None:
+            seed_tailnet(tmp)  # a made-up tailnet, never the box's own
         chrome = shutil.which('google-chrome')
         if 'CHROME' not in env and chrome:
             env['CHROME'] = chrome
