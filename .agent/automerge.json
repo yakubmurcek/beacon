@@ -49,6 +49,7 @@
     "^uv\\.toml$",
     "^\\.npmrc$",
     "^\\.gitleaks",
+    "^client/",
     "^client/tasks$",
     "^client/tasks-jail$",
     "^client/task-agent$",
@@ -93,5 +94,14 @@
     "Authorization",
     "\\bBearer\\b",
     "compare_digest"
+  ],
+  "deny_removed": [
+    "compare_digest",
+    "Authorization",
+    "\\bBearer\\b",
+    "_TOKEN\\b",
+    "secrets\\s+(get|set)",
+    "\\bvault\\(",
+    "\\bwhois\\b"
   ]
 }

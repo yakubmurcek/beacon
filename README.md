@@ -605,14 +605,17 @@ Loose ends, every run, quietly (a task note, no Telegram):
 - **Merges below the autonomy line** (`sync-prs`, every 10 minutes; he chose it 2026-11-28 after the research in
   ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets
   the PRs its unattended task-agent runs opened into its production `base` by themselves. The rules are read only from
-  the repo's default branch on GitHub; a checkout under the projects folder only says which repos have them, so a
-  worktree or another session's branch with looser rules changes nothing. A PR qualifies only with the `agent-run`
+  the repo's default branch on GitHub, and only when its `base` branch holds the same copy; a checkout under the
+  projects folder only says which repos have them, so a worktree or another session's branch with looser rules
+  changes nothing. A PR qualifies only with the `agent-run`
   label, which the task agent sets after a run on the PRs that run's own session named in its notes (its task's repo,
-  opened after the claim, still open): the agents push as his login, so a PR a session left open for his look has
-  none. Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
+  opened after the claim or labelled by an earlier run, still open) and records the head it left (`agent-labelled.json`
+  in the shared control folder): the agents push as his login, so a PR a session left open for his look has none,
+  and a later push by anyone but GitHub's own update-branch merge holds it. Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
   breaking `!` and no `BREAKING CHANGE` in the title, body or a commit; no commit carries `Quality-exception:`; no file
-  (old or new name, any case) matches `deny_paths` or comes without a readable diff (binary, too big); no added line
-  outside tests matches `deny_patch` (schema, data deletes, keys); no test is weakened (fewer lines, deleted, renamed
+  (old or new name, any case) matches `deny_paths` or comes without a readable diff (binary, too big); no new module is
+  named like a standard library one (it would replace it for the scripts next to it); no added line outside tests
+  matches `deny_patch` (schema, data deletes, keys) and no removed one `deny_removed` (a key check taken out); no test is weakened (fewer lines, deleted, renamed
   away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed); no doing task names it = held. Merged with

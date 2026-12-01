@@ -2213,7 +2213,7 @@ class AutoMergeTest(unittest.TestCase):
         spec = importlib.util.spec_from_loader('task_agent_am', loader)
         self.agent = importlib.util.module_from_spec(spec)
         loader.exec_module(self.agent)
-        self.agent.STATE = self.dir.name
+        self.agent.STATE = self.agent.CONTROL = self.dir.name
         self.agent.PROJECTS = os.path.join(self.dir.name, 'projects')
         os.makedirs(os.path.join(self.agent.PROJECTS, 'app', '.agent'))
         with open(os.path.join(self.agent.PROJECTS, 'app', '.agent', 'automerge.json'), 'w') as f:
@@ -2233,6 +2233,7 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.github_rules = lambda slug, env: self.gh_rules.get(slug)
         self.pr_commits = []
         self.agent.pr_commits = lambda pr, rules, env: self.pr_commits
+        self.agent.head_problem = lambda pr, rules, env: ''  # its own tests below
         def gh_json(args, env):
             if args[:2] == ['pr', 'list']:
                 return self.prs
@@ -2444,7 +2445,7 @@ class AutoMergeTest(unittest.TestCase):
         def run(cmd, *a, **k):
             if cmd[:2] == [self.agent.GH, 'api'] and '/contents/' in cmd[-1]:
                 asked.append(cmd[-1])
-                body = json.dumps(self.RULES) if cmd[-1] == 'repos/o/app/contents/.agent/automerge.json' else ''
+                body = json.dumps(self.RULES) if cmd[-1].startswith('repos/o/app/contents/.agent/automerge.json') else ''
                 return self.agent.subprocess.CompletedProcess(cmd, 0 if body else 1, body, '')
             return real(cmd, *a, **k)
         self.agent.subprocess.run = run
@@ -2461,7 +2462,11 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql', patch='+x')]
         self.agent.automerge()
         self.assertEqual(self.merged, [])  # main's rules deny it, whatever the folders say
-        self.assertEqual(asked[-1], 'repos/o/app/contents/.agent/automerge.json')
+        self.assertEqual(asked[-2:], ['repos/o/app/contents/.agent/automerge.json',
+                                      'repos/o/app/contents/.agent/automerge.json?ref=main'])
+        self.agent.pr_files = self.one_file  # control: a PR main's rules allow does merge, so the hold above was theirs
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
 
     def test_github_rules_for_another_repo_are_ignored(self):
         loader = importlib.machinery.SourceFileLoader('task_agent_gh2', os.path.join(ROOT, 'client', 'task-agent'))
@@ -2591,3 +2596,82 @@ class AutoMergeTest(unittest.TestCase):
         log = {'_titles': {'fix: z': 5, 'o/app': {'fix: a': 6}}}
         self.assertEqual(self.agent.repo_state(log, '_titles', 'o/app'), {'fix: z': 5, 'fix: a': 6})
         self.assertEqual(self.agent.repo_state(log, '_titles', 'o/web'), {'fix: z': 5})
+
+    # ---- task 2221, the fresh review's findings on the first fix
+
+    def test_a_new_module_that_shadows_the_standard_library_or_client_code_is_held(self):
+        rules = self.beacon_rules()
+        for path in ('hub/json.py', 'hub/hmac.py', 'collector/subprocess.py'):
+            got = self.agent.files_problem([self.file(path, 3, 0, status='added', patch='+x = 1')], rules)
+            self.assertIn('shadows', got, path)
+        new = self.agent.files_problem([self.file('client/settings.py', 3, 0, status='added', patch='+x = 1')], rules)
+        self.assertIn('touches client/settings.py', new)
+        self.assertEqual(self.agent.files_problem([self.file('hub/desk_focus.py', 3, 0, status='added', patch='+x = 1')],
+                                                  rules), '')
+
+    def test_taking_a_key_check_out_is_held(self):
+        rules = self.beacon_rules()
+        for line in ('    if not hmac.compare_digest(got, want):', "    h = self.headers.get('Authorization')",
+                     "    tok = os.environ['TASKS_TOKEN']"):
+            got = self.agent.files_problem([self.file('hub/labs.py', 0, 1, patch=f'-{line}')], rules)
+            self.assertIn('it removes', got, line)
+        self.assertEqual(self.agent.files_problem([self.file('hub/labs.py', 0, 1, patch='-    x = 1')], rules), '')
+
+    def test_more_ways_to_switch_a_test_off_are_caught(self):
+        for line in ('@skip("later")', '@pytest.mark.skip', '@pytest.mark.xfail'):
+            got = self.agent.files_problem([self.file('tests/test_x.py', 2, 0, patch=f'+    {line}')], self.RULES)
+            self.assertIn('weakens', got, line)
+
+    def test_a_long_pr_whose_commits_cannot_all_be_read_is_held(self):
+        many = [{'commit': {'message': 'x'}}] * 250
+        self.assertIn('commits', self.agent.commits_problem(many))
+
+    def test_a_pr_number_never_matches_a_longer_one(self):
+        self.assertTrue(self.agent.names('https://github.com/o/app/pull/4', '👉 PR https://github.com/o/app/pull/4 (a)'))
+        self.assertFalse(self.agent.names('https://github.com/o/app/pull/4', '👉 PR https://github.com/o/app/pull/47'))
+        self.assertFalse(self.agent.names('https://github.com/o/app/pull/4', None))
+
+    def fresh_agent(self, name):
+        loader = importlib.machinery.SourceFileLoader(name, os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader(name, loader)
+        fresh = importlib.util.module_from_spec(spec)
+        loader.exec_module(fresh)
+        fresh.STATE = fresh.CONTROL = self.dir.name
+        return fresh
+
+    def test_rules_that_differ_on_the_base_branch_stop_the_repo(self):
+        fresh = self.fresh_agent('task_agent_base')
+        dev = dict(self.RULES, deny_paths=[])
+        def run(cmd, *a, **k):
+            body = json.dumps(dev if cmd[-1].endswith('?ref=main') else self.RULES)
+            return fresh.subprocess.CompletedProcess(cmd, 0, body, '')
+        real = fresh.subprocess.run
+        self.addCleanup(setattr, fresh.subprocess, 'run', real)
+        fresh.subprocess.run = run
+        self.assertIsNone(fresh.github_rules('o/app', {}))
+        dev = self.RULES
+        self.assertEqual(fresh.github_rules('o/app', {}), self.RULES)
+
+    def test_only_the_head_the_run_left_or_githubs_own_update_merges(self):
+        fresh = self.fresh_agent('task_agent_head')
+        pr = self.pr(1, 'fix: a', headRefOid='h2')
+        self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
+        with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
+            json.dump({pr['url']: 'h1'}, f)
+        self.assertEqual(fresh.head_problem(dict(pr, headRefOid='h1'), self.RULES, {}), '')
+        update = {'parents': [{}, {}], 'committer': {'login': 'web-flow'}}
+        cmp = {'status': 'ahead', 'commits': [update]}
+        fresh.gh_json = lambda args, env: cmp
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        cmp = {'status': 'ahead', 'commits': [update, {'parents': [{}], 'committer': {'login': 'bot'}}]}
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
+        cmp = {'status': 'diverged', 'commits': [update]}
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
+
+    def test_a_rework_run_on_an_earlier_runs_pr_records_its_new_head(self):
+        self.agent.gh_json = lambda args, env: {'state': 'open', 'created_at': '1970-01-01T00:00:00Z',
+                                                'labels': [{'name': 'agent-run'}], 'head': {'sha': 'h9'}}
+        said = [{'author': 'Claude Code abcdef12', 'text': '👉 PR https://github.com/o/app/pull/1 reworked'}]
+        self.agent.label_prs({'project': 'app'}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
+        with open(os.path.join(self.dir.name, self.agent.LABELLED)) as f:
+            self.assertEqual(json.load(f), {'https://github.com/o/app/pull/1': 'h9'})
