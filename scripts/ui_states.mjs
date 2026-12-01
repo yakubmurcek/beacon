@@ -12,7 +12,7 @@ import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
 const [, , HUB, OUT, STATE, ...flags] = process.argv;
 const arg = (name) => { const i = flags.indexOf(name); return i < 0 ? null : flags[i + 1]; };
 const LOOKS = (arg('--looks') || 'paper-en').split(',');
-const ONLY = arg('--pages')?.split(',') || PAGES;
+const ONLY = (arg('--pages') || process.env.UI_PAGES)?.split(',') || PAGES;  // ui_review.py passes its own in the env
 const TILES = { phone: 2, desktop: 1 };  // screens per page: the top of a phone page and the next one down
 // Taps that open a state the plain page never shows: [page, name, what to tap]
 const MOMENTS = [

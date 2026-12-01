@@ -349,6 +349,19 @@ function pythonCode(src) {
     .map((line) => { const at = line.search(/\s# /); return at < 0 ? line : line.slice(0, at); }).join('\n');
 }
 
+// An f-string's text around its {...} holes.
+function fHoles(text) {
+  const parts = [];
+  let k = 0;
+  for (;;) {
+    const open = text.indexOf('{', k);
+    const close = open < 0 ? -1 : text.indexOf('}', open);
+    if (close < 0) { parts.push(text.slice(k)); return parts; }
+    parts.push(text.slice(k, open));
+    k = close + 1;
+  }
+}
+
 // A Python file's one-line string literals, each with whether it is an f-string ({...} in it is then a hole).
 function pyStrings(code) {
   const found = [];
@@ -380,7 +393,7 @@ function ownLines() {
   const add = (raw, hole = /\$\{[^}]*\}/) => {
     const text = raw.replace(/\\(['"`])/g, '$1').replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
     if (!/[A-Za-z]{3}/.test(text) || text.length > 300) return;
-    const parts = text.split(new RegExp(hole, 'g'));
+    const parts = typeof hole === 'function' ? hole(text) : text.split(new RegExp(hole, 'g'));
     if (parts.length === 1) { exact.add(text); return; }
     if ((parts.join(' ').match(/[A-Za-z]{2,}/g) || []).length < 3) return;  // "{x} so far" would match what agents write
     loose.push(new RegExp('^' + parts.map((part) => part.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')).join('.+?') + '$'));
@@ -403,7 +416,7 @@ function ownLines() {
   const hub = new URL('../hub/', import.meta.url);
   for (const file of readdirSync(hub).filter((f) => f.endsWith('.py'))) {
     const code = pythonCode(readFileSync(new URL(file, hub), 'utf8'));
-    for (const [text, formatted] of pyStrings(code)) add(text, formatted ? /\{[^}]*\}/ : /(?!)/);
+    for (const [text, formatted] of pyStrings(code)) add(text, formatted ? fHoles : (t) => [t]);
   }
   return (text) => exact.has(text) || loose.some((re) => re.test(text));
 }

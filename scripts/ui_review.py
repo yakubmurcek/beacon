@@ -61,15 +61,15 @@ def brief() -> str:
     return text.split('---', 2)[2].strip()
 
 
-def narrowed(flags: list[str], pages: list[str] | None) -> list[str] | None:
-    """A state's flags with its own --pages narrowed to `pages` (--only); None when none of them is left."""
-    if not pages:
-        return flags
-    if '--pages' not in flags:
-        return [*flags, '--pages', ','.join(pages)]
-    i = flags.index('--pages') + 1
-    left = [p for p in flags[i].split(',') if p in pages]
-    return [*flags[:i], ','.join(left), *flags[i + 1:]] if left else None
+def narrowed(flags: list[str], pages: list[str] | None) -> tuple[list[str], str] | None:
+    """A state's flags without its own --pages, and the pages it draws (its own, narrowed to --only); None when none
+    is left. The pages travel in the environment (UI_PAGES), so the browser's command line holds only fixed words."""
+    own = flags[flags.index('--pages') + 1].split(',') if '--pages' in flags else None
+    rest = [f for k, f in enumerate(flags) if f != '--pages' and (k == 0 or flags[k - 1] != '--pages')]
+    left = [p for p in (pages or own or []) if own is None or p in own]
+    if pages and not left:
+        return None
+    return rest, ','.join(p for p in left if re.fullmatch(r'/[a-z]+', p))
 
 
 def shoot(out: Path, root: Path, pages: list[str] | None) -> None:
@@ -77,9 +77,11 @@ def shoot(out: Path, root: Path, pages: list[str] | None) -> None:
         these = narrowed(flags, pages)
         if these is None:
             continue
+        rest, only = these
         with throwaway_hub(str(root), seed) as (hub, env):
-            subprocess.run(['node', str(ROOT / 'scripts' / 'ui_states.mjs'), hub, str(out), state, *these],
-                           env=env, cwd=str(ROOT), check=True)
+            run_env = {**{k: v for k, v in env.items() if k != 'UI_PAGES'}, **({'UI_PAGES': only} if only else {})}
+            subprocess.run(['node', str(ROOT / 'scripts' / 'ui_states.mjs'), hub, str(out), state, *rest],
+                           env=run_env, cwd=str(ROOT), check=True)
 
 
 def groups(out: Path) -> list[dict[str, Any]]:
@@ -177,6 +179,9 @@ def main() -> int:
     parser.add_argument('--reuse', action='store_true', help="review the last run's pictures again")
     parser.add_argument('--only', action='append', help='review only this page, e.g. /decisions (repeatable)')
     args = parser.parse_args()
+    for page in args.only or []:
+        if not re.fullmatch(r'/[a-z]+', page):
+            parser.error(f'not a page: {page!r} (write /decisions)')
     out = Path(args.out)
     shots = out / 'shots'
     if not args.reuse:

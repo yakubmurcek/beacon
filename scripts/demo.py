@@ -19,15 +19,40 @@ The boxes are config.example.json's, whatever BEACON_CONFIG the hub runs on. --u
 made-up machines and usage, so they run only against a HUB named explicitly and never the default port, where a real
 hub listens (start the throwaway one with USAGE_PORT=4830; scripts/layout_check.py's throwaway_hub does all this).
 """
+import hashlib
 import json
 import os
-import random
 import sqlite3
 import sys
 import tempfile
 import time
 import urllib.request
 import uuid
+
+class Dice:
+    """Made-up numbers that come out the same on every run (a seeded hash, not a random generator)."""
+
+    def __init__(self, seed: str) -> None:
+        self.seed, self.n = seed, 0
+
+    def random(self) -> float:
+        self.n += 1
+        digest = hashlib.sha256(f'{self.seed}/{self.n}'.encode()).digest()
+        return int.from_bytes(digest[:7], 'big') / 2 ** 56
+
+    def uniform(self, lo: float, hi: float) -> float:
+        return lo + (hi - lo) * self.random()
+
+    def randint(self, lo: int, hi: int) -> int:
+        return lo + int(self.random() * (hi - lo + 1))
+
+    def choice(self, seq):
+        return seq[int(self.random() * len(seq))]
+
+    def sample(self, seq, k: int) -> list:
+        pool = list(seq)
+        return [pool.pop(int(self.random() * len(pool))) for _ in range(k)]
+
 
 DEFAULT_HUB = 'http://127.0.0.1:4829'  # where a real hub listens: --usage never writes there
 HUB = os.environ.get('HUB', DEFAULT_HUB).rstrip('/')
@@ -202,7 +227,7 @@ def run(base, start, end, prompts, rng, calls=(6, 30)):
 
 def typed(box, profile, ref, many, long):
     """Two weeks of sessions someone typed into: (events, names)."""
-    rng = random.Random(box)
+    rng = Dice(box)
     events, names = [], []
     projects = profile['projects'] + (['a-very-long-project-name-here'] if long and profile['live'] else [])
     for day in range(DAYS):
@@ -226,7 +251,7 @@ LAST = {'working': 20, 'waiting': 25 * 60, 'idle': 50 * 60}  # seconds since a l
 
 def live(box, profile, ref, long):
     """The sessions open on the box now: (snapshot, their events, names)."""
-    rng = random.Random(box + '/live')
+    rng = Dice(box + '/live')
     sessions, events, names = [], [], []
     open_now = profile['live'] + ([('a-very-long-project-name-here', 1, 'working')] if long and profile['live'] else [])
     for k, (project, which, state) in enumerate(open_now):
@@ -246,7 +271,7 @@ def live(box, profile, ref, long):
 def jobs(box, profile, ref, stale):
     """The box's job scan, as collector/host.py lists it, and the runs of the ones that call a model:
     (jobs, their sessions' events, llm_runs)."""
-    rng = random.Random(box + '/jobs')
+    rng = Dice(box + '/jobs')
     out, events, runs = [], [], []
     for jid, kind, desc, every, model, prompt in profile['jobs']:
         failed = stale and jid == FAILS
@@ -274,7 +299,7 @@ def jobs(box, profile, ref, stale):
 
 def host(box, profile, ref, stale):
     """What collector/host.py reports about the box: stats, versions, the job scan (and which job ran which session)."""
-    rng = random.Random(box + '/host')
+    rng = Dice(box + '/host')
     scan, events, runs = jobs(box, profile, ref, stale)
     size = profile['disk'] * 10 ** 9
     block = {'stats': {'cpus': profile['cpus'], 'mem_total': profile['mem'] * GIB,
@@ -291,7 +316,7 @@ def host(box, profile, ref, stale):
 
 def outside(ref, stale):
     """AI Rank's outside numbers for 30 days (collector/rank.py's shape): reach, players, money, what went live."""
-    rng = random.Random('outside')
+    rng = Dice('outside')
     days, releases = {}, []
     for d in range(30):
         day = time.strftime('%Y-%m-%d', time.localtime(ref - d * 86400))
