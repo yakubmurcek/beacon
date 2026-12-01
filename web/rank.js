@@ -1,7 +1,7 @@
 // AI Rank (http://beacon/rank): the badge, how it moved in 30 days, the live numbers behind it, what went out.
 // Data: GET /api/rank (hub/rank.py), fed hourly by the ai-rank collector. Refreshes every 5 minutes.
 // TIERS, color() and emblem() come from rank-badge.js.
-import { $, ago, api, dayMonth, esc, pragueToday, showError, snap } from './shared.js';
+import { $, ago, api, dayMonth, dayShort, esc, pragueToday, showError, snap } from './shared.js';
 import { pname } from './names.js';
 import { color, emblem, fmtN, fmtV, TI, TIERS } from './rank-badge.js';
 
@@ -38,7 +38,7 @@ function chart(hist, width) {
   let path = '';
   hist.forEach((h, i) => { path += `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(h.score).toFixed(1)}`; });
   const dots = hist.map((h, i) => `<circle cx="${x(i)}" cy="${y(h.score)}" r="${i === hist.length - 1 ? 6 : 3.2}" fill="${color(h.tier)}" stroke="var(--text)" stroke-width="1.5"/>`).join('');
-  const ticks = [0, 7, 14, 21, 30].filter((i) => i < hist.length).map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === hist.length - 1 ? 'end' : 'middle'}" class="tick">${i === hist.length - 1 ? 'today' : dayMonth(hist[i].day)}</text>`).join('');
+  const ticks = [0, 7, 14, 21, 30].filter((i) => i < hist.length).map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === hist.length - 1 ? 'end' : 'middle'}" class="tick">${i === hist.length - 1 ? 'today' : dayShort(hist[i].day)}</text>`).join('');
   const hits = hist.map((h, i) => `<rect class="hit" data-i="${i}" x="${x(i) - (W - L - R) / hist.length / 2}" y="${T}" width="${(W - L - R) / hist.length}" height="${H - T - B}" fill="transparent"/>`).join('');
   return `<section class="panel chart-panel">
     <div class="row"><h2>Last 30 days</h2>

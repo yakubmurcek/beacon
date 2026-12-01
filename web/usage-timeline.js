@@ -1,11 +1,11 @@
 // Usage page day timeline: every session as a lane over the day, and the chart tooltip.
-import { $, clock, dayLong, h, s, usd } from './shared.js';
+import { $, clock, dayLong, dayShort, h, s, usd } from './shared.js';
 import { pname } from './names.js';
 import { openSession } from './usage-drawer.js';
 import { markOn } from './usage-header.js';
 import { setFilter, state } from './usage-state.js';
 import { costText, projectTitle, shownPrompt } from './usage-tables.js';
-import { CLICK, count, fmtMin, niceMax, projectColor, sessName, shortDate, sum, svgText, swatch } from './usage-util.js';
+import { CLICK, count, fmtMin, niceMax, projectColor, sessName, sum, svgText, swatch } from './usage-util.js';
 
 // The day's axis without the dead hours: every stretch of 30+ min with nothing running (and
 // the rest of today after now) shrinks to a thin hatched sliver, and the working hours share
@@ -223,7 +223,7 @@ export function renderTimeline(d) {
   }
   if (!lanes.size) {
     rows.push(h('p', { class: 'muted' }, state.meta.first_date && state.date < state.meta.first_date
-      ? `Before tracking began (${shortDate(state.meta.first_date)}).` : 'No agent activity on this day.'));
+      ? `Before tracking began (${dayShort(state.meta.first_date)}).` : 'No agent activity on this day.'));
   }
   if (d.sessions.length) rows.push(concurrencyRow(d, pct, axis));
   rows.push(h('div', { class: 'brush', id: 'brush', hidden: true }));

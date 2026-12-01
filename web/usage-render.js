@@ -1,11 +1,11 @@
 // Usage page render: the totals and the order the sections draw in; where the time went.
-import { $, clock, h, num, s, usd } from './shared.js';
+import { $, clock, dayShort, h, num, s, usd } from './shared.js';
 import { initials, pname } from './names.js';
 import { layerTotal, months, renderCalendar, renderHours, renderTrend } from './usage-charts.js';
 import { isRange, setFilter, spanDays, state } from './usage-state.js';
 import { isFloor, renderAgents, renderModels, renderProjects, renderSessions } from './usage-tables.js';
 import { hideTip, moveTip, renderTimeline, showTip, tipRow } from './usage-timeline.js';
-import { count, fmtMin, fmtShare, fmtTok, projectColor, sessName, shortDate, sum } from './usage-util.js';
+import { count, fmtMin, fmtShare, fmtTok, projectColor, sessName, sum } from './usage-util.js';
 
 export function render() {
   const d = state.data;
@@ -156,7 +156,7 @@ function renderKpis(d) {
   const cum = (xs) => { let a = 0; return xs.map((v) => (a += v)); };
   const nowH = d.is_today ? Math.min(24, Math.ceil((Date.now() / 1000 - d.start) / 3600)) : 24;
   const buckets = !day && spanDays() > 90 ? months(d.days) : d.days;
-  const blabel = (x) => (x.month ? x.date.slice(0, 7) : shortDate(x.date));
+  const blabel = (x) => (x.month ? x.date.slice(0, 7) : dayShort(x.date));
   // Minutes with an agent running, per hour (a day), or per day (a range).
   const perHourMin = day ? Array.from({ length: 24 }, (_, k) => d.concurrency.slice(k * 60, k * 60 + 60).filter((c) => c > 0).length) : null;
   const projects = d.by_project.filter((p) => p.active_min > 0).sort((a, b) => b.active_min - a.active_min);

@@ -1,6 +1,6 @@
 // Decisions (http://beacon/decisions): everything the agents need him to decide, on one page, and every decision he made
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
-import { $, ago, api, clock, date, dayMonth, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, clock, date, dayMonth, dayShort, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip } from './names.js';
 import { dropTaskOf, projectName, qCard } from './qcards.js';
 import './viewer.js';
@@ -585,7 +585,7 @@ function weekChart(weeks) {
           h('div', { class: 'wstack', style: `height:${((w.him + w.auto) / max) * 100}%` },
             w.him > 0 && h('i', { class: 'him', style: `flex:${w.him}` }),
             w.auto > 0 && h('i', { class: 'auto', style: `flex:${w.auto}` })),
-          h('span', { class: 'wlab' }, dayMonth(w.week)));
+          h('span', { class: 'wlab' }, dayShort(w.week)));
       })),
     h('figcaption', {}, 'Questions per week, Monday to Sunday. Orange = answered by a rule; hover a week for the share.'));
 }

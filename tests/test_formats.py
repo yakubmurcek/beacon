@@ -69,10 +69,15 @@ console.log(JSON.stringify(JSON.parse(calls).map((c) => String(eval(c)))));
         out = self.run_js('en', ["f.dayMonth(f.pragueToday())", "f.dayMonth('2019-03-04')"])
         self.assertNotRegex(out[0], r'\d{4}')
         self.assertEqual(out[1], '4 Mar 2019')
+        self.assertEqual(self.run_js('en', ["f.dayShort('2019-03-04')"]), ['4 Mar'])  # axis labels never grow a year
+
+    def test_a_value_that_is_not_a_date_shows_as_written(self):
+        """A stray '2 weeks ago' in a data file must not throw and blank the whole page."""
+        self.assertEqual(self.run_js('en', ["f.dayMonth('2 weeks ago')", "f.clock(NaN)"]), ['2 weeks ago', 'NaN'])
 
     def test_money_reads_one_way_everywhere(self):
-        calls = ['f.usd(0)', 'f.usd(0.001)', 'f.usd(0.5)', 'f.usd(9.994)', 'f.usd(57.8)', 'f.usd(1234.4)']
-        want = ['$0', '<$0.01', '$0.50', '$9.99', '$58', '$1,234']
+        calls = ['f.usd(0)', 'f.usd(0.001)', 'f.usd(0.5)', 'f.usd(9.994)', 'f.usd(9.996)', 'f.usd(57.8)', 'f.usd(1234.4)']
+        want = ['$0', '<$0.01', '$0.50', '$9.99', '$10', '$58', '$1,234']
         self.assertEqual(self.run_js('en', calls), want)
         self.assertEqual(self.run_js('cs', calls), want)
 

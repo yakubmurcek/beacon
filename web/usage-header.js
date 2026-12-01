@@ -1,11 +1,11 @@
 // Usage page header: the live strip of running sessions and the filter chips.
-import { $, ago, dateTime, dayLong, h } from './shared.js';
+import { $, ago, dateTime, dayLong, dayShort, h } from './shared.js';
 import { initials, pname } from './names.js';
 import { openSession } from './usage-drawer.js';
 import { FILTER_KEYS, load, setFilter, spanDays, state } from './usage-state.js';
 import { costText, shownPrompt } from './usage-tables.js';
 import { hideTip, moveTip, showTip } from './usage-timeline.js';
-import { addDays, projectColor, shortDate } from './usage-util.js';
+import { addDays, projectColor } from './usage-util.js';
 
 // The chosen button of a segmented control: shown by .on, announced by aria-pressed.
 export function markOn(id, isOn) {
@@ -23,8 +23,8 @@ export function renderHeader() {
   const days = spanDays();
   const from = addDays(state.date, 1 - days);
   $('date-label').textContent = days === 1 ? dayLong(state.date)
-    : days > 30 ? `${shortDate(from)} ’${from.slice(2, 4)} – ${shortDate(state.date)} ’${state.date.slice(2, 4)}`
-      : `${shortDate(from)} – ${shortDate(state.date)}`;
+    : days > 30 ? `${dayShort(from)} ’${from.slice(2, 4)} – ${dayShort(state.date)} ’${state.date.slice(2, 4)}`
+      : `${dayShort(from)} – ${dayShort(state.date)}`;
   const t = state.data.totals;
   document.title = `Beacon · Usage · ${$('date-label').textContent} · ${costText(t)}`;
   /** @type {HTMLButtonElement} */ ($('next')).disabled = state.date >= state.meta.today;

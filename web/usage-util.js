@@ -1,5 +1,5 @@
 // Usage page helpers: DOM and SVG building, colours, number and time formats.
-import { date, h, num, s } from './shared.js';
+import { h, num, s } from './shared.js';
 import { pname } from './names.js';
 import { state } from './usage-state.js';
 
@@ -56,7 +56,6 @@ export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const CLICK = matchMedia('(hover: none)').matches ? 'tap' : 'click';
 export const cap = (w) => w[0].toUpperCase() + w.slice(1);
 export const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-export const shortDate = (day) => date(day, { day: 'numeric', month: 'short' });  // axis labels: never the year
 export function niceMax(v) {
   if (v <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
