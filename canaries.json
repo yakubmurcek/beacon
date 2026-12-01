@@ -285,6 +285,30 @@
     ""
    ],
    "pages": "/tasks"
+  },
+  {
+   "name": "picture mostly empty",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a picture leaves most of its height empty",
+   "file": "web/machines.js",
+   "replace": [
+    "ry = H / 2 - (phone ? 52 : 60);",
+    "ry = 0;"
+   ],
+   "pages": "/machines"
+  },
+  {
+   "name": "button too small to tap",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a button is too small to tap on a phone",
+   "file": "web/machines.css",
+   "replace": [
+    "  .map-refresh::after, .map-sheet .x::after {",
+    "  .map-sheet .x::after {"
+   ],
+   "pages": "/machines"
   }
  ]
 }

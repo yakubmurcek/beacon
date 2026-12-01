@@ -15,7 +15,11 @@
   const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
   const patterns = Object.entries(DICT.patterns).map(([en, cs]) => {
     const names = [];
-    const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => { names.push(name); return /^n\d?$/.test(name) ? '([\\d.,\\s]*\\d)' : '(.+?)'; });
+    // {n}: a number; {w}: one word (a box's or a job's name: "Check {w}" must not take a sentence agents wrote); else any text
+    const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => {
+      names.push(name);
+      return /^n\d?$/.test(name) ? '([\\d.,\\s]*\\d)' : /^w\d?$/.test(name) ? '(\\S+)' : '(.+?)';
+    });
     return { re: new RegExp('^' + src + '$'), names, cs, parts: en.includes(' · ') };
   });
   function fill(cs, vals) {

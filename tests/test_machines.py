@@ -428,5 +428,121 @@ class Collector(unittest.TestCase):
         self.assertEqual((r['mem_total'], r['temp_c'], r['disks'][0]['free']), (1e9, 47, 1.6e10))
 
 
+
+GB = 10 ** 9
+
+
+class Disks(unittest.TestCase):
+    """One fact per disk, worked out once in the hub: its label, its % and whether it is a problem (2026-12-01: a
+    ZFS snapshot and five datasets of one pool were six meters at 1 %, and a disk drawn at 90 % was not flagged)."""
+
+    def test_a_pool_is_one_disk_and_a_snapshot_none(self):
+        free = 375 * GB
+        disks = machines.plain_disks([
+            {'mount': '/', 'size': 121 * GB, 'free': 34 * GB},
+            {'mount': '/srv/data', 'size': free + 3 * GB, 'free': free},
+            {'mount': '/srv/media', 'size': free + 31 * GB, 'free': free},
+            {'mount': '/srv/data/archive', 'size': free + 198 * GB, 'free': free + 12345},  # read a moment later
+            {'mount': '/srv/data/models', 'size': free + 1302 * GB, 'free': free},
+            {'mount': '/srv/data/github/.zfs/snapshot/gh-2026-12-01', 'size': free + 5 * GB, 'free': free + 393216}])
+        self.assertEqual([(d['label'], d['pct'], d['state']) for d in disks],
+                         [('Main disk', 72, 'ok'), ('Disk data', 80, 'warn')])
+        self.assertEqual(disks[1]['size'], free + (3 + 31 + 198 + 1302) * GB - 12345)  # each dataset's used space, the free once
+
+    def test_labels_are_words_not_paths(self):
+        labels = [d['label'] for d in machines.plain_disks([
+            {'mount': '/System/Volumes/Data', 'size': 245 * GB, 'free': 13 * GB},
+            {'mount': 'C:\\', 'size': 2000 * GB, 'free': 198 * GB}, {'mount': 'D:\\', 'size': 15 * GB, 'free': 14 * GB},
+            {'mount': '/srv/buildlog-sftp/archive', 'size': 9 * GB, 'free': 2 * GB}])]
+        self.assertEqual(labels, ['Main disk', 'Disk archive', 'Disk C:', 'Disk D:'])  # the system disk first
+
+    def test_the_shown_percent_is_the_one_that_alarms(self):
+        """89.91 % used reads 90 % on its meter: it is a problem, like any other disk drawn at 90 %."""
+        for free, flagged in ((4031311872, True), (4031311872 + 400 * 10 ** 6, False)):
+            stats = {'disks': machines.plain_disks([{'mount': '/', 'size': 39964635136, 'free': free}])}
+            d = stats['disks'][0]
+            self.assertEqual(bool(machines.disk_problems(stats)), flagged, d)
+            self.assertEqual(d['pct'] >= machines.DISK_FULL_PCT, flagged)
+            self.assertEqual(d['state'] == 'bad', flagged)
+        self.assertEqual(machines.disk_problems(stats | {'disks': machines.plain_disks(
+            [{'mount': '/System/Volumes/Data', 'size': 100 * GB, 'free': 6 * GB}])}), ['main disk 94% full'])
+
+    def test_the_card_reads_the_hubs_disk(self):
+        """web/machines.js draws a disk's % and colour from the hub's own fields, never a formula of its own."""
+        page = (ROOT_WEB / 'machines.js').read_text()
+        self.assertIn('meter(d.label, d.size - d.free, d.size', page)
+        self.assertNotIn('Disk ${d.mount}`, d.size', page)
+
+
+ROOT_WEB = __import__('pathlib').Path(ROOT) / 'web'
+HEXISH = __import__('re').compile(r'\b[0-9a-f]{7,}\b|\{"|\b[0-9a-f]{8}-[0-9a-f]{4}-')
+
+
+class PlainWords(unittest.TestCase):
+    """Cards say things in words: no hashes, raw JSON, session ids or kernel builds (his notes: plain words, no ids)."""
+
+    def test_why_a_job_failed(self):
+        cases = {
+            '{"at": 1796096161.38, "commit": "ff42746", "steps": {"check": "ok", "supply-chain": "ok", "canaries": "red"}}':
+                'canaries red',
+            '  devbox   some-task-12             Claude Code:53d7052a-2c39-4368-8c17-1f24  ⚠️ Not written. The Write tool '
+            'returned an error': '⚠️ Not written. The Write tool returned an error',
+            'last result 0x1': 'ended with error 1',
+            'rsync: the archive disk refused the connection': 'rsync: the archive disk refused the connection',
+            '{"ok": true}': None, '': None, None: None,
+        }
+        for raw, said in cases.items():
+            self.assertEqual(machines.plain_why(raw), said, raw)
+        long = machines.plain_why('tasks: refused: title: "(". Title = the outcome with a result anyone can check, '
+                                  'readable on any day: "Snow Game: 5 players from 3 clips". No (…)')
+        self.assertLessEqual(len(long), machines.WHY_MAX + 1)
+        self.assertTrue(long.endswith('…'))
+
+    def test_versions_in_words(self):
+        raw = {'os': 'Ubuntu 26.04.1 LTS · 7.0.0-44-generic', 'collector': 'c3893ed 2026-12-01',
+               'claude': '2.1.332 (Claude Code)'}
+        self.assertEqual(machines.plain_versions(raw),
+                         {'os': 'Ubuntu 26.04.1 LTS', 'collector': '2026-12-01', 'claude': '2.1.332 (Claude Code)'})
+        self.assertEqual(machines.plain_versions({'collector': '0000000'}), {})
+        self.assertEqual(machines.plain_versions({'os': 'Windows 11 (10.0.26300)'}), {'os': 'Windows 11'})
+
+    def test_relays_by_city(self):
+        self.assertEqual([machines.relay_city(c) for c in ('fra', 'hel', 'xyz', None)], ['Frankfurt', 'Helsinki', 'xyz', None])
+
+
+class Api(Box):
+    """GET /api/machines: what the page reads, and only that (it was 127 KB, three quarters of it job fields the page
+    never reads; the page keeps a copy in the browser every 30 s)."""
+
+    def view(self):
+        rows = [job(f'job-{i}', 'failed' if i % 7 == 0 else 'ok', desc=f'Copy batch {i} to the archive',
+                    why='{"at": 1, "steps": {"sync": "red"}}', last_run=time.time() - 60.123456, next_run=time.time() + 3000.5,
+                    code=1, restarts=3, started=time.time(), last_start=time.time(), own=i % 3 > 0,
+                    ai={'tools': ['Claude Code'], 'models': ['claude-haiku-4-5'], 'prompts': ['batch turns per'] * 4}
+                    if i % 4 == 0 else None) for i in range(110)]
+        self.m.save('devbox', {'stats': {'disks': [{'mount': '/', 'size': 100 * GB, 'free': 50 * GB}]},
+                               'versions': {'os': 'Ubuntu 26.04 LTS · 7.0.0-15-generic', 'collector': 'abcdef1 2026-12-01'},
+                               'jobs': rows, 'jobs_at': time.time()})
+        with self.store.connect() as con:
+            con.execute('INSERT OR REPLACE INTO live(machine, seen_at, sessions) VALUES (?, ?, ?)', ('devbox', time.time(), '[]'))
+        return self.m.api()
+
+    def test_jobs_carry_only_what_the_page_reads(self):
+        api = self.view()
+        devbox = next(m for m in api['machines'] if m['machine'] == 'devbox')
+        keys = {k for j in devbox['jobs'] for k in j}
+        self.assertLessEqual(keys, set(machines.PAGE_JOB_KEYS) | {'ai'})
+        self.assertEqual(sum(1 for j in devbox['jobs'] if j.get('ai')), 28)
+        self.assertNotIn('drift', devbox)
+        self.assertEqual(devbox['versions'], {'os': 'Ubuntu 26.04 LTS', 'collector': '2026-12-01'})
+        for said in [*devbox['versions'].values(), *devbox['problems'], *(j.get('why') or '' for j in devbox['jobs'])]:
+            self.assertIsNone(HEXISH.search(said), said)
+        # the view the alarms, moves and Labs read keeps everything
+        self.assertIn('code', next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')['jobs'][0])
+
+    def test_a_box_with_110_jobs_stays_small(self):
+        self.assertLess(len(json.dumps(self.view())), 30_000)
+
+
 if __name__ == '__main__':
     unittest.main()

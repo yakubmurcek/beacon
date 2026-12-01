@@ -21,6 +21,10 @@
 //   - a button with no name: no text, no label for a screen reader
 //   - in Czech, one of the hub's own English lines left as written (no entry in web/i18n-cs.js)
 //   - count chips that do not add up to the list they split (Outreach: a lead in a state with no chip)
+// and what the /machines polish pass found (2026-12-01):
+//   - a picture that leaves most of its height empty (the Machines map: three dots on a line in a 460 px card)
+//   - on a phone, a button smaller than a finger with nothing around it that takes the tap either (the LIVE dot was
+//     22 px, Sign in 27 px high); checked on the pages in TAPS, a list that only grows
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
@@ -31,6 +35,8 @@ const SHOTS = arg('--shots') || process.env.LAYOUT_SHOTS || null;  // layout_che
 const STATE = arg('--state');
 const ONLY = (arg('--pages') || process.env.LAYOUT_PAGES)?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
 const COUNT = '188';  // a three-digit count: the widest the badge gets
+const TAPS = ['/machines'];  // pages whose every button takes a finger's tap on a phone (add a page once it passes)
+const FINGER = 40;  // px: a tap area at least this wide and high (Apple asks 44, the visible part may be smaller)
 // the classes the shell adds at run time (the badge's pulse after a new decision): forced on, as they happen live
 const LIVE = [...readFileSync(new URL('../web/hub.js', import.meta.url), 'utf8')
   .matchAll(/badge\.classList\.add\(\s*['"]([\w-]+)['"]/g)].map((m) => m[1]);
@@ -91,8 +97,9 @@ function measure([count, live]) {
 }
 
 // Runs in the page: what the AI reviewer used to find by eye. Each list holds one line per problem.
-function inspect() {
-  const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [], foreign: [] };
+function inspect([finger]) {
+  const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [], foreign: [],
+    empty: [], taps: [] };
   const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const said = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
   const cls = (el) => (el.getAttribute('class') || '').trim().split(/\s+/)[0];
@@ -241,6 +248,37 @@ function inspect() {
     if (!shown(el) || said(el) || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.title) continue;
     if (el.querySelector('img[alt]:not([alt=""]), svg title')) continue;
     out.unnamed.push(name(el));
+  }
+
+  // a picture that leaves most of its height empty: its labels span under 40 % of it (a chart's axis labels span it all)
+  for (const svg of document.querySelectorAll('svg')) {
+    const box = svg.getBoundingClientRect();
+    if (!shown(svg) || box.height < 160) continue;
+    const ys = [...svg.querySelectorAll('text')].filter(shown).map((t) => t.getBoundingClientRect()).filter((r) => r.height);
+    if (ys.length < 2) continue;
+    const span = Math.max(...ys.map((r) => r.bottom)) - Math.min(...ys.map((r) => r.top));
+    if (span < box.height * 0.4) {
+      out.empty.push(`${name(svg.closest('section, .panel, .card') || svg).slice(0, 50)}: its picture is ${Math.round(box.height)}px high, what it draws ${Math.round(span)}px`);
+    }
+  }
+
+  // on a phone: every button in the page's own part takes a finger's tap, on itself or an invisible area around it
+  // (a point on a pinned layer over it is the "covered" rule's, not this one's)
+  if (finger) {
+    const y0 = scrollY;
+    for (const el of document.querySelectorAll('main button, main [role=button]')) {
+      const r = el.getBoundingClientRect();
+      if (!shown(el) || (r.width >= finger && r.height >= finger)) continue;
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const b = el.getBoundingClientRect();
+      const [cx, cy, d] = [b.left + b.width / 2, b.top + b.height / 2, finger / 2 - 1];
+      const missed = [[cx - d, cy], [cx + d, cy], [cx, cy - d], [cx, cy + d]].filter(([x, y]) => {
+        const top = document.elementFromPoint(x, y);
+        return !top || !(el === top || el.contains(top) || (pinned(top) && pinned(top) !== pinned(el)));
+      });
+      if (missed.length) out.taps.push(`${name(el)} takes taps on ${Math.round(r.width)}x${Math.round(r.height)}px, a finger needs ${finger}x${finger}`);
+    }
+    scrollTo({ top: y0, behavior: 'instant' });
   }
   return out;
 }
@@ -492,6 +530,8 @@ const SAYS = {
   unnamed: 'a button has no name',
   sums: 'count chips do not add up',
   foreign: 'English left in the Czech look (add its line to web/i18n-cs.js)',
+  empty: 'a picture leaves most of its height empty (fit it to what it draws)',
+  taps: 'a button is too small to tap on a phone (give it a bigger tap area)',
 };
 const own = ownLines();
 if (!LIVE.length) throw new Error('no run-time badge class found in web/hub.js: update LIVE in this script');
@@ -526,7 +566,7 @@ for (const view of VIEWS) {
       for (const l of m.leaks) problems.push(`${label}: a missing value is shown as a word: ${l}`);
       for (const b of m.bars) problems.push(`${label}: a progress bar disagrees with its counter: ${b}`);
       if (m.overflow > 1) problems.push(`${label}: the page is ${m.overflow}px wider than the screen`);
-      const seenBy = await page.evaluate(inspect);
+      const seenBy = await page.evaluate(inspect, [view.name === 'phone' && TAPS.includes(path) ? FINGER : 0]);
       await Promise.race([Promise.all(bodies), page.waitForTimeout(5000)]);  // a body that never ends (a stream) cannot stall the run
       for (const [k, list] of Object.entries(seenBy)) {
         for (const x of list) {

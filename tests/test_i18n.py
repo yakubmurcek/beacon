@@ -1,12 +1,22 @@
 """Czech (web/i18n.js + web/i18n-cs.js): every page can switch, and the word list stays loadable."""
 import json
+import os
 import pathlib
 import re
 import shutil
+import sqlite3
 import subprocess
+import sys
 import unittest
 
-WEB = pathlib.Path(__file__).resolve().parent.parent / 'web'
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+os.environ['BEACON_CONFIG'] = str(ROOT / 'config.example.json')  # the example settings, never the box's own
+sys.path[:0] = [str(ROOT / 'hub')]
+WEB = ROOT / 'web'
+
+import freshness  # noqa: E402
+import machines  # noqa: E402
+from moves import machine_problem  # noqa: E402
 
 
 class Czech(unittest.TestCase):
@@ -88,6 +98,147 @@ console.log(JSON.stringify(bad));
         out = subprocess.run(['node', '-e', js, str(WEB / 'i18n-cs.js'), str(WEB / 'i18n.js')],
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [])
+
+
+NOW = 1_800_000_000
+
+
+class FakeSources:
+    """freshness.Sources without git or GitHub: every source moved on 30 h ago."""
+    def __init__(self):
+        self.failing = {'beacon': NOW - 7200}
+
+    def head(self, repo, now):
+        return ('new', NOW - 30 * 3600)
+
+    def file(self, source):
+        return ('new', NOW - 30 * 3600)
+
+    def repo_file(self, repo, source, now):
+        return ('new', NOW - 30 * 3600)
+
+    def behind(self, source, sha):
+        return None
+
+
+def job(status, **kw):
+    return dict({'id': 'systemd:photo-sync', 'name': 'photo-sync', 'kind': 'timer', 'status': status,
+                 'bad_since': NOW - 3600, 'own': True}, **kw)
+
+
+def tailnet(**kw):
+    return dict({'online': True, 'last_seen': None, 'os': 'linux', 'ip': '100.64.0.1', 'relay': 'Frankfurt',
+                 'direct': False, 'key_expiry': None}, **kw)
+
+
+def hub_lines():
+    """Every line hub/machines.py (and hub/moves.py from its alarms) writes about a machine, made by the hub's own
+    functions, so a new English line in one of them fails here until it has its Czech."""
+    jobs = [job('failed'), job('failed', kind='schtask', next_run=None), job('overdue'), job('gone'), job('gone', kind='daemon')]
+    lines = [machines.problem_text(j) for j in jobs]
+    lines += [machines.gone_job('x', {'name': 'x', 'kind': k, 'last_seen': NOW})['why'] for k in ('timer', 'daemon')]
+    for reported in (True, False):
+        m = {'online': False, 'always_on': True, 'problems': [], 'tailscale': None, 'seen_at': None}
+        machines.machine_state(m, [], reported, NOW)
+        lines += m['problems']
+    gb = 10 ** 9
+    disks = machines.plain_disks([{'mount': '/', 'size': 100 * gb, 'free': 4 * gb},
+                                  {'mount': 'C:\\', 'size': 200 * gb, 'free': 3 * gb},
+                                  {'mount': '/srv/data', 'size': 300 * gb, 'free': 2 * gb}])
+    lines += [d['label'] for d in disks] + machines.disk_problems({'disks': disks})
+    lines.append(machines.stale_scan({'x': {'last_seen': NOW - 4000}}, NOW))
+    lines.append(machines.overdue_why({'state': 'ok', 'next_run': NOW - 9000}, NOW, True))
+    lines.append(machines.overdue_why({'state': 'running', 'kind': 'timer', 'started': NOW - 8 * 3600}, NOW, True))
+    lines.append(machines.plain_why('last result 0x1'))
+    # outdated copies: its collector, checkouts and files behind, a tool behind another box, dead hooks, a blind spot
+    box = machines.Machines.__new__(machines.Machines)
+    box.sources = FakeSources()
+    old = machines.missing_since, freshness.spec
+    machines.missing_since = lambda c, now: NOW - 9 * 3600
+    freshness.spec = lambda: {'checkouts': [{'name': 'beacon', 'repo': 'r', 'strict': ['devbox']},
+                                            {'name': 'notes', 'repo': 'r'}],
+                              'files': [{'name': 'telegram-alarm', 'source': 's'}], 'version_lag': {'claude': 0}}
+    try:
+        notes = {'name': 'notes', 'branch': 'main', 'sha': 'old', 'time': 1, 'dirty': True}
+        fresh = {'checkouts': [{'name': 'beacon', 'branch': 'side'}, notes],
+                 'files': [{'name': 'telegram-alarm', 'sha256': 'old'}]}
+        drift = box._drift('devbox', {'versions': {'collector': 'abc1234 2026-11-30'}, 'fresh': fresh}, NOW)
+        drift += freshness.check('devbox', dict(fresh, checkouts=[dict(fresh['checkouts'][1], dirty=False)]), box.sources, NOW)
+        boxes = [{'machine': n, 'online': True, 'versions': {'claude': v}} for n, v in (('devbox', '2.1.0'), ('gamer', '2.1.9'))]
+        lag = box._lag(boxes, NOW)
+    finally:
+        machines.missing_since, freshness.spec = old
+    con = sqlite3.connect(':memory:')
+    con.row_factory = sqlite3.Row
+    con.execute('CREATE TABLE endings (machine TEXT, source TEXT, created_at REAL)')
+    con.executemany('INSERT INTO endings VALUES (?, ?, ?)', [('devbox', 'backstop', NOW)] * 9)
+    drift += [d for ds in lag.values() for d in ds] + list(freshness.deaf_hooks(con, NOW).values())
+    lines += [d['text'] for d in drift]
+    # what reaches the Next row: the move each alarm becomes
+    view = {'machine': 'devbox', 'tailscale': None, 'role': None}
+    alarms = [machines.offline_alarm(dict(view, seen_at=NOW - 5 * 3600), NOW)[0],
+              machines.offline_alarm(dict(view, seen_at=None, tailscale={'last_seen': NOW - 3 * 3600}), NOW)[0]]
+    alarms += [machines.job_alarm('devbox', dict(j, why=None), NOW)[1][0] for j in jobs]
+    stale = machines.stale_scan({'x': {'last_seen': NOW - 4000}}, NOW)
+    alarms += [t for t, _, _ in machines.online_alarms({'machine': 'devbox', 'always_on': True, 'jobs': [],
+                                                         'problems': [stale], 'drift': drift[:1]}, NOW).values()]
+    lines += [x for t in alarms for x in machine_problem('k', t)]
+    return [x for x in lines if x]
+
+
+def page_view():
+    """A made-up /api/machines with a box in every state the map and the device list draw."""
+    ts = tailnet
+    stats = {'mem_total': 8e9, 'mem_avail': 2e9, 'temp_c': 51, 'disks': []}
+    return [
+        {'machine': 'cloud', 'online': True, 'state': 'ok', 'problems': [], 'stats': stats, 'tailscale': ts(direct=True)},
+        {'machine': 'devbox', 'online': True, 'state': 'bad', 'problems': ['a', 'b'], 'stats': stats, 'tailscale': ts()},
+        {'machine': 'gamer', 'online': True, 'state': 'warn', 'problems': ['a'], 'stats': None, 'tailscale': ts(relay=None)},
+        {'machine': 'laptop', 'online': False, 'state': 'asleep', 'problems': [], 'seen_at': NOW - 5 * 3600,
+         'tailscale': ts(online=False, last_seen=NOW - 5 * 3600, key_expiry=NOW - 3 * 86400)},
+        {'machine': 'pi', 'online': False, 'state': 'offline', 'problems': [], 'tailscale': None},
+        {'machine': 'phone', 'online': True, 'state': 'ok', 'problems': [], 'stats': None,
+         'tailscale': ts(relay='Nuremberg', key_expiry=NOW + 5 * 86400)},
+    ]
+
+
+class MachinesInCzech(unittest.TestCase):
+    """The Machines page in Czech: every line the hub and the page write about a box has its Czech (the stale page
+    showed 'Check cloud', 'asleep · 5 h', '1 needs a look', 'relay hel' in English, 2026-12-01)."""
+
+    def said(self):
+        js = r"""
+import { createRequire } from 'node:module';
+const [words, cs, i18n, input] = process.argv.slice(1);
+global.window = {}; global.document = { documentElement: {} }; global.MutationObserver = class { observe() {} };
+const require = createRequire(cs);
+require(cs); require(i18n);
+const w = await import('file://' + words);
+const { machines, lines, now, hub } = JSON.parse(input);
+const page = machines.flatMap((m) => [w.detail(m, now), w.routeWords(m, hub), w.seenWords(m.tailscale, now),
+  w.keyWords(m.tailscale, now, 30 * 86400), ...w.deviceWords(m, now, 30 * 86400)]).filter(Boolean);
+page.push(w.needsWords(1), w.needsWords(3));
+const known = (x) => window.hubT.has(x);
+console.log(JSON.stringify({ details: machines.map((m) => w.detail(m, now)),
+  missing: [...new Set([...page, ...lines].filter((x) => !known(x)))] }));
+"""
+        data = {'machines': page_view(), 'lines': hub_lines(), 'now': NOW, 'hub': 'cloud'}
+        out = subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js, str(WEB / 'machines-words.js'),
+                              str(WEB / 'i18n-cs.js'), str(WEB / 'i18n.js'), json.dumps(data)],
+                             capture_output=True, text=True, check=True).stdout
+        return json.loads(out)
+
+    def test_every_machine_line_has_its_czech(self):
+        self.assertEqual(self.said()['missing'], [])
+
+    def test_the_map_says_a_word_or_a_number_under_a_name(self):
+        """'nightly-check keeps fail…' under a box was a problem sentence cut short; the sheet has it whole."""
+        details = self.said()['details']
+        self.assertIn('2 problems', details)
+        self.assertIn('asleep · 5 h', details)
+        for d in details:
+            self.assertLessEqual(len(d), 16, d)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -136,6 +136,10 @@ input[type=search], input[type=text], textarea { background: var(--panel); borde
 .legend i.dash { width: 14px; height: 0; border-top: 2px dashed var(--muted); border-radius: 0; }
 .chart svg, #calendar svg { display: block; }
 .chart text, #calendar text { font: var(--fs-xs) var(--sans); fill: var(--faint); }
+.empty-state { display: grid; justify-items: center; gap: var(--sp-2); padding: var(--sp-8) var(--sp-4); text-align: center; }
+.empty-state .empty-ic { font-size: var(--fs-3xl); line-height: 1; }
+.empty-state .empty-text { margin: 0; font-weight: 600; }
+.empty-state .empty-next { margin: 0; color: var(--muted); font-size: var(--fs-md); }
 .chart .empty { color: var(--muted); font-size: 13px; padding: var(--sp-12) var(--sp-3); text-align: center; margin: 0; }
 .hit { fill: transparent; cursor: pointer; }
 .hit:hover { fill: var(--hover); }
