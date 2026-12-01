@@ -180,12 +180,57 @@ class Alarms(Box):
         self.age('jobs_seen', 300)
         self.push('devbox', [job('sync')])
         self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [], 'inside the grace a move may still show up elsewhere')
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.push('devbox', [job('sync')])
+        self.m.tick(send=self.send)
         self.assertEqual(self.keys(), ['job:devbox:systemd:backup:gone'])
         self.sent.clear()
         with self.store.connect() as con:  # a day later: still gone, not told again
             con.execute('UPDATE alarms SET sent_at = sent_at - 90000')
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [])
+
+    def test_a_job_moved_to_another_machine_is_moved_not_gone(self):
+        """2026-12-01: three apps moved from the home server to the cloud box and each buzzed 'gone'."""
+        self.baseline()
+        self.push('devbox', [job('ci-watch'), job('sync')])
+        self.age('jobs_seen', 300)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('ci-watch')])
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('ci-watch')])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        dev = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')
+        moved = next(j for j in dev['jobs'] if j['name'] == 'ci-watch')
+        self.assertEqual((moved['status'], moved['moved_to']), ('moved', 'cloud'))
+        self.assertNotIn('ci-watch', ' '.join(dev['problems']))
+
+    def test_a_gone_alarm_already_sent_goes_quietly_once_the_job_shows_up_elsewhere(self):
+        self.baseline()
+        self.push('devbox', [job('ci-watch'), job('sync')])
+        self.age('jobs_seen', 300 + machines.GONE_GRACE_SEC)
+        self.push('devbox', [job('sync')])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.keys(), ['job:devbox:systemd:ci-watch:gone'])
+        self.sent.clear()
+        self.push('cloud', [job('ci-watch')])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        with self.store.connect() as con:
+            self.assertIsNone(con.execute("SELECT 1 FROM alarms WHERE key LIKE '%ci-watch:gone'").fetchone())
+
+    def test_each_machine_lists_the_hub_pages_it_serves(self):
+        self.push('devbox', [job('sync')])
+        self.m.save('devbox', {'jobs': [job('sync')], 'jobs_at': time.time(),
+                               'listen': [{'unit': 'budget.service', 'ports': [3080], 'tailnet': [3080]}]})
+        view = self.m.view()
+        dev = next(m for m in view['machines'] if m['machine'] == 'devbox')
+        self.assertEqual(dev['pages'], ['budget'])
+        page = next(p for p in view['pages'] if p['app'] == 'budget')
+        self.assertEqual((page['machine'], page['path'], page['via']), ('devbox', '/budget', 'report'))
 
     def test_a_failed_one_off_task_is_told_once_out_loud(self):
         """2026-11-24: a training run (a one-shot scheduled task) crashed overnight and nobody heard."""

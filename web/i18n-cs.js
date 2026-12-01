@@ -265,7 +265,7 @@ window.HUB_CS = {
     'Cleanup': 'Úklid', 'Collector': 'Sběrač', 'Data and helpers': 'Data a pomocníci', 'Dead': 'Mrtvé', 'Decide →': 'Rozhodnout →', 'Down': 'Nejede',
     'Down: set up, but nothing answers. Dead: no box serves it any more. Unused: a preview nobody opened for two weeks. Box off: its box is switched off.':
       'Nejede: nastavené, ale nic neodpovídá. Mrtvé: už ho žádný stroj neposkytuje. Nepoužívané: náhled, který dva týdny nikdo neotevřel. Stroj vypnutý: jeho stroj je vypnutý.',
-    'Failed': 'Selhalo', 'Gone': 'Pryč', 'In the device list ↓': 'V seznamu zařízení ↓', 'Jobs that run by themselves': 'Úlohy, které běží samy',
+    'Failed': 'Selhalo', 'Gone': 'Pryč', 'Moved': 'Přesunuto', 'Hub pages from here:': 'Stránky hubu odsud:', 'Budget': 'Rozpočet', 'In the device list ↓': 'V seznamu zařízení ↓', 'Jobs that run by themselves': 'Úlohy, které běží samy',
     'Never ran': 'Nikdy neběželo', 'No job matches.': 'Žádná úloha neodpovídá.', 'No machine reported any jobs yet.': 'Zatím žádný stroj nenahlásil úlohy.',
     'No page': 'Bez stránky', 'Not on the tailnet list': 'Není v seznamu tailnetu', 'Offline': 'Offline', 'Online': 'Online', 'Opens': 'Otevře se',
     'Opens: the link works now. No page: the app runs, but it is an API for an app, with nothing to open in a browser.':
@@ -343,6 +343,7 @@ window.HUB_CS = {
     'they ran, but cost nothing here': 'běžely, ale tady nestojí nic',
   },
   patterns: {
+    'moved to {name}': 'přesunuto na {name}',
     '{n} days left': 'zbývá {n} {n|den|dny|dní}',
     '✅ Signed in · {n} days left': '✅ Přihlášeno · zbývá {n} {n|den|dny|dní}',
     "Didn't work: {name}": 'Nevyšlo to: {name}',

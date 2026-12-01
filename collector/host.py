@@ -551,14 +551,33 @@ SERVE_EVERY = 120       # seconds between backend probes (the cheap connection s
 PROXY = re.compile(r'^(?:https?|https\+insecure)://(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)')
 
 
-def serve_config():
-    """{svc:name: [backend url, ...]} this box serves through `tailscale serve`; None without tailscale."""
+def serve_status():
+    """`tailscale serve status --json` as a dict; None without tailscale or when it can't say."""
     exe = shutil.which('tailscale') or ('/Applications/Tailscale.app/Contents/MacOS/Tailscale' if MAC else None)
     if not exe or not os.path.exists(exe):
         return None
     try:
-        d = json.loads(run([exe, 'serve', 'status', '--json'], timeout=10, strict=True) or '{}')
+        return json.loads(run([exe, 'serve', 'status', '--json'], timeout=10, strict=True) or '{}')
     except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def node_serve(d):
+    """{tailnet port: local port} that `tailscale serve` publishes on this machine's own name (http://<box>:port),
+    as opposed to a Tailscale Service (svc:name). Only proxies to this box's loopback count."""
+    out = {}
+    for hostport, web in ((d or {}).get('Web') or {}).items():
+        for h in (web.get('Handlers') or {}).values():
+            m = PROXY.match(h.get('Proxy') or '')
+            if m:
+                out[hostport.rsplit(':', 1)[-1]] = m.group(1)
+    return out
+
+
+def serve_config():
+    """{svc:name: [backend url, ...]} this box serves through `tailscale serve`; None without tailscale."""
+    d = serve_status()
+    if d is None:
         return None
     out = {}
     for name, svc in (d.get('Services') or {}).items():
@@ -589,29 +608,73 @@ def busy_ports():
     return out
 
 
-def listeners():
-    """{port: what runs there} for local listening ports (Linux): the systemd unit's Description, else
-    the process name. Lets the names list say "Budget app" instead of a port."""
+def sockets():
+    """[(port, address, systemd unit or None, process name)] for every local TCP listener (Linux), tailscaled's own
+    node ports left out (they are the serve proxies, not the app)."""
     if WIN or MAC:
-        return {}
-    out, units = {}, {}
+        return []
+    out, units = [], {}
     for line in run(['ss', '-ltnpH'], timeout=5).splitlines():
         f = line.split()
         m = re.search(r'users:\(\("([^"]+)",pid=(\d+)', line)
         if len(f) < 4 or not m or m.group(1) == 'tailscaled':  # tailscaled also listens on node ports
             continue
-        port = f[3].rsplit(':', 1)[-1]
-        unit = None
-        try:
-            with open(f'/proc/{m.group(2)}/cgroup') as c:
-                u = re.search(r'/([^/]+\.service)\s*$', c.read().strip().splitlines()[-1])
-                unit = u.group(1) if u else None
-        except OSError:
-            pass
-        if unit and unit not in units:
-            units[unit] = run(['systemctl', 'show', '-p', 'Description', '--value', unit], timeout=5).strip()
-        out.setdefault(port, units.get(unit) or m.group(1))
+        addr, port = f[3].rsplit(':', 1)
+        if m.group(2) not in units:
+            units[m.group(2)] = None
+            try:
+                with open(f'/proc/{m.group(2)}/cgroup') as c:
+                    u = re.search(r'/([^/]+\.service)\s*$', c.read().strip().splitlines()[-1])
+                    units[m.group(2)] = u.group(1) if u else None
+            except (OSError, IndexError):
+                pass
+        out.append((port, addr, units[m.group(2)], m.group(1)))
     return out
+
+
+def listeners():
+    """{port: what runs there} for local listening ports (Linux): the systemd unit's Description, else
+    the process name. Lets the names list say "Budget app" instead of a port."""
+    out, desc = {}, {}
+    for port, _, unit, proc in sockets():
+        if unit and unit not in desc:
+            desc[unit] = run(['systemctl', 'show', '-p', 'Description', '--value', unit], timeout=5).strip()
+        out.setdefault(port, desc.get(unit) or proc)
+    return out
+
+
+LOOPBACK = ('127.', '[::1]', '::1', 'localhost')
+
+
+def served_units(socks, node):
+    """[{"unit", "ports", "tailnet"}]: each systemd unit that listens, its local ports, and the ports other
+    machines reach it on at http://<this box>:port (bound beyond loopback, or published by `tailscale serve`
+    on the box's own name). The hub routes its pages by this, so a moved app is found where it runs now."""
+    by = {}
+    owner = {}
+    for port, addr, unit, _ in socks:
+        if not unit:
+            continue
+        u = by.setdefault(unit, {'unit': unit, 'ports': set(), 'tailnet': set()})
+        u['ports'].add(int(port))
+        if addr.startswith(LOOPBACK):
+            owner.setdefault(port, unit)
+        else:
+            u['tailnet'].add(int(port))
+    for tport, lport in node.items():
+        if lport in owner:
+            by[owner[lport]]['tailnet'].add(int(tport))
+    return [{'unit': u['unit'], 'ports': sorted(u['ports']), 'tailnet': sorted(u['tailnet'])}
+            for u in sorted(by.values(), key=lambda u: u['unit'])]
+
+
+def listen(cache, now):
+    """served_units, refreshed every SERVE_EVERY; None where it can't be told (Windows, macOS)."""
+    if WIN or MAC:
+        return None
+    if not 0 <= now - cache.get('listen_at', 0) < SERVE_EVERY:
+        cache['listen'], cache['listen_at'] = served_units(sockets(), node_serve(serve_status())), now
+    return cache.get('listen')
 
 
 def probe(url):
@@ -710,6 +773,10 @@ def report(cache_path, now=None, hub=None, machine=None):
         out['serve'] = serve(cache, now)
     except Exception as e:  # never lose the rest of the report over the names
         log.warning('serve: %s: %s', type(e).__name__, e)
+    try:
+        out['listen'] = listen(cache, now)
+    except Exception as e:  # never lose the rest of the report over what listens
+        log.warning('listen: %s: %s', type(e).__name__, e)
     try:
         tmp = cache_path + '.tmp'
         with open(tmp, 'w') as f:
