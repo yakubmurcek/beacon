@@ -76,7 +76,7 @@ class Limits(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             day = Path(d) / '2026' / '12' / '01'
             day.mkdir(parents=True)
-            ts = datetime.datetime.fromtimestamp(NOW, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
+            ts = datetime.datetime.fromtimestamp(NOW, datetime.timezone(datetime.timedelta(0)))  # UTC; datetime.UTC is 3.11+.isoformat().replace('+00:00', 'Z')
             old = {'timestamp': ts, 'type': 'event_msg', 'payload': {'type': 'token_count', 'rate_limits': {
                 'primary': {'used_percent': 12.0, 'window_minutes': 300, 'resets_in_seconds': 3600},
                 'secondary': {'used_percent': 55.5, 'window_minutes': 10080, 'resets_at': NOW + 86400}}}}
