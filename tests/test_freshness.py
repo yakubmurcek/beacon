@@ -71,11 +71,19 @@ class Check(unittest.TestCase):
         # Commits made 8 h ago and pushed straight to the branch 10 min ago landed 10 min ago: the push log wins.
         rows = [('c1', NOW - 8 * 3600, 'old'), ('new', NOW - 7 * 3600, 'c1')]
         pushed = Fake({'example-user/agent-config': ('new', NOW - 7 * 3600)}, compare={'old': rows},
-                      pushes=[('new', NOW - 600), ('old', NOW - 2 * DAY)])
+                      pushes=[('new', 'old', NOW - 600), ('old', 'older', NOW - 2 * DAY)])
         self.assertEqual(freshness.check('laptop', co(), pushed, NOW), [])
         # A push log that doesn't reach back to the copy can't date it: the first-parent line does (red, 8 h).
-        short = Fake({'example-user/agent-config': ('new', NOW - 7 * 3600)}, compare={'old': rows}, pushes=[('new', NOW - 600)])
+        short = Fake({'example-user/agent-config': ('new', NOW - 7 * 3600)}, compare={'old': rows},
+                     pushes=[('new', 'c1', NOW - 600)])
         self.assertEqual(freshness.check('laptop', co(), short, NOW)[0]['since'], NOW - 8 * 3600)
+        # A push newer than the cached head is not mistaken for the log reaching back to the copy.
+        later = Fake({'example-user/agent-config': ('new', NOW - 7 * 3600)}, compare={'old': rows},
+                     pushes=[('newest', 'new', NOW - 60), ('new', 'c1', NOW - 600)])
+        self.assertEqual(freshness.check('laptop', co(), later, NOW)[0]['since'], NOW - 8 * 3600)
+        # GitHub finds nothing missing (the copy has the head under an older commit date): not behind.
+        same = Fake({'example-user/agent-config': ('new', NOW - 30 * 3600)}, compare={'old': []})
+        self.assertEqual(freshness.check('laptop', co(), same, NOW), [])
         # GitHub can't compare (a local commit it never saw): dated from the head, as before.
         self.assertEqual(freshness.check('laptop', co(), Fake({'example-user/agent-config': ('new', NOW - 600)}), NOW), [])
 
@@ -254,6 +262,21 @@ class Collector(unittest.TestCase):
         self.git(self.copy, 'checkout', '-q', '--detach')
         self.git(self.copy, 'remote', 'set-url', 'origin', os.path.join(self.dir, 'gone.git'))
         self.assertFalse(host.update(self.copy))  # the fetch fails: not recorded as pulled
+
+    def test_a_detached_copy_keeps_its_own_commits(self):
+        self.git(self.copy, 'checkout', '-q', '--detach')
+        self.git(self.copy, 'commit', '-q', '--allow-empty', '-m', 'local')
+        mine = self.git(self.copy, 'rev-parse', 'HEAD')
+        self.commit('two')
+        self.assertFalse(host.update(self.copy))  # moving would orphan the local commit
+        self.assertEqual(self.git(self.copy, 'rev-parse', 'HEAD'), mine)
+
+    def test_a_detached_copy_without_a_known_default_branch_uses_main(self):
+        self.git(self.copy, 'checkout', '-q', '--detach')
+        self.git(self.copy, 'remote', 'set-head', 'origin', '-d')
+        newest = self.commit('two')
+        self.assertTrue(host.update(self.copy))
+        self.assertEqual(self.git(self.copy, 'rev-parse', 'HEAD'), newest)
 
 
     def test_local_facts_of_a_real_checkout_and_file(self):

@@ -62,6 +62,9 @@ def version_tuple(text):
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+NOTHING_MISSING = float('inf')  # Sources.landed: the copy has every change of the head, never late
+
+
 class Sources:
     """The source side, on the hub's own credentials: repo heads (cached) and its checkout's files."""
 
@@ -133,7 +136,7 @@ class Sources:
         """[(sha, commit time, first parent sha)] of the commits head has and base lacks (every page), or None."""
         out = subprocess.run(['gh', 'api', '--paginate', f'repos/{repo}/compare/{base}...{head}?per_page=100', '--jq',
                               '.commits[] | .sha + " " + .commit.committer.date + " " + (.parents[0].sha // "")'],
-                             capture_output=True, text=True, timeout=15, check=False)
+                             capture_output=True, text=True, timeout=60, check=False)  # every page
         if out.returncode != 0:
             return None
         from datetime import datetime
@@ -145,23 +148,23 @@ class Sources:
 
     @staticmethod
     def _activity(repo):
-        """[(sha after, push time)] of the repo's latest 100 pushes and merges to its default branch, or None."""
+        """[(sha after, sha before, push time)] of the repo's latest 100 pushes and merges to its default branch, or None."""
         branch = subprocess.run(['gh', 'api', f'repos/{repo}', '--jq', '.default_branch'],
                                 capture_output=True, text=True, timeout=15, check=False).stdout.strip()
         if not branch:  # a branch's own pushes carry its commits before they land: only the default branch counts
             return None
         out = subprocess.run(['gh', 'api', f'repos/{repo}/activity?per_page=100&ref={branch}',
-                              '--jq', '.[] | .after + " " + .timestamp'],
+                              '--jq', '.[] | .after + " " + .before + " " + .timestamp'],
                              capture_output=True, text=True, timeout=15, check=False)
         if out.returncode != 0:
             return None
         from datetime import datetime
-        return [(sha, datetime.fromisoformat(when.replace('Z', '+00:00')).timestamp())
-                for sha, when in (line.split() for line in out.stdout.splitlines() if line.strip())]
+        return [(after, before, datetime.fromisoformat(when.replace('Z', '+00:00')).timestamp())
+                for after, before, when in (line.split() for line in out.stdout.splitlines() if line.strip())]
 
     def landed(self, repo, copy_sha, head, now):
-        """When the first change a checkout at copy_sha lacks landed on the repo's branch, or None (unreadable, e.g. a
-        local commit GitHub never saw). Walks the head's first parents back to the copy: a merge's branch commits keep
+        """When the first change a checkout at copy_sha lacks landed on the repo's branch; NOTHING_MISSING when the
+        copy has the head after all, None when unreadable (e.g. a local commit GitHub never saw). Walks the head's first parents back to the copy: a merge's branch commits keep
         their older dates, so the oldest commit listed would make every merge of an old branch an instant red. Read
         from the newest head, every merge restarted the grace (task 2219). The push time from GitHub's activity log wins:
         commits made hours ago and pushed straight to the branch just now landed now, not when they were made."""
@@ -174,15 +177,15 @@ class Sources:
             rows = self.compare(repo, copy_sha, head[0])
         except (OSError, subprocess.SubprocessError, ValueError):
             rows = None
-        got = None
+        got = NOTHING_MISSING if rows == [] else None
         if rows:
             by_sha = {sha: (when, parent) for sha, when, parent in rows}
             try:
                 pushes = self.activity(repo) or []
             except (OSError, subprocess.SubprocessError, ValueError):
                 pushes = []
-            if any(sha not in by_sha for sha, _ in pushes):  # the log reaches back to a push the copy has
-                got = min((when for sha, when in pushes if sha in by_sha), default=None)  # the first push it lacks
+            # The first push it lacks starts from a commit the copy has; a log too short to show it can't date the copy.
+            got = min((when for after, before, when in pushes if after in by_sha and before not in by_sha), default=None)
             sha = head[0]
             while got is None and sha in by_sha:  # no push on record: the oldest commit on the first-parent line
                 when, sha = by_sha[sha]

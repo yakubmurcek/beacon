@@ -227,7 +227,11 @@ def update(path):
         if not ok('fetch', '-q', 'origin'):
             return False
         target = git(path, 'rev-parse', '--abbrev-ref', 'origin/HEAD')  # the remote's default branch, when known
-        return ok('checkout', '-q', '--detach', target if target.startswith('origin/') else 'origin/main')
+        if not target.startswith('origin/') or target == 'origin/HEAD':  # unset: git echoes the name back
+            target = 'origin/main'
+        if not ok('merge-base', '--is-ancestor', 'HEAD', target):  # its own commits would be orphaned: a fast-forward only
+            return False
+        return ok('checkout', '-q', '--detach', target)
     return ok('pull', '--ff-only', '-q')
 
 
