@@ -11,11 +11,14 @@
 //     "nullnull" where two empty strips were appended, found by the AI UI reviewer, 2026-11-24)
 //   - a progress bar that disagrees with the "3 of 9" counter beside it (the Decisions bar sat at 57% on
 //     "1 of 9": it counted answered cards while the counter said where he was, 2026-11-24)
+//   - the feedback pen's picture drawing a pinned part (the header, the phone's tab bar) somewhere else than the
+//     page shows it once he has scrolled (the header was missing from the picture in the night theme, task 1964)
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR]
 import { mkdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
 
 const [, , HUB = 'http://127.0.0.1:4829', flag, SHOTS] = process.argv;
+const PEN_PAGE = '/tasks';  // the pen's picture is checked on one page: its copy is made by the shell, the same everywhere
 const COUNT = '188';  // a three-digit count: the widest the badge gets
 // the classes the shell adds at run time (the badge's pulse after a new decision): forced on, as they happen live
 const LIVE = [...readFileSync(new URL('../web/hub.js', import.meta.url), 'utf8')
@@ -74,6 +77,49 @@ function measure([count, live]) {
     if (m) leaks.push(`"${t.nodeValue.trim().slice(0, 60)}" in ${el.localName}${el.getAttribute('class') ? '.' + el.getAttribute('class').split(' ')[0] : ''}`);
   }
   return { header, pills, bars, leaks, overflow: document.documentElement.scrollWidth - innerWidth };
+}
+
+// Runs in the page, scrolled: the pen's copy of the page (web/feedback.js), laid out by itself the way its picture
+// is drawn, must hold every pinned part where the window shows it.
+async function penCopy(scroll) {
+  if (!window.hubFeedback) return ['the feedback pen is not on this page'];
+  const room = document.body.appendChild(document.createElement('div'));  // any page scrolls, however little the demo data
+  room.style.height = innerHeight + scroll + 'px';
+  scrollTo(0, scroll);
+  await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+  const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); };
+  const pinned = [...document.querySelectorAll('body *')].filter((el) => {
+    const cs = getComputedStyle(el);  // a canvas is copied as a picture without its attributes: no way to find it again
+    return ['fixed', 'sticky'].includes(cs.position) && el.localName !== 'canvas' && el.getClientRects().length
+      && cs.visibility !== 'hidden' && !el.closest('.fb-toggle,.fb,.fb-toast');
+  }).filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
+  const on = pinned.map((el, i) => { el.dataset.lcPin = String(i); return box(el); });
+  const frame = document.createElement('iframe');
+  const bad = [];
+  try {
+    if (scrollY !== scroll) return [`the page did not scroll to ${scroll}px`];
+    if (!pinned.length) return ['the page has no pinned part (header, tab bar) to check'];
+    const svg = await window.hubFeedback.copy();
+    frame.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px;border:0;opacity:0;pointer-events:none`;
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }));
+    await new Promise((ok, no) => {  // an iframe has no error event: a copy that never loads must not hang the check
+      frame.onload = ok; setTimeout(() => no(new Error('the copy did not load in 10 s')), 10000);
+      frame.src = url; document.body.appendChild(frame);
+    });
+    URL.revokeObjectURL(url);
+    pinned.forEach((el, i) => {
+      const copy = frame.contentDocument.querySelector(`[data-lc-pin="${i}"]`);
+      const name = el.localName + (el.classList[0] ? '.' + el.classList[0] : '');
+      if (!copy) { bad.push(`${name} is missing`); return; }
+      const got = box(copy);
+      if (got.some((v, k) => Math.abs(v - on[i][k]) > 2)) bad.push(`${name} is at ${got.join(',')}, on the page at ${on[i].join(',')}`);
+    });
+  } finally {
+    frame.remove(); room.remove();
+    pinned.forEach((el) => { delete el.dataset.lcPin; });
+    scrollTo(0, 0);
+  }
+  return bad;
 }
 
 async function systemFonts(page) {
@@ -135,6 +181,17 @@ for (const view of VIEWS) {
         }
       }
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/${path.slice(1)}-${view.name}-${mode.theme}.png` });
+      if (path === PEN_PAGE) {
+        let bad;
+        for (let tries = 1; !bad; tries++) {  // as above: a page that reloads itself mid-copy is tried again
+          try { bad = await page.evaluate(penCopy, 500); } catch (e) {
+            if (tries === 3) throw e;
+            await page.waitForTimeout(4000);
+            await open(page, HUB + path);
+          }
+        }
+        for (const b of bad) problems.push(`${label}: the feedback picture, scrolled 500px: ${b}`);
+      }
     }
     for (const e of errors) problems.push(`(${view.name}, ${mode.theme}, ${mode.lang}): page error: ${e}`);
     // the shared header: the same boxes on every page
