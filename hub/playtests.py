@@ -94,6 +94,8 @@ class Playtests:
                 'players': s.get('players'), 'goal_players': self.goal, 'median_minutes': s.get('median_minutes'),
                 'median_seconds_to_first_move': s.get('median_first_move_s'),
                 'median_seconds_to_first_action': s.get('median_first_action_s'),
+                'runs_into_radiation': s.get('radiation_runs'), 'runs_with_suit_alarm': s.get('alarm_runs'),
+                'runs_that_report_radiation_and_alarm': s.get('danger_known_runs'),
                 'builds': s.get('builds'), 'span': 'last 30 days'}
 
     def days(self, days: int) -> dict[str, Any] | None:
@@ -120,6 +122,18 @@ class Playtests:
         items = [{'label': prefix + str(x.get('label')), 'value': x.get('value') or 0}
                  for x in cast(list[dict[str, Any]], s.get(key) or [])]
         return {'kind': 'breakdown', 'unit': unit, 'items': items, 'span': 'last 30 days'}
+
+    def pace(self) -> dict[str, Any] | None:
+        """Median minutes per goal, in goal order, each label saying how many runs reached that goal."""
+        s = self.stats(30)
+        if s is None:
+            return None
+        items: list[dict[str, Any]] = []
+        for x in cast(list[dict[str, Any]], s.get('pace') or []):
+            runs = int(x.get('runs') or 0)
+            items.append({'label': f"{x.get('label')} · {runs} {'run' if runs == 1 else 'runs'}",
+                          'value': x.get('value') or 0})
+        return {'kind': 'breakdown', 'unit': 'min', 'items': items, 'span': 'last 30 days'}
 
     def feedback(self) -> dict[str, Any] | None:
         mood = self.breakdown('mood', 'answers', 'Felt: ')

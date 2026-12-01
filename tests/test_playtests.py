@@ -23,7 +23,8 @@ STATS = {
     'stuck': [{'label': '1. Mine some ore', 'value': 5}],
     'blocked': [{'label': 'needs power', 'value': 3}],
     'mood': [{'label': 'Loved it', 'value': 1}], 'vote': [{'label': 'more planets', 'value': 1}],
-    'builds': [{'label': '20261201-abc1234', 'value': 3}],
+    'builds': [{'label': '20261201-abc1234', 'value': 3}], 'radiation_runs': 2, 'alarm_runs': 1,
+    'pace': [{'label': '0 Recover And Gather', 'value': 2.5, 'runs': 3}, {'label': '1 Crush Iron', 'value': 6.0, 'runs': 2}],
     'recent': [{'at': '2026-11-30T10', 'minutes': 6.2, 'outcome': 'finished', 'stopped_at': None, 'mood': 'Loved it'},
                {'at': '2026-11-24T09', 'minutes': 2.0, 'outcome': 'quit', 'stopped_at': '1. Mine some ore', 'mood': None}],
 }
@@ -85,6 +86,15 @@ class PlaytestsTest(unittest.TestCase):
         self.assertIsNone(p.overview())
         p, _ = self.make({'ok': False})
         self.assertIsNone(p.breakdown('stuck', 'stretches'))
+
+    def test_pace_and_danger(self):
+        p, _ = self.make()
+        pace = need(p.pace())
+        self.assertEqual([x['label'] for x in pace['items']],
+                         ['0 Recover And Gather · 3 runs', '1 Crush Iron · 2 runs'])
+        self.assertEqual(pace['unit'], 'min')
+        o = need(p.overview())
+        self.assertEqual((o['runs_into_radiation'], o['runs_with_suit_alarm']), (2, 1))
 
 
 class FetchTest(unittest.TestCase):
