@@ -79,19 +79,19 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(host.node_serve(status), {'3080': '3080'}, 'an https port is not http://box:port')
         self.assertEqual(host.node_serve(None), {})
 
-    @unittest.skipIf(host.WIN or host.MAC, 'listen is Linux only')
     def test_a_failed_ss_keeps_the_last_good_list(self):
         good = [{'unit': 'budget.service', 'ports': [3080], 'tailnet': [3080]}]
         cache = {'listen': good, 'listen_at': 0}
         timeout = host.subprocess.TimeoutExpired('ss', 5)
-        with (mock.patch.object(host.os, 'geteuid', return_value=0),
+        with (mock.patch.object(host, 'WIN', False), mock.patch.object(host, 'MAC', False),
+              mock.patch.object(host.os, 'geteuid', return_value=0, create=True),
               mock.patch.object(host.subprocess, 'run', side_effect=timeout)):
             self.assertEqual(host.listen(cache, NOW), good)
         self.assertEqual(cache['listen_at'], 0, 'retried on the next run')
 
-    @unittest.skipIf(host.WIN or host.MAC, 'listen is Linux only')
     def test_not_root_is_unknown_not_empty(self):
-        with mock.patch.object(host.os, 'geteuid', return_value=1000):
+        with (mock.patch.object(host, 'WIN', False), mock.patch.object(host, 'MAC', False),
+              mock.patch.object(host.os, 'geteuid', return_value=1000, create=True)):
             self.assertIsNone(host.listen({}, NOW))
 
 
