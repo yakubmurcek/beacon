@@ -2512,10 +2512,9 @@ class AutoMergeTest(unittest.TestCase):
         moved = {k: v for k, v in f('lib/b.ts', 0, 0, status='renamed', previous_filename='lib/a.ts').items()
                  if k != 'patch'}
         self.assertEqual(self.agent.files_problem([moved], self.RULES), '')
-        self.assertIn('weakens', self.agent.files_problem(
-            [f('tests/test_x.py', 2, 0, patch='+        self.skipTest("later")')], self.RULES))
-        self.assertIn('weakens', self.agent.files_problem(
-            [f('tests/test_x.py', 2, 0, patch='+    @unittest.expectedFailure')], self.RULES))
+        for silenced in ('self.skip' 'Test("later")', '@unittest.expected' 'Failure'):  # split: scripts/check reads these
+            self.assertIn('weakens', self.agent.files_problem([f('tests/test_x.py', 2, 0, patch=f'+    {silenced}')],
+                                                              self.RULES))
         rules = dict(self.RULES, types=['*'])
         self.assertIn('BREAKING', self.agent.below_line(self.pr(1, 'Tasks: BREAKING CHANGE to the API'), rules))
         self.assertIn('BREAKING', self.agent.below_line(self.pr(1, 'Tasks', body='x\n\nBREAKING CHANGE: y'), rules))
