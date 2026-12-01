@@ -7,6 +7,13 @@ os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the e
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 from playtests import Playtests  # noqa: E402 - after the path and settings above
 
+
+def need[T](x: T | None) -> T:
+    if x is None:
+        raise AssertionError('expected a card, got None')
+    return x
+
+
 STATS = {
     'ok': True, 'days': 30, 'runs': 3, 'finished': 1, 'finish_rate': 33, 'crashed': 1, 'unfinished': 1, 'testers': 2,
     'median_minutes': 6.2, 'median_first_move_s': 4, 'median_first_action_s': 31,
@@ -40,14 +47,14 @@ class PlaytestsTest(unittest.TestCase):
 
     def test_overview_names_the_goal(self):
         p, calls = self.make()
-        o = p.overview()
+        o = need(p.overview())
         self.assertEqual(o['value'], '3 runs')
         self.assertIn('2 of 10 players', o['next'])
         self.assertEqual(calls, [('https://game.example/api/run-stats?days=30', 'tok')])
 
     def test_nobody_played_yet_says_so(self):
         p, _ = self.make({**STATS, 'runs': 0, 'testers': 0})
-        self.assertIn('No playtest runs yet', p.overview()['next'])
+        self.assertIn('No playtest runs yet', need(p.overview())['next'])
 
     def test_answers_are_cached_a_few_minutes(self):
         p, calls = self.make()
@@ -58,7 +65,7 @@ class PlaytestsTest(unittest.TestCase):
 
     def test_runs_per_day_compares_with_the_week_before(self):
         p, calls = self.make()
-        d = p.days(7)
+        d = need(p.days(7))
         self.assertEqual(calls[0][0].endswith('days=14'), True)
         self.assertEqual(len(d['points']), 7)
         self.assertEqual(d['total'], 2)  # the 24th and the 30th
@@ -66,8 +73,8 @@ class PlaytestsTest(unittest.TestCase):
 
     def test_feedback_and_recent(self):
         p, _ = self.make()
-        self.assertEqual([x['label'] for x in p.feedback()['items']], ['Felt: Loved it', 'Wants next: more planets'])
-        r = p.recent()
+        self.assertEqual([x['label'] for x in need(p.feedback())['items']], ['Felt: Loved it', 'Wants next: more planets'])
+        r = need(p.recent())
         self.assertEqual(r['items'][0]['tone'], 'good')
         self.assertIn('stopped at 1. Mine some ore', r['items'][1]['sub'])
         self.assertTrue(r['items'][0]['sub'].startswith('30.11. 11:00'), r['items'][0]['sub'])  # Prague clock

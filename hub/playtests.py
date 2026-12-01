@@ -89,8 +89,9 @@ class Playtests:
             return None
         per_day = cast(list[dict[str, Any]], s.get('per_day') or [])
         now, before = per_day[-days:], per_day[:-days][-days:]
-        pts = [{'label': self.day_label(str(d['date']), days), 'value': int(d.get('runs') or 0)} for d in now]
-        return {'kind': 'series', 'unit': 'runs', 'points': pts, 'total': sum(p['value'] for p in pts),
+        values = [int(d.get('runs') or 0) for d in now]
+        pts = [{'label': self.day_label(str(d['date']), days), 'value': v} for d, v in zip(now, values, strict=True)]
+        return {'kind': 'series', 'unit': 'runs', 'points': pts, 'total': sum(values),
                 'prev': sum(int(d.get('runs') or 0) for d in before) if len(before) == days else None,
                 'span': f'last {days} days'}
 
