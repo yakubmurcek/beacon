@@ -63,7 +63,6 @@ class Czech(unittest.TestCase):
         self.assertEqual(json.loads(out), [[True, True], [True, True], [False, False]])
 
 
-    @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_no_pattern_takes_another_patterns_line(self):
         """Each pattern's own line, holes filled, comes out as that pattern alone would say it: a looser pattern earlier
         in the list ('{name}: …') may not take a line meant for another ('The graph is not reachable: {x}')."""
