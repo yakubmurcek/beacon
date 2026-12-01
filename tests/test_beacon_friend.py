@@ -32,20 +32,27 @@ def call(agent, model, ts=NOW, **tokens):
 
 class Totals(unittest.TestCase):
     def test_every_agent_counts_and_only_today(self):
-        events = [call('Claude Code', 'claude-opus-4-5', input=1_000_000, output=0),
-                  call('Codex', 'gpt-5-codex', input=500, output=500, reasoning=100),
-                  call('OpenCode', 'some-model', input=10, cost_reported=0.5),
-                  call('Codex', 'gpt-5-codex', ts=NOW - 3 * 86400, input=999),   # an older day
+        events = [call('Claude Code', 'claude-opus-4-5', id='c1', input=1_000_000, output=0),
+                  call('Codex', 'gpt-5-codex', id='x1', input=500, output=500, reasoning=100),
+                  call('OpenCode', 'some-model', id='o1', input=10, cost_reported=0.5),
+                  call('Codex', 'gpt-5-codex', id='x0', ts=NOW - 3 * 86400, input=999),   # an older day
                   {'kind': 'prompt', 'agent': 'Codex', 'ts': NOW, 'text': 'secret prompt'}]
         t = bf.add_calls({}, events, pricing, TODAY)
-        self.assertEqual(t['tokens'], 1_000_000 + 1100 + 10)
-        self.assertEqual(t['agents'], {'Claude Code': 1_000_000, 'Codex': 1100, 'OpenCode': 10})
-        self.assertAlmostEqual(t['spend'], 5.0 + 0.5)   # Codex has no public price: tokens yes, $ no
-        # the next run adds on; a new day starts over
-        before = t['tokens']
-        again = bf.add_calls(t, events[:1], pricing, TODAY)
-        self.assertEqual(again['tokens'], before + 1_000_000)
-        self.assertEqual(bf.add_calls(t, [], pricing, '2999-01-01')['tokens'], 0)
+        tokens, spend, agents = bf.summed(t)
+        self.assertEqual(tokens, 1_000_000 + 1100 + 10)
+        self.assertEqual(agents, {'Claude Code': 1_000_000, 'Codex': 1100, 'OpenCode': 10})
+        self.assertAlmostEqual(spend, 5.0 + 0.5)   # Codex has no public price: tokens yes, $ no
+        self.assertEqual(bf.summed(bf.add_calls(t, [], pricing, '2999-01-01'))[0], 0)
+
+    def test_a_call_handed_over_twice_counts_once(self):
+        # a streamed reply split across two runs, or a log re-read after it moved: same id, larger count wins
+        first = call('Claude Code', 'claude-opus-4-5', id='c1', cache_read=100_000, output=30)
+        again = call('Claude Code', 'claude-opus-4-5', id='c1', cache_read=100_000, output=60)
+        t = bf.add_calls({}, [first], pricing, TODAY)
+        t = bf.add_calls(t, [again, first], pricing, TODAY)
+        self.assertEqual(bf.summed(t)[0], 100_060)
+        t = bf.add_calls(t, [call('Claude Code', 'claude-opus-4-5', id='c2', input=5)], pricing, TODAY)
+        self.assertEqual(bf.summed(t)[0], 100_065)
 
     def test_opencode_zero_cost_on_tokens_is_list_price(self):
         e = call('OpenCode', 'claude-sonnet-4-5', input=1_000_000, cost_reported=0)
@@ -127,7 +134,8 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((line['padding'], line['refreshInterval']), (1, 60))
         auth, sent = Sink.got[0]
         self.assertEqual(auth, 'Bearer tok')
-        self.assertEqual(set(sent), {'v', 'tokens_today', 'spend_today', 'open', 'working', 'agents', 'limits'})
+        self.assertEqual(set(sent), {'v', 'day', 'tokens_today', 'spend_today', 'open', 'working', 'agents', 'limits'})
+        self.assertEqual(Path(self.env['BEACON_FRIEND_HOME'], 'config.json').stat().st_mode & 0o077, 0)
 
         # Claude Code runs the status line: the old one still prints, its limits are kept for the next report
         lim = {'seven_day': {'used_percentage': 12, 'resets_at': time.time() + 9999}}
@@ -144,6 +152,18 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(after['statusLine'], {'type': 'command', 'command': 'echo MINE', 'padding': 1})
         self.assertEqual(after['model'], 'opus')
         self.assertFalse(Path(self.env['BEACON_FRIEND_HOME']).exists())
+        # an open Claude Code still runs the old status line command after uninstall: it leaves nothing behind
+        self.run_cli('statusline', stdin=blob)
+        self.assertFalse(Path(self.env['BEACON_FRIEND_HOME']).exists())
+
+    def test_reinstall_without_config_keeps_the_original_status_line(self):
+        self.run_cli('install', '--url', self.url, '--token', 'tok', '--no-schedule')
+        import shutil
+        shutil.rmtree(self.env['BEACON_FRIEND_HOME'])   # config lost, settings still wrapped
+        self.run_cli('install', '--url', self.url, '--token', 'tok', '--no-schedule')
+        self.assertEqual(self.run_cli('statusline', stdin='{}').stdout.strip(), 'MINE')
+        self.run_cli('uninstall')
+        self.assertEqual(json.loads(self.settings.read_text())['statusLine']['command'], 'echo MINE')
 
 
 if __name__ == '__main__':
