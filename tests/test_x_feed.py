@@ -60,6 +60,17 @@ class Rows(unittest.TestCase):
         self.assertTrue(p['avatar'].endswith('a_bigger.jpg'))
         self.assertAlmostEqual(p['at'], NOW - 3600, delta=1)
 
+    def test_counts_badge_and_video_stills(self):
+        p = xf.post_of(row(1, replyCount=4, retweetCount=12, viewCount='9000', extendedEntities={'media': [
+            {'type': 'video', 'media_url_https': 'https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/v.jpg'}]},
+            author={'userName': 'example_builder', 'name': 'B', 'isBlueVerified': True}), ALLOWED)
+        self.assertEqual((p['replies'], p['reposts'], p['likes'], p['views']), (4, 12, 5, 9000))
+        self.assertTrue(p['verified'])
+        self.assertTrue(p['video'])
+        self.assertTrue(p['photo'].endswith('v.jpg'))
+        plain = xf.post_of(row(2), ALLOWED)
+        self.assertEqual((plain['photo'], plain['video'], plain['verified']), (None, False, False))
+
     def test_mock_rows_retweets_and_strangers_are_skipped(self):
         self.assertIsNone(xf.post_of({**row(1), 'type': 'mock_tweet'}, ALLOWED))
         self.assertIsNone(xf.post_of(row(2, isRetweet=True), ALLOWED))

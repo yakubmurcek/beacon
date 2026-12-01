@@ -181,13 +181,18 @@ def when(s: Any) -> float | None:
         return None
 
 
-def photo(t: J) -> str | None:
-    """The post's first photo, if it has one."""
+THUMBS = ('https://pbs.twimg.com/media/', 'https://pbs.twimg.com/ext_tw_video_thumb/',
+          'https://pbs.twimg.com/amplify_video_thumb/', 'https://pbs.twimg.com/tweet_video_thumb/')
+
+
+def photo(t: J) -> tuple[str | None, bool]:
+    """The post's first picture and whether it is a video's still (the wall puts a play button on it)."""
     for m in objs(obj(t.get('extendedEntities')).get('media')) + objs(t.get('media')):
         u = m.get('media_url_https') or m.get('url')
-        if isinstance(u, str) and u.startswith('https://pbs.twimg.com/media/') and m.get('type', 'photo') == 'photo':
-            return u
-    return None
+        kind = m.get('type', 'photo')
+        if isinstance(u, str) and u.startswith(THUMBS) and kind in ('photo', 'video', 'animated_gif'):
+            return u, kind != 'photo'
+    return None, False
 
 
 def likes(v: Any) -> int:
@@ -208,10 +213,13 @@ def post_of(t: J, allowed: set[str]) -> J | None:
     if handle.lower() not in allowed or at is None or not text or not t.get('id'):
         return None
     avatar = a.get('profilePicture')
+    pic, video = photo(t)
     return {'id': str(t['id']), 'url': str(t.get('url') or f'https://x.com/{handle}/status/{t["id"]}'),
             'text': text, 'name': str(a.get('name') or handle), 'handle': handle,
             'avatar': avatar.replace('_normal.', '_bigger.') if isinstance(avatar, str) else None,
-            'photo': photo(t), 'at': at, 'likes': likes(t.get('likeCount'))}
+            'photo': pic, 'video': video, 'verified': bool(a.get('isBlueVerified') or a.get('isVerified')),
+            'at': at, 'likes': likes(t.get('likeCount')), 'replies': likes(t.get('replyCount')),
+            'reposts': likes(t.get('retweetCount')), 'views': likes(t.get('viewCount'))}
 
 
 # ---------------------------------------------------------------- judge

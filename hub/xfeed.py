@@ -7,7 +7,8 @@ or politics) and POSTs the list here. The wall (beacon-tv) reads GET /api/xfeed 
 
 POST /api/xfeed (TASKS_TOKEN): {"at", "status", "posts": [...], "error"}, stored as is.
 GET  /api/xfeed: the same, or {"at": None, "status": "never run", "posts": [], "error": None}.
-A post: {"id", "url", "text", "name", "handle", "avatar", "photo", "at" (epoch), "likes", "topic" ("ai" | "business")}.
+A post: {"id", "url", "text", "name", "handle", "avatar", "photo" (a video's still when "video"), "video", "verified",
+"at" (epoch), "replies", "reposts", "likes", "views", "topic" ("ai" | "business")}.
 """
 import json
 import time
