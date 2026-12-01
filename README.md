@@ -1005,6 +1005,22 @@ next-step box's, else "Go ahead"). One card per session ([hub/endings.py](hub/en
   lists those with no card. `client/endings-backstop` (the home server, nightly timer) posts marked lines as they are and sends
   the rest to one Haiku call (40 a call, 3 calls max); nothing missed, no call.
 
+## Friends on the TV wall: `client/beacon-friend` (task 2192)
+
+A friend's agents show on the wall TV next to the owner's, counts only. The friend's machine runs this repo's own
+collector (`collector/collect.py`, `live.py`: every agent it reads) in a numbers-only mode every minute and posts
+today's totals to the public pulse service: tokens per agent, list-price spend (`hub/pricing.py`; no public price,
+no $), open and working sessions, and Claude / Codex plan limits. Claude's come from Claude Code's status line
+(`rate_limits`; it wraps the existing status line and prints it unchanged, never reads a login), Codex's from its
+session logs. No prompts, paths, project names or session ids leave the machine.
+
+- The owner mints a friend: `agent-pulse.py friend add NAME` on the pulse host prints a token and the one prompt the
+  friend pastes into their own Claude (clone, read, `show`, `install`). `friend list`, `friend remove NAME`.
+- `beacon-friend install --url … --token …` schedules it (launchd, systemd user timer or cron, Task Scheduler) and
+  sends once; `show` prints exactly what would be sent; `uninstall` undoes everything.
+- The receiver and the TV's feed (`/wall`, token only) live in the pulse service (linux-setup `agent-pulse.py`);
+  the TV is the beacon-tv repo.
+
 ## Design system
 
 One layer, in this order on every page: `web/tokens.css` (every colour, spacing step, radius, type size and
