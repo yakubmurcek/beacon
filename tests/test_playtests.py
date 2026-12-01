@@ -1,3 +1,4 @@
+import importlib
 import os
 import sys
 import unittest
@@ -5,7 +6,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-from playtests import Playtests  # noqa: E402 - after the path and settings above
+Playtests = importlib.import_module('playtests').Playtests  # after the path and settings above
 
 
 def need[T](x: T | None) -> T:

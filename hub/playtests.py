@@ -9,12 +9,13 @@ Settings: `playtests.stats_url` (config) and the PLAYTESTS_TOKEN env secret. Wit
 answers None and Labs leaves playtests out.
 """
 import datetime
+import http.client
 import json
 import logging
 import os
 import threading
 import time
-import urllib.request
+import urllib.parse
 from collections.abc import Callable
 from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -28,12 +29,22 @@ GOAL = 10  # default: how many strangers must play before anything new is built
 
 
 def fetch_http(url: str, token: str) -> dict[str, Any]:
-    if not url.startswith(('https://', 'http://')):
-        raise ValueError('playtests.stats_url must be http(s)')
-    headers = {'Authorization': f'Bearer {token}', 'User-Agent': 'beacon-hub'}
-    req = urllib.request.Request(url, headers=headers)  # noqa: S310 - scheme checked above
-    with urllib.request.urlopen(req, timeout=8) as r:  # noqa: S310 - scheme checked above
-        return cast(dict[str, Any], json.loads(r.read()))
+    """GET over http(s) only: http.client takes no file: or custom schemes, unlike urlopen."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ('https', 'http') or not u.hostname:
+        raise ValueError('playtests.stats_url must be an http(s) address')
+    kind = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
+    con = kind(u.hostname, u.port, timeout=8)
+    try:
+        con.request('GET', f'{u.path}?{u.query}' if u.query else u.path or '/',
+                    headers={'Authorization': f'Bearer {token}', 'User-Agent': 'beacon-hub'})
+        res = con.getresponse()
+        body = res.read()
+        if res.status != 200:
+            raise OSError(f'stats answered {res.status}')
+        return cast(dict[str, Any], json.loads(body))
+    finally:
+        con.close()
 
 
 class Playtests:
