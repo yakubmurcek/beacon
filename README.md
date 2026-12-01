@@ -190,6 +190,9 @@ of quiet hangs up. His answer goes through Labs, so it is drawn as cards and rea
   Misses count as `say-miss` on `/ai`; three in a row reach Telegram once a day.
 - Acting: Labs may add an `act` card that answers one open decision. The page reads it back, and only his "yes"
   (said or tapped) calls `POST /api/talk/act`. Nothing sends, pays or submits.
+- Morning start (desk feature `morning_start`, task 2208): `POST /api/talk/morning` returns `{"say"}` for the desk
+  box's first tap of the day: tasks finished since 20:00 the evening before, the open decision cards and the oldest
+  one, what is due today and how many tasks are overdue, each title cut to its first words so the whole line stays under 30 s. No model call.
 - Cost: every heard and spoken second is counted in `talk_usage`, capped at `TALK_DAY_MINUTES` (30) a day, and
   shows on `/ai` as "Talk to Beacon (voice)".
 - Siri (spike, 2026-11-29): `scripts/talk_shortcut.py` builds an iOS Shortcut that wakes the voice, dictates, then

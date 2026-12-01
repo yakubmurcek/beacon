@@ -52,6 +52,8 @@ WARM_COST = GPU_PER_MIN * 5.5
 MISS_ALARM = 3  # own-voice misses in a row before Telegram hears (once a day)
 MAX_AUDIO = 4 * 1024 * 1024
 WORDS_PER_SECOND = 2.6
+MORNING_FROM_EVENING_H = 4  # the morning start counts what finished since 20:00 the evening before
+MORNING_TITLE_WORDS = 7  # a title read in the morning start: its first words, so the whole start stays under 30 s
 OUTREACH_WAIT = 4  # seconds the brief waits for the lead list before leaving its lines out
 
 SCHEMA = '''
@@ -116,6 +118,18 @@ def join_names(names):
     if len(names) < 2:
         return ''.join(names)
     return ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def short_title(text, words=None):
+    """A task title or a question cut to its first words, at a break when one comes early: spoken, not read."""
+    words = words or MORNING_TITLE_WORDS
+    text = str(text or '').strip()
+    head, _, tail = text.partition(': ')  # ': ' not ':', so "10:30" stays whole
+    if tail.endswith('?'):
+        head = tail  # "Pricing for the shop: 290 or 390 CZK?": the question is after the colon
+    head = head.split(' (')[0].strip() or text
+    cut = head.split()
+    return ' '.join(cut[:words]) + ('…' if len(cut) > words else '')
 
 
 def say_count(n, one, many):
@@ -478,6 +492,43 @@ class Talk:
                 'decisions': [{'id': q['id'], 'question': q['question'],
                                'options': [o.get('label') if isinstance(o, dict) else str(o) for o in (q.get('options') or [])]}
                               for q in decisions]}
+
+    def morning(self, device=None):
+        """The desk's morning start (desk feature `morning_start`, task 2208): the first tap of the day hears what
+        the agents finished overnight, what waits for him and what is due today, in under 30 seconds."""
+        since = self.day_start() - MORNING_FROM_EVENING_H * 3600
+        parts = []
+        done = []
+        if self.tasks:
+            done = [t for t in self.tasks.list('done', limit=200) if (t.get('closed_at') or t.get('updated_at') or 0) >= since]
+        if done:
+            parts.append(f'Good morning. Overnight your agents finished {say_count(len(done), "task", "tasks")}'
+                         + f': {join_names([short_title(t["title"]) for t in done[:2]])}'
+                         + (' and more.' if len(done) > 2 else '.'))
+        else:
+            parts.append('Good morning. Nothing finished overnight.')
+        waiting = self.questions.awake() if self.questions else []
+        if waiting:
+            oldest = min(waiting, key=lambda q: q.get('created_at') or 0)
+            parts.append(f'{say_count(len(waiting), "decision waits", "decisions wait").capitalize()} for you; '
+                         f'the oldest: {short_title(oldest["question"]).rstrip("?")}?')
+        else:
+            parts.append('No decisions wait for you.')
+        today = self.store.today()
+        listed = self.tasks.list(due='today', limit=200) if self.tasks else []  # today's and every overdue one
+        due = sorted((t for t in listed if (t.get('due') or '')[:10] == today),
+                     key=lambda t: (t.get('priority') or 4, t.get('due') or ''))
+        overdue = len(listed) - len(due)
+        if due:
+            parts.append(f'Due today: {join_names([short_title(t["title"]) for t in due[:3]])}'
+                         + (f', and {len(due) - 3} more.' if len(due) > 3 else '.'))
+        else:
+            parts.append('Nothing is due today.')
+        if overdue:
+            parts.append(f'{say_count(overdue, "task is", "tasks are").capitalize()} overdue.')
+        text = ' '.join(parts)
+        self.log('morning', 0, device)
+        return {'say': text, 'done': len(done), 'waiting': len(waiting), 'due': len(due), 'overdue': overdue}
 
     # ------------------------------------------------------------ acting
 
