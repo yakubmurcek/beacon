@@ -679,9 +679,13 @@ def listen(cache, now):
         return None
     if not 0 <= now - cache.get('listen_at', 0) < SERVE_EVERY:
         try:
-            cache['listen'] = served_units(sockets(strict=True), node_serve(serve_status()))
+            socks = sockets(strict=True)
         except (OSError, subprocess.SubprocessError):
-            return cache.get('listen')  # retried on the next run, the hub keeps routing by the last good one
+            socks = []
+        status = serve_status()
+        if not socks or (status is None and shutil.which('tailscale')):
+            return cache.get('listen')  # ss or tailscale failed: retried next run, the hub keeps the last good routes
+        cache['listen'] = served_units(socks, node_serve(status))
         cache['listen_at'] = now
     return cache.get('listen')
 

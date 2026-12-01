@@ -51,6 +51,11 @@ class Box(unittest.TestCase):
             else:
                 con.execute(f'UPDATE {table} SET seen_at = seen_at - ?', (sec,))
 
+    def started(self, sec):
+        """Every job stored first showed up `sec` earlier (it has run all along: scans kept last_seen fresh)."""
+        with self.store.connect() as con:
+            con.execute('UPDATE jobs_seen SET first_seen = first_seen - ?', (sec,))
+
     def baseline(self):
         self.m.tick(send=self.send)
         self.sent.clear()
@@ -212,9 +217,7 @@ class Alarms(Box):
         """Review of #56: a collector timer runs on every box; one box losing it is a breakage, not a move."""
         self.push('devbox', [job('collect'), job('sync')])
         self.push('cloud', [job('collect')])
-        self.age('jobs_seen', 3 * 86400)  # both copies first showed up days ago
-        self.push('devbox', [job('collect'), job('sync')])
-        self.push('cloud', [job('collect')])
+        self.started(3 * 86400)  # both copies first showed up days ago
         self.baseline()
         self.age('jobs_seen', 300)
         self.push('devbox', [job('sync')])
@@ -224,6 +227,25 @@ class Alarms(Box):
         self.push('cloud', [job('collect')])
         self.m.tick(send=self.send)
         self.assertEqual(self.keys(), ['job:devbox:systemd:collect:gone'])
+
+    def test_a_job_moved_back_to_a_box_that_ran_it_before_is_a_move(self):
+        """Re-review of #56: first_seen restarts when a job comes back after a gap, so moving back is a move too."""
+        self.push('devbox', [job('power'), job('sync')])
+        self.age('jobs_seen', 3 * 86400)  # devbox ran it until three days ago
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('power'), job('backup')])
+        self.started(2 * 86400)  # then cloud ran it for two days
+        self.baseline()
+        self.age('jobs_seen', 300)
+        self.push('cloud', [job('backup')])
+        self.push('devbox', [job('power'), job('sync')])  # back on devbox
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.push('cloud', [job('backup')])
+        self.push('devbox', [job('power'), job('sync')])
+        self.m.tick(send=self.send)
+        self.assertNotIn('job:cloud:systemd:power:gone', self.keys())
+        cloud = next(m for m in self.m.view()['machines'] if m['machine'] == 'cloud')
+        self.assertEqual(next(j for j in cloud['jobs'] if j['name'] == 'power')['moved_to'], 'devbox')
 
     def test_a_moved_job_stays_moved_while_its_new_box_is_quiet(self):
         """Review of #56: the new box rebooting must not turn every job moved there into a fresh gone alarm."""

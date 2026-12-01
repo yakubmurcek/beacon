@@ -69,6 +69,7 @@ STALE_SCAN_SEC = 1800     # an online machine whose job scan has not changed thi
 GONE_KEEP_SEC = 7 * 86400  # a job that vanished is shown (and alarmed once) for a week
 GONE_GRACE_SEC = 900      # a vanished job waits this long before an alarm: a move shows up on its new box first
 MOVE_WINDOW_SEC = 86400   # a job counts as moved only if it first showed up elsewhere this close to vanishing here
+RETURN_GAP_SEC = 6 * 3600  # a job back after this long away starts anew (moved back); a reboot is shorter
 EVERY_SEC = 86400         # one Telegram line per problem per day
 JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6, 'moved': 7}
 STATE_ORDER = {'bad': 0, 'warn': 1, 'ok': 2, 'asleep': 3, 'offline': 4}
@@ -319,10 +320,13 @@ class Machines:
                     'INSERT INTO jobs_seen(machine, job_id, name, kind, first_seen, last_seen, bad_since, own) '
                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(machine, job_id) DO UPDATE SET '
                     'name=excluded.name, kind=excluded.kind, last_seen=excluded.last_seen, own=excluded.own, '
+                    # back after a gap (moved away and back again): it starts again here, so a move reads as one
+                    'first_seen=CASE WHEN jobs_seen.last_seen < excluded.last_seen - ? '
+                    'THEN excluded.first_seen ELSE jobs_seen.first_seen END, '
                     "bad_since=CASE WHEN ? = 'failed' THEN COALESCE(jobs_seen.bad_since, excluded.last_seen) "
                     "WHEN ? = 'running' THEN jobs_seen.bad_since ELSE NULL END",
                     (machine, j['id'], j.get('name'), j.get('kind'), now, now, now if st == 'failed' else None,
-                     int(j.get('own', True)), st, st))
+                     int(j.get('own', True)), RETURN_GAP_SEC, st, st))
 
     # ------------------------------------------------------------ sources
 

@@ -89,6 +89,19 @@ class CollectorTest(unittest.TestCase):
             self.assertEqual(host.listen(cache, NOW), good)
         self.assertEqual(cache['listen_at'], 0, 'retried on the next run')
 
+    def test_a_failed_tailscale_or_empty_ss_keeps_the_last_good_list(self):
+        good = [{'unit': 'budget.service', 'ports': [3080], 'tailnet': [3080]}]
+        socks = [('3080', '127.0.0.1', 'budget.service', 'node')]
+        for found, status in ((socks, None), ([], {})):
+            cache = {'listen': good, 'listen_at': 0}
+            with (mock.patch.object(host, 'WIN', False), mock.patch.object(host, 'MAC', False),
+                  mock.patch.object(host.os, 'geteuid', return_value=0, create=True),
+                  mock.patch.object(host, 'sockets', return_value=found),
+                  mock.patch.object(host, 'serve_status', return_value=status),
+                  mock.patch.object(host.shutil, 'which', return_value='/usr/bin/tailscale')):
+                self.assertEqual(host.listen(cache, NOW), good)
+            self.assertEqual(cache['listen_at'], 0)
+
     def test_not_root_is_unknown_not_empty(self):
         with (mock.patch.object(host, 'WIN', False), mock.patch.object(host, 'MAC', False),
               mock.patch.object(host.os, 'geteuid', return_value=1000, create=True)):
