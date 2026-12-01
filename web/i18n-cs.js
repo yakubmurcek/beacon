@@ -310,6 +310,16 @@ window.HUB_CS = {
     'updates, disk checks': 'aktualizace, kontroly disků', 'use not tracked': 'využití se nesleduje', '· all fine': '· vše v pořádku', '· direct': '· přímo',
     'one-off': 'jednorázové', 'scheduled task': 'plánovaná úloha', 'no job linked yet': 'zatím bez přiřazené úlohy',
     'no longer scheduled on this machine': 'na tomhle stroji už není naplánované', 'Needs a look': 'Potřebuje kontrolu',
+    // Machines: the map, the cards and their problem lines (web/machines-words.js, hub/machines.py; tests/test_i18n.py runs both)
+    'asleep': 'spí', 'stopped reporting': 'přestal hlásit', 'never seen': 'zatím neviděn', 'through a relay': 'přes relay',
+    'Main disk': 'Hlavní disk', 'main disk': 'hlavní disk', 'no longer running on this machine': 'na tomhle stroji už neběží',
+    'its scheduled run did not start': 'jeho naplánovaný běh se nespustil', 'Clear the search': 'Vymazat hledání',
+    'Open decisions →': 'Otevřít rozhodnutí →', 'See the boxes →': 'Ukázat stroje →',
+    'A box lists its jobs a minute after its collector first reports.': 'Stroj vypíše své úlohy minutu po prvním hlášení sběrače.',
+    'Claude': 'Claude', 'Codex': 'Codex', 'Tailscale': 'Tailscale', 'Python': 'Python', 'OS': 'OS',
+    'linux': 'linux', 'windows': 'windows', 'macOS': 'macOS', 'iOS': 'iOS',
+    // the relays' cities (hub/machines.py RELAY_CITY), where Czech names them its own way
+    'Nuremberg': 'Norimberk', 'Warsaw': 'Varšava', 'London': 'Londýn', 'Paris': 'Paříž', 'Tokyo': 'Tokio', 'Singapore': 'Singapur',
 
     // Power
     'App': 'Aplikace', 'Avg W': 'Prům. W', 'Busy': 'Vytížené', 'Month': 'Měsíc', 'Month at this rate': 'Měsíc tímhle tempem', 'Night': 'Noc', 'Now': 'Teď',
@@ -489,5 +499,29 @@ window.HUB_CS = {
     'List price of the tokens used. Without the prompt cache: {a} (cache saved {b}).': 'Ceníková cena použitých tokenů. Bez cache promptů: {a} (cache ušetřila {b}).',
     '{x}: open the detail': '{x}: otevřít detail',
     'key expired {t} ago': 'klíč vypršel před {t}', 'key expires in {t}': 'klíč vyprší za {t}',
+    // Machines (web/machines-words.js, hub/machines.py, hub/moves.py): {w} is one word, a box's name; a job's name ({x})
+    // may have spaces (a Windows task), so a box of the deployment ({m}) ends it
+    '{n} needs a look': '{n} potřebuje kontrolu', '{n} problem': '{n|problém|problémy|problémů}', '{n} problems': '{n|problém|problémy|problémů}',
+    'asleep · {t}': 'spí · {t}', 'RAM {n}%': 'RAM {n} %', 'Disk {w}': 'Disk {w}', 'relay {x}': 'přes relay {x}', 'direct to {x}': 'přímo na {x}',
+    'through relay {x}': 'přes relay {x}',
+    '{x} keeps failing': '{x} opakovaně selhává', '{x} failed on its one run': '{x} selhalo při svém jediném běhu',
+    '{x} did not run when it should have': '{x} neběželo, když mělo', '{x} is no longer scheduled': '{x} už není naplánované',
+    '{x} is no longer running': '{x} už neběží', '{x} {n}% full': '{x} je plný z {n} %',
+    'its job list stopped updating {n} min ago': 'jeho seznam úloh se přestal obnovovat před {n} min',
+    'its collector stopped updating {n} h ago': 'jeho sběrač se přestal aktualizovat před {n} h',
+    'one run has been going for {n} h: hung?': 'jeden běh trvá už {n} h: zaseklý?', 'ended with error {n}': 'skončilo chybou {n}',
+    '{x} is outdated (newest here {y})': '{x} je zastaralé (nejnovější tady {y})',
+    '{x} is an old copy (missing changes from {n} h ago)': '{x} je stará kopie (chybí změny z doby před {n} h)',
+    '{x} is outdated: missing {n} h of changes': '{x} je zastaralé: chybí změny za {n} h',
+    '{x} is outdated: missing {n} h of changes (local edits block its update)': '{x} je zastaralé: chybí změny za {n} h (aktualizaci blokují místní úpravy)',
+    '{x} is stuck on branch {y}, not {z}': '{x} uvízlo na větvi {y}, ne {z}',
+    'its sessions post no cards: {n} came only from the nightly backstop (old tasks CLI or hooks?)':
+      'jeho session neposílají karty: {n} přišlo jen z noční pojistky (starý tasks CLI nebo hooky?)',
+    "can't read the source of {x} to spot outdated copies": 'nejde přečíst zdroj {x}, takže nevidím zastaralé kopie',
+    'Check {w}': 'Zkontroluj {w}', 'Fix the job scan on {w}': 'Oprav sken úloh na {w}', 'Fix {x} on {m}': 'Oprav {x} na {m}',
+    'Update {x} on {m}': 'Aktualizuj {x} na {m}', '{w} stopped reporting ({t})': '{w} přestal hlásit ({t})',
+    '{w} is offline ({t})': '{w} je offline ({t})',
+    'It runs on {x} and lists every tailnet name here after its first run.': 'Běží na {x} a po prvním běhu sem vypíše všechny názvy v tailnetu.',
+    'See {x} and its jobs →': 'Ukázat {x} a jeho úlohy →',
   },
 };

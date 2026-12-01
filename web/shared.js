@@ -47,6 +47,13 @@ export function h(tag, attrs, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
   return el;
 }
+/** An empty state that says what to do: an icon, what is (not) there, and the next move (a link, a button or a line).
+ * A bare grey sentence on a blank page reads as broken (his notes: plain text = unfinished).
+ * @param {string} icon an emoji  @param {string} text  @param {...any} next */
+export function emptyState(icon, text, ...next) {
+  return h('div', { class: 'empty-state' }, h('span', { class: 'empty-ic', 'aria-hidden': 'true' }, icon),
+    h('p', { class: 'empty-text' }, text), next.length ? h('p', { class: 'empty-next' }, ...next) : null);
+}
 /** An SVG element: h() in the SVG namespace. */
 export const s = (tag, attrs, ...kids) => h(tag, { ...attrs, svg: true }, ...kids);
 

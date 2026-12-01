@@ -135,11 +135,12 @@ def windows_stats():
 
 
 def disks():
-    """Real local filesystems: size and free bytes, one row per device."""
+    """Real local filesystems: size and free bytes, one row per device; a ZFS dataset also names its pool (the hub
+    shows a pool's datasets as one disk, as they share its free space)."""
     if WIN:
-        mounts = [f'{d}:\\' for d in 'CDEFG' if os.path.exists(f'{d}:\\')]
+        mounts = [(f'{d}:\\', None) for d in 'CDEFG' if os.path.exists(f'{d}:\\')]
     elif MAC:
-        mounts = ['/System/Volumes/Data' if os.path.isdir('/System/Volumes/Data') else '/']
+        mounts = [('/System/Volumes/Data' if os.path.isdir('/System/Volumes/Data') else '/', None)]
     else:
         mounts, seen = [], set()
         try:
@@ -148,16 +149,16 @@ def disks():
                     dev, mnt, fs = line.split()[:3]
                     if fs in ('ext4', 'xfs', 'btrfs', 'zfs', 'ext3', 'f2fs') and dev not in seen:
                         seen.add(dev)
-                        mounts.append(mnt.replace('\\040', ' '))
+                        mounts.append((mnt.replace('\\040', ' '), re.split(r'[/@]', dev)[0] if fs == 'zfs' else None))
         except OSError:
-            mounts = ['/']
+            mounts = [('/', None)]
     out = []
-    for mnt in mounts:
+    for mnt, pool in mounts:
         try:
             u = shutil.disk_usage(mnt)
         except OSError:
             continue
-        out.append({'mount': mnt, 'size': u.total, 'free': u.free})
+        out.append({'mount': mnt, 'size': u.total, 'free': u.free, **({'pool': pool} if pool else {})})
     return out
 
 

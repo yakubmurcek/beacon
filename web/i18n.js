@@ -15,9 +15,16 @@
   const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
   const patterns = Object.entries(DICT.patterns).map(([en, cs]) => {
     const names = [];
-    const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => { names.push(name); return /^n\d?$/.test(name) ? '([\\d.,\\s]*\\d)' : '(.+?)'; });
+    // {n}: a number; {w}: one word (a box's or a job's name: "Check {w}" must not take a sentence agents wrote);
+    // {m}: one of the deployment's machines (/config.js), so "Fix {x} on {m}" takes a job's name with spaces in it
+    // but not a sentence agents wrote ("Fix the alarm on phones"); else any text
+    const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => {
+      names.push(name);
+      return /^n\d?$/.test(name) ? '([\\d.,\\s]*\\d)' : /^[wm]\d?$/.test(name) ? '(\\S+)' : '(.+?)';
+    });
     return { re: new RegExp('^' + src + '$'), names, cs, parts: en.includes(' · ') };
   });
+  const boxes = () => (window.BEACON && window.BEACON.machines) || [];  // read when needed: /config.js loads after this file
   function fill(cs, vals) {
     return cs.replace(/\{(\w+)(?:\|([^}]*))?\}/g, (all, name, forms) => {
       const v = vals[name];
@@ -44,7 +51,7 @@
     for (const p of patterns) {
       if (run && !p.parts) continue;
       const m = p.re.exec(text);
-      if (!m) continue;
+      if (!m || p.names.some((name, i) => /^m\d?$/.test(name) && !boxes().includes(m[i + 1]))) continue;
       const vals = {};
       p.names.forEach((name, i) => { vals[name] = m[i + 1]; });
       return fill(p.cs, vals);
