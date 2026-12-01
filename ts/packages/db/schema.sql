@@ -749,6 +749,18 @@ CREATE TABLE public.tasks (
 
 
 --
+-- Name: xfeed_snapshot; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.xfeed_snapshot (
+    id bigint NOT NULL,
+    at double precision,
+    data text,
+    CONSTRAINT xfeed_snapshot_id_check CHECK ((id = 1))
+);
+
+
+--
 -- Name: tasks_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -1048,6 +1060,14 @@ ALTER TABLE ONLY public.tasks
 
 ALTER TABLE ONLY public.tasks
     ADD CONSTRAINT tasks_source_unique UNIQUE (source);
+
+
+--
+-- Name: xfeed_snapshot xfeed_snapshot_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.xfeed_snapshot
+    ADD CONSTRAINT xfeed_snapshot_pkey PRIMARY KEY (id);
 
 
 --
