@@ -315,7 +315,12 @@ def first_of(*senders):
 
 
 def topic(title):
-    return ' '.join(title.lower().split()[:TOPIC_WORDS])
+    """A title's first TOPIC_WORDS words, not counting a leading emoji (a mark with no letter or digit): "🎮 Five
+    Nights at Freddy's: …" sequels must not fold into one notice (task 2088)."""
+    words = title.lower().split()
+    if words and not any(c.isalnum() for c in words[0]):
+        words = words[1:]
+    return ' '.join(words[:TOPIC_WORDS])
 
 
 def from_alarm(text, key='', quiet=False, source='', urgent=False):
