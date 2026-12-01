@@ -61,27 +61,30 @@ def brief() -> str:
     return text.split('---', 2)[2].strip()
 
 
-def narrowed(flags: list[str], pages: list[str] | None) -> tuple[list[str], str] | None:
-    """A state's flags without its own --pages, and the pages it draws (its own, narrowed to --only); None when none
-    is left. The pages travel in the environment (UI_PAGES), so the browser's command line holds only fixed words."""
+def own_flags(flags: list[str]) -> list[str]:
+    """A state's flags without its --pages (the pages travel in the environment, UI_PAGES)."""
+    return [f for k, f in enumerate(flags) if f != '--pages' and (k == 0 or flags[k - 1] != '--pages')]
+
+
+def narrowed(flags: list[str], pages: list[str] | None) -> str | None:
+    """The pages a state draws: its own, narrowed to `pages` (--only); '' for all; None when none is left."""
     own = flags[flags.index('--pages') + 1].split(',') if '--pages' in flags else None
-    rest = [f for k, f in enumerate(flags) if f != '--pages' and (k == 0 or flags[k - 1] != '--pages')]
     left = [p for p in (pages or own or []) if own is None or p in own]
     if pages and not left:
         return None
-    return rest, ','.join(p for p in left if re.fullmatch(r'/[a-z]+', p))
+    return ','.join(p for p in left if re.fullmatch(r'/[a-z]+', p))
 
 
 def shoot(out: Path, root: Path, pages: list[str] | None) -> None:
+    script = str(ROOT / 'scripts' / 'ui_states.mjs')
     for state, seed, flags in STATES:
-        these = narrowed(flags, pages)
-        if these is None:
+        only = narrowed(flags, pages)
+        if only is None:
             continue
-        rest, only = these
         with throwaway_hub(str(root), seed) as (hub, env):
             run_env = {**{k: v for k, v in env.items() if k != 'UI_PAGES'}, **({'UI_PAGES': only} if only else {})}
-            subprocess.run(['node', str(ROOT / 'scripts' / 'ui_states.mjs'), hub, str(out), state, *rest],
-                           env=run_env, cwd=str(ROOT), check=True)
+            subprocess.run(['node', script, hub, str(out), state, *own_flags(flags)], env=run_env, cwd=str(ROOT),
+                           check=True)
 
 
 def groups(out: Path) -> list[dict[str, Any]]:

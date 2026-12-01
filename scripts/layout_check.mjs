@@ -384,6 +384,13 @@ function jsonPart(body) {
   return from < 0 || to < from ? body : body.slice(from, to + 1);
 }
 
+// Every Czech line web/i18n-cs.js holds (its exact entries' Czech side).
+function czechLines() {
+  const holder = {};
+  new Function('window', readFileSync(new URL('../web/i18n-cs.js', import.meta.url), 'utf8'))(holder);
+  return new Set(Object.values(holder.HUB_CS?.exact || {}));
+}
+
 // The hub's own English lines: every string the pages' and the hub's sources hold, to tell them from what agents wrote
 // (a task title stays as written). A template's ${...} or {...} matches anything, but then three whole words must be
 // fixed around it.
@@ -418,7 +425,9 @@ function ownLines() {
     const code = pythonCode(readFileSync(new URL(file, hub), 'utf8'));
     for (const [text, formatted] of pyStrings(code)) add(text, formatted ? fHoles : (t) => [t]);
   }
-  return (text) => exact.has(text) || loose.some((re) => re.test(text));
+  // a line that is itself one of the Czech words (the voice desk speaks Czech from hub/) is a translation, not English
+  const czech = czechLines();
+  return (text) => !czech.has(text) && (exact.has(text) || loose.some((re) => re.test(text)));
 }
 
 // Also the hub's own: plain English nobody stored. A line put together in the page ("3 this week") matches no one

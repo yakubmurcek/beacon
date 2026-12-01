@@ -109,12 +109,13 @@ class TestDemoData(unittest.TestCase):
         self.assertEqual(len(interleaved(todo)), len(todo))
 
     def test_only_narrows_a_states_own_pages(self):
-        self.assertEqual(narrowed(['--looks', 'paper-en'], None), (['--looks', 'paper-en'], ''))
-        self.assertEqual(narrowed(['--looks', 'paper-en'], ['/ai']), (['--looks', 'paper-en'], '/ai'))
-        self.assertEqual(narrowed(['--pages', '/ai,/team', '--probe'], ['/team', '/tasks']), (['--probe'], '/team'))
-        self.assertEqual(narrowed(['--pages', '/ai,/team'], None), ([], '/ai,/team'))
+        self.assertEqual(narrowed(['--looks', 'paper-en'], None), '')
+        self.assertEqual(narrowed(['--looks', 'paper-en'], ['/ai']), '/ai')
+        self.assertEqual(narrowed(['--pages', '/ai,/team', '--probe'], ['/team', '/tasks']), '/team')
+        self.assertEqual(narrowed(['--pages', '/ai,/team'], None), '/ai,/team')
         self.assertIsNone(narrowed(['--pages', '/ai'], ['/tasks']))
-        self.assertEqual(narrowed([], ['/ai; rm -rf ~']), ([], ''))  # only page names reach the browser
+        self.assertEqual(narrowed([], ['/ai; rm -rf ~']), '')  # only page names reach the browser
+        self.assertEqual(ui_review.own_flags(['--looks', 'x', '--pages', '/ai', '--probe']), ['--looks', 'x', '--probe'])
 
 
 def files(folder):
