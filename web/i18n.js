@@ -25,11 +25,13 @@
     return { re: new RegExp('^' + src + '$'), names, cs, parts: en.includes(' · ') };
   });
   const boxes = () => (window.BEACON && window.BEACON.machines) || [];  // read when needed: /config.js loads after this file
+  const NAME = /^[mw]\d?$/;  // holes that hold a name: a box called 'other' is never 'jiné'
+  const hole = (name, v) => (NAME.test(name) || boxes().includes(v) ? v : tr(v) ?? v);  // a name stays a name
   function fill(cs, vals) {
     return cs.replace(/\{(\w+)(?:\|([^}]*))?\}/g, (all, name, forms) => {
       const v = vals[name];
       if (v === undefined) return all;
-      if (!forms) return tr(v) ?? v;
+      if (!forms) return hole(name, v);
       const [one, few, many] = forms.split('|');
       const num = parseFloat(String(v).replace(/[\s,]/g, ''));
       const cat = Number.isInteger(num) ? rules.select(num) : 'many';
@@ -71,28 +73,30 @@
   };
   window.hubT = Object.assign((text) => tr(text) ?? text, { has });
 
-  const SKIP = 'script,style,textarea,input,code,pre,[contenteditable],[translate="no"]';
+  const SKIP = 'script,style,textarea,input,code,pre,[contenteditable]';
+  // translate="no" covers an element's text and its title, placeholder and label, down to a child saying translate="yes"
+  // (HTML's own rule): a box's node on the map is its name, its caption under it is Czech
+  const raw = (el) => el.closest('[translate]')?.getAttribute('translate') === 'no';
   const done = new WeakSet();
   function text(node) {
     if (done.has(node)) { done.delete(node); return; }  // our own write coming back as a mutation
     const v = node.nodeValue, t = v.trim();
     if (!t || t.length > 600 || !/[A-Za-z]/.test(t)) return;
     const p = node.parentElement;
-    if (!p || p.closest(SKIP)) return;
+    if (!p || p.closest(SKIP) || raw(p)) return;
     const out = tr(t.replace(/\s+/g, ' '));
     if (out === null || out === t) return;
     done.add(node);
     node.nodeValue = v.replace(t, out);
   }
   const ATTRS = ['placeholder', 'title', 'aria-label'];
-  function attrs(el) {
-    for (const a of ATTRS) {
-      const v = el.getAttribute(a);
-      if (!v) continue;
-      const out = tr(v.trim().replace(/\s+/g, ' '));  // as for text: two spaces in the page's source are one
-      if (out !== null && out !== v) el.setAttribute(a, out);
-    }
+  function attr(el, a) {
+    const v = el.getAttribute(a);
+    if (!v || raw(el)) return;
+    const out = tr(v.trim().replace(/\s+/g, ' '));  // as for text: two spaces in the page's source are one
+    if (out !== null && out !== v) el.setAttribute(a, out);
   }
+  const attrs = (el) => { for (const a of ATTRS) attr(el, a); };
   function walk(node) {
     if (node.nodeType === 3) { text(node); return; }
     if (node.nodeType !== 1 || node.matches('script,style')) return;
@@ -106,11 +110,7 @@
     for (const m of list) {
       if (m.type === 'childList') m.addedNodes.forEach(walk);
       else if (m.type === 'characterData') text(m.target);
-      else if (m.type === 'attributes') {
-        const el = /** @type {Element} */ (m.target);
-        const out = tr((el.getAttribute(m.attributeName) || '').trim().replace(/\s+/g, ' '));
-        if (out !== null && out !== el.getAttribute(m.attributeName)) el.setAttribute(m.attributeName, out);
-      }
+      else if (m.type === 'attributes') attr(/** @type {Element} */ (m.target), m.attributeName);
     }
   }).observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
   walk(root);

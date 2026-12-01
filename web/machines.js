@@ -111,7 +111,7 @@ function buildMap(list, W, key) {
 
   const place = (m, x, y, cos, sin, i, isHub) => {
     const r = isHub ? (phone ? 16 : 21) : (phone ? 9 : 12);
-    const g = s('g', { class: 'node' + (isHub ? ' hub' : ''), tabindex: 0, role: 'button', 'aria-label': m.machine,
+    const g = s('g', { class: 'node' + (isHub ? ' hub' : ''), tabindex: 0, role: 'button', 'aria-label': m.machine, translate: 'no',
       style: `--dx:${cx - x}px;--dy:${cy - y}px;--i:${i};transform-origin:${x}px ${y}px` });
     const arcR = r + (phone ? 4.5 : 6);
     const halo = s('circle', { class: 'halo', r: r + 10, cx: x, cy: y });
@@ -130,9 +130,9 @@ function buildMap(list, W, key) {
     const ty = isHub ? y + arcR + (phone ? 20 : 26) : anchor === 'middle' ? (above ? y - gap - (phone ? 16 : 20) : y + gap + (phone ? 10 : 14)) : y - 2;
     // room for the name: to the card's nearer edge (centred) or to its own edge (beside the box), at ~0.6 em a letter
     const room = anchor === 'middle' ? 2 * Math.min(tx, W - tx) - 8 : anchor === 'start' ? W - tx - 4 : tx - 4;
-    const name = s('text', { x: tx, y: ty, 'text-anchor': anchor, class: 'name' },
-      s('title', {}, m.machine), shortName(m.machine, Math.floor(room / ((phone ? 12 : 15) * 0.62))));
-    const det = s('text', { x: tx, y: ty + (phone ? 14 : 17), 'text-anchor': anchor, class: 'detail' });
+    const name = s('text', { x: tx, y: ty, 'text-anchor': anchor, class: 'name', translate: 'no' },
+      s('title', { translate: 'no' }, m.machine), shortName(m.machine, Math.floor(room / ((phone ? 12 : 15) * 0.62))));
+    const det = s('text', { x: tx, y: ty + (phone ? 14 : 17), 'text-anchor': anchor, class: 'detail', translate: 'yes' });
     g.append(name, det);
     const pick = () => select(selected === m.machine ? null : m.machine);
     g.addEventListener('click', (e) => { e.stopPropagation(); pick(); });
@@ -298,7 +298,7 @@ function fillSheet(m) {
   const running = jobs.filter((j) => j.status === 'running').length;
   map.sheet.className = `map-sheet st-${m.state}` + (map.sheet.classList.contains('open') ? ' open' : '');
   map.sheet.replaceChildren(...[
-    h('header', {}, h('span', { class: 'dot' }), h('h3', {}, m.machine), pill(m.state),
+    h('header', {}, h('span', { class: 'dot' }), h('h3', { translate: 'no' }, m.machine), pill(m.state),
       h('button', { class: 'x', type: 'button', 'aria-label': 'Close', onclick: (e) => { e.stopPropagation(); select(null); } }, '×')),
     m.role ? h('p', { class: 'role' }, m.role) : null,
     servesLine(m),
@@ -479,7 +479,7 @@ function card(m, tailnet) {
   return h('article', { class: `mcard st-${m.state}`, id: `m-${m.machine}` },
     h('header', { class: 'mcard-head' },
       h('span', { class: 'dot' }),
-      h('h2', {}, m.machine), pill(m.state),
+      h('h2', { translate: 'no' }, m.machine), pill(m.state),
       h('span', { class: 'seen' }, reported)),
     m.role ? h('p', { class: 'role' }, m.role) : null,
     servesLine(m),
@@ -499,7 +499,7 @@ function card(m, tailnet) {
 function deviceRow(m) {
   const ts = m.tailscale || {};
   return h('li', { class: `device st-${m.state}`, id: `m-${m.machine}` },
-    h('span', { class: 'dot' }), h('strong', {}, m.machine),
+    h('span', { class: 'dot' }), h('strong', { translate: 'no' }, m.machine),
     h('span', { class: 'muted' }, ` ${m.role || ts.os || ''}`),
     h('span', { class: 'dev-seen' }, ...deviceWords(m, now(), KEY_WARN_SEC).flatMap((w, i) => (i ? [' · ', w] : [w]))));
 }
@@ -572,7 +572,7 @@ function loginRow(b, own = true) {
   const busy = FLOW_ON.has(b.flow?.state);
   const st = b.flow?.state === 'done' ? 'ok' : LOGIN_ST[b.state] || 'offline';
   return h('li', { class: `login st-${st}`, id: own ? `login-${b.machine}` : null },
-    h('div', { class: 'login-head' }, h('span', { class: 'dot' }), h('strong', {}, b.machine),
+    h('div', { class: 'login-head' }, h('span', { class: 'dot' }), h('strong', { translate: 'no' }, b.machine),
       h('span', { class: 'muted' }, loginText(b)),
       busy ? null : h('button', { type: 'button', class: st === 'ok' ? 'login-go tap' : 'login-go tap primary', onclick: () => startLogin(b.machine) }, 'Sign in')),
     flowBlock(b));
@@ -648,7 +648,7 @@ function queueRow(i) {
     h('div', { class: 'desk-txt' }, h('strong', {}, i.say),
       h('span', { class: 'muted' }, `waits ${span(i.age_s)}`)),
     i.kind === 'card' ? h('a', { class: 'job-m', href: '/decisions' }, 'Decide →')
-      : h('a', { class: 'job-m', href: `#/m/${encodeURIComponent(i.machine)}` }, i.machine));
+      : h('a', { class: 'job-m', href: `#/m/${encodeURIComponent(i.machine)}`, translate: 'no' }, i.machine));
 }
 
 function deskView() {
@@ -733,12 +733,12 @@ function used(n) {
 function nameRow(n) {
   const where = n.served_by.length ? n.served_by.map((s) => s.machine) : n.ready_on.length ? n.ready_on : n.hosts;
   const port = n.served_by.flatMap((s) => s.backends).map((b) => b.replace(/^https?:\/\/(127\.0\.0\.1|localhost)/, '')).join(', ');
-  const link = n.kind === 'policy' ? h('span', { class: 'job-name' }, n.name)
-    : h('a', { class: 'job-name nm-link', href: `http://${n.name}/`, target: '_blank', rel: 'noopener' }, n.name);
+  const link = n.kind === 'policy' ? h('span', { class: 'job-name', translate: 'no' }, n.name)
+    : h('a', { class: 'job-name nm-link', href: `http://${n.name}/`, target: '_blank', rel: 'noopener', translate: 'no' }, n.name);
   return h('li', { class: `job nm st-${NAME_ST[n.state]}`, title: port ? `served on port ${port}` : null },
     h('div', { class: 'job-top' }, h('span', { class: 'dot' }), link,
       h('span', { class: 'nm-kind' }, KIND_LABEL[n.kind] || n.kind),
-      where.map((w) => h('a', { class: 'job-m', href: `#/m/${encodeURIComponent(w)}` }, w)),
+      where.map((w) => h('a', { class: 'job-m', href: `#/m/${encodeURIComponent(w)}`, translate: 'no' }, w)),
       h('span', { class: 'job-when' }, used(n))),
     h('div', { class: 'job-desc' }, [n.what && n.what !== n.name && !MACHINE_PREFIX.test(n.what) ? n.what : null, n.why].filter(Boolean).join(' · ')));
 }
