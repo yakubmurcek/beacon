@@ -1274,8 +1274,9 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         _, t2 = self.call('/api/tasks', {'title': 'Old run', 'body': body}, self.AGENT)
         old = time.time() - 2 * 3600  # reasons older than an hour are another run's
         self.server.Handler.tasks.comment(t2['id'], 'Two hours ago', 'Claude Code dddd4444', at=old)
-        self.call(f"/api/tasks/{t2['id']}/comments", {'text': '⏳ Needs you: Stale?', 'author': 'Claude Code dddd4444'}, self.AGENT)
-        q = [x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == t2['id']][0]
+        ask = {'text': '⏳ Needs you: Stale?', 'author': 'Claude Code dddd4444'}
+        self.call(f"/api/tasks/{t2['id']}/comments", ask, self.AGENT)
+        q = next(x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == t2['id'])
         self.assertEqual(q['context'], f"Task #{t2['id']}: Old run")
         say('y' * 2000, 'eeee5555')
         q = say('⏳ Needs you: Long?', 'eeee5555')[0]
