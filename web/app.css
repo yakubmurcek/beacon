@@ -382,6 +382,6 @@ html.fb-open, html.fb-open body { overflow: hidden; }
 .switch .knob { width: 46px; height: 28px; border-radius: var(--r-pill); background: var(--dim); position: relative; transition: background var(--t) var(--ease); }
 .switch .knob::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--knob);
   box-shadow: 0 1px 3px var(--img-scrim); transition: transform var(--t) var(--ease); }
-.switch.on { color: var(--text); }
+.switch.on { color: var(--text); background: transparent; border-color: transparent; }  /* beats app.css button.on */
 .switch.on .knob { background: var(--good); }
 .switch.on .knob::after { transform: translateX(18px); }

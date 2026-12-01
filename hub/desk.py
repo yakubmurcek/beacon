@@ -152,7 +152,7 @@ class Desk:
             opts, steps = texts(q, 'options', 'label'), texts(q, 'steps', 'text')
             items.append({'id': f"q:{q['id']}", 'kind': 'card', 'title': clip(q['question'], 160),
                           'say': clip(q['question'] + (f" First: {steps[0]}" if steps else '')),
-                          'options': opts, 'default': q.get('default_answer') or (opts[0] if opts else None),
+                          'options': opts, 'default': q.get('default_answer'),  # the asker's own pick only: a bare yes takes it
                           'steps': steps, 'machine': None, 'project': q.get('project'),
                           'since': q['created_at'], 'age_s': round(max(0, now - q['created_at']))})
         machines: list[Row] = self.store.live_now()['machines']
@@ -195,8 +195,10 @@ class Desk:
             if not q:
                 return None
             opts = texts(q, 'options', 'label')
-            if said.lower().strip(' .!') in YES and (q.get('default_answer') or opts):
-                said = q.get('default_answer') or opts[0]
+            if said.lower().strip(' .!') in YES and opts:
+                if not q.get('default_answer'):  # a choice with no pick of the asker's: never guessed from a tap
+                    raise ValueError('answer: this card has options and no default, so pick one')
+                said = q['default_answer']
             return self.questions.answer(q['id'], {'answer': said}, via='desk', hands=False)
         if ref.startswith('s:') and len(ref) > 2:
             sid = ref[2:]

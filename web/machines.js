@@ -640,7 +640,7 @@ function loginsPanel() {
 // The button box on his desk (hub/desk.py): what waits on his hands, and one switch per feature it may use.
 let desk = snap.get('desk');  // GET /api/desk: bundles, features, desk answers per day
 let deskQueue = snap.get('deskQueue');  // GET /api/desk/queue: oldest first
-const KIND_ICON = { card: '🃏', session: '🤖' };
+const KIND_ICON = { card: '🗳️', session: '🤖' };
 
 async function loadDesk() {
   try {
