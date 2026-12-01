@@ -880,6 +880,24 @@ The studio's Roblox research found that the copies that won were simple Steam hi
   2 of 12 served before the phrases and visits (2026-11-28), 10 of 12 after; the two left open (Probably Stolen,
   Megabonk) have only small copies. `--dry` prints without posting or pinging.
 
+## X feed on the TV wall (`/api/xfeed`, Labs `x_feed`, task 2193)
+
+The wall rotates on-niche X posts from the accounts the owner picked (settings `xfeed.handles`).
+`scripts/x_feed.py` runs on the home server (timer `x-feed`, every 3 hours):
+- Fetch: the accounts packed into three X searches (`(from:a OR from:b …) -filter:replies`, spread evenly: each
+  search returns and costs at least 20 posts) through the Apify actor kaitoeasyapi tweet scraper, logged out, from
+  Apify's servers. $0.14 per 1,000 posts on the free plan, no start fee: about 480 posts a day, ~$2 a month.
+  Every run passes `maxTotalChargeUsd`; the month's spend is kept in the state and `xfeed.monthly_usd_cap` stops
+  fetching for the rest of the month. Apify refusing for money (the free plan's $5 a month, shared with other
+  Apify jobs) is a status ("waiting for Apify credit"), not a failure, so the unit's alarm stays for real faults.
+- Judge: posts not seen before go to Haiku in one call (`claude -p`). Kept: AI and model releases (big labs and
+  niche: voice, TTS, small local models), cool things built with LLMs, building in public, SaaS and app business,
+  sales, client outreach. Dropped: sports, politics, news, memes, even from those accounts. A failed call keeps
+  the posts for the next run.
+- Keep the newest 40 kept posts of the last 48 hours and POST them to `/api/xfeed` (`hub/xfeed.py`, TASKS_TOKEN).
+  GET `/api/xfeed`: `{at, status, posts: [{id, url, text, name, handle, avatar, photo, at, likes, topic}], error,
+  spent_usd, cap_usd}`. `--dry` prints instead of posting.
+
 ## Outdated copies: every machine's checkouts, files and tools (task 1886)
 
 A bug that traces back to one box running an old copy (a clone, a copied script, the agents' CLI, a tool) shows up

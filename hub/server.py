@@ -62,6 +62,7 @@ from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
 from whois import Whois, peer_address
+from xfeed import XFeed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, 'web')
@@ -180,6 +181,7 @@ class Handler(BaseHTTPRequestHandler):
     machines = None
     names = None
     steamhits: 'SteamHits | None' = None
+    xfeed: 'XFeed | None' = None
     logins: Logins  # set in main(); a test server without it answers its routes 404
     moves: Moves  # set in main(), like logins
     knowledge = None
@@ -895,6 +897,17 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_xfeed(self, path):
+        who, body = self.writer_body()
+        if not who:
+            return
+        try:
+            if self.xfeed is None:
+                return self.send_json(404, {'error': 'the X feed is not set up here'})
+            return self.send_json(200, self.xfeed.save(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
     def post_questions(self, path):
         who, body = self.writer_body(QUESTION_BODY_MAX)
         if not who:
@@ -1162,6 +1175,7 @@ GET_ROUTES = {
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
+    '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
@@ -1249,6 +1263,7 @@ POST_ROUTES = {
     '/api/gate/log': (None, Handler.post_gate_log),
     '/api/names': ('names', Handler.post_names),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
+    '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
     '/api/notify': ('notify', Handler.post_notify),
@@ -1361,6 +1376,7 @@ def main():
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.steamhits = SteamHits(Handler.store)
+    Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now)
     Handler.knowledge = Knowledge()
     Handler.rank = Rank(Handler.store)

@@ -28,6 +28,7 @@ import unicodedata
 from playtests import Playtests
 from settings import CONFIG, OWNER_NAME
 from steamhits import SteamHits
+from xfeed import XFeed
 
 log = logging.getLogger('beacon.labs')
 
@@ -98,6 +99,7 @@ class Labs:
         self.model = model or self.run_model
         self.cardrules = None  # hub/cardrules.py, set by the server
         self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
+        self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
         self.playtests = Playtests(pt.get('stats_url'), None, goal=int(pt.get('goal_players') or 10))
         self.names = project_names()
@@ -201,6 +203,9 @@ class Labs:
 
     def steam_hits(self):
         return self.steamhits.items()
+
+    def x_feed(self):
+        return self.xfeed.items()
 
     def ai_jobs(self, days=None):
         """Jobs that run a model by themselves (hub/aijobs.py), priciest first, with model and effort in words."""
@@ -324,6 +329,9 @@ class Labs:
                        'open (good) = no Roblox copy or similar game (searched by its name and by what a copy would be '
                        'called) has 1K+ playing or 1M+ visits; still say to check before building',
                        lambda s, d: s.steam_hits()),
+        'x_feed': ('the newest on-niche X posts the TV wall shows (AI and model releases, building, SaaS and app '
+                   'business, sales, outreach) from the accounts he picked; tone good = business, plain = AI',
+                   lambda s, d: s.x_feed()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
         # His game's playtests: strangers who opted in to send their runs (counts only, never who played).
         'playtests': ('his game\'s playtests, last 30 days: runs, how many finished the demo (finish_rate_pct), '
