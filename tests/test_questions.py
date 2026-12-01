@@ -1267,10 +1267,20 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         self.assertIn('yearly is 2 months free', q['context'])
         self.assertNotIn('Old reasons', q['context'])
         self.assertFalse(any(w.startswith('no context') for w in q['lint']), q['lint'])
+        say('More reasons', 'bbbb2222')
         say('Someone else', 'cccc3333')  # another author's note just before is not this asker's reasons
         q = say('⏳ Needs you: Still monthly?', 'bbbb2222')[0]
-        self.assertEqual(q['question'], 'Still monthly?')
-        self.assertNotIn('Someone else', q['context'])
+        self.assertEqual((q['question'], q['context']), ('Still monthly?', 'Task #%d: Pick a plan' % t['id']))
+        _, t2 = self.call('/api/tasks', {'title': 'Old run', 'body': body}, self.AGENT)
+        old = time.time() - 2 * 3600  # reasons older than an hour are another run's
+        self.server.Handler.tasks.comment(t2['id'], 'Two hours ago', 'Claude Code dddd4444', at=old)
+        self.call(f"/api/tasks/{t2['id']}/comments", {'text': '⏳ Needs you: Stale?', 'author': 'Claude Code dddd4444'}, self.AGENT)
+        q = [x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == t2['id']][0]
+        self.assertEqual(q['context'], 'Task #%d: Old run' % t2['id'])
+        say('y' * 2000, 'eeee5555')
+        q = say('⏳ Needs you: Long?', 'eeee5555')[0]
+        self.assertLess(len(q['context']), 1600)
+        self.assertTrue(q['context'].endswith('…'))
 
     def test_only_he_flags_and_the_asking_task_hears_it(self):
         _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)

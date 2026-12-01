@@ -1942,7 +1942,7 @@ def spec_card(task, full):
 # A player bug report (the Discord and stats watchers tag what they file): only it gets the "what should the player
 # see?" question. 2026-11-30: tasks handed over in bulk got it too (a refund due in January, a trailer clip, an advent
 # calendar, a TikTok account): 12 blocking cards in one burst, each with one nonsense button "Už se neděje: <title>".
-REPORT_TAGS = {'discord', 'stats'}
+REPORT_TAGS = {'discord', 'stats', 'playtest', 'bug'}  # playtest: items from his recorded play calls
 
 
 def no_done_test(task, full):
@@ -1951,8 +1951,9 @@ def no_done_test(task, full):
     tid = task['id']
     tags = [t for t in full['tags'] if t not in (TAG, 'needs-spec')]
     cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
-    note(tid, 'Not started: this is no player bug report and has no ## Done-test, so the game agent cannot tell when '
-              'it is done. Back on the list, no card: whoever picks it up writes the Done-test first.')
+    # Signed as the router's call, so the router leaves it be: a fresh "⏳" ask would be the same card by another door.
+    note(tid, '🧭 Yours: no player bug report and no ## Done-test, so the game agent cannot tell when it is done. '
+              'Back on the list, no card: whoever picks it up writes the Done-test first.', ROUTER)
     return 0
 
 

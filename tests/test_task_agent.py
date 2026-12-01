@@ -1698,6 +1698,16 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual([q for q in self.server.Handler.questions.list('open') if q.get('task_id') == t['id']], [])
         self.assertEqual(self.messages(), [])
         self.assertEqual(self.agent.queue(), [])
+        # The router leaves it be (its own call is the last note): no ⏳ ask, no phone ping on the next passes.
+        self.agent.ROUTE_SINCE = 0
+        self.assertNotIn(t['id'], [x['id'] for x in self.agent.to_route()])
+
+    def test_g9_the_spec_card_still_asks_a_playtest_bug(self):
+        self.app_repo({'brief': 'brief.md', 'from': '❄️ Game'}, [('brief.md', 'Fix task {id}.')])
+        t = self.hand('Claim does nothing', 'silent', project='app', tags=['claude', 'playtest'])
+        self.criteria_conf()
+        self.agent.main([])
+        self.assertIn('needs-spec', self.tasks.get(t['id'])['tags'])
 
     def test_g9_a_done_test_in_the_body_is_the_spec_no_question(self):
         import json
