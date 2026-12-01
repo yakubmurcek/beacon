@@ -166,6 +166,14 @@ class EndToEnd(unittest.TestCase):
         self.run_cli('uninstall')
         self.assertEqual(json.loads(self.settings.read_text())['statusLine']['command'], 'echo MINE')
 
+    def test_uninstall_without_config_restores_from_the_backup(self):
+        self.run_cli('install', '--url', self.url, '--token', 'tok', '--no-schedule')
+        import shutil
+        shutil.rmtree(self.env['BEACON_FRIEND_HOME'])   # config lost: the original is only in the backup
+        self.assertEqual(self.run_cli('uninstall').returncode, 0)
+        self.assertEqual(json.loads(self.settings.read_text())['statusLine']['command'], 'echo MINE')
+        self.assertFalse(self.settings.with_name('settings.json.before-beacon-friend').exists())
+
 
 class Schedule(unittest.TestCase):
     """Every minute on each kind of machine, and gone again on uninstall (commands recorded, nothing run)."""
@@ -231,6 +239,11 @@ class Shell(unittest.TestCase):
             self.assertEqual(bf.shell_for('echo hi'), ['/usr/bin/bash', '-c', 'echo hi'])
         with mock.patch.object(bf.shutil, 'which', return_value=None):
             self.assertEqual(bf.shell_for('echo hi'), ['/bin/sh', '-c', 'echo hi'])
+        with mock.patch.object(bf.os, 'name', 'nt'), mock.patch.dict(bf.os.environ, {'CLAUDE_CODE_GIT_BASH_PATH': ''}):
+            with mock.patch.object(bf.shutil, 'which', return_value='C:\\Windows\\System32\\bash.exe'):
+                self.assertEqual(bf.shell_for('x')[0], 'cmd')   # WSL's bash: never
+            with mock.patch.object(bf.shutil, 'which', return_value='C:\\Git\\usr\\bin\\bash.exe'):
+                self.assertEqual(bf.shell_for('x')[0], 'C:\\Git\\usr\\bin\\bash.exe')
 
     def test_codex_windows_by_length(self):
         self.assertEqual(bf.codex_window({'used_percent': 5, 'window_minutes': 300}, NOW, NOW)[0], 'five_hour')

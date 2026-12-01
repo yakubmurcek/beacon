@@ -49,6 +49,7 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 REPO = Path(os.path.realpath(__file__)).parent.parent
 HOME = Path(os.environ.get('BEACON_FRIEND_HOME') or Path.home() / '.config' / 'beacon-friend')
 SETTINGS = Path(os.environ.get('BEACON_FRIEND_SETTINGS') or Path.home() / '.claude' / 'settings.json')
+BACKUP = SETTINGS.with_name(SETTINGS.name + '.before-beacon-friend')   # the original, before we wrapped it
 CONFIG = HOME / 'config.json'
 TOTALS = HOME / 'today.json'           # today's running totals (the collector reads each log line once)
 OFFSETS = HOME / 'collect-state.json'  # the collector's own per-file offsets
@@ -280,10 +281,19 @@ def send(verbose: bool) -> int:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         os.close(fd)
     except FileExistsError:
-        if time.time() - lock.stat().st_mtime < 600:
+        try:
+            age = time.time() - lock.stat().st_mtime
+        except FileNotFoundError:
+            return send(verbose)  # the running one just finished: try again
+        if age < 600:
             if not verbose:
                 return 0  # the scheduled run that is already at it will send
-            while lock.exists() and time.time() - lock.stat().st_mtime < 600:  # install: wait, then print
+            while True:  # install: wait for the running one, then send and print
+                try:
+                    if time.time() - lock.stat().st_mtime >= 600:
+                        break
+                except FileNotFoundError:
+                    break
                 time.sleep(2)
             return send(verbose)
         lock.touch()
@@ -329,12 +339,11 @@ def shell_for(command: str) -> List[str]:
     """The friend's old status line command, run by a shell like the one Claude Code runs it with:
     bash when there is one (Git Bash on Windows), else the system shell."""
     if os.name == 'nt':
-        # Git Bash, never System32\\bash.exe (that one starts WSL, where Windows paths don't resolve)
-        bash = os.environ.get('CLAUDE_CODE_GIT_BASH_PATH')
-        git = shutil.which('git')
-        if not bash and git:
-            near = Path(git).resolve().parent.parent / 'bin' / 'bash.exe'
-            bash = str(near) if near.exists() else None
+        # Git Bash, never System32\\bash.exe or the WindowsApps stub (those start WSL, where Windows paths
+        # don't resolve). Under Claude Code the PATH is Git Bash's, so `which` finds its bash first.
+        bash = os.environ.get('CLAUDE_CODE_GIT_BASH_PATH') or shutil.which('bash')
+        if bash and any(bad in bash.lower() for bad in ('\\system32\\', '\\windowsapps\\')):
+            bash = None
         return [bash, '-c', command] if bash else ['cmd', '/c', command]
     bash = shutil.which('bash')
     return [bash, '-c', command] if bash else ['/bin/sh', '-c', command]
@@ -349,7 +358,7 @@ def wrap_statusline(config: JSON) -> str:
         return f'{SETTINGS} is not valid JSON: Claude limits skipped'
     current = cast(JSON, settings.get('statusLine') or {})
     old = current.get('command') if current.get('type') == 'command' else None
-    backup = SETTINGS.with_name(SETTINGS.name + '.before-beacon-friend')
+    backup = BACKUP
     if old and 'beacon-friend' in str(old) and not config.get('old_status_line') and backup.exists():
         # already wrapped but our config is gone: the original is only in the first backup
         first = cast(JSON, load(backup).get('statusLine') or {})
@@ -372,8 +381,12 @@ def unwrap_statusline(config: JSON) -> None:
     settings = load(SETTINGS)
     if 'beacon-friend' not in str(cast(JSON, settings.get('statusLine') or {}).get('command', '')):
         return
-    if config.get('old_status_line'):
-        settings['statusLine'] = config['old_status_line']
+    old = config.get('old_status_line')
+    if not old:  # our config is gone: the original is only in the first backup
+        first = cast(JSON, load(BACKUP).get('statusLine') or {}) if BACKUP.exists() else {}
+        old = first if first.get('command') and 'beacon-friend' not in str(first['command']) else None
+    if old:
+        settings['statusLine'] = old
     else:
         settings.pop('statusLine', None)
     save(SETTINGS, settings)
@@ -468,8 +481,9 @@ def uninstall() -> int:
     config = load(CONFIG)
     unschedule()
     unwrap_statusline(config)
-    with contextlib.suppress(FileNotFoundError):
-        SETTINGS.with_name(SETTINGS.name + '.before-beacon-friend').unlink()
+    if 'beacon-friend' not in json.dumps(load(SETTINGS).get('statusLine') or {}):  # restored: the backup is spent
+        with contextlib.suppress(FileNotFoundError):
+            BACKUP.unlink()
     shutil.rmtree(HOME, ignore_errors=True)
     print('uninstalled: schedule removed, status line restored, nothing more will be sent')
     return 0
