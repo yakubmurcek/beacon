@@ -1,3 +1,4 @@
+# pyright: strict
 """Talk to the team from the desk (task 2207): what his spoken words mean, in Czech or English, and what to say back.
 
 The desk's speaker box records a held-button turn, the hub transcribes it (`POST /api/talk/hear`, header
@@ -15,6 +16,11 @@ line. Nothing here sends, stores or calls a model: the box reads the line back, 
 """
 import re
 import unicodedata
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Any, cast
+
+Intent = dict[str, Any]
+Session = Mapping[str, Any]
 
 LANGS = ('en', 'cs')
 FEATURE = {  # intent kind -> the desk switch it needs (hub/desk.py, task 2205)
@@ -50,20 +56,20 @@ HANDOFF = ('dobrou noc', 'konec dne', 'jdu spat', 'koncim na dnes', 'koncim', 'g
 PLAYTEST = ('playtest', 'hraju', 'jdu hrat', 'zacinam hrat', 'start playtest', 'start the playtest')
 
 
-def hear_lang(value):
+def hear_lang(value: object) -> str:
     """X-Talk-Lang for hearing: 'cs-CZ' is Czech, 'auto' lets the service detect it, anything else is English."""
     v = str(value or '').strip().lower()
     return 'cs' if v.startswith('cs') else 'auto' if v == 'auto' else 'en'
 
 
-def lang_of(value):
+def lang_of(value: object) -> str:
     """A request's language: 'cs' when asked for, else English (the old behaviour)."""
     return 'cs' if str(value or '').strip().lower().startswith('cs') else 'en'
 
 
-def fold(text):
+def fold(text: object) -> str:
     """Lower case, no diacritics, the same length as the text, so a match's span cuts the original words."""
-    out = []
+    out: list[str] = []
     for c in str(text or ''):
         base = unicodedata.normalize('NFKD', c)[:1] or c
         out.append(base.lower()[:1] or base)
@@ -73,22 +79,22 @@ def fold(text):
 WORD = re.compile(r"[0-9a-z]+(?:'[0-9a-z]+)*")  # one spoken word in folded text; "don't" stays one
 
 
-def words_of(text):
+def words_of(text: object) -> str:
     """Folded words, punctuation gone: "Teď ne!" -> "ted ne"."""
-    return ' '.join(w.replace("'", '') for w in WORD.findall(fold(text)))
+    return ' '.join(m.group().replace("'", '') for m in WORD.finditer(fold(text)))
 
 
-def clean(text):
+def clean(text: object) -> str:
     """One line, composed (a transcript may come decomposed: "teď" as t-e-d-caron), curly apostrophes straight."""
     text = unicodedata.normalize('NFC', str(text or '')).replace('\u2019', "'")
     return ' '.join(text.split())[:MAX_TEXT]
 
 
-def quote(text, lang):
+def quote(text: str, lang: str) -> str:
     return f'„{text}“' if lang == 'cs' else f'“{text}”'
 
 
-def ordinal(w):
+def ordinal(w: str) -> int | None:
     """'dvojka' / 'option two' / 'the second one' -> 2; None when it is not just a number."""
     toks = w.split()
     nums = [n for t in toks for n, names in ORDINAL.items() if t in names]
@@ -102,11 +108,11 @@ def ordinal(w):
     return real.pop() if len(real) == 1 else None
 
 
-def answer_card(text, options=(), lang='en'):
+def answer_card(text: object, options: Iterable[object] = (), lang: str = 'en') -> Intent:
     """His reply to the one card the box just read: yes (the card's own pick), later, an option, or his own words."""
     said = clean(text)
     w = words_of(said)
-    opts = [clean(o) for o in options or [] if clean(o)]
+    opts = [clean(o) for o in options if clean(o)]
     if not w:
         return unclear(lang)
     for o in opts:  # he said an option's own label: that wins over yes / later ("Ano" on an Ano / Ne card)
@@ -137,7 +143,7 @@ def answer_card(text, options=(), lang='en'):
             else f"I'll answer {quote(said, lang)}. Send it?"}
 
 
-def confirm(text, lang='en'):
+def confirm(text: object, lang: str = 'en') -> Intent:
     """The read-back's answer: only a clear yes acts; anything else (no, silence, other words) does not."""
     w = words_of(text)
     toks = w.split()
@@ -146,19 +152,19 @@ def confirm(text, lang='en'):
             'say': None if yes else ('Dobře, nic neposílám.' if lang == 'cs' else 'OK, nothing sent.')}
 
 
-def unclear(lang, why=None):
+def unclear(lang: str, why: str | None = None) -> Intent:
     ask = 'Nerozuměl jsem, řekni to prosím znovu.' if lang == 'cs' else "I didn't catch that; say it again, please."
     return {'kind': 'unclear', 'say': f'{why} {ask}' if why else ask}
 
 
-def name_tokens(name):
+def name_tokens(name: object) -> list[str]:
     return words_of(name).split()
 
 
-def resolve(rest_words, sessions):
+def resolve(rest_words: str, sessions: Sequence[Session]) -> tuple[Session | None, int, list[Session]]:
     """The session whose name the words start with: (session, words used) or (None, candidates)."""
     toks = rest_words.split()
-    best_n, tied = 0, []
+    best_n, tied = 0, list[Session]()
     for s in sessions:
         nt = name_tokens(s.get('name'))
         n = 0
@@ -183,7 +189,7 @@ def resolve(rest_words, sessions):
     return tied[0], best_n, tied
 
 
-def same_word(said, name):
+def same_word(said: str, name: str) -> bool:
     """A spoken word is a name's word, Czech case endings allowed: "Beaconu" / "Lighthousovi" is Beacon / Lighthouse."""
     if said == name or len(name) < 3 or len(said) - len(name) > 3:
         return said == name
@@ -191,20 +197,20 @@ def same_word(said, name):
     return said.startswith(name) or (len(name) >= 4 and name[-1] in 'aeiouy' and said.startswith(name[:-1]))
 
 
-def steer(said, sessions, lang):
+def steer(said: str, sessions: Sequence[Session], lang: str) -> Intent | None:
     f = fold(said)
     m = re.match(rf'\s*{STEER_VERB}\b[\s,:]*(?:(?:to|the)\s+)?', f)
     if not m:
         return None
     rest = said[m.end():]
     rest_words = words_of(rest)
-    s, used, tied = resolve(rest_words, sessions or [])
+    s, used, tied = resolve(rest_words, sessions)
     if not s:
         if tied:
             names = ', '.join(clean(t.get('name')) for t in tied[:3])
             return unclear(lang, f'Myslíš {names}?' if lang == 'cs' else f'Do you mean {names}?')
-        return dict(unclear(lang, 'Takovou session nevidím.' if lang == 'cs' else "I don't see a session by that name."),
-                    miss=True)
+        return {**unclear(lang, 'Takovou session nevidím.' if lang == 'cs' else "I don't see a session by that name."),
+                'miss': True}
     # Cut the spoken name off the original text by the folded words' spans (fold keeps the length), then a separator.
     runs = list(WORD.finditer(fold(rest)))
     cut = runs[used - 1].end() if used <= len(runs) else len(rest)
@@ -221,7 +227,7 @@ def steer(said, sessions, lang):
             else f'To {name}: {quote(msg, lang)}. Send it?'}
 
 
-def lead(said, phrases):
+def lead(said: str, phrases: Iterable[str]) -> str | None:
     """The words after one of the opening phrases (longest first), or None."""
     f = fold(said)
     for p in sorted(phrases, key=len, reverse=True):
@@ -231,7 +237,7 @@ def lead(said, phrases):
     return None
 
 
-def command(text, sessions=(), lang='en'):
+def command(text: object, sessions: Sequence[Session] = (), lang: str = 'en') -> Intent:
     """A held-button turn with no card being read: steer, dictate, playtest or the evening handoff."""
     said = clean(text)
     if not words_of(said):
@@ -260,27 +266,39 @@ def command(text, sessions=(), lang='en'):
     return unclear(lang)
 
 
-def understand(body, feature_on=None):
+def as_dict(o: object) -> dict[str, Any]:
+    """A JSON object from a request body, typed."""
+    return cast(dict[str, Any], o) if isinstance(o, dict) else {}
+
+
+def label_of(o: object) -> object:
+    """A card option: its label, or the option itself when it is plain text."""
+    d = as_dict(o)
+    return d.get('label') if isinstance(o, dict) else o
+
+
+def understand(body: object, feature_on: Callable[[str], object] | None = None) -> Intent:
     """POST /api/talk/intent: {text, lang, expect: card|confirm|command, options, sessions: [{id, name}]}."""
+    req = as_dict(body)
     if not isinstance(body, dict):
         raise ValueError('expected a JSON object')
-    lang = lang_of(body.get('lang'))
-    expect = body.get('expect') or ('card' if body.get('options') is not None else 'command')
+    lang = lang_of(req.get('lang'))
+    expect = req.get('expect') or ('card' if req.get('options') is not None else 'command')
     if expect not in ('card', 'confirm', 'command'):
         raise ValueError('expect: card, confirm or command')
-    text = body.get('text')
+    text = req.get('text')
     if expect == 'confirm':
         return confirm(text, lang)
     if expect == 'card':
-        opts = body.get('options') or []
+        opts: object = req.get('options') or []
         if not isinstance(opts, list):
             raise ValueError('options: a list')
-        out = answer_card(text, [o.get('label') if isinstance(o, dict) else o for o in opts], lang)
+        out = answer_card(text, [label_of(o) for o in cast(list[object], opts)], lang)
     else:
-        sessions = body.get('sessions') or []
+        sessions: object = req.get('sessions') or []
         if not isinstance(sessions, list):
             raise ValueError('sessions: a list of {id, name}')
-        out = command(text, [s for s in sessions if isinstance(s, dict)], lang)
+        out = command(text, [d for d in map(as_dict, cast(list[object], sessions)) if d], lang)
     key = FEATURE.get(out['kind'])
     if key:
         out['feature'] = key
@@ -289,7 +307,7 @@ def understand(body, feature_on=None):
 
 
 # (does it match: f(exception class name, lower-case message), English, Czech), first match wins
-FAILURES = (
+FAILURES: tuple[tuple[Callable[[str, str], object], str, str], ...] = (
     (lambda name, msg: name == 'CapReached',
      "Today's voice minutes are used up; it works again tomorrow.",
      'Dnešní minuty hlasu jsou vyčerpané, zítra to zase půjde.'),
@@ -320,7 +338,7 @@ FAILURES = (
 )
 
 
-def plain_failure(exc, lang='en'):
+def plain_failure(exc: BaseException | None, lang: str = 'en') -> str:
     """One sentence the desk can say for a failed talk call: what broke, in words he can act on."""
     name, msg = type(exc).__name__, str(exc or '').lower()
     for match, en, cs in FAILURES:
