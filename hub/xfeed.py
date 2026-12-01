@@ -27,8 +27,12 @@ class XFeed:
         snap = cast(dict[str, Any], body) if isinstance(body, dict) else None
         if snap is None or not isinstance(snap.get('posts'), list):
             raise ValueError('expected {"posts": [...]}')
-        posts: list[Any] = snap['posts']
-        at = float(snap.get('at') or time.time())
+        posts: list[Any] = [p for p in cast(list[Any], snap['posts']) if isinstance(p, dict)]
+        try:
+            at = float(snap.get('at') or time.time())
+        except (TypeError, ValueError) as e:
+            raise ValueError('at must be a number') from e
+        snap = cast(dict[str, Any], {**snap, 'posts': posts})
         with self.store.connect() as con:
             con.execute('INSERT OR REPLACE INTO xfeed_snapshot(id, at, data) VALUES (1, ?, ?)',
                         (at, json.dumps({**snap, 'at': at})))

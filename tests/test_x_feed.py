@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault('BEACON_CONFIG', os.path.join(ROOT, 'config.example.json'))
@@ -103,6 +104,62 @@ class Step(unittest.TestCase):
         self.assertTrue(all(NOW - p['at'] <= xf.MAX_AGE_H * 3600 for p in state['posts']))
 
 
+class Recovery(unittest.TestCase):
+    def test_a_big_backlog_is_judged_in_chunks_and_capped(self):
+        sizes = []
+
+        def ask(prompt):
+            sizes.append(prompt.count('"who": '))
+            return keep_all('ai')(prompt)
+        rows = [row(i, hours_ago=i * 0.05) for i in range(1, 300)]
+        state = xf.step({}, rows, ALLOWED, NOW, ask)
+        self.assertTrue(all(n <= xf.CHUNK for n in sizes))
+        self.assertEqual(sum(sizes), xf.MAX_PENDING)
+        self.assertEqual(state['judge_fails'], 0)
+
+    def test_one_failing_chunk_does_not_block_the_others(self):
+        calls = []
+
+        def ask(prompt):
+            calls.append(prompt)
+            return None if len(calls) == 1 else keep_all('business')(prompt)
+        rows = [row(i, hours_ago=i * 0.05) for i in range(1, 61)]
+        state = xf.step({}, rows, ALLOWED, NOW, ask)
+        self.assertEqual(len(state['pending']), xf.CHUNK)
+        self.assertEqual(len(state['posts']), 60 - xf.CHUNK)
+        self.assertEqual(state['judge_fails'], 1)
+
+    def test_failing_runs_in_a_row_are_counted(self):
+        state = {}
+        for _ in range(3):
+            state = xf.step(state, [row(1)], ALLOWED, NOW, lambda prompt: None)
+        self.assertEqual(state['judge_fails'], 3)
+        state = xf.step(state, [], ALLOWED, NOW, keep_all('ai'))
+        self.assertEqual(state['judge_fails'], 0)
+
+    def test_odd_like_counts_and_long_text(self):
+        p = xf.post_of(row(1, likeCount='1.2K', text='x' * 5000), ALLOWED)
+        self.assertIsNotNone(p)
+        self.assertEqual(p['likes'], 0)
+        self.assertEqual(len(p['text']), xf.MAX_TEXT)
+
+
+class Credit(unittest.TestCase):
+    def fails(self, status, text):
+        with mock.patch.object(xf, 'request', side_effect=xf.HttpError(status, text)):
+            xf.run_actor(['q'], 't', 0.01)
+
+    def test_only_payment_errors_wait_for_credit(self):
+        with self.assertRaises(xf.NoCredit):
+            self.fails(402, '{}')
+        with self.assertRaises(xf.NoCredit):
+            self.fails(403, '{"error": {"type": "not-enough-usage-to-run-paid-actor", "message": "x"}}')
+        for status, text in [(429, '{"error": {"type": "rate-limit-exceeded"}}'), (400, 'maxItems exceeds'),
+                             (403, '{"error": {"type": "insufficient-permissions"}}')]:
+            with self.assertRaises(RuntimeError):
+                self.fails(status, text)
+
+
 class Hub(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -126,6 +183,12 @@ class Hub(unittest.TestCase):
     def test_rejects_a_body_without_posts(self):
         with self.assertRaises(ValueError):
             self.feed.save({'games': []})
+        with self.assertRaises(ValueError):
+            self.feed.save({'posts': [], 'at': [1]})
+
+    def test_drops_entries_that_are_not_posts(self):
+        self.assertEqual(self.feed.save({'posts': ['x', 3, {'id': '1', 'text': 'hi'}]})['posts'], 1)
+        self.assertEqual(self.feed.items()['count'], 1)
 
 
 if __name__ == '__main__':
