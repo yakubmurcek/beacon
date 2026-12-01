@@ -64,7 +64,8 @@ class TalkTest(unittest.TestCase):
         for title in ('New landing page for the shop (task 12)', 'Fix the login: a long story about tokens', 'Third'):
             t = self.tasks.create({'title': title, 'project': 'shop'})
             self.tasks.update(t['id'], {'status': 'done'})
-        old = self.qs.create({'question': 'Which logo for the shop, the round one or the square one?', 'options': ['Round', 'Square']})
+        old = self.qs.create({'question': 'Which logo for the shop, the round one or the square one?',
+                              'options': ['Round', 'Square']})
         self.qs.create({'question': 'Ship the update today?', 'options': ['Yes', 'No']})
         with self.store.connect() as con:  # the logo card is the older one
             con.execute('UPDATE questions SET created_at = created_at - 3600 WHERE id = ?', (old['id'],))
