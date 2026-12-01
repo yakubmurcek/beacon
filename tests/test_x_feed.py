@@ -70,6 +70,8 @@ class Rows(unittest.TestCase):
         self.assertTrue(p['photo'].endswith('v.jpg'))
         plain = xf.post_of(row(2), ALLOWED)
         self.assertEqual((plain['photo'], plain['video'], plain['verified']), (None, False, False))
+        self.assertEqual((plain['replies'], plain['views']), (None, None), 'unknown is not zero')
+        self.assertIsNone(xf.post_of(row(3, viewCount='lots'), ALLOWED)['views'])
 
     def test_mock_rows_retweets_and_strangers_are_skipped(self):
         self.assertIsNone(xf.post_of({**row(1), 'type': 'mock_tweet'}, ALLOWED))

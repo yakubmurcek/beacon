@@ -202,6 +202,16 @@ def likes(v: Any) -> int:
         return 0
 
 
+def count(v: Any) -> int | None:
+    """A reply, repost or view count, or None when the row does not say (the wall then shows no number)."""
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        return max(int(v), 0)
+    except (TypeError, ValueError):
+        return None
+
+
 def post_of(t: J, allowed: set[str]) -> J | None:
     """One actor row as the wall's post, or None (mock rows, retweets, accounts he did not pick, no date)."""
     if t.get('type') != 'tweet' or t.get('isRetweet'):
@@ -218,8 +228,8 @@ def post_of(t: J, allowed: set[str]) -> J | None:
             'text': text, 'name': str(a.get('name') or handle), 'handle': handle,
             'avatar': avatar.replace('_normal.', '_bigger.') if isinstance(avatar, str) else None,
             'photo': pic, 'video': video, 'verified': bool(a.get('isBlueVerified') or a.get('isVerified')),
-            'at': at, 'likes': likes(t.get('likeCount')), 'replies': likes(t.get('replyCount')),
-            'reposts': likes(t.get('retweetCount')), 'views': likes(t.get('viewCount'))}
+            'at': at, 'likes': likes(t.get('likeCount')), 'replies': count(t.get('replyCount')),
+            'reposts': count(t.get('retweetCount')), 'views': count(t.get('viewCount'))}
 
 
 # ---------------------------------------------------------------- judge
