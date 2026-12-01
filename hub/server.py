@@ -183,6 +183,7 @@ class Handler(BaseHTTPRequestHandler):
     names = None
     steamhits: 'SteamHits | None' = None
     xfeed: 'XFeed | None' = None
+    desk: 'Desk | None' = None  # set in main(); the button box's switches, hands queue and focus block
     logins: Logins  # set in main(); a test server without it answers its routes 404
     moves: Moves  # set in main(), like logins
     knowledge = None
@@ -289,8 +290,9 @@ class Handler(BaseHTTPRequestHandler):
             self.narrator.annotate(live)  # `now`: what a working agent does, in one plain sentence
         if self.machines:
             live['alarms'] = self.machines.health  # the home server's hub-watch checks the alarm path is alive
-        if getattr(self, 'desk', None) and self.desk.enabled('focus_block'):
-            live['focus'] = self.desk.focus()  # the wall's countdown ring: a focus block from the desk (task 2212)
+        desk = getattr(self, 'desk', None)
+        if desk and desk.enabled('focus_block'):
+            live['focus'] = desk.focus()  # the wall's countdown ring: a focus block from the desk (task 2212)
         return self.send_json(200, live)
 
     def get_outreach_logo(self, path, q):
@@ -1335,8 +1337,9 @@ def start_notify(live, loops=True):
         return 'webpush' if wp.ready() and wp.count() else 'telegram' if notify_mod.legacy_bin() else 'none'
     send = notify_mod.first_of(*([wp.send] if wp.ready() else []), notify_mod.telegram) if live else None
     Handler.notify = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
-    if getattr(Handler, 'desk', None):  # a focus block on the desk holds urgent pings for the digest (task 2212)
-        Handler.notify.quiet_until = Handler.desk.focus_until
+    desk = getattr(Handler, 'desk', None)
+    if desk:  # a focus block on the desk holds urgent pings for the digest (task 2212)
+        Handler.notify.quiet_until = desk.focus_until
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
         Handler.notify.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
     Handler.tasks.on_close = outreach_done(Handler.tasks, Handler.notify, Handler.tasks.on_close)
