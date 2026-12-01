@@ -23,7 +23,6 @@ Runs on the home server as the x-feed timer (every 3 hours; the timer sets how o
 
   x_feed.py                       fetch, judge, POST
   x_feed.py --dry                 the same, but print instead of POSTing (still fetches and judges)
-  x_feed.py --from-file F.json    judge and POST an Apify dataset saved earlier instead of fetching
 """
 import datetime
 import http.client
@@ -301,12 +300,7 @@ def main(argv: list[str]) -> None:
         state['month'], state['spent_usd'] = month, 0.0
     status = 'ok'
     rows: list[J] = []
-    if '--from-file' in argv:
-        if argv.index('--from-file') + 1 >= len(argv):
-            sys.exit('--from-file needs a file')
-        with open(argv[argv.index('--from-file') + 1], encoding='utf-8') as f:
-            rows = objs(json.load(f))
-    elif not handles:
+    if not handles:
         status = 'no accounts set'
     else:
         qs = queries(handles)

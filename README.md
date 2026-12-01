@@ -896,7 +896,7 @@ The wall rotates on-niche X posts from the accounts the owner picked (settings `
   the posts for the next run.
 - Keep the newest 40 kept posts of the last 48 hours and POST them to `/api/xfeed` (`hub/xfeed.py`, TASKS_TOKEN).
   GET `/api/xfeed`: `{at, status, posts: [{id, url, text, name, handle, avatar, photo, at, likes, topic}], error,
-  spent_usd, cap_usd}`. `--dry` prints instead of posting; `--from-file F` judges a saved Apify dataset.
+  spent_usd, cap_usd}`. `--dry` prints instead of posting.
 
 ## Outdated copies: every machine's checkouts, files and tools (task 1886)
 
