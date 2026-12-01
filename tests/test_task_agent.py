@@ -2398,9 +2398,8 @@ class AutoMergeTest(unittest.TestCase):
         own = ['client/tasks', 'client/tasks-jail', 'client/task-agent', 'client/agentrun.py', 'hub/logins.py',
                'hub/apps.py', 'hub/tasks.py', 'scripts/sqlite_ddl.py', '.agent/automerge.json',
                'scripts/layout_check.py', 'scripts/layout_check.mjs', 'ts/packages/db/src/sqlite-ddl.ts']
-        for path in configs + own:
-            if os.path.isdir(os.path.join(ROOT, path)):
-                path += '/any.yml'
+        for listed_path in configs + own:
+            path = listed_path + ('/any.yml' if os.path.isdir(os.path.join(ROOT, listed_path)) else '')
             got = self.agent.files_problem([self.file(path, patch='+x = 1')], rules)
             self.assertIn(f'touches {path}', got, path)
         self.assertEqual(self.agent.files_problem([self.file('web/tasks.js', patch='+x = 1')], rules), '')

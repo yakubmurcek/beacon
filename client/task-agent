@@ -2698,6 +2698,13 @@ def merge_round(rules, env, path, log, today):
         step('auto-merge task', merged_bookkeeping, pr, task, rules)
 
 
+def merge_and_sync():
+    if not stopped():  # the kill switch stops merges too; the PR check below still runs
+        step('auto-merge', automerge)
+    sync_prs(force=True)
+    return 0
+
+
 def automerge_dry(rules_file=None):
     """Read-only: every open PR of each repo with rules and why it would be held (or 'eligible'). No review, no
     update-branch, no merge. `rules_file` stands in for its repo's GitHub copy (a rules change not on main yet)."""
@@ -2965,12 +2972,8 @@ def main(argv=None):
         print('Agent zase běží.' if was else 'Agent už běží.')
         return 0
     if argv[:1] == ['sync-prs']:  # its own timer (task-pr-sync): runs whatever mode the agent is in (task 1828)
-        if not stopped():  # the kill switch stops merges too; the PR check below still runs
-            step('auto-merge', automerge)
-        sync_prs(force=True)
-        return 0
-    if argv[:1] == ['automerge-dry']:  # read-only: which open PRs would merge alone, and why the rest stay his
-        return automerge_dry(argv[1] if len(argv) > 1 else None)
+        # `sync-prs --dry-run [rules.json]`: read-only, which open PRs would merge alone and why the rest stay his
+        return automerge_dry(*argv[2:3]) if argv[1:2] == ['--dry-run'] else merge_and_sync()
     if argv[:1] == ['scorecard']:
         return show_scorecard(argv[1:])
     if argv[:1] == ['reply']:
