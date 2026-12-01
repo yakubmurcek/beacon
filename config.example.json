@@ -217,5 +217,11 @@
     "_about": "Playtest numbers for Labs (hub/playtests.py): the game server answers GET stats_url?days=N with counts only; the token is the PLAYTESTS_TOKEN env secret. Empty = no playtest cards.",
     "stats_url": "",
     "goal_players": 10
+  },
+  "xfeed": {
+    "_about": "The TV wall's X feed (scripts/x_feed.py, task 2193): the newest posts of these accounts, fetched through Apify (APIFY_TOKEN secret) every every_hours, kept when a Haiku pass calls them on-niche. monthly_usd_cap stops fetching for the rest of the calendar month. Empty handles = the job does nothing.",
+    "handles": ["example_builder", "example_model_lab", "example_saas_founder"],
+    "every_hours": 3,
+    "monthly_usd_cap": 2.5
   }
 }
