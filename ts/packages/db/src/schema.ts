@@ -307,6 +307,23 @@ export const xfeedSnapshot = pgTable(
   (t) => [check("xfeed_snapshot_id_check", sql`${t.id} = 1`)],
 );
 
+export const deskFeatures = pgTable("desk_features", {
+  key: text("key").primaryKey(),
+  enabled: integer("enabled").notNull(),
+  updatedAt: doublePrecision("updated_at").notNull(),
+});
+
+export const deskFocus = pgTable(
+  "desk_focus",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey(),
+    startedAt: doublePrecision("started_at").notNull(),
+    until: doublePrecision("until").notNull(),
+    project: text("project"),
+  },
+  (t) => [check("desk_focus_id_check", sql`${t.id} = 1`)],
+);
+
 export const rankDays = pgTable(
   "rank_days",
   {
@@ -509,6 +526,8 @@ export const tables = [
   namesSnapshot,
   steamhitsSnapshot,
   xfeedSnapshot,
+  deskFeatures,
+  deskFocus,
   rankDays,
   rankReleases,
   rankMeta,

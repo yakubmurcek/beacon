@@ -207,7 +207,7 @@ describe("the command line", () => {
     const fixture = fixtureDb(file("cli.db"));
     const copied = await run(["copy", "--sqlite", fixture], pg);
     expect(copied).toMatchObject({ code: 0, err: [], urls: ["postgresql:///x"] });
-    expect(copied.out[0]).toMatch(/^copy: 36 tables, \d+ rows in 1\.50 s$/);
+    expect(copied.out[0]).toMatch(/^copy: 38 tables, \d+ rows in 1\.50 s$/);
     expect(copied.out[1]).toBe("verify: row counts, checksums and sequences match (1.50 s)");
     const back = file("cli-back.db");
     const reversed = await run(["reverse", "--sqlite", back, "--database", "postgresql:///y"], pg);

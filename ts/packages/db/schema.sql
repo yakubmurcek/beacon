@@ -749,6 +749,30 @@ CREATE TABLE public.tasks (
 
 
 --
+-- Name: desk_features; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.desk_features (
+    key text NOT NULL,
+    enabled integer NOT NULL,
+    updated_at double precision NOT NULL
+);
+
+
+--
+-- Name: desk_focus; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.desk_focus (
+    id bigint NOT NULL,
+    started_at double precision NOT NULL,
+    until double precision NOT NULL,
+    project text,
+    CONSTRAINT desk_focus_id_check CHECK ((id = 1))
+);
+
+
+--
 -- Name: xfeed_snapshot; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1060,6 +1084,22 @@ ALTER TABLE ONLY public.tasks
 
 ALTER TABLE ONLY public.tasks
     ADD CONSTRAINT tasks_source_unique UNIQUE (source);
+
+
+--
+-- Name: desk_features desk_features_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.desk_features
+    ADD CONSTRAINT desk_features_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: desk_focus desk_focus_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.desk_focus
+    ADD CONSTRAINT desk_focus_pkey PRIMARY KEY (id);
 
 
 --
