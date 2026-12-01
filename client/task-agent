@@ -1949,7 +1949,8 @@ def no_done_test(task, full):
     """Not a player bug and no Done-test (filed before every task had one): no bug question, no card. It goes back to
     his list quietly; whoever works it next writes its Done-test first (the tasks skill template)."""
     tid = task['id']
-    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [t for t in full['tags'] if t not in (TAG, 'needs-spec')]})
+    tags = [t for t in full['tags'] if t not in (TAG, 'needs-spec')]
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
     note(tid, 'Not started: this is no player bug report and has no ## Done-test, so the game agent cannot tell when '
               'it is done. Back on the list, no card: whoever picks it up writes the Done-test first.')
     return 0

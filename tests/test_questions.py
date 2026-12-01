@@ -1253,19 +1253,22 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         self.assertIn('yearly is 2 months free', q['context'])
 
     def test_a_one_line_task_note_takes_the_reasons_noted_just_before(self):
-        _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)
-        self.call(f"/api/tasks/{t['id']}/comments", {'text': 'Old reasons from another run', 'author': 'Claude Code aaaa1111'}, self.AGENT)
-        self.call(f"/api/tasks/{t['id']}/comments", {'text': '- 💰 yearly is 2 months free', 'author': 'Claude Code bbbb2222'}, self.AGENT)
-        self.call(f"/api/tasks/{t['id']}/comments", {'text': '⏳ Needs you: Monthly or yearly?', 'author': 'Claude Code bbbb2222'}, self.AGENT)
-        q = self.call('/api/questions?status=open')[1]['questions'][0]
+        body = '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'
+        _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': body}, self.AGENT)
+
+        def say(text, who):
+            self.call(f"/api/tasks/{t['id']}/comments", {'text': text, 'author': f'Claude Code {who}'}, self.AGENT)
+            return self.call('/api/questions?status=open')[1]['questions']
+
+        say('Old reasons from another run', 'aaaa1111')
+        say('- 💰 yearly is 2 months free', 'bbbb2222')
+        q = say('⏳ Needs you: Monthly or yearly?', 'bbbb2222')[0]
         self.assertEqual(q['question'], 'Monthly or yearly?')
         self.assertIn('yearly is 2 months free', q['context'])
         self.assertNotIn('Old reasons', q['context'])
         self.assertFalse(any(w.startswith('no context') for w in q['lint']), q['lint'])
-        # Another author's note just before is not this asker's reasons.
-        self.call(f"/api/tasks/{t['id']}/comments", {'text': 'Someone else', 'author': 'Claude Code cccc3333'}, self.AGENT)
-        self.call(f"/api/tasks/{t['id']}/comments", {'text': '⏳ Needs you: Still monthly?', 'author': 'Claude Code bbbb2222'}, self.AGENT)
-        q = self.call('/api/questions?status=open')[1]['questions'][0]
+        say('Someone else', 'cccc3333')  # another author's note just before is not this asker's reasons
+        q = say('⏳ Needs you: Still monthly?', 'bbbb2222')[0]
         self.assertEqual(q['question'], 'Still monthly?')
         self.assertNotIn('Someone else', q['context'])
 
