@@ -1,10 +1,11 @@
 import os
-os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "hub"))
-from playtests import Playtests  # noqa: E402
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
+sys.path.insert(0, os.path.join(ROOT, 'hub'))
+from playtests import Playtests  # noqa: E402 - after the path and settings above
 
 STATS = {
     'ok': True, 'days': 30, 'runs': 3, 'finished': 1, 'finish_rate': 33, 'crashed': 1, 'unfinished': 1, 'testers': 2,

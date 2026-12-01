@@ -15,7 +15,8 @@ import os
 import threading
 import time
 import urllib.request
-from typing import Any, Callable, cast
+from collections.abc import Callable
+from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from settings import TIMEZONE
@@ -27,8 +28,11 @@ GOAL = 10  # default: how many strangers must play before anything new is built
 
 
 def fetch_http(url: str, token: str) -> dict[str, Any]:
-    req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}', 'User-Agent': 'beacon-hub'})
-    with urllib.request.urlopen(req, timeout=8) as r:
+    if not url.startswith(('https://', 'http://')):
+        raise ValueError('playtests.stats_url must be http(s)')
+    headers = {'Authorization': f'Bearer {token}', 'User-Agent': 'beacon-hub'}
+    req = urllib.request.Request(url, headers=headers)  # noqa: S310 - scheme checked above
+    with urllib.request.urlopen(req, timeout=8) as r:  # noqa: S310 - scheme checked above
         return cast(dict[str, Any], json.loads(r.read()))
 
 
@@ -127,7 +131,7 @@ class Playtests:
     def when(self, at: str) -> str:
         """The server's UTC minute as the hub's own clock: "1.12. 12:34"."""
         try:
-            t = datetime.datetime.fromisoformat(at).replace(tzinfo=datetime.timezone.utc).astimezone(ZoneInfo(self.tz))
+            t = datetime.datetime.fromisoformat(at).replace(tzinfo=datetime.UTC).astimezone(ZoneInfo(self.tz))
         except (ValueError, KeyError, ZoneInfoNotFoundError):
             return at.replace('T', ' ') + ' UTC'
         return f'{t.day}.{t.month}. {t:%H:%M}'

@@ -334,7 +334,8 @@ class Labs:
                            'N is further in). A goal many stop at is where the game loses people',
                            lambda s, d: s.playtests.breakdown('stops', 'runs')),
         'playtest_stuck': ('where players stand still: count of 15-second stretches without moving, per goal. Many at '
-                           'one goal = players are lost or confused there', lambda s, d: s.playtests.breakdown('stuck', 'stretches')),
+                           'one goal = players are lost or confused there',
+                           lambda s, d: s.playtests.breakdown('stuck', 'stretches')),
         'playtest_blocked': ('what the game refused when players tried it (a machine said no, and why), most common first',
                              lambda s, d: s.playtests.breakdown('blocked', 'times')),
         'playtest_feedback': ('what players answered on the end screen: how it felt ("Felt: …") and what they want '
