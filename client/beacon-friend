@@ -284,6 +284,9 @@ def send(verbose: bool) -> int:
     if not config.get('url'):
         print('beacon-friend: not installed (no config)', file=sys.stderr)
         return 1
+    if not config.get('machine'):  # installed before ids existed: give this computer one now
+        config['machine'] = secrets.token_hex(6)
+        save(CONFIG, config)
     lock = HOME / 'send.lock'
     try:  # cron can start the next minute's run while a slow first run still reads history
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -357,12 +360,20 @@ def shell_for(command: str) -> List[str]:
     return [bash, '-c', command] if bash else ['/bin/sh', '-c', command]
 
 
+def empty_json(path: Path) -> bool:
+    """True for a file that holds just {} (load() can't tell that from broken JSON)."""
+    try:
+        return json.loads(path.read_text(encoding='utf-8-sig')) == {}
+    except (OSError, ValueError):
+        return False
+
+
 def wrap_statusline(config: JSON) -> str:
     """Point Claude Code's status line at us, keeping the old one. Returns what was done."""
     if not SETTINGS.parent.exists():
         return 'no Claude Code settings here: Claude limits skipped'
     settings = load(SETTINGS) if SETTINGS.exists() else {}
-    if SETTINGS.exists() and not settings and SETTINGS.read_text(encoding='utf-8', errors='replace').strip() != '{}':
+    if SETTINGS.exists() and not settings and not empty_json(SETTINGS):
         return f'{SETTINGS} is not valid JSON: Claude limits skipped'
     current = cast(JSON, settings.get('statusLine') or {})
     old = current.get('command') if current.get('type') == 'command' else None
@@ -430,8 +441,11 @@ def schedule() -> str:
         # a run at 10 min); if PowerShell refuses, the task still runs whenever the laptop is plugged in.
         ps = ('$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries '
               '-ExecutionTimeLimit (New-TimeSpan -Minutes 10); Set-ScheduledTask -TaskName BeaconFriend -Settings $s')
-        on_battery = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ps],
-                                    capture_output=True).returncode == 0
+        try:
+            on_battery = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ps],
+                                        capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            on_battery = False
         return 'Windows scheduled task BeaconFriend (every minute' + (', on battery too)' if on_battery else ')')
     if shutil.which('systemctl') and subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True).returncode == 0:
         unit_dir = Path.home() / '.config' / 'systemd' / 'user'

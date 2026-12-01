@@ -170,6 +170,18 @@ class EndToEnd(unittest.TestCase):
         self.run_cli('uninstall')
         self.assertEqual(json.loads(self.settings.read_text())['statusLine']['command'], 'echo MINE')
 
+    def test_empty_settings_and_an_install_from_before_machine_ids(self):
+        self.settings.write_text('\ufeff{ \n}')   # empty JSON with a BOM is still valid settings
+        self.run_cli('install', '--url', self.url, '--token', 'tok', '--no-schedule')
+        self.assertIn('beacon-friend', json.loads(self.settings.read_text())['statusLine']['command'])
+        config = Path(self.env['BEACON_FRIEND_HOME'], 'config.json')
+        old = json.loads(config.read_text())
+        del old['machine']   # an install from before ids existed
+        config.write_text(json.dumps(old))
+        self.assertEqual(self.run_cli('send').returncode, 0)
+        self.assertRegex(Sink.got[-1][1]['machine'], r'^[0-9a-f]{12}$')
+        self.assertEqual(json.loads(config.read_text())['machine'], Sink.got[-1][1]['machine'])   # kept from now on
+
     def test_uninstall_without_config_restores_from_the_backup(self):
         self.run_cli('install', '--url', self.url, '--token', 'tok', '--no-schedule')
         import shutil
