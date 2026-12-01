@@ -1,7 +1,7 @@
 // Machines: every tailnet box, how it reaches the hub, its health and its background jobs.
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
-import { $, api, DAY, emptyState, h, showError, snap } from './shared.js';
+import { $, api, DAY, date, dayName, emptyState, h, showError, snap } from './shared.js';
 import { mountMoves } from './moves.js';
 import { detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
 
@@ -515,7 +515,7 @@ let autoLogin = null;  // the box a notice's link (#/login/<box>) already starte
 function daysLeft(ts) {
   const d = Math.floor((ts - now()) / DAY);
   if (d >= 3) return `${d} days left`;
-  return `ends ${new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  return `ends ${date(ts, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
 }
 
 function loginText(b) {
@@ -668,7 +668,7 @@ function deskView() {
       week.length ? h('div', { class: 'desk-week', 'aria-label': 'Desk answers per day' }, week.map((d) =>
         h('div', { class: 'desk-day' }, h('span', { class: 'desk-n' }, String(d.n)),
           h('span', { class: 'desk-bar', style: `height:${Math.round((d.n / top) * 100)}%` }),
-          h('span', { class: 'muted' }, new Date(`${d.date}T12:00`).toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short' }))))) : null),
+          h('span', { class: 'muted' }, dayName(d.date))))) : null),
     h('section', { class: 'panel' },
       h('div', { class: 'panel-head' }, h('h2', {}, `🧾 Waiting on your hands · ${items.length}`)),
       items.length ? h('ul', { class: 'desk-list' }, items.slice(0, 8).map(queueRow))

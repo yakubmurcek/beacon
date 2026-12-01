@@ -1,7 +1,7 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
 // Views by hash: #/now (home), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, DAY, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, closeMenu, DAY, dayLong, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
@@ -33,7 +33,7 @@ function dueLabel(due) {
   if (day < today) word = `overdue · ${day.slice(5).replace('-', '/')}`;
   else if (day === today) word = 'today';
   else if (day === pragueToday(1)) word = 'tomorrow';
-  else word = new Date(day + 'T12:00').toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  else word = dayLong(day);
   return { text: time ? `${word} ${time}` : word, overdue: day < today, today: day === today };
 }
 

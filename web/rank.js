@@ -1,14 +1,14 @@
 // AI Rank (http://beacon/rank): the badge, how it moved in 30 days, the live numbers behind it, what went out.
 // Data: GET /api/rank (hub/rank.py), fed hourly by the ai-rank collector. Refreshes every 5 minutes.
 // TIERS, color() and emblem() come from rank-badge.js.
-import { $, ago, api, esc, pragueToday, showError, snap } from './shared.js';
+import { $, ago, api, dayMonth, dayShort, esc, pragueToday, showError, snap } from './shared.js';
 import { pname } from './names.js';
-import { color, dayLabel, emblem, fmtN, fmtV, TI, TIERS } from './rank-badge.js';
+import { color, emblem, fmtN, fmtV, TI, TIERS } from './rank-badge.js';
 
 function hero(d) {
   const n = d.now, up = n.change.score;
   const move = up === 0 ? 'Same as 30 days ago' : `${up > 0 ? '▲ Up' : '▼ Down'} from ${esc(n.change.from)} 30 days ago`;
-  const warn = n.warning ? `<p class="warn">⚠️ Drops a tier on <b>${dayLabel(n.warning.drop)}</b> if nothing new comes in (${n.warning.last ? `last ${esc(n.warning.what)} on ${dayLabel(n.warning.last)}` : `no ${esc(n.warning.what)} in 30 days`}).</p>` : '';
+  const warn = n.warning ? `<p class="warn">⚠️ Drops a tier on <b>${dayMonth(n.warning.drop)}</b> if nothing new comes in (${n.warning.last ? `last ${esc(n.warning.what)} on ${dayMonth(n.warning.last)}` : `no ${esc(n.warning.what)} in 30 days`}).</p>` : '';
   return `<section class="hero" style="--c:${color(n.tier)}">
     ${emblem(n.tier, 132)}
     <div class="hero-main">
@@ -38,7 +38,7 @@ function chart(hist, width) {
   let path = '';
   hist.forEach((h, i) => { path += `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(h.score).toFixed(1)}`; });
   const dots = hist.map((h, i) => `<circle cx="${x(i)}" cy="${y(h.score)}" r="${i === hist.length - 1 ? 6 : 3.2}" fill="${color(h.tier)}" stroke="var(--text)" stroke-width="1.5"/>`).join('');
-  const ticks = [0, 7, 14, 21, 30].filter((i) => i < hist.length).map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === hist.length - 1 ? 'end' : 'middle'}" class="tick">${i === hist.length - 1 ? 'today' : dayLabel(hist[i].day)}</text>`).join('');
+  const ticks = [0, 7, 14, 21, 30].filter((i) => i < hist.length).map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === hist.length - 1 ? 'end' : 'middle'}" class="tick">${i === hist.length - 1 ? 'today' : dayShort(hist[i].day)}</text>`).join('');
   const hits = hist.map((h, i) => `<rect class="hit" data-i="${i}" x="${x(i) - (W - L - R) / hist.length / 2}" y="${T}" width="${(W - L - R) / hist.length}" height="${H - T - B}" fill="transparent"/>`).join('');
   return `<section class="panel chart-panel">
     <div class="row"><h2>Last 30 days</h2>
@@ -62,7 +62,7 @@ function signals(list) {
     const delta = s.last7 - s.prev7;
     const dir = delta > 0 ? 'up' : delta < 0 ? 'down' : '';
     // Roblox and Apple report a day or two late: their week is the last 7 days they reported
-    const wk = s.behind ? `in the 7 days to ${dayLabel(pragueToday(-s.behind))}` : 'this week';
+    const wk = s.behind ? `in the 7 days to ${dayMonth(pragueToday(-s.behind))}` : 'this week';
     const week = s.unit === 'avg' ? `${fmtN(s.last7 / 7)}/day ${wk}, ${fmtN(s.prev7 / 7)} the week before`
       : `${fmtV(s, s.last7)} ${wk}, ${fmtV(s, s.prev7)} the week before`;
     return `<article class="sig ${s.ok ? '' : 'off'}" title="${esc(s.how)}">
@@ -91,7 +91,7 @@ const SITE_NAMES = window.BEACON.site_names;  // settings `site_names`
 function shipped(rel, rb) {
   const name = (r) => (r.kind === 'web' ? `${SITE_NAMES[r.what] || pname(r.what)} live on the web` : r.what);
   const icon = { web: '🌐', appstore: '📱', roblox: '🎮' };
-  const row = (r) => `<li><span class="d">${dayLabel(r.day)}</span><span class="i">${icon[r.kind] || '•'}</span><span>${esc(name(r))}</span></li>`;
+  const row = (r) => `<li><span class="d">${dayMonth(r.day)}</span><span class="i">${icon[r.kind] || '•'}</span><span>${esc(name(r))}</span></li>`;
   const now = rb ? `<p class="note">🎮 ${esc(rb.name || window.BEACON.game)} right now: <b>${fmtN(rb.playing || 0)}</b> playing, ${fmtN(rb.visits || 0)} visits all time.</p>` : '';
   return `<section class="panel">
     <div class="row"><h2>What went out</h2><span class="legend"><span>🌐 web</span><span>📱 App Store</span><span>🎮 Roblox</span></span></div>
@@ -117,7 +117,7 @@ function wireTip(hist) {
     const t = e.target.closest('.hit');
     if (!t) { tip.hidden = true; return; }
     const h = hist[+t.dataset.i];
-    tip.innerHTML = `<b>${dayLabel(h.day)}</b> ${esc(h.label)} · ${h.lp} LP`;
+    tip.innerHTML = `<b>${dayMonth(h.day)}</b> ${esc(h.label)} · ${h.lp} LP`;
     tip.hidden = false;
     const box = svg.getBoundingClientRect(), r = t.getBoundingClientRect();
     tip.style.left = `${Math.min(Math.max(r.left - box.left + r.width / 2, 60), box.width - 60)}px`;
