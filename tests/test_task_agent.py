@@ -2289,6 +2289,30 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('weakens', problem(f('e2e/a.spec.ts', 1, 1, patch="-  test('x', () => {\n+  test.skip('x', () => {")))
         self.assertEqual(problem(f('lib/a.test.ts', 9, 1)), '')
 
+    def test_plain_word_titles_and_added_lines_that_keep_it_his(self):
+        rules = dict(self.RULES, types=['*'], deny_patch=['ALTER TABLE', 'DROP TABLE'])
+        self.assertEqual(self.agent.below_line(self.pr(1, 'Tasks page: one agent list'), rules), '')
+        self.assertIn('kind', self.agent.below_line(self.pr(1, 'fix!: breaking'), rules))
+        self.assertIn('own', self.agent.below_line(self.pr(1, 'Plain', author={'login': 'stranger'}), rules))
+        f = self.file
+        self.assertIn('ALTER TABLE', self.agent.files_problem([f('hub/x.py', patch='+  con.execute("ALTER TABLE q ADD c")')], rules))
+        self.assertEqual(self.agent.files_problem([f('hub/x.py', patch='-  con.execute("DROP TABLE q")')], rules), '')
+
+    def test_the_repo_names_its_own_rollback(self):
+        rules = dict(self.RULES, rollback='Rollback: git revert, the deploy timer ships it.')
+        with open(os.path.join(self.agent.PROJECTS, 'app', '.agent', 'automerge.json'), 'w') as fh:
+            json.dump(rules, fh)
+        said = []
+        real = self.agent.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:3] == [self.agent.GH, 'pr', 'comment']:
+                said.append(cmd[-1 if '--body' not in cmd else cmd.index('--body') + 1])
+            return real(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.assertEqual(said, ['Rollback: git revert, the deploy timer ships it.'])
+
     def test_merges_oldest_first_up_to_the_day_cap(self):
         self.prs = [self.pr(3, 'fix: c'), self.pr(1, 'fix: a'), self.pr(2, 'feat: b'), self.pr(4, 'fix: d')]
         self.agent.automerge()

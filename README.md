@@ -610,6 +610,11 @@ Loose ends, every run, quietly (a task note, no Telegram):
   review passes (once per head); merged with `--match-head-commit`, a rollback comment first. Weekdays in `hours` only,
   at most `per_day`; a later `Revert "<title>` on the base stops it for good and alarms once; the kill switch stops it.
   The rules file itself sits under a denied path, so changing it always needs his merge.
+  `"types": ["*"]` takes any title but a breaking `!` (Beacon's PR titles are plain words); `deny_patch` holds back
+  a PR whose added lines match (schema changes, data deletes, keys); `rollback` is the repo's own undo line.
+  Beacon's own `.agent/automerge.json` (2026-12-01, task 2213): its autonomy line says it lands alone, but the
+  unattended runs stop at a PR, so 27 finished PRs sat open; auth, keys, the checks, the merge machinery and the
+  database shape stay for a session or him.
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
   holds `progress.md`, one line per run (date, task, how it ended, its phone line), and `lessons.md`, the runs' own
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the

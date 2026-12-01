@@ -2373,7 +2373,10 @@ def below_line(pr, rules):
     a draft, its base (only the production branch, which carries the required checks), its author (only the
     agents' login, never a fork: the repo may be public)."""
     kind = TITLE.match(pr.get('title') or '')
-    if not kind or kind.group(1) not in rules.get('types', []) or kind.group(3):
+    if '*' in rules.get('types', []):  # a repo whose titles are plain words (Beacon): any kind but a breaking `!`
+        if kind and kind.group(3):
+            return f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"
+    elif not kind or kind.group(1) not in rules.get('types', []) or kind.group(3):
         return f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"
     if pr.get('isDraft'):
         return 'a draft'
@@ -2395,7 +2398,16 @@ def files_problem(files, rules):
             or len(files) > rules.get('max_files', 30):
         return 'too big to merge on its own'
     weak = weakens_tests(files)
-    return f'it weakens {weak[0]}' if weak else ''
+    if weak:
+        return f'it weakens {weak[0]}'
+    # Added lines that keep it his whatever the file (`deny_patch`): a schema change, a data delete, a secret.
+    for pat in rules.get('deny_patch', []):
+        rx = re.compile(pat, re.I)
+        for f in files:
+            hit = next((x for x in (f.get('patch') or '').splitlines() if x.startswith('+') and rx.search(x)), None)
+            if hit:
+                return f"it adds {hit[1:].strip()[:60]!r} in {f['filename']}"
+    return ''
 
 
 def pr_files(pr, rules, env):
@@ -2465,7 +2477,7 @@ def automerge_one(pr, rules, env, tried):
         return False
     if stopped():
         return False  # the kill switch came while it reviewed
-    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
+    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
@@ -2474,11 +2486,11 @@ def automerge_one(pr, rules, env, tried):
     return task or {}
 
 
-def merged_bookkeeping(pr, task):
+def merged_bookkeeping(pr, task, rules=None):
     """The merged PR's task: a note with the rollback, then done. A hub blip here never loses the merge's record."""
     if task:
         note(task['id'], f"✅ Merged {pr['url']} by itself: below the autonomy line, every check green on current main, "
-                         'an independent review passed. ' + ROLLBACK)
+                         'an independent review passed. ' + ((rules or {}).get('rollback') or ROLLBACK))
         cli.call(f"/api/tasks/{task['id']}", {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
 
 
@@ -2545,7 +2557,7 @@ def merge_round(rules, env, path, log, today):
         log.setdefault('_titles', {})[pr['title']] = NOW()
         save_log(path, log)  # before anything else can fail: the day cap and the breaker need it
         print(f"task-agent: auto-merged {pr['url']}", file=sys.stderr)
-        step('auto-merge task', merged_bookkeeping, pr, task)
+        step('auto-merge task', merged_bookkeeping, pr, task, rules)
 
 
 def save_log(path, log):
