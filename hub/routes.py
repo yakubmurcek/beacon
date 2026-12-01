@@ -69,7 +69,7 @@ def locate(app: str, hosts: list[Host], now: float, own: str | None = None) -> R
             ports = [p for p in as_list(u.get('ports' if here else 'tailnet')) if isinstance(p, int)]
             if not ports:
                 continue  # it runs there, but nothing outside that box can reach it
-            port = s['port'] if s.get('port') in ports else ports[0]
+            port = s['port'] if s.get('port') in ports else ports[0]  # several ports: settings `port` picks one
             route: Route = {'app': app, 'unit': unit, 'machine': machine, 'seen_at': seen_at,
                             'url': f"http://{'127.0.0.1' if here else machine}:{port}",
                             'fresh': now - (seen_at or 0) <= FRESH_SEC, 'via': 'report'}

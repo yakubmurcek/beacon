@@ -566,11 +566,15 @@ def node_serve(d):
     """{tailnet port: local port} that `tailscale serve` publishes on this machine's own name (http://<box>:port),
     as opposed to a Tailscale Service (svc:name). Only proxies to this box's loopback count."""
     out = {}
+    tcp = (d or {}).get('TCP') or {}
     for hostport, web in ((d or {}).get('Web') or {}).items():
+        port = hostport.rsplit(':', 1)[-1]
+        if not (tcp.get(port) or {}).get('HTTP'):
+            continue  # an https port (443, --https): the hub calls http://<box>:port, which would not answer
         for h in (web.get('Handlers') or {}).values():
             m = PROXY.match(h.get('Proxy') or '')
             if m:
-                out[hostport.rsplit(':', 1)[-1]] = m.group(1)
+                out[port] = m.group(1)
     return out
 
 
@@ -608,13 +612,13 @@ def busy_ports():
     return out
 
 
-def sockets():
+def sockets(strict=False):
     """[(port, address, systemd unit or None, process name)] for every local TCP listener (Linux), tailscaled's own
-    node ports left out (they are the serve proxies, not the app)."""
+    node ports left out (they are the serve proxies, not the app). strict: raise when `ss` fails."""
     if WIN or MAC:
         return []
     out, units = [], {}
-    for line in run(['ss', '-ltnpH'], timeout=5).splitlines():
+    for line in run(['ss', '-ltnpH'], timeout=5, strict=strict).splitlines():
         f = line.split()
         m = re.search(r'users:\(\("([^"]+)",pid=(\d+)', line)
         if len(f) < 4 or not m or m.group(1) == 'tailscaled':  # tailscaled also listens on node ports
@@ -669,11 +673,16 @@ def served_units(socks, node):
 
 
 def listen(cache, now):
-    """served_units, refreshed every SERVE_EVERY; None where it can't be told (Windows, macOS)."""
-    if WIN or MAC:
+    """served_units, refreshed every SERVE_EVERY; None where it can't be told: Windows, macOS, or not root (`ss`
+    hides other users' processes, so their units would look stopped). A failed `ss` keeps the last good list."""
+    if WIN or MAC or os.geteuid() != 0:
         return None
     if not 0 <= now - cache.get('listen_at', 0) < SERVE_EVERY:
-        cache['listen'], cache['listen_at'] = served_units(sockets(), node_serve(serve_status())), now
+        try:
+            cache['listen'] = served_units(sockets(strict=True), node_serve(serve_status()))
+        except (OSError, subprocess.SubprocessError):
+            return cache.get('listen')  # retried on the next run, the hub keeps routing by the last good one
+        cache['listen_at'] = now
     return cache.get('listen')
 
 

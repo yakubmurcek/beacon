@@ -68,6 +68,7 @@ HUNG_SEC = 6 * 3600       # a timer's run going this long is hung
 STALE_SCAN_SEC = 1800     # an online machine whose job scan has not changed this long: the scan is broken
 GONE_KEEP_SEC = 7 * 86400  # a job that vanished is shown (and alarmed once) for a week
 GONE_GRACE_SEC = 900      # a vanished job waits this long before an alarm: a move shows up on its new box first
+MOVE_WINDOW_SEC = 86400   # a job counts as moved only if it first showed up elsewhere this close to vanishing here
 EVERY_SEC = 86400         # one Telegram line per problem per day
 JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6, 'moved': 7}
 STATE_ORDER = {'bad': 0, 'warn': 1, 'ok': 2, 'asleep': 3, 'offline': 4}
@@ -130,11 +131,12 @@ def moved_job(jid, r, to):
     return dict(gone_job(jid, r), status='moved', moved_to=to, bad_since=None, why=f'moved to {to}')
 
 
-def running_jobs(hosts, now):
-    """{job id: {machine}} for every job a machine that reports now lists in its last scan."""
+def running_jobs(hosts, seen, now):
+    """{job id: {machine: when it first showed up there}} for every job a machine's last scan lists. A box gone
+    quiet keeps its jobs: its own offline alarm covers that, and a job moved there must not turn 'gone' again."""
     out = {}
     for name, host in hosts.items():
-        if not host or now - (host['seen_at'] or 0) > SILENT_SEC:
+        if not host or now - (host['seen_at'] or 0) > GONE_KEEP_SEC:
             continue
         try:
             jobs = json.loads(host['data']).get('jobs') or []
@@ -142,8 +144,17 @@ def running_jobs(hosts, now):
             continue
         for j in jobs:
             if isinstance(j, dict) and j.get('id'):
-                out.setdefault(j['id'], set()).add(name)
+                r = seen.get(name, {}).get(j['id'])
+                out.setdefault(j['id'], {})[name] = (r['first_seen'] if r else None) or 0
     return out
+
+
+def moved_to(jid, r, name, runs):
+    """The machine a job gone from `name` moved to, or None. Only a copy that first showed up there around when this
+    one vanished is a move: the same job running on several boxes all along (a collector timer) is not."""
+    since = max(r['first_seen'] or 0, (r['last_seen'] or 0) - MOVE_WINDOW_SEC)
+    there = sorted(m for m, first in (runs.get(jid) or {}).items() if m != name and first > since)
+    return there[0] if there else None
 
 
 def worth_listing(m, now):
@@ -361,7 +372,7 @@ class Machines:
         hosts, seen, pushes, deaf = self._reports(now)
         ts = self.tailscale()
         names = set(hosts) | set(ts) | {n for n, (_, always) in ROLES.items() if always}
-        runs = running_jobs(hosts, now)
+        runs = running_jobs(hosts, seen, now)
         out = [self.machine(n, (hosts.get(n), pushes.get(n)), seen.get(n, {}), ts.get(n), now, runs) for n in names]
         out = [m for m in out if worth_listing(m, now)]
         lag = self._lag(out, now)
@@ -436,16 +447,16 @@ class Machines:
         return stats
 
     def _jobs(self, data, seen, always, name=None, runs=None):
-        """The jobs its last scan listed, plus the ones listed before and missing now: moved when another machine
-        that reports now lists the same job, else gone."""
+        """The jobs its last scan listed, plus the ones listed before and missing now: moved when it showed up on
+        another machine as it vanished here (moved_to), else gone."""
         jobs = [self.job(j, seen.get(j['id']), data.get('jobs_at'), always) for j in data.get('jobs') or []
                 if isinstance(j, dict) and j.get('id')]
         listed = {j['id'] for j in jobs}
         newest = max((r['last_seen'] for r in seen.values()), default=0)  # hub time of the last scan: no clock skew
         for jid, r in seen.items():
             if jid not in listed and is_gone(r, newest):
-                elsewhere = sorted((runs or {}).get(jid, set()) - {name})
-                jobs.append(moved_job(jid, r, elsewhere[0]) if elsewhere else gone_job(jid, r))
+                to = moved_to(jid, r, name, runs or {})
+                jobs.append(moved_job(jid, r, to) if to else gone_job(jid, r))
         jobs.sort(key=lambda j: (JOB_ORDER.get(j['status'], 9), j['name'] or ''))
         return jobs
 

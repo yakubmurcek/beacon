@@ -208,6 +208,38 @@ class Alarms(Box):
         self.assertEqual((moved['status'], moved['moved_to']), ('moved', 'cloud'))
         self.assertNotIn('ci-watch', ' '.join(dev['problems']))
 
+    def test_a_job_that_runs_on_both_boxes_all_along_is_gone_not_moved(self):
+        """Review of #56: a collector timer runs on every box; one box losing it is a breakage, not a move."""
+        self.push('devbox', [job('collect'), job('sync')])
+        self.push('cloud', [job('collect')])
+        self.age('jobs_seen', 3 * 86400)  # both copies first showed up days ago
+        self.push('devbox', [job('collect'), job('sync')])
+        self.push('cloud', [job('collect')])
+        self.baseline()
+        self.age('jobs_seen', 300)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('collect')])
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('collect')])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.keys(), ['job:devbox:systemd:collect:gone'])
+
+    def test_a_moved_job_stays_moved_while_its_new_box_is_quiet(self):
+        """Review of #56: the new box rebooting must not turn every job moved there into a fresh gone alarm."""
+        self.baseline()
+        self.push('devbox', [job('ci-watch'), job('sync')])
+        self.age('jobs_seen', 300)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('ci-watch')])
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.age('hosts', machines.SILENT_SEC * 3)
+        self.push('devbox', [job('sync')])
+        self.m.tick(send=self.send)
+        self.assertNotIn('job:devbox:systemd:ci-watch:gone', self.keys())
+        dev = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')
+        self.assertEqual(next(j for j in dev['jobs'] if j['name'] == 'ci-watch')['status'], 'moved')
+
     def test_a_gone_alarm_already_sent_goes_quietly_once_the_job_shows_up_elsewhere(self):
         self.baseline()
         self.push('devbox', [job('ci-watch'), job('sync')])
