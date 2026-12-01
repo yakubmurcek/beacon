@@ -15,7 +15,7 @@
   const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
   const patterns = Object.entries(DICT.patterns).map(([en, cs]) => {
     const names = [];
-    const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => { names.push(name); return /^n\d?$/.test(name) ? '([\\d.,\\s]+)' : '(.+?)'; });
+    const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => { names.push(name); return /^n\d?$/.test(name) ? '([\\d.,\\s]*\\d)' : '(.+?)'; });
     return { re: new RegExp('^' + src + '$'), names, cs, parts: en.includes(' · ') };
   });
   function fill(cs, vals) {

@@ -334,9 +334,19 @@ function withoutCode(html) {
 
 // Python source without docstrings and comments: what is left holds the strings the hub answers with.
 function pythonCode(src) {
-  const outside = src.split(/"""|'''/).filter((_, k) => k % 2 === 0).join('');
-  return outside.split('\n').filter((line) => !line.trimStart().startsWith('#'))
-    .map((line) => { const k = line.indexOf(' # '); return k < 0 ? line : line.slice(0, k); }).join('\n');
+  let out = '';
+  let k = 0;
+  for (;;) {
+    const a = src.indexOf('"""', k), b = src.indexOf("'''", k);
+    const open = a < 0 ? b : b < 0 ? a : Math.min(a, b);
+    if (open < 0) { out += src.slice(k); break; }
+    out += src.slice(k, open);
+    const close = src.indexOf(src.slice(open, open + 3), open + 3);  // the same three quotes close it
+    if (close < 0) break;
+    k = close + 3;
+  }
+  return out.split('\n').filter((line) => !line.trimStart().startsWith('#'))
+    .map((line) => { const at = line.search(/\s# /); return at < 0 ? line : line.slice(0, at); }).join('\n');
 }
 
 // A Python file's one-line string literals, each with whether it is an f-string ({...} in it is then a hole).

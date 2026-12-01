@@ -116,11 +116,14 @@ def main() -> int:
     parser.add_argument('--pages', help='only these pages, e.g. /team,/power')
     args = parser.parse_args()
     # handed over in the environment, so the browser's command line holds only fixed words
-    chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '',
-              'LAYOUT_PAGES': ','.join(p for p in (args.pages or '').split(',') if re.fullmatch(r'/[a-z]+', p))}
+    pages = [p.strip() for p in (args.pages or '').split(',') if p.strip()]
+    for p in pages:
+        if not re.fullmatch(r'/[a-z]+', p):
+            parser.error(f'not a page: {p!r} (write /team,/power)')
+    chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '', 'LAYOUT_PAGES': ','.join(pages)}
     for name, seed in STATES:
         with throwaway_hub(seed=seed) as (hub, env):
-            run_env = {**env, **{k: v for k, v in chosen.items() if v}}
+            run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v}}
             code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name],
                                   env=run_env, cwd=ROOT, check=False).returncode
         worst = worst or (1 if code else 0)  # a run killed by a signal has a negative code: red too

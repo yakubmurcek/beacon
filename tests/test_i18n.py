@@ -63,5 +63,32 @@ class Czech(unittest.TestCase):
         self.assertEqual(json.loads(out), [[True, True], [True, True], [False, False]])
 
 
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_no_pattern_takes_another_patterns_line(self):
+        """Each pattern's own line, holes filled, comes out as that pattern alone would say it: a looser pattern earlier
+        in the list ('{name}: …') may not take a line meant for another ('The graph is not reachable: {x}')."""
+        js = r"""
+const load = (dict) => {
+  delete require.cache[require.resolve(process.argv[2])];
+  global.window = { HUB_CS: dict }; global.document = { documentElement: {} };
+  global.MutationObserver = class { observe() {} };
+  require(process.argv[2]);
+  return window.hubT;
+};
+global.window = {}; require(process.argv[1]);
+const full = window.HUB_CS;
+const all = load(full);
+const bad = [];
+for (const [en, cs] of Object.entries(full.patterns)) {
+  const line = en.replace(/\{(n\d?)\}/g, '3').replace(/\{\w+\}/g, 'Qzxw');
+  const alone = load({ exact: {}, patterns: { [en]: cs } });
+  if (all(line) !== alone(line)) bad.push(`${en} -> ${all(line)} (alone: ${alone(line)})`);
+}
+console.log(JSON.stringify(bad));
+"""
+        out = subprocess.run(['node', '-e', js, str(WEB / 'i18n-cs.js'), str(WEB / 'i18n.js')],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [])
+
 if __name__ == '__main__':
     unittest.main()
