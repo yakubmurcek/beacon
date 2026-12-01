@@ -2295,8 +2295,10 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('kind', self.agent.below_line(self.pr(1, 'fix!: breaking'), rules))
         self.assertIn('own', self.agent.below_line(self.pr(1, 'Plain', author={'login': 'stranger'}), rules))
         f = self.file
-        self.assertIn('ALTER TABLE', self.agent.files_problem([f('hub/x.py', patch='+  con.execute("ALTER TABLE q ADD c")')], rules))
-        self.assertEqual(self.agent.files_problem([f('hub/x.py', patch='-  con.execute("DROP TABLE q")')], rules), '')
+        added = f('hub/x.py', patch='+  con.execute("ALTER TABLE q ADD c")')
+        self.assertIn('ALTER TABLE', self.agent.files_problem([added], rules))
+        removed = f('hub/x.py', patch='-  con.execute("DROP TABLE q")')
+        self.assertEqual(self.agent.files_problem([removed], rules), '')
 
     def test_the_repo_names_its_own_rollback(self):
         rules = dict(self.RULES, rollback='Rollback: git revert, the deploy timer ships it.')
