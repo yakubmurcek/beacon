@@ -82,9 +82,9 @@ def shoot(out: Path, root: Path, pages: list[str] | None) -> None:
         if only is None:
             continue
         with throwaway_hub(str(root), seed) as (hub, env):
-            run_env = {**{k: v for k, v in env.items() if k != 'UI_PAGES'}, **({'UI_PAGES': only} if only else {})}
-            subprocess.run(['node', script, hub, str(out), state, *own_flags(flags)], env=run_env, cwd=str(ROOT),
-                           check=True)
+            run_env = {**{k: v for k, v in env.items() if k != 'UI_PAGES'}, 'UI_OUT': str(out),
+                       **({'UI_PAGES': only} if only else {})}
+            subprocess.run(['node', script, hub, '-', state, *own_flags(flags)], env=run_env, cwd=str(ROOT), check=True)
 
 
 def groups(out: Path) -> list[dict[str, Any]]:

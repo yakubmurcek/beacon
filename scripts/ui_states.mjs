@@ -9,7 +9,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
 
-const [, , HUB, OUT, STATE, ...flags] = process.argv;
+const [, , HUB, OUT_ARG, STATE, ...flags] = process.argv;
+const OUT = OUT_ARG === '-' ? process.env.UI_OUT : OUT_ARG;  // '-': ui_review.py passes the folder in the env
 const arg = (name) => { const i = flags.indexOf(name); return i < 0 ? null : flags[i + 1]; };
 const LOOKS = (arg('--looks') || 'paper-en').split(',');
 const ONLY = (arg('--pages') || process.env.UI_PAGES)?.split(',') || PAGES;  // ui_review.py passes its own in the env

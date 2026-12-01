@@ -384,11 +384,12 @@ function jsonPart(body) {
   return from < 0 || to < from ? body : body.slice(from, to + 1);
 }
 
-// Every Czech line web/i18n-cs.js holds (its exact entries' Czech side).
+// Every Czech line web/i18n-cs.js holds: the right-hand side of each exact entry, read as strings (never run).
 function czechLines() {
-  const holder = {};
-  new Function('window', readFileSync(new URL('../web/i18n-cs.js', import.meta.url), 'utf8'))(holder);
-  return new Set(Object.values(holder.HUB_CS?.exact || {}));
+  const src = readFileSync(new URL('../web/i18n-cs.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('\n  exact: {'), src.indexOf('\n  patterns: {'));  // the header comment names both too
+  const words = jsStrings(body).map((w) => w.replace(/\\(['"`\\])/g, '$1'));
+  return new Set(words.filter((_, k) => k % 2 === 1));
 }
 
 // The hub's own English lines: every string the pages' and the hub's sources hold, to tell them from what agents wrote
