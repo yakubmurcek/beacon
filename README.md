@@ -926,6 +926,11 @@ One way anything reaches the owner's phone. Senders post a notice; the hub decid
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws the held alarm with its key.
 - At most 8 pushes a day in all; normal ones never 22:00 to 8:00. The same key within
   its `every`, or the same first five words within 6 h, counts as a repeat of the first notice.
+- **Focus block** (desk feature `focus_block`, task 2212): while a block started from the desk box runs
+  (`POST /api/desk/focus` `{minutes, project}` with the task token, `{stop: true}` ends it early), urgent waits for
+  the digest like normal; after the block it goes by the rules above. The block shows as `focus` in `GET /api/desk`
+  and `/api/live` (the wall's countdown), and `GET /api/desk/queue` lists only the block's project (nothing when it
+  has none). Switch off: start answers 409 and nothing changes.
 
 Every notice lands in the inbox page (read/unread, filters, the week's notices vs pushes against the cap).
 

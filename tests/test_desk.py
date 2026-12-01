@@ -114,6 +114,40 @@ class DeskTest(unittest.TestCase):
         self.assertEqual((len(out['days']), out['total']), (7, 0))
         self.assertEqual(len(desk_mod.FEATURES), 21)
 
+    def test_focus_block_needs_its_switch_runs_45_min_and_ends(self):
+        with self.assertRaises(PermissionError):  # switched off: the old desk, no block
+            self.desk.start_focus()
+        self.assertIsNone(self.desk.focus())
+        self.assertEqual(self.desk.focus_until(), 0)
+        self.desk.flip('focus_block', True)
+        now = time.time()
+        f = self.desk.start_focus(now=now)
+        self.assertEqual((f['until'] - now, f['project'], f['left_s']), (45 * 60, None, 45 * 60))
+        self.assertEqual(self.desk.view()['focus']['until'], f['until'])
+        self.assertEqual(self.desk.focus_until(), f['until'])
+        self.assertIsNone(self.desk.focus(now + 45 * 60))  # over by itself
+        for bad in (0, 500, 'x', True):
+            with self.assertRaises(ValueError):
+                self.desk.start_focus(bad)
+        self.assertEqual(self.desk.end_focus()['until'], f['until'])
+        self.assertIsNone(self.desk.focus())
+        self.assertIsNone(self.desk.end_focus())  # nothing left to end
+        self.desk.start_focus(25)
+        self.desk.flip('focus_block', False)  # switched off mid-block: no block anywhere
+        self.assertIsNone(self.desk.focus())
+
+    def test_a_focus_block_keeps_only_its_project_on_the_desk(self):
+        self.qs.create({'question': 'Beacon step?', 'kind': 'go', 'project': 'beacon'})
+        self.qs.create({'question': 'Other step?', 'kind': 'go', 'project': 'shop'})
+        self.assertEqual(len(self.desk.queue()), 2)
+        self.desk.flip('focus_block', True)
+        self.desk.start_focus(45, 'beacon')
+        self.assertEqual([i['title'] for i in self.desk.queue()], ['Beacon step?'])
+        self.desk.start_focus(45)  # a block on nothing in particular: the desk stays quiet
+        self.assertEqual(self.desk.queue(), [])
+        self.desk.end_focus()
+        self.assertEqual(len(self.desk.queue()), 2)
+
 
 class DeskRoutesTest(LiveHub, unittest.TestCase):
     def setUp(self):
@@ -139,6 +173,22 @@ class DeskRoutesTest(LiveHub, unittest.TestCase):
         st, _ = self.call('/api/desk/answer', {'id': 'q:999999', 'answer': 'yes'}, AGENT)
         self.assertEqual(st, 404)
         self.assertEqual(self.call('/api/desk')[1]['answers']['total'], 1)
+
+    def test_a_hold_starts_and_ends_a_focus_block(self):
+        st, _ = self.call('/api/desk/focus', {'minutes': 45}, AGENT)
+        self.assertEqual(st, 409)  # its switch is off
+        self.call('/api/desk/features', {'key': 'focus_block', 'on': True}, AGENT)
+        st, _ = self.call('/api/desk/focus', {'minutes': 45})
+        self.assertEqual(st, 401)
+        st, got = self.call('/api/desk/focus', {'minutes': 45, 'project': 'beacon'}, AGENT)
+        self.assertEqual((st, got['focus']['project']), (200, 'beacon'))
+        self.assertEqual(self.call('/api/desk')[1]['focus']['project'], 'beacon')
+        self.assertEqual(self.call('/api/live')[1]['focus']['project'], 'beacon')  # the wall's countdown
+        st, _ = self.call('/api/desk/focus', {'minutes': 'soon'}, AGENT)
+        self.assertEqual(st, 400)
+        st, got = self.call('/api/desk/focus', {'stop': True}, AGENT)
+        self.assertEqual((st, got['ended']['project'], got['focus']), (200, 'beacon', None))
+        self.assertIsNone(self.call('/api/live')[1]['focus'])
 
 
 if __name__ == '__main__':

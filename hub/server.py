@@ -289,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
             self.narrator.annotate(live)  # `now`: what a working agent does, in one plain sentence
         if self.machines:
             live['alarms'] = self.machines.health  # the home server's hub-watch checks the alarm path is alive
+        if getattr(self, 'desk', None):
+            live['focus'] = self.desk.focus()  # the wall's countdown ring: a focus block from the desk (task 2212)
         return self.send_json(200, live)
 
     def get_outreach_logo(self, path, q):
@@ -1152,6 +1154,12 @@ def post_desk(h, path):
         if path == '/api/desk/answer':
             got = h.desk.answer(body.get('id'), body.get('answer'))
             return h.send_json(200, {'ok': True, 'question': got}) if got else h.send_json(404, {'error': 'not found'})
+        if path == '/api/desk/focus':  # a hold on the box: {minutes, project} starts a block, {stop: true} ends it
+            if body.get('stop'):
+                return h.send_json(200, {'ended': h.desk.end_focus(), 'focus': None})
+            return h.send_json(200, {'focus': h.desk.start_focus(body.get('minutes'), body.get('project'))})
+    except PermissionError as e:
+        return h.send_json(409, {'error': str(e)})
     except ValueError as e:
         return h.send_json(400, {'error': f'bad request: {e}'})
     return h.send_json(404, {'error': 'not found'})
@@ -1293,6 +1301,7 @@ POST_ROUTES = {
     '/api/notify/test': ('notify', Handler.post_notify),  # "Send a test" on the inbox
     '/api/desk/features': ('desk', post_desk),  # a switch flipped on /machines#/desk
     '/api/desk/answer': ('desk', post_desk),  # "done" / "yes" from the box on his desk
+    '/api/desk/focus': ('desk', post_desk),  # a hold on the box: a focus block starts or ends (task 2212)
 }
 POST_PREFIXES = (
     ('/api/tasks', (None, Handler.post_tasks)),
@@ -1326,6 +1335,8 @@ def start_notify(live, loops=True):
         return 'webpush' if wp.ready() and wp.count() else 'telegram' if notify_mod.legacy_bin() else 'none'
     send = notify_mod.first_of(*([wp.send] if wp.ready() else []), notify_mod.telegram) if live else None
     Handler.notify = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
+    if getattr(Handler, 'desk', None):  # a focus block on the desk holds urgent pings for the digest (task 2212)
+        Handler.notify.quiet_until = Handler.desk.focus_until
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
         Handler.notify.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
     Handler.tasks.on_close = outreach_done(Handler.tasks, Handler.notify, Handler.tasks.on_close)

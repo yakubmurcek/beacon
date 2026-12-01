@@ -101,6 +101,7 @@ class Notify:
         self.lock = threading.Lock()  # a notice's dedupe and insert; never held while a push is sent
         self.sending = threading.Lock()  # one flush at a time (the minute loop and an urgent post's thread)
         self.inline = False  # tests: an urgent post flushes before it returns
+        self.quiet_until = None  # f() -> when a focus block on the desk ends, else 0: urgent waits for the digest
         with store.connect() as con:
             con.executescript(SCHEMA)
             if 'alone' not in {r[1] for r in con.execute('PRAGMA table_info(notices)')}:
@@ -202,7 +203,7 @@ class Notify:
             return None, []
         sent = [p['at'] for p in pushes if p['level'] == 'urgent']
         urgent = [x for x in held if x['level'] == 'urgent']
-        if urgent and len(sent) < URGENT_CAP and now - max(sent, default=0) >= URGENT_GAP:
+        if urgent and now >= self.focus_end() and len(sent) < URGENT_CAP and now - max(sent, default=0) >= URGENT_GAP:
             return 'urgent', urgent  # day or night: urgent breaks through (his ask)
         if not self.awake(now):
             return None, []
@@ -213,6 +214,14 @@ class Notify:
         if now - last < DIGEST_GAP or now - held[0]['created_at'] < BATCH:
             return None, []
         return 'digest', held
+
+    def focus_end(self):
+        """When his focus block ends (hub/desk.py), else 0. A broken check never holds an urgent one back."""
+        try:
+            return self.quiet_until() if self.quiet_until else 0
+        except Exception:
+            log.exception('reading the focus block failed')
+            return 0
 
     def push(self, kind, items, now):
         if len(items) == 1:

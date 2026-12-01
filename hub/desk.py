@@ -67,7 +67,15 @@ CREATE TABLE IF NOT EXISTS desk_features (
     enabled INTEGER NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS desk_focus (  -- one row: the focus block now or last (task 2212)
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    started_at REAL NOT NULL,
+    until REAL NOT NULL,
+    project TEXT
+);
 '''
+FOCUS_MIN = 45  # a hold on the box starts this long a block
+FOCUS_MAX = 240
 
 
 def clip(v: object, n: int = SAY_MAX) -> str:
@@ -118,7 +126,8 @@ class Desk:
 
     def view(self, days: int = 7) -> Row:
         feats = self.features()
-        return {'bundles': [{'key': k, 'emoji': e, 'title': t, 'default': on} for k, e, t, on in BUNDLES],
+        return {'focus': self.focus(),
+                'bundles': [{'key': k, 'emoji': e, 'title': t, 'default': on} for k, e, t, on in BUNDLES],
                 'features': feats,
                 'version': max([f['changed_at'] or 0 for f in feats] + [0]),
                 'answers': self.answers(days)}
@@ -133,6 +142,52 @@ class Desk:
                         'DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at',
                         (key, int(on), time.time()))
         return next(f for f in self.features() if f['key'] == key)
+
+    # ------------------------------------------------------------ the focus block (task 2212)
+
+    def focus(self, now: float | None = None) -> Row | None:
+        """The focus block running now: {started_at, until, project, left_s}, else None. Off switch = never one."""
+        now = time.time() if now is None else now
+        if not self.enabled('focus_block'):
+            return None
+        with self.store.connect() as con:
+            r: Any = con.execute('SELECT * FROM desk_focus WHERE id = 1').fetchone()
+        if not r or r['until'] <= now:
+            return None
+        return {'started_at': r['started_at'], 'until': r['until'], 'project': r['project'],
+                'left_s': round(r['until'] - now)}
+
+    def focus_until(self) -> float:
+        """When the running block ends, else 0: what the notices ask before an urgent one buzzes the phone."""
+        f = self.focus()
+        return f['until'] if f else 0.0
+
+    def start_focus(self, minutes: object = None, project: object = None, now: float | None = None) -> Row:
+        """A hold on the box: a block of `minutes` (45 by default), on one project or none. A second start
+        replaces the first."""
+        now = time.time() if now is None else now
+        if not self.enabled('focus_block'):
+            raise PermissionError('focus_block is switched off')
+        mins = FOCUS_MIN if minutes is None else minutes
+        if isinstance(mins, bool) or not isinstance(mins, (int, float)) or not 1 <= mins <= FOCUS_MAX:
+            raise ValueError(f'minutes: expected 1 to {FOCUS_MAX}')
+        proj = clip(project, 80) or None
+        with self.store.connect() as con:
+            con.execute('INSERT INTO desk_focus (id, started_at, until, project) VALUES (1, ?, ?, ?) '
+                        'ON CONFLICT(id) DO UPDATE SET started_at = excluded.started_at, until = excluded.until, '
+                        'project = excluded.project', (now, now + mins * 60, proj))
+        got = self.focus(now)
+        assert got is not None
+        return got
+
+    def end_focus(self, now: float | None = None) -> Row | None:
+        """Ends the running block early; returns the block it ended, or None when none ran."""
+        now = time.time() if now is None else now
+        running = self.focus(now)
+        if running:
+            with self.store.connect() as con:
+                con.execute('UPDATE desk_focus SET until = ? WHERE id = 1', (now,))
+        return running
 
     # ------------------------------------------------------------ the hands queue
 
@@ -173,6 +228,11 @@ class Desk:
                               'options': [], 'default': None, 'steps': [], 'machine': m['machine'],
                               'project': x.get('project'), 'since': last, 'age_s': round(max(0, now - last))})
         items.sort(key=lambda i: i['since'])
+        block = self.focus(now)
+        if block and block['project']:  # a block on one project: the desk hears only that project's steps
+            items = [i for i in items if i['project'] == block['project']]
+        elif block:  # a block on nothing in particular: the desk stays quiet
+            items = []
         return items
 
     def session_row(self, sid: str) -> Row | None:

@@ -48,6 +48,26 @@ class NotifyTest(unittest.TestCase):
         self.n.flush(at(20, 4))
         self.assertEqual([(k, t) for k, t, *_ in self.sent], [('urgent', '🔴 box down')])
 
+    def test_a_focus_block_holds_urgent_for_the_digest(self):
+        self.n.quiet_until = lambda: at(20, 10)  # a desk focus block runs until 10:00 (task 2212)
+        x = self.n.post({'level': 'urgent', 'title': '🔴 box down'}, now=at(20, 9, 20))
+        self.assertEqual((x['state'], self.sent), ('held', []))
+        got = self.n.flush(at(20, 9, 31))  # the digest may still go: the phone gets only that
+        self.assertEqual((got['kind'], [t for _, t, *_ in self.sent]), ('digest', ['🔴 box down']))
+        self.sent.clear()
+        self.n.post({'level': 'urgent', 'title': '🔴 login dead'}, now=at(20, 9, 40))
+        self.assertEqual(self.sent, [])
+        self.n.flush(at(20, 10, 1))  # the block is over: urgent goes by the old rules
+        self.assertEqual([k for k, *_ in self.sent], ['urgent'])
+
+    def test_a_broken_focus_check_never_holds_urgent(self):
+        def broken():
+            raise RuntimeError('db locked')
+        self.n.quiet_until = broken
+        with self.assertLogs('beacon.notify', 'ERROR'):
+            self.n.post({'level': 'urgent', 'title': '🔴 box down'}, now=at(20, 3))
+        self.assertEqual([k for k, *_ in self.sent], ['urgent'])
+
     def test_normal_waits_for_a_digest_in_waking_hours(self):
         self.n.post({'title': '✍️ Draft written: Acme', 'link': '/outreach#leads?l=acme'}, now=at(20, 9))
         self.assertIsNone(self.n.flush(at(20, 9, 5)))  # a burst gets time to gather
