@@ -289,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
             self.narrator.annotate(live)  # `now`: what a working agent does, in one plain sentence
         if self.machines:
             live['alarms'] = self.machines.health  # the home server's hub-watch checks the alarm path is alive
-        if getattr(self, 'desk', None):
+        if getattr(self, 'desk', None) and self.desk.enabled('focus_block'):
             live['focus'] = self.desk.focus()  # the wall's countdown ring: a focus block from the desk (task 2212)
         return self.send_json(200, live)
 

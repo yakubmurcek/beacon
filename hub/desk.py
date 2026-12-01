@@ -126,11 +126,13 @@ class Desk:
 
     def view(self, days: int = 7) -> Row:
         feats = self.features()
-        return {'focus': self.focus(),
-                'bundles': [{'key': k, 'emoji': e, 'title': t, 'default': on} for k, e, t, on in BUNDLES],
+        out: Row = {'bundles': [{'key': k, 'emoji': e, 'title': t, 'default': on} for k, e, t, on in BUNDLES],
                 'features': feats,
                 'version': max([f['changed_at'] or 0 for f in feats] + [0]),
                 'answers': self.answers(days)}
+        if self.enabled('focus_block'):  # switched off: the view as it was before focus blocks
+            out['focus'] = self.focus()
+        return out
 
     def flip(self, key: str, on: object) -> Row:
         if key not in DEFAULTS:
@@ -141,6 +143,8 @@ class Desk:
             con.execute('INSERT INTO desk_features (key, enabled, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) '
                         'DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at',
                         (key, int(on), time.time()))
+            if key == 'focus_block' and not on:  # off ends a running block: back on never revives it
+                con.execute('UPDATE desk_focus SET until = MIN(until, ?) WHERE id = 1', (time.time(),))
         return next(f for f in self.features() if f['key'] == key)
 
     # ------------------------------------------------------------ the focus block (task 2212)
@@ -171,7 +175,9 @@ class Desk:
         mins = FOCUS_MIN if minutes is None else minutes
         if isinstance(mins, bool) or not isinstance(mins, (int, float)) or not 1 <= mins <= FOCUS_MAX:
             raise ValueError(f'minutes: expected 1 to {FOCUS_MAX}')
-        proj = clip(project, 80) or None
+        proj = str(project or '').strip() or None  # kept as given: the queue matches cards' projects exactly
+        if proj and len(proj) > 200:
+            raise ValueError('project: too long')
         with self.store.connect() as con:
             con.execute('INSERT INTO desk_focus (id, started_at, until, project) VALUES (1, ?, ?, ?) '
                         'ON CONFLICT(id) DO UPDATE SET started_at = excluded.started_at, until = excluded.until, '

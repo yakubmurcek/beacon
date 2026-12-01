@@ -135,6 +135,11 @@ class DeskTest(unittest.TestCase):
         self.desk.start_focus(25)
         self.desk.flip('focus_block', False)  # switched off mid-block: no block anywhere
         self.assertIsNone(self.desk.focus())
+        self.assertNotIn('focus', self.desk.view())  # off: the view as before
+        self.desk.flip('focus_block', True)  # back on: the old block stays ended
+        self.assertIsNone(self.desk.focus())
+        with self.assertRaises(ValueError):
+            self.desk.start_focus(45, 'x' * 201)
 
     def test_a_focus_block_keeps_only_its_project_on_the_desk(self):
         self.qs.create({'question': 'Beacon step?', 'kind': 'go', 'project': 'beacon'})
@@ -177,6 +182,8 @@ class DeskRoutesTest(LiveHub, unittest.TestCase):
     def test_a_hold_starts_and_ends_a_focus_block(self):
         st, _ = self.call('/api/desk/focus', {'minutes': 45}, AGENT)
         self.assertEqual(st, 409)  # its switch is off
+        self.assertNotIn('focus', self.call('/api/desk')[1])  # off: both answers as before
+        self.assertNotIn('focus', self.call('/api/live')[1])
         self.call('/api/desk/features', {'key': 'focus_block', 'on': True}, AGENT)
         st, _ = self.call('/api/desk/focus', {'minutes': 45})
         self.assertEqual(st, 401)
