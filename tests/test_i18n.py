@@ -37,6 +37,9 @@ class Czech(unittest.TestCase):
             self.assertEqual(names, used, f'pattern {en!r}: placeholders differ in Czech')
             for forms in re.findall(r'\{\w+\|([^}]*)\}', tr):
                 self.assertEqual(len(forms.split('|')), 3, f'pattern {en!r}: plural needs one|few|many')
+            # a plural form writes its number itself: '{n} {n|den|dny|dní}' read 'zbývá 23 23 dní' (2026-12-01)
+            twice = set(re.findall(r'\{(\w+)\|', tr)) & set(re.findall(r'\{(\w+)\}', tr))
+            self.assertFalse(twice, f'pattern {en!r}: {sorted(twice)} written twice in Czech')
 
     def test_no_words_in_css(self):
         """A hint written in a stylesheet (content: '...') never reaches the word list, so it stays English."""
@@ -203,6 +206,50 @@ def page_view():
     ]
 
 
+NAME_ARG = re.compile(r'(?:\w+\.machine|n\.name|w)')  # the text a page draws for a box or a DNS name
+
+
+def js_calls(src):
+    """Every h(...) / s(...) call in a page's source, as its top-level arguments (strings, templates and nested calls
+    kept whole), so an attrs object with `${...}` in it is read to its end."""
+    for i in range(len(src) - 1):
+        if src[i] in 'hs' and src[i + 1] == '(' and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] in '_.$')):
+            args = split_args(src, i + 2)
+            if args:
+                yield args
+
+
+def split_args(src, i):
+    args, depth, start, quote, tmpl = [], 0, i, None, []
+    while i < len(src):
+        c = src[i]
+        if quote:
+            if c == '\\':
+                i += 1
+            elif c == quote:
+                quote = None
+            elif quote == '`' and src.startswith('${', i):
+                tmpl.append(depth)
+                quote, depth, i = None, depth + 1, i + 1
+        elif c in '\'"`':
+            quote = c
+        elif c in '([{':
+            depth += 1
+        elif c in ')]}':
+            if tmpl and c == '}' and depth - 1 == tmpl[-1]:
+                tmpl.pop()
+                depth, quote = depth - 1, '`'
+            elif depth == 0:
+                return [*args, src[start:i].strip()]
+            else:
+                depth -= 1
+        elif c == ',' and depth == 0:
+            args.append(src[start:i].strip())
+            start = i + 1
+        i += 1
+    return None
+
+
 class MachinesInCzech(unittest.TestCase):
     """The Machines page in Czech: every line the hub and the page write about a box has its Czech (the stale page
     showed 'Check cloud', 'asleep · 5 h', '1 needs a look', 'relay hel' in English, 2026-12-01)."""
@@ -240,6 +287,26 @@ console.log(JSON.stringify({ details: machines.map((m) => w.detail(m, now)), pro
         agent wrote, stays as written: the box slot takes only the deployment's machines."""
         self.assertEqual(self.said()['prose'], ['Oprav Nightly Backup na devbox', 'Fix the alarm on phones',
                                                 'Update the docs on mobile'])
+
+    def test_a_name_is_never_translated(self):
+        """A box called like a word ('other') read in Czech ('jiné') on the map (2026-12-01): every element that draws a
+        machine's or a name's own text, or carries it as its label, says translate="no", so the word list never swaps
+        it; and a pattern's name hole ({m}, {w}) keeps the name as written."""
+        calls = list(js_calls((WEB / 'machines.js').read_text(encoding='utf-8')))
+        named = [args for args in calls if (len(args) >= 3 and (NAME_ARG.fullmatch(args[-1]) or 'shortName(' in args[-1]))
+                 or (len(args) >= 2 and "'aria-label': m.machine" in args[1])]
+        self.assertGreaterEqual(len(named), 10)
+        for args in named:
+            self.assertIn("translate: 'no'", args[1], ', '.join(args)[:160])
+        js = r"""
+global.window = { BEACON: { machines: ['cloud'] } }; global.document = { documentElement: {} };
+global.MutationObserver = class { observe() {} };
+require(process.argv[1]); require(process.argv[2]);
+console.log(JSON.stringify(['Check other', 'Fix backup on cloud', 'other'].map(window.hubT)));
+"""
+        out = subprocess.run(['node', '-e', js, str(WEB / 'i18n-cs.js'), str(WEB / 'i18n.js')],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), ['Zkontroluj other', 'Oprav backup na cloud', 'jiné'])
 
     def test_the_map_says_a_word_or_a_number_under_a_name(self):
         """'nightly-check keeps fail…' under a box was a problem sentence cut short; the sheet has it whole."""
