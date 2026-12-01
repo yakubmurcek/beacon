@@ -330,12 +330,16 @@ class Labs:
                       'crashed, lost (quit without a last upload), playing now, distinct players (his own test runs '
                       'count too) vs the goal of strangers he needs before anything new is built, median minutes '
                       'played, median seconds until the first move and the first real action (long = the start is '
-                      'confusing), builds played. 0 runs = nobody has played yet',
+                      'confusing), runs that walked into radiation or set off the suit alarm (the danger is landing or not), '
+                      'builds played. 0 runs = nobody has played yet',
                       lambda s, d: s.playtests.overview()),
         'playtest_runs_days': ('playtest runs per day', lambda s, d: s.playtests.days(d)),
         'playtest_stops': ('where players who did NOT finish stopped: the last goal they reached ("N Goal name", higher '
                            'N is further in). A goal many stop at is where the game loses people. ' + PLAYER_TEXT,
                            lambda s, d: s.playtests.breakdown('stops', 'runs')),
+        'playtest_pace': ('median minutes players spend on each goal, in goal order (from reaching it to reaching the '
+                          'next, or quitting). A goal far slower than the rest is where the game drags. ' + PLAYER_TEXT,
+                          lambda s, d: s.playtests.breakdown('pace', 'min')),
         'playtest_stuck': ('where players stand still: count of 15-second stretches without moving, per goal. Many at '
                            'one goal = players are lost or confused there. ' + PLAYER_TEXT,
                            lambda s, d: s.playtests.breakdown('stuck', 'stretches')),

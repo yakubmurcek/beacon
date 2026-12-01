@@ -94,6 +94,7 @@ class Playtests:
                 'players': s.get('players'), 'goal_players': self.goal, 'median_minutes': s.get('median_minutes'),
                 'median_seconds_to_first_move': s.get('median_first_move_s'),
                 'median_seconds_to_first_action': s.get('median_first_action_s'),
+                'runs_into_radiation': s.get('radiation_runs'), 'runs_with_suit_alarm': s.get('alarm_runs'),
                 'builds': s.get('builds'), 'span': 'last 30 days'}
 
     def days(self, days: int) -> dict[str, Any] | None:
