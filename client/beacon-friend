@@ -39,6 +39,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -71,12 +72,11 @@ def load(path: Path) -> JSON:
 def save(path: Path, data: JSON) -> None:
     path = Path(os.path.realpath(path))  # a symlinked settings.json (dotfiles) stays a symlink
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + '.tmp')
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600  # keep a file's mode; ours are private
-    with contextlib.suppress(FileNotFoundError):
-        tmp.unlink()
-    with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode), 'w', encoding='utf-8') as f:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')  # unique: two sessions may write at once
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
         f.write(json.dumps(data, indent=1))
+    os.chmod(tmp, mode)
     os.replace(tmp, path)
 
 
@@ -281,7 +281,11 @@ def send(verbose: bool) -> int:
         os.close(fd)
     except FileExistsError:
         if time.time() - lock.stat().st_mtime < 600:
-            return 0
+            if not verbose:
+                return 0  # the scheduled run that is already at it will send
+            while lock.exists() and time.time() - lock.stat().st_mtime < 600:  # install: wait, then print
+                time.sleep(2)
+            return send(verbose)
         lock.touch()
     try:
         payload = report(write=True)
@@ -324,10 +328,16 @@ def statusline() -> None:
 def shell_for(command: str) -> List[str]:
     """The friend's old status line command, run by a shell like the one Claude Code runs it with:
     bash when there is one (Git Bash on Windows), else the system shell."""
-    bash = os.environ.get('CLAUDE_CODE_GIT_BASH_PATH') or shutil.which('bash')
-    if bash:
-        return [bash, '-c', command]
-    return ['cmd', '/c', command] if os.name == 'nt' else ['/bin/sh', '-c', command]
+    if os.name == 'nt':
+        # Git Bash, never System32\\bash.exe (that one starts WSL, where Windows paths don't resolve)
+        bash = os.environ.get('CLAUDE_CODE_GIT_BASH_PATH')
+        git = shutil.which('git')
+        if not bash and git:
+            near = Path(git).resolve().parent.parent / 'bin' / 'bash.exe'
+            bash = str(near) if near.exists() else None
+        return [bash, '-c', command] if bash else ['cmd', '/c', command]
+    bash = shutil.which('bash')
+    return [bash, '-c', command] if bash else ['/bin/sh', '-c', command]
 
 
 def wrap_statusline(config: JSON) -> str:
@@ -458,6 +468,8 @@ def uninstall() -> int:
     config = load(CONFIG)
     unschedule()
     unwrap_statusline(config)
+    with contextlib.suppress(FileNotFoundError):
+        SETTINGS.with_name(SETTINGS.name + '.before-beacon-friend').unlink()
     shutil.rmtree(HOME, ignore_errors=True)
     print('uninstalled: schedule removed, status line restored, nothing more will be sent')
     return 0

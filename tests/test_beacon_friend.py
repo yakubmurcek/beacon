@@ -13,6 +13,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, 'client', 'beacon-friend')
@@ -164,6 +165,77 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.run_cli('statusline', stdin='{}').stdout.strip(), 'MINE')
         self.run_cli('uninstall')
         self.assertEqual(json.loads(self.settings.read_text())['statusLine']['command'], 'echo MINE')
+
+
+class Schedule(unittest.TestCase):
+    """Every minute on each kind of machine, and gone again on uninstall (commands recorded, nothing run)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.ran = []
+        self.crontab = 'MAILTO=x\n'
+
+        def run(cmd, **kw):
+            self.ran.append(cmd)
+            if cmd[:2] == ['crontab', '-']:
+                self.crontab = kw['input']
+            out = self.crontab if cmd == ['crontab', '-l'] else ''
+            return subprocess.CompletedProcess(cmd, self.systemd_rc if 'show-environment' in cmd else 0, out, '')
+
+        self.systemd_rc = 0
+        self.patches = [mock.patch.object(bf.subprocess, 'run', run),
+                        mock.patch.object(bf.Path, 'home', return_value=self.home),
+                        mock.patch.object(bf, 'HOME', self.home / 'bf')]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def test_mac_launchd_agent(self):
+        with mock.patch.object(bf.sys, 'platform', 'darwin'):
+            self.assertIn('launchd', bf.schedule())
+            plist = self.home / 'Library' / 'LaunchAgents' / f'{bf.LABEL}.plist'
+            self.assertIn('<integer>60</integer>', plist.read_text())
+            self.assertIn(['launchctl', 'load', '-w', str(plist)], self.ran)
+            bf.unschedule()
+            self.assertFalse(plist.exists())
+
+    def test_linux_systemd_user_timer(self):
+        with mock.patch.object(bf.sys, 'platform', 'linux'), mock.patch.object(bf.shutil, 'which', return_value='/x'):
+            self.assertIn('systemd', bf.schedule())
+            units = self.home / '.config' / 'systemd' / 'user'
+            self.assertIn('OnUnitActiveSec=1min', (units / 'beacon-friend.timer').read_text())
+            self.assertIn(['systemctl', '--user', 'enable', '--now', 'beacon-friend.timer'], self.ran)
+            bf.unschedule()
+            self.assertFalse((units / 'beacon-friend.timer').exists())
+
+    def test_cron_when_there_is_no_user_systemd(self):
+        self.systemd_rc = 1
+        with mock.patch.object(bf.sys, 'platform', 'linux'), mock.patch.object(bf.shutil, 'which', return_value='/x'):
+            self.assertIn('crontab', bf.schedule())
+            bf.schedule()   # twice: still one line
+            self.assertEqual(sum('beacon-friend' in x for x in self.crontab.splitlines()), 1)
+            self.assertTrue(self.crontab.startswith('MAILTO=x'))
+            bf.unschedule()
+            self.assertNotIn('beacon-friend', self.crontab)
+            self.assertIn('MAILTO=x', self.crontab)
+
+
+class Shell(unittest.TestCase):
+    def test_wrapped_status_line_runs_in_bash_else_sh(self):
+        with mock.patch.object(bf.shutil, 'which', return_value='/usr/bin/bash'):
+            self.assertEqual(bf.shell_for('echo hi'), ['/usr/bin/bash', '-c', 'echo hi'])
+        with mock.patch.object(bf.shutil, 'which', return_value=None):
+            self.assertEqual(bf.shell_for('echo hi'), ['/bin/sh', '-c', 'echo hi'])
+
+    def test_codex_windows_by_length(self):
+        self.assertEqual(bf.codex_window({'used_percent': 5, 'window_minutes': 300}, NOW, NOW)[0], 'five_hour')
+        self.assertEqual(bf.codex_window({'used_percent': 5, 'window_minutes': 10080}, NOW, NOW)[0], 'seven_day')
+        self.assertIsNone(bf.codex_window('junk', NOW, NOW)[0])
 
 
 if __name__ == '__main__':
