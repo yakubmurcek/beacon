@@ -112,6 +112,13 @@ DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the 
 ANSWER_AUTHOR = 'decisions'  # his page answer, copied onto the task as a note: not the owner's id, which would answer again
 APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note (Telegram). An agent logs cli and chat.
 APPROVAL_SECONDS = 24 * 3600
+# What Claude Code's AskUserQuestion returns when he typed a message instead of tapping a button: never his answer
+# (task 2076). The chat hook stores the message he typed; an answer stored as this text may be corrected once.
+CHAT_PLACEHOLDER = '[User did not answer this question'
+
+
+def chat_placeholder(v):
+    return isinstance(v, str) and v.lstrip().startswith(CHAT_PLACEHOLDER)
 
 
 def answered_via(requested, default, hands):
@@ -149,6 +156,13 @@ PUT_OFF = re.compile(r"^(not (now|yet)|later|maybe later|skip for now|remind me 
 
 def put_off(label):
     return bool(PUT_OFF.match(' '.join(re.sub(r'\(recommended\)', '', str(label or ''), flags=re.I).split())))
+
+
+def his_answer(v, required=False):
+    """An answer's text; the chat's placeholder is refused, so it never stands in for what he said."""
+    if chat_placeholder(v):
+        raise ValueError('answer: that is the chat placeholder, not his answer; send the message he typed')
+    return text(v, 'answer', TEXT_MAX, required=required)
 
 
 def created_at(v):
@@ -533,7 +547,7 @@ class Questions:
             project = project if project_asked else t['project']
         ask.update(
             task_id=task_id, project=project, project_asked=project_asked,
-            answer=text(fields.get('answer'), 'answer', TEXT_MAX),  # a question answered elsewhere, logged
+            answer=his_answer(fields.get('answer')),  # a question answered elsewhere, logged
             session_id=text(fields.get('session_id'), 'session_id', 200),
             source=text(fields.get('source'), 'source', 200),
             kind=kind_of(fields.get('kind')),
@@ -716,10 +730,12 @@ class Questions:
         q = self.get(qid)
         if not q:
             return None
+        answer = his_answer(fields.get('answer'), required=True)
+        via = answered_via(fields.get('via'), via, hands)
+        if q['status'] == 'answered' and chat_placeholder(q['answer']) and via == 'chat':
+            return self.correct_placeholder(q, answer, fields)
         if q['status'] != 'open':
             raise ValueError(f'status: this question is already {q["status"]}')
-        answer = text(fields.get('answer'), 'answer', TEXT_MAX, required=True)
-        via = answered_via(fields.get('via'), via, hands)
         now = time.time()
         # Taken at once only when he answered in the asking session's own chat (it carries on); every other
         # answer, his note on the task too, waits for the asker or the dispatcher to claim it (task 1776).
@@ -737,6 +753,23 @@ class Questions:
         self.notify(self.supersede, q)
         self.notify(self.on_answered, q)
         return q
+
+    def correct_placeholder(self, q, answer, fields):
+        """A chat answer stored as the placeholder (before task 2076) gets the words he typed: the answer only,
+        its status and who took it stay. The task's note and the rules then learn from his real words."""
+        with self.store.connect() as con:
+            cur = con.execute('UPDATE questions SET answer = ?, answer_note = COALESCE(?, answer_note), updated_at = ? '
+                              'WHERE id = ? AND answer = ?',
+                              (answer, text(fields.get('note'), 'note', TEXT_MAX), time.time(), q['id'], q['answer']))
+        if not cur.rowcount:
+            raise ValueError('status: this question was just answered')
+        fixed = self.get(q['id'])
+        if not fixed:
+            raise ValueError('status: this question was just removed')
+        if fixed.get('applied_at'):
+            self.notify(self.note_answer, fixed)
+        self.notify(self.on_answered, fixed)
+        return fixed
 
     def reopen(self, qid):
         """Undo an answer the asker hasn't taken yet."""
