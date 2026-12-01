@@ -208,7 +208,7 @@ def steer(said, sessions, lang):
     # Cut the spoken name off the original text by the folded words' spans (fold keeps the length), then a separator.
     runs = list(WORD.finditer(fold(rest)))
     cut = runs[used - 1].end() if used <= len(runs) else len(rest)
-    msg = rest[cut:].lstrip(' ,:;-–—.')
+    msg = rest[cut:].lstrip(' ,:;-\u2013\u2014.')
     first = WORD.match(fold(msg))
     if first and first.group() in STEER_SEP:
         msg = msg[first.end():].lstrip(' ,:;')
@@ -288,45 +288,43 @@ def understand(body, feature_on=None):
     return out
 
 
+# (does it match: f(exception class name, lower-case message), English, Czech), first match wins
+FAILURES = (
+    (lambda name, msg: name == 'CapReached',
+     "Today's voice minutes are used up; it works again tomorrow.",
+     'Dnešní minuty hlasu jsou vyčerpané, zítra to zase půjde.'),
+    (lambda name, msg: 'claude' in msg and any(k in msg for k in ('401', 'login', 'auth', 'expired', 'credential')),
+     "The hub's Claude login has run out and needs a fresh sign-in.",
+     'Přihlášení hubu ke Claude vypršelo, potřebuje se znovu přihlásit.'),
+    (lambda name, msg: 'no openai key' in msg or 'no key' in msg,
+     'The hub has no key for the speech service.', 'Hub nemá klíč ke službě pro řeč.'),
+    (lambda name, msg: re.match(r'\s*(401|403)\b', msg),
+     "The speech service refused the hub's login.", 'Služba pro řeč odmítla přihlášení hubu.'),
+    (lambda name, msg: re.match(r'\s*429\b', msg),
+     'The speech service is over its limit; try again in a minute.', 'Služba pro řeč je přetížená, zkus to za minutu.'),
+    (lambda name, msg: re.match(r'\s*5\d\d\b', msg),
+     'The speech service is down right now; try again in a minute.', 'Služba pro řeč teď nejede, zkus to za minutu.'),
+    (lambda name, msg: any(k in msg for k in ('timed out', 'timeout', 'urlopen', 'name or service', 'connection',
+                                               'unreachable')),
+     "The hub can't reach the speech service right now.", 'Hub se teď nedostane ke službě pro řeč.'),
+    (lambda name, msg: 'no audio' in msg or 'too long' in msg,
+     'I heard nothing; hold the button and speak.', 'Nic jsem neslyšel, podrž tlačítko a mluv.'),
+    (lambda name, msg: 'did not parse' in msg,
+     'The speech service sent back something I could not read.', 'Služba pro řeč vrátila něco, čemu nerozumím.'),
+    (lambda name, msg: 'needs a tap' in msg,
+     'This one needs a tap on Decisions, not a spoken yes.', 'Tohle potřebuje ťuknutí v Rozhodnutích, ne hlasové ano.'),
+    (lambda name, msg: 'is gone' in msg,
+     'That card is already answered or gone.', 'Ta karta už je zodpovězená nebo pryč.'),
+    (lambda name, msg: name in ('ValueError', 'JSONDecodeError') or msg.startswith('bad request'),
+     'The desk sent the hub something it could not use.', 'Hub nerozuměl tomu, co mu stůl poslal.'),
+)
+
+
 def plain_failure(exc, lang='en'):
     """One sentence the desk can say for a failed talk call: what broke, in words he can act on."""
-    cs = lang == 'cs'
-    msg = str(exc or '').lower()
-    name = type(exc).__name__
-
-    def pick(en, cz):
-        return cz if cs else en
-
-    if name == 'CapReached':
-        return pick("Today's voice minutes are used up; it works again tomorrow.",
-                    'Dnešní minuty hlasu jsou vyčerpané, zítra to zase půjde.')
-    if 'claude' in msg and any(k in msg for k in ('401', 'login', 'auth', 'expired', 'credential')):
-        return pick("The hub's Claude login has run out and needs a fresh sign-in.",
-                    'Přihlášení hubu ke Claude vypršelo, potřebuje se znovu přihlásit.')
-    if 'no openai key' in msg or 'no key' in msg:
-        return pick('The hub has no key for the speech service.', 'Hub nemá klíč ke službě pro řeč.')
-    if re.match(r'\s*(401|403)\b', msg):
-        return pick("The speech service refused the hub's login.", 'Služba pro řeč odmítla přihlášení hubu.')
-    if re.match(r'\s*429\b', msg):
-        return pick('The speech service is over its limit; try again in a minute.',
-                    'Služba pro řeč je přetížená, zkus to za minutu.')
-    if re.match(r'\s*5\d\d\b', msg):
-        return pick('The speech service is down right now; try again in a minute.',
-                    'Služba pro řeč teď nejede, zkus to za minutu.')
-    if any(k in msg for k in ('timed out', 'timeout', 'urlopen', 'name or service', 'connection', 'unreachable')):
-        return pick("The hub can't reach the speech service right now.",
-                    'Hub se teď nedostane ke službě pro řeč.')
-    if 'no audio' in msg or 'too long' in msg:
-        return pick('I heard nothing; hold the button and speak.', 'Nic jsem neslyšel, podrž tlačítko a mluv.')
-    if 'did not parse' in msg:
-        return pick('The speech service sent back something I could not read.',
-                    'Služba pro řeč vrátila něco, čemu nerozumím.')
-    if 'needs a tap' in msg:
-        return pick('This one needs a tap on Decisions, not a spoken yes.',
-                    'Tohle potřebuje ťuknutí v Rozhodnutích, ne hlasové ano.')
-    if 'is gone' in msg:
-        return pick('That card is already answered or gone.', 'Ta karta už je zodpovězená nebo pryč.')
-    if name in ('ValueError', 'JSONDecodeError') or msg.startswith('bad request'):
-        return pick('The desk sent the hub something it could not use.', 'Hub nerozuměl tomu, co mu stůl poslal.')
-    return pick('Something on the hub failed; the details are in its log.',
-                'Na hubu se něco pokazilo, podrobnosti jsou v jeho logu.')
+    name, msg = type(exc).__name__, str(exc or '').lower()
+    for match, en, cs in FAILURES:
+        if match(name, msg):
+            return cs if lang == 'cs' else en
+    return ('Na hubu se něco pokazilo, podrobnosti jsou v jeho logu.' if lang == 'cs'
+            else 'Something on the hub failed; the details are in its log.')

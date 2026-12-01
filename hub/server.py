@@ -29,6 +29,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
+import voicedesk
 from aijobs import AIJobs
 from beacon_mcp import BeaconMCP
 from buildlog import BuildLog
@@ -59,7 +60,6 @@ from store import Store, parse_filter
 from studio import Studio
 from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
-import voicedesk
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
 from whois import Whois, peer_address

@@ -6,9 +6,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'hub'))
 sys.path.insert(0, os.path.dirname(__file__))
-import talk  # noqa: E402
-import voicedesk as vd  # noqa: E402
-from test_tasks import LiveHub  # noqa: E402
+import talk
+import voicedesk as vd
+from test_tasks import LiveHub
 
 SESSIONS = [{'id': 'a1', 'name': 'Beacon page polish pass'}, {'id': 'b2', 'name': 'Voice Pi desk: focus blocks'},
             {'id': 'c3', 'name': 'Live X feed for Beacon TV wall'}]
@@ -79,7 +79,7 @@ class CommandTest(unittest.TestCase):
         cases = [('Řekni Beaconu: pushni to', 'b', 'pushni to'), ('řekni lighthousu ať běží', 'l', 'ať běží'),
                  ('Tell beacon: Žádný push', 'b', 'Žádný push'), ('tell beacon voice: wait', 'v', 'wait'),
                  ('tell bjørn: ship it', 'o', 'ship it'), ('message to beacon: hi', 'b', 'hi'),
-                 ('tell the lighthouse’s agent, that it can stop', 'l', 'agent, that it can stop')]
+                 ('tell the lighthouse\u2019s agent, that it can stop', 'l', 'agent, that it can stop')]
         for said, target, msg in cases:
             out = vd.command(said, names, 'en')
             self.assertEqual((out.get('target'), out.get('message')), (target, msg), said)
