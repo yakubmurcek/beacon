@@ -1,6 +1,7 @@
 // Labs: ask Beacon in words or by voice; the answer streams in as cards (hub/labs.py writes the catalog).
 // Everything the model wrote goes in through textContent, never as markup.
 import { mountMoves } from './moves.js';
+import { num } from './shared.js';
 
 mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 (function () {
@@ -33,8 +34,8 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     const abs = Math.abs(v);
     let s;
     if (short && abs >= 10000) s = (v / 1000).toFixed(abs >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k';
-    else if (abs >= 100 || Number.isInteger(v)) s = Math.round(v).toLocaleString('en-US');
-    else s = (Math.round(v * 10) / 10).toLocaleString('en-US');
+    else if (abs >= 100 || Number.isInteger(v)) s = num(v);
+    else s = num(v, 1, 0);
     if (unit === '$') return '$' + s;
     if (unit === 'Kč') return s + ' Kč';
     if (unit === 'h') return s + ' h';

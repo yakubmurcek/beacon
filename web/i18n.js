@@ -33,7 +33,7 @@
       if (v === undefined) return all;
       if (!forms) return hole(name, v);
       const [one, few, many] = forms.split('|');
-      const num = parseFloat(String(v).replace(/[\s,]/g, ''));
+      const num = parseFloat(String(v).replace(/\s/g, '').replace(/,(?=\d{1,2}$)/, '.').replace(/,/g, ''));  // 1,234 and Czech 1 234 or 1,5
       const cat = Number.isInteger(num) ? rules.select(num) : 'many';
       return v + ' ' + (cat === 'one' ? one : cat === 'few' ? few : many);
     });

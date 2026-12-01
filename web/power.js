@@ -1,11 +1,13 @@
 // Power: the PC's CPU + GPU watts (wall power estimated) and the Shelly plugs, priced by the hour.
 // The data is hal-power's on the home server (the plugs are on the home LAN); the hub passes it through as /api/power.
+import { clock, date, dayName, isoDay, num } from './shared.js';
+
 const $ = (id) => document.getElementById(id);
 let hours = 24;
 let last = null;
 const SNAP = 'hub.snap.power';  // same key scheme as shared.js's snap (this page does not load it)
 let painted = '';  // the JSON last drawn: the same data again leaves the charts alone
-const fmt = (n, d = 1) => n.toLocaleString('cs-CZ', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (n, d = 1) => num(n, d);  // kWh and Kč, in the page's language
 const kc = (n) => fmt(n, n < 10 ? 2 : 0) + ' Kč';
 const el = (tag, attrs, text) => {
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -13,7 +15,7 @@ const el = (tag, attrs, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
-const localDay = (t) => new Date(t).toLocaleDateString('sv-SE', { timeZone: window.BEACON.timezone });
+const localDay = (ms) => isoDay(new Date(ms));
 
 function lineChart(svg, series, bucketMin) {
   svg.replaceChildren();
@@ -31,7 +33,7 @@ function lineChart(svg, series, bucketMin) {
   const ticks = W < 520 ? 3 : hours <= 168 && hours > 24 ? 7 : 6;
   for (let i = 0; i <= ticks; i++) {
     const t = t0 + (t1 - t0) * i / ticks, d = new Date(t);
-    const lab = hours <= 24 ? d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+    const lab = hours <= 24 ? clock(d) : date(d, { day: 'numeric', month: 'numeric' });
     svg.append(el('text', { x: x(t), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === ticks ? 'end' : 'middle' }, lab));
   }
   const gap = bucketMin * 60e3 * 2.5;  // break the line where the box was off
@@ -55,8 +57,8 @@ function dayBars(svg, daily) {
     r.append(el('title', {}, `${fmt(d.kwh, 2)} kWh · ${kc(d.czk)}${d.minutes < 1380 ? ` · ${fmt(d.minutes / 60, 1)} h logged` : ''}`));
     svg.append(r);
     svg.append(el('text', { x: cx, y: H - B - h - 5, 'text-anchor': 'middle', class: 'val' }, fmt(d.czk, 0) + ' Kč'));
-    svg.append(el('text', { x: cx, y: H - 20, 'text-anchor': 'middle' }, new Date(d.day + 'T12:00').toLocaleDateString('cs-CZ', { weekday: 'short' })));
-    svg.append(el('text', { x: cx, y: H - 5, 'text-anchor': 'middle' }, new Date(d.day + 'T12:00').toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' })));
+    svg.append(el('text', { x: cx, y: H - 20, 'text-anchor': 'middle' }, dayName(d.day)));
+    svg.append(el('text', { x: cx, y: H - 5, 'text-anchor': 'middle' }, date(d.day, { day: 'numeric', month: 'numeric' })));
   });
 }
 

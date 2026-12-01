@@ -1,11 +1,11 @@
 // Usage page header: the live strip of running sessions and the filter chips.
-import { $, h } from './shared.js';
+import { $, ago, dateTime, dayLong, h } from './shared.js';
 import { initials, pname } from './names.js';
 import { openSession } from './usage-drawer.js';
 import { FILTER_KEYS, load, setFilter, spanDays, state } from './usage-state.js';
 import { costText, shownPrompt } from './usage-tables.js';
 import { hideTip, moveTip, showTip } from './usage-timeline.js';
-import { addDays, fmtAgo, fmtDateTime, prettyDate, projectColor, shortDate } from './usage-util.js';
+import { addDays, projectColor, shortDate } from './usage-util.js';
 
 // The chosen button of a segmented control: shown by .on, announced by aria-pressed.
 export function markOn(id, isOn) {
@@ -22,7 +22,7 @@ export function renderHeader() {
   markOn('view-tabs', (b) => b.dataset.view === state.view);
   const days = spanDays();
   const from = addDays(state.date, 1 - days);
-  $('date-label').textContent = days === 1 ? prettyDate(state.date)
+  $('date-label').textContent = days === 1 ? dayLong(state.date)
     : days > 30 ? `${shortDate(from)} ’${from.slice(2, 4)} – ${shortDate(state.date)} ’${state.date.slice(2, 4)}`
       : `${shortDate(from)} – ${shortDate(state.date)}`;
   const t = state.data.totals;
@@ -38,9 +38,9 @@ export function renderHeader() {
     const files = Object.entries(m.counts || {}).filter(([, n]) => n).map(([a, n]) => `${a} ${n}`).join(', ');
     return h('button', {
       class: 'chip' + (state.filter.machine === m.name ? ' on' : ''),
-      title: `last sync ${fmtDateTime(m.last_seen)}${files ? ` · files read last run: ${files}` : ''} · click to filter`,
+      title: `last sync ${dateTime(m.last_seen)}${files ? ` · files read last run: ${files}` : ''} · click to filter`,
       onclick: () => setFilter('machine', m.name),
-    }, h('i', { class: `dot ${cls}` }), `${m.name} ${fmtAgo(m.last_seen).replace('just now', 'now').replace(' ago', '')}`);
+    }, h('i', { class: `dot ${cls}` }), `${m.name} ${ago(m.last_seen).replace('just now', 'now').replace(' ago', '')}`);
   }));
 }
 
@@ -63,13 +63,13 @@ export function renderLive() {
     const online = m && Date.now() / 1000 - m.last_seen < 1800;
     return h('div', { class: 'mtile' + (work ? ' busy' : '') + (online ? '' : ' off') },
       h('div', { class: 'mt-head' }, h('span', { class: 'mt-ic' }, MACHINE_ICON[name] || '🖥️'),
-        h('button', { class: 'flt mt-name', title: m ? `last sync ${fmtDateTime(m.last_seen)} · click to filter` : null, onclick: () => setFilter('machine', name) }, name),
+        h('button', { class: 'flt mt-name', title: m ? `last sync ${dateTime(m.last_seen)} · click to filter` : null, onclick: () => setFilter('machine', name) }, name),
         h('span', { class: 'mt-n' }, work ? `${work} working` : mine.length ? 'waiting' : online ? 'idle' : 'offline')),
       h('div', { class: 'mt-bubs' }, mine.length ? mine.map((x) => h('button', {
         class: 'av bub ' + (x.state === 'working' ? 'work' : 'wait'), style: `--c:${projectColor(x.project)}`,
         onclick: () => openSession(x),
         onmouseenter: (e) => showTip(e, [h('b', null, pname(x.project)),
-          h('div', { class: 'muted' }, `${x.state === 'working' ? '⚡ working' : '⏸ waiting on you'} · ${fmtAgo(x.last)}`),
+          h('div', { class: 'muted' }, `${x.state === 'working' ? '⚡ working' : '⏸ waiting on you'} · ${ago(x.last)}`),
           x.prompt ? h('div', { style: 'margin-top:4px' }, shownPrompt(x.prompt).slice(0, 140)) : null]),
         onmousemove: moveTip, onmouseleave: hideTip,
       }, initials(x.project), h('i', { class: 'av-live ' + (x.state === 'working' ? 'work' : 'wait') }))) : h('span', { class: 'mt-empty' }, online ? '💤 nothing running' : '🔌 offline')));

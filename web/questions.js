@@ -1,6 +1,6 @@
 // Decisions (http://beacon/decisions): everything the agents need him to decide, on one page, and every decision he made
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
-import { $, ago, api, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, clock, date, dayMonth, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip } from './names.js';
 import { dropTaskOf, projectName, qCard } from './qcards.js';
 import './viewer.js';
@@ -242,7 +242,6 @@ function projRow() {
 // Later: the card stays open (its agent keeps waiting, nobody is woken) and rests LATER_HOURS on every device;
 // Undo brings it back.
 const LATER_HOURS = 5;
-const clock = (sec) => new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 function putOff(q, el) {
   settle();
   if (sent.has(q.id)) return;
@@ -561,8 +560,7 @@ async function viewLog(kind, search) {
 // every rule in plain words with the answers it came from, how often it answered, an on/off switch,
 // and the kinds he still answers himself.
 
-const day = (t) => (t ? new Date(t * 1000).toLocaleDateString(window.hubLocale || 'en-GB', { day: 'numeric', month: 'short' }) : '');
-const weekDay = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(window.hubLocale || 'en-GB', { day: 'numeric', month: 'short' });
+const day = (t) => (t ? dayMonth(t) : '');
 const RULE_STATUS = { proposed: 'Waiting for your yes', declined: 'You said no' };
 const ruleNote = (note) => (note || '').replace(/^Pravidlo #\d+:\s*(.)/, (_, c) => `Why: ${c.toUpperCase()}`);  // the hub's note names the rule by number
 
@@ -579,15 +577,15 @@ function weekChart(weeks) {
     h('div', { class: 'wlegend' },
       h('span', {}, h('i', { class: 'sw him' }), 'You answered'),
       h('span', {}, h('i', { class: 'sw auto' }), 'A rule answered for you')),
-    h('div', { class: 'wbars', role: 'img', 'aria-label': shown.map((w) => `${weekDay(w.week)}: you ${w.him}, rules ${w.auto}`).join('; ') },
+    h('div', { class: 'wbars', role: 'img', 'aria-label': shown.map((w) => `${dayMonth(w.week)}: you ${w.him}, rules ${w.auto}`).join('; ') },
       shown.map((w) => {
-        const tip = `Week of ${weekDay(w.week)}: you ${w.him}, rules ${w.auto}${w.him + w.auto ? ` (${pct(w)}% for you)` : ''}`;
+        const tip = `Week of ${dayMonth(w.week)}: you ${w.him}, rules ${w.auto}${w.him + w.auto ? ` (${pct(w)}% for you)` : ''}`;
         return h('div', { class: 'wcol', title: tip, tabindex: '0', 'aria-label': tip },
           h('span', { class: 'wtop' }, String(w.him + w.auto || '')),
           h('div', { class: 'wstack', style: `height:${((w.him + w.auto) / max) * 100}%` },
             w.him > 0 && h('i', { class: 'him', style: `flex:${w.him}` }),
             w.auto > 0 && h('i', { class: 'auto', style: `flex:${w.auto}` })),
-          h('span', { class: 'wlab' }, weekDay(w.week)));
+          h('span', { class: 'wlab' }, dayMonth(w.week)));
       })),
     h('figcaption', {}, 'Questions per week, Monday to Sunday. Orange = answered by a rule; hover a week for the share.'));
 }
@@ -668,7 +666,7 @@ function stillAsked(kinds) {
 function sweepLine(s) {
   if (!s) return h('p', { class: 'sweep-line' }, '🌙 The nightly review runs at 23:00: it reads your answers from the last 30 days. Its first run shows here.');
   const late = Date.now() / 1000 - s.at > 36 * 3600;
-  const when = new Date(s.at * 1000).toLocaleString(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const when = date(s.at, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const found = [s.repeated ? `${s.repeated} ${s.repeated === 1 ? 'kind' : 'kinds'} you answered the same way 3×` : 'nothing you answered the same way 3×',
     s.risky && `${s.risky} left to you (money, sending, people…)`, s.covered && `${s.covered} already a rule`].filter(Boolean).join(', ');
   return h('div', { class: `sweep-line${late ? ' late' : ''}` },
