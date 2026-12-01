@@ -1247,6 +1247,7 @@ TALK_ACTIONS = {
     '/api/talk/say': Handler.talk_say,
     '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device, speaker=bool(body.get('speaker')))),
     '/api/talk/act': lambda h, talk, body, device: h.send_json(200, talk.act(body, device)),
+    '/api/talk/morning': lambda h, talk, body, device: h.send_json(200, talk.morning(device)),  # the desk's first tap
     # a talk page opened: the own voice loads while he taps
     '/api/talk/warm': lambda h, talk, body, device: h.send_json(200, {'ok': True, 'warming': talk.warm()}),
     '/api/talk/played': Handler.talk_played,
