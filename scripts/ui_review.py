@@ -179,7 +179,8 @@ def main() -> int:
     parser.add_argument('--reuse', action='store_true', help="review the last run's pictures again")
     parser.add_argument('--only', action='append', help='review only this page, e.g. /decisions (repeatable)')
     args = parser.parse_args()
-    for page in args.only or []:
+    only: list[str] = args.only or []
+    for page in only:
         if not re.fullmatch(r'/[a-z]+', page):
             parser.error(f'not a page: {page!r} (write /decisions)')
     out = Path(args.out)
