@@ -349,6 +349,19 @@ function pythonCode(src) {
     .map((line) => { const at = line.search(/\s# /); return at < 0 ? line : line.slice(0, at); }).join('\n');
 }
 
+// An f-string's text around its {...} holes.
+function fHoles(text) {
+  const parts = [];
+  let k = 0;
+  for (;;) {
+    const open = text.indexOf('{', k);
+    const close = open < 0 ? -1 : text.indexOf('}', open);
+    if (close < 0) { parts.push(text.slice(k)); return parts; }
+    parts.push(text.slice(k, open));
+    k = close + 1;
+  }
+}
+
 // A Python file's one-line string literals, each with whether it is an f-string ({...} in it is then a hole).
 function pyStrings(code) {
   const found = [];
@@ -371,6 +384,14 @@ function jsonPart(body) {
   return from < 0 || to < from ? body : body.slice(from, to + 1);
 }
 
+// Every Czech line web/i18n-cs.js holds: the right-hand side of each exact entry, read as strings (never run).
+function czechLines() {
+  const src = readFileSync(new URL('../web/i18n-cs.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('\n  exact: {'), src.indexOf('\n  patterns: {'));  // the header comment names both too
+  const words = jsStrings(body).map((w) => w.replace(/\\(['"`\\])/g, '$1'));
+  return new Set(words.filter((_, k) => k % 2 === 1));
+}
+
 // The hub's own English lines: every string the pages' and the hub's sources hold, to tell them from what agents wrote
 // (a task title stays as written). A template's ${...} or {...} matches anything, but then three whole words must be
 // fixed around it.
@@ -380,7 +401,7 @@ function ownLines() {
   const add = (raw, hole = /\$\{[^}]*\}/) => {
     const text = raw.replace(/\\(['"`])/g, '$1').replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
     if (!/[A-Za-z]{3}/.test(text) || text.length > 300) return;
-    const parts = text.split(new RegExp(hole, 'g'));
+    const parts = typeof hole === 'function' ? hole(text) : text.split(new RegExp(hole, 'g'));
     if (parts.length === 1) { exact.add(text); return; }
     if ((parts.join(' ').match(/[A-Za-z]{2,}/g) || []).length < 3) return;  // "{x} so far" would match what agents write
     loose.push(new RegExp('^' + parts.map((part) => part.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')).join('.+?') + '$'));
@@ -403,9 +424,11 @@ function ownLines() {
   const hub = new URL('../hub/', import.meta.url);
   for (const file of readdirSync(hub).filter((f) => f.endsWith('.py'))) {
     const code = pythonCode(readFileSync(new URL(file, hub), 'utf8'));
-    for (const [text, formatted] of pyStrings(code)) add(text, formatted ? /\{[^}]*\}/ : /(?!)/);
+    for (const [text, formatted] of pyStrings(code)) add(text, formatted ? fHoles : (t) => [t]);
   }
-  return (text) => exact.has(text) || loose.some((re) => re.test(text));
+  // a line that is itself one of the Czech words (the voice desk speaks Czech from hub/) is a translation, not English
+  const czech = czechLines();
+  return (text) => !czech.has(text) && (exact.has(text) || loose.some((re) => re.test(text)));
 }
 
 // Also the hub's own: plain English nobody stored. A line put together in the page ("3 this week") matches no one
