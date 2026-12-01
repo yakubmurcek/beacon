@@ -400,8 +400,10 @@ def origin(task, own=()):
         if sid in own:
             continue
         try:
-            s = cli.call('/api/session?session=' + urllib.parse.quote(sid), auth=False)
-        except (SystemExit, Exception):  # not in the hub, or the hub didn't answer: work without it
+            s = cli.call('/api/session?session=' + urllib.parse.quote(sid))  # his words: the hub wants the token
+        except (SystemExit, Exception) as e:  # not in the hub, refused or no answer: work without it, but say so
+            if 'no such' not in str(e):  # a session the hub never saw is no news
+                print(f'task-agent: what he typed in {sid} not read ({e})', file=sys.stderr)
             continue
         said = [t['text'].strip() for t in s.get('turns') or []
                 if t.get('text') and not t['text'].startswith(SCHEDULED) and not t['text'].startswith(SELF)]

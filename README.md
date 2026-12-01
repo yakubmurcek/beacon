@@ -291,6 +291,13 @@ prompt marked `[mid-run]`, shown as `↪`. API keys and tokens pasted into promp
 Every view is built from per-day aggregates that the hub caches until an ingest touches
 that day (and warms for the last 800 days on start), so a year view takes milliseconds.
 
+**Session text is his (task 1833).** `/api/session` (a session's prompts in full) and `/api/search` (matching
+prompt snippets) answer only his tailnet login or `Authorization: Bearer $TASKS_TOKEN`, like Knowledge; any other
+tailnet device, one of the tailnet's tagged servers included, gets a 401, so a script reading them sends the token.
+`/api/day` and `/api/range` stay open for the numbers, but for such a caller every session's `first_prompt` is
+`null` and a name written from it is left out (a linked task's title stays). Still open to the whole tailnet: `/api/live` (the wall reads it), which carries each running session's
+name, current step and the first 300 characters of its last prompt.
+
 Speed rules (2026-11-22): a read that takes more than ~0.1 s to build (`/api/ai`, `/api/day`, `/api/range`,
 `/api/meta`, `/api/power`) goes through [hub/swr.py](hub/swr.py): the last build is served at once and rebuilt
 behind it. Every page paints its last data from localStorage (`snap` in `web/shared.js`) before the hub
@@ -601,7 +608,7 @@ The list API carries each task's
 knows into the body: the why, what was decided, the files, a `## Done-test` (the `tasks` skill
 says so). On top, the agent's prompt quotes what he typed in every session linked to the task
 (the one that filed it, usually on the Mac), taken from the hub, which has every machine's
-prompts within seconds (`GET /api/session?session=<id>`; `machine` is optional), at most 15
+prompts within seconds (`GET /api/session?session=<id>` with the token; `machine` is optional), at most 15
 prompts and 8,000 characters. Replies aren't in the hub; for those the agent reads the whole
 conversation from gbrain (`get_page`, slug = the session id, `fuzzy: true`; search can't find a
 session by id), where a session lands about 5 minutes after it last spoke (checked 2026-10-07).
