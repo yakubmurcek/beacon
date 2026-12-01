@@ -230,7 +230,9 @@ STEPS_LEFT = ("A task with 👤 steps still left for him: ask his next 1-3 as a 
 def ending_prompt(q):
     """What the resumed session reads: his tap, in plain words."""
     ctx = q.get('context') or ''
-    return (f"{settings.OWNER_NAME} tapped „{q['answer']}“ on this session's card on http://beacon (the card showed your last reply). "
+    where = ("pressed the button on his desk to answer your last reply" if q.get('answered_via') == 'desk'
+             else "on this session's card on http://beacon (the card showed your last reply)")
+    return (f"{settings.OWNER_NAME} tapped „{q['answer']}“ {where}. "
             f"Carry that out now, end to end, under the global rules. Nobody is watching this run and nobody can "
             f"answer a question here: a decision only he can make goes to `tasks ask`. {STEPS_LEFT} "
             f"Your final reply becomes this session's new card on his phone: first line the result (✅/⚠️/❓), "

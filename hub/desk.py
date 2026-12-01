@@ -15,6 +15,7 @@ features is a switch he flips on http://beacon/machines#/desk.
 """
 import datetime
 import re
+import sqlite3
 import time
 import zoneinfo
 from typing import Any
@@ -55,6 +56,7 @@ BUNDLE_ON = {b[0]: b[3] for b in BUNDLES}
 DEFAULTS = {f[0]: BUNDLE_ON[f[1]] for f in FEATURES}
 STALE_SEC = 7 * 86400  # a waiting session silent longer than a stale card (questions.STALE_DAYS) is not waiting on him
 SAY_MAX = 200
+OPTION_MAX = 200  # questions.OPTION_MAX: a card's option label
 MARK = re.compile('^[\u2705\u26a0\u2753\ufe0f\\s]+')  # ✅ / ⚠️ / ❓ and the spaces after
 YES = {'yes', 'done', 'ok', 'ano', 'hotovo', 'jo'}  # a bare yes or done takes the card's own pick
 
@@ -141,9 +143,7 @@ class Desk:
         now = time.time() if now is None else now
         cards: list[Row] = self.questions.list('open') if self.questions is not None else []
         sessions: set[str] = {q['session_id'] for q in cards if q.get('session_id')}  # a card put off still holds its session
-        if self.questions is not None:  # answered, not yet carried into its session: no longer waiting on him
-            sessions |= {q['session_id'] for q in self.questions.list('answered', since=now - STALE_SEC, pending=True)
-                         if q.get('session_id')}
+        settled = self.settled(now)
         awake: set[int] = {q['id'] for q in self.questions.awake()} if self.questions is not None else set()
         items: list[Row] = []
         for q in cards:
@@ -165,6 +165,8 @@ class Desk:
                 last: float = x.get('last') or 0
                 if x.get('state') != 'waiting' or x.get('id') in sessions or not last or now - last > STALE_SEC:
                     continue
+                if settled.get(x['id'], 0) >= last:
+                    continue  # answered since its last word: the answer is on its way, or a copy carries it on
                 sessions.add(x['id'])
                 name: str = x.get('title') or x.get('project') or 'A session'
                 doing = unmark(x.get('doing'))
@@ -174,6 +176,16 @@ class Desk:
                               'project': x.get('project'), 'since': last, 'age_s': round(max(0, now - last))})
         items.sort(key=lambda i: i['since'])
         return items
+
+    def settled(self, now: float) -> dict[str, float]:
+        """Per session, when its latest card was answered or withdrawn. answer-dispatcher often carries an answer on in
+        a copy of the session (a fork, a fresh run), so the original keeps saying 'waiting' with the same last word:
+        it waits on him again only once it speaks after that (endings.feed() reads cards the same way)."""
+        with self.store.connect() as con:
+            rows = con.execute("SELECT session_id, max(coalesce(answered_at, updated_at)) AS at FROM questions "
+                               "WHERE session_id IS NOT NULL AND status != 'open' AND updated_at >= ? GROUP BY session_id",
+                               (now - STALE_SEC,))
+            return {r['session_id']: r['at'] or 0 for r in rows}
 
     def session_row(self, sid: str) -> Row | None:
         machines: list[Row] = self.store.live_now()['machines']
@@ -203,8 +215,14 @@ class Desk:
         if ref.startswith('s:') and len(ref) > 2:
             sid = ref[2:]
             x = self.session_row(sid)
-            if not x:
-                return None
+            box: Row = MACHINES.get(x['machine']) or {} if x else {}
+            if not x or box.get('manual'):
+                return None  # gone, or on a box he works by hand: nothing from the desk reaches it
+            if x.get('state') != 'waiting':
+                raise ValueError('id: that session is not waiting for you any more')
+            carded: list[Row] = self.questions.list('open', session=sid, limit=1)
+            if carded:  # it filed its own card since the box read the queue: the answer goes on that card
+                return self.answer(f"q:{carded[0]['id']}", said)
             name: str = x.get('title') or x.get('project') or 'Session'
             ctx = ["He answered from the button on his desk while the session waited for him."]
             if x.get('doing'):
@@ -212,12 +230,17 @@ class Desk:
             ctx.append(f'Session {sid}: its full reply is in its own log.')
             # Filed open, then answered, the way a tap on a session's card is (endings.act): a card born answered
             # counts as already carried into its session, and answer-dispatcher would never deliver it.
-            card: Row = self.questions.create({
-                'question': clip(f"{name}: {unmark(x.get('doing')) or 'waits for you'}", 280),
-                'options': [said], 'default': said, 'kind': 'ending', 'session_id': sid,
-                'project': x.get('project'), 'context': '\n\n'.join(ctx),
-                'source': f'desk:{sid}:{x.get("last") or 0:.3f}',
-            }, 'desk')
+            source = f'desk:{sid}:{x.get("last") or 0:.3f}'
+            try:
+                card: Row = self.questions.create({
+                    'question': clip(f"{name}: {unmark(x.get('doing')) or 'waits for you'}", 280),
+                    'options': [clip(said, OPTION_MAX)], 'default': clip(said, OPTION_MAX), 'kind': 'ending',
+                    'session_id': sid, 'project': x.get('project'), 'context': '\n\n'.join(ctx), 'source': source,
+                }, 'desk')
+            except sqlite3.IntegrityError:  # two taps at once: the other one filed it
+                with self.store.connect() as con:
+                    won = con.execute('SELECT id FROM questions WHERE source = ?', (source,)).fetchone()
+                card = self.questions.get(won['id'])
             if card['status'] != 'open':
                 return card  # a double tap: answered once
             return self.questions.answer(card['id'], {'answer': said}, via='desk', hands=False)

@@ -103,11 +103,29 @@ class DeskTest(unittest.TestCase):
         self.assertIsNone(q['applied_at'])  # answer-dispatcher still has to carry it into the session
         self.assertEqual(self.desk.answer('s:Claude Code:s1', 'done')['id'], q['id'])  # a double tap: once
         self.assertEqual(self.desk.queue(), [])  # answered: off the queue until the session carries it on
+        self.qs.claim(q['id'], 'answer-dispatcher')  # carried on in a copy: the original still says waiting
+        self.assertEqual(self.desk.queue(), [])
+        self.live('devbox', [waiting('s1', 'Play test', '⚠️ Stop Play again', -1)])  # it spoke again: back
+        self.assertEqual([i['id'] for i in self.desk.queue()], ['s:Claude Code:s1'])
+        long = self.desk.answer('s:Claude Code:s1', 'x' * 250)  # a long spoken answer: whole on the card
+        self.assertEqual((long['answer'], long['answered_via']), ('x' * 250, 'desk'))
         self.assertIsNone(self.desk.answer('s:Claude Code:gone', 'done'))
         with self.assertRaises(ValueError):
             self.desk.answer('x:1', 'done')
         with self.assertRaises(ValueError):
             self.desk.answer('s:Claude Code:s1', '  ')
+
+    def test_a_session_answer_checks_the_session_first(self):
+        self.live('laptop', [waiting('mac', 'Mac chat', '❓ yes?', 120)])
+        self.assertIsNone(self.desk.answer('s:Claude Code:mac', 'done'))  # a box he works by hand
+        self.live('devbox', [waiting('w', 'Working', 'on it', 5, state='working'),
+                             waiting('c', 'Carded', '❓ Ship?', 60)])
+        with self.assertRaises(ValueError):
+            self.desk.answer('s:Claude Code:w', 'done')
+        card = self.qs.create({'question': 'Ship?', 'options': [{'label': 'Ship'}, {'label': 'Wait'}], 'default': 'Ship',
+                               'kind': 'ship', 'project': 'beacon', 'session_id': 'Claude Code:c'})
+        q = self.desk.answer('s:Claude Code:c', 'yes')  # it filed its own card meanwhile: that card is answered
+        self.assertEqual((q['id'], q['answer'], q['answered_via']), (card['id'], 'Ship', 'desk'))
 
     def test_answers_count_per_day_for_the_week(self):
         out = self.desk.answers(7)
