@@ -1054,6 +1054,8 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
         return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
     if run['left']:
         note(task['id'], f"⚠️ {run['left']}")
+    if run['opened']:
+        step('agent label', label_prs, task, run, claimed, sid, run['sid'])
     if conf:
         check, good = run['check'], not run['check'] or run['check']['verdict'] == 'pass'
         outcome(task, good, '' if good else f"kontrola: {check['verdict']}")
@@ -1089,6 +1091,28 @@ def task_outcome(tid, claimed, sid, conf):
             'asked': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith('⏳'),
             'waiting': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith(WAITING),
             'opened': after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)}
+
+
+def label_prs(task, run, claimed, *sids):
+    """Mark the PRs this unattended run opened with AGENT_LABEL, the only PRs `automerge` may merge without him (his
+    login is the agents' login, so the author can't tell a PR a session left for his look). Only a PR named in a note
+    the run's own session wrote, in the task's own repo, still open and opened after the claim."""
+    authors = {f'Claude Code {s[:8]}' for s in sids if s}
+    urls = dict.fromkeys(m.group(0) for c in run['said'] if c.get('author') in authors for m in PR_URL.finditer(c['text']))
+    env = None
+    for url in urls:
+        slug, n = url.split('github.com/', 1)[1].split('/pull/')
+        if slug.rsplit('/', 1)[-1] != task['project']:
+            continue
+        env = env or gh_env()
+        pr = gh_json(['api', f'repos/{slug}/pulls/{n}'], env) or {}
+        made = datetime.datetime.fromisoformat(str(pr.get('created_at') or '1970-01-01T00:00:00Z').replace('Z', '+00:00'))
+        if pr.get('state') != 'open' or made.timestamp() < claimed:
+            continue
+        r = subprocess.run([GH, 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f', f'labels[]={AGENT_LABEL}'],
+                           env=env, capture_output=True, text=True, timeout=60, check=False)
+        if r.returncode:
+            print(f'task-agent: no {AGENT_LABEL} label on {url}: {(r.stderr or r.stdout).strip()[:200]}', file=sys.stderr)
 
 
 def check_the_fix(task, conf, claimed, base, run):
@@ -2326,7 +2350,18 @@ ROLLBACK = ('Rollback: Vercel instant rollback to the previous production deploy
             'commit (merged by the agent under the autonomy line, 2026-11-28).')
 
 
+AGENT_LABEL = 'agent-run'  # set by this script on a PR its own unattended run opened; the only PRs that may merge alone
+# What the fresh reviewer holds whatever the rules file says (the studio rule: these wait for his OK).
+MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not passed (a finding each) when the change '
+                'touches sign-in or auth, keys, tokens or secrets, a check or its configuration, the merge or approval '
+                'machinery, the database shape (tables, columns, indexes, views, triggers, migrations), deletes or '
+                'rewrites stored data or shortens how long it is kept, money, or sends anything to other people; or when '
+                'it does more or less than the task asks.')
+
+
 def automerge_rules(repo_dir):
+    """The rules file in a local checkout, read only to learn which repo has one (`repo_slug`); the rules that
+    apply are always the base branch's copy on GitHub (`github_rules`)."""
     for name in AUTOMERGE_FILES:
         try:
             with open(os.path.join(repo_dir, name)) as f:
@@ -2337,9 +2372,47 @@ def automerge_rules(repo_dir):
     return None
 
 
+def repo_slug(repo_dir):
+    """`owner/name` of a checkout's GitHub origin, else None."""
+    r = subprocess.run(['git', '-C', repo_dir, 'remote', 'get-url', 'origin'], capture_output=True, text=True,
+                       timeout=30, check=False)
+    m = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$', r.stdout.strip()) if r.returncode == 0 else None
+    return m.group(1) if m else None
+
+
+def github_rules(slug, env):
+    """The rules file on the repo's default branch on GitHub: what a session or he merged. A worktree, another
+    session's checkout or an unmerged branch with looser rules changes nothing. None when absent or for another repo."""
+    for name in AUTOMERGE_FILES:
+        r = subprocess.run([GH, 'api', '-H', 'Accept: application/vnd.github.raw', f"repos/{slug}/contents/{name}"],
+                           env=env, capture_output=True, text=True, timeout=60, check=False)
+        if r.returncode:
+            continue
+        try:
+            rules = json.loads(r.stdout)
+        except ValueError:
+            return None
+        ok = isinstance(rules, dict) and str(rules.get('repo') or '').lower() == slug.lower()
+        return rules if ok else None
+    return None
+
+
+def automerge_repos():
+    """GitHub slugs of the repos with a rules file in some checkout under PROJECTS, each once (worktrees collapse)."""
+    slugs = {}
+    for repo_dir in sorted(glob.glob(os.path.join(PROJECTS, '*', ''))):
+        if automerge_rules(repo_dir):
+            slug = repo_slug(repo_dir)
+            if slug:
+                slugs.setdefault(slug.lower(), slug)
+    return list(slugs.values())
+
+
 TESTS = re.compile(r'(\.test\.|\.spec\.|(^|/)(tests?|e2e|__tests__)/)', re.I)
 # Added lines that switch a test off or narrow a run: `.skip(`, `.only(`, `xit(`, `xdescribe(`, `.todo(`.
-SILENCED = re.compile(r'^\+.*(\.(skip|only|todo|fixme)\(|\bx(it|describe|test)\()', re.M)
+SILENCED = re.compile(r'^\+.*(\.(skip|skipIf|skipUnless|only|todo|fixme)\(|\bx(it|describe|test)\(|skipTest\(|expectedFailure)',
+                      re.M)
+BREAKING = re.compile(r'BREAKING[ -]CHANGE')  # the conventional-commit marker, in a title, body or commit
 TITLE = re.compile(r'^(\w+)(\([^)]*\))?(!)?: ')
 
 
@@ -2369,27 +2442,44 @@ def merge_hours(rules):
 
 
 def below_line(pr, rules):
-    """Why this PR may not merge on its own ('' = it may), from the PR alone: its title's kind (a breaking `!` never),
-    a draft, its base (only the production branch, which carries the required checks), its author (only the
-    agents' login, never a fork: the repo may be public)."""
+    """Why this PR may not merge on its own ('' = it may), from the PR alone: its title's kind (a breaking `!` or a
+    BREAKING CHANGE never), a draft, its base (only the production branch, which carries the required checks), its
+    author (only the agents' login, never a fork: the repo may be public) and the label only this script sets on a
+    PR its unattended run opened (his login is the agents' login: a PR a session left open for his look has none)."""
     kind = TITLE.match(pr.get('title') or '')
     if '*' in rules.get('types', []):  # a repo whose titles are plain words (Beacon): any kind but a breaking `!`
         if kind and kind.group(3):
             return f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"
     elif not kind or kind.group(1) not in rules.get('types', []) or kind.group(3):
         return f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"
+    if BREAKING.search(pr.get('title') or '') or BREAKING.search(pr.get('body') or ''):
+        return 'it says BREAKING CHANGE'
     if pr.get('isDraft'):
         return 'a draft'
     if pr.get('baseRefName') != rules.get('base', 'main'):
         return f"its base is {pr.get('baseRefName')}, not {rules.get('base', 'main')}"
     if pr.get('isCrossRepository') or ((pr.get('author') or {}).get('login') not in rules.get('authors', [])):
         return 'not the agents\' own PR'
+    if AGENT_LABEL not in [x.get('name') for x in pr.get('labels') or []]:
+        return f'no {AGENT_LABEL} label: not opened by an unattended agent run'
+    return ''
+
+
+def commits_problem(commits):
+    """Why the PR's commits keep it his ('' = none): a `Quality-exception:` line (a check loosened with CI green)
+    or a BREAKING CHANGE footer."""
+    for c in commits:
+        msg = (c.get('commit') or {}).get('message') or ''
+        if re.search(r'^Quality-exception:', msg, re.M):
+            return 'a commit carries Quality-exception: (a check was loosened)'
+        if BREAKING.search(msg):
+            return 'a commit says BREAKING CHANGE'
     return ''
 
 
 def files_problem(files, rules):
     """Why the PR's files keep it his ('' = none): a denied path (old or new name, any case), too many lines, more
-    files than were listed, or a weakened test."""
+    files than were listed, a file without a readable diff, a weakened test, or an added line `deny_patch` names."""
     deny = [re.compile(pat, re.I) for pat in rules.get('deny_paths', [])]
     hit = [x for f in files for x in paths_of(f) if any(d.search(x) for d in deny)]
     if hit:
@@ -2397,6 +2487,11 @@ def files_problem(files, rules):
     if sum(f.get('additions', 0) + f.get('deletions', 0) for f in files) > rules.get('max_lines', 400) \
             or len(files) > rules.get('max_files', 30):
         return 'too big to merge on its own'
+    # No patch (binary, or a diff too big for GitHub to render): what it adds can't be read, so it can't be judged.
+    blind = [f['filename'] for f in files if f.get('patch') is None
+             and not (f.get('status') == 'renamed' and not f.get('additions') and not f.get('deletions'))]
+    if blind:
+        return f'no readable diff for {blind[0]}'
     weak = weakens_tests(files)
     if weak:
         return f'it weakens {weak[0]}'
@@ -2418,6 +2513,11 @@ def pr_files(pr, rules, env):
     if r.returncode:  # the box's gh (2.46) has no --slurp: one JSON file per line instead
         raise RuntimeError((r.stderr or r.stdout).strip()[:200])
     return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+
+
+def pr_commits(pr, rules, env):
+    n = pr['url'].rsplit('/', 1)[-1]
+    return gh_json(['api', f"repos/{rules['repo']}/pulls/{n}/commits?per_page=100"], env) or []
 
 
 def check_count(pr, env):
@@ -2443,10 +2543,18 @@ def gh_json(args, env):
 
 
 def task_of(url):
-    """The doing task whose notes carry this PR (the review reads its goal), else one made from the PR itself."""
-    for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
+    """The doing task whose notes carry this PR (the review reads its goal): its newest note first, else any note."""
+    doing = cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']
+    for t in doing:
         if url in ((t.get('last_note') or {}).get('text') or ''):
             return cli.call(f"/api/tasks/{t['id']}", auth=False)
+    repo = url.split('/pull/')[0].rsplit('/', 1)[-1]
+    for t in doing:
+        if t.get('project') != repo:
+            continue
+        full = cli.call(f"/api/tasks/{t['id']}", auth=False)
+        if any(url in (c.get('text') or '') for c in full.get('comments') or []):
+            return full
     return None
 
 
@@ -2468,7 +2576,12 @@ def automerge_one(pr, rules, env, tried):
     if check_count(pr, env) < rules.get('min_checks', 1):
         return False  # none yet (just pushed) or none at all: never read as green
     task = task_of(pr['url'])
-    ok, why = agentrun.merge_gate(pr['url'], task or {'title': pr['title'], 'body': pr.get('body') or ''}, GH, CLAUDE, env)
+    if not task:  # never reviewed against the PR's own (agent-written) body
+        tried[pr['url']] = pr['headRefOid']
+        print(f"task-agent: auto-merge {pr['url']} held: no doing task names it", file=sys.stderr)
+        return False
+    policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
+    ok, why = agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
     if ok is None:
         return False  # checks still run
     tried[pr['url']] = pr['headRefOid']
@@ -2494,9 +2607,23 @@ def merged_bookkeeping(pr, task, rules=None):
         cli.call(f"/api/tasks/{task['id']}", {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
 
 
+def repo_state(log, key, repo):
+    """`_stopped` / `_titles` of one repo. An older file kept them for every repo at once (a string, a flat
+    {title: at}): that still counts, for every repo."""
+    got = log.get(key)
+    if isinstance(got, str):  # the old breaker: stops every repo until removed by hand
+        return got
+    if not isinstance(got, dict):
+        return {} if key == '_titles' else ''
+    if key == '_titles':
+        flat = {k: v for k, v in got.items() if not isinstance(v, dict)}
+        return {**flat, **(got.get(repo) or {})}
+    return got.get(repo) or ''
+
+
 def reverted(rules, log, env):
-    """An auto-merged PR that a later commit on main reverts (`Revert "<title>"`): the breaker trips."""
-    mine = log.get('_titles') or {}
+    """An auto-merged PR of this repo that a later commit on its main reverts (`Revert "<title>"`): the breaker trips."""
+    mine = repo_state(log, '_titles', rules['repo'])
     if not mine:
         return ''
     since = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(min(mine.values())))
@@ -2509,28 +2636,29 @@ def reverted(rules, log, env):
 
 
 def breaker_tripped(rules, log, env):
-    """Stopped for good (until `_stopped` is removed from STATE/automerged.json) once a merge it made was reverted."""
-    if log.get('_stopped'):
+    """This repo stopped for good (until its entry in `_stopped` of STATE/automerged.json is removed) once a merge it
+    made was reverted. Another repo's revert never stops it."""
+    if repo_state(log, '_stopped', rules['repo']):
         return True
     hit = reverted(rules, log, env)
     if not hit:
         return False
-    log['_stopped'] = f'{time.strftime("%Y-%m-%d %H:%M")}: reverted "{hit}"'
+    log['_stopped'] = dict(log.get('_stopped') or {}, **{rules['repo']: f'{time.strftime("%Y-%m-%d %H:%M")}: reverted "{hit}"'})
     send(['--key', f"automerge-stopped-{rules['repo']}", f"⛔ Auto-merge {rules['repo'].rsplit('/', 1)[-1]} zastaven: "
           f"změnu „{hit}“ někdo vrátil (revert). Dál se nic nemerguje samo, dokud to nepovolíš."])
     return True
 
 
 def automerge():
-    """Every repo with an automerge.json: its open PRs below the line, oldest first, up to `per_day` merges a day,
-    in its merge hours, and never again after one of its merges was reverted (the breaker)."""
+    """Every repo with an automerge.json on its GitHub default branch: its open PRs below the line, oldest first, up
+    to `per_day` merges a day, in its merge hours, and never again after one of its merges was reverted (the breaker)."""
     env = None
-    for repo_dir in sorted(glob.glob(os.path.join(PROJECTS, '*', ''))):
-        rules = automerge_rules(repo_dir)
+    for slug in automerge_repos():
+        env = env or gh_env()
+        rules = github_rules(slug, env)
         if not rules:
             continue
         path, log, today = merged_today(rules)
-        env = env or gh_env()
         if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
             save_log(path, log)
             continue
@@ -2539,14 +2667,22 @@ def automerge():
         merge_round(rules, env, path, log, today)
 
 
+PR_FIELDS = 'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository,labels'
+
+
+def merge_hold(pr, rules, env):
+    """Every reason this PR stays his, cheapest first ('' = none): the PR, its files, its commits."""
+    return (below_line(pr, rules) or files_problem(pr_files(pr, rules, env), rules)
+            or commits_problem(pr_commits(pr, rules, env)))
+
+
 def merge_round(rules, env, path, log, today):
-    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json',
-                   'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository'], env)
+    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json', PR_FIELDS], env)
     tried = log.setdefault('_reviewed', {})
     for pr in sorted(prs, key=lambda p: p['createdAt']):
         if len(today) >= rules.get('per_day', 3) or stopped():
             break
-        if below_line(pr, rules) or files_problem(pr_files(pr, rules, env), rules):
+        if merge_hold(pr, rules, env):
             continue
         task = automerge_one(pr, rules, env, tried)
         save_log(path, log)  # the review it spent counts even when the merge did not happen
@@ -2554,10 +2690,39 @@ def merge_round(rules, env, path, log, today):
             continue
         today.append({'url': pr['url'], 'at': NOW()})
         log[rules['repo']] = today
-        log.setdefault('_titles', {})[pr['title']] = NOW()
+        titles = log.get('_titles') if isinstance(log.get('_titles'), dict) else {}
+        titles.setdefault(rules['repo'], {})[pr['title']] = NOW()
+        log['_titles'] = titles
         save_log(path, log)  # before anything else can fail: the day cap and the breaker need it
         print(f"task-agent: auto-merged {pr['url']}", file=sys.stderr)
         step('auto-merge task', merged_bookkeeping, pr, task, rules)
+
+
+def automerge_dry(rules_file=None):
+    """Read-only: every open PR of each repo with rules and why it would be held (or 'eligible'). No review, no
+    update-branch, no merge. `rules_file` stands in for its repo's GitHub copy (a rules change not on main yet)."""
+    env = gh_env()
+    local = None
+    if rules_file:
+        with open(rules_file) as f:
+            local = json.load(f)
+    slugs = automerge_repos()
+    if local and local['repo'] not in slugs:
+        slugs.append(local['repo'])
+    for slug in slugs:
+        rules = local if local and local['repo'].lower() == slug.lower() else github_rules(slug, env)
+        if not rules:
+            print(f'{slug}: no rules on its default branch')
+            continue
+        for pr in sorted(gh_json(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '50', '--json', PR_FIELDS],
+                                 env) or [], key=lambda p: p['createdAt']):
+            why = [x for x in (below_line(dict(pr, labels=[{'name': AGENT_LABEL}]), rules),
+                               files_problem(pr_files(pr, rules, env), rules),
+                               commits_problem(pr_commits(pr, rules, env))) if x]
+            if AGENT_LABEL not in [x.get('name') for x in pr.get('labels') or []]:
+                why.insert(0, f'no {AGENT_LABEL} label')
+            print(f"{pr['url']}  {'held: ' + '; '.join(why) if why else 'eligible'}  ({pr['title'][:60]})")
+    return 0
 
 
 def save_log(path, log):
@@ -2804,6 +2969,8 @@ def main(argv=None):
             step('auto-merge', automerge)
         sync_prs(force=True)
         return 0
+    if argv[:1] == ['automerge-dry']:  # read-only: which open PRs would merge alone, and why the rest stay his
+        return automerge_dry(argv[1] if len(argv) > 1 else None)
     if argv[:1] == ['scorecard']:
         return show_scorecard(argv[1:])
     if argv[:1] == ['reply']:
