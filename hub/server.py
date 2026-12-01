@@ -55,7 +55,6 @@ from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
 from settings import browser as browser_settings
 from settings import path as settings_path
 from steamhits import SteamHits
-from xfeed import XFeed
 from store import Store, parse_filter
 from studio import Studio
 from swr import SWR
@@ -63,6 +62,7 @@ from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
 from whois import Whois, peer_address
+from xfeed import XFeed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, 'web')

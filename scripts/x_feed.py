@@ -25,19 +25,18 @@ Runs on the home server as the x-feed timer (every few hours, settings `xfeed.ev
   x_feed.py --from-file F.json    judge and POST an Apify dataset saved earlier instead of fetching
 """
 import datetime
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any, cast
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hub'))
-from settings import CONFIG  # noqa: E402  (the hub's settings: the handles live in the deployment's config)
+from settings import CONFIG  # the hub's settings: the handles live in the deployment's config
 
 J = dict[str, Any]
 
@@ -131,19 +130,38 @@ class NoCredit(Exception):
     """Apify refused the run for money: the free plan's monthly credit is spent."""
 
 
+class HttpError(Exception):
+    def __init__(self, status: int, text: str) -> None:
+        super().__init__(f'answered {status}: {text}')
+        self.status, self.text = status, text
+
+
+def request(url: str, body: bytes, headers: dict[str, str], timeout: int) -> bytes:
+    """One POST to one of the fixed https addresses here (Apify, the hub)."""
+    u = urllib.parse.urlsplit(url)
+    cls = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
+    conn = cls(u.hostname or '', u.port, timeout=timeout)
+    try:
+        conn.request('POST', u.path + ('?' + u.query if u.query else ''), body=body,
+                     headers={'Content-Type': 'application/json', **headers})
+        res = conn.getresponse()
+        data = res.read()
+        if not 200 <= res.status < 300:
+            raise HttpError(res.status, data.decode('utf-8', 'replace')[:500])
+        return data
+    finally:
+        conn.close()
+
+
 def run_actor(qs: list[str], token: str, max_usd: float) -> list[J]:
     body = json.dumps({'searchTerms': qs, 'queryType': 'Latest', 'maxItems': PER_QUERY}).encode()
     url = RUN + '?' + urllib.parse.urlencode({'timeout': 240, 'maxTotalChargeUsd': f'{max_usd:.3f}'})
-    req = urllib.request.Request(url, data=body, method='POST',
-                                 headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
     try:
-        with urllib.request.urlopen(req, timeout=300) as r:
-            return objs(json.loads(r.read()))
-    except urllib.error.HTTPError as e:
-        text = e.read().decode('utf-8', 'replace')[:500]
-        if e.code in (402, 403) or re.search(r'limit|credit|insufficient|exceed', text, re.I):
-            raise NoCredit(f'Apify answered {e.code}: {text}') from e
-        raise RuntimeError(f'Apify answered {e.code}: {text}') from e
+        return objs(json.loads(request(url, body, {'Authorization': 'Bearer ' + token}, 300)))
+    except HttpError as e:
+        if e.status in (402, 403) or re.search(r'limit|credit|insufficient|exceed', e.text, re.I):
+            raise NoCredit(f'Apify {e}') from e
+        raise RuntimeError(f'Apify {e}') from e
 
 
 def when(s: Any) -> float | None:
@@ -289,11 +307,7 @@ def main(argv: list[str]) -> None:
     if dry:
         print(json.dumps(body, indent=1, ensure_ascii=False))
         return
-    req = urllib.request.Request(HUB + '/api/xfeed', data=json.dumps(body).encode(), method='POST',
-                                 headers={'Content-Type': 'application/json',
-                                          'Authorization': 'Bearer ' + secret('TASKS_TOKEN')})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        r.read()
+    request(HUB + '/api/xfeed', json.dumps(body).encode(), {'Authorization': 'Bearer ' + secret('TASKS_TOKEN')}, 30)
     print(f"{len(rows)} fetched, {len(posts)} on the wall, ${body['spent_usd']:.2f} this month, status: {status}")
 
 

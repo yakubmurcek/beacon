@@ -53,7 +53,7 @@ class Rows(unittest.TestCase):
     def test_a_row_becomes_a_wall_post(self):
         p = xf.post_of(row(1, extendedEntities={'media': [
             {'type': 'photo', 'media_url_https': 'https://pbs.twimg.com/media/abc.jpg'}]}), ALLOWED)
-        assert p is not None
+        self.assertIsNotNone(p)
         self.assertEqual(p['handle'], 'example_builder')
         self.assertEqual(p['photo'], 'https://pbs.twimg.com/media/abc.jpg')
         self.assertTrue(p['avatar'].endswith('a_bigger.jpg'))
