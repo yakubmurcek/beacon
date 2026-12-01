@@ -182,9 +182,7 @@ class Desk:
             con.execute('INSERT INTO desk_focus (id, started_at, until, project) VALUES (1, ?, ?, ?) '
                         'ON CONFLICT(id) DO UPDATE SET started_at = excluded.started_at, until = excluded.until, '
                         'project = excluded.project', (now, now + mins * 60, proj))
-        got = self.focus(now)
-        assert got is not None
-        return got
+        return {'started_at': now, 'until': now + mins * 60, 'project': proj, 'left_s': round(mins * 60)}
 
     def end_focus(self, now: float | None = None) -> Row | None:
         """Ends the running block early; returns the block it ended, or None when none ran."""
