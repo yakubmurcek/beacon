@@ -862,7 +862,7 @@ render();  // last data first, no blank page
 load();
 setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') loadDesk().then(() => render()); });
+window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') void loadDesk().then(() => render()); });
 let resizeTimer, lastWidth = innerWidth;  // phones fire resize on scroll (the address bar): redraw only on a new width
 window.addEventListener('resize', () => {
   if (innerWidth === lastWidth) return;
