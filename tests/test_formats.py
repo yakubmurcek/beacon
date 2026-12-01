@@ -4,7 +4,6 @@ times in the browser's language, Machines its ends-at in the browser's zone, Pow
 and one cost read 50¢ on AI jobs but $0.50 on Usage)."""
 import json
 import re
-import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -36,7 +35,6 @@ class OneSource(unittest.TestCase):
             self.assertFalse(by_hand(fine), fine)
 
 
-@unittest.skipUnless(shutil.which('node'), 'needs node')
 class Formats(unittest.TestCase):
     def run_js(self, lang, calls):
         """Each call (a JS expression over the shared module `f`) in the given look; the hub's zone is Prague."""

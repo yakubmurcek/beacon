@@ -1,5 +1,5 @@
 // Usage page helpers: DOM and SVG building, colours, number and time formats.
-import { date, h, num, s, usd } from './shared.js';
+import { date, h, num, s } from './shared.js';
 import { pname } from './names.js';
 import { state } from './usage-state.js';
 
