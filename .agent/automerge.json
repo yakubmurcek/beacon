@@ -16,7 +16,7 @@
     "yakubmurcek"
   ],
   "min_checks": 5,
-  "rollback": "Rollback: git revert this squash commit on main; hetzner's beacon-deploy timer ships main within minutes. Merged by the agent under the autonomy line (Beacon lands alone, approved 2026-11-28).",
+  "rollback": "Rollback: git revert this squash commit on main; the server's deploy timer ships main within minutes. Merged by the agent under the autonomy line (Beacon lands alone, approved 2026-11-28).",
   "deny_paths": [
     "^\\.agent/",
     "^\\.github/",
