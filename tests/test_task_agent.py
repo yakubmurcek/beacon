@@ -1684,6 +1684,31 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('Hotovo když (z odpovědi vlastníka)', prompt)
         self.assertIn('Klíč má po resetu zůstat v ruce.', prompt)
 
+    def test_g9_a_task_that_is_no_bug_report_gets_no_bug_question(self):
+        # 2026-11-30: a refund, a trailer clip, an advent calendar got "Kdy je … opravené? Napiš, co má hráč vidět."
+        self.app_repo({'brief': 'brief.md', 'from': '❄️ Game'}, [('brief.md', 'Fix task {id}.')])
+        t = self.hand('Trailer clip for TikTok', 'silent', project='app', tags=['claude'])
+        self.criteria_conf()
+        self.agent.main([])
+        self.assertFalse(os.path.exists(self.seen))  # no run started
+        got = self.tasks.get(t['id'])
+        self.assertEqual((got['status'], got['tags']), ('todo', []))
+        self.assertIn('Done-test first', got['comments'][-1]['text'])
+        self.assertNotIn('Kdy to bude opravené?', got['comments'][-1]['text'])
+        self.assertEqual([q for q in self.server.Handler.questions.list('open') if q.get('task_id') == t['id']], [])
+        self.assertEqual(self.messages(), [])
+        self.assertEqual(self.agent.queue(), [])
+        # The router leaves it be (its own call is the last note): no ⏳ ask, no phone ping on the next passes.
+        self.agent.ROUTE_SINCE = 0
+        self.assertNotIn(t['id'], [x['id'] for x in self.agent.to_route()])
+
+    def test_g9_the_spec_card_still_asks_a_playtest_bug(self):
+        self.app_repo({'brief': 'brief.md', 'from': '❄️ Game'}, [('brief.md', 'Fix task {id}.')])
+        t = self.hand('Claim does nothing', 'silent', project='app', tags=['claude', 'playtest'])
+        self.criteria_conf()
+        self.agent.main([])
+        self.assertIn('needs-spec', self.tasks.get(t['id'])['tags'])
+
     def test_g9_a_done_test_in_the_body_is_the_spec_no_question(self):
         import json
         t = self.conf_run()

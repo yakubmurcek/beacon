@@ -238,6 +238,24 @@ def said_text(task_id, said):
     return '\n'.join(lines)
 
 
+
+REASONS_SECONDS = 3600
+REASONS_MAX = 1500
+
+
+def reasons(task, note):
+    """The plain note an agent wrote right before its one-line ⏳ question (the task agent's brief: "any reasons go
+    in a plain tasks note first"): the card's context, so he can answer without opening the task. Of 112 ⏳ cards in
+    the week to 2026-12-01, every one had only the task title as context and 90 were withdrawn unanswered."""
+    for c in reversed(task.get('comments') or []):
+        if c['id'] == note['id'] or c['at'] > note['at']:
+            continue
+        if c['author'] != note['author'] or c['text'].startswith('⏳') or note['at'] - c['at'] > REASONS_SECONDS:
+            return ''
+        said = c['text'].strip()
+        return said if len(said) <= REASONS_MAX else said[:REASONS_MAX - 1].rstrip() + '…'
+    return ''
+
 class Questions:
     def __init__(self, store, tasks=None):
         self.store = store
@@ -872,7 +890,7 @@ class Questions:
         asked = ASK_NOTE.sub('', body).strip() or body
         # The first line is the card's question, the lines under it its context (what he needs to answer it).
         line, _, rest = asked.partition('\n')
-        more = asked if len(line) > QUESTION_MAX else rest.strip()
+        more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
         self.create({
             'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),
