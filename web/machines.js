@@ -635,6 +635,87 @@ function loginsPanel() {
     h('ul', {}, boxes.map(loginRow)));
 }
 
+// ------------------------------------------------------------------ desk
+
+// The button box on his desk (hub/desk.py): what waits on his hands, and one switch per feature it may use.
+let desk = snap.get('desk');  // GET /api/desk: bundles, features, desk answers per day
+let deskQueue = snap.get('deskQueue');  // GET /api/desk/queue: oldest first
+const KIND_ICON = { card: '🃏', session: '🤖' };
+
+async function loadDesk() {
+  try {
+    const [d, q] = await Promise.all([api('/api/desk'), api('/api/desk/queue')]);
+    desk = d;
+    deskQueue = q;
+    snap.set('desk', d);
+    snap.set('deskQueue', q);
+  } catch (e) {
+    showError(e);
+  }
+}
+
+async function flip(f) {
+  f.on = !f.on;  // at once on the page; the hub's answer settles it
+  render();
+  try {
+    Object.assign(f, await api('/api/desk/features', { key: f.key, on: f.on }));
+  } catch (e) {
+    f.on = !f.on;
+    showError(e);
+  }
+  render();
+}
+
+function featureRow(f) {
+  return h('li', { class: `desk-f${f.on ? ' on' : ''}` },
+    h('span', { class: 'desk-emoji', 'aria-hidden': 'true' }, f.emoji),
+    h('div', { class: 'desk-txt' }, h('strong', {}, f.title), h('span', { class: 'muted' }, f.what)),
+    h('button', { class: `switch${f.on ? ' on' : ''}`, type: 'button', role: 'switch', 'aria-checked': String(f.on),
+      'aria-label': f.title, onclick: () => flip(f) }, h('span', { class: 'knob' }), h('span', { class: 'slabel' }, f.on ? 'On' : 'Off')));
+}
+
+function queueRow(i) {
+  return h('li', { class: `desk-q k-${i.kind}` },
+    h('span', { class: 'desk-emoji', 'aria-hidden': 'true' }, KIND_ICON[i.kind] || '•'),
+    h('div', { class: 'desk-txt' }, h('strong', {}, i.say),
+      h('span', { class: 'muted' }, `waits ${span(i.age_s)}`)),
+    i.kind === 'card' ? h('a', { class: 'job-m', href: '/decisions' }, 'Decide →')
+      : h('a', { class: 'job-m', href: `#/m/${encodeURIComponent(i.machine)}` }, i.machine));
+}
+
+function deskView() {
+  if (!desk) return h('p', { class: 'muted empty' }, 'Loading…');
+  const items = deskQueue?.items || [];
+  const feats = desk.features || [];
+  const week = desk.answers?.days || [];
+  const top = Math.max(1, ...week.map((d) => d.n));
+  const tiles = [['warn', items.length, 'waiting on your hands'], ['ok', desk.answers?.total || 0, 'answered from the desk this week'],
+    ['run', feats.filter((f) => f.on).length, `of ${feats.length} features on`]]
+    .map(([st, nr, label]) => h('div', { class: `nm-tile st-${st}` }, h('span', { class: 'dot' }), h('strong', {}, String(nr)), h('span', {}, label)));
+  return [
+    h('section', { class: 'panel desk-head' },
+      h('div', { class: 'panel-head' }, h('h2', {}, '🔘 Desk button'),
+        h('span', { class: 'sum' }, 'The box on your desk reads this queue; a switch here changes it within a minute')),
+      h('div', { class: 'nm-tiles' }, tiles),
+      week.length ? h('div', { class: 'desk-week', 'aria-label': 'Desk answers per day' }, week.map((d) =>
+        h('div', { class: 'desk-day' }, h('span', { class: 'desk-n' }, String(d.n)),
+          h('span', { class: 'desk-bar', style: `height:${Math.round((d.n / top) * 100)}%` }),
+          h('span', { class: 'muted' }, new Date(`${d.date}T12:00`).toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short' }))))) : null),
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', {}, `🧾 Waiting on your hands · ${items.length}`)),
+      items.length ? h('ul', { class: 'desk-list' }, items.slice(0, 8).map(queueRow))
+        : h('p', { class: 'muted empty' }, 'Nothing waits on you. The agents have what they need.'),
+      items.length > 8 ? h('p', { class: 'muted' }, `and ${items.length - 8} more, oldest first`) : null),
+    ...(desk.bundles || []).map((b) => {
+      const mine = feats.filter((f) => f.bundle === b.key);
+      return h('section', { class: 'panel desk-bundle' },
+        h('div', { class: 'panel-head' }, h('h2', {}, `${b.emoji} `, b.title),
+          h('span', { class: 'sum' }, h('strong', {}, String(mine.filter((f) => f.on).length)), ` of ${mine.length} on`)),
+        h('ul', { class: 'desk-list' }, mine.map(featureRow)));
+    }),
+  ];
+}
+
 // ------------------------------------------------------------------ views
 
 function overview(list) {
@@ -724,6 +805,7 @@ function namesView() {
 function route() {
   const hash = location.hash.replace(/^#\/?/, '');
   if (hash.startsWith('login/')) return { view: 'map', machine: null, login: decodeURIComponent(hash.slice(6)) };
+  if (hash.startsWith('desk')) return { view: 'desk' };
   return hash.startsWith('jobs') ? { view: 'jobs' } : hash.startsWith('names') ? { view: 'names' } : { view: 'map', machine: hash.startsWith('m/') ? decodeURIComponent(hash.slice(2)) : null };
 }
 
@@ -739,7 +821,7 @@ function render(scroll) {
   $('bad-count').textContent = bad ? String(bad) : '';
   const flagged = names && names.flags ? names.flags.filter((f) => !f.decided).length : 0;
   $('names-count').textContent = flagged ? String(flagged) : '';
-  const parts = [r.view === 'jobs' ? jobsView(list) : r.view === 'names' ? namesView() : overview(list)].flat().filter(Boolean);
+  const parts = [r.view === 'jobs' ? jobsView(list) : r.view === 'names' ? namesView() : r.view === 'desk' ? deskView() : overview(list)].flat().filter(Boolean);
   const view = $('view');
   if (r.view === 'map' && view.firstChild === parts[0]) {  // the live map stays put: only what follows it is redrawn
     while (parts[0].nextSibling) parts[0].nextSibling.remove();
@@ -757,7 +839,8 @@ function jumpTo(r) {  // a link into the page: one machine's card, or one box's 
 let scrolled = false;
 async function load() {
   try {
-    const [d, n, l] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins)]);
+    const [d, n, l] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
+      route().view === 'desk' ? loadDesk() : null]);
     d.fetchedAt = Date.now() / 1000;
     names = n;
     logins = l;
@@ -779,7 +862,7 @@ render();  // last data first, no blank page
 load();
 setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-window.addEventListener('hashchange', () => render(true));
+window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') loadDesk().then(() => render()); });
 let resizeTimer, lastWidth = innerWidth;  // phones fire resize on scroll (the address bar): redraw only on a new width
 window.addEventListener('resize', () => {
   if (innerWidth === lastWidth) return;

@@ -375,3 +375,13 @@ html.fb-open, html.fb-open body { overflow: hidden; }
   .nm-why { flex-basis: 100%; padding-left: 21px; }
   .nm-why::before { content: none; }
 }
+
+/* an on/off switch: a button role="switch" with a .knob (rules on Decisions, the desk on Machines) */
+.switch { flex: none; display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 4px 0; cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); }
+.switch .knob { width: 46px; height: 28px; border-radius: var(--r-pill); background: var(--dim); position: relative; transition: background var(--t) var(--ease); }
+.switch .knob::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--knob);
+  box-shadow: 0 1px 3px var(--img-scrim); transition: transform var(--t) var(--ease); }
+.switch.on { color: var(--text); }
+.switch.on .knob { background: var(--good); }
+.switch.on .knob::after { transform: translateX(18px); }

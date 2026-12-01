@@ -33,7 +33,8 @@ except ImportError:  # run as a script from hub/
 log = logging.getLogger('beacon.questions')
 
 STATUSES = ('open', 'answered', 'withdrawn')
-VIA = ('page', 'chat', 'task', 'cli', 'rule')  # rule: a standing rule he approved answered it (hub/rules.py)
+VIA = ('page', 'chat', 'task', 'cli', 'rule', 'desk')  # rule: a standing rule he approved answered it (hub/rules.py);
+# desk: the button box on his desk (hub/desk.py), which writes with the agents' token, so never his approval
 KIND_RE = re.compile(r'[^a-z0-9]+')
 QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, TEXT_MAX = 400, 200, 8, 20000
 ASK_NOTE = re.compile(r'^⏳\s*(?:Needs you:)?\s*', re.I)

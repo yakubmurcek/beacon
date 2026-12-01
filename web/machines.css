@@ -273,3 +273,23 @@ main .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--st)
 #logins-slot .logins { margin-bottom: 0; }
 .login-one { list-style: none; margin: var(--sp-2) 0; padding: 0; }
 .login-one .login { border-top: 0; }
+
+/* the desk (#/desk): what waits on his hands, the week's desk answers, one switch per feature */
+.desk-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.desk-f, .desk-q { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md); border: 1px solid var(--line); background: var(--panel-2); }
+.desk-f.on { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); background: color-mix(in srgb, var(--good) 7%, var(--panel)); }
+.desk-q.k-card { border-left: 4px solid var(--accent); }
+.desk-q.k-session { border-left: 4px solid var(--warn); }
+.desk-emoji { flex: none; width: 36px; height: 36px; display: grid; place-items: center; font-size: var(--fs-xl);
+  border-radius: var(--r-sm); background: var(--panel); }
+.desk-txt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.desk-txt strong { font-size: var(--fs-md); overflow-wrap: anywhere; }
+.desk-txt .muted { font-size: var(--fs-sm); }
+.desk-week { display: flex; align-items: flex-end; gap: var(--sp-2); height: 96px; margin-top: var(--sp-3); }
+.desk-day { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--sp-1);
+  font-size: var(--fs-xs); }
+.desk-bar { width: 100%; max-width: 40px; min-height: 3px; border-radius: var(--r-xs) var(--r-xs) 0 0; background: var(--accent); }
+.desk-n { font-weight: 700; color: var(--text); }
+@media (min-width: 900px) { .machines-page #view:has(> .desk-bundle) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .machines-page #view > .desk-head, .machines-page #view > .desk-head + .panel { grid-column: 1 / -1; } }
