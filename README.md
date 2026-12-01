@@ -79,6 +79,17 @@ node ts/apps/api/build.mjs && node ts/apps/api/bundle/server.js   # http://127.0
 CI runs the same `scripts/check` on every push and pull request (`.github/workflows/ci.yml`); Dependabot keeps
 the Actions current.
 
+### Deploy: green on `main` is live
+
+The checkout a box runs from is the live app, and it follows `main` by itself. A timer on the hub server and on
+the box that runs the agents (every 2 minutes; the deployment's machine setup installs it) asks GitHub for the newest
+commit on `main` whose CI run is green and fast-forwards the checkout to exactly that commit, so a red `main` or a
+half-done branch never runs. `web/` shows on reload. When the checkout holds other `hub/`, `collector/`, `client/`
+or `config.example.json` code than the hub started on, the timer restarts the hub and asks `/api/live`; a hub that
+does not answer gets the commit it last answered on again, and the unit keeps failing (an alarm) until a newer green
+commit is merged. It never drops work: a checkout on another branch, commits that were never pushed, or an edit the
+update would overwrite fail the unit instead. Roll back a bad change by reverting it on `main`.
+
 ### AI UI review: the bugs no rule names yet (task 1998)
 
 Rules catch only what someone already named. `scripts/ui_review.py` is the sensor for the rest: a throwaway hub
