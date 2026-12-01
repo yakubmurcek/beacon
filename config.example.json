@@ -176,7 +176,7 @@
     ]
   },
   "freshness": {
-    "_about": "Copies every machine must keep current (hub/freshness.py). checkouts: a git clone by path(s) and its GitHub repo, compared on the given branch; files: a copy of a file in the hub's checkout. machines: where it applies (all when left out). grace_h: how old the source may be before a copy lacking it is a problem. version_lag: how many patch releases a tool may trail the newest machine.",
+    "_about": "Copies every machine must keep current (hub/freshness.py). checkouts: a git clone by path(s) and its GitHub repo, compared on the given branch; files: a copy of a file in the hub's checkout. machines: where it applies (all when left out). grace_h: how long ago the first change a copy lacks may have landed before the copy is a problem. A checkout kept detached (a worktree pinned to the newest main) says branch \"HEAD\". version_lag: how many patch releases a tool may trail the newest machine.",
     "checkouts": [
       {
         "name": "Agent config",
