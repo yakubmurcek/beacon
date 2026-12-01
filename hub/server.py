@@ -533,7 +533,7 @@ class Handler(BaseHTTPRequestHandler):
     def talk_hear(self, talk, raw, device):
         secs = self.headers.get('X-Talk-Seconds') or '0'
         kind = 'wake' if self.headers.get('X-Talk-Kind') == 'wake' else 'hear'
-        lang = (self.headers.get('X-Talk-Lang') or 'en').strip().lower()  # cs / auto: Czech heard (task 2207)
+        lang = voicedesk.hear_lang(self.headers.get('X-Talk-Lang'))  # cs / auto: Czech heard (task 2207)
         text = talk.hear(raw, self.headers.get('Content-Type') or 'audio/webm',
                          float(secs) if secs.replace('.', '', 1).isdigit() else 0, kind, device, lang)
         return self.send_json(200, {'text': text})

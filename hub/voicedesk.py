@@ -1,6 +1,6 @@
 """Talk to the team from the desk (task 2207): what his spoken words mean, in Czech or English, and what to say back.
 
-The desk box (voicepi-manager) records a held-button turn, the hub transcribes it (`POST /api/talk/hear`, header
+The desk's speaker box records a held-button turn, the hub transcribes it (`POST /api/talk/hear`, header
 `X-Talk-Lang: cs | auto` for Czech), then `POST /api/talk/intent` turns the words into one intent with a read-back
 line. Nothing here sends, stores or calls a model: the box reads the line back, and only a heard "yes"
 (`expect: confirm`) lets it act through the paths that already exist (a card answer, a session answer, `tasks add`).
@@ -25,8 +25,8 @@ FEATURE = {  # intent kind -> the desk switch it needs (hub/desk.py, task 2205)
 MAX_TEXT = 2000
 
 YES = {'ano', 'jo', 'jj', 'jasne', 'jasne ze jo', 'dobre', 'souhlasim', 'hotovo', 'posli', 'posli to', 'udelej to',
-       'no jo', 'yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'sure', 'done', 'send', 'send it', 'do it', 'go', 'go ahead',
-       'yes please', 'correct', 'right'}
+       'no jo', 'yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'sure', 'done', 'send', 'send it', 'do it', 'go ahead',
+       'yes please', 'correct'}
 YES_WORDS = {'ano', 'jo', 'jasne', 'posli', 'to', 'prosim', 'yes', 'yeah', 'ok', 'okay', 'sure', 'send', 'it',
              'please', 'do', 'go', 'ahead'}
 LATER = {'ted ne', 'pozdeji', 'potom', 'pak', 'zitra', 'odloz', 'odloz to', 'ted ne diky', 'later', 'not now',
@@ -42,12 +42,18 @@ ORDINAL_FILLER = {'moznost', 'moznosti', 'cislo', 'tu', 'ta', 'ten', 'to', 'beru
                   'number', 'the', 'one', 'take', 'pick', 'i', 'want', 'please', 'prosim'}
 STEER_VERB = r'(?:rekni|napis|vzkaz|posli|tell|message|say to|write to)'
 STEER_SEP = {'ze', 'that', 'aby'}  # dropped between the name and the message ("řekni X, že …"); "ať" stays
-TASK_LEAD = ('pridej ukol', 'novy ukol', 'zapis ukol', 'ukol', 'add a task', 'add task', 'new task', 'task')
-NOTE_LEAD = ('zapis poznamku', 'poznamka do mozku', 'poznamku', 'poznamka', 'zapamatuj si', 'do mozku',
+TASK_LEAD = ('napis ukol', 'pridej ukol', 'novy ukol', 'zapis ukol', 'ukol', 'add a task', 'add task', 'new task', 'task')
+NOTE_LEAD = ('napis poznamku', 'zapis poznamku', 'poznamka do mozku', 'poznamku', 'poznamka', 'zapamatuj si', 'do mozku',
              'brain note', 'note to brain', 'note', 'remember')
 HANDOFF = ('dobrou noc', 'konec dne', 'jdu spat', 'koncim na dnes', 'koncim', 'good night', 'goodnight',
            'end of day', 'handoff', 'wrap up', 'wrap up the day')
 PLAYTEST = ('playtest', 'hraju', 'jdu hrat', 'zacinam hrat', 'start playtest', 'start the playtest')
+
+
+def hear_lang(value):
+    """X-Talk-Lang for hearing: 'cs-CZ' is Czech, 'auto' lets the service detect it, anything else is English."""
+    v = str(value or '').strip().lower()
+    return 'cs' if v.startswith('cs') else 'auto' if v == 'auto' else 'en'
 
 
 def lang_of(value):
@@ -64,13 +70,18 @@ def fold(text):
     return ''.join(out)
 
 
+WORD = re.compile(r"[0-9a-z]+(?:'[0-9a-z]+)*")  # one spoken word in folded text; "don't" stays one
+
+
 def words_of(text):
     """Folded words, punctuation gone: "Teď ne!" -> "ted ne"."""
-    return ' '.join(re.findall(r'[0-9a-z]+', fold(text).replace("'", '')))
+    return ' '.join(w.replace("'", '') for w in WORD.findall(fold(text)))
 
 
 def clean(text):
-    return ' '.join(str(text or '').split())[:MAX_TEXT]
+    """One line, composed (a transcript may come decomposed: "teď" as t-e-d-caron), curly apostrophes straight."""
+    text = unicodedata.normalize('NFC', str(text or '')).replace('\u2019', "'")
+    return ' '.join(text.split())[:MAX_TEXT]
 
 
 def quote(text, lang):
@@ -82,7 +93,7 @@ def ordinal(w):
     toks = w.split()
     nums = [n for t in toks for n, names in ORDINAL.items() if t in names]
     rest = [t for t in toks if not any(t in names for names in ORDINAL.values())]
-    if len(toks) > 4 or not nums or any(t not in ORDINAL_FILLER for t in rest):
+    if len(toks) > 5 or not nums or any(t not in ORDINAL_FILLER for t in rest):
         return None
     if len(set(nums)) == 1:
         return nums[0]
@@ -98,6 +109,11 @@ def answer_card(text, options=(), lang='en'):
     opts = [clean(o) for o in options or [] if clean(o)]
     if not w:
         return unclear(lang)
+    for o in opts:  # he said an option's own label: that wins over yes / later ("Ano" on an Ano / Ne card)
+        if words_of(o) == w:
+            return {'kind': 'option', 'answer': o, 'option': opts.index(o) + 1,
+                    'say': f'Odpovím {quote(o, lang)}. Poslat?' if lang == 'cs'
+                    else f"I'll answer {quote(o, lang)}. Send it?"}
     if w in LATER:
         return {'kind': 'later', 'answer': None,
                 'say': 'Odložím to na později. Platí?' if lang == 'cs' else "I'll put it off for later. OK?"}
@@ -116,11 +132,6 @@ def answer_card(text, options=(), lang='en'):
         return {'kind': 'option', 'answer': pick, 'option': n,
                 'say': f'Odpovím {quote(pick, lang)}. Poslat?' if lang == 'cs'
                 else f"I'll answer {quote(pick, lang)}. Send it?"}
-    for o in opts:  # he said an option's own label
-        if words_of(o) == w:
-            return {'kind': 'option', 'answer': o, 'option': opts.index(o) + 1,
-                    'say': f'Odpovím {quote(o, lang)}. Poslat?' if lang == 'cs'
-                    else f"I'll answer {quote(o, lang)}. Send it?"}
     return {'kind': 'words', 'answer': said,
             'say': f'Odpovím {quote(said, lang)}. Poslat?' if lang == 'cs'
             else f"I'll answer {quote(said, lang)}. Send it?"}
@@ -147,31 +158,42 @@ def name_tokens(name):
 def resolve(rest_words, sessions):
     """The session whose name the words start with: (session, words used) or (None, candidates)."""
     toks = rest_words.split()
-    best, best_n, tied = None, 0, []
+    best_n, tied = 0, []
     for s in sessions:
         nt = name_tokens(s.get('name'))
         n = 0
         for start in range(len(nt)):  # the spoken words match a run of the name's words, from any of them
             k = 0
-            while k < len(toks) and start + k < len(nt) and toks[k] == nt[start + k]:
+            while k < len(toks) and start + k < len(nt) and same_word(toks[k], nt[start + k]):
                 k += 1
             n = max(n, k)
         if n and sum(len(t) for t in toks[:n]) < 3:  # "a" or "to" alone never picks a session
             n = 0
         if n > best_n:
-            best, best_n, tied = s, n, [s]
+            best_n, tied = n, [s]
         elif n and n == best_n:
             tied.append(s)
     if not best_n:
         return None, 0, []
+    whole = [t for t in tied if len(name_tokens(t.get('name'))) == best_n]
+    if len(tied) > 1 and len(whole) == 1:  # "beacon" is the session named beacon, not beacon-voice
+        tied = whole
     if len(tied) > 1:
         return None, best_n, tied
-    return best, best_n, [best]
+    return tied[0], best_n, tied
+
+
+def same_word(said, name):
+    """A spoken word is a name's word, Czech case endings allowed: "Beaconu" / "Lighthousovi" is Beacon / Lighthouse."""
+    if said == name or len(name) < 3 or len(said) - len(name) > 3:
+        return said == name
+    # the ending is added ("Beaconu"), or replaces a final vowel ("Lighthousu", "Lucii")
+    return said.startswith(name) or (len(name) >= 4 and name[-1] in 'aeiouy' and said.startswith(name[:-1]))
 
 
 def steer(said, sessions, lang):
     f = fold(said)
-    m = re.match(rf'\s*{STEER_VERB}\b[\s,:]*', f)
+    m = re.match(rf'\s*{STEER_VERB}\b[\s,:]*(?:(?:to|the)\s+)?', f)
     if not m:
         return None
     rest = said[m.end():]
@@ -181,14 +203,15 @@ def steer(said, sessions, lang):
         if tied:
             names = ', '.join(clean(t.get('name')) for t in tied[:3])
             return unclear(lang, f'Myslíš {names}?' if lang == 'cs' else f'Do you mean {names}?')
-        return unclear(lang, 'Takovou session nevidím.' if lang == 'cs' else "I don't see a session by that name.")
-    # Cut the spoken name off the original text: skip as many word runs as the name used, then a separator.
-    runs = list(re.finditer(r"[0-9A-Za-zÀ-ž']+", rest))
+        return dict(unclear(lang, 'Takovou session nevidím.' if lang == 'cs' else "I don't see a session by that name."),
+                    miss=True)
+    # Cut the spoken name off the original text by the folded words' spans (fold keeps the length), then a separator.
+    runs = list(WORD.finditer(fold(rest)))
     cut = runs[used - 1].end() if used <= len(runs) else len(rest)
     msg = rest[cut:].lstrip(' ,:;-–—.')
-    first = re.match(r"([0-9A-Za-zÀ-ž']+)[\s,:]*", msg)
-    if first and words_of(first.group(1)) in STEER_SEP:
-        msg = msg[first.end():]
+    first = WORD.match(fold(msg))
+    if first and first.group() in STEER_SEP:
+        msg = msg[first.end():].lstrip(' ,:;')
     msg = clean(msg)
     if not msg:
         return unclear(lang, 'Co mu mám vzkázat?' if lang == 'cs' else 'What should I tell it?')
@@ -214,7 +237,7 @@ def command(text, sessions=(), lang='en'):
     if not words_of(said):
         return unclear(lang)
     hit = steer(said, sessions, lang)
-    if hit:
+    if hit and not hit.pop('miss', False):  # a steer, or which of two sessions; a miss may still be dictation
         return hit
     for kind, phrases in (('task', TASK_LEAD), ('note', NOTE_LEAD)):
         body = lead(said, phrases)
@@ -227,6 +250,8 @@ def command(text, sessions=(), lang='en'):
             return {'kind': kind, 'text': body,
                     'say': f'{what}: {quote(body, lang)}. Uložit?' if lang == 'cs'
                     else f'{what}: {quote(body, lang)}. Save it?'}
+    if hit:  # a steer verb with no session it names ("pošli to"): say so
+        return hit
     w = words_of(said)
     if any(w == p or w.startswith(p + ' ') for p in HANDOFF):
         return {'kind': 'handoff', 'say': None}  # the box reads what still runs, then asks about the PC itself

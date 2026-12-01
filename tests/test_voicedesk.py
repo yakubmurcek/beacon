@@ -30,6 +30,9 @@ class CardAnswerTest(unittest.TestCase):
             self.assertEqual((out['kind'], out['option'], out['answer']), ('option', n, OPTS[n - 1]), said)
 
     def test_an_options_own_label_and_own_words(self):
+        self.assertEqual(vd.answer_card('Later', ['Now', 'Later'], 'en')['kind'], 'option')
+        self.assertEqual(vd.answer_card('ano', ['Ano', 'Ne'], 'cs')['answer'], 'Ano')
+        self.assertEqual(vd.answer_card('i want the second one', OPTS, 'en')['option'], 2)
         self.assertEqual(self.kind('merge it')['answer'], 'Merge it')
         out = self.kind('Počkej, až doběhnou testy.')
         self.assertEqual((out['kind'], out['answer']), ('words', 'Počkej, až doběhnou testy.'))
@@ -48,7 +51,7 @@ class CardAnswerTest(unittest.TestCase):
     def test_only_a_clear_yes_confirms(self):
         self.assertTrue(vd.confirm('Ano', 'cs')['yes'])
         self.assertTrue(vd.confirm('Yes, send it.', 'en')['yes'])
-        for said in ('ne', 'no', '', 'hmm', 'ano ne', 'počkej'):
+        for said in ('ne', 'no', '', 'hmm', 'ano ne', 'počkej', 'go', 'right', 'jasně že ne'):
             out = vd.confirm(said, 'cs')
             self.assertFalse(out['yes'], said)
             self.assertEqual(out['say'], 'Dobře, nic neposílám.')
@@ -69,6 +72,25 @@ class CommandTest(unittest.TestCase):
         out = vd.command('Tell X feed: skip the retweets', SESSIONS, 'en')
         self.assertEqual((out['target'], out['message']), ('c3', 'skip the retweets'))
         self.assertTrue(out['say'].startswith('To Live X feed for Beacon TV wall: “skip the retweets”'))
+
+    def test_steer_review_cases_czech_endings_whole_names_and_odd_letters(self):
+        names = [{'id': 'b', 'name': 'beacon'}, {'id': 'v', 'name': 'beacon-voice'}, {'id': 'l', 'name': 'Lighthouse'},
+                 {'id': 'o', 'name': 'bjørn tool'}]
+        cases = [('Řekni Beaconu: pushni to', 'b', 'pushni to'), ('řekni lighthousu ať běží', 'l', 'ať běží'),
+                 ('Tell beacon: Žádný push', 'b', 'Žádný push'), ('tell beacon voice: wait', 'v', 'wait'),
+                 ('tell bjørn: ship it', 'o', 'ship it'), ('message to beacon: hi', 'b', 'hi'),
+                 ('tell the lighthouse’s agent, that it can stop', 'l', 'agent, that it can stop')]
+        for said, target, msg in cases:
+            out = vd.command(said, names, 'en')
+            self.assertEqual((out.get('target'), out.get('message')), (target, msg), said)
+        decomposed = __import__('unicodedata').normalize('NFD', 'Teď ne')
+        self.assertEqual(vd.answer_card(decomposed, OPTS, 'cs')['kind'], 'later')
+
+    def test_a_steer_verb_with_no_session_can_still_be_dictation(self):
+        out = self.cmd('Napiš úkol: koupit mléko')
+        self.assertEqual((out['kind'], out['text']), ('task', 'koupit mléko'))
+        self.assertIn('nevidím', self.cmd('Pošli to')['say'])
+        self.assertNotIn('miss', self.cmd('Pošli to'))
 
     def test_steer_to_an_unknown_or_ambiguous_session_or_with_no_message_is_unclear(self):
         self.assertIn('nevidím', self.cmd('Řekni Roblocku: pokračuj')['say'])
@@ -171,6 +193,10 @@ class DeskOverHttpTest(LiveHub, unittest.TestCase):
         code, out = self.call('/api/talk/hear', raw=b'clip', headers=self.agent(**{
             'Content-Type': 'audio/wav', 'X-Talk-Lang': 'cs'}))
         self.assertEqual(code, 502)
+        code, out = self.call('/api/talk/hear', raw=b'clip', headers=self.agent(**{
+            'Content-Type': 'audio/wav', 'X-Talk-Lang': 'cs-CZ'}))  # a locale header is Czech, not a 400
+        self.assertEqual(code, 502)
+        self.assertIn(b'\r\n\r\ncs\r\n', self.reqs[-1].data)
         self.assertEqual(out['say'], 'Služba pro řeč odmítla přihlášení hubu.')
         code, out = self.call('/api/talk/intent', {'text': 'x', 'expect': 'sing'}, self.agent())
         self.assertEqual((code, out['say']), (400, 'The desk sent the hub something it could not use.'))
