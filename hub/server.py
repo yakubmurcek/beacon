@@ -33,6 +33,7 @@ from aijobs import AIJobs
 from beacon_mcp import BeaconMCP
 from buildlog import BuildLog
 from cardrules import CardRules
+from desk import Desk
 from endings import Endings
 from feedback import Feedback
 from knowledge import Knowledge
@@ -1139,6 +1140,23 @@ def _view(service, method):
     return lambda h, path, q: h.send_json(200, getattr(getattr(h, service), method)())
 
 
+def post_desk(h, path):
+    """The desk (hub/desk.py): his switch flips from the page, and answers from the box, which writes with the
+    agents' token. Both are logged under their own channel; a desk answer is never his approval at the gate."""
+    who, body = h.writer_body(16 * 1024)
+    if not who:
+        return None
+    try:
+        if path == '/api/desk/features':
+            return h.send_json(200, h.desk.flip(str(body.get('key') or ''), body.get('on')))
+        if path == '/api/desk/answer':
+            got = h.desk.answer(body.get('id'), body.get('answer'))
+            return h.send_json(200, {'ok': True, 'question': got}) if got else h.send_json(404, {'error': 'not found'})
+    except ValueError as e:
+        return h.send_json(400, {'error': f'bad request: {e}'})
+    return h.send_json(404, {'error': 'not found'})
+
+
 # Knowledge's views by the last part of the path: each reads one source (a missing key is a 400, a source that is
 # down a 503). The lookups of one item answer 404 when it isn't there.
 KNOWLEDGE_VIEWS = {
@@ -1165,6 +1183,9 @@ GET_ROUTES = {
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
         200, {'endings': h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))})),
+    # the desk's switches, its answers per day, and what waits on his hands (task 2205)
+    '/api/desk': ('desk', _view('desk', 'view')),
+    '/api/desk/queue': ('desk', lambda h, path, q: h.send_json(200, {'items': h.desk.queue()})),
     '/api/endings/missed': ('endings', lambda h, path, q: h.send_json(
         200, {'missed': h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))})),
     # 0.2 s to build: served from the last build, rebuilt behind it
@@ -1270,6 +1291,8 @@ POST_ROUTES = {
     '/api/notify/read': ('notify', Handler.post_notify),
     '/api/notify/subscribe': ('notify', Handler.post_notify),  # a phone turning pings on
     '/api/notify/test': ('notify', Handler.post_notify),  # "Send a test" on the inbox
+    '/api/desk/features': ('desk', post_desk),  # a switch flipped on /machines#/desk
+    '/api/desk/answer': ('desk', post_desk),  # "done" / "yes" from the box on his desk
 }
 POST_PREFIXES = (
     ('/api/tasks', (None, Handler.post_tasks)),
@@ -1390,6 +1413,7 @@ def main():
                                   CONFIG['paths'].get('card_rules', '~/.config/beacon/card-rules.md'))
     Handler.questions.cardrules = Handler.labs.cardrules = Handler.cardrules
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
+    Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}

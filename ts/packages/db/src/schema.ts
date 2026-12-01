@@ -422,6 +422,12 @@ export const endingSeen = pgTable("ending_seen", {
   last: doublePrecision("last").notNull(),
 });
 
+export const deskFeatures = pgTable("desk_features", {
+  key: text("key").primaryKey(),
+  enabled: integer("enabled").notNull(),
+  updatedAt: doublePrecision("updated_at").notNull(),
+});
+
 export const talkUsage = pgTable(
   "talk_usage",
   {
@@ -509,6 +515,7 @@ export const tables = [
   namesSnapshot,
   steamhitsSnapshot,
   xfeedSnapshot,
+  deskFeatures,
   rankDays,
   rankReleases,
   rankMeta,

@@ -197,6 +197,24 @@ of quiet hangs up. His answer goes through Labs, so it is drawn as cards and rea
   `talk_usage`). No token: the hub knows the owner's phone by its tailnet login. Send short lines only: one long
   text keeps the single-GPU voice busy past the hub's timeout, and the next lines miss too.
 
+### The desk button (`hub/desk.py`, task 2205)
+
+The button box on his desk (mic, speaker, one button, one LED) reads one queue of what waits on his hands, and each
+of its 21 features is a switch on http://beacon/machines#/desk, grouped in three bundles: 🖐️ Hands on the desk (on
+until he flips them), 🎙️ Talk to the team and 🎯 Focus cockpit (off). The feature logic lives in the box's own repo
+and in each bundle's task; the hub only holds the switches, the queue and the answers.
+
+- `GET /api/desk`: bundles, features (`key`, `bundle`, `on`, `default`), `version` (the last flip) and desk answers
+  per day for the last week. The box polls it; a hub feature asks `Handler.desk.enabled('<key>')`.
+- `POST /api/desk/features` `{"key", "on"}`: one flip (his login or the token).
+- `GET /api/desk/queue`: oldest first, open decision cards he has not put off (session endings that need him, agents'
+  asks, question dialogs) and live sessions in state `waiting` with no card of their own. Left out: boxes marked
+  `manual`, sessions silent for a week, and sessions answered since their last word (the answer is on its way).
+- `POST /api/desk/answer` `{"id": "q:<card>" | "s:<session>", "answer"}` (the token): answers the card (a bare
+  yes / done / ano / hotovo takes the card's own pick, and is refused on a card with options and no pick) or files an
+  answered card on the waiting session, so answer-dispatcher carries it in like a tap on the page. Stored with
+  `answered_via` `desk`, which is never his approval at the gate: the box writes with the agents' token.
+
 ## Beacon inside Claude and ChatGPT (MCP Apps)
 
 `POST /mcp` serves Beacon as an MCP server (`hub/beacon_mcp.py`, stateless, one JSON answer per POST; his login or the
