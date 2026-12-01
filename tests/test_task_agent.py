@@ -333,6 +333,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         argv = json.load(open(self.seen))['argv']
         self.assertIn(f"Repro task {t['id']}, shots in", argv[argv.index('-p') + 1])
         self.assertNotIn('ship-task', argv[argv.index('-p') + 1])
+        # A repo's own brief gets the same skills-first line, ahead of its steps.
+        brief = argv[argv.index('-p') + 1]
+        self.assertLess(brief.index('open (Skill tool) every skill'), brief.index('Repro task'))
         for flag in ('--settings', '--mcp-config', '--strict-mcp-config', '--no-chrome'):
             self.assertIn(flag, argv)
         told = open(self.told).read()
@@ -383,6 +386,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('on laptop', p)
         self.assertNotIn('has no Done-test', p)
         self.assertIn('An independent review of your diff', p)
+        # The brief's own steps crowded the skills out: measured on 22 requests, the right skill
+        # opened 9 times with the steps alone and 22 times with this line in front of them.
+        self.assertIn('open (Skill tool) every skill', p)
+        self.assertLess(p.index('open (Skill tool) every skill'), p.index('1. No Done-test on the task yet'))
         self.assertNotIn('ship-task', p)
         self.assertIn('with what he said', self.tasks.get(t['id'])['comments'][0]['text'])
 

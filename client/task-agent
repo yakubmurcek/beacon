@@ -553,6 +553,8 @@ Task #{task['id']} [{task['project']}]: {task['title']}
 Read it in full first: `tasks show {task['id']}` (body and every note). You are in {where}, a fresh worktree
 of the repo made for this run.{'' if conf.get('proof_from') else f' Proof images go in {proof}.'}
 {said}{memory_block(task['project'])}
+Before anything else, open (Skill tool) every skill that your rules or the skill list name for this
+kind of work. The steps below set the order of the work; they do not replace them.
 {brief.replace('{id}', str(task['id'])).replace('{proof}', proof)}
 {frozen_for_fixer(task, conf)}
 If you can't start the work at all (Studio busy with someone else's Play, the machine or Studio not ready, the
@@ -588,6 +590,8 @@ Read it in full first: `tasks show {task['id']}` (body and every note).
 {said}{memory_block(task['project'])}{spec}
 You were handed this task, it is marked doing, and this session is linked to it so its page shows
 you live. Work the way a senior engineer ships, in this order; no step is optional:
+0. Before anything else, open (Skill tool) every skill that your rules or the skill list name for this
+   kind of work. This brief sets the order of the work; it does not replace them.
 1. No Done-test on the task yet: write one first (`tasks note`), checkable.
 2. A branch off fresh origin (the repo's base: `dev` where it has one, else `main`). Follow the
    repo's own CLAUDE.md, patterns and tools; the smallest change that meets the Done-test.
