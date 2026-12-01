@@ -14,6 +14,7 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -114,12 +115,14 @@ def main() -> int:
     parser.add_argument('--shots', help='also keep a picture of every page in this folder')
     parser.add_argument('--pages', help='only these pages, e.g. /team,/power')
     args = parser.parse_args()
-    extra = [*(['--shots', os.path.abspath(args.shots)] if args.shots else []),
-             *(['--pages', ','.join(p for p in args.pages.split(',') if p.startswith('/'))] if args.pages else [])]
+    # handed over in the environment, so the browser's command line holds only fixed words
+    chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '',
+              'LAYOUT_PAGES': ','.join(p for p in (args.pages or '').split(',') if re.fullmatch(r'/[a-z]+', p))}
     for name, seed in STATES:
         with throwaway_hub(seed=seed) as (hub, env):
-            code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name,
-                                   *extra], env=env, cwd=ROOT, check=False).returncode
+            run_env = {**env, **{k: v for k, v in chosen.items() if v}}
+            code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name],
+                                  env=run_env, cwd=ROOT, check=False).returncode
         worst = worst or (1 if code else 0)  # a run killed by a signal has a negative code: red too
     return worst
 

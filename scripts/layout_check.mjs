@@ -27,9 +27,9 @@ import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
 
 const [, , HUB = 'http://127.0.0.1:4829', ...flags] = process.argv;
 const arg = (name) => { const i = flags.indexOf(name); return i < 0 ? null : flags[i + 1]; };
-const SHOTS = arg('--shots');
+const SHOTS = arg('--shots') || process.env.LAYOUT_SHOTS || null;  // layout_check.py passes its own in the env
 const STATE = arg('--state');
-const ONLY = arg('--pages')?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
+const ONLY = (arg('--pages') || process.env.LAYOUT_PAGES)?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
 const COUNT = '188';  // a three-digit count: the widest the badge gets
 // the classes the shell adds at run time (the badge's pulse after a new decision): forced on, as they happen live
 const LIVE = [...readFileSync(new URL('../web/hub.js', import.meta.url), 'utf8')
@@ -56,8 +56,8 @@ function measure([count, live]) {
     const range = document.createRange(); range.selectNodeContents(el);
     const text = range.getBoundingClientRect();
     const cs = getComputedStyle(el);
-    const need = Math.max(text.width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), parseFloat(cs.minWidth) || 0);
-    if (r.width > need + 3 || r.height > text.height + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 3) {
+    const need = Math.max(text.width + Number.parseFloat(cs.paddingLeft) + Number.parseFloat(cs.paddingRight), Number.parseFloat(cs.minWidth) || 0);
+    if (r.width > need + 3 || r.height > text.height + Number.parseFloat(cs.paddingTop) + Number.parseFloat(cs.paddingBottom) + 3) {
       pills.push(`"${el.textContent.trim()}" is ${Math.round(r.width)}x${Math.round(r.height)}px, its text needs ${Math.round(need)}px wide`);
     }
   }
@@ -174,7 +174,7 @@ function inspect() {
       const b = getComputedStyle(box);
       if (b.overflowX === 'visible') continue;
       const r = box.getBoundingClientRect();
-      const cut = Math.max(tr.right - (r.right - parseFloat(b.borderRightWidth)), r.left + parseFloat(b.borderLeftWidth) - tr.left);
+      const cut = Math.max(tr.right - (r.right - Number.parseFloat(b.borderRightWidth)), r.left + Number.parseFloat(b.borderLeftWidth) - tr.left);
       // partly in, partly out: a part parked wholly outside (a closed drawer) is not cut text
       if (['hidden', 'clip'].includes(b.overflowX) && b.textOverflow !== 'ellipsis' && r.width > 2 && cut > 1.5
         && tr.left < r.right && tr.right > r.left) {
@@ -193,7 +193,7 @@ function inspect() {
       }
       scale = el.getScreenCTM()?.a || 1;
     }
-    const px = parseFloat(cs.fontSize) * scale;
+    const px = Number.parseFloat(cs.fontSize) * scale;
     // (one letter is a mark, like the tier's initial in the rank badge, not text to read)
     if (px >= 1 && px < 9 && /[\p{L}\d]{2}/u.test(t)) out.tiny.push(`"${t.slice(0, 40)}" in ${where} is drawn at ${px.toFixed(1)}px`);
     // Czech: a line the word list has no entry for (the script keeps only the hub's own lines, see ownLines)
@@ -218,7 +218,7 @@ function inspect() {
     const cs = getComputedStyle(el);
     pen.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
     const need = pen.measureText(el.placeholder).width;
-    const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const room = el.clientWidth - Number.parseFloat(cs.paddingLeft) - Number.parseFloat(cs.paddingRight);
     if (need > room + 1) out.placeholders.push(`"${el.placeholder}" needs ${Math.round(need)}px, the field has ${Math.round(room)}px`);
   }
 
@@ -294,11 +294,12 @@ function regexEnd(src, from) {
 
 // Where a string that opened with `quote` just before `from` ends; a template's ${...} runs to its closing brace.
 function stringEnd(src, from, quote) {
-  const multiline = quote === '`';
+  const template = quote === '`';
+  const stops = template ? quote : quote + '\n';  // only a template string runs over line ends
   let k = from;
-  while (k < src.length && src[k] !== quote && (multiline || src[k] !== '\n')) {
+  while (k < src.length && !stops.includes(src[k])) {
     if (src[k] === '\\') k += 2;
-    else if (multiline && src[k] === '$' && src[k + 1] === '{') k = braceEnd(src, k + 1) + 1;
+    else if (template && src[k] === '$' && src[k + 1] === '{') k = braceEnd(src, k + 1) + 1;
     else k++;
   }
   return k;
@@ -336,6 +337,21 @@ function pythonCode(src) {
   const outside = src.split(/"""|'''/).filter((_, k) => k % 2 === 0).join('');
   return outside.split('\n').filter((line) => !line.trimStart().startsWith('#'))
     .map((line) => { const k = line.indexOf(' # '); return k < 0 ? line : line.slice(0, k); }).join('\n');
+}
+
+// A Python file's one-line string literals, each with whether it is an f-string ({...} in it is then a hole).
+function pyStrings(code) {
+  const found = [];
+  let i = 0;
+  while (i < code.length) {
+    const c = code[i];
+    if (c === "'" || c === '"') {
+      const close = stringEnd(code, i + 1, c);
+      found.push([code.slice(i + 1, close), code[i - 1] === 'f' && !/\w/.test(code[i - 2] || '')]);
+      i = close + 1;
+    } else i++;
+  }
+  return found;
 }
 
 // The JSON inside a body that may be wrapped (a config.js assigns it): from its first bracket to its last.
@@ -377,8 +393,7 @@ function ownLines() {
   const hub = new URL('../hub/', import.meta.url);
   for (const file of readdirSync(hub).filter((f) => f.endsWith('.py'))) {
     const code = pythonCode(readFileSync(new URL(file, hub), 'utf8'));
-    const literal = /(\bf)?(?:'([^'\\\n]*(?:\\.[^'\\\n]*)*)'|"([^"\\\n]*(?:\\.[^"\\\n]*)*)")/g;
-    for (const m of code.matchAll(literal)) add(m[2] ?? m[3], m[1] ? /\{[^}]*\}/ : /(?!)/);
+    for (const [text, formatted] of pyStrings(code)) add(text, formatted ? /\{[^}]*\}/ : /(?!)/);
   }
   return (text) => exact.has(text) || loose.some((re) => re.test(text));
 }
