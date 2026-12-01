@@ -225,7 +225,7 @@ def report(write: bool) -> JSON:
     day = datetime.date.today().isoformat()
     totals = add_calls(load(TOTALS), events, pricing, day)
     if write:  # count each log line once: offsets and totals move together
-        pending = cast(JSON, state.pending)
+        pending = cast(JSON, vars(state)['pending'])
         for k, v in pending.items():
             state.set(k, v)
         state.save()
