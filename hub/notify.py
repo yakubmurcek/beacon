@@ -102,7 +102,7 @@ class Notify:
         self.lock = threading.Lock()  # a notice's dedupe and insert; never held while a push is sent
         self.sending = threading.Lock()  # one flush at a time (the minute loop and an urgent post's thread)
         self.inline = False  # tests: an urgent post flushes before it returns
-        self.quiet_until: Callable[[], float] | None = None  # f() -> when a focus block on the desk ends, else 0: urgent waits for the digest
+        self.quiet_until: Callable[[], float] | None = None  # f(): when a desk focus block ends, else 0
         with store.connect() as con:
             con.executescript(SCHEMA)
             if 'alone' not in {r[1] for r in con.execute('PRAGMA table_info(notices)')}:
