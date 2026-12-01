@@ -238,11 +238,11 @@ class Schedule(unittest.TestCase):
 
 
 class Imports(unittest.TestCase):
-    @unittest.skipUnless(hasattr(sys, 'stdlib_module_names'), 'Python 3.10+ lists the standard library')
     def test_repo_modules_never_shadow_the_standard_library(self):
         # the reporter puts hub/ and collector/ first on sys.path on a friend's machine
         names = {f[:-3] for d in ('hub', 'collector') for f in os.listdir(os.path.join(ROOT, d)) if f.endswith('.py')}
-        self.assertEqual(names & set(sys.stdlib_module_names), set())
+        stdlib = getattr(sys, 'stdlib_module_names', sys.builtin_module_names)   # the full list is 3.10+ (CI)
+        self.assertEqual(names & set(stdlib), set())
 
     def test_the_reporter_and_what_it_imports_parse_on_python_3_9(self):
         import ast
