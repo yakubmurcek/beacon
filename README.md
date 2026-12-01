@@ -603,18 +603,29 @@ Loose ends, every run, quietly (a task note, no Telegram):
   re-checks Studio's Team Create before the checker. `task-agent scorecard` (per bug: runs, minutes, cost, verdict,
   his answer; Mondays a Czech summary); a report he leaves unanswered is recalled after 2 days, closed after 7.
 - **Merges below the autonomy line** (`sync-prs`, every 10 minutes; he chose it 2026-11-28 after the research in
-  ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets the agents' own PRs (its
-  `authors`, never a fork) into its production `base` by themselves when the title's kind is listed (no breaking `!`),
-  no file (old or new name, any case) matches `deny_paths`, no test is weakened (fewer lines, deleted, renamed away,
-  `.skip`/`.only` added), it is small, up to date with the base, has at least `min_checks` checks all green and a fresh
-  review passes (once per head); merged with `--match-head-commit`, a rollback comment first. Weekdays in `hours` only,
-  at most `per_day`; a later `Revert "<title>` on the base stops it for good and alarms once; the kill switch stops it.
-  The rules file itself sits under a denied path, so changing it always needs his merge.
-  `"types": ["*"]` takes any title but a breaking `!` (Beacon's PR titles are plain words); `deny_patch` holds back
-  a PR whose added lines match (schema changes, data deletes, keys); `rollback` is the repo's own undo line.
-  Beacon's own `.agent/automerge.json` (2026-12-01, task 2213): its autonomy line says it lands alone, but the
-  unattended runs stop at a PR, so 27 finished PRs sat open; auth, keys, the checks, the merge machinery and the
-  database shape stay for a session or him.
+  ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets
+  the PRs its unattended task-agent runs opened into its production `base` by themselves. The rules are read only from
+  the repo's default branch on GitHub; a checkout under the projects folder only says which repos have them, so a
+  worktree or another session's branch with looser rules changes nothing. A PR qualifies only with the `agent-run`
+  label, which the task agent sets after a run on the PRs that run's own session named in its notes (its task's repo,
+  opened after the claim, still open): the agents push as his login, so a PR a session left open for his look has
+  none. Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
+  breaking `!` and no `BREAKING CHANGE` in the title, body or a commit; no commit carries `Quality-exception:`; no file
+  (old or new name, any case) matches `deny_paths` or comes without a readable diff (binary, too big); no added line
+  outside tests matches `deny_patch` (schema, data deletes, keys); no test is weakened (fewer lines, deleted, renamed
+  away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
+  a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
+  the merge machinery, the database shape and deletes are not passed); no doing task names it = held. Merged with
+  `--match-head-commit`, the repo's `rollback` comment first. Weekdays in `hours` only, at most `per_day`; a later
+  `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
+  `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
+  a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
+  without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
+  Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
+  unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
+  (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check
+  configuration (a test parses that list), sign-in and proxy code, and the schema capture; a column added inside a
+  `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too.
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
   holds `progress.md`, one line per run (date, task, how it ended, its phone line), and `lessons.md`, the runs' own
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the
