@@ -21,9 +21,12 @@ GET /api/machines (the contract both faces build on):
       "tailscale": {"online", "last_seen", "os", "ip", "relay", "direct", "key_expiry"} | null,
       "jobs_at": epoch | null,
       "jobs": [{"id", "name", "kind": "timer"|"daemon"|"service"|"launchd"|"schtask"|"cron", "desc",
-                "state" (what the machine said), "status": "ok"|"failed"|"overdue"|"gone"|
+                "state" (what the machine said), "status": "ok"|"failed"|"overdue"|"gone"|"moved"|
                 "running"|"never"|"unknown", "last_run", "next_run", "code", "alarm",
-                "alarm_failed", "why", "bad_since"}]}]}
+                "alarm_failed", "why", "bad_since", "moved_to" (moved only)}],
+      "pages": ["power", ...]}],                       # hub pages this machine serves now (hub/routes.py)
+   "pages": [{"app", "path", "machine", "via": "report"|"settings"|"env", "fresh", "unit"}]}
+  A job gone from one machine and running on another is "moved": shown for a week, never alarmed.
   Machines sort bad first. Jobs sort failed/overdue/gone first, then by name.
 
 Alarms (only where HUB_ALARMS=1, i.e. the live hub), through telegram-alarm:
@@ -45,9 +48,10 @@ import time
 import urllib.request
 from datetime import datetime
 
-from settings import HUB, MACHINES
+import freshness
 from apps import NET_ERRORS
-import freshness  # noqa: E402
+from routes import PATHS, Routes
+from settings import HUB, MACHINES
 
 log = logging.getLogger('beacon.machines')
 
@@ -63,8 +67,11 @@ OVERDUE_SEC = 900         # a scheduled run this late (as of the machine's own s
 HUNG_SEC = 6 * 3600       # a timer's run going this long is hung
 STALE_SCAN_SEC = 1800     # an online machine whose job scan has not changed this long: the scan is broken
 GONE_KEEP_SEC = 7 * 86400  # a job that vanished is shown (and alarmed once) for a week
+GONE_GRACE_SEC = 900      # a vanished job waits this long before an alarm: a move shows up on its new box first
+MOVE_WINDOW_SEC = 86400   # a job counts as moved only if it first showed up elsewhere this close to vanishing here
+RETURN_GAP_SEC = 6 * 3600  # a job back after this long away starts anew (moved back); a reboot is shorter
 EVERY_SEC = 86400         # one Telegram line per problem per day
-JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6}
+JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6, 'moved': 7}
 STATE_ORDER = {'bad': 0, 'warn': 1, 'ok': 2, 'asleep': 3, 'offline': 4}
 BEHIND_SEC = 4 * 3600     # a box missing a commit this old (updates run hourly): its updater is stuck
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -118,6 +125,37 @@ def gone_job(jid, r):
             'alarm': False, 'alarm_failed': False, 'own': True, 'bad_since': r['last_seen'],
             'why': 'no longer running on this machine' if r['kind'] == 'daemon'
             else 'no longer scheduled on this machine'}
+
+
+def moved_job(jid, r, to):
+    """A job gone from this machine that another machine runs now: a move, not a breakage (no alarm)."""
+    return dict(gone_job(jid, r), status='moved', moved_to=to, bad_since=None, why=f'moved to {to}')
+
+
+def running_jobs(hosts, seen, now):
+    """{job id: {machine: when it first showed up there}} for every job a machine's last scan lists. A box gone
+    quiet keeps its jobs: its own offline alarm covers that, and a job moved there must not turn 'gone' again."""
+    out = {}
+    for name, host in hosts.items():
+        if not host or now - (host['seen_at'] or 0) > GONE_KEEP_SEC:
+            continue
+        try:
+            jobs = json.loads(host['data']).get('jobs') or []
+        except (TypeError, ValueError):
+            continue
+        for j in jobs:
+            if isinstance(j, dict) and j.get('id'):
+                r = seen.get(name, {}).get(j['id'])
+                out.setdefault(j['id'], {})[name] = (r['first_seen'] if r else None) or 0
+    return out
+
+
+def moved_to(jid, r, name, runs):
+    """The machine a job gone from `name` moved to, or None. Only a copy that first showed up there around when this
+    one vanished is a move: the same job running on several boxes all along (a collector timer) is not."""
+    since = max(r['first_seen'] or 0, (r['last_seen'] or 0) - MOVE_WINDOW_SEC)
+    there = sorted(m for m, first in (runs.get(jid) or {}).items() if m != name and first > since)
+    return there[0] if there else None
 
 
 def worth_listing(m, now):
@@ -176,7 +214,8 @@ def job_alarm(name, j, now):
     """(key, (text, since, ready)) for one of his jobs that failed, is overdue or is gone.
     No trust in the job's own OnFailure alarm: unit-alarm exits 0 when it skips a send, and a crash loop never
     fires it. A second, quiet line a day beats a silent miss."""
-    ready = j['status'] != 'failed' or now - (j['bad_since'] or now) >= FAIL_GRACE_SEC
+    grace = FAIL_GRACE_SEC if j['status'] == 'failed' else GONE_GRACE_SEC if j['status'] == 'gone' else 0
+    ready = now - (j['bad_since'] or now) >= grace
     # A one-off run that failed (a training job, nothing scheduled after it) is told once, out loud.
     once = j['status'] == 'failed' and j.get('kind') == 'schtask' and not j.get('next_run')
     key = f'job:{name}:{j["id"]}' + (':gone' if j['status'] == 'gone' else ':once' if once else '')
@@ -195,7 +234,7 @@ def is_fixed(key, r, listed, online):
     if machine not in online:
         return False
     j = listed.get((machine, key[len(f'job:{machine}:'):].removesuffix(':gone')))
-    if not j:
+    if not j or j['status'] == 'moved':  # a move is not a fix to announce: the told line just goes
         return None
     return j['status'] == 'ok' and (j.get('last_run') or 0) > (r['first_bad'] or 0)
 
@@ -244,6 +283,7 @@ class Machines:
         self._node = {}
         self._lock = threading.Lock()
         self.sources = freshness.Sources()
+        self.routes = Routes(store)
         # The alarm path watching itself, read by the home server's hub-watch through /api/live: a hub that
         # can't send (no token, as on 2026-11-06..08 when ~1,181 alarms were lost) must not be silent.
         self.health = {'alarms': self.alarms, 'tick_at': None, 'sent_at': None, 'send_failing_since': None}
@@ -280,10 +320,13 @@ class Machines:
                     'INSERT INTO jobs_seen(machine, job_id, name, kind, first_seen, last_seen, bad_since, own) '
                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(machine, job_id) DO UPDATE SET '
                     'name=excluded.name, kind=excluded.kind, last_seen=excluded.last_seen, own=excluded.own, '
+                    # back after a gap (moved away and back again): it starts again here, so a move reads as one
+                    'first_seen=CASE WHEN jobs_seen.last_seen < excluded.last_seen - ? '
+                    'THEN excluded.first_seen ELSE jobs_seen.first_seen END, '
                     "bad_since=CASE WHEN ? = 'failed' THEN COALESCE(jobs_seen.bad_since, excluded.last_seen) "
                     "WHEN ? = 'running' THEN jobs_seen.bad_since ELSE NULL END",
                     (machine, j['id'], j.get('name'), j.get('kind'), now, now, now if st == 'failed' else None,
-                     int(j.get('own', True)), st, st))
+                     int(j.get('own', True)), RETURN_GAP_SEC, st, st))
 
     # ------------------------------------------------------------ sources
 
@@ -333,14 +376,28 @@ class Machines:
         hosts, seen, pushes, deaf = self._reports(now)
         ts = self.tailscale()
         names = set(hosts) | set(ts) | {n for n, (_, always) in ROLES.items() if always}
-        out = [self.machine(n, hosts.get(n), seen.get(n, {}), pushes.get(n), ts.get(n), now) for n in names]
+        runs = running_jobs(hosts, seen, now)
+        out = [self.machine(n, (hosts.get(n), pushes.get(n)), seen.get(n, {}), ts.get(n), now, runs) for n in names]
         out = [m for m in out if worth_listing(m, now)]
         lag = self._lag(out, now)
         for m in out:  # outdated copies the per-machine view can't see alone: tool versions, dead hooks
             if m['online']:
                 add_drift(m, lag.get(m['machine'], []) + ([deaf[m['machine']]] if m['machine'] in deaf else []))
         out.sort(key=lambda m: (STATE_ORDER[m['state']], not m['always_on'], m['machine']))
-        return {'now': now, 'machines': out}
+        pages = self.pages(now)
+        for m in out:
+            m['pages'] = [p['app'] for p in pages if p['machine'] == m['machine']]
+        return {'now': now, 'machines': out, 'pages': pages}
+
+    def pages(self, now):
+        """Where each hub page's app runs now (hub/routes.py), for the machines page and the cards."""
+        try:
+            routes = self.routes.all(now)
+        except Exception as e:  # a bad report never breaks the view
+            log.warning('routes: %s: %s', type(e).__name__, e)
+            return []
+        return [{'app': app, 'path': PATHS.get(app), 'machine': r['machine'], 'via': r['via'], 'fresh': r['fresh'],
+                 'unit': r.get('unit')} for app, r in sorted(routes.items()) if r]
 
     def _reports(self, now):
         """What the collectors sent: host blocks, the jobs each scan listed lately, live pushes, dead session hooks."""
@@ -363,13 +420,15 @@ class Machines:
                 'text': f"can't read the source of {', '.join(blind)} to spot outdated copies"})
         return lag
 
-    def machine(self, name, host, seen, pushed, ts, now):
+    def machine(self, name, report, seen, ts, now, runs=None):
+        """One machine for the view. report: (its newest host block row, its last live push)."""
+        host, pushed = report
         role, always = ROLES.get(name, (None, False))
         data = json.loads(host['data']) if host else {}
         seen_at, online = presence(host, pushed, ts, now)
         reporting = bool(online and host)  # its own collector's block is fresh: stats, versions and scans count
         stats = self._stats(name, data, reporting, ts)
-        jobs = self._jobs(data, seen, always)
+        jobs = self._jobs(data, seen, always, name, runs or {})
         mine = [j for j in jobs if j.get('own', True)]  # a package's broken timer is listed, not his problem
         drift = self._drift(name, data, now) if reporting else []
         problems = [problem_text(j) for j in mine if j['status'] in ('failed', 'overdue', 'gone')]
@@ -391,13 +450,17 @@ class Machines:
             stats = self.node_exporter(name, NODE_EXPORTER[name])
         return stats
 
-    def _jobs(self, data, seen, always):
-        """The jobs its last scan listed, plus the ones listed before and missing now."""
+    def _jobs(self, data, seen, always, name=None, runs=None):
+        """The jobs its last scan listed, plus the ones listed before and missing now: moved when it showed up on
+        another machine as it vanished here (moved_to), else gone."""
         jobs = [self.job(j, seen.get(j['id']), data.get('jobs_at'), always) for j in data.get('jobs') or []
                 if isinstance(j, dict) and j.get('id')]
         listed = {j['id'] for j in jobs}
         newest = max((r['last_seen'] for r in seen.values()), default=0)  # hub time of the last scan: no clock skew
-        jobs += [gone_job(jid, r) for jid, r in seen.items() if jid not in listed and is_gone(r, newest)]
+        for jid, r in seen.items():
+            if jid not in listed and is_gone(r, newest):
+                to = moved_to(jid, r, name, runs or {})
+                jobs.append(moved_job(jid, r, to) if to else gone_job(jid, r))
         jobs.sort(key=lambda j: (JOB_ORDER.get(j['status'], 9), j['name'] or ''))
         return jobs
 

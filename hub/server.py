@@ -49,6 +49,7 @@ from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
+from routes import ROUTES
 from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
 from settings import browser as browser_settings
@@ -273,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
         """The power meter takes 0.5 s: its last answer at once, a fresh one behind it."""
         path = '/api/data' + ('?' + query if query else '')
         try:
-            return self.send_json(200, CACHE.get(('power', path), lambda: apps.fetch_json(apps.POWER_URL, path), fresh=20, stale=60))
+            return self.send_json(200, CACHE.get(('power', path), lambda: apps.fetch_json(apps.url('power'), path), fresh=20, stale=60))
         except apps.NET_ERRORS:
             return self.send_json(502, {'error': 'the power meter is not answering'})
 
@@ -1357,6 +1358,7 @@ def main():
     Handler.progress = Progress(Handler.store, background=loops)
     Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops)
     Handler.machines = Machines(Handler.store)
+    ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.steamhits = SteamHits(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now)

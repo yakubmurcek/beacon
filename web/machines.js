@@ -12,7 +12,9 @@ const MACHINE_PREFIX = new RegExp(`^(${window.BEACON.machines.join('|')})\\b(:|$
 const REFRESH_MS = 30000;
 const BAD_JOB = new Set(['failed', 'overdue', 'gone']);
 const STATE_LABEL = { ok: 'OK', warn: 'Attention', bad: 'Problem', asleep: 'Asleep', offline: 'Offline' };
-const JOB_LABEL = { failed: 'Failed', overdue: 'Overdue', gone: 'Gone', running: 'Running', ok: 'OK', never: 'Never ran', unknown: 'Unknown' };
+const JOB_LABEL = { failed: 'Failed', overdue: 'Overdue', gone: 'Gone', running: 'Running', ok: 'OK', never: 'Never ran', unknown: 'Unknown', moved: 'Moved' };
+// the hub pages whose app a machine runs, found from its own report (hub/routes.py)
+const PAGE_LABEL = { power: 'Power', budget: 'Budget', lighthouse: 'Lighthouse', buildlog: 'Build log' };
 const KEY_WARN_SEC = 30 * DAY;
 
 let data = snap.get('machines');
@@ -295,6 +297,14 @@ function select(name) {
   });
 }
 
+/** "Hub pages from here: Power, Budget": what this box serves the hub now, from its own report, never typed in. */
+function servesLine(m) {
+  const pages = (m.pages || []).filter((p) => PAGE_LABEL[p]);
+  if (!pages.length) return null;
+  return h('p', { class: 'role serves' }, h('span', {}, 'Hub pages from here:'), ' ',
+    pages.flatMap((p, i) => [i ? ', ' : '', h('a', { href: `/${p}` }, PAGE_LABEL[p])]));
+}
+
 function fillSheet(m) {
   if (!m) return select(null);
   const st = m.stats;
@@ -305,6 +315,7 @@ function fillSheet(m) {
     h('header', {}, h('span', { class: 'dot' }), h('h3', {}, m.machine), pill(m.state),
       h('button', { class: 'x', type: 'button', 'aria-label': 'Close', onclick: (e) => { e.stopPropagation(); select(null); } }, '×')),
     m.role ? h('p', { class: 'role' }, m.role) : null,
+    servesLine(m),
     m.problems && m.problems.length ? h('ul', { class: 'problems' }, m.problems.slice(0, 3).map((p) => h('li', {}, p))) : null,
     loginFor(m.machine),
     st ? h('div', { class: 'meters' }, meter('RAM', st.mem_total - st.mem_avail, st.mem_total),
@@ -359,7 +370,7 @@ function versions(m) {
 
 // ---- jobs, in plain words: grouped by what they do, one row per job however many boxes or folders run it
 
-const JOB_ORDER = { failed: 0, overdue: 1, gone: 2, running: 3, ok: 4, never: 5, unknown: 6 };
+const JOB_ORDER = { failed: 0, overdue: 1, gone: 2, running: 3, ok: 4, never: 5, unknown: 6, moved: 7 };
 const COMMAND = /^["']|\\|\.exe\b|^(conhost|powershell|pwsh|\/usr|\/opt|\/bin)/i;  // a Windows task's "description" is often its command line
 const SCHEDULE = /^(every (\d+) s|always on|calendar|on demand)$/;  // a launchd agent's "description" is its schedule
 /** @type {[string, string, (j: any, text: string) => boolean][]} */
@@ -499,6 +510,7 @@ function card(m) {
       h('h2', {}, m.machine), pill(m.state),
       h('span', { class: 'seen' }, reported)),
     m.role ? h('p', { class: 'role' }, m.role) : null,
+    servesLine(m),
     m.problems && m.problems.length ? h('ul', { class: 'problems' }, m.problems.map((p) => h('li', {}, p))) : null,
     loginFor(m.machine),
     st ? h('div', { class: 'meters' },

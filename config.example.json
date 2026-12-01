@@ -56,10 +56,10 @@
     }
   },
   "apps": {
-    "budget": "http://devbox:3080",
-    "lighthouse": "http://devbox:3000",
-    "power": "http://devbox:8095",
-    "buildlog": "http://devbox:8097"
+    "budget": {"unit": "budget"},
+    "lighthouse": {"unit": "lighthouse"},
+    "power": {"unit": "hal-power"},
+    "buildlog": {"unit": "buildlog-shots", "url": "http://devbox:8097"}
   },
   "paths": {
     "projects": "~/projects",
