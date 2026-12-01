@@ -2,10 +2,10 @@
 # pyright: strict
 """The AI UI reviewer: finds wrong-looking things on every page that no rule names yet.
 
-Draws every page of a throwaway hub (scripts/layout_check.py's) in its data states with scripts/ui_states.mjs:
-empty, and full (many items, the longest text agents write) in the light English and dark Czech looks, plus the
-moments a tap opens. Then one model call per page, state and look reads the phone and desktop pictures with the
-page's text against the brief in .claude/agents/ui-reviewer.md, and answers findings as JSON.
+Draws every page of a throwaway hub (scripts/layout_check.py's) in its data states with scripts/ui_states.mjs
+(STATES: empty and full in the light English and dark Czech looks, normal, and stale on the pages that read the
+collectors), plus the moments a tap opens. Then one model call per page, state and look reads the phone and desktop
+pictures with the page's text against the brief in .claude/agents/ui-reviewer.md, and answers findings as JSON.
 
     scripts/ui_review.py                       # everything, findings in $QUALITY_STATE/ui-review/findings.json
     scripts/ui_review.py --root ../planted     # review another checkout's pages (a planted bug)
@@ -41,10 +41,16 @@ TIMEOUT = 240
 PARALLEL = 5
 FAILED_OK = 3  # failed calls (after their retry) a run may have before it counts as broken
 STATE_DIR = Path(os.environ.get('QUALITY_STATE', os.path.expanduser('~/.local/state/beacon-quality')))
-# (state, demo.py arguments or None for an empty hub, ui_states.mjs flags)
+# (state, demo.py arguments or None for an empty hub, ui_states.mjs flags). empty: a first run, nothing anywhere;
+# normal: a moderate made-up week on every page that has a write API (tasks, decisions, the collectors' sessions,
+# boxes, jobs, notices, outside numbers); stale: the same, but the collectors went quiet hours ago and a source fails
+# (only the pages that read them); full: many items and the longest text agents write.
+STALE_PAGES = '/team,/inbox,/usage,/machines,/ai,/buildlog,/rank'
 STATES: list[tuple[str, list[str] | None, list[str]]] = [
-    ('empty', None, ['--looks', 'paper-en']),
-    ('full', ['--many', '--long'], ['--looks', 'paper-en,cyber-cs', '--moments', '--probe']),
+    ('empty', None, ['--looks', 'paper-en,cyber-cs']),
+    ('normal', ['--usage'], ['--looks', 'paper-en']),
+    ('stale', ['--usage', '--stale'], ['--looks', 'paper-en', '--pages', STALE_PAGES]),
+    ('full', ['--many', '--long', '--usage'], ['--looks', 'paper-en,cyber-cs', '--moments', '--probe']),
 ]
 Finding = dict[str, Any]
 
@@ -55,11 +61,24 @@ def brief() -> str:
     return text.split('---', 2)[2].strip()
 
 
+def narrowed(flags: list[str], pages: list[str] | None) -> list[str] | None:
+    """A state's flags with its own --pages narrowed to `pages` (--only); None when none of them is left."""
+    if not pages:
+        return flags
+    if '--pages' not in flags:
+        return [*flags, '--pages', ','.join(pages)]
+    i = flags.index('--pages') + 1
+    left = [p for p in flags[i].split(',') if p in pages]
+    return [*flags[:i], ','.join(left), *flags[i + 1:]] if left else None
+
+
 def shoot(out: Path, root: Path, pages: list[str] | None) -> None:
-    only = ['--pages', ','.join(pages)] if pages else []
     for state, seed, flags in STATES:
+        these = narrowed(flags, pages)
+        if these is None:
+            continue
         with throwaway_hub(str(root), seed) as (hub, env):
-            subprocess.run(['node', str(ROOT / 'scripts' / 'ui_states.mjs'), hub, str(out), state, *flags, *only],
+            subprocess.run(['node', str(ROOT / 'scripts' / 'ui_states.mjs'), hub, str(out), state, *these],
                            env=env, cwd=str(ROOT), check=True)
 
 
@@ -78,6 +97,16 @@ def groups(out: Path) -> list[dict[str, Any]]:
                                                                 'sizes': {}, 'dead': dead.get('/' + page.split('~')[0], [])})
             g['sizes'][size] = {'dir': state_dir, **json.loads(dump.read_text())}
     return list(found.values())
+
+
+def interleaved(todo: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The reviews one from each state in turn, each state's own every page in its first look before its second, so
+    a run cut at CAP still covers every state and every page once instead of only the first states' alphabet."""
+    states: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for g in todo:
+        states.setdefault(g['state'], {}).setdefault(g['look'], []).append(g)
+    lanes = [[g for look in looks.values() for g in look] for looks in states.values()]
+    return [lane[i] for i in range(max(map(len, lanes), default=0)) for lane in lanes if i < len(lane)]
 
 
 def message(g: dict[str, Any]) -> dict[str, Any]:
@@ -153,9 +182,10 @@ def main() -> int:
     if not args.reuse:
         shutil.rmtree(shots, ignore_errors=True)
         shoot(shots, Path(args.root).resolve(), args.only)
-    todo = [g for g in groups(shots) if not args.only or g['page'].split('~')[0] in args.only]
+    todo = interleaved([g for g in groups(shots) if not args.only or g['page'].split('~')[0] in args.only])
     if len(todo) > CAP:
-        print(f'{len(todo)} reviews, capped at {CAP}', file=sys.stderr)
+        dropped = ', '.join(f"{g['page']} {g['state']} {g['look']}" for g in todo[CAP:])
+        print(f'{len(todo)} reviews, capped at {CAP}; not reviewed this run: {dropped}', file=sys.stderr)
         todo = todo[:CAP]
     with ThreadPoolExecutor(PARALLEL) as pool:
         reviews = list(pool.map(ask, todo))

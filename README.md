@@ -31,6 +31,8 @@ Python 3.11+, nothing to install.
 ```sh
 TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py   # http://127.0.0.1:4829
 TASKS_TOKEN=demo python3 scripts/demo.py                    # made-up tasks and decisions to look at
+# made-up collector data for every page too: only on a throwaway hub (USAGE_PORT=4830 ... hub/server.py), never 4829
+HUB=http://127.0.0.1:4830 TASKS_TOKEN=demo USAGE_TOKEN=demo python3 scripts/demo.py --usage
 python3 collector/collect.py --dry-run                      # what this machine's collector would send
 ```
 
@@ -82,15 +84,25 @@ the Actions current.
 ### AI UI review: the bugs no rule names yet (task 1998)
 
 Rules catch only what someone already named. `scripts/ui_review.py` is the sensor for the rest: a throwaway hub
-(the layout check's) in its data states (empty; full: `demo.py --many --long`, 38 tasks, 36 decisions, the longest
-text agents write), every page at phone and desktop size, light English and dark Czech, plus the moments a tap opens
-(a decision mid-answer). `scripts/ui_states.mjs` saves each as screen-sized pictures with the page's text and controls,
+(the layout check's, kept off the box's real models, tailnet and notes) in its data states, every page at phone and
+desktop size, plus the moments a tap opens (a decision mid-answer):
+
+| State | Data (`scripts/demo.py`) | Looks |
+|---|---|---|
+| empty | none: a first run | light English, dark Czech |
+| normal | `--usage`: 5 tasks, 3 decisions, and what collectors send: two weeks of agent sessions on the example boxes, live sessions, each box's stats and jobs, two AI jobs, 5 notices, a month of outside numbers | light English |
+| stale | `--usage --stale`: the same, but every collector last reported 5 h ago (the hub's arrival stamps aged in the throwaway SQLite), the App Store source failing, one job failed; only the pages that read collectors | light English |
+| full | `--many --long --usage`: 38 tasks, 36 decisions, three times the sessions, the longest text agents write | light English, dark Czech |
+
+Power (a meter on another box, no write API) and Knowledge (notes and calls the hub reads as files) stay empty in
+every state. `scripts/ui_states.mjs` saves each as screen-sized pictures with the page's text and controls,
 and taps every button to list the ones that change nothing. Then one Sonnet call per page, state and look reads both
 sizes against the brief in `.claude/agents/ui-reviewer.md` (numbers add up, nothing clipped or overlapping, readable
 contrast, every label translated, honest empty states, controls that act) and answers findings as JSON.
 
 ```sh
-scripts/ui_review.py                         # ~40 calls, ~$1.50 of subscription use, ~25 min; findings.json
+scripts/ui_review.py                         # 76 reviews; UI_REVIEW_CAP (60) keeps the first by state name, so
+                                             # normal and stale need UI_REVIEW_CAP=80 (~$3 of subscription use)
 scripts/ui_review.py --only /decisions       # one page
 scripts/ui_review_seeded.py key.json         # plant known bugs (patches + a key), review each, score
 ```
