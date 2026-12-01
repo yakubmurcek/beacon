@@ -36,6 +36,7 @@ import io
 import json
 import logging
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -92,7 +93,7 @@ def collector() -> Tuple[Any, Any, Any]:
     for sub in ('hub', 'collector'):
         p = str(REPO / sub)
         if p not in sys.path:
-            sys.path.insert(0, p)
+            sys.path.insert(0, p)  # ours win over installed packages; a test keeps them off stdlib names
     import collect
     import live
     import pricing
@@ -113,7 +114,8 @@ def call_cost(pricing: Any, e: JSON) -> float:
 
 
 def tokens_of(e: JSON) -> int:
-    return int(sum(e.get(k) or 0 for k in ('input', 'output', 'reasoning', 'cache_read', 'cache_write_5m', 'cache_write_1h')))
+    # the hub's sum (hub/store.py tokens_of): Codex's reasoning tokens are already part of its output
+    return int(sum(e.get(k) or 0 for k in ('input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h')))
 
 
 def add_calls(totals: JSON, events: List[JSON], pricing: Any, day: str) -> JSON:
@@ -196,7 +198,12 @@ def codex_window(w: Any, at: float, now: float) -> Tuple[Optional[str], Optional
 def codex_limits(now: float, root: Optional[Path] = None) -> Optional[JSON]:
     """The newest rate_limits in Codex's newest session logs."""
     root = root or Path.home() / '.codex' / 'sessions'
-    logs = sorted(glob.glob(str(root / '**' / 'rollout-*.jsonl'), recursive=True), key=os.path.getmtime, reverse=True)
+    def mtime(path: str) -> float:
+        try:
+            return os.path.getmtime(path)
+        except OSError:  # Codex archived it a moment ago
+            return 0.0
+    logs = sorted(glob.glob(str(root / '**' / 'rollout-*.jsonl'), recursive=True), key=mtime, reverse=True)
     for path in logs[:3]:
         try:
             with open(path, 'rb') as f:
@@ -244,12 +251,12 @@ def report(write: bool) -> JSON:
         events, _ = collect.collect_all(state, 'friend')
     day = datetime.date.today().isoformat()
     totals = add_calls(load(TOTALS), events, pricing, day)
-    if write:  # count each log line once: offsets and totals move together
+    if write:  # totals first: a crash before the offsets only re-reads lines, which the per-id max ignores
+        save(TOTALS, totals)
         pending = cast(JSON, vars(state)['pending'])
         for k, v in pending.items():
             state.set(k, v)
         state.save()
-        save(TOTALS, totals)
     try:
         open_, working = live_counts(live)
     except Exception as e:  # live state is a nice-to-have; the totals still go out
@@ -260,7 +267,8 @@ def report(write: bool) -> JSON:
     tokens, spend, per_agent = summed(totals)
     agents = dict(sorted(per_agent.items(), key=lambda kv: -kv[1])[:8])
     return {'v': 2, 'day': day, 'tokens_today': tokens, 'spend_today': round(spend, 2),
-            'open': open_, 'working': working, 'agents': agents, 'limits': limits}
+            'open': open_, 'working': working, 'agents': agents, 'limits': limits,
+            'machine': str(load(CONFIG).get('machine') or '')}
 
 
 def push(config: JSON, payload: JSON) -> str:
@@ -276,6 +284,9 @@ def send(verbose: bool) -> int:
     if not config.get('url'):
         print('beacon-friend: not installed (no config)', file=sys.stderr)
         return 1
+    if not config.get('machine'):  # installed before ids existed: give this computer one now
+        config['machine'] = secrets.token_hex(6)
+        save(CONFIG, config)
     lock = HOME / 'send.lock'
     try:  # cron can start the next minute's run while a slow first run still reads history
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -349,12 +360,20 @@ def shell_for(command: str) -> List[str]:
     return [bash, '-c', command] if bash else ['/bin/sh', '-c', command]
 
 
+def empty_json(path: Path) -> bool:
+    """True for a file that holds just {} (load() can't tell that from broken JSON)."""
+    try:
+        return json.loads(path.read_text(encoding='utf-8-sig')) == {}
+    except (OSError, ValueError):
+        return False
+
+
 def wrap_statusline(config: JSON) -> str:
     """Point Claude Code's status line at us, keeping the old one. Returns what was done."""
     if not SETTINGS.parent.exists():
         return 'no Claude Code settings here: Claude limits skipped'
     settings = load(SETTINGS) if SETTINGS.exists() else {}
-    if SETTINGS.exists() and not settings:
+    if SETTINGS.exists() and not settings and not empty_json(SETTINGS):
         return f'{SETTINGS} is not valid JSON: Claude limits skipped'
     current = cast(JSON, settings.get('statusLine') or {})
     old = current.get('command') if current.get('type') == 'command' else None
@@ -371,7 +390,7 @@ def wrap_statusline(config: JSON) -> str:
         shutil.copyfile(SETTINGS, backup)
     line: JSON = {**{k: v for k, v in current.items() if k != 'command'}, 'type': 'command',
                   'command': f'"{sys.executable}" "{os.path.realpath(__file__)}" statusline'}
-    line['refreshInterval'] = min(int(num(line.get('refreshInterval')) or REFRESH), REFRESH)
+    line['refreshInterval'] = max(1, min(int(num(line.get('refreshInterval')) or REFRESH), REFRESH))
     settings['statusLine'] = line
     save(SETTINGS, settings)
     return 'Claude Code status line wrapped' + (f' (your old one still shows: {old})' if config.get('wrap') else '')
@@ -418,7 +437,16 @@ def schedule() -> str:
         cmd = f'"{pyw if pyw.exists() else py}" "{me}" send'
         subprocess.run(['schtasks', '/Create', '/F', '/SC', 'MINUTE', '/MO', '1', '/TN', 'BeaconFriend', '/TR', cmd],
                        check=True, capture_output=True)
-        return 'Windows scheduled task BeaconFriend (every minute)'
+        # schtasks makes tasks that never start on battery: a laptop would read as away. Lift that (and cap
+        # a run at 10 min); if PowerShell refuses, the task still runs whenever the laptop is plugged in.
+        ps = ('$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries '
+              '-ExecutionTimeLimit (New-TimeSpan -Minutes 10); Set-ScheduledTask -TaskName BeaconFriend -Settings $s')
+        try:
+            on_battery = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ps],
+                                        capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            on_battery = False
+        return 'Windows scheduled task BeaconFriend (every minute' + (', on battery too)' if on_battery else ')')
     if shutil.which('systemctl') and subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True).returncode == 0:
         unit_dir = Path.home() / '.config' / 'systemd' / 'user'
         unit_dir.mkdir(parents=True, exist_ok=True)
@@ -466,6 +494,8 @@ def unschedule() -> None:
 def install(url: str, token: str, no_schedule: bool) -> int:
     config = load(CONFIG)
     config.update(url=url, token=token)
+    # a random id, no host name: the wall adds up one friend's computers instead of flipping between them
+    config.setdefault('machine', secrets.token_hex(6))
     print('status line:', wrap_statusline(config))
     HOME.mkdir(parents=True, exist_ok=True)
     save(CONFIG, config)  # created 0600: the token is never readable by others
