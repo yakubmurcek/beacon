@@ -106,7 +106,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
             'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
-            'STUB_LESSON')}
+            'STUB_LESSON', 'TASK_AGENT_USAGE', 'TASK_AGENT_BRAKE_STATE')}
         # A run's own TASK_AGENT_* settings (the suite is run from inside a task-agent session, which sets SHARD,
         # SERIAL, CONTROL, STATE...) would steer the agent under test: every one is cleared here, restored in tearDown.
         self.env.update({k: v for k, v in os.environ.items() if k.startswith('TASK_AGENT_')})
@@ -116,6 +116,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                           TASK_AGENT_TELL=tell, STUB_TOLD=self.told, TASK_AGENT_GH=gh, STUB_GH_LOG=self.gh_log,
                           TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'), TASK_AGENT_ROUTE_SINCE='0',
                           TASK_AGENT_ROUTE_GRACE='0',
+                          # never the box's own usage poller or brake: a busy week there held every test run
+                          TASK_AGENT_USAGE=os.path.join(self.dir.name, 'usage.json'),
+                          TASK_AGENT_BRAKE_STATE=os.path.join(self.dir.name, 'brake.json'),
                           TASK_AGENT_PROJECTS=self.dir.name,
                           TASK_AGENT_WORK=os.path.join(self.dir.name, 'work'),
                           STUB_CLI=os.path.join(ROOT, 'client', 'tasks'), STUB_SEEN=self.seen)

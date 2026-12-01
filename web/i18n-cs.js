@@ -265,7 +265,7 @@ window.HUB_CS = {
     'Cleanup': 'Úklid', 'Collector': 'Sběrač', 'Data and helpers': 'Data a pomocníci', 'Dead': 'Mrtvé', 'Decide →': 'Rozhodnout →', 'Down': 'Nejede',
     'Down: set up, but nothing answers. Dead: no box serves it any more. Unused: a preview nobody opened for two weeks. Box off: its box is switched off.':
       'Nejede: nastavené, ale nic neodpovídá. Mrtvé: už ho žádný stroj neposkytuje. Nepoužívané: náhled, který dva týdny nikdo neotevřel. Stroj vypnutý: jeho stroj je vypnutý.',
-    'Failed': 'Selhalo', 'Gone': 'Pryč', 'In the device list ↓': 'V seznamu zařízení ↓', 'Jobs that run by themselves': 'Úlohy, které běží samy',
+    'Failed': 'Selhalo', 'Gone': 'Pryč', 'Moved': 'Přesunuto', 'Hub pages from here:': 'Stránky hubu odsud:', 'Budget': 'Rozpočet', 'In the device list ↓': 'V seznamu zařízení ↓', 'Jobs that run by themselves': 'Úlohy, které běží samy',
     'Never ran': 'Nikdy neběželo', 'No job matches.': 'Žádná úloha neodpovídá.', 'No machine reported any jobs yet.': 'Zatím žádný stroj nenahlásil úlohy.',
     'No page': 'Bez stránky', 'Not on the tailnet list': 'Není v seznamu tailnetu', 'Offline': 'Offline', 'Online': 'Online', 'Opens': 'Otevře se',
     'Opens: the link works now. No page: the app runs, but it is an API for an app, with nothing to open in a browser.':
@@ -308,7 +308,7 @@ window.HUB_CS = {
     'Say “Hey Beacon”': 'Řekni „Hey Beacon“', 'Shall I?': 'Mám?', 'Speaking': 'Mluvím', 'Speaking · tap the mic to cut in': 'Mluvím · klepnutím na mikrofon mě přerušíš',
     'Tap once to start listening': 'Klepni a začnu poslouchat', 'Tap to talk': 'Klepni a mluv', 'That did not go through.': 'Neprošlo to.',
     'The answer broke off. Try again.': 'Odpověď se přerušila. Zkus to znovu.', 'Thinking': 'Přemýšlím', 'Thinking…': 'Přemýšlím…', 'Try asking': 'Zkus se zeptat',
-    'Updating': 'Aktualizuju', 'What needs me right now?': 'Co teď potřebuje mě?', 'Yes, do it': 'Ano, udělej to', 'about the same as': 'zhruba stejně jako',
+    'Updating': 'Aktualizuju', 'What needs me right now?': 'Co teď potřebuje mě?', 'Yes, do it': 'Ano, udělej to', 'Answer it out loud on the speaker.': 'Odpověz nahlas u reproduktoru.', 'about the same as': 'zhruba stejně jako',
     'and last month?': 'a minulý měsíc?', 'asked once': 'zeptáno jednou', 'no voice': 'bez hlasu', 'refused, asked a tap': 'odmítnuto, chce klepnutí',
     'the clip did not play': 'nahrávka se nepřehrála', '▶ Tap to hear': '▶ Klepni a poslechni si', '✓ Answered:': '✓ Odpovězeno:',
 
@@ -371,6 +371,7 @@ window.HUB_CS = {
     'No model runs without a person this week.': 'Tento týden neběžel žádný model bez člověka.',
   },
   patterns: {
+    'moved to {name}': 'přesunuto na {name}',
     '{n} days left': 'zbývá {n} {n|den|dny|dní}',
     '✅ Signed in · {n} days left': '✅ Přihlášeno · zbývá {n} {n|den|dny|dní}',
     "Didn't work: {name}": 'Nevyšlo to: {name}',

@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+# pyright: strict
+"""beacon-friend: put a friend's AI agents on a Beacon TV wall, counts only, every minute.
+
+It runs Beacon's own collector (collector/collect.py and live.py: Claude Code, Codex, OpenCode,
+Grok, Antigravity, Muse, oh-my-pi) on the friend's machine, but instead of sending events to a
+hub it adds them up locally and sends ONLY these totals to the wall:
+
+  {"v": 2, "tokens_today": 51234567, "spend_today": 12.34, "open": 3, "working": 1,
+   "agents": {"Claude Code": 40000000, "Codex": 11234567},
+   "limits": {"claude": {"five_hour": {"pct": 23.5, "resets_at": 1738425600}, "seven_day": ...},
+              "codex": {...}}}
+
+No prompts, file or project names, session ids or model output ever leave the machine.
+spend_today is API list price where a price is public (Codex has none: its tokens count, its $ do not).
+
+Plan limits: Claude Code's from its status line (Claude Code hands the status line command its
+5-hour / weekly use; this never reads a Claude login), Codex's from its own session logs. The
+friend's own status line keeps working: install wraps it and prints its output unchanged.
+
+  beacon-friend install --url URL --token TOKEN   schedule it every minute, wrap the status line, send once
+  beacon-friend show                              what the next report would send (sends nothing)
+  beacon-friend send                              send one report now (what the schedule runs)
+  beacon-friend uninstall                         remove the schedule, restore the status line, delete its files
+  beacon-friend statusline                        (what Claude Code runs; reads stdin)
+
+Needs Python 3.9+ and this file inside a checkout of the Beacon repo (it imports the collector).
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime
+import glob
+import io
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, cast
+
+REPO = Path(os.path.realpath(__file__)).parent.parent
+HOME = Path(os.environ.get('BEACON_FRIEND_HOME') or Path.home() / '.config' / 'beacon-friend')
+SETTINGS = Path(os.environ.get('BEACON_FRIEND_SETTINGS') or Path.home() / '.claude' / 'settings.json')
+BACKUP = SETTINGS.with_name(SETTINGS.name + '.before-beacon-friend')   # the original, before we wrapped it
+CONFIG = HOME / 'config.json'
+TOTALS = HOME / 'today.json'           # today's running totals (the collector reads each log line once)
+OFFSETS = HOME / 'collect-state.json'  # the collector's own per-file offsets
+CLAUDE_LIMITS = HOME / 'claude-limits.json'  # written by the status line
+LABEL = 'com.beacon.friend'
+WRAP_TIMEOUT = 5
+REFRESH = 60   # status line refreshInterval, so an idle Claude Code still refreshes its limits
+JSON = Dict[str, Any]  # typing.Dict: macOS ships Python 3.9
+
+log = logging.getLogger('beacon-friend')
+
+
+def load(path: Path) -> JSON:
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        return cast(JSON, data) if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(path: Path, data: JSON) -> None:
+    path = Path(os.path.realpath(path))  # a symlinked settings.json (dotfiles) stays a symlink
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600  # keep a file's mode; ours are private
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')  # unique: two sessions may write at once
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(data, indent=1))
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def num(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def collector() -> Tuple[Any, Any, Any]:
+    """Beacon's collector modules from this checkout: (collect, live, pricing)."""
+    for sub in ('hub', 'collector'):
+        p = str(REPO / sub)
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import collect
+    import live
+    import pricing
+    return collect, live, pricing
+
+
+# ---- totals -----------------------------------------------------------------------------------
+
+def call_cost(pricing: Any, e: JSON) -> float:
+    """Same rule as the hub (hub/store.py call_cost): a logged cost wins, a $0 log on used tokens doesn't."""
+    tokens = {k: e.get(k) or 0 for k in ('input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output')}
+    reported = e.get('cost_reported')
+    if reported == 0 and any(tokens.values()):
+        reported = None
+    if reported is not None:
+        return float(reported)
+    return pricing.cost(e.get('model'), e.get('speed'), **tokens) or 0.0
+
+
+def tokens_of(e: JSON) -> int:
+    return int(sum(e.get(k) or 0 for k in ('input', 'output', 'reasoning', 'cache_read', 'cache_write_5m', 'cache_write_1h')))
+
+
+def add_calls(totals: JSON, events: List[JSON], pricing: Any, day: str) -> JSON:
+    """Fold the collector's new events into today's calls, by event id; a new day starts from zero.
+
+    The collector can hand the same call over again (a streamed Claude reply split across two runs,
+    a Codex log moved to archived_sessions/, a rewritten log). The hub keeps the largest count per
+    id, so this does too, instead of adding it twice."""
+    if totals.get('day') != day:
+        totals = {'day': day, 'calls': {}}
+    calls = cast(JSON, totals.setdefault('calls', {}))
+    for e in events:
+        if e.get('kind') != 'call':
+            continue
+        when = datetime.datetime.fromtimestamp(float(e.get('ts') or 0)).date().isoformat()
+        if when != day:
+            continue  # a first run reads all history: only today counts
+        key = str(e.get('id') or f"{e.get('agent')}:{e.get('session')}:{e.get('ts')}")
+        agent = str(e.get('agent') or 'other')[:20]
+        old = cast(List[Any], calls.get(key) or [agent, 0, 0.0])
+        calls[key] = [agent, max(int(old[1]), tokens_of(e)), max(float(old[2]), call_cost(pricing, e))]
+    return totals
+
+
+def summed(totals: JSON) -> Tuple[int, float, Dict[str, int]]:
+    """(tokens, spend, tokens per agent) of today's calls."""
+    tokens, spend, agents = 0, 0.0, cast(Dict[str, int], {})
+    for agent, n, cost in cast(JSON, totals.get('calls') or {}).values():
+        tokens += n
+        spend += cost
+        agents[agent] = agents.get(agent, 0) + n
+    return tokens, spend, agents
+
+
+def live_counts(live: Any) -> Tuple[int, int]:
+    """(open, working) right now: sessions not done, and those mid-turn (+ their running helpers)."""
+    snap: Any = live.snapshot()
+    sessions = cast(List[JSON], cast(JSON, snap).get('sessions', []) if isinstance(snap, dict) else [])
+    helpers = sum(s.get('helpers') or 0 for s in sessions)
+    open_ = sum(1 for s in sessions if s.get('state') != 'done') + helpers
+    working = sum(1 for s in sessions if s.get('state') == 'working') + helpers
+    return open_, working
+
+
+# ---- plan limits ------------------------------------------------------------------------------
+
+def window(pct: Any, resets_at: Any, now: float) -> Optional[JSON]:
+    p, r = num(pct), num(resets_at)
+    if p is None or (r is not None and r < now):
+        return None  # past its reset: say nothing rather than an old number
+    return {'pct': round(max(0.0, min(100.0, p)), 1), 'resets_at': int(r) if r else None}
+
+
+def claude_limits(now: float) -> Optional[JSON]:
+    """The last rate_limits Claude Code gave its status line (kept by `statusline`)."""
+    got = load(CLAUDE_LIMITS)
+    if not got or now - (num(got.get('at')) or 0) > 6 * 3600:
+        return None
+    out: JSON = {}
+    for key in ('five_hour', 'seven_day'):
+        w = cast(JSON, got.get(key) or {})
+        out[key] = window(w.get('used_percentage'), w.get('resets_at'), now)
+    return out if any(out.values()) else None
+
+
+def codex_window(w: Any, at: float, now: float) -> Tuple[Optional[str], Optional[JSON]]:
+    """One Codex limit: ("five_hour" | "seven_day", window). Codex logs `resets_at` (epoch) or,
+    in older versions, `resets_in_seconds` from the line's time; `window_minutes` says which."""
+    if not isinstance(w, dict):
+        return None, None
+    w = cast(JSON, w)
+    minutes = num(w.get('window_minutes')) or 0
+    key = 'five_hour' if 0 < minutes <= 6 * 60 else 'seven_day' if minutes >= 24 * 60 else None
+    resets = num(w.get('resets_at'))
+    if resets is None and num(w.get('resets_in_seconds')) is not None:
+        resets = at + (num(w.get('resets_in_seconds')) or 0)
+    return key, window(w.get('used_percent'), resets, now)
+
+
+def codex_limits(now: float, root: Optional[Path] = None) -> Optional[JSON]:
+    """The newest rate_limits in Codex's newest session logs."""
+    root = root or Path.home() / '.codex' / 'sessions'
+    logs = sorted(glob.glob(str(root / '**' / 'rollout-*.jsonl'), recursive=True), key=os.path.getmtime, reverse=True)
+    for path in logs[:3]:
+        try:
+            with open(path, 'rb') as f:
+                f.seek(max(0, os.path.getsize(path) - 512 * 1024))
+                lines = f.read().decode('utf-8', 'replace').splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if '"rate_limits"' not in line:
+                continue
+            try:
+                parsed: Any = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            o = cast(JSON, parsed)
+            p = cast(JSON, o.get('payload') or {})
+            limits = p.get('rate_limits')
+            if not isinstance(limits, dict):
+                continue
+            try:
+                at = datetime.datetime.fromisoformat(str(o.get('timestamp')).replace('Z', '+00:00')).timestamp()
+            except ValueError:
+                at = os.path.getmtime(path)
+            out: JSON = {'five_hour': None, 'seven_day': None}
+            for w in cast(JSON, limits).values():
+                key, win = codex_window(w, at, now)
+                if key:
+                    out[key] = win
+            return out if any(out.values()) else None
+    return None
+
+
+# ---- the report -------------------------------------------------------------------------------
+
+def report(write: bool) -> JSON:
+    """Run the collector, fold today's calls in, and build the counts-only payload."""
+    collect, live, pricing = collector()
+    logging.getLogger('collect').setLevel(logging.ERROR)
+    logging.getLogger('live').setLevel(logging.ERROR)
+    state = collect.State(str(OFFSETS))
+    state.pending = {}
+    with contextlib.redirect_stdout(io.StringIO()):
+        events, _ = collect.collect_all(state, 'friend')
+    day = datetime.date.today().isoformat()
+    totals = add_calls(load(TOTALS), events, pricing, day)
+    if write:  # count each log line once: offsets and totals move together
+        pending = cast(JSON, vars(state)['pending'])
+        for k, v in pending.items():
+            state.set(k, v)
+        state.save()
+        save(TOTALS, totals)
+    try:
+        open_, working = live_counts(live)
+    except Exception as e:  # live state is a nice-to-have; the totals still go out
+        log.warning('live: %s', e)
+        open_, working = 0, 0
+    now = time.time()
+    limits = {k: v for k, v in (('claude', claude_limits(now)), ('codex', codex_limits(now))) if v}
+    tokens, spend, per_agent = summed(totals)
+    agents = dict(sorted(per_agent.items(), key=lambda kv: -kv[1])[:8])
+    return {'v': 2, 'day': day, 'tokens_today': tokens, 'spend_today': round(spend, 2),
+            'open': open_, 'working': working, 'agents': agents, 'limits': limits}
+
+
+def push(config: JSON, payload: JSON) -> str:
+    req = urllib.request.Request(str(config['url']), data=json.dumps(payload).encode(), method='POST',
+                                 headers={'Content-Type': 'application/json', 'User-Agent': 'beacon-friend/2',
+                                          'Authorization': f"Bearer {config['token']}"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read(2000).decode('utf-8', 'replace')
+
+
+def send(verbose: bool) -> int:
+    config = load(CONFIG)
+    if not config.get('url'):
+        print('beacon-friend: not installed (no config)', file=sys.stderr)
+        return 1
+    lock = HOME / 'send.lock'
+    try:  # cron can start the next minute's run while a slow first run still reads history
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+    except FileExistsError:
+        try:
+            age = time.time() - lock.stat().st_mtime
+        except FileNotFoundError:
+            return send(verbose)  # the running one just finished: try again
+        if age < 600:
+            if not verbose:
+                return 0  # the scheduled run that is already at it will send
+            while True:  # install: wait for the running one, then send and print
+                try:
+                    if time.time() - lock.stat().st_mtime >= 600:
+                        break
+                except FileNotFoundError:
+                    break
+                time.sleep(2)
+            return send(verbose)
+        lock.touch()
+    try:
+        payload = report(write=True)
+    finally:
+        with contextlib.suppress(OSError):
+            lock.unlink()
+    try:
+        answer = push(config, payload)
+    except (urllib.error.URLError, OSError) as e:
+        print(f'beacon-friend: send failed: {e}', file=sys.stderr)
+        return 1
+    if verbose:
+        print(f'sent: {json.dumps(payload)}\nanswer: {answer}')
+    return 0
+
+
+# ---- Claude Code's status line --------------------------------------------------------------
+
+def statusline() -> None:
+    raw = sys.stdin.buffer.read()
+    config = load(CONFIG)
+    if config.get('wrap'):
+        try:
+            out = subprocess.run(shell_for(str(config['wrap'])), input=raw, capture_output=True,
+                                 timeout=WRAP_TIMEOUT, check=False).stdout
+            sys.stdout.write(out.decode('utf-8', 'replace'))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        blob: Any = json.loads(raw.decode('utf-8', 'replace') or '{}')
+    except ValueError:
+        return
+    limits = cast(JSON, blob).get('rate_limits') if isinstance(blob, dict) else None
+    if isinstance(limits, dict) and CONFIG.exists():  # after uninstall an open session still calls us: write nothing
+        keep = {k: v for k, v in cast(JSON, limits).items() if k in ('five_hour', 'seven_day')}
+        with contextlib.suppress(OSError):
+            save(CLAUDE_LIMITS, {'at': time.time(), **keep})
+
+
+def shell_for(command: str) -> List[str]:
+    """The friend's old status line command, run by a shell like the one Claude Code runs it with:
+    bash when there is one (Git Bash on Windows), else the system shell."""
+    if os.name == 'nt':
+        # Git Bash, never System32\\bash.exe or the WindowsApps stub (those start WSL, where Windows paths
+        # don't resolve). Under Claude Code the PATH is Git Bash's, so `which` finds its bash first.
+        bash = os.environ.get('CLAUDE_CODE_GIT_BASH_PATH') or shutil.which('bash')
+        if bash and any(bad in bash.lower() for bad in ('\\system32\\', '\\windowsapps\\')):
+            bash = None
+        return [bash, '-c', command] if bash else ['cmd', '/c', command]
+    bash = shutil.which('bash')
+    return [bash, '-c', command] if bash else ['/bin/sh', '-c', command]
+
+
+def wrap_statusline(config: JSON) -> str:
+    """Point Claude Code's status line at us, keeping the old one. Returns what was done."""
+    if not SETTINGS.parent.exists():
+        return 'no Claude Code settings here: Claude limits skipped'
+    settings = load(SETTINGS) if SETTINGS.exists() else {}
+    if SETTINGS.exists() and not settings:
+        return f'{SETTINGS} is not valid JSON: Claude limits skipped'
+    current = cast(JSON, settings.get('statusLine') or {})
+    old = current.get('command') if current.get('type') == 'command' else None
+    backup = BACKUP
+    if old and 'beacon-friend' in str(old) and not config.get('old_status_line') and backup.exists():
+        # already wrapped but our config is gone: the original is only in the first backup
+        first = cast(JSON, load(backup).get('statusLine') or {})
+        if 'beacon-friend' not in str(first.get('command', '')) and first.get('command'):
+            config['wrap'], config['old_status_line'] = first['command'], first
+    elif old and 'beacon-friend' not in str(old):
+        config['wrap'] = old
+        config['old_status_line'] = current
+    if SETTINGS.exists() and not backup.exists():  # the first backup is the original: never overwrite it
+        shutil.copyfile(SETTINGS, backup)
+    line: JSON = {**{k: v for k, v in current.items() if k != 'command'}, 'type': 'command',
+                  'command': f'"{sys.executable}" "{os.path.realpath(__file__)}" statusline'}
+    line['refreshInterval'] = min(int(num(line.get('refreshInterval')) or REFRESH), REFRESH)
+    settings['statusLine'] = line
+    save(SETTINGS, settings)
+    return 'Claude Code status line wrapped' + (f' (your old one still shows: {old})' if config.get('wrap') else '')
+
+
+def unwrap_statusline(config: JSON) -> None:
+    settings = load(SETTINGS)
+    if 'beacon-friend' not in str(cast(JSON, settings.get('statusLine') or {}).get('command', '')):
+        return
+    old = config.get('old_status_line')
+    if not old:  # our config is gone: the original is only in the first backup
+        first = cast(JSON, load(BACKUP).get('statusLine') or {}) if BACKUP.exists() else {}
+        old = first if first.get('command') and 'beacon-friend' not in str(first['command']) else None
+    if old:
+        settings['statusLine'] = old
+    else:
+        settings.pop('statusLine', None)
+    save(SETTINGS, settings)
+
+
+# ---- the every-minute schedule ----------------------------------------------------------------
+
+def schedule() -> str:
+    from xml.sax.saxutils import escape
+    me, py = os.path.realpath(__file__), sys.executable
+    if sys.platform == 'darwin':
+        plist = Path.home() / 'Library' / 'LaunchAgents' / f'{LABEL}.plist'
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        plist.write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{LABEL}</string>
+  <key>ProgramArguments</key><array><string>{escape(py)}</string><string>{escape(me)}</string><string>send</string></array>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>{escape(str(HOME / 'error.log'))}</string>
+</dict></plist>
+''')
+        subprocess.run(['launchctl', 'unload', str(plist)], capture_output=True)
+        subprocess.run(['launchctl', 'load', '-w', str(plist)], check=True)
+        return f'launchd agent {LABEL} (every minute)'
+    if os.name == 'nt':
+        pyw = Path(py).with_name('pythonw.exe')
+        cmd = f'"{pyw if pyw.exists() else py}" "{me}" send'
+        subprocess.run(['schtasks', '/Create', '/F', '/SC', 'MINUTE', '/MO', '1', '/TN', 'BeaconFriend', '/TR', cmd],
+                       check=True, capture_output=True)
+        return 'Windows scheduled task BeaconFriend (every minute)'
+    if shutil.which('systemctl') and subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True).returncode == 0:
+        unit_dir = Path.home() / '.config' / 'systemd' / 'user'
+        unit_dir.mkdir(parents=True, exist_ok=True)
+        sd_py, sd_me = py.replace('%', '%%'), me.replace('%', '%%')  # systemd expands %
+        (unit_dir / 'beacon-friend.service').write_text(
+            f'[Unit]\nDescription=Beacon friend report (counts only)\n\n[Service]\nType=oneshot\nExecStart="{sd_py}" "{sd_me}" send\n')
+        (unit_dir / 'beacon-friend.timer').write_text(
+            '[Unit]\nDescription=Beacon friend report every minute\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\n\n'
+            '[Install]\nWantedBy=timers.target\n')
+        subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
+        subprocess.run(['systemctl', '--user', 'enable', '--now', 'beacon-friend.timer'], check=True)
+        return 'systemd user timer beacon-friend.timer (every minute; `loginctl enable-linger` keeps it after logout)'
+    line = f'* * * * * "{py}" "{me}" send >/dev/null 2>&1  # beacon-friend'
+    old = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
+    keep = [x for x in old.splitlines() if 'beacon-friend' not in x]
+    subprocess.run(['crontab', '-'], input='\n'.join([*keep, line]) + '\n', text=True, check=True)
+    return 'crontab line (every minute)'
+
+
+def unschedule() -> None:
+    if sys.platform == 'darwin':
+        plist = Path.home() / 'Library' / 'LaunchAgents' / f'{LABEL}.plist'
+        subprocess.run(['launchctl', 'unload', str(plist)], capture_output=True)
+        with contextlib.suppress(FileNotFoundError):
+            plist.unlink()
+        return
+    if os.name == 'nt':
+        subprocess.run(['schtasks', '/Delete', '/F', '/TN', 'BeaconFriend'], capture_output=True)
+        return
+    unit_dir = Path.home() / '.config' / 'systemd' / 'user'
+    if (unit_dir / 'beacon-friend.timer').exists():
+        subprocess.run(['systemctl', '--user', 'disable', '--now', 'beacon-friend.timer'], capture_output=True)
+        for f in ('beacon-friend.timer', 'beacon-friend.service'):
+            with contextlib.suppress(FileNotFoundError):
+                (unit_dir / f).unlink()
+    if shutil.which('crontab'):
+        old = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
+        if 'beacon-friend' in old:
+            keep = [x for x in old.splitlines() if 'beacon-friend' not in x]
+            subprocess.run(['crontab', '-'], input='\n'.join(keep) + '\n', text=True)
+
+
+# ---- commands ---------------------------------------------------------------------------------
+
+def install(url: str, token: str, no_schedule: bool) -> int:
+    config = load(CONFIG)
+    config.update(url=url, token=token)
+    print('status line:', wrap_statusline(config))
+    HOME.mkdir(parents=True, exist_ok=True)
+    save(CONFIG, config)  # created 0600: the token is never readable by others
+    # the first report runs here, before the schedule exists, so its answer is always printed
+    print('first report (reads today from every agent log; can take a minute):')
+    code = send(verbose=True)
+    if code == 0 and not no_schedule:
+        print('schedule:', schedule())
+    return code
+
+
+def uninstall() -> int:
+    config = load(CONFIG)
+    unschedule()
+    unwrap_statusline(config)
+    if 'beacon-friend' not in json.dumps(load(SETTINGS).get('statusLine') or {}):  # restored: the backup is spent
+        with contextlib.suppress(FileNotFoundError):
+            BACKUP.unlink()
+    shutil.rmtree(HOME, ignore_errors=True)
+    print('uninstalled: schedule removed, status line restored, nothing more will be sent')
+    return 0
+
+
+def main(argv: List[str]) -> int:
+    logging.basicConfig(stream=sys.stderr, format='%(name)s: %(message)s')
+    p = argparse.ArgumentParser(prog='beacon-friend', description=(__doc__ or '').split('\n\n')[0])
+    sub = p.add_subparsers(dest='cmd', required=True)
+    i = sub.add_parser('install')
+    i.add_argument('--url', required=True)
+    i.add_argument('--token', required=True)
+    i.add_argument('--no-schedule', action='store_true', help='(tests) do not install the every-minute job')
+    for name in ('statusline', 'send', 'show', 'uninstall'):
+        sub.add_parser(name)
+    a = p.parse_args(argv)
+    if a.cmd == 'statusline':
+        statusline()
+        return 0
+    if a.cmd == 'install':
+        return install(a.url, a.token, a.no_schedule)
+    if a.cmd == 'show':
+        print(json.dumps(report(write=False), indent=2))
+        return 0
+    if a.cmd == 'uninstall':
+        return uninstall()
+    return send(verbose=False)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

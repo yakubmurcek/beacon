@@ -1,30 +1,31 @@
 """His other tools as hub pages (2026-11-22): the hub passes them through under its own name.
 
-Power, budget and Lighthouse keep running where their data is (the home server: the Shelly plugs are on the
-home LAN, budget's SQLite, Lighthouse's sources) and the hub forwards to them over the tailnet by
-the machine's own name, never by the app's old tailnet name, so those names can be retired.
+Power, budget and Lighthouse keep running where their data is and the hub forwards to them over the tailnet by
+the machine's own name, never by the app's old tailnet name, so those names can be retired. Which machine that is
+comes from the machines' own reports (hub/routes.py), so a moved app is followed without a settings edit.
 
-  POWER_URL       hal-power (default: settings `apps.power`), read by /api/power
-  BUDGET_URL      budget (Next.js, basePath /budget), served at /budget/...
-  LIGHTHOUSE_URL  Lighthouse (Next.js, basePath /lighthouse), served at /lighthouse/...
+  power       hal-power, read by /api/power
+  budget      budget (Next.js, basePath /budget), served at /budget/...
+  lighthouse  Lighthouse (Next.js, basePath /lighthouse), served at /lighthouse/...
 """
 import http.client
 import json
-import os
 import select
 import socket
 import urllib.parse
 
-from settings import APPS
+from routes import ROUTES
 
 # What a call to another box or site fails with when it is down, slow, refuses or answers garbage.
 NET_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
-PREFIXES = {
-    '/budget': os.environ.get('BUDGET_URL', APPS['budget']),
-    '/lighthouse': os.environ.get('LIGHTHOUSE_URL', APPS['lighthouse']),
-}
-POWER_URL = os.environ.get('POWER_URL', APPS['power'])
+PREFIXES = {'/budget': 'budget', '/lighthouse': 'lighthouse'}  # path -> app (settings `apps`, hub/routes.py)
+NOWHERE = 'http://no-machine-reports-it.invalid'  # an app no machine runs: its pages answer 502, never another app
+
+
+def url(app):
+    """The base URL an app answers on right now (hub/routes.py), NOWHERE when no machine runs it."""
+    return ROUTES.url(app) or NOWHERE
 HOP = {'connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'te', 'trailer', 'upgrade'}
 OWN = {'host', 'x-hub-host'}  # set by the hub itself, never taken from the client
 SENT = {'date', 'server'}  # send_response writes the hub's own
@@ -33,9 +34,9 @@ MAX_BODY = 60 * 1024 * 1024  # a few years of bank CSVs in one drop
 
 def backend_for(path):
     """The backend base URL when the path belongs to a passed-through app, else None."""
-    for prefix, base in PREFIXES.items():
+    for prefix, app in PREFIXES.items():
         if path == prefix or path.startswith(prefix + '/') or path.startswith(prefix + '?'):
-            return base
+            return url(app)
     return None
 
 

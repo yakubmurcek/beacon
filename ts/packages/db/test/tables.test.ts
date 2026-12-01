@@ -5,9 +5,9 @@ import { SQLITE_DDL } from "../src/sqlite-ddl.js";
 import { columnList, kindOf, quote, TABLES } from "../src/tables.js";
 
 describe("the mirrored tables", () => {
-  it("are the hub's 35, parents first", () => {
+  it("are the hub's 36, parents first", () => {
     const names = TABLES.map((t) => t.name);
-    expect(names).toHaveLength(35);
+    expect(names).toHaveLength(36);
     expect(names.indexOf("tasks")).toBeLessThan(names.indexOf("task_comments"));
     expect(names.indexOf("questions")).toBeLessThan(names.indexOf("endings"));
     expect(names.indexOf("rules")).toBeLessThan(names.indexOf("rule_uses"));

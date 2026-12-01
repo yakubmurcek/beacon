@@ -25,6 +25,7 @@ import sys
 import threading
 import unicodedata
 import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
@@ -48,6 +49,7 @@ from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
+from routes import ROUTES
 from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
 from settings import browser as browser_settings
@@ -56,10 +58,11 @@ from steamhits import SteamHits
 from store import Store, parse_filter
 from studio import Studio
 from swr import SWR
-from talk import CapReached, Talk, VoiceError
+from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
 from whois import Whois, peer_address
+from xfeed import XFeed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, 'web')
@@ -178,6 +181,7 @@ class Handler(BaseHTTPRequestHandler):
     machines = None
     names = None
     steamhits: 'SteamHits | None' = None
+    xfeed: 'XFeed | None' = None
     logins: Logins  # set in main(); a test server without it answers its routes 404
     moves: Moves  # set in main(), like logins
     knowledge = None
@@ -272,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
         """The power meter takes 0.5 s: its last answer at once, a fresh one behind it."""
         path = '/api/data' + ('?' + query if query else '')
         try:
-            return self.send_json(200, CACHE.get(('power', path), lambda: apps.fetch_json(apps.POWER_URL, path), fresh=20, stale=60))
+            return self.send_json(200, CACHE.get(('power', path), lambda: apps.fetch_json(apps.url('power'), path), fresh=20, stale=60))
         except apps.NET_ERRORS:
             return self.send_json(502, {'error': 'the power meter is not answering'})
 
@@ -312,6 +316,19 @@ class Handler(BaseHTTPRequestHandler):
     def get_session(self, path, q):
         s = self.store.session(q.get('machine'), q['session'])
         return self.send_json(200 if s else 404, s or {'error': 'not found'})
+
+    def get_talk_mirror(self, path, q):
+        """A speaker box's talk, live for an open Labs page (long poll, his login or the token only)."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        mirror = getattr(self, 'mirror', None)
+        if not mirror:
+            return self.send_json(200, {'seq': 0, 'events': []})
+        try:
+            after = int(q.get('after', '-1'))
+        except ValueError:
+            after = -1
+        return self.send_json(200, mirror.since(after))
 
     def get_labs_views(self, path, q):
         """Labs: his saved answers (his own questions: owner only, like Knowledge)."""
@@ -451,13 +468,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Accel-Buffering', 'no')
         self.end_headers()
         self.close_connection = True
+        # a speaker box asks out loud: an open Labs page shows the same answer live, without speaking it
+        mirror = getattr(self, 'mirror', None) if self.headers.get('X-Talk-Mirror') == '1' else None
+        turn = uuid.uuid4().hex[:12]
+        if mirror:
+            mirror.push({'type': 'asked', 'turn': turn, 'q': str(body.get('q') or '')[:500],
+                         'device': (self.headers.get('X-Talk-Device') or '')[:20]})
         try:
             for ev in labs.ask(str(body.get('q') or ''), body.get('history') if isinstance(body.get('history'), list) else None,
                                str(body['key']) if body.get('key') else None):
+                if mirror:
+                    mirror.push({'type': 'event', 'turn': turn, 'event': ev})
                 self.wfile.write((json.dumps(ev, ensure_ascii=False, separators=(',', ':')) + '\n').encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass  # he asked something else, or left
+        finally:
+            if mirror:
+                mirror.push({'type': 'end', 'turn': turn})
 
     def talk_writer(self, path):
         """His login or the token, or None once refused. Another site's page must not answer his decisions or spend
@@ -869,6 +897,17 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_xfeed(self, path):
+        who, body = self.writer_body()
+        if not who:
+            return
+        try:
+            if self.xfeed is None:
+                return self.send_json(404, {'error': 'the X feed is not set up here'})
+            return self.send_json(200, self.xfeed.save(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
     def post_questions(self, path):
         who, body = self.writer_body(QUESTION_BODY_MAX)
         if not who:
@@ -1136,6 +1175,7 @@ GET_ROUTES = {
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
+    '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
@@ -1150,6 +1190,7 @@ GET_ROUTES = {
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
     '/api/labs/views': (None, Handler.get_labs_views),
+    '/api/talk/mirror': (None, Handler.get_talk_mirror),  # a speaker box's talk, live on an open Labs page
     '/api/rules': (None, Handler.get_rules),
     '/api/gate/approval': (None, Handler.get_gate_approval),
     '/api/gate/log': (None, Handler.get_gate_log),
@@ -1204,7 +1245,7 @@ QUESTION_ACTIONS = {
 # Labs talk's JSON actions (hearing a recorded turn is the one raw-audio POST).
 TALK_ACTIONS = {
     '/api/talk/say': Handler.talk_say,
-    '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device)),
+    '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device, speaker=bool(body.get('speaker')))),
     '/api/talk/act': lambda h, talk, body, device: h.send_json(200, talk.act(body, device)),
     # a talk page opened: the own voice loads while he taps
     '/api/talk/warm': lambda h, talk, body, device: h.send_json(200, {'ok': True, 'warming': talk.warm()}),
@@ -1222,6 +1263,7 @@ POST_ROUTES = {
     '/api/gate/log': (None, Handler.post_gate_log),
     '/api/names': ('names', Handler.post_names),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
+    '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
     '/api/notify': ('notify', Handler.post_notify),
@@ -1331,8 +1373,10 @@ def main():
     Handler.progress = Progress(Handler.store, background=loops)
     Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops)
     Handler.machines = Machines(Handler.store)
+    ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.steamhits = SteamHits(Handler.store)
+    Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now)
     Handler.knowledge = Knowledge()
     Handler.rank = Rank(Handler.store)
@@ -1350,7 +1394,8 @@ def main():
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
-    Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks)
+    Handler.mirror = Mirror()
+    Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks, outreach=Handler.outreach)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
     start_notify(os.environ.get('HUB_ALARMS') == '1', loops)
     live = os.environ.get('HUB_ALARMS') == '1'

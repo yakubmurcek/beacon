@@ -3,7 +3,10 @@ os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.pa
 import json
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'hub'))
 import talk  # noqa: E402
@@ -54,6 +57,69 @@ class TalkTest(unittest.TestCase):
         self.assertEqual(b['cards'][0]['type'], 'say')
         # the next brief starts from this one: nothing new finished since
         self.assertIn('Nothing new finished', self.talk.brief()['say'])
+
+    def test_a_speaker_brief_reads_outreach_and_asks_nothing(self):
+        class Leads:
+            def view(self):
+                return {'projects': [{'id': 'jobs', 'name': 'Job search'}], 'leads': [
+                    {'name': 'Acme', 'project': 'jobs', 'status': 'meeting', 'touched': '2026-11-01'},
+                    {'name': 'Bolt', 'project': 'jobs', 'status': 'drafted', 'touched': '2026-11-01',
+                     'next': 'Read the draft'},
+                    {'name': 'Gone', 'project': 'jobs', 'status': 'drafted', 'touched': '2026-11-01',
+                     'next': "Don't send: closed"},
+                    {'name': 'Shut', 'project': 'jobs', 'status': 'drafted', 'touched': '2026-11-01', 'ad': 'closed'},
+                    {'name': 'Cora', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-30'},
+                    {'name': 'Dyn', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-30'},
+                    {'name': 'Old', 'project': 'jobs', 'status': 'not contacted', 'touched': '2026-11-02'},
+                    # a list rewritten today as a whole: its rows are not new finds
+                    {'name': 'Ema', 'project': 'web', 'status': 'not contacted', 'touched': '2026-11-30'}]}
+        self.talk.outreach = Leads()
+        lines = self.talk.lead_sentences(today='2026-11-30')
+        self.assertEqual(lines, ['Waiting on your answer: Acme.', 'One draft is ready to send: Bolt.',
+                                 'Job search: two new leads today.'])
+        for q in ('One?', 'Two?', 'Three?'):
+            self.qs.create({'question': q, 'options': ['Yes', 'No']})
+        b = self.talk.brief('desk', speaker=True)
+        self.assertFalse(b['say'].endswith('What first?'))
+        self.assertEqual(len(b['decisions']), 2)
+        self.assertIsNone(self.talk.last_brief())  # the talk page still says what finished since its own last brief
+        self.assertIsNotNone(self.talk.last_brief('brief-speaker'))  # the desk box keeps its own mark
+
+    def test_a_slow_lead_list_is_left_out_of_the_brief(self):
+        gate = threading.Event()
+
+        class Slow:
+            def view(self):
+                gate.wait(10)
+                return {'projects': [], 'leads': [{'name': 'Late', 'project': 'x', 'status': 'meeting'}]}
+        self.talk.outreach = Slow()
+        began = time.time()
+        with mock.patch.object(talk, 'OUTREACH_WAIT', 0.2):
+            self.assertEqual(self.talk.lead_sentences(), [])
+        gate.set()
+        self.assertLess(time.time() - began, 2)
+
+    def test_a_broken_lead_list_costs_only_its_lines(self):
+        class Broken:
+            def view(self):
+                raise OSError('gone')
+        self.talk.outreach = Broken()
+        self.assertEqual(self.talk.lead_sentences(), [])
+        self.assertTrue(self.talk.brief()['say'].endswith('What first?'))
+
+    def test_the_mirror_hands_an_open_page_only_what_came_after_it(self):
+        m = talk.Mirror()
+        m.push({'type': 'asked', 'turn': 'a', 'q': 'old'})
+        start = m.since(-1)  # a page opens: it starts at the newest, never replays old talks
+        self.assertEqual(start, {'seq': 1, 'events': []})
+        m.push({'type': 'asked', 'turn': 'b', 'q': 'How many?'})
+        got = m.since(start['seq'], wait=0)
+        self.assertEqual([e['q'] for e in got['events']], ['How many?'])
+        self.assertEqual(m.since(got['seq'], wait=0.01)['events'], [])  # nothing new: an empty answer after the wait
+        self.assertEqual(m.since(99, wait=0)['events'], [])  # a seq from before a hub restart starts over
+        for i in range(talk.Mirror.KEEP + 5):
+            m.push({'type': 'event', 'turn': 'c', 'n': i})
+        self.assertEqual(len(m.events), talk.Mirror.KEEP)
 
     def test_hear_sends_the_clip_and_counts_its_minutes(self):
         text = self.talk.hear(b'\x1a\x45webm', 'audio/webm;codecs=opus', 6, device='desk')

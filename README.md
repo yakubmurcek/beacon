@@ -884,6 +884,24 @@ The studio's Roblox research found that the copies that won were simple Steam hi
   2 of 12 served before the phrases and visits (2026-11-28), 10 of 12 after; the two left open (Probably Stolen,
   Megabonk) have only small copies. `--dry` prints without posting or pinging.
 
+## X feed on the TV wall (`/api/xfeed`, Labs `x_feed`, task 2193)
+
+The wall rotates on-niche X posts from the accounts the owner picked (settings `xfeed.handles`).
+`scripts/x_feed.py` runs on the home server (timer `x-feed`, every 3 hours):
+- Fetch: the accounts packed into three X searches (`(from:a OR from:b …) -filter:replies`, spread evenly: each
+  search returns and costs at least 20 posts) through the Apify actor kaitoeasyapi tweet scraper, logged out, from
+  Apify's servers. $0.14 per 1,000 posts on the free plan, no start fee: about 480 posts a day, ~$2 a month.
+  Every run passes `maxTotalChargeUsd`; the month's spend is kept in the state and `xfeed.monthly_usd_cap` stops
+  fetching for the rest of the month. Apify refusing for money (the free plan's $5 a month, shared with other
+  Apify jobs) is a status ("waiting for Apify credit"), not a failure, so the unit's alarm stays for real faults.
+- Judge: posts not seen before go to Haiku in one call (`claude -p`). Kept: AI and model releases (big labs and
+  niche: voice, TTS, small local models), cool things built with LLMs, building in public, SaaS and app business,
+  sales, client outreach. Dropped: sports, politics, news, memes, even from those accounts. A failed call keeps
+  the posts for the next run.
+- Keep the newest 40 kept posts of the last 48 hours and POST them to `/api/xfeed` (`hub/xfeed.py`, TASKS_TOKEN).
+  GET `/api/xfeed`: `{at, status, posts: [{id, url, text, name, handle, avatar, photo, at, likes, topic}], error,
+  spent_usd, cap_usd}`. `--dry` prints instead of posting.
+
 ## Outdated copies: every machine's checkouts, files and tools (task 1886)
 
 A bug that traces back to one box running an old copy (a clone, a copied script, the agents' CLI, a tool) shows up
@@ -1008,6 +1026,22 @@ next-step box's, else "Go ahead"). One card per session ([hub/endings.py](hub/en
 - Backstop: every live snapshot records each session whose turn ended (`ending_seen`); `GET /api/endings/missed`
   lists those with no card. `client/endings-backstop` (the home server, nightly timer) posts marked lines as they are and sends
   the rest to one Haiku call (40 a call, 3 calls max); nothing missed, no call.
+
+## Friends on the TV wall: `client/beacon-friend` (task 2192)
+
+A friend's agents show on the wall TV next to the owner's, counts only. The friend's machine runs this repo's own
+collector (`collector/collect.py`, `live.py`: every agent it reads) in a numbers-only mode every minute and posts
+today's totals to the public pulse service: tokens per agent, list-price spend (`hub/pricing.py`; no public price,
+no $), open and working sessions, and Claude / Codex plan limits. Claude's come from Claude Code's status line
+(`rate_limits`; it wraps the existing status line and prints it unchanged, never reads a login), Codex's from its
+session logs. No prompts, paths, project names or session ids leave the machine.
+
+- The owner mints a friend: `agent-pulse.py friend add NAME` on the pulse host prints a token and the one prompt the
+  friend pastes into their own Claude (clone, read, `show`, `install`). `friend list`, `friend remove NAME`.
+- `beacon-friend install --url … --token …` schedules it (launchd, systemd user timer or cron, Task Scheduler) and
+  sends once; `show` prints exactly what would be sent; `uninstall` undoes everything.
+- The receiver and the TV's feed (`/wall`, token only) live in the pulse service (linux-setup `agent-pulse.py`);
+  the TV is the beacon-tv repo.
 
 ## Design system
 
