@@ -151,7 +151,9 @@ export function renderTimeline(d) {
     if (p.idle) {
       const mins = (p.b - p.a) / 60;
       if (p.x + p.w / 2 - lastX < minGap) { lastX = Math.max(lastX, p.x + p.w); continue; }
-      ticks.push(h('span', { class: 'idle-l', style: `left:${p.x + p.w / 2}%`, title: `${fmtTime(p.a)}–${fmtTime(p.b)} ${p.future ? 'still ahead' : 'nothing running'}` },
+      // a label centred on a sliver at the right edge would hang out of the card ("lat"): it ends at the edge instead
+      const mid = p.x + p.w / 2, atEnd = ((100 - mid) / 100) * trackPx < 24;
+      ticks.push(h('span', { class: atEnd ? 'idle-l at-end' : 'idle-l', style: `left:${atEnd ? 100 : mid}%`, title: `${fmtTime(p.a)}–${fmtTime(p.b)} ${p.future ? 'still ahead' : 'nothing running'}` },
         p.future ? 'later' : [h('small', null, 'break'), fmtMin(mins).replace(/ 00m$/, 'h').replace(' ', '')]));
       lastX = p.x + p.w;
       continue;

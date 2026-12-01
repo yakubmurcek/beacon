@@ -35,10 +35,7 @@ async function load() {
   } catch (e) {
     showError(e);
   }
-  const n = awake().length;
-  $('open-count').textContent = n ? String(n) : '';
-  if (state.loaded) setDecisionsBadge(n);
-  document.title = n ? `(${n}) Beacon · Decisions` : 'Beacon · Decisions';
+  showCount();
   // Never rebuild under a half-typed answer; the log only changes when he answers.
   // Only a real change repaints (a repaint of the same card would deal it in again: 2026-11-22 "blinks twice").
   const sig = fullSig();
@@ -54,7 +51,15 @@ const sigOf = (qs) => qs.map((q) => `${q.id}:${q.updated_at || ''}:${q.blocking 
 // The feed's cards change the page too (task 1857): one signature for both.
 const endSig = (es) => (es || []).map((e) => `${e.id}:${e.updated_at}:${e.open_question || ''}`).join(',');
 const fullSig = () => `${sigOf(state.open)}|${endSig(state.endings)}`;
-function dropOpen(id) { state.open = state.open.filter((x) => x.id !== id); state.sig = fullSig(); }
+function dropOpen(id) { state.open = state.open.filter((x) => x.id !== id); state.sig = fullSig(); showCount(); }
+// The tab, the header badge and the page title say how many wait, and follow the list at once: an answered card
+// used to stay counted until the hub was asked again, so the tab said one more than the deck under it.
+function showCount() {
+  const n = awake().length;
+  $('open-count').textContent = n ? String(n) : '';
+  if (state.loaded) setDecisionsBadge(n);
+  document.title = n ? `(${n}) Beacon · Decisions` : 'Beacon · Decisions';
+}
 
 // The card itself (answer, dismiss, project names): qcards.js.
 // On its own page (#/q/<id>) an answer shows as decided at once; the deck repaints from load().
@@ -247,6 +252,7 @@ function putOff(q, el) {
     `/api/questions/${q.id}/later`, { off: true });
   state.open = state.open.map((x) => (x.id === q.id ? { ...x, later_until: until } : x));
   state.sig = fullSig();
+  showCount();
   fly(el, 'left', () => { deck.cur = next ? next.id : null; render(); });
 }
 
@@ -257,6 +263,7 @@ function restingLine() {
   const back = async () => {
     state.open = state.open.map((x) => (resting(x) ? { ...x, later_until: null } : x));
     state.sig = fullSig();
+    showCount();
     render();
     try { await Promise.all(r.map((q) => api(`/api/questions/${q.id}/later`, { off: true }))); } catch (e) { showError(e); }
     refreshSoon();
@@ -312,6 +319,7 @@ function sendWith(q, act, label, back) {
     state.open = [{ ...q, later_until: null }, ...state.open.filter((x) => x.id !== q.id)];
     back();
     state.sig = fullSig();
+    showCount();
     if (current().view === 'open') render();
     refreshSoon();
   };
@@ -468,7 +476,10 @@ function viewOpen() {
       h('button', { class: 'round', title: 'Not needed', onclick: () => deckAct('dismiss') }, h('span', {}, '🗑'), h('small', {}, 'Not needed')),
       h('button', { class: 'round', title: 'Later (↓)', onclick: () => deckAct('later') }, h('span', {}, '⏭'), h('small', {}, 'Later')),
       h('button', { class: 'round', 'aria-label': 'Next', title: 'Next (→)', disabled: p.length < 2, onclick: () => deckAct('next') }, '↪')),
-    h('p', { class: 'deck-tip' }, '← → to browse · press 1, 2, 3 or click to answer · just type for your own'),
+    // both hints are in the page, so Czech can swap them; the screen picks one (a hint written in CSS stays English)
+    h('p', { class: 'deck-tip' },
+      h('span', { class: 'by-keys' }, '← → to browse · press 1, 2, 3 or click to answer · just type for your own'),
+      h('span', { class: 'by-touch' }, 'Swipe to browse · tap an answer')),
     rest,
   ];
 }

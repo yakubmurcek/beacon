@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # pyright: strict
-"""Start a throwaway hub with made-up data, then draw and measure every page (scripts/layout_check.mjs).
+"""Start a throwaway hub, full of made-up data and then empty, and draw and measure every page each time
+(scripts/layout_check.mjs).
 
   python3 scripts/layout_check.py                  # what scripts/check runs
   python3 scripts/layout_check.py --shots DIR      # also keep a picture of every page
@@ -8,9 +9,12 @@
 Runs on config.example.json and a temporary database, on a free port; nothing real is read or written.
 The browser is Google Chrome when the box has it ($CHROME overrides), else Playwright's own Chromium.
 """
+import argparse
 import contextlib
 import http.client
+import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -26,6 +30,24 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         return s.getsockname()[1]
+
+
+# Made-up leads for Outreach, written where its brain checkout would be (hub/outreach.py OUTREACH_BRAIN), so the page
+# never draws the box's real lists. One sits in a state outside the page's known list: its chip must still be counted.
+LEADS = [
+    {'name': 'Bakery Example', 'project': 'business', 'town': 'Brno', 'status': 'sent', 'touched': '2026-11-19'},
+    {'name': 'Gym Example', 'project': 'business', 'town': 'Praha', 'status': 'not contacted'},
+    {'name': 'Cafe Example', 'project': 'business', 'town': 'Ostrava', 'status': 'replied'},
+    {'name': 'Garage Example', 'project': 'business', 'town': 'Plzeň', 'status': 'waiting'},
+]
+
+
+def seed_brain(brain: str, leads: bool) -> None:
+    out = os.path.join(brain, 'knowledge', 'reference', 'outreach')
+    os.makedirs(out)
+    if leads:
+        with open(os.path.join(out, 'leads.json'), 'w', encoding='utf-8') as f:
+            json.dump({'leads': LEADS}, f)
 
 
 def wait_up(port: int, proc: subprocess.Popen[bytes], seconds: float = 20) -> None:
@@ -56,7 +78,13 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
     hub = f'http://127.0.0.1:{port}'
     tmp = tempfile.mkdtemp(prefix='beacon-layout-')
     env = {**os.environ, 'BEACON_CONFIG': os.path.join(root, 'config.example.json'), 'USAGE_PORT': str(port),
-           'USAGE_DB': os.path.join(tmp, 'usage.db'), 'TASKS_TOKEN': 'layout-check', 'HUB': hub}
+           'USAGE_DB': os.path.join(tmp, 'usage.db'), 'TASKS_TOKEN': 'layout-check', 'HUB': hub,
+           'OUTREACH_BRAIN': os.path.join(tmp, 'brain'), 'OUTREACH_PROJECTS': os.path.join(tmp, 'projects'),
+           'POWER_URL': f'http://127.0.0.1:{free_port()}'}  # a meter nobody runs: Power draws its silent state
+    # Knowledge's sources stay out of reach as on CI: the box's own notes and mail never reach a picture
+    env.update(BRAIN_DIR=os.path.join(tmp, 'no-brain'), CORPUS_DIR=os.path.join(tmp, 'no-corpus'),
+               GBRAIN_BIN=os.path.join(tmp, 'no-gbrain'))
+    seed_brain(env['OUTREACH_BRAIN'], leads=seed is not None)
     for k in ('TASKS_OWNER', 'USAGE_TOKEN', 'HUB_ALARMS', 'VAPID_PRIVATE_KEY'):
         env.pop(k, None)
     chrome = shutil.which('google-chrome')
@@ -76,10 +104,31 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# The data each pass draws the pages with: the longest text agents write and many items, then a hub nobody has used
+# yet (empty states are where a page shows a bare header, "never ago" or a sentence with its number missing).
+STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('empty', None)]
+
+
 def main() -> int:
-    with throwaway_hub(seed=[]) as (hub, env):
-        return subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, *sys.argv[1:]],
-                              env=env, cwd=ROOT, check=False).returncode
+    worst = 0
+    parser = argparse.ArgumentParser(description=(__doc__ or '').splitlines()[0])
+    parser.add_argument('--shots', help='also keep a picture of every page in this folder')
+    parser.add_argument('--pages', help='only these pages, e.g. /team,/power')
+    args = parser.parse_args()
+    # handed over in the environment, so the browser's command line holds only fixed words
+    pages = [p.strip() for p in (args.pages or '').split(',') if p.strip()]
+    for p in pages:
+        if not re.fullmatch(r'/[a-z]+', p):
+            parser.error(f'not a page: {p!r} (write /team,/power)')
+    chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '', 'LAYOUT_PAGES': ','.join(pages)}
+    for name, seed in STATES:
+        with throwaway_hub(seed=seed) as (hub, env):
+            run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v}}
+            code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name],
+                                  env=run_env, cwd=ROOT, check=False).returncode
+        worst = worst or (1 if code else 0)  # a run killed by a signal has a negative code: red too
+    return worst
+
 
 if __name__ == '__main__':
     sys.exit(main())

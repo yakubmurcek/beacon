@@ -1013,7 +1013,7 @@ function render() {
   if (r.view !== lastView) { more = 1; lastView = r.view; }
   const q = /** @type {HTMLInputElement} */ ($('q'));
   if (tab === 'search' && r.view === 'search' && document.activeElement !== q) q.value = r.q;
-  q.placeholder = tab === 'notes' ? 'Filter notes, Enter searches inside them' : tab === 'calls' ? 'Filter calls by name or topic' : r.q ? 'Search mail, messages, chats, calls, notes' : 'Find a note, Enter searches everything';
+  q.placeholder = tab === 'notes' ? 'Filter notes, Enter searches inside them' : tab === 'calls' ? 'Filter calls by name or topic' : r.q ? 'Search mail, messages, chats, calls, notes' : 'Find a note, Enter for all';
   showGraph(r.view === 'search' && !r.q && !r.source);  // the one graph: shown or hidden, never rebuilt
   if (['t', 'call', 'n', 'g'].includes(r.view)) {
     if (!$('view').querySelector('.doc') || $('view').dataset.key !== location.hash) $('view').replaceChildren(h('p', { class: 'muted kn-wait' }, 'Opening…'));

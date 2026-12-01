@@ -157,6 +157,7 @@ td.prompt span { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-cla
 #timeline .ruler .ticks { height: 22px; font-size: 11.5px; color: var(--muted); }
 #timeline .ruler .ticks span:first-child, #timeline .ruler .ticks span:last-child { transform: translateX(-50%); }
 #timeline .ruler .ticks .idle-l { color: var(--faint); font-style: italic; }
+#timeline .ruler .ticks .idle-l.at-end { transform: translateX(-100%); }
 #timeline .lane { min-height: 46px; }
 #timeline .lane-label { font-size: 13.5px; }
 #timeline .lane-label .sub { font-size: 11.5px; margin-top: 2px; }

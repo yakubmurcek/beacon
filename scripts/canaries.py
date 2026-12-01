@@ -33,6 +33,7 @@ RUNS = {
     "fast": ["scripts/check", "--fast"],
     "full": ["scripts/check"],
     "supply-chain": ["scripts/supply-chain"],
+    "layout": [".venv/bin/python", "scripts/layout_check.py"],  # the check's last step alone: a page rule needs no test run
 }
 Canary = dict[str, Any]
 
@@ -70,10 +71,12 @@ def plant(tree: Path, canary: Canary) -> None:
         path.write_text(path.read_text() + f"\n\nGITHUB_TOKEN = 'ghp_{secrets.token_hex(18)}'\n")
 
 
-def command(run: str) -> list[str]:
+def command(canary: Canary) -> list[str]:
+    run = str(canary["run"])
     if run.startswith("test "):
         return [".venv/bin/python", "-m", "unittest", run.split(" ", 1)[1]]
-    return RUNS[run]
+    # a layout canary names the pages its bug shows on, so it draws those and not all thirteen
+    return RUNS[run] + (["--pages", str(canary["pages"])] if "pages" in canary else [])
 
 
 def try_one(canary: Canary) -> dict[str, Any]:
@@ -89,7 +92,7 @@ def try_one(canary: Canary) -> dict[str, Any]:
         for name in BORROWED:  # after the commit: the links are not part of the change
             if (ROOT / name).exists():
                 (tree / name).symlink_to(ROOT / name)
-        proc = subprocess.run(command(canary["run"]), cwd=tree, capture_output=True, text=True, check=False,
+        proc = subprocess.run(command(canary), cwd=tree, capture_output=True, text=True, check=False,
                               env={**os.environ, "CHECK_BASE": "HEAD~1"})
         out = proc.stdout + proc.stderr
         caught = proc.returncode != 0 and canary["expect"] in out

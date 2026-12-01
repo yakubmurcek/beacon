@@ -67,6 +67,8 @@ function ranges(h) {  // "0–5, 15–18" from [0,1,2,3,4,15,16,17]
 }
 
 function td(text, cls) { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; }
+// a table never stands as a bare header: one row says why it has nothing
+function emptyRow(text, cols) { const tr = document.createElement('tr'); const c = td(text, 'empty'); c.colSpan = cols; tr.append(c); return tr; }
 
 function plugTable(j) {
   const today = localDay(Date.now()), ym = today.slice(0, 7), wk = localDay(Date.now() - 6 * 864e5);
@@ -84,8 +86,7 @@ function plugTable(j) {
   });
   if (rows.length > 1) rows.push({ name: 'All plugs', total: true, cells: [fmt(tot.now, 0) + ' W', kc(tot.d), kc(tot.w), kc(tot.m), fmt(tot.mk, 2)], mn: tot.mn, mk: tot.mk });
   if (!rows.length) {
-    const tr = document.createElement('tr'); const c = td('No plugs found yet. A Shelly plug on the home WiFi shows up within the hour.', 'empty'); c.colSpan = 7; tr.append(c);
-    return $('plugs').replaceChildren(tr);
+    return $('plugs').replaceChildren(emptyRow('No plugs found yet. A Shelly plug on the home WiFi shows up within the hour.', 7));
   }
   $('plugs').replaceChildren(...rows.map((r) => {
     const tr = document.createElement('tr'); if (r.total) tr.className = 'total';
@@ -124,7 +125,7 @@ function render(j) {
   plugTable(j);
   $('appstitle').textContent = 'What used it · ' + lab.toLowerCase();
   const top = Math.max(...j.apps.map((a) => a.kwh), 1e-9);
-  $('apps').replaceChildren(...j.apps.slice(0, 12).map((a) => {
+  $('apps').replaceChildren(...(j.apps.length ? [] : [emptyRow('No data yet', 5)]), ...j.apps.slice(0, 12).map((a) => {
     const tr = document.createElement('tr'); if (a.app.startsWith('PC idle')) tr.className = 'idle';
     const h = a.active_min / 60;
     const name = td(a.app);
@@ -146,9 +147,16 @@ async function load() {
     painted = s;
     render(j);
     if (hours === 24) try { localStorage.setItem(SNAP, s); localStorage.removeItem('power.snap'); } catch { /* full or blocked */ }
-  } catch (e) {
-    $('error').textContent = `Power data is not answering (${e.message}). Showing the last numbers.`;
+  } catch {
+    console.warn('power: the meter did not answer');
+    // "the last numbers" only when some are on the page; with none, the charts and tables say so instead of standing blank
+    $('error').textContent = last ? 'The power meter is not answering. Showing the last numbers.'
+      : 'The power meter is not answering. Nothing to show until it does.';
     $('error').hidden = false;
+    if (!last) {
+      lineChart($('chart'), [], 1); dayBars($('days'), []);
+      $('plugs').replaceChildren(emptyRow('No data yet', 7)); $('apps').replaceChildren(emptyRow('No data yet', 5));
+    }
   }
 }
 

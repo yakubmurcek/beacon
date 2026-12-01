@@ -15,8 +15,8 @@
   const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
   const patterns = Object.entries(DICT.patterns).map(([en, cs]) => {
     const names = [];
-    const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => { names.push(name); return /^n\d?$/.test(name) ? '([\\d.,\\s]+)' : '(.+?)'; });
-    return { re: new RegExp('^' + src + '$'), names, cs };
+    const src = esc(en).replace(/\\?\{(\w+)\\?\}/g, (_, name) => { names.push(name); return /^n\d?$/.test(name) ? '([\\d.,\\s]*\\d)' : '(.+?)'; });
+    return { re: new RegExp('^' + src + '$'), names, cs, parts: en.includes(' · ') };
   });
   function fill(cs, vals) {
     return cs.replace(/\{(\w+)(?:\|([^}]*))?\}/g, (all, name, forms) => {
@@ -32,21 +32,37 @@
   function tr(text) {
     const hit = exact.get(text);
     if (hit !== undefined) return hit;
+    // "last seen 3 d ago · key expired 2 d ago" is a run of parts, each swapped on its own: a one-part pattern
+    // ("last seen {t} ago") may not swallow the whole run, or its words come out twice ("před před 3 d")
+    const run = text.includes(' · ');
+    const whole = match(text, run);
+    if (whole !== null || !run) return whole;
+    const parts = text.split(' · '), out = parts.map((x) => tr(x) ?? x);
+    return out.some((x, i) => x !== parts[i]) ? out.join(' · ') : match(text, false);
+  }
+  function match(text, run) {
     for (const p of patterns) {
+      if (run && !p.parts) continue;
       const m = p.re.exec(text);
       if (!m) continue;
       const vals = {};
       p.names.forEach((name, i) => { vals[name] = m[i + 1]; });
       return fill(p.cs, vals);
     }
-    // "CPU 4% · load 1.2 · 16 cores": a run of parts, each swapped on its own
-    if (text.includes(' · ')) {
-      const parts = text.split(' · '), out = parts.map((x) => tr(x) ?? x);
-      if (out.some((x, i) => x !== parts[i])) return out.join(' · ');
-    }
     return null;
   }
-  window.hubT = (text) => tr(text) ?? text;
+  // has: the layout check asks whether the word list knows a line
+  // (in a run of parts, every part with words in it must be known: one swapped part does not cover the others)
+  // (and like tr: when no part is known on its own, a one-part pattern may still take the whole run)
+  const has = (text) => {
+    const run = text.includes(' · ');
+    if (exact.has(text) || match(text, run) !== null) return true;
+    if (!run) return false;
+    const parts = text.split(' · ');
+    if (parts.every((x) => !/[A-Za-z]{3}/.test(x) || has(x))) return true;
+    return parts.every((x) => (tr(x) ?? x) === x) && match(text, false) !== null;
+  };
+  window.hubT = Object.assign((text) => tr(text) ?? text, { has });
 
   const SKIP = 'script,style,textarea,input,code,pre,[contenteditable],[translate="no"]';
   const done = new WeakSet();
@@ -66,7 +82,7 @@
     for (const a of ATTRS) {
       const v = el.getAttribute(a);
       if (!v) continue;
-      const out = tr(v.trim());
+      const out = tr(v.trim().replace(/\s+/g, ' '));  // as for text: two spaces in the page's source are one
       if (out !== null && out !== v) el.setAttribute(a, out);
     }
   }
@@ -85,7 +101,7 @@
       else if (m.type === 'characterData') text(m.target);
       else if (m.type === 'attributes') {
         const el = /** @type {Element} */ (m.target);
-        const out = tr((el.getAttribute(m.attributeName) || '').trim());
+        const out = tr((el.getAttribute(m.attributeName) || '').trim().replace(/\s+/g, ' '));
         if (out !== null && out !== el.getAttribute(m.attributeName)) el.setAttribute(m.attributeName, out);
       }
     }
