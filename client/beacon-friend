@@ -86,9 +86,9 @@ def collector() -> Tuple[Any, Any, Any]:
         p = str(REPO / sub)
         if p not in sys.path:
             sys.path.insert(0, p)
-    import collect  # noqa: PLC0415
-    import live  # noqa: PLC0415
-    import pricing  # noqa: PLC0415
+    import collect
+    import live
+    import pricing
     return collect, live, pricing
 
 

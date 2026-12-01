@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, 'client', 'beacon-friend')
@@ -42,11 +43,13 @@ class Totals(unittest.TestCase):
         self.assertAlmostEqual(t['spend'], 5.0 + 0.5)   # Codex has no public price: tokens yes, $ no
         # the next run adds on; a new day starts over
         before = t['tokens']
-        self.assertEqual(bf.add_calls(t, events[:1], pricing, TODAY)['tokens'], before + 1_000_000)
+        again = bf.add_calls(t, events[:1], pricing, TODAY)
+        self.assertEqual(again['tokens'], before + 1_000_000)
         self.assertEqual(bf.add_calls(t, [], pricing, '2999-01-01')['tokens'], 0)
 
     def test_opencode_zero_cost_on_tokens_is_list_price(self):
-        self.assertAlmostEqual(bf.call_cost(pricing, call('OpenCode', 'claude-sonnet-4-5', input=1_000_000, cost_reported=0)), 3.0)
+        e = call('OpenCode', 'claude-sonnet-4-5', input=1_000_000, cost_reported=0)
+        self.assertAlmostEqual(bf.call_cost(pricing, e), 3.0)
 
 
 class Limits(unittest.TestCase):
@@ -56,14 +59,15 @@ class Limits(unittest.TestCase):
             self.assertIsNone(bf.claude_limits(NOW))
             bf.save(bf.CLAUDE_LIMITS, {'at': NOW, 'five_hour': {'used_percentage': 123, 'resets_at': NOW + 60},
                                        'seven_day': {'used_percentage': 41.24, 'resets_at': NOW - 1}})
-            self.assertEqual(bf.claude_limits(NOW), {'five_hour': {'pct': 100.0, 'resets_at': int(NOW + 60)}, 'seven_day': None})
+            want = {'five_hour': {'pct': 100.0, 'resets_at': int(NOW + 60)}, 'seven_day': None}
+            self.assertEqual(bf.claude_limits(NOW), want)
             self.assertIsNone(bf.claude_limits(NOW + 7 * 3600))   # hours without Claude Code: no old number
 
     def test_codex_from_its_logs_both_formats(self):
         with tempfile.TemporaryDirectory() as d:
             day = Path(d) / '2026' / '12' / '01'
             day.mkdir(parents=True)
-            ts = datetime.datetime.fromtimestamp(NOW, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
+            ts = datetime.datetime.fromtimestamp(NOW, datetime.UTC).isoformat().replace('+00:00', 'Z')
             old = {'timestamp': ts, 'type': 'event_msg', 'payload': {'type': 'token_count', 'rate_limits': {
                 'primary': {'used_percent': 12.0, 'window_minutes': 300, 'resets_in_seconds': 3600},
                 'secondary': {'used_percent': 55.5, 'window_minutes': 10080, 'resets_at': NOW + 86400}}}}
@@ -76,7 +80,7 @@ class Limits(unittest.TestCase):
 
 
 class Sink(http.server.BaseHTTPRequestHandler):
-    got = []
+    got: ClassVar[list] = []
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers['Content-Length']))
@@ -97,7 +101,8 @@ class EndToEnd(unittest.TestCase):
         home = Path(self.tmp.name)
         (home / '.claude').mkdir()
         self.settings = home / '.claude' / 'settings.json'
-        self.settings.write_text(json.dumps({'model': 'opus', 'statusLine': {'type': 'command', 'command': 'echo MINE', 'padding': 1}}))
+        line = {'type': 'command', 'command': 'echo MINE', 'padding': 1}
+        self.settings.write_text(json.dumps({'model': 'opus', 'statusLine': line}))
         self.env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home),
                     'BEACON_FRIEND_HOME': str(home / 'bf'), 'BEACON_FRIEND_SETTINGS': str(self.settings)}
         self.server = http.server.HTTPServer(('127.0.0.1', 0), Sink)
@@ -111,7 +116,8 @@ class EndToEnd(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, *args, stdin=None):
-        return subprocess.run([sys.executable, SCRIPT, *args], input=stdin, capture_output=True, text=True, env=self.env, timeout=60)
+        return subprocess.run([sys.executable, SCRIPT, *args], input=stdin, capture_output=True, text=True,
+                              env=self.env, timeout=60, check=False)
 
     def test_install_statusline_send_uninstall(self):
         out = self.run_cli('install', '--url', self.url, '--token', 'tok', '--no-schedule')
