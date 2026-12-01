@@ -214,6 +214,20 @@ def existing(paths):
     return seen[0] if seen else None
 
 
+def update(path):
+    """Move a checkout the hub calls stale to its source; True when that worked. A detached one (a worktree pinned to
+    the newest main, branch "HEAD") can't pull: it is fetched and checked out at origin/main instead."""
+    def ok(*args, timeout=60):
+        try:
+            return subprocess.run(['git', '-C', path, *args], capture_output=True, timeout=timeout,
+                                  creationflags=NO_WINDOW, check=False).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+    if git(path, 'rev-parse', '--abbrev-ref', 'HEAD') == 'HEAD':
+        return ok('fetch', '-q', 'origin') and ok('checkout', '-q', '--detach', 'origin/main')
+    return ok('pull', '--ff-only', '-q')
+
+
 # The tools a box updates by itself when the hub says it trails the newest machine. A fixed list: the hub only
 # names a tool, it never sends a command (its answer is an open read on the tailnet).
 UPDATERS = {'claude': ['claude', 'update']}
@@ -231,8 +245,7 @@ def fresh(hub, machine):
         path = existing(c.get('paths') or [])
         if not path:
             continue
-        if c['name'] in (inv.get('pull') or []):  # the self-fix: he hears only when this did not help
-            run(['git', '-C', path, 'pull', '--ff-only', '-q'], timeout=60)
+        if c['name'] in (inv.get('pull') or []) and update(path):  # the self-fix: he hears only when this did not help
             out['pulled'].append(c['name'])
         got = checkout(path)
         if got:

@@ -9,7 +9,10 @@ GitHub refresh failed on an expired login, 2026-11-22). Each fix covered one cop
 - The hub compares with the source on its own credentials: a GitHub repo's default-branch head (`gh api`, cached),
   or a file of the hub's own checkout. A copy older than the source past its grace is a machine problem: red on
   /machines and one Telegram line (hub/machines.py).
-- The collector pulls a clean checkout the hub calls stale (`git pull --ff-only`), so he only hears when that failed.
+- A checkout is dated from when the first change it lacks landed on the source branch, not from the newest head:
+  dated from the head, every merge restarted the grace and a copy stuck for hours stayed green on a busy day.
+- The collector moves a clean checkout the hub calls stale (`git pull --ff-only`; a detached one, `branch: "HEAD"`,
+  by `git fetch` + `git checkout --detach origin/main`), so he only hears when that failed.
 - Two checks need no list: a tool (Claude Code, Codex) far behind the newest version on another machine, and a
   machine whose sessions post no cards through their hook while the nightly backstop keeps filling them in.
 
@@ -62,10 +65,11 @@ def version_tuple(text):
 class Sources:
     """The source side, on the hub's own credentials: repo heads (cached) and its checkout's files."""
 
-    def __init__(self, gh=None):
+    def __init__(self, gh=None, compare=None):
         self._heads = {}   # repo -> (checked at, (sha, commit time) or None)
         self._lock = threading.Lock()
         self.gh = gh or self._gh
+        self.compare = compare or self._compare
         self.failing = {}  # repo -> since when its head can't be read (the watcher's own blind spot)
 
     @staticmethod
@@ -120,6 +124,45 @@ class Sources:
             else:
                 self.failing.setdefault(key, now)
                 got = self._heads.get(key, (0, None))[1]
+            self._heads[key] = (now, got)
+        return got
+
+    @staticmethod
+    def _compare(repo, base, head):
+        """[(sha, commit time, first parent sha)] GitHub lists between two commits (oldest first, at most 250), or None."""
+        out = subprocess.run(['gh', 'api', f'repos/{repo}/compare/{base}...{head}', '--jq',
+                              '.commits[] | .sha + " " + .commit.committer.date + " " + (.parents[0].sha // "")'],
+                             capture_output=True, text=True, timeout=15, check=False)
+        if out.returncode != 0:
+            return None
+        from datetime import datetime
+        rows = []
+        for line in out.stdout.splitlines():
+            sha, date, *parent = line.split()
+            rows.append((sha, datetime.fromisoformat(date.replace('Z', '+00:00')).timestamp(), parent[0] if parent else ''))
+        return rows
+
+    def landed(self, repo, copy_sha, head, now):
+        """When the first change a checkout at copy_sha lacks landed on the repo's branch, or None (unreadable, e.g. a
+        local commit GitHub never saw). Walks the head's first parents back to the copy: a merge's branch commits keep
+        their older dates, so the oldest commit listed would make every merge of an old branch an instant red. Read
+        from the newest head, every merge restarted the grace (task 2219)."""
+        key = f'landed:{repo}:{copy_sha}:{head[0]}'
+        with self._lock:
+            at, got = self._heads.get(key, (0, None))
+            if got or now - at < HEAD_EVERY:  # a found time never changes; a failure is retried like a head
+                return got
+        try:
+            rows = self.compare(repo, copy_sha, head[0])
+        except (OSError, subprocess.SubprocessError, ValueError):
+            rows = None
+        got = None
+        if rows:
+            by_sha = {sha: (when, parent) for sha, when, parent in rows}
+            sha = head[0]
+            while sha in by_sha:  # the last one in the list is the oldest landing (later than true when truncated)
+                got, sha = by_sha[sha]
+        with self._lock:
             self._heads[key] = (now, got)
         return got
 
@@ -200,12 +243,12 @@ def check(machine, fresh, sources, now):
         head = sources.head(c['repo'], now)
         if not head or mine.get('sha') == head[0] or (mine.get('time') or 0) >= head[1]:
             continue  # the same, or ahead (a local commit not pushed yet)
-        grace = 3600 * c.get('grace_h', DEFAULT_GRACE_H)
-        if now - head[1] < grace:
+        since = (sources.landed(c['repo'], mine.get('sha'), head, now) if mine.get('sha') else None) or head[1]
+        if now - since < 3600 * c.get('grace_h', DEFAULT_GRACE_H):
             continue
-        hours = round((now - head[1]) / 3600)
+        hours = round((now - since) / 3600)
         dirty = ' (local edits block its update)' if mine.get('dirty') else ''
-        out.append({'key': f"drift:{machine}:{c['name']}", 'since': head[1], 'fix': 'pull' if not mine.get('dirty') else None,
+        out.append({'key': f"drift:{machine}:{c['name']}", 'since': since, 'fix': 'pull' if not mine.get('dirty') else None,
                     'name': c['name'], 'text': f"{c['name']} is outdated: missing {hours} h of changes{dirty}"})
     files = {f['name']: f for f in (fresh or {}).get('files') or []}
     for f in s.get('files') or []:

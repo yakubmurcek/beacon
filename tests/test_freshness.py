@@ -19,8 +19,8 @@ DAY = 86400
 
 
 class Fake(freshness.Sources):
-    def __init__(self, heads=None, files=None, hist=None):
-        super().__init__(gh=lambda repo: (heads or {}).get(repo))
+    def __init__(self, heads=None, files=None, hist=None, compare=None):
+        super().__init__(gh=lambda repo: (heads or {}).get(repo), compare=lambda repo, base, head: (compare or {}).get(base))
         self.files = files or {}
         self.hist = hist or {}
 
@@ -55,6 +55,40 @@ class Check(unittest.TestCase):
         fresh = Fake({'example-user/agent-config': ('new', NOW - 3600)})
         self.assertEqual(freshness.check('laptop', co(), fresh, NOW), [])  # the source changed an hour ago
         self.assertEqual(freshness.check('laptop', {}, self.src, NOW), [])  # nothing reported: the collector check covers it
+
+    def test_a_checkout_is_dated_from_the_first_change_it_lacks(self):
+        # Merges keep coming (the newest 10 min ago), but the first one the copy lacks landed 30 h ago: red.
+        rows = [('m1', NOW - 30 * 3600, 'old'), ('m2', NOW - 3600, 'm1'), ('new', NOW - 600, 'm2')]
+        busy = Fake({'example-user/agent-config': ('new', NOW - 600)}, compare={'old': rows})
+        [p] = freshness.check('laptop', co(), busy, NOW)
+        self.assertEqual((p['since'], p['fix']), (NOW - 30 * 3600, 'pull'))
+        self.assertIn('missing 30 h of changes', p['text'])
+        # A merge of a branch whose own commits are days old landed an hour ago: still in its grace (6 h).
+        rows = [('b1', NOW - 3 * DAY, 'old'), ('b2', NOW - 2 * DAY, 'b1'), ('new', NOW - 3600, 'old')]
+        merged = Fake({'example-user/agent-config': ('new', NOW - 3600)}, compare={'old': rows})
+        self.assertEqual(freshness.check('laptop', co(), merged, NOW), [])
+        # GitHub can't compare (a local commit it never saw): dated from the head, as before.
+        self.assertEqual(freshness.check('laptop', co(), Fake({'example-user/agent-config': ('new', NOW - 600)}), NOW), [])
+
+    def test_the_landing_time_is_cached_and_a_failure_retried(self):
+        calls = []
+        def compare(repo, base, head):
+            calls.append(base)
+            return None if len(calls) == 1 else [('new', 5.0, base)]
+        src = freshness.Sources(gh=lambda repo: None, compare=compare)
+        self.assertIsNone(src.landed('r', 'old', ('new', 9.0), NOW))
+        self.assertIsNone(src.landed('r', 'old', ('new', 9.0), NOW + 60))  # a failure waits like a head lookup
+        self.assertEqual(src.landed('r', 'old', ('new', 9.0), NOW + 700), 5.0)
+        self.assertEqual(src.landed('r', 'old', ('new', 9.0), NOW + 9 * DAY), 5.0)  # found once, kept
+        self.assertEqual(len(calls), 2)
+
+    def test_a_detached_copy_is_compared_when_its_entry_says_so(self):
+        entry = freshness.CONFIG['freshness']['checkouts'][0]
+        entry['branch'] = 'HEAD'
+        self.addCleanup(entry.pop, 'branch')
+        [p] = freshness.check('laptop', co(branch='HEAD'), self.src, NOW)
+        self.assertEqual(p['fix'], 'pull')
+        self.assertEqual(freshness.check('laptop', co(branch='main'), self.src, NOW), [])
 
     def test_a_box_stuck_on_a_side_branch_where_nobody_works(self):
         freshness.CONFIG['freshness']['checkouts'][0]['strict'] = ['cloud']
@@ -173,6 +207,44 @@ class OnTheMachinesPage(Box):
 
 
 class Collector(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__('shutil').rmtree, self.dir, True)
+        env = {'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.com', 'GIT_COMMITTER_NAME': 'Test',
+               'GIT_COMMITTER_EMAIL': 'test@example.com', 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+        self.env = {**os.environ, **env}
+        self.origin, self.work, self.copy = (os.path.join(self.dir, n) for n in ('origin.git', 'work', 'copy'))
+        self.git(self.dir, 'init', '-q', '--bare', '-b', 'main', self.origin)
+        self.git(self.dir, 'clone', '-q', self.origin, self.work)
+        self.commit('one')
+        self.git(self.dir, 'clone', '-q', self.origin, self.copy)
+
+    def git(self, cwd, *args):
+        import subprocess
+        return subprocess.run(['git', *args], cwd=cwd, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, msg):
+        self.git(self.work, 'checkout', '-q', '-B', 'main')
+        self.git(self.work, 'commit', '-q', '--allow-empty', '-m', msg)
+        self.git(self.work, 'push', '-q', 'origin', 'main')
+        return self.git(self.work, 'rev-parse', 'HEAD')
+
+    def test_a_detached_copy_moves_to_the_newest_main(self):
+        self.git(self.copy, 'checkout', '-q', '--detach')
+        newest = self.commit('two')
+        self.assertTrue(host.update(self.copy))
+        self.assertEqual(self.git(self.copy, 'rev-parse', 'HEAD'), newest)
+        self.assertEqual(host.checkout(self.copy)['branch'], 'HEAD')  # still detached, as its owner keeps it
+
+    def test_a_copy_on_its_branch_pulls_and_a_failed_move_is_not_counted(self):
+        newest = self.commit('two')
+        self.assertTrue(host.update(self.copy))
+        self.assertEqual(self.git(self.copy, 'rev-parse', 'HEAD'), newest)
+        self.git(self.copy, 'checkout', '-q', '--detach')
+        self.git(self.copy, 'remote', 'set-url', 'origin', os.path.join(self.dir, 'gone.git'))
+        self.assertFalse(host.update(self.copy))  # the fetch fails: not recorded as pulled
+
+
     def test_local_facts_of_a_real_checkout_and_file(self):
         got = host.checkout(ROOT)
         self.assertEqual(len(got['sha']), 40)
