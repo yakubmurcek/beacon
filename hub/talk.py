@@ -51,6 +51,11 @@ PRICE = {'hear': 0.003, 'say': 0.015, 'wake': 0.003, 'say-own': round(GPU_PER_MI
 WARM_COST = GPU_PER_MIN * 5.5
 MISS_ALARM = 3  # own-voice misses in a row before Telegram hears (once a day)
 MAX_AUDIO = 4 * 1024 * 1024
+HEAR_PROMPT = {  # the words a turn is likely to hold, so the transcriber spells them right
+    'en': 'Beacon, brief me. Hey Beacon. Yes, do it. Decisions, agents, tasks.',
+    'cs': 'Beacone, co je nového? Ano, pošli to. Teď ne. Dvojka. Řekni Beaconu: pushni to. Nový úkol. Dobrou noc.',
+    'auto': 'Beacon, brief me. Yes, do it. Ano, pošli to. Teď ne. Dvojka. Řekni Beaconu: pushni to. Nový úkol.',
+}
 WORDS_PER_SECOND = 2.6
 OUTREACH_WAIT = 4  # seconds the brief waits for the lead list before leaving its lines out
 
@@ -164,6 +169,7 @@ class Talk:
         self.misses = 0  # own-voice misses in a row
         self.alarmed = ''  # the day the misses last reached Telegram
         self.send = None  # f(text) -> bool; the live hub passes telegram-alarm
+        self.feature_on = lambda key: False  # the desk's voice switches (task 2207); wired to hub/desk.py (2205)
         with store.connect() as con:
             con.executescript(SCHEMA)
 
@@ -248,9 +254,12 @@ class Talk:
 
     # ------------------------------------------------------------ hearing
 
-    def hear(self, audio, mime='audio/webm', seconds=0.0, kind='hear', device=None):
+    def hear(self, audio, mime='audio/webm', seconds=0.0, kind='hear', device=None, lang='en'):
+        """One recorded turn as text. lang 'en' (the old call), 'cs' (Czech) or 'auto' (the service detects it)."""
         if not audio or len(audio) > MAX_AUDIO:
             raise VoiceError('no audio, or too long')
+        if lang not in HEAR_PROMPT:
+            raise ValueError('lang: en, cs or auto')
         self.check_cap()
         key = openai_key()
         if not key:
@@ -259,8 +268,10 @@ class Talk:
                'audio/mpeg': 'mp3'}.get(mime.split(';')[0].strip(), 'webm')
         b = uuid.uuid4().hex
         parts = []
-        for name, val in (('model', HEAR_MODEL), ('language', 'en'), ('response_format', 'json'),
-                          ('prompt', 'Beacon, brief me. Hey Beacon. Yes, do it. Decisions, agents, tasks.')):
+        fields = [('model', HEAR_MODEL), ('language', lang), ('response_format', 'json'), ('prompt', HEAR_PROMPT[lang])]
+        for name, val in fields:
+            if lang == 'auto' and name == 'language':
+                continue
             parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{val}\r\n'.encode())
         parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="turn.{ext}"\r\n'
                      f'Content-Type: {mime.split(";")[0]}\r\n\r\n'.encode() + audio + b'\r\n')

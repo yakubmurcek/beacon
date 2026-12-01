@@ -1,0 +1,307 @@
+"""Talk to the team from the desk (task 2207): what his spoken words mean, in Czech or English, and what to say back.
+
+The desk box (voicepi-manager) records a held-button turn, the hub transcribes it (`POST /api/talk/hear`, header
+`X-Talk-Lang: cs | auto` for Czech), then `POST /api/talk/intent` turns the words into one intent with a read-back
+line. Nothing here sends, stores or calls a model: the box reads the line back, and only a heard "yes"
+(`expect: confirm`) lets it act through the paths that already exist (a card answer, a session answer, `tasks add`).
+
+- Intents: a card answer ("ano", "teď ne", "dvojka", own words), a confirm (yes / anything else is no), steering a
+  session ("řekni <session>: <message>", resolved against the live session names it is given), dictation (a task or a
+  brain note, picked by the opening phrase), the evening handoff and the playtest narrator.
+- Each intent names the desk switch it needs (task 2205's keys) and whether it is on. Until those switches are wired,
+  every one reports off, so the box keeps its old behaviour.
+- Transcripts often drop diacritics ("ted ne", "rekni"): words are compared folded, the message itself is kept as said.
+- `plain_failure` turns any talk failure into one plain sentence the box can say, never "the model gave no answer".
+"""
+import re
+import unicodedata
+
+LANGS = ('en', 'cs')
+FEATURE = {  # intent kind -> the desk switch it needs (hub/desk.py, task 2205)
+    'yes': 'voice_card', 'later': 'voice_card', 'option': 'voice_card', 'words': 'voice_card',
+    'steer': 'steer_agent', 'task': 'dictate', 'note': 'dictate',
+    'playtest': 'playtest_narrator', 'handoff': 'evening_handoff',
+}
+MAX_TEXT = 2000
+
+YES = {'ano', 'jo', 'jj', 'jasne', 'jasne ze jo', 'dobre', 'souhlasim', 'hotovo', 'posli', 'posli to', 'udelej to',
+       'no jo', 'yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'sure', 'done', 'send', 'send it', 'do it', 'go', 'go ahead',
+       'yes please', 'correct', 'right'}
+YES_WORDS = {'ano', 'jo', 'jasne', 'posli', 'to', 'prosim', 'yes', 'yeah', 'ok', 'okay', 'sure', 'send', 'it',
+             'please', 'do', 'go', 'ahead'}
+LATER = {'ted ne', 'pozdeji', 'potom', 'pak', 'zitra', 'odloz', 'odloz to', 'ted ne diky', 'later', 'not now',
+         'not yet', 'tomorrow', 'skip', 'snooze'}
+ORDINAL = {
+    1: {'1', 'jedna', 'jednicka', 'jednicku', 'prvni', 'one', 'first'},
+    2: {'2', 'dva', 'dve', 'dvojka', 'dvojku', 'druha', 'druhy', 'druhou', 'druhe', 'two', 'second'},
+    3: {'3', 'tri', 'trojka', 'trojku', 'treti', 'three', 'third'},
+    4: {'4', 'ctyri', 'ctyrka', 'ctyrku', 'ctvrta', 'ctvrty', 'ctvrtou', 'four', 'fourth'},
+    5: {'5', 'pet', 'petka', 'petku', 'pata', 'paty', 'patou', 'five', 'fifth'},
+}
+ORDINAL_FILLER = {'moznost', 'moznosti', 'cislo', 'tu', 'ta', 'ten', 'to', 'beru', 'chci', 'vyber', 'option',
+                  'number', 'the', 'one', 'take', 'pick', 'i', 'want', 'please', 'prosim'}
+STEER_VERB = r'(?:rekni|napis|vzkaz|posli|tell|message|say to|write to)'
+STEER_SEP = {'ze', 'that', 'aby'}  # dropped between the name and the message ("řekni X, že …"); "ať" stays
+TASK_LEAD = ('pridej ukol', 'novy ukol', 'zapis ukol', 'ukol', 'add a task', 'add task', 'new task', 'task')
+NOTE_LEAD = ('zapis poznamku', 'poznamka do mozku', 'poznamku', 'poznamka', 'zapamatuj si', 'do mozku',
+             'brain note', 'note to brain', 'note', 'remember')
+HANDOFF = ('dobrou noc', 'konec dne', 'jdu spat', 'koncim na dnes', 'koncim', 'good night', 'goodnight',
+           'end of day', 'handoff', 'wrap up', 'wrap up the day')
+PLAYTEST = ('playtest', 'hraju', 'jdu hrat', 'zacinam hrat', 'start playtest', 'start the playtest')
+
+
+def lang_of(value):
+    """A request's language: 'cs' when asked for, else English (the old behaviour)."""
+    return 'cs' if str(value or '').strip().lower().startswith('cs') else 'en'
+
+
+def fold(text):
+    """Lower case, no diacritics, the same length as the text, so a match's span cuts the original words."""
+    out = []
+    for c in str(text or ''):
+        base = unicodedata.normalize('NFKD', c)[:1] or c
+        out.append(base.lower()[:1] or base)
+    return ''.join(out)
+
+
+def words_of(text):
+    """Folded words, punctuation gone: "Teď ne!" -> "ted ne"."""
+    return ' '.join(re.findall(r'[0-9a-z]+', fold(text).replace("'", '')))
+
+
+def clean(text):
+    return ' '.join(str(text or '').split())[:MAX_TEXT]
+
+
+def quote(text, lang):
+    return f'„{text}“' if lang == 'cs' else f'“{text}”'
+
+
+def ordinal(w):
+    """'dvojka' / 'option two' / 'the second one' -> 2; None when it is not just a number."""
+    toks = w.split()
+    nums = [n for t in toks for n, names in ORDINAL.items() if t in names]
+    rest = [t for t in toks if not any(t in names for names in ORDINAL.values())]
+    if len(toks) > 4 or not nums or any(t not in ORDINAL_FILLER for t in rest):
+        return None
+    if len(set(nums)) == 1:
+        return nums[0]
+    # "the second one": "one" is a filler there, so it is 2, not 1 and 2
+    real = {n for t in toks if t != 'one' for n, names in ORDINAL.items() if t in names}
+    return real.pop() if len(real) == 1 else None
+
+
+def answer_card(text, options=(), lang='en'):
+    """His reply to the one card the box just read: yes (the card's own pick), later, an option, or his own words."""
+    said = clean(text)
+    w = words_of(said)
+    opts = [clean(o) for o in options or [] if clean(o)]
+    if not w:
+        return unclear(lang)
+    if w in LATER:
+        return {'kind': 'later', 'answer': None,
+                'say': 'Odložím to na později. Platí?' if lang == 'cs' else "I'll put it off for later. OK?"}
+    if w in YES:
+        return {'kind': 'yes', 'answer': 'yes',
+                'say': 'Odpovím ano. Poslat?' if lang == 'cs' else "I'll answer yes. Send it?"}
+    n = ordinal(w)
+    if n is not None:
+        if not opts or n > len(opts):
+            have = len(opts)
+            return unclear(lang, f'Tahle karta má jen {have} možnosti.' if lang == 'cs' and have
+                           else 'Tahle karta nemá číslované možnosti.' if lang == 'cs'
+                           else f'This card has only {have} options.' if have
+                           else 'This card has no numbered options.')
+        pick = opts[n - 1]
+        return {'kind': 'option', 'answer': pick, 'option': n,
+                'say': f'Odpovím {quote(pick, lang)}. Poslat?' if lang == 'cs'
+                else f"I'll answer {quote(pick, lang)}. Send it?"}
+    for o in opts:  # he said an option's own label
+        if words_of(o) == w:
+            return {'kind': 'option', 'answer': o, 'option': opts.index(o) + 1,
+                    'say': f'Odpovím {quote(o, lang)}. Poslat?' if lang == 'cs'
+                    else f"I'll answer {quote(o, lang)}. Send it?"}
+    return {'kind': 'words', 'answer': said,
+            'say': f'Odpovím {quote(said, lang)}. Poslat?' if lang == 'cs'
+            else f"I'll answer {quote(said, lang)}. Send it?"}
+
+
+def confirm(text, lang='en'):
+    """The read-back's answer: only a clear yes acts; anything else (no, silence, other words) does not."""
+    w = words_of(text)
+    toks = w.split()
+    yes = w in YES or (bool(toks) and toks[0] in YES and set(toks) <= YES_WORDS)  # "ano, pošli to", "yes, send it"
+    return {'kind': 'confirm', 'yes': yes,
+            'say': None if yes else ('Dobře, nic neposílám.' if lang == 'cs' else 'OK, nothing sent.')}
+
+
+def unclear(lang, why=None):
+    ask = 'Nerozuměl jsem, řekni to prosím znovu.' if lang == 'cs' else "I didn't catch that; say it again, please."
+    return {'kind': 'unclear', 'say': f'{why} {ask}' if why else ask}
+
+
+def name_tokens(name):
+    return words_of(name).split()
+
+
+def resolve(rest_words, sessions):
+    """The session whose name the words start with: (session, words used) or (None, candidates)."""
+    toks = rest_words.split()
+    best, best_n, tied = None, 0, []
+    for s in sessions:
+        nt = name_tokens(s.get('name'))
+        n = 0
+        for start in range(len(nt)):  # the spoken words match a run of the name's words, from any of them
+            k = 0
+            while k < len(toks) and start + k < len(nt) and toks[k] == nt[start + k]:
+                k += 1
+            n = max(n, k)
+        if n and sum(len(t) for t in toks[:n]) < 3:  # "a" or "to" alone never picks a session
+            n = 0
+        if n > best_n:
+            best, best_n, tied = s, n, [s]
+        elif n and n == best_n:
+            tied.append(s)
+    if not best_n:
+        return None, 0, []
+    if len(tied) > 1:
+        return None, best_n, tied
+    return best, best_n, [best]
+
+
+def steer(said, sessions, lang):
+    f = fold(said)
+    m = re.match(rf'\s*{STEER_VERB}\b[\s,:]*', f)
+    if not m:
+        return None
+    rest = said[m.end():]
+    rest_words = words_of(rest)
+    s, used, tied = resolve(rest_words, sessions or [])
+    if not s:
+        if tied:
+            names = ', '.join(clean(t.get('name')) for t in tied[:3])
+            return unclear(lang, f'Myslíš {names}?' if lang == 'cs' else f'Do you mean {names}?')
+        return unclear(lang, 'Takovou session nevidím.' if lang == 'cs' else "I don't see a session by that name.")
+    # Cut the spoken name off the original text: skip as many word runs as the name used, then a separator.
+    runs = list(re.finditer(r"[0-9A-Za-zÀ-ž']+", rest))
+    cut = runs[used - 1].end() if used <= len(runs) else len(rest)
+    msg = rest[cut:].lstrip(' ,:;-–—.')
+    first = re.match(r"([0-9A-Za-zÀ-ž']+)[\s,:]*", msg)
+    if first and words_of(first.group(1)) in STEER_SEP:
+        msg = msg[first.end():]
+    msg = clean(msg)
+    if not msg:
+        return unclear(lang, 'Co mu mám vzkázat?' if lang == 'cs' else 'What should I tell it?')
+    name = clean(s.get('name'))
+    return {'kind': 'steer', 'target': s.get('id'), 'name': name, 'message': msg,
+            'say': f'Pošlu do {name}: {quote(msg, lang)}. Poslat?' if lang == 'cs'
+            else f'To {name}: {quote(msg, lang)}. Send it?'}
+
+
+def lead(said, phrases):
+    """The words after one of the opening phrases (longest first), or None."""
+    f = fold(said)
+    for p in sorted(phrases, key=len, reverse=True):
+        m = re.match(rf'\s*{re.escape(p)}\b[\s,:.;-]*', f)
+        if m:
+            return said[m.end():]
+    return None
+
+
+def command(text, sessions=(), lang='en'):
+    """A held-button turn with no card being read: steer, dictate, playtest or the evening handoff."""
+    said = clean(text)
+    if not words_of(said):
+        return unclear(lang)
+    hit = steer(said, sessions, lang)
+    if hit:
+        return hit
+    for kind, phrases in (('task', TASK_LEAD), ('note', NOTE_LEAD)):
+        body = lead(said, phrases)
+        if body is not None:
+            body = clean(body)
+            if not body:
+                return unclear(lang, 'Co mám zapsat?' if lang == 'cs' else 'What should I write down?')
+            what = ('Nový úkol' if kind == 'task' else 'Poznámka do mozku') if lang == 'cs' \
+                else ('New task' if kind == 'task' else 'Brain note')
+            return {'kind': kind, 'text': body,
+                    'say': f'{what}: {quote(body, lang)}. Uložit?' if lang == 'cs'
+                    else f'{what}: {quote(body, lang)}. Save it?'}
+    w = words_of(said)
+    if any(w == p or w.startswith(p + ' ') for p in HANDOFF):
+        return {'kind': 'handoff', 'say': None}  # the box reads what still runs, then asks about the PC itself
+    if any(w == p or w.startswith(p + ' ') for p in PLAYTEST):
+        return {'kind': 'playtest', 'say': 'Poslouchám, hraj.' if lang == 'cs' else "I'm listening; go play."}
+    return unclear(lang)
+
+
+def understand(body, feature_on=None):
+    """POST /api/talk/intent: {text, lang, expect: card|confirm|command, options, sessions: [{id, name}]}."""
+    if not isinstance(body, dict):
+        raise ValueError('expected a JSON object')
+    lang = lang_of(body.get('lang'))
+    expect = body.get('expect') or ('card' if body.get('options') is not None else 'command')
+    if expect not in ('card', 'confirm', 'command'):
+        raise ValueError('expect: card, confirm or command')
+    text = body.get('text')
+    if expect == 'confirm':
+        return confirm(text, lang)
+    if expect == 'card':
+        opts = body.get('options') or []
+        if not isinstance(opts, list):
+            raise ValueError('options: a list')
+        out = answer_card(text, [o.get('label') if isinstance(o, dict) else o for o in opts], lang)
+    else:
+        sessions = body.get('sessions') or []
+        if not isinstance(sessions, list):
+            raise ValueError('sessions: a list of {id, name}')
+        out = command(text, [s for s in sessions if isinstance(s, dict)], lang)
+    key = FEATURE.get(out['kind'])
+    if key:
+        out['feature'] = key
+        out['enabled'] = bool(feature_on and feature_on(key))
+    return out
+
+
+def plain_failure(exc, lang='en'):
+    """One sentence the desk can say for a failed talk call: what broke, in words he can act on."""
+    cs = lang == 'cs'
+    msg = str(exc or '').lower()
+    name = type(exc).__name__
+
+    def pick(en, cz):
+        return cz if cs else en
+
+    if name == 'CapReached':
+        return pick("Today's voice minutes are used up; it works again tomorrow.",
+                    'Dnešní minuty hlasu jsou vyčerpané, zítra to zase půjde.')
+    if 'claude' in msg and any(k in msg for k in ('401', 'login', 'auth', 'expired', 'credential')):
+        return pick("The hub's Claude login has run out and needs a fresh sign-in.",
+                    'Přihlášení hubu ke Claude vypršelo, potřebuje se znovu přihlásit.')
+    if 'no openai key' in msg or 'no key' in msg:
+        return pick('The hub has no key for the speech service.', 'Hub nemá klíč ke službě pro řeč.')
+    if re.match(r'\s*(401|403)\b', msg):
+        return pick("The speech service refused the hub's login.", 'Služba pro řeč odmítla přihlášení hubu.')
+    if re.match(r'\s*429\b', msg):
+        return pick('The speech service is over its limit; try again in a minute.',
+                    'Služba pro řeč je přetížená, zkus to za minutu.')
+    if re.match(r'\s*5\d\d\b', msg):
+        return pick('The speech service is down right now; try again in a minute.',
+                    'Služba pro řeč teď nejede, zkus to za minutu.')
+    if any(k in msg for k in ('timed out', 'timeout', 'urlopen', 'name or service', 'connection', 'unreachable')):
+        return pick("The hub can't reach the speech service right now.",
+                    'Hub se teď nedostane ke službě pro řeč.')
+    if 'no audio' in msg or 'too long' in msg:
+        return pick('I heard nothing; hold the button and speak.', 'Nic jsem neslyšel, podrž tlačítko a mluv.')
+    if 'did not parse' in msg:
+        return pick('The speech service sent back something I could not read.',
+                    'Služba pro řeč vrátila něco, čemu nerozumím.')
+    if 'needs a tap' in msg:
+        return pick('This one needs a tap on Decisions, not a spoken yes.',
+                    'Tohle potřebuje ťuknutí v Rozhodnutích, ne hlasové ano.')
+    if 'is gone' in msg:
+        return pick('That card is already answered or gone.', 'Ta karta už je zodpovězená nebo pryč.')
+    if name in ('ValueError', 'JSONDecodeError') or msg.startswith('bad request'):
+        return pick('The desk sent the hub something it could not use.', 'Hub nerozuměl tomu, co mu stůl poslal.')
+    return pick('Something on the hub failed; the details are in its log.',
+                'Na hubu se něco pokazilo, podrobnosti jsou v jeho logu.')

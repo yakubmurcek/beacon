@@ -59,6 +59,7 @@ from store import Store, parse_filter
 from studio import Studio
 from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
+import voicedesk
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
 from whois import Whois, peer_address
@@ -510,6 +511,7 @@ class Handler(BaseHTTPRequestHandler):
         if raw is None:
             return None
         device = (self.headers.get('X-Talk-Device') or '')[:20]
+        lang = voicedesk.lang_of(self.headers.get('X-Talk-Lang'))
         try:
             if path == '/api/talk/hear':  # the body is the recorded turn itself
                 return self.talk_hear(talk, raw, device)
@@ -520,18 +522,20 @@ class Handler(BaseHTTPRequestHandler):
             if not action:
                 return self.send_json(404, {'error': 'not found'})
             return action(self, talk, body, device)
+        # 'say': one plain sentence a speaker box can read out instead of going quiet (task 2207)
         except CapReached as e:
-            return self.send_json(429, {'error': str(e)})
+            return self.send_json(429, {'error': str(e), 'say': voicedesk.plain_failure(e, lang)})
         except VoiceError as e:
-            return self.send_json(502, {'error': f'voice: {e}'})
+            return self.send_json(502, {'error': f'voice: {e}', 'say': voicedesk.plain_failure(e, lang)})
         except ValueError as e:
-            return self.send_json(400, {'error': f'bad request: {e}'})
+            return self.send_json(400, {'error': f'bad request: {e}', 'say': voicedesk.plain_failure(e, lang)})
 
     def talk_hear(self, talk, raw, device):
         secs = self.headers.get('X-Talk-Seconds') or '0'
         kind = 'wake' if self.headers.get('X-Talk-Kind') == 'wake' else 'hear'
+        lang = (self.headers.get('X-Talk-Lang') or 'en').strip().lower()  # cs / auto: Czech heard (task 2207)
         text = talk.hear(raw, self.headers.get('Content-Type') or 'audio/webm',
-                         float(secs) if secs.replace('.', '', 1).isdigit() else 0, kind, device)
+                         float(secs) if secs.replace('.', '', 1).isdigit() else 0, kind, device, lang)
         return self.send_json(200, {'text': text})
 
     def talk_say(self, talk, body, device):
@@ -1247,6 +1251,8 @@ TALK_ACTIONS = {
     '/api/talk/say': Handler.talk_say,
     '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device, speaker=bool(body.get('speaker')))),
     '/api/talk/act': lambda h, talk, body, device: h.send_json(200, talk.act(body, device)),
+    # the desk's heard words -> one intent and its read-back line; sends nothing (hub/voicedesk.py)
+    '/api/talk/intent': lambda h, talk, body, device: h.send_json(200, voicedesk.understand(body, getattr(talk, 'feature_on', None))),
     # a talk page opened: the own voice loads while he taps
     '/api/talk/warm': lambda h, talk, body, device: h.send_json(200, {'ok': True, 'warming': talk.warm()}),
     '/api/talk/played': Handler.talk_played,
