@@ -204,7 +204,11 @@ token). The assistant's own model does the talking: `beacon_numbers` hands it ev
 `beacon_show` takes the same card specs as Labs and returns them filled with live data, and the host draws them with
 `ui://beacon/cards-v1`, one HTML page built from Labs' own card CSS and JS plus the MCP Apps handshake. Claude on his
 Mac reaches it over the tailnet through `client/beacon-mcp` (a stdio bridge, no key: `tailscale serve` vouches for his
-login). Phone Claude and ChatGPT connect from their own servers, so they need it on the internet: not opened.
+login). Phone Claude and ChatGPT connect from their own servers, so they need it on the internet: `POST /mcp/<key>`
+is that door. The key is `BEACON_MCP_KEY` in the hub's environment (32+ characters; unset or shorter = the path
+answers 404, like a wrong key), and it stands in for the login, so the link is a secret. Put a reverse proxy in front
+that lets only the assistant's own address ranges through and strips any identity headers; the connector's URL in
+the assistant's settings is `https://<public host>/mcp/<key>`. Both tools only read.
 
 ## What gets read
 
