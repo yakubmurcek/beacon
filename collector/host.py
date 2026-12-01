@@ -224,7 +224,10 @@ def update(path):
         except (OSError, subprocess.SubprocessError):
             return False
     if git(path, 'rev-parse', '--abbrev-ref', 'HEAD') == 'HEAD':
-        return ok('fetch', '-q', 'origin') and ok('checkout', '-q', '--detach', 'origin/main')
+        if not ok('fetch', '-q', 'origin'):
+            return False
+        target = git(path, 'rev-parse', '--abbrev-ref', 'origin/HEAD')  # the remote's default branch, when known
+        return ok('checkout', '-q', '--detach', target if target.startswith('origin/') else 'origin/main')
     return ok('pull', '--ff-only', '-q')
 
 

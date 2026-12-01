@@ -957,7 +957,7 @@ on `/machines` as a problem and one Telegram line, instead of being found by luc
   login broke still reports.
 - The hub compares on its own GitHub login. A copy lacking a change older than its grace is a problem (a file of the
   hub's own checkout is dated from the first change it lacks, a checkout from when the first change it lacks landed
-  on the branch, GitHub's compare along first parents; so a source that keeps changing can't hide it); a clean
+  on the branch (its push in GitHub's activity log, else the oldest commit on the first-parent line); so a source that keeps changing can't hide it); a clean
   checkout is pulled by its collector first (`pull` in that answer; a detached one, `branch: "HEAD"`, is fetched and
   checked out at `origin/main`), so an alarm means the self-fix failed. Only a move that worked counts as `pulled`.
 - No list needed: a machine whose session cards all came from the nightly backstop (dead hooks), a collector that

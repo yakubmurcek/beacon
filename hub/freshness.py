@@ -65,11 +65,12 @@ def version_tuple(text):
 class Sources:
     """The source side, on the hub's own credentials: repo heads (cached) and its checkout's files."""
 
-    def __init__(self, gh=None, compare=None):
+    def __init__(self, gh=None, compare=None, activity=None):
         self._heads = {}   # repo -> (checked at, (sha, commit time) or None)
         self._lock = threading.Lock()
         self.gh = gh or self._gh
         self.compare = compare or self._compare
+        self.activity = activity or self._activity
         self.failing = {}  # repo -> since when its head can't be read (the watcher's own blind spot)
 
     @staticmethod
@@ -129,8 +130,8 @@ class Sources:
 
     @staticmethod
     def _compare(repo, base, head):
-        """[(sha, commit time, first parent sha)] GitHub lists between two commits (oldest first, at most 250), or None."""
-        out = subprocess.run(['gh', 'api', f'repos/{repo}/compare/{base}...{head}', '--jq',
+        """[(sha, commit time, first parent sha)] of the commits head has and base lacks (every page), or None."""
+        out = subprocess.run(['gh', 'api', '--paginate', f'repos/{repo}/compare/{base}...{head}?per_page=100', '--jq',
                               '.commits[] | .sha + " " + .commit.committer.date + " " + (.parents[0].sha // "")'],
                              capture_output=True, text=True, timeout=15, check=False)
         if out.returncode != 0:
@@ -142,11 +143,28 @@ class Sources:
             rows.append((sha, datetime.fromisoformat(date.replace('Z', '+00:00')).timestamp(), parent[0] if parent else ''))
         return rows
 
+    @staticmethod
+    def _activity(repo):
+        """[(sha after, push time)] of the repo's latest 100 pushes and merges to its default branch, or None."""
+        branch = subprocess.run(['gh', 'api', f'repos/{repo}', '--jq', '.default_branch'],
+                                capture_output=True, text=True, timeout=15, check=False).stdout.strip()
+        if not branch:  # a branch's own pushes carry its commits before they land: only the default branch counts
+            return None
+        out = subprocess.run(['gh', 'api', f'repos/{repo}/activity?per_page=100&ref={branch}',
+                              '--jq', '.[] | .after + " " + .timestamp'],
+                             capture_output=True, text=True, timeout=15, check=False)
+        if out.returncode != 0:
+            return None
+        from datetime import datetime
+        return [(sha, datetime.fromisoformat(when.replace('Z', '+00:00')).timestamp())
+                for sha, when in (line.split() for line in out.stdout.splitlines() if line.strip())]
+
     def landed(self, repo, copy_sha, head, now):
         """When the first change a checkout at copy_sha lacks landed on the repo's branch, or None (unreadable, e.g. a
         local commit GitHub never saw). Walks the head's first parents back to the copy: a merge's branch commits keep
         their older dates, so the oldest commit listed would make every merge of an old branch an instant red. Read
-        from the newest head, every merge restarted the grace (task 2219)."""
+        from the newest head, every merge restarted the grace (task 2219). The push time from GitHub's activity log wins:
+        commits made hours ago and pushed straight to the branch just now landed now, not when they were made."""
         key = f'landed:{repo}:{copy_sha}:{head[0]}'
         with self._lock:
             at, got = self._heads.get(key, (0, None))
@@ -159,10 +177,20 @@ class Sources:
         got = None
         if rows:
             by_sha = {sha: (when, parent) for sha, when, parent in rows}
+            try:
+                pushes = self.activity(repo) or []
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pushes = []
+            if any(sha not in by_sha for sha, _ in pushes):  # the log reaches back to a push the copy has
+                got = min((when for sha, when in pushes if sha in by_sha), default=None)  # the first push it lacks
             sha = head[0]
-            while sha in by_sha:  # the last one in the list is the oldest landing (later than true when truncated)
-                got, sha = by_sha[sha]
+            while got is None and sha in by_sha:  # no push on record: the oldest commit on the first-parent line
+                when, sha = by_sha[sha]
+                if sha not in by_sha:
+                    got = when
         with self._lock:
+            for old in [k for k in self._heads if k.startswith(f'landed:{repo}:{copy_sha}:')]:
+                del self._heads[old]  # an older head's answer: never asked again
             self._heads[key] = (now, got)
         return got
 

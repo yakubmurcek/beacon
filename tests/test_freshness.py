@@ -19,8 +19,9 @@ DAY = 86400
 
 
 class Fake(freshness.Sources):
-    def __init__(self, heads=None, files=None, hist=None, compare=None):
-        super().__init__(gh=lambda repo: (heads or {}).get(repo), compare=lambda repo, base, head: (compare or {}).get(base))
+    def __init__(self, heads=None, files=None, hist=None, compare=None, pushes=None):
+        super().__init__(gh=lambda repo: (heads or {}).get(repo), compare=lambda repo, base, head: (compare or {}).get(base),
+                         activity=lambda repo: pushes)
         self.files = files or {}
         self.hist = hist or {}
 
@@ -67,6 +68,14 @@ class Check(unittest.TestCase):
         rows = [('b1', NOW - 3 * DAY, 'old'), ('b2', NOW - 2 * DAY, 'b1'), ('new', NOW - 3600, 'old')]
         merged = Fake({'example-user/agent-config': ('new', NOW - 3600)}, compare={'old': rows})
         self.assertEqual(freshness.check('laptop', co(), merged, NOW), [])
+        # Commits made 8 h ago and pushed straight to the branch 10 min ago landed 10 min ago: the push log wins.
+        rows = [('c1', NOW - 8 * 3600, 'old'), ('new', NOW - 7 * 3600, 'c1')]
+        pushed = Fake({'example-user/agent-config': ('new', NOW - 7 * 3600)}, compare={'old': rows},
+                      pushes=[('new', NOW - 600), ('old', NOW - 2 * DAY)])
+        self.assertEqual(freshness.check('laptop', co(), pushed, NOW), [])
+        # A push log that doesn't reach back to the copy can't date it: the first-parent line does (red, 8 h).
+        short = Fake({'example-user/agent-config': ('new', NOW - 7 * 3600)}, compare={'old': rows}, pushes=[('new', NOW - 600)])
+        self.assertEqual(freshness.check('laptop', co(), short, NOW)[0]['since'], NOW - 8 * 3600)
         # GitHub can't compare (a local commit it never saw): dated from the head, as before.
         self.assertEqual(freshness.check('laptop', co(), Fake({'example-user/agent-config': ('new', NOW - 600)}), NOW), [])
 
@@ -75,12 +84,14 @@ class Check(unittest.TestCase):
         def compare(repo, base, head):
             calls.append(base)
             return None if len(calls) == 1 else [('new', 5.0, base)]
-        src = freshness.Sources(gh=lambda repo: None, compare=compare)
+        src = freshness.Sources(gh=lambda repo: None, compare=compare, activity=lambda repo: None)
         self.assertIsNone(src.landed('r', 'old', ('new', 9.0), NOW))
         self.assertIsNone(src.landed('r', 'old', ('new', 9.0), NOW + 60))  # a failure waits like a head lookup
         self.assertEqual(src.landed('r', 'old', ('new', 9.0), NOW + 700), 5.0)
         self.assertEqual(src.landed('r', 'old', ('new', 9.0), NOW + 9 * DAY), 5.0)  # found once, kept
         self.assertEqual(len(calls), 2)
+        src.landed('r', 'old', ('newer', 9.0), NOW + 9 * DAY)
+        self.assertEqual([k for k in src._heads if k.startswith('landed:')], ['landed:r:old:newer'])  # no pile-up
 
     def test_a_detached_copy_is_compared_when_its_entry_says_so(self):
         entry = freshness.CONFIG['freshness']['checkouts'][0]
