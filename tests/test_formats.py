@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
@@ -18,11 +19,34 @@ def by_hand(src):
     return [line.strip() for line in src.splitlines() if BY_HAND.search(line) and not line.lstrip().startswith('//')]
 
 
+class Scripts(HTMLParser):
+    """The text of a page's inline scripts (an HTML parser, so any spelling of the tag counts)."""
+
+    def __init__(self):
+        super().__init__()
+        self.inside, self.text = False, []
+
+    def handle_starttag(self, tag, attrs):
+        self.inside = tag == 'script'
+
+    def handle_endtag(self, tag):
+        self.inside = False
+
+    def handle_data(self, data):
+        if self.inside:
+            self.text.append(data)
+
+
+def scripts_in(html):
+    parser = Scripts()
+    parser.feed(html)
+    return '\n'.join(parser.text)
+
+
 class OneSource(unittest.TestCase):
     def test_only_shared_formats_dates_and_numbers(self):
         found = {p.name: by_hand(p.read_text()) for p in sorted(WEB.glob('*.js')) if p.name != 'shared.js'}
-        inline = {p.name: by_hand(''.join(re.findall(r'<script[^>]*>(.*?)</script>', p.read_text(), re.S)))
-                  for p in sorted(WEB.glob('*.html'))}
+        inline = {p.name: by_hand(scripts_in(p.read_text())) for p in sorted(WEB.glob('*.html'))}
         self.assertEqual({k: v for k, v in {**found, **inline}.items() if v}, {},
                          'format dates, times, numbers and money with shared.js (clock, dayMonth, date, num, usd …)')
 
@@ -31,6 +55,7 @@ class OneSource(unittest.TestCase):
         for bad in ["new Intl.DateTimeFormat('en-GB', {})", "new Intl.NumberFormat('en-US')", 'd.toLocaleDateString()',
                     "d.toLocaleTimeString([], {})", 'v.toLocaleString("en")']:
             self.assertTrue(by_hand(bad), bad)
+        self.assertTrue(by_hand(scripts_in('<SCRIPT type="x">d.toLocaleString()</SCRIPT >')))
         for fine in ["new Intl.PluralRules('cs')", '// once used d.toLocaleString()', 'clock(t)']:
             self.assertFalse(by_hand(fine), fine)
 
