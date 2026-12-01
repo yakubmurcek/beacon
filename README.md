@@ -328,7 +328,9 @@ latest snapshot per machine:
 - **Which sessions count**: for Claude Code, every session in its own registry
   (`~/.claude/sessions/<pid>.json`, one file per running session of any kind: terminal,
   desktop app, background job, remote control) whose process is still running; its `busy` /
-  `idle` status is the state, and a name the user gave it is the title. Besides those, a log
+  `idle` status is the state, and a name the user gave it is the title (Claude Code's
+  `derived` folder+hex stand-in, "beacon-7c", is never used: such a session shows untitled until
+  it is named from its first prompt). Besides those, a log
   whose last timestamped row is under 30 minutes old (closing or archiving a session
   appends untimed bookkeeping rows, which don't count). A finished background job (`~/.claude/jobs/*/state.json`)
   is never listed.
