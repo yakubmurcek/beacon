@@ -44,6 +44,13 @@ class CardAnswerTest(unittest.TestCase):
         self.assertIn('3', self.kind('pětka')['say'])
         self.assertEqual(vd.answer_card('dvojka', [], 'en')['kind'], 'unclear')
         self.assertEqual(self.kind('  ')['kind'], 'unclear')
+        self.assertIn('3 možnosti', self.kind('pětka')['say'])
+        self.assertIn('1 možnost.', vd.answer_card('dvojka', ['Ano'], 'cs')['say'])
+        self.assertIn('only 1 option.', vd.answer_card('two', ['Yes'], 'en')['say'])
+        # an empty label keeps its place: "dvojka" is the second option he was sent
+        out = vd.answer_card('dvojka', [None, 'Five'], 'cs')
+        self.assertEqual((out['option'], out['answer']), (2, 'Five'))
+        self.assertEqual(vd.answer_card('jednička', [None, 'Five'], 'cs')['kind'], 'unclear')
 
     def test_english_read_back(self):
         self.assertEqual(vd.answer_card('yes', OPTS, 'en')['say'], "I'll answer yes. Send it?")
@@ -83,6 +90,9 @@ class CommandTest(unittest.TestCase):
         for said, target, msg in cases:
             out = vd.command(said, names, 'en')
             self.assertEqual((out.get('target'), out.get('message')), (target, msg), said)
+        for said in ('napiš do Beaconu: pushni to', 'pošli do Beaconu: pushni to', 'vzkaz pro Beacon: pushni to'):
+            out = vd.command(said, names, 'cs')
+            self.assertEqual((out.get('target'), out.get('message')), ('b', 'pushni to'), said)
         decomposed = __import__('unicodedata').normalize('NFD', 'Teď ne')
         self.assertEqual(vd.answer_card(decomposed, OPTS, 'cs')['kind'], 'later')
 

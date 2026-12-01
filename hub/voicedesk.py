@@ -112,12 +112,14 @@ def answer_card(text: object, options: Iterable[object] = (), lang: str = 'en') 
     """His reply to the one card the box just read: yes (the card's own pick), later, an option, or his own words."""
     said = clean(text)
     w = words_of(said)
-    opts = [clean(o) for o in options if clean(o)]
+    # (position in the list he was sent, label): an empty label keeps its number
+    numbered = [(i + 1, clean(o)) for i, o in enumerate(options)]
+    opts = [o for _, o in numbered if o]
     if not w:
         return unclear(lang)
     for o in opts:  # he said an option's own label: that wins over yes / later ("Ano" on an Ano / Ne card)
         if words_of(o) == w:
-            return {'kind': 'option', 'answer': o, 'option': opts.index(o) + 1,
+            return {'kind': 'option', 'answer': o, 'option': next(i for i, x in numbered if x == o),
                     'say': f'Odpovím {quote(o, lang)}. Poslat?' if lang == 'cs'
                     else f"I'll answer {quote(o, lang)}. Send it?"}
     if w in LATER:
@@ -128,13 +130,14 @@ def answer_card(text: object, options: Iterable[object] = (), lang: str = 'en') 
                 'say': 'Odpovím ano. Poslat?' if lang == 'cs' else "I'll answer yes. Send it?"}
     n = ordinal(w)
     if n is not None:
-        if not opts or n > len(opts):
-            have = len(opts)
-            return unclear(lang, f'Tahle karta má jen {have} možnosti.' if lang == 'cs' and have
+        pick = next((o for i, o in numbered if i == n and o), None)
+        if pick is None:
+            have = len(numbered)
+            cs_noun = 'možnost' if have == 1 else 'možnosti' if have < 5 else 'možností'
+            return unclear(lang, f'Tahle karta má jen {have} {cs_noun}.' if lang == 'cs' and opts
                            else 'Tahle karta nemá číslované možnosti.' if lang == 'cs'
-                           else f'This card has only {have} options.' if have
+                           else f"This card has only {have} option{'' if have == 1 else 's'}." if opts
                            else 'This card has no numbered options.')
-        pick = opts[n - 1]
         return {'kind': 'option', 'answer': pick, 'option': n,
                 'say': f'Odpovím {quote(pick, lang)}. Poslat?' if lang == 'cs'
                 else f"I'll answer {quote(pick, lang)}. Send it?"}
@@ -199,7 +202,7 @@ def same_word(said: str, name: str) -> bool:
 
 def steer(said: str, sessions: Sequence[Session], lang: str) -> Intent | None:
     f = fold(said)
-    m = re.match(rf'\s*{STEER_VERB}\b[\s,:]*(?:(?:to|the)\s+)?', f)
+    m = re.match(rf'\s*{STEER_VERB}\b[\s,:]*(?:(?:to|the|do|pro)\s+)?', f)
     if not m:
         return None
     rest = said[m.end():]
