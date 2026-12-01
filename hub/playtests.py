@@ -31,8 +31,9 @@ GOAL = 10  # default: how many strangers must play before anything new is built
 def fetch_http(url: str, token: str) -> dict[str, Any]:
     """GET over http(s) only: http.client takes no file: or custom schemes, unlike urlopen."""
     u = urllib.parse.urlsplit(url)
-    if u.scheme not in ('https', 'http') or not u.hostname:
-        raise ValueError('playtests.stats_url must be an http(s) address')
+    local = u.hostname in ('127.0.0.1', 'localhost', '::1')
+    if not u.hostname or not (u.scheme == 'https' or (u.scheme == 'http' and local)):
+        raise ValueError('playtests.stats_url must be https (http only on this machine): it carries a token')
     kind = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
     con = kind(u.hostname, u.port, timeout=8)
     try:
@@ -67,7 +68,8 @@ class Playtests:
             if hit and time.time() - hit[0] < CACHE_SECONDS:
                 return hit[1]
         try:
-            data: dict[str, Any] | None = self.fetch(f'{self.url}?days={days}', self.token)
+            sep = '&' if '?' in self.url else '?'
+            data: dict[str, Any] | None = self.fetch(f'{self.url}{sep}days={days}', self.token)
             if not data.get('ok'):
                 data = None
         except Exception:
@@ -85,11 +87,11 @@ class Playtests:
             return None
         runs = int(s.get('runs') or 0)
         return {'kind': 'metric', 'value': f"{runs} {'run' if runs == 1 else 'runs'}",
-                'next': f"{s.get('testers') or 0} of {self.goal} players so far" if runs else
+                'next': f"{s.get('players') or 0} of {self.goal} players so far" if runs else
                         f'No playtest runs yet: 0 of {self.goal} players',
                 'runs': runs, 'finished': s.get('finished'), 'finish_rate_pct': s.get('finish_rate'),
-                'crashed': s.get('crashed'), 'still_playing_or_lost': s.get('unfinished'),
-                'players': s.get('testers'), 'goal_players': self.goal, 'median_minutes': s.get('median_minutes'),
+                'crashed': s.get('crashed'), 'lost': s.get('lost'), 'playing_now': s.get('playing'),
+                'players': s.get('players'), 'goal_players': self.goal, 'median_minutes': s.get('median_minutes'),
                 'median_seconds_to_first_move': s.get('median_first_move_s'),
                 'median_seconds_to_first_action': s.get('median_first_action_s'),
                 'builds': s.get('builds'), 'span': 'last 30 days'}
@@ -138,7 +140,7 @@ class Playtests:
             items.append({'title': f"{r.get('outcome')} after {r.get('minutes')} min",
                           'sub': f"{self.when(str(r.get('at') or ''))}{where}{mood}",
                           'tone': tone.get(str(r.get('outcome')), 'warn')})
-        return {'kind': 'items', 'items': items, 'count': len(items)}
+        return {'kind': 'items', 'items': items, 'count': len(items), 'span': 'last 30 days'}
 
     def when(self, at: str) -> str:
         """The server's UTC minute as the hub's own clock: "1.12. 12:34"."""

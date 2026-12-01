@@ -16,7 +16,7 @@ def need[T](x: T | None) -> T:
 
 
 STATS = {
-    'ok': True, 'days': 30, 'runs': 3, 'finished': 1, 'finish_rate': 33, 'crashed': 1, 'unfinished': 1, 'testers': 2,
+    'ok': True, 'days': 30, 'runs': 3, 'finished': 1, 'finish_rate': 33, 'crashed': 1, 'lost': 1, 'playing': 0, 'players': 2,
     'median_minutes': 6.2, 'median_first_move_s': 4, 'median_first_action_s': 31,
     'per_day': [{'date': f'2026-11-{d:02d}', 'runs': 1 if d in (24, 30) else 0, 'finished': 0} for d in range(17, 31)],
     'stops': [{'label': '1. Mine some ore', 'value': 2}],
@@ -24,8 +24,8 @@ STATS = {
     'blocked': [{'label': 'needs power', 'value': 3}],
     'mood': [{'label': 'Loved it', 'value': 1}], 'vote': [{'label': 'more planets', 'value': 1}],
     'builds': [{'label': '20261201-abc1234', 'value': 3}],
-    'recent': [{'at': '2026-11-30T10:00', 'minutes': 6.2, 'outcome': 'finished', 'stopped_at': None, 'mood': 'Loved it'},
-               {'at': '2026-11-24T09:00', 'minutes': 2.0, 'outcome': 'quit', 'stopped_at': '1. Mine some ore', 'mood': None}],
+    'recent': [{'at': '2026-11-30T10', 'minutes': 6.2, 'outcome': 'finished', 'stopped_at': None, 'mood': 'Loved it'},
+               {'at': '2026-11-24T09', 'minutes': 2.0, 'outcome': 'quit', 'stopped_at': '1. Mine some ore', 'mood': None}],
 }
 
 
@@ -54,7 +54,7 @@ class PlaytestsTest(unittest.TestCase):
         self.assertEqual(calls, [('https://game.example/api/run-stats?days=30', 'tok')])
 
     def test_nobody_played_yet_says_so(self):
-        p, _ = self.make({**STATS, 'runs': 0, 'testers': 0})
+        p, _ = self.make({**STATS, 'runs': 0, 'players': 0})
         self.assertIn('No playtest runs yet', need(p.overview())['next'])
 
     def test_answers_are_cached_a_few_minutes(self):
@@ -85,6 +85,20 @@ class PlaytestsTest(unittest.TestCase):
         self.assertIsNone(p.overview())
         p, _ = self.make({'ok': False})
         self.assertIsNone(p.breakdown('stuck', 'stretches'))
+
+
+class FetchTest(unittest.TestCase):
+    def test_the_token_never_goes_over_plain_http_to_another_machine(self):
+        fetch_http = importlib.import_module('playtests').fetch_http
+        for url in ('http://game.example/api/run-stats', 'file:///etc/passwd', 'ftp://x/y'):
+            with self.assertRaises(ValueError):
+                fetch_http(url, 'tok')
+
+    def test_a_url_with_a_query_gets_days_appended(self):
+        calls = []
+        p = Playtests('https://x.example/stats?k=1', 'tok', fetch=lambda u, t: calls.append(u) or STATS)
+        p.stats(7)
+        self.assertEqual(calls, ['https://x.example/stats?k=1&days=7'])
 
 
 if __name__ == '__main__':
