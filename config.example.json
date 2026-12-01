@@ -212,5 +212,10 @@
       "claude": 10,
       "codex": 10
     }
+  },
+  "playtests": {
+    "_about": "Playtest numbers for Labs (hub/playtests.py): the game server answers GET stats_url?days=N with counts only; the token is the PLAYTESTS_TOKEN env secret. Empty = no playtest cards.",
+    "stats_url": "",
+    "goal_players": 10
   }
 }

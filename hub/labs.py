@@ -25,7 +25,8 @@ import threading
 import time
 import unicodedata
 
-from settings import OWNER_NAME
+from playtests import Playtests
+from settings import CONFIG, OWNER_NAME
 from steamhits import SteamHits
 
 log = logging.getLogger('beacon.labs')
@@ -95,6 +96,8 @@ class Labs:
         self.model = model or self.run_model
         self.cardrules = None  # hub/cardrules.py, set by the server
         self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
+        pt = CONFIG.get('playtests') or {}
+        self.playtests = Playtests(pt.get('stats_url'), None, goal=int(pt.get('goal_players') or 10))
         self.names = project_names()
         self.running = threading.BoundedSemaphore(LIMIT_RUNNING)
         self.lock = threading.Lock()
@@ -320,9 +323,27 @@ class Labs:
                        'called) has 1K+ playing or 1M+ visits; still say to check before building',
                        lambda s, d: s.steam_hits()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
+        # His game's playtests: strangers who opted in to send their runs (counts only, never who played).
+        'playtests': ('his game\'s playtests, last 30 days: runs, how many finished the demo (finish_rate_pct), '
+                      'crashed, still playing or lost, distinct players vs the goal of strangers he needs before '
+                      'anything new is built, median minutes played, median seconds until the first move and the first '
+                      'real action (long = the start is confusing), builds played. 0 runs = nobody has played yet',
+                      lambda s, d: s.playtests.overview()),
+        'playtest_runs_days': ('playtest runs per day', lambda s, d: s.playtests.days(d)),
+        'playtest_stops': ('where players who did NOT finish stopped: the last goal they reached ("N. goal text", higher '
+                           'N is further in). A goal many stop at is where the game loses people',
+                           lambda s, d: s.playtests.breakdown('stops', 'runs')),
+        'playtest_stuck': ('where players stand still: count of 15-second stretches without moving, per goal. Many at '
+                           'one goal = players are lost or confused there', lambda s, d: s.playtests.breakdown('stuck', 'stretches')),
+        'playtest_blocked': ('what the game refused when players tried it (a machine said no, and why), most common first',
+                             lambda s, d: s.playtests.breakdown('blocked', 'times')),
+        'playtest_feedback': ('what players answered on the end screen: how it felt ("Felt: …") and what they want '
+                              'next ("Wants next: …")', lambda s, d: s.playtests.feedback()),
+        'playtest_recent': ('the last playtest runs: outcome, minutes, where they stopped, how it felt',
+                            lambda s, d: s.playtests.recent()),
     }
     DAYS_SOURCES = ('spend_days', 'active_days', 'prompts_days', 'spend_projects', 'time_projects', 'spend_machines',
-                    'spend_models', 'users_days', 'money_days')
+                    'spend_models', 'users_days', 'money_days', 'playtest_runs_days')
 
     def source(self, name, days=7):
         if name not in self.SOURCES:
