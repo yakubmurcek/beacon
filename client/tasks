@@ -26,6 +26,7 @@ TASKS_URL (default http://beacon). Standard library only.
 """
 import base64
 import contextlib
+import glob
 import json
 import os
 import re
@@ -1867,41 +1868,254 @@ def tap_after_web(q, sid, tapped):
             f"him in a line or two, and end your turn.{differs}")
 
 
+CHAT_PLACEHOLDER = '[User did not answer this question'  # the dialog's answer when he typed a message instead
+TYPED_TAIL = 4 * 1024 * 1024  # the transcript bytes PostToolUse reads; a kept dialog reads on from there
+TYPED_WAIT_S = 3600  # a typed reply not in the transcript after this long is logged as such, so the card closes
+TYPED_GIVE_UP_S = 2 * 86400  # a kept dialog the hub would not take for this long is dropped (logged on stderr)
+TYPED_UNREAD = '(he answered with a message in the chat; it was not in the session log)'
+TYPED_NONE = '(the dialog closed without his answer; no message from him followed it)'
+TYPED_SWEEP_S = 900  # another session's kept dialog, its transcript quiet this long (it ended): any hook settles it
+
+
+def typed_dir():
+    return os.path.expanduser('~/.cache/tasks-hook')
+
+
+def typed_files(sid='*'):
+    """The kept dialogs of session `sid` (one file each, `<sid>.<call>.typed`), oldest first."""
+    try:
+        name = f'{sid if sid == "*" else glob.escape(sid)}.*.typed'
+        return sorted(glob.glob(os.path.join(glob.escape(typed_dir()), name)), key=os.path.getmtime)
+    except OSError:
+        return []
+
+
+def typed_reply(path, call_id, tail=TYPED_TAIL, start=None):
+    """The message he typed instead of tapping the dialog of tool call `call_id`: the first message he queued after
+    that call in the transcript (read from byte `start`, else its last `tail` bytes, else all of it; text parts
+    only, a picture is named). Only a message he typed counts (origin kind 'human'), never a task notification or
+    another agent's message; when the model's next turn starts with none of his, TYPED_NONE. None when it is not
+    written there yet: Claude Code writes it a few seconds after the tool's result, so PostToolUse is too early."""
+    if not path or not call_id:
+        return None
+    try:
+        with open(path, 'rb') as f:
+            if start is not None:
+                f.seek(start)
+            elif tail:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - tail))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None
+    after = answered = False
+    for raw in lines:
+        if not after:
+            after = call_id in raw and '"tool_use"' in raw
+            continue
+        if not answered:
+            answered = call_id in raw and '"tool_result"' in raw
+            continue
+        if '"queued_command"' not in raw and '"assistant"' not in raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if row.get('type') == 'assistant':
+            return TYPED_NONE  # the model went on: no message of his closed this dialog
+        att = row.get('attachment') or {}
+        if att.get('type') == 'queued_command' and (att.get('origin') or {}).get('kind') == 'human':
+            return _typed_text(att.get('prompt'))
+    return None
+
+
+def _typed_text(prompt):
+    if isinstance(prompt, str):
+        return prompt.strip() or None
+    parts = [p for p in prompt or [] if isinstance(p, dict)]
+    said = '\n'.join(p.get('text', '').strip() for p in parts if p.get('type') == 'text' and p.get('text', '').strip())
+    pictures = sum(p.get('type') == 'image' for p in parts)
+    if pictures:
+        said = (said + '\n' if said else '') + ('(with a picture)' if pictures == 1 else f'(with {pictures} pictures)')
+    return said[:20000] or None  # the hub's answer limit
+
+
+def _typed_answers(ev, answers):
+    """Each placeholder answer replaced by the message he typed. Returns the questions whose message is not in the
+    transcript yet (they wait in typed_files for the next hook)."""
+    waiting = [k for k, v in answers.items() if isinstance(v, str) and v.lstrip().startswith(CHAT_PLACEHOLDER)]
+    if not waiting:
+        return []
+    said = typed_reply(ev.get('transcript_path'), ev.get('tool_use_id'), start=ev.get('typed_offset'))
+    if said is None and time.time() - (ev.get('typed_since') or time.time()) > TYPED_WAIT_S:
+        said = TYPED_UNREAD
+    if said is None:
+        return waiting
+    for k in waiting:
+        answers[k] = said
+    return []
+
+
+def _typed_sentinel(answer):
+    return answer in (TYPED_NONE, TYPED_UNREAD)
+
+
+def _keep_typed(ev, waiting):
+    """Remember a dialog whose typed reply is not in the transcript yet; settle_typed answers it later. One file
+    per dialog, written whole (no appends a settling hook could miss); it remembers where the transcript's call
+    is, so a long turn after it never pushes the call out of reach."""
+    sid, call_id = ev.get('session_id'), ev.get('tool_use_id') or 'call'
+    if not sid:
+        return
+    offset = ev.get('typed_offset')
+    if offset is None:
+        try:
+            offset = max(0, os.path.getsize(ev.get('transcript_path') or '') - TYPED_TAIL)
+        except OSError:
+            offset = None
+    kept = {**ev, 'typed_only': waiting, 'typed_since': ev.get('typed_since') or time.time(), 'typed_offset': offset}
+    os.makedirs(typed_dir(), exist_ok=True)
+    path = os.path.join(typed_dir(), f'{sid}.{call_id}.typed')
+    with open(path + f'.tmp{os.getpid()}', 'w', encoding='utf-8') as f:
+        json.dump(kept, f)
+    os.replace(path + f'.tmp{os.getpid()}', path)
+
+
+def settle_typed(sid):
+    """Stop or prompt hook: the dialogs whose typed reply was not in the transcript at PostToolUse get it now,
+    this session's and any other session's left over (its transcript quiet: it ended before a hook settled it).
+    A question the hub could not take stays for the next hook; one posted, or maybe posted, is not posted again.
+    Returns what this chat must be told (an answer he gave on the page meanwhile). Never fails the hook, never
+    waits on the hub."""
+    news = []
+    for path in typed_files(sid) if sid else []:
+        news += _settle_typed_file(path)
+    now = time.time()
+    left = glob.glob(os.path.join(glob.escape(typed_dir()), '*.typed.busy*'))  # a hook killed while settling
+    for tmp in glob.glob(os.path.join(glob.escape(typed_dir()), '*.typed.tmp*')):  # killed while keeping one
+        with contextlib.suppress(OSError):
+            if now - os.path.getmtime(tmp) > TYPED_SWEEP_S:
+                os.remove(tmp)
+    for path in typed_files() + left:
+        if sid and os.path.basename(path).startswith(f'{sid}.'):
+            continue
+        try:
+            with open(path, encoding='utf-8') as f:
+                log = json.load(f).get('transcript_path')
+            quiet = now - max(os.path.getmtime(path), os.path.getmtime(log) if log and os.path.exists(log) else 0)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if quiet > TYPED_SWEEP_S:
+            _settle_typed_file(path, chat=False)  # its chat is gone: nobody to tell, nothing claimed for it
+    return news
+
+
+def _settle_typed_file(path, chat=True):
+    busy = path.split('.typed')[0] + f'.typed.busy{os.getpid()}'
+    try:
+        os.replace(path, busy)  # two hooks at once: only one claims the dialog
+        os.utime(busy)  # a claimed dialog is not stale while it settles
+        with open(busy, encoding='utf-8') as f:
+            ev = json.load(f)
+    except (OSError, ValueError) as e:
+        if not isinstance(e, FileNotFoundError):
+            print(f'tasks: kept dialog unreadable: {e}', file=sys.stderr)
+        with contextlib.suppress(OSError):
+            os.remove(busy)
+        return []
+    done, sending, news = [], [], []
+    try:
+        news = settle_answers(ev, only=ev.get('typed_only'), done=done, post=_quick_post, sending=sending, chat=chat)
+    except OSError as e:  # the hub away or slow (urllib's errors are OSErrors)
+        refused = isinstance(e, urllib.error.HTTPError) and e.code < 500
+        if refused or not (isinstance(e, urllib.error.HTTPError) or unsent(e)):
+            done += sending  # refused for good, or a write that may have landed: never sent twice
+        print(f'tasks: typed reply not logged yet: {e}', file=sys.stderr)
+    except Exception as e:  # a bug, not the hub: retrying would fail the same way
+        done += ev.get('typed_only') or []
+        print(f'tasks: typed reply not logged: {e}', file=sys.stderr)
+    left = [k for k in ev.get('typed_only') or [] if k not in done]
+    with contextlib.suppress(OSError):
+        os.remove(busy)
+    if left and time.time() - (ev.get('typed_since') or 0) > TYPED_GIVE_UP_S:
+        print(f'tasks: typed reply dropped after {TYPED_GIVE_UP_S // 3600} h: {left}', file=sys.stderr)
+    elif left:
+        with contextlib.suppress(OSError):
+            _keep_typed(ev, left)
+    return [x for x in news if x]
+
+
+def _quick_post(path, body):
+    return quick(path, body, timeout=5)
+
+
 def hook_ask_answered(ev):
     """PostToolUse on AskUserQuestion: each answer settles the card its buttons were mirrored to, or is logged
     as a new answered card when none was filed. A question he already answered on the page is not answered again:
     the chat is told which answer counts (task 1990)."""
+    news = settle_answers(ev)
+    if any(news):
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse',
+                                                 'additionalContext': '\n\n'.join(x for x in news if x)}}))
+
+
+def settle_answers(ev, only=None, done=None, post=None, sending=None, chat=True):
+    """The cards of one dialog's answers (`only`: just these questions). A message he typed instead of tapping
+    is his answer (task 2076); while it is not in the transcript yet, its questions wait (settle_typed).
+    `done` collects each question settled, `sending` each whose write was sent (it may have landed when the
+    write failed), `post` logs a new card (default call(), which retries). `chat` False: no chat to tell (a
+    swept dialog), so an answer he gave on the page is left to the dispatcher, never claimed.
+    Returns what the chat must be told."""
+    done = [] if done is None else done
+    sending = [] if sending is None else sending
+    post = post or call
     res = ev.get('tool_response') or {}
     if isinstance(res, str):
         res = {'answers': dict(re.findall(r'"([^"]+)"="([^"]*)"', res))}
-    answers = res.get('answers') or {}
+    answers = dict(res.get('answers') or {})
+    if only is not None:
+        answers = {k: v for k, v in answers.items() if k in only}
+    waiting = _typed_answers(ev, answers)
+    if waiting:
+        _keep_typed(ev, waiting)
     notes = res.get('annotations') or {}
     project = project_of(ev.get('cwd'))
     sid = ev.get('session_id')
     news = []
     for i, (q, labels) in enumerate(chat_questions(ev)):
         text = q['question']
-        if not answers.get(text):
+        if not answers.get(text) or text in waiting:
             continue
         note = _answer_note(notes, text)
         card = open_question_for_box(sid, text, labels) if sid else None
         if card:  # the card the buttons were mirrored to: the chat answer settles it
+            sending.append(text)
             quick(f"/api/questions/{card['id']}/answer", {'answer': answers[text], 'note': note, 'via': 'chat'}, timeout=5)
+            done.append(text)
             continue
         web = web_answered(sid, ev, i, text) if sid else None
         if web:
-            news.append(tap_after_web(web, sid, answers[text]))
+            if not chat:
+                pass  # its chat is gone: the dispatcher carries the page answer out
+            elif _typed_sentinel(answers[text]):  # no words of his here: his page answer stands, claimed as a tap of it
+                news.append(tap_after_web(web, sid, web['answer']) or
+                            f"?{web['id']} ({text[:80]}): he answered it on http://beacon/decisions: "
+                            f"{web['answer']!r}. Go by that answer.")
+            else:
+                news.append(tap_after_web(web, sid, answers[text]))
+            done.append(text)
             continue
-        call('/api/questions', {
+        sending.append(text)
+        post('/api/questions', {
             'question': text[:400], 'kind': q.get('header') or 'chat', 'options': chat_options(q),
             'answer': answers[text], 'note': note, 'via': 'chat', 'project': project,
             'session_id': f'Claude Code:{sid}' if sid else None,
             'asked_by': f'Claude Code {sid[:8]}' if sid else 'chat',
             'source': chat_card_source(ev, i) if sid else None,
         })
-    if any(news):
-        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse',
-                                                 'additionalContext': '\n\n'.join(x for x in news if x)}}))
+        done.append(text)
+    return news
 
 
 def hook_ask(stdin):
@@ -2429,6 +2643,10 @@ def hook_stop(stdin):
         if manual_here():
             return  # outside Beacon: no card, never a reply sent back
         sid = ev.get('session_id')
+        typed_news = settle_typed(sid)  # a message he typed instead of tapping a dialog is in the transcript by now
+        if typed_news and not hooks_off():  # once: the dialog is settled, so this never repeats
+            print(json.dumps({'decision': 'block', 'reason': '\n\n'.join(typed_news)}))  # which answer counts
+            return
         reply = ev.get('last_assistant_message') or last_reply(ev.get('transcript_path'))
         try:
             post_ending(ev, reply)
@@ -2586,7 +2804,6 @@ Project: {project}
 
 def session_log(sid):
     """The log of session `sid` on this machine (~/.claude/projects/<folder>/<sid>.jsonl), else None."""
-    import glob
     base = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
     hits = glob.glob(os.path.join(glob.escape(base), 'projects', '*', glob.escape(sid) + '.jsonl'))
     return max(hits, key=os.path.getmtime) if hits else None
@@ -2874,14 +3091,15 @@ def hook_prompt(stdin):
         ev = json.load(stdin)
         sid, prompt = ev.get('session_id'), ev.get('prompt') or ''
         if not sid or prompt.lstrip().startswith('/') or hooks_off():
-            return
+            return  # a dialog's typed reply waits for the Stop hook
+        typed_news = [] if manual_here() else settle_typed(sid)  # a dialog's typed reply not in the transcript yet
         _name_from_first_prompt(ev, prompt)
         if manual_here():  # outside Beacon: told once, on its first prompt
             if _first_time(sid, 'manual'):
                 _prompt_context(MANUAL_NOTE)
             return
-        seen = _answers_news(sid, prompt)
-        if seen:
+        seen = '\n\n'.join(x for x in [*typed_news, _answers_news(sid, prompt)] if x)
+        if seen:  # typed_news: an answer he gave on the page while the chat waited, and which one counts
             _prompt_context(seen)
             return
         if not _counted_prompt(sid) or _has_task(sid):

@@ -685,6 +685,14 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
   AskUserQuestion he answered in a chat is logged by a PostToolUse hook (`tasks hook-ask`).
+  When he types a message instead of tapping (task 2076), the dialog returns a placeholder, never stored: the
+  hook reads the message he typed from the transcript, or, when it is not written there yet (the usual case: it
+  lands a few seconds after the dialog's result), keeps the dialog in `~/.cache/tasks-hook/<session>.<call>.typed`
+  and the Stop or next prompt hook stores it; a dialog of a session that ended first is settled by any hook on the
+  box once its transcript has been quiet 15 minutes. Only a message he typed counts; with none, a plain line says so,
+  and an answer he gave on the page meanwhile stands. The hub refuses the
+  placeholder as an answer and lets a chat answer stored as it be corrected once
+  (`scripts/backfill_typed_answers.py`).
   While its dialog shows, the same buttons are a card (PreToolUse). An answer he gives on that card instead
   (task 1990) can't reach the chat: a dialog holds its turn until he taps it there. answer-dispatcher reads the
   chat's transcript, sees the dialog still has no result and forks the chat with his answer at once (one fork for
