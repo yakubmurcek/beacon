@@ -250,34 +250,99 @@ function inspect() {
 function jsStrings(src) {
   const found = [];
   let last = '';  // the last character of code: a "/" after one of these starts a regex, not a division
-  for (let i = 0; i < src.length; i++) {
+  let i = 0;
+  while (i < src.length) {
     const c = src[i];
-    if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i < 0) break; continue; }
-    if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2) + 1; if (i < 1) break; continue; }
-    if (c === '/' && (!last || '(,=:[!&|?{};+-*<>~^%'.includes(last) || /\b(return|typeof|case)\s*$/.test(src.slice(Math.max(0, i - 8), i)))) {
-      let set = false;
-      for (i++; i < src.length && (set || src[i] !== '/') && src[i] !== '\n'; i++) {
-        if (src[i] === '\\') i++; else if (src[i] === '[') set = true; else if (src[i] === ']') set = false;
-      }
+    if (c === '/' && src[i + 1] === '/') {
+      const eol = src.indexOf('\n', i);
+      if (eol < 0) break;
+      i = eol + 1;
+    } else if (c === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      if (close < 0) break;
+      i = close + 2;
+    } else if (c === '/' && (!last || '(,=:[!&|?{};+-*<>~^%'.includes(last) || /\b(return|typeof|case)\s*$/.test(src.slice(Math.max(0, i - 8), i)))) {
+      i = regexEnd(src, i + 1) + 1;
       last = '/';
-      continue;
+    } else if (c === "'" || c === '"' || c === '`') {
+      const close = stringEnd(src, i + 1, c);
+      found.push(src.slice(i + 1, close));
+      i = close + 1;
+      last = c;
+    } else {
+      if (c.trim()) last = c;
+      i++;
     }
-    if (c === "'" || c === '"' || c === '`') {
-      let j = i + 1;
-      for (; j < src.length && src[j] !== c && (c === '`' || src[j] !== '\n'); j++) {
-        if (src[j] === '\\') j++;
-        else if (c === '`' && src[j] === '$' && src[j + 1] === '{') {  // ${...}: to its closing brace, strings inside it included
-          let depth = 0;
-          for (; j < src.length; j++) { if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break; }
-        }
-      }
-      found.push(src.slice(i + 1, j));
-      i = j; last = c;
-      continue;
-    }
-    if (c.trim()) last = c;
   }
   return found;
+}
+
+// Where a regex literal that starts at `from` ends (its closing "/", or the end of the line).
+function regexEnd(src, from) {
+  let k = from;
+  let set = false;
+  while (k < src.length && (set || src[k] !== '/') && src[k] !== '\n') {
+    if (src[k] === '\\') k += 2;
+    else {
+      if (src[k] === '[') set = true;
+      else if (src[k] === ']') set = false;
+      k++;
+    }
+  }
+  return k;
+}
+
+// Where a string that opened with `quote` just before `from` ends; a template's ${...} runs to its closing brace.
+function stringEnd(src, from, quote) {
+  const multiline = quote === '`';
+  let k = from;
+  while (k < src.length && src[k] !== quote && (multiline || src[k] !== '\n')) {
+    if (src[k] === '\\') k += 2;
+    else if (multiline && src[k] === '$' && src[k + 1] === '{') k = braceEnd(src, k + 1) + 1;
+    else k++;
+  }
+  return k;
+}
+
+// The index of the "}" that closes the "{" at `open`.
+function braceEnd(src, open) {
+  let depth = 0;
+  for (let k = open; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    else if (src[k] === '}' && --depth === 0) return k;
+  }
+  return src.length;
+}
+
+// A page's markup without its <script> and <style> blocks (their code is not text a reader sees).
+function withoutCode(html) {
+  const lower = html.toLowerCase();
+  let out = '';
+  let k = 0;
+  for (;;) {
+    const s = lower.indexOf('<script', k), t = lower.indexOf('<style', k);
+    const open = s < 0 ? t : t < 0 ? s : Math.min(s, t);
+    if (open < 0) return out + html.slice(k);
+    out += html.slice(k, open);
+    const close = lower.indexOf(open === s ? '</script' : '</style', open);
+    if (close < 0) return out;
+    const end = lower.indexOf('>', close);
+    k = end < 0 ? html.length : end + 1;
+  }
+}
+
+// Python source without docstrings and comments: what is left holds the strings the hub answers with.
+function pythonCode(src) {
+  const outside = src.split(/"""|'''/).filter((_, k) => k % 2 === 0).join('');
+  return outside.split('\n').filter((line) => !line.trimStart().startsWith('#'))
+    .map((line) => { const k = line.indexOf(' # '); return k < 0 ? line : line.slice(0, k); }).join('\n');
+}
+
+// The JSON inside a body that may be wrapped (a config.js assigns it): from its first bracket to its last.
+function jsonPart(body) {
+  const from = body.search(/[[{]/);
+  const to = Math.max(body.lastIndexOf(']'), body.lastIndexOf('}'));
+  return from < 0 || to < from ? body : body.slice(from, to + 1);
 }
 
 // The hub's own English lines: every string the pages' and the hub's sources hold, to tell them from what agents wrote
@@ -299,7 +364,7 @@ function ownLines() {
     if (file === 'i18n-cs.js' || !/\.(js|html)$/.test(file)) continue;
     const src = readFileSync(new URL(file, web), 'utf8');
     if (file.endsWith('.html')) {
-      for (const m of src.replace(/<(script|style)[\s\S]*?<\/\1>/g, '').matchAll(/>([^<>]+)<|(?:placeholder|title|aria-label)="([^"]+)"/g)) add(m[1] || m[2]);
+      for (const m of withoutCode(src).matchAll(/>([^<>]+)<|(?:placeholder|title|aria-label)="([^"]+)"/g)) add(m[1] || m[2]);
       continue;
     }
     for (const lit of jsStrings(src)) {
@@ -311,8 +376,9 @@ function ownLines() {
   // what the hub itself answers in words ("not read", "the power meter is not answering")
   const hub = new URL('../hub/', import.meta.url);
   for (const file of readdirSync(hub).filter((f) => f.endsWith('.py'))) {
-    const code = readFileSync(new URL(file, hub), 'utf8').replace(/("""|\'\'\')[\s\S]*?\1/g, '').replace(/^\s*#.*$/gm, '').replace(/\s# .*$/gm, '');
-    for (const m of code.matchAll(/(\bf)?(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)")/g)) add(m[2] ?? m[3], m[1] ? /\{[^}]*\}/ : /(?!)/);
+    const code = pythonCode(readFileSync(new URL(file, hub), 'utf8'));
+    const literal = /(\bf)?(?:'([^'\\\n]*(?:\\.[^'\\\n]*)*)'|"([^"\\\n]*(?:\\.[^"\\\n]*)*)")/g;
+    for (const m of code.matchAll(literal)) add(m[2] ?? m[3], m[1] ? /\{[^}]*\}/ : /(?!)/);
   }
   return (text) => exact.has(text) || loose.some((re) => re.test(text));
 }
@@ -395,7 +461,7 @@ for (const view of VIEWS) {
     const data = new Set();  // every string the hub's API sent this look's pages
     const bodies = [];  // read before the text is judged: a body still on its way would make its words look like the hub's
     page.on('response', (r) => {
-      if (/\/api\/|\/config\.js/.test(r.url())) bodies.push(r.text().then((body) => { try { strings(JSON.parse(body.replace(/^[^[{]*/, '').replace(/[^\]}]*$/, '')), data); } catch { /* not JSON */ } }, () => {}));
+      if (/\/api\/|\/config\.js/.test(r.url())) bodies.push(r.text().then((body) => { try { strings(JSON.parse(jsonPart(body)), data); } catch { /* not JSON */ } }, () => {}));
     });
     const seen = [];
     for (const path of ONLY) {

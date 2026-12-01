@@ -9,6 +9,7 @@
 Runs on config.example.json and a temporary database, on a free port; nothing real is read or written.
 The browser is Google Chrome when the box has it ($CHROME overrides), else Playwright's own Chromium.
 """
+import argparse
 import contextlib
 import http.client
 import json
@@ -109,10 +110,16 @@ STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('
 
 def main() -> int:
     worst = 0
+    parser = argparse.ArgumentParser(description=(__doc__ or '').splitlines()[0])
+    parser.add_argument('--shots', help='also keep a picture of every page in this folder')
+    parser.add_argument('--pages', help='only these pages, e.g. /team,/power')
+    args = parser.parse_args()
+    extra = [*(['--shots', os.path.abspath(args.shots)] if args.shots else []),
+             *(['--pages', ','.join(p for p in args.pages.split(',') if p.startswith('/'))] if args.pages else [])]
     for name, seed in STATES:
         with throwaway_hub(seed=seed) as (hub, env):
             code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name,
-                                   *sys.argv[1:]], env=env, cwd=ROOT, check=False).returncode
+                                   *extra], env=env, cwd=ROOT, check=False).returncode
         worst = worst or (1 if code else 0)  # a run killed by a signal has a negative code: red too
     return worst
 

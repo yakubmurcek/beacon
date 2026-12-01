@@ -174,7 +174,7 @@ const T = (text) => (window.hubT ? window.hubT(text) : text);  // Czech for a wo
 // Every state these rows are in: the known ones in their order, then any a list's reader came up with
 // ("in progress"), so the bar and the chips always add up to the number of rows.
 function statesOf(rows) {
-  const extra = [...new Set(rows.map((r) => r.status))].filter((k) => k && !(k in SWORD)).sort();
+  const extra = [...new Set(rows.map((r) => r.status))].filter((k) => k && !(k in SWORD)).sort((a, b) => a.localeCompare(b));
   return [...STATUS, ...extra.map((k) => [k, 'var(--dim)', `${k[0].toUpperCase()}${k.slice(1)}`])]
     .map(([k, c, w]) => ({ k, c, w, n: rows.filter((r) => r.status === k).length })).filter((x) => x.n);
 }

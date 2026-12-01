@@ -147,8 +147,8 @@ async function load() {
     painted = s;
     render(j);
     if (hours === 24) try { localStorage.setItem(SNAP, s); localStorage.removeItem('power.snap'); } catch { /* full or blocked */ }
-  } catch (e) {
-    console.warn('power:', e.message);
+  } catch {
+    console.warn('power: the meter did not answer');
     // "the last numbers" only when some are on the page; with none, the charts and tables say so instead of standing blank
     $('error').textContent = last ? 'The power meter is not answering. Showing the last numbers.'
       : 'The power meter is not answering. Nothing to show until it does.';
