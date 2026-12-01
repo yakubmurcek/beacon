@@ -2442,7 +2442,7 @@ def automerge_repos():
 TESTS = re.compile(r'(\.test\.|\.spec\.|(^|/)(tests?|e2e|__tests__)/)', re.I)
 # Added lines that switch a test off or narrow a run: `.skip(`, `.only(`, `xit(`, `xdescribe(`, `.todo(`.
 SILENCED = re.compile(r'^\+.*(\.(skip|skipIf|skipUnless|only|todo|fixme)\(|\bx(it|describe|test)\(|skipTest\(|expectedFailure'
-                      r'|@skip\b|mark\.(skip|xfail))', re.M)
+                      r'|@skip\w*|mark\.(skip|xfail))', re.M)
 BREAKING = re.compile(r'BREAKING[ -]CHANGE')  # the conventional-commit marker, in a title, body or commit
 TITLE = re.compile(r'^(\w+)(\([^)]*\))?(!)?: ')
 
@@ -2527,7 +2527,8 @@ def files_problem(files, rules):
         return f'no readable diff for {blind[0]}'
     # A new module named like the standard library's (`json.py` next to a script) replaces it for that script.
     shadow = [f['filename'] for f in files if f.get('status') in ('added', 'renamed', 'copied')
-              and f['filename'].endswith('.py') and os.path.basename(f['filename'])[:-3] in sys.stdlib_module_names]
+              and f['filename'].endswith('.py') and any(  # a module, or a package folder (`hub/json/__init__.py`)
+                  part.removesuffix('.py') in sys.stdlib_module_names for part in f['filename'].split('/')[1:])]
     if shadow:
         return f'{shadow[0]} shadows a standard library module'
     weak = weakens_tests(files)
@@ -2757,8 +2758,18 @@ def head_problem(pr, rules, env):
     cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{left}...{pr['headRefOid']}"], env) or {}
     since = cmp.get('commits') or []
     ours = cmp.get('status') == 'ahead' and since and all(
-        len(c.get('parents') or []) == 2 and (c.get('committer') or {}).get('login') == 'web-flow' for c in since)
+        len(c.get('parents') or []) == 2 and (c.get('committer') or {}).get('login') == 'web-flow'
+        and on_base(c['parents'][1].get('sha'), rules, env) for c in since)
     return '' if ours else 'pushed to since the agent run left it'
+
+
+def on_base(sha, rules, env):
+    """The merged-in side of an update-branch merge is the base itself (GitHub's API and conflict editor also commit
+    as web-flow, with any branch)."""
+    if not sha:
+        return False
+    got = gh_json(['api', f"repos/{rules['repo']}/compare/{rules.get('base', 'main')}...{sha}"], env) or {}
+    return got.get('status') in ('behind', 'identical')
 
 
 def merge_round(rules, env, path, log, today):

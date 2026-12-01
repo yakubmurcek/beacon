@@ -2601,7 +2601,7 @@ class AutoMergeTest(unittest.TestCase):
 
     def test_a_new_module_that_shadows_the_standard_library_or_client_code_is_held(self):
         rules = self.beacon_rules()
-        for path in ('hub/json.py', 'hub/hmac.py', 'collector/subprocess.py'):
+        for path in ('hub/json.py', 'hub/hmac.py', 'collector/subprocess.py', 'hub/json/__init__.py'):
             got = self.agent.files_problem([self.file(path, 3, 0, status='added', patch='+x = 1')], rules)
             self.assertIn('shadows', got, path)
         new = self.agent.files_problem([self.file('client/settings.py', 3, 0, status='added', patch='+x = 1')], rules)
@@ -2618,7 +2618,7 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(self.agent.files_problem([self.file('hub/labs.py', 0, 1, patch='-    x = 1')], rules), '')
 
     def test_more_ways_to_switch_a_test_off_are_caught(self):
-        for line in ('@skip("later")', '@pytest.mark.skip', '@pytest.mark.xfail'):
+        for line in ('@skip("later")', '@skipIf(True, "x")', '@pytest.mark.skip', '@pytest.mark.xfail'):
             got = self.agent.files_problem([self.file('tests/test_x.py', 2, 0, patch=f'+    {line}')], self.RULES)
             self.assertIn('weakens', got, line)
 
@@ -2659,11 +2659,15 @@ class AutoMergeTest(unittest.TestCase):
         with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
             json.dump({pr['url']: 'h1'}, f)
         self.assertEqual(fresh.head_problem(dict(pr, headRefOid='h1'), self.RULES, {}), '')
-        update = {'parents': [{}, {}], 'committer': {'login': 'web-flow'}}
+        update = {'parents': [{'sha': 'h1'}, {'sha': 'm1'}], 'committer': {'login': 'web-flow'}}
         cmp = {'status': 'ahead', 'commits': [update]}
-        fresh.gh_json = lambda args, env: cmp
+        side = {'status': 'behind'}  # the merged-in parent against main
+        fresh.gh_json = lambda args, env: side if args[1].endswith('main...m1') else cmp
         self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
-        cmp = {'status': 'ahead', 'commits': [update, {'parents': [{}], 'committer': {'login': 'bot'}}]}
+        side = {'status': 'ahead'}  # a web-flow merge of some other branch
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
+        side = {'status': 'identical'}
+        cmp = {'status': 'ahead', 'commits': [update, {'parents': [{'sha': 'h1'}], 'committer': {'login': 'bot'}}]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
         cmp = {'status': 'diverged', 'commits': [update]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
