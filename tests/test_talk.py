@@ -70,11 +70,14 @@ class TalkTest(unittest.TestCase):
             con.execute('UPDATE questions SET created_at = created_at - 3600 WHERE id = ?', (old['id'],))
         self.tasks.create({'title': 'Call the accountant', 'due': self.store.today()})
         self.tasks.create({'title': 'Not yet', 'due': '2999-01-01'})
+        self.tasks.create({'title': 'Old one', 'due': '2020-01-01'})
         m = self.talk.morning('desk')
         self.assertEqual(m['say'], 'Good morning. Overnight your agents finished three tasks: Third and '
                                    'Fix the login and more. Two decisions wait for you; the oldest: Which logo for the shop, '
-                                   'the round…? Due today: Call the accountant.')
-        self.assertEqual((m['done'], m['waiting'], m['due']), (3, 2, 1))
+                                   'the round…? Due today: Call the accountant. One task is overdue.')
+        self.assertEqual((m['done'], m['waiting'], m['due'], m['overdue']), (3, 2, 1, 1))
+        self.assertEqual(talk.short_title('Pricing for the shop: 290 or 390 CZK?'), '290 or 390 CZK?')
+        self.assertEqual(talk.short_title('Call the bank at 10:30'), 'Call the bank at 10:30')
         self.assertLess(len(m['say'].split()), 75)  # tiny-voca reads ~2.5 words a second: under 30 s
 
     def test_a_speaker_brief_reads_outreach_and_asks_nothing(self):

@@ -123,7 +123,11 @@ def join_names(names):
 def short_title(text, words=None):
     """A task title or a question cut to its first words, at a break when one comes early: spoken, not read."""
     words = words or MORNING_TITLE_WORDS
-    head = str(text or '').split(':')[0].split(' (')[0].strip() or str(text or '').strip()
+    text = str(text or '').strip()
+    head, _, tail = text.partition(': ')  # ': ' not ':', so "10:30" stays whole
+    if tail.endswith('?'):
+        head = tail  # "Pricing for the shop: 290 or 390 CZK?": the question is after the colon
+    head = head.split(' (')[0].strip() or text
     cut = head.split()
     return ' '.join(cut[:words]) + ('…' if len(cut) > words else '')
 
@@ -510,16 +514,21 @@ class Talk:
                          f'the oldest: {short_title(oldest["question"]).rstrip("?")}?')
         else:
             parts.append('No decisions wait for you.')
-        due = [t for t in self.tasks.list(due='today', limit=50)] if self.tasks else []
-        due.sort(key=lambda t: (t.get('due') or '', t.get('priority') or 4))
+        today = self.store.today()
+        listed = self.tasks.list(due='today', limit=200) if self.tasks else []  # today's and every overdue one
+        due = sorted((t for t in listed if (t.get('due') or '')[:10] == today),
+                     key=lambda t: (t.get('priority') or 4, t.get('due') or ''))
+        overdue = len(listed) - len(due)
         if due:
             parts.append(f'Due today: {join_names([short_title(t["title"]) for t in due[:3]])}'
                          + (f', and {len(due) - 3} more.' if len(due) > 3 else '.'))
         else:
             parts.append('Nothing is due today.')
+        if overdue:
+            parts.append(f'{say_count(overdue, "task is", "tasks are").capitalize()} overdue.')
         text = ' '.join(parts)
         self.log('morning', 0, device)
-        return {'say': text, 'done': len(done), 'waiting': len(waiting), 'due': len(due)}
+        return {'say': text, 'done': len(done), 'waiting': len(waiting), 'due': len(due), 'overdue': overdue}
 
     # ------------------------------------------------------------ acting
 
