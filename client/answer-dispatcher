@@ -68,6 +68,8 @@ PROJECTS = os.environ.get('DISPATCH_PROJECTS', settings.p('projects'))
 CLAUDE = os.environ.get('DISPATCH_CLAUDE') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude')
 TASK_AGENT = os.environ.get('DISPATCH_TASK_AGENT') or os.path.join(HERE, 'task-agent')
 TELL = os.environ.get('DISPATCH_TELL', 'telegram-alarm')  # tests swap in a stub
+TELL_TIMEOUT = 60  # a phone message: the Telegram send and its retries
+SYSTEMCTL_TIMEOUT = 30  # systemctl / systemd-run answer in well under a second; the tick itself has 5 min
 STATE = os.environ.get('DISPATCH_STATE', '/var/lib/answer-dispatcher')
 BRAKE = os.environ.get('DISPATCH_BRAKE', '/var/lib/claude-usage/brake.json')
 SETTLE = float(os.environ.get('DISPATCH_SETTLE', 60))  # his 5 s undo, and a live asker's next poll
@@ -270,7 +272,10 @@ def tell(text, key=None, every=None):
     cmd = [TELL, '--from', '❓ Decisions']
     if key:
         cmd += ['--key', key, '--every', str(every or 3600)]
-    subprocess.run(cmd + [text[:3500]], check=False)
+    try:
+        subprocess.run(cmd + [text[:3500]], check=False, timeout=TELL_TIMEOUT)
+    except subprocess.TimeoutExpired:  # a stuck phone message never holds up the tick, nor the run that tells him
+        print(f'{TELL}: no answer in {TELL_TIMEOUT}s, message dropped: {text[:200]}', file=sys.stderr)
 
 
 def runs_file():
@@ -293,8 +298,12 @@ def count_run():
 
 def running():
     """Run units still going (AT_ONCE at most)."""
-    r = subprocess.run(['systemctl', 'list-units', '--plain', '--no-legend', '--state=active,activating', UNIT + '*'],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run(['systemctl', 'list-units', '--plain', '--no-legend', '--state=active,activating', UNIT + '*'],
+                           capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT)
+    except subprocess.TimeoutExpired:  # as a failed systemctl: none seen (a run claims its answer, never two)
+        print(f'systemctl list-units: no answer in {SYSTEMCTL_TIMEOUT}s', file=sys.stderr)
+        return []
     return [x.split()[0] for x in r.stdout.splitlines() if x.strip()]
 
 
@@ -323,10 +332,15 @@ PICKED_UP = '🤖 Picked up by the agent'  # task-agent's PICKUP note, written a
 
 def task_agent_scope():
     """The task agent's project:tag pairs: [] when it is off, [EVERY] when it runs unscoped (2026-11-28)."""
-    if subprocess.run(['systemctl', 'is-active', '--quiet', 'task-agent.timer']).returncode != 0:
+    try:
+        if subprocess.run(['systemctl', 'is-active', '--quiet', 'task-agent.timer'],
+                          timeout=SYSTEMCTL_TIMEOUT).returncode != 0:
+            return []
+        env = subprocess.run(['systemctl', 'show', 'task-agent.service', '-p', 'Environment', '--value'],
+                             capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT).stdout
+    except subprocess.TimeoutExpired:  # as a failed systemctl: the task agent counts as off this tick
+        print(f'systemctl (task-agent scope): no answer in {SYSTEMCTL_TIMEOUT}s', file=sys.stderr)
         return []
-    env = subprocess.run(['systemctl', 'show', 'task-agent.service', '-p', 'Environment', '--value'],
-                         capture_output=True, text=True).stdout
     only = next((w.split('=', 1)[1] for w in env.split() if w.startswith('TASK_AGENT_ONLY=')), '')
     pairs = [tuple((x.strip().split(':', 1) + [''])[:2]) for x in only.split(',') if x.strip()]
     return pairs or [EVERY]
@@ -445,7 +459,8 @@ def start_run(q):
     cmd = ['systemd-run', '--no-block', '--collect', '--unit', unit, '-p', f'RuntimeMaxSec={2 * RUN_TIMEOUT + 300}',
            '--setenv=HOME=/root', f"--setenv=PATH={os.environ.get('PATH', '/usr/bin:/bin')}",
            os.path.realpath(__file__), 'run', str(q['id'])]
-    subprocess.run(cmd, check=True, capture_output=True, text=True)
+    # hung: TimeoutExpired fails the tick, as a failed start does (OnFailure alarms)
+    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT)
     return unit
 
 
@@ -681,7 +696,7 @@ def live_agent(q, task, cwd):
     name = (task or {}).get('title') or f"Answer: {q.get('question') or ''}"
     try:
         sid = agent.start(task=(task or {}).get('id'), brief=brief, cwd=cwd, name=name)
-    except (SystemExit, subprocess.CalledProcessError, OSError) as e:
+    except (SystemExit, subprocess.SubprocessError, OSError) as e:  # a failed or hung start
         print(f"?{q['id']}: no live agent ({e}), a hidden run instead")
         return False
     if task:
@@ -841,7 +856,7 @@ def reopen(q, task):
         return False  # too big, gone, or the chat is open elsewhere: the old path, never a second copy
     try:
         agent.start(task=(task or {}).get('id') or meta.get('task'), resume=sid, cwd=cwd, name=meta.get('name'))
-    except (SystemExit, subprocess.CalledProcessError, OSError) as e:
+    except (SystemExit, subprocess.SubprocessError, OSError) as e:  # a failed or hung start
         print(f"?{q['id']}: its agent didn't reopen ({e}), the old way instead")
         return False
     print(f"?{q['id']}: reopened its Beacon agent {sid[:8]} live")
