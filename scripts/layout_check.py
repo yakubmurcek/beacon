@@ -82,7 +82,7 @@ def stubs(tmp: str) -> str:
     os.makedirs(folder)
     log = os.path.join(tmp, STUB_LOG)
     for name in STUBS:
-        tailnet = f'cat "{os.path.join(tmp, TAILNET)}" 2>/dev/null || echo "{{}}"; exit 0'
+        tailnet = f'[ "$1" = status ] && cat "{os.path.join(tmp, TAILNET)}" 2>/dev/null || echo "{{}}"; exit 0'
         answer = tailnet if name == 'tailscale' else 'exit 255' if name == 'ssh' else 'exit 1'
         path = os.path.join(folder, name)
         with open(path, 'w') as f:

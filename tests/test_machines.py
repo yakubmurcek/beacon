@@ -450,6 +450,29 @@ class Disks(unittest.TestCase):
                          [('Main disk', 72, 'ok'), ('Disk data', 80, 'warn')])
         self.assertEqual(disks[1]['size'], free + (3 + 31 + 198 + 1302) * GB - 12345)  # each dataset's used space, the free once
 
+    def test_the_collector_names_a_datasets_pool(self):
+        """collector/host.py disks(): a ZFS dataset (and a snapshot) names its pool, so the hub groups by it; any
+        other disk names none."""
+        mounts = ('/dev/nvme0n1p2 / ext4 rw 0 0\n'
+                  'tank /srv/data zfs rw 0 0\n'
+                  'tank/data/models /srv/data/models zfs rw 0 0\n'
+                  'tank/data@snap /srv/data/.zfs/snapshot/snap zfs ro 0 0\n'
+                  'rpool/ROOT/ubuntu /mnt/root zfs rw 0 0\n')
+        usage = __import__('collections').namedtuple('usage', 'total used free')
+        old = host.WIN, host.MAC, host.shutil.disk_usage
+        host.WIN = host.MAC = False
+        host.shutil.disk_usage = lambda mnt: usage(100 * GB, 40 * GB, 60 * GB)
+        host.open = lambda path, *a, **k: __import__('io').StringIO(mounts)  # /proc/mounts, as the module opens it
+        try:
+            rows = host.disks()
+        finally:
+            host.WIN, host.MAC, host.shutil.disk_usage = old
+            del host.open
+        self.assertEqual([(d['mount'], d.get('pool')) for d in rows],
+                         [('/', None), ('/srv/data', 'tank'), ('/srv/data/models', 'tank'),
+                          ('/srv/data/.zfs/snapshot/snap', 'tank'), ('/mnt/root', 'rpool')])
+        self.assertNotIn('pool', rows[0])
+
     def test_two_full_disks_stay_two(self):
         """Two nearly full drives free about the same few MB: each keeps its own meter, its own size (a free-space
         match within 64 MB merged them into one made-up disk)."""
