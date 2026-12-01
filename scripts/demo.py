@@ -29,6 +29,7 @@ import time
 import urllib.request
 import uuid
 
+
 class Dice:
     """Made-up numbers that come out the same on every run (a seeded hash, not a random generator)."""
 
