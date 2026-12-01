@@ -40,8 +40,9 @@ class Totals(unittest.TestCase):
                   {'kind': 'prompt', 'agent': 'Codex', 'ts': NOW, 'text': 'secret prompt'}]
         t = bf.add_calls({}, events, pricing, TODAY)
         tokens, spend, agents = bf.summed(t)
-        self.assertEqual(tokens, 1_000_000 + 1100 + 10)
-        self.assertEqual(agents, {'Claude Code': 1_000_000, 'Codex': 1100, 'OpenCode': 10})
+        # the hub's sum: Codex's reasoning is already inside its output, never added again
+        self.assertEqual(tokens, 1_000_000 + 1000 + 10)
+        self.assertEqual(agents, {'Claude Code': 1_000_000, 'Codex': 1000, 'OpenCode': 10})
         self.assertAlmostEqual(spend, 5.0 + 0.5)   # Codex has no public price: tokens yes, $ no
         self.assertEqual(bf.summed(bf.add_calls(t, [], pricing, '2999-01-01'))[0], 0)
 
@@ -75,7 +76,7 @@ class Limits(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             day = Path(d) / '2026' / '12' / '01'
             day.mkdir(parents=True)
-            ts = datetime.datetime.fromtimestamp(NOW, datetime.UTC).isoformat().replace('+00:00', 'Z')
+            ts = datetime.datetime.fromtimestamp(NOW, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
             old = {'timestamp': ts, 'type': 'event_msg', 'payload': {'type': 'token_count', 'rate_limits': {
                 'primary': {'used_percent': 12.0, 'window_minutes': 300, 'resets_in_seconds': 3600},
                 'secondary': {'used_percent': 55.5, 'window_minutes': 10080, 'resets_at': NOW + 86400}}}}
@@ -135,7 +136,9 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((line['padding'], line['refreshInterval']), (1, 60))
         auth, sent = Sink.got[0]
         self.assertEqual(auth, 'Bearer tok')
-        self.assertEqual(set(sent), {'v', 'day', 'tokens_today', 'spend_today', 'open', 'working', 'agents', 'limits'})
+        self.assertEqual(set(sent), {'v', 'day', 'tokens_today', 'spend_today', 'open', 'working', 'agents', 'limits',
+                                     'machine'})
+        self.assertRegex(sent['machine'], r'^[0-9a-f]{12}$')   # random per install, never the host name
         self.assertEqual(Path(self.env['BEACON_FRIEND_HOME'], 'config.json').stat().st_mode & 0o077, 0)
 
         # Claude Code runs the status line: the old one still prints, its limits are kept for the next report
@@ -231,6 +234,21 @@ class Schedule(unittest.TestCase):
             bf.unschedule()
             self.assertNotIn('beacon-friend', self.crontab)
             self.assertIn('MAILTO=x', self.crontab)
+
+
+class Imports(unittest.TestCase):
+    @unittest.skipUnless(hasattr(sys, 'stdlib_module_names'), 'Python 3.10+ lists the standard library')
+    def test_repo_modules_never_shadow_the_standard_library(self):
+        # the reporter puts hub/ and collector/ first on sys.path on a friend's machine
+        names = {f[:-3] for d in ('hub', 'collector') for f in os.listdir(os.path.join(ROOT, d)) if f.endswith('.py')}
+        self.assertEqual(names & set(sys.stdlib_module_names), set())
+
+    def test_the_reporter_and_what_it_imports_parse_on_python_3_9(self):
+        import ast
+        for path in [SCRIPT, *(os.path.join(ROOT, d, m + '.py') for d, m in
+                               (('collector', 'collect'), ('collector', 'live'), ('hub', 'pricing')))]:
+            with open(path, encoding='utf-8') as f:
+                ast.parse(f.read(), path, feature_version=(3, 9))
 
 
 class Shell(unittest.TestCase):
