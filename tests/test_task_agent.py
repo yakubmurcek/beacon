@@ -2414,6 +2414,8 @@ class AutoMergeTest(unittest.TestCase):
                 'DELETE FROM notes', 'ALTER TABLE t ADD c']
         for line in held:
             self.assertIn('it adds', self.agent.files_problem([self.file('hub/x.py', patch=f'+{line}')], rules), line)
+        test_cleanup = self.file('tests/test_x.py', patch='+        self.addCleanup(shutil.rmtree, d, True)')
+        self.assertEqual(self.agent.files_problem([test_cleanup], rules), '')  # a test's temp folder is no data
         for line in ['keep = [x for x in xs]', 'updated = row["updated_at"]', '# delete the old line']:
             self.assertEqual(self.agent.files_problem([self.file('hub/x.py', patch=f'+{line}')], rules), '', line)
 

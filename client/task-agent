@@ -2495,10 +2495,13 @@ def files_problem(files, rules):
     weak = weakens_tests(files)
     if weak:
         return f'it weakens {weak[0]}'
-    # Added lines that keep it his whatever the file (`deny_patch`): a schema change, a data delete, a secret.
+    # Added lines that keep it his (`deny_patch`): a schema change, a data delete, a key. Not in tests, which never
+    # run against live data (a temp folder's rmtree, a fake token); a test that weakens a check is caught above.
     for pat in rules.get('deny_patch', []):
         rx = re.compile(pat, re.I)
         for f in files:
+            if TESTS.search(f['filename']):
+                continue
             hit = next((x for x in (f.get('patch') or '').splitlines() if x.startswith('+') and rx.search(x)), None)
             if hit:
                 return f"it adds {hit[1:].strip()[:60]!r} in {f['filename']}"
