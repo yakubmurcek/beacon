@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# pyright: strict
 """beacon-friend: put a friend's AI agents on a Beacon TV wall, counts only, every minute.
 
 It runs Beacon's own collector (collector/collect.py and live.py: Claude Code, Codex, OpenCode,
@@ -129,8 +130,8 @@ def add_calls(totals: JSON, events: List[JSON], pricing: Any, day: str) -> JSON:
 
 def live_counts(live: Any) -> Tuple[int, int]:
     """(open, working) right now: sessions not done, and those mid-turn (+ their running helpers)."""
-    snap = live.snapshot()
-    sessions = snap.get('sessions', []) if isinstance(snap, dict) else []
+    snap: Any = live.snapshot()
+    sessions = cast(List[JSON], cast(JSON, snap).get('sessions', []) if isinstance(snap, dict) else [])
     helpers = sum(s.get('helpers') or 0 for s in sessions)
     open_ = sum(1 for s in sessions if s.get('state') != 'done') + helpers
     working = sum(1 for s in sessions if s.get('state') == 'working') + helpers
@@ -151,7 +152,7 @@ def claude_limits(now: float) -> Optional[JSON]:
     got = load(CLAUDE_LIMITS)
     if not got or now - (num(got.get('at')) or 0) > 6 * 3600:
         return None
-    out = {}
+    out: JSON = {}
     for key in ('five_hour', 'seven_day'):
         w = cast(JSON, got.get(key) or {})
         out[key] = window(w.get('used_percentage'), w.get('resets_at'), now)
@@ -187,10 +188,13 @@ def codex_limits(now: float, root: Optional[Path] = None) -> Optional[JSON]:
             if '"rate_limits"' not in line:
                 continue
             try:
-                o = json.loads(line)
+                parsed: Any = json.loads(line)
             except ValueError:
                 continue
-            p = cast(JSON, o.get('payload') or {}) if isinstance(o, dict) else {}
+            if not isinstance(parsed, dict):
+                continue
+            o = cast(JSON, parsed)
+            p = cast(JSON, o.get('payload') or {})
             limits = p.get('rate_limits')
             if not isinstance(limits, dict):
                 continue
@@ -221,7 +225,8 @@ def report(write: bool) -> JSON:
     day = datetime.date.today().isoformat()
     totals = add_calls(load(TOTALS), events, pricing, day)
     if write:  # count each log line once: offsets and totals move together
-        for k, v in state.pending.items():
+        pending = cast(JSON, state.pending)
+        for k, v in pending.items():
             state.set(k, v)
         state.save()
         save(TOTALS, totals)
@@ -285,10 +290,10 @@ def statusline() -> None:
         except (OSError, subprocess.SubprocessError):
             pass
     try:
-        blob = json.loads(raw.decode('utf-8', 'replace') or '{}')
+        blob: Any = json.loads(raw.decode('utf-8', 'replace') or '{}')
     except ValueError:
         return
-    limits = blob.get('rate_limits') if isinstance(blob, dict) else None
+    limits = cast(JSON, blob).get('rate_limits') if isinstance(blob, dict) else None
     if isinstance(limits, dict):
         keep = {k: v for k, v in cast(JSON, limits).items() if k in ('five_hour', 'seven_day')}
         with contextlib.suppress(OSError):
