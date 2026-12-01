@@ -89,8 +89,9 @@ class PlaytestsTest(unittest.TestCase):
 
     def test_pace_and_danger(self):
         p, _ = self.make()
-        pace = need(p.breakdown('pace', 'min'))
-        self.assertEqual([x['label'] for x in pace['items']], ['0 Recover And Gather', '1 Crush Iron'])
+        pace = need(p.pace())
+        self.assertEqual([x['label'] for x in pace['items']],
+                         ['0 Recover And Gather · 3 runs', '1 Crush Iron · 2 runs'])
         self.assertEqual(pace['unit'], 'min')
         o = need(p.overview())
         self.assertEqual((o['runs_into_radiation'], o['runs_with_suit_alarm']), (2, 1))

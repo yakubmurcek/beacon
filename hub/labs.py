@@ -339,7 +339,7 @@ class Labs:
                            lambda s, d: s.playtests.breakdown('stops', 'runs')),
         'playtest_pace': ('median minutes players spend on each goal, in goal order (from reaching it to reaching the '
                           'next, or quitting). A goal far slower than the rest is where the game drags. ' + PLAYER_TEXT,
-                          lambda s, d: s.playtests.breakdown('pace', 'min')),
+                          lambda s, d: s.playtests.pace()),
         'playtest_stuck': ('where players stand still: count of 15-second stretches without moving, per goal. Many at '
                            'one goal = players are lost or confused there. ' + PLAYER_TEXT,
                            lambda s, d: s.playtests.breakdown('stuck', 'stretches')),
