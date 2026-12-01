@@ -196,6 +196,15 @@ of quiet hangs up. His answer goes through Labs, so it is drawn as cards and rea
   plays the brief through `/api/talk/brief` and `/api/talk/say` one sentence at a time (device `siri` in
   `talk_usage`). No token: the hub knows the owner's phone by its tailnet login. Send short lines only: one long
   text keeps the single-GPU voice busy past the hub's timeout, and the next lines miss too.
+- Czech: `X-Talk-Lang: cs` on `POST /api/talk/hear` transcribes Czech (`auto` lets the service detect it); no
+  header is the old English call. Every failed talk call answers JSON with `say`: one plain sentence in the same
+  language a speaker box reads out (the speech service refused the login, is down, the day's minutes are used up).
+- Desk intents (`hub/voicedesk.py`, task 2207): `POST /api/talk/intent` `{text, lang, expect: card|confirm|command,
+  options, sessions: [{id, name}]}` turns a held-button turn into one intent with its read-back line, no model call:
+  a card answer ("ano", "teď ne", "dvojka", own words), a confirm (only a clear yes), steering ("řekni <session>:
+  <message>", matched to the names given), dictation ("nový úkol: …" / "poznámka: …"), the evening handoff and the
+  playtest narrator. It sends nothing; each intent names the desk switch it needs and whether it is on (all off
+  until the hub has the desk switches of task 2205: `Handler.desk.enabled(key)`, picked up by itself).
 
 ### The desk button (`hub/desk.py`, task 2205)
 

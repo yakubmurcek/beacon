@@ -129,6 +129,18 @@ class TalkTest(unittest.TestCase):
         self.assertIn(b'filename="turn.webm"', req.data)
         self.assertAlmostEqual(self.talk.minutes_today(), 0.1)
 
+    def test_hear_in_czech_or_detected_and_english_stays_the_old_call(self):
+        self.talk.hear(b'clip', 'audio/wav', 2)
+        self.assertIn(b'name="language"\r\n\r\nen\r\n', self.http.reqs[-1].data)
+        self.assertIn(b'Beacon, brief me.', self.http.reqs[-1].data)
+        self.talk.hear(b'clip', 'audio/wav', 2, lang='cs')
+        self.assertIn(b'name="language"\r\n\r\ncs\r\n', self.http.reqs[-1].data)
+        self.assertIn('Teď ne'.encode(), self.http.reqs[-1].data)
+        self.talk.hear(b'clip', 'audio/wav', 2, lang='auto')
+        self.assertNotIn(b'name="language"', self.http.reqs[-1].data)
+        with self.assertRaises(ValueError):
+            self.talk.hear(b'clip', 'audio/wav', 2, lang='de')
+
     def test_say_caches_a_line_and_the_cap_stops_new_ones(self):
         audio, ctype = self.talk.say('One sec.')
         self.assertEqual((audio, ctype), (b'ID3fake-mp3', 'audio/mpeg'))
