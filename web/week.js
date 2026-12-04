@@ -18,7 +18,7 @@ let shown = '';
 // ------------------------------------------------------------------ helpers
 
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
-const icon = (m) => (window.BEACON.machine_icons || {})[m] || '🖥️';
+const icon = (m) => window.BEACON.machine_icons?.[m] || '🖥️';
 const proj = (p) => pname(p) || 'No project';
 const hue = (p) => `--ph:${projectHue(p)}`;
 const taskLink = (id) => (id ? `/tasks#/task/${id}` : null);
