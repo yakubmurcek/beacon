@@ -439,9 +439,29 @@ TikTok views and Roblox visits from rival-watch, Roblox buyers = payer rate x da
 A source that failed shows "not read", one that runs late (Apple, Roblox) says the last day it covers, never a 0.
 The bank is the one hand-fed source (CSV drops at /budget/import), so it says how old it is. `GET /api/outcomes`.
 
+## Week: http://beacon/week
+
+One page for the week on every machine and project: what got done, what is still open and what waits on the owner.
+It is built from the sessions themselves, not only from tasks, because work an agent never filed a task for is still
+work. [hub/week.py](hub/week.py), `GET /api/week?back=0|1` (the last 7 days, or the 7 before; his login or the token
+only, since it shows what agents wrote back). No model call.
+
+- **Sessions**: the ai-corpus SQLite on the hub's box, read-only (settings `week.corpus_db`, else `corpus.db` in
+  `paths.corpus`; `CORPUS_DB` overrides). A session he drove has 2+ messages in the week and does not open with an
+  automation marker (settings `week.automation_markers`); the rest count as agent runs. Its last reply's first line
+  (✅ done / ⚠️ not yet / ❓ needs you, the Stop hook's outcome line) is its state and its sentence. No corpus: the page
+  says so and still shows tasks and numbers.
+- **Projects**: a session's task's project, else the store's project for that session (the collectors' folder
+  mapping), else the collector's `project_of(cwd)`.
+- **Tasks**: closed in the week, open, waiting on him (a blocking question), due within a week after it; joined to
+  sessions through `task_sessions`. The footer shows what tasks miss: sessions per machine with no task, and tasks
+  that still say doing after their session finished.
+- **Numbers**: agent hours and work value per day (the usage store; work value is API list price, never "spent"),
+  new users and money (AI Rank, about 2 days late, so each says the day it counts through), machines now.
+
 ## Navigation: five main tabs, one group row
 
-Team (Results, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge) · System
+Team (Results, Week, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge) · System
 (Usage, AI jobs, Machines, Power, Labs). Every page sits in exactly one group; a page shows the main tabs, its group's
 row (`nav.sys`) and its own views, never more (2026-11-22: the earlier fold put Home under System and Outreach under
 Home, four rows deep). `scripts/nav.py` holds the only copy and writes it into `web/*.html` and the budget and
