@@ -1132,6 +1132,8 @@ def label_one(url, slug, n, claimed, env, tid=None):
         # merely names it would bless whatever a session pushed to it since.
         if had and not (isinstance(before, dict) and tid is not None and before.get('task') == tid):
             return
+        if had and not only_since(slug, before.get('head'), (pr.get('head') or {}).get('sha'), claimed, env):
+            return  # someone pushed to it between the runs: the rework does not bless that push
         if not had:
             r = subprocess.run([GH, 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f',
                                 f'labels[]={AGENT_LABEL}'], env=env, capture_output=True, text=True, timeout=60,
@@ -1142,6 +1144,18 @@ def label_one(url, slug, n, claimed, env, tid=None):
         f.seek(0)
         f.truncate()
         json.dump(heads, f)
+
+
+def only_since(slug, old, new, claimed, env):
+    """Whether every commit from `old` to `new` was made after this run claimed its task (its own rework pushes)."""
+    if not old or not new:
+        return False
+    if old == new:
+        return True
+    cmp = gh_json(['api', f'repos/{slug}/compare/{old}...{new}'], env) or {}
+    stamps = [((c.get('commit') or {}).get('committer') or {}).get('date') for c in cmp.get('commits') or []]
+    return cmp.get('status') == 'ahead' and bool(stamps) and all(
+        s and datetime.datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp() >= claimed for s in stamps)
 
 
 def check_the_fix(task, conf, claimed, base, run):

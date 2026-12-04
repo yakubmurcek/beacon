@@ -51,8 +51,8 @@
     "biome",
     "jscpd",
     "knip",
-    "(^|/)\\.?eslint(rc|\\.config)",
-    "(^|/)vitest\\.(config|workspace)",
+    "(^|/)\\.?eslint(rc|ignore|\\.config)",
+    "(^|/)vitest\\.(config|workspace|setup)",
     "(^|/)\\.coveragerc$",
     "^uv\\.toml$",
     "^\\.npmrc$",
@@ -102,8 +102,9 @@
     "Authorization",
     "\\bBearer\\b",
     "compare_digest",
-    "(?-i:\\b[A-Z0-9_]*(_TOKEN|_API_KEY|_PRIVATE_KEY|_PASSWORD|_SECRET)\\b)",
-    "(?-i:\\bMCP_KEY\\b)"
+    "(?-i:\\b[A-Z0-9_]*(TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY|_KEY)[A-Z0-9_]*\\b)",
+    "(?-i:\\bMCP_KEY\\b)",
+    "@ts-(ignore|nocheck|expect-error)|eslint-disable|#\\s*noqa|type:\\s*ignore|pyright:\\s*(ignore|basic|standard)|biome-ignore"
   ],
   "deny_removed": [
     "compare_digest",
@@ -112,6 +113,7 @@
     "_TOKEN\\b",
     "secrets\\s+(get|set)",
     "\\bvault\\(",
-    "\\bwhois\\b"
+    "\\bwhois\\b",
+    "pyright:\\s*strict"
   ]
 }
