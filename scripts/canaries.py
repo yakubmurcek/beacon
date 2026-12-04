@@ -85,7 +85,11 @@ def try_one(canary: Canary) -> dict[str, Any]:
     started = time.time()
     try:
         git("worktree", "add", "-q", "--detach", str(tree), "HEAD")
-        plant(tree, canary)
+        try:
+            plant(tree, canary)
+        except (ValueError, OSError, KeyError) as e:  # what it breaks moved: this canary is missed, the rest run
+            return {"name": canary["name"], "check": canary["check"], "caught": False, "result": "could not plant",
+                    "seconds": round(time.time() - started), "tail": str(e)}
         git("add", "-A", ".", cwd=tree)
         git("-c", "user.name=canary", "-c", "user.email=canary@example.invalid",
             "commit", "-q", "--no-verify", "-m", f"canary: {canary['name']}", cwd=tree)
@@ -93,7 +97,7 @@ def try_one(canary: Canary) -> dict[str, Any]:
             if (ROOT / name).exists():
                 (tree / name).symlink_to(ROOT / name)
         proc = subprocess.run(command(canary), cwd=tree, capture_output=True, text=True, check=False,
-                              env={**os.environ, "CHECK_BASE": "HEAD~1"})
+                              env={**os.environ, "CHECK_BASE": "HEAD~1", "CANARY_PLANTED": canary["name"]})
         out = proc.stdout + proc.stderr
         caught = proc.returncode != 0 and canary["expect"] in out
         why = "caught" if caught else ("stayed green" if proc.returncode == 0 else "red, but not for this")
