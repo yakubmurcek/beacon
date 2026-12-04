@@ -66,7 +66,7 @@ function headline(x) {
 
 function periodSwitch() {
   const b = (n, label) => h('button', { type: 'button', class: back === n ? 'on' : null, 'aria-pressed': String(back === n),
-    onclick: () => { if (back !== n) { back = n; data = snap.get('week' + n); shown = ''; render(); load(); } } }, label);
+    onclick: () => { if (back !== n) { back = n; data = snap.get('week' + n); shown = ''; render(); void load(); } } }, label);
   return h('div', { class: 'wk-period', role: 'group', 'aria-label': 'Which week' }, b(0, 'This week'), b(1, 'The week before'));
 }
 
@@ -297,5 +297,5 @@ async function load() {
 }
 
 render();
-load();
-setInterval(() => { if (!document.hidden) load(); }, 60000);
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, 60000);
