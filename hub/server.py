@@ -25,13 +25,16 @@ import sys
 import threading
 import unicodedata
 import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
+import voicedesk
 from aijobs import AIJobs
 from beacon_mcp import BeaconMCP
 from buildlog import BuildLog
 from cardrules import CardRules
+from desk import Desk
 from endings import Endings
 from feedback import Feedback
 from knowledge import Knowledge
@@ -39,6 +42,7 @@ from labs import Labs
 from logins import Logins
 from machines import Machines
 from machines import telegram as machines_telegram
+from moves import Moves
 from names import Names
 from narrate import Narrator
 from outcomes import Outcomes
@@ -47,6 +51,7 @@ from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
+from routes import ROUTES
 from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
 from settings import browser as browser_settings
@@ -55,10 +60,11 @@ from steamhits import SteamHits
 from store import Store, parse_filter
 from studio import Studio
 from swr import SWR
-from talk import CapReached, Talk, VoiceError
+from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
 from whois import Whois, peer_address
+from xfeed import XFeed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, 'web')
@@ -177,7 +183,9 @@ class Handler(BaseHTTPRequestHandler):
     machines = None
     names = None
     steamhits: 'SteamHits | None' = None
+    xfeed: 'XFeed | None' = None
     logins: Logins  # set in main(); a test server without it answers its routes 404
+    moves: Moves  # set in main(), like logins
     knowledge = None
     rules = None
     endings = None
@@ -270,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
         """The power meter takes 0.5 s: its last answer at once, a fresh one behind it."""
         path = '/api/data' + ('?' + query if query else '')
         try:
-            return self.send_json(200, CACHE.get(('power', path), lambda: apps.fetch_json(apps.POWER_URL, path), fresh=20, stale=60))
+            return self.send_json(200, CACHE.get(('power', path), lambda: apps.fetch_json(apps.url('power'), path), fresh=20, stale=60))
         except apps.NET_ERRORS:
             return self.send_json(502, {'error': 'the power meter is not answering'})
 
@@ -310,6 +318,19 @@ class Handler(BaseHTTPRequestHandler):
     def get_session(self, path, q):
         s = self.store.session(q.get('machine'), q['session'])
         return self.send_json(200 if s else 404, s or {'error': 'not found'})
+
+    def get_talk_mirror(self, path, q):
+        """A speaker box's talk, live for an open Labs page (long poll, his login or the token only)."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        mirror = getattr(self, 'mirror', None)
+        if not mirror:
+            return self.send_json(200, {'seq': 0, 'events': []})
+        try:
+            after = int(q.get('after', '-1'))
+        except ValueError:
+            after = -1
+        return self.send_json(200, mirror.since(after))
 
     def get_labs_views(self, path, q):
         """Labs: his saved answers (his own questions: owner only, like Knowledge)."""
@@ -449,13 +470,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Accel-Buffering', 'no')
         self.end_headers()
         self.close_connection = True
+        # a speaker box asks out loud: an open Labs page shows the same answer live, without speaking it
+        mirror = getattr(self, 'mirror', None) if self.headers.get('X-Talk-Mirror') == '1' else None
+        turn = uuid.uuid4().hex[:12]
+        if mirror:
+            mirror.push({'type': 'asked', 'turn': turn, 'q': str(body.get('q') or '')[:500],
+                         'device': (self.headers.get('X-Talk-Device') or '')[:20]})
         try:
             for ev in labs.ask(str(body.get('q') or ''), body.get('history') if isinstance(body.get('history'), list) else None,
                                str(body['key']) if body.get('key') else None):
+                if mirror:
+                    mirror.push({'type': 'event', 'turn': turn, 'event': ev})
                 self.wfile.write((json.dumps(ev, ensure_ascii=False, separators=(',', ':')) + '\n').encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass  # he asked something else, or left
+        finally:
+            if mirror:
+                mirror.push({'type': 'end', 'turn': turn})
 
     def talk_writer(self, path):
         """His login or the token, or None once refused. Another site's page must not answer his decisions or spend
@@ -480,6 +512,7 @@ class Handler(BaseHTTPRequestHandler):
         if raw is None:
             return None
         device = (self.headers.get('X-Talk-Device') or '')[:20]
+        lang = voicedesk.lang_of(self.headers.get('X-Talk-Lang'))
         try:
             if path == '/api/talk/hear':  # the body is the recorded turn itself
                 return self.talk_hear(talk, raw, device)
@@ -490,18 +523,20 @@ class Handler(BaseHTTPRequestHandler):
             if not action:
                 return self.send_json(404, {'error': 'not found'})
             return action(self, talk, body, device)
+        # 'say': one plain sentence a speaker box can read out instead of going quiet (task 2207)
         except CapReached as e:
-            return self.send_json(429, {'error': str(e)})
+            return self.send_json(429, {'error': str(e), 'say': voicedesk.plain_failure(e, lang)})
         except VoiceError as e:
-            return self.send_json(502, {'error': f'voice: {e}'})
+            return self.send_json(502, {'error': f'voice: {e}', 'say': voicedesk.plain_failure(e, lang)})
         except ValueError as e:
-            return self.send_json(400, {'error': f'bad request: {e}'})
+            return self.send_json(400, {'error': f'bad request: {e}', 'say': voicedesk.plain_failure(e, lang)})
 
     def talk_hear(self, talk, raw, device):
         secs = self.headers.get('X-Talk-Seconds') or '0'
         kind = 'wake' if self.headers.get('X-Talk-Kind') == 'wake' else 'hear'
+        lang = voicedesk.hear_lang(self.headers.get('X-Talk-Lang'))  # cs / auto: Czech heard (task 2207)
         text = talk.hear(raw, self.headers.get('Content-Type') or 'audio/webm',
-                         float(secs) if secs.replace('.', '', 1).isdigit() else 0, kind, device)
+                         float(secs) if secs.replace('.', '', 1).isdigit() else 0, kind, device, lang)
         return self.send_json(200, {'text': text})
 
     def talk_say(self, talk, body, device):
@@ -542,7 +577,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_task_list(self, path, q):
         rows = self.tasks.list(q.get('status') or 'open', q.get('project'), q.get('q'), q.get('due'),
                                q.get('stale') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
-        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows})
+        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows,
+                                    'agent_pickup': self.tasks.last_pickup()})
 
     def get_task_auth(self, path, q):
         """The vault's probe for TASKS_TOKEN, and a CLI self-check."""
@@ -658,6 +694,17 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_json(limit) if who else None
         return (who, body) if body is not None else (None, None)
 
+    def signed_author(self, who, body):
+        """The name a write is signed with, or None once the 403 is sent. Only his own device signs as him: a note
+        or task under his name answers that task's open cards and counts as his OK, so an agent's token never
+        may (the Telegram bridge that once did is gone; task 1963, 2026-11-24)."""
+        author = (str(body.get('author') or '').strip() or (OWNER_ID if who == 'owner' else 'agent'))[:80]
+        claimed = (author, str(body.get('asked_by') or '').strip())  # a card's asker is a signature too
+        if who != 'owner' and OWNER_ID.casefold() in (n.casefold() for n in claimed):
+            self.send_json(403, {'error': 'forbidden: only his own device signs as him'})
+            return None
+        return author
+
     def post_outreach_move(self, path):
         """A tap on a lead's next move (Write the draft, Drop it…): the hub files the task for the agent."""
         who, body = self.writer_body()
@@ -696,11 +743,37 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def get_moves(self, path, q):
+        """A page's next moves (hub/moves.py): his own login or an agent's token, like his saved Labs answers."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        try:
+            return self.send_json(200, self.moves.view(q.get('page') or ''))
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+
+    def post_moves(self, path):
+        """A tap on a page's next move: the hub files the task for the agent, from the move it offers now."""
+        who, body = self.writer_body()
+        if not who or body is None:
+            return
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he hands a move to the agent'})
+        try:
+            t = self.moves.hand(str(body.get('page') or ''), str(body.get('move') or ''), body.get('note') or '', OWNER_ID)
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        return self.send_json(201, {'task': t['id'], 'title': t['title']})
+
     def post_tasks(self, path):
         who, body = self.writer_body()
         if not who:
             return
-        author = str(body.get('author') or (OWNER_ID if who == 'owner' else 'agent'))[:80]
+        author = self.signed_author(who, body)
+        if author is None:
+            return
         m = TASK_PATH.match(path)
         if path != '/api/tasks' and not m:
             return self.send_json(404, {'error': 'not found'})
@@ -829,13 +902,26 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_xfeed(self, path):
+        who, body = self.writer_body()
+        if not who:
+            return
+        try:
+            if self.xfeed is None:
+                return self.send_json(404, {'error': 'the X feed is not set up here'})
+            return self.send_json(200, self.xfeed.save(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
     def post_questions(self, path):
         who, body = self.writer_body(QUESTION_BODY_MAX)
         if not who:
             return
         try:
             if path == '/api/questions':
-                author = str(body.get('author') or (OWNER_ID if who == 'owner' else 'agent'))[:80]
+                author = self.signed_author(who, body)
+                if author is None:
+                    return None
                 return self.send_json(201, self.questions.create(body, author, hands=who == 'owner'))
             m = QUESTION_PATH.match(path)
             if not m or not m.group(2):
@@ -1058,6 +1144,23 @@ def _view(service, method):
     return lambda h, path, q: h.send_json(200, getattr(getattr(h, service), method)())
 
 
+def post_desk(h, path):
+    """The desk (hub/desk.py): his switch flips from the page, and answers from the box, which writes with the
+    agents' token. Both are logged under their own channel; a desk answer is never his approval at the gate."""
+    who, body = h.writer_body(16 * 1024)
+    if not who:
+        return None
+    try:
+        if path == '/api/desk/features':
+            return h.send_json(200, h.desk.flip(str(body.get('key') or ''), body.get('on')))
+        if path == '/api/desk/answer':
+            got = h.desk.answer(body.get('id'), body.get('answer'))
+            return h.send_json(200, {'ok': True, 'question': got}) if got else h.send_json(404, {'error': 'not found'})
+    except ValueError as e:
+        return h.send_json(400, {'error': f'bad request: {e}'})
+    return h.send_json(404, {'error': 'not found'})
+
+
 # Knowledge's views by the last part of the path: each reads one source (a missing key is a 400, a source that is
 # down a 503). The lookups of one item answer 404 when it isn't there.
 KNOWLEDGE_VIEWS = {
@@ -1084,20 +1187,25 @@ GET_ROUTES = {
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
         200, {'endings': h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))})),
+    # the desk's switches, its answers per day, and what waits on his hands (task 2205)
+    '/api/desk': ('desk', _view('desk', 'view')),
+    '/api/desk/queue': ('desk', lambda h, path, q: h.send_json(200, {'items': h.desk.queue()})),
     '/api/endings/missed': ('endings', lambda h, path, q: h.send_json(
         200, {'missed': h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))})),
     # 0.2 s to build: served from the last build, rebuilt behind it
     '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
-    '/api/machines': ('machines', _view('machines', 'view')),
+    '/api/machines': ('machines', _view('machines', 'api')),
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
+    '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
     '/api/outreach': ('outreach', _view('outreach', 'view')),  # every lead and research report
+    '/api/moves': ('moves', Handler.get_moves),  # a page's next moves, one tap from the agent (task 1960)
     '/outreach/doc': ('outreach', lambda h, path, q: h.send_doc(q.get('p', ''))),  # one research file, read-only
     '/outreach/logo': (None, Handler.get_outreach_logo),
     '/api/day': (None, Handler.get_day),
@@ -1107,6 +1215,7 @@ GET_ROUTES = {
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
     '/api/labs/views': (None, Handler.get_labs_views),
+    '/api/talk/mirror': (None, Handler.get_talk_mirror),  # a speaker box's talk, live on an open Labs page
     '/api/rules': (None, Handler.get_rules),
     '/api/gate/approval': (None, Handler.get_gate_approval),
     '/api/gate/log': (None, Handler.get_gate_log),
@@ -1158,11 +1267,19 @@ QUESTION_ACTIONS = {
     'applied': lambda qs, qid, body, who: qs.applied(qid),
 }
 
+def desk_switch(h, talk):
+    """Is a desk feature on: the desk's switches (hub/desk.py, task 2205) once the hub has them, else Talk.feature_on."""
+    desk = getattr(h, 'desk', None)
+    return getattr(desk, 'enabled', None) or getattr(talk, 'feature_on', None)
+
+
 # Labs talk's JSON actions (hearing a recorded turn is the one raw-audio POST).
 TALK_ACTIONS = {
     '/api/talk/say': Handler.talk_say,
-    '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device)),
+    '/api/talk/brief': lambda h, talk, body, device: h.send_json(200, talk.brief(device, speaker=bool(body.get('speaker')))),
     '/api/talk/act': lambda h, talk, body, device: h.send_json(200, talk.act(body, device)),
+    # the desk's heard words -> one intent and its read-back line; sends nothing (hub/voicedesk.py)
+    '/api/talk/intent': lambda h, talk, body, device: h.send_json(200, voicedesk.understand(body, desk_switch(h, talk))),
     # a talk page opened: the own voice loads while he taps
     '/api/talk/warm': lambda h, talk, body, device: h.send_json(200, {'ok': True, 'warming': talk.warm()}),
     '/api/talk/played': Handler.talk_played,
@@ -1173,17 +1290,21 @@ TALK_ACTIONS = {
 # set on this box answers 404. Every handler checks its own caller: a writer, a collector, or the MCP key.
 POST_ROUTES = {
     '/api/outreach/move': (None, Handler.post_outreach_move),
+    '/api/moves': ('moves', Handler.post_moves),
     '/api/feedback': ('feedback', Handler.post_feedback),
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
     '/api/names': ('names', Handler.post_names),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
+    '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
     '/api/notify': ('notify', Handler.post_notify),
     '/api/notify/read': ('notify', Handler.post_notify),
     '/api/notify/subscribe': ('notify', Handler.post_notify),  # a phone turning pings on
     '/api/notify/test': ('notify', Handler.post_notify),  # "Send a test" on the inbox
+    '/api/desk/features': ('desk', post_desk),  # a switch flipped on /machines#/desk
+    '/api/desk/answer': ('desk', post_desk),  # "done" / "yes" from the box on his desk
 }
 POST_PREFIXES = (
     ('/api/tasks', (None, Handler.post_tasks)),
@@ -1287,8 +1408,10 @@ def main():
     Handler.progress = Progress(Handler.store, background=loops)
     Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops)
     Handler.machines = Machines(Handler.store)
+    ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.steamhits = SteamHits(Handler.store)
+    Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now)
     Handler.knowledge = Knowledge()
     Handler.rank = Rank(Handler.store)
@@ -1302,8 +1425,13 @@ def main():
                                   CONFIG['paths'].get('card_rules', '~/.config/beacon/card-rules.md'))
     Handler.questions.cardrules = Handler.labs.cardrules = Handler.cardrules
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
+    Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
-    Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks)
+    # every page's next moves (task 1960): each page's own service is its data source
+    sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
+    Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
+    Handler.mirror = Mirror()
+    Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks, outreach=Handler.outreach)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
     start_notify(os.environ.get('HUB_ALARMS') == '1', loops)
     live = os.environ.get('HUB_ALARMS') == '1'

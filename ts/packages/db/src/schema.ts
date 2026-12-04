@@ -297,6 +297,16 @@ export const steamhitsSnapshot = pgTable(
   (t) => [check("steamhits_snapshot_id_check", sql`${t.id} = 1`)],
 );
 
+export const xfeedSnapshot = pgTable(
+  "xfeed_snapshot",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey(),
+    at: doublePrecision("at"),
+    data: text("data"),
+  },
+  (t) => [check("xfeed_snapshot_id_check", sql`${t.id} = 1`)],
+);
+
 export const rankDays = pgTable(
   "rank_days",
   {
@@ -412,6 +422,12 @@ export const endingSeen = pgTable("ending_seen", {
   last: doublePrecision("last").notNull(),
 });
 
+export const deskFeatures = pgTable("desk_features", {
+  key: text("key").primaryKey(),
+  enabled: integer("enabled").notNull(),
+  updatedAt: doublePrecision("updated_at").notNull(),
+});
+
 export const talkUsage = pgTable(
   "talk_usage",
   {
@@ -498,6 +514,8 @@ export const tables = [
   alarms,
   namesSnapshot,
   steamhitsSnapshot,
+  xfeedSnapshot,
+  deskFeatures,
   rankDays,
   rankReleases,
   rankMeta,

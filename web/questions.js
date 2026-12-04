@@ -1,9 +1,12 @@
 // Decisions (http://beacon/decisions): everything the agents need him to decide, on one page, and every decision he made
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
-import { $, ago, api, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, clock, date, dayMonth, dayShort, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip } from './names.js';
-import { projectName, qCard } from './qcards.js';
+import { dropTaskOf, projectName, qCard } from './qcards.js';
 import './viewer.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('decisions');  // the page's next moves, one tap away (hub/moves.py)
 
 const state = { open: [], endings: [], gone: [], loaded: false };
 // Later (2026-11-24: "at least 5 hours of quiet"): the hub keeps later_until on the card, so it stays away on every
@@ -32,10 +35,7 @@ async function load() {
   } catch (e) {
     showError(e);
   }
-  const n = awake().length;
-  $('open-count').textContent = n ? String(n) : '';
-  if (state.loaded) setDecisionsBadge(n);
-  document.title = n ? `(${n}) Beacon · Decisions` : 'Beacon · Decisions';
+  showCount();
   // Never rebuild under a half-typed answer; the log only changes when he answers.
   // Only a real change repaints (a repaint of the same card would deal it in again: 2026-11-22 "blinks twice").
   const sig = fullSig();
@@ -51,7 +51,15 @@ const sigOf = (qs) => qs.map((q) => `${q.id}:${q.updated_at || ''}:${q.blocking 
 // The feed's cards change the page too (task 1857): one signature for both.
 const endSig = (es) => (es || []).map((e) => `${e.id}:${e.updated_at}:${e.open_question || ''}`).join(',');
 const fullSig = () => `${sigOf(state.open)}|${endSig(state.endings)}`;
-function dropOpen(id) { state.open = state.open.filter((x) => x.id !== id); state.sig = fullSig(); }
+function dropOpen(id) { state.open = state.open.filter((x) => x.id !== id); state.sig = fullSig(); showCount(); }
+// The tab, the header badge and the page title say how many wait, and follow the list at once: an answered card
+// used to stay counted until the hub was asked again, so the tab said one more than the deck under it.
+function showCount() {
+  const n = awake().length;
+  $('open-count').textContent = n ? String(n) : '';
+  if (state.loaded) setDecisionsBadge(n);
+  document.title = n ? `(${n}) Beacon · Decisions` : 'Beacon · Decisions';
+}
 
 // The card itself (answer, dismiss, project names): qcards.js.
 // On its own page (#/q/<id>) an answer shows as decided at once; the deck repaints from load().
@@ -234,7 +242,6 @@ function projRow() {
 // Later: the card stays open (its agent keeps waiting, nobody is woken) and rests LATER_HOURS on every device;
 // Undo brings it back.
 const LATER_HOURS = 5;
-const clock = (sec) => new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 function putOff(q, el) {
   settle();
   if (sent.has(q.id)) return;
@@ -244,6 +251,7 @@ function putOff(q, el) {
     `/api/questions/${q.id}/later`, { off: true });
   state.open = state.open.map((x) => (x.id === q.id ? { ...x, later_until: until } : x));
   state.sig = fullSig();
+  showCount();
   fly(el, 'left', () => { deck.cur = next ? next.id : null; render(); });
 }
 
@@ -254,6 +262,7 @@ function restingLine() {
   const back = async () => {
     state.open = state.open.map((x) => (resting(x) ? { ...x, later_until: null } : x));
     state.sig = fullSig();
+    showCount();
     render();
     try { await Promise.all(r.map((q) => api(`/api/questions/${q.id}/later`, { off: true }))); } catch (e) { showError(e); }
     refreshSoon();
@@ -298,6 +307,10 @@ const sent = new Map();
 let loadSoon = 0;
 const refreshSoon = () => { clearTimeout(loadSoon); loadSoon = setTimeout(load, 1500); };
 function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) {
+  sendWith(q, () => api(path, body).then(() => () => api(undoPath, undoBody)), label, back);
+}
+/** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
+function sendWith(q, act, label, back) {
   const s = { done: null };
   sent.set(q.id, s);
   const comeBack = () => {
@@ -305,14 +318,16 @@ function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reo
     state.open = [{ ...q, later_until: null }, ...state.open.filter((x) => x.id !== q.id)];
     back();
     state.sig = fullSig();
+    showCount();
     if (current().view === 'open') render();
     refreshSoon();
   };
-  const req = api(path, body).then(() => { s.done = Date.now(); return true; },
-    (e) => { showError(e); comeBack(); return false; });  // not sent: the card comes back instead of vanishing
+  const req = act().then((undo) => { s.done = Date.now(); return undo; },
+    (e) => { showError(e); comeBack(); return null; });  // not sent: the card comes back instead of vanishing
   toast(label, async () => {
-    if (!(await req)) return;
-    try { await api(undoPath, undoBody); } catch (e) { return showError(e); }
+    const undo = await req;
+    if (!undo) return;
+    try { await undo(); } catch (e) { return showError(e); }
     comeBack();
   });
   req.then(refreshSoon);
@@ -347,6 +362,16 @@ function deckDismiss(q, el) {
   const next = nextAfter(q);
   send(q, `/api/questions/${q.id}/withdraw`, { note: 'dismissed by him: not needed' }, 'Removed: not needed',
     () => { deck.cur = q.id; });
+  dropOpen(q.id);
+  fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
+}
+
+// ⋯ > Drop the whole task: the task goes, and with it every open card on it (the others leave on the next load).
+function deckDropTask(q, el) {
+  settle();
+  if (sent.has(q.id)) return;
+  const next = nextAfter(q);
+  sendWith(q, () => dropTaskOf(q), 'Task dropped, its decisions with it', () => { deck.cur = q.id; });
   dropOpen(q.id);
   fly(el, 'up', () => { deck.cur = next ? next.id : null; render(); });
 }
@@ -429,7 +454,8 @@ function viewOpen() {
     fresh.length === 1 ? `New: ${fresh[0].question}` : `${fresh.length} new decisions · show the newest`);
   const chip = (key, label, n) => h('button', { class: `chip${deck.filter === key ? ' on' : ''}`,
     onclick: () => { deck.filter = key; deck.cur = null; render(); } }, label, h('span', { class: 'n' }, String(n)));
-  const c = qCard(q, { onChange: load, foot: false, onAnswer: (text) => deckAnswer(q, text, c), onGone: () => deckGone(q, c) });
+  const c = qCard(q, { onChange: load, foot: false, onAnswer: (text) => deckAnswer(q, text, c), onGone: () => deckGone(q, c),
+    onDismiss: () => deckDismiss(q, c), onDropTask: () => deckDropTask(q, c) });
   c.classList.add('deck-card');
   if (deck.shown !== q.id) c.classList.add('deal');  // the same card repainted stays still
   deck.shown = q.id;
@@ -449,7 +475,10 @@ function viewOpen() {
       h('button', { class: 'round', title: 'Not needed', onclick: () => deckAct('dismiss') }, h('span', {}, '🗑'), h('small', {}, 'Not needed')),
       h('button', { class: 'round', title: 'Later (↓)', onclick: () => deckAct('later') }, h('span', {}, '⏭'), h('small', {}, 'Later')),
       h('button', { class: 'round', 'aria-label': 'Next', title: 'Next (→)', disabled: p.length < 2, onclick: () => deckAct('next') }, '↪')),
-    h('p', { class: 'deck-tip' }, '← → to browse · press 1, 2, 3 or click to answer · just type for your own'),
+    // both hints are in the page, so Czech can swap them; the screen picks one (a hint written in CSS stays English)
+    h('p', { class: 'deck-tip' },
+      h('span', { class: 'by-keys' }, '← → to browse · press 1, 2, 3 or click to answer · just type for your own'),
+      h('span', { class: 'by-touch' }, 'Swipe to browse · tap an answer')),
     rest,
   ];
 }
@@ -531,8 +560,7 @@ async function viewLog(kind, search) {
 // every rule in plain words with the answers it came from, how often it answered, an on/off switch,
 // and the kinds he still answers himself.
 
-const day = (t) => (t ? new Date(t * 1000).toLocaleDateString(window.hubLocale || 'en-GB', { day: 'numeric', month: 'short' }) : '');
-const weekDay = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(window.hubLocale || 'en-GB', { day: 'numeric', month: 'short' });
+const day = (t) => (t ? dayMonth(t) : '');
 const RULE_STATUS = { proposed: 'Waiting for your yes', declined: 'You said no' };
 const ruleNote = (note) => (note || '').replace(/^Pravidlo #\d+:\s*(.)/, (_, c) => `Why: ${c.toUpperCase()}`);  // the hub's note names the rule by number
 
@@ -549,15 +577,15 @@ function weekChart(weeks) {
     h('div', { class: 'wlegend' },
       h('span', {}, h('i', { class: 'sw him' }), 'You answered'),
       h('span', {}, h('i', { class: 'sw auto' }), 'A rule answered for you')),
-    h('div', { class: 'wbars', role: 'img', 'aria-label': shown.map((w) => `${weekDay(w.week)}: you ${w.him}, rules ${w.auto}`).join('; ') },
+    h('div', { class: 'wbars', role: 'img', 'aria-label': shown.map((w) => `${dayMonth(w.week)}: you ${w.him}, rules ${w.auto}`).join('; ') },
       shown.map((w) => {
-        const tip = `Week of ${weekDay(w.week)}: you ${w.him}, rules ${w.auto}${w.him + w.auto ? ` (${pct(w)}% for you)` : ''}`;
+        const tip = `Week of ${dayMonth(w.week)}: you ${w.him}, rules ${w.auto}${w.him + w.auto ? ` (${pct(w)}% for you)` : ''}`;
         return h('div', { class: 'wcol', title: tip, tabindex: '0', 'aria-label': tip },
           h('span', { class: 'wtop' }, String(w.him + w.auto || '')),
           h('div', { class: 'wstack', style: `height:${((w.him + w.auto) / max) * 100}%` },
             w.him > 0 && h('i', { class: 'him', style: `flex:${w.him}` }),
             w.auto > 0 && h('i', { class: 'auto', style: `flex:${w.auto}` })),
-          h('span', { class: 'wlab' }, weekDay(w.week)));
+          h('span', { class: 'wlab' }, dayShort(w.week)));
       })),
     h('figcaption', {}, 'Questions per week, Monday to Sunday. Orange = answered by a rule; hover a week for the share.'));
 }
@@ -638,7 +666,7 @@ function stillAsked(kinds) {
 function sweepLine(s) {
   if (!s) return h('p', { class: 'sweep-line' }, '🌙 The nightly review runs at 23:00: it reads your answers from the last 30 days. Its first run shows here.');
   const late = Date.now() / 1000 - s.at > 36 * 3600;
-  const when = new Date(s.at * 1000).toLocaleString(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const when = date(s.at, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const found = [s.repeated ? `${s.repeated} ${s.repeated === 1 ? 'kind' : 'kinds'} you answered the same way 3×` : 'nothing you answered the same way 3×',
     s.risky && `${s.risky} left to you (money, sending, people…)`, s.covered && `${s.covered} already a rule`].filter(Boolean).join(', ');
   return h('div', { class: `sweep-line${late ? ' late' : ''}` },

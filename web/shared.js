@@ -47,14 +47,63 @@ export function h(tag, attrs, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
   return el;
 }
+/** An empty state that says what to do: an icon, what is (not) there, and the next move (a link, a button or a line).
+ * A bare grey sentence on a blank page reads as broken (his notes: plain text = unfinished).
+ * @param {string} icon an emoji  @param {string} text  @param {...any} next */
+export function emptyState(icon, text, ...next) {
+  return h('div', { class: 'empty-state' }, h('span', { class: 'empty-ic', 'aria-hidden': 'true' }, icon),
+    h('p', { class: 'empty-text' }, text), next.length ? h('p', { class: 'empty-next' }, ...next) : null);
+}
 /** An SVG element: h() in the SVG namespace. */
 export const s = (tag, attrs, ...kids) => h(tag, { ...attrs, svg: true }, ...kids);
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Dates, times, numbers and money: every page writes them through these, in the hub's language
+// (window.hubLocale, set before any module loads; the CZ/EN switch reloads the page) and time zone
+// (settings `timezone`). A timestamp is seconds and shows in the hub's zone; a 'YYYY-MM-DD' day is
+// a calendar day and shows as that day wherever the browser is. tests/test_formats.py keeps every
+// other module off Intl and toLocale*String.
+const locale = () => window.hubLocale || 'en-GB';
+const asDate = (t) => (typeof t === 'number' ? new Date(t * 1000) : t instanceof Date ? t : new Date(`${t}T12:00:00Z`));
+/** A date or time in the hub's language: `opts` are Intl.DateTimeFormat options. */
+export function date(t, opts) {
+  const d = asDate(t);
+  if (Number.isNaN(+d)) return String(t);  // not a date after all: show it as written, never break the page
+  const zone = typeof t === 'string' ? 'UTC' : window.BEACON.timezone;
+  return new Intl.DateTimeFormat(locale(), { timeZone: zone, ...opts }).format(d);
+}
+/** 14:05 */
+export const clock = (t) => date(t, { hour: '2-digit', minute: '2-digit' });
+/** 1 Dec (with the year when it is not this one) */
+export const dayMonth = (t) => date(t, { day: 'numeric', month: 'short', year: isoDay(asDate(t)).slice(0, 4) === pragueToday().slice(0, 4) ? undefined : 'numeric' });
+/** 1 Dec, never the year: axis labels and other tight spots */
+export const dayShort = (t) => date(t, { day: 'numeric', month: 'short' });
+/** Mon */
+export const dayName = (t) => date(t, { weekday: 'short' });
+/** Mon 1 Dec (with the year when asked) */
+export const dayLong = (t, year) => date(t, { weekday: 'short', day: 'numeric', month: 'short', year: year ? 'numeric' : undefined });
+/** 1 Dec, 14:05 */
+export const dateTime = (t) => date(t, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+/** The calendar day (YYYY-MM-DD, in the hub's zone) a timestamp or Date falls on. */
+export function isoDay(t) {
+  const d = asDate(t);
+  return Number.isNaN(+d) ? String(t) : new Intl.DateTimeFormat('en-CA', { timeZone: window.BEACON.timezone }).format(d);
+}
+/** 1,234 or 1.5 in English, 1 234 or 1,5 in Czech: at most `max` decimals, at least `min`. */
+export const num = (n, max = 0, min = max) => new Intl.NumberFormat(locale(), { minimumFractionDigits: min, maximumFractionDigits: max }).format(n || 0);
+/** Dollars, the one way every page writes them: $0, <$0.01, $4.20, $58, $1,234 (cents only under $10;
+ *  the US way in both looks, as the bills read). */
+export function usd(n) {
+  if (!n) return '$0';
+  if (n < 0.005) return '<$0.01';
+  if (n < 9.995) return '$' + n.toFixed(2);  // $9.99, then $10 (never $10.00)
+  return '$' + new Intl.NumberFormat('en-US').format(Math.round(n));
+}
+
 export function pragueToday(offset = 0) {
   // Today in the hub's timezone, then whole calendar days on from it (24 h steps would skip a day at a clock change).
-  const d = new Date(new Intl.DateTimeFormat('en-CA', { timeZone: window.BEACON.timezone }).format(new Date()) + 'T12:00:00Z');
+  const d = new Date(isoDay(new Date()) + 'T12:00:00Z');
   d.setUTCDate(d.getUTCDate() + offset);
   return d.toISOString().slice(0, 10);  // YYYY-MM-DD
 }
@@ -154,12 +203,12 @@ export function showError(e) {
 // ------------------------------------------------------------------ toast + menu
 
 let toastTimer;
-export function toast(text, onUndo) {
+export function toast(text, onUndo, ms = 6000) {
   const el = $('toast');
   el.replaceChildren(...[h('span', {}, text), onUndo && h('button', { onclick: () => { el.hidden = true; onUndo(); } }, 'Undo')].filter(Boolean));
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 6000);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 // Copy to the clipboard. Beacon is plain http on the tailnet, where navigator.clipboard does not exist,

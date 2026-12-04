@@ -38,7 +38,7 @@ SIMILAR = 0.25        # word overlap (Jaccard) for "the same kind of question", 
 PROPOSAL_KIND = 'rule'
 STATUSES = ('proposed', 'active', 'off', 'declined')
 NOT_COUNTED = (PROPOSAL_KIND, 'test', 'feedback')  # rule proposals, test pings and his page feedback are not decisions
-HIS_VIA = ('page', 'task', 'chat', 'cli')  # answered by him (not by a rule)
+HIS_VIA = ('page', 'task', 'chat', 'cli', 'desk')  # answered by him (not by a rule)
 SWEEP_DAYS, SWEEP_REPEATS, SWEEP_CALLS = 30, 3, 5  # the evening sweep: last 3 the same within 30 days, 5 model calls
 
 SCHEMA = '''

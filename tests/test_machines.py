@@ -51,6 +51,11 @@ class Box(unittest.TestCase):
             else:
                 con.execute(f'UPDATE {table} SET seen_at = seen_at - ?', (sec,))
 
+    def started(self, sec):
+        """Every job stored first showed up `sec` earlier (it has run all along: scans kept last_seen fresh)."""
+        with self.store.connect() as con:
+            con.execute('UPDATE jobs_seen SET first_seen = first_seen - ?', (sec,))
+
     def baseline(self):
         self.m.tick(send=self.send)
         self.sent.clear()
@@ -135,7 +140,7 @@ class Alarms(Box):
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [])
         problems = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')['problems']
-        self.assertIn('disk / 96% full', problems)  # still shown on the page
+        self.assertIn('main disk 96% full', problems)  # still shown on the page
         self.push('devbox', [job('disk-watch', 'failed')], disks=[{'mount': '/', 'size': 1000, 'free': 40}])
         self.m.tick(send=self.send)  # its own watch is broken: the hub tells
         self.assertEqual([k for k, _ in self.sent], ['machine:devbox:disk'])
@@ -212,12 +217,106 @@ class Alarms(Box):
         self.age('jobs_seen', 300)
         self.push('devbox', [job('sync')])
         self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [], 'inside the grace a move may still show up elsewhere')
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.push('devbox', [job('sync')])
+        self.m.tick(send=self.send)
         self.assertEqual(self.keys(), ['job:devbox:systemd:backup:gone'])
         self.sent.clear()
         with self.store.connect() as con:  # a day later: still gone, not told again
             con.execute('UPDATE alarms SET sent_at = sent_at - 90000')
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [])
+
+    def test_a_job_moved_to_another_machine_is_moved_not_gone(self):
+        """2026-12-01: three apps moved from the home server to the cloud box and each buzzed 'gone'."""
+        self.baseline()
+        self.push('devbox', [job('ci-watch'), job('sync')])
+        self.age('jobs_seen', 300)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('ci-watch')])
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('ci-watch')])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        dev = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')
+        moved = next(j for j in dev['jobs'] if j['name'] == 'ci-watch')
+        self.assertEqual((moved['status'], moved['moved_to']), ('moved', 'cloud'))
+        self.assertNotIn('ci-watch', ' '.join(dev['problems']))
+
+    def test_a_job_that_runs_on_both_boxes_all_along_is_gone_not_moved(self):
+        """Review of #56: a collector timer runs on every box; one box losing it is a breakage, not a move."""
+        self.push('devbox', [job('collect'), job('sync')])
+        self.push('cloud', [job('collect')])
+        self.started(3 * 86400)  # both copies first showed up days ago
+        self.baseline()
+        self.age('jobs_seen', 300)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('collect')])
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('collect')])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.keys(), ['job:devbox:systemd:collect:gone'])
+
+    def test_a_job_moved_back_to_a_box_that_ran_it_before_is_a_move(self):
+        """Re-review of #56: first_seen restarts when a job comes back after a gap, so moving back is a move too."""
+        self.push('devbox', [job('power'), job('sync')])
+        self.age('jobs_seen', 3 * 86400)  # devbox ran it until three days ago
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('power'), job('backup')])
+        self.started(2 * 86400)  # then cloud ran it for two days
+        self.baseline()
+        self.age('jobs_seen', 300)
+        self.push('cloud', [job('backup')])
+        self.push('devbox', [job('power'), job('sync')])  # back on devbox
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.push('cloud', [job('backup')])
+        self.push('devbox', [job('power'), job('sync')])
+        self.m.tick(send=self.send)
+        self.assertNotIn('job:cloud:systemd:power:gone', self.keys())
+        cloud = next(m for m in self.m.view()['machines'] if m['machine'] == 'cloud')
+        self.assertEqual(next(j for j in cloud['jobs'] if j['name'] == 'power')['moved_to'], 'devbox')
+
+    def test_a_moved_job_stays_moved_while_its_new_box_is_quiet(self):
+        """Review of #56: the new box rebooting must not turn every job moved there into a fresh gone alarm."""
+        self.baseline()
+        self.push('devbox', [job('ci-watch'), job('sync')])
+        self.age('jobs_seen', 300)
+        self.push('devbox', [job('sync')])
+        self.push('cloud', [job('ci-watch')])
+        self.age('jobs_seen', machines.GONE_GRACE_SEC)
+        self.age('hosts', machines.SILENT_SEC * 3)
+        self.push('devbox', [job('sync')])
+        self.m.tick(send=self.send)
+        self.assertNotIn('job:devbox:systemd:ci-watch:gone', self.keys())
+        dev = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')
+        self.assertEqual(next(j for j in dev['jobs'] if j['name'] == 'ci-watch')['status'], 'moved')
+
+    def test_a_gone_alarm_already_sent_goes_quietly_once_the_job_shows_up_elsewhere(self):
+        self.baseline()
+        self.push('devbox', [job('ci-watch'), job('sync')])
+        self.age('jobs_seen', 300 + machines.GONE_GRACE_SEC)
+        self.push('devbox', [job('sync')])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.keys(), ['job:devbox:systemd:ci-watch:gone'])
+        self.sent.clear()
+        self.push('cloud', [job('ci-watch')])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        with self.store.connect() as con:
+            self.assertIsNone(con.execute("SELECT 1 FROM alarms WHERE key LIKE '%ci-watch:gone'").fetchone())
+
+    def test_each_machine_lists_the_hub_pages_it_serves(self):
+        self.push('devbox', [job('sync')])
+        self.m.save('devbox', {'jobs': [job('sync')], 'jobs_at': time.time(),
+                               'listen': [{'unit': 'budget.service', 'ports': [3080], 'tailnet': [3080]}]})
+        view = self.m.view()
+        dev = next(m for m in view['machines'] if m['machine'] == 'devbox')
+        self.assertEqual(dev['pages'], ['budget'])
+        page = next(p for p in view['pages'] if p['app'] == 'budget')
+        self.assertEqual((page['machine'], page['path'], page['via']), ('devbox', '/budget', 'report'))
 
     def test_a_failed_one_off_task_is_told_once_out_loud(self):
         """2026-11-24: a training run (a one-shot scheduled task) crashed overnight and nobody heard."""
@@ -359,6 +458,186 @@ class Collector(unittest.TestCase):
                 'node_thermal_zone_temp{type="cpu-thermal",zone="0"} 47.2\n')
         r = machines.parse_node(text)
         self.assertEqual((r['mem_total'], r['temp_c'], r['disks'][0]['free']), (1e9, 47, 1.6e10))
+
+
+
+GB = 10 ** 9
+
+
+class Disks(unittest.TestCase):
+    """One fact per disk, worked out once in the hub: its label, its % and whether it is a problem (2026-12-01: a
+    ZFS snapshot and five datasets of one pool were six meters at 1 %, and a disk drawn at 90 % was not flagged)."""
+
+    def test_a_pool_is_one_disk_and_a_snapshot_none(self):
+        free = 375 * GB
+        disks = machines.plain_disks([
+            {'mount': '/', 'size': 121 * GB, 'free': 34 * GB},
+            {'mount': '/srv/data', 'size': free + 3 * GB, 'free': free, 'pool': 'tank'},
+            {'mount': '/srv/media', 'size': free + 31 * GB, 'free': free, 'pool': 'tank'},
+            {'mount': '/srv/data/archive', 'size': free + 198 * GB, 'free': free + 12345, 'pool': 'tank'},  # read a moment later
+            {'mount': '/srv/data/models', 'size': free + 1302 * GB, 'free': free, 'pool': 'tank'},
+            {'mount': '/srv/data/github/.zfs/snapshot/gh-2026-12-01', 'size': free + 5 * GB, 'free': free + 393216,
+             'pool': 'tank'}])
+        self.assertEqual([(d['label'], d['pct'], d['state']) for d in disks],
+                         [('Main disk', 72, 'ok'), ('Disk data', 80, 'warn')])
+        self.assertEqual(disks[1]['size'], free + (3 + 31 + 198 + 1302) * GB - 12345)  # each dataset's used space, the free once
+
+    def test_the_collector_names_a_datasets_pool(self):
+        """collector/host.py disks(): a ZFS dataset (and a snapshot) names its pool, so the hub groups by it; any
+        other disk names none."""
+        mounts = ('/dev/nvme0n1p2 / ext4 rw 0 0\n'
+                  'tank /srv/data zfs rw 0 0\n'
+                  'tank/data/models /srv/data/models zfs rw 0 0\n'
+                  'tank/data@snap /srv/data/.zfs/snapshot/snap zfs ro 0 0\n'
+                  'rpool/ROOT/ubuntu /mnt/root zfs rw 0 0\n')
+        usage = __import__('collections').namedtuple('usage', 'total used free')
+        old = host.WIN, host.MAC, host.shutil.disk_usage
+        host.WIN = host.MAC = False
+        host.shutil.disk_usage = lambda mnt: usage(100 * GB, 40 * GB, 60 * GB)
+        host.open = lambda path, *a, **k: __import__('io').StringIO(mounts)  # /proc/mounts, as the module opens it
+        try:
+            rows = host.disks()
+        finally:
+            host.WIN, host.MAC, host.shutil.disk_usage = old
+            del host.open
+        self.assertEqual([(d['mount'], d.get('pool')) for d in rows],
+                         [('/', None), ('/srv/data', 'tank'), ('/srv/data/models', 'tank'),
+                          ('/srv/data/.zfs/snapshot/snap', 'tank'), ('/mnt/root', 'rpool')])
+        self.assertNotIn('pool', rows[0])
+
+    def test_two_full_disks_stay_two(self):
+        """Two nearly full drives free about the same few MB: each keeps its own meter, its own size (a free-space
+        match within 64 MB merged them into one made-up disk)."""
+        disks = machines.plain_disks([{'mount': 'D:\\', 'size': 2000 * GB, 'free': 20 * 10 ** 6},
+                                      {'mount': 'E:\\', 'size': 1000 * GB, 'free': 50 * 10 ** 6},
+                                      {'mount': '/srv/a', 'size': 500 * GB, 'free': 9 * GB, 'pool': 'one'},
+                                      {'mount': '/srv/b', 'size': 500 * GB, 'free': 9 * GB, 'pool': 'two'}])
+        self.assertEqual([(d['label'], d['size']) for d in disks],
+                         [('Disk a', 500 * GB), ('Disk b', 500 * GB), ('Disk D:', 2000 * GB), ('Disk E:', 1000 * GB)])
+
+    def test_an_old_collector_merges_only_the_same_free_space(self):
+        """A collector from before pools were named: bind mounts of one disk report its free bytes exactly."""
+        disks = machines.plain_disks([{'mount': '/srv/data', 'size': 100 * GB, 'free': 40 * GB},
+                                      {'mount': '/srv/data/x', 'size': 100 * GB, 'free': 40 * GB},
+                                      {'mount': '/srv/other', 'size': 100 * GB, 'free': 40 * GB + 1}])
+        self.assertEqual([d['label'] for d in disks], ['Disk data', 'Disk other'])
+
+    def test_labels_are_words_not_paths(self):
+        labels = [d['label'] for d in machines.plain_disks([
+            {'mount': '/System/Volumes/Data', 'size': 245 * GB, 'free': 13 * GB},
+            {'mount': 'C:\\', 'size': 2000 * GB, 'free': 198 * GB}, {'mount': 'D:\\', 'size': 15 * GB, 'free': 14 * GB},
+            {'mount': '/srv/buildlog-sftp/archive', 'size': 9 * GB, 'free': 2 * GB}])]
+        self.assertEqual(labels, ['Main disk', 'Disk archive', 'Disk C:', 'Disk D:'])  # the system disk first
+
+    def test_the_shown_percent_is_the_one_that_alarms(self):
+        """89.91 % used reads 90 % on its meter: it is a problem, like any other disk drawn at 90 %."""
+        for free, flagged in ((4031311872, True), (4031311872 + 400 * 10 ** 6, False)):
+            stats = {'disks': machines.plain_disks([{'mount': '/', 'size': 39964635136, 'free': free}])}
+            d = stats['disks'][0]
+            self.assertEqual(bool(machines.disk_problems(stats)), flagged, d)
+            self.assertEqual(d['pct'] >= machines.DISK_FULL_PCT, flagged)
+            self.assertEqual(d['state'] == 'bad', flagged)
+        self.assertEqual(machines.disk_problems(stats | {'disks': machines.plain_disks(
+            [{'mount': '/System/Volumes/Data', 'size': 100 * GB, 'free': 6 * GB}])}), ['main disk 94% full'])
+
+    def test_the_card_reads_the_hubs_disk(self):
+        """web/machines.js draws a disk's % and colour from the hub's own fields, never a formula of its own."""
+        page = (ROOT_WEB / 'machines.js').read_text()
+        self.assertIn('meter(d.label, d.size - d.free, d.size', page)
+        self.assertNotIn('Disk ${d.mount}`, d.size', page)
+
+
+ROOT_WEB = __import__('pathlib').Path(ROOT) / 'web'
+HEXISH = __import__('re').compile(r'\b[0-9a-f]{7,}\b|\{"|\b[0-9a-f]{8}-[0-9a-f]{4}-', __import__('re').I)
+
+
+class PlainWords(unittest.TestCase):
+    """Cards say things in words: no hashes, raw JSON, session ids or kernel builds (his notes: plain words, no ids)."""
+
+    def test_why_a_job_failed(self):
+        cases = {
+            '{"at": 1796096161.38, "commit": "ff42746", "steps": {"check": "ok", "supply-chain": "ok", "canaries": "red"}}':
+                'canaries red',
+            '  devbox   some-task-12             Claude Code:53d7052a-2c39-4368-8c17-1f24  ⚠️ Not written. The Write tool '
+            'returned an error': '⚠️ Not written. The Write tool returned an error',
+            'last result 0x1': 'ended with error 1',
+            'rsync: the archive disk refused the connection': 'rsync: the archive disk refused the connection',
+            '{"ok": true}': None, '': None, None: None,
+            # a report with no failed step still says why: its error, else its words (never its hashes)
+            '{"error": "timeout talking to api", "step": "upload"}': 'timeout talking to api',
+            '{"commit": "ff42746", "step": "upload"}': 'step upload',
+            # an id inside a sentence goes, the sentence stays; a date is no id; a Windows GUID in capitals is one
+            'Write failed for 53d7052a-2c39-4368-8c17-1f24': 'Write failed for',
+            'backup 20261201-0930 snapshot failed: disk full': 'backup 20261201-0930 snapshot failed: disk full',
+            'task {6F9619FF-8B86-D011-B42D-00C04FC964FF} failed': 'task failed',
+        }
+        for raw, said in cases.items():
+            self.assertEqual(machines.plain_why(raw), said, raw)
+        long = machines.plain_why('tasks: refused: title: "(". Title = the outcome with a result anyone can check, '
+                                  'readable on any day: "Snow Game: 5 players from 3 clips". No (…)')
+        self.assertLessEqual(len(long), machines.WHY_MAX + 1)
+        self.assertTrue(long.endswith('…'))
+
+    def test_versions_in_words(self):
+        raw = {'os': 'Ubuntu 26.04.1 LTS · 7.0.0-44-generic', 'collector': 'c3893ed 2026-12-01',
+               'claude': '2.1.332 (Claude Code)'}
+        self.assertEqual(machines.plain_versions(raw),
+                         {'os': 'Ubuntu 26.04.1 LTS', 'collector': '2026-12-01', 'claude': '2.1.332 (Claude Code)'})
+        self.assertEqual(machines.plain_versions({'collector': '0000000'}), {})
+        self.assertEqual(machines.plain_versions({'os': 'Windows 11 (10.0.26300)'}), {'os': 'Windows 11'})
+
+    def test_relays_by_city(self):
+        self.assertEqual([machines.relay_city(c) for c in ('fra', 'hel', 'xyz', None)], ['Frankfurt', 'Helsinki', 'xyz', None])
+
+
+class Api(Box):
+    """GET /api/machines: what the page reads, and only that (it was 127 KB, three quarters of it job fields the page
+    never reads; the page keeps a copy in the browser every 30 s)."""
+
+    def view(self):
+        rows = [job(f'job-{i}', 'failed' if i % 7 == 0 else 'ok', desc=f'Copy batch {i} to the archive',
+                    why='{"at": 1, "steps": {"sync": "red"}}', last_run=time.time() - 60.123456, next_run=time.time() + 3000.5,
+                    code=1, restarts=3, started=time.time(), last_start=time.time(), own=i % 3 > 0,
+                    ai={'tools': ['Claude Code'], 'models': ['claude-haiku-4-5'], 'prompts': ['batch turns per'] * 4}
+                    if i % 4 == 0 else None) for i in range(110)]
+        self.m.save('devbox', {'stats': {'disks': [{'mount': '/', 'size': 100 * GB, 'free': 50 * GB}]},
+                               'versions': {'os': 'Ubuntu 26.04 LTS · 7.0.0-15-generic', 'collector': 'abcdef1 2026-12-01'},
+                               'jobs': rows, 'jobs_at': time.time()})
+        with self.store.connect() as con:
+            con.execute('INSERT OR REPLACE INTO live(machine, seen_at, sessions) VALUES (?, ?, ?)', ('devbox', time.time(), '[]'))
+        return self.m.api()
+
+    def test_jobs_carry_only_what_the_page_reads(self):
+        api = self.view()
+        devbox = next(m for m in api['machines'] if m['machine'] == 'devbox')
+        keys = {k for j in devbox['jobs'] for k in j}
+        self.assertLessEqual(keys, set(machines.PAGE_JOB_KEYS) | {'ai'})
+        self.assertEqual(sum(1 for j in devbox['jobs'] if j.get('ai')), 28)
+        self.assertNotIn('drift', devbox)
+        self.assertEqual(devbox['versions'], {'os': 'Ubuntu 26.04 LTS', 'collector': '2026-12-01'})
+        for said in [*devbox['versions'].values(), *devbox['problems'], *(j.get('why') or '' for j in devbox['jobs'])]:
+            self.assertIsNone(HEXISH.search(said), said)
+        self.assertEqual({j.get('why') for j in devbox['jobs']}, {'sync red'})
+        # the view the alarms, moves and Labs read keeps everything, the job's reason as the job said it
+        full = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')['jobs'][0]
+        self.assertIn('code', full)
+        self.assertEqual(full['why'], '{"at": 1, "steps": {"sync": "red"}}')
+
+    def test_the_jobs_view_groups_what_the_hub_sends(self):
+        """The page's own grouping (web/machines-words.js purpose) on the hub's job shape: a job that calls a model is in
+        'AI agents at work' (the hub sent ai: true, the page read ai.tools, and the group was always empty)."""
+        jobs = next(m for m in self.view()['machines'] if m['machine'] == 'devbox')['jobs']
+        js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(JSON.parse(input).map(w.purpose)));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(jobs)],
+                                      capture_output=True, text=True, check=True).stdout
+        groups = json.loads(out)
+        self.assertEqual([g == 'ai' for g in groups], [bool(j.get('ai')) for j in jobs])
+        self.assertEqual(groups.count('ai'), 28)
+
+    def test_a_box_with_110_jobs_stays_small(self):
+        self.assertLess(len(json.dumps(self.view())), 30_000)
 
 
 if __name__ == '__main__':

@@ -136,6 +136,15 @@ input[type=search], input[type=text], textarea { background: var(--panel); borde
 .legend i.dash { width: 14px; height: 0; border-top: 2px dashed var(--muted); border-radius: 0; }
 .chart svg, #calendar svg { display: block; }
 .chart text, #calendar text { font: var(--fs-xs) var(--sans); fill: var(--faint); }
+.empty-state { display: grid; justify-items: center; gap: var(--sp-2); padding: var(--sp-8) var(--sp-4); text-align: center; }
+.empty-state .empty-ic { font-size: var(--fs-3xl); line-height: 1; }
+.empty-state .empty-text { margin: 0; font-weight: 600; }
+.empty-state .empty-next { margin: 0; color: var(--muted); font-size: var(--fs-md); }
+/* a small pill button on a phone keeps its look and takes a finger's tap from around it (scripts/layout_check.mjs taps) */
+@media (max-width: 600px) {
+  .tap { position: relative; z-index: 1; }
+  .tap::after { content: ''; position: absolute; inset: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-1)); }
+}
 .chart .empty { color: var(--muted); font-size: 13px; padding: var(--sp-12) var(--sp-3); text-align: center; margin: 0; }
 .hit { fill: transparent; cursor: pointer; }
 .hit:hover { fill: var(--hover); }
@@ -325,3 +334,63 @@ html.fb-open, html.fb-open body { overflow: hidden; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .new-here .dot { display: inline-block; margin-right: var(--sp-2); vertical-align: middle; }
 .apps .badge.hub-ping { animation: pop-in var(--t-slow) var(--ease) 3; }
+
+/* Next moves (web/moves.js): one slim row under the header with what the page's data says to do next */
+.next-moves { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 14px; padding: 8px 10px; border-radius: var(--r-lg);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.next-moves[hidden] { display: none; }
+.next-moves .ic { display: inline-flex; width: 15px; height: 15px; flex: none; }
+.next-moves .ic svg { width: 100%; height: 100%; }
+.nm-head { display: inline-flex; align-items: center; gap: 5px; height: 34px; flex: none; font: 700 12px/1 var(--sans);
+  letter-spacing: .04em; text-transform: uppercase; color: var(--accent-ink); }
+.nm-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; flex: 1; }
+.nm-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: 100%; padding: 6px 13px 6px 11px;
+  border-radius: var(--r-pill); border: 1px solid var(--line-strong); background: var(--panel); color: var(--text);
+  font: 650 13px/1.2 var(--sans); text-align: left; cursor: pointer; transition: transform var(--t-fast) var(--ease); }
+.nm-btn:hover { transform: translateY(-1px); }
+.nm-btn .ic { color: var(--accent-ink); }
+.nm-btn.go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-1); }
+.nm-btn.go .ic { color: inherit; }
+.nm-btn.ghost { border-color: transparent; background: none; color: var(--muted); }
+.nm-btn:disabled { opacity: .6; cursor: default; transform: none; }
+.nm-l { min-width: 0; overflow-wrap: anywhere; }
+.nm-why { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+.nm-why::before { content: '·'; margin-right: 6px; }
+.nm-ask { display: grid; gap: 8px; flex: 1; min-width: 0; }
+.nm-q { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--muted); }
+.nm-q b { color: var(--text); font: 700 14px/1.2 var(--sans); }
+.nm-q .ic { color: var(--accent-ink); }
+.nm-note { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; border-radius: var(--r-md); border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); font: 14px/1.4 var(--sans); }
+.nm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nm-err { font-size: 12.5px; color: var(--bad); }
+.nm-agent { display: flex; align-items: center; gap: 9px; flex: 1 1 260px; min-width: 0; padding: 7px 11px; border-radius: var(--r-md);
+  border: 1px solid var(--line); background: var(--panel); color: var(--text); text-decoration: none; }
+.nm-agent span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.nm-agent b { color: var(--text); font: 700 13px/1.2 var(--sans); }
+.nm-agent > .ic:first-child { color: var(--accent-ink); }
+.nm-agent > .ic:last-child { width: 14px; height: 14px; color: var(--muted); }
+.nm-agent .pulse { flex: none; background: var(--cyan); }
+.nm-agent.live { background: color-mix(in srgb, var(--cyan) 12%, var(--panel)); border-color: color-mix(in srgb, var(--cyan) 40%, transparent); }
+.nm-agent.queued { background: color-mix(in srgb, var(--cyan) 7%, var(--panel)); }
+.nm-agent.wait { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.nm-agent.wait > .ic:first-child { color: var(--warn); }
+.nm-agent.done > .ic:first-child { color: var(--good); }
+@media (max-width: 560px) {
+  .next-moves { flex-direction: column; gap: 4px; }
+  .nm-head { height: auto; }
+  .nm-list { width: 100%; }
+  .nm-btn { flex-wrap: wrap; row-gap: 1px; }
+  .nm-why { flex-basis: 100%; padding-left: 21px; }
+  .nm-why::before { content: none; }
+}
+
+/* an on/off switch: a button role="switch" with a .knob (rules on Decisions, the desk on Machines) */
+.switch { flex: none; display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 4px 0; cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); }
+.switch .knob { width: 46px; height: 28px; border-radius: var(--r-pill); background: var(--dim); position: relative; transition: background var(--t) var(--ease); }
+.switch .knob::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--knob);
+  box-shadow: 0 1px 3px var(--img-scrim); transition: transform var(--t) var(--ease); }
+.switch.on { color: var(--text); background: transparent; border-color: transparent; }  /* beats app.css button.on */
+.switch.on .knob { background: var(--good); }
+.switch.on .knob::after { transform: translateX(18px); }

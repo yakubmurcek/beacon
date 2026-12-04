@@ -616,6 +616,56 @@
   "stdout": "",
   "exit": "tasks: refused: the question is 130 chars, keep it under 120: only the question itself. Put the rest in -c as 2-4 short markdown bullets, each starting with an emoji (\"- 💰 costs 0 Kč\", \"- ⏱️ 10 min of your time\"), and option details in -o \"Label :: detail\"."
  },
+ "ask dev words refused": {
+  "requests": [],
+  "stdout": "",
+  "exit": "tasks: refused: \"PR #43\" is how code ships, and he never reads code. Merge order, stacking, rebases and CI are yours to decide: do it, no card. Only his say (money, auth, a database change, going public, a look) gets a card, and then in plain words about what changes for him or his users (\"Only your own devices can read your Claude chats: OK?\"), never a PR number."
+ },
+ "ask dev words in an option": {
+  "requests": [],
+  "stdout": "",
+  "exit": "tasks: refused: \"Rebase\" is how code ships, and he never reads code. Merge order, stacking, rebases and CI are yours to decide: do it, no card. Only his say (money, auth, a database change, going public, a look) gets a card, and then in plain words about what changes for him or his users (\"Only your own devices can read your Claude chats: OK?\"), never a PR number."
+ },
+ "ask plain merge words pass": {
+  "requests": [
+   [
+    "/api/questions",
+    {
+     "question": "Merge two accounts? I commit to Friday",
+     "options": [
+      "Yes"
+     ],
+     "kind": "other",
+     "project_asked": false,
+     "blocking": false,
+     "project": "beacon",
+     "strict": true,
+     "see_none": "n/a",
+     "context": "- 🔁 PR #3",
+     "session_id": "Claude Code:abc12345-0000",
+     "author": "Claude Code abc12345"
+    },
+    true
+   ],
+   [
+    "/api/questions/bad?since=1798790400",
+    null,
+    false
+   ],
+   [
+    "/api/questions/rules",
+    null,
+    false
+   ],
+   [
+    "/api/tasks/7",
+    null,
+    false
+   ]
+  ],
+  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
+  "exit": null
+ },
  "ask look refused": {
   "requests": [],
   "stdout": "",

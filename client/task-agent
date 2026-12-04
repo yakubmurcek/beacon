@@ -26,10 +26,9 @@ never starts a second run while one is going, so one task at a time:
      so it is never retried blind: his reply (`reply` below) hands it back.
 
   task-agent              route new tasks, then work the next one (exits 0 when none is waiting)
-  task-agent reply ID TEXT   his Telegram reply, passed on by Hermes: `merge`, `drop`, `mine`,
+  task-agent reply ID TEXT   his answer to a task's question on http://beacon/decisions, passed on by
+                             answer-dispatcher (`--noted`: answered on the task): `merge`, `drop`, `mine`,
                              or an answer / change request (noted, and the task goes back to the agent).
-                             His answer to a task's question on http://beacon/decisions comes the same
-                             way, from answer-dispatcher (`reply --noted`: answered on the task).
   task-agent --dry-run    show the queue, the task it would take and the prompt
   task-agent sync-prs     only the PR check: a merged PR closes its task (own timer, any mode)
   task-agent pause|resume   stop / restart everything autonomous (routing and runs); the PR check,
@@ -97,6 +96,10 @@ ME = 'task-agent'
 # them; the repo's own `preflight_backoff_min` still spaces the retries (review 2026-11-28).
 PREFLIGHT_WAIT = int(os.environ.get('TASK_AGENT_PREFLIGHT_WAIT', str(15 * 60)))
 OWNER, OWNER_NAME = settings.OWNER_ID, settings.OWNER_NAME  # his notes carry OWNER as their author
+# His answers from the Decisions page, applied here (`reply`): the hub refuses an agent signing as OWNER, so they carry
+# a name of their own, and every "his word" check reads both.
+RELAY = 'decisions-reply'  # its own name: the hub's 'decisions' notes (🧹 stale, 👎, ✅ He decided) are not his word
+HIS = (OWNER, RELAY)
 AGENT = settings.CONFIG['agent']
 PROJECTS = os.environ.get('TASK_AGENT_PROJECTS', settings.p('projects'))
 WORK = os.environ.get('TASK_AGENT_WORK', settings.p('work'))
@@ -159,7 +162,7 @@ ROUTE_SCHEMA = json.dumps({'type': 'object', 'required': ['route', 'why'], 'prop
     'why': {'type': 'string', 'description': 'one short sentence'},
     'question': {'type': 'string', 'description': 'with route=ask: the one question for him'}}})
 
-# His Telegram replies (through Hermes: `task-agent reply ID "text"`).
+# His answers (`task-agent reply ID "text"`, from answer-dispatcher).
 MERGE = {'merge', 'merge it', 'yes merge', 'ok merge', 'merge pls', 'merge please', 'ship it', 'mergni', 'mergni to'}
 DROP = {'drop', 'drop it', 'cancel', 'forget it', 'zahod', 'zahoď'}  # not 'no': that answers a question
 MINE = {'mine', 'i do it', "i'll do it", 'ill do it', 'me', 'udělám', 'udelam', 'já', 'ja'}
@@ -550,6 +553,8 @@ Task #{task['id']} [{task['project']}]: {task['title']}
 Read it in full first: `tasks show {task['id']}` (body and every note). You are in {where}, a fresh worktree
 of the repo made for this run.{'' if conf.get('proof_from') else f' Proof images go in {proof}.'}
 {said}{memory_block(task['project'])}
+Before anything else, open (Skill tool) every skill that your rules or the skill list name for this
+kind of work. The steps below set the order of the work; they do not replace them.
 {brief.replace('{id}', str(task['id'])).replace('{proof}', proof)}
 {frozen_for_fixer(task, conf)}
 If you can't start the work at all (Studio busy with someone else's Play, the machine or Studio not ready, the
@@ -585,6 +590,8 @@ Read it in full first: `tasks show {task['id']}` (body and every note).
 {said}{memory_block(task['project'])}{spec}
 You were handed this task, it is marked doing, and this session is linked to it so its page shows
 you live. Work the way a senior engineer ships, in this order; no step is optional:
+0. Before anything else, open (Skill tool) every skill that your rules or the skill list name for this
+   kind of work. This brief sets the order of the work; it does not replace them.
 1. No Done-test on the task yet: write one first (`tasks note`), checkable.
 2. A branch off fresh origin (the repo's base: `dev` where it has one, else `main`). Follow the
    repo's own CLAUDE.md, patterns and tools; the smallest change that meets the Done-test.
@@ -848,7 +855,8 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
         # every live worker (2026-11-28, 20:36 and 20:50).
         env.pop(k)
     trigger = 'repo' if conf else 'move' if tapped(task) else 'task'
-    cmd = [CLAUDE, '-p', text, '--session-id', sid, *agentrun.flags(trigger, effort=(conf or {}).get('effort')),
+    cmd = [CLAUDE, '-p', text, '--session-id', sid, *agentrun.flags(trigger, effort=(conf or {}).get('effort'),
+                                                                 model=(conf or {}).get('model')),
            '--output-format', 'json',
            '--json-schema', CONF_SCHEMA if conf else PHONE_SCHEMA,
            '--name', task['title'][:60]]  # the session is called by its task, like `tasks doing` names one
@@ -864,9 +872,6 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
         if conf.get('tools'):
             cmd += ['--tools', ','.join(conf['tools'])]
         # never his user settings (they authorize push, ssh), but his core rules: the 'repo' policy
-        # Pinned per repo, so a default change in the CLI never silently changes who fixes his bugs.
-        if conf.get('model'):
-            cmd += ['--model', conf['model']]
         env.pop('GH_TOKEN', None)
         env.update({k: str(v) for k, v in (conf.get('env') or {}).items()})
         env['_CONF_ENV'] = ' '.join(list(conf.get('env') or {}) + ([conf['proof_env']] if conf.get('proof_env') else []))
@@ -969,7 +974,7 @@ def work(task, dry=False):
             return give_up(task, full, conf)
         if conf.get('criteria_dir') and not criteria(task, conf, full):
             git('worktree', 'remove', '--force', where, cwd=repo)
-            return needs_spec(task, full, conf)
+            return needs_spec(task, full, conf) if REPORT_TAGS & set(full['tags']) else no_done_test(task, full)
     if conf and conf.get('preflight'):
         # Before the claim: a busy or sleeping machine leaves the task queued for the next run, never handed back.
         # After a failure it waits `preflight_backoff_min` (the preflight may open apps on another machine).
@@ -1308,12 +1313,11 @@ def verify(task, conf, claimed, proof, round_no):
             brief = f.read().replace('{id}', str(tid)).replace('{input}', os.path.join(where, CHECK_INPUT))
         csid = str(uuid.uuid4())
         log_run()
-        cmd = [CLAUDE, '-p', brief, '--session-id', csid, *agentrun.flags('check', effort=cconf.get('effort')),
+        cmd = [CLAUDE, '-p', brief, '--session-id', csid, *agentrun.flags('check', effort=cconf.get('effort'),
+                                                                     model=cconf.get('model')),
                '--output-format', 'json',
                '--json-schema', CHECK_SCHEMA, '--mcp-config', os.path.join(where, cconf['mcp_config']),
                '--tools', ','.join(cconf.get('tools') or ['Read', 'Glob', 'Grep', 'ToolSearch'])]
-        if cconf.get('model'):
-            cmd += ['--model', cconf['model']]
         env = gh_env()
         for k in ('CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASKS_TOKEN', 'TASKS_URL'):
             env.pop(k, None)  # no hub at all: it can't read the fixer's notes
@@ -1448,7 +1452,7 @@ def refix(task, conf, claimed):
     """The fixer's one retry after a reject: a fresh run on the same task (it reads the reject note first). Returns
     (out, err, sid, its notes, task, asked, left) or None when it could not start."""
     tid = task['id']
-    if any(c['author'] == OWNER and c['at'] >= claimed for c in cli.call(f'/api/tasks/{tid}', auth=False)['comments']):
+    if any(c['author'] in HIS and c['at'] >= claimed for c in cli.call(f'/api/tasks/{tid}', auth=False)['comments']):
         return None  # he answered meanwhile: his word, not a second try, decides what happens next
     try:
         where, repo = workdir(task)
@@ -1832,7 +1836,7 @@ def outcome(task, ok, why=''):
 def phase_start(comments):
     """Index of the first note after the newest reset: his word, the stale close, the checker's pass (LIVE_OK: the
     OK run starts fresh) or the live stats' hand-back (HANDED_BACK: the fix did not hold after a publish)."""
-    return max([i + 1 for i, c in enumerate(comments) if c['author'] == OWNER
+    return max([i + 1 for i, c in enumerate(comments) if c['author'] in HIS
                 or (c['author'] == ME and c['text'].startswith((STALE, LIVE_OK)))
                 or c['text'].startswith(HANDED_BACK)] or [0])
 
@@ -1901,8 +1905,8 @@ def criteria(task, conf, full=None):
             block += '\n' + OUT_OF_RUN
     else:  # a vague report he was asked about (needs_spec, the watcher's question): his answer is the definition
         notes = (full or {}).get('comments') or []
-        asked = [i for i, c in enumerate(notes) if SPEC_ASK in c['text'] and c['author'] != OWNER]
-        his = [c['text'].strip() for c in notes[asked[-1] + 1:] if c['author'] == OWNER] if asked else []
+        asked = [i for i, c in enumerate(notes) if SPEC_ASK in c['text'] and c['author'] not in HIS]
+        his = [c['text'].strip() for c in notes[asked[-1] + 1:] if c['author'] in HIS] if asked else []
         if not his:
             return ''
         block = '\n'.join(['## Hotovo když (z odpovědi vlastníka)', *[f'- {x}' for x in his],
@@ -1933,6 +1937,24 @@ def spec_card(task, full):
         'options': [gone], 'default': gone, 'kind': 'spec', 'blocking': True, 'task_id': task['id'],
         'asked_by': 'task-agent', 'project': task['project'],
     }
+
+
+# A player bug report (the Discord and stats watchers tag what they file): only it gets the "what should the player
+# see?" question. 2026-11-30: tasks handed over in bulk got it too (a refund due in January, a trailer clip, an advent
+# calendar, a TikTok account): 12 blocking cards in one burst, each with one nonsense button "Už se neděje: <title>".
+REPORT_TAGS = {'discord', 'stats', 'playtest', 'bug'}  # playtest: items from his recorded play calls
+
+
+def no_done_test(task, full):
+    """Not a player bug and no Done-test (filed before every task had one): no bug question, no card. It goes back to
+    his list quietly; whoever works it next writes its Done-test first (the tasks skill template)."""
+    tid = task['id']
+    tags = [t for t in full['tags'] if t not in (TAG, 'needs-spec')]
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
+    # Signed as the router's call, so the router leaves it be: a fresh "⏳" ask would be the same card by another door.
+    note(tid, '🧭 Yours: no player bug report and no ## Done-test, so the game agent cannot tell when it is done. '
+              'Back on the list, no card: whoever picks it up writes the Done-test first.', ROUTER)
+    return 0
 
 
 def needs_spec(task, full, conf):  # conf: same signature as the other outcomes
@@ -2149,7 +2171,7 @@ def seed_scorecard():
         checks = [c['text'].splitlines()[0] for c in full['comments'] if c['author'] == ME and c['text'].startswith('🔎 Nezávislá')]
         if checks:
             row['verdict'] = 'ověřeno' if '✅' in checks[-1] else 'neověřeno'
-        his = [c['text'] for c in full['comments'] if c['author'] == OWNER]
+        his = [c['text'] for c in full['comments'] if c['author'] in HIS]
         if his:
             word = ' '.join(his[-1].lower().strip(' .!?').split())
             row['outcome'] = 'přijato' if word in OK_WORDS else 'zamítnuto' if word in DROP else None
@@ -2638,12 +2660,12 @@ def take_answers(tid):
 
 
 def reply(tid, text, noted=False):
-    """His Telegram reply about a task, passed on verbatim by Hermes. `merge` merges the PR the
+    """His answer about a task from the Decisions page, passed on verbatim by answer-dispatcher. `merge` merges the PR
     agent opened, `drop` drops the task, `mine` keeps it his; anything else is an answer or a
     change request: noted as his, and the task goes back to the agent. Prints one line for him."""
     word = ' '.join(text.lower().strip(' .!?`"\'').split())
     if word in STOP_WORDS:  # the kill switch: a reply to any of the agent's messages
-        stop_agent(f'his "{text.strip()[:40]}" on Telegram (#{tid})')
+        stop_agent(f'his "{text.strip()[:40]}" on Beacon (#{tid})')
         print('Zastaveno: agent nezačne nic nového (a běžící běh ukončil), dokud nenapíšeš start.')
         return 0
     if word in START_WORDS:
@@ -2673,33 +2695,33 @@ def reply(tid, text, noted=False):
         if r.returncode != 0:
             print(f"Couldn't merge #{tid}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['no reason given']}"[:300])
             return 1
-        # His note first: it answers the task's open question, which closing would withdraw.
-        note(tid, f'✅ Merged {pr} (his reply on Telegram).', OWNER)
+        # The note first, then the claim: closing would withdraw a card still open on the task.
+        note(tid, f'✅ Merged {pr} (his answer on Beacon).', RELAY)
         take_answers(tid)
         cli.call(f'/api/tasks/{tid}', {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
         print(f'Merged. #{tid} is done.')
     elif word in DROP and re.search(rf'-- AGENT #{tid}\b', json.dumps(task.get('comments') or [], ensure_ascii=False)):
         # A repo agent's change is still in the game (marked `-- AGENT #id`): dropping the task would leave it there.
         # The agent takes it back and reverts its lines first, then closes the task itself.
-        note(tid, f'{text.strip()} (vrať změny agenta a zavři úkol)', OWNER)
+        note(tid, f'{text.strip()} (vrať změny agenta a zavři úkol)', RELAY)
         take_answers(tid)
         cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [*[t for t in task['tags'] if t != TAG], TAG]})
         print(f'Understood. The agent reverts its change on #{tid}, then closes it.')
     elif word in DROP:
         if pr:
             subprocess.run([GH, 'pr', 'close', pr, '--delete-branch'], env=gh_env(), capture_output=True, timeout=60)
-        note(tid, '🗑️ Dropped (his reply on Telegram).' + (f' Closed {pr}.' if pr else ''), OWNER)
+        note(tid, '🗑️ Dropped (his answer on Beacon).' + (f' Closed {pr}.' if pr else ''), RELAY)
         take_answers(tid)
         cli.call(f'/api/tasks/{tid}', {'status': 'dropped', 'tags': [t for t in task['tags'] if t != TAG]})
         print(f'Dropped #{tid}' + (' and closed its PR.' if pr else '.'))
     elif word in MINE:
         cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [t for t in task['tags'] if t != TAG]})
-        note(tid, '👉 He takes it himself (his reply on Telegram).', OWNER)
+        note(tid, '👉 He takes it himself (his answer on Beacon).', RELAY)
         take_answers(tid)
         print(f'Very well, #{tid} is yours.')
     else:
         if not noted:  # answered on the task itself: his note is there already
-            note(tid, text.strip(), OWNER)  # an answer: a `needs-spec` question is answered by it
+            note(tid, text.strip(), RELAY)  # an answer: the spec check reads it as his (HIS)
         cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [*[t for t in task['tags'] if t not in (TAG, 'needs-spec')], TAG]})
         if allowed(task):  # this agent works it next; a task outside its scope is answer-dispatcher's to resume
             take_answers(tid)

@@ -2,7 +2,10 @@
 // Claude chats, calls, Hermes), the ai-brain notes and gbrain at once; Notes shows the brain as cards;
 // Calls lists every recorded call, opened by speaker. Reads /api/knowledge/* (hub/knowledge.py).
 // Every text from the corpus goes in as text nodes, never as HTML: mail bodies carry raw markup.
-import { $, ago, api, esc, h, pragueToday, showError, snap, styled } from './shared.js';
+import { $, ago, api, clock, date, dayMonth, esc, h, isoDay, num, pragueToday, showError, snap, styled } from './shared.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('knowledge');  // the page's next moves, one tap away (hub/moves.py)
 
 const SRC = {
   'icloud-mail': { label: 'Mail', color: 'var(--s1)' },
@@ -29,20 +32,13 @@ let filter = '';  // the search box, on Notes and Calls: narrows the cards as he
 
 // ------------------------------------------------------------------ time and words
 
-const TZ = window.BEACON.timezone;  // settings `timezone`, through /config.js
-const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d);
-function when(ts, withTime) {
+function when(ts, withTime) {  // today 14:05 · yesterday 14:05 · 1 Dec(, 14:05)
   if (!ts) return '';
-  const d = new Date(ts * 1000);
-  const k = dayKey(d), today = pragueToday(), y = pragueToday(-1);
-  const time = new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(d);
-  if (k === today) return 'today ' + time;
-  if (k === y) return 'yesterday ' + time;
-  const sameYear = k.slice(0, 4) === today.slice(0, 4);
-  const date = new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric' }).format(d);
-  return withTime ? `${date}, ${time}` : date;
+  const k = isoDay(ts), time = clock(ts);
+  if (k === pragueToday()) return 'today ' + time;
+  if (k === pragueToday(-1)) return 'yesterday ' + time;
+  return withTime ? `${dayMonth(ts)}, ${time}` : dayMonth(ts);
 }
-const num = (x) => Number(x || 0).toLocaleString('en-US');  // not `n`: the header's inline script owns that global
 const mmss = (s) => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 // Accents and case off, one character for one, so a match's index is the same in the original text.
@@ -889,8 +885,8 @@ function callCard(c, compact) {
   const isMe = (who) => window.BEACON.owner.names.includes(who);
   const others = c.speakers.map((s) => s.who).filter((w) => !isMe(w));
   return h('a', { class: 'call-card' + (compact ? ' compact' : ''), href: '#/call/' + encodeURIComponent(c.id) },
-    h('div', { class: 'call-date' }, h('b', {}, new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, day: 'numeric' }).format(new Date(c.start * 1000))),
-      h('span', {}, new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, month: 'short' }).format(new Date(c.start * 1000))),
+    h('div', { class: 'call-date' }, h('b', {}, date(c.start, { day: 'numeric' })),
+      h('span', {}, date(c.start, { month: 'short' })),
       h('small', {}, `${c.minutes} min`)),
     h('div', { class: 'call-body' },
       h('div', { class: 'call-title' }, marked(c.title, words(filter))),
@@ -1010,7 +1006,7 @@ function render() {
   if (r.view !== lastView) { more = 1; lastView = r.view; }
   const q = /** @type {HTMLInputElement} */ ($('q'));
   if (tab === 'search' && r.view === 'search' && document.activeElement !== q) q.value = r.q;
-  q.placeholder = tab === 'notes' ? 'Filter notes, Enter searches inside them' : tab === 'calls' ? 'Filter calls by name or topic' : r.q ? 'Search mail, messages, chats, calls, notes' : 'Find a note, Enter searches everything';
+  q.placeholder = tab === 'notes' ? 'Filter notes, Enter searches inside them' : tab === 'calls' ? 'Filter calls by name or topic' : r.q ? 'Search mail, messages, chats, calls, notes' : 'Find a note, Enter for all';
   showGraph(r.view === 'search' && !r.q && !r.source);  // the one graph: shown or hidden, never rebuilt
   if (['t', 'call', 'n', 'g'].includes(r.view)) {
     if (!$('view').querySelector('.doc') || $('view').dataset.key !== location.hash) $('view').replaceChildren(h('p', { class: 'muted kn-wait' }, 'Opening…'));

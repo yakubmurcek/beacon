@@ -106,11 +106,19 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
             'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
-            'STUB_LESSON')}
+            'STUB_LESSON', 'TASK_AGENT_USAGE', 'TASK_AGENT_BRAKE_STATE')}
+        # A run's own TASK_AGENT_* settings (the suite is run from inside a task-agent session, which sets SHARD,
+        # SERIAL, CONTROL, STATE...) would steer the agent under test: every one is cleared here, restored in tearDown.
+        self.env.update({k: v for k, v in os.environ.items() if k.startswith('TASK_AGENT_')})
+        for k in [k for k in os.environ if k.startswith('TASK_AGENT_')]:
+            os.environ.pop(k)
         os.environ.update(TASKS_URL=self.base, BEACON_AGENT_VIEW='0', TASKS_TOKEN='tok', GH_TOKEN='x', TASK_AGENT_CLAUDE=stub,
                           TASK_AGENT_TELL=tell, STUB_TOLD=self.told, TASK_AGENT_GH=gh, STUB_GH_LOG=self.gh_log,
                           TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'), TASK_AGENT_ROUTE_SINCE='0',
                           TASK_AGENT_ROUTE_GRACE='0',
+                          # never the box's own usage poller or brake: a busy week there held every test run
+                          TASK_AGENT_USAGE=os.path.join(self.dir.name, 'usage.json'),
+                          TASK_AGENT_BRAKE_STATE=os.path.join(self.dir.name, 'brake.json'),
                           TASK_AGENT_PROJECTS=self.dir.name,
                           TASK_AGENT_WORK=os.path.join(self.dir.name, 'work'),
                           STUB_CLI=os.path.join(ROOT, 'client', 'tasks'), STUB_SEEN=self.seen)
@@ -142,6 +150,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         return day.replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
 
     def tearDown(self):
+        for k in [k for k in os.environ if k.startswith('TASK_AGENT_')]:  # a test's own, then the run's put back
+            os.environ.pop(k)
         for k, v in self.env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -323,6 +333,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         argv = json.load(open(self.seen))['argv']
         self.assertIn(f"Repro task {t['id']}, shots in", argv[argv.index('-p') + 1])
         self.assertNotIn('ship-task', argv[argv.index('-p') + 1])
+        # A repo's own brief gets the same skills-first line, ahead of its steps.
+        brief = argv[argv.index('-p') + 1]
+        self.assertLess(brief.index('open (Skill tool) every skill'), brief.index('Repro task'))
         for flag in ('--settings', '--mcp-config', '--strict-mcp-config', '--no-chrome'):
             self.assertIn(flag, argv)
         told = open(self.told).read()
@@ -373,6 +386,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('on laptop', p)
         self.assertNotIn('has no Done-test', p)
         self.assertIn('An independent review of your diff', p)
+        # The brief's own steps crowded the skills out: measured on 22 requests, the right skill
+        # opened 9 times with the steps alone and 22 times with this line in front of them.
+        self.assertIn('open (Skill tool) every skill', p)
+        self.assertLess(p.index('open (Skill tool) every skill'), p.index('1. No Done-test on the task yet'))
         self.assertNotIn('ship-task', p)
         self.assertIn('with what he said', self.tasks.get(t['id'])['comments'][0]['text'])
 
@@ -764,7 +781,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         log = open(self.gh_log).read()
         self.assertIn('pr merge https://github.com/o/r/pull/7 --squash --delete-branch', log)
         t = self.tasks.get(tid)
-        self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'owner'))
+        self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'decisions-reply'))
 
     def test_merge_waits_for_green_checks(self):
         tid = self.with_pr()
@@ -843,7 +860,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.agent.main(['reply', str(t['id']), 'yearly,', 'and', 'no', 'trial'])
         t = self.tasks.get(t['id'])
-        self.assertEqual((t['comments'][-1]['text'], t['comments'][-1]['author']), ('yearly, and no trial', 'owner'))
+        last = t['comments'][-1]
+        self.assertEqual((last['text'], last['author']), ('yearly, and no trial', 'decisions-reply'))
         self.assertEqual([x['id'] for x in self.agent.queue()], [t['id']])
 
 
@@ -854,21 +872,25 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual([(q['task_id'], q['question'], q['blocking']) for q in qs],
                          [(t['id'], 'which plan, monthly or yearly?', True)])
 
-    def test_a_telegram_reply_answers_the_tasks_question(self):
+    def test_a_relayed_answer_never_signs_as_him(self):
+        """An agent's token may not sign as the owner (task 1963): his page answer, applied here, is noted
+        under the Decisions page's name, and the agent still reads it as his word."""
+        A = self.agent
         t = self.hand('Pick a plan', 'ask')
         self.agent.main([])
         self.agent.main(['reply', str(t['id']), 'yearly'])
-        q = self.server.Handler.questions.list('all')[0]
-        self.assertEqual((q['status'], q['answer'], q['answered_via'], q['taken_by']), ('answered', 'yearly', 'task', 'task-agent'))
-        self.assertEqual(sum(c['text'] == 'yearly' for c in self.tasks.get(t['id'])['comments']), 1)
+        notes = self.tasks.get(t['id'])['comments']
+        self.assertEqual([c['author'] for c in notes if c['text'] == 'yearly'], ['decisions-reply'])
+        self.assertNotIn(A.OWNER, [c['author'] for c in notes])
+        self.assertEqual(A.attempts([*notes, {'author': A.ME, 'text': A.PICKUP}]), 1)  # counted from his word on
 
-    def test_drop_on_telegram_answers_the_question_before_closing(self):
+    def test_drop_from_the_page_closes_the_task(self):
         t = self.hand('Pick a plan', 'ask')
         self.agent.main([])
         self.agent.main(['reply', str(t['id']), 'drop'])
-        q = self.server.Handler.questions.list('all')[0]
-        self.assertEqual((q['status'], q['answer'][:10]), ('answered', '🗑️ Dropped'))
-        self.assertEqual(self.tasks.get(t['id'])['status'], 'dropped')
+        t = self.tasks.get(t['id'])
+        self.assertEqual((t['status'], t['comments'][-1]['author'], t['comments'][-1]['text'][:10]),
+                         ('dropped', 'decisions-reply', '🗑️ Dropped'))
 
     def test_long_words_are_cut_for_the_phone(self):
         long = 'because ' * 60
@@ -1662,6 +1684,31 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('Hotovo když (z odpovědi vlastníka)', prompt)
         self.assertIn('Klíč má po resetu zůstat v ruce.', prompt)
 
+    def test_g9_a_task_that_is_no_bug_report_gets_no_bug_question(self):
+        # 2026-11-30: a refund, a trailer clip, an advent calendar got "Kdy je … opravené? Napiš, co má hráč vidět."
+        self.app_repo({'brief': 'brief.md', 'from': '❄️ Game'}, [('brief.md', 'Fix task {id}.')])
+        t = self.hand('Trailer clip for TikTok', 'silent', project='app', tags=['claude'])
+        self.criteria_conf()
+        self.agent.main([])
+        self.assertFalse(os.path.exists(self.seen))  # no run started
+        got = self.tasks.get(t['id'])
+        self.assertEqual((got['status'], got['tags']), ('todo', []))
+        self.assertIn('Done-test first', got['comments'][-1]['text'])
+        self.assertNotIn('Kdy to bude opravené?', got['comments'][-1]['text'])
+        self.assertEqual([q for q in self.server.Handler.questions.list('open') if q.get('task_id') == t['id']], [])
+        self.assertEqual(self.messages(), [])
+        self.assertEqual(self.agent.queue(), [])
+        # The router leaves it be (its own call is the last note): no ⏳ ask, no phone ping on the next passes.
+        self.agent.ROUTE_SINCE = 0
+        self.assertNotIn(t['id'], [x['id'] for x in self.agent.to_route()])
+
+    def test_g9_the_spec_card_still_asks_a_playtest_bug(self):
+        self.app_repo({'brief': 'brief.md', 'from': '❄️ Game'}, [('brief.md', 'Fix task {id}.')])
+        t = self.hand('Claim does nothing', 'silent', project='app', tags=['claude', 'playtest'])
+        self.criteria_conf()
+        self.agent.main([])
+        self.assertIn('needs-spec', self.tasks.get(t['id'])['tags'])
+
     def test_g9_a_done_test_in_the_body_is_the_spec_no_question(self):
         import json
         t = self.conf_run()
@@ -2066,7 +2113,6 @@ class AnswerDispatcherTest(TaskAgentTest):
 
     def test_the_scoped_agents_task_is_applied_its_way(self):
         os.environ['TASK_AGENT_ONLY'] = 'app:discord'
-        self.addCleanup(os.environ.pop, 'TASK_AGENT_ONLY', None)
         self.d.task_agent_scope = lambda: [('app', 'discord')]
         ours = self.tasks.create({'title': 'Bug', 'project': 'app', 'tags': ['discord']})
         theirs = self.tasks.create({'title': 'Web', 'project': 'web'})
@@ -2096,7 +2142,6 @@ class AnswerDispatcherTest(TaskAgentTest):
 
     def test_mine_on_the_page_keeps_it_his(self):
         os.environ['TASK_AGENT_ONLY'] = 'app:discord'
-        self.addCleanup(os.environ.pop, 'TASK_AGENT_ONLY', None)
         self.d.task_agent_scope = lambda: [('app', 'discord')]
         t = self.tasks.create({'title': 'Bug', 'project': 'app', 'tags': ['discord', 'claude']})
         q = self.ask_on(t)

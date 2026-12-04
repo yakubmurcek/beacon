@@ -18,7 +18,7 @@ interface Window {
   hubLang: 'en' | 'cs';
   hubLocale: string;
   /** Czech for a hub string when Czech is on (i18n.js); absent in English. */
-  hubT?: (text: string) => string;
+  hubT?: ((text: string) => string) & { has?: (text: string) => boolean };
   HUB_CS?: { exact: Record<string, string>; patterns: Record<string, string> };
   /** Re-reads the Decisions badge after an answer (hub.js). */
   hubRefreshBadge?: () => void;

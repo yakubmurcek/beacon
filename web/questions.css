@@ -31,6 +31,8 @@
   border-radius: var(--r-pill); padding: 3px 10px; white-space: nowrap; }
 .qtext { margin: 0; font: 700 20px/1.25 var(--display); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .qtext a { text-decoration: none; }
+.qtext .qmore-btn { float: right; width: 32px; height: 32px; margin-left: var(--sp-2); padding: 0; border: 1px solid var(--line);
+  border-radius: var(--r-pill); font: 600 18px/1 var(--sans); letter-spacing: 0; }
 .qtext.long { font: 600 17px/1.35 var(--sans); letter-spacing: 0; }
 .qtask { margin: -8px 0 0; font-size: 13px; color: var(--muted); }
 /* The details read like the desktop app: plain bullets in body text, numbered steps, nothing folded. */
@@ -224,7 +226,8 @@ details.more-info .qcontext { margin-top: 8px; max-height: 18em; overflow: auto;
 .round:active:not(:disabled) { transform: translate(1px, 1px); box-shadow: none; }
 .round:disabled { opacity: .35; }
 .deck-tip { margin: -8px 0 0; text-align: center; font-size: 12px; color: var(--faint); }
-@media (hover: none) { .deck-tip { font-size: 0; } .deck-tip::after { content: 'Swipe to browse · tap an answer'; font-size: 12px; } }
+.deck-tip .by-touch { display: none; }
+@media (hover: none) { .deck-tip .by-keys { display: none; } .deck-tip .by-touch { display: inline; } }
 .deck-card a, .deck-card img { -webkit-user-drag: none; }
 
 /* Learned (task 1824): weekly chart, rule cards with a switch, kinds still asked. You = blue (--s1), a rule = brand orange. */
@@ -266,14 +269,6 @@ details.more-info .qcontext { margin-top: 8px; max-height: 18em; overflow: auto;
 .for-you .note a { color: inherit; }
 .rule-from > p { margin: 8px 0 2px; font-size: 13px; }
 .rule.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.switch { flex: none; display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 4px 0; cursor: pointer;
-  font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); }
-.switch .knob { width: 46px; height: 28px; border-radius: var(--r-pill); background: var(--dim); position: relative; transition: background .15s; }
-.switch .knob::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--knob);
-  box-shadow: 0 1px 3px var(--img-scrim); transition: transform .15s; }
-.switch.on { color: var(--text); }
-.switch.on .knob { background: var(--good); }
-.switch.on .knob::after { transform: translateX(18px); }
 .by-rule { font-size: 12px; font-weight: 600; color: var(--accent-ink); text-decoration: none; }
 .by-rule:hover { text-decoration: underline; }
 .kbars { padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); }

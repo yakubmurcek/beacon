@@ -1,15 +1,20 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
 // Views by hash: #/now (home), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, DAY, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, closeMenu, DAY, dayLong, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
 const PRIORITY = { 1: 'urgent', 2: 'high', 3: 'normal', 4: 'low' };
 const STALE_DAYS = 14;
 
-const state = { tasks: [], live: [], projects: [], questions: [], loaded: false };
+const state = { tasks: [], live: [], projects: [], questions: [], agentPickup: null, loaded: false };
+/** @type {Promise<void> | null} the page's first load of the list */
+let listLoad = null;
 
 // The agent: a task tagged `claude` (his go-ahead) waits for the task agent on its home machine
 // (client/task-agent), which claims it, links its session and works it to a PR.
@@ -28,7 +33,7 @@ function dueLabel(due) {
   if (day < today) word = `overdue · ${day.slice(5).replace('-', '/')}`;
   else if (day === today) word = 'today';
   else if (day === pragueToday(1)) word = 'tomorrow';
-  else word = new Date(day + 'T12:00').toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  else word = dayLong(day);
   return { text: time ? `${word} ${time}` : word, overdue: day < today, today: day === today };
 }
 
@@ -45,6 +50,7 @@ function sourceLink(source) {
 
 function take([t, live, p, q]) {
   state.tasks = t.tasks;
+  state.agentPickup = t.agent_pickup ?? null;
   state.questions = q ? q.questions : [];
   state.live = live ? live.machines.flatMap((m) => m.sessions) : [];
   state.projects = p.projects;
@@ -63,7 +69,7 @@ async function load() {
     showError(e);
   }
   // A poll that brought nothing new leaves the page alone: open folds, scroll and focus stay (no blink).
-  const sig = JSON.stringify([state.tasks, state.projects, state.questions.map((q) => [q.id, q.updated_at]),
+  const sig = JSON.stringify([state.tasks, state.projects, state.agentPickup, state.questions.map((q) => [q.id, q.updated_at]),
     state.live.map((x) => [x.id, x.state, x.project]), Math.floor(Date.now() / 60000)]);  // "touched 5 min ago" moves once a minute
   if (sig === state.sig) return;
   state.sig = sig;
@@ -108,13 +114,22 @@ const readyToHand = (t) => t.status === 'todo' && !withAgent(t) && (t.has_done_t
 function agentStatus(t, live) {
   const s = [...live].sort((a, b) => (b.last || 0) - (a.last || 0))[0];
   const pr = t.last_note && (t.last_note.text.match(PR_URL) || [])[0];
-  if (t.status === 'todo') return { cls: 'queued', text: `Queued: the agent on ${AGENT_HOME} picks it up within a minute` };
+  if (t.status === 'todo') return stuck(t) ? { cls: 'queued stuck', text: stuckText(t) } : { cls: 'queued', text: `Queued: the agent on ${AGENT_HOME} picks it up within a minute` };
   if (s && s.state === 'working') return { cls: 'working', text: `Working on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
   if (pr) return { cls: 'review', text: 'PR open: yours to review', link: pr };
   if (s && s.state === 'waiting') return { cls: 'waiting', text: `Waiting on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
   return { cls: 'doing', text: 'On it' };
 }
 const liveFor = (t) => state.live.filter((s) => (t.sessions || []).includes(s.id));
+// The task agent can be paused, off, at its weekly limit or have every worker busy; the hub only sees its
+// pickup notes. A task that has waited over QUEUE_GRACE while the agent started nothing in that time:
+// "within a minute" would be a lie. (A quiet day with nothing queued says nothing about the agent.)
+const QUEUE_GRACE = 15 * 60;
+const stuck = (t) => withAgent(t) && t.status === 'todo' && Date.now() / 1000 - t.updated_at > QUEUE_GRACE
+  && Date.now() / 1000 - (state.agentPickup || 0) > QUEUE_GRACE;
+const stuckText = (t) => `Queued ${ago(t.updated_at)}, not picked up: `
+  + (state.agentPickup ? `the agent last started a task ${ago(state.agentPickup)}` : 'the agent has not started a task yet')
+  + ' (paused, busy or at its limit)';
 const AGENT_ORDER = { working: 0, waiting: 1, review: 2, queued: 3, doing: 4 };
 
 const handToAgent = (t) => save(t.id, { tags: [...new Set([...t.tags, AGENT_TAG])], status: 'todo' },
@@ -155,7 +170,7 @@ function row(t, opts = {}) {
       opts.mine && moveText(t) !== shortTitle(t) && h('span', { class: 'for' }, `👤 ${moveText(t)}`),
       h('span', { class: 'meta' },
         !opts.noProject && projChip(t.project),
-        !opts.mine && whose(t) === 'agents' && h('span', { class: 'tpill doing' }, withAgent(t) && t.status === 'todo' ? '🤖 Queued' : '🤖 Agent on it'),
+        !opts.mine && whose(t) === 'agents' && h('span', { class: 'tpill doing' }, withAgent(t) && t.status === 'todo' ? (stuck(t) ? '⏸ Queued, not picked up' : '🤖 Queued') : '🤖 Agent on it'),
         !opts.mine && whose(t) === 'mine' && h('span', { class: 'tpill mine' }, '👤 Yours'),
         duePill(due),
         t.priority && t.priority <= 2 && h('span', { class: `prio prio${t.priority}` }, PRIORITY[t.priority]),
@@ -312,7 +327,8 @@ function viewHome() {
   return [
     stats,
     hero ? heroCard(hero) : h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
-      h('h2', {}, 'Nothing on you'), h('p', {}, 'The agents have it. Pick something from Up next if you want.')),
+      h('h2', {}, 'Nothing on you'), // the hint names Up next only when that section is on the page
+      h('p', {}, later.length ? 'The agents have it. Pick something from Up next if you want.' : 'The agents have it.')),
     mine.length > 1 && section('Then', mine.slice(1), { mine: true, limit: MINE_CAP, step: 10, noCount: true }),
     lateN > 0 && h('nav', { class: 'jump' }, jump('#/triage/late', `${lateN} late`, 'their day passed: give each a new day or drop it')),
     section('Up next', later, { limit: NEXT_CAP, moreHref: '#/backlog', more: 'in Projects' }),
@@ -500,7 +516,68 @@ function viewTriage(pile) {
       h('div', { class: 'hero-actions' }, actions.map(([label, key, fn, cls]) =>
         h('button', { class: cls || '', onclick: fn, title: `Key: ${key}` }, label)))),
     h('p', { class: 'muted keys' }, 'Keys: ', actions.map(([label, key]) => h('span', {}, h('kbd', {}, key), ` ${label.toLowerCase()}  `))),
+    kind === 'stale' && staleByProject(pool),
   ];
+}
+
+// Hundreds of untouched tasks one card at a time is a pile nobody finishes: under the card, the same pile by
+// project, the biggest first, each with one Drop all (one Undo puts every one of them back).
+const STALE_PROJECTS = 6;
+function staleByProject(pool) {
+  const by = new Map();
+  for (const t of pool) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
+  const groups = [...by].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const line = ([project, tasks]) => h('li', {},
+    h('a', { href: `#/backlog/${encodeURIComponent(project)}` }, projChip(project),
+      h('span', { class: 'pl-top' }, `oldest touched ${ago(Math.min(...tasks.map((t) => t.updated_at)))}`)),
+    h('button', { class: 'danger', disabled: bulk.running, onclick: (e) => dropAll(project, tasks, e.currentTarget) }, `🗑 Drop all ${tasks.length}`));
+  const list = h('ul', { class: 'proj-lines stale-projects' }, groups.slice(0, STALE_PROJECTS).map(line));
+  return h('section', { class: 'group' }, h('h2', {}, 'Or clear a whole project', h('span', { class: 'n' }, groups.length)),
+    list,
+    groups.length > STALE_PROJECTS && h('button', { class: 'show-all', onclick: (e) => {
+      list.append(...groups.slice(STALE_PROJECTS).map(line)); e.currentTarget.remove();
+    } }, `Show ${groups.length - STALE_PROJECTS} more`));
+}
+
+// One write per task, one at a time (the hub is a small box). Neither the drop nor the undo touches a task
+// (`touch: false`), so an undo puts each back with its old date: still in this pile, not all at once on Today.
+// Dropping a task withdraws its open decision cards (hub); the undo opens those again. One project at a time
+// (a repaint mid-run must not offer the button again), and a second project's Undo also holds the first's.
+const BULK_UNDO_MS = 20000;
+/** @type {{ running: boolean, gone: any[], cards: number[], n: number }} */
+const bulk = { running: false, gone: [], cards: [], n: 0 };
+async function dropAll(project, tasks, btn) {
+  if (bulk.running) return;
+  bulk.running = true;
+  for (const b of document.querySelectorAll('.stale-projects button')) /** @type {HTMLButtonElement} */ (b).disabled = true;
+  const gone = [];
+  for (const t of tasks) {
+    try { await api(`/api/tasks/${t.id}`, { status: 'dropped', touch: false }); } catch (e) { showError(e); break; }
+    gone.push(t);
+    if (btn.isConnected) btn.textContent = `Dropping ${gone.length} of ${tasks.length}…`;
+  }
+  const ids = new Set(gone.map((t) => t.id));
+  bulk.gone.push(...gone);
+  bulk.cards.push(...state.questions.filter((q) => ids.has(q.task_id)).map((q) => q.id));
+  state.tasks = state.tasks.filter((t) => !ids.has(t.id));
+  state.sig = null;
+  bulk.running = false;
+  void render();
+  if (!gone.length) return;
+  const run = ++bulk.n;
+  setTimeout(() => { if (run === bulk.n) { bulk.gone = []; bulk.cards = []; } }, BULK_UNDO_MS);  // the offer is over
+  const all = bulk.gone.length;
+  toast(all > gone.length ? `Dropped ${gone.length} in ${pname(project) || project}, ${all} in all` : `Dropped ${gone.length} in ${pname(project) || project}`, async () => {
+    const back = bulk.gone, cards = bulk.cards;
+    bulk.gone = []; bulk.cards = [];
+    for (const t of back) {
+      try { await api(`/api/tasks/${t.id}`, { status: t.status, touch: false }); } catch (e) { showError(e); }
+    }
+    for (const id of cards) {
+      try { await api(`/api/questions/${id}/reopen`, {}); } catch (e) { showError(e); }
+    }
+    load();
+  }, BULK_UNDO_MS);
 }
 let triageKeys = {};
 
@@ -527,6 +604,8 @@ async function viewTask(id) {
   } catch (e) {
     return h('p', { class: 'muted' }, e.message === 'not found' ? 'No such task.' : e.message);
   }
+  // A queued task opened straight from a link: whether the agent is picking anything up comes with the list.
+  if (!state.loaded && withAgent(t) && t.status === 'todo') await listLoad;
   const field = (name, input) => h('label', { class: 'field' }, h('span', {}, name), input);
   const status = h('div', { class: 'seg' }, ['todo', 'doing', 'done', 'dropped'].map((s) =>
     h('button', { class: t.status === s ? 'on' : '', onclick: async () => { await save(t.id, { status: s }); route(); } }, s)));
@@ -936,4 +1015,4 @@ if (location.pathname === '/new') { history.replaceState(null, '', '/#/now'); se
 const last = snap.get('tasks');
 if (last) { try { take(last); renderProjects(); } catch { /* an old shape: wait for fresh data */ } }
 route();
-load();
+listLoad = load();
