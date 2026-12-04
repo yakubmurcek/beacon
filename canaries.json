@@ -164,7 +164,7 @@
    "file": "web/questions.js",
    "replace": [
     "width:${Math.round(((i + 1) / p.length) * 100)}%",
-    "width:${Math.round((deck.done / (p.length + deck.done)) * 100)}%"
+    "width:${Math.round(((p.length - i) / p.length) * 100)}%"
    ]
   },
   {
@@ -218,7 +218,7 @@
    "expect": "a placeholder is longer than its field",
    "file": "web/i18n-cs.js",
    "replace": [
-    "'Zeptej se na cokoli o studiu'",
+    "'Zeptej se na studio'",
     "'Zeptej se na cokoli o svém studiu a o všem kolem'"
    ],
    "pages": "/labs"

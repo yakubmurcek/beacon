@@ -85,7 +85,11 @@ def try_one(canary: Canary) -> dict[str, Any]:
     started = time.time()
     try:
         git("worktree", "add", "-q", "--detach", str(tree), "HEAD")
-        plant(tree, canary)
+        try:
+            plant(tree, canary)
+        except ValueError as e:  # the code it breaks moved: this canary is missed, the ones after it still run
+            return {"name": canary["name"], "check": canary["check"], "caught": False, "result": "could not plant",
+                    "seconds": round(time.time() - started), "tail": str(e)}
         git("add", "-A", ".", cwd=tree)
         git("-c", "user.name=canary", "-c", "user.email=canary@example.invalid",
             "commit", "-q", "--no-verify", "-m", f"canary: {canary['name']}", cwd=tree)
