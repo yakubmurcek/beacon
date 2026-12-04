@@ -3,7 +3,7 @@
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
-export const PAGES = ['/team', '/tasks', '/decisions', '/inbox', '/outreach', '/knowledge', '/usage', '/machines', '/ai',
+export const PAGES = ['/team', '/week', '/tasks', '/decisions', '/inbox', '/outreach', '/knowledge', '/usage', '/machines', '/ai',
   '/power', '/buildlog', '/labs', '/rank'];
 export const VIEWS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },

@@ -35,6 +35,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 | What | Where |
 |---|---|
 | Architecture, APIs, collectors | `README.md` |
+| The Week page: done, open and waiting on him from the session transcripts (ai-corpus) and tasks | `hub/week.py`, README "Week" |
 | Every session ending as a card in the Decisions feed (hook, tap back into the session, nightly backstop) | `hub/endings.py`, README "Endings" |
 | Deployment settings and what reads them | `hub/settings.py`, `config.example.json` |
 | Outdated copies on any machine (checkouts, files, tool versions, dead hooks) | `hub/freshness.py`, README "Outdated copies" |

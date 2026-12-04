@@ -213,6 +213,18 @@
       "codex": 10
     }
   },
+  "week": {
+    "_about": "The Week page (hub/week.py, http://beacon/week): what got done, what is open and what waits on the owner, from the agents' own session transcripts. corpus_db: the ai-corpus SQLite on the hub's box, read-only (empty = corpus.db in paths.corpus; CORPUS_DB overrides). automation_markers: a session whose first typed message starts with one of these is an agent run, not one he drove (one he drove also has 2+ messages in the week).",
+    "corpus_db": "",
+    "automation_markers": [
+      "[structured-output-enforce]",
+      "<channel source=",
+      "<scheduled-task",
+      "<artifact-",
+      "[Cross-session idle notice",
+      "Reply with exactly"
+    ]
+  },
   "playtests": {
     "_about": "Playtest numbers for Labs (hub/playtests.py): the game server answers GET stats_url?days=N with counts only; the token is the PLAYTESTS_TOKEN env secret. Empty = no playtest cards.",
     "stats_url": "",

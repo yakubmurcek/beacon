@@ -63,6 +63,7 @@ from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
+from week import Week
 from whois import Whois, peer_address
 from xfeed import XFeed
 
@@ -90,7 +91,8 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/ai': 'ai.html',  # every job that runs a model by itself, its model, effort and cost
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
-              '/inbox': 'inbox.html'}  # every notice, pushed to the phone or held back (hub/notify.py)
+              '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
+              '/week': 'week.html'}  # done, open and waiting on him, from the sessions themselves
 
 BRIEF_BODY, BRIEF_NOTE = 320, 240
 PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
@@ -186,6 +188,8 @@ class Handler(BaseHTTPRequestHandler):
     xfeed: 'XFeed | None' = None
     logins: Logins  # set in main(); a test server without it answers its routes 404
     moves: Moves  # set in main(), like logins
+    labs: Labs  # set in main(), like logins
+    week: Week  # set in main(), like logins
     knowledge = None
     rules = None
     endings = None
@@ -318,6 +322,13 @@ class Handler(BaseHTTPRequestHandler):
     def get_session(self, path, q):
         s = self.store.session(q.get('machine'), q['session'])
         return self.send_json(200 if s else 404, s or {'error': 'not found'})
+
+    def get_week(self, path, q):
+        """The Week page (hub/week.py): it shows what the agents wrote back, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        back = 1 if q.get('back') == '1' else 0
+        return self.send_json(200, CACHE.get(('week', back), lambda: self.week.view(back), fresh=60, stale=900))
 
     def get_talk_mirror(self, path, q):
         """A speaker box's talk, live for an open Labs page (long poll, his login or the token only)."""
@@ -1184,6 +1195,7 @@ GET_ROUTES = {
     '/api/live': (None, Handler.get_live),
     '/api/rank': ('rank', _view('rank', 'get')),  # AI Rank: http://beacon/rank and the Home tile
     '/api/ai': ('aijobs', _view('aijobs', 'view')),  # AI jobs: http://beacon/ai
+    '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
         200, {'endings': h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))})),
@@ -1427,6 +1439,7 @@ def main():
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
+    Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
