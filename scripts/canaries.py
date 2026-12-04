@@ -87,7 +87,7 @@ def try_one(canary: Canary) -> dict[str, Any]:
         git("worktree", "add", "-q", "--detach", str(tree), "HEAD")
         try:
             plant(tree, canary)
-        except ValueError as e:  # the code it breaks moved: this canary is missed, the ones after it still run
+        except (ValueError, OSError, KeyError) as e:  # what it breaks moved: this canary is missed, the rest run
             return {"name": canary["name"], "check": canary["check"], "caught": False, "result": "could not plant",
                     "seconds": round(time.time() - started), "tail": str(e)}
         git("add", "-A", ".", cwd=tree)

@@ -30,6 +30,15 @@ class CanaryTargets(unittest.TestCase):
                 self.assertTrue(c['replace'][0] in f.read(),
                               f"{c['file']} changed: point the canary '{c['name']}' in canaries.json at the new line")
 
+    def test_every_file_a_canary_reads_is_there(self):
+        for c in load():
+            if 'create' in c:  # it makes its file
+                continue
+            for name in ((c['copy'],) if 'copy' in c else (c['file'],)):  # a copy canary writes its 'file'
+                with self.subTest(canary=c['name'], file=name):
+                    self.assertTrue(os.path.exists(os.path.join(ROOT, name)),
+                                    f"{name} is gone: point the canary '{c['name']}' in canaries.json at its new place")
+
     def test_a_line_that_moved_is_a_missed_canary_not_a_crash(self):
         gone = {'name': 'gone', 'check': 'test', 'run': 'fast', 'expect': 'x', 'file': 'README.md',
                 'replace': ['this line was never in the readme 7f3c', 'y']}
