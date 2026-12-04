@@ -2553,12 +2553,24 @@ def deploy_watch():
     keys = None
     for _, rules in automerge_repos():
         if not rules.get('deploy'):
+            close_watches(rules)
             continue
         path, log, _ = merged_today(rules)
         if not any(w.get('repo') == rules['repo'] and not w.get('state') for w in log.get('_watch') or []):
             continue
         keys = keys if keys is not None else deploy_keys()
         watch_deploys(rules, log, keys)
+        save_log(path, log)
+
+
+def close_watches(rules):
+    """The `deploy` block was taken out (his way to turn the check off): its open watches end, so they never hold
+    merges with nothing left to judge them."""
+    path, log, _ = merged_today(rules)
+    open_ = [w for w in log.get('_watch') or [] if w.get('repo') == rules['repo'] and not w.get('state')]
+    for w in open_:
+        w['state'] = 'check turned off'
+    if open_:
         save_log(path, log)
 
 

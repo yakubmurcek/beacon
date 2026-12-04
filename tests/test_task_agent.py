@@ -2644,6 +2644,14 @@ class PostDeployCheckTest(AutoMergeTest):
         self.prs = [self.pr(1, 'fix: a')]
         self.tick()
         self.assertEqual(len(self.log()['_watch']), 1)
+    def test_turning_the_check_off_ends_open_watches(self):
+        self.prs = [self.pr(1, 'fix: a'), self.pr(2, 'fix: b')]
+        self.tick()
+        with open(os.path.join(self.agent.PROJECTS, 'app', '.agent', 'automerge.json'), 'w') as f:
+            json.dump(AutoMergeTest.RULES, f)  # he took the deploy block out
+        self.tick()
+        self.assertEqual(self.log()['_watch'][0]['state'], 'check turned off')
+        self.assertEqual(len(self.merged), 2)  # merges go on as before the check existed
 
 for _name in list(vars(AutoMergeTest)):  # the inherited setUp only: the merge rules' own tests run once, above
     if _name.startswith('test') and _name not in PostDeployCheckTest.__dict__:
