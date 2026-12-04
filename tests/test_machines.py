@@ -134,6 +134,22 @@ class Alarms(Box):
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [('machine:gamer:disk:ok', '🟢 fixed: gamer: disk C: 96% full')])
 
+    def test_the_full_disk_is_fixed_even_while_another_sits_near_the_line(self):
+        self.baseline()
+        c, d = {'mount': 'C:', 'size': 1000, 'free': 40}, {'mount': 'D:', 'size': 1000, 'free': 110}
+        self.push('gamer', [job('sync')], disks=[c, d])
+        self.m.tick(send=self.send)
+        self.sent.clear()
+        self.push('gamer', [job('sync')], disks=[dict(c, free=500), d])  # D: at 89%: not full, not roomy
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [('machine:gamer:disk:ok', '🟢 fixed: gamer: disk C: 96% full')])
+
+    def test_a_disk_watch_that_moved_away_watches_nothing_here(self):
+        self.baseline()
+        self.push('devbox', [job('disk-watch', 'moved')], disks=[{'mount': '/', 'size': 1000, 'free': 40}])
+        self.m.tick(send=self.send)
+        self.assertEqual([k for k, _ in self.sent], ['machine:devbox:disk'])
+
     def test_a_machine_with_its_own_disk_watch_is_not_told_twice(self):
         self.baseline()
         self.push('devbox', [job('disk-watch')], disks=[{'mount': '/', 'size': 1000, 'free': 40}])

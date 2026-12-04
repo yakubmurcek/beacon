@@ -227,7 +227,7 @@ def online_alarms(m, now):
     if stale and m['always_on']:
         out[f'machine:{name}:scan'] = (f'🔴 {name}: {stale[0]}\n👉 reply here: fix the job scan on {name}', now, True)
     full = disk_problems(m.get('stats'))  # the same words the card shows ('main disk 94% full')
-    watched = any(j['name'] == DISK_WATCH_JOB and j['status'] not in ('failed', 'gone') for j in m['jobs'])
+    watched = any(j['name'] == DISK_WATCH_JOB and j['status'] not in ('failed', 'gone', 'moved') for j in m['jobs'])
     if full and not watched:  # 2026-11-22: a PC at 96% was only shown
         out[f'machine:{name}:disk'] = (f"🔴 {name}: {', '.join(full)}\n👉 reply here: free space on {name}", now, True)
     for d in m.get('drift') or []:  # an outdated copy (hub/freshness.py): its grace is already spent
@@ -317,10 +317,12 @@ def plain_disks(disks):
     return out
 
 
-def has_room(stats):
-    """Whether every disk it reports is clearly under the full line (no numbers: not known, so no)."""
+def has_room(stats, told=''):
+    """Whether the disks a told alarm named ('🔴 box: disk C: 96% full') are clearly under the full line; every disk
+    when it names none. No numbers: not known, so no. Another disk sitting at 89% does not keep C:'s alarm open."""
     disks = [d for d in (stats or {}).get('disks') or [] if d.get('size')]
-    return bool(disks) and all(d['free'] / d['size'] >= DISK_ROOMY for d in disks)
+    named = [d for d in disks if f"{d['label'][:1].lower()}{d['label'][1:]} " in told]
+    return bool(disks) and all(d['free'] / d['size'] >= DISK_ROOMY for d in named or disks)
 
 
 def disk_problems(stats):
@@ -711,9 +713,9 @@ class Machines:
         """A quiet 🟢 for each told problem that is no longer wrong and really fixed."""
         listed = {(m['machine'], j['id']): j for m in view['machines'] for j in m['jobs']}
         online = {m['machine'] for m in view['machines'] if m['online']}
-        roomy = {m['machine'] for m in view['machines'] if has_room(m['stats'])}
+        stats = {m['machine']: m['stats'] for m in view['machines']}
         for k, r in gone.items():
-            if k.endswith(':disk') and k.split(':')[1] not in roomy:
+            if k.endswith(':disk') and not has_room(stats.get(k.split(':')[1]), r['text'] or ''):
                 continue  # just under the line, or no numbers this pass: still told, not fixed
             fixed = is_fixed(k, r, listed, online)
             if fixed is None:  # no longer listed and no longer shown as gone: let it go quietly
