@@ -157,6 +157,7 @@ class NotifyTest(unittest.TestCase):
                            ('job:devbox:systemd:sweep', '🔴 devbox: sweep keeps failing'),
                            ('failed-task-agent-5.service', '🔴 task-agent-5 keeps failing (no good run in 20 min)'),
                            ('disk-watch_', '🔴 cloud disk 86% full after cleanup'),
+                           ('machine:gamer:disk', '🔴 gamer: disk C: 96% full'),
                            ('', '🔴 Beacon: a change on main fails its checks')]:
             x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20, 2))
             self.assertEqual((x['level'], x['state']), ('normal', 'held'), title)

@@ -55,6 +55,7 @@ AGENT_FIXES = ('drift:',    # an outdated checkout, an old tool copy, a collecto
                'job:',      # a scheduled job that keeps failing or did not run (hub/machines.py)
                'failed-',   # a systemd unit's OnFailure alarm on a box ("failed-<unit>.service")
                'disk-')     # a disk filling up (the box's disk-watch)
+AGENT_FIX_ENDS = (':disk',)  # the hub's own full-disk alarm, machine:<box>:disk, for a box with no disk-watch (hub/machines.py)
 HANDS_KEYS = (':sources',)  # drift:<hub>:sources is the hub's GitHub login gone: his hands (hub/machines.py _lag)
 AGENT_FIX_WORDS = ('fails its checks',)  # red CI on main, sent without a key
 DIGEST_LINES = 5
@@ -341,7 +342,7 @@ def agent_fixes(key, title):
     """A failure an agent can fix by itself: never worth waking him for."""
     if key.endswith(HANDS_KEYS):
         return False
-    return key.startswith(AGENT_FIXES) or any(w in title.lower() for w in AGENT_FIX_WORDS)
+    return key.startswith(AGENT_FIXES) or key.endswith(AGENT_FIX_ENDS) or any(w in title.lower() for w in AGENT_FIX_WORDS)
 
 
 def settling(x, now):

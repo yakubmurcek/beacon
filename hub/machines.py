@@ -35,6 +35,8 @@ Alarms (only where HUB_ALARMS=1, i.e. the live hub), through telegram-alarm:
     OnFailure alarm did (a lost or skipped unit-alarm, like the DNS-at-boot loss of 2026-11-21,
     still reaches him), overdue, hung (a timer's run going 6 h), or gone;
   - an always-on machine that stops reporting for 10 min (tailscale-only ones: offline 30 min);
+  - a disk over 90% full on any machine that is online, unless that machine runs its own disk-watch job
+    (it cleans first and tells him itself);
   - each once per 24 h while it stays bad, a quiet 🟢 line after a good run (not a scan that caught it running);
   - the first run sends one summary of everything already broken instead of a line each.
 """
@@ -72,6 +74,8 @@ GONE_GRACE_SEC = 900      # a vanished job waits this long before an alarm: a mo
 MOVE_WINDOW_SEC = 86400   # a job counts as moved only if it first showed up elsewhere this close to vanishing here
 RETURN_GAP_SEC = 6 * 3600  # a job back after this long away starts anew (moved back); a reboot is shorter
 EVERY_SEC = 86400         # one Telegram line per problem per day
+DISK_WATCH_JOB = 'disk-watch'  # a machine running this job cleans its own disk and tells him itself
+DISK_ROOMY = 0.12         # a told full disk is fixed with this share free, not at 10%: no 🔴🟢 flapping at the line
 JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6, 'moved': 7}
 STATE_ORDER = {'bad': 0, 'warn': 1, 'ok': 2, 'asleep': 3, 'offline': 4}
 BEHIND_SEC = 4 * 3600     # a box missing a commit this old (updates run hourly): its updater is stuck
@@ -215,12 +219,17 @@ def offline_alarm(m, now):
 
 
 def online_alarms(m, now):
-    """{key: (text, since, ready)} for an online machine: a stopped job scan, outdated copies, its own broken jobs."""
+    """{key: (text, since, ready)} for an online machine: a stopped job scan, a full disk, outdated copies, its own
+    broken jobs."""
     name = m['machine']
     out = {}
     stale = [p for p in m['problems'] if p.startswith('its job list stopped')]
     if stale and m['always_on']:
         out[f'machine:{name}:scan'] = (f'🔴 {name}: {stale[0]}\n👉 reply here: fix the job scan on {name}', now, True)
+    full = disk_problems(m.get('stats'))  # the same words the card shows ('main disk 94% full')
+    watched = any(j['name'] == DISK_WATCH_JOB and j['status'] not in ('failed', 'gone', 'moved') for j in m['jobs'])
+    if full and not watched:  # 2026-11-22: a PC at 96% was only shown
+        out[f'machine:{name}:disk'] = (f"🔴 {name}: {', '.join(full)}\n👉 reply here: free space on {name}", now, True)
     for d in m.get('drift') or []:  # an outdated copy (hub/freshness.py): its grace is already spent
         out[d['key']] = (f"🔴 {name}: {d['text']}\n👉 reply here: update {d['name']} on {name}", d.get('since') or now, True)
     for j in m['jobs']:
@@ -306,6 +315,14 @@ def plain_disks(disks):
                     'size': size, 'free': free, 'pct': pct,
                     'state': 'bad' if pct >= DISK_FULL_PCT else 'warn' if pct >= DISK_WARN_PCT else 'ok'})
     return out
+
+
+def has_room(stats, told=''):
+    """Whether the disks a told alarm named ('🔴 box: disk C: 96% full') are clearly under the full line; every disk
+    when it names none. No numbers: not known, so no. Another disk sitting at 89% does not keep C:'s alarm open."""
+    disks = [d for d in (stats or {}).get('disks') or [] if d.get('size')]
+    named = [d for d in disks if f"{d['label'][:1].lower()}{d['label'][1:]} " in told]
+    return bool(disks) and all(d['free'] / d['size'] >= DISK_ROOMY for d in named or disks)
 
 
 def disk_problems(stats):
@@ -696,7 +713,10 @@ class Machines:
         """A quiet 🟢 for each told problem that is no longer wrong and really fixed."""
         listed = {(m['machine'], j['id']): j for m in view['machines'] for j in m['jobs']}
         online = {m['machine'] for m in view['machines'] if m['online']}
+        stats = {m['machine']: m['stats'] for m in view['machines']}
         for k, r in gone.items():
+            if k.endswith(':disk') and not has_room(stats.get(k.split(':')[1]), r['text'] or ''):
+                continue  # just under the line, or no numbers this pass: still told, not fixed
             fixed = is_fixed(k, r, listed, online)
             if fixed is None:  # no longer listed and no longer shown as gone: let it go quietly
                 self._delete(k)
