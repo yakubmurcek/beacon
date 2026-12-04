@@ -151,8 +151,9 @@ def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     return 'green', 'checks green' if items else 'no checks on this repo'
 
 
-def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple[bool, list[str]]:
-    """(passed, findings): a fresh reviewer that never saw the run, only the diff and the task's goal."""
+def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> tuple[bool, list[str]]:
+    """(passed, findings): a fresh reviewer that never saw the run, only the diff, the task's goal and (for a merge
+    without him) the repo's merge policy."""
     d = subprocess.run([gh, 'pr', 'diff', pr], env=env, capture_output=True, text=True, timeout=60, check=False)
     if d.returncode or not d.stdout.strip():
         return False, [f"the diff couldn't be read ({(d.stderr or '').strip()[:120]})"]
@@ -162,6 +163,9 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple
               f"What the task asks (its goal and done-test):\n{goal or '(no body)'}\n\nThe diff:\n{diff}\n\n"
               "Pass it only if the change does what the task asks, breaks nothing you can see, and holds no "
               "secret or personal data that should not be in the repo. List each real problem as one finding.")
+    if policy:
+        prompt += ("\n\nNobody else looks at it before it merges, so judge it against the task above, not against what "
+                   f"the pull request says about itself. The merge policy: {policy}")
     env = {k: v for k, v in env.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
         r = subprocess.run([claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA,
@@ -175,13 +179,14 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple
     return bool(verdict.get('pass')), [str(f) for f in findings]
 
 
-def merge_gate(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple[bool | None, str]:
+def merge_gate(pr: str, task: J, gh: str, claude: str, env: dict[str, str],
+               policy: str = '') -> tuple[bool | None, str]:
     """(ok, why) for merging this PR: checks green, then a fresh review passes. The verdict goes on the PR.
     ok is None while checks still run: ask again later, nothing is wrong yet."""
     state, why = checks(pr, gh, env)
     if state != 'green':
         return (None if state == 'pending' else False), why
-    passed, findings = review(pr, task, gh, claude, env)
+    passed, findings = review(pr, task, gh, claude, env, policy)
     body = ('Independent review: passed.' if passed else 'Independent review: not passed.') + \
         ''.join(f'\n- {f}' for f in findings)
     subprocess.run([gh, 'pr', 'comment', pr, '--body', body], env=env, capture_output=True, text=True, timeout=60,
