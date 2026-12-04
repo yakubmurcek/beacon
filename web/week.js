@@ -114,7 +114,7 @@ function hero(x) {
 // ------------------------------------------------------------------ needs you first
 
 function dueChip(r) {
-  if (r.late) return h('span', { class: 'wk-when late' }, r.due === pragueToday() ? 'today' : 'overdue');
+  if (r.now) return h('span', { class: 'wk-when late' }, r.late ? 'overdue' : 'today');
   return h('span', { class: 'wk-when' }, r.due === pragueToday(1) ? 'tomorrow' : `${dayName(r.due)} ${dayShort(r.due)}`);
 }
 
@@ -175,6 +175,7 @@ function line(r, open) {
   return h('li', { class: open ? 'open' : null }, rowText(r),
     r.kind === 'session' && r.state === 'needs' ? h('span', { class: 'wk-tag needs' }, 'needs you') : null,
     r.kind === 'session' && r.state === 'stuck' ? h('span', { class: 'wk-tag' }, 'not yet') : null,
+    r.kind === 'session' && r.state === 'none' ? h('span', { class: 'wk-tag quiet' }, 'no outcome line') : null,
     r.stale ? h('span', { class: 'wk-tag' }, 'its session says done') : null);
 }
 
@@ -224,9 +225,12 @@ function doNow(x) {
   const r = x.now;
   if (!r) return h('section', { class: 'wk-now' }, h('span', { class: 'wk-now-ic', 'aria-hidden': 'true' }, '🎉'),
     h('div', null, h('b', null, 'Nothing waits on you right now.'), h('span', null, 'The agents carry on with the open work.')));
-  const why = r.kind === 'task' && r.due ? (r.late ? 'Its date has come.' : 'Its date is coming up.') : 'A session stopped and waits for you.';
+  const why = r.kind === 'task' && r.due ? (r.now ? 'Its date has come.' : 'Its date is coming up.') : 'A session stopped and waits for you.';
+  const step = r.next ? { ...r, text: r.next } : r;  // a session's own suggested next step, its last line
   return h('section', { class: 'wk-now' }, h('span', { class: 'wk-now-ic', 'aria-hidden': 'true' }, '👉'),
-    h('div', null, h('b', null, 'Do now'), h('p', { class: 'wk-now-t' }, rowText(r)), h('span', null, `${proj(r.project)} · ${why}`)));
+    h('div', null, h('b', null, 'Do now'), h('p', { class: 'wk-now-t' }, rowText(step)),
+      r.next ? h('p', { class: 'wk-now-ctx' }, r.text) : null,
+      h('span', null, `${proj(r.project)} · ${why}`)));
 }
 
 function gaps(x) {

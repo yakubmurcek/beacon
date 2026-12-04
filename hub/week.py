@@ -121,6 +121,14 @@ def outcome(reply: str) -> tuple[str, str]:
     return 'none', line
 
 
+def next_step(reply: str, tail: str) -> str | None:
+    """The reply's last line: its suggested next step (README "Endings"), when the reply has more than one line."""
+    lines = [x for x in (first_line(raw) for raw in (tail or '').splitlines()) if x]
+    if not lines or lines[-1] == first_line(reply):
+        return None
+    return lines[-1]
+
+
 def project_of(cwd: str) -> str:
     return cast(str, COLLECT.project_of(cwd))
 
@@ -140,7 +148,8 @@ def read_corpus(db: str, start: float, end: float, marks: tuple[str, ...]) -> li
 
 USERS = ("SELECT thread_id, substr(text, 1, 400), meta_json FROM items WHERE source = ? AND kind = 'session' "
          "AND ts >= ? AND ts < ? AND sender = 'user' ORDER BY ts")
-LAST_REPLIES = ("SELECT thread_id, ts, text, meta_json FROM (SELECT thread_id, ts, substr(text, 1, 1200) AS text, meta_json, "
+LAST_REPLIES = ("SELECT thread_id, ts, text, tail, meta_json FROM (SELECT thread_id, ts, substr(text, 1, 1200) AS text, "
+                "substr(text, -600) AS tail, meta_json, "
                 "row_number() OVER (PARTITION BY thread_id ORDER BY ts DESC) AS rn FROM items WHERE source = ? "
                 "AND kind = 'session' AND ts >= ? AND ts < ? AND sender = 'assistant') WHERE rn = 1")
 FIRST = ("SELECT substr(text, 1, 400) FROM items WHERE thread_id = ? AND source = ? AND kind = 'session' "
@@ -153,9 +162,9 @@ def _threads(con: sqlite3.Connection, lo: str, hi: str, marks: tuple[str, ...]) 
         t = out.setdefault(tid, _thread(tid, meta))
         t['typed'] += is_typed(text)
         t['first'] = t['first'] if t['first'] is not None else text
-    for tid, ts, text, meta in con.execute(LAST_REPLIES, (SOURCE, lo, hi)):
+    for tid, ts, text, tail, meta in con.execute(LAST_REPLIES, (SOURCE, lo, hi)):
         t = out.setdefault(tid, _thread(tid, meta))
-        t['reply'], t['at'] = text, epoch(ts)
+        t['reply'], t['tail'], t['at'] = text, tail, epoch(ts)
     for t in out.values():  # the session's own first message decides automation, even when it began earlier
         row = con.execute(FIRST, (t['id'], SOURCE)).fetchone()
         t['auto'] = is_automation(row[0] if row else (t['first'] or ''), marks)
@@ -167,7 +176,7 @@ def _thread(tid: str, meta: str | None) -> dict[str, Any]:
     with contextlib.suppress(ValueError):
         m = json.loads(meta or '{}') or {}
     return {'id': tid, 'machine': str(m.get('host') or '?'), 'cwd': str(m.get('cwd') or ''), 'typed': 0,
-            'first': None, 'reply': None, 'at': None, 'auto': False}
+            'first': None, 'reply': None, 'tail': None, 'at': None, 'auto': False}
 
 
 def driven(t: dict[str, Any]) -> bool:
@@ -189,7 +198,7 @@ class Week:
         ss = [t for t in threads or [] if driven(t)]
         links = self.links([t['id'] for t in ss])
         tasks = self.task_sets(start, end)
-        self.place(ss, links, tasks['by_id'])
+        self.place(ss, links, tasks['by_id'], (start, end))
         projects = self.projects(ss, tasks)
         needs = self.needs(ss, tasks, dates)
         return {'period': {'back': back, 'from': dates[0], 'to': dates[-1], 'today': self.store.today()},
@@ -216,22 +225,25 @@ class Week:
             out.setdefault(sid[len(PREFIX):], []).append(tid)
         return out
 
-    def store_projects(self, ids: list[str]) -> dict[str, str]:
-        """{session uuid: project} as the usage pages have it (the collectors' folder mapping, canonical names)."""
+    def store_projects(self, ids: list[str], start: float, end: float) -> dict[str, str]:
+        """{session uuid: project} as the usage pages have it (the collectors' folder mapping, canonical names), from
+        the week's events (a day of margin): the ts index keeps this fast on a big store."""
         counts: dict[str, dict[str, int]] = {}
         with self.store.connect() as con:
-            rows = con.execute('SELECT session, project, count(*) FROM events WHERE session IN '
+            rows = con.execute('SELECT session, project, count(*) FROM events WHERE ts >= ? AND ts < ? AND session IN '
                                '(SELECT value FROM json_each(?)) AND project IS NOT NULL GROUP BY 1, 2',
-                               (_hub_ids(ids),)).fetchall()
+                               (start - 86400, end, _hub_ids(ids))).fetchall()
         for sid, proj, n in rows:
             counts.setdefault(sid[len(PREFIX):], {})[proj] = n
         return {sid: cast(str, cast(Any, store).main_project(c)) for sid, c in counts.items()}
 
-    def place(self, ss: list[dict[str, Any]], links: dict[str, list[int]], by_id: dict[int, dict[str, Any]]) -> None:
-        """Each session's state, outcome line, tasks and project."""
-        known = self.store_projects([t['id'] for t in ss])
+    def place(self, ss: list[dict[str, Any]], links: dict[str, list[int]], by_id: dict[int, dict[str, Any]],
+              span: tuple[float, float]) -> None:
+        """Each session's state, outcome line, next step, tasks and project."""
+        known = self.store_projects([t['id'] for t in ss], *span)
         for t in ss:
             t['state'], t['line'] = outcome(t['reply'] or '')
+            t['next'] = next_step(t['reply'] or '', t['tail'] or '')
             t['tasks'] = links.get(t['id'], [])
             task = next((by_id[i] for i in t['tasks'] if i in by_id), None)
             t['project'] = (task or {}).get('project') or known.get(t['id']) or \
@@ -292,7 +304,8 @@ class Week:
         today = self.store.today()
         horizon = (datetime.date.fromisoformat(dates[-1]) + datetime.timedelta(days=DUE_AHEAD)).isoformat()
         due = sorted((t for t in tasks['open'] if t.get('due') and t['due'][:10] <= horizon), key=lambda t: t['due'])
-        dated = [{**_task_row(t), 'due': t['due'][:10], 'late': t['due'][:10] < today} for t in due]
+        dated = [{**_task_row(t), 'due': t['due'][:10], 'late': t['due'][:10] < today, 'now': t['due'][:10] <= today}
+                 for t in due]
         asked = sorted((t for t in ss if t['state'] == 'needs'), key=lambda t: -(t['at'] or 0))
         seen = {r['id'] for r in dated}
         waiting = [_session_row(t) for t in asked] + \
@@ -302,8 +315,8 @@ class Week:
 
     @staticmethod
     def do_now(needs: dict[str, Any]) -> dict[str, Any] | None:
-        """The one step: a date already due, else the newest session waiting on him, else the next date."""
-        late = [r for r in needs['dates'] if r['late']]
+        """The one step: a date that has come (today or before), else the newest session waiting on him, else the next date."""
+        late = [r for r in needs['dates'] if r['now']]
         pick = (late or needs['waiting'] or needs['dates'] or [None])[0]
         return pick
 
@@ -330,7 +343,8 @@ class Week:
         linked = {i for t in ss for i in t['tasks']}
         finished = {i for t in ss if t['state'] == 'done' for i in t['tasks']}
         done = [_session_row(t) for t in ss if t['state'] == 'done'] + [_task_row(t) for t in done_t if t['id'] not in linked]
-        still = [_session_row(t) for t in ss if t['state'] in ('needs', 'stuck')] + \
+        order = {'needs': 0, 'stuck': 1, 'none': 2}
+        still = [_session_row(t) for t in sorted(ss, key=lambda t: order.get(t['state'], 3)) if t['state'] in order] + \
             [{**_task_row(t), 'stale': t['status'] == 'doing' and t['id'] in finished} for t in open_t]
         machines = sorted({t['machine'] for t in ss})
         return {'key': key, 'name': self.name(key), 'sessions': len(ss), 'machines': machines,
@@ -370,4 +384,4 @@ def _task_row(t: dict[str, Any]) -> dict[str, Any]:
 
 def _session_row(t: dict[str, Any]) -> dict[str, Any]:
     return {'kind': 'session', 'id': t['id'], 'text': t['line'] or '…', 'project': t['project'], 'state': t['state'],
-            'machine': t['machine'], 'at': t['at'], 'task': (t['tasks'] or [None])[0]}
+            'machine': t['machine'], 'at': t['at'], 'task': (t['tasks'] or [None])[0], 'next': t.get('next')}

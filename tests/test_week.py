@@ -57,6 +57,12 @@ class Rules(unittest.TestCase):
         self.assertEqual(week.outcome('Now reading the logs.'), ('none', 'Now reading the logs.'))
         self.assertEqual(week.outcome(''), ('none', ''))
 
+    def test_the_last_line_is_the_next_step(self):
+        self.assertEqual(week.next_step('✅ Done.\n\nmore\n\nNext: **play it**', 'more\n\nNext: **play it**\n'),
+                         'Next: play it')
+        self.assertIsNone(week.next_step('✅ Done.', '✅ Done.'))
+        self.assertIsNone(week.next_step('', ''))
+
     def test_automation_markers_and_harness_notices(self):
         marks = week.markers()
         self.assertIn('[structured-output-enforce]', marks)
@@ -96,7 +102,8 @@ class WeekView(unittest.TestCase):
             (B, 'user', now - 2.5 * h, 'go on', 'devbox', proj + 'snow-game'),
             (B, 'user', now - 2.4 * h, '<task-notification>done</task-notification>', 'devbox', proj + 'snow-game',
              'session-harness'),
-            (B, 'assistant', now - 2 * h, '❓ Pick the plan: A or B?', 'devbox', proj + 'snow-game'),
+            (B, 'assistant', now - 2 * h, '❓ Pick the plan: A or B?\n\n- A: fast\n\n**Say A to go on.**', 'devbox',
+             proj + 'snow-game'),
             # C: a script with a marker: an agent run, even with two messages
             (C, 'user', now - 2 * h, '[structured-output-enforce] You MUST', 'devbox', proj + 'beacon'),
             (C, 'user', now - 1.9 * h, 'again', 'devbox', proj + 'beacon'),
@@ -144,7 +151,8 @@ class WeekView(unittest.TestCase):
         self.assertFalse(v['needs']['dates'][0]['late'])  # due today is not late yet
         self.assertEqual([r['text'] for r in v['needs']['waiting']], ['Pick the plan: A or B?'])
         self.assertEqual(v['gaps'], {'untracked': [('devbox', 1)], 'stale_doing': 1})
-        self.assertEqual(v['now']['text'], 'Pick the plan: A or B?')
+        self.assertEqual(v['now']['text'], 'Send the form')  # due today: its date has come, it goes first
+        self.assertEqual(v['needs']['waiting'][0]['next'], 'Say A to go on.')
 
     def test_the_week_before(self):
         v = week.Week(self.store, self.tasks, corpus_db=self.db).view(1)

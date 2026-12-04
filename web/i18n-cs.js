@@ -560,7 +560,7 @@ window.HUB_CS = {
     '💬 {n} no outcome line': '💬 {n} bez výsledku',
     '{n} finished · {n2} open': '{n} hotovo · {n2} otevřeno',
     '{n} session': '{n} session', '{n} sessions': '{n} session',
-    '{n} {w} session has no task': '{n} session na {w} nemá úkol', '{n} {w} sessions have no task': '{n} session na {w} nemá úkol',
+    '{n} {w} session has no task': '{n|session|session|session} na {w} nemá úkol', '{n} {w} sessions have no task': '{n|session nemá|session nemají|session nemá} úkol na {w}',
     '{n} task still says doing after its session finished': '{n|úkol pořád hlásí|úkoly pořád hlásí|úkolů pořád hlásí} „dělá se“, i když jejich session skončila',
     '{n} tasks still say doing after its session finished': '{n|úkol pořád hlásí|úkoly pořád hlásí|úkolů pořád hlásí} „dělá se“, i když jejich session skončila',
     'Show all {n} projects': 'Ukázat všech {n} projektů',
