@@ -2546,6 +2546,104 @@ class PostDeployCheckTest(AutoMergeTest):
         with self.assertRaises(RuntimeError):
             self.agent.error_count(self.RULES['deploy'], 's', 0, 900)
 
+    def test_several_environments_go_as_separate_parameters(self):
+        seen = []
+        self.agent.http_json = lambda m, u, t, timeout=30, parse=True: seen.append(u) or {'data': [{'count()': 1}]}
+        d = dict(self.RULES['deploy'], sentry_environment=['vercel-production', 'production'])
+        self.agent.error_count(d, 's', 0, 900)
+        q = urllib.parse.parse_qs(seen[0].split('?', 1)[1])
+        self.assertEqual(q['environment'], ['vercel-production', 'production'])
+        self.assertEqual(q['query'], ['!error.type:ChunkLoadError'])
+
+    def test_a_staged_deploy_is_not_live_and_alarms(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.tick()
+        self.go_live(self.agent.NOW() + 60)
+        self.deploys[0]['readySubstate'] = 'STAGED'  # auto-assign off after an earlier rollback
+        self.errors = lambda s, e: 0
+        self.later(10 * 60)
+        self.tick()
+        self.assertFalse(self.log()['_watch'][0].get('state'))  # never judged "ok" while production ignores it
+        self.later(50 * 60)
+        self.tick()
+        self.assertEqual(self.log()['_watch'][0]['state'], 'not live')
+        self.assertIn('--urgent', self.sent[-1])
+
+    def test_rolls_back_only_to_a_rollback_candidate(self):
+        self.deploys.insert(0, {'uid': 'dpl_preview_promoted', 'readyState': 'READY', 'ready': 1500,
+                                'created': 1500, 'isRollbackCandidate': False, 'meta': {'githubCommitSha': 'x'}})
+        self.prs = [self.pr(1, 'fix: a')]
+        self.tick()
+        live = self.agent.NOW() + 60
+        self.go_live(live)
+        self.errors = lambda s, e: 40 if s >= live - 1 else 0
+        self.later(8 * 60)
+        self.tick()
+        self.assertIn('/rollback/dpl_old', self.rollbacks()[0])
+
+    def test_a_failed_build_alarms_and_holds_merges(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.tick()
+        self.deploys.insert(0, {'uid': 'dpl_new', 'readyState': 'ERROR', 'created': 2000,
+                                'meta': {'githubCommitSha': 'merge1'}})
+        self.prs = [self.pr(2, 'fix: b')]
+        self.later(5 * 60)
+        self.tick()
+        self.assertEqual(self.log()['_watch'][0]['state'], 'build failed')
+        self.assertTrue(self.log()['_stopped'])
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
+
+    def test_a_merge_sha_github_was_late_with_is_looked_up_again(self):
+        real = self.agent.gh_json
+        late = {'n': 0}
+        def gh_json(args, env):
+            if args[:2] == ['pr', 'view'] and 'mergeCommit' in args:
+                late['n'] += 1
+                return {'mergeCommit': None if late['n'] == 1 else {'oid': 'merge1'}}
+            return real(args, env)
+        self.agent.gh_json = gh_json
+        self.prs = [self.pr(1, 'fix: a')]
+        self.tick()
+        self.assertIsNone(self.log()['_watch'][0]['sha'])
+        live = self.agent.NOW() + 60
+        self.go_live(live)
+        self.later(17 * 60)
+        self.tick()
+        w = self.log()['_watch'][0]
+        self.assertEqual((w['sha'], w['state']), ('merge1', 'ok'))
+
+    def test_a_second_checkout_without_the_deploy_block_never_merges_unguarded(self):
+        other = os.path.join(self.agent.PROJECTS, 'app-worktree', '.agent')
+        os.makedirs(other)
+        with open(os.path.join(other, 'automerge.json'), 'w') as f:
+            json.dump(AutoMergeTest.RULES, f)  # the same repo, no deploy block
+        self.prs = [self.pr(1, 'fix: a'), self.pr(2, 'fix: b')]
+        self.tick()
+        self.assertEqual(len(self.merged), 1)  # one round per repo; the open watch holds the second merge
+        self.assertEqual([r['repo'] for _, r in self.agent.automerge_repos()], ['o/app'])
+        self.assertTrue(self.agent.automerge_repos()[0][1].get('deploy'))  # the checkout named like the repo wins
+
+    def test_an_unreadable_log_holds_merges_and_keeps_sync_prs_red(self):
+        with open(os.path.join(self.dir.name, 'automerged.json'), 'w') as f:
+            f.write('{"_stopped": "x", ')  # half a file
+        self.prs = [self.pr(1, 'fix: a')]
+        with self.assertRaises(RuntimeError):
+            self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertIn('unreadable', self.agent.deploy_alarms())
+
+    def test_a_merge_gh_called_failed_but_github_shows_merged_is_watched(self):
+        real_run = self.agent.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
+                self.merged.append(cmd[3])
+                return self.agent.subprocess.CompletedProcess(cmd, 1, '', 'timeout')
+            return real_run(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        self.agent.pr_state = lambda url, env: 'MERGED'
+        self.prs = [self.pr(1, 'fix: a')]
+        self.tick()
+        self.assertEqual(len(self.log()['_watch']), 1)
 
 for _name in list(vars(AutoMergeTest)):  # the inherited setUp only: the merge rules' own tests run once, above
     if _name.startswith('test') and _name not in PostDeployCheckTest.__dict__:
