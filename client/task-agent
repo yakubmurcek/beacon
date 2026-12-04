@@ -1093,14 +1093,15 @@ def task_outcome(tid, claimed, sid, conf):
             'opened': after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)}
 
 
-LABELLED = 'agent-labelled.json'  # in CONTROL: {pr url: the head an unattended run left}, see label_prs
+LABELLED = 'agent-labelled.json'  # in CONTROL: {pr url: {head: the head an unattended run left, task: its task}}
 
 
 def label_prs(task, run, claimed, *sids):
     """Mark the PRs this unattended run opened with AGENT_LABEL, the only PRs `automerge` may merge without him (his
     login is the agents' login, so the author can't tell a PR a session left for his look). Only a PR named in a note
     the run's own session wrote, in the task's own repo, still open, and opened after the claim or labelled by an
-    earlier run (rework). The head it left is recorded in CONTROL: a later push by anyone else holds the PR."""
+    earlier run on the same task (rework). The head it left is recorded in CONTROL: a later push by anyone else holds
+    the PR, and a run on another task that only names it never re-records it."""
     authors = {f'Claude Code {s[:8]}' for s in sids if s}
     urls = dict.fromkeys(m.group(0) for c in run['said'] if c.get('author') in authors for m in PR_URL.finditer(c['text']))
     env = None
@@ -1109,20 +1110,15 @@ def label_prs(task, run, claimed, *sids):
         if slug.rsplit('/', 1)[-1].lower() != str(task['project']).lower():
             continue
         env = env or gh_env()
-        step(f'agent label {url}', label_one, url, slug, n, claimed, env)
+        step(f'agent label {url}', label_one, url, slug, n, claimed, env, task.get('id'))
 
 
-def label_one(url, slug, n, claimed, env):
+def label_one(url, slug, n, claimed, env, tid=None):
     pr = gh_json(['api', f'repos/{slug}/pulls/{n}'], env) or {}
     made = datetime.datetime.fromisoformat(str(pr.get('created_at') or '1970-01-01T00:00:00Z').replace('Z', '+00:00'))
     had = AGENT_LABEL in [x.get('name') for x in pr.get('labels') or []]
     if pr.get('state') != 'open' or not (had or made.timestamp() >= claimed):
         return
-    if not had:
-        r = subprocess.run([GH, 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f', f'labels[]={AGENT_LABEL}'],
-                           env=env, capture_output=True, text=True, timeout=60, check=False)
-        if r.returncode:
-            raise RuntimeError((r.stderr or r.stdout).strip()[:200])
     os.makedirs(CONTROL, exist_ok=True)  # shared by every worker and by sync-prs (each worker has its own STATE)
     with open(os.path.join(CONTROL, LABELLED), 'a+') as f:
         fcntl.flock(f, fcntl.LOCK_EX)  # twelve workers may finish at once
@@ -1131,7 +1127,18 @@ def label_one(url, slug, n, claimed, env):
             heads = json.loads(f.read() or '{}')
         except ValueError:
             heads = {}
-        heads[url] = (pr.get('head') or {}).get('sha')
+        before = heads.get(url)
+        # A labelled PR is re-recorded only by a rework run on the task that opened it: a run on another task that
+        # merely names it would bless whatever a session pushed to it since.
+        if had and not (isinstance(before, dict) and tid is not None and before.get('task') == tid):
+            return
+        if not had:
+            r = subprocess.run([GH, 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f',
+                                f'labels[]={AGENT_LABEL}'], env=env, capture_output=True, text=True, timeout=60,
+                               check=False)
+            if r.returncode:
+                raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+        heads[url] = {'head': (pr.get('head') or {}).get('sha'), 'task': tid}
         f.seek(0)
         f.truncate()
         json.dump(heads, f)
@@ -2528,7 +2535,7 @@ def files_problem(files, rules):
     # A new module named like the standard library's (`json.py` next to a script) replaces it for that script.
     shadow = [f['filename'] for f in files if f.get('status') in ('added', 'renamed', 'copied')
               and f['filename'].endswith('.py') and any(  # a module, or a package folder (`hub/json/__init__.py`)
-                  part.removesuffix('.py') in sys.stdlib_module_names for part in f['filename'].split('/')[1:])]
+                  part.removesuffix('.py') in sys.stdlib_module_names for part in f['filename'].split('/'))]
     if shadow:
         return f'{shadow[0]} shadows a standard library module'
     weak = weakens_tests(files)
@@ -2751,6 +2758,7 @@ def head_problem(pr, rules, env):
             left = json.load(f).get(pr['url'])
     except (OSError, ValueError):
         left = None
+    left = left.get('head') if isinstance(left, dict) else left
     if not left:
         return 'no head recorded by an unattended run'
     if left == pr['headRefOid']:
@@ -2759,6 +2767,8 @@ def head_problem(pr, rules, env):
     since = cmp.get('commits') or []
     ours = cmp.get('status') == 'ahead' and since and all(
         len(c.get('parents') or []) == 2 and (c.get('committer') or {}).get('login') == 'web-flow'
+        # the login comes from the email, which anyone can set locally: only GitHub's own signature proves it
+        and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
         and on_base(c['parents'][1].get('sha'), rules, env) for c in since)
     return '' if ours else 'pushed to since the agent run left it'
 
@@ -2828,6 +2838,8 @@ def automerge_dry(rules_file=None):
                                commits_problem(pr_commits(pr, rules, env))) if x]
             if AGENT_LABEL not in [x.get('name') for x in pr.get('labels') or []]:
                 why.insert(0, f'no {AGENT_LABEL} label')
+            elif head := head_problem(pr, rules, env):  # the real pass holds it too
+                why.insert(0, head)
             print(f"{pr['url']}  {'held: ' + '; '.join(why) if why else 'eligible'}  ({pr['title'][:60]})")
     return 0
 

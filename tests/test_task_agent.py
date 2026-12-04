@@ -2601,13 +2601,27 @@ class AutoMergeTest(unittest.TestCase):
 
     def test_a_new_module_that_shadows_the_standard_library_or_client_code_is_held(self):
         rules = self.beacon_rules()
-        for path in ('hub/json.py', 'hub/hmac.py', 'collector/subprocess.py', 'hub/json/__init__.py'):
+        for path in ('hub/json.py', 'hub/hmac.py', 'collector/subprocess.py', 'hub/json/__init__.py', 'unittest.py',
+                     'json.py'):
             got = self.agent.files_problem([self.file(path, 3, 0, status='added', patch='+x = 1')], rules)
             self.assertIn('shadows', got, path)
         new = self.agent.files_problem([self.file('client/settings.py', 3, 0, status='added', patch='+x = 1')], rules)
         self.assertIn('touches client/settings.py', new)
         self.assertEqual(self.agent.files_problem([self.file('hub/desk_focus.py', 3, 0, status='added', patch='+x = 1')],
                                                   rules), '')
+
+    def test_check_config_anywhere_in_the_tree_and_any_key_name_are_held(self):
+        rules = self.beacon_rules()
+        for path in ('.ruff.toml', 'hub/ruff.toml', 'pyproject.toml', 'ts/apps/web/eslint.config.mjs', 'setup.cfg',
+                     'ts/apps/web/vitest.config.mts', 'ts/vitest.workspace.ts', 'hub/.coveragerc',
+                     'scripts/release-ts', 'scripts/exceptions.py'):
+            got = self.agent.files_problem([self.file(path, 1, 0, patch='+x = 1')], rules)
+            self.assertIn('touches', got, path)
+        for line in ("tok = os.environ['TALK_TTS_TOKEN']", "k = env('VAPID_PRIVATE_KEY')", "MCP_KEY = x",
+                     "p = get('ICLOUD_MAIL_APP_PASSWORD')", "k = os.environ['TAILSCALE_API_KEY']"):
+            got = self.agent.files_problem([self.file('hub/talk.py', 1, 0, patch=f'+{line}')], rules)
+            self.assertTrue(got, line)
+        self.assertEqual(self.agent.files_problem([self.file('hub/talk.py', 1, 0, patch='+token_count = 3')], rules), '')
 
     def test_taking_a_key_check_out_is_held(self):
         rules = self.beacon_rules()
@@ -2659,11 +2673,15 @@ class AutoMergeTest(unittest.TestCase):
         with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
             json.dump({pr['url']: 'h1'}, f)
         self.assertEqual(fresh.head_problem(dict(pr, headRefOid='h1'), self.RULES, {}), '')
-        update = {'parents': [{'sha': 'h1'}, {'sha': 'm1'}], 'committer': {'login': 'web-flow'}}
+        update = {'parents': [{'sha': 'h1'}, {'sha': 'm1'}], 'committer': {'login': 'web-flow'},
+                  'commit': {'verification': {'verified': True}}}
         cmp = {'status': 'ahead', 'commits': [update]}
         side = {'status': 'behind'}  # the merged-in parent against main
         fresh.gh_json = lambda args, env: side if args[1].endswith('main...m1') else cmp
         self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        cmp = {'status': 'ahead', 'commits': [dict(update, commit={'verification': {'verified': False}})]}
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))  # web-flow by email only: a local merge
+        cmp = {'status': 'ahead', 'commits': [update]}
         side = {'status': 'ahead'}  # a web-flow merge of some other branch
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
         side = {'status': 'identical'}
@@ -2673,9 +2691,22 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
 
     def test_a_rework_run_on_an_earlier_runs_pr_records_its_new_head(self):
+        url = 'https://github.com/o/app/pull/1'
+        path = os.path.join(self.dir.name, self.agent.LABELLED)
+        with open(path, 'w') as f:
+            json.dump({url: {'head': 'h1', 'task': 7}}, f)
         self.agent.gh_json = lambda args, env: {'state': 'open', 'created_at': '1970-01-01T00:00:00Z',
                                                 'labels': [{'name': 'agent-run'}], 'head': {'sha': 'h9'}}
-        said = [{'author': 'Claude Code abcdef12', 'text': '👉 PR https://github.com/o/app/pull/1 reworked'}]
-        self.agent.label_prs({'project': 'app'}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
-        with open(os.path.join(self.dir.name, self.agent.LABELLED)) as f:
-            self.assertEqual(json.load(f), {'https://github.com/o/app/pull/1': 'h9'})
+        said = [{'author': 'Claude Code abcdef12', 'text': f'👉 PR {url} reworked'}]
+        self.agent.label_prs({'project': 'app', 'id': 8}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
+        with open(path) as f:  # a run on another task only named it: a session's push since stays held
+            self.assertEqual(json.load(f), {url: {'head': 'h1', 'task': 7}})
+        self.agent.label_prs({'project': 'app', 'id': 7}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
+        with open(path) as f:
+            self.assertEqual(json.load(f), {url: {'head': 'h9', 'task': 7}})
+        self.agent.gh_json = lambda args, env: {'state': 'open', 'created_at': '1970-01-01T00:00:00Z',
+                                                'labels': [{'name': 'agent-run'}], 'head': {'sha': 'h5'}}
+        os.remove(path)  # labelled, but no record of which run: never adopted
+        self.agent.label_prs({'project': 'app', 'id': 7}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
+        with open(path) as f:
+            self.assertEqual(f.read().strip() or '{}', '{}')

@@ -1,5 +1,5 @@
 {
-  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; his notes: one branch main, no PR wait). Unattended agent runs stop at a PR; this file lets the PRs those runs opened (the agent-run label the task agent sets) merge when every check is green on current main and a fresh reviewer passes them against their task, at most 5 a day in working hours, never one that touches the paths below, adds the lines below, takes lines out of a test, carries a Quality-exception: commit or says BREAKING CHANGE; one reverted merge stops it. Auth, secrets, the approval gate and merge machinery, the checks and their config, the database shape and deleting data stay for a session or the owner. Read only from main on GitHub; changing it always needs a session's or the owner's merge.",
+  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; his notes: one branch main, no PR wait). Unattended agent runs stop at a PR; this file lets the PRs those runs opened (the agent-run label the task agent sets) merge when every check is green on current main and a fresh reviewer passes them against their task, at most 5 a day in working hours, never one that touches the paths below, adds the lines below (a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern), takes lines out of a test, carries a Quality-exception: commit or says BREAKING CHANGE; one reverted merge stops it. Auth, secrets, the approval gate and merge machinery, the checks and their config, the database shape and deleting data stay for a session or the owner. Read only from main on GitHub; changing it always needs a session's or the owner's merge.",
   "repo": "yakubmurcek/beacon",
   "types": [
     "*"
@@ -30,12 +30,20 @@
     "^scripts/supply-chain",
     "^scripts/canaries\\.py$",
     "^scripts/nightly",
+    "^scripts/release-ts",
+    "^scripts/exceptions\\.py$",
     "^scripts/layout_check\\.",
     "^scripts/sqlite_ddl\\.py$",
     "^tests/test_sqlite_ddl\\.py$",
     "^canaries\\.json$",
     "baseline",
     "^ruff",
+    "(^|/)\\.?ruff(\\.strict)?\\.toml$",
+    "(^|/)pyproject\\.toml$",
+    "(^|/)setup\\.cfg$",
+    "(^|/)tox\\.ini$",
+    "(^|/)pytest\\.ini$",
+    "(^|/)conftest\\.py$",
     "pyrightconfig",
     "^requirements",
     "package(-lock)?\\.json$",
@@ -43,9 +51,9 @@
     "biome",
     "jscpd",
     "knip",
-    "^eslint\\.config",
-    "^vitest\\.config",
-    "^\\.coveragerc$",
+    "(^|/)\\.?eslint(rc|\\.config)",
+    "(^|/)vitest\\.(config|workspace)",
+    "(^|/)\\.coveragerc$",
     "^uv\\.toml$",
     "^\\.npmrc$",
     "^\\.gitleaks",
@@ -93,7 +101,9 @@
     "\\bvault\\(",
     "Authorization",
     "\\bBearer\\b",
-    "compare_digest"
+    "compare_digest",
+    "(?-i:\\b[A-Z0-9_]*(_TOKEN|_API_KEY|_PRIVATE_KEY|_PASSWORD|_SECRET)\\b)",
+    "(?-i:\\bMCP_KEY\\b)"
   ],
   "deny_removed": [
     "compare_digest",
