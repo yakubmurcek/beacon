@@ -1132,7 +1132,8 @@ def label_one(url, slug, n, claimed, env, tid=None):
         # merely names it would bless whatever a session pushed to it since.
         if had and not (isinstance(before, dict) and tid is not None and before.get('task') == tid):
             return
-        if had and not only_since(slug, before.get('head'), (pr.get('head') or {}).get('sha'), claimed, env):
+        old = before.get('head') if isinstance(before, dict) else None
+        if had and not only_since(slug, old, (pr.get('head') or {}).get('sha'), claimed, env):
             return  # someone pushed to it between the runs: the rework does not bless that push
         if not had:
             r = subprocess.run([GH, 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f',
