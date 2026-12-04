@@ -622,6 +622,25 @@ Loose ends, every run, quietly (a task note, no Telegram):
   review passes (once per head); merged with `--match-head-commit`, a rollback comment first. Weekdays in `hours` only,
   at most `per_day`; a later `Revert "<title>` on the base stops it for good and alarms once; the kill switch stops it.
   The rules file itself sits under a denied path, so changing it always needs his merge.
+- **After an auto-merge goes live** (task 2073, 2026-11-28): a `deploy` block in automerge.json (`vercel_project`,
+  optional `vercel_team` (a `team_` id or the team slug), `sentry_org`, `sentry_project` (slug or id),
+  `sentry_environment` (default `production`), `window_min` 15, `ratio` 3, `min_errors` 5) turns on the
+  post-deploy check. Merges then need `VERCEL_TOKEN` and `SENTRY_AUTH_TOKEN` (`secrets`; Sentry scope org:read) and
+  wait for the previous merge's verdict. Each `sync-prs` pass, before it reads the kill switch (a stop halts merges,
+  never the watch of a deploy already live), finds the merge commit's production deployment
+  (`GET /v7/deployments`, `meta.githubCommitSha`), and from 5 minutes after it is ready compares its error events
+  since then (`GET /api/0/organizations/<org>/events/`, dataset errors, exact start and end) with the hour before. At least `min_errors` at `ratio` times the earlier rate
+  (a quiet hour counts as one error) calls Vercel's instant rollback to the deployment just before it (only while it is
+  still the newest one), stops auto-merge (`_stopped`) and alarms once; the watch's state says `rolled back` only when
+  Vercel took it, else `rollback failed` and the alarm says to roll back by hand.
+  A deploy counts as live only when Vercel serves it (`readySubstate` PROMOTED); a failed production build alarms too,
+  a canceled one ends the watch quietly. Errors that every Next.js deploy brings (`ChunkLoadError`) are left out
+  (`sentry_query` overrides). With several checkouts of one repo, the one with the `deploy` block wins; taking the
+  block out ends open watches with a notice. `automerged.json` is written atomically and an unreadable one holds merges. The same happens when no deploy shows up
+  within 45 minutes or no verdict is possible within 90 (an API down). No guess ever rolls back. A rollback turns
+  off production auto-assign, so `_deploy_alarm` keeps `task-agent sync-prs` failing (its unit is red on `/machines`,
+  its OnFailure alarm fires) until he runs `vercel promote` and removes `_stopped` and `_deploy_alarm` from
+  `automerged.json`.
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
   holds `progress.md`, one line per run (date, task, how it ended, its phone line), and `lessons.md`, the runs' own
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the
