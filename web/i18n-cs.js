@@ -424,7 +424,7 @@ window.HUB_CS = {
     'its session says done': 'session hlásí hotovo', 'No project': 'Bez projektu',
     'No project was worked on in this week.': 'Tento týden se na žádném projektu nepracovalo.',
     'Nothing waits on you right now.': 'Teď na tebe nic nečeká.', 'The agents carry on with the open work.': 'Agenti pokračují v otevřené práci.',
-    'Do now': 'Udělej teď', 'Its date has come.': 'Termín je tady.', 'Its date is coming up.': 'Termín se blíží.',
+    'Do now': 'Udělej teď', 'new this week': 'nové tento týden', 'This task waits on you.': 'Tenhle úkol čeká na tebe.', 'Its date has come.': 'Termín je tady.', 'Its date is coming up.': 'Termín se blíží.',
     'A session stopped and waits for you.': 'Session se zastavila a čeká na tebe.',
     "🔎 What Beacon's tasks miss:": '🔎 Co úkoly v Beaconu nevidí:',
     "From the last reply of every session you typed in (two or more messages, not a script), Beacon's tasks, the usage numbers and the machine checks. No AI writes this page.":

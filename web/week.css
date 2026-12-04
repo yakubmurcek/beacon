@@ -100,7 +100,7 @@
 .wk-btn { min-height: 44px; padding: var(--sp-2) var(--sp-4); border: 2px solid var(--text); border-radius: var(--r-pill);
   background: transparent; color: var(--text); font: 600 var(--fs-md)/1 var(--sans); cursor: pointer; }
 .wk-all { margin-top: var(--gap); }
-.wk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--gap); }
+.wk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: var(--gap); }
 .wk-p { --c: hsl(var(--ph) 62% 48%); display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: var(--sp-4);
   border-radius: var(--r-lg); border: 1px solid var(--line); border-top: 6px solid var(--c); background: var(--panel); }
 :root[data-theme="cyber"] .wk-p { --c: hsl(var(--ph) 80% 72%); }
@@ -112,10 +112,15 @@
 .wk-ring-bg { stroke: var(--panel-2); }
 .wk-ring-c { stroke: var(--c); }
 .wk-ring text { font: 800 15px var(--sans); fill: var(--text); }
-.wk-lines { display: grid; gap: 2px; }
+.wk-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .wk-k { font: 700 var(--fs-xs)/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
 .wk-wins { list-style: none; margin: 0; padding: 0; font-size: 15px; }
 .wk-wins li { position: relative; padding: 4px 0 4px 22px; overflow-wrap: anywhere; }
+.wk-wins li { display: flex; align-items: baseline; gap: 6px; }
+.wk-wins li > .wk-tag { flex: none; }
+.wk-one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.wk-wins li.wk-full { flex-wrap: wrap; }
+.wk-wins li.wk-full > .wk-one { white-space: normal; }
 .wk-wins li::before { content: ""; position: absolute; left: 3px; top: 10px; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
 .wk-wins.open li::before { background: transparent; border: 2.5px solid var(--c); box-sizing: border-box; }
 .wk-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: var(--r-pill); font: 700 var(--fs-xs)/1.6 var(--sans);
@@ -147,3 +152,12 @@
   .wk-grid { grid-template-columns: minmax(0, 1fr); }
   .wk-mach { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* one line per item: the sentence cut at about 70 characters, the whole of it on tap (or on the task) */
+.wk-cut { cursor: pointer; }
+.wk-where { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.wk-mtag { display: inline-block; padding: 0 6px; border-radius: var(--r-pill); font: 600 var(--fs-xs)/1.6 var(--sans);
+  color: var(--muted); background: var(--panel-2); }
+.wk-need-t em { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.wk-now-why { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; }
+.wk-now-proj { font-weight: 700; }

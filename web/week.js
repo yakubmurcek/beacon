@@ -23,14 +23,32 @@ const proj = (p) => pname(p) || 'No project';
 const hue = (p) => `--ph:${projectHue(p)}`;
 const taskLink = (id) => (id ? `/tasks#/task/${id}` : null);
 // a row's text as a link to its task when it has one, else plain
-const rowText = (r) => {
+const LINE = 70;        // a project line's characters before "…"; the whole sentence is one tap away
+const NEED_LINE = 90;   // the same for a row of "Needs you first"
+const clip = (t, n) => (t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t);
+// a row's text as a link to its task when it has one, else plain; cut to `n` characters, the full text on tap
+const rowText = (r, n = 0) => {
   const id = r.kind === 'task' ? r.id : r.task;
-  return id ? h('a', { href: taskLink(id) }, r.text) : h('span', null, r.text);
+  const short = n ? clip(r.text, n) : r.text;
+  const el = id ? h('a', { href: taskLink(id), title: r.text }, short) : h('span', { title: r.text }, short);
+  if (short !== r.text) {
+    el.classList.add('wk-cut');
+    if (!id) el.addEventListener('click', () => { el.textContent = el.textContent === short ? r.text : short; });
+  }
+  return el;
+};
+// one line per project row, cut with "…" where the card is narrower than LINE; a tap opens the whole row
+const oneLine = (r) => {
+  const el = rowText(r, LINE);
+  el.classList.add('wk-one');
+  if (el.tagName !== 'A') el.addEventListener('click', () => el.parentElement?.classList.toggle('wk-full'));
+  return el;
 };
 
 function pill(cur, prev, pct) {
   if (prev == null || (!cur && !prev)) return null;
   const d = pct ? (prev ? Math.round(((cur - prev) / prev) * 100) : null) : cur - prev;
+  if (pct && !prev && cur) return h('span', { class: 'wk-pill up' }, 'new this week');
   if (d == null || d === 0) return h('span', { class: 'wk-pill' }, 'same as the week before');
   const text = pct ? `${d > 0 ? '+' : '−'}${Math.abs(d)}% vs the week before` : `${d > 0 ? '+' : '−'}${Math.abs(d)} vs the week before`;
   return h('span', { class: 'wk-pill ' + (d > 0 ? 'up' : 'down') }, text);
@@ -119,10 +137,10 @@ function dueChip(r) {
 }
 
 function needRow(r, chip) {
-  const sub = [proj(r.project), r.machine].filter(Boolean).join(' · ');
   return h('li', null,
     h('span', { class: 'wk-ic', 'aria-hidden': 'true' }, r.kind === 'task' ? (r.due ? '📅' : '✋') : '❓'),
-    h('div', { class: 'wk-need-t' }, h('b', null, rowText(r)), h('em', null, sub)),
+    h('div', { class: 'wk-need-t' }, h('b', null, rowText(r, NEED_LINE)),
+      h('em', null, h('span', null, proj(r.project)), r.machine ? h('span', { class: 'wk-mtag' }, r.machine) : null)),
     chip);
 }
 
@@ -172,7 +190,7 @@ function ring(p) {
 }
 
 function line(r, open) {
-  return h('li', { class: open ? 'open' : null }, rowText(r),
+  return h('li', { class: open ? 'open' : null }, oneLine(r),
     r.kind === 'session' && r.state === 'needs' ? h('span', { class: 'wk-tag needs' }, 'needs you') : null,
     r.kind === 'session' && r.state === 'stuck' ? h('span', { class: 'wk-tag' }, 'not yet') : null,
     r.kind === 'session' && r.state === 'none' ? h('span', { class: 'wk-tag quiet' }, 'no outcome line') : null,
@@ -186,10 +204,11 @@ function lines(rows, open, label) {
 
 function projectCard(p) {
   const counts = p.tracked ? `${num(p.done_n)} finished · ${num(p.open_n)} open` : 'no tasks in Beacon';
-  const where = [plural(p.sessions, 'session', 'sessions'), ...p.machines].join(' · ');
+  const where = h('p', { class: 'wk-where' }, h('span', null, plural(p.sessions, 'session', 'sessions')),
+    p.machines.map((m) => h('span', { class: 'wk-mtag' }, m)));
   const rest = [...p.done.slice(SHOWN), ...p.open.slice(SHOWN)];
   return h('article', { class: 'wk-p', style: hue(p.key) },
-    h('div', { class: 'wk-ph' }, ring(p), h('div', null, h('h3', null, proj(p.key)), h('p', null, counts), h('p', null, where))),
+    h('div', { class: 'wk-ph' }, ring(p), h('div', null, h('h3', null, proj(p.key)), h('p', null, counts), where)),
     lines(p.done.slice(0, SHOWN), false, 'Done'),
     lines(p.open.slice(0, SHOWN), true, 'Still open'),
     rest.length ? h('details', null, h('summary', null, `More (${num(p.more)})`),
@@ -225,12 +244,13 @@ function doNow(x) {
   const r = x.now;
   if (!r) return h('section', { class: 'wk-now' }, h('span', { class: 'wk-now-ic', 'aria-hidden': 'true' }, '🎉'),
     h('div', null, h('b', null, 'Nothing waits on you right now.'), h('span', null, 'The agents carry on with the open work.')));
-  const why = r.kind === 'task' && r.due ? (r.now ? 'Its date has come.' : 'Its date is coming up.') : 'A session stopped and waits for you.';
+  const why = r.kind !== 'task' ? 'A session stopped and waits for you.'
+    : r.due ? (r.now ? 'Its date has come.' : 'Its date is coming up.') : 'This task waits on you.';
   const step = r.next ? { ...r, text: r.next } : r;  // a session's own suggested next step, its last line
   return h('section', { class: 'wk-now' }, h('span', { class: 'wk-now-ic', 'aria-hidden': 'true' }, '👉'),
     h('div', null, h('b', null, 'Do now'), h('p', { class: 'wk-now-t' }, rowText(step)),
       r.next ? h('p', { class: 'wk-now-ctx' }, r.text) : null,
-      h('span', null, `${proj(r.project)} · ${why}`)));
+      h('p', { class: 'wk-now-why' }, h('span', { class: 'wk-now-proj' }, proj(r.project)), h('span', null, why))));
 }
 
 function gaps(x) {

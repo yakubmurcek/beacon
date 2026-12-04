@@ -22,6 +22,7 @@ import importlib.util
 import json
 import logging
 import os
+import pathlib
 import re
 import sqlite3
 from typing import Any, cast
@@ -36,7 +37,7 @@ DAYS = 7
 SOURCE = 'claude-sessions'
 SHOWN = 2          # done and open lines a project card shows before "More"
 MORE_MAX = 12      # lines under "More" per side
-NEEDS_MAX = 6      # rows per side of "Needs you first"
+NEEDS_MAX = 5      # rows per side of "Needs you first"
 DUE_AHEAD = 7      # days past the week's end a due date still counts as coming up
 LINE_MAX = 220
 PREFIX = 'Claude Code:'
@@ -139,20 +140,28 @@ def read_corpus(db: str, start: float, end: float, marks: tuple[str, ...]) -> li
     """Every session with a message in [start, end): its typed messages, first message, last reply. None: no corpus."""
     if not os.path.exists(db):
         return None
-    con = sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=5)
     try:
-        return _threads(con, iso_utc(start), iso_utc(end), marks)
-    finally:
-        con.close()
+        con = sqlite3.connect(pathlib.Path(db).resolve().as_uri() + '?mode=ro', uri=True, timeout=5)
+        try:
+            return _threads(con, iso_utc(start), iso_utc(end), marks)
+        finally:
+            con.close()
+    except sqlite3.Error:  # locked, not a database, no items table: the page shows its "no transcripts" state
+        log.exception('week: the corpus could not be read: %s', db)
+        return None
 
 
-USERS = ("SELECT thread_id, substr(text, 1, 400), meta_json FROM items WHERE source = ? AND kind = 'session' "
+# What he typed: kind 'session', plus the records the ingestor files as 'session-harness' because a reminder block
+# opens them (the desktop app puts one before his words); is_typed() drops the reminder and judges what is left.
+USERS = ("SELECT thread_id, CASE WHEN kind = 'session' THEN substr(text, 1, 400) ELSE text END, meta_json FROM items "
+         "WHERE source = ? AND (kind = 'session' OR (kind = 'session-harness' AND text LIKE '<system-reminder>%')) "
          "AND ts >= ? AND ts < ? AND sender = 'user' ORDER BY ts")
 LAST_REPLIES = ("SELECT thread_id, ts, text, tail, meta_json FROM (SELECT thread_id, ts, substr(text, 1, 1200) AS text, "
                 "substr(text, -600) AS tail, meta_json, "
                 "row_number() OVER (PARTITION BY thread_id ORDER BY ts DESC) AS rn FROM items WHERE source = ? "
                 "AND kind = 'session' AND ts >= ? AND ts < ? AND sender = 'assistant') WHERE rn = 1")
-FIRST = ("SELECT substr(text, 1, 400) FROM items WHERE thread_id = ? AND source = ? AND kind = 'session' "
+FIRST = ("SELECT CASE WHEN kind = 'session' THEN substr(text, 1, 400) ELSE text END FROM items WHERE thread_id = ? "
+         "AND source = ? AND (kind = 'session' OR (kind = 'session-harness' AND text LIKE '<system-reminder>%')) "
          "AND sender = 'user' ORDER BY ts LIMIT 1")
 
 
@@ -161,7 +170,7 @@ def _threads(con: sqlite3.Connection, lo: str, hi: str, marks: tuple[str, ...]) 
     for tid, text, meta in con.execute(USERS, (SOURCE, lo, hi)):
         t = out.setdefault(tid, _thread(tid, meta))
         t['typed'] += is_typed(text)
-        t['first'] = t['first'] if t['first'] is not None else text
+        t['first'] = t['first'] if t['first'] is not None else clean(text)[:400]
     for tid, ts, text, tail, meta in con.execute(LAST_REPLIES, (SOURCE, lo, hi)):
         t = out.setdefault(tid, _thread(tid, meta))
         t['reply'], t['tail'], t['at'] = text, tail, epoch(ts)
@@ -340,9 +349,9 @@ class Week:
         ss = sorted(ss, key=lambda t: -(t['at'] or 0))
         done_t = [t for t in tasks['done'] if t['project'] == key]
         open_t = sorted((t for t in tasks['open'] if t['project'] == key), key=_open_order)
-        linked = {i for t in ss for i in t['tasks']}
-        finished = {i for t in ss if t['state'] == 'done' for i in t['tasks']}
-        done = [_session_row(t) for t in ss if t['state'] == 'done'] + [_task_row(t) for t in done_t if t['id'] not in linked]
+        finished = {i for t in ss if t['state'] == 'done' for i in t['tasks']}  # a ✅ session line already says it
+        done = [_session_row(t) for t in ss if t['state'] == 'done'] + \
+            [_task_row(t) for t in done_t if t['id'] not in finished]
         order = {'needs': 0, 'stuck': 1, 'none': 2}
         still = [_session_row(t) for t in sorted(ss, key=lambda t: order.get(t['state'], 3)) if t['state'] in order] + \
             [{**_task_row(t), 'stale': t['status'] == 'doing' and t['id'] in finished} for t in open_t]

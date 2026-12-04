@@ -177,5 +177,77 @@ class WeekView(unittest.TestCase):
         self.assertNotIn('snow-game', {p['key'] for p in v['projects']})
 
 
+class ReviewFixes(unittest.TestCase):
+    """Each case here broke once: typed text hidden behind a reminder, a broken corpus file, finished tasks lost."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.tmp.name, 'u.db'), 'Europe/Prague')
+        self.tasks = Tasks(self.store)
+        self.db = os.path.join(self.tmp.name, 'corpus.db')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def view(self):
+        return week.Week(self.store, self.tasks, corpus_db=self.db).view(0)
+
+    def test_typed_text_after_a_reminder_counts_as_his(self):
+        now, h, cwd = time.time(), 3600, '/home/x/projects/snow-game'
+        corpus(self.db, [
+            # the ingestor files a typed message that opens with a reminder as session-harness
+            (A, 'user', now - 3 * h, 'fix the menu', 'laptop', cwd),
+            (A, 'user', now - 2 * h, '<system-reminder>ctx</system-reminder>\nand the icon too', 'laptop', cwd,
+             'session-harness'),
+            (A, 'assistant', now - 1.5 * h, '✅ Both fixed.', 'laptop', cwd),
+            # a reminder with nothing typed after it is still not his
+            (B, 'user', now - 3 * h, 'one run', 'laptop', cwd),
+            (B, 'user', now - 2 * h, '<system-reminder>only this</system-reminder>', 'laptop', cwd, 'session-harness'),
+            (B, 'assistant', now - 1.5 * h, '✅ ok', 'laptop', cwd),
+            # the first message itself behind a reminder: driven, and the reminder is not the opener
+            (C, 'user', now - 3 * h, '<system-reminder>ctx</system-reminder>\nstart the game', 'laptop', cwd,
+             'session-harness'),
+            (C, 'user', now - 2 * h, 'go on', 'laptop', cwd),
+            (C, 'assistant', now - 1.5 * h, '⚠️ Half there.', 'laptop', cwd),
+        ])
+        hero = self.view()['hero']
+        self.assertEqual(hero['sessions'], 2)
+        self.assertEqual(hero['states'], {'done': 1, 'stuck': 1, 'needs': 0, 'none': 0})
+
+    def test_a_broken_corpus_file_is_the_empty_state(self):
+        with open(self.db, 'wb') as f:
+            f.write(b'this is not a database' * 100)
+        with self.assertLogs(week.log, 'ERROR'):
+            v = self.view()
+        self.assertFalse(v['corpus']['ok'])
+        self.assertEqual(v['hero']['sessions'], 0)
+
+    def test_a_corpus_without_items_is_the_empty_state(self):
+        sqlite3.connect(self.db).execute('CREATE TABLE other (x)').connection.close()
+        with self.assertLogs(week.log, 'ERROR'):
+            self.assertFalse(self.view()['corpus']['ok'])
+
+    def test_only_a_finished_session_hides_its_finished_task(self):
+        now, h, cwd = time.time(), 3600, '/home/x/projects/habit-app'
+        corpus(self.db, [
+            (A, 'user', now - 5 * h, 'ship it', 'laptop', cwd), (A, 'user', now - 4 * h, 'go', 'laptop', cwd),
+            (A, 'assistant', now - 3.9 * h, '✅ Shipped the menu.', 'laptop', cwd),
+            (B, 'user', now - 3 * h, 'the form', 'laptop', cwd), (B, 'user', now - 2.9 * h, 'go', 'laptop', cwd),
+            (B, 'assistant', now - 2.8 * h, '⚠️ The form needs a key.', 'laptop', cwd),
+            (C, 'user', now - 2 * h, 'the docs', 'laptop', cwd), (C, 'user', now - 1.9 * h, 'go', 'laptop', cwd),
+            (C, 'assistant', now - 1.8 * h, 'Reading the docs now.', 'laptop', cwd),
+        ])
+        for title, sid in (('Ship the menu task', A), ('Send the form task', B), ('Write the docs task', C)):
+            t = self.tasks.create({'title': title, 'project': 'habit-app', 'status': 'todo'})
+            self.tasks.link(t['id'], 'Claude Code:' + sid)
+            self.tasks.update(t['id'], {'status': 'done'})
+        habit = {p['key']: p for p in self.view()['projects']}['habit-app']
+        done = [r['text'] for r in habit['done']]
+        self.assertIn('Shipped the menu.', done)
+        self.assertNotIn('Ship the menu task', done)  # its session said it, once is enough
+        self.assertIn('Send the form task', done)  # the session stopped, but the task got finished
+        self.assertIn('Write the docs task', done)
+
+
 if __name__ == '__main__':
     unittest.main()
