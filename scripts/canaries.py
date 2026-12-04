@@ -97,7 +97,7 @@ def try_one(canary: Canary) -> dict[str, Any]:
             if (ROOT / name).exists():
                 (tree / name).symlink_to(ROOT / name)
         proc = subprocess.run(command(canary), cwd=tree, capture_output=True, text=True, check=False,
-                              env={**os.environ, "CHECK_BASE": "HEAD~1"})
+                              env={**os.environ, "CHECK_BASE": "HEAD~1", "CANARY_PLANTED": canary["name"]})
         out = proc.stdout + proc.stderr
         caught = proc.returncode != 0 and canary["expect"] in out
         why = "caught" if caught else ("stayed green" if proc.returncode == 0 else "red, but not for this")

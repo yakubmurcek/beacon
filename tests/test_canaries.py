@@ -22,8 +22,9 @@ def load():
 
 class CanaryTargets(unittest.TestCase):
     def test_every_replaced_line_is_still_in_its_file(self):
+        planted = os.environ.get('CANARY_PLANTED')  # inside a canary's own run its line is gone on purpose
         for c in load():
-            if 'replace' not in c:
+            if 'replace' not in c or c['name'] == planted:
                 continue
             with self.subTest(canary=c['name']), open(os.path.join(ROOT, c['file']), encoding='utf-8') as f:
                 self.assertTrue(c['replace'][0] in f.read(),
