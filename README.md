@@ -632,7 +632,11 @@ Loose ends, every run, quietly (a task note, no Telegram):
   since then (`GET /api/0/organizations/<org>/events/`, dataset errors, exact start and end) with the hour before. At least `min_errors` at `ratio` times the earlier rate
   (a quiet hour counts as one error) calls Vercel's instant rollback to the deployment just before it (only while it is
   still the newest one), stops auto-merge (`_stopped`) and alarms once; the watch's state says `rolled back` only when
-  Vercel took it, else `rollback failed` and the alarm says to roll back by hand. The same happens when no deploy shows up
+  Vercel took it, else `rollback failed` and the alarm says to roll back by hand.
+  A deploy counts as live only when Vercel serves it (`readySubstate` PROMOTED); a failed production build alarms too,
+  a canceled one ends the watch quietly. Errors that every Next.js deploy brings (`ChunkLoadError`) are left out
+  (`sentry_query` overrides). With several checkouts of one repo, the one with the `deploy` block wins; taking the
+  block out ends open watches with a notice. `automerged.json` is written atomically and an unreadable one holds merges. The same happens when no deploy shows up
   within 45 minutes or no verdict is possible within 90 (an API down). No guess ever rolls back. A rollback turns
   off production auto-assign, so `_deploy_alarm` keeps `task-agent sync-prs` failing (its unit is red on `/machines`,
   its OnFailure alarm fires) until he runs `vercel promote` and removes `_stopped` and `_deploy_alarm` from

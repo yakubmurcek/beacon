@@ -2329,16 +2329,16 @@ ROLLBACK = ('Rollback: Vercel instant rollback to the previous production deploy
 
 def automerge_repos():
     """(checkout, rules) once per repo with an automerge.json. Several checkouts of one repo (worktrees under
-    PROJECTS) would otherwise each run a merge round, one of them maybe without the `deploy` block: the checkout
-    named like the repo wins, else the first by name."""
+    PROJECTS) would otherwise each run a merge round, one of them maybe without the `deploy` block. A checkout with
+    the block wins (a stale branch never drops the guard), then the one named like the repo, then the first by name."""
     found = {}
     for repo_dir in sorted(glob.glob(os.path.join(PROJECTS, '*', ''))):
         rules = automerge_rules(repo_dir)
         if not rules:
             continue
-        named = os.path.basename(os.path.normpath(repo_dir)) == rules['repo'].rsplit('/', 1)[-1]
-        if rules['repo'] not in found or (named and not found[rules['repo']][2]):
-            found[rules['repo']] = (repo_dir, rules, named)
+        rank = (bool(rules.get('deploy')), os.path.basename(os.path.normpath(repo_dir)) == rules['repo'].rsplit('/', 1)[-1])
+        if rules['repo'] not in found or rank > found[rules['repo']][2]:
+            found[rules['repo']] = (repo_dir, rules, rank)
     return [(d, r) for d, r, _ in found.values()]
 
 
@@ -2484,12 +2484,22 @@ def automerge_one(pr, rules, env, tried):
     if stopped():
         return False  # the kill switch came while it reviewed
     subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
-    r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
-                        pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
-    if r.returncode and pr_state(pr['url'], env) != 'MERGED':  # a timeout after the merge still merged it
+    return (task or {}) if squash_merge(pr, env) else False
+
+
+def squash_merge(pr, env):
+    """The squash merge of exactly the reviewed head: True when it merged."""
+    try:
+        r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
+                            pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired:  # it may have merged before gh gave up: then it is ours, counted and watched
+        merged = pr_state(pr['url'], env) == 'MERGED'
+        if not merged:
+            print(f"task-agent: auto-merge {pr['url']} timed out, not merged", file=sys.stderr)
+        return merged
+    if r.returncode:  # a refusal ("already merged" by him included) is never counted as the agent's merge
         print(f"task-agent: auto-merge {pr['url']} failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
-        return False
-    return task or {}
+    return not r.returncode
 
 
 def merged_bookkeeping(pr, task):
@@ -2572,6 +2582,8 @@ def close_watches(rules):
         w['state'] = 'check turned off'
     if open_:
         save_log(path, log)
+        send(['--key', f"deploy-check-off-{rules['repo']}", f"{rules['repo'].rsplit('/', 1)[-1]}: kontrola po nasazení "
+              f"je vypnutá (automerge.json bez bloku deploy), {len(open_)} merge už nikdo nehlídá"])
 
 
 def merge_round(rules, env, path, log, today):
@@ -2744,9 +2756,10 @@ def deploy_alarm(rules, log, text):
     log['_stopped'] = log.get('_stopped') or f'{time.strftime("%Y-%m-%d %H:%M")}: {text}'
     log['_deploy_alarm'] = f'{time.strftime("%Y-%m-%d %H:%M")}: {text}'
     name = rules['repo'].rsplit('/', 1)[-1]
-    send(['--urgent', '--key', f"deploy-alarm-{rules['repo']}", f'⛔ {name}: {text}. Auto-merge zastaven. Po rollbacku Vercel '
-          'nepouští nové merge živě, dokud nedáš Promote (vercel promote) a nesmažeš _stopped a _deploy_alarm '
-          'v automerged.json.'])
+    hint = (' Po rollbacku Vercel nepouští nové merge živě, dokud nedáš Promote (vercel promote).'
+            if 'rolled back to' in text else '')
+    send(['--urgent', '--key', f"deploy-alarm-{rules['repo']}", f'⛔ {name}: {text}. Auto-merge zastaven.{hint} '
+          'Pak smaž _stopped a _deploy_alarm v automerged.json.'])
 
 
 def watch_deploys(rules, log, keys):
@@ -2778,7 +2791,10 @@ def watch_one(rules, log, keys, d, window, w):
             w['state'] = 'not live'
             deploy_alarm(rules, log, f"„{w['title']}“ se do {NOT_LIVE // 60} min nenasadil na produkci")
         return
-    if mine.get('readyState') in ('ERROR', 'CANCELED'):
+    if mine.get('readyState') == 'CANCELED':
+        w['state'] = 'build canceled'  # an ignored build step or a newer commit superseded it: not a failure
+        return
+    if mine.get('readyState') == 'ERROR':
         w['state'] = 'build failed'  # production kept the deploy before it, but no longer follows main
         deploy_alarm(rules, log, f"„{w['title']}“ se na produkci nesestavil, produkce zůstala na starší verzi")
         return
@@ -2808,8 +2824,10 @@ def deploy_alarms():
     try:
         with open(os.path.join(STATE, 'automerged.json')) as f:
             return json.load(f).get('_deploy_alarm') or ''
-    except OSError:
+    except FileNotFoundError:
         return ''
+    except OSError as e:
+        return f'automerged.json cannot be read ({e}): merges are held until it is fixed'
     except (ValueError, AttributeError):
         return 'automerged.json is unreadable: merges are held until it is fixed'
 

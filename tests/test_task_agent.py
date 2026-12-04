@@ -2581,6 +2581,28 @@ class PostDeployCheckTest(AutoMergeTest):
         self.tick()
         self.assertIn('/rollback/dpl_old', self.rollbacks()[0])
 
+    def test_a_merge_he_made_himself_meanwhile_is_not_counted(self):
+        real_run = self.agent.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
+                return self.agent.subprocess.CompletedProcess(cmd, 1, '', 'already merged')
+            return real_run(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        self.agent.pr_state = lambda url, env: 'MERGED'
+        self.prs = [self.pr(1, 'fix: a')]
+        self.tick()
+        self.assertNotIn('_watch', self.log())
+
+    def test_a_canceled_build_ends_the_watch_quietly(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.tick()
+        self.deploys.insert(0, {'uid': 'dpl_new', 'readyState': 'CANCELED', 'created': 2000,
+                                'meta': {'githubCommitSha': 'merge1'}})
+        self.later(5 * 60)
+        self.tick()
+        self.assertEqual(self.log()['_watch'][0]['state'], 'build canceled')
+        self.assertEqual(self.sent, [])
+
     def test_a_failed_build_alarms_and_holds_merges(self):
         self.prs = [self.pr(1, 'fix: a')]
         self.tick()
@@ -2632,18 +2654,19 @@ class PostDeployCheckTest(AutoMergeTest):
         self.assertEqual(self.merged, [])
         self.assertIn('unreadable', self.agent.deploy_alarms())
 
-    def test_a_merge_gh_called_failed_but_github_shows_merged_is_watched(self):
+    def test_a_merge_that_timed_out_but_went_through_is_watched(self):
         real_run = self.agent.subprocess.run
         def run(cmd, *a, **k):
             if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
                 self.merged.append(cmd[3])
-                return self.agent.subprocess.CompletedProcess(cmd, 1, '', 'timeout')
+                raise self.agent.subprocess.TimeoutExpired(cmd, 120)
             return real_run(cmd, *a, **k)
         self.agent.subprocess.run = run
         self.agent.pr_state = lambda url, env: 'MERGED'
         self.prs = [self.pr(1, 'fix: a')]
         self.tick()
         self.assertEqual(len(self.log()['_watch']), 1)
+
     def test_turning_the_check_off_ends_open_watches(self):
         self.prs = [self.pr(1, 'fix: a'), self.pr(2, 'fix: b')]
         self.tick()
@@ -2652,6 +2675,19 @@ class PostDeployCheckTest(AutoMergeTest):
         self.tick()
         self.assertEqual(self.log()['_watch'][0]['state'], 'check turned off')
         self.assertEqual(len(self.merged), 2)  # merges go on as before the check existed
+        self.assertIn('nikdo nehlídá', self.sent[-1][-1])  # never silently
+
+    def test_a_stale_checkout_without_the_block_never_ends_a_watch(self):
+        other = os.path.join(self.agent.PROJECTS, 'app-old', '.agent')
+        os.makedirs(other)
+        with open(os.path.join(other, 'automerge.json'), 'w') as f:
+            json.dump(AutoMergeTest.RULES, f)  # an old branch, no deploy block
+        self.prs = [self.pr(1, 'fix: a')]
+        self.tick()
+        os.rename(os.path.join(self.agent.PROJECTS, 'app'), os.path.join(self.agent.PROJECTS, 'zz-app'))
+        os.rename(os.path.join(self.agent.PROJECTS, 'app-old'), os.path.join(self.agent.PROJECTS, 'app'))
+        self.tick()  # the checkout named like the repo now lacks the block; the one that has it still wins
+        self.assertFalse(self.log()['_watch'][0].get('state'))
 
 for _name in list(vars(AutoMergeTest)):  # the inherited setUp only: the merge rules' own tests run once, above
     if _name.startswith('test') and _name not in PostDeployCheckTest.__dict__:
