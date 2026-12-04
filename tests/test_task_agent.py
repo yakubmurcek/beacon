@@ -2372,7 +2372,7 @@ class PostDeployCheckTest(AutoMergeTest):
         self.errors = lambda start, end: 0  # Sentry: errors in [start, end)
         self.calls = []
         self.rollback_fails = None
-        def http(method, url, token, timeout=30):
+        def http(method, url, token, timeout=30, parse=True):
             self.calls.append((method, url))
             if '/v7/deployments' in url:
                 return {'deployments': self.deploys}
