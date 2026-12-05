@@ -66,7 +66,7 @@ $('export').addEventListener('click', () => downloadCsv('sessions',
 $('export-projects').addEventListener('click', () => {
   const d = state.data;
   const rows = isRange()
-    ? d.days.flatMap((x) => Object.keys({ ...x.active_by_project, ...x.cost_by_project }).sort()
+    ? d.days.flatMap((x) => Object.keys({ ...x.active_by_project, ...x.cost_by_project }).sort((a, b) => (a < b ? -1 : Number(a > b)))
       .filter((p) => x.active_by_project[p] || x.cost_by_project[p])
       .map((p) => [x.date, p, x.active_by_project[p] || 0, (x.cost_by_project[p] || 0).toFixed(2)]))
     : d.by_project.map((p) => [state.date, p.name, p.active_min, p.cost.toFixed(2)]);
@@ -96,7 +96,7 @@ document.addEventListener('keydown', (e) => {
   else return;
   e.preventDefault();
 });
-window.addEventListener('hashchange', () => { readHash(); load(); });
+window.addEventListener('hashchange', () => { readHash(); void load(); });
 let resizeTimer;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -105,7 +105,7 @@ window.addEventListener('resize', () => {
 });
 
 const search = /** @type {HTMLInputElement} */ ($('search'));
-if (CLICK === 'tap') search.placeholder = search.placeholder.replace(/\s+\/$/, '');  // no keyboard, no shortcut
+if (CLICK === 'tap' && /\s\/$/.test(search.placeholder)) search.placeholder = search.placeholder.slice(0, -1).trimEnd();  // no keyboard, no shortcut
 document.querySelectorAll('.note.inline').forEach((n) => { n.textContent = n.textContent.replace('click', CLICK); });
 readHash();
 // Today's view paints from the last visit at once and refreshes behind it (snap, shared.js).
@@ -121,7 +121,7 @@ readHash();
     $('main').classList.remove('booting');
   } catch { state.data = null; }  // an old snapshot shape: wait for the hub instead
 })();
-load({ quiet: true, follow: !state.date || state.date === state.meta?.today });
+void load({ quiet: true, follow: !state.date || state.date === state.meta?.today });
 // Keep a view that includes today current, and the live strip fresh everywhere.
 function refresh() {
   if (!$('drawer').hidden || document.hidden) return;
@@ -130,7 +130,7 @@ function refresh() {
   if (!$('error').hidden) return load({ quiet: true });
   if (!state.meta) return;
   // Following today: after midnight, move on to the new day instead of staying on yesterday.
-  if (state.date === state.meta.today) load({ quiet: true, follow: true });
+  if (state.date === state.meta.today) void load({ quiet: true, follow: true });
   else api('/api/meta').then((m) => { state.meta = m; renderLive(); renderHeader(); }).catch(() => {});
 }
 setInterval(refresh, 60000);
@@ -148,5 +148,5 @@ setInterval(() => {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
-  else if (Date.now() - hiddenAt > 30000) refresh();
+  else if (Date.now() - hiddenAt > 30000) void refresh();
 });

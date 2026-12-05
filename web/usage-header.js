@@ -92,12 +92,12 @@ export function renderFilters() {
       if (state.filter[k] && !opts.includes(state.filter[k])) opts.unshift(state.filter[k]);
       const sel = h('select', {
         'aria-label': labels[k],
-        onchange: (e) => { state.filter = { ...state.filter, [k]: e.target.value || null }; load({ push: true }); },
+        onchange: (e) => { state.filter = { ...state.filter, [k]: e.target.value || null }; void load({ push: true }); },
       }, h('option', { value: '' }, 'all'), opts.map((o) => h('option', { value: o }, k === 'project' ? pname(o) : o)));
       sel.value = state.filter[k] || '';
       return h('label', { class: 'sel' + (state.filter[k] ? ' on' : '') }, h('span', null, labels[k]), sel);
     }),
-    any ? h('button', { class: 'clear', onclick: () => { state.filter = { agent: null, machine: null, project: null }; load({ push: true }); } }, 'Clear filters')
+    any ? h('button', { class: 'clear', onclick: () => { state.filter = { agent: null, machine: null, project: null }; void load({ push: true }); } }, 'Clear filters')
       : '',
   );
 }

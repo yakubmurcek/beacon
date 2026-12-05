@@ -85,6 +85,14 @@ class ClaudeProcessTest(unittest.TestCase):
         ])
         self.assertEqual([p['pid'] for p in got], [11, 20])
 
+    def test_a_background_job_reads_as_its_own_command(self):
+        snap = "/bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh && eval '{}'{}"
+        self.assertEqual(live.snapshot_eval(snap.format("grep 'x' a.txt", ' < /dev/null && pwd -P')), "grep 'x' a.txt")
+        self.assertEqual(live.snapshot_eval(snap.format('npm run build', '')), 'npm run build')
+        self.assertEqual(live.snapshot_eval("bash -c source C:\\u\\shell-snapshots\\snapshot-1.sh && eval 'make' && pwd"), 'make')
+        self.assertIsNone(live.snapshot_eval(snap.format('npm run build', ' | tee')))
+        self.assertIsNone(live.snapshot_eval("zsh -c eval 'npm test' < /dev/null"))
+
 
 class ClaudeLiveTest(unittest.TestCase):
     def setUp(self):

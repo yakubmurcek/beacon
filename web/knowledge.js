@@ -72,13 +72,13 @@ function srcLabel(src) { return (SRC[src] || { label: src }).label; }
 
 // ------------------------------------------------------------------ markdown for brain notes and gbrain pages
 
-const RICH = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>"'()]*[^\s<>"'().,;:!?])|`([^`]+)`|\*\*([^*]+)\*\*/g;
+const RICH = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[.,;:!?]*[^\s<>"'().,;:!?]+(?:[.,;:!?]+[^\s<>"'().,;:!?]+)*)|`([^`]+)`|\*\*([^*]+)\*\*/g;
 
 function noteHref(target, from) {
   // [[name]], [[knowledge/x/y|label]], [t](relative.md): the note it names, if the brain has it
   let t;
   try { t = decodeURIComponent(target); } catch { t = target; }  // [[100% done]] is a name, not an encoding
-  t = t.replace(/#.*$/, '').replace(/\.md$/, '');
+  t = t.split('#')[0].replace(/\.md$/, '');
   if (!notes) return null;
   const list = notes.notes || [];
   const dir = (from || '').split('/').slice(0, -1);
@@ -202,7 +202,7 @@ function readTheme() {
   ink = cs.getPropertyValue('--text').trim() || ink;
   paper = cs.getPropertyValue('--bg').trim() || paper;
 }
-const rgb = (c) => { const m = /^#([0-9a-f]{6})$/i.exec(c); if (!m) return [100, 116, 139]; const v = parseInt(m[1], 16); return [v >> 16, (v >> 8) & 255, v & 255]; };
+const rgb = (c) => { const m = /^#([0-9a-f]{6})$/i.exec(c); if (!m) return [100, 116, 139]; const v = Number.parseInt(m[1], 16); return [v >> 16, (v >> 8) & 255, v & 255]; };
 const rgba = (c, a) => { const [r, g, b] = rgb(c); return `rgba(${r},${g},${b},${a})`; };
 const colorOf = (x) => (GROUPS[x.group] && GROUPS[x.group].color) || ink;
 const TOUCH = matchMedia('(hover: none)').matches;
@@ -581,7 +581,7 @@ function setGraph(g) {
   const simLinks = g.links.map((l) => ({ source: l.source, target: l.target }));
   settle(sim, simLinks, known === 0 ? 1 : pin ? 0.3 : 0.5, (at) => apply(g, at));
 }
-function hash(s) { let v = 5381; for (let i = 0; i < s.length; i++) v = ((v << 5) + v + s.charCodeAt(i)) | 0; return String(v >>> 0); }
+function hash(s) { let v = 5381; for (let i = 0; i < s.length; i++) v = ((v << 5) + v + s.charCodeAt(i)) >>> 0; return String(v); }
 
 function apply(g, at) {
   const visible = revealed && shown;
@@ -772,7 +772,7 @@ function chips(r, counts) {
 function resultsView(r) {
   const key = r.q + '|' + r.source;
   if (!results || results.key !== key) {
-    runSearch(r);
+    void runSearch(r);
     return [chips(r), h('p', { class: 'muted kn-wait' }, 'Searching mail, messages, chats, calls and notes…')];
   }
   const d = results.data, ws = words(r.q);
@@ -1011,7 +1011,8 @@ function render() {
   if (['t', 'call', 'n', 'g'].includes(r.view)) {
     if (!$('view').querySelector('.doc') || $('view').dataset.key !== location.hash) $('view').replaceChildren(h('p', { class: 'muted kn-wait' }, 'Opening…'));
     $('view').dataset.key = location.hash;
-    return detail(r);
+    void detail(r);
+    return;
   }
   $('view').dataset.key = '';
   let out;
@@ -1020,7 +1021,7 @@ function render() {
   else if (r.q) out = resultsView(r);
   else if (r.source && /browse=1/.test(location.hash)) {
     const key = '*|' + r.source;
-    if (!results || results.key !== key) browseSource(r);
+    if (!results || results.key !== key) void browseSource(r);
     const d = results && results.key === key ? results.data : null;
     const items = d && d.corpus ? d.corpus.items : [];
     out = [h('div', { class: 'doc-head' }, back(), h('h1', {}, dot(r.source), ' ', srcLabel(r.source), h('span', { class: 'muted' }, ' · newest first'))),
@@ -1076,4 +1077,4 @@ window.addEventListener('hashchange', () => {
 { const on = /** @type {HTMLElement | null} */ (document.querySelector('.top .tabs .on')); if (on) /** @type {HTMLElement} */ (on.parentElement).scrollLeft = on.offsetLeft + on.offsetWidth - /** @type {HTMLElement} */ (on.parentElement).clientWidth; }
 render();  // the last data first, no blank page
 setGraph(graph);
-load();
+void load();

@@ -75,7 +75,7 @@ async function load() {
   state.sig = sig;
   renderProjects();
   // never under an open editor or a half-typed answer
-  if (current().view !== 'task' && !document.activeElement?.matches('.answer-own input')) render();
+  if (current().view !== 'task' && !document.activeElement?.matches('.answer-own input')) void render();
   else state.sig = null;
 }
 
@@ -88,7 +88,7 @@ async function save(id, fields, undo) {
     } else if (i >= 0) state.tasks.splice(i, 1);
     if (undo) toast(undo.text, () => save(id, undo.fields));
     // The task page updates its own fields; rebuilding it would throw away a half-typed edit.
-    if (current().view !== 'task') render();
+    if (current().view !== 'task') void render();
     return t;
   } catch (e) {
     showError(e);
@@ -301,7 +301,7 @@ function whose(t, today = pragueToday()) {
   return isStale(t) ? 'stale' : 'later';
 }
 // His say, not his hands: an OK, a pick, an answer, a question mark.
-const SAYS = /decisions|\b(OKs?|approves?|decides?|answers?|says?|picks?|confirms?)\b|\?\s*$/i;
+const SAYS = /decisions|\b(OKs?|approves?|decides?|answers?|says?|picks?|confirms?)\b|(?:\?\s*$)/i;
 const isDecision = (t) => t.waiting_on_him || agentAsks(t) || /^decide\b/i.test(t.title) || /\?\s*$/.test(t.title)
   || (t.next_step && t.next_step.mine && SAYS.test(t.next_step.label));
 // The words he acts on: his step, else the task itself.
@@ -409,7 +409,7 @@ function sortSwitch() {
     h('select', { 'aria-label': 'Sort tasks', onchange: (e) => {
       sortKey = e.target.value;
       try { localStorage.setItem('tasks.sort', sortKey); } catch { /* private window: sort just isn't kept */ }
-      render();
+      void render();
     } }, Object.entries(SORTS).map(([k, d]) => h('option', { value: k, selected: k === sortKey }, d.label))));
 }
 
@@ -488,7 +488,7 @@ function viewTriage(pile) {
   if (!t) return [tabs, h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
     h('h2', {}, 'Pile cleared'), h('p', {}, h('a', { href: '#/now' }, 'Back to Today')))];
   const seen = () => { triageSeen.add(t.id); };
-  const act = (fn) => async () => { if (await fn() !== undefined) seen(); render(); };
+  const act = (fn) => async () => { if (await fn() !== undefined) seen(); void render(); };
   const due = dueLabel(t.due);
   /** @type {[string, string, () => Promise<void>, string?][]} */
   const actions = kind === 'late' ? [
@@ -576,7 +576,7 @@ async function dropAll(project, tasks, btn) {
     for (const id of cards) {
       try { await api(`/api/questions/${id}/reopen`, {}); } catch (e) { showError(e); }
     }
-    load();
+    void load();
   }, BULK_UNDO_MS);
 }
 let triageKeys = {};
@@ -701,7 +701,9 @@ const IMAGE_EXT = /\.(png|jpe?g|webp|gif|avif)$/i;
 function taskMedia(body) {
   const pics = [], videos = [], sounds = [];
   for (const raw of new Set(String(body || '').match(MEDIA_URL) || [])) {
-    const url = raw.replace(/[.,;:!?]+$/, '');
+    let end = raw.length;  // without its closing punctuation (a /[.,;:!?]+$/ replace backtracks)
+    while (end && '.,;:!?'.includes(raw[end - 1])) end--;
+    const url = raw.slice(0, end);
     let path;
     try { path = new URL(url, location.href).pathname; } catch { continue; }
     if (AUDIO_EXT.test(path)) sounds.push(url);
@@ -729,7 +731,7 @@ function taskDecisions(id) {
         h('span', { class: 'muted' }, q.status === 'answered' ? ` · ✓ ${q.answer}` : ' · no longer needed')))));
     box.hidden = false;
   }).catch(() => {});
-  fill();
+  void fill();
   return box;
 }
 
@@ -864,7 +866,7 @@ function route() {
   } else /** @type {HTMLInputElement} */ ($('search')).value = '';
   if (view === 'new') { history.replaceState(null, '', '#/now'); $('capture-text').focus(); }
   window.scrollTo(0, 0);
-  render();
+  void render();
 }
 
 function renderProjects() {
@@ -969,7 +971,7 @@ async function capture(e) {
     }
     toast(`Added to ${t.project}: ${t.title}`, () => save(t.id, { status: 'dropped' }));
     showError(null);
-    render();
+    void render();
   } catch (err) {
     showError(err);
   } finally {
@@ -992,7 +994,7 @@ $('search').addEventListener('input', (e) => {
   const q = /** @type {HTMLInputElement} */ (e.target).value.trim();
   searchTimer = setTimeout(() => {
     const hash = q ? `#/search/${encodeURIComponent(q)}` : '#/now';
-    if (location.hash === hash) render(); else location.hash = hash;
+    if (location.hash === hash) void render(); else location.hash = hash;
   }, 250);
 });
 $('search').addEventListener('keydown', (e) => {
@@ -1008,8 +1010,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-setInterval(() => { if (!document.hidden && !document.activeElement?.matches('textarea, input')) load(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
+setInterval(() => { if (!document.hidden && !document.activeElement?.matches('textarea, input')) void load(); }, 30000);
 if (location.pathname === '/new') { history.replaceState(null, '', '/#/now'); setTimeout(() => $('capture-text').focus(), 0); }
 // paint the last snapshot at once (a few seconds old at most), then the fresh data
 const last = snap.get('tasks');

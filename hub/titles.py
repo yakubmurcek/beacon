@@ -23,6 +23,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -64,14 +65,15 @@ def clean(prompt):
 
 
 def key_of(project, prompt):
-    return hashlib.sha1(f'{project}\0{clean(prompt)[:300]}'.encode()).hexdigest()[:20]
+    # stored keys: stays sha1, a new hash would re-title every session
+    return hashlib.sha1(f'{project}\0{clean(prompt)[:300]}'.encode(), usedforsecurity=False).hexdigest()[:20]
 
 
 def ask_haiku(prompt, timeout=120):
     try:
         r = subprocess.run([CLAUDE, '-p', prompt, '--model', MODEL, '--setting-sources', '', '--tools', '',
                             '--strict-mcp-config', '--no-chrome', '--no-session-persistence', '--output-format', 'json'],
-                           capture_output=True, text=True, timeout=timeout, cwd='/tmp',
+                           capture_output=True, text=True, timeout=timeout, cwd=tempfile.gettempdir(),
                            env={**os.environ, 'HOME': os.path.expanduser('~'), 'TASKS_HOOKS': '0'}, stdin=subprocess.DEVNULL)
         out = json.loads(r.stdout).get('result') or ''
         m = re.search(r'\{.*\}', out, re.S)

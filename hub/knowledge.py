@@ -426,7 +426,7 @@ class Knowledge:
                 continue
             key = (m.group(1) or m.group(2) or '').strip()
             key = key[:-3] if key.endswith('.md') else key
-            desc = re.sub(r'\[\[([^\]|]+)\|?([^\]]*)\]\]', lambda x: x.group(2) or x.group(1), m.group(3)).strip()
+            desc = re.sub(r'\[\[([^\]|]+)(?:\|([^\]]*))?\]\]', lambda x: x.group(2) or x.group(1), m.group(3)).strip()
             if '/' in key:
                 out[key + '.md'] = desc
             out.setdefault(key.split('/')[-1], desc)
@@ -453,7 +453,7 @@ class Knowledge:
             return None
         card = next((n for n in self.notes() if n['path'] == rel), None)
         _, body = _frontmatter(text)
-        body = re.sub(r'\A\s*#\s+.*\n', '', body, count=1)  # the page shows the title already
+        body = re.sub(r'\A\s*#[^\S\n].*\n', '', body, count=1)  # the page shows the title already
         return {'path': rel, 'title': card['title'] if card else _heading(body) or rel, 'changed': card and card['changed'],
                 'section': card and card['section'], 'text': body}
 
@@ -676,7 +676,7 @@ def _frontmatter(text):
     fm = {}
     key = None
     for line in text[4:end].splitlines():
-        m = re.match(r'^([A-Za-z_][\w-]*):\s*(.*)$', line)
+        m = re.match(r'^([A-Za-z_][\w-]*):(.*)$', line)  # the value's spaces: strip() below
         if m:
             key, val = m.group(1), m.group(2).strip()
             fm[key] = '' if val in ('>-', '|', '>') else val.strip('\'"')
@@ -686,7 +686,7 @@ def _frontmatter(text):
 
 
 def _heading(body):
-    m = re.search(r'^#\s+(.+)$', body, re.M)
+    m = re.search(r'^#[^\S\n]+(\S.*)$', body, re.M)
     return re.sub(r'[*`]', '', m.group(1)).strip() if m else None
 
 

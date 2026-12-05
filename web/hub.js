@@ -48,10 +48,10 @@
       alertNew(qs);
     } catch { /* hub down: keep the last count */ }
   }
-  refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 20000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-  window.hubRefreshBadge = refresh;  // pages call it after he answers
+  void refresh();
+  setInterval(() => { if (!document.hidden) void refresh(); }, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
+  window.hubRefreshBadge = () => { void refresh(); };  // pages call it after he answers
 })();
 
 // Night theme (data-theme="cyber" in tokens.css): the head script on each page sets it before first paint;
@@ -76,7 +76,7 @@
 
   function rgb(hex) {
     const v = hex.replace('#', ''), f = v.length === 3 ? v.split('').map((c) => c + c).join('') : v;
-    return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16)).join(',');
+    return [0, 2, 4].map((i) => Number.parseInt(f.slice(i, i + 2), 16)).join(',');
   }
   function seed() {
     // the same layout every load for this screen size: a hash, not Math.random
@@ -200,7 +200,7 @@
   const FRAMES = 24, STEP = 100;  // one 2.4 s loop
   fetch(link.href).then((r) => (r.ok ? r.text() : null)).then((svg) => {
     if (!svg || !svg.includes('id="win"')) return;
-    const still = svg.replace(/\s*<animate[^>]*\/>/g, '');
+    const still = svg.replace(/<animate\b[^>]*>/g, '');  // favicon.svg's <animate/> tags are all self-closing
     const frames = [];
     for (let i = 0; i < FRAMES; i++) {
       const t = i / FRAMES;

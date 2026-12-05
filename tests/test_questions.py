@@ -133,7 +133,8 @@ class QuestionsStoreTest(unittest.TestCase):
 
     def test_a_question_answered_elsewhere_is_logged_once(self):
         f = {'question': 'Stripe?', 'options': ['Yes', 'No'], 'answer': 'Yes', 'via': 'chat', 'source': 'chat:s:t:0'}
-        self.assertEqual(self.qs.create(f)['id'], self.qs.create(f)['id'])
+        first = self.qs.create(f)['id']
+        self.assertEqual(self.qs.create(f)['id'], first)  # the same question again is the same card
         q = self.qs.list('answered')[0]
         self.assertEqual((q['answered_via'], q['matched_default'], bool(q['applied_at'])), ('chat', True, True))
 

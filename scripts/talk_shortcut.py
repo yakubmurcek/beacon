@@ -94,5 +94,6 @@ shortcut: dict[str, Any] = {
     'WFWorkflowHasShortcutInputVariables': False,
     'WFWorkflowActions': actions,
 }
-with open(sys.argv[2], 'wb') as f:
+# NOSONAR(S8707) on the next line: the output path is the operator's own CLI argument (local script)
+with open(sys.argv[2], 'wb') as f:  # NOSONAR
     plistlib.dump(shortcut, f, fmt=plistlib.FMT_BINARY)

@@ -192,7 +192,7 @@ window.HUB_CS = {
       'Stáhnout zobrazené session jako CSV (s filtry a hledáním). Session, které se překrývají, počítají každá svůj aktivní čas.',
     'No data yet': 'Zatím žádná data', 'Numbers appear with the first push. Schedule the collector every few minutes to keep them current (see the README).':
       'Čísla se objeví s prvním odesláním. Aby byla aktuální, pouštěj sběrač každých pár minut (viz README).',
-    'Per day': 'Po dnech', 'Period': 'Období', 'Pick a date': 'Vyber datum', 'Search project, agent, prompt… /': 'Hledej projekt, agenta, prompt… /',
+    'Per day': 'Po dnech', 'Period': 'Období', 'Pick a date': 'Vyber datum', 'Search project, agent, prompt… /': 'Hledej projekt, agenta, prompt… /', 'Search sessions': 'Hledat session',
     'Session': 'Session', 'Sessions': 'Session', 'The hub is running. On each machine with coding agents, send it their logs:':
       'Hub běží. Na každém stroji s agenty mu posílej jejich logy:',
     'Timeline': 'Časová osa', 'Today (T)': 'Dnes (T)', 'Tokens split by who drove them: you, the agent alone, its subagents, or nothing anyone typed':

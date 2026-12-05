@@ -567,7 +567,7 @@ def render_md(text, base=''):
             flush()
             n = len(m.group(1))
             out.append(f'<h{n}>{_inline(m.group(2), base)}</h{n}>')
-        elif st.startswith('|') and i + 1 < len(lines) and re.match(r'\s*\|?\s*:?-{2,}', lines[i + 1]):
+        elif st.startswith('|') and i + 1 < len(lines) and re.match(r'\s*(?:\|\s*)?:?-{2,}', lines[i + 1]):
             flush()
             cells = lambda r: [c.strip() for c in r.strip().strip('|').split('|')]  # noqa: E731
             rows = ['<tr>' + ''.join(f'<th>{_inline(c, base)}</th>' for c in cells(line)) + '</tr>']
@@ -584,7 +584,7 @@ def render_md(text, base=''):
             while i < len(lines) and (re.match(r'\s*([-*+]|\d+[.)])\s+', lines[i]) or
                                       (lines[i].startswith('  ') and lines[i].strip() and items)):
                 if re.match(r'\s*([-*+]|\d+[.)])\s+', lines[i]):
-                    items.append(re.sub(r'\s*([-*+]|\d+[.)])\s+', '', lines[i], count=1))
+                    items.append(re.sub(r'^\s*([-*+]|\d+[.)])\s+', '', lines[i], count=1))
                 else:
                     items[-1] += ' ' + lines[i].strip()
                 i += 1

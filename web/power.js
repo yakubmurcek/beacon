@@ -148,7 +148,7 @@ async function load() {
     if (s === painted) return;  // nothing new: no redraw, no blink
     painted = s;
     render(j);
-    if (hours === 24) try { localStorage.setItem(SNAP, s); localStorage.removeItem('power.snap'); } catch { /* full or blocked */ }
+    if (hours === 24) try { localStorage.setItem(SNAP, s); localStorage.removeItem('power.snap'); } catch { /* full or blocked */ }  // NOSONAR(S8475): caches the hub's own /api/power JSON; read back only via JSON.parse into the same render as fresh data
   } catch {
     console.warn('power: the meter did not answer');
     // "the last numbers" only when some are on the page; with none, the charts and tables say so instead of standing blank
@@ -166,7 +166,7 @@ $('seg').onclick = (e) => {
   const b = /** @type {Element} */ (e.target).closest('button'); if (!b) return;
   hours = +b.dataset.h;
   for (const x of $('seg').children) x.classList.toggle('on', x === b);
-  load();
+  void load();
 };
 let rt;
 addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (last) { lineChart($('chart'), last.series, last.window.bucket_min); dayBars($('days'), last.daily); } }, 150); });
@@ -175,5 +175,5 @@ try {
   const s = localStorage.getItem(SNAP) || localStorage.getItem('power.snap');
   if (s) { render(JSON.parse(s)); painted = s; }
 } catch { painted = ''; /* none yet, or one that no longer fits */ }
-load();
-setInterval(() => { if (!document.hidden) load(); }, 60e3);
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, 60e3);

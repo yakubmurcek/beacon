@@ -186,7 +186,7 @@ export function renderTimeline(d) {
     }
     for (const m of merged) {
       const list = [...new Set(m.parts.map((p) => p.sess))];
-      const main = list.reduce((x, y) => ((y.active_min || 0) > (x.active_min || 0) ? y : x));
+      const main = list.reduce((x, y) => ((y.active_min || 0) > (x.active_min || 0) ? y : x), list[0]);
       // Most agents at the same moment inside this bar.
       const ev = m.parts.flatMap((p) => [[p.a, 1], [p.b, -1]]).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
       let cur = 0, peak = 0;
@@ -200,7 +200,7 @@ export function renderTimeline(d) {
         'aria-label': `${list.length} agent${list.length > 1 ? 's' : ''} in ${main.project}, ${clock(m.a)} to ${clock(m.b)}`,
         style: `left:${pct(m.a)}%;width:${w}%;top:11px;--c:${projectColor(main.project)}`,
         onmouseenter: (e) => showTip(e, spanTip(m, list, main)), onmousemove: moveTip, onmouseleave: hideTip,
-        onclick: () => openSession(main), onkeydown: (e) => { if (e.key === 'Enter') openSession(main); },
+        onclick: () => { void openSession(main); }, onkeydown: (e) => { if (e.key === 'Enter') void openSession(main); },
       }, px > 64 ? h('span', { class: 'bl' }, fmtMin(mins)) : null,
       peak > 1 && px > 26 ? h('span', { class: 'bx' }, `×${peak}`) : null));
     }

@@ -44,7 +44,8 @@ def main() -> int:
     parser.add_argument('key', help='the planted bugs: key.json')
     parser.add_argument('--json', help='write the scores here')
     args = parser.parse_args()
-    bugs: list[dict[str, Any]] = json.loads(Path(args.key).read_text())
+    # NOSONAR(S8707) on the next line: key is the operator's own CLI path (local script)
+    bugs: list[dict[str, Any]] = json.loads(Path(args.key).read_text())  # NOSONAR
     work = Path(tempfile.mkdtemp(prefix='ui-seeded-'))
     results: list[dict[str, Any]] = []
     for n, bug in enumerate(bugs, 1):
@@ -60,7 +61,8 @@ def main() -> int:
     caught = sum(r['caught'] for r in results)
     print(f'\n{caught} of {len(results)} planted bugs caught')
     if args.json:
-        Path(args.json).write_text(json.dumps({'caught': caught, 'of': len(results), 'results': results},
+        # NOSONAR(S8707) on the next line: --json is the operator's own CLI path (local script)
+        Path(args.json).write_text(json.dumps({'caught': caught, 'of': len(results), 'results': results},  # NOSONAR
                                               indent=1, ensure_ascii=False) + '\n')
     shutil.rmtree(work, ignore_errors=True)
     return 0 if caught >= len(results) - 1 else 1

@@ -189,7 +189,7 @@ async function loadResults() {
 }
 
 async function load() {
-  loadResults();
+  void loadResults();
   try {
     data = await api('/api/team');
     $('error').hidden = true;
@@ -202,7 +202,7 @@ async function load() {
 }
 
 render();
-load();
-setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-rankChip();
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
+void rankChip();

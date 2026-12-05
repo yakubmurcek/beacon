@@ -170,5 +170,5 @@ async function load() {
 
 // paint the last snapshot at once; an old one that no longer fits the page just waits for the fresh data
 try { const kept = snap.get('ai'); if (kept) show(kept); } catch { painted = ''; }
-load();
-setInterval(() => { if (!document.hidden) load(); }, 120000);
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, 120000);
