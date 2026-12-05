@@ -29,6 +29,7 @@
     "@esbuild-kit/core-utils": {
       "esbuild": "$esbuild"
     },
-    "cross-spawn": "7.1.0"
+    "cross-spawn": "7.1.1",
+    "minimatch": "11.0.10"
   }
 }
