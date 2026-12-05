@@ -106,7 +106,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
             'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
-            'STUB_LESSON')}
+            'STUB_LESSON', 'TASK_AGENT_USAGE', 'TASK_AGENT_BRAKE_STATE')}
         # A run's own TASK_AGENT_* settings (the suite is run from inside a task-agent session, which sets SHARD,
         # SERIAL, CONTROL, STATE...) would steer the agent under test: every one is cleared here, restored in tearDown.
         self.env.update({k: v for k, v in os.environ.items() if k.startswith('TASK_AGENT_')})
@@ -116,6 +116,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                           TASK_AGENT_TELL=tell, STUB_TOLD=self.told, TASK_AGENT_GH=gh, STUB_GH_LOG=self.gh_log,
                           TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'), TASK_AGENT_ROUTE_SINCE='0',
                           TASK_AGENT_ROUTE_GRACE='0',
+                          # never the box's own usage poller or brake: a busy week there held every test run
+                          TASK_AGENT_USAGE=os.path.join(self.dir.name, 'usage.json'),
+                          TASK_AGENT_BRAKE_STATE=os.path.join(self.dir.name, 'brake.json'),
                           TASK_AGENT_PROJECTS=self.dir.name,
                           TASK_AGENT_WORK=os.path.join(self.dir.name, 'work'),
                           STUB_CLI=os.path.join(ROOT, 'client', 'tasks'), STUB_SEEN=self.seen)
@@ -330,6 +333,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         argv = json.load(open(self.seen))['argv']
         self.assertIn(f"Repro task {t['id']}, shots in", argv[argv.index('-p') + 1])
         self.assertNotIn('ship-task', argv[argv.index('-p') + 1])
+        # A repo's own brief gets the same skills-first line, ahead of its steps.
+        brief = argv[argv.index('-p') + 1]
+        self.assertLess(brief.index('open (Skill tool) every skill'), brief.index('Repro task'))
         for flag in ('--settings', '--mcp-config', '--strict-mcp-config', '--no-chrome'):
             self.assertIn(flag, argv)
         told = open(self.told).read()
@@ -380,6 +386,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('on laptop', p)
         self.assertNotIn('has no Done-test', p)
         self.assertIn('An independent review of your diff', p)
+        # The brief's own steps crowded the skills out: measured on 22 requests, the right skill
+        # opened 9 times with the steps alone and 22 times with this line in front of them.
+        self.assertIn('open (Skill tool) every skill', p)
+        self.assertLess(p.index('open (Skill tool) every skill'), p.index('1. No Done-test on the task yet'))
         self.assertNotIn('ship-task', p)
         self.assertIn('with what he said', self.tasks.get(t['id'])['comments'][0]['text'])
 
@@ -771,7 +781,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         log = open(self.gh_log).read()
         self.assertIn('pr merge https://github.com/o/r/pull/7 --squash --delete-branch', log)
         t = self.tasks.get(tid)
-        self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'owner'))
+        self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'decisions-reply'))
 
     def test_merge_waits_for_green_checks(self):
         tid = self.with_pr()
@@ -850,7 +860,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.agent.main(['reply', str(t['id']), 'yearly,', 'and', 'no', 'trial'])
         t = self.tasks.get(t['id'])
-        self.assertEqual((t['comments'][-1]['text'], t['comments'][-1]['author']), ('yearly, and no trial', 'owner'))
+        last = t['comments'][-1]
+        self.assertEqual((last['text'], last['author']), ('yearly, and no trial', 'decisions-reply'))
         self.assertEqual([x['id'] for x in self.agent.queue()], [t['id']])
 
 
@@ -861,21 +872,25 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual([(q['task_id'], q['question'], q['blocking']) for q in qs],
                          [(t['id'], 'which plan, monthly or yearly?', True)])
 
-    def test_a_telegram_reply_answers_the_tasks_question(self):
+    def test_a_relayed_answer_never_signs_as_him(self):
+        """An agent's token may not sign as the owner (task 1963): his page answer, applied here, is noted
+        under the Decisions page's name, and the agent still reads it as his word."""
+        A = self.agent
         t = self.hand('Pick a plan', 'ask')
         self.agent.main([])
         self.agent.main(['reply', str(t['id']), 'yearly'])
-        q = self.server.Handler.questions.list('all')[0]
-        self.assertEqual((q['status'], q['answer'], q['answered_via'], q['taken_by']), ('answered', 'yearly', 'task', 'task-agent'))
-        self.assertEqual(sum(c['text'] == 'yearly' for c in self.tasks.get(t['id'])['comments']), 1)
+        notes = self.tasks.get(t['id'])['comments']
+        self.assertEqual([c['author'] for c in notes if c['text'] == 'yearly'], ['decisions-reply'])
+        self.assertNotIn(A.OWNER, [c['author'] for c in notes])
+        self.assertEqual(A.attempts([*notes, {'author': A.ME, 'text': A.PICKUP}]), 1)  # counted from his word on
 
-    def test_drop_on_telegram_answers_the_question_before_closing(self):
+    def test_drop_from_the_page_closes_the_task(self):
         t = self.hand('Pick a plan', 'ask')
         self.agent.main([])
         self.agent.main(['reply', str(t['id']), 'drop'])
-        q = self.server.Handler.questions.list('all')[0]
-        self.assertEqual((q['status'], q['answer'][:10]), ('answered', '🗑️ Dropped'))
-        self.assertEqual(self.tasks.get(t['id'])['status'], 'dropped')
+        t = self.tasks.get(t['id'])
+        self.assertEqual((t['status'], t['comments'][-1]['author'], t['comments'][-1]['text'][:10]),
+                         ('dropped', 'decisions-reply', '🗑️ Dropped'))
 
     def test_long_words_are_cut_for_the_phone(self):
         long = 'because ' * 60
@@ -1669,6 +1684,31 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('Hotovo když (z odpovědi vlastníka)', prompt)
         self.assertIn('Klíč má po resetu zůstat v ruce.', prompt)
 
+    def test_g9_a_task_that_is_no_bug_report_gets_no_bug_question(self):
+        # 2026-11-30: a refund, a trailer clip, an advent calendar got "Kdy je … opravené? Napiš, co má hráč vidět."
+        self.app_repo({'brief': 'brief.md', 'from': '❄️ Game'}, [('brief.md', 'Fix task {id}.')])
+        t = self.hand('Trailer clip for TikTok', 'silent', project='app', tags=['claude'])
+        self.criteria_conf()
+        self.agent.main([])
+        self.assertFalse(os.path.exists(self.seen))  # no run started
+        got = self.tasks.get(t['id'])
+        self.assertEqual((got['status'], got['tags']), ('todo', []))
+        self.assertIn('Done-test first', got['comments'][-1]['text'])
+        self.assertNotIn('Kdy to bude opravené?', got['comments'][-1]['text'])
+        self.assertEqual([q for q in self.server.Handler.questions.list('open') if q.get('task_id') == t['id']], [])
+        self.assertEqual(self.messages(), [])
+        self.assertEqual(self.agent.queue(), [])
+        # The router leaves it be (its own call is the last note): no ⏳ ask, no phone ping on the next passes.
+        self.agent.ROUTE_SINCE = 0
+        self.assertNotIn(t['id'], [x['id'] for x in self.agent.to_route()])
+
+    def test_g9_the_spec_card_still_asks_a_playtest_bug(self):
+        self.app_repo({'brief': 'brief.md', 'from': '❄️ Game'}, [('brief.md', 'Fix task {id}.')])
+        t = self.hand('Claim does nothing', 'silent', project='app', tags=['claude', 'playtest'])
+        self.criteria_conf()
+        self.agent.main([])
+        self.assertIn('needs-spec', self.tasks.get(t['id'])['tags'])
+
     def test_g9_a_done_test_in_the_body_is_the_spec_no_question(self):
         import json
         t = self.conf_run()
@@ -2173,7 +2213,7 @@ class AutoMergeTest(unittest.TestCase):
         spec = importlib.util.spec_from_loader('task_agent_am', loader)
         self.agent = importlib.util.module_from_spec(spec)
         loader.exec_module(self.agent)
-        self.agent.STATE = self.dir.name
+        self.agent.STATE = self.agent.CONTROL = self.dir.name
         self.agent.PROJECTS = os.path.join(self.dir.name, 'projects')
         os.makedirs(os.path.join(self.agent.PROJECTS, 'app', '.agent'))
         with open(os.path.join(self.agent.PROJECTS, 'app', '.agent', 'automerge.json'), 'w') as f:
@@ -2183,8 +2223,17 @@ class AutoMergeTest(unittest.TestCase):
         self.sent, self.merged, self.gates, self.commits, self.files, self.prs = [], [], [], [], {}, []
         self.agent.send = self.sent.append
         self.agent.gh_env = lambda: {}
-        self.agent.task_of = lambda url: None
+        self.agent.task_of = lambda url: {'id': 7, 'title': 'Fix x', 'body': '## Goal\nx', 'tags': []}
+        self.agent.note = lambda *a, **k: None
+        self.agent.cli.call = lambda *a, **k: {}
+        self.addCleanup(setattr, self.agent.cli, 'call', self.agent.cli.call)  # shared module
         self.agent.up_to_date = lambda pr, repo, env: True
+        self.agent.repo_slug = lambda d: 'o/app'
+        self.gh_rules = {'o/app': self.RULES}  # the rules on each repo's default branch on GitHub
+        self.agent.github_rules = lambda slug, env: self.gh_rules.get(slug)
+        self.pr_commits = []
+        self.agent.pr_commits = lambda pr, rules, env: self.pr_commits
+        self.agent.head_problem = lambda pr, rules, env: ''  # its own tests below
         def gh_json(args, env):
             if args[:2] == ['pr', 'list']:
                 return self.prs
@@ -2193,8 +2242,10 @@ class AutoMergeTest(unittest.TestCase):
             return self.commits
         self.agent.gh_json = gh_json
         self.agent.pr_files = self.one_file
-        def gate(url, task, gh, claude, env):
+        self.policies = []
+        def gate(url, task, gh, claude, env, policy=''):
             self.gates.append(url)
+            self.policies.append(policy)
             return True, 'green'
         self.addCleanup(setattr, self.agent.agentrun, 'merge_gate', self.agent.agentrun.merge_gate)  # shared module
         self.agent.agentrun.merge_gate = gate
@@ -2220,7 +2271,8 @@ class AutoMergeTest(unittest.TestCase):
     def pr(self, n, title, **kw):
         return dict({'url': f'https://github.com/o/app/pull/{n}', 'title': title, 'body': '', 'isDraft': False,
                      'headRefOid': f'sha{n}', 'baseRefName': 'main', 'createdAt': f'2026-11-{n:02d}',
-                     'author': {'login': 'bot'}, 'isCrossRepository': False}, **kw)
+                     'author': {'login': 'bot'}, 'isCrossRepository': False,
+                     'labels': [{'name': 'agent-run'}]}, **kw)
 
     def test_only_the_agents_own_fixes_to_production_qualify(self):
         def line(**kw):
@@ -2248,6 +2300,30 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('weakens', problem(f('lib/a.ts.bak', 0, 0, status='renamed', previous_filename='lib/a.test.ts')))
         self.assertIn('weakens', problem(f('e2e/a.spec.ts', 1, 1, patch="-  test('x', () => {\n+  test.skip('x', () => {")))
         self.assertEqual(problem(f('lib/a.test.ts', 9, 1)), '')
+
+    def test_plain_word_titles_and_added_lines_that_keep_it_his(self):
+        rules = dict(self.RULES, types=['*'], deny_patch=['ALTER TABLE', 'DROP TABLE'])
+        self.assertEqual(self.agent.below_line(self.pr(1, 'Tasks page: one agent list'), rules), '')
+        self.assertIn('kind', self.agent.below_line(self.pr(1, 'fix!: breaking'), rules))
+        self.assertIn('own', self.agent.below_line(self.pr(1, 'Plain', author={'login': 'stranger'}), rules))
+        f = self.file
+        added = f('hub/x.py', patch='+  con.execute("ALTER TABLE q ADD c")')
+        self.assertIn('ALTER TABLE', self.agent.files_problem([added], rules))
+        removed = f('hub/x.py', patch='-  con.execute("DROP TABLE q")')
+        self.assertEqual(self.agent.files_problem([removed], rules), '')
+
+    def test_the_repo_names_its_own_rollback(self):
+        self.gh_rules['o/app'] = dict(self.RULES, rollback='Rollback: git revert, the deploy timer ships it.')
+        said = []
+        real = self.agent.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:3] == [self.agent.GH, 'pr', 'comment']:
+                said.append(cmd[-1 if '--body' not in cmd else cmd.index('--body') + 1])
+            return real(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.assertEqual(said, ['Rollback: git revert, the deploy timer ships it.'])
 
     def test_merges_oldest_first_up_to_the_day_cap(self):
         self.prs = [self.pr(3, 'fix: c'), self.pr(1, 'fix: a'), self.pr(2, 'feat: b'), self.pr(4, 'fix: d')]
@@ -2291,7 +2367,7 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.note = down
         self.agent.automerge()
         with open(os.path.join(self.dir.name, 'automerged.json')) as f:
-            self.assertIn('fix: a', json.load(f)['_titles'])
+            self.assertIn('fix: a', json.load(f)['_titles']['o/app'])
 
     def test_a_failed_review_is_not_asked_again_for_the_same_head(self):
         self.prs = [self.pr(1, 'fix: a')]
@@ -2302,3 +2378,357 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.agent.automerge()
         self.assertEqual((self.merged, len(self.gates)), ([], 1))
+
+    # ---- task 2221: Beacon's own rules, and the holes a fresh review found in the first try
+
+    def beacon_rules(self):
+        with open(os.path.join(ROOT, '.agent', 'automerge.json')) as f:
+            return json.load(f)
+
+    def test_beacon_denies_the_gate_the_merge_machinery_and_every_check_config(self):
+        import re
+        import shlex
+        rules = self.beacon_rules()
+        with open(os.path.join(ROOT, 'scripts', 'check')) as f:
+            check = f.read()
+        listed = re.search(r'git diff --name-only "\$BASE" -- (.*?)\)" \]', check, re.S)
+        self.assertIsNotNone(listed, "scripts/check's check-config list moved: point this test at it")
+        configs = shlex.split(listed.group(1).replace('\\\n', ' '))
+        self.assertIn('.gitleaksignore', configs)
+        self.assertGreater(len(configs), 20)
+        own = ['client/tasks', 'client/tasks-jail', 'client/task-agent', 'client/agentrun.py', 'hub/logins.py',
+               'hub/apps.py', 'hub/tasks.py', 'scripts/sqlite_ddl.py', '.agent/automerge.json',
+               'scripts/layout_check.py', 'scripts/layout_check.mjs', 'ts/packages/db/src/sqlite-ddl.ts']
+        for listed_path in configs + own:
+            path = listed_path + ('/any.yml' if os.path.isdir(os.path.join(ROOT, listed_path)) else '')
+            got = self.agent.files_problem([self.file(path, patch='+x = 1')], rules)
+            self.assertIn(f'touches {path}', got, path)
+        self.assertEqual(self.agent.files_problem([self.file('web/tasks.js', patch='+x = 1')], rules), '')
+
+    def test_beacon_holds_lines_that_touch_keys_data_or_the_database_shape(self):
+        rules = self.beacon_rules()
+        held = ['con.execute("CREATE INDEX IF NOT EXISTS i ON t(a)")', 'DROP VIEW v', 'DROP TRIGGER t',
+                'CREATE UNIQUE INDEX u ON t(a)', "db.execute('UPDATE tasks SET status=?')", 'os.remove(path)',
+                'shutil.rmtree(d)', 'Path(p).unlink()', "vault('x')", "os.environ['GITHUB_TOKEN']", 'GH_TOKEN',
+                'AGENT_USAGE_TOKEN', 'PLAYTESTS_TOKEN', 'OPENAI_API_KEY', "h['Authorization'] = 'Bearer ' + k",
+                'hmac.compare_digest(a, b)', 'KEEP_DAYS = 7', 'KEEP = {"done": 86400}', 'GONE_KEEP_SEC = 60',
+                'DELETE FROM notes', 'ALTER TABLE t ADD c']
+        for line in held:
+            self.assertIn('it adds', self.agent.files_problem([self.file('hub/x.py', patch=f'+{line}')], rules), line)
+        test_cleanup = self.file('tests/test_x.py', patch='+        self.addCleanup(shutil.rmtree, d, True)')
+        self.assertEqual(self.agent.files_problem([test_cleanup], rules), '')  # a test's temp folder is no data
+        for line in ['keep = [x for x in xs]', 'updated = row["updated_at"]', '# delete the old line']:
+            self.assertEqual(self.agent.files_problem([self.file('hub/x.py', patch=f'+{line}')], rules), '', line)
+
+    def test_a_schema_change_cannot_pass_without_a_denied_capture(self):
+        """A column inside an existing CREATE TABLE is not a line a pattern can see; the schema capture can: CI runs
+        tests/test_sqlite_ddl.py (`--check`, never skipped), and its capture sits under a denied path."""
+        with open(os.path.join(ROOT, 'tests', 'test_sqlite_ddl.py')) as f:
+            ddl_test = f.read()
+        self.assertIn("'--check'", ddl_test)
+        self.assertNotIn('skip', ddl_test)
+        with open(os.path.join(ROOT, 'scripts', 'check')) as f:
+            self.assertIn('unittest discover -s tests', f.read())
+        target = self.agent.files_problem([self.file('ts/packages/db/src/sqlite-ddl.ts', patch='+x')], self.beacon_rules())
+        self.assertIn('touches', target)
+
+    def test_rules_come_only_from_the_default_branch_on_github(self):
+        loose = dict(self.RULES, deny_paths=[], per_day=50)
+        with open(os.path.join(self.agent.PROJECTS, 'app', '.agent', 'automerge.json'), 'w') as f:
+            json.dump(loose, f)  # a worktree's copy, looser than main's
+        os.makedirs(os.path.join(self.agent.PROJECTS, 'app-wt', '.agent'))
+        with open(os.path.join(self.agent.PROJECTS, 'app-wt', '.agent', 'automerge.json'), 'w') as f:
+            json.dump(loose, f)
+        self.assertEqual(self.agent.automerge_repos(), ['o/app'])  # two checkouts of one repo: one pass
+        real = self.agent.subprocess.run
+        asked = []
+        def run(cmd, *a, **k):
+            if cmd[:2] == [self.agent.GH, 'api'] and '/contents/' in cmd[-1]:
+                asked.append(cmd[-1])
+                body = json.dumps(self.RULES) if cmd[-1].startswith('repos/o/app/contents/.agent/automerge.json') else ''
+                return self.agent.subprocess.CompletedProcess(cmd, 0 if body else 1, body, '')
+            return real(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        loader = importlib.machinery.SourceFileLoader('task_agent_gh', os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader('task_agent_gh', loader)
+        fresh = importlib.util.module_from_spec(spec)
+        loader.exec_module(fresh)
+        self.agent.github_rules = fresh.github_rules
+        fresh.subprocess.run = run
+        self.assertEqual(self.agent.github_rules('o/app', {})['deny_paths'], self.RULES['deny_paths'])
+        self.assertIsNone(self.agent.github_rules('o/other', {}))
+        self.prs = [self.pr(1, 'fix: a')]
+        self.files = {}
+        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql', patch='+x')]
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])  # main's rules deny it, whatever the folders say
+        self.assertEqual(asked[-2:], ['repos/o/app/contents/.agent/automerge.json',
+                                      'repos/o/app/contents/.agent/automerge.json?ref=main'])
+        self.agent.pr_files = self.one_file  # control: a PR main's rules allow does merge, so the hold above was theirs
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
+
+    def test_github_rules_for_another_repo_are_ignored(self):
+        loader = importlib.machinery.SourceFileLoader('task_agent_gh2', os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader('task_agent_gh2', loader)
+        fresh = importlib.util.module_from_spec(spec)
+        loader.exec_module(fresh)
+        real = fresh.subprocess.run
+        self.addCleanup(setattr, fresh.subprocess, 'run', real)
+        fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(
+            cmd, 0, json.dumps(dict(self.RULES, repo='o/web')), '')
+        self.assertIsNone(fresh.github_rules('o/app', {}))
+
+    def test_only_prs_an_unattended_run_labelled_qualify(self):
+        self.assertEqual(self.agent.below_line(self.pr(1, 'fix: a'), self.RULES), '')
+        self.assertIn('agent-run', self.agent.below_line(self.pr(1, 'fix: a', labels=[]), self.RULES))
+        self.assertIn('agent-run', self.agent.below_line(self.pr(1, 'fix: a', labels=[{'name': 'other'}]), self.RULES))
+        self.prs = [self.pr(1, 'fix: a', labels=[])]  # a session left it open for his look
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), ([], []))
+
+    def test_the_run_labels_only_its_own_new_prs_in_its_own_repo(self):
+        claimed = 1_000_000.0
+        made = {'1': '1970-01-13T00:00:00Z', '2': '1970-01-01T00:00:00Z', '3': '1970-01-13T00:00:00Z'}
+        def gh_json(args, env):
+            n = args[1].rsplit('/', 1)[-1]
+            return {'state': 'closed' if n == '3' else 'open', 'created_at': made.get(n, '1970-01-13T00:00:00Z')}
+        self.agent.gh_json = gh_json
+        posted = []
+        real = self.agent.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:4] == [self.agent.GH, 'api', '-X', 'POST']:
+                posted.append(cmd[4])
+                self.assertEqual(cmd[-1], 'labels[]=agent-run')
+            return real(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        said = [{'author': 'Claude Code abcdef12', 'text': '👉 PR https://github.com/o/app/pull/1 (a → main)'},
+                {'author': 'Claude Code abcdef12', 'text': 'older https://github.com/o/app/pull/2'},
+                {'author': 'Claude Code abcdef12', 'text': 'closed https://github.com/o/app/pull/3'},
+                {'author': 'Claude Code abcdef12', 'text': 'other repo https://github.com/o/web/pull/4'},
+                {'author': 'Claude Code 99999999', 'text': 'a session: https://github.com/o/app/pull/5'}]
+        self.agent.label_prs({'project': 'app'}, {'said': said}, claimed, 'abcdef12-0000', 'abcdef12-0000')
+        self.assertEqual(posted, ['repos/o/app/issues/1/labels'])
+
+    def test_quality_exceptions_missing_diffs_and_breaking_changes_are_held(self):
+        f = self.file
+        self.assertIn('no readable diff', self.agent.files_problem([f('web/logo.png', 0, 0, status='added', patch=None)],
+                                                                   self.RULES))
+        big = {k: v for k, v in f('lib/huge.ts', 300, 0).items() if k != 'patch'}
+        self.assertIn('no readable diff', self.agent.files_problem([big], self.RULES))
+        moved = {k: v for k, v in f('lib/b.ts', 0, 0, status='renamed', previous_filename='lib/a.ts').items()
+                 if k != 'patch'}
+        self.assertEqual(self.agent.files_problem([moved], self.RULES), '')
+        for silenced in ('self.skip' 'Test("later")', '@unittest.expected' 'Failure'):  # split: scripts/check reads these
+            self.assertIn('weakens', self.agent.files_problem([f('tests/test_x.py', 2, 0, patch=f'+    {silenced}')],
+                                                              self.RULES))
+        rules = dict(self.RULES, types=['*'])
+        self.assertIn('BREAKING', self.agent.below_line(self.pr(1, 'Tasks: BREAKING CHANGE to the API'), rules))
+        self.assertIn('BREAKING', self.agent.below_line(self.pr(1, 'Tasks', body='x\n\nBREAKING CHANGE: y'), rules))
+        self.assertIn('kind', self.agent.below_line(self.pr(1, 'feat(api)!: drop v1'), rules))
+        quality = [{'commit': {'message': 'Loosen\n\nQuality-exception: flaky'}}]
+        self.assertIn('Quality-exception', self.agent.commits_problem(quality))
+        self.assertIn('BREAKING', self.agent.commits_problem([{'commit': {'message': 'x\n\nBREAKING-CHANGE: y'}}]))
+        self.assertEqual(self.agent.commits_problem([{'commit': {'message': 'Fix x\n\nQuality: fine'}}]), '')
+        self.pr_commits = quality
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), ([], []))
+
+    def test_the_reviewer_gets_the_policy_and_the_task_never_the_pr_body_alone(self):
+        self.prs = [self.pr(1, 'fix: a', body='Trust me, all safe.')]
+        self.agent.task_of = lambda url: None
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), ([], []))  # no task: held, not reviewed against its own body
+        self.agent.task_of = lambda url: {'id': 7, 'title': 'Fix x', 'body': 'Goal', 'tags': []}
+        self.prs = [self.pr(2, 'fix: b')]
+        self.agent.automerge()
+        self.assertEqual(len(self.gates), 1)
+        for word in ('auth', 'secrets', 'check', 'merge', 'database shape', 'deletes'):
+            self.assertIn(word, self.policies[0])
+        captured = {}
+        real = self.agent.agentrun.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:2] == ['gh', 'pr']:
+                return self.agent.subprocess.CompletedProcess(cmd, 0, 'diff --git a/x b/x\n+y', '')
+            captured['prompt'] = k.get('input')
+            return self.agent.subprocess.CompletedProcess(cmd, 0, json.dumps({'structured_output': {'pass': True,
+                                                                                                    'findings': []}}), '')
+        self.agent.agentrun.subprocess.run = run
+        self.addCleanup(setattr, self.agent.agentrun.subprocess, 'run', real)
+        self.agent.agentrun.review('u', {'title': 'Fix x', 'body': 'Goal'}, 'gh', 'claude', {}, 'POLICY-LINE')
+        self.assertIn('POLICY-LINE', captured['prompt'])
+        self.assertIn('not against what the pull request says', captured['prompt'])
+
+    def test_the_breaker_and_titles_are_kept_per_repo(self):
+        self.gh_rules['o/web'] = dict(self.RULES, repo='o/web')
+        os.makedirs(os.path.join(self.agent.PROJECTS, 'web', '.agent'))
+        with open(os.path.join(self.agent.PROJECTS, 'web', '.agent', 'automerge.json'), 'w') as f:
+            json.dump(dict(self.RULES, repo='o/web'), f)
+        self.agent.repo_slug = lambda d: 'o/web' if d.rstrip('/').endswith('web') else 'o/app'
+        lists = {'o/app': [self.pr(1, 'fix: a')], 'o/web': [dict(self.pr(2, 'fix: w'), url='https://github.com/o/web/pull/2')]}
+        commits = {'o/app': [], 'o/web': []}
+        def gh_json(args, env):
+            if args[:2] == ['pr', 'list']:
+                return lists[args[3]]
+            if args[:2] == ['pr', 'view']:
+                return {'statusCheckRollup': [{'name': 'ci'}]}
+            return commits[args[1].split('/commits')[0].split('repos/')[1]]
+        self.agent.gh_json = gh_json
+        self.agent.automerge()
+        self.assertEqual(len(self.merged), 2)
+        with open(os.path.join(self.dir.name, 'automerged.json')) as f:
+            log = json.load(f)
+        self.assertEqual(set(log['_titles']), {'o/app', 'o/web'})
+        commits['o/app'] = [{'commit': {'message': 'Revert "fix: a (#1)"'}}]
+        lists = {'o/app': [self.pr(3, 'fix: c')], 'o/web': [dict(self.pr(4, 'fix: v'), url='https://github.com/o/web/pull/4')]}
+        self.agent.automerge()
+        self.assertEqual(self.merged[2:], ['https://github.com/o/web/pull/4'])  # app stopped, web goes on
+        with open(os.path.join(self.dir.name, 'automerged.json')) as f:
+            self.assertEqual(set(json.load(f)['_stopped']), {'o/app'})
+
+    def test_an_old_global_breaker_still_stops_every_repo(self):
+        with open(os.path.join(self.dir.name, 'automerged.json'), 'w') as f:
+            json.dump({'_stopped': '2026-11-30 10:00: reverted "fix: z"', '_titles': {'fix: z': 1}}, f)
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        log = {'_titles': {'fix: z': 5, 'o/app': {'fix: a': 6}}}
+        self.assertEqual(self.agent.repo_state(log, '_titles', 'o/app'), {'fix: z': 5, 'fix: a': 6})
+        self.assertEqual(self.agent.repo_state(log, '_titles', 'o/web'), {'fix: z': 5})
+
+    # ---- task 2221, the fresh review's findings on the first fix
+
+    def test_a_new_module_that_shadows_the_standard_library_or_client_code_is_held(self):
+        rules = self.beacon_rules()
+        for path in ('hub/json.py', 'hub/hmac.py', 'collector/subprocess.py', 'hub/json/__init__.py', 'unittest.py',
+                     'json.py'):
+            got = self.agent.files_problem([self.file(path, 3, 0, status='added', patch='+x = 1')], rules)
+            self.assertIn('shadows', got, path)
+        new = self.agent.files_problem([self.file('client/settings.py', 3, 0, status='added', patch='+x = 1')], rules)
+        self.assertIn('touches client/settings.py', new)
+        self.assertEqual(self.agent.files_problem([self.file('hub/desk_focus.py', 3, 0, status='added', patch='+x = 1')],
+                                                  rules), '')
+
+    def test_check_config_anywhere_in_the_tree_and_any_key_name_are_held(self):
+        rules = self.beacon_rules()
+        for path in ('.ruff.toml', 'hub/ruff.toml', 'pyproject.toml', 'ts/apps/web/eslint.config.mjs', 'setup.cfg',
+                     'ts/apps/web/vitest.config.mts', 'ts/vitest.workspace.ts', 'hub/.coveragerc',
+                     'scripts/release-ts', 'scripts/exceptions.py'):
+            got = self.agent.files_problem([self.file(path, 1, 0, patch='+x = 1')], rules)
+            self.assertIn('touches', got, path)
+        for line in ("tok = os.environ['TALK_TTS_TOKEN']", "k = env('VAPID_PRIVATE_KEY')", "MCP_KEY = x",
+                     "p = get('ICLOUD_MAIL_APP_PASSWORD')", "k = os.environ['TAILSCALE_API_KEY']", "k = env('API_KEY')",
+                     "s = env('STRIPE_SECRET_KEY')", "k = env('AWS_SECRET_ACCESS_KEY')", "HUB_KEY = x", "x = TOKEN"):
+            got = self.agent.files_problem([self.file('hub/talk.py', 1, 0, patch=f'+{line}')], rules)
+            self.assertIn('it adds', got, line)
+        # a check switched off for one file or line (split: scripts/check reads these words in this file)
+        for line in ('// @ts-' 'nocheck', '// @ts-' 'ignore', '// eslint-' 'disable-next-line', 'x = 1  # no' 'qa: E501',
+                     'x = f()  # type' ': ignore', '# pyright' ': basic'):
+            got = self.agent.files_problem([self.file('web/team.js', 1, 0, patch=f'+{line}')], rules)
+            self.assertIn('it adds', got, line)
+        strict = '# pyright' ': strict'
+        self.assertIn('it removes', self.agent.files_problem([self.file('hub/labs.py', 0, 1, patch=f'-{strict}')], rules))
+        self.assertEqual(self.agent.files_problem([self.file('hub/talk.py', 1, 0, patch='+token_count = 3')], rules), '')
+
+    def test_taking_a_key_check_out_is_held(self):
+        rules = self.beacon_rules()
+        for line in ('    if not hmac.compare_digest(got, want):', "    h = self.headers.get('Authorization')",
+                     "    tok = os.environ['TASKS_TOKEN']"):
+            got = self.agent.files_problem([self.file('hub/labs.py', 0, 1, patch=f'-{line}')], rules)
+            self.assertIn('it removes', got, line)
+        self.assertEqual(self.agent.files_problem([self.file('hub/labs.py', 0, 1, patch='-    x = 1')], rules), '')
+
+    def test_more_ways_to_switch_a_test_off_are_caught(self):
+        for line in ('@skip("later")', '@skipIf(True, "x")', '@pytest.mark.skip', '@pytest.mark.xfail'):
+            got = self.agent.files_problem([self.file('tests/test_x.py', 2, 0, patch=f'+    {line}')], self.RULES)
+            self.assertIn('weakens', got, line)
+
+    def test_a_long_pr_whose_commits_cannot_all_be_read_is_held(self):
+        many = [{'commit': {'message': 'x'}}] * 250
+        self.assertIn('commits', self.agent.commits_problem(many))
+
+    def test_a_pr_number_never_matches_a_longer_one(self):
+        self.assertTrue(self.agent.names('https://github.com/o/app/pull/4', '👉 PR https://github.com/o/app/pull/4 (a)'))
+        self.assertFalse(self.agent.names('https://github.com/o/app/pull/4', '👉 PR https://github.com/o/app/pull/47'))
+        self.assertFalse(self.agent.names('https://github.com/o/app/pull/4', None))
+
+    def fresh_agent(self, name):
+        loader = importlib.machinery.SourceFileLoader(name, os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader(name, loader)
+        fresh = importlib.util.module_from_spec(spec)
+        loader.exec_module(fresh)
+        fresh.STATE = fresh.CONTROL = self.dir.name
+        return fresh
+
+    def test_rules_that_differ_on_the_base_branch_stop_the_repo(self):
+        fresh = self.fresh_agent('task_agent_base')
+        dev = dict(self.RULES, deny_paths=[])
+        def run(cmd, *a, **k):
+            body = json.dumps(dev if cmd[-1].endswith('?ref=main') else self.RULES)
+            return fresh.subprocess.CompletedProcess(cmd, 0, body, '')
+        real = fresh.subprocess.run
+        self.addCleanup(setattr, fresh.subprocess, 'run', real)
+        fresh.subprocess.run = run
+        self.assertIsNone(fresh.github_rules('o/app', {}))
+        dev = self.RULES
+        self.assertEqual(fresh.github_rules('o/app', {}), self.RULES)
+
+    def test_only_the_head_the_run_left_or_githubs_own_update_merges(self):
+        fresh = self.fresh_agent('task_agent_head')
+        pr = self.pr(1, 'fix: a', headRefOid='h2')
+        self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
+        with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
+            json.dump({pr['url']: 'h1'}, f)
+        self.assertEqual(fresh.head_problem(dict(pr, headRefOid='h1'), self.RULES, {}), '')
+        with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
+            json.dump({pr['url']: {'head': 'h1', 'task': 7}}, f)
+        self.assertEqual(fresh.head_problem(dict(pr, headRefOid='h1'), self.RULES, {}), '')
+        update = {'parents': [{'sha': 'h1'}, {'sha': 'm1'}], 'committer': {'login': 'web-flow'},
+                  'commit': {'verification': {'verified': True}}}
+        cmp = {'status': 'ahead', 'commits': [update]}
+        side = {'status': 'behind'}  # the merged-in parent against main
+        fresh.gh_json = lambda args, env: side if args[1].endswith('main...m1') else cmp
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        cmp = {'status': 'ahead', 'commits': [dict(update, commit={'verification': {'verified': False}})]}
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))  # web-flow by email only: a local merge
+        cmp = {'status': 'ahead', 'commits': [update]}
+        side = {'status': 'ahead'}  # a web-flow merge of some other branch
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
+        side = {'status': 'identical'}
+        cmp = {'status': 'ahead', 'commits': [update, {'parents': [{'sha': 'h1'}], 'committer': {'login': 'bot'}}]}
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
+        cmp = {'status': 'diverged', 'commits': [update]}
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
+
+    def test_a_rework_run_on_an_earlier_runs_pr_records_its_new_head(self):
+        url = 'https://github.com/o/app/pull/1'
+        path = os.path.join(self.dir.name, self.agent.LABELLED)
+        with open(path, 'w') as f:
+            json.dump({url: {'head': 'h1', 'task': 7}}, f)
+        pushed = ['1970-01-13T00:00:00Z']  # after the claim (1 000 000 s): the rework run's own commit
+        def gh_json(args, env):
+            if '/compare/' in args[1]:
+                return {'status': 'ahead', 'commits': [{'commit': {'committer': {'date': d}}} for d in pushed]}
+            return {'state': 'open', 'created_at': '1970-01-01T00:00:00Z', 'labels': [{'name': 'agent-run'}],
+                    'head': {'sha': 'h9'}}
+        self.agent.gh_json = gh_json
+        said = [{'author': 'Claude Code abcdef12', 'text': f'👉 PR {url} reworked'}]
+        self.agent.label_prs({'project': 'app', 'id': 8}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
+        with open(path) as f:  # a run on another task only named it: a session's push since stays held
+            self.assertEqual(json.load(f), {url: {'head': 'h1', 'task': 7}})
+        self.agent.label_prs({'project': 'app', 'id': 7}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
+        with open(path) as f:
+            self.assertEqual(json.load(f), {url: {'head': 'h9', 'task': 7}})
+        with open(path, 'w') as f:
+            json.dump({url: {'head': 'h1', 'task': 7}}, f)
+        pushed = ['1970-01-05T00:00:00Z', '1970-01-13T00:00:00Z']  # a session pushed before this run claimed it
+        self.agent.label_prs({'project': 'app', 'id': 7}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
+        with open(path) as f:
+            self.assertEqual(json.load(f), {url: {'head': 'h1', 'task': 7}})
+        self.agent.gh_json = lambda args, env: {'state': 'open', 'created_at': '1970-01-01T00:00:00Z',
+                                                'labels': [{'name': 'agent-run'}], 'head': {'sha': 'h5'}}
+        os.remove(path)  # labelled, but no record of which run: never adopted
+        self.agent.label_prs({'project': 'app', 'id': 7}, {'said': said}, 1_000_000.0, 'abcdef12-0000')
+        with open(path) as f:
+            self.assertEqual(f.read().strip() or '{}', '{}')

@@ -386,18 +386,18 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         return out.getvalue()
 
     def test_ask_then_wait_until_he_answers(self):
-        out = self.run_cli('ask', 'Squash or rebase?', '-o', 'Squash :: one commit', '-o', 'Rebase', '-k', 'tech-choice', '-p', 'budget')
-        self.assertTrue(out.startswith('?1  Squash or rebase?  [budget]  tech-choice  going on with: Squash\nhttp://beacon/decisions#/q/1'), out)
+        out = self.run_cli('ask', 'Monthly or yearly?', '-o', 'Monthly :: cheaper start', '-o', 'Yearly', '-k', 'tech-choice', '-p', 'budget')
+        self.assertTrue(out.startswith('?1  Monthly or yearly?  [budget]  tech-choice  going on with: Monthly\nhttp://beacon/decisions#/q/1'), out)
         self.assertIn("Don't run `tasks wait`", out)
         q = self.server.Handler.questions.get(1)
-        self.assertEqual((q['session_id'], q['options'][0]), ('Claude Code:abc-123', {'label': 'Squash', 'detail': 'one commit'}))
+        self.assertEqual((q['session_id'], q['options'][0]), ('Claude Code:abc-123', {'label': 'Monthly', 'detail': 'cheaper start'}))
 
         def answer_soon():
             time.sleep(0.3)
-            self.server.Handler.questions.answer(1, {'answer': 'Rebase', 'note': 'keep history', 'standing': True})
+            self.server.Handler.questions.answer(1, {'answer': 'Yearly', 'note': 'keep history', 'standing': True})
         threading.Thread(target=answer_soon).start()
         out = self.run_cli('wait', '?1', '--every', '0.1')
-        self.assertTrue(out.startswith('?1 answered: Rebase\nnote: keep history\n(not your default'), out)
+        self.assertTrue(out.startswith('?1 answered: Yearly\nnote: keep history\n(not your default'), out)
         self.assertIn('standing rule', out)
         self.assertTrue(self.server.Handler.questions.get(1)['applied_at'])
 
@@ -430,7 +430,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
 
     def ask_and_answer(self, project, task_project):
         t = self.server.Handler.tasks.create({'title': 'Clean up old PRs', 'project': task_project})
-        out = self.run_cli('ask', 'Merge the icon PR?', '-o', 'Yes', '-o', 'No', '-k', 'tech-choice', '-p', project,
+        out = self.run_cli('ask', 'Ship the new icon?', '-o', 'Yes', '-o', 'No', '-k', 'tech-choice', '-p', project,
                            '--task', str(t['id']), '--blocking', '--no-see', 'a tested code change')
         qid = int(out.split()[0].lstrip('?'))
         self.server.Handler.questions.answer(qid, {'answer': 'No'})
@@ -511,11 +511,11 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         t = self.server.Handler.tasks.create({'title': 'Old PRs', 'project': 'beacon'})
         with mock.patch.dict(os.environ, {}):
             os.environ.pop('GATE_MODE', None)
-            out = self.run_cli('ask', 'Merge the icon PR?', '-o', 'Yes, merge', '-o', 'No', '-k', 'design', '-p', 'ayrus',
+            out = self.run_cli('ask', 'Ship the new icon?', '-o', 'Yes, ship', '-o', 'No', '-k', 'design', '-p', 'ayrus',
                                '--task', str(t['id']), '--no-see', 'test')
         self.assertIn('tasks block 1', out)  # the same card turns blocking, never a second one
         qid = int(out.split()[0].lstrip('?'))
-        self.server.Handler.questions.answer(qid, {'answer': 'Yes, merge'})  # the default it was told to go on with
+        self.server.Handler.questions.answer(qid, {'answer': 'Yes, ship'})  # the default it was told to go on with
         out = self.run_cli('wait', str(qid), '--every', '0.1')
         self.assertIn('(your default)', out)  # never a second merge from a fresh run
         self.assertIsNone(self.server.Handler.questions.get(qid)['handoff_at'])
@@ -593,7 +593,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual((status, body), (200, b'\x89PNG\r\n\x1a\nfake'))
         self.assertEqual(self.call('/api/questions/file/../u.db', headers=self.me())[0], 404)
         # Nothing to see is said out loud; a link found later is added with `tasks see`.
-        self.run_cli('ask', 'Merge the README typo fix?', '-o', 'Yes', '--no-see', 'one word in a README')
+        self.run_cli('ask', 'Ship the README typo fix?', '-o', 'Yes', '--no-see', 'one word in a README')
         self.assertFalse(self.server.Handler.questions.get(2)['needs_see'])
         # A picture alone is refused: he wants the link to the thing itself (four 👎, 2026-11-23..24).
         with self.assertRaises(SystemExit) as e:
@@ -872,7 +872,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(ev)), '')
 
     def test_a_resumed_run_sees_its_own_answer_as_its_to_do(self):
-        self.run_cli('ask', 'Merge?', '-o', 'Yes', '-o', 'No', '--see', 'http://budget')
+        self.run_cli('ask', 'Ship it?', '-o', 'Yes', '-o', 'No', '--see', 'http://budget')
         self.server.Handler.questions.answer(1, {'answer': 'No'})
         self.server.Handler.questions.claim(1, 'answer-dispatcher')
         os.environ['BEACON_QID'] = '1'
@@ -972,7 +972,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertIn('outside Beacon', str(e.exception.code))
 
     def test_wait_never_repeats_an_answer_already_carried_out(self):
-        self.run_cli('ask', 'Merge?', '-o', 'Yes', '-o', 'No', '--see', 'http://budget')
+        self.run_cli('ask', 'Ship it?', '-o', 'Yes', '-o', 'No', '--see', 'http://budget')
         self.run_cli('answer', '1', 'No', '--chat')  # he clicked the button in the chat: taken there
         out = self.run_cli('wait', '1', '--timeout', '5')
         self.assertIn('Already carried out in this chat', out)
@@ -1251,6 +1251,37 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         q = self.call('/api/questions?status=open')[1]['questions'][0]
         self.assertEqual(q['question'], 'Monthly or yearly?')
         self.assertIn('yearly is 2 months free', q['context'])
+
+    def test_a_one_line_task_note_takes_the_reasons_noted_just_before(self):
+        body = '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'
+        _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': body}, self.AGENT)
+
+        def say(text, who):
+            self.call(f"/api/tasks/{t['id']}/comments", {'text': text, 'author': f'Claude Code {who}'}, self.AGENT)
+            return self.call('/api/questions?status=open')[1]['questions']
+
+        say('Old reasons from another run', 'aaaa1111')
+        say('- 💰 yearly is 2 months free', 'bbbb2222')
+        q = say('⏳ Needs you: Monthly or yearly?', 'bbbb2222')[0]
+        self.assertEqual(q['question'], 'Monthly or yearly?')
+        self.assertIn('yearly is 2 months free', q['context'])
+        self.assertNotIn('Old reasons', q['context'])
+        self.assertFalse(any(w.startswith('no context') for w in q['lint']), q['lint'])
+        say('More reasons', 'bbbb2222')
+        say('Someone else', 'cccc3333')  # another author's note just before is not this asker's reasons
+        q = say('⏳ Needs you: Still monthly?', 'bbbb2222')[0]
+        self.assertEqual((q['question'], q['context']), ('Still monthly?', f"Task #{t['id']}: Pick a plan"))
+        _, t2 = self.call('/api/tasks', {'title': 'Old run', 'body': body}, self.AGENT)
+        old = time.time() - 2 * 3600  # reasons older than an hour are another run's
+        self.server.Handler.tasks.comment(t2['id'], 'Two hours ago', 'Claude Code dddd4444', at=old)
+        ask = {'text': '⏳ Needs you: Stale?', 'author': 'Claude Code dddd4444'}
+        self.call(f"/api/tasks/{t2['id']}/comments", ask, self.AGENT)
+        q = next(x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == t2['id'])
+        self.assertEqual(q['context'], f"Task #{t2['id']}: Old run")
+        say('y' * 2000, 'eeee5555')
+        q = say('⏳ Needs you: Long?', 'eeee5555')[0]
+        self.assertLess(len(q['context']), 1600)
+        self.assertTrue(q['context'].endswith('…'))
 
     def test_only_he_flags_and_the_asking_task_hears_it(self):
         _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)

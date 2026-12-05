@@ -18,7 +18,7 @@ export const initials = (p) => { const w = pname(p).replace(/[^\p{L}\p{N} ]/gu, 
 // A project is a colored badge with its initials, the same on every task and decision card (2026-11-22:
 // "weddings tomorrow started" read as plain text, and "Weddings:" in front of every title took the space). The
 // color comes from the name, so a project keeps it on every page and every day.
-function projectHue(p) { let x = 7; for (const c of String(p || '')) x = (x * 31 + c.codePointAt(0)) >>> 0; return x % 360; }
+export function projectHue(p) { let x = 7; for (const c of String(p || '')) x = (x * 31 + c.codePointAt(0)) >>> 0; return x % 360; }
 export const projChip = (p, extra) => h('span', { class: 'proj-chip', style: `--ph:${projectHue(p)}`, title: pname(p) || 'Personal' },
   h('span', { class: 'proj-av', 'aria-hidden': 'true' }, p && p !== 'personal' ? initials(p) : '★'),
   h('span', { class: 'proj-name' }, (p && p !== 'personal' ? pname(p) : 'Personal') + (extra ? ` ${extra}` : '')));

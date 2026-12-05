@@ -151,6 +151,54 @@ class NotifyTest(unittest.TestCase):
         with self.n.sending:  # the push thread is done before the database goes
             pass
 
+    def test_an_agents_job_never_wakes_him(self):
+        """Outdated copies, failing jobs, red CI and a full disk are agent work: normal, never urgent."""
+        for key, title in [('drift:cloud:collector', '🔴 cloud: its collector stopped updating 6 h ago'),
+                           ('job:devbox:systemd:sweep', '🔴 devbox: sweep keeps failing'),
+                           ('failed-task-agent-5.service', '🔴 task-agent-5 keeps failing (no good run in 20 min)'),
+                           ('disk-watch_', '🔴 cloud disk 86% full after cleanup'),
+                           ('machine:gamer:disk', '🔴 gamer: disk C: 96% full'),
+                           ('', '🔴 Beacon: a change on main fails its checks')]:
+            x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20, 2))
+            self.assertEqual((x['level'], x['state']), ('normal', 'held'), title)
+        self.assertEqual(self.sent, [])
+
+    def test_his_hands_still_break_through(self):
+        for key, title in [('machine:devbox', '🔴 devbox is offline (25 h)'),
+                           ('fab-signin', '🔴 Signed out of the store: free assets won\'t claim'),
+                           ('drift:hub:sources', "🔴 hub: GitHub login: can't read the source of beacon"),
+                           ('machine:pi-1', '🔴 pi-1 is offline (2 h)'),
+                           ('machine:pi-2', '🔴 pi-2 is offline (2 h)'),
+                           ('', '🔑 Claude on devbox is signed out')]:
+            x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20 + len(self.sent) // 3, 2 + len(self.sent)))
+            self.assertEqual(x['state'], 'pushed', title)  # an hour apart, three a day: inside the urgent caps
+
+    def test_a_failure_that_fixes_itself_never_pings(self):
+        self.n.post({'level': 'urgent', 'title': '🔴 cloud: Beacon is outdated', 'key': 'drift:cloud:Beacon'},
+                    now=at(20, 9))
+        for m in range(0, 40, 5):
+            self.assertIsNone(self.n.flush(at(20, 9, 11 + m)), m)  # past the batch window, still settling
+        self.n.post({'title': '🟢 fixed: cloud: Beacon is outdated', 'key': 'drift:cloud:Beacon:ok'}, now=at(20, 9, 50))
+        self.assertIsNone(self.n.flush(at(20, 11)))
+        self.assertEqual(self.sent, [])
+
+    def test_a_failure_that_stays_rides_the_digest(self):
+        self.n.post({'title': 'news'}, now=at(20, 9))
+        self.n.post({'level': 'urgent', 'title': '🔴 devbox: sweep keeps failing', 'key': 'job:devbox:sweep'},
+                    now=at(20, 9))
+        got = self.n.flush(at(20, 9, 15))
+        self.assertEqual((got['count'], self.sent[0][1]), (1, 'news'))  # the failure is still settling
+        self.n.post({'title': 'more news'}, now=at(20, 12, 10))
+        got = self.n.flush(at(20, 12, 30))
+        self.assertEqual(got['count'], 2)
+        self.assertIn('🔴 devbox: sweep keeps failing', self.sent[1][2])
+
+    def test_numbered_copies_are_one_trouble(self):
+        a = self.n.post({'title': '🔴 task-agent-5 keeps failing', 'key': 'failed-task-agent-5.service'}, now=at(20, 9))
+        b = self.n.post({'title': '🔴 task-agent-9 keeps failing', 'key': 'failed-task-agent-9.service'}, now=at(20, 10))
+        self.assertEqual(b['id'], a['id'])
+        self.assertEqual(notify.topic('🔴 Haiku 4.5 is slow'), '🔴 haiku 4.5 is slow')
+
     def test_read(self):
         a = self.n.post({'title': 'a'}, now=at(20, 10))
         self.n.post({'title': 'b'}, now=at(20, 10))

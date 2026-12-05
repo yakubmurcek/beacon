@@ -1,11 +1,11 @@
 // Usage page session drawer: one session's turns, tools and cost.
-import { $, api, h } from './shared.js';
+import { $, api, clock, dateTime, dayLong, h, isoDay, num } from './shared.js';
 import { pname } from './names.js';
 import { MACHINE_ICON } from './usage-header.js';
 import { go, setFilter, state } from './usage-state.js';
 import { costText, highlight, projectTitle } from './usage-tables.js';
 import { hideTip } from './usage-timeline.js';
-import { CLICK, count, fmtDateTime, fmtDur, fmtInt, fmtMin, fmtTime, fmtTok, fold, localDate, prettyDate, projectColor, sessName, sum, swatch } from './usage-util.js';
+import { CLICK, count, fmtDur, fmtMin, fmtTok, fold, projectColor, sessName, sum, swatch } from './usage-util.js';
 
 let drawerSession = null;
 
@@ -75,7 +75,7 @@ function renderDrawer() {
   const hit = (t) => state.query.length >= 2 && fold(body(t)).includes(state.query);
   const turns = byCost && state.turnsSort === 'cost' ? full.turns.slice().sort((a, b) => b.cost - a.cost) : full.turns;
   const color = projectColor(full.project);
-  const sameDay = localDate(full.start) === localDate(full.end);
+  const sameDay = isoDay(full.start) === isoDay(full.end);
   const models = Object.entries(full.models).sort((a, b) => b[1] - a[1]);
   const worked = Object.entries(full.projects || {}).sort((a, b) => b[1] - a[1]);
   const typed = prompts.length - scheduled;
@@ -84,7 +84,7 @@ function renderDrawer() {
     full.calls ? count(full.calls, 'model call') : 'no model calls',
     full.tools ? count(full.tools, 'tool step') : null,
   ].filter(Boolean).join(' and ') + (models.length ? ` on ${models.slice(0, 2).map(([m]) => modelName(m)).join(' and ')}` : '')
-    + (full.subagent_calls ? `, ${fmtInt(full.subagent_calls)} by helper agents` : '') + '.';
+    + (full.subagent_calls ? `, ${num(full.subagent_calls)} by helper agents` : '') + '.';
   const stat = (value, label) => h('div', null, h('b', null, value), h('span', null, label));
   const row = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
   // The strip earns its place only when there is a shape to see: a long session or breaks in it.
@@ -97,26 +97,26 @@ function renderDrawer() {
       h('span', null, `${full.agent} · ${MACHINE_ICON[full.machine] || ''} ${full.machine}`)),
     h('h3', null, sessName({ ...full, title: full.title || drawerTitle, first_prompt: prompts[0]?.text })),
     h('div', { class: 'sd-when' },
-      h('button', { class: 'linkish', title: 'Open this day', onclick: () => { closeDrawer(); go({ view: 'day', date: localDate(full.start) }); } },
-        sameDay ? `${prettyDate(localDate(full.start))} · ${fmtTime(full.start)}–${fmtTime(full.end)}` : `${fmtDateTime(full.start)} – ${fmtDateTime(full.end)}`)),
+      h('button', { class: 'linkish', title: 'Open this day', onclick: () => { closeDrawer(); go({ view: 'day', date: isoDay(full.start) }); } },
+        sameDay ? `${dayLong(isoDay(full.start))} · ${clock(full.start)}–${clock(full.end)}` : `${dateTime(full.start)} – ${dateTime(full.end)}`)),
     h('div', { class: 'sd-stats' },
       stat(costText(full), 'API value'),
       stat(fmtMin(full.active_min), 'agent time'),
-      !typed && scheduled ? stat(fmtInt(scheduled), scheduled === 1 ? 'automated run' : 'automated runs') : stat(fmtInt(typed), typed === 1 ? 'prompt' : 'prompts')),
+      !typed && scheduled ? stat(num(scheduled), scheduled === 1 ? 'automated run' : 'automated runs') : stat(num(typed), typed === 1 ? 'prompt' : 'prompts')),
     h('p', { class: 'sd-did' }, did, scheduled && typed ? ` ${count(scheduled, 'more run')} started by a schedule or script.` : !typed && scheduled ? ' Started by a schedule or script; nobody typed it.' : ''),
     linkedWork(full.id),
     showStrip ? h('h4', null, 'When it worked') : null,
     showStrip ? h('div', { class: 'strip' },
       full.bursts.map(([a, b]) => h('div', { class: 'b', style: `left:${pct(a)}%;width:${Math.max(0.5, pct(b) - pct(a))}%;background:${color}` })),
-      prompts.map((t) => h('div', { class: 'tick', style: `left:${pct(t.ts)}%`, title: `${fmtTime(t.ts)} ${body(t).slice(0, 80)}` }))) : null,
-    showStrip ? h('div', { class: 'strip-labels' }, h('span', null, fmtTime(full.start)), h('span', null, h('i', { class: 'tick-key' }), ' a prompt'), h('span', null, fmtTime(full.end))) : null,
+      prompts.map((t) => h('div', { class: 'tick', style: `left:${pct(t.ts)}%`, title: `${clock(t.ts)} ${body(t).slice(0, 80)}` }))) : null,
+    showStrip ? h('div', { class: 'strip-labels' }, h('span', null, clock(full.start)), h('span', null, h('i', { class: 'tick-key' }), ' a prompt'), h('span', null, clock(full.end))) : null,
     h('h4', null, prompts.length ? `What was asked` : 'Model calls',
       byCost ? h('div', { class: 'seg' },
         h('button', { class: state.turnsSort === 'time' ? 'on' : null, 'aria-pressed': String(state.turnsSort === 'time'), onclick: () => { state.turnsSort = 'time'; renderDrawer(); } }, 'In order'),
         h('button', { class: state.turnsSort === 'cost' ? 'on' : null, 'aria-pressed': String(state.turnsSort === 'cost'), onclick: () => { state.turnsSort = 'cost'; renderDrawer(); } }, 'Priciest')) : null),
     h('ol', { class: 'turns' }, turns.map((t) => h('li', { class: 'turn' },
       h('header', null,
-        h('time', null, sameDay ? fmtTime(t.ts) : fmtDateTime(t.ts)),
+        h('time', null, sameDay ? clock(t.ts) : dateTime(t.ts)),
         t.last > t.ts ? h('span', { class: 'ran' }, `ran ${fmtDur(t.last - t.ts)}`) : null,
         t.text?.startsWith(SCHED) ? h('span', { class: 'sched', title: 'a /loop or cron re-fire, or a script running claude -p; nobody typed it' }, 'automated') : null,
         t.text?.startsWith(MID) ? h('span', { class: 'sched', title: 'typed while the agent was still working' }, 'mid-run') : null,
@@ -135,7 +135,7 @@ function renderDrawer() {
       h('div', { class: 'stats' }, [
         t.calls ? count(t.calls, 'call') : 'no model calls',
         t.tools ? count(t.tools, 'tool step') : null,
-        t.subagent_calls ? `${fmtInt(t.subagent_calls)} by helpers` : null,
+        t.subagent_calls ? `${num(t.subagent_calls)} by helpers` : null,
       ].filter(Boolean).join(' · ')),
       byCost && t.cost ? h('div', { class: 'meter' }, h('i', { style: `width:${(t.cost / maxCost) * 100}%` })) : null))),
     h('details', { class: 'sd-more' },
@@ -146,7 +146,7 @@ function renderDrawer() {
         worked.length > 1 ? row('Worked in', worked.map(([p, n]) => `${pname(p)} ${Math.round((n / sum(worked.map((w) => w[1]))) * 100)}%`).join(', ')) : null,
         row('Tokens in · out', `${fmtTok(full.input)} · ${fmtTok(full.output)}`),
         row('Cache read · written', `${fmtTok(full.cache_read)} · ${fmtTok(full.cache_write_5m + full.cache_write_1h)}`),
-        row('Started · ended', `${fmtDateTime(full.start)} · ${fmtDateTime(full.end)}`)),
+        row('Started · ended', `${dateTime(full.start)} · ${dateTime(full.end)}`)),
       h('a', { class: 'sd-tasks', href: `/tasks#/backlog/${encodeURIComponent(full.project)}` }, `All ${pname(full.project)} tasks →`)),
   ].filter(Boolean));
   for (const text of $('drawer-body').querySelectorAll('.turn .text:not(.none)')) {

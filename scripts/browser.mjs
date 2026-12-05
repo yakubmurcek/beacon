@@ -3,7 +3,7 @@
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
-export const PAGES = ['/team', '/tasks', '/decisions', '/inbox', '/outreach', '/knowledge', '/usage', '/machines', '/ai',
+export const PAGES = ['/team', '/week', '/tasks', '/decisions', '/inbox', '/outreach', '/knowledge', '/usage', '/machines', '/ai',
   '/power', '/buildlog', '/labs', '/rank'];
 export const VIEWS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
@@ -49,6 +49,12 @@ export async function open(page, url) {
       // the hub restarting (a deploy at night) answers with an error page: try again rather than raise a false alarm
       if (resp && !resp.ok()) throw new Error(`${url} answered ${resp.status()}`);
       await page.evaluate(() => document.fonts.ready);
+      // a picture or a measure taken while something still flies in shows it half-way: the Machines map draws its
+      // boxes out from the middle for 2.6 s, and the AI reviewer read that as boxes missing and labels too small
+      await page.evaluate(() => Promise.race([
+        Promise.all(document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+          .map((a) => a.finished.catch(() => null))),
+        new Promise((done) => { setTimeout(done, 5000); })]));
       return;
     } catch (e) {
       if (tries === 3) throw e;

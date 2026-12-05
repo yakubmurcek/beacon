@@ -1,7 +1,7 @@
 // Outreach: every lead and business we researched or scraped (Leads), and every research report (Research).
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
-import { $, copyText, h, showError, snap } from './shared.js';
+import { $, clock, copyText, dayMonth, h, isoDay, pragueToday, showError, snap } from './shared.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
 const STEP = { leads: 25, research: 30 };
 const STATUS = [  // order, colour and plain word for each lead status (the legend under the bar says the same)
@@ -132,14 +132,14 @@ let data = null;
 const st = { view: 'leads', project: '', q: '', status: '', lead: '', facets: {}, sort: '', shown: { ...STEP }, allChips: false };
 const CHIPS = 8;  // project chips shown before "+ N more"
 
-const fmtDate = (d) => {
+const fmtDate = (d) => {  // a YYYY-MM-DD day (or the start of an ISO time) as today / yesterday / 3 days ago / 1 Dec
   if (!d) return '';
-  const t = new Date(d + 'T12:00');
-  const days = Math.round((Date.now() - +t) / 864e5);
+  const day = String(d).slice(0, 10);
+  const days = Math.round((Date.parse(pragueToday() + 'T12:00:00Z') - Date.parse(day + 'T12:00:00Z')) / 864e5);
   if (days <= 0) return 'today';
   if (days === 1) return 'yesterday';
   if (days < 7) return days + ' days ago';
-  return t.toLocaleDateString(window.hubLocale || 'en-GB', { day: 'numeric', month: 'short', ...(t.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+  return dayMonth(day);
 };
 const pname = (id) => (data.projects.find((p) => p.id === id) || {}).name || id;
 const pcolor = (id) => {  // a fixed colour per project: the first ten from the palette, then spread round the wheel
@@ -170,17 +170,28 @@ function writeHash() {
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 
+const T = (text) => (window.hubT ? window.hubT(text) : text);  // Czech for a word inside a line built here
+// Every state these rows are in: the known ones in their order, then any a list's reader came up with
+// ("in progress"), so the bar and the chips always add up to the number of rows.
+function statesOf(rows) {
+  const extra = [...new Set(rows.map((r) => r.status))].filter((k) => k && !(k in SWORD)).sort((a, b) => a.localeCompare(b));
+  return [...STATUS, ...extra.map((k) => [k, 'var(--dim)', `${k[0].toUpperCase()}${k.slice(1)}`])]
+    .map(([k, c, w]) => ({ k, c, w, n: rows.filter((r) => r.status === k).length })).filter((x) => x.n);
+}
+
 function statusBar(rows, big) {
   const n = rows.length || 1;
-  const counts = STATUS.map(([k]) => [k, rows.filter((r) => r.status === k).length]).filter(([, c]) => c);
-  return h('div', { class: 'sbar' + (big ? ' big' : ''), role: 'img', 'aria-label': counts.map(([k, c]) => `${c} ${SWORD[k]}`).join(', ') },
-    counts.map(([k, c]) => h('i', { style: `flex:${c / n};background:${SCOLOR[k]}`, title: `${c} ${SWORD[k].toLowerCase()}` })));
+  const states = statesOf(rows);
+  const say = (x) => `${x.n} ${T(x.w)}`;  // put together here, so each state's word is swapped on its own
+  return h('div', { class: 'sbar' + (big ? ' big' : ''), role: 'img', 'aria-label': states.map(say).join(', ') },
+    states.map((x) => h('i', { style: `flex:${x.n / n};background:${x.c}`, title: say(x) })));
 }
 
 function legend(rows) {
-  return h('div', { class: 'legend' }, STATUS.filter(([k]) => rows.some((r) => r.status === k)).map(([k, c, w]) =>
-    h('button', { type: 'button', class: 'lg' + (st.status === k ? ' on' : ''), onclick: () => { st.status = st.status === k ? '' : k; st.shown.leads = STEP.leads; render(); } },
-      h('i', { style: `background:${c}` }), w, h('b', null, String(rows.filter((r) => r.status === k).length)))));
+  // data-total: the layout check adds the chips up against it
+  return h('div', { class: 'legend', 'data-total': String(rows.filter((r) => r.status).length) }, statesOf(rows).map((x) =>
+    h('button', { type: 'button', class: 'lg' + (st.status === x.k ? ' on' : ''), onclick: () => { st.status = st.status === x.k ? '' : x.k; st.shown.leads = STEP.leads; render(); } },
+      h('i', { style: `background:${x.c}` }), x.w, h('b', null, String(x.n)))));
 }
 
 function chips(items, current, onpick, total) {
@@ -503,12 +514,10 @@ function waitingCards() {  // open decision cards a lead group waits on: the nex
 // the jobs that keep this list fresh, with when they last ran and run next: nothing here updates unseen
 const when = (t, ahead) => {
   if (!t) return ahead ? 'not scheduled' : 'never seen';
-  const d = new Date(t * 1000), now = new Date();
-  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const day = Math.round((+new Date(d.toDateString()) - +new Date(now.toDateString())) / 864e5);
-  const mins = Math.round(Math.abs(+now - +d) / 6e4);
+  const mins = Math.round(Math.abs(Date.now() / 1000 - t) / 60);
+  const k = isoDay(t), hm = clock(t);
   if (mins < 60) return ahead ? `in ${mins} min` : `${mins} min ago`;
-  return day === 0 ? `today ${hm}` : day === 1 ? `tomorrow ${hm}` : day === -1 ? `yesterday ${hm}` : fmtDate(d.toISOString());
+  return k === pragueToday() ? `today ${hm}` : k === pragueToday(1) ? `tomorrow ${hm}` : k === pragueToday(-1) ? `yesterday ${hm}` : dayMonth(t);
 };
 const FEED_WORD = { ok: ['OK', 'var(--good)'], running: ['Running now', 'var(--accent)'], failed: ['Failed', 'var(--bad)'],
   overdue: ['Overdue', 'var(--warn)'], gone: ['Gone', 'var(--bad)'], never: ['Never ran', 'var(--dim)'], unknown: ['Not seen on any machine', 'var(--dim)'] };

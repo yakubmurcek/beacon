@@ -168,7 +168,7 @@ def launched_sessions(listed, first, linked):
         for p in (j.get('ai') or {}).get('launches') or []:
             launch.setdefault((machine, p), set()).add(group_of(jid))
     for k, (text, _) in first.items():
-        words = prompt_key(text).split() if text and k not in linked else []
+        words = (prompt_key(text) or '').split() if text and k not in linked else []
         jobs = launch.get((k[0], ' '.join(words[:3]))) if len(words) >= 3 else None
         if jobs and len(jobs) == 1:
             launched[k] = next(iter(jobs))

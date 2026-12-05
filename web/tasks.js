@@ -1,7 +1,7 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
 // Views by hash: #/now (home), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, DAY, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, closeMenu, DAY, dayLong, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
@@ -33,7 +33,7 @@ function dueLabel(due) {
   if (day < today) word = `overdue · ${day.slice(5).replace('-', '/')}`;
   else if (day === today) word = 'today';
   else if (day === pragueToday(1)) word = 'tomorrow';
-  else word = new Date(day + 'T12:00').toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  else word = dayLong(day);
   return { text: time ? `${word} ${time}` : word, overdue: day < today, today: day === today };
 }
 
@@ -327,7 +327,8 @@ function viewHome() {
   return [
     stats,
     hero ? heroCard(hero) : h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
-      h('h2', {}, 'Nothing on you'), h('p', {}, 'The agents have it. Pick something from Up next if you want.')),
+      h('h2', {}, 'Nothing on you'), // the hint names Up next only when that section is on the page
+      h('p', {}, later.length ? 'The agents have it. Pick something from Up next if you want.' : 'The agents have it.')),
     mine.length > 1 && section('Then', mine.slice(1), { mine: true, limit: MINE_CAP, step: 10, noCount: true }),
     lateN > 0 && h('nav', { class: 'jump' }, jump('#/triage/late', `${lateN} late`, 'their day passed: give each a new day or drop it')),
     section('Up next', later, { limit: NEXT_CAP, moreHref: '#/backlog', more: 'in Projects' }),
