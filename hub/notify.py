@@ -332,9 +332,13 @@ def first_of(*senders):
 
 
 def topic(title, fold=False):
-    """A title's first words. `fold` (agent work only): numbered copies are one trouble (task-agent-5 and task-agent-9
-    failing); never for his hands, where pi-1 and pi-2 offline are two."""
-    words = ' '.join(title.lower().split()[:TOPIC_WORDS])
+    """A title's leading emoji (a mark with no letter or digit) plus its next TOPIC_WORDS words: the emoji keeps 🔴
+    and 🟢 apart but must not eat a word, or "🎮 Five Nights at Freddy's: …" sequels fold into one notice (task
+    2088). `fold` (agent work only): numbered copies are one trouble (task-agent-5 and task-agent-9 failing); never
+    for his hands, where pi-1 and pi-2 offline are two."""
+    words = title.lower().split()
+    mark = 1 if words and not any(c.isalnum() for c in words[0]) else 0
+    words = ' '.join(words[:mark + TOPIC_WORDS])
     return re.sub(r'(?<=[a-z])-\d+\b', '', words) if fold else words
 
 

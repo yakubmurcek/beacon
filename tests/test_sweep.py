@@ -38,6 +38,17 @@ class SettleTest(unittest.TestCase):
         self.assertEqual(self.verdicts(d, tasks), {1: 'open', 2: 'open', 3: 'open'})
 
 
+class ClosedLineTest(unittest.TestCase):
+    def test_the_nightly_line_starts_with_its_emoji_and_names_no_command(self):
+        for n, head in ((1, '🧹 1 úkol zavřen jako hotový podle důkazů'), (3, '🧹 3 úkoly zavřeny jako hotové podle důkazů'),
+                        (7, '🧹 7 úkolů zavřeno jako hotové podle důkazů')):
+            with self.subTest(n=n):
+                line = sweep.closed_line(n)
+                self.assertEqual(line.split('\n', 1)[0], head)
+                self.assertNotIn('tasks ', line)
+                self.assertLessEqual(len(head), 70)
+
+
 class GetTest(unittest.TestCase):
     """The hub read waits out a network that is not up yet (the catch-up run right after a boot)."""
 

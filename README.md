@@ -586,7 +586,10 @@ GitHub has it; never a checkout, which on the home server can be a live app). Un
 at an open PR noted on the task (`👉 PR <url>`, left `doing`), work with no code is done and
 closed, and a question for him is a `⏳ Needs you:` note. Afterwards it sends one Telegram line
 (`telegram-alarm`): the run's structured `phone` answer (`--json-schema`), never the last line
-of its reply, which his setup fills with a `⏳ Needs you:` block. A task with a `⏳` question, or whose run ended with no outcome on it (no PR, no
+of its reply, which his setup fills with a `⏳ Needs you:` block. Line 1 is the task's title cut at a word (60
+characters) and its number; a run with no phone line gets a plain sentence from what the task shows, and a run
+that stopped on a raw error (the CLI's stderr, its `Warning:` lines never count) says so in plain words, the raw
+text kept in the task note. A task with a `⏳` question, or whose run ended with no outcome on it (no PR, no
 question, not closed), goes back to `todo` without the tag, so it is never retried blind: he answers in a note and hands it over
 again. A run that breaks off (the hub gone mid-run, a bug) gives its task back the same way.
 
@@ -968,7 +971,7 @@ The studio's Roblox research found that the copies that won were simple Steam hi
   Visits count as well as players now, so a copy that faded still served the wave.
 - Open: indie, new, allowed, searched, and nothing found with 1,000+ playing or 1M+ visits. It POSTs the list to
   `/api/steamhits` (`hub/steamhits.py`, TASKS_TOKEN) and pings once per newly open game (`telegram-alarm`, at
-  most 3 a run). Ask Labs "new Steam hits for Roblox?".
+  most 3 a run; headline "🎮 <game>: new Steam hit" in 70 characters, the numbers and the link below it). Ask Labs "new Steam hits for Roblox?".
 - `--backtest` scores the Roblox step on Steam hits with known Roblox copies (`scripts/steam_hits_cases.json`):
   2 of 12 served before the phrases and visits (2026-11-28), 10 of 12 after; the two left open (Probably Stolen,
   Megabonk) have only small copies. `--dry` prints without posting or pinging.
@@ -1022,7 +1025,7 @@ One way anything reaches the owner's phone. Senders post a notice; the hub decid
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window.
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws the held alarm with its key.
 - At most 8 pushes a day in all; normal ones never 22:00 to 8:00. The same key within
-  its `every`, or the same first five words within 6 h, counts as a repeat of the first notice.
+  its `every`, or the same first five words (a leading emoji not counted) within 6 h, counts as a repeat of the first notice.
 
 Every notice lands in the inbox page (read/unread, filters, the week's notices vs pushes against the cap).
 
