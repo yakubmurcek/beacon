@@ -63,9 +63,14 @@ if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   # another session fetches, and a test file added there would read as deleted here.
   BASE="$(git merge-base "$BASE" HEAD)"
   problems=()
+  # grep reads a here-string, never a pipe: `git ... | grep -q` under pipefail fails at random when grep exits on its
+  # first match while git still writes (SIGPIPE), which hid a real match or lost the Quality-exception line.
+  tests_diff="$(git diff "$BASE" -- tests/)"
+  code_diff="$(git diff "$BASE" -- '*.py' '*.js' 'client/*' ':!scripts/check')"
+  messages="$(git log --format=%B "$BASE..HEAD" 2>/dev/null || true)"
   [ -n "$(git diff --diff-filter=D --name-only "$BASE" -- tests/)" ] && problems+=("deletes a test file")
-  git diff "$BASE" -- tests/ | grep -qE '^\+.*(unittest\.skip|skipTest\(|expectedFailure)' && problems+=("skips a test")
-  git diff "$BASE" -- '*.py' '*.js' 'client/*' ':!scripts/check' | grep -qE '^\+.*(# *noqa|biome-ignore|# *type: *ignore|# *pyright: *(ignore|basic|standard))' && problems+=("adds a lint suppression")
+  grep -qE '^\+.*(unittest\.skip|skipTest\(|expectedFailure)' <<<"$tests_diff" && problems+=("skips a test")
+  grep -qE '^\+.*(# *noqa|biome-ignore|# *type: *ignore|# *pyright: *(ignore|basic|standard))' <<<"$code_diff" && problems+=("adds a lint suppression")
   # A new Python module starts strict: `# pyright: strict` near its top, so it adds no type errors to carry.
   for f in $(git diff --diff-filter=A --name-only "$BASE" -- 'hub/*.py' 'collector/*.py' 'scripts/*.py' 'client/*'); do
     head -c 40 "$f" | grep -q python3 || [[ "$f" == *.py ]] || continue
@@ -76,7 +81,7 @@ if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
       scripts/ratchet.py scripts/scores.py scripts/check scripts/supply-chain scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
     && problems+=("changes a check's configuration")
   python3 scripts/ratchet.py --raised-since "$BASE" || problems+=("loosens quality-baseline.json")
-  if [ ${#problems[@]} -gt 0 ] && ! git log --format=%B "$BASE..HEAD" 2>/dev/null | grep -q '^Quality-exception: .\+'; then
+  if [ ${#problems[@]} -gt 0 ] && ! grep -q '^Quality-exception: .\+' <<<"$messages"; then
     printf 'This change %s.\nFix the code instead, or add a commit line "Quality-exception: <why>".\n' "$(IFS=,; echo "${problems[*]}")"
     exit 1
   fi
