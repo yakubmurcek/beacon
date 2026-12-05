@@ -4,6 +4,7 @@ import os
 import tempfile
 import time
 import unittest
+import uuid
 from unittest import mock
 
 from test_beacon_agent import load_dispatcher
@@ -139,7 +140,42 @@ class AgentInHcTest(unittest.TestCase):
     def test_a_live_beacon_agent_is_left_to_its_channel(self):
         d = load_dispatcher()
         q = {'id': 1, 'session_id': f'Claude Code:{SID}', 'answered_at': time.time() - 120}
-        with mock.patch.object(d.agent, 'is_live', return_value=True), mock.patch.object(d, 'watchdog'), \
+        with mock.patch.object(d.agent, 'is_live', return_value=True), mock.patch.object(d, 'watchdog') as dog, \
                 mock.patch.object(d, 'hc_deliver') as deliver:
             self.assertTrue(d.asker_takes(q, None, time.time(), False))
+            dog.assert_called_once()  # an answer its channel has not delivered is watched
+            with mock.patch.object(d.agent, 'holds', return_value=True):  # in the busy chat's queue: not stuck
+                self.assertTrue(d.asker_takes(q, None, time.time(), False))
+            dog.assert_called_once()
         deliver.assert_not_called()
+
+
+class ReopenTest(unittest.TestCase):
+    """An ended Beacon agent is reopened by his answer; one whose start is under way is left to it (task 1996)."""
+
+    def setUp(self):
+        self.d = load_dispatcher()
+        self.sid = str(uuid.uuid4())
+        self.q = {'id': 4, 'session_id': f'Claude Code:{self.sid}', 'answer': 'Go'}
+        self.here = tempfile.mkdtemp()
+
+    def reopen(self):
+        with mock.patch.object(self.d, 'session_log', return_value=(os.path.join(self.here, 'log'), self.here)), \
+                mock.patch.object(self.d.cli, 'session_size', return_value=(0, 0)), \
+                mock.patch.object(self.d, 'session_open', return_value=False), \
+                mock.patch.object(self.d.agent, 'unit_running', return_value=False), \
+                mock.patch.object(self.d.agent, 'start') as start, mock.patch('sys.stdout'):
+            return self.d.reopen(self.q, {'id': 3}), start
+
+    def test_an_agent_that_ended_minutes_after_its_start_is_reopened_at_once(self):
+        self.d.agent.write(self.sid, 'meta.json', {'sid': self.sid, 'name': 'Ended', 'started': time.time() - 60})
+        self.d.agent.mark(self.sid, 'ready')  # its prompt showed: it ran, then ended
+        ok, start = self.reopen()
+        self.assertTrue(ok)
+        start.assert_called_once_with(task=3, resume=self.sid, cwd=self.here, name='Ended')
+
+    def test_a_start_under_way_is_not_started_again(self):
+        self.d.agent.write(self.sid, 'meta.json', {'sid': self.sid, 'name': 'Starting', 'started': time.time() - 20})
+        ok, start = self.reopen()
+        self.assertTrue(ok)
+        start.assert_not_called()

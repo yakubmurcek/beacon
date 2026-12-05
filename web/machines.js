@@ -1,7 +1,11 @@
 // Machines: every tailnet box, how it reaches the hub, its health and its background jobs.
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
-import { $, api, DAY, h, showError, snap } from './shared.js';
+import { $, api, DAY, date, dayName, emptyState, h, showError, snap } from './shared.js';
+import { mountMoves } from './moves.js';
+import { detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
+
+mountMoves('machines');  // the page's next moves, one tap away (hub/moves.py)
 
 const HUB = window.BEACON.hub.machine;
 // a job whose description is only its machine's name ("devbox: …") says nothing more than the card does
@@ -9,7 +13,9 @@ const MACHINE_PREFIX = new RegExp(`^(${window.BEACON.machines.join('|')})\\b(:|$
 const REFRESH_MS = 30000;
 const BAD_JOB = new Set(['failed', 'overdue', 'gone']);
 const STATE_LABEL = { ok: 'OK', warn: 'Attention', bad: 'Problem', asleep: 'Asleep', offline: 'Offline' };
-const JOB_LABEL = { failed: 'Failed', overdue: 'Overdue', gone: 'Gone', running: 'Running', ok: 'OK', never: 'Never ran', unknown: 'Unknown' };
+const JOB_LABEL = { failed: 'Failed', overdue: 'Overdue', gone: 'Gone', running: 'Running', ok: 'OK', never: 'Never ran', unknown: 'Unknown', moved: 'Moved' };
+// the hub pages whose app a machine runs, found from its own report (hub/routes.py)
+const PAGE_LABEL = { power: 'Power', budget: 'Budget', lighthouse: 'Lighthouse', buildlog: 'Build log' };
 const KEY_WARN_SEC = 30 * DAY;
 
 let data = snap.get('machines');
@@ -22,42 +28,16 @@ const GB = 1e9;
 const gb = (b) => (b >= 100 * GB ? Math.round(b / GB) : (b / GB).toFixed(1)) + ' GB';
 const pct = (used, total) => (total > 0 ? Math.round((used / total) * 100) : 0);
 
-function span(sec) {  // 3 min, 5 h, 2 d
-  sec = Math.abs(sec);
-  if (sec < 90) return `${Math.max(1, Math.round(sec))} s`;
-  if (sec < 3600) return `${Math.round(sec / 60)} min`;
-  if (sec < 2 * DAY) return `${Math.round(sec / 3600)} h`;
-  return `${Math.round(sec / DAY)} d`;
-}
 const now = () => (data && data.now ? data.now + (Date.now() / 1000 - data.fetchedAt) : Date.now() / 1000);
 const since = (ts) => (ts ? span(now() - ts) + ' ago' : '');
-const until = (ts) => (!ts ? '' : ts < now() ? since(ts) : 'in ' + span(ts - now()));
 
-// Go's zero time (year 1) is what tailscale reports for a node that is online right now.
-const lastSeen = (ts) => (ts && ts > 0 ? ts : null);
-
-function disks(stats) {  // bind mounts of one pool report the same free space: show the pool once
-  const seen = new Set();
-  return (stats.disks || []).filter((d) => {
-    if (seen.has(d.free)) return false;
-    seen.add(d.free);
-    return true;
-  });
-}
+// a disk as the hub words it (hub/machines.py plain_disks): one per pool, a plain label, the % its alarm reads
+// (a snapshot saved before the hub sent them draws once without: the old mount and a % of its own)
+const disks = (stats) => (stats.disks || []).map((d) => (d.label ? d : { ...d, label: `Disk ${d.mount}` }));
 
 function badJobs(m) { return (m.jobs || []).filter((j) => j.own && BAD_JOB.has(j.status)); }  // only his jobs alarm
 
-/** The one line under a box's name on the map. */
-function detail(m) {
-  if (m.problems && m.problems.length && m.online) return m.problems[0];
-  if (!m.online) {
-    const seen = lastSeen(m.tailscale && m.tailscale.last_seen) || m.seen_at;
-    return (m.state === 'asleep' ? 'asleep' : 'offline') + (seen ? ' · ' + span(now() - seen) : '');
-  }
-  const s = m.stats;
-  if (!s) return m.tailscale && m.tailscale.os ? m.tailscale.os : 'online';
-  return `RAM ${pct(s.mem_total - s.mem_avail, s.mem_total)}%` + (s.temp_c != null ? ` · ${s.temp_c}°` : '');
-}
+const detail = (m) => detailWords(m, now());  // the line under a box's name on the map (web/machines-words.js)
 
 function matches(...parts) {
   if (!query) return true;
@@ -101,14 +81,21 @@ function mapPanel(list) {
   return map.panel;
 }
 
+// a long name next to a box at the map's edge would run out of the card: it ends in "…" where there is no room (the
+// full name is its tooltip and in the sheet); a box at the top or bottom has room for all of it
+const shortName = (name, max) => (name.length > Math.max(4, max) ? `${name.slice(0, Math.max(4, max) - 1)}…` : name);
+
 function buildMap(list, W, key) {
   const first = !map;
   const phone = W < 600;
-  const H = phone ? 400 : 460;
-  const cx = W / 2, cy = H / 2;
-  const rx = W / 2 - (phone ? 44 : 150), ry = H / 2 - (phone ? 52 : 60);
-  const hubM = list.find((m) => m.machine === HUB);
   const ring = ringOrder(list);
+  // one or two boxes and the hub sit on one line, the card as high as what it draws (no tall ring around empty space):
+  // the boxes' names above the line on a phone (beside the boxes on a desktop), the hub's below it
+  const flat = ring.length <= 2;
+  const H = flat ? (phone ? 136 : 144) : phone ? 400 : 460;
+  const cx = W / 2, cy = flat ? (phone ? 64 : 52) : H / 2;
+  const rx = W / 2 - (phone ? 44 : 150), ry = flat ? (phone ? 26 : 30) : H / 2 - (phone ? 52 : 60);
+  const hubM = list.find((m) => m.machine === HUB);
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'tmap' + (first && !CALM.matches ? ' intro' : ''),
     role: 'img', 'aria-label': `Tailnet map: every machine and how it reaches ${HUB}` });
   const defs = s('defs', {},
@@ -124,7 +111,7 @@ function buildMap(list, W, key) {
 
   const place = (m, x, y, cos, sin, i, isHub) => {
     const r = isHub ? (phone ? 16 : 21) : (phone ? 9 : 12);
-    const g = s('g', { class: 'node' + (isHub ? ' hub' : ''), tabindex: 0, role: 'button', 'aria-label': m.machine,
+    const g = s('g', { class: 'node' + (isHub ? ' hub' : ''), tabindex: 0, role: 'button', 'aria-label': m.machine, translate: 'no',
       style: `--dx:${cx - x}px;--dy:${cy - y}px;--i:${i};transform-origin:${x}px ${y}px` });
     const arcR = r + (phone ? 4.5 : 6);
     const halo = s('circle', { class: 'halo', r: r + 10, cx: x, cy: y });
@@ -139,9 +126,13 @@ function buildMap(list, W, key) {
     const anchor = isHub || phone ? 'middle' : cos > 0.35 ? 'start' : cos < -0.35 ? 'end' : 'middle';
     const gap = arcR + (phone ? 5 : 8);
     const tx = x + (anchor === 'start' ? gap : anchor === 'end' ? -gap : 0);
-    const ty = isHub ? y + arcR + (phone ? 20 : 26) : anchor === 'middle' ? (sin < 0 ? y - gap - (phone ? 16 : 20) : y + gap + (phone ? 10 : 14)) : y - 2;
-    const name = s('text', { x: tx, y: ty, 'text-anchor': anchor, class: 'name' }, phone && m.machine.length > 11 ? m.machine.slice(0, 10) + '…' : m.machine);
-    const det = s('text', { x: tx, y: ty + (phone ? 14 : 17), 'text-anchor': anchor, class: 'detail' });
+    const above = sin < 0 || flat;  // on the line, a name under a box would share the hub's row
+    const ty = isHub ? y + arcR + (phone ? 20 : 26) : anchor === 'middle' ? (above ? y - gap - (phone ? 16 : 20) : y + gap + (phone ? 10 : 14)) : y - 2;
+    // room for the name: to the card's nearer edge (centred) or to its own edge (beside the box), at ~0.6 em a letter
+    const room = anchor === 'middle' ? 2 * Math.min(tx, W - tx) - 8 : anchor === 'start' ? W - tx - 4 : tx - 4;
+    const name = s('text', { x: tx, y: ty, 'text-anchor': anchor, class: 'name', translate: 'no' },
+      s('title', { translate: 'no' }, m.machine), shortName(m.machine, Math.floor(room / ((phone ? 12 : 15) * 0.62))));
+    const det = s('text', { x: tx, y: ty + (phone ? 14 : 17), 'text-anchor': anchor, class: 'detail', translate: 'yes' });
     g.append(name, det);
     const pick = () => select(selected === m.machine ? null : m.machine);
     g.addEventListener('click', (e) => { e.stopPropagation(); pick(); });
@@ -153,7 +144,8 @@ function buildMap(list, W, key) {
   };
 
   ring.forEach((m, i) => {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / ring.length + (ring.length % 2 ? 0 : Math.PI / ring.length);
+    // around the ring from the top; on the line: right, then left
+    const a = flat ? i * Math.PI : -Math.PI / 2 + (i * 2 * Math.PI) / ring.length + (ring.length % 2 ? 0 : Math.PI / ring.length);
     const cos = Math.cos(a), sin = Math.sin(a);
     const x = cx + rx * cos, y = cy + ry * sin;
     // drawn from the box to the hub: dashes flow inward, the way reports travel
@@ -169,16 +161,16 @@ function buildMap(list, W, key) {
   if (hubM) spots.set(HUB, place(hubM, cx, cy, 0, 0, 0, true));
 
   svg.addEventListener('click', () => select(null));
-  const box = h('div', { class: 'map-box' }, svg);
+  const box = h('div', { class: 'map-box' + (flat ? ' flat' : '') }, svg);
   const sheet = h('aside', { class: 'map-sheet', hidden: true, 'aria-live': 'polite' });
   box.append(sheet);
   const sum = h('span', { class: 'sum' });
-  const pulse = h('button', { class: 'map-refresh', type: 'button', title: 'Ask every box again', onclick: () => askAll() },
-    h('span', { class: 'beat' }), h('span', { class: 'when' }));
+  const pulse = h('button', { class: 'map-refresh', type: 'button', title: 'Ask every box again', 'aria-label': 'Ask every box again', onclick: () => askAll() },
+    h('span', { class: 'beat' }), h('span', { class: 'when' }, 'live'));
   const panel = h('section', { class: 'panel map-panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Tailnet'), sum, pulse), box);
   if (first && !CALM.matches) setTimeout(() => svg.classList.remove('intro'), 2600);
-  return { key, panel, svg, box, sheet, sum, pulse, packets, spots, W, H, cx, cy, phone, firstData: true };
+  return { key, panel, svg, box, sheet, sum, pulse, packets, spots, W, H, cx, cy, phone, flat, firstData: true };
 }
 
 function updateMap(list) {
@@ -187,8 +179,7 @@ function updateMap(list) {
   const online = list.filter((m) => m.online).length;
   const needs = list.filter((m) => m.state === 'bad' || m.state === 'warn').length;
   map.sum.replaceChildren(h('strong', {}, `${online} of ${list.length}`), ' online',
-    ...(needs ? [' · ', h('strong', { class: 'bad-t' }, `${needs} need${needs === 1 ? 's' : ''} a look`)] : [' · all fine']));
-  map.pulse.querySelector('.when').textContent = data && data.fetchedAt ? 'live' : '';
+    ...(needs ? [' · ', h('strong', { class: 'bad-t' }, needsWords(needs))] : [' · all fine']));
   let delay = 0;
   for (const m of list) {
     const sp = spots.get(m.machine);
@@ -283,13 +274,21 @@ function select(name) {
   fillSheet(m);
   // the sheet sits on the far side from the box (under the map on a phone), so the box stays in view
   const sp = map.spots.get(name);
-  const side = map.phone ? 'below' : sp.x > map.W / 2 ? 'left' : 'right';
+  const side = map.phone || map.flat ? 'below' : sp.x > map.W / 2 ? 'left' : 'right';  // a short map has no room beside
   map.sheet.dataset.side = side;
   map.sheet.hidden = false;
   requestAnimationFrame(() => {
     map.sheet.classList.add('open');
     if (side === 'below') map.sheet.scrollIntoView({ block: 'nearest', behavior: CALM.matches ? 'auto' : 'smooth' });
   });
+}
+
+/** "Hub pages from here: Power, Budget": what this box serves the hub now, from its own report, never typed in. */
+function servesLine(m) {
+  const pages = (m.pages || []).filter((p) => PAGE_LABEL[p]);
+  if (!pages.length) return null;
+  return h('p', { class: 'role serves' }, h('span', {}, 'Hub pages from here:'), ' ',
+    pages.flatMap((p, i) => [i ? ', ' : '', h('a', { href: `/${p}` }, PAGE_LABEL[p])]));
 }
 
 function fillSheet(m) {
@@ -299,16 +298,17 @@ function fillSheet(m) {
   const running = jobs.filter((j) => j.status === 'running').length;
   map.sheet.className = `map-sheet st-${m.state}` + (map.sheet.classList.contains('open') ? ' open' : '');
   map.sheet.replaceChildren(...[
-    h('header', {}, h('span', { class: 'dot' }), h('h3', {}, m.machine), pill(m.state),
+    h('header', {}, h('span', { class: 'dot' }), h('h3', { translate: 'no' }, m.machine), pill(m.state),
       h('button', { class: 'x', type: 'button', 'aria-label': 'Close', onclick: (e) => { e.stopPropagation(); select(null); } }, '×')),
     m.role ? h('p', { class: 'role' }, m.role) : null,
+    servesLine(m),
     m.problems && m.problems.length ? h('ul', { class: 'problems' }, m.problems.slice(0, 3).map((p) => h('li', {}, p))) : null,
     loginFor(m.machine),
     st ? h('div', { class: 'meters' }, meter('RAM', st.mem_total - st.mem_avail, st.mem_total),
-      ...disks(st).slice(0, 2).map((d) => meter(`Disk ${d.mount}`, d.size - d.free, d.size, `${gb(d.free)} free`))) : null,
+      ...disks(st).slice(0, 2).map((d) => meter(d.label, d.size - d.free, d.size, `${gb(d.free)} free`, d))) : null,
     st ? h('p', { class: 'facts' }, [st.cpu_pct != null ? `CPU ${st.cpu_pct}%` : null, st.temp_c != null ? `${st.temp_c} °C` : null,
       st.uptime_s ? `up ${span(st.uptime_s)}` : null, m.seen_at ? `reported ${since(m.seen_at)}` : null].filter(Boolean).join(' · ')) : null,
-    connection(m),
+    connection(m, (map.list || []).some((x) => x.tailscale)),
     jobs.length ? h('div', { class: 'sheet-jobs' },
       h('p', {}, h('strong', {}, `${jobs.length} jobs`), bad.length ? h('span', { class: 'bad-t' }, ` · ${bad.length} failing`) : h('span', { class: 'good-t' }, ' · all fine'),
         running ? ` · ${running} running now` : ''),
@@ -321,53 +321,40 @@ function fillSheet(m) {
 
 function pill(state, text) { return h('span', { class: `pill st-${state}` }, text || STATE_LABEL[state] || state); }
 
-function meter(label, used, total, extra) {
-  const p = pct(used, total);
-  const tone = p >= 90 ? 'bad' : p >= 80 ? 'warn' : 'ok';
+/** RAM from its numbers; a disk with the hub's own % and state (hub/machines.py plain_disks), so the bar and the
+ * problem line under the name never disagree. */
+function meter(label, used, total, extra, hub) {
+  const p = hub?.pct ?? pct(used, total);
+  const tone = hub?.state ?? (p >= 90 ? 'bad' : p >= 80 ? 'warn' : 'ok');
   return h('div', { class: 'meter' },
     h('div', { class: 'meter-top' }, h('span', { class: 'meter-label' }, label), h('span', { class: 'meter-val' }, `${p}%`)),
     h('div', { class: 'bar' }, h('i', { class: `fill t-${tone}`, style: `width:${p}%` })),
     h('div', { class: 'meter-sub' }, extra || `${gb(used)} of ${gb(total)}`));
 }
 
-function connection(m) {
+/** How the box reaches the hub. Each phrase is its own text, with the dots between, so the Czech switch finds it.
+ * "Not on the tailnet list" only where there is a list: a hub with no tailscale would say it on every card. */
+function connection(m, tailnet) {
   const ts = m.tailscale;
-  if (!ts) return h('p', { class: 'conn muted' }, 'Not on the tailnet list');
-  const bits = [];
-  if (ts.online) bits.push(h('strong', { class: 'on' }, 'Online'));
-  else bits.push(h('strong', { class: 'off' }, 'Offline'), ` · last seen ${since(lastSeen(ts.last_seen)) || 'never'}`);
-  if (m.machine !== HUB && ts.online) bits.push(' · ', ts.direct ? `direct to ${HUB}` : `through relay ${ts.relay || ''}`.trim());
-  if (ts.ip) bits.push(' · ', h('code', {}, ts.ip));
-  if (ts.key_expiry) {
-    const left = ts.key_expiry - now();
-    if (left < 0) bits.push(' · ', h('span', { class: 'warn-t' }, `key expired ${span(left)} ago`));
-    else if (left < KEY_WARN_SEC) bits.push(' · ', h('span', { class: 'warn-t' }, `key expires in ${span(left)}`));
-  }
-  return h('p', { class: 'conn' }, h('span', { class: 'k' }, 'Tailscale '), ...bits);
+  if (!ts) return tailnet ? h('p', { class: 'conn muted' }, 'Not on the tailnet list') : null;
+  const key = keyWords(ts, now(), KEY_WARN_SEC);
+  const bits = [ts.online ? h('strong', { class: 'on' }, 'Online') : h('strong', { class: 'off' }, 'Offline'),
+    ts.online ? null : seenWords(ts, now()), routeWords(m, HUB), ts.ip ? h('code', {}, ts.ip) : null,
+    key ? h('span', { class: 'warn-t' }, key) : null].filter(Boolean);
+  return h('p', { class: 'conn' }, h('span', { class: 'k' }, 'Tailscale '), ...bits.flatMap((b, i) => (i ? [' · ', b] : [b])));
 }
 
 function versions(m) {
-  const v = m.versions || {};
-  const rows = [['OS', v.os], ['Claude', v.claude && v.claude.replace(' (Claude Code)', '')], ['Codex', v.codex && v.codex.replace('codex-cli ', '')],
-    ['Tailscale', v.tailscale], ['Python', v.python], ['Collector', v.collector]].filter(([, x]) => x);
+  const rows = versionRows(m.versions);
   if (!rows.length) return null;
   return h('dl', { class: 'versions' }, rows.flatMap(([k, x]) => [h('dt', {}, k), h('dd', {}, x)]));
 }
 
 // ---- jobs, in plain words: grouped by what they do, one row per job however many boxes or folders run it
 
-const JOB_ORDER = { failed: 0, overdue: 1, gone: 2, running: 3, ok: 4, never: 5, unknown: 6 };
+const JOB_ORDER = { failed: 0, overdue: 1, gone: 2, running: 3, ok: 4, never: 5, unknown: 6, moved: 7 };
 const COMMAND = /^["']|\\|\.exe\b|^(conhost|powershell|pwsh|\/usr|\/opt|\/bin)/i;  // a Windows task's "description" is often its command line
 const SCHEDULE = /^(every (\d+) s|always on|calendar|on demand)$/;  // a launchd agent's "description" is its schedule
-/** @type {[string, string, (j: any, text: string) => boolean][]} */
-const PURPOSE = [  // first match wins; checked against the live job list so "Other" stays small
-  ['always', 'Apps and servers', (j) => j.kind === 'daemon' || j.desc === 'always on' || (j.kind === 'schtask' && j.status === 'running' && !j.next_run)],
-  ['chore', 'Cleanup', (j) => /sweep|reaper|archiv|clean|follow-main|organiz|brake|guard/i.test(j.name)],
-  ['watch', 'Watchers and alarms', (j, t) => /\b(watch|alarm|alert|check|checks|monitor|health)\b|telegram/i.test(t)],
-  ['ai', 'AI agents at work', (j) => j.ai && j.ai.tools && j.ai.tools.length],
-  ['sync', 'Sync and backups', (j, t) => /sync|backup|snapshot|push|pull|zaloha|copy|corpus|ingest|collect|update/i.test(t)],
-  ['other', 'Data and helpers', () => true],
-];
 const PURPOSE_HINT = { always: 'always on', chore: 'tidy up after agents', watch: 'tell you when it breaks',
   ai: 'call a model', sync: 'keep boxes in step', other: 'numbers and small helpers' };
 
@@ -400,7 +387,6 @@ function often(sec) {  // timers drift a little: 3590 s reads "hourly", not "eve
   if (Math.abs(sec - 3600) < 120) return 'hourly';
   return 'every ' + (sec >= 3300 && sec < 2 * DAY ? `${Math.round(sec / 3600)} h` : span(sec));
 }
-const purpose = (j) => PURPOSE.find(([, , test]) => test(j, `${j.name} ${j.desc || ''}`))[0];
 
 /** One row per job key: the same job on four boxes, or the same server for seven folders. */
 function merge(pairs) {
@@ -487,38 +473,35 @@ function jobsBlock(m) {
     groups);
 }
 
-function card(m) {
+function card(m, tailnet) {
   const st = m.stats;
   const reported = m.seen_at ? `reported ${since(m.seen_at)}` : 'no collector';
   return h('article', { class: `mcard st-${m.state}`, id: `m-${m.machine}` },
     h('header', { class: 'mcard-head' },
       h('span', { class: 'dot' }),
-      h('h2', {}, m.machine), pill(m.state),
+      h('h2', { translate: 'no' }, m.machine), pill(m.state),
       h('span', { class: 'seen' }, reported)),
     m.role ? h('p', { class: 'role' }, m.role) : null,
+    servesLine(m),
     m.problems && m.problems.length ? h('ul', { class: 'problems' }, m.problems.map((p) => h('li', {}, p))) : null,
     loginFor(m.machine),
     st ? h('div', { class: 'meters' },
       meter('RAM', st.mem_total - st.mem_avail, st.mem_total),
-      ...disks(st).map((d) => meter(`Disk ${d.mount}`, d.size - d.free, d.size, `${gb(d.free)} free of ${gb(d.size)}`))) : null,
+      ...disks(st).map((d) => meter(d.label, d.size - d.free, d.size, `${gb(d.free)} free of ${gb(d.size)}`, d))) : null,
     st ? h('p', { class: 'facts' }, [st.cpu_pct != null ? `CPU ${st.cpu_pct}%` : null, st.load ? `load ${st.load[0]}` : null,
       st.cpus ? `${st.cpus} cores` : null, st.temp_c != null ? `${st.temp_c} °C` : null, st.uptime_s ? `up ${span(st.uptime_s)}` : null]
       .filter(Boolean).join(' · ')) : null,
-    connection(m),
+    connection(m, tailnet),
     versions(m),
     jobsBlock(m));
 }
 
 function deviceRow(m) {
   const ts = m.tailscale || {};
-  const seen = ts.online ? 'online' : `last seen ${since(lastSeen(ts.last_seen)) || 'never'}`;
-  const how = ts.online ? (ts.direct ? ' · direct' : ts.relay ? ` · relay ${ts.relay}` : '') : '';
-  let key = '';
-  if (ts.key_expiry && ts.key_expiry - now() < KEY_WARN_SEC) key = ts.key_expiry < now() ? ` · key expired ${since(ts.key_expiry)}` : ` · key expires ${until(ts.key_expiry)}`;
   return h('li', { class: `device st-${m.state}`, id: `m-${m.machine}` },
-    h('span', { class: 'dot' }), h('strong', {}, m.machine),
+    h('span', { class: 'dot' }), h('strong', { translate: 'no' }, m.machine),
     h('span', { class: 'muted' }, ` ${m.role || ts.os || ''}`),
-    h('span', { class: 'dev-seen' }, seen + how + key));
+    h('span', { class: 'dev-seen' }, ...deviceWords(m, now(), KEY_WARN_SEC).flatMap((w, i) => (i ? [' · ', w] : [w]))));
 }
 
 // ------------------------------------------------------------------ Claude sign-ins (hub/logins.py)
@@ -532,7 +515,7 @@ let autoLogin = null;  // the box a notice's link (#/login/<box>) already starte
 function daysLeft(ts) {
   const d = Math.floor((ts - now()) / DAY);
   if (d >= 3) return `${d} days left`;
-  return `ends ${new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  return `ends ${date(ts, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
 }
 
 function loginText(b) {
@@ -589,9 +572,9 @@ function loginRow(b, own = true) {
   const busy = FLOW_ON.has(b.flow?.state);
   const st = b.flow?.state === 'done' ? 'ok' : LOGIN_ST[b.state] || 'offline';
   return h('li', { class: `login st-${st}`, id: own ? `login-${b.machine}` : null },
-    h('div', { class: 'login-head' }, h('span', { class: 'dot' }), h('strong', {}, b.machine),
+    h('div', { class: 'login-head' }, h('span', { class: 'dot' }), h('strong', { translate: 'no' }, b.machine),
       h('span', { class: 'muted' }, loginText(b)),
-      busy ? null : h('button', { type: 'button', class: st === 'ok' ? 'login-go' : 'login-go primary', onclick: () => startLogin(b.machine) }, 'Sign in')),
+      busy ? null : h('button', { type: 'button', class: st === 'ok' ? 'login-go tap' : 'login-go tap primary', onclick: () => startLogin(b.machine) }, 'Sign in')),
     flowBlock(b));
 }
 
@@ -620,6 +603,87 @@ function loginsPanel() {
     h('ul', {}, boxes.map(loginRow)));
 }
 
+// ------------------------------------------------------------------ desk
+
+// The button box on his desk (hub/desk.py): what waits on his hands, and one switch per feature it may use.
+let desk = snap.get('desk');  // GET /api/desk: bundles, features, desk answers per day
+let deskQueue = snap.get('deskQueue');  // GET /api/desk/queue: oldest first
+const KIND_ICON = { card: '🗳️', session: '🤖' };
+
+async function loadDesk() {
+  try {
+    const [d, q] = await Promise.all([api('/api/desk'), api('/api/desk/queue')]);
+    desk = d;
+    deskQueue = q;
+    snap.set('desk', d);
+    snap.set('deskQueue', q);
+  } catch (e) {
+    showError(e);
+  }
+}
+
+async function flip(f) {
+  f.on = !f.on;  // at once on the page; the hub's answer settles it
+  render();
+  try {
+    Object.assign(f, await api('/api/desk/features', { key: f.key, on: f.on }));
+  } catch (e) {
+    f.on = !f.on;
+    showError(e);
+  }
+  render();
+}
+
+function featureRow(f) {
+  return h('li', { class: `desk-f${f.on ? ' on' : ''}` },
+    h('span', { class: 'desk-emoji', 'aria-hidden': 'true' }, f.emoji),
+    h('div', { class: 'desk-txt' }, h('strong', {}, f.title), h('span', { class: 'muted' }, f.what)),
+    h('button', { class: `switch${f.on ? ' on' : ''}`, type: 'button', role: 'switch', 'aria-checked': String(f.on),
+      'aria-label': f.title, onclick: () => flip(f) }, h('span', { class: 'knob' }), h('span', { class: 'slabel' }, f.on ? 'On' : 'Off')));
+}
+
+function queueRow(i) {
+  return h('li', { class: `desk-q k-${i.kind}` },
+    h('span', { class: 'desk-emoji', 'aria-hidden': 'true' }, KIND_ICON[i.kind] || '•'),
+    h('div', { class: 'desk-txt' }, h('strong', {}, i.say),
+      h('span', { class: 'muted' }, `waits ${span(i.age_s)}`)),
+    i.kind === 'card' ? h('a', { class: 'job-m', href: '/decisions' }, 'Decide →')
+      : h('a', { class: 'job-m', href: `#/m/${encodeURIComponent(i.machine)}`, translate: 'no' }, i.machine));
+}
+
+function deskView() {
+  if (!desk) return h('p', { class: 'muted empty' }, 'Loading…');
+  const items = deskQueue?.items || [];
+  const feats = desk.features || [];
+  const week = desk.answers?.days || [];
+  const top = Math.max(1, ...week.map((d) => d.n));
+  const tiles = [['warn', items.length, 'waiting on your hands'], ['ok', desk.answers?.total || 0, 'answered from the desk this week'],
+    ['run', feats.filter((f) => f.on).length, `of ${feats.length} features on`]]
+    .map(([st, nr, label]) => h('div', { class: `nm-tile st-${st}` }, h('span', { class: 'dot' }), h('strong', {}, String(nr)), h('span', {}, label)));
+  return [
+    h('section', { class: 'panel desk-head' },
+      h('div', { class: 'panel-head' }, h('h2', {}, '🔘 Desk button'),
+        h('span', { class: 'sum' }, 'The box on your desk reads this queue; a switch here changes it within a minute')),
+      h('div', { class: 'nm-tiles' }, tiles),
+      week.length ? h('div', { class: 'desk-week', 'aria-label': 'Desk answers per day' }, week.map((d) =>
+        h('div', { class: 'desk-day' }, h('span', { class: 'desk-n' }, String(d.n)),
+          h('span', { class: 'desk-bar', style: `height:${Math.round((d.n / top) * 100)}%` }),
+          h('span', { class: 'muted' }, dayName(d.date))))) : null),
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', {}, `🧾 Waiting on your hands · ${items.length}`)),
+      items.length ? h('ul', { class: 'desk-list' }, items.slice(0, 8).map(queueRow))
+        : emptyState('☕', 'Nothing waits on you. The agents have what they need.', h('a', { href: '/decisions' }, 'Open decisions →')),
+      items.length > 8 ? h('p', { class: 'muted' }, `and ${items.length - 8} more, oldest first`) : null),
+    ...(desk.bundles || []).map((b) => {
+      const mine = feats.filter((f) => f.bundle === b.key);
+      return h('section', { class: 'panel desk-bundle' },
+        h('div', { class: 'panel-head' }, h('h2', {}, `${b.emoji} `, b.title),
+          h('span', { class: 'sum' }, h('strong', {}, String(mine.filter((f) => f.on).length)), ` of ${mine.length} on`)),
+        h('ul', { class: 'desk-list' }, mine.map(featureRow)));
+    }),
+  ];
+}
+
 // ------------------------------------------------------------------ views
 
 function overview(list) {
@@ -628,7 +692,7 @@ function overview(list) {
   const shown = full.filter((m) => matches(m.machine, m.role, ...(m.problems || []), ...(m.jobs || []).flatMap((j) => [j.name, j.desc, j.why])));
   return [
     mapPanel(list),
-    h('div', { class: 'cards' }, shown.map(card)),
+    h('div', { class: 'cards' }, shown.map((m) => card(m, list.some((x) => x.tailscale)))),
     devices.length ? h('section', { class: 'panel devices' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Phones and other devices')),
       h('ul', {}, devices.filter((m) => matches(m.machine, m.role)).map(deviceRow))) : null,
   ];
@@ -636,7 +700,10 @@ function overview(list) {
 
 function jobsView(list) {
   const pairs = list.flatMap((m) => (m.jobs || []).map((j) => ({ j, m: m.machine })));
-  if (!pairs.length) return h('p', { class: 'muted empty' }, 'No machine reported any jobs yet.');
+  if (!pairs.length) {
+    return h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
+      'A box lists its jobs a minute after its collector first reports. ', h('a', { href: '#/' }, 'See the boxes →')));
+  }
   const own = merge(pairs.filter((p) => p.j.own));
   const count = (f) => own.filter(f).length;
   const tiles = [['bad', count((it) => BAD_JOB.has(it.status)), 'need a look'], ['run', count((it) => it.status === 'running'), 'running now'],
@@ -648,7 +715,7 @@ function jobsView(list) {
     h('div', { class: 'panel-head' }, h('h2', {}, 'Jobs that run by themselves'),
       h('span', { class: 'sum' }, h('strong', {}, String(own.length)), ` of yours on ${new Set(pairs.filter((p) => p.j.own).map((p) => p.m)).size} machines`)),
     h('div', { class: 'nm-tiles' }, tiles),
-    groups.length ? groups : h('p', { class: 'muted empty' }, 'No job matches.'));
+    groups.length ? groups : emptyState('🔎', 'No job matches.', clearSearch()));
 }
 
 // ------------------------------------------------------------------ names
@@ -666,18 +733,23 @@ function used(n) {
 function nameRow(n) {
   const where = n.served_by.length ? n.served_by.map((s) => s.machine) : n.ready_on.length ? n.ready_on : n.hosts;
   const port = n.served_by.flatMap((s) => s.backends).map((b) => b.replace(/^https?:\/\/(127\.0\.0\.1|localhost)/, '')).join(', ');
-  const link = n.kind === 'policy' ? h('span', { class: 'job-name' }, n.name)
-    : h('a', { class: 'job-name nm-link', href: `http://${n.name}/`, target: '_blank', rel: 'noopener' }, n.name);
+  const link = n.kind === 'policy' ? h('span', { class: 'job-name', translate: 'no' }, n.name)
+    : h('a', { class: 'job-name nm-link', href: `http://${n.name}/`, target: '_blank', rel: 'noopener', translate: 'no' }, n.name);
   return h('li', { class: `job nm st-${NAME_ST[n.state]}`, title: port ? `served on port ${port}` : null },
     h('div', { class: 'job-top' }, h('span', { class: 'dot' }), link,
       h('span', { class: 'nm-kind' }, KIND_LABEL[n.kind] || n.kind),
-      where.map((w) => h('a', { class: 'job-m', href: `#/m/${encodeURIComponent(w)}` }, w)),
+      where.map((w) => h('a', { class: 'job-m', href: `#/m/${encodeURIComponent(w)}`, translate: 'no' }, w)),
       h('span', { class: 'job-when' }, used(n))),
     h('div', { class: 'job-desc' }, [n.what && n.what !== n.name && !MACHINE_PREFIX.test(n.what) ? n.what : null, n.why].filter(Boolean).join(' · ')));
 }
 
 function namesView() {
-  if (!names || !names.at) return h('p', { class: 'muted empty' }, 'The names check has not reported yet.');
+  if (!names || !names.at) {
+    const home = window.BEACON.hub.agent_home || HUB;
+    return h('section', { class: 'panel' }, emptyState('🏷️', 'The names check has not reported yet.',
+      `It runs on ${home} and lists every tailnet name here after its first run. `,
+      h('a', { href: `#/m/${encodeURIComponent(home)}` }, `See ${home} and its jobs →`)));
+  }
   const all = (names.names || []).filter((n) => matches(n.name, n.what, n.why, ...n.hosts));
   const count = (st) => (names.names || []).filter((n) => n.state === st).length;
   const flags = (names.flags || []).filter((f) => !f.decided);  // answered: done, off the list
@@ -709,7 +781,17 @@ function namesView() {
 function route() {
   const hash = location.hash.replace(/^#\/?/, '');
   if (hash.startsWith('login/')) return { view: 'map', machine: null, login: decodeURIComponent(hash.slice(6)) };
+  if (hash.startsWith('desk')) return { view: 'desk' };
   return hash.startsWith('jobs') ? { view: 'jobs' } : hash.startsWith('names') ? { view: 'names' } : { view: 'map', machine: hash.startsWith('m/') ? decodeURIComponent(hash.slice(2)) : null };
+}
+
+/** The next move when a search hides everything: clear it. */
+function clearSearch() {
+  return h('button', { type: 'button', class: 'tap', onclick: () => {
+    /** @type {HTMLInputElement} */ ($('search')).value = '';
+    query = '';
+    render();
+  } }, 'Clear the search');
 }
 
 const openMore = new Set();  // folds he opened (id) or closed (-id) stay so across the 30 s refresh
@@ -724,7 +806,7 @@ function render(scroll) {
   $('bad-count').textContent = bad ? String(bad) : '';
   const flagged = names && names.flags ? names.flags.filter((f) => !f.decided).length : 0;
   $('names-count').textContent = flagged ? String(flagged) : '';
-  const parts = [r.view === 'jobs' ? jobsView(list) : r.view === 'names' ? namesView() : overview(list)].flat().filter(Boolean);
+  const parts = [r.view === 'jobs' ? jobsView(list) : r.view === 'names' ? namesView() : r.view === 'desk' ? deskView() : overview(list)].flat().filter(Boolean);
   const view = $('view');
   if (r.view === 'map' && view.firstChild === parts[0]) {  // the live map stays put: only what follows it is redrawn
     while (parts[0].nextSibling) parts[0].nextSibling.remove();
@@ -742,7 +824,8 @@ function jumpTo(r) {  // a link into the page: one machine's card, or one box's 
 let scrolled = false;
 async function load() {
   try {
-    const [d, n, l] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins)]);
+    const [d, n, l] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
+      route().view === 'desk' ? loadDesk() : null]);
     d.fetchedAt = Date.now() / 1000;
     names = n;
     logins = l;
@@ -764,7 +847,7 @@ render();  // last data first, no blank page
 load();
 setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-window.addEventListener('hashchange', () => render(true));
+window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') void loadDesk().then(() => render()); });
 let resizeTimer, lastWidth = innerWidth;  // phones fire resize on scroll (the address bar): redraw only on a new width
 window.addEventListener('resize', () => {
   if (innerWidth === lastWidth) return;

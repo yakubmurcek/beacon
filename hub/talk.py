@@ -51,7 +51,13 @@ PRICE = {'hear': 0.003, 'say': 0.015, 'wake': 0.003, 'say-own': round(GPU_PER_MI
 WARM_COST = GPU_PER_MIN * 5.5
 MISS_ALARM = 3  # own-voice misses in a row before Telegram hears (once a day)
 MAX_AUDIO = 4 * 1024 * 1024
+HEAR_PROMPT = {  # the words a turn is likely to hold, so the transcriber spells them right
+    'en': 'Beacon, brief me. Hey Beacon. Yes, do it. Decisions, agents, tasks.',
+    'cs': 'Beacone, co je nového? Ano, pošli to. Teď ne. Dvojka. Řekni Beaconu: pushni to. Nový úkol. Dobrou noc.',
+    'auto': 'Beacon, brief me. Yes, do it. Ano, pošli to. Teď ne. Dvojka. Řekni Beaconu: pushni to. Nový úkol.',
+}
 WORDS_PER_SECOND = 2.6
+OUTREACH_WAIT = 4  # seconds the brief waits for the lead list before leaving its lines out
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS talk_usage (
@@ -110,14 +116,51 @@ def http(req, timeout=30):
             time.sleep(0.5)
 
 
+def join_names(names):
+    names = [n for n in dict.fromkeys(names) if n]
+    if len(names) < 2:
+        return ''.join(names)
+    return ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
 def say_count(n, one, many):
     words = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
     return f'{words[n] if n < len(words) else n} {one if n == 1 else many}'
 
 
+class Mirror:
+    """A talk held by a speaker box (a Pi with a mic) shown live on any open Labs page: his words and the answer's cards.
+    Memory only, last 200 events; a page long-polls from the newest one, so with no page open nothing waits."""
+
+    KEEP = 200
+
+    def __init__(self):
+        self.events = []  # [(seq, event)]
+        self.seq = 0
+        self.cond = threading.Condition()
+
+    def push(self, ev):
+        with self.cond:
+            self.seq += 1
+            self.events.append((self.seq, ev))
+            del self.events[:-self.KEEP]
+            self.cond.notify_all()
+
+    def since(self, after, wait=25.0):
+        """Events after seq `after` (waits up to `wait` s for one); after < 0 starts at the newest."""
+        with self.cond:
+            if after < 0:
+                return {'seq': self.seq, 'events': []}
+            if after > self.seq:  # the hub restarted: start over from now
+                return {'seq': self.seq, 'events': []}
+            self.cond.wait_for(lambda: self.seq > after, timeout=wait)
+            return {'seq': self.seq, 'events': [dict(ev, seq=n) for n, ev in self.events if n > after]}
+
+
 class Talk:
-    def __init__(self, store, labs=None, questions=None, tasks=None, opener=None):
+    def __init__(self, store, labs=None, questions=None, tasks=None, opener=None, outreach=None):
         self.store, self.labs, self.questions, self.tasks = store, labs, questions, tasks
+        self.outreach = outreach  # the hub's Outreach: who answered, drafts ready to send, leads found today
         self.http = opener or http
         self.cache = {}  # text hash -> (audio, type): the filler line and repeats cost nothing
         self.lock = threading.Lock()
@@ -126,6 +169,7 @@ class Talk:
         self.misses = 0  # own-voice misses in a row
         self.alarmed = ''  # the day the misses last reached Telegram
         self.send = None  # f(text) -> bool; the live hub passes telegram-alarm
+        self.feature_on = lambda key: False  # the desk's voice switches (task 2207); wired to hub/desk.py (2205)
         with store.connect() as con:
             con.executescript(SCHEMA)
 
@@ -210,9 +254,12 @@ class Talk:
 
     # ------------------------------------------------------------ hearing
 
-    def hear(self, audio, mime='audio/webm', seconds=0.0, kind='hear', device=None):
+    def hear(self, audio, mime='audio/webm', seconds=0.0, kind='hear', device=None, lang='en'):
+        """One recorded turn as text. lang 'en' (the old call), 'cs' (Czech) or 'auto' (the service detects it)."""
         if not audio or len(audio) > MAX_AUDIO:
             raise VoiceError('no audio, or too long')
+        if lang not in HEAR_PROMPT:
+            raise ValueError('lang: en, cs or auto')
         self.check_cap()
         key = openai_key()
         if not key:
@@ -221,8 +268,10 @@ class Talk:
                'audio/mpeg': 'mp3'}.get(mime.split(';')[0].strip(), 'webm')
         b = uuid.uuid4().hex
         parts = []
-        for name, val in (('model', HEAR_MODEL), ('language', 'en'), ('response_format', 'json'),
-                          ('prompt', 'Beacon, brief me. Hey Beacon. Yes, do it. Decisions, agents, tasks.')):
+        fields = [('model', HEAR_MODEL), ('language', lang), ('response_format', 'json'), ('prompt', HEAR_PROMPT[lang])]
+        for name, val in fields:
+            if lang == 'auto' and name == 'language':
+                continue
             parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{val}\r\n'.encode())
         parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="turn.{ext}"\r\n'
                      f'Content-Type: {mime.split(";")[0]}\r\n\r\n'.encode() + audio + b'\r\n')
@@ -333,15 +382,61 @@ class Talk:
 
     # ------------------------------------------------------------ the brief
 
-    def last_brief(self):
+    def last_brief(self, kind='brief'):
         with self.store.connect() as con:
-            r = con.execute("SELECT MAX(at) FROM talk_usage WHERE kind = 'brief'").fetchone()[0]
+            r = con.execute('SELECT MAX(at) FROM talk_usage WHERE kind = ?', (kind,)).fetchone()[0]
         return r
 
-    def brief(self, device=None):
-        """What happened since the last brief, what waits for him, who is working; ends on 'What first?'."""
+    def lead_sentences(self, today=None):
+        """Outreach in a few spoken lines: who answered him, drafts ready to send, leads found today."""
+        if not self.outreach:
+            return []
+        got, outreach = {}, self.outreach
+
+        def read():
+            try:
+                got['view'] = getattr(outreach, 'leads_view', outreach.view)()
+            except Exception as e:  # a broken lead list costs its lines, never the brief
+                log.warning('brief: outreach failed: %r', e)
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        reader.join(OUTREACH_WAIT)  # a slow lead list costs its lines, never a brief that keeps him waiting
+        view = got.get('view')
+        if view is None:
+            if reader.is_alive():
+                log.warning('brief: outreach took over %ss, left out', OUTREACH_WAIT)
+            return []
+        today = today or datetime.date.today().isoformat()
+        names = {p['id']: p['name'] for p in view.get('projects') or []}
+        leads = view.get('leads') or []
+        out = []
+        answered = [x['name'] for x in leads if x.get('status') in ('replied', 'meeting')]
+        if answered:
+            out.append(f'Waiting on your answer: {join_names(answered)}.')
+        ready = [x['name'] for x in leads if x.get('status') == 'drafted' and x.get('ad') != 'closed'
+                 and not str(x.get('next') or '').lower().startswith("don't send")]
+        if ready:
+            out.append(f'{say_count(len(ready), "draft is", "drafts are").capitalize()} ready to send'
+                       + (f', including {join_names(ready[:2])}.' if len(ready) > 2 else f': {join_names(ready)}.'))
+        new, waiting = {}, {}
+        for x in leads:
+            if x.get('status') == 'not contacted':
+                waiting[x['project']] = waiting.get(x['project'], 0) + 1
+                if x.get('touched') == today:
+                    new.setdefault(x['project'], []).append(x['name'])
+        for project, found in new.items():
+            if len(found) == waiting[project]:  # the whole list was rewritten today, nothing was found
+                continue
+            out.append(f'{names.get(project, project)}: {say_count(len(found), "new lead", "new leads")} today.')
+        return out
+
+    def brief(self, device=None, speaker=False):
+        """What happened since the last brief, what waits for him, who is working; ends on 'What first?'.
+        speaker: a device with no mic (a desk speaker's button) gets the lines only, no question at the end."""
         now = time.time()
-        since = self.last_brief() or now - 86400
+        # each place keeps its own "since last time": the desk button and the talk page are heard apart
+        mark = 'brief-speaker' if speaker else 'brief'
+        since = self.last_brief(mark) or now - 86400
         since = max(since, now - 3 * 86400)
         parts, cards = [], []
 
@@ -349,7 +444,7 @@ class Talk:
         if self.tasks:
             done = [t for t in self.tasks.list('done', limit=200) if (t.get('closed_at') or t.get('updated_at') or 0) >= since]
         if done:
-            names = ', '.join(t['title'] for t in done[:2])
+            names = '' if speaker else ', '.join(t['title'] for t in done[:2])
             parts.append(f'Since last time, your agents finished {say_count(len(done), "task", "tasks")}'
                          + (f', including {names}.' if names else '.'))
             cards.append({'type': 'list', 'title': 'Done since last brief',
@@ -362,7 +457,7 @@ class Talk:
         if self.questions:
             qs = self.questions.awake(limit=100)
             qs.sort(key=lambda q: (not q.get('blocking'), -(q.get('created_at') or 0)))
-            decisions = qs[:3]
+            decisions = qs[:2 if speaker else 3]
         if decisions:
             order = ['First', 'Second', 'Third']
             n_all = len(self.questions.awake())
@@ -376,16 +471,19 @@ class Talk:
         else:
             parts.append('No decisions wait for you.')
 
-        if self.labs:
+        parts.extend(self.lead_sentences())
+
+        if self.labs and not speaker:
             live = self.labs.source('sessions_live') or {}
             working = live.get('working') or 0
             if working:
                 parts.append(f'{say_count(working, "agent is", "agents are").capitalize()} working right now.')
                 cards.append({'type': 'list', 'title': 'Working now', 'source': 'sessions_live', 'limit': 5})
 
-        parts.append('What first?')
+        if not speaker:
+            parts.append('What first?')
         text = ' '.join(parts)
-        self.log('brief', 0, device)
+        self.log(mark, 0, device)
         cards = [{'type': 'say', 'text': text}] + cards
         return {'say': text, 'cards': self.labs.resolve(cards) if self.labs else cards,
                 'decisions': [{'id': q['id'], 'question': q['question'],

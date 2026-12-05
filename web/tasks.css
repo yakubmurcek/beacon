@@ -67,6 +67,8 @@ body.on-task .capture { display: none; }
 .state.waiting { background: var(--warn); } .state.working { background: var(--good); }
 .state.queued { background: transparent; border: 1.5px solid var(--s7); }
 .state.review { background: var(--s1); } .state.doing { background: var(--s7); }
+.state.queued.stuck { border-style: dashed; border-color: var(--warn); }
+.agent-line.stuck { color: var(--warn); }
 .asks { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; overflow: hidden; }
 .agent-line { display: flex; align-items: baseline; gap: 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
@@ -125,7 +127,7 @@ a.tpill { text-decoration: none; }
 .add-note textarea { flex: 1; resize: vertical; }
 
 /* toast and menu (look in app.css) */
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 40;
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 46;  /* over the feedback pen (45): Undo must stay tappable */
   display: flex; gap: var(--sp-3); align-items: center; max-width: calc(100vw - 32px); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 .toast { animation-name: toast-in; }
@@ -233,6 +235,11 @@ a.tpill { text-decoration: none; }
 .pl-top { flex: 1; min-width: 0; font-size: var(--fs-md); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-n { flex: none; display: inline-flex; align-items: center; gap: 6px; font: 700 var(--fs-lg)/1 var(--display); }
 .pl-n .state { margin-top: 0; }
+/* Clean up: the untouched pile by project, one Drop all each */
+.stale-projects li { display: flex; align-items: center; gap: var(--sp-2); padding-right: var(--sp-3); }
+.stale-projects a { flex: 1; }
+.stale-projects button { flex: none; min-height: 36px; color: var(--bad); white-space: nowrap; }
+@media (max-width: 600px) { .stale-projects .pl-top { display: none; } }
 /* Projects: chips + sort on one bar, then one block per project. */
 .backlog-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .sort { display: inline-flex; align-items: center; gap: var(--sp-2); justify-self: end; font-size: var(--fs-sm); color: var(--muted); }

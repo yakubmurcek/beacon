@@ -51,6 +51,24 @@ class PolicyTest(unittest.TestCase):
         f = agentrun.flags('repo', effort='high')
         self.assertEqual(f[f.index('--effort') + 1], 'high')
 
+    def test_every_agent_names_its_model_opus_unless_picked_and_never_fable(self):
+        for name in agentrun.POLICY:
+            f = agentrun.flags(name)
+            self.assertEqual(f.count('--model'), 1, name)
+            self.assertEqual(f[f.index('--model') + 1], agentrun.POLICY[name].get('model') or 'opus', name)
+        f = agentrun.flags('repo', model='sonnet')
+        self.assertEqual(f[f.index('--model') + 1], 'sonnet')
+        for fable in ('fable', 'claude-fable-5-2', 'Fable'):
+            f = agentrun.flags('task', model=fable)
+            self.assertEqual(f[f.index('--model') + 1], 'opus', fable)
+        old = agentrun.MODEL
+        agentrun.MODEL = 'claude-fable-5-2'
+        try:
+            f = agentrun.flags('task')
+            self.assertEqual(f[f.index('--model') + 1], 'opus')
+        finally:
+            agentrun.MODEL = old
+
     def test_no_agent_can_send_mail_or_invites_in_his_name(self):
         for name in agentrun.POLICY:
             for printed in (True, False):

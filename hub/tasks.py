@@ -29,6 +29,8 @@ TITLE_MAX = 120
 DUE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$')
 SENTENCE_END = re.compile(r'[.!?](?=\s)')
 DEFAULT_PROJECT = 'personal'
+PICKUP = '🤖 Picked up by the agent'  # client/task-agent's note when it starts a run
+PICKUP_AUTHOR = 'task-agent'
 
 # Agents write titles he reads at a glance on his phone and other agents pick up to work:
 # the outcome with a checkable result, on any day (2026-11-22). Plans, timing and
@@ -281,9 +283,11 @@ class Tasks:
                     cols['closed_at'] = cur['closed_at'] if cur['status'] in CLOSED and cur['closed_at'] else now
                 else:
                     cols['closed_at'] = None
-            cols['updated_at'] = now  # an empty update still counts: "keep" on a stale task
-            con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ?',
-                        [*cols.values(), tid])
+            if fields.get('touch', True) is not False:  # touch: false is an undo putting it back as it was
+                cols['updated_at'] = now  # an empty update still counts: "keep" on a stale task
+            if cols:
+                con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ?',
+                            [*cols.values(), tid])
         if self.on_close and cols.get('status') in CLOSED:  # after the commit, like on_note
             self.on_close(tid)
         return self.get(tid)
@@ -394,6 +398,14 @@ class Tasks:
                                  '(SELECT id FROM task_comments WHERE task_id = c.task_id ORDER BY at DESC, id DESC LIMIT 1)'):
                 if r['task_id'] in by_id:
                     by_id[r['task_id']]['last_note'] = {'author': r['author'], 'at': r['at'], 'text': r['text'][:400]}
+
+    def last_pickup(self):
+        """When the task agent last started a run (its pickup note), or None. A queue nobody has
+        picked from for long is not "picked up within a minute": the agent is paused, busy or off."""
+        with self.store.connect() as con:
+            r = con.execute('SELECT max(at) AS at FROM task_comments WHERE author = ? AND text LIKE ?',
+                            (PICKUP_AUTHOR, PICKUP + '%')).fetchone()
+        return r['at'] if r else None
 
     def projects(self):
         with self.store.connect() as con:

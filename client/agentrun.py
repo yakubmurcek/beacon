@@ -36,6 +36,10 @@ USD = float(os.environ.get('TASK_AGENT_RUN_USD', '40'))  # one run's ceiling, AP
 # Every agent Beacon starts runs at this effort unless a repo's conf pins its own (his call 2026-11-28: was the
 # CLI's default, high).
 EFFORT = os.environ.get('TASK_AGENT_EFFORT', 'medium')
+# ... and on this model, never the CLI's default (his call 2026-11-29: the default became Fable overnight and 72
+# unattended runs used it, "make sure nothing can run fable on its own"). A trigger or repo conf may pick a
+# cheaper model; Fable never: it falls back to this one.
+MODEL = os.environ.get('TASK_AGENT_MODEL', 'opus')
 
 # What each trigger gets. mode: --permission-mode. settings: whose settings load ('user' = his full setup with the
 # studio rules and skills; 'project' = only the repo's own; 'none' = nothing). rules: text appended to the system
@@ -76,21 +80,25 @@ NO_SENDING = (
 )
 
 
-def flags(trigger: str, printed: bool = True, effort: str | None = None) -> list[str]:
-    """The `claude` flags the policy gives this trigger (permission mode, settings, effort, rules, caps).
-    `printed`: the run is `claude -p` (a live chat is not, and takes no budget). `effort`: a repo conf's own pin,
-    else EFFORT."""
+def model_for(wanted: str | None) -> str:
+    """The model a run gets: the one asked for, MODEL when none, and never Fable."""
+    m = wanted or MODEL
+    return 'opus' if 'fable' in m.lower() else m
+
+
+def flags(trigger: str, printed: bool = True, effort: str | None = None, model: str | None = None) -> list[str]:
+    """The `claude` flags the policy gives this trigger (permission mode, settings, model, effort, rules, caps).
+    `printed`: the run is `claude -p` (a live chat is not, and takes no budget). `effort` / `model`: a repo conf's
+    own pin, else the trigger's model, else EFFORT / MODEL."""
     p = POLICY[trigger]
-    out: list[str] = ['--permission-mode', p['mode'], '--effort', effort or EFFORT,
-                      '--disallowedTools', ','.join(NO_SENDING)]
+    out: list[str] = ['--permission-mode', p['mode'], '--model', model_for(model or p.get('model')),
+                      '--effort', effort or EFFORT, '--disallowedTools', ','.join(NO_SENDING)]
     if p['settings'] != 'user':
         out += ['--setting-sources', '' if p['settings'] == 'none' else p['settings'], '--strict-mcp-config']
     if p.get('chrome') is False:
         out += ['--no-chrome']
     if 'tools' in p:
         out += ['--tools', p['tools']]
-    if p.get('model'):
-        out += ['--model', p['model']]
     if p.get('rules') == 'core' and core_rules():
         out += ['--append-system-prompt', core_rules()]
     if printed and p.get('budget'):
@@ -143,8 +151,9 @@ def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     return 'green', 'checks green' if items else 'no checks on this repo'
 
 
-def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple[bool, list[str]]:
-    """(passed, findings): a fresh reviewer that never saw the run, only the diff and the task's goal."""
+def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> tuple[bool, list[str]]:
+    """(passed, findings): a fresh reviewer that never saw the run, only the diff, the task's goal and (for a merge
+    without him) the repo's merge policy."""
     d = subprocess.run([gh, 'pr', 'diff', pr], env=env, capture_output=True, text=True, timeout=60, check=False)
     if d.returncode or not d.stdout.strip():
         return False, [f"the diff couldn't be read ({(d.stderr or '').strip()[:120]})"]
@@ -154,6 +163,9 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple
               f"What the task asks (its goal and done-test):\n{goal or '(no body)'}\n\nThe diff:\n{diff}\n\n"
               "Pass it only if the change does what the task asks, breaks nothing you can see, and holds no "
               "secret or personal data that should not be in the repo. List each real problem as one finding.")
+    if policy:
+        prompt += ("\n\nNobody else looks at it before it merges, so judge it against the task above, not against what "
+                   f"the pull request says about itself. The merge policy: {policy}")
     env = {k: v for k, v in env.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
         r = subprocess.run([claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA,
@@ -167,13 +179,14 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple
     return bool(verdict.get('pass')), [str(f) for f in findings]
 
 
-def merge_gate(pr: str, task: J, gh: str, claude: str, env: dict[str, str]) -> tuple[bool | None, str]:
+def merge_gate(pr: str, task: J, gh: str, claude: str, env: dict[str, str],
+               policy: str = '') -> tuple[bool | None, str]:
     """(ok, why) for merging this PR: checks green, then a fresh review passes. The verdict goes on the PR.
     ok is None while checks still run: ask again later, nothing is wrong yet."""
     state, why = checks(pr, gh, env)
     if state != 'green':
         return (None if state == 'pending' else False), why
-    passed, findings = review(pr, task, gh, claude, env)
+    passed, findings = review(pr, task, gh, claude, env, policy)
     body = ('Independent review: passed.' if passed else 'Independent review: not passed.') + \
         ''.join(f'\n- {f}' for f in findings)
     subprocess.run([gh, 'pr', 'comment', pr, '--body', body], env=env, capture_output=True, text=True, timeout=60,

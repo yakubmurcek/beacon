@@ -25,7 +25,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get('QUALITY_STATE', os.path.expanduser('~/.local/state/beacon-quality'))) / 'ui-review'
 TREE = Path(os.environ.get('UI_REVIEW_TREE', str(ROOT.parent / '.beacon-ui-review')))
-RUNS_A_DAY = int(os.environ.get('UI_REVIEW_RUNS_A_DAY', '3'))  # ~40 Sonnet calls each
+RUNS_A_DAY = int(os.environ.get('UI_REVIEW_RUNS_A_DAY', '3'))  # each up to UI_REVIEW_CAP (60) Sonnet calls
 NIGHT = range(2, 6)  # the hours the nightly run may happen in, whatever changed
 
 

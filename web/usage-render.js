@@ -1,11 +1,11 @@
 // Usage page render: the totals and the order the sections draw in; where the time went.
-import { $, h, s } from './shared.js';
+import { $, clock, dayShort, h, num, s, usd } from './shared.js';
 import { initials, pname } from './names.js';
 import { layerTotal, months, renderCalendar, renderHours, renderTrend } from './usage-charts.js';
 import { isRange, setFilter, spanDays, state } from './usage-state.js';
 import { isFloor, renderAgents, renderModels, renderProjects, renderSessions } from './usage-tables.js';
 import { hideTip, moveTip, renderTimeline, showTip, tipRow } from './usage-timeline.js';
-import { count, fmtInt, fmtMin, fmtShare, fmtTime, fmtTok, fmtUsd, projectColor, sessName, shortDate, sum } from './usage-util.js';
+import { count, fmtMin, fmtShare, fmtTok, projectColor, sessName, sum } from './usage-util.js';
 
 export function render() {
   const d = state.data;
@@ -132,7 +132,7 @@ function dotsPic(sessions) {
     h('div', null, 'Filled: you typed to it. Ring: it started on its own. Color: its project.')];
   return h('div', { class: 'dots-wrap' }, h('div', { class: 'dots' }, shown.map((d) => h('i', {
     class: d.asked ? 'on' : 'off', style: `--c:${d.color}`, 'aria-label': `${pname(d.x.project)}: ${sessName(d.x)}`,
-    ...tipOn(() => [h('b', null, sessName(d.x)), tipRow(d.color, fmtTime(d.x.start), pname(d.x.project)),
+    ...tipOn(() => [h('b', null, sessName(d.x)), tipRow(d.color, clock(d.x.start), pname(d.x.project)),
       h('div', { class: 'tip-detail' }, d.asked ? 'you asked' : 'ran on its own')]) }))),
   h('div', { class: 'dots-k', ...tipOn(why) }, h('span', null, h('i', { class: 'on' }), `${asked} you asked`),
     h('span', null, h('i', { class: 'off' }), `${dots.length - asked} on their own`), h('span', { class: 'q' }, 'color = project')));
@@ -148,33 +148,33 @@ function renderKpis(d) {
   const perHour = (x) => (x && pricedMin(x) > 0 && x.cost > 0 ? x.cost / (pricedMin(x) / 60) : null);
   const unknown = !t.cost && t.unpriced_calls > 0;
   const costTitle = [
-    unknown ? `${count(t.unpriced_calls, 'call')} with no verified price.` : `List price of the tokens used. Without the prompt cache: ${fmtUsd(t.uncached)} (cache saved ${fmtUsd(saved)}).`,
+    unknown ? `${count(t.unpriced_calls, 'call')} with no verified price.` : `List price of the tokens used. Without the prompt cache: ${usd(t.uncached)} (cache saved ${usd(saved)}).`,
     t.unpriced_calls && !unknown ? `Excludes ${count(t.unpriced_calls, 'unpriced call')}.` : null,
-    perHour(t) != null ? `${fmtUsd(perHour(t))} per active hour.` : null,
+    perHour(t) != null ? `${usd(perHour(t))} per active hour.` : null,
     day ? 'Line: today so far. Dashes: a usual day.' : null,
   ].filter(Boolean).join('\n');
   const cum = (xs) => { let a = 0; return xs.map((v) => (a += v)); };
   const nowH = d.is_today ? Math.min(24, Math.ceil((Date.now() / 1000 - d.start) / 3600)) : 24;
   const buckets = !day && spanDays() > 90 ? months(d.days) : d.days;
-  const blabel = (x) => (x.month ? x.date.slice(0, 7) : shortDate(x.date));
+  const blabel = (x) => (x.month ? x.date.slice(0, 7) : dayShort(x.date));
   // Minutes with an agent running, per hour (a day), or per day (a range).
   const perHourMin = day ? Array.from({ length: 24 }, (_, k) => d.concurrency.slice(k * 60, k * 60 + 60).filter((c) => c > 0).length) : null;
   const projects = d.by_project.filter((p) => p.active_min > 0).sort((a, b) => b.active_min - a.active_min);
   const sessTitle = [`${count(t.prompts, 'prompt')} · ${count(t.calls, 'model call')}.`,
-    t.hands_off != null ? `Hands-off: ${fmtShare(t.hands_off)} of ${fmtTok(layerTotal(t))} tokens ran without you driving (${count(t.asks, 'ask')}, ${count(t.nudges, 'nudge')}, ${fmtInt(t.steers)} mid-run).` : null,
-    day && t.peak ? `Peak: ${t.peak} agents at once at ${fmtTime(t.peak_ts)}.` : null, 'A batch of identical runs is one dot.'].filter(Boolean).join('\n');
+    t.hands_off != null ? `Hands-off: ${fmtShare(t.hands_off)} of ${fmtTok(layerTotal(t))} tokens ran without you driving (${count(t.asks, 'ask')}, ${count(t.nudges, 'nudge')}, ${num(t.steers)} mid-run).` : null,
+    day && t.peak ? `Peak: ${t.peak} agents at once at ${clock(t.peak_ts)}.` : null, 'A batch of identical runs is one dot.'].filter(Boolean).join('\n');
   const items = [
-    tile('💰', 'API value', unknown ? 'unpriced' : isFloor(t) ? [h('span', { class: 'muted' }, '≥ '), fmtUsd(t.cost)] : fmtUsd(t.cost),
+    tile('💰', 'API value', unknown ? 'unpriced' : isFloor(t) ? [h('span', { class: 'muted' }, '≥ '), usd(t.cost)] : usd(t.cost),
       unknown ? null : pill(t.cost, base?.cost, baseLabel),
-      day ? areaPic(cum(d.cost_by_hour), cum(d.baseline_cost_by_hour), nowH) : columnsPic(buckets.map((x) => x.cost || 0), 'var(--s1)', buckets.map((x) => `${blabel(x)} · ${fmtUsd(x.cost || 0)}`)),
+      day ? areaPic(cum(d.cost_by_hour), cum(d.baseline_cost_by_hour), nowH) : columnsPic(buckets.map((x) => x.cost || 0), 'var(--s1)', buckets.map((x) => `${blabel(x)} · ${usd(x.cost || 0)}`)),
       costTitle),
     tile('⏱️', 'Agents working', fmtMin(t.active_min), pill(t.active_min, base?.active_min, baseLabel),
       day ? hoursPic(perHourMin, d.is_today ? (Date.now() / 1000 - d.start) / 3600 : null)
         : columnsPic(buckets.map((x) => x.active_min || 0), 'var(--s3)', buckets.map((x) => `${blabel(x)} · ${fmtMin(x.active_min)}`)),
       'Minutes with at least one agent working.'),
-    tile('📁', 'Projects', fmtInt(projects.length), pill(t.projects, base?.projects, baseLabel), bubblesPic(projects),
+    tile('📁', 'Projects', num(projects.length), pill(t.projects, base?.projects, baseLabel), bubblesPic(projects),
       projects[0] ? `Bubble size = agent time. Most: ${pname(projects[0].name)}.` : null),
-    tile('💬', 'Sessions', fmtInt(t.sessions), pill(t.sessions, base?.sessions, baseLabel), dotsPic(d.sessions), sessTitle),
+    tile('💬', 'Sessions', num(t.sessions), pill(t.sessions, base?.sessions, baseLabel), dotsPic(d.sessions), sessTitle),
   ];
   $('kpis').replaceChildren(...items);
 }
@@ -193,7 +193,7 @@ function renderSplit(d) {
   const segs = top.map((p) => ({ name: pname(p.name), min: p.active_min, cost: p.cost, color: projectColor(p.name), p }));
   if (rest.length) segs.push({ name: `${rest.length} more`, min: sum(rest.map((p) => p.active_min)), cost: sum(rest.map((p) => p.cost || 0)), color: 'var(--other)', more: true });
   const tip = (x) => [h('strong', null, x.name), h('div', null, `${fmtMin(x.min)} · ${Math.round((x.min / total) * 100)}% of agent time`),
-    x.cost ? h('div', null, `${fmtUsd(x.cost)} API value`) : null];
+    x.cost ? h('div', null, `${usd(x.cost)} API value`) : null];
   $('split').replaceChildren(
     h('div', { class: 'split-bar' }, segs.map((x) => {
       const share = x.min / total;
