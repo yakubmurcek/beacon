@@ -238,6 +238,7 @@ class ClaudeLiveTest(unittest.TestCase):
         self.assertEqual(sorted(got), ['busy', 'finished', 'fresh', 'old-cc', 'quiet'])
         self.assertEqual(got['finished']['state'], 'done')  # the registry says idle, the reply says nothing is left
         self.assertEqual(got['old-cc']['state'], 'waiting')  # no status reported: quiet and open
+        self.assertIsNone(got['old-cc']['title'])  # Claude Code's derived "projects-96" is no name
         self.assertEqual((got['quiet']['state'], got['quiet']['title']), ('waiting', 'Agent architecture'))
         self.assertAlmostEqual(got['quiet']['last'], self.now - 60, delta=2)
         self.assertEqual(got['busy']['state'], 'working')
@@ -272,12 +273,14 @@ class ClaudeLiveTest(unittest.TestCase):
 
     def test_jobs_are_read_from_state_files(self):
         jobs = os.path.join(self.tmp.name, 'jobs')
-        for name, state in (('a', 'blocked'), ('b', 'done')):
+        for name, state, source in (('a', 'blocked', 'user'), ('b', 'done', 'user'), ('c', 'blocked', 'derived')):
             os.makedirs(os.path.join(jobs, name))
             with open(os.path.join(jobs, name, 'state.json'), 'w') as f:
-                json.dump({'sessionId': 'sess-' + name, 'state': state, 'name': name.upper()}, f)
+                json.dump({'sessionId': 'sess-' + name, 'state': state, 'name': name.upper(), 'nameSource': source}, f)
+        # a derived name (Claude Code's folder+hex stand-in) is no name
         self.assertEqual(live.claude_jobs(jobs), {'sess-a': {'over': False, 'name': 'A'},
-                                                  'sess-b': {'over': True, 'name': 'B'}})
+                                                  'sess-b': {'over': True, 'name': 'B'},
+                                                  'sess-c': {'over': False, 'name': None}})
 
 
 class OtherAgentsTest(unittest.TestCase):
@@ -305,6 +308,60 @@ class OtherAgentsTest(unittest.TestCase):
         self.assertEqual((got['a']['state'], got['a']['doing'], got['a']['prompt'], got['a']['model']),
                          ('working', '$ pytest -q', 'ship it', 'gpt-5.5'))
         self.assertEqual((got['b']['state'], got['b']['doing']), ('waiting', 'All green.'))
+
+    def test_omp_turns_from_its_own_markers(self):
+        root = os.path.join(self.tmp.name, 'omp')
+        now = self.now
+
+        def msg(ago, role, content, **kw):
+            stamp = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(now - ago)) + '.000Z'
+            return {'type': 'message', 'id': 'x', 'timestamp': stamp, 'message': dict({'role': role, 'content': content}, **kw)}
+
+        def text(t):
+            return [{'type': 'text', 'text': t}]
+
+        def reply(ago, t, stop='stop'):
+            return msg(ago, 'assistant', text(t), model='claude-opus-5-5', stopReason=stop)
+
+        def log(sid, *rows, title='\U000f030c DEMO: Ship it'):
+            write_jsonl(os.path.join(root, '-demo', f'2026-11-25T10-00-00-000Z_{sid}.jsonl'), [
+                {'type': 'title', 'title': title, 'source': 'auto'},
+                {'type': 'session', 'id': sid, 'cwd': '/Users/x/Projects/demo'},
+                {'type': 'model_change', 'id': 'm', 'model': 'anthropic/claude-opus-5-5'}, *rows])
+
+        ask = msg(600, 'user', text('ship it'), attribution='user')
+        tool = msg(500, 'assistant', [{'type': 'toolCall', 'name': 'bash', 'arguments': {'command': 'pytest -q'},
+                                       'intent': 'Running the tests'}], model='claude-opus-5-5', stopReason='toolUse')
+        side = {'type': 'model_usage', 'id': 's', 'timestamp': msg(1, '', '')['timestamp'], 'purpose': 'recap'}
+        closed = {'type': 'custom', 'customType': 'session_exit'}
+        log('working', ask, tool, msg(400, 'toolResult', text('ok')))
+        write_jsonl(os.path.join(root, '-demo', '2026-11-25T10-00-00-000Z_working', 'Scout.jsonl'), [ask])
+        write_jsonl(os.path.join(root, '-demo', '2026-11-25T10-00-00-000Z_working', 'changes.jsonl'), [{'type': 'change'}])
+        log('waiting', ask, tool, reply(300, '⚠️ Two tests fail.\nNext: fix them?'), side)
+        log('alldone', ask, reply(300, 'Shipped.\n✅ All done.'))
+        log('stopped', ask, tool, reply(300, '', 'aborted'))
+        log('closed', ask, reply(300, 'Shipped it.'), closed)
+        log('killed', ask, tool, closed)
+        log('resumed', ask, reply(300, 'One.'), closed, msg(200, 'user', text('and now?'), attribution='user'))
+        log('unasked', title='New session')
+        # Long ago; a side call written just now is not activity.
+        log('old', msg(live.LIVE_WITHIN + 60, 'user', text('long ago'), attribution='user'),
+            reply(live.LIVE_WITHIN + 50, 'Done then.'), side)
+        log('stalled', msg(live.WORKING_STALL + 60, 'user', text('go'), attribution='user'))
+        log('odd', ask, [], 'x', {'type': 'message', 'message': 'text'}, {'type': 'message', 'timestamp': 'soon', 'message': {}},
+            {'type': 'message', 'message': {'role': 'assistant', 'content': 7, 'model': 3, 'stopReason': 'stop'}})
+        got = {s['id']: s for s in live.omp_live(self.now, root)}
+        self.assertEqual({k: v['state'] for k, v in got.items()},
+                         {'working': 'working', 'waiting': 'waiting', 'alldone': 'done', 'stopped': 'waiting',
+                          'closed': 'done', 'resumed': 'working', 'unasked': 'done', 'stalled': 'idle', 'odd': 'waiting'})
+        w = got['working']
+        self.assertEqual((w['agent'], w['title'], w['project'], w['model'], w['doing'], w['prompt'], w['helpers']),
+                         ('oh-my-pi', 'DEMO: Ship it', 'demo', 'claude-opus-5-5', 'Running the tests', 'ship it', 1))
+        self.assertEqual(got['waiting']['doing'], '⚠️ Two tests fail.')
+        self.assertAlmostEqual(self.now - got['waiting']['last'], 300, delta=2)  # its reply's time, not the side call's
+        self.assertEqual((got['stopped']['doing'], got['closed']['doing'], got['resumed']['prompt']),
+                         ('Stopped by you', 'Shipped it.', 'and now?'))
+        self.assertEqual((got['unasked']['doing'], got['unasked']['model']), (None, 'claude-opus-5-5'))
 
     def test_hermes_reads_turns_from_its_database(self):
         db = os.path.join(self.tmp.name, 'state.db')

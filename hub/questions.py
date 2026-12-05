@@ -33,7 +33,8 @@ except ImportError:  # run as a script from hub/
 log = logging.getLogger('beacon.questions')
 
 STATUSES = ('open', 'answered', 'withdrawn')
-VIA = ('page', 'chat', 'task', 'cli', 'rule')  # rule: a standing rule he approved answered it (hub/rules.py)
+VIA = ('page', 'chat', 'task', 'cli', 'rule', 'desk')  # rule: a standing rule he approved answered it (hub/rules.py);
+# desk: the button box on his desk (hub/desk.py), which writes with the agents' token, so never his approval
 KIND_RE = re.compile(r'[^a-z0-9]+')
 QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, TEXT_MAX = 400, 200, 8, 20000
 ASK_NOTE = re.compile(r'^⏳\s*(?:Needs you:)?\s*', re.I)
@@ -236,6 +237,24 @@ def said_text(task_id, said):
                  '`tasks ask` again: it passes this time.')
     return '\n'.join(lines)
 
+
+
+REASONS_SECONDS = 3600
+REASONS_MAX = 1500
+
+
+def reasons(task, note):
+    """The plain note an agent wrote right before its one-line ⏳ question (the task agent's brief: "any reasons go
+    in a plain tasks note first"): the card's context, so he can answer without opening the task. Of 112 ⏳ cards in
+    the week to 2026-12-01, every one had only the task title as context and 90 were withdrawn unanswered."""
+    for c in reversed(task.get('comments') or []):
+        if c['id'] == note['id'] or c['at'] > note['at']:
+            continue
+        if c['author'] != note['author'] or c['text'].startswith('⏳') or note['at'] - c['at'] > REASONS_SECONDS:
+            return ''
+        said = c['text'].strip()
+        return said if len(said) <= REASONS_MAX else said[:REASONS_MAX - 1].rstrip() + '…'
+    return ''
 
 class Questions:
     def __init__(self, store, tasks=None):
@@ -746,11 +765,13 @@ class Questions:
             return q
         if q['applied_at']:
             raise ValueError('status: the agent already took this answer')
-        with self.store.connect() as con:
-            con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = NULL, standing = 0, '
-                        'answered_via = NULL, answered_at = NULL, handoff_at = NULL, handoff_reason = NULL, '
-                        'later_until = NULL, updated_at = ? '
-                        'WHERE id = ?', ('open', time.time(), qid))
+        with self.store.connect() as con:  # only while nobody has taken it: a claim that lands now wins (task 1899)
+            cur = con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = NULL, standing = 0, '
+                              'answered_via = NULL, answered_at = NULL, handoff_at = NULL, handoff_reason = NULL, '
+                              'later_until = NULL, updated_at = ? '
+                              'WHERE id = ? AND applied_at IS NULL', ('open', time.time(), qid))
+        if not cur.rowcount:  # claimed between the read above and the write: it stays answered, a run has it
+            raise ValueError('status: the agent already took this answer')
         return self.get(qid)
 
     def later(self, qid, off=False):
@@ -869,7 +890,7 @@ class Questions:
         asked = ASK_NOTE.sub('', body).strip() or body
         # The first line is the card's question, the lines under it its context (what he needs to answer it).
         line, _, rest = asked.partition('\n')
-        more = asked if len(line) > QUESTION_MAX else rest.strip()
+        more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
         self.create({
             'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),

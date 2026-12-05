@@ -3,7 +3,7 @@
 
 Six main tabs, each page in exactly one of them; a main tab with more than one page gets one group row.
 Grouped by what he does there (2026-11-22, "home under System doesn't make sense"):
-  Team       what the agents did: results, the build log, Lighthouse's Today and the wall TV
+  Team       what the agents did: results, the week, the build log, Lighthouse's Today and the wall TV
   Tasks      the work
   Decisions  his say
   Business   users and money: leads, money
@@ -59,7 +59,7 @@ BOOT = [  # (what finds the script on a page, what replaces it)
 
 # (key, label, [(page id, label, href)]); the first page is where the main tab goes
 NAV = [
-    ('team', 'Team', [('team', 'Results', '/team'), ('buildlog', 'Build log', '/buildlog'),
+    ('team', 'Team', [('team', 'Results', '/team'), ('week', 'Week', '/week'), ('buildlog', 'Build log', '/buildlog'),
                       ('today', 'Today', '/lighthouse/today'), ('wall', 'Wall', '/lighthouse/dashboard')]),
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
     ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions'), ('inbox', 'Inbox', '/inbox')]),
@@ -76,7 +76,7 @@ HIDDEN = {'rank': 'team'}
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
-         'inbox.html': 'inbox'}
+         'inbox.html': 'inbox', 'week.html': 'week'}
 
 
 def header_nav(page):

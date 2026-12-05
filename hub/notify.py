@@ -4,16 +4,19 @@ Every sender (the `notify` / `telegram-alarm` command on each box, the hub's own
 Outreach move that finished) posts a notice here. The notice always lands in the inbox on http://beacon/inbox;
 whether it also buzzes the phone is decided here, never by the sender:
 
-  urgent  his hands are needed now (a box down, a login dead). Pushed at once with sound, like Apple's
+  urgent  his hands are needed now (a box offline, a login dead, keys to enter). Pushed at once with sound, like Apple's
           time-sensitive level, day or night, but at most URGENT_CAP a day, never twice in URGENT_GAP, and the
           same trouble (key or topic) buzzes as urgent once a day only.
   normal  something finished or worth knowing. Never pushed alone: held, then sent as one quiet digest at most
           every DIGEST_GAP, only in waking hours, after a burst has had BATCH seconds to gather.
+          A failure an agent can fix itself (an outdated copy, a stale collector, a job that keeps failing, red
+          CI, a full disk: AGENT_FIXES) is never urgent, whatever its sender said: it goes as normal.
   inbox   kept for the record only (a self-fixed failure, a 🟢 "fixed" line). Never pushed.
 
 On top of that: one push budget a day (DAY_CAP) for both levels; a repeat of the same key within its `every`, or of
 the same words within REPEAT, only counts on the first notice; a 🟢 resolved notice withdraws the unpushed ones
-with its key. Whatever a cap holds back waits in the inbox and rides the next digest.
+with its key, and a keyed 🔴 failure waits SETTLE before a digest may carry it, so one that fixes itself
+never reaches the phone. Whatever a cap holds back waits in the inbox and rides the next digest.
 
 The channel is pluggable: Web Push to Beacon's home-screen app (hub/webpush.py), else the legacy Telegram sender.
 
@@ -24,6 +27,7 @@ POST /api/notify/read       {ids: [...]} or {all: true}
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -43,8 +47,17 @@ DIGEST_GAP = 3 * 3600  # normal notices reach the phone at most this often
 BATCH = 10 * 60        # a digest waits this long after the first held notice, so a burst lands as one push
 WAKE = (8, 22)         # local hours a digest may go out; urgent ignores them
 REPEAT = 6 * 3600      # the same topic again within this is a repeat, not a new notice
+SETTLE = 3600          # a keyed 🔴 failure waits this long for its 🟢 before a digest may carry it
 TOPIC_WORDS = 5        # a title's first words are its topic ("🔴 Claude login needs a" refresh on <any box list>)
 KEEP_DAYS = 60
+# Failures an agent fixes, not his hands (task 1967: 11-25 to 11-29 every urgent slot went to these, mostly at night).
+AGENT_FIXES = ('drift:',    # an outdated checkout, an old tool copy, a collector that stopped (hub/freshness.py)
+               'job:',      # a scheduled job that keeps failing or did not run (hub/machines.py)
+               'failed-',   # a systemd unit's OnFailure alarm on a box ("failed-<unit>.service")
+               'disk-')     # a disk filling up (the box's disk-watch)
+AGENT_FIX_ENDS = (':disk',)  # the hub's own full-disk alarm, machine:<box>:disk, for a box with no disk-watch (hub/machines.py)
+HANDS_KEYS = (':sources',)  # drift:<hub>:sources is the hub's GitHub login gone: his hands (hub/machines.py _lag)
+AGENT_FIX_WORDS = ('fails its checks',)  # red CI on main, sent without a key
 DIGEST_LINES = 5
 
 SCHEMA = """
@@ -129,7 +142,8 @@ class Notify:
         if resolved:
             level = 'inbox'  # a self-fixed failure never pings
         row = {'created_at': now, 'level': level, 'title': title, 'body': body, 'link': clean(n.get('link'), 500),
-               'source': clean(n.get('source'), 80), 'key': key, 'topic': topic(title), 'alone': int(bool(n.get('alone'))),
+               'source': clean(n.get('source'), 80), 'key': key, 'topic': topic(title, agent_fixes(key, title)),
+               'alone': int(bool(n.get('alone'))),
                'state': 'kept' if level == 'inbox' else 'held'}
         with self.lock, self.store.connect() as con:
             if resolved and key:  # its alarm, still waiting for a digest, is old news now
@@ -145,6 +159,8 @@ class Notify:
             if same:
                 con.execute('UPDATE notices SET repeats = repeats + 1 WHERE id = ?', (same['id'],))
                 return dict(self.get(same['id'], con), repeat=True)
+            if level == 'urgent' and agent_fixes(key, title):
+                row['level'] = level = 'normal'  # an agent's job: it waits for a digest and its fix may withdraw it
             if level == 'urgent' and con.execute(  # the same trouble already buzzed today: its slot stays for new ones
                     "SELECT 1 FROM notices WHERE level = 'urgent' AND state = 'pushed' AND created_at > ? "
                     "AND (topic = ? OR (key != '' AND key = ?)) LIMIT 1", (now - 86400, row['topic'], key)).fetchone():
@@ -209,10 +225,11 @@ class Notify:
         alone = [x for x in held if x['alone']]
         if alone:  # what his own tap started: by itself and quiet, no digest wait
             return 'alone', alone[:1]
+        ready = [x for x in held if not settling(x, now)]
         last = max((p['at'] for p in pushes), default=0)
-        if now - last < DIGEST_GAP or now - held[0]['created_at'] < BATCH:
+        if not ready or now - last < DIGEST_GAP or now - ready[0]['created_at'] < BATCH:
             return None, []
-        return 'digest', held
+        return 'digest', ready
 
     def push(self, kind, items, now):
         if len(items) == 1:
@@ -314,13 +331,27 @@ def first_of(*senders):
     return send
 
 
-def topic(title):
-    """A title's first TOPIC_WORDS words, not counting a leading emoji (a mark with no letter or digit): "🎮 Five
-    Nights at Freddy's: …" sequels must not fold into one notice (task 2088)."""
+def topic(title, fold=False):
+    """A title's leading emoji (a mark with no letter or digit) plus its next TOPIC_WORDS words: the emoji keeps 🔴
+    and 🟢 apart but must not eat a word, or "🎮 Five Nights at Freddy's: …" sequels fold into one notice (task
+    2088). `fold` (agent work only): numbered copies are one trouble (task-agent-5 and task-agent-9 failing); never
+    for his hands, where pi-1 and pi-2 offline are two."""
     words = title.lower().split()
-    if words and not any(c.isalnum() for c in words[0]):
-        words = words[1:]
-    return ' '.join(words[:TOPIC_WORDS])
+    mark = 1 if words and not any(c.isalnum() for c in words[0]) else 0
+    words = ' '.join(words[:mark + TOPIC_WORDS])
+    return re.sub(r'(?<=[a-z])-\d+\b', '', words) if fold else words
+
+
+def agent_fixes(key, title):
+    """A failure an agent can fix by itself: never worth waking him for."""
+    if key.endswith(HANDS_KEYS):
+        return False
+    return key.startswith(AGENT_FIXES) or key.endswith(AGENT_FIX_ENDS) or any(w in title.lower() for w in AGENT_FIX_WORDS)
+
+
+def settling(x, now):
+    """A keyed 🔴 failure younger than SETTLE: its 🟢 may still come and withdraw it."""
+    return bool(x['key']) and x['title'].startswith('🔴') and now - x['created_at'] < SETTLE
 
 
 def from_alarm(text, key='', quiet=False, source='', urgent=False):

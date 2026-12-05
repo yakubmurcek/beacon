@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub')]
 
 import llm  # noqa: E402
-from aijobs import AIJobs, group_of, model_name, prompt_key  # noqa: E402
+from aijobs import AIJobs, group_of, launched_sessions, model_name, prompt_key  # noqa: E402
 from machines import Machines  # noqa: E402
 from store import Store  # noqa: E402
 
@@ -68,6 +68,16 @@ class SniffTest(unittest.TestCase):
         self.assertEqual(llm.agent_of('/root/.local/bin/claude -p hi'), 'Claude Code')
         self.assertIsNone(llm.agent_of('timeout 2h /root/.local/bin/claude -p hi'))
         self.assertEqual(llm.agent_of('opencode run x'), 'OpenCode')
+        self.assertEqual(llm.agent_of('bun /home/x/.bun/bin/omp -p hi'), 'oh-my-pi')  # its launcher is a bun script
+        self.assertEqual(llm.agent_of('omp'), 'oh-my-pi')
+        self.assertIsNone(llm.agent_of('bun /srv/app/server.js --name omp'))
+
+    def test_a_headless_omp_run_is_a_model_call(self):
+        ai = llm.sniff(['/bin/sh', script(self.d, 'nightly.sh', 'omp --model deepseek/deepseek-chat -p "Sum up the day"\n')])
+        self.assertEqual(ai['tools'], ['oh-my-pi'])
+        for i, line in enumerate(('gcc -fopenmp -p main.c', 'omp --version', 'tar czf x.tgz ~/.omp --exclude cache -p',
+                                  'ls ~/.omp/agent/sessions -p', 'pip install omp-tools -p', '#pragma omp parallel for -p')):
+            self.assertIsNone(llm.sniff(['/bin/sh', script(self.d, f'other{i}.sh', line + '\n')]), line)
 
 
 class AIJobsTest(unittest.TestCase):
@@ -204,6 +214,11 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(group_of('systemd:answer-run-180-1795358745'), 'systemd:answer-run')
         self.assertEqual(prompt_key('[scheduled] Daily reading for 2026-11-16, unattended on devbox'),
                          prompt_key('[scheduled] Daily reading for 2026-11-21, unattended on devbox'))
+
+    def test_a_first_prompt_without_words_is_no_launch(self):
+        # a session whose first prompt is only a link or numbers has no key; the AI page must still build
+        self.assertIsNone(prompt_key('https://example.com/a 12'))
+        self.assertEqual(launched_sessions({}, {('box', 's1'): ('https://example.com/a 12', 0)}, set()), {})
 
 
 if __name__ == '__main__':
