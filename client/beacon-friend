@@ -448,7 +448,8 @@ def schedule() -> str:
         except (OSError, subprocess.SubprocessError):
             on_battery = False
         return 'Windows scheduled task BeaconFriend (every minute' + (', on battery too)' if on_battery else ')')
-    if shutil.which('systemctl') and subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, timeout=HELPER_TIMEOUT).returncode == 0:
+    if shutil.which('systemctl') and subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True,
+                                                    timeout=HELPER_TIMEOUT).returncode == 0:
         unit_dir = Path.home() / '.config' / 'systemd' / 'user'
         unit_dir.mkdir(parents=True, exist_ok=True)
         sd_py, sd_me = py.replace('%', '%%'), me.replace('%', '%%')  # systemd expands %
@@ -458,7 +459,8 @@ def schedule() -> str:
             '[Unit]\nDescription=Beacon friend report every minute\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\n\n'
             '[Install]\nWantedBy=timers.target\n')
         subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True, timeout=HELPER_TIMEOUT)
-        subprocess.run(['systemctl', '--user', 'enable', '--now', 'beacon-friend.timer'], check=True, timeout=HELPER_TIMEOUT)
+        subprocess.run(['systemctl', '--user', 'enable', '--now', 'beacon-friend.timer'], check=True,
+                       timeout=HELPER_TIMEOUT)
         return 'systemd user timer beacon-friend.timer (every minute; `loginctl enable-linger` keeps it after logout)'
     line = f'* * * * * "{py}" "{me}" send >/dev/null 2>&1  # beacon-friend'
     old = subprocess.run(['crontab', '-l'], capture_output=True, text=True, timeout=HELPER_TIMEOUT).stdout
@@ -479,7 +481,8 @@ def unschedule() -> None:
         return
     unit_dir = Path.home() / '.config' / 'systemd' / 'user'
     if (unit_dir / 'beacon-friend.timer').exists():
-        subprocess.run(['systemctl', '--user', 'disable', '--now', 'beacon-friend.timer'], capture_output=True, timeout=HELPER_TIMEOUT)
+        subprocess.run(['systemctl', '--user', 'disable', '--now', 'beacon-friend.timer'], capture_output=True,
+                       timeout=HELPER_TIMEOUT)
         for f in ('beacon-friend.timer', 'beacon-friend.service'):
             with contextlib.suppress(FileNotFoundError):
                 (unit_dir / f).unlink()

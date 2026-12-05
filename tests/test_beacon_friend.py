@@ -258,12 +258,12 @@ class Schedule(unittest.TestCase):
         with mock.patch.object(bf.subprocess, 'run', hang), mock.patch.object(bf.sys, 'platform', 'darwin'), \
                 mock.patch.object(bf, 'SETTINGS', self.home / 'settings.json'), \
                 mock.patch.object(bf, 'BACKUP', self.home / 'settings.json.before-beacon-friend'):
+            config = mock.patch.object(bf, 'CONFIG', self.home / 'bf' / 'config.json')
             with mock.patch.object(bf, 'send', return_value=0), mock.patch.object(bf, 'wrap_statusline', return_value='x'), \
-                    mock.patch.object(bf, 'CONFIG', self.home / 'bf' / 'config.json'), contextlib.redirect_stdout(io.StringIO()) as out:
+                    config, contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(bf.install('http://x', 'tok', no_schedule=False), 1)
             self.assertIn('schedule failed', out.getvalue())
-            with mock.patch.object(bf, 'unwrap_statusline') as unwrap, \
-                    mock.patch.object(bf, 'CONFIG', self.home / 'bf' / 'config.json'), contextlib.redirect_stdout(io.StringIO()) as out:
+            with mock.patch.object(bf, 'unwrap_statusline') as unwrap, config, contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(bf.uninstall(), 1)
             unwrap.assert_called_once()
             self.assertIn('could not be removed', out.getvalue())
