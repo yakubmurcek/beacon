@@ -266,7 +266,8 @@ class Schedule(unittest.TestCase):
             with mock.patch.object(bf, 'unwrap_statusline') as unwrap, config, contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(bf.uninstall(), 1)
             unwrap.assert_called_once()
-            self.assertIn('could not be removed', out.getvalue())
+            self.assertIn('may not be fully removed', out.getvalue())
+            self.assertFalse((self.home / 'Library' / 'LaunchAgents' / f'{bf.LABEL}.plist').exists())   # cleanup went on
             self.assertFalse((self.home / 'bf').exists())   # the token is gone even so
 
 class Imports(unittest.TestCase):

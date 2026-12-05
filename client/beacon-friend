@@ -470,27 +470,38 @@ def schedule() -> str:
 
 
 def unschedule() -> None:
+    """Remove every trace of the job; a helper that fails or hangs does not stop the steps after it.
+    Raises subprocess.SubprocessError at the end, naming what may be left, when one did."""
+    failed: List[str] = []
+
+    def helper(cmd: List[str], **kw: Any) -> str:
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=HELPER_TIMEOUT, **kw).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            failed.append(f'{" ".join(cmd[:2])}: {e}')
+            return ''
+
     if sys.platform == 'darwin':
         plist = Path.home() / 'Library' / 'LaunchAgents' / f'{LABEL}.plist'
-        subprocess.run(['launchctl', 'unload', str(plist)], capture_output=True, timeout=HELPER_TIMEOUT)
+        helper(['launchctl', 'unload', str(plist)])
         with contextlib.suppress(FileNotFoundError):
             plist.unlink()
-        return
-    if os.name == 'nt':
-        subprocess.run(['schtasks', '/Delete', '/F', '/TN', 'BeaconFriend'], capture_output=True, timeout=HELPER_TIMEOUT)
-        return
-    unit_dir = Path.home() / '.config' / 'systemd' / 'user'
-    if (unit_dir / 'beacon-friend.timer').exists():
-        subprocess.run(['systemctl', '--user', 'disable', '--now', 'beacon-friend.timer'], capture_output=True,
-                       timeout=HELPER_TIMEOUT)
-        for f in ('beacon-friend.timer', 'beacon-friend.service'):
-            with contextlib.suppress(FileNotFoundError):
-                (unit_dir / f).unlink()
-    if shutil.which('crontab'):
-        old = subprocess.run(['crontab', '-l'], capture_output=True, text=True, timeout=HELPER_TIMEOUT).stdout
-        if 'beacon-friend' in old:
-            keep = [x for x in old.splitlines() if 'beacon-friend' not in x]
-            subprocess.run(['crontab', '-'], input='\n'.join(keep) + '\n', text=True, timeout=HELPER_TIMEOUT)
+    elif os.name == 'nt':
+        helper(['schtasks', '/Delete', '/F', '/TN', 'BeaconFriend'])
+    else:
+        unit_dir = Path.home() / '.config' / 'systemd' / 'user'
+        if (unit_dir / 'beacon-friend.timer').exists():
+            helper(['systemctl', '--user', 'disable', '--now', 'beacon-friend.timer'])
+            for f in ('beacon-friend.timer', 'beacon-friend.service'):
+                with contextlib.suppress(FileNotFoundError):
+                    (unit_dir / f).unlink()
+        if shutil.which('crontab'):
+            old = helper(['crontab', '-l'])
+            if 'beacon-friend' in old:
+                keep = [x for x in old.splitlines() if 'beacon-friend' not in x]
+                helper(['crontab', '-'], input='\n'.join(keep) + '\n')
+    if failed:
+        raise subprocess.SubprocessError('; '.join(failed))
 
 
 # ---- commands ---------------------------------------------------------------------------------
@@ -521,7 +532,7 @@ def uninstall() -> int:
         unschedule()
         left = ''
     except (OSError, subprocess.SubprocessError) as e:  # a hung or failed scheduler: still restore and forget the token
-        left = f' (the every-minute job could not be removed: {e}; it sends nothing without the config, remove it by hand)'
+        left = f' (the every-minute job may not be fully removed: {e}; it sends nothing without the config)'
     unwrap_statusline(config)
     if 'beacon-friend' not in json.dumps(load(SETTINGS).get('statusLine') or {}):  # restored: the backup is spent
         with contextlib.suppress(FileNotFoundError):
