@@ -57,6 +57,7 @@ OFFSETS = HOME / 'collect-state.json'  # the collector's own per-file offsets
 CLAUDE_LIMITS = HOME / 'claude-limits.json'  # written by the status line
 LABEL = 'com.beacon.friend'
 WRAP_TIMEOUT = 5
+HELPER_TIMEOUT = 30  # launchctl/schtasks/systemctl/crontab answer in seconds; a hung one must not freeze install
 REFRESH = 60   # status line refreshInterval, so an idle Claude Code still refreshes its limits
 JSON = Dict[str, Any]  # typing.Dict: macOS ships Python 3.9
 
@@ -429,14 +430,14 @@ def schedule() -> str:
   <key>StandardErrorPath</key><string>{escape(str(HOME / 'error.log'))}</string>
 </dict></plist>
 ''')
-        subprocess.run(['launchctl', 'unload', str(plist)], capture_output=True)
-        subprocess.run(['launchctl', 'load', '-w', str(plist)], check=True)
+        subprocess.run(['launchctl', 'unload', str(plist)], capture_output=True, timeout=HELPER_TIMEOUT)
+        subprocess.run(['launchctl', 'load', '-w', str(plist)], check=True, timeout=HELPER_TIMEOUT)
         return f'launchd agent {LABEL} (every minute)'
     if os.name == 'nt':
         pyw = Path(py).with_name('pythonw.exe')
         cmd = f'"{pyw if pyw.exists() else py}" "{me}" send'
         subprocess.run(['schtasks', '/Create', '/F', '/SC', 'MINUTE', '/MO', '1', '/TN', 'BeaconFriend', '/TR', cmd],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True, timeout=HELPER_TIMEOUT)
         # schtasks makes tasks that never start on battery: a laptop would read as away. Lift that (and cap
         # a run at 10 min); if PowerShell refuses, the task still runs whenever the laptop is plugged in.
         ps = ('$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries '
@@ -447,7 +448,8 @@ def schedule() -> str:
         except (OSError, subprocess.SubprocessError):
             on_battery = False
         return 'Windows scheduled task BeaconFriend (every minute' + (', on battery too)' if on_battery else ')')
-    if shutil.which('systemctl') and subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True).returncode == 0:
+    if shutil.which('systemctl') and subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True,
+                                                    timeout=HELPER_TIMEOUT).returncode == 0:
         unit_dir = Path.home() / '.config' / 'systemd' / 'user'
         unit_dir.mkdir(parents=True, exist_ok=True)
         sd_py, sd_me = py.replace('%', '%%'), me.replace('%', '%%')  # systemd expands %
@@ -456,37 +458,50 @@ def schedule() -> str:
         (unit_dir / 'beacon-friend.timer').write_text(
             '[Unit]\nDescription=Beacon friend report every minute\n\n[Timer]\nOnBootSec=1min\nOnUnitActiveSec=1min\n\n'
             '[Install]\nWantedBy=timers.target\n')
-        subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
-        subprocess.run(['systemctl', '--user', 'enable', '--now', 'beacon-friend.timer'], check=True)
+        subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True, timeout=HELPER_TIMEOUT)
+        subprocess.run(['systemctl', '--user', 'enable', '--now', 'beacon-friend.timer'], check=True,
+                       timeout=HELPER_TIMEOUT)
         return 'systemd user timer beacon-friend.timer (every minute; `loginctl enable-linger` keeps it after logout)'
     line = f'* * * * * "{py}" "{me}" send >/dev/null 2>&1  # beacon-friend'
-    old = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
+    old = subprocess.run(['crontab', '-l'], capture_output=True, text=True, timeout=HELPER_TIMEOUT).stdout
     keep = [x for x in old.splitlines() if 'beacon-friend' not in x]
-    subprocess.run(['crontab', '-'], input='\n'.join([*keep, line]) + '\n', text=True, check=True)
+    subprocess.run(['crontab', '-'], input='\n'.join([*keep, line]) + '\n', text=True, check=True, timeout=HELPER_TIMEOUT)
     return 'crontab line (every minute)'
 
 
 def unschedule() -> None:
+    """Remove every trace of the job; a helper that fails or hangs does not stop the steps after it.
+    Raises subprocess.SubprocessError at the end, naming what may be left, when one did."""
+    failed: List[str] = []
+
+    def helper(cmd: List[str], **kw: Any) -> str:
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=HELPER_TIMEOUT, **kw).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            failed.append(f'{" ".join(cmd[:2])}: {e}')
+            return ''
+
     if sys.platform == 'darwin':
         plist = Path.home() / 'Library' / 'LaunchAgents' / f'{LABEL}.plist'
-        subprocess.run(['launchctl', 'unload', str(plist)], capture_output=True)
+        helper(['launchctl', 'unload', str(plist)])
         with contextlib.suppress(FileNotFoundError):
             plist.unlink()
-        return
-    if os.name == 'nt':
-        subprocess.run(['schtasks', '/Delete', '/F', '/TN', 'BeaconFriend'], capture_output=True)
-        return
-    unit_dir = Path.home() / '.config' / 'systemd' / 'user'
-    if (unit_dir / 'beacon-friend.timer').exists():
-        subprocess.run(['systemctl', '--user', 'disable', '--now', 'beacon-friend.timer'], capture_output=True)
-        for f in ('beacon-friend.timer', 'beacon-friend.service'):
-            with contextlib.suppress(FileNotFoundError):
-                (unit_dir / f).unlink()
-    if shutil.which('crontab'):
-        old = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
-        if 'beacon-friend' in old:
-            keep = [x for x in old.splitlines() if 'beacon-friend' not in x]
-            subprocess.run(['crontab', '-'], input='\n'.join(keep) + '\n', text=True)
+    elif os.name == 'nt':
+        helper(['schtasks', '/Delete', '/F', '/TN', 'BeaconFriend'])
+    else:
+        unit_dir = Path.home() / '.config' / 'systemd' / 'user'
+        if (unit_dir / 'beacon-friend.timer').exists():
+            helper(['systemctl', '--user', 'disable', '--now', 'beacon-friend.timer'])
+            for f in ('beacon-friend.timer', 'beacon-friend.service'):
+                with contextlib.suppress(FileNotFoundError):
+                    (unit_dir / f).unlink()
+        if shutil.which('crontab'):
+            old = helper(['crontab', '-l'])
+            if 'beacon-friend' in old:
+                keep = [x for x in old.splitlines() if 'beacon-friend' not in x]
+                helper(['crontab', '-'], input='\n'.join(keep) + '\n')
+    if failed:
+        raise subprocess.SubprocessError('; '.join(failed))
 
 
 # ---- commands ---------------------------------------------------------------------------------
@@ -503,18 +518,29 @@ def install(url: str, token: str, no_schedule: bool) -> int:
     print('first report (reads today from every agent log; can take a minute):')
     code = send(verbose=True)
     if code == 0 and not no_schedule:
-        print('schedule:', schedule())
+        try:
+            print('schedule:', schedule())
+        except (OSError, subprocess.SubprocessError) as e:  # a scheduler that fails or hangs: say so, never freeze
+            print(f'schedule failed ({e}); run install again, or run `beacon-friend send` every minute yourself')
+            return 1
     return code
 
 
 def uninstall() -> int:
     config = load(CONFIG)
-    unschedule()
+    try:
+        unschedule()
+        left = ''
+    except (OSError, subprocess.SubprocessError) as e:  # a hung or failed scheduler: still restore and forget the token
+        left = f' (the every-minute job may not be fully removed: {e}; it sends nothing without the config)'
     unwrap_statusline(config)
     if 'beacon-friend' not in json.dumps(load(SETTINGS).get('statusLine') or {}):  # restored: the backup is spent
         with contextlib.suppress(FileNotFoundError):
             BACKUP.unlink()
     shutil.rmtree(HOME, ignore_errors=True)
+    if left:
+        print('uninstalled: status line restored, nothing more will be sent' + left)
+        return 1
     print('uninstalled: schedule removed, status line restored, nothing more will be sent')
     return 0
 

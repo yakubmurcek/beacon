@@ -221,6 +221,20 @@ def parkable(tasks, decided):
             and t['updated_at'] - t['created_at'] < DAY]
 
 
+HELPER_TIMEOUT = 60  # secrets and telegram-alarm answer in seconds; a hung one must not stall the night
+TASKS_TIMEOUT = 420  # `tasks` waits out a frozen hub for up to 5 min itself (client/tasks RETRY_BUDGET): never cut that
+
+
+def helper(cmd, **kw):
+    """A helper command with a time limit: hung, it reads as a failed one (exit 124), so the sweep goes on."""
+    limit = TASKS_TIMEOUT if cmd[0] == 'tasks' else HELPER_TIMEOUT
+    try:
+        return subprocess.run(cmd, timeout=limit, **kw)
+    except subprocess.TimeoutExpired:
+        print(f'{cmd[0]} {cmd[1] if len(cmd) > 1 else ""}: no answer in {limit}s', file=sys.stderr)
+        return subprocess.CompletedProcess(cmd, 124, '', f'timed out after {limit}s')
+
+
 def apply(decisions, park):
     stamp = f'auto-triage {datetime.date.today()}'
     n = 0
@@ -229,16 +243,16 @@ def apply(decisions, park):
         if v == 'open':
             continue
         why = d['evidence'] if v != 'duplicate' else f"duplicate of #{d.get('duplicate_of')}: {d['evidence']}"
-        r = subprocess.run(['tasks', 'done' if v == 'done' else 'drop', str(d['id']), '-m', f'{stamp}: {why}'[:900]],
-                           capture_output=True, text=True)
+        r = helper(['tasks', 'done' if v == 'done' else 'drop', str(d['id']), '-m', f'{stamp}: {why}'[:900]],
+                   capture_output=True, text=True)
         n += r.returncode == 0
         if r.returncode:
             print(f"#{d['id']}: {r.stderr.strip()}", file=sys.stderr)
     for t in park:
         tags = ','.join(t['tags'] + ['parked'])
-        subprocess.run(['tasks', 'set', str(t['id']), f'tags={tags}'], capture_output=True)
-        subprocess.run(['tasks', 'note', str(t['id']), f'{stamp}: parked, a ClickUp import nobody touched since'],
-                       capture_output=True)
+        helper(['tasks', 'set', str(t['id']), f'tags={tags}'], capture_output=True)
+        helper(['tasks', 'note', str(t['id']), f'{stamp}: parked, a ClickUp import nobody touched since'],
+               capture_output=True)
     return n
 
 
@@ -277,15 +291,15 @@ def main():
         if d['verdict'] != 'open':
             print(f"  #{d['id']} {d['verdict']}: {clip(d.get('title'), 70)} | {clip(d['evidence'], 140)}")
     if a.apply or a.apply_file:
-        token = os.environ.get('TASKS_TOKEN') or subprocess.run(['secrets', 'get', 'TASKS_TOKEN'],
-                                                                 capture_output=True, text=True).stdout.strip()
+        token = os.environ.get('TASKS_TOKEN') or helper(['secrets', 'get', 'TASKS_TOKEN'],
+                                                         capture_output=True, text=True).stdout.strip()
         os.environ['TASKS_TOKEN'] = token
         n = apply(decisions, park)
         print(f'closed {n}, parked {len(park)}')
         if a.days and n:  # one line to him per night that closed something, so a wrong close gets seen
-            subprocess.run(['telegram-alarm', '--from', '🧹 Tasks',
-                            f'{n} úkolů zavřeno jako hotové podle důkazů (poznámka auto-triage). Špatně? tasks todo ID.'],
-                           capture_output=True)
+            helper(['telegram-alarm', '--from', '🧹 Tasks',
+                    f'{n} úkolů zavřeno jako hotové podle důkazů (poznámka auto-triage). Špatně? tasks todo ID.'],
+                   capture_output=True)
     if FAILED and not decisions:
         sys.exit(f'tasks-sweep: every model call failed ({len(FAILED)}): is the Claude login alive?')
 
