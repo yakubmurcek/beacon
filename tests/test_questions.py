@@ -1253,6 +1253,37 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         self.assertEqual(q['question'], 'Monthly or yearly?')
         self.assertIn('yearly is 2 months free', q['context'])
 
+    def test_a_one_line_task_note_takes_the_reasons_noted_just_before(self):
+        body = '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'
+        _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': body}, self.AGENT)
+
+        def say(text, who):
+            self.call(f"/api/tasks/{t['id']}/comments", {'text': text, 'author': f'Claude Code {who}'}, self.AGENT)
+            return self.call('/api/questions?status=open')[1]['questions']
+
+        say('Old reasons from another run', 'aaaa1111')
+        say('- 💰 yearly is 2 months free', 'bbbb2222')
+        q = say('⏳ Needs you: Monthly or yearly?', 'bbbb2222')[0]
+        self.assertEqual(q['question'], 'Monthly or yearly?')
+        self.assertIn('yearly is 2 months free', q['context'])
+        self.assertNotIn('Old reasons', q['context'])
+        self.assertFalse(any(w.startswith('no context') for w in q['lint']), q['lint'])
+        say('More reasons', 'bbbb2222')
+        say('Someone else', 'cccc3333')  # another author's note just before is not this asker's reasons
+        q = say('⏳ Needs you: Still monthly?', 'bbbb2222')[0]
+        self.assertEqual((q['question'], q['context']), ('Still monthly?', f"Task #{t['id']}: Pick a plan"))
+        _, t2 = self.call('/api/tasks', {'title': 'Old run', 'body': body}, self.AGENT)
+        old = time.time() - 2 * 3600  # reasons older than an hour are another run's
+        self.server.Handler.tasks.comment(t2['id'], 'Two hours ago', 'Claude Code dddd4444', at=old)
+        ask = {'text': '⏳ Needs you: Stale?', 'author': 'Claude Code dddd4444'}
+        self.call(f"/api/tasks/{t2['id']}/comments", ask, self.AGENT)
+        q = next(x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == t2['id'])
+        self.assertEqual(q['context'], f"Task #{t2['id']}: Old run")
+        say('y' * 2000, 'eeee5555')
+        q = say('⏳ Needs you: Long?', 'eeee5555')[0]
+        self.assertLess(len(q['context']), 1600)
+        self.assertTrue(q['context'].endswith('…'))
+
     def test_only_he_flags_and_the_asking_task_hears_it(self):
         _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)
         _, q = self.call('/api/questions', {'question': 'Plan?', 'options': ['A', 'B'], 'context': '- x', 'task_id': t['id']}, self.AGENT)

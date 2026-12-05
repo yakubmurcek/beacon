@@ -268,14 +268,17 @@ class Outreach:
 
     # ------------------------------------------------------------ view
 
-    def view(self):
+    def leads_view(self):
+        """Projects and leads only, from the cache: what the spoken brief reads. The agents, decisions and feeds
+        that view() adds ask the machines and session views, which took 4-6 s and made the brief drop its lines."""
         with self.lock:
             sig = self.signature()
-            if self.cache[0] == sig:
-                view = self.cache[1]
-            else:
-                view = self.build()
-                self.cache = (sig, view)
+            if self.cache[0] != sig:
+                self.cache = (sig, self.build())
+            return self.cache[1]
+
+    def view(self):
+        view = self.leads_view()
         agents = self.agents()
         leads = [dict(x, agent=agents[_mark(x)]) if _mark(x) in agents else x for x in view['leads']] if agents else view['leads']
         return dict(view, leads=leads, waiting=self.waiting({p['id'] for p in view['projects'] if p['leads']}, view['single']), feeds=self.feeds())

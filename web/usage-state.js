@@ -5,7 +5,7 @@ import { renderFilters, renderHeader, renderLive } from './usage-header.js';
 import { render } from './usage-render.js';
 import { renderSessions } from './usage-tables.js';
 import { hideTip } from './usage-timeline.js';
-import { addDays, assignColors, prefs, setTZ } from './usage-util.js';
+import { addDays, assignColors, prefs } from './usage-util.js';
 
 const VIEWS = ['day', '7', '30', '365'];
 export const FILTER_KEYS = ['agent', 'machine', 'project'];
@@ -82,7 +82,6 @@ export async function load({ push = false, quiet = false, follow = false, top = 
     if (days === 1 && data.date) state.date = data.date;
     if (days === 1 && !q && data.date === meta.today) snap.set('usage', { meta, data });
     state.meta = meta;
-    setTZ(meta.tz);
     state.data = data;
     writeHash(push);
     $('error').hidden = true;

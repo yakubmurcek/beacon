@@ -46,6 +46,40 @@ class BaselineDirection(unittest.TestCase):
         self.assertFalse(self.raised({'lint': {'C901': 10}}, before={'C901': 10}))
 
 
+class LintRatchet(unittest.TestCase):
+    def run_main(self, found, baseline, *argv):
+        tmp = Path(tempfile.mkdtemp()) / 'quality-baseline.json'
+        tmp.write_text(json.dumps({'lint': baseline, 'at_least': {}, 'at_most': {}}))
+        counted = {rule: ratchet.Counter({'hub/a.py': n}) for rule, n in found.items()}
+        with mock.patch.object(ratchet, 'BASELINE', tmp), mock.patch.object(ratchet, 'ruff_findings', return_value=counted), \
+                mock.patch.object(ratchet, 'biome_findings', return_value={}), \
+                mock.patch.object(ratchet, 'changed_files', return_value=set()), \
+                mock.patch.object(sys, 'argv', ['ratchet.py', *argv]), mock.patch('builtins.print') as shown:
+            code = ratchet.main()
+        said = ' '.join(str(call.args[0]) for call in shown.call_args_list)
+        return code, json.loads(tmp.read_text())['lint'], said
+
+    def test_a_count_at_its_baseline_passes_and_one_above_fails(self):
+        self.assertEqual(self.run_main({'C901': 10}, {'C901': 10})[0], 0)
+        code, _, said = self.run_main({'C901': 11}, {'C901': 10})
+        self.assertEqual(code, 1)
+        self.assertIn('adds lint findings', said)
+
+    def test_a_baseline_behind_the_count_fails_until_updated(self):
+        # Two findings of slack let the 'too complex function' canary slip under C901.
+        code, held, said = self.run_main({'C901': 8, 'B015': 1}, {'C901': 10, 'B015': 1})
+        self.assertEqual((code, held), (1, {'C901': 10, 'B015': 1}))
+        self.assertIn('C901 10 → 8', said)
+        self.assertNotIn('B015', said)
+        self.assertEqual(self.run_main({'C901': 8, 'B015': 1}, {'C901': 10, 'B015': 1}, '--update')[:2],
+                         (0, {'B015': 1, 'C901': 8}))
+
+    def test_a_new_finding_wins_over_behind(self):
+        code, _, said = self.run_main({'C901': 8, 'B015': 2}, {'C901': 10, 'B015': 1})
+        self.assertEqual(code, 1)
+        self.assertIn('adds lint findings', said)
+
+
 class ScoreJudge(unittest.TestCase):
     def judge(self, now, section, held, update=False):
         tmp = Path(tempfile.mkdtemp()) / 'quality-baseline.json'
@@ -73,7 +107,47 @@ class ScoreJudge(unittest.TestCase):
                              {'coverage collector %': 52.7})
 
     def test_without_update_the_file_is_left_alone(self):
-        self.assertEqual(self.judge({'pyright hub': 3}, 'at_most', {'pyright hub': 5}), (0, {'pyright hub': 5}))
+        self.assertEqual(self.judge({'pyright hub': 3}, 'at_most', {'pyright hub': 5})[1], {'pyright hub': 5})
+        self.assertEqual(self.judge({'pyright hub': 5}, 'at_most', {'pyright hub': 5}), (0, {'pyright hub': 5}))
+
+    def test_a_type_baseline_behind_the_count_fails_until_updated(self):
+        # One error of slack is one new error nobody sees (the 'type error' canary stayed green that way).
+        self.assertEqual(self.judge({'pyright hub': 4}, 'at_most', {'pyright hub': 5})[0], 1)
+        self.assertEqual(self.judge({'pyright hub': 4}, 'at_most', {'pyright hub': 5}, update=True), (0, {'pyright hub': 4}))
+
+    def test_a_coverage_floor_may_lag_by_the_slack_and_no_more(self):
+        held = {'coverage hub %': 70.0}
+        self.assertEqual(self.judge({'coverage hub %': 70.0 + scores.COVERAGE_SLACK}, 'at_least', held)[0], 0)
+        self.assertEqual(self.judge({'coverage hub %': 70.1 + scores.COVERAGE_SLACK}, 'at_least', held)[0], 1)
+        self.assertEqual(self.judge({'coverage hub %': 75.0}, 'at_least', held, update=True), (0, {'coverage hub %': 75.0}))
+
+    def test_the_behind_message_gives_the_command_for_its_section(self):
+        for section, key, now, what in (('at_least', 'coverage hub %', 75.0, 'coverage'), ('at_most', 'pyright hub', 3, 'types')):
+            tmp = Path(tempfile.mkdtemp()) / 'quality-baseline.json'
+            tmp.write_text(json.dumps({'lint': {}, section: {key: 70.0 if section == 'at_least' else 5}}))
+            with mock.patch.object(scores, 'BASELINE', tmp), mock.patch('builtins.print') as shown:
+                self.assertEqual(scores.judge({key: now}, section, False), 1)
+            said = ' '.join(str(call.args[0]) for call in shown.call_args_list)
+            self.assertIn(f'python scripts/scores.py {what} --update', said)
+
+    def test_a_machine_dependent_floor_is_never_behind(self):
+        # The runner's tools move it, and off CI `--update` would not write it: "behind" would have no way out.
+        held = {'coverage collector %': 50.0}
+        for ci in ('', 'true'):
+            with self.subTest(ci=ci), mock.patch.dict(os.environ, {'GITHUB_ACTIONS': ci}):
+                self.assertEqual(self.judge({'coverage collector %': 54.1}, 'at_least', held), (0, held))
+                self.assertEqual(self.judge({'coverage collector %': 49.9}, 'at_least', held)[0], 1)
+
+    def test_worse_wins_over_behind(self):
+        # The canaries expect the "adds type errors" text even while another area's baseline is behind.
+        tmp = Path(tempfile.mkdtemp()) / 'quality-baseline.json'
+        tmp.write_text(json.dumps({'lint': {}, 'at_most': {'pyright hub': 5, 'pyright client': 9}}))
+        with mock.patch.object(scores, 'BASELINE', tmp), mock.patch('builtins.print') as shown:
+            code = scores.judge({'pyright hub': 6, 'pyright client': 1}, 'at_most', False)
+        said = ' '.join(str(call.args[0]) for call in shown.call_args_list)
+        self.assertEqual(code, 1)
+        self.assertIn('adds type errors', said)
+        self.assertNotIn('baseline is behind', said)
 
 
 class Areas(unittest.TestCase):

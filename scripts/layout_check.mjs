@@ -11,12 +11,32 @@
 //     "nullnull" where two empty strips were appended, found by the AI UI reviewer, 2026-11-24)
 //   - a progress bar that disagrees with the "3 of 9" counter beside it (the Decisions bar sat at 57% on
 //     "1 of 9": it counted answered cards while the counter said where he was, 2026-11-24)
-// Usage: node scripts/layout_check.mjs <hub url> [--shots DIR]
-import { mkdirSync, readFileSync } from 'node:fs';
+// and what the AI UI reviewer (scripts/ui_review.py) kept finding by eye, each now a rule (task 2000, 2026-11-29):
+//   - a header button pushed onto a second row (the CZ / EN button at 1280 px on the System pages)
+//   - a control that stays under another pinned layer wherever he scrolls (the feedback button on Decisions' Next)
+//   - a broken sentence: "never ago", a doubled word ("před před"), a line that starts with "of" (its amount missing)
+//   - a placeholder longer than its field, text cut with no "…", a drawn label running out of its picture
+//   - text drawn smaller than 9 px
+//   - a table that shows its header and nothing else: no rows, no word that it is empty
+//   - a button with no name: no text, no label for a screen reader
+//   - in Czech, one of the hub's own English lines left as written (no entry in web/i18n-cs.js)
+//   - count chips that do not add up to the list they split (Outreach: a lead in a state with no chip)
+// and what the /machines polish pass found (2026-12-01):
+//   - a picture that leaves most of its height empty (the Machines map: three dots on a line in a 460 px card)
+//   - on a phone, a button smaller than a finger with nothing around it that takes the tap either (the LIVE dot was
+//     22 px, Sign in 27 px high); checked on the pages in TAPS, a list that only grows
+// Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
 
-const [, , HUB = 'http://127.0.0.1:4829', flag, SHOTS] = process.argv;
+const [, , HUB = 'http://127.0.0.1:4829', ...flags] = process.argv;
+const arg = (name) => { const i = flags.indexOf(name); return i < 0 ? null : flags[i + 1]; };
+const SHOTS = arg('--shots') || process.env.LAYOUT_SHOTS || null;  // layout_check.py passes its own in the env
+const STATE = arg('--state');
+const ONLY = (arg('--pages') || process.env.LAYOUT_PAGES)?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
 const COUNT = '188';  // a three-digit count: the widest the badge gets
+const TAPS = ['/machines'];  // pages whose every button takes a finger's tap on a phone (add a page once it passes)
+const FINGER = 40;  // px: a tap area at least this wide and high (Apple asks 44, the visible part may be smaller)
 // the classes the shell adds at run time (the badge's pulse after a new decision): forced on, as they happen live
 const LIVE = [...readFileSync(new URL('../web/hub.js', import.meta.url), 'utf8')
   .matchAll(/badge\.classList\.add\(\s*['"]([\w-]+)['"]/g)].map((m) => m[1]);
@@ -76,6 +96,404 @@ function measure([count, live]) {
   return { header, pills, bars, leaks, overflow: document.documentElement.scrollWidth - innerWidth };
 }
 
+// Runs in the page: what the AI reviewer used to find by eye. Each list holds one line per problem.
+function inspect([finger]) {
+  const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [], foreign: [],
+    empty: [], taps: [] };
+  const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  const said = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  const cls = (el) => (el.getAttribute('class') || '').trim().split(/\s+/)[0];
+  const name = (el) => `${el.localName}${el.id ? '#' + el.id : cls(el) ? '.' + cls(el) : ''}${said(el) ? ` "${said(el)}"` : ''}`;
+  const pinned = (el) => {
+    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+      if (['fixed', 'sticky'].includes(getComputedStyle(e).position)) return e;
+    }
+    return null;
+  };
+
+  // the header's round buttons (feedback, theme, CZ / EN) sit on the logo's line, or beside the page's own tools
+  // when those wrap; never on a row of their own
+  if (innerWidth > 900) {
+    const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+    const mates = [...document.querySelectorAll('.top .top-row > :is(.brand, .apps, .sys, .tabs, .tools)')].filter(shown).map(mid);
+    for (const el of document.querySelectorAll('.top .top-row > button')) {
+      if (shown(el) && !mates.some((y) => Math.abs(y - mid(el)) < 14)) out.rows.push(name(el));
+    }
+  }
+
+  // a control under another pinned layer: three points across its middle, two of them on something else
+  const CONTROLS = 'button, a[href], input, select, textarea, [role=button]';
+  const under = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return null;
+    const over = [0.25, 0.5, 0.75].map((f) => document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2))
+      .filter((top) => top && !el.contains(top) && !top.contains(el) && pinned(top) && pinned(top) !== pinned(el));
+    return over.length > 1 ? over[0] : null;
+  };
+  const stuck = (when, pick, layer = () => true) => {
+    for (const el of document.querySelectorAll(CONTROLS)) {
+      if (!shown(el) || !pick(el)) continue;
+      const top = under(el);
+      if (top && layer(pinned(top))) out.covered.push(`${name(el)} sits under ${name(pinned(top))} ${when}`);
+    }
+  };
+  stuck('wherever the page is scrolled', (el) => pinned(el) && getComputedStyle(pinned(el)).position === 'fixed');
+  const y = scrollY;
+  scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+  // (a layer pinned to the top lets go of what is under it as soon as he scrolls back up)
+  stuck('at the end of the page', (el) => !pinned(el), (top) => top.getBoundingClientRect().top > innerHeight / 2);
+  scrollTo({ top: y, behavior: 'instant' });
+
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const node = texts.currentNode;
+    const el = node.parentElement;
+    const t = node.nodeValue.trim().replace(/\s+/g, ' ');
+    if (!t || !el || el.closest('script, style, noscript, template, title, desc') || !shown(el)) continue;
+    const where = `${el.localName}${cls(el) ? '.' + cls(el) : ''}`;
+    // broken sentences
+    const twice = t.match(/(?<![\p{L}\d])(\p{L}{3,}) \1(?![\p{L}\d])/u);
+    if (/\bnever ago\b/i.test(t)) out.words.push(`"${t.slice(0, 60)}" in ${where}: no time to count from`);
+    if (twice) out.twice.push([t, `"${t.slice(0, 60)}" in ${where}: "${twice[1]}" twice`]);
+    if (/^(of|z|ze) \S/.test(t)) {
+      // "of 9 costs" as a line's first words, and no number in the line before it: the amount it is "of" is missing
+      let first = true;
+      let block = node;
+      for (; first && block.parentElement; block = block.parentElement) {
+        for (let p = block.previousSibling; p && first; p = p.previousSibling) if (p.textContent.trim()) first = false;
+        if (!/^inline/.test(getComputedStyle(block.parentElement).display)) break;
+      }
+      // the amount: the nearest thing with words before the line, in its own box or up to three boxes out
+      let before = null;
+      for (let box = block.parentElement, up = 0; box && !before && up < 3; box = box.parentElement, up++) {
+        for (let p = box.previousElementSibling; p && !before; p = p.previousElementSibling) if (shown(p) && p.textContent.trim()) before = p;
+      }
+      if (first && !/\d/.test(before?.textContent || '')) {
+        out.words.push(`"${t.slice(0, 60)}" in ${where}: starts with "${t.split(' ')[0]}", the amount before it is missing`);
+      }
+    }
+    // text cut by a box that hides what does not fit (its own or one around it), with no "…" and no way to scroll to it
+    const cs = getComputedStyle(el);
+    const ink = document.createRange();
+    ink.selectNodeContents(node);
+    const tr = ink.getBoundingClientRect();
+    for (let box = el; tr.width && box && box !== document.documentElement; box = box.parentElement) {
+      const b = getComputedStyle(box);
+      if (b.overflowX === 'visible') continue;
+      const r = box.getBoundingClientRect();
+      const cut = Math.max(tr.right - (r.right - Number.parseFloat(b.borderRightWidth)), r.left + Number.parseFloat(b.borderLeftWidth) - tr.left);
+      // partly in, partly out: a part parked wholly outside (a closed drawer) is not cut text
+      if (['hidden', 'clip'].includes(b.overflowX) && b.textOverflow !== 'ellipsis' && r.width > 2 && cut > 1.5
+        && tr.left < r.right && tr.right > r.left) {
+        out.clipped.push(`"${t.slice(0, 40)}" in ${where}: ${Math.round(cut)}px of it is cut off by ${name(box).slice(0, 40)}, with no "…"`);
+      }
+      break;
+    }
+    // a drawn label that runs out of its picture
+    const svg = el.ownerSVGElement;
+    let scale = 1;
+    if (svg) {
+      const r = el.getBoundingClientRect(), box = svg.getBoundingClientRect();
+      const frame = getComputedStyle(svg).overflow === 'visible' ? { left: 0, right: innerWidth } : box;
+      if (r.right > frame.right + 1 || r.left < frame.left - 1) {
+        out.clipped.push(`"${t.slice(0, 40)}" in ${where} runs ${Math.round(Math.max(r.right - frame.right, frame.left - r.left))}px out of its picture`);
+      }
+      scale = el.getScreenCTM()?.a || 1;
+    }
+    const px = Number.parseFloat(cs.fontSize) * scale;
+    // (one letter is a mark, like the tier's initial in the rank badge, not text to read)
+    if (px >= 1 && px < 9 && /[\p{L}\d]{2}/u.test(t)) out.tiny.push(`"${t.slice(0, 40)}" in ${where} is drawn at ${px.toFixed(1)}px`);
+    // Czech: a line the word list has no entry for (the script keeps only the hub's own lines, see ownLines)
+    if (window.hubT?.has && /[A-Za-z]{3}/.test(t) && t.length <= 600 && !el.closest('code, pre, textarea, [contenteditable], [translate="no"]')
+      && !window.hubT.has(t)) {
+      // a run of parts is judged part by part: one Czech part must not hide an English one beside it
+      for (const part of t.includes(' · ') ? t.split(' · ') : [t]) if (!window.hubT.has(part)) out.foreign.push([part, where]);
+    }
+  }
+  for (const el of document.querySelectorAll('[placeholder], [title], [aria-label]')) {
+    if (!shown(el) || !window.hubT?.has) continue;
+    for (const a of ['placeholder', 'title', 'aria-label']) {
+      const v = (el.getAttribute(a) || '').trim().replace(/\s+/g, ' ');
+      if (/[A-Za-z]{3}/.test(v) && !window.hubT.has(v)) out.foreign.push([v, `${el.localName}[${a}]`]);
+    }
+  }
+
+  // a placeholder longer than its field
+  const pen = document.createElement('canvas').getContext('2d');
+  for (const el of document.querySelectorAll('input[placeholder], textarea[placeholder]')) {
+    if (!shown(el) || el.value || el.localName === 'textarea') continue;
+    const cs = getComputedStyle(el);
+    pen.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const need = pen.measureText(el.placeholder).width;
+    const room = el.clientWidth - Number.parseFloat(cs.paddingLeft) - Number.parseFloat(cs.paddingRight);
+    if (need > room + 1) out.placeholders.push(`"${el.placeholder}" needs ${Math.round(need)}px, the field has ${Math.round(room)}px`);
+  }
+
+  // a table with a header and nothing under it, not even a word that it is empty
+  for (const table of document.querySelectorAll('table')) {
+    if (!shown(table) || !table.querySelector('th')) continue;
+    const rows = [...table.querySelectorAll('tr')].filter((tr) => tr.querySelector('td') && shown(tr));
+    if (!rows.length) out.tables.push(`${name(table.closest('section, .card, .panel') || table)}`.slice(0, 80));
+  }
+
+  // count chips that split a list (data-total says how long it is) add up to it
+  for (const box of document.querySelectorAll('[data-total]')) {
+    if (!shown(box)) continue;
+    const sum = [...box.querySelectorAll('b')].reduce((a, b) => a + (Number(b.textContent.replace(/\s/g, '')) || 0), 0);
+    if (sum !== Number(box.dataset.total)) out.sums.push(`${name(box).slice(0, 60)}: the chips add up to ${sum}, the list has ${box.dataset.total}`);
+  }
+
+  // a button nobody can name
+  for (const el of document.querySelectorAll('button, a[href], [role=button]')) {
+    if (!shown(el) || said(el) || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.title) continue;
+    if (el.querySelector('img[alt]:not([alt=""]), svg title')) continue;
+    out.unnamed.push(name(el));
+  }
+
+  // a picture that leaves most of its height empty: its labels span under 40 % of it (a chart's axis labels span it all)
+  for (const svg of document.querySelectorAll('svg')) {
+    const box = svg.getBoundingClientRect();
+    if (!shown(svg) || box.height < 160) continue;
+    const ys = [...svg.querySelectorAll('text')].filter(shown).map((t) => t.getBoundingClientRect()).filter((r) => r.height);
+    if (ys.length < 2) continue;
+    const span = Math.max(...ys.map((r) => r.bottom)) - Math.min(...ys.map((r) => r.top));
+    if (span < box.height * 0.4) {
+      out.empty.push(`${name(svg.closest('section, .panel, .card') || svg).slice(0, 50)}: its picture is ${Math.round(box.height)}px high, what it draws ${Math.round(span)}px`);
+    }
+  }
+
+  // on a phone: every button in the page's own part takes a finger's tap, on itself or an invisible area around it
+  // (a point on a pinned layer over it is the "covered" rule's, not this one's)
+  if (finger) {
+    const y0 = scrollY;
+    for (const el of document.querySelectorAll('main button, main [role=button]')) {
+      const r = el.getBoundingClientRect();
+      if (!shown(el) || (r.width >= finger && r.height >= finger)) continue;
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const b = el.getBoundingClientRect();
+      const [cx, cy, d] = [b.left + b.width / 2, b.top + b.height / 2, finger / 2 - 1];
+      const missed = [[cx - d, cy], [cx + d, cy], [cx, cy - d], [cx, cy + d]].filter(([x, y]) => {
+        const top = document.elementFromPoint(x, y);
+        return !top || !(el === top || el.contains(top) || (pinned(top) && pinned(top) !== pinned(el)));
+      });
+      if (missed.length) out.taps.push(`${name(el)} takes taps on ${Math.round(r.width)}x${Math.round(r.height)}px, a finger needs ${finger}x${finger}`);
+    }
+    scrollTo({ top: y0, behavior: 'instant' });
+  }
+  return out;
+}
+
+// Every string in a script, read the way the language does: comments skipped, and a quote or backtick inside a
+// regex (/[`*_#>]/) or a comment (// the agent's) not taken for a string's start.
+function jsStrings(src) {
+  const found = [];
+  let last = '';  // the last character of code: a "/" after one of these starts a regex, not a division
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') {
+      const eol = src.indexOf('\n', i);
+      if (eol < 0) break;
+      i = eol + 1;
+    } else if (c === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      if (close < 0) break;
+      i = close + 2;
+    } else if (c === '/' && (!last || '(,=:[!&|?{};+-*<>~^%'.includes(last) || /\b(return|typeof|case)\s*$/.test(src.slice(Math.max(0, i - 8), i)))) {
+      i = regexEnd(src, i + 1) + 1;
+      last = '/';
+    } else if (c === "'" || c === '"' || c === '`') {
+      const close = stringEnd(src, i + 1, c);
+      found.push(src.slice(i + 1, close));
+      i = close + 1;
+      last = c;
+    } else {
+      if (c.trim()) last = c;
+      i++;
+    }
+  }
+  return found;
+}
+
+// Where a regex literal that starts at `from` ends (its closing "/", or the end of the line).
+function regexEnd(src, from) {
+  let k = from;
+  let set = false;
+  while (k < src.length && (set || src[k] !== '/') && src[k] !== '\n') {
+    if (src[k] === '\\') k += 2;
+    else {
+      if (src[k] === '[') set = true;
+      else if (src[k] === ']') set = false;
+      k++;
+    }
+  }
+  return k;
+}
+
+// Where a string that opened with `quote` just before `from` ends; a template's ${...} runs to its closing brace.
+function stringEnd(src, from, quote) {
+  const template = quote === '`';
+  const stops = template ? quote : quote + '\n';  // only a template string runs over line ends
+  let k = from;
+  while (k < src.length && !stops.includes(src[k])) {
+    if (src[k] === '\\') k += 2;
+    else if (template && src[k] === '$' && src[k + 1] === '{') k = braceEnd(src, k + 1) + 1;
+    else k++;
+  }
+  return k;
+}
+
+// The index of the "}" that closes the "{" at `open`.
+function braceEnd(src, open) {
+  let depth = 0;
+  for (let k = open; k < src.length; k++) {
+    if (src[k] === '{') depth++;
+    else if (src[k] === '}' && --depth === 0) return k;
+  }
+  return src.length;
+}
+
+// A page's markup without its <script> and <style> blocks (their code is not text a reader sees).
+function withoutCode(html) {
+  const lower = html.toLowerCase();
+  let out = '';
+  let k = 0;
+  for (;;) {
+    const s = lower.indexOf('<script', k), t = lower.indexOf('<style', k);
+    const open = s < 0 ? t : t < 0 ? s : Math.min(s, t);
+    if (open < 0) return out + html.slice(k);
+    out += html.slice(k, open);
+    const close = lower.indexOf(open === s ? '</script' : '</style', open);
+    if (close < 0) return out;
+    const end = lower.indexOf('>', close);
+    k = end < 0 ? html.length : end + 1;
+  }
+}
+
+// Python source without docstrings and comments: what is left holds the strings the hub answers with.
+function pythonCode(src) {
+  let out = '';
+  let k = 0;
+  for (;;) {
+    const a = src.indexOf('"""', k), b = src.indexOf("'''", k);
+    const open = a < 0 ? b : b < 0 ? a : Math.min(a, b);
+    if (open < 0) { out += src.slice(k); break; }
+    out += src.slice(k, open);
+    const close = src.indexOf(src.slice(open, open + 3), open + 3);  // the same three quotes close it
+    if (close < 0) break;
+    k = close + 3;
+  }
+  return out.split('\n').filter((line) => !line.trimStart().startsWith('#'))
+    .map((line) => { const at = line.search(/\s# /); return at < 0 ? line : line.slice(0, at); }).join('\n');
+}
+
+// An f-string's text around its {...} holes.
+function fHoles(text) {
+  const parts = [];
+  let k = 0;
+  for (;;) {
+    const open = text.indexOf('{', k);
+    const close = open < 0 ? -1 : text.indexOf('}', open);
+    if (close < 0) { parts.push(text.slice(k)); return parts; }
+    parts.push(text.slice(k, open));
+    k = close + 1;
+  }
+}
+
+// A Python file's one-line string literals, each with whether it is an f-string ({...} in it is then a hole).
+function pyStrings(code) {
+  const found = [];
+  let i = 0;
+  while (i < code.length) {
+    const c = code[i];
+    if (c === "'" || c === '"') {
+      const close = stringEnd(code, i + 1, c);
+      found.push([code.slice(i + 1, close), code[i - 1] === 'f' && !/\w/.test(code[i - 2] || '')]);
+      i = close + 1;
+    } else i++;
+  }
+  return found;
+}
+
+// The JSON inside a body that may be wrapped (a config.js assigns it): from its first bracket to its last.
+function jsonPart(body) {
+  const from = body.search(/[[{]/);
+  const to = Math.max(body.lastIndexOf(']'), body.lastIndexOf('}'));
+  return from < 0 || to < from ? body : body.slice(from, to + 1);
+}
+
+// Every Czech line web/i18n-cs.js holds: the right-hand side of each exact entry, read as strings (never run).
+function czechLines() {
+  const src = readFileSync(new URL('../web/i18n-cs.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('\n  exact: {'), src.indexOf('\n  patterns: {'));  // the header comment names both too
+  const words = jsStrings(body).map((w) => w.replace(/\\(['"`\\])/g, '$1'));
+  return new Set(words.filter((_, k) => k % 2 === 1));
+}
+
+// The hub's own English lines: every string the pages' and the hub's sources hold, to tell them from what agents wrote
+// (a task title stays as written). A template's ${...} or {...} matches anything, but then three whole words must be
+// fixed around it.
+function ownLines() {
+  const exact = new Set();
+  const loose = [];
+  const add = (raw, hole = /\$\{[^}]*\}/) => {
+    const text = raw.replace(/\\(['"`])/g, '$1').replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!/[A-Za-z]{3}/.test(text) || text.length > 300) return;
+    const parts = typeof hole === 'function' ? hole(text) : text.split(new RegExp(hole, 'g'));
+    if (parts.length === 1) { exact.add(text); return; }
+    if ((parts.join(' ').match(/[A-Za-z]{2,}/g) || []).length < 3) return;  // "{x} so far" would match what agents write
+    loose.push(new RegExp('^' + parts.map((part) => part.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')).join('.+?') + '$'));
+  };
+  const web = new URL('../web/', import.meta.url);
+  for (const file of readdirSync(web)) {
+    if (file === 'i18n-cs.js' || !/\.(js|html)$/.test(file)) continue;
+    const src = readFileSync(new URL(file, web), 'utf8');
+    if (file.endsWith('.html')) {
+      for (const m of withoutCode(src).matchAll(/>([^<>]+)<|(?:placeholder|title|aria-label)="([^"]+)"/g)) add(m[1] || m[2]);
+      continue;
+    }
+    for (const lit of jsStrings(src)) {
+      add(lit);
+      // a string of markup (`<p class="note">No runs this week.</p>`): the words between its tags are lines too
+      if (lit.includes('<')) for (const t of lit.matchAll(/>([^<>]+)</g)) add(t[1]);
+    }
+  }
+  // what the hub itself answers in words ("not read", "the power meter is not answering")
+  const hub = new URL('../hub/', import.meta.url);
+  for (const file of readdirSync(hub).filter((f) => f.endsWith('.py'))) {
+    const code = pythonCode(readFileSync(new URL(file, hub), 'utf8'));
+    for (const [text, formatted] of pyStrings(code)) add(text, formatted ? fHoles : (t) => [t]);
+  }
+  // a line that is itself one of the Czech words (the voice desk speaks Czech from hub/) is a translation, not English
+  const czech = czechLines();
+  return (text) => !czech.has(text) && (exact.has(text) || loose.some((re) => re.test(text)));
+}
+
+// Also the hub's own: plain English nobody stored. A line put together in the page ("3 this week") matches no one
+// string in the sources, so: several ASCII words, one of them an everyday English one, and not part of anything the
+// hub's API sent (what agents wrote: task titles, questions, session names).
+// (no "to", "on", "no", "by", "a", "do": Czech has them too)
+const EVERYDAY = /\b(the|this|that|is|are|was|not|yet|of|in|for|with|from|ago|last|next|never|every|all|and|or|has|have|when|week|day|days|read|sent|before|since|until)\b/i;
+function madeUpHere(text, data) {
+  return /^[\x20-\x7E…·–—’“”]+$/.test(text) && text.split(' ').length > 1 && EVERYDAY.test(text) && !fromData(text, data);
+}
+// Part of something the hub's API sent, or holding it: what agents wrote. What the hub sent in its own words
+// ("never read") is not an agent's text and stays a suspect.
+const ownMemo = new Map();
+function fromData(line, data) {
+  const text = line.endsWith('…') ? line.slice(0, -1) : line;  // a label the page shortened ("ondejs-macbo…") is still the API's
+  for (const s of data) {
+    if (!(s.length >= text.length ? s.includes(text) : s.length >= 8 && text.includes(s))) continue;
+    if (!ownMemo.has(s)) ownMemo.set(s, own(s));
+    if (!ownMemo.get(s)) return true;
+  }
+  return false;
+}
+function strings(value, into) {
+  if (typeof value === 'string') { if (value.trim().length > 2) into.add(value.trim().replace(/\s+/g, ' ')); }
+  else if (value && typeof value === 'object') for (const v of Object.values(value)) strings(v, into);
+}
+
 async function systemFonts(page) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
@@ -101,19 +519,41 @@ async function systemFonts(page) {
   return found;
 }
 
+const SAYS = {
+  rows: 'the header breaks onto a second row',
+  covered: 'a control is covered',
+  words: 'a broken sentence',
+  placeholders: 'a placeholder is longer than its field',
+  clipped: 'text is cut off',
+  tiny: 'text too small to read',
+  tables: 'a table shows only its header',
+  unnamed: 'a button has no name',
+  sums: 'count chips do not add up',
+  foreign: 'English left in the Czech look (add its line to web/i18n-cs.js)',
+  empty: 'a picture leaves most of its height empty (fit it to what it draws)',
+  taps: 'a button is too small to tap on a phone (give it a bigger tap area)',
+};
+const own = ownLines();
 if (!LIVE.length) throw new Error('no run-time badge class found in web/hub.js: update LIVE in this script');
 const browser = await launch();
 const problems = [];
-if (flag === '--shots') mkdirSync(SHOTS, { recursive: true });
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 for (const view of VIEWS) {
   for (const mode of MODES) {
-    const ctx = await context(browser, view, mode, { 'hub.decisionsOpen': COUNT });
+    // the test hub's token stands in for the owner's tailnet login: pages show what he sees, not "not allowed"
+    const auth = process.env.TASKS_TOKEN ? { extraHTTPHeaders: { Authorization: `Bearer ${process.env.TASKS_TOKEN}` } } : {};
+    const ctx = await context(browser, view, mode, { 'hub.decisionsOpen': COUNT }, auth);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    const data = new Set();  // every string the hub's API sent this look's pages
+    const bodies = [];  // read before the text is judged: a body still on its way would make its words look like the hub's
+    page.on('response', (r) => {
+      if (/\/api\/|\/config\.js/.test(r.url())) bodies.push(r.text().then((body) => { try { strings(JSON.parse(jsonPart(body)), data); } catch { /* not JSON */ } }, () => {}));
+    });
     const seen = [];
-    for (const path of PAGES) {
-      const label = `${path} (${view.name}, ${mode.theme}, ${mode.lang})`;
+    for (const path of ONLY) {
+      const label = `${path} (${STATE ? STATE + ' data, ' : ''}${view.name}, ${mode.theme}, ${mode.lang})`;
       let m;
       for (let tries = 1; !m; tries++) {  // the page may reload itself mid-measure (an app update after a deploy)
         try { await open(page, HUB + path); m = await page.evaluate(measure, [COUNT, LIVE]); } catch (e) {
@@ -126,6 +566,15 @@ for (const view of VIEWS) {
       for (const l of m.leaks) problems.push(`${label}: a missing value is shown as a word: ${l}`);
       for (const b of m.bars) problems.push(`${label}: a progress bar disagrees with its counter: ${b}`);
       if (m.overflow > 1) problems.push(`${label}: the page is ${m.overflow}px wider than the screen`);
+      const seenBy = await page.evaluate(inspect, [view.name === 'phone' && TAPS.includes(path) ? FINGER : 0]);
+      await Promise.race([Promise.all(bodies), page.waitForTimeout(5000)]);  // a body that never ends (a stream) cannot stall the run
+      for (const [k, list] of Object.entries(seenBy)) {
+        for (const x of list) {
+          if (k === 'twice') { if (!fromData(x[0], data)) problems.push(`${label}: ${SAYS.words}: ${x[1]}`); }  // "bye bye" in a task title is his
+          else if (k !== 'foreign') problems.push(`${label}: ${SAYS[k]}: ${x}`);
+          else if (own(x[0]) || madeUpHere(x[0], data)) problems.push(`${label}: ${SAYS[k]}: "${x[0].slice(0, 70)}" in ${x[1]}`);
+        }
+      }
       if (view.name === 'desktop' && mode.theme === 'paper') {
         // a second load, as he sees the page all day: fonts cached, nothing held back by font-display: optional
         await page.reload({ waitUntil: 'networkidle', timeout: 20000 }).catch(() => page.waitForLoadState('load'));
@@ -134,7 +583,7 @@ for (const view of VIEWS) {
           problems.push(`${label}: ${n} characters in ${where} fall back to a system font, which differs per device; use a web font or another character`);
         }
       }
-      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${path.slice(1)}-${view.name}-${mode.theme}.png` });
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${path.slice(1)}${STATE ? '-' + STATE : ''}-${view.name}-${mode.theme}.png` });
     }
     for (const e of errors) problems.push(`(${view.name}, ${mode.theme}, ${mode.lang}): page error: ${e}`);
     // the shared header: the same boxes on every page
@@ -157,4 +606,4 @@ if (problems.length) {
   console.log(`\n${problems.length} layout problem(s). Fix the page; the header's own look lives in web/hub.css.`);
   process.exit(1);
 }
-console.log(`layout ok: ${PAGES.length} pages x ${VIEWS.length} sizes x ${MODES.length} looks`);
+console.log(`layout ok: ${ONLY.length} pages x ${VIEWS.length} sizes x ${MODES.length} looks`);

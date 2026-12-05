@@ -2,15 +2,12 @@
 // how long it took and what it cost. Open one session for its full record: each thing he asked, the
 // screenshots of that turn and Claude's answer. Reads /api/buildlog* (hub/buildlog.py).
 // Routes: #/<game>   #/<game>/s/<machine>/<session id>
-import { $, api, h, markdown, pragueToday, showError, snap } from './shared.js';
+import { $, api, clock, dayLong, h, markdown, pragueToday, showError, snap, usd } from './shared.js';
 
 const DAYS_PAGE = 10;
 let games = snap.get('buildlog.games');
 let game = null;       // {game, days} of the open game
 let shownDays = DAYS_PAGE;
-const fmtDate = new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-const fmtTime = new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: window.BEACON.timezone });
-const fmtDay = new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: window.BEACON.timezone });
 
 const img = (path, w) => `/buildlog/img/${path.split('/').map(encodeURIComponent).join('/')}?w=${w}`;
 function hours(min) {
@@ -18,12 +15,7 @@ function hours(min) {
   const h = min / 60;
   return `${h < 10 ? h.toFixed(1).replace(/\.0$/, '') : Math.round(h)} h`;
 }
-function money(x) {
-  if (x >= 1000) return `$${(x / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-  if (x >= 10) return `$${Math.round(x)}`;
-  return `$${x.toFixed(x < 1 ? 2 : 1)}`;
-}
-const dayLabel = (d) => d === pragueToday() ? 'Today' : d === pragueToday(-1) ? 'Yesterday' : fmtDate.format(new Date(d + 'T12:00:00Z'));
+const dayLabel = (d) => d === pragueToday() ? 'Today' : d === pragueToday(-1) ? 'Yesterday' : dayLong(d);
 // replaceChildren with h()'s rules: arrays flatten, null and false leave nothing (not the word "null")
 const put = (el, ...kids) => el.replaceChildren(...kids.flat(2).filter((k) => k != null && k !== false));
 const plain = (s) => String(s || '').replace(/\*\*|`/g, '').trim();
@@ -42,7 +34,7 @@ function picker() {
       h('div', { class: 'cover' }, g.cover ? h('img', { src: img(g.cover, 480), alt: '', loading: 'lazy' }) : h('span', null, '🎮')),
       h('div', { class: 'g-text' },
         h('b', null, g.name),
-        h('span', null, `${g.days} days · ${hours(g.active_min)} · ${money(g.cost)}`),
+        h('span', null, `${g.days} days · ${hours(g.active_min)} · ${usd(g.cost)}`),
         h('span', { class: 'when' }, g.last === pragueToday() ? 'worked on today' : `last ${dayLabel(g.last)}`)))));
 }
 
@@ -53,7 +45,7 @@ function tiles(g) {
   return h('section', { class: 'tiles' },
     t(String(g.days), 'days worked', 'Days with at least one session on this game'),
     t(hours(g.active_min), 'agent time', 'Time Claude was working on it (active minutes, all sessions)'),
-    t(money(g.cost), 'API value', 'What the sessions would cost at API list prices (he pays a flat plan)'),
+    t(usd(g.cost), 'API value', 'What the sessions would cost at API list prices (he pays a flat plan)'),
     t(String(g.shots), 'screenshots', 'Screens Claude captured while building and testing'),
     t(String(g.commits), 'commits', 'Changes saved to the game\'s code on GitHub in this period'));
 }
@@ -75,7 +67,7 @@ function strip(days) {
         const d = by[ds];
         const pct = d ? Math.max(6, Math.round(100 * d.active_min / max)) : 0;
         return h('button', {
-          class: 'day-bar' + (d ? '' : ' off'), title: d ? `${dayLabel(ds)}: ${hours(d.active_min)}, ${money(d.cost)}${d.changes.length ? `, ${d.changes.length} commits` : ''}` : `${dayLabel(ds)}: nothing`,
+          class: 'day-bar' + (d ? '' : ' off'), title: d ? `${dayLabel(ds)}: ${hours(d.active_min)}, ${usd(d.cost)}${d.changes.length ? `, ${d.changes.length} commits` : ''}` : `${dayLabel(ds)}: nothing`,
           disabled: !d, onclick: () => jump(ds),
         }, h('span', { style: `height:${pct}%` }), d && d.changes.length ? h('i') : null);
       })),
@@ -98,16 +90,16 @@ function sessionRow(s, key) {
     h('div', { class: 's-text' },
       h('b', null, s.title || plain(s.first_prompt).slice(0, 80) || 'Session'),
       s.did ? h('p', { class: 'did' }, plain(s.did)) : null,
-      h('span', { class: 'meta' }, `${fmtTime.format(new Date(s.start * 1000))} · ${hours(s.active_min)} · ${money(s.cost)} · ${s.prompts ? `${s.prompts} ask${s.prompts === 1 ? '' : 's'}` : 'ran on its own'}`)));
+      h('span', { class: 'meta' }, `${clock(s.start)} · ${hours(s.active_min)} · ${usd(s.cost)} · ${s.prompts ? `${s.prompts} ask${s.prompts === 1 ? '' : 's'}` : 'ran on its own'}`)));
 }
 
 function dayCard(d, key) {
   const commits = d.changes;
   return h('article', { class: 'day', id: 'day-' + d.date },
-    h('header', null, h('h3', null, dayLabel(d.date)), h('span', { class: 'meta' }, `${hours(d.active_min)} · ${money(d.cost)}`)),
+    h('header', null, h('h3', null, dayLabel(d.date)), h('span', { class: 'meta' }, `${hours(d.active_min)} · ${usd(d.cost)}`)),
     d.sessions.map((s) => sessionRow(s, key)),
     d.more.n ? h('p', { class: 'small-runs', title: 'Short or automatic runs with nothing typed: background helpers, checks, retries' },
-      `+ ${d.more.n} small background run${d.more.n === 1 ? '' : 's'} · ${hours(d.more.active_min)} · ${money(d.more.cost)}`) : null,
+      `+ ${d.more.n} small background run${d.more.n === 1 ? '' : 's'} · ${hours(d.more.active_min)} · ${usd(d.more.cost)}`) : null,
     commits.length ? h('details', { class: 'changes' },
       h('summary', null, h('span', { class: 'chip-c' }, `${commits.length} change${commits.length === 1 ? '' : 's'} to the code`),
         h('span', { class: 'first' }, plain(commits[0].subject))),
@@ -172,19 +164,19 @@ async function openSession(key, machine, id) {
       t.nsteps ? h('details', { class: 'steps' }, h('summary', null, `${t.nsteps} step${t.nsteps === 1 ? '' : 's'} in between`),
         h('ol', null, t.steps.map((x) => h('li', null, plain(x))))) : null,
       t.reply ? h('div', { class: 'reply' }, h('span', { class: 'who' }, 'Claude'), h('div', { class: 'md', html: markdown(t.reply) })) : null,
-      h('span', { class: 'meta turn-meta' }, `${fmtTime.format(new Date(t.ts * 1000))} · ${t.calls} steps · ${money(t.cost)}`));
+      h('span', { class: 'meta turn-meta' }, `${clock(t.ts)} · ${t.calls} steps · ${usd(t.cost)}`));
   };
-  const sameDay = fmtDay.format(new Date(s.start * 1000)) === fmtDay.format(new Date(s.end * 1000));
+  const sameDay = dayLong(s.start) === dayLong(s.end);
   const when = sameDay
-    ? `${fmtDay.format(new Date(s.start * 1000))}, ${fmtTime.format(new Date(s.start * 1000))}–${fmtTime.format(new Date(s.end * 1000))}`
-    : `${fmtDay.format(new Date(s.start * 1000))} ${fmtTime.format(new Date(s.start * 1000))} – ${fmtDay.format(new Date(s.end * 1000))} ${fmtTime.format(new Date(s.end * 1000))}`;
+    ? `${dayLong(s.start)}, ${clock(s.start)}–${clock(s.end)}`
+    : `${dayLong(s.start)} ${clock(s.start)} – ${dayLong(s.end)} ${clock(s.end)}`;
   put(view, [
     h('a', { class: 'back', href: `#/${key}` }, '‹ ', r.game?.name || 'Back'),
     h('div', { class: 'sess-head' },
       h('h1', null, s.title || plain(s.first_prompt).slice(0, 80) || 'Session'),
       h('p', { class: 'meta' }, `${when} · on ${s.machine}`)),
     h('section', { class: 'tiles' },
-      [[hours(s.active_min), 'agent time'], [money(s.cost), 'API value'], [String(s.prompts), 'asks'], [String(r.shots), 'screenshots']]
+      [[hours(s.active_min), 'agent time'], [usd(s.cost), 'API value'], [String(s.prompts), 'asks'], [String(r.shots), 'screenshots']]
         .map(([v, k]) => h('div', { class: 'tile' }, h('div', { class: 'v' }, v), h('div', { class: 'k' }, k)))),
     r.artifacts.length ? h('section', { class: 'panel links' }, h('h2', null, 'Pages it made'),
       r.artifacts.map((u) => h('a', { href: u, target: '_blank', rel: 'noopener' }, u.replace('https://', '')))) : null,

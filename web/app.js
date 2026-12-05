@@ -1,11 +1,11 @@
 // Usage (http://beacon/usage): what the agents cost and where their time went. This file wires the page;
 // the parts live in usage-*.js.
-import { $, api, h, snap } from './shared.js';
+import { $, api, clock, h, isoDay, pragueToday, snap } from './shared.js';
 import { closeDrawer } from './usage-drawer.js';
 import { renderFilters, renderHeader, renderLive } from './usage-header.js';
 import { render } from './usage-render.js';
 import { filterQuery, go, isRange, load, readHash, runSearch, spanDays, state } from './usage-state.js';
-import { addDays, assignColors, CLICK, fmtTime, fold, localDate, prefs, setTZ, getTZ } from './usage-util.js';
+import { addDays, assignColors, CLICK, fold, prefs } from './usage-util.js';
 
 function step(dir) {
   const n = addDays(state.date, dir * spanDays());
@@ -60,7 +60,7 @@ function downloadCsv(kind, head, rows) {
 // The sessions in the list (filters and search applied), one row per session.
 $('export').addEventListener('click', () => downloadCsv('sessions',
   ['date', 'start', 'agent', 'machine', 'project', 'model', 'active_min', 'prompts', 'model_calls', 'api_value_usd', 'unpriced_calls', 'first_prompt'],
-  (state.listed || []).slice().sort((a, b) => a.start - b.start).map((r) => [localDate(r.start), fmtTime(r.start), r.agent, r.machine,
+  (state.listed || []).slice().sort((a, b) => a.start - b.start).map((r) => [isoDay(r.start), clock(r.start), r.agent, r.machine,
     r.project, r.model, r.active_min, r.prompts, r.calls, r.cost.toFixed(2), r.unpriced_calls, (r.first_prompt || '').replace(/\s+/g, ' ')])));
 // Hours per project per day, split at midnight like the views: a client timesheet.
 $('export-projects').addEventListener('click', () => {
@@ -111,10 +111,10 @@ readHash();
 // Today's view paints from the last visit at once and refreshes behind it (snap, shared.js).
 (function paintSnapshot() {
   const last = snap.get('usage');
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: getTZ() }).format(new Date());
+  const today = pragueToday();
   if (!last?.meta || !last.data || last.data.date !== today || state.view !== 'day' || filterQuery()) return;
   if (state.date && state.date !== today) return;
-  state.meta = last.meta; setTZ(last.meta.tz); state.data = last.data; state.date = today;
+  state.meta = last.meta; state.data = last.data; state.date = today;
   try {
     state.colors = assignColors(last.data);
     renderHeader(); renderLive(); renderFilters(); render();

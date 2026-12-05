@@ -1,6 +1,7 @@
 // Labs: ask Beacon in words or by voice; the answer streams in as cards (hub/labs.py writes the catalog).
 // Everything the model wrote goes in through textContent, never as markup.
 import { mountMoves } from './moves.js';
+import { num } from './shared.js';
 
 mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 (function () {
@@ -33,8 +34,8 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     const abs = Math.abs(v);
     let s;
     if (short && abs >= 10000) s = (v / 1000).toFixed(abs >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k';
-    else if (abs >= 100 || Number.isInteger(v)) s = Math.round(v).toLocaleString('en-US');
-    else s = (Math.round(v * 10) / 10).toLocaleString('en-US');
+    else if (abs >= 100 || Number.isInteger(v)) s = num(v);
+    else s = num(v, 1, 0);
     if (unit === '$') return '$' + s;
     if (unit === 'Kč') return s + ' Kč';
     if (unit === 'h') return s + ' h';
@@ -137,6 +138,10 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       // a decision Beacon would answer for him: read back, done only on his yes (here or said aloud)
       const card = el('div', 'lc lc-act');
       card.appendChild(el('p', '', c.text));
+      if (c.spoken) {  // asked on a speaker box: his "yes" there answers it, so no second way to answer here
+        card.appendChild(el('p', 'lc-note', 'Answer it out loud on the speaker.'));
+        return card;
+      }
       const row = el('div', 'lc-act-row');
       const yes = el('button', 'lc-chip lc-yes', 'Yes, do it');
       const no = el('button', 'lc-chip', 'No');
@@ -812,8 +817,63 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 
   form.addEventListener('submit', (e) => { e.preventDefault(); void ask(input.value); });
 
+  // A talk held out loud on a speaker box (a Pi with a mic): its questions and answers appear here live, silently.
+  // The box is the voice; this page is only the screen. Nothing runs on the box's side when no page is open.
+  function mirrorAsked(turns, ev) {
+    hello.hidden = true;
+    document.body.classList.add('has-thread');
+    const a = answerBlock(ev.q);
+    a.turn.querySelector('.lab-q').dataset.from = ev.device || 'speaker';
+    turns.set(ev.turn, a);
+    a.turn.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function mirrorEnd(turns, ev, a) {
+    if (a.pill.classList.contains('thinking') || a.pill.classList.contains('updating')) setPill(a, a.cards ? 'Live' : '', a.cards ? 'live' : '');
+    history.push({ q: a.turn.querySelector('.lab-q').textContent, title: a.title.textContent, say: a.say });
+    turns.delete(ev.turn);
+    loadViews();  // a view the spoken question saved shows in the list
+  }
+
+  function mirrorEvent(turns, ev) {
+    if (ev.type === 'asked') return mirrorAsked(turns, ev);
+    const a = turns.get(ev.turn);
+    if (!a) return;
+    if (ev.type === 'end') return mirrorEnd(turns, ev, a);
+    if (ev.type !== 'event') return;
+    const e = ev.event;
+    if (e.type === 'card' && e.card && e.card.type === 'act') e.card.spoken = true;
+    handle(a, e);
+  }
+
+  const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+
+  // one long poll: the seq to ask from next
+  async function mirrorOnce(turns, after) {
+    const r = await fetch(`/api/talk/mirror?after=${after}`);
+    if (!r.ok) throw new Error(String(r.status));  // a passing login hiccup (401) or a restart: back off, retry
+    const j = await r.json();
+    const events = j.events || [];
+    for (const ev of events) mirrorEvent(turns, ev);
+    if (j.seq === after && !events.length) await pause(1000);  // never spin on an empty answer
+    return j.seq;
+  }
+
+  async function mirrorLoop() {
+    const turns = new Map();
+    let after = -1;
+    for (;;) {
+      try {
+        after = await mirrorOnce(turns, after);
+      } catch {
+        await pause(15000);  // the hub restarts, the network drops or the login blinks: try again
+      }
+    }
+  }
+
   // ?q= opens with a question (a link from anywhere, or a shortcut on the phone)
   const first = params.get('q');
+  void mirrorLoop();
   void loadViews();
   if (first) void ask(first);
   // Opened by the short http name: hop to the secure one now, so the one tap there starts the talk.

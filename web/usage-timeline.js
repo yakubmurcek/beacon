@@ -1,11 +1,11 @@
 // Usage page day timeline: every session as a lane over the day, and the chart tooltip.
-import { $, h, s } from './shared.js';
+import { $, clock, dayLong, dayShort, h, s, usd } from './shared.js';
 import { pname } from './names.js';
 import { openSession } from './usage-drawer.js';
 import { markOn } from './usage-header.js';
 import { setFilter, state } from './usage-state.js';
 import { costText, projectTitle, shownPrompt } from './usage-tables.js';
-import { CLICK, count, fmtMin, fmtTime, fmtUsd, fmtUsdAxis, niceMax, prettyDate, projectColor, sessName, shortDate, sum, svgText, swatch } from './usage-util.js';
+import { CLICK, count, fmtMin, niceMax, projectColor, sessName, sum, svgText, swatch } from './usage-util.js';
 
 // The day's axis without the dead hours: every stretch of 30+ min with nothing running (and
 // the rest of today after now) shrinks to a thin hatched sliver, and the working hours share
@@ -71,8 +71,8 @@ function renderZoomChips(d) {
   };
   $('zoom-chips').replaceChildren(
     h('button', { class: z ? null : 'on', onclick: () => setZoom(null) }, 'Whole day'),
-    quick('Last 6 h', 6), quick('3 h', 3), quick('1 h', 1),
-    z ? h('span', { class: 'zoom-now' }, `${fmtTime(z[0])} – ${fmtTime(z[1])}`) : h('span', { class: 'zoom-hint' }, 'or drag across the timeline'),
+    quick(d.is_today ? 'Last 6 h' : 'Last 6 h', 6), quick('3 h', 3), quick('1 h', 1),
+    z ? h('span', { class: 'zoom-now' }, `${clock(z[0])} – ${clock(z[1])}`) : h('span', { class: 'zoom-hint' }, 'or drag across the timeline'),
   );
 }
 // A drag over the bars picks that stretch; a short press stays a click on a bar.
@@ -95,7 +95,7 @@ function renderZoomChips(d) {
     const x0 = Math.min(start.x, e.clientX), x1 = Math.max(start.x, e.clientX);
     b.hidden = false;
     b.style.cssText = `left:${Math.max(box.left, x0) - r.left}px;width:${Math.min(box.right, x1) - Math.max(box.left, x0)}px`;
-    b.textContent = `${fmtTime(timelineAxis.at(Math.min(start.p, xPct(e))))} – ${fmtTime(timelineAxis.at(Math.max(start.p, xPct(e))))}`;
+    b.textContent = `${clock(timelineAxis.at(Math.min(start.p, xPct(e))))} – ${clock(timelineAxis.at(Math.max(start.p, xPct(e))))}`;
   });
   addEventListener('pointerup', (e) => {
     if (!start) return;
@@ -151,7 +151,9 @@ export function renderTimeline(d) {
     if (p.idle) {
       const mins = (p.b - p.a) / 60;
       if (p.x + p.w / 2 - lastX < minGap) { lastX = Math.max(lastX, p.x + p.w); continue; }
-      ticks.push(h('span', { class: 'idle-l', style: `left:${p.x + p.w / 2}%`, title: `${fmtTime(p.a)}–${fmtTime(p.b)} ${p.future ? 'still ahead' : 'nothing running'}` },
+      // a label centred on a sliver at the right edge would hang out of the card ("lat"): it ends at the edge instead
+      const mid = p.x + p.w / 2, atEnd = ((100 - mid) / 100) * trackPx < 24;
+      ticks.push(h('span', { class: atEnd ? 'idle-l at-end' : 'idle-l', style: `left:${atEnd ? 100 : mid}%`, title: `${clock(p.a)}–${clock(p.b)} ${p.future ? 'still ahead' : 'nothing running'}` },
         p.future ? 'later' : [h('small', null, 'break'), fmtMin(mins).replace(/ 00m$/, 'h').replace(' ', '')]));
       lastX = p.x + p.w;
       continue;
@@ -163,7 +165,7 @@ export function renderTimeline(d) {
     for (const ts of marks) {
       const x = pct(ts);
       if (ts > p.b || x - lastX < minGap) continue;
-      ticks.push(h('span', { style: `left:${x}%` }, fmtTime(ts)));
+      ticks.push(h('span', { style: `left:${x}%` }, clock(ts)));
       lastX = x;
     }
   }
@@ -195,7 +197,7 @@ export function renderTimeline(d) {
       const mins = (m.b - m.a) / 60;
       blocks.push(h('div', {
         class: 'burst', tabindex: 0, role: 'button',
-        'aria-label': `${list.length} agent${list.length > 1 ? 's' : ''} in ${main.project}, ${fmtTime(m.a)} to ${fmtTime(m.b)}`,
+        'aria-label': `${list.length} agent${list.length > 1 ? 's' : ''} in ${main.project}, ${clock(m.a)} to ${clock(m.b)}`,
         style: `left:${pct(m.a)}%;width:${w}%;top:11px;--c:${projectColor(main.project)}`,
         onmouseenter: (e) => showTip(e, spanTip(m, list, main)), onmousemove: moveTip, onmouseleave: hideTip,
         onclick: () => { void openSession(main); }, onkeydown: (e) => { if (e.key === 'Enter') void openSession(main); },
@@ -221,7 +223,7 @@ export function renderTimeline(d) {
   }
   if (!lanes.size) {
     rows.push(h('p', { class: 'muted' }, state.meta.first_date && state.date < state.meta.first_date
-      ? `Before tracking began (${shortDate(state.meta.first_date)}).` : 'No agent activity on this day.'));
+      ? `Before tracking began (${dayShort(state.meta.first_date)}).` : 'No agent activity on this day.'));
   }
   if (d.sessions.length) rows.push(concurrencyRow(d, pct, axis));
   rows.push(h('div', { class: 'brush', id: 'brush', hidden: true }));
@@ -252,7 +254,7 @@ function renderPace(d) {
   for (const frac of [0, 0.5, 1]) {
     const y = padT + plotH * (1 - frac);
     svg.append(s('line', { x1: padL, x2: W - padR, y1: y + 0.5, y2: y + 0.5, style: 'stroke:var(--line);stroke-width:1' }));
-    svg.append(svgText({ x: padL - 8, y: y + 4, 'text-anchor': 'end' }, fmtUsdAxis(max * frac)));
+    svg.append(svgText({ x: padL - 8, y: y + 4, 'text-anchor': 'end' }, usd(max * frac)));
   }
   for (let hr = 0; hr <= 24; hr += 3) svg.append(svgText({ x: X(hr), y: H - 6, 'text-anchor': 'middle' }, String(hr).padStart(2, '0')));
   // Neutral ink: every palette color already means a project.
@@ -260,8 +262,8 @@ function renderPace(d) {
   if (today.length) svg.append(s('path', { d: line(today, nowHour), style: 'fill:none;stroke:var(--text);stroke-width:2.5;stroke-linejoin:round' }));
   for (let k = 0; k < 24; k++) {
     const tip = () => [h('b', null, `by ${String(k + 1).padStart(2, '0')}:00`),
-      k < today.length ? tipRow('var(--text)', fmtUsd(today[k]), d.is_today ? 'today' : prettyDate(d.date)) : null,
-      tipRow('var(--muted)', fmtUsd(base[k]), 'average of the previous 7 days')];
+      k < today.length ? tipRow('var(--text)', usd(today[k]), d.is_today ? 'today' : dayLong(d.date)) : null,
+      tipRow('var(--muted)', usd(base[k]), 'average of the previous 7 days')];
     svg.append(s('rect', { class: 'hit', x: X(k), y: padT, width: plotW / 24, height: plotH,
       onmouseenter: (e) => showTip(e, tip()), onmousemove: moveTip, onmouseleave: hideTip }));
   }
@@ -270,8 +272,8 @@ function renderPace(d) {
   const k = Math.floor(nowHour), frac = nowHour - k;
   const end = today.at(-1) || 0, same = (k ? base[k - 1] : 0) + (k < 24 ? frac * d.baseline_cost_by_hour[k] : 0);
   $('pace-note').textContent = !same ? ''
-    : d.is_today ? `So far ${fmtUsd(end)} against ${fmtUsd(same)} on an average day by this time.`
-      : `${fmtUsd(end)} for the day against ${fmtUsd(same)} on an average day of the week before.`;
+    : d.is_today ? `So far ${usd(end)} against ${usd(same)} on an average day by this time.`
+      : `${usd(end)} for the day against ${usd(same)} on an average day of the week before.`;
 }
 
 // A timeline bar's hover card: when, how long, and one thin line per agent inside it, placed
@@ -295,8 +297,8 @@ function spanTip(m, list, main) {
       h('div', { class: 'tc-q' }, g.sess.length > 1 ? h('b', { class: 'tc-n' }, `×${g.sess.length}`) : null, g.q));
   });
   return [
-    h('div', { class: 'tc-head' }, swatch(projectColor(main.project)), h('span', null, pname(main.project)), h('em', null, fmtUsd(cost))),
-    h('div', { class: 'tc-when' }, `${fmtTime(m.a)} – ${fmtTime(m.b)}`, h('span', null, fmtMin(span / 60))),
+    h('div', { class: 'tc-head' }, swatch(projectColor(main.project)), h('span', null, pname(main.project)), h('em', null, usd(cost))),
+    h('div', { class: 'tc-when' }, `${clock(m.a)} – ${clock(m.b)}`, h('span', null, fmtMin(span / 60))),
     h('div', { class: 'tc-sub' }, list.length > 1 ? `${list.length} agents${m.peak > 1 ? ` · up to ${m.peak} at once` : ''}` : `1 agent · ${main.machine}`),
     ...rows,
     groups.length > SHOW ? h('div', { class: 'tc-sub' }, `+ ${groups.length - SHOW} more`) : null,
@@ -308,7 +310,7 @@ function sessionTip(sess) {
   return [
     h('b', null, sessName(sess)),
     h('div', { class: 'muted' }, `${pname(sess.project)} · ${sess.agent}`),
-    h('div', { class: 'muted' }, `${sess.machine} · ${fmtTime(sess.start)}–${fmtTime(sess.end)} · active ${fmtMin(sess.active_min)}`),
+    h('div', { class: 'muted' }, `${sess.machine} · ${clock(sess.start)}–${clock(sess.end)} · active ${fmtMin(sess.active_min)}`),
     h('div', null, `${sess.model || 'no model calls'} · ${count(sess.prompts, 'prompt')} · ${costText(sess)}`),
     sess.first_prompt ? h('div', { class: 'muted', style: 'margin-top:4px' }, shownPrompt(sess.first_prompt).slice(0, 180)) : null,
   ];
@@ -326,7 +328,7 @@ function concurrencyRow(d, pct, axis) {
   path += ` L${W} ${H} Z`;
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' },
     s('path', { d: path, style: 'fill:var(--s1);opacity:0.35' }));
-  return h('div', { class: 'conc' }, h('div', { class: 'lane-label' }, 'Agents at once', h('span', { class: 'sub' }, `peak ${peak}${d.totals.peak_ts ? ' at ' + fmtTime(d.totals.peak_ts) : ''}`)), svg);
+  return h('div', { class: 'conc' }, h('div', { class: 'lane-label' }, 'Agents at once', h('span', { class: 'sub' }, `peak ${peak}${d.totals.peak_ts ? ' at ' + clock(d.totals.peak_ts) : ''}`)), svg);
 }
 
 // ------------------------------------------------------------------ tooltip

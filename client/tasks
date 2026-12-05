@@ -1004,7 +1004,7 @@ def hook_gate(stdin):
     except Exception as e:  # noqa: BLE001
         try:
             hit = risky_call(ev.get('tool_name'), ev.get('tool_input') or {}, ev.get('cwd') or '')
-        except Exception:  # noqa: BLE001
+        except Exception:  # silent on purpose: the gate log line below already records the error
             hit = None
         gate_log({'ts': time.time(), 'session': ev.get('session_id'), 'tool': ev.get('tool_name'),
                   'error': f'{type(e).__name__}: {e}'[:300], 'category': hit and hit[0]})
@@ -2308,7 +2308,8 @@ def post_ending(ev, reply):
     cwd = ev.get('cwd') or os.getcwd()
     try:
         names = log_titles(path, 64 * 1024) if path else []
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # an unreadable log: the card goes out without a title
+        print(f'tasks hook-stop: session title not read: {e}', file=sys.stderr)
         names = []
     queue_ending(sid, {
         'session_id': f'Claude Code:{sid}', 'line': first, 'next': nxt, 'actions': labels,
@@ -2465,7 +2466,8 @@ class _StopCheck:
     def run(self):
         try:
             stale = stale_box(self.path, self.sid)
-        except Exception:
+        except Exception as e:  # the nudge is a nicety, the other checks go on
+            print(f'tasks hook-stop: answered-box check skipped: {e}', file=sys.stderr)
             stale = None
         if stale:
             print(json.dumps({'decision': 'block', 'reason': stale_reason(stale, self.sid)}))
@@ -2488,7 +2490,8 @@ class _StopCheck:
     def unshown_note(self):
         try:
             unshown = unshown_question(self.path, self.sid)
-        except Exception:
+        except Exception as e:  # the note is a nicety, the block goes out without it
+            print(f'tasks hook-stop: unshown-question check skipped: {e}', file=sys.stderr)
             unshown = None
         if not unshown:
             return ''
@@ -2750,7 +2753,8 @@ def name_session(sid, path, headless=False, prompt=None):
     names nothing leaves the session to the next hook, up to NAME_TRIES."""
     try:
         title = task_name(sid)
-    except Exception:
+    except Exception as e:  # no task title: the name comes from the prompts instead
+        print(f'tasks hook-name: task title not read: {e}', file=sys.stderr)
         title = None
     if not title:
         prompts, project = first_prompts(path)
@@ -2791,9 +2795,31 @@ def _start_naming(sid, path, headless=False, prompt=None):
     except OSError:
         open(marker, 'a').close()
     kw = {'creationflags': 0x08000000 | 0x00000200} if os.name == 'nt' else {'start_new_session': True}
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), 'hook-name', '--bg', sid, path]
-                     + (['--headless'] if headless else []) + (['--prompt', prompt[:500]] if prompt else []),
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+    err = _naming_log()
+    try:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), 'hook-name', '--bg', sid, path]
+                         + (['--headless'] if headless else []) + (['--prompt', prompt[:500]] if prompt else []),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err or subprocess.DEVNULL, **kw)
+    finally:
+        if err:
+            err.close()
+
+
+NAMING_LOG_MAX = 256 * 1024
+
+
+def _naming_log():
+    """Where the background naming's stderr lines go (no terminal sees them): one small file, started over
+    once it outgrows NAMING_LOG_MAX. None when it can't be opened: the naming still runs, only unlogged."""
+    log = os.path.join(NAMES_DIR, '.naming.log')
+    try:
+        big = os.path.getsize(log) > NAMING_LOG_MAX
+    except OSError:
+        big = False
+    try:
+        return open(log, 'w' if big else 'a', encoding='utf-8')
+    except OSError:
+        return None
 
 
 def rename_for_task(title):

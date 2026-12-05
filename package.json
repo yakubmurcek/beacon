@@ -28,6 +28,7 @@
   "overrides": {
     "@esbuild-kit/core-utils": {
       "esbuild": "$esbuild"
-    }
+    },
+    "cross-spawn": "7.1.0"
   }
 }

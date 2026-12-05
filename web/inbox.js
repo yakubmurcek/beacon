@@ -1,6 +1,6 @@
 // Inbox: every notice the agents and machines sent (hub/notify.py), whether it reached the phone, and the week's
 // pushes against the daily cap. Nothing is lost when a push is held back: it waits here.
-import { $, ago, h } from './shared.js';
+import { $, ago, clock, dateTime, dayName, h } from './shared.js';
 const st = { filter: 'all', data: null, open: null };
 let painted = '';
 
@@ -25,8 +25,6 @@ const split = (title) => {  // the title's own emoji becomes the card's icon
   return m ? [m[0].trim(), title.slice(m[0].length)] : ['', title];
 };
 const tr = (s) => (window.hubT ? window.hubT(s) : s);
-const dayName = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short' });
-const clock = (t) => new Date(t * 1000).toLocaleTimeString(window.hubLocale || 'en-GB', { hour: '2-digit', minute: '2-digit' });
 
 async function load() {
   try {
@@ -169,7 +167,7 @@ function card(x) {
         x.level === 'urgent' ? h('span', { class: 'chip lv urgent' }, h('span', { 'aria-hidden': 'true' }, lvIcon), tr(lvName)) : null,
         h('span', { class: `chip st ${x.state}` }, h('span', { 'aria-hidden': 'true' }, sIcon), tr(sName)),
         x.source ? h('span', { class: 'chip' }, x.source) : null,
-        h('span', { class: 'when muted', title: new Date(x.created_at * 1000).toLocaleString() }, ago(x.created_at)),
+        h('span', { class: 'when muted', title: dateTime(x.created_at) }, ago(x.created_at)),
         x.link ? h('span', { class: 'go' }, tr('Open it'), ' →') : null)));
 }
 

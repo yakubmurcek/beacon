@@ -1,11 +1,13 @@
 // Power: the PC's CPU + GPU watts (wall power estimated) and the Shelly plugs, priced by the hour.
 // The data is hal-power's on the home server (the plugs are on the home LAN); the hub passes it through as /api/power.
+import { clock, date, dayName, isoDay, num } from './shared.js';
+
 const $ = (id) => document.getElementById(id);
 let hours = 24;
 let last = null;
 const SNAP = 'hub.snap.power';  // same key scheme as shared.js's snap (this page does not load it)
 let painted = '';  // the JSON last drawn: the same data again leaves the charts alone
-const fmt = (n, d = 1) => n.toLocaleString('cs-CZ', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (n, d = 1) => num(n, d);  // kWh and Kč, in the page's language
 const kc = (n) => fmt(n, n < 10 ? 2 : 0) + ' Kč';
 const el = (tag, attrs, text) => {
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -13,7 +15,7 @@ const el = (tag, attrs, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
-const localDay = (t) => new Date(t).toLocaleDateString('sv-SE', { timeZone: window.BEACON.timezone });
+const localDay = (ms) => isoDay(new Date(ms));
 
 function lineChart(svg, series, bucketMin) {
   svg.replaceChildren();
@@ -31,7 +33,7 @@ function lineChart(svg, series, bucketMin) {
   const ticks = W < 520 ? 3 : hours <= 168 && hours > 24 ? 7 : 6;
   for (let i = 0; i <= ticks; i++) {
     const t = t0 + (t1 - t0) * i / ticks, d = new Date(t);
-    const lab = hours <= 24 ? d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+    const lab = hours <= 24 ? clock(d) : date(d, { day: 'numeric', month: 'numeric' });
     svg.append(el('text', { x: x(t), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === ticks ? 'end' : 'middle' }, lab));
   }
   const gap = bucketMin * 60e3 * 2.5;  // break the line where the box was off
@@ -55,8 +57,8 @@ function dayBars(svg, daily) {
     r.append(el('title', {}, `${fmt(d.kwh, 2)} kWh · ${kc(d.czk)}${d.minutes < 1380 ? ` · ${fmt(d.minutes / 60, 1)} h logged` : ''}`));
     svg.append(r);
     svg.append(el('text', { x: cx, y: H - B - h - 5, 'text-anchor': 'middle', class: 'val' }, fmt(d.czk, 0) + ' Kč'));
-    svg.append(el('text', { x: cx, y: H - 20, 'text-anchor': 'middle' }, new Date(d.day + 'T12:00').toLocaleDateString('cs-CZ', { weekday: 'short' })));
-    svg.append(el('text', { x: cx, y: H - 5, 'text-anchor': 'middle' }, new Date(d.day + 'T12:00').toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' })));
+    svg.append(el('text', { x: cx, y: H - 20, 'text-anchor': 'middle' }, dayName(d.day)));
+    svg.append(el('text', { x: cx, y: H - 5, 'text-anchor': 'middle' }, date(d.day, { day: 'numeric', month: 'numeric' })));
   });
 }
 
@@ -67,6 +69,8 @@ function ranges(h) {  // "0–5, 15–18" from [0,1,2,3,4,15,16,17]
 }
 
 function td(text, cls) { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; }
+// a table never stands as a bare header: one row says why it has nothing
+function emptyRow(text, cols) { const tr = document.createElement('tr'); const c = td(text, 'empty'); c.colSpan = cols; tr.append(c); return tr; }
 
 function plugTable(j) {
   const today = localDay(Date.now()), ym = today.slice(0, 7), wk = localDay(Date.now() - 6 * 864e5);
@@ -84,8 +88,7 @@ function plugTable(j) {
   });
   if (rows.length > 1) rows.push({ name: 'All plugs', total: true, cells: [fmt(tot.now, 0) + ' W', kc(tot.d), kc(tot.w), kc(tot.m), fmt(tot.mk, 2)], mn: tot.mn, mk: tot.mk });
   if (!rows.length) {
-    const tr = document.createElement('tr'); const c = td('No plugs found yet. A Shelly plug on the home WiFi shows up within the hour.', 'empty'); c.colSpan = 7; tr.append(c);
-    return $('plugs').replaceChildren(tr);
+    return $('plugs').replaceChildren(emptyRow('No plugs found yet. A Shelly plug on the home WiFi shows up within the hour.', 7));
   }
   $('plugs').replaceChildren(...rows.map((r) => {
     const tr = document.createElement('tr'); if (r.total) tr.className = 'total';
@@ -124,7 +127,7 @@ function render(j) {
   plugTable(j);
   $('appstitle').textContent = 'What used it · ' + lab.toLowerCase();
   const top = Math.max(...j.apps.map((a) => a.kwh), 1e-9);
-  $('apps').replaceChildren(...j.apps.slice(0, 12).map((a) => {
+  $('apps').replaceChildren(...(j.apps.length ? [] : [emptyRow('No data yet', 5)]), ...j.apps.slice(0, 12).map((a) => {
     const tr = document.createElement('tr'); if (a.app.startsWith('PC idle')) tr.className = 'idle';
     const h = a.active_min / 60;
     const name = td(a.app);
@@ -146,9 +149,16 @@ async function load() {
     painted = s;
     render(j);
     if (hours === 24) try { localStorage.setItem(SNAP, s); localStorage.removeItem('power.snap'); } catch { /* full or blocked */ }  // NOSONAR(S8475): caches the hub's own /api/power JSON; read back only via JSON.parse into the same render as fresh data
-  } catch (e) {
-    $('error').textContent = `Power data is not answering (${e.message}). Showing the last numbers.`;
+  } catch {
+    console.warn('power: the meter did not answer');
+    // "the last numbers" only when some are on the page; with none, the charts and tables say so instead of standing blank
+    $('error').textContent = last ? 'The power meter is not answering. Showing the last numbers.'
+      : 'The power meter is not answering. Nothing to show until it does.';
     $('error').hidden = false;
+    if (!last) {
+      lineChart($('chart'), [], 1); dayBars($('days'), []);
+      $('plugs').replaceChildren(emptyRow('No data yet', 7)); $('apps').replaceChildren(emptyRow('No data yet', 5));
+    }
   }
 }
 
