@@ -7,7 +7,7 @@
  "at_most": {
   "pyright client": 104,
   "pyright collector": 9,
-  "pyright hub": 247,
+  "pyright hub": 239,
   "pyright scripts": 3
  },
  "lint": {
@@ -17,7 +17,7 @@
   "B905": 8,
   "C901": 38,
   "E401": 6,
-  "E501": 292,
+  "E501": 291,
   "E731": 27,
   "E741": 4,
   "I001": 50,
@@ -67,7 +67,7 @@
   "lint/correctness/noUnusedFunctionParameters": 4,
   "lint/correctness/noUnusedVariables": 13,
   "lint/style/useConst": 1,
-  "lint/style/useTemplate": 278,
+  "lint/style/useTemplate": 273,
   "lint/suspicious/noAssignInExpressions": 21,
   "lint/suspicious/noGlobalIsFinite": 1,
   "lint/suspicious/noRedundantUseStrict": 2,
