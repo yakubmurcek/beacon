@@ -508,6 +508,8 @@ function deviceRow(m) {
 
 let logins = snap.get('logins');  // GET /api/logins: each box's Claude sign-in and a sign-in going on
 const codes = {};  // box -> the code he is typing, kept across redraws
+/** @type {Set<string>} */
+const codeSent = new Set();  // boxes whose code went in while the box still says 'waiting' (it reads the code within ~1 s)
 const FLOW_ON = new Set(['starting', 'waiting', 'checking']);
 const LOGIN_ST = { out: 'bad', soon: 'warn', ok: 'ok', unknown: 'offline' };
 let autoLogin = null;  // the box a notice's link (#/login/<box>) already started
@@ -536,6 +538,7 @@ async function sendCode(box) {
   try {
     await api(`/api/logins/${encodeURIComponent(box)}/code`, { code: codes[box] || '' });
     delete codes[box];
+    codeSent.add(box);
   } catch (e) { showError(e); }
   pollLogins();
 }
@@ -545,16 +548,19 @@ async function pollLogins() {
     logins = await api('/api/logins');
     snap.set('logins', logins);
   } catch (e) { showError(e); return; }
+  for (const b of logins.boxes || []) if (b.flow?.state !== 'waiting') codeSent.delete(b.machine);
   render();
-  // the page asks again while the box works (getting the link, checking the code), not while he copies the code
-  if ((logins.boxes || []).some((b) => ['starting', 'checking'].includes(b.flow?.state))) setTimeout(pollLogins, 1500);
+  // the page asks again while the box works (getting the link, checking the code), not while he copies the code;
+  // right after his code goes in the box still says 'waiting' for a moment, so that counts as working too
+  const working = (/** @type {any} */ b) => ['starting', 'checking'].includes(b.flow?.state) || (b.flow?.state === 'waiting' && codeSent.has(b.machine));
+  if ((logins.boxes || []).some(working)) setTimeout(pollLogins, 1500);
 }
 
 function flowBlock(b) {
   const f = b.flow;
   if (!f) return null;
   if (f.state === 'starting') return h('p', { class: 'login-step' }, 'Getting the sign-in link…');
-  if (f.state === 'checking') return h('p', { class: 'login-step' }, 'Signing in…');
+  if (f.state === 'checking' || (f.state === 'waiting' && codeSent.has(b.machine))) return h('p', { class: 'login-step' }, 'Signing in…');
   if (f.state === 'failed') return h('p', { class: 'login-step bad-t' }, `Didn't work: ${f.error || 'unknown'}`);
   if (f.state !== 'waiting') return null;
   if (!f.url) return h('p', { class: 'login-step' }, 'Open this page on your own login to see the link.');
