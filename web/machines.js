@@ -543,17 +543,25 @@ async function sendCode(box) {
   pollLogins();
 }
 
+/** @param {any} b a box from /api/logins */
+function loginWorking(b) {
+  return ['starting', 'checking'].includes(b.flow?.state) || (b.flow?.state === 'waiting' && codeSent.has(b.machine));
+}
+
 async function pollLogins() {
   try {
     logins = await api('/api/logins');
     snap.set('logins', logins);
-  } catch (e) { showError(e); return; }
+  } catch (e) {
+    showError(e);
+    if ((logins?.boxes || []).some(loginWorking)) setTimeout(pollLogins, 5000);  // a blip mustn't leave it on 'Signing in…'
+    return;
+  }
   for (const b of logins.boxes || []) if (b.flow?.state !== 'waiting') codeSent.delete(b.machine);
   render();
   // the page asks again while the box works (getting the link, checking the code), not while he copies the code;
   // right after his code goes in the box still says 'waiting' for a moment, so that counts as working too
-  const working = (/** @type {any} */ b) => ['starting', 'checking'].includes(b.flow?.state) || (b.flow?.state === 'waiting' && codeSent.has(b.machine));
-  if ((logins.boxes || []).some(working)) setTimeout(pollLogins, 1500);
+  if ((logins.boxes || []).some(loginWorking)) setTimeout(pollLogins, 1500);
 }
 
 function flowBlock(b) {
