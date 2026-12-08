@@ -1,6 +1,9 @@
 """Claude sign-ins (hub/logins.py): end dates, the notice that links to the sign-in, and the sign-in's steps."""
+import json
 import os
+import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -174,6 +177,23 @@ class SignInProcess(unittest.TestCase):
         self.assertGreater(logins.read_expiry('devbox') or 0, time.time() + 29 * DAY)
         os.environ['FAKE_EXP'] = 'nope'
         self.assertEqual(logins.read_expiry('devbox'), 0)
+
+    def test_default_expiry_counts_a_wiped_login_as_none(self):
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, '.claude'))
+            creds = os.path.join(home, '.claude', '.credentials.json')
+            env = {**os.environ, 'HOME': home, 'USERPROFILE': home}
+            end = int((time.time() + 30 * DAY) * 1000)
+
+            def printed(oauth: dict) -> str:
+                with open(creds, 'w', encoding='utf-8') as f:
+                    json.dump({'claudeAiOauth': oauth}, f)
+                code = shlex.split(logins.LINUX_EXPIRY)[-1]  # the box runs it with its python3; this one is enough
+                run = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True, check=True)
+                return run.stdout.strip()
+
+            self.assertEqual(printed({'refreshToken': 'r', 'refreshTokenExpiresAt': end}), str(end))
+            self.assertEqual(printed({'refreshToken': '', 'refreshTokenExpiresAt': end}), '0')
 
     def test_spawn_without_systemd_starts_a_process(self):
         with mock.patch.object(logins.shutil, 'which', return_value=None), \
