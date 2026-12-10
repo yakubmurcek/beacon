@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -121,11 +122,17 @@ class CardRulesTest(unittest.TestCase):
     def test_the_reword_writes_under_his_rules_and_a_status_gets_no_card(self):
         prompts = []
         e = Endings(self.store, self.qs, model=lambda p: prompts.append(p) or {'status': True}, cardrules=self.cr)
-        a = e.post({'session_id': 'abc', 'line': '❓ Done?', 'reply': '❓ Done?\nall shipped'})
-        self.assertIsNone(e.reword_then_card(a, e.source_of(a)))
+        e.post({'session_id': 'abc', 'line': '❓ Done?', 'reply': '❓ Done?\nall shipped'})
+        for _ in range(200):  # the model reads it in the background
+            if self.cr.checks():
+                break
+            time.sleep(0.02)
         self.assertIn('No card asks him to merge a verified PR.', prompts[0])
         self.assertEqual(self.qs.list('all'), [])  # it never reached the deck, not even for a second
         self.assertEqual(self.cr.checks()[0]['verdict'], 'dropped')
+        e.post({'session_id': 'abc', 'line': '❓ Done?', 'reply': '❓ Done?\nall shipped'})  # a re-stop
+        Endings(self.store, self.qs, model=e.model, cardrules=self.cr)  # a hub restart
+        self.assertEqual(len(prompts), 1)  # read once: the verdict holds
 
 if __name__ == '__main__':
     unittest.main()

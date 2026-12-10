@@ -331,7 +331,8 @@ class Labs:
                           lambda s, d: s.bad_questions(30)),
         'card_lint_rate': ('decision cards that failed the card check (no context, nothing to tap, the same words as '
                            'another card) per way they are made, per week, newest week first: chat = buttons in a chat, '
-                           'ending-card = a session ending, task-note = a ⏳ task note, (none) = tasks ask',
+                           'ending-card = a session ending, task-note = a ⏳ task note, (none) = tasks ask (its failing asks are refused '
+                           'before they are stored, see bad_questions); a chat question he already answered counts as passing',
                            lambda s, d: s.card_lint_rate(4)),
         'tasks_doing': ('tasks an agent is working on now', lambda s, d: s.task_items('doing')),
         'tasks_due': ('open tasks due today or overdue', lambda s, d: s.task_items('open', 'today')),

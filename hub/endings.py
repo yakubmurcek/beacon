@@ -128,6 +128,7 @@ class Endings:
         self.titles = titles
         self.model = model  # prompt -> dict (titles.ask_haiku on the live hub); None leaves cards plain
         self.calls = []
+        self.reading = set()  # sources of replies the model is reading now: a re-stop meanwhile starts no second read
         with store.connect() as con:
             con.executescript(SCHEMA)
             con.execute("DELETE FROM ending_seen WHERE session_id NOT LIKE '%:%'")  # raw ids from before clean_live
@@ -250,9 +251,12 @@ class Endings:
         with self.store.connect() as con:
             if con.execute('SELECT 1 FROM questions WHERE source = ?', (src,)).fetchone():
                 return e  # this reply is carded already (a re-stop): no second read by the model
+        if src in self.reading or (self.cardrules is not None and self.dropped_before(src)):
+            return e  # the model is reading it now, or already found it asks nothing
         if self.model and e['state'] == 'needs' and not self.actions_of(e) and e.get('reply') and self.budget_left():
             # Read as a decision first, carded after (task 2379): a plain card with no buttons went out, then changed
             # or vanished seconds later, and every one of them failed the card check.
+            self.reading.add(src)
             threading.Thread(target=self.reword_then_card, args=(e, src), daemon=True).start()
             return e
         self.post_card(e, src)
@@ -325,6 +329,8 @@ class Endings:
         except Exception:  # noqa: BLE001 - the plain card still goes out
             log.exception('reword failed')
             fields = None
+        finally:
+            self.reading.discard(src)
         if fields == 'status':
             if self.cardrules is not None and not self.dropped_before(src):
                 self.cardrules.log('ending', 'dropped', {'question': e['line'], 'id': None}, why=src,
