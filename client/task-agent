@@ -321,7 +321,9 @@ def route(task):
     elif d['route'] == 'ask' and d.get('question'):
         note(tid, f"🧭 Routing asks first: {why}", ROUTER)
         # Its answers ride along as `→` lines: the buttons on his card (hub/questions.py note_choices, task 2381).
-        opts = [f'→ {o.strip()}' for o in (d.get('options') or []) if isinstance(o, str) and o.strip()]
+        given = d.get('options')
+        given = given if isinstance(given, list) else []
+        opts = [f'→ {o.strip()}' for o in given if isinstance(o, str) and o.strip()]
         note(tid, '\n'.join([f"⏳ Needs you: {d['question'].strip()}", *opts[:3]]), ROUTER)
         tell(task, f"Before I hand this over, one question: {d['question'].strip()}",
              'Answer here, or say mine and I will leave it to you.', icon='🧭')

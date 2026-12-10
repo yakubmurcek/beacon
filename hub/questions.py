@@ -276,7 +276,8 @@ def goal(task):
     said = '\n'.join(lines).strip()
     if said:
         return f'Goal: {said}' if len(said) <= REASONS_MAX else f'Goal: {said[:REASONS_MAX - 1].rstrip()}…'
-    said = '\n'.join(next((body[:i] for i, x in enumerate(body) if x.startswith('## ')), body)).strip()
+    said = '\n'.join(next((body[:i] for i, x in enumerate(body) if x.startswith('## ')), body)).strip() or '\n'.join(
+        x for x in body if not x.startswith('#')).strip()  # a body that opens with a heading: its text
     return said if len(said) <= ABOUT_MAX else said[:ABOUT_MAX - 1].rstrip() + '…'
 
 
