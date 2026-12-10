@@ -1816,9 +1816,9 @@ def asking_words(ev):
         return '', ''
     names = [n for n in (_title_of(x) for x in lines) if n]
     if not names and ev.get('session_id'):  # renamed long ago: the name this client wrote down then
-        with contextlib.suppress(OSError):
-            with open(os.path.join(NAMES_DIR, os.path.basename(ev['session_id'])), encoding='utf-8') as f:
-                names = [n for n in [f.read().strip()] if n.strip('x')]  # the naming marker holds '' or x's until named
+        with contextlib.suppress(OSError), open(os.path.join(NAMES_DIR, os.path.basename(ev['session_id'])),
+                                                encoding='utf-8') as f:
+            names = [n for n in [f.read().strip()] if n.strip('x')]  # the naming marker holds '' or x's until named
     end = next((i for i in range(len(lines) - 1, -1, -1) if call_id and call_id in lines[i] and '"tool_use"' in lines[i]),
                len(lines))
     texts = []
