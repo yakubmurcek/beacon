@@ -19,7 +19,7 @@ from test_tasks import ROOT, LiveHub  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
 from questions import Questions, kind_of  # noqa: E402
-from labs import Labs  # noqa: E402
+from labs import Labs
 
 # These tests pin the gate's enforce behavior (task 1764); the shadow test below switches it off.
 os.environ['GATE_MODE'] = 'enforce'

@@ -30,11 +30,12 @@ class ChatCard(unittest.TestCase):
         return sent[0][1]
 
     def transcript(self, rows):
-        tmp = tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False)
-        self.addCleanup(os.unlink, tmp.name)
-        with tmp:
-            tmp.write('\n'.join(json.dumps(r) for r in rows) + '\n')
-        return tmp.name
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, 's.jsonl')
+        with open(path, 'w') as f:
+            f.write('\n'.join(json.dumps(r) for r in rows) + '\n')
+        return path
 
     def test_card_has_no_filler_line_and_says_what_each_button_does(self):
         body = self.shown({'session_id': 'abc', 'cwd': ROOT, 'tool_use_id': 't1', 'tool_input': {'questions': [
