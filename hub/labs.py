@@ -259,6 +259,20 @@ class Labs:
                     'tone': 'warn' if c['verdict'] == 'repeat' else ''})
         return {'kind': 'items', 'items': items, 'count': len(items)}
 
+    def card_lint_rate(self, weeks=4):
+        """Per way a card is made: how many of this week's failed the card check, earlier weeks under it."""
+        rows = self.questions.lint_rate(weeks) if self.questions else []
+        by = {}
+        for r in rows:  # newest week first
+            by.setdefault(r['source'], []).append(r)
+        items = []
+        for src, ws in sorted(by.items(), key=lambda kv: (-kv[1][0]['failing'], kv[0])):
+            first, rest = ws[0], ws[1:]
+            items.append({'title': f"{src}: {first['failing']} of {first['cards']} failed ({first['week']})",
+                          'sub': ' · '.join(f"{w['week']} {w['failing']}/{w['cards']}" for w in rest),
+                          'tone': 'warn' if first['failing'] else 'good'})
+        return {'kind': 'items', 'items': items, 'count': len(items)}
+
     def task_items(self, status, due=None):
         ts = self.tasks.list(status, due=due, limit=60) if self.tasks else []
         items = [{'title': clip(t['title'], 100), 'sub': self.pname(t.get('project')) + (f" · due {t['due'][:10]}" if t.get('due') else ''),
@@ -315,6 +329,10 @@ class Labs:
                           'the hub caught (no context, nothing to tap, the same words as another card), cards held back or reworded '
                           'before he saw them, the rules his 👎 taught, and who asked them',
                           lambda s, d: s.bad_questions(30)),
+        'card_lint_rate': ('decision cards that failed the card check (no context, nothing to tap, the same words as '
+                           'another card) per way they are made, per week, newest week first: chat = buttons in a chat, '
+                           'ending-card = a session ending, task-note = a ⏳ task note, (none) = tasks ask',
+                           lambda s, d: s.card_lint_rate(4)),
         'tasks_doing': ('tasks an agent is working on now', lambda s, d: s.task_items('doing')),
         'tasks_due': ('open tasks due today or overdue', lambda s, d: s.task_items('open', 'today')),
         'tasks_projects': ('open tasks per project', lambda s, d: s.tasks_by_project()),

@@ -12,6 +12,7 @@ answer-dispatcher resumes it when he answers (task 1884). Three more ways in, so
 The log is the answered ones: what was asked, the agent's default, his answer, and the kind.
 """
 import base64
+import datetime
 import hashlib
 import json
 import logging
@@ -486,6 +487,23 @@ class Questions:
                                (since, limit)).fetchall()
         return [self.row(r) for r in rows]
 
+    def lint_rate(self, weeks=4, now=None):
+        """Cards the lint caught, per way in (the source before its first ':', '(none)' for `tasks ask`) and ISO week,
+        newest week first: [{'source', 'week', 'cards', 'failing'}]. Feedback screenshots are work, not cards."""
+        now = now or time.time()
+        start = now - weeks * 7 * 86400
+        with self.store.connect() as con:
+            rows = con.execute('SELECT source, lint, created_at FROM questions WHERE created_at >= ? AND kind != ?',
+                               (start, FEEDBACK_KIND)).fetchall()
+        out = {}
+        for r in rows:
+            y, w, _ = datetime.date.fromtimestamp(r['created_at']).isocalendar()
+            key = ((r['source'] or '').split(':', 1)[0] or '(none)', f'{y}-W{w:02d}')
+            c = out.setdefault(key, {'source': key[0], 'week': key[1], 'cards': 0, 'failing': 0})
+            c['cards'] += 1
+            c['failing'] += (r['lint'] or '[]') != '[]'
+        return sorted(out.values(), key=lambda c: (c['week'], c['source']), reverse=True)
+
     # ------------------------------------------------------------ writes
 
     def create(self, fields, author='agent', hands=True):
@@ -782,21 +800,6 @@ class Questions:
             con.execute('UPDATE questions SET later_until = ?, updated_at = ? WHERE id = ? AND status = ?',
                         (None if off else time.time() + LATER_SECONDS, time.time(), qid, 'open'))
         return self.get(qid)
-
-    def reword(self, qid, question, options, default, context):
-        """An open card rewritten as a decision (hub/endings.py: a session's reply turned into question + buttons).
-        Never over an answer that landed meanwhile. Returns the card, or None when it is no longer open."""
-        question = text(question, 'question', QUESTION_MAX, required=True)
-        options = check_options(options)
-        default = text(default, 'default', OPTION_MAX)
-        if default not in [o['label'] for o in options]:
-            default = options[0]['label'] if options else None
-        with self.store.connect() as con:
-            cur = con.execute("UPDATE questions SET question = ?, options = ?, default_answer = ?, context = ?, updated_at = ? "
-                              "WHERE id = ? AND status = 'open'",
-                              (question, json.dumps(options, ensure_ascii=False), default,
-                               text(context, 'context', TEXT_MAX) or '', time.time(), qid))
-        return self.get(qid) if cur.rowcount else None
 
     def withdraw(self, qid, note=None, drop=True):
         """The asker no longer needs it (it found out, or the work moved on), or he dismissed it."""

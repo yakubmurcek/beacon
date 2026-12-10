@@ -1781,9 +1781,71 @@ def hook_ask_shown(ev):
             continue
         quick('/api/questions', {
             'question': q['question'][:400], 'kind': q.get('header') or 'chat', 'project': project_of(ev.get('cwd')),
-            'options': chat_options(q),
+            'options': chat_options(q), 'context': chat_context(q, ev),
             'session_id': f'Claude Code:{sid}', 'asked_by': f'Claude Code {sid[:8]}',
             'source': chat_card_source(ev, i)})
+
+
+def chat_context(q, ev):
+    """What a chat question's card says it is about (task 2379: 73 of 73 came with none): the session's name and the
+    agent's words that lead straight into the buttons. What each button does is on the button itself; only a card with
+    neither of the first two lists those descriptions, so it is never bare."""
+    said, name = asking_words(ev)
+    if len(said) > 900:
+        said = '…' + said[-899:].lstrip()
+    if not said and not name:
+        said = '\n'.join(f"- **{o['label']}**: {o['detail']}" for o in chat_options(q) if o['detail'])
+    head = f'From the session "{name}".' if name else ''
+    return '\n\n'.join(x for x in (head, said) if x)
+
+
+def asking_words(ev):
+    """(the agent's text that leads straight into this call, the session's name), '' where there is none.
+    Text with tool work between it and the call is left out: on real chats it was a progress line about other work
+    ("a reviewer is checking it…"), not the question's why (checked 2026-12-10). The call's own line may not be
+    written yet when the dialog comes up: then the log's end is where it stands."""
+    call_id, path = ev.get('tool_use_id'), ev.get('transcript_path')
+    if not path:
+        return '', ''
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 2 * 1024 * 1024))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return '', ''
+    names = [n for n in (_title_of(x) for x in lines) if n]
+    if not names and ev.get('session_id'):  # renamed long ago: the name this client wrote down then
+        with contextlib.suppress(OSError):
+            with open(os.path.join(NAMES_DIR, os.path.basename(ev['session_id'])), encoding='utf-8') as f:
+                names = [f.read().strip()]
+    end = next((i for i in range(len(lines) - 1, -1, -1) if call_id and call_id in lines[i] and '"tool_use"' in lines[i]),
+               len(lines))
+    texts = []
+    for raw in reversed(lines[:end]):
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        content = (d.get('message') or {}).get('content')
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if d.get('type') == 'user' and not d.get('isMeta') and (isinstance(content, str) or blocks):
+            break  # his message, or a tool's result: what came before is not about this question
+        if d.get('type') == 'assistant':
+            if any(b.get('type') == 'tool_use' for b in blocks):
+                break  # other tool work in between
+            texts[:0] = [b.get('text') or '' for b in blocks if b.get('type') == 'text']
+    return '\n\n'.join(t.strip() for t in texts if t.strip()), (names or [''])[-1]
+
+
+def _title_of(raw):
+    if '"custom-title"' not in raw:
+        return None
+    try:
+        o = json.loads(raw)
+    except ValueError:
+        return None
+    return o.get('customTitle') if o.get('type') == 'custom-title' else None
 
 
 def chat_options(q):
@@ -1894,7 +1956,7 @@ def hook_ask_answered(ev):
             continue
         call('/api/questions', {
             'question': text[:400], 'kind': q.get('header') or 'chat', 'options': chat_options(q),
-            'answer': answers[text], 'note': note, 'via': 'chat', 'project': project,
+            'context': chat_context(q, ev), 'answer': answers[text], 'note': note, 'via': 'chat', 'project': project,
             'session_id': f'Claude Code:{sid}' if sid else None,
             'asked_by': f'Claude Code {sid[:8]}' if sid else 'chat',
             'source': chat_card_source(ev, i) if sid else None,

@@ -19,6 +19,7 @@ from test_tasks import ROOT, LiveHub  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
 from questions import Questions, kind_of  # noqa: E402
+from labs import Labs  # noqa: E402
 
 # These tests pin the gate's enforce behavior (task 1764); the shadow test below switches it off.
 os.environ['GATE_MODE'] = 'enforce'
@@ -33,6 +34,19 @@ class QuestionsStoreTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_lint_rate_counts_failing_cards_per_way_in_and_week(self):
+        self.qs.create({'question': 'Ship it?', 'options': ['Yes'], 'context': '- goes live', 'source': 'chat:s1:t1:0'})
+        self.qs.create({'question': 'Which logo?', 'source': 'chat:s1:t2:0'})  # no context, nothing to tap
+        self.qs.create({'question': 'Pay it?', 'options': ['Yes'], 'context': '- 5 $'})
+        self.qs.create({'question': 'Fix the header', 'kind': 'feedback', 'source': 'feedback:1'})  # work, not a card
+        rows = {r['source']: r for r in self.qs.lint_rate()}
+        self.assertEqual(set(rows), {'chat', '(none)'})
+        self.assertEqual((rows['chat']['cards'], rows['chat']['failing']), (2, 1))
+        self.assertEqual((rows['(none)']['cards'], rows['(none)']['failing']), (1, 0))
+        self.assertRegex(rows['chat']['week'], r'^\d{4}-W\d{2}$')
+        lab = Labs(self.store, questions=self.qs).card_lint_rate()
+        self.assertEqual([i['title'].split(' (')[0] for i in lab['items']], ['chat: 1 of 2 failed', '(none): 0 of 1 failed'])
 
     def test_steps_are_checked(self):
         q = self.qs.create({'question': 'Top up Soniox?', 'options': ['Done'], 'steps': ['Open billing :: https://x.io/b', {'text': 'Pay'}]})

@@ -120,22 +120,36 @@ class EndingsStoreTest(unittest.TestCase):
         e = Endings(self.store, self.qs, model=model)
         e.post({'session_id': 'abc', 'line': '❓ Yes, I agree: build it?', 'title': 'Decisions polish',
                 'reply': '❓ Yes, I agree: build it?\n- a tap wastes a run\n👉 Next: reply udělej'})
-        for _ in range(100):
-            [q] = self.qs.list('open')
-            if q['options']:
+        for _ in range(200):
+            if (opened := self.qs.list('open')):
                 break
             time.sleep(0.02)
+        [q] = opened  # one card, born reworded: never a plain one first
         self.assertEqual((q['question'], [o['label'] for o in q['options']], q['default_answer']),
                          ('Stop agents offering a "not yet" button?', ['Build it', 'Leave it'], 'Build it'))
         self.assertIn('starts a whole new session', q['context'])
         self.assertIn('a tap wastes a run', asked[0])
+        self.assertEqual(q['lint'], [])
+        self.assertEqual(len(self.qs.list('all')), 1)
 
     def test_a_failed_rewording_leaves_the_plain_card(self):
         e = Endings(self.store, self.qs, model=lambda p: None)
-        a = e.post({'session_id': 'abc', 'line': '❓ Which logo?', 'reply': '❓ Which logo?\nthe blue or the red'})
+        a = self.e.post({'session_id': 'abc', 'line': '❓ Which logo?', 'reply': '❓ Which logo?\nthe blue or the red'})
+        with self.store.connect() as con:
+            con.execute('DELETE FROM questions')
+        e.reword_then_card(a, e.source_of(a))
         [q] = self.qs.list('open')
-        e.reword(q['id'], e.get(a['id']), None)
-        self.assertEqual(self.qs.get(q['id'])['question'], 'Which logo?')
+        self.assertEqual((q['question'], q['context'].split('\n\n')[0]), ('Which logo?', 'the blue or the red'))
+
+    def test_a_newer_reply_while_the_model_reads_gets_no_old_card(self):
+        e = Endings(self.store, self.qs, model=lambda p: {'question': 'Which logo?', 'options': [{'label': 'Blue'}]})
+        a = self.e.post({'session_id': 'abc', 'line': '❓ Which logo?', 'reply': '❓ Which logo?\nblue or red'})
+        old_src = e.source_of(a)
+        with self.store.connect() as con:
+            con.execute('DELETE FROM questions')
+        self.e.post({'session_id': 'abc', 'line': '✅ Went with blue', 'reply': '✅ Went with blue'})
+        self.assertIsNone(e.reword_then_card(a, old_src))
+        self.assertEqual(self.qs.list('open'), [])
 
     def test_cards_from_the_older_rule_are_rebuilt_once(self):
         a = self.e.post({'session_id': 'abc', 'line': '⚠️ Keeping the key', 'actions': ['Drop it']})

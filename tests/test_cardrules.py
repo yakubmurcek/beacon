@@ -118,15 +118,14 @@ class CardRulesTest(unittest.TestCase):
         e.post({'session_id': 'abc', 'line': '❓ Ship it?', 'reply': '❓ Ship it?'})
         self.assertEqual(len(self.qs.list('open')), 1)
 
-    def test_the_reword_writes_under_his_rules_and_drops_a_status(self):
+    def test_the_reword_writes_under_his_rules_and_a_status_gets_no_card(self):
         prompts = []
         e = Endings(self.store, self.qs, model=lambda p: prompts.append(p) or {'status': True}, cardrules=self.cr)
-        q = e.questions.create({'question': 'Done?', 'context': 'x', 'kind': 'ending'})
-        e.reword(q['id'], {'reply': '❓ Done?'}, 'A session')
+        a = e.post({'session_id': 'abc', 'line': '❓ Done?', 'reply': '❓ Done?\nall shipped'})
+        self.assertIsNone(e.reword_then_card(a, e.source_of(a)))
         self.assertIn('No card asks him to merge a verified PR.', prompts[0])
-        self.assertEqual(self.qs.get(q['id'])['status'], 'withdrawn')
+        self.assertEqual(self.qs.list('all'), [])  # it never reached the deck, not even for a second
         self.assertEqual(self.cr.checks()[0]['verdict'], 'dropped')
-
 
 if __name__ == '__main__':
     unittest.main()

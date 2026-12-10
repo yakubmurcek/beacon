@@ -74,6 +74,7 @@ CARD_RULE = 'r3'  # a bump re-cards open replies: an answered one could come bac
 URL = re.compile(r'\S+://\S+')  # a link's ?query is no question
 GO_LABEL = 'Go ahead'  # client/tasks: a card's button when the reply gave a next step but no buttons
 BODY_MAX = 1500
+DROP_LINE = 'Your answer goes back into that session; "Not needed" drops the card.'
 REWORD_DAILY = 40  # model calls a day that turn a session's ❓ reply into a decision; past it the plain card stays
 REWORD_PROMPT = '''A coding agent ended its turn asking its owner something. The owner answers on his phone, from a card,
 in seconds, without opening the session. Turn the reply into that card. Reply with JSON only:
@@ -232,8 +233,7 @@ class Endings:
         a cleared card or a decision the session filed itself leaves none. Returns the ending."""
         if self.questions is None:
             return e
-        turn = hashlib.sha1('\x1f'.join(str(e.get(k) or '') for k in ('state', 'line', 'next', 'reply')).encode()).hexdigest()[:12]
-        src = f"{CARD}{e['id']}:{CARD_RULE}{turn}"  # a re-stop of the same reply is the same card: an answered one never comes back
+        src = self.source_of(e)
         with self.store.connect() as con:
             rows = con.execute("SELECT id, kind, source FROM questions WHERE session_id = ? AND status = 'open'",
                                (e['session_id'],)).fetchall()
@@ -247,10 +247,22 @@ class Endings:
                 self.cardrules.log('ending', 'dropped', {'question': e['line'], 'id': None}, why=src,
                                    session_id=e['session_id'], asked_by=e.get('title') or e.get('project'))
             return e
-        # The session's own words are the question; no task-title prefix and no made-up button ("Go ahead",
-        # "Try again"): with no buttons of its own he answers in words or drops it (2026-11-23).
+        with self.store.connect() as con:
+            if con.execute('SELECT 1 FROM questions WHERE source = ?', (src,)).fetchone():
+                return e  # this reply is carded already (a re-stop): no second read by the model
+        if self.model and e['state'] == 'needs' and not self.actions_of(e) and e.get('reply') and self.budget_left():
+            # Read as a decision first, carded after (task 2379): a plain card with no buttons went out, then changed
+            # or vanished seconds later, and every one of them failed the card check.
+            threading.Thread(target=self.reword_then_card, args=(e, src), daemon=True).start()
+            return e
+        self.post_card(e, src)
+        return e
+
+    def plain(self, e):
+        """The card as the session wrote it: its own words are the question, no task-title prefix and no made-up
+        button ("Go ahead", "Try again"); with no buttons of its own he answers in words or drops it (2026-11-23)."""
         ctx = []
-        name = e.get('title') or e.get('project')
+        name = self.name_of(e)
         if name:
             ctx.append(f'From the session "{name}".')
         body = '\n'.join((e.get('reply') or '').strip().splitlines()[1:]).strip()  # the why: the reply under its line
@@ -258,16 +270,32 @@ class Endings:
             ctx.append(body if len(body) <= BODY_MAX else body[:BODY_MAX - 1].rstrip() + '…')
         elif e.get('next'):
             ctx.append(f"Its next step: {e['next']}")
-        ctx.append('Your answer goes back into that session; "Not needed" drops the card.')
+        ctx.append(DROP_LINE)
         acts = self.actions_of(e)
-        q = self.questions.create({
-            'question': clip(e['line'], 280), 'options': acts, 'default': (acts or [None])[0],
-            'kind': KIND, 'session_id': e['session_id'], 'project': e.get('project'), 'context': '\n\n'.join(ctx),
+        return {'question': clip(e['line'], 280), 'options': acts, 'default': (acts or [None])[0], 'context': '\n\n'.join(ctx)}
+
+    @staticmethod
+    def name_of(e):
+        return e.get('title') or e.get('project')
+
+    def post_card(self, e, src, fields=None):
+        """File the card for ending `e` (as `fields`, else plain) unless its turn moved on meanwhile."""
+        now = self.get(e['id'])
+        if not now or self.source_of(now) != src or not self.carded(now):
+            return None  # a newer reply (it got its own card) or he cleared it while the model read this one
+        with self.store.connect() as con:
+            if con.execute("SELECT 1 FROM questions WHERE session_id = ? AND status = 'open' AND kind != ?",
+                           (e['session_id'], KIND)).fetchone():
+                return None  # the session filed its own decision meanwhile
+        return self.questions.create({
+            **(fields or self.plain(e)), 'kind': KIND, 'session_id': e['session_id'], 'project': e.get('project'),
             'see_none': "a session's own reply: the session holds what to look at", 'source': src,
         }, 'endings')
-        if self.model and e['state'] == 'needs' and not acts and e.get('reply') and self.budget_left():
-            threading.Thread(target=self.reword, args=(q['id'], e, name), daemon=True).start()
-        return e
+
+    @staticmethod
+    def source_of(e):
+        turn = hashlib.sha1('\x1f'.join(str(e.get(k) or '') for k in ('state', 'line', 'next', 'reply')).encode()).hexdigest()[:12]
+        return f"{CARD}{e['id']}:{CARD_RULE}{turn}"  # a re-stop of the same reply is the same card: an answered one never comes back
 
     def asks(self, e):
         """Does the reply ask him anything: a question mark anywhere in it (links aside), or buttons of its own."""
@@ -288,32 +316,46 @@ class Endings:
         self.calls.append(now)
         return True
 
-    def reword(self, qid, e, name):
+    def reword_then_card(self, e, src):
         """A ❓ reply read as a decision: a question, the agent's options with its pick first, and why; the same
         shape as the cards agents file themselves (2026-11-23: "it's so much different from the decisions").
-        The plain card stays when the model fails."""
+        It asks him nothing after all: no card. The model fails: the plain card."""
         try:
-            rules = self.cardrules.rules_block() if self.cardrules is not None else ''
-            got = self.model(REWORD_PROMPT.format(name=name or 'a session', reply=(e.get('reply') or '')[:4000],
-                                                  rules=rules or '(none yet)')) or {}
-            if got.get('status'):  # it asks him nothing after all: off the deck
-                if self.questions.withdraw(qid, 'the reply asks him nothing') and self.cardrules is not None:
-                    self.cardrules.log('ending', 'dropped', self.questions.get(qid), why='reworded: the reply asks him nothing')
-                return
-            question = clip(got.get('question'), 200)
-            if not question:
-                return
-            opts = [{'label': clip(o.get('label'), 60), 'detail': clip(o.get('detail'), 160)}
-                    for o in (got.get('options') or [])[:3] if isinstance(o, dict) and o.get('label')]
-            why = [clip(b, 200) for b in (got.get('why') or [])[:3] if isinstance(b, str) and b.strip()]
-            ctx = [f'From the session "{name}".'] if name else []
-            ctx.append('\n'.join(f'- {b}' for b in why) if why else '')
-            ctx.append('Your answer goes back into that session; "Not needed" drops the card.')
-            done = self.questions.reword(qid, question, opts, clip(got.get('pick'), 60) or None, '\n\n'.join(x for x in ctx if x))
-            if done and self.cardrules is not None:
-                self.cardrules.log('ending', 'reworded', done, why='a session reply rewritten as a decision under his rules')
-        except Exception:  # noqa: BLE001 - the plain card is still there
+            fields = self.reworded(e)
+        except Exception:  # noqa: BLE001 - the plain card still goes out
             log.exception('reword failed')
+            fields = None
+        if fields == 'status':
+            if self.cardrules is not None and not self.dropped_before(src):
+                self.cardrules.log('ending', 'dropped', {'question': e['line'], 'id': None}, why=src,
+                                   session_id=e['session_id'], asked_by=self.name_of(e))
+            return None
+        q = self.post_card(e, src, fields)
+        if q and fields and self.cardrules is not None:
+            self.cardrules.log('ending', 'reworded', q, why='a session reply rewritten as a decision under his rules')
+        return q
+
+    def reworded(self, e):
+        """The model's card fields for a reply, 'status' when it asks him nothing, None when the model gave nothing."""
+        name = self.name_of(e)
+        rules = self.cardrules.rules_block() if self.cardrules is not None else ''
+        got = self.model(REWORD_PROMPT.format(name=name or 'a session', reply=(e.get('reply') or '')[:4000],
+                                              rules=rules or '(none yet)')) or {}
+        if got.get('status'):
+            return 'status'
+        question = clip(got.get('question'), 200)
+        if not question:
+            return None
+        opts = [{'label': clip(o.get('label'), 60), 'detail': clip(o.get('detail'), 160)}
+                for o in (got.get('options') or [])[:3] if isinstance(o, dict) and o.get('label')]
+        why = [clip(b, 200) for b in (got.get('why') or [])[:3] if isinstance(b, str) and b.strip()]
+        ctx = [f'From the session "{name}".'] if name else []
+        ctx.append('\n'.join(f'- {b}' for b in why) if why else '')
+        ctx.append(DROP_LINE)
+        pick = clip(got.get('pick'), 60) or None
+        if pick not in [o['label'] for o in opts]:
+            pick = opts[0]['label'] if opts else None
+        return {'question': question, 'options': opts, 'default': pick, 'context': '\n\n'.join(x for x in ctx if x)}
 
     @staticmethod
     def actions_of(e):
