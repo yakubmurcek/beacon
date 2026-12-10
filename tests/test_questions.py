@@ -1252,11 +1252,56 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
 
     def test_a_task_note_card_is_never_lost_only_logged(self):
         _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)
-        self.call(f"/api/tasks/{t['id']}/comments", {'text': '⏳ Needs you: monthly or yearly?', 'author': 'task-agent'}, self.AGENT)
+        self.call(f"/api/tasks/{t['id']}/comments", {'text': '⏳ Needs you: which currency?', 'author': 'task-agent'}, self.AGENT)
         q = self.call('/api/questions?status=open')[1]['questions'][0]
-        self.assertTrue(any(w.startswith('no context') for w in q['lint']), q['lint'])
-        self.assertTrue(any(w.startswith('nothing to tap') for w in q['lint']), q['lint'])
+        self.assertEqual(q['options'], [])  # an open question: he types it, the card still goes out
+        self.assertEqual(q['lint'], ['nothing to tap: give 2-4 options or a default he can accept in one tap'])
         self.assertEqual([x['id'] for x in self.call('/api/questions/bad')[1]['questions']], [q['id']])
+
+    def test_a_task_note_card_gets_buttons_and_the_goal(self):
+        body = '## Goal\nPay for the hosting the cheapest way.\n\n## Done-test\npicked\n## Steps\n1. z'
+        _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': body}, self.AGENT)
+
+        def ask(text):
+            self.call(f"/api/tasks/{t['id']}/comments", {'text': text, 'author': 'task-agent'}, self.AGENT)
+            return self.call('/api/questions?status=open')[1]['questions'][0]
+
+        q = ask('⏳ Needs you: monthly or yearly?')
+        self.assertEqual([o['label'] for o in q['options']], ['Monthly', 'Yearly'])
+        self.assertIsNone(q['default_answer'])  # buttons the hub read off the question: no pick made up for the asker
+        self.assertEqual(q['context'], f"Task #{t['id']}: Pick a plan\n\nGoal: Pay for the hosting the cheapest way.")
+        self.assertEqual(q['lint'], [])
+        q = ask('⏳ Needs you: Which plan?\n- 💰 yearly is 2 months free\n→ Yearly :: pay 120 now\n→ Monthly\n-> see the PR')
+        self.assertEqual(q['options'], [{'label': 'Yearly', 'detail': 'pay 120 now'}, {'label': 'Monthly'}])
+        self.assertEqual(q['default_answer'], 'Yearly')
+        self.assertEqual(q['context'], f"Task #{t['id']}: Pick a plan\n\n- 💰 yearly is 2 months free\n-> see the PR")
+        self.assertEqual(q['lint'], [])
+        bot = self.server.Handler.tasks.create({'title': 'Script error',
+                                                'body': 'Filed by a stats bot.\n\nPrompts:391 fails. ' + 'x' * 500})
+        self.call(f"/api/tasks/{bot['id']}/comments", {'text': '⏳ Needs you: Fix it now?', 'author': 'task-agent'},
+                  self.AGENT)
+        q = next(x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == bot['id'])
+        head = f"Task #{bot['id']}: Script error\n\nFiled by a stats bot.\n\nPrompts:391"
+        self.assertTrue(q['context'].startswith(head))
+        self.assertTrue(q['context'].endswith('…'))
+        self.assertEqual(q['lint'], [])
+        q = ask('⏳ Needs you: Which plan?\n→ Not now')  # only a put-off button: read off the question instead
+        self.assertEqual(q['options'], [])
+        q = ask('⏳ Needs you: ' + 'Ship it? ' + 'x' * 400 + '\n→ Yes :: ships')
+        self.assertNotIn('→', q['context'])
+        for text, labels in (('Results are in. OK to pay the 5 € plan?', ['Yes', 'No']),
+                             ('Mám zaplatit tarif za 5 €?', ['Ano', 'Ne']),
+                             ('Otestuj: Play → F8 → dveře se otevřou', ['Funguje', 'Nefunguje']),
+                             ('wake the PC, then tell me to continue.', ['Done']),
+                             ('„drahé“ \u2013 Kolik nejvýš?', []),
+                             ('Where should the invoices go: Drive, a folder on the NAS, or mail?', []),
+                             ('Should I use Stripe or Paddle?', []),
+                             ('Ready - merge or wait?', ['Merge', 'Wait']),
+                             ('Bill Gates gave no time. Remove him, or keep 7:00?', ['Remove him', 'Keep 7:00']),
+                             ('What we found is in the PR. Merge it, or not?', ['Yes', 'No'])):
+            q = ask('⏳ Needs you: ' + text)
+            self.assertEqual([o['label'] for o in q['options']], labels, text)
+            self.assertEqual(not q['lint'], bool(labels), (text, q['lint']))
 
     def test_a_task_note_splits_into_question_and_context(self):
         _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)
@@ -1284,14 +1329,14 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         say('More reasons', 'bbbb2222')
         say('Someone else', 'cccc3333')  # another author's note just before is not this asker's reasons
         q = say('⏳ Needs you: Still monthly?', 'bbbb2222')[0]
-        self.assertEqual((q['question'], q['context']), ('Still monthly?', f"Task #{t['id']}: Pick a plan"))
+        self.assertEqual((q['question'], q['context']), ('Still monthly?', f"Task #{t['id']}: Pick a plan\n\nGoal: x"))
         _, t2 = self.call('/api/tasks', {'title': 'Old run', 'body': body}, self.AGENT)
         old = time.time() - 2 * 3600  # reasons older than an hour are another run's
         self.server.Handler.tasks.comment(t2['id'], 'Two hours ago', 'Claude Code dddd4444', at=old)
         ask = {'text': '⏳ Needs you: Stale?', 'author': 'Claude Code dddd4444'}
         self.call(f"/api/tasks/{t2['id']}/comments", ask, self.AGENT)
         q = next(x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == t2['id'])
-        self.assertEqual(q['context'], f"Task #{t2['id']}: Old run")
+        self.assertEqual(q['context'], f"Task #{t2['id']}: Old run\n\nGoal: x")
         say('y' * 2000, 'eeee5555')
         q = say('⏳ Needs you: Long?', 'eeee5555')[0]
         self.assertLess(len(q['context']), 1600)

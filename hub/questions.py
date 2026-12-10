@@ -257,6 +257,88 @@ def reasons(task, note):
         return said if len(said) <= REASONS_MAX else said[:REASONS_MAX - 1].rstrip() + '…'
     return ''
 
+
+ABOUT_MAX = 400
+
+
+def goal(task):
+    """What a ⏳ card is about when the asker noted no reasons (task 2381): the task's `## Goal` section, else (a task
+    a bot filed, with no sections) the start of its body."""
+    lines, inside = [], False
+    body = (task.get('body') or '').split('\n')
+    for x in body:
+        if x.startswith('## '):
+            if inside:
+                break
+            inside = x[3:].strip().casefold() == 'goal'
+        elif inside:
+            lines.append(x)
+    said = '\n'.join(lines).strip()
+    if said:
+        return f'Goal: {said}' if len(said) <= REASONS_MAX else f'Goal: {said[:REASONS_MAX - 1].rstrip()}…'
+    said = '\n'.join(next((body[:i] for i, x in enumerate(body) if x.startswith('## ')), body)).strip() or '\n'.join(
+        x for x in body if not x.startswith('#')).strip()  # a body that opens with a heading: its text
+    return said if len(said) <= ABOUT_MAX else said[:ABOUT_MAX - 1].rstrip() + '…'
+
+
+# A ⏳ note's buttons (task 2381: 132 of 132 such cards in three weeks had nothing to tap). The asker's own lines
+# under the question that start with an arrow, `→ Label :: what happens`, first = its pick; else read off the line,
+# with no pick (the hub never makes one up for the asker): the fixer's "Otestuj: …" is works / doesn't, an order with
+# no question mark is Done, a short "A or B?" is those two, an open question (what, where, kolik …) or a long either/or
+# gets none (he types it, the card check logs it), any other question is a yes / no.
+CHOICE = re.compile(r'^\s*→\s*(.+)$')
+OPEN_ASK = re.compile(r'^(?:what|which|where|when|who|whom|whose|how|why|kde|kdy|kam|kdo|komu|co|čí|jak|jaký|jaká|jaké|'
+                      r'jakou|který|která|které|kterou|kolik|proč|odkud|čím|čem)\b(?!-)', re.I)
+TRY_IT = re.compile(r'^(?:otestuj|ověř|vyzkoušej)\b', re.I)  # client/task-agent CLAIM: a fix he should try
+EITHER = re.compile(r'^(.+?),? (?:or|nebo) (.+?)\?$', re.I)
+# "Should I use Stripe or Paddle?" is no "A or B" to split: its first side would be the whole sentence.
+ASKS_VERB = re.compile(r'^(?:should|shall|do|does|did|is|are|was|can|could|will|would|may|must|chceš|chcete|mám|máme|'
+                       r'má|je|jsou|bude|budeš|můžu|můžeme|smím)\b', re.I)
+NOT_SIDE = re.compile(r'^(?:not|no|ne|nebo ne)$', re.I)  # "Merge it, or not?" is a yes / no
+CZECH = re.compile(r'[ěščřžýáíéůúťďň]', re.I)
+SIDE_WORDS = 6
+CLAUSE = re.compile(r'\s*[\u2013\u2014;]\s*|:\s+|\s+-\s+')  # a quote, a dash, then Kdy …? asks after the dash
+WORDS = {'en': {'yes': 'Yes', 'no': 'No', 'done': 'Done', 'works': 'Works', 'broken': "Doesn't work"},
+         'cs': {'yes': 'Ano', 'no': 'Ne', 'done': 'Hotovo', 'works': 'Funguje', 'broken': 'Nefunguje'}}
+
+
+def note_choices(question, lines):
+    """(options, the asker's own?, the other lines) of a ⏳ note: its `→` lines (put-off ones aside), else the ones
+    its question line implies, else []."""
+    picked = [CHOICE.match(x) for x in lines]
+    opts = []
+    for m in (x for x in picked if x):
+        label, _, detail = m.group(1).partition('::')
+        if label.strip() and not put_off(label):
+            opts.append({'label': label.strip()[:OPTION_MAX], 'detail': detail.strip()[:1000] or None})
+    rest = [x for x, m in zip(lines, picked, strict=True) if not m]
+    if opts:
+        return opts[:OPTIONS_MAX], True, rest
+    return implied_choices(question), False, rest
+
+
+def implied_choices(question):
+    q = question.strip()
+    say = WORDS['cs' if CZECH.search(q) else 'en']
+    if TRY_IT.match(q):
+        return [{'label': say['works']}, {'label': say['broken']}]
+    asks = [x for x in re.split(r'(?<=[.!?])\s+', q) if x.endswith('?')]
+    if not asks:  # an order (wake the PC, merge it): he does it and says so
+        return [{'label': say['done']}]
+    clauses = CLAUSE.split(asks[0])  # "Results are in. Draft it?" asks its question sentence
+    either = EITHER.match(clauses[-1])  # "Which one: A or B?" and "Ready - merge or wait?" pick after the colon
+    if either:
+        sides = [x.strip() for x in either.groups()]
+        if NOT_SIDE.match(sides[1]):
+            return [{'label': say['yes']}, {'label': say['no']}]
+        if not ASKS_VERB.match(sides[0]) and all(
+                0 < len(x.split()) <= SIDE_WORDS and ',' not in x and not EITHER.match(x + '?') for x in sides):
+            return [{'label': x[:1].upper() + x[1:]} for x in sides]
+        return []  # a long or nested either/or: a pick only the asker can spell out
+    if any(OPEN_ASK.match(x) for x in clauses):
+        return []
+    return [{'label': say['yes']}, {'label': say['no']}]
+
 class Questions:
     def __init__(self, store, tasks=None):
         self.store = store
@@ -552,7 +634,9 @@ class Questions:
             'see': self.check_see(fields.get('see'), to_read=not fields.get('answer')),  # a bad picture refuses the whole ask
             'steps': self.check_steps(fields.get('steps')),
         }
-        ask['default'] = default_of(text(fields.get('default'), 'default', OPTION_MAX), ask['options'])
+        # `no_pick`: buttons the hub read off a ⏳ note, not the asker's: none of them is its pick (task 2381)
+        ask['default'] = None if fields.get('no_pick') else default_of(text(fields.get('default'), 'default', OPTION_MAX),
+                                                                       ask['options'])
         task_id = fields.get('task_id')
         if task_id is not None and (isinstance(task_id, bool) or not isinstance(task_id, int)):
             raise ValueError('task_id: expected a task number')
@@ -891,11 +975,15 @@ class Questions:
         if t['status'] in ('done', 'dropped'):  # asked after the close (a run still going): nobody waits on it
             return
         asked = ASK_NOTE.sub('', body).strip() or body
-        # The first line is the card's question, the lines under it its context (what he needs to answer it).
+        # The first line is the card's question, the lines under it its context (what he needs to answer it) and
+        # its buttons; no lines under it: the reasons noted just before, else the task's goal.
         line, _, rest = asked.partition('\n')
-        more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
+        options, own, rest = note_choices(line, rest.split('\n'))
+        rest = '\n'.join(rest).strip()
+        more = ('\n'.join(x for x in (line, rest) if x) if len(line) > QUESTION_MAX else rest) or reasons(t, note) or goal(t)
         self.create({
             'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
+            'options': options, 'no_pick': not own,
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),
             'kind': 'task', 'task_id': task_id, 'asked_by': author, 'blocking': True,
             'session_id': (t['sessions'][-1]['session_id'] if t['sessions'] else None),

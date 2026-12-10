@@ -160,7 +160,9 @@ SIBLINGS = os.environ.get('TASK_AGENT_SIBLINGS', os.path.join(os.path.dirname(ST
 ROUTE_SCHEMA = json.dumps({'type': 'object', 'required': ['route', 'why'], 'properties': {
     'route': {'type': 'string', 'enum': ['agent', 'human', 'ask']},
     'why': {'type': 'string', 'description': 'one short sentence'},
-    'question': {'type': 'string', 'description': 'with route=ask: the one question for him'}}})
+    'question': {'type': 'string', 'description': 'with route=ask: the one question for him'},
+    'options': {'type': 'array', 'items': {'type': 'string'},
+                'description': 'with route=ask: its 2-3 answers, 2-4 words each, the likeliest first'}}})
 
 # His answers (`task-agent reply ID "text"`, from answer-dispatcher).
 MERGE = {'merge', 'merge it', 'yes merge', 'ok merge', 'merge pls', 'merge please', 'ship it', 'mergni', 'mergni to'}
@@ -284,7 +286,7 @@ people in his name, make his product, pricing, taste or client decisions, or mer
 route = "agent" when the agent can finish it alone and the result is clear enough to check.
 route = "human" when it needs his hands, his accounts, his decision or his voice.
 route = "ask" only when the agent could do it but what he wants is unclear: give the one question
-that would make it clear.
+that would make it clear, and its 2-3 answers as options (his buttons on the decision card).
 
 Task #{task['id']} [{task['project']}]: {task['title']}
 
@@ -318,7 +320,11 @@ def route(task):
         cli.call(f'/api/tasks/{tid}', {'tags': [*task['tags'], TAG]})
     elif d['route'] == 'ask' and d.get('question'):
         note(tid, f"🧭 Routing asks first: {why}", ROUTER)
-        note(tid, f"⏳ Needs you: {d['question'].strip()}", ROUTER)
+        # Its answers ride along as `→` lines: the buttons on his card (hub/questions.py note_choices, task 2381).
+        given = d.get('options')
+        given = given if isinstance(given, list) else []
+        opts = [f'→ {o.strip()}' for o in given if isinstance(o, str) and o.strip()]
+        note(tid, '\n'.join([f"⏳ Needs you: {d['question'].strip()}", *opts[:3]]), ROUTER)
         tell(task, f"Before I hand this over, one question: {d['question'].strip()}",
              'Answer here, or say mine and I will leave it to you.', icon='🧭')
     else:
@@ -616,7 +622,9 @@ you live. Work the way a senior engineer ships, in this order; no step is option
 - Blocked on him (a password, a decision, a vague task with no clear result): don't guess.
   Any reasons go in a plain `tasks note` first; then
   `tasks note {task['id']} "⏳ Needs you: <one short question, max 20 words>"` and stop. That line
-  goes to his phone as is: a question he can answer in a word or two, no reasons, no lists.
+  goes to his phone as is: a question he can answer in a word or two, no reasons, no lists. Not a
+  yes/no? Put its 2-3 answers on the lines under it, one each as `→ <2-4 words> :: <what happens then>`,
+  your pick first: they are the buttons on his decision card.
 - Your final answer's `phone` field goes to his phone as is, in the voice of {AGENT['voice']}: one short sentence, max 20 words,
   saying what happened in plain words, e.g. "Remote Control on the PC now skips the prompts. The
   PR is ready." Name a PR by number, never paste its URL. No name prefix, no branch names,
