@@ -18,6 +18,11 @@ def load_cli():
     return module
 
 
+def said(msg_id, block):
+    """One line of an agent's reply in a Claude Code transcript."""
+    return {'type': 'assistant', 'message': {'id': msg_id, 'content': [block]}}
+
+
 class ChatCard(unittest.TestCase):
     def shown(self, ev):
         cli = load_cli()
@@ -49,14 +54,14 @@ class ChatCard(unittest.TestCase):
         path = self.transcript([
             {'type': 'custom-title', 'customTitle': 'Beta release', 'sessionId': 'abc'},
             {'type': 'user', 'message': {'role': 'user', 'content': 'is the beta ready?'}},
-            {'type': 'assistant', 'message': {'id': 'm0', 'content': [{'type': 'text', 'text': 'Old words, before his message.'}]}},
+            said('m0', {'type': 'text', 'text': 'Old words, before his message.'}),
             {'type': 'user', 'message': {'role': 'user', 'content': 'ship it if it is'}},
-            {'type': 'assistant', 'message': {'id': 'm1', 'content': [{'type': 'text', 'text': 'Checking the build now.'}]}},
-            {'type': 'assistant', 'message': {'id': 'm2', 'content': [{'type': 'tool_use', 'id': 'call1', 'name': 'Bash', 'input': {}}]}},
+            said('m1', {'type': 'text', 'text': 'Checking the build now.'}),
+            said('m2', {'type': 'tool_use', 'id': 'call1', 'name': 'Bash', 'input': {}}),
             {'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 'call1'}]}},
-            {'type': 'assistant', 'message': {'id': 'm3', 'content': [{'type': 'thinking', 'thinking': ''}]}},
-            {'type': 'assistant', 'message': {'id': 'm3', 'content': [{'type': 'text', 'text': 'Both layout bugs are fixed.'}]}},
-            {'type': 'assistant', 'message': {'id': 'm3', 'content': [{'type': 'tool_use', 'id': 't1', 'name': 'AskUserQuestion'}]}},
+            said('m3', {'type': 'thinking', 'thinking': ''}),
+            said('m3', {'type': 'text', 'text': 'Both layout bugs are fixed.'}),
+            said('m3', {'type': 'tool_use', 'id': 't1', 'name': 'AskUserQuestion'}),
         ])
         body = self.shown({'session_id': 'abc', 'cwd': ROOT, 'tool_use_id': 't1', 'transcript_path': path,
                            'tool_input': {'questions': [{'question': 'Release it?', 'options': [
@@ -66,8 +71,8 @@ class ChatCard(unittest.TestCase):
     def test_a_progress_line_before_other_tool_work_is_not_the_why(self):
         path = self.transcript([
             {'type': 'custom-title', 'customTitle': 'Beta release', 'sessionId': 'abc'},
-            {'type': 'assistant', 'message': {'id': 'm1', 'content': [{'type': 'text', 'text': 'A reviewer is checking it.'}]}},
-            {'type': 'assistant', 'message': {'id': 'm1', 'content': [{'type': 'tool_use', 'id': 'c1', 'name': 'Bash'}]}},
+            said('m1', {'type': 'text', 'text': 'A reviewer is checking it.'}),
+            said('m1', {'type': 'tool_use', 'id': 'c1', 'name': 'Bash'}),
             {'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 'c1'}]}},
         ])
         body = self.shown({'session_id': 'abc', 'cwd': ROOT, 'tool_use_id': 't1', 'transcript_path': path,
@@ -77,7 +82,7 @@ class ChatCard(unittest.TestCase):
 
     def test_words_from_before_his_last_message_are_not_used(self):
         path = self.transcript([
-            {'type': 'assistant', 'message': {'id': 'm0', 'content': [{'type': 'text', 'text': 'Old words.'}]}},
+            said('m0', {'type': 'text', 'text': 'Old words.'}),
             {'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'go on'}]}},
         ])  # the call's own line not written yet when the dialog came up
         body = self.shown({'session_id': 'abc', 'cwd': ROOT, 'tool_use_id': 't9', 'transcript_path': path,
