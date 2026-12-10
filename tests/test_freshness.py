@@ -134,6 +134,8 @@ class Versions(unittest.TestCase):
         out = freshness.version_lag(ms)
         self.assertEqual(sorted(out), ['devbox', 'gamer'])
         self.assertEqual(out['gamer'][0]['text'], 'opencode 2.1.2 is outdated (newest here 2.5.1)')
+        self.assertEqual(out['gamer'][0]['fix'], 'update')
+        self.assertIsNone(out['devbox'][0]['fix'])  # its own updater stays on 1.x: report, never loop
 
 
 class Hooks(unittest.TestCase):
@@ -188,6 +190,23 @@ class Collector(unittest.TestCase):
         self.assertEqual(len(host.file_hash(os.path.join(ROOT, 'client', 'tasks'))), 64)
         self.assertIsNone(host.checkout(tempfile.gettempdir()))
         self.assertEqual(host.existing(['~/no-such-dir-x', ROOT]), os.path.realpath(ROOT))
+
+    def test_a_tool_update_is_not_started_again_within_its_cooldown(self):
+        import io
+        import json
+        from unittest import mock
+        started = []
+
+        def answer(*_a, **_k):
+            return io.BytesIO(json.dumps({'update': ['opencode']}).encode())
+        with mock.patch('urllib.request.urlopen', answer), mock.patch.object(host.shutil, 'which', lambda c: '/bin/' + c), \
+                mock.patch.object(host.subprocess, 'Popen', lambda cmd, **k: started.append(cmd)):
+            seen = {}
+            self.assertEqual(host.fresh('http://hub', 'devbox', seen)['updated'], ['opencode'])
+            self.assertNotIn('updated', host.fresh('http://hub', 'devbox', seen))  # the next round, minutes later
+            seen['opencode'] -= host.UPDATE_EVERY
+            host.fresh('http://hub', 'devbox', seen)
+        self.assertEqual(started, [['/bin/opencode', 'upgrade']] * 2)
 
 
 if __name__ == '__main__':

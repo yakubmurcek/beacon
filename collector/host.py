@@ -218,10 +218,13 @@ def existing(paths):
 # The tools a box updates by itself when the hub says it trails the newest machine. A fixed list: the hub only
 # names a tool, it never sends a command (its answer is an open read on the tailnet).
 UPDATERS = {'claude': ['claude', 'update'], 'opencode': ['opencode', 'upgrade']}
+UPDATE_EVERY = 6 * 3600  # an update started on the hub's say is not started again for this long (it may still run)
 
 
-def fresh(hub, machine):
-    """What this box has of each copy the hub lists for it; a clean checkout the hub calls stale is pulled first."""
+def fresh(hub, machine, updated_at=None):
+    """What this box has of each copy the hub lists for it; a clean checkout the hub calls stale is pulled first.
+    updated_at ({tool: when}, kept in the report cache across runs) holds a tool update back for UPDATE_EVERY."""
+    updated_at = {} if updated_at is None else updated_at
     import urllib.parse
     import urllib.request
     url = hub.rstrip('/') + '/api/freshness?' + urllib.parse.urlencode({'machine': machine})
@@ -242,10 +245,11 @@ def fresh(hub, machine):
         cmd = UPDATERS.get(tool)
         exe = cmd and (shutil.which(cmd[0]) or (os.path.expanduser('~/.local/bin/' + cmd[0])
                                                 if os.path.exists(os.path.expanduser('~/.local/bin/' + cmd[0])) else None))
-        if exe:  # in the background: an update takes minutes and the collector runs every 10 s
+        if exe and time.time() - updated_at.get(tool, 0) >= UPDATE_EVERY:  # in the background: it takes minutes
             try:
                 subprocess.Popen([exe] + cmd[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, start_new_session=not WIN)
+                updated_at[tool] = time.time()
                 out['updated'] = out.get('updated', []) + [tool]
             except OSError:
                 pass
@@ -775,7 +779,7 @@ def report(cache_path, now=None, hub=None, machine=None):
         cache['versions'], cache['versions_at'] = versions(), now
     if hub and machine and now - cache.get('fresh_at', 0) >= FRESH_EVERY:
         try:
-            cache['fresh'] = fresh(hub, machine)
+            cache['fresh'] = fresh(hub, machine, cache.setdefault('updated_at', {}))
         except Exception as e:  # noqa: BLE001 - the hub away: keep the last report
             log.warning('fresh: %s: %s', type(e).__name__, e)
         cache['fresh_at'] = now
