@@ -127,6 +127,14 @@ class Versions(unittest.TestCase):
         self.assertEqual(out['cloud'][0]['text'], 'claude 2.1.291 is outdated (newest here 2.1.330)')
         self.assertEqual(out['cloud'][0]['fix'], 'update')
 
+    def test_opencode_behind_by_a_minor_or_a_major_release(self):
+        ms = [{'machine': 'laptop', 'online': True, 'versions': {'opencode': 'opencode v2.5.1'}},
+              {'machine': 'gamer', 'online': True, 'versions': {'opencode': 'opencode v2.1.2'}},
+              {'machine': 'devbox', 'online': True, 'versions': {'opencode': '1.19.5'}}]
+        out = freshness.version_lag(ms)
+        self.assertEqual(sorted(out), ['devbox', 'gamer'])
+        self.assertEqual(out['gamer'][0]['text'], 'opencode 2.1.2 is outdated (newest here 2.5.1)')
+
 
 class Hooks(unittest.TestCase):
     def test_a_machine_whose_cards_all_came_from_the_backstop(self):

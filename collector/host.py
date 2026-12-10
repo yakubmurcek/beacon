@@ -173,7 +173,7 @@ def versions():
     v = {'os': os_name(), 'python': platform.python_version(),
          'collector': first_line(['git', '-C', here, 'log', '-1', '--format=%h %cs'])}
     for name, cmd in (('claude', ['claude', '--version']), ('codex', ['codex', '--version']), ('hc', ['hc', '--version']),
-                      ('tailscale', ['tailscale', 'version'])):
+                      ('opencode', ['opencode', '--version']), ('tailscale', ['tailscale', 'version'])):
         exe = shutil.which(cmd[0]) or (os.path.expanduser('~/.local/bin/' + cmd[0])
                                        if os.path.exists(os.path.expanduser('~/.local/bin/' + cmd[0])) else None)
         if exe:
@@ -217,7 +217,7 @@ def existing(paths):
 
 # The tools a box updates by itself when the hub says it trails the newest machine. A fixed list: the hub only
 # names a tool, it never sends a command (its answer is an open read on the tailnet).
-UPDATERS = {'claude': ['claude', 'update']}
+UPDATERS = {'claude': ['claude', 'update'], 'opencode': ['opencode', 'upgrade']}
 
 
 def fresh(hub, machine):
