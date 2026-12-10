@@ -327,7 +327,7 @@ class Endings:
         It asks him nothing after all: no card. The model fails: the plain card."""
         try:
             fields = self.reworded(e)
-        except Exception:  # noqa: BLE001 - the plain card still goes out
+        except Exception:  # the model call failed in any way: the plain card still goes out
             log.exception('reword failed')
             fields = None
         finally:
