@@ -236,8 +236,10 @@ def version_lag(machines):
         top = max(have.values())
         for name, v in have.items():
             if v[:2] < top[:2] or top[2] - v[2] > allowed:
+                # A major version behind is reported only: a tool's own updater stays on its major line
+                # (OpenCode 1.x upgrades to 1.x), so asking it again every round would never help.
                 out.setdefault(name, []).append({
-                    'key': f'drift:{name}:{tool}', 'since': None, 'name': tool, 'fix': 'update',
+                    'key': f'drift:{name}:{tool}', 'since': None, 'name': tool, 'fix': 'update' if v[0] == top[0] else None,
                     'text': f"{tool} {'.'.join(map(str, v))} is outdated (newest here {'.'.join(map(str, top))})"})
     return out
 
