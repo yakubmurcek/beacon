@@ -281,7 +281,7 @@ TRY_IT = re.compile(r'^(?:otestuj|ověř|vyzkoušej)\b', re.I)  # client/task-ag
 EITHER = re.compile(r'^(.+?),? (?:or|nebo) (.+?)\?$', re.I)
 CZECH = re.compile(r'[ěščřžýáíéůúťďň]', re.I)
 SIDE_WORDS = 6
-CLAUSE = re.compile(r'\s*[–—:;]\s*|\s+-\s+')  # „he said“ – Kdy …? asks after the dash
+CLAUSE = re.compile(r'\s*[\u2013\u2014:;]\s*|\s+-\s+')  # a quote, a dash, then Kdy …? asks after the dash
 WORDS = {'en': {'yes': 'Yes', 'no': 'No', 'done': 'Done', 'works': 'Works', 'broken': "Doesn't work"},
          'cs': {'yes': 'Ano', 'no': 'Ne', 'done': 'Hotovo', 'works': 'Funguje', 'broken': 'Nefunguje'}}
 

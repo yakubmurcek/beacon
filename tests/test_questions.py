@@ -1279,7 +1279,7 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
                              ('Mám zaplatit tarif za 5 €?', ['Ano', 'Ne']),
                              ('Otestuj: Play → F8 → dveře se otevřou', ['Funguje', 'Nefunguje']),
                              ('wake the PC, then tell me to continue.', ['Done']),
-                             ('„drahé“ – Kolik nejvýš?', []),
+                             ('„drahé“ \u2013 Kolik nejvýš?', []),
                              ('Where should the invoices go: Drive, a folder on the NAS, or mail?', [])):
             q = ask('⏳ Needs you: ' + text)
             self.assertEqual([o['label'] for o in q['options']], labels, text)
