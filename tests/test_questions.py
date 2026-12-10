@@ -1268,19 +1268,28 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
 
         q = ask('⏳ Needs you: monthly or yearly?')
         self.assertEqual([o['label'] for o in q['options']], ['Monthly', 'Yearly'])
+        self.assertIsNone(q['default_answer'])  # buttons the hub read off the question: no pick made up for the asker
         self.assertEqual(q['context'], f"Task #{t['id']}: Pick a plan\n\nGoal: Pay for the hosting the cheapest way.")
         self.assertEqual(q['lint'], [])
-        q = ask('⏳ Needs you: Which plan?\n- 💰 yearly is 2 months free\n→ Yearly :: pay 120 now\n-> Monthly')
+        q = ask('⏳ Needs you: Which plan?\n- 💰 yearly is 2 months free\n→ Yearly :: pay 120 now\n→ Monthly\n-> see the PR')
         self.assertEqual(q['options'], [{'label': 'Yearly', 'detail': 'pay 120 now'}, {'label': 'Monthly'}])
         self.assertEqual(q['default_answer'], 'Yearly')
-        self.assertEqual(q['context'], f"Task #{t['id']}: Pick a plan\n\n- 💰 yearly is 2 months free")
+        self.assertEqual(q['context'], f"Task #{t['id']}: Pick a plan\n\n- 💰 yearly is 2 months free\n-> see the PR")
         self.assertEqual(q['lint'], [])
+        q = ask('⏳ Needs you: Which plan?\n→ Not now')  # only a put-off button: read off the question instead
+        self.assertEqual(q['options'], [])
+        q = ask('⏳ Needs you: ' + 'Ship it? ' + 'x' * 400 + '\n→ Yes :: ships')
+        self.assertNotIn('→', q['context'])
         for text, labels in (('Results are in. OK to pay the 5 € plan?', ['Yes', 'No']),
                              ('Mám zaplatit tarif za 5 €?', ['Ano', 'Ne']),
                              ('Otestuj: Play → F8 → dveře se otevřou', ['Funguje', 'Nefunguje']),
                              ('wake the PC, then tell me to continue.', ['Done']),
                              ('„drahé“ \u2013 Kolik nejvýš?', []),
-                             ('Where should the invoices go: Drive, a folder on the NAS, or mail?', [])):
+                             ('Where should the invoices go: Drive, a folder on the NAS, or mail?', []),
+                             ('Should I use Stripe or Paddle?', []),
+                             ('Ready - merge or wait?', ['Merge', 'Wait']),
+                             ('Bill Gates gave no time. Remove him, or keep 7:00?', ['Remove him', 'Keep 7:00']),
+                             ('What we found is in the PR. Merge it, or not?', ['Yes', 'No'])):
             q = ask('⏳ Needs you: ' + text)
             self.assertEqual([o['label'] for o in q['options']], labels, text)
             self.assertEqual(not q['lint'], bool(labels), (text, q['lint']))
