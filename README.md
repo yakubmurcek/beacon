@@ -781,7 +781,9 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   same words as another open card) and the reasons kept on it (`lint`); `tasks ask` is refused on them, so the
   asking agent fixes the card before he sees it. His 👎 on a card (`…/flag`, his login only; the typed text is
   his why) lands in the same log, notes the asking task, and is shown to every agent right after its next
-  `tasks ask`. Read it at `GET /api/questions/bad` or Labs (`bad_questions`).
+  `tasks ask`. Read it at `GET /api/questions/bad` or Labs (`bad_questions`); Labs `card_lint_rate` gives the
+  failing share per way a card is made (chat buttons, session endings, task notes, `tasks ask`) per week.
+  Chat-button cards carry the session's name and the words that lead straight into the buttons (task 2379).
 - **Fresh cards** (task 1942, after three 👎 for asking what he had answered): `tasks ask` on a task where he
   answered in his own words (not the agent's pick, last 7 days) is refused once per session with those words, and
   again after each new answer of his; a look or approval card first gets a fresh reviewer against each point. His
@@ -801,7 +803,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   his words, or after a few minutes without them) and either names the rule it already broke (a repeat) or
   writes a new one; taking the 👎 back drops it (30 lessons a day at most, on /ai under the hub's service).
   `tasks ask` prints the rules under every card and every refusal; the reword of a session's ending card writes
-  under them. A session reply with no question in it makes no card. What was held back (refused asks, dropped
+  under them, and runs before the card is filed (no plain card that changes seconds later). A session reply with
+  no question in it makes no card. What was held back (refused asks, dropped
   endings, rewords, lessons) is logged in `card_checks`: `GET /api/questions/rules`, Labs `bad_questions`.
 - **Look**: every hub page wears the owner's website style: paper, cream cards, ink outlines, orange accent,
   Bricolage Grotesque + Inter (see *Design system*).
