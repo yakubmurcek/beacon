@@ -616,7 +616,9 @@ you live. Work the way a senior engineer ships, in this order; no step is option
 - Blocked on him (a password, a decision, a vague task with no clear result): don't guess.
   Any reasons go in a plain `tasks note` first; then
   `tasks note {task['id']} "⏳ Needs you: <one short question, max 20 words>"` and stop. That line
-  goes to his phone as is: a question he can answer in a word or two, no reasons, no lists.
+  goes to his phone as is: a question he can answer in a word or two, no reasons, no lists. Not a
+  yes/no? Put its 2-3 answers on the lines under it, one each as `→ <2-4 words> :: <what happens then>`,
+  your pick first: they are the buttons on his decision card.
 - Your final answer's `phone` field goes to his phone as is, in the voice of {AGENT['voice']}: one short sentence, max 20 words,
   saying what happened in plain words, e.g. "Remote Control on the PC now skips the prompts. The
   PR is ready." Name a PR by number, never paste its URL. No name prefix, no branch names,

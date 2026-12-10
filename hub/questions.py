@@ -257,6 +257,64 @@ def reasons(task, note):
         return said if len(said) <= REASONS_MAX else said[:REASONS_MAX - 1].rstrip() + '…'
     return ''
 
+
+GOAL = re.compile(r'^## Goal[ \t]*\n(.+?)(?=\n## |\Z)', re.S | re.M)
+
+
+def goal(task):
+    """The task's `## Goal` section: what a ⏳ card is about when the asker noted no reasons (task 2381)."""
+    m = GOAL.search(task.get('body') or '')
+    said = m.group(1).strip() if m else ''
+    if not said:
+        return ''
+    return f'Goal: {said}' if len(said) <= REASONS_MAX else f'Goal: {said[:REASONS_MAX - 1].rstrip()}…'
+
+
+# A ⏳ note's buttons (task 2381: 120 of 120 such cards in three weeks had nothing to tap). The asker's own lines
+# under the question that start with an arrow, `→ Label :: what happens`, first = its pick; else read off the line:
+# the fixer's "Otestuj: …" is works / doesn't, an order with no question mark is Done, "A or B?" with short sides is
+# those two, an open question (what, where, kolik …) gets none (he types it), any other question is a yes / no.
+CHOICE = re.compile(r'^\s*(?:→|->)\s*(.+)$')
+OPEN_ASK = re.compile(r'^(?:what|which|where|when|who|whom|whose|how|why|kde|kdy|kam|kdo|komu|co|čí|jak|jaký|jaká|jaké|'
+                      r'jakou|který|která|které|kterou|kolik|proč|odkud|čím|čem)\b', re.I)
+TRY_IT = re.compile(r'^(?:otestuj|ověř|vyzkoušej)\b', re.I)  # client/task-agent CLAIM: a fix he should try
+EITHER = re.compile(r'^(.+?),? (?:or|nebo) (.+?)\?$', re.I)
+CZECH = re.compile(r'[ěščřžýáíéůúťďň]', re.I)
+SIDE_WORDS = 6
+CLAUSE = re.compile(r'\s*[–—:;]\s*|\s+-\s+')  # „he said“ – Kdy …? asks after the dash
+WORDS = {'en': {'yes': 'Yes', 'no': 'No', 'done': 'Done', 'works': 'Works', 'broken': "Doesn't work"},
+         'cs': {'yes': 'Ano', 'no': 'Ne', 'done': 'Hotovo', 'works': 'Funguje', 'broken': 'Nefunguje'}}
+
+
+def note_choices(question, lines):
+    """(options, the other lines) of a ⏳ note: its `→` lines, else the ones its question line implies, else []."""
+    picked = [CHOICE.match(x) for x in lines]
+    opts = []
+    for m in (x for x in picked if x):
+        label, _, detail = m.group(1).partition('::')
+        if label.strip():
+            opts.append({'label': label.strip()[:OPTION_MAX], 'detail': detail.strip()[:1000] or None})
+    rest = [x for x, m in zip(lines, picked, strict=True) if not m]
+    if opts:
+        return opts[:OPTIONS_MAX], rest
+    q = question.strip()
+    say = WORDS['cs' if CZECH.search(q) else 'en']
+    if TRY_IT.match(q):
+        return [{'label': say['works']}, {'label': say['broken']}], rest
+    asks = [x for x in re.split(r'(?<=[.:!?])\s+', q) if x.endswith('?')]
+    if not asks:  # an order (wake the PC, merge it): he does it and says so
+        return [{'label': say['done']}], rest
+    ask = asks[0]  # "Results are in. Draft it?" asks its question sentence
+    if any(OPEN_ASK.match(x) for x in [q, *CLAUSE.split(ask)]):
+        return [], rest
+    either = EITHER.match(ask)
+    if either:
+        sides = [x.strip() for x in either.groups()]
+        if all(0 < len(x.split()) <= SIDE_WORDS and ',' not in x for x in sides):
+            return [{'label': x[:1].upper() + x[1:]} for x in sides], rest
+        return [], rest  # "or" in a long question: a pick only the asker can spell out
+    return [{'label': say['yes']}, {'label': say['no']}], rest
+
 class Questions:
     def __init__(self, store, tasks=None):
         self.store = store
@@ -891,11 +949,15 @@ class Questions:
         if t['status'] in ('done', 'dropped'):  # asked after the close (a run still going): nobody waits on it
             return
         asked = ASK_NOTE.sub('', body).strip() or body
-        # The first line is the card's question, the lines under it its context (what he needs to answer it).
+        # The first line is the card's question, the lines under it its context (what he needs to answer it) and
+        # its buttons; no lines under it: the reasons noted just before, else the task's goal.
         line, _, rest = asked.partition('\n')
-        more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
+        options, rest = note_choices(line, rest.split('\n'))
+        rest = '\n'.join(rest).strip()
+        more = (asked if len(line) > QUESTION_MAX else rest) or reasons(t, note) or goal(t)
         self.create({
             'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
+            'options': options,
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),
             'kind': 'task', 'task_id': task_id, 'asked_by': author, 'blocking': True,
             'session_id': (t['sessions'][-1]['session_id'] if t['sessions'] else None),

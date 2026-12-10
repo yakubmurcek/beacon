@@ -743,7 +743,11 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `-k` is a short kind (merge, scope, design, naming, copy…) that groups like questions.
 - **Every other question lands here too.** A task agent or router `⏳` note on a task becomes a
   question (kind `task`); his note on that task, wherever he wrote it (a Telegram reply lands as
-  his note), answers it. Closing the
+  his note), answers it. The note's first line is the question; lines under it starting with `→ Label :: what
+  happens` are its buttons (first = the asker's pick), the other lines its context. With no `→` lines the hub
+  reads buttons off the question (task 2381): `Otestuj …` is Funguje / Nefunguje, an order with no `?` is Done,
+  "A or B?" with short sides is A / B, an open question (what, where, kdy …) gets none, any other is Yes / No (Ano /
+  Ne in Czech). A one-line note's context is the asker's plain note just before it, else the task's `## Goal`. Closing the
   task (`done` or `dropped`, any way) withdraws its open questions with the note `task closed`
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
