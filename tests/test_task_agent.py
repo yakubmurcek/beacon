@@ -446,6 +446,16 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertNotIn('claude', t['tags'])
         self.assertTrue(self.messages()[0].startswith(f"🧭 Make it faster (#{t['id']})\nBefore I hand this over, one question: Which app, budget or Rig?"))
 
+    def test_the_routers_question_carries_its_answers_as_buttons(self):
+        import json
+        os.environ['STUB_ROUTE'] = json.dumps({'route': 'ask', 'why': 'which app?',
+                                               'question': 'Which app should get faster?',
+                                               'options': ['Budget', ' Rig ', '', 3, 'Both', 'Neither']})
+        t = self.tasks.create({'title': 'Make it faster'})
+        self.agent.main([])
+        self.assertEqual(self.tasks.get(t['id'])['comments'][-1]['text'],
+                         '⏳ Needs you: Which app should get faster?\n→ Budget\n→ Rig\n→ Both')
+
     def test_the_backlog_is_never_routed(self):
         os.environ['TASK_AGENT_ROUTE_SINCE'] = str(2e10)
         self.agent.ROUTE_SINCE = 2e10

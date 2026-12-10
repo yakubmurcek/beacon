@@ -258,10 +258,15 @@ def reasons(task, note):
     return ''
 
 
+ABOUT_MAX = 400
+
+
 def goal(task):
-    """The task's `## Goal` section: what a ⏳ card is about when the asker noted no reasons (task 2381)."""
+    """What a ⏳ card is about when the asker noted no reasons (task 2381): the task's `## Goal` section, else (a task
+    a bot filed, with no sections) the start of its body."""
     lines, inside = [], False
-    for x in (task.get('body') or '').split('\n'):
+    body = (task.get('body') or '').split('\n')
+    for x in body:
         if x.startswith('## '):
             if inside:
                 break
@@ -269,9 +274,10 @@ def goal(task):
         elif inside:
             lines.append(x)
     said = '\n'.join(lines).strip()
-    if not said:
-        return ''
-    return f'Goal: {said}' if len(said) <= REASONS_MAX else f'Goal: {said[:REASONS_MAX - 1].rstrip()}…'
+    if said:
+        return f'Goal: {said}' if len(said) <= REASONS_MAX else f'Goal: {said[:REASONS_MAX - 1].rstrip()}…'
+    said = '\n'.join(next((body[:i] for i, x in enumerate(body) if x.startswith('## ')), body)).strip()
+    return said if len(said) <= ABOUT_MAX else said[:ABOUT_MAX - 1].rstrip() + '…'
 
 
 # A ⏳ note's buttons (task 2381: 132 of 132 such cards in three weeks had nothing to tap). The asker's own lines

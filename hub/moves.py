@@ -66,7 +66,7 @@ with one clear question.
 1. Read each task below in full (`tasks show ID`).
 2. One an agent can do alone (code, a check, research): add the `claude` tag and a Done-test if it has none.
 3. One that needs him (a password, money, taste, a decision): one `⏳ Needs you:` note on that task, a question he
-   answers in a word or two.
+   answers in a word or two; not a yes/no: its 2-3 answers on the lines under it, each `→ <2-4 words> :: <what then>`.
 4. Never close, drop or re-prioritise one of his tasks here.
 
 ## Tasks

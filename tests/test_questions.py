@@ -1276,6 +1276,15 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         self.assertEqual(q['default_answer'], 'Yearly')
         self.assertEqual(q['context'], f"Task #{t['id']}: Pick a plan\n\n- 💰 yearly is 2 months free\n-> see the PR")
         self.assertEqual(q['lint'], [])
+        bot = self.server.Handler.tasks.create({'title': 'Script error',
+                                                'body': 'Filed by a stats bot.\n\nPrompts:391 fails. ' + 'x' * 500})
+        self.call(f"/api/tasks/{bot['id']}/comments", {'text': '⏳ Needs you: Fix it now?', 'author': 'task-agent'},
+                  self.AGENT)
+        q = next(x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == bot['id'])
+        head = f"Task #{bot['id']}: Script error\n\nFiled by a stats bot.\n\nPrompts:391"
+        self.assertTrue(q['context'].startswith(head))
+        self.assertTrue(q['context'].endswith('…'))
+        self.assertEqual(q['lint'], [])
         q = ask('⏳ Needs you: Which plan?\n→ Not now')  # only a put-off button: read off the question instead
         self.assertEqual(q['options'], [])
         q = ask('⏳ Needs you: ' + 'Ship it? ' + 'x' * 400 + '\n→ Yes :: ships')
