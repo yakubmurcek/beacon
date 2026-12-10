@@ -7,7 +7,7 @@
  "at_most": {
   "pyright client": 104,
   "pyright collector": 9,
-  "pyright hub": 239,
+  "pyright hub": 237,
   "pyright scripts": 3
  },
  "lint": {
