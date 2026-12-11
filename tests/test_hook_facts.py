@@ -134,6 +134,8 @@ class HookFacts(unittest.TestCase):
             self.assertFalse(self.cli.facts_wanted())
         with mock.patch.dict(os.environ, {'TASKS_FACTS': '0', 'TASKS_HOOKS': '1'}):
             self.assertFalse(self.cli.facts_wanted())
+        with mock.patch.dict(os.environ, {'TASKS_FACTS': '1', 'TASKS_HOOKS': '0'}):
+            self.assertTrue(self.cli.facts_wanted())
         env = {k: v for k, v in os.environ.items() if k not in ('TASKS_HOOKS', 'BEACON_ENDINGS')}
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(self.cli, 'hooks_off', return_value=True):
             self.assertFalse(self.cli.facts_wanted())  # an automation's claude -p

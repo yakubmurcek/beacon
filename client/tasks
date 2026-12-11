@@ -2511,7 +2511,7 @@ def hook_stop(stdin):
 def _facts_at_stop(ev):
     try:
         return facts_due(ev)
-    except Exception as e:  # noqa: BLE001 - facts are a nicety, the session goes on
+    except Exception as e:  # facts are a nicety, the session goes on
         print(f'tasks hook-stop facts: {e}', file=sys.stderr)
         return None
 
@@ -2983,8 +2983,10 @@ SAVE_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|note|done)\b')
 def facts_wanted():
     """Facts are read in every session he talks to, on any machine (a `manual` one too: the store is shared), and in
     the dispatcher's resume that carries his answer from the hub; never in an automation's own `claude -p` or a
-    hook's helper run. TASKS_FACTS=0 switches it off."""
-    if os.environ.get('TASKS_FACTS') == '0' or os.environ.get('TASKS_HOOKS') == '0':
+    hook's helper run. TASKS_FACTS=0/1 forces it (1: a test session, with the other hooks still off)."""
+    if os.environ.get('TASKS_FACTS') in ('0', '1'):
+        return os.environ['TASKS_FACTS'] == '1'
+    if os.environ.get('TASKS_HOOKS') == '0':
         return False
     return not hooks_off() or os.environ.get('BEACON_ENDINGS') == '1'
 
@@ -3034,7 +3036,7 @@ def ask_haiku_facts(message):
         r = subprocess.run([claude, '-p', prompt, '--model', 'claude-haiku-4-5', '--setting-sources', '', '--tools', '',
                             '--strict-mcp-config', '--no-chrome', '--no-session-persistence', '--output-format', 'json',
                             '--permission-mode', 'default'],
-                           capture_output=True, text=True, timeout=90, cwd=os.path.expanduser('~'),
+                           capture_output=True, text=True, timeout=90, cwd=os.path.expanduser('~'), check=False,
                            env={**os.environ, 'TASKS_HOOKS': '0'}, stdin=subprocess.DEVNULL,
                            creationflags=0x08000000 if os.name == 'nt' else 0)  # CREATE_NO_WINDOW
         out = json.loads(r.stdout)
@@ -3175,7 +3177,7 @@ def cmd_hook_facts(a):
     if a.bg:
         try:
             facts_bg(a.bg)
-        except Exception as e:  # noqa: BLE001 - a background helper: log it, never raise
+        except Exception as e:  # a background helper: log it, never raise
             print(f'tasks hook-facts: {e}', file=sys.stderr)
 
 
@@ -3231,7 +3233,7 @@ def _facts_on_prompt(sid, prompt):
             if carried:
                 _PROMPT_EXTRA.append(carried)
             start_facts(sid, prompt)
-    except Exception as e:  # noqa: BLE001 - facts are a nicety, the prompt goes on
+    except Exception as e:  # facts are a nicety, the prompt goes on
         print(f'tasks hook-prompt facts: {e}', file=sys.stderr)
 
 

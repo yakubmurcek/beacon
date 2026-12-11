@@ -764,6 +764,15 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   A plan the owner carries out himself (3+ list items that start with an order, `hands_plan`) goes back once when no
   task holds it: the session files the task with 🤖/👤 steps and asks his next 1-3 steps as a `--step` card; each
   "Done" resumes it for the next ones (task 1891: ideas used to die as a ✅ how-to in a chat).
+  Facts he states in passing (`tasks hook-prompt` + `hook-stop`, task 2403): he may never read a session again, so a
+  durable fact, standing preference or decision in his message ("the box is in my bedroom") is saved the same turn
+  without a "remember this". The prompt hook starts one background Haiku read of his message (`tasks hook-facts --bg`,
+  `--no-session-persistence`, 200 a day per machine in `~/.cache/tasks-hook/facts/`); the Stop hook waits up to 3 s
+  for it and, unless the turn already wrote to a store later sessions read (ai-brain, rules and skills, project
+  memory or docs, a `tasks note`, a knowledge-base MCP write), sends the facts back once, alone or riding on another
+  block; the session saves each by the brain-save skill's routing and duplicate check. A later read rides on the next
+  prompt. Runs in every session he talks to, a `manual` machine too, and in the dispatcher's resume that carries his
+  answer; never in an automation's `claude -p` or a hook's helper. `TASKS_FACTS=0/1` forces it off or on.
   `tasks handoff ID "…"` leaves the rest to the task agent: noted, todo, `claude` added (never on an `auto` task).
   A `tasks ask` question he answers in the asking session's own chat is logged with `tasks answer ID "…" --chat`:
   it lands in the log as taken, so answer-dispatcher never runs it a second time (never withdraw it).
