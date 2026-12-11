@@ -88,10 +88,12 @@ class SalesTest(unittest.TestCase):
     def test_friday_notice_posts_once_a_week(self):
         notices = notify.Notify(self.store, None, 'Europe/Prague')
         now = self.at(2026, 12, 11, 16)
-        first = notices.post(self.sales.friday_notice(now), now=now)
-        again = notices.post(self.sales.friday_notice(now + 3600), now=now + 3600)
+        n = self.sales.friday_notice(now)
+        first = notices.post(n, now=now)
         self.assertFalse(first.get('repeat'))
-        self.assertTrue(again.get('repeat'))
+        self.assertIsNone(self.sales.friday_notice(now + 3600))  # the next hourly ingest posts nothing
+        self.assertTrue(notices.post(n, now=now + 60).get('repeat'))  # two ingests racing: notify keeps one
+        self.assertIsNotNone(self.sales.friday_notice(now + 7 * 86400))  # next Friday: a new week
 
     def test_labs_seeds_the_view_and_fills_it_live(self):
         self.feed({'2026-12-08': {'emails_sent': 4}})
@@ -128,6 +130,7 @@ class RepliesTest(unittest.TestCase):
             ('26-Nov-2026 09:00:00 +0100', 'From: Boss <boss@other.cz>\r\nReferences: <zz@x> <a2@me>\r\n'),
             ('26-Nov-2026 09:30:00 +0100', 'From: News <news@shop.cz>\r\n'),  # not a reply
             ('26-Nov-2026 10:00:00 +0100', f'From: {self.c.ICLOUD_USER}\r\nIn-Reply-To: <a2@me>\r\n'),  # his own copy
+            ('27-Nov-2026 08:00:00 +0100', 'From: away@firm.cz\r\nIn-Reply-To: <a1@me>\r\nAuto-Submitted: auto-replied\r\n'),
         ]
 
         class Fake:
@@ -144,7 +147,13 @@ class RepliesTest(unittest.TestCase):
             def fetch(self, ids, what):
                 if self.box == 'sent':
                     return 'OK', [(b'1 (BODY[HEADER.FIELDS (MESSAGE-ID)] {30}', h) for h in sent]
-                return 'OK', [(f'1 (INTERNALDATE "{d}" BODY[...] {{9}}'.encode(), h.encode()) for d, h in inbox]
+                rows = []
+                for i, (d, h) in enumerate(inbox):
+                    if i % 2:  # the date after the literal, as some servers order it
+                        rows += [(b'1 (BODY[...] {9}', h.encode()), f' INTERNALDATE "{d}")'.encode()]
+                    else:
+                        rows += [(f'1 (INTERNALDATE "{d}" BODY[...] {{9}}'.encode(), h.encode()), b')']
+                return 'OK', rows
         days = {}
         self.c.count_replies(Fake(), days)
         self.assertEqual(days, {'2026-11-25': {'replies': 1}, '2026-11-26': {'replies': 1}})

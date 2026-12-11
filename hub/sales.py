@@ -103,16 +103,22 @@ class Sales:
         return {'kind': 'series', 'unit': w['unit'], 'points': points, 'total': w['now'], 'prev': w['prev'], 'span': span}
 
     def friday_notice(self, now: float) -> Row | None:
-        """The week's notice, from Friday FRIDAY_HOUR to Sunday (local), else None. Its key is the week, so the
-        hourly ingest posting it again only counts a repeat on the first notice (hub/notify.py `every`)."""
+        """The week's notice, from Friday FRIDAY_HOUR to Sunday (local), else None; None too once this week's is
+        in the inbox, so the hourly ingests after it add nothing (its key and `every` stop a race at notify)."""
         local = datetime.datetime.fromtimestamp(now, self.store.tz)
         if local.weekday() < 4 or (local.weekday() == 4 and local.hour < FRIDAY_HOUR):
             return None
+        key = f'sales-week:{monday(local.date()).isoformat()}'
+        try:
+            with self.store.connect() as con:
+                if con.execute('SELECT 1 FROM notices WHERE key = ? LIMIT 1', (key,)).fetchone():
+                    return None
+        except sqlite3.OperationalError:  # no inbox table: a hub without notices, nothing posted yet
+            pass
         w = self.weeks(local.date())
 
         def line(i: int) -> str:
             return ' · '.join(shown(w[name]['points'][i]['value'], m[4]) for name, m in METRICS.items())
-        start = monday(local.date())
         return {'title': '📊 Sales week: ' + line(-1), 'body': 'Last week: ' + line(-2), 'link': LINK,
-                'source': 'Sales scoreboard', 'level': 'normal', 'key': f'sales-week:{start.isoformat()}',
+                'source': 'Sales scoreboard', 'level': 'normal', 'key': key,
                 'every': 8 * 86400}

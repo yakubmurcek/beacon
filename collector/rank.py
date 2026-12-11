@@ -330,17 +330,30 @@ MSG_ID = re.compile(r'<[^<>\s]+>')
 REPLY_LOOKBACK = 60  # days before the window whose sent mail a reply in the window may answer
 
 
-def header_blocks(rows):
-    """IMAP FETCH answers as (INTERNALDATE line, header bytes) pairs."""
-    for row in rows or []:
-        if isinstance(row, tuple) and len(row) == 2:
-            yield (row[0].decode(errors='replace') if isinstance(row[0], bytes) else str(row[0]),
-                   row[1].decode(errors='replace') if isinstance(row[1], bytes) else str(row[1] or ''))
+FETCH_CHUNK = 400  # message numbers per FETCH: a long comma list can pass the server's command-length limit
+AUTO_REPLY = re.compile(r'^(Auto-Submitted:\s*(?!no\b)\S|X-Autoreply:|X-Autorespond:)', re.I | re.M)
+
+
+def fetch_headers(m, ids, what):
+    """FETCH in chunks, as (everything around the literal, header text) per message: imaplib returns a message as a
+    (prefix, literal) tuple and then a bytes item with whatever came after the literal (INTERNALDATE may sit there)."""
+    for i in range(0, len(ids), FETCH_CHUNK):
+        typ, rows = m.fetch(b','.join(ids[i:i + FETCH_CHUNK]).decode(), what)
+        if typ != 'OK':
+            raise RuntimeError(f'FETCH failed: {typ}')
+        rows = list(rows or [])
+        for j, row in enumerate(rows):
+            if not (isinstance(row, tuple) and len(row) == 2):
+                continue
+            meta = row[0].decode(errors='replace') if isinstance(row[0], bytes) else str(row[0])
+            after = rows[j + 1] if j + 1 < len(rows) and isinstance(rows[j + 1], bytes) else b''
+            head = row[1].decode(errors='replace') if isinstance(row[1], bytes) else str(row[1] or '')
+            yield meta + ' ' + after.decode(errors='replace'), head
 
 
 def count_replies(m, days):
-    """INBOX mail whose In-Reply-To or References
-    names a Message-ID from his Sent folder; one per sender a day (a thread's back-and-forth is one reply that day).
+    """INBOX mail whose In-Reply-To or References names a Message-ID from his Sent folder; one per sender a day
+    (a thread's back-and-forth is one reply that day); out-of-office and other automatic answers left out.
     Headers only, on a read-only login that starts in the Sent folder."""
     import email
     import email.utils
@@ -348,10 +361,8 @@ def count_replies(m, days):
     typ, data = m.search(None, 'SINCE', since)
     ids = data[0].split() if typ == 'OK' and data and data[0] else []
     mine = set()
-    if ids:
-        typ, rows = m.fetch(b','.join(ids).decode(), '(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])')
-        for _, head in header_blocks(rows):
-            mine.update(MSG_ID.findall(head))
+    for _, head in fetch_headers(m, ids, '(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])'):
+        mine.update(MSG_ID.findall(head))
     typ, _ = m.select('INBOX', readonly=True)
     if typ != 'OK':
         raise RuntimeError('no INBOX folder')
@@ -359,15 +370,15 @@ def count_replies(m, days):
         return
     typ, data = m.search(None, 'SINCE', (since_day() - datetime.timedelta(days=1)).strftime('%d-%b-%Y'))
     ids = data[0].split() if typ == 'OK' and data and data[0] else []
-    if not ids:
-        return
-    typ, rows = m.fetch(b','.join(ids).decode(), '(INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM IN-REPLY-TO REFERENCES)])')
     seen = set()
-    for meta, head in header_blocks(rows):
+    what = '(INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM IN-REPLY-TO REFERENCES AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND)])'
+    for meta, head in fetch_headers(m, ids, what):
         mm = re.search(r'INTERNALDATE "([^"]+)"', meta)
+        if not mm:
+            raise RuntimeError('a FETCH answer without its INTERNALDATE')  # never a silent 0
         msg = email.message_from_string(head)
         refs = set(MSG_ID.findall((msg.get('In-Reply-To') or '') + ' ' + (msg.get('References') or '')))
-        if not mm or not refs & mine:
+        if not refs & mine or AUTO_REPLY.search(head):
             continue
         sender = email.utils.parseaddr(msg.get('From') or '')[1].lower()
         if sender == ICLOUD_USER.lower():
