@@ -529,6 +529,10 @@ that name, it serves [web/tasks.html](web/tasks.html) at `/`. The tailnet name i
   a time come out of the title and show as chips while typing. Enter adds.
 - A task page (markdown body, notes, linked sessions with their live state) and search (`/`).
 - The question card is shared with `/decisions` ([web/qcards.js](web/qcards.js)).
+- **One task = one session** (task 2404): `tasks hook-prompt` shows a session with no task the open tasks its
+  prompt shares words with (first 3 prompts); a session that holds a `doing` task gets one line on every prompt
+  instead, naming that task and saying other work starts in a new session (`create_session`). `tasks add` from a
+  session that already holds a `doing` task prints the same reminder for the new task.
 - **Night theme** (the ⚡ button at the end of every page's first header row): pastel neon on violet black
   over an animated backdrop (drifting glows, a rolling grid floor, a node network with data packets; still under
   reduced motion), same layout. It is a second set of the same tokens in [web/tokens.css](web/tokens.css);

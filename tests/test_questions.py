@@ -1134,12 +1134,36 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertNotIn('sůl', ctx)
         tasks.update(1, {'status': 'doing'})
         tasks.link(1, 'Claude Code:s7')
-        self.assertEqual(self.run_cli('hook-prompt', stdin=json.dumps(ev)), '')  # it has its task: quiet
+        ctx = json.loads(self.run_cli('hook-prompt', stdin=json.dumps({**ev, 'prompt': 'also research drives'})))
+        line = ctx['hookSpecificOutput']['additionalContext']  # it holds task A: other work goes to a new session
+        self.assertIn('#1 "Poslat Kovovi', line)
+        self.assertIn('create_session', line)
+        self.assertNotIn('\n', line)  # one line, every prompt
+        tasks.update(1, {'status': 'done'})
+        self.assertEqual(self.run_cli('hook-prompt', stdin=json.dumps(ev)), '')  # finished its task: quiet
         ev = {**ev, 'session_id': 's6'}
         for _ in range(3):
             self.run_cli('hook-prompt', stdin=json.dumps(ev))
         self.assertEqual(self.run_cli('hook-prompt', stdin=json.dumps(ev)), '')  # 3 prompts at most
         self.run_cli('hook-prompt', stdin='not json')  # nothing raised
+
+    def test_filing_a_second_task_from_a_session_that_holds_one_says_new_session(self):
+        tasks = self.server.Handler.tasks
+        spec = '## Goal\nx\n## Done-test\n- y\n## Steps\n1. 🤖 z'
+        out = self.run_cli('add', 'Fix the login', '-b', spec, '--doing')
+        self.assertNotIn('create_session', out)  # its first task: nothing to say
+        out = self.run_cli('add', 'Research drives', '-b', spec)
+        self.assertIn('This session works #1 "Fix the login"', out)
+        self.assertIn('create_session', out)
+        self.assertIn('first run `tasks doing 2`', out)
+        tasks.update(2, {'status': 'doing'})  # #2 started in a new session: it is that session's now
+        tasks.link(2, 'Claude Code:new-one')
+        tasks.update(1, {'status': 'done'})
+        self.assertNotIn('create_session', self.run_cli('add', 'Another one', '-b', spec))  # nothing held any more
+        ev = {'session_id': 'abc-123', 'prompt': 'and now?', 'cwd': '/nonexistent'}
+        self.assertEqual(self.run_cli('hook-prompt', stdin=json.dumps(ev)), '')  # the filer is not told it works #2
+        ctx = self.run_cli('hook-prompt', stdin=json.dumps({**ev, 'session_id': 'new-one'}))
+        self.assertIn('This session works #2', ctx)
 
     def test_taking_a_parked_task_brings_it_back(self):
         t = self.server.Handler.tasks.create({'title': 'Old one', 'tags': ['parked', 'x']})
