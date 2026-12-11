@@ -1,7 +1,7 @@
 // Labs: ask Beacon in words or by voice; the answer streams in as cards (hub/labs.py writes the catalog).
 // Everything the model wrote goes in through textContent, never as markup.
 import { mountMoves } from './moves.js';
-import { num } from './shared.js';
+import { ago, num } from './shared.js';
 
 mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 (function () {
@@ -134,6 +134,29 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       card.appendChild(el('div', 'lc-note', c.label || (fmt(v, c.unit) + ' of ' + fmt(m, c.unit))));
       return card;
     },
+    flow(c) {
+      // one automation from the registry as connected boxes: what feeds it, it, what it feeds; live status on each
+      const card = el('div', 'lc lc-flow');
+      head(card, c);
+      const d = c.data;
+      const steps = d?.steps || [];
+      if (!steps.length) {  // renamed or removed from the registry since this view was saved
+        card.appendChild(el('p', 'lc-empty', d?.missing ? `No automation called ${d.missing} any more.` : 'Nothing here right now.'));
+        return card;
+      }
+      const ol = el('ol', 'lc-steps');
+      steps.forEach((st, i) => {
+        const after = steps[i + 1];
+        ol.appendChild(flowStep(st, st.name === d.focus, after));
+        if (!after) return;
+        // the arrow to the box below when this step feeds it; a gap when the box below is fed by another
+        const arrow = el('li', `lc-step-arrow${(st.next || []).includes(after.name) ? '' : ' apart'}`);
+        arrow.setAttribute('aria-hidden', 'true');
+        ol.appendChild(arrow);
+      });
+      card.appendChild(ol);
+      return card;
+    },
     act(c) {
       // a decision Beacon would answer for him: read back, done only on his yes (here or said aloud)
       const card = el('div', 'lc lc-act');
@@ -166,6 +189,41 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       return card;
     },
   };
+
+  // a flow step's live status in words (hub/workflows.py)
+  const STATUS = {
+    ok: 'Works', running: 'Running now', failed: 'Failing', overdue: 'Late', gone: 'Gone', never: 'Never ran',
+    unknown: 'Unknown', moved: 'Moved', off: 'Turned off', unwatched: 'Not watched', missing: 'Not seen',
+  };
+
+  function flowStep(st, focus, after) {
+    const li = el('li', `lc-step tone-${st.tone || 'none'}${focus ? ' focus' : ''}`);
+    const top = el('div', 'lc-step-top');
+    top.appendChild(el('span', 'lc-dot'));
+    top.appendChild(el('span', 'lc-step-name', st.name));
+    top.appendChild(el('span', 'lc-step-state', STATUS[st.status] || st.status));
+    li.appendChild(top);
+    const meta = el('div', 'lc-step-meta');
+    const bits = [[st.machine, 'lc-step-machine'], [st.last_run && `ran ${ago(st.last_run)}`, ''], [st.trigger, '']];
+    for (const [text, cls] of bits) if (text) meta.appendChild(el('span', cls, text));
+    li.appendChild(meta);
+    if (st.why) li.appendChild(el('p', 'lc-step-why', st.why));
+    if (st.purpose) li.appendChild(el('p', 'lc-step-what', st.purpose));
+    if (st.parts?.length) li.appendChild(flowParts(st));
+    const others = (st.next || []).filter((n) => n !== after?.name);  // steps it feeds that are not the box below
+    if (others.length) li.appendChild(el('div', 'lc-step-to', `→ ${others.join(', ')}`));
+    return li;
+  }
+
+  function flowParts(st) {  // the mechanism, folded: the boxes read as a picture first
+    const det = el('details', 'lc-step-parts');
+    det.appendChild(el('summary', '', 'How it works'));
+    const ul = el('ul', '');
+    for (const p of st.parts) ul.appendChild(el('li', '', p));
+    if (st.outputs) ul.appendChild(el('li', 'lc-step-out', `⇒ ${st.outputs}`));
+    det.appendChild(ul);
+    return det;
+  }
 
   function columns(card, pts, unit) {
     if (!pts || !pts.length) { card.appendChild(el('p', 'lc-empty', 'No numbers yet.')); return card; }
