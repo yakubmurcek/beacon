@@ -770,8 +770,9 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `--no-session-persistence`, 200 a day per machine in `~/.cache/tasks-hook/facts/`); the Stop hook waits up to 3 s
   for it and, unless the turn already wrote to a store later sessions read (ai-brain, rules and skills, project
   memory or docs, a `tasks note`, a knowledge-base MCP write), sends the facts back once, alone or riding on another
-  block; the session saves each by the brain-save skill's routing and duplicate check. A later read rides on the next
-  prompt. Runs in every session he talks to, a `manual` machine too, and in the dispatcher's resume that carries his
+  block; the session saves each by the brain-save skill's routing and duplicate check. A read later than the Stop
+  (a reply faster than the ~7 s read) goes to a saver run of its own: Sonnet in the session's folder with his rules
+  and skills, $0.50 and 20 runs a day at most; a claim file makes sure only one of the two acts on a read. Runs in every session he talks to, a `manual` machine too, and in the dispatcher's resume that carries his
   answer; never in an automation's `claude -p` or a hook's helper. `TASKS_FACTS=0/1` forces it off or on.
   `tasks handoff ID "…"` leaves the rest to the task agent: noted, todo, `claude` added (never on an `auto` task).
   A `tasks ask` question he answers in the asking session's own chat is logged with `tasks answer ID "…" --chat`:
