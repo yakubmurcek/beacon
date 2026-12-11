@@ -2947,8 +2947,8 @@ def hook_prompt(stdin):
         if seen:
             _prompt_context(seen)
             return
-        mine = _session_tasks(sid)
-        held = [t for t in mine if t['status'] == 'doing']
+        mine = _session_tasks(f'Claude Code:{sid}')
+        held = _held(mine, f'Claude Code:{sid}')
         if held:  # one line on every prompt: other work goes to a new session (task 2404)
             _prompt_context(one_session_line(held[0]))
             return
@@ -3018,11 +3018,17 @@ def _counted_prompt(sid):
 
 
 def _session_tasks(sid):
-    """The tasks this session has taken or finished, the newest first."""
-    q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'all', 'limit': 50})
+    """The tasks this session (a full id, `Claude Code:<id>`) filed, took or finished and still doing or done,
+    the newest first."""
+    q = urllib.parse.urlencode({'session': sid, 'status': 'doing,done', 'limit': 200})
     with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=2) as r:
-        mine = [t for t in json.load(r)['tasks'] if t['status'] in ('doing', 'done')]
-    return sorted(mine, key=lambda t: -(t.get('updated_at') or 0))
+        return list(json.load(r)['tasks'])
+
+
+def _held(mine, sid):
+    """The doing tasks this session works: it is the last session linked. A session that filed a task and started it
+    in a new session (which ran `tasks doing`, so linked after it) does not hold it any more."""
+    return [t for t in mine if t['status'] == 'doing' and (t.get('sessions') or [None])[-1] == sid]
 
 
 def one_session_line(t, new_id=None):
@@ -3031,8 +3037,8 @@ def one_session_line(t, new_id=None):
     held = f"This session works #{t['id']} \"{t['title'][:80]}\"."
     if new_id:
         return (f"{held} One task = one session: if #{new_id} is to be worked now, start it in a new session "
-                f"(create_session, prompt = its body + \"first run `tasks doing {new_id}`\"), not here; "
-                "one filed for later needs nothing more.")
+                f"(create_session, prompt = its body + \"first run `tasks doing {new_id}`\"), not here, even when "
+                "filed with --doing; one filed for later needs nothing more.")
     return (f"{held} If this prompt asks for other work (another outcome, task or repo), don't do it here: file or "
             "find its task, start it in a new session (create_session, prompt = the task body + \"first run "
             "`tasks doing ID`\"), tell him its title and carry on with this one.")
@@ -3292,16 +3298,14 @@ def cmd_add(a):
 
 
 def _held_elsewhere(sid):
-    """The task this session works now (doing), asked before the new one is linked; None when the hub is away."""
+    """The task this session works now, asked before the new one is linked; None when the hub is away."""
     if not sid:
         return None
     try:
-        q = urllib.parse.urlencode({'session': sid, 'status': 'doing', 'limit': 50})
-        with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=2) as r:
-            held = [t for t in json.load(r)['tasks'] if t['status'] == 'doing']
-    except (OSError, ValueError, KeyError):
+        held = _held(_session_tasks(sid), sid)
+    except (OSError, ValueError, KeyError, TypeError):
         return None
-    return max(held, key=lambda t: t.get('updated_at') or 0, default=None)
+    return held[0] if held else None
 
 
 def cmd_show(a):

@@ -1156,8 +1156,14 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertIn('This session works #1 "Fix the login"', out)
         self.assertIn('create_session', out)
         self.assertIn('first run `tasks doing 2`', out)
+        tasks.update(2, {'status': 'doing'})  # #2 started in a new session: it is that session's now
+        tasks.link(2, 'Claude Code:new-one')
         tasks.update(1, {'status': 'done'})
         self.assertNotIn('create_session', self.run_cli('add', 'Another one', '-b', spec))  # nothing held any more
+        ev = {'session_id': 'abc-123', 'prompt': 'and now?', 'cwd': '/nonexistent'}
+        self.assertEqual(self.run_cli('hook-prompt', stdin=json.dumps(ev)), '')  # the filer is not told it works #2
+        ctx = self.run_cli('hook-prompt', stdin=json.dumps({**ev, 'session_id': 'new-one'}))
+        self.assertIn('This session works #2', ctx)
 
     def test_taking_a_parked_task_brings_it_back(self):
         t = self.server.Handler.tasks.create({'title': 'Old one', 'tags': ['parked', 'x']})
