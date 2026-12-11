@@ -112,7 +112,8 @@ const readyToHand = (t) => t.status === 'todo' && !withAgent(t) && (t.has_done_t
 // What the agent is doing with a task: from its linked sessions that are live right now
 // (`live`: session objects with state, machine, doing) and its latest note.
 function agentStatus(t, live) {
-  const s = [...live].sort((a, b) => (b.last || 0) - (a.last || 0))[0];
+  // a run working it wins over a later one waiting, so this line agrees with the page's State (task 2407)
+  const s = live.find((x) => x.state === 'working') || [...live].sort((a, b) => (b.last || 0) - (a.last || 0))[0];
   const pr = t.last_note && (t.last_note.text.match(PR_URL) || [])[0];
   if (t.status === 'todo') return stuck(t) ? { cls: 'queued stuck', text: stuckText(t) } : { cls: 'queued', text: `Queued: the agent on ${AGENT_HOME} picks it up within a minute` };
   if (s && s.state === 'working') return { cls: 'working', text: `Working on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
@@ -322,7 +323,7 @@ function viewHome() {
 
   const stats = h('nav', { class: 'day-stats', 'aria-label': 'Today in numbers' },
     stat('#/now', mine.length, mine.length === 1 ? 'move for you' : 'moves for you', mine.length ? 'hot' : ''),
-    stat('#/backlog', pile.agents.length, working ? `agent tasks · ${working} working now` : 'agent tasks', ''));
+    stat('#/backlog', pile.agents.length, working ? `agent tasks · ${working} ${working === 1 ? 'session' : 'sessions'} live` : 'agent tasks', ''));
 
   return [
     stats,
@@ -346,7 +347,7 @@ function footJumps() {
   return h('nav', { class: 'jump' },
     jump('#/backlog', 'All by project', `${state.tasks.filter((t) => !isParked(t)).length} open`),
     stale > 0 && jump('#/triage', 'Clean up', `${stale} untouched for ${STALE_DAYS}+ days`),
-    working > 0 && jump('/usage', 'Agent sessions', `${working} working now`));
+    working > 0 && jump('/usage', 'Agent sessions', `${working} ${working === 1 ? 'session' : 'sessions'} working now`));
 }
 
 // What the agents hold, one row per task (2026-12-11, task 2407: a project line with a green dot and a bare count
@@ -655,7 +656,7 @@ async function viewTask(id) {
     } catch (e) { showError(e); }
   } }, 'Add note');
 
-  let agent = agentBar(t), sessions = sessionsSection(t), live = liveCard(t), top = glance(t);
+  let agent = agentBar(t), sessions = sessionsSection(t) || h('span', { hidden: true }), live = liveCard(t), top = glance(t);
   // While the agent has it, its state, sessions and notes follow along (the rest of the page
   // is left alone, so a half-typed edit survives).
   clearInterval(taskPoll);
@@ -692,7 +693,7 @@ async function viewTask(id) {
     h('details', { class: 'group fold' }, h('summary', {}, h('h2', {}, 'Notes and agent runs', notesCount)),
       h('p', { class: 'meta' }, `created ${ago(t.created_at)} · updated ${ago(t.updated_at)}`,
         t.source ? ' · ' : '', sourceLink(t.source)),
-      sessions || h('span', { hidden: true }),
+      sessions,
       comments,
       h('div', { class: 'add-note' }, comment, addComment)),
   ];
@@ -710,9 +711,9 @@ const GLANCE = {
 function whyLine(body) {
   const text = String(body || '');
   const goal = text.match(/^##\s*Goal\s*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/m);
-  const para = (goal ? goal[1] : text.split(/^##\s/m)[0]).trim().split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
+  const para = (goal ? goal[1] : text.split(/^##\s/m)[0].replace(/^#.*$/gm, '')).trim().split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
   // a sentence ends before a capital, not inside "e.g. 2026"
-  const first = para.match(/^.+?[.!?](?=\s+[A-Z]|$)/);
+  const first = para.match(/^.+?[.!?](?=\s+\p{Lu}|$)/u);
   return clip((first ? first[0] : para).replace(/^[-*]\s+/, ''), 220);
 }
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : text);
@@ -723,14 +724,16 @@ function glanceState(t) {
   if (t.waiting_on_him || agentAsks(l)) return { key: 'asks', ...GLANCE.waiting };
   const st = workState(l, t.sessions.filter((s) => s.state).map((s) => ({ ...s, id: s.session_id })));
   if (st.key === 'asks') return { key: 'asks', ...GLANCE.waiting };
-  if (t.status === 'todo' && !withAgent(t) && st.key === 'queued') return { key: 'idle', ...GLANCE.mine };
+  if (t.status === 'todo' && !withAgent(t) && !(t.next_step && !t.next_step.mine) && st.key === 'queued') return { key: 'idle', ...GLANCE.mine };
   return { key: st.key, ...WORK[st.key] };
 }
-/** The note that closed it: the first one written as it closed, else the last. @param {any} t */
+/** The note that closed it: the last one written as it closed, else the last note. @param {any} t */
 function resultNote(t) {
   const c = t.comments;
   if (!c.length) return null;
-  return (t.closed_at && c.find((x) => x.at >= t.closed_at - 120)) || c[c.length - 1];
+  // `tasks done -m` writes its note just before closing: the last one around that moment
+  const near = t.closed_at ? c.filter((x) => x.at >= t.closed_at - 120 && x.at <= t.closed_at + 5) : [];
+  return near[near.length - 1] || c[c.length - 1];
 }
 const firstLine = (text) => clip(String(text || '').trim().split('\n')[0], 240);
 /** @param {any} t */
@@ -741,7 +744,7 @@ function glance(t) {
   const note = closed ? resultNote(t) : t.comments[t.comments.length - 1];
   const line = (label, ...value) => h('div', { class: 'glance-row' }, h('dt', {}, label), h('dd', {}, ...value));
   return h('dl', { class: `glance is-${st.key}` },
-    why && line('Why', why),
+    why && line('Why', h('div', { class: 'md', html: markdown(why) })),
     line('State', h('span', { class: `tpill work is-${st.key}` }, h('span', { 'aria-hidden': 'true' }, st.icon), h('span', {}, st.label)),
       closed && t.closed_at ? h('span', { class: 'muted' }, ` ${ago(t.closed_at)}`) : null),
     note && line(closed ? 'Result' : `Latest · ${ago(note.at)}`, h('div', { class: 'md', html: markdown(firstLine(note.text)) })));

@@ -437,7 +437,8 @@ window.HUB_CS = {
   },
   patterns: {
     '{n} task with an agent': '{n} úkol s agentem', '{n} tasks with an agent': '{n|úkol|úkoly|úkolů} s agentem',
-    'All {n} agent tasks by project →': 'Všech {n} úkolů agentů podle projektů →', 'agent tasks · {n} working now': 'úkoly agentů · {n} teď pracuje',
+    'All {n} agent tasks by project →': 'Všech {n} úkolů agentů podle projektů →', 'agent tasks · {n} session live': 'úkoly agentů · {n} session živě', 'agent tasks · {n} sessions live': 'úkoly agentů · {n} session živě',
+    '{n} session working now': '{n} session teď pracuje', '{n} sessions working now': '{n} session teď pracuje',
     'Latest · {x}': 'Naposledy · {x}',
     '🧾 Waiting on your hands · {n}': '🧾 Čeká na tvoje ruce · {n}', 'of {n} on': 'z {n} zapnuto',
     'of {n} features on': 'z {n} funkcí zapnuto', 'waits {name}': 'čeká {name}', 'and {n} more, oldest first': 'a {n} dalších, od nejstaršího',
