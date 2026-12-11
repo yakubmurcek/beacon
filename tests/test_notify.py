@@ -1,4 +1,4 @@
-"""Notices (hub/notify.py): every notice reaches the inbox, only a handful a day reach the phone."""
+"""Notices (hub/notify.py): every notice reaches the inbox, only urgent ones and a handful of quiet ones a day reach the phone."""
 import os
 import random
 import sys
@@ -90,8 +90,8 @@ class NotifyTest(unittest.TestCase):
             self.n.post({'title': f'news {h}'}, now=at(20, h, 30))
             for m in range(0, 60, 5):
                 self.n.flush(at(20, h, m))
-        self.assertLessEqual(len(self.sent), notify.DAY_CAP)
-        self.assertLessEqual(sum(k == 'urgent' for k, *_ in self.sent), notify.URGENT_CAP)
+        self.assertLessEqual(sum(k != 'urgent' for k, *_ in self.sent), notify.DAY_CAP)
+        self.assertLessEqual(sum(k == 'urgent' for k, *_ in self.sent), notify.URGENT_GUARD)
         v = self.n.view(now=at(20, 23, 59))
         self.assertEqual(v['unread'], 48)
         self.assertEqual(v['days'][-1]['notices'], 48)
@@ -109,7 +109,34 @@ class NotifyTest(unittest.TestCase):
                 for m in range(0, 60, 2):
                     self.n.flush(at(day, h, m))
         for d in self.n.view(now=at(22, 23, 59))['days']:
-            self.assertLessEqual(d['pushes'], notify.DAY_CAP, d)
+            self.assertLessEqual(d['pushes'] - d['urgent'], notify.DAY_CAP, d)
+            self.assertLessEqual(d['urgent'], notify.URGENT_GUARD, d)
+
+    def test_urgent_has_no_daily_limit_he_meets(self):
+        """2026-12-11: four urgent pushes by evening held back 'a box not answering' and the disk result he waited for."""
+        for i, h in enumerate((9, 12, 15, 18)):
+            self.n.post({'level': 'urgent', 'title': f'🔴 trouble number {i} today'}, now=at(20, h))
+        for h in range(8, 20):
+            self.n.post({'title': f'news {h}'}, now=at(20, h, 30))
+            for m in range(0, 60, 5):
+                self.n.flush(at(20, h, m))
+        down = self.n.post({'level': 'urgent', 'title': '🔴 devbox not answering for 10 min.'}, now=at(20, 20, 36))
+        self.assertEqual(down['state'], 'pushed')
+        done = self.n.post({'level': 'urgent', 'title': '✅ devbox disk grown'}, now=at(20, 20, 45))
+        self.assertEqual(done['state'], 'held')  # 15 min apart: it waits, it is not dropped
+        self.n.flush(at(20, 20, 51))
+        self.assertEqual(self.sent[-1][:2], ('urgent', '✅ devbox disk grown'))
+        self.assertEqual(sum(k == 'urgent' for k, *_ in self.sent), 6)
+
+    def test_urgent_goes_past_a_spent_quiet_budget(self):
+        with self.n.store.connect() as con:
+            for i in range(notify.DAY_CAP):
+                con.execute("INSERT INTO pushes (at, level, title, body, link, count, channel, ok, error) "
+                            "VALUES (?, 'digest', 'x', '', '', 1, 'test', 1, NULL)", (at(20, 8, i),))
+        self.n.post({'title': 'news'}, now=at(20, 9))
+        self.assertIsNone(self.n.flush(at(20, 13)))  # the quiet budget is spent
+        x = self.n.post({'level': 'urgent', 'title': '🔴 login dead'}, now=at(20, 13, 1))
+        self.assertEqual(x['state'], 'pushed')
 
     def test_a_failed_push_is_tried_again(self):
         self.ok = False

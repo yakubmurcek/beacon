@@ -237,7 +237,7 @@ window.HUB_CS = {
     'Reasoning effort its runs used': 'Úroveň přemýšlení v jeho bězích', 'Grade': 'Hodnocení', 'Review': 'Kontrola',
 
     // Inbox (every notice, and which reached the phone)
-    'Inbox': 'Schránka', 'Beacon · Inbox': 'Beacon · Schránka', 'Unread': 'Nepřečtené', 'Pushes today': 'Na mobil dnes',
+    'Inbox': 'Schránka', 'Beacon · Inbox': 'Beacon · Schránka', 'Unread': 'Nepřečtené', 'Quiet pushes today': 'Tichá upozornění dnes',
     'notices you have not opened': 'zprávy, které jsi neotevřel', 'Waiting': 'Čeká', 'go out in the next digest': 'odejdou v dalším souhrnu',
     'Channel': 'Kanál', 'None': 'Žádný',
     'Notices that came in, and the pushes that reached the phone': 'Kolik zpráv přišlo a kolik jich došlo na mobil',
@@ -255,7 +255,8 @@ window.HUB_CS = {
     'Notifications are blocked for Beacon': 'Upozornění pro Beacon jsou zablokovaná',
     'Settings → Notifications → Beacon → Allow, then reload.': 'Nastavení → Oznámení → Beacon → Povolit, pak obnov stránku.',
     'Get pings on this phone': 'Upozornění na tenhle mobil',
-    'Urgent ones at once, the rest as a quiet digest. A handful a day at most.': 'Naléhavá hned, ostatní v tichém souhrnu. Nejvýš pár denně.',
+    'Urgent ones always at once, the rest as a quiet digest.': 'Naléhavá vždy hned, ostatní v tichém souhrnu.',
+    'Urgent: always at once, no daily limit': 'Naléhavé: vždy hned, bez denního limitu',
     'Turn on': 'Zapnout',
     'Mark all read': 'Označit vše jako přečtené', 'All read.': 'Vše přečteno.', 'Last push': 'Poslední na mobil',
     // Machines
@@ -450,10 +451,10 @@ window.HUB_CS = {
     '{name}, average a day': '{name}, průměr za den',
     '🎮 {name} right now:': '🎮 {name} právě teď:',
     'of {n} notices today': 'z {n|zprávy|zpráv|zpráv} dnes',
-    'Urgent: at once, at most {n} a day': 'Naléhavé: hned, nejvýš {n} denně',
     'Normal: one quiet digest at most every {n} h': 'Běžné: jeden tichý souhrn nejvýš každé {n} h',
     'Normal ones never at night, {a} to {b}': 'Běžné nikdy v noci, od {a} do {b}',
-    'At most {n} pushes a day': 'Nejvýš {n} na mobil denně',
+    'At most {n} quiet pushes a day': 'Nejvýš {n} tichých upozornění denně',
+    '{n} urgent': '{n|naléhavé|naléhavá|naléhavých}',
     '{n} min ago': 'před {n} min', '{n}m ago': 'před {n} min', '{n}h ago': 'před {n} h', '{n}d ago': 'před {n} d', '{n} s ago': 'před {n} s',
     '{n} h ago': 'před {n} h', '{n} d ago': 'před {n} d', '{n} days ago': 'před {n|dnem|dny|dny}',
     '{x} · last ran {t} ago': '{x} · naposledy před {t}', 'last ran {t} ago': 'naposledy před {t}', 'ran {t} ago': 'běželo před {t}',
