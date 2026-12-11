@@ -90,7 +90,7 @@ class HookFacts(unittest.TestCase):
         self.prompt('the box is in my bedroom')
         self.read_done()
         for saved in (self.tool('Edit', file_path='/home/u/projects/ai-brain/knowledge/me.md'),
-                      self.tool('Bash', command='tasks note 12 "atlas is in his bedroom"'),
+                      self.tool('Bash', command='tasks note 12 "the box is in his bedroom"'),
                       self.tool('mcp__gbrain__put_page', slug='x'),
                       self.tool('Bash', command='cd ~/Projects/ai-brain && git add knowledge/me.md && git commit -qm x')):
             with self.subTest(saved['message']['content'][0]['name']):
