@@ -2503,7 +2503,13 @@ def hook_stop(stdin):
             if facts:
                 _emit_facts(facts)
             return
-        _StopCheck(ev, sid, reply, facts).run()
+        check = _StopCheck(ev, sid, reply, facts)
+        try:
+            check.run()
+        except Exception as e:  # a broken hub: the checks are lost for this turn, his facts are not
+            print(f'tasks hook-stop: {e}', file=sys.stderr)
+            if not check.printed and facts:
+                _emit_facts(facts)
     except Exception as e:  # a broken hub or hook must never hold a session
         print(f'tasks hook-stop: {e}', file=sys.stderr)
 
@@ -2517,7 +2523,9 @@ def _facts_at_stop(ev):
 
 
 def _emit_facts(facts):
-    print(json.dumps({'decision': 'block', 'reason': facts}))
+    text = facts.take()
+    if text:
+        print(json.dumps({'decision': 'block', 'reason': text}))
 
 
 class _StopCheck:
@@ -2527,7 +2535,8 @@ class _StopCheck:
     def __init__(self, ev, sid, reply, facts=None):
         self.sid, self.reply, self.path = sid, reply, ev.get('transcript_path')
         self.wait_note = ''
-        self.facts = facts or ''  # durable facts he stated this turn: ride on whatever block goes out
+        self.facts = facts  # durable facts he stated this turn (StopFacts): ride on whatever block goes out
+        self.printed = False
 
     def linked_tasks(self):
         q = urllib.parse.urlencode({'session': f'Claude Code:{self.sid}', 'limit': 50})
@@ -2537,16 +2546,20 @@ class _StopCheck:
     def emit(self, reason):
         if self.wait_note:
             reason, self.wait_note = self.wait_note + '\n\n' + reason, ''
-        if self.facts:
-            reason, self.facts = reason + '\n\n' + self.facts, ''
+        facts = self.facts.take() if self.facts else ''
+        if facts:
+            reason += '\n\n' + facts
         print(json.dumps({'decision': 'block', 'reason': reason}))
+        self.printed = True
 
     def done(self):
         if self.wait_note:
             self.emit('Run the command only, then end with no text: he already read your reply.')
         elif self.facts:
-            print(json.dumps({'decision': 'block', 'reason': self.facts}))
-            self.facts = ''
+            facts = self.facts.take()
+            if facts:
+                print(json.dumps({'decision': 'block', 'reason': facts}))
+                self.printed = True
 
     def run(self):
         try:
@@ -2954,18 +2967,23 @@ def hook_name(stdin):
 # fact, standing preference or decision he types in passing ("the box is in my bedroom") is saved where later sessions
 # load it in the same turn, without a "remember this". The prompt hook starts one Haiku read of his message in the
 # background; the Stop hook hands what it found back to the session once, which saves each fact by its own routing
-# rules (it knows the context; the hook does not). A read that is late for the Stop goes to a saver run of its own.
-# mem0's pattern: a cheap extraction on the hot path, and the agent decides add / update / nothing against the store.
+# rules and duplicate check (it knows the context; the hook does not). A read the Stop could not hand over (late, the
+# Stop failed, or a newer prompt came first) goes to a saver run of its own. One claim file per read makes sure exactly
+# one of them acts. mem0's pattern: a cheap extraction on the hot path, and the agent decides add / update / nothing.
 
 FACTS_DIR = os.path.expanduser('~/.cache/tasks-hook/facts')
-FACTS_DAILY = 200  # Haiku reads per machine a day (~$0.007 each)
+FACTS_DAILY = 200  # Haiku reads per machine a day (~$0.005 each)
 FACTS_MIN_CHARS = 12  # "ok", "continue", "yes" hold no fact
-FACTS_WAIT = 3.0  # seconds the Stop hook waits for a read still running (its whole budget is 10 s)
+FACTS_WAIT = 2.5  # seconds the Stop hook waits for a read still running (its whole budget is 10 s)
 FACTS_MAX = 3
+FACTS_KEEP_DAYS = 3  # state, claim and counter files older than this are swept once a day
+SAVER_DAILY = 20  # saver runs per machine a day
+SAVER_BUDGET_USD = 0.5
 # The prompt hook also fires on what is not his: background notifications, another session's or a subagent's message,
 # a /loop tick (it carries no source field, claude-code issue 94675).
 NOT_HIS = re.compile(r'<(task-notification|cross-session-message|agent-message|system-reminder)\b|\[SYSTEM NOTIFICATION'
                      r'|^Another Claude session sent|\[Subagent hand-back\]')
+HELPER_ENV = {'TASKS_HOOKS': '0', 'TASKS_FACTS': '0'}  # a helper's own `claude -p` never reads or hands facts
 FACT_PROMPT = '''You read one message the owner of a software studio typed to his AI coding agent. Find only DURABLE facts a
 different agent session, weeks later and on other work, would need and could not get from the code: a fact about
 him, his life, his machines and devices (what he owns, bought or sold, where each one is), rooms, accounts, money,
@@ -2984,16 +3002,6 @@ Message:
 <<<
 {message}
 >>>'''
-
-# A save this turn: a write into the shared store every machine and project reads (the notes repo, the rules and skills
-# repo, a task note, a knowledge-base write over MCP). A project's auto-memory is not one: it is one machine and one
-# project. Strict on purpose: a save missed here costs one handed-back block the session skips as already saved; a
-# false save loses the fact.
-SAVE_PATH = re.compile(r'(ai-brain/|claude-config/|\.claude/(skills|rules)/)')
-SAVE_TOOL = re.compile(r'(put_page|capture|add_timeline_entry|remember)$')
-SAVE_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|note|done)\b')
-SAVE_COMMIT = re.compile(r'(ai-brain|claude-config)\b[^\n]*\bgit\b[^\n]*\bcommit\b'
-                         r'|\bgit\s+-C\s+\S*(ai-brain|claude-config)\S*\s+commit\b')
 
 
 def facts_wanted():
@@ -3027,20 +3035,36 @@ def _facts_write(sid, rec):
     os.replace(tmp, _facts_file(sid))
 
 
-def facts_budget():
-    """One more Haiku read today on this machine? Counts it if so."""
+def _day_count(kind, cap):
+    """One more of `kind` today on this machine, under `cap`? Counts it if so. The first count of a day sweeps old
+    state files."""
     os.makedirs(FACTS_DIR, exist_ok=True)
-    day = os.path.join(FACTS_DIR, '.calls-' + datetime.date.today().isoformat())
+    day = os.path.join(FACTS_DIR, f'.{kind}-' + datetime.date.today().isoformat())
     try:
         with open(day) as f:
             used = len(f.read().split())
     except OSError:
         used = 0
-    if used >= FACTS_DAILY:
+        _facts_sweep()
+    if used >= cap:
         return False
     with open(day, 'a') as f:
         f.write('x\n')
     return True
+
+
+def _facts_sweep():
+    cutoff = time.time() - FACTS_KEEP_DAYS * 86400
+    for name in os.listdir(FACTS_DIR):
+        path = os.path.join(FACTS_DIR, name)
+        with contextlib.suppress(OSError):
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+
+
+def facts_budget():
+    """One more Haiku read today on this machine? Counts it if so."""
+    return _day_count('calls', FACTS_DAILY)
 
 
 def ask_haiku_facts(message):
@@ -3053,7 +3077,7 @@ def ask_haiku_facts(message):
                             '--strict-mcp-config', '--no-chrome', '--no-session-persistence', '--output-format', 'json',
                             '--permission-mode', 'default'],
                            capture_output=True, text=True, timeout=90, cwd=os.path.expanduser('~'), check=False,
-                           env={**os.environ, 'TASKS_HOOKS': '0'}, stdin=subprocess.DEVNULL,
+                           env={**os.environ, **HELPER_ENV}, stdin=subprocess.DEVNULL,
                            creationflags=0x08000000 if os.name == 'nt' else 0)  # CREATE_NO_WINDOW
         out = json.loads(r.stdout)
         if r.returncode or out.get('is_error'):
@@ -3067,19 +3091,9 @@ def ask_haiku_facts(message):
         return None
 
 
-def start_facts(sid, prompt, cwd=None):
-    """UserPromptSubmit: read this message for facts in the background; the hook returns at once."""
-    text = (prompt or '').strip()
-    if len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<', '[')) or NOT_HIS.search(text[:400]):
-        _facts_write(sid, {'state': 'none', 'at': time.time()})  # this turn has nothing; an old record must not answer
-        return
-    _facts_write(sid, {'state': 'pending', 'at': time.time(), 'message': text[:3000], 'cwd': cwd or os.getcwd()})
-    spawn_detached(['hook-facts', '--bg', sid])
-
-
 def facts_claim(sid, rec):
-    """True for the one caller that hands this turn's facts on (the Stop hook's block, or the late saver): a claim file
-    made with O_EXCL, so the two never both act on one read."""
+    """True for the one caller that hands this read's facts on (the Stop hook's block, or a saver): a claim file made
+    with O_EXCL, so two never both act on one read."""
     path = os.path.join(FACTS_DIR, f"{sid}.{rec.get('at')}.claim")
     try:
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -3088,91 +3102,68 @@ def facts_claim(sid, rec):
         return False
 
 
+def _facts_claimed(sid, rec):
+    return os.path.exists(os.path.join(FACTS_DIR, f"{sid}.{rec.get('at')}.claim"))
+
+
 def _facts_late(sid, rec):
     return os.path.exists(os.path.join(FACTS_DIR, f"{sid}.{rec.get('at')}.late"))
 
 
+def start_facts(sid, prompt, cwd=None):
+    """UserPromptSubmit: read this message for facts in the background; the hook returns at once. Facts of the turn
+    before that its Stop read but never handed on (the hook failed or was killed) go to a saver first."""
+    old = _facts_read(sid)
+    if old and old.get('state') == 'done' and old.get('facts') and not _facts_claimed(sid, old) and facts_claim(sid, old):
+        orphan = os.path.join(FACTS_DIR, f"{sid}.{old.get('at')}.orphan.json")
+        with open(orphan, 'w', encoding='utf-8') as f:
+            json.dump(old, f, ensure_ascii=False)
+        spawn_detached(['hook-facts', '--save', orphan])
+    text = (prompt or '').strip()
+    if len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<')) or NOT_HIS.search(text[:400]):
+        _facts_write(sid, {'state': 'none', 'at': time.time()})  # this turn has nothing; an old record must not answer
+        return
+    _facts_write(sid, {'state': 'pending', 'at': time.time(), 'message': text[:3000], 'cwd': cwd or os.getcwd()})
+    spawn_detached(['hook-facts', '--bg', sid])
+
+
 def facts_bg(sid):
-    """Background half of start_facts: one Haiku read, its result next to the turn it belongs to. A newer prompt that
-    replaced the record meanwhile wins (its own read is running). When the Stop hook has already passed (a reply
-    faster than the read), the facts go to a saver run of their own."""
+    """Background half of start_facts: one Haiku read, its result next to the turn it belongs to. When the Stop has
+    already passed (a reply faster than the read) or a newer prompt replaced the turn, the facts go to a saver."""
     rec = _facts_read(sid)
     if not rec or rec.get('state') != 'pending':
         return
     facts = ask_haiku_facts(rec['message']) if facts_budget() else None
+    rec.update(state='done' if facts is not None else 'failed', facts=facts or [])
     now = _facts_read(sid)
-    if not now or now.get('at') != rec.get('at'):
-        return
-    now.update(state='done' if facts is not None else 'failed', facts=facts or [])
-    _facts_write(sid, now)
+    superseded = not now or now.get('at') != rec.get('at')
+    if not superseded:
+        _facts_write(sid, rec)
     if facts:
         print(f'tasks hook-facts: {sid[:8]}: {len(facts)} fact(s)', file=sys.stderr)
-    if facts and _facts_late(sid, now) and facts_claim(sid, now):
-        save_late_facts(now)
-
-
-SAVER_DAILY = 20  # late-fact saver runs per machine a day
-SAVER_BUDGET_USD = 0.5
+    if facts and (superseded or _facts_late(sid, rec)) and facts_claim(sid, rec):
+        save_late_facts(rec)
 
 
 def save_late_facts(rec):
-    """A fresh Sonnet run in the session's folder saves facts its session ended before it could be handed: it loads his
-    rules and skills (the brain-save routing) but not the session. Capped a day; never raises."""
+    """A fresh Sonnet run in the session's folder saves facts its session could not be handed: it loads his rules and
+    skills (the brain-save routing) but not the session. Capped a day; never raises."""
     import shutil
-    day = os.path.join(FACTS_DIR, '.savers-' + datetime.date.today().isoformat())
-    try:
-        with open(day) as f:
-            used = len(f.read().split())
-    except OSError:
-        used = 0
-    if used >= SAVER_DAILY:
+    if not _day_count('savers', SAVER_DAILY):
         print('tasks hook-facts: saver cap reached, facts not saved', file=sys.stderr)
         return
-    with open(day, 'a') as f:
-        f.write('x\n')
     claude = shutil.which('claude') or os.path.expanduser('~/.local/bin/claude')
     prompt = facts_reason(rec['facts'], rec.get('message', ''), late=True)
     cwd = rec.get('cwd') if os.path.isdir(rec.get('cwd') or '') else os.path.expanduser('~')
-    r = subprocess.run([claude, '-p', prompt, '--model', 'sonnet', '--permission-mode', 'bypassPermissions',
-                        '--max-budget-usd', f'{SAVER_BUDGET_USD:g}', '--no-chrome', '--output-format', 'json'],
-                       capture_output=True, text=True, timeout=900, cwd=cwd, check=False, stdin=subprocess.DEVNULL,
-                       env={**os.environ, 'TASKS_HOOKS': '0', 'IS_SANDBOX': '1'})
-    print(f'tasks hook-facts: saver exit {r.returncode}: {(r.stdout or r.stderr)[-300:]}', file=sys.stderr)
-
-
-def saved_this_turn(path):
-    """A write into the shared store ran since his last message: a file tool on it, a commit in it, a
-    `tasks note/add/done`, or a knowledge-base write over MCP. True when the log can't be read."""
     try:
-        with open(path, encoding='utf-8') as f:
-            lines = f.readlines()[-3000:]
-    except (OSError, TypeError):
-        return True
-    for raw in reversed(lines):
-        try:
-            m = json.loads(raw)
-        except ValueError:
-            continue
-        content = (m.get('message') or {}).get('content')
-        if m.get('type') == 'user':
-            if his_message(m, content):
-                return False
-            continue
-        if m.get('type') != 'assistant':
-            continue
-        for c in content or []:
-            if not isinstance(c, dict) or c.get('type') != 'tool_use':
-                continue
-            name, inp = c.get('name') or '', c.get('input') or {}
-            if SAVE_TOOL.search(name):
-                return True
-            cmd = inp.get('command') if name == 'Bash' else None
-            if isinstance(cmd, str) and (SAVE_CMD.search(cmd) or SAVE_COMMIT.search(cmd)):
-                return True
-            fp = inp.get('file_path') or inp.get('notebook_path')
-            if name in ('Write', 'Edit', 'MultiEdit', 'NotebookEdit') and isinstance(fp, str) and SAVE_PATH.search(fp):
-                return True
-    return False
+        r = subprocess.run([claude, '-p', prompt, '--model', 'sonnet', '--permission-mode', 'bypassPermissions',
+                            '--max-budget-usd', f'{SAVER_BUDGET_USD:g}', '--no-chrome', '--output-format', 'json'],
+                           capture_output=True, text=True, timeout=900, cwd=cwd, check=False, stdin=subprocess.DEVNULL,
+                           env={**os.environ, **HELPER_ENV, 'IS_SANDBOX': '1'},
+                           creationflags=0x08000000 if os.name == 'nt' else 0)  # CREATE_NO_WINDOW
+        print(f'tasks hook-facts: saver exit {r.returncode}: {(r.stdout or r.stderr)[-300:]}', file=sys.stderr)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f'tasks hook-facts: saver failed: {e}', file=sys.stderr)
 
 
 def facts_reason(facts, message='', late=False):
@@ -3193,9 +3184,26 @@ def facts_reason(facts, message='', late=False):
     return '\n'.join(lines)
 
 
+class StopFacts:
+    """This turn's facts at Stop, handed on at most once: `take()` claims the read and returns the text for the block,
+    '' when another caller has it. Not taken (the hook failed later or was killed): the next prompt's start_facts finds
+    the read unclaimed and sends it to a saver."""
+
+    def __init__(self, sid, rec):
+        self.sid, self.rec = sid, rec
+
+    def take(self):
+        if not self.rec or not facts_claim(self.sid, self.rec):
+            self.rec = None
+            return ''
+        text, self.rec = facts_reason(self.rec['facts'], self.rec.get('message', '')), None
+        return text
+
+
 def facts_due(ev):
-    """Stop: the facts of this turn's message to hand back now, or None. Waits briefly for a read still running; a read
-    later than that is marked late and its helper saves the facts itself. Facts already saved this turn are dropped."""
+    """Stop: this turn's facts as a StopFacts, or None. Waits briefly for a read still running; a read later than
+    that is marked late and its helper sends the facts to a saver. Nothing is claimed here: only the block that carries
+    them claims, so a hook that fails before it leaves them to the next prompt's sweep."""
     sid = ev.get('session_id')
     if not sid or ev.get('stop_hook_active') or not facts_wanted():
         return None
@@ -3208,21 +3216,22 @@ def facts_due(ev):
         with open(os.path.join(FACTS_DIR, f"{sid}.{rec.get('at')}.late"), 'w'):
             pass
         rec = _facts_read(sid)  # the read may have landed meanwhile: then it is handed back here after all
-    if not rec or rec.get('state') != 'done' or not rec.get('facts'):
+    if not rec or rec.get('state') != 'done' or not rec.get('facts') or _facts_claimed(sid, rec):
         return None
-    if saved_this_turn(ev.get('transcript_path')):
-        facts_claim(sid, rec)
-        return None  # the session saved something this turn already: trust it, never nag
-    return facts_reason(rec['facts'], rec.get('message', '')) if facts_claim(sid, rec) else None
+    return StopFacts(sid, rec)
 
 
 def cmd_hook_facts(a):
-    if a.bg:
-        try:
+    try:
+        if a.bg:
             facts_bg(a.bg)
-        except Exception as e:  # a background helper: log it, never raise
-            print(f'tasks hook-facts: {e}', file=sys.stderr)
-
+        elif a.save:
+            with open(a.save, encoding='utf-8') as f:
+                rec = json.load(f)
+            os.remove(a.save)
+            save_late_facts(rec)
+    except Exception as e:  # a background helper: log it, never raise
+        print(f'tasks hook-facts: {e}', file=sys.stderr)
 
 STOP = set('this that with from have what when will your into then than them they also just only about there '
            'which would could should make need want udělej oprav jako když nebo jsem není bude máme tady tohle '
@@ -3518,6 +3527,7 @@ def hook_parsers(sub):
     hn.set_defaults(run=cmd_hook_name)
     hf = sub.add_parser('hook-facts', help=argparse.SUPPRESS)
     hf.add_argument('--bg', metavar='SESSION')  # the detached helper: read that session's last message for facts
+    hf.add_argument('--save', metavar='FILE')  # the detached helper: a saver run for a read its Stop never handed on
     hf.set_defaults(run=cmd_hook_facts)
 
 

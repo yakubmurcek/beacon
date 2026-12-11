@@ -1,6 +1,6 @@
 """Facts he states in passing (client/tasks, task 2403): the prompt hook starts a background read of his message, the
-Stop hook hands what it found back once (alone or riding on another block), a read later than the Stop goes to a
-saver run of its own, and a turn that already saved something is never nagged."""
+Stop hook hands what it found back once (alone or riding on another block), and a read the Stop could not hand on
+(late, superseded by a newer prompt, or the hook failed) goes to a saver run of its own, exactly once."""
 import contextlib
 import io
 import json
@@ -86,32 +86,6 @@ class HookFacts(unittest.TestCase):
         self.assertIn('brain-save', got['reason'])
         self.assertIsNone(self.stop(path))  # handed over once, never twice
 
-    def test_a_turn_that_already_saved_is_not_nagged(self):
-        self.prompt('the box is in my bedroom')
-        self.read_done()
-        for saved in (self.tool('Edit', file_path='/home/u/projects/ai-brain/knowledge/me.md'),
-                      self.tool('Bash', command='tasks note 12 "the box is in his bedroom"'),
-                      self.tool('mcp__gbrain__put_page', slug='x'),
-                      self.tool('Bash', command='cd ~/Projects/ai-brain && git add knowledge/me.md && git commit -qm x')):
-            with self.subTest(saved['message']['content'][0]['name']):
-                self.cli._facts_write('s1', {**self.cli._facts_read('s1'), 'at': id(saved)})  # a fresh turn
-                self.assertIsNone(self.stop(self.log(self.his('the box is in my bedroom'), saved)))
-
-    def test_reads_and_project_memory_are_not_a_save(self):
-        self.prompt('the box is in my bedroom')
-        self.read_done()
-        path = self.log(self.his('the box is in my bedroom'),
-                        self.tool('Bash', command='ls ~/.claude/projects/x/memory/ 2>/dev/null; cat ai-brain/me.md > /dev/null'),
-                        self.tool('Write', file_path='/home/u/.claude/projects/-x/memory/user-box.md'))
-        self.assertIsNotNone(self.stop(path))  # one project's memory on one machine: the shared store still lacks it
-
-    def test_a_save_before_his_message_does_not_count(self):
-        self.prompt('the box is in my bedroom')
-        self.read_done()
-        path = self.log(self.tool('Edit', file_path='/x/ai-brain/me.md'), self.his('the box is in my bedroom'),
-                        self.tool('Bash', command='ls'))
-        self.assertIsNotNone(self.stop(path))
-
     def test_a_read_later_than_the_stop_goes_to_its_own_saver_once(self):
         self.prompt('the box is in my bedroom')
         self.assertIsNone(self.stop(self.log(self.his('the box is in my bedroom'))))  # still pending at Stop
@@ -139,19 +113,62 @@ class HookFacts(unittest.TestCase):
         self.assertEqual(len(runs), 1)
         argv, kw = runs[0]
         self.assertIn('sonnet', argv)
-        self.assertEqual(kw['env']['TASKS_HOOKS'], '0')  # its own hooks stay off: no loop
+        self.assertEqual((kw['env']['TASKS_HOOKS'], kw['env']['TASKS_FACTS']), ('0', '0'))  # no loop, even in a test
         self.assertIn(FACTS[0], argv[2])
 
     def test_facts_ride_on_another_block(self):
-        check = self.cli._StopCheck({'transcript_path': None}, 's1', 'Plain.', facts='FACTS HERE')
+        facts = self.cli.StopFacts('s1', {'state': 'done', 'facts': FACTS, 'at': 1})
+        check = self.cli._StopCheck({'transcript_path': None}, 's1', 'Plain.', facts=facts)
         out, _ = self.quiet(check.emit, 'Your reply says ✅, but tasks are open.')
         reason = json.loads(out)['reason']
         self.assertIn('tasks are open', reason)
-        self.assertIn('FACTS HERE', reason)
+        self.assertIn(FACTS[0], reason)
         out, _ = self.quiet(check.done)
         self.assertEqual(out, '')  # not twice
 
+    def test_a_broken_hub_still_hands_the_facts_back(self):
+        self.prompt('the box is in my bedroom')
+        self.read_done()
+        ev = {'session_id': 's1', 'transcript_path': self.log(self.his('x')), 'last_assistant_message': 'Ok.'}
+        with mock.patch.object(self.cli, 'manual_here', return_value=False), \
+                mock.patch.object(self.cli, 'post_ending'), \
+                mock.patch.object(self.cli, 'hooks_off', return_value=False), \
+                mock.patch.object(self.cli, 'facts_wanted', return_value=True), \
+                mock.patch.object(self.cli._StopCheck, 'run', side_effect=OSError('hub down')):
+            out, err = self.quiet(self.cli.hook_stop, io.StringIO(json.dumps(ev)))
+        self.assertIn(FACTS[0], json.loads(out)['reason'])
+        self.assertIn('hub down', err)
+
+    def test_a_stop_that_never_handed_its_facts_on_leaves_them_to_the_next_prompt(self):
+        self.prompt('the box is in my bedroom')
+        self.read_done()
+        self.assertIsNotNone(self.cli.facts_due({'session_id': 's1'}))  # read at Stop, then the hook was killed
+        with mock.patch.object(self.cli, 'facts_wanted', return_value=True):
+            self.prompt('ok whats next')
+        saves = [a for a in self.spawned if '--save' in a]
+        self.assertEqual(len(saves), 1)
+        with open(saves[0][-1], encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['facts'], FACTS)
+        self.prompt('and again')
+        self.assertEqual(len([a for a in self.spawned if '--save' in a]), 1)  # once
+
+    def test_a_read_a_newer_prompt_replaced_goes_to_a_saver(self):
+        self.prompt('the box is in my bedroom')
+        old = self.cli._facts_read('s1')
+        self.prompt('ok')  # he typed again before the read landed
+        saved = []
+        with mock.patch.object(self.cli, '_facts_read', side_effect=[old, self.cli._facts_read('s1')]), \
+                mock.patch.object(self.cli, 'facts_budget', return_value=True), \
+                mock.patch.object(self.cli, 'ask_haiku_facts', return_value=FACTS), \
+                mock.patch.object(self.cli, 'save_late_facts', side_effect=saved.append):
+            self.quiet(self.cli.facts_bg, 's1')
+        self.assertEqual([r['facts'] for r in saved], [FACTS])
+        self.assertEqual(self.cli._facts_read('s1')['state'], 'none')  # the newer turn's record is untouched
+
     def test_no_facts_no_block_and_short_or_slash_prompts_spawn_nothing(self):
+        self.prompt('[Image #1] the box is in my bedroom now')  # a pasted picture first is still his message
+        self.assertEqual(len(self.spawned), 1)
+        self.spawned.clear()
         for text in ('ok', '/compact', 'continue', '<task-notification>\n<task-id>b1</task-id> done',
                      '[SYSTEM NOTIFICATION - NOT USER INPUT] the box is in my bedroom',
                      'Another Claude session sent a message: the box is in my bedroom'):
@@ -173,16 +190,6 @@ class HookFacts(unittest.TestCase):
             self.assertFalse(self.cli.facts_wanted())  # an automation's claude -p
             with mock.patch.dict(os.environ, {'BEACON_ENDINGS': '1'}):
                 self.assertTrue(self.cli.facts_wanted())  # the dispatcher carrying his answer from the hub
-
-    def test_a_newer_prompt_wins_over_an_older_read(self):
-        self.prompt('the box is in my bedroom')
-        old = self.cli._facts_read('s1')
-        self.prompt('and I bought the IronWolf')
-        with mock.patch.object(self.cli, '_facts_read', side_effect=[old, self.cli._facts_read('s1')]), \
-                mock.patch.object(self.cli, 'facts_budget', return_value=True), \
-                mock.patch.object(self.cli, 'ask_haiku_facts', return_value=FACTS):
-            self.quiet(self.cli.facts_bg, 's1')
-        self.assertEqual(self.cli._facts_read('s1')['state'], 'pending')
 
     def test_the_daily_cap_holds(self):
         self.cli.FACTS_DAILY = 2

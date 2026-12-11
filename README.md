@@ -767,13 +767,15 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   Facts he states in passing (`tasks hook-prompt` + `hook-stop`, task 2403): he may never read a session again, so a
   durable fact, standing preference or decision in his message ("the box is in my bedroom") is saved the same turn
   without a "remember this". The prompt hook starts one background Haiku read of his message (`tasks hook-facts --bg`,
-  `--no-session-persistence`, 200 a day per machine in `~/.cache/tasks-hook/facts/`); the Stop hook waits up to 3 s
-  for it and, unless the turn already wrote to the shared store (ai-brain, rules and skills, a `tasks note`, a
-  knowledge-base MCP write; a project's auto-memory does not count: one machine, one project), sends the facts back once, alone or riding on another
-  block; the session saves each by the brain-save skill's routing and duplicate check. A read later than the Stop
-  (a reply faster than the ~7 s read) goes to a saver run of its own: Sonnet in the session's folder with his rules
-  and skills, $0.50 and 20 runs a day at most; a claim file makes sure only one of the two acts on a read. Runs in every session he talks to, a `manual` machine too, and in the dispatcher's resume that carries his
-  answer; never in an automation's `claude -p` or a hook's helper. `TASKS_FACTS=0/1` forces it off or on.
+  `--no-session-persistence`, 200 a day per machine; state in `~/.cache/tasks-hook/facts/`, swept after 3 days); the
+  Stop hook waits up to 2.5 s for it and sends the facts back once, alone or riding on another block (also when the
+  hub is down); the session saves each by the brain-save skill's routing and duplicate check, into the shared store,
+  not one project's auto-memory. A read the Stop could not hand on (later than the Stop, replaced by a newer prompt,
+  or a Stop hook that failed: the next prompt finds it unclaimed) goes to a saver run of its own (`hook-facts --save`):
+  Sonnet in the session's folder with his rules and skills, $0.50 and 20 runs a day at most. A claim file per read
+  makes sure exactly one of them acts. Runs in every session he talks to, a `manual` machine too, and in the
+  dispatcher's resume that carries his answer; never in an automation's `claude -p` or a helper's own run
+  (`TASKS_FACTS=0` in its env). `TASKS_FACTS=0/1` forces it off or on.
   `tasks handoff ID "…"` leaves the rest to the task agent: noted, todo, `claude` added (never on an `auto` task).
   A `tasks ask` question he answers in the asking session's own chat is logged with `tasks answer ID "…" --chat`:
   it lands in the log as taken, so answer-dispatcher never runs it a second time (never withdraw it).
