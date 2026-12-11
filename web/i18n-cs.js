@@ -456,6 +456,7 @@ window.HUB_CS = {
     'Normal: one quiet digest at most every {n} h': 'Běžné: jeden tichý souhrn nejvýš každé {n} h',
     'Normal ones never at night, {a} to {b}': 'Běžné nikdy v noci, od {a} do {b}',
     'At most {n} pushes a day': 'Nejvýš {n} na mobil denně',
+    'No automation called {name} any more.': 'Automatizace {name} už neexistuje.',
     '{n} min ago': 'před {n} min', '{n}m ago': 'před {n} min', '{n}h ago': 'před {n} h', '{n}d ago': 'před {n} d', '{n} s ago': 'před {n} s',
     '{n} h ago': 'před {n} h', '{n} d ago': 'před {n} d', '{n} days ago': 'před {n|dnem|dny|dny}',
     '{x} · last ran {t} ago': '{x} · naposledy před {t}', 'last ran {t} ago': 'naposledy před {t}', 'ran {t} ago': 'běželo před {t}',

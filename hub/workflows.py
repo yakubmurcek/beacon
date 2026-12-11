@@ -57,6 +57,13 @@ def job_id(raw: object) -> str | None:
     return None
 
 
+def clean(w: Entry) -> Entry:
+    """One entry with the fields the flow reads in the shape it reads them: a typo in the registry must not break Labs."""
+    parts = cast('object', w.get('parts'))
+    return {**w, 'name': str(w['name']),
+            'parts': [str(p) for p in cast('list[object]', parts)] if isinstance(parts, list) else []}
+
+
 class Workflows:
     def __init__(self, machines: MachinesView | None = None, path: str | None = None):
         self.machines = machines
@@ -76,7 +83,7 @@ class Workflows:
             try:
                 with open(self.path, 'rb') as f:
                     raw = cast('list[object]', tomllib.load(f).get('workflow') or [])
-                items = [cast('Entry', w) for w in raw if isinstance(w, dict) and cast('Entry', w).get('name')]
+                items = [clean(cast('Entry', w)) for w in raw if isinstance(w, dict) and cast('Entry', w).get('name')]
             except (OSError, ValueError) as e:  # TOMLDecodeError is a ValueError
                 log.warning('registry unreadable: %s', e)
                 items = []
@@ -156,7 +163,7 @@ class Workflows:
                     nxt.append(m.group(1))
             outputs = str(w.get('outputs') or '')
             for n in names:
-                if n != w['name'] and re.search(r'(?<![\w.-])' + re.escape(n) + r'(?![\w-])', outputs):
+                if n != w['name'] and re.search(r'(?<![\w./-])' + re.escape(n) + r'(?![\w-])', outputs):
                     nxt.append(n)
             out[w['name']] = list(dict.fromkeys(x for x in nxt if x != w['name']))
         return out

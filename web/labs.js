@@ -140,7 +140,10 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       head(card, c);
       const d = c.data;
       const steps = d?.steps || [];
-      if (!steps.length) { card.appendChild(el('p', 'lc-empty', 'Nothing here right now.')); return card; }
+      if (!steps.length) {  // renamed or removed from the registry since this view was saved
+        card.appendChild(el('p', 'lc-empty', d?.missing ? `No automation called ${d.missing} any more.` : 'Nothing here right now.'));
+        return card;
+      }
       const ol = el('ol', 'lc-steps');
       steps.forEach((st, i) => {
         const after = steps[i + 1];

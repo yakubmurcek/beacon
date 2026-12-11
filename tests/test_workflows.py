@@ -130,6 +130,14 @@ class WorkflowsTest(unittest.TestCase):
         os.utime(self.path, (time.time() + 5, time.time() + 5))
         self.assertEqual(self.wf.entries(), [])
 
+    def test_odd_entries_do_not_break_labs(self):
+        with open(self.path, 'a') as f:
+            f.write('\n[[workflow]]\nname = 7\nparts = 5\noutputs = "to /var/feed/x"\n')
+        os.utime(self.path, (time.time() + 5, time.time() + 5))
+        self.assertIn('7 (?)', self.wf.index())  # no TypeError: one bad entry never breaks every question
+        self.assertEqual(self.wf.flow('7')['steps'][0]['parts'], [])
+        self.assertEqual(self.wf.links(self.wf.entries())['7'], [])  # a path segment named like a workflow is no link
+
     def test_index_names_every_workflow(self):
         idx = self.wf.index()
         self.assertIn('feed (laptop): Plays a dropped file', idx)
