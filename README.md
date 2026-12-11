@@ -195,6 +195,18 @@ call. A question close to a saved one shows that view at once, then the model re
 adding or dropping a card when the facts call for it (what it changed is said on the answer). `POST /api/labs/ask`
 (NDJSON stream), `GET /api/labs/views`, `POST /api/labs/forget`: his login or the token only.
 
+### Sales scoreboard (`hub/sales.py`, task 2394)
+
+Four numbers a week for the client and job lanes, nobody logs anything: mail he sent (the iCloud Sent folder), replies
+to it (INBOX mail whose In-Reply-To or References names one of his sent Message-IDs, one per sender a day), recorded
+calls (transcribe's CALLS.md) and Kč other people paid him (the budget's income rows). `collector/rank.py` sends them
+hourly with the rank's numbers (`emails_sent`, `replies`, `calls`, `bank_in` in `rank_days`); `hub/sales.py` adds them
+up per local Monday-Sunday week. A week its source never read shows "—" with why, never a 0 (bank statements stop
+where the last import did). It is a seeded Labs view (`sales-scoreboard`, the `sales_*_weeks` sources), opened by
+`/labs?q=Weekly+sales+scoreboard`; on Friday from 15:00 the first rank ingest of the live hub (`HUB_ALARMS=1`) posts
+one normal notice with this week's and last week's numbers, keyed by the week so later ingests only count repeats.
+Not counted: visits in person, mail from other mailboxes, applications sent through a web form.
+
 ### Talk mode (`hub/talk.py`, task 1914)
 
 Talk to Beacon out loud, the same way on a phone, a desk or an always-on wall screen. Say "brief me": a filler line

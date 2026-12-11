@@ -33,6 +33,13 @@ window.HUB_CS = {
     'Not allowed to write here: open this page through its tailnet name (http://beacon) on your own tailnet login.':
       'Sem zapisovat nemůžeš: otevři stránku přes http://beacon pod svým přihlášením do tailnetu.',
     'just now': 'právě teď', 'today': 'dnes', 'yesterday': 'včera', 'Yesterday': 'Včera', 'Tomorrow': 'Zítra',
+    'Sales scoreboard': 'Prodejní skóre', 'Weekly sales scoreboard': 'Týdenní prodejní skóre',
+    '✉️ Messages sent': '✉️ Odeslané zprávy', '↩️ Replies': '↩️ Odpovědi', '📞 Calls': '📞 Hovory', '💰 Kč paid in': '💰 Kč přijato',
+    '✉️ Messages sent per week': '✉️ Odeslané zprávy za týden', '↩️ Replies per week': '↩️ Odpovědi za týden',
+    '📞 Calls per week': '📞 Hovory za týden', '💰 Kč paid in per week': '💰 Kč přijato za týden',
+    'this week so far (since Monday), against last week': 'tento týden zatím (od pondělí), proti minulému týdnu',
+    'mail he sent': 'odeslané maily', 'replies to his mail': 'odpovědi na jeho maily',
+    'Kč paid to him': 'Kč, které mu přišly',
     'This week': 'Tento týden', 'This month': 'Tento měsíc', 'last week': 'minulý týden', 'next week': 'příští týden',
     'Last 30 days': 'Posledních 30 dní', 'Last 7 days': 'Posledních 7 dní', 'Last 24 h': 'Posledních 24 h', 'Last 6 h': 'Posledních 6 h',
     'last 30 days': 'posledních 30 dní', 'in the last 30 days': 'za posledních 30 dní', 'the 30 days before': 'předchozích 30 dní',
@@ -434,6 +441,10 @@ window.HUB_CS = {
       'Session, jejich konce a rozdělení po strojích se ukážou, až hub přečte korpus (nastavení: week.corpus_db).',
   },
   patterns: {
+    // the sales scoreboard (hub/sales.py): why a week has no number
+    '{name}: never read yet': '{name}: zatím nikdy nenačteno',
+    '{name}: not in yet, read up to {e}': '{name}: ještě nedorazilo, načteno do {e}',
+    '{name}: not read on the last run ({e})': '{name}: při posledním běhu nenačteno ({e})',
     '🧾 Waiting on your hands · {n}': '🧾 Čeká na tvoje ruce · {n}', 'of {n} on': 'z {n} zapnuto',
     'of {n} features on': 'z {n} funkcí zapnuto', 'waits {name}': 'čeká {name}', 'and {n} more, oldest first': 'a {n} dalších, od nejstaršího',
     'moved to {name}': 'přesunuto na {name}',

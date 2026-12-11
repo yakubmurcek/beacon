@@ -23,6 +23,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 import urllib.parse
 import uuid
@@ -1137,9 +1138,24 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return None
         try:
-            return self.send_json(200, self.rank.ingest(body))
+            res = self.rank.ingest(body)
         except (ValueError, TypeError, AttributeError) as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
+        self.sales_friday()
+        return self.send_json(200, res)
+
+    def sales_friday(self):
+        """Friday afternoon's sales scoreboard notice (hub/sales.py), on the live hub only; keyed by the week, so the
+        hourly ingests after the first one only count repeats."""
+        notices = getattr(Handler, 'notify', None)  # set by start_notify
+        if os.environ.get('HUB_ALARMS') != '1' or not notices:
+            return
+        try:
+            n = Handler.labs.sales.friday_notice(time.time())
+            if n:
+                notices.post(n)
+        except Exception:  # the numbers are stored either way; only the notice is lost, and the log says why
+            log.exception('the sales scoreboard notice failed')
 
 
 NOT_MINE = object()  # route_get: no route here, so the static files (or the /api/ 404) answer
