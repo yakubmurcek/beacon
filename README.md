@@ -768,8 +768,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   durable fact, standing preference or decision in his message ("the box is in my bedroom") is saved the same turn
   without a "remember this". The prompt hook starts one background Haiku read of his message (`tasks hook-facts --bg`,
   `--no-session-persistence`, 200 a day per machine in `~/.cache/tasks-hook/facts/`); the Stop hook waits up to 3 s
-  for it and, unless the turn already wrote to a store later sessions read (ai-brain, rules and skills, project
-  memory or docs, a `tasks note`, a knowledge-base MCP write), sends the facts back once, alone or riding on another
+  for it and, unless the turn already wrote to the shared store (ai-brain, rules and skills, a `tasks note`, a
+  knowledge-base MCP write; a project's auto-memory does not count: one machine, one project), sends the facts back once, alone or riding on another
   block; the session saves each by the brain-save skill's routing and duplicate check. A read later than the Stop
   (a reply faster than the ~7 s read) goes to a saver run of its own: Sonnet in the session's folder with his rules
   and skills, $0.50 and 20 runs a day at most; a claim file makes sure only one of the two acts on a read. Runs in every session he talks to, a `manual` machine too, and in the dispatcher's resume that carries his

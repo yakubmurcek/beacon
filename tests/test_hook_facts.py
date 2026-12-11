@@ -91,10 +91,19 @@ class HookFacts(unittest.TestCase):
         self.read_done()
         for saved in (self.tool('Edit', file_path='/home/u/projects/ai-brain/knowledge/me.md'),
                       self.tool('Bash', command='tasks note 12 "atlas is in his bedroom"'),
-                      self.tool('mcp__gbrain__put_page', slug='x')):
+                      self.tool('mcp__gbrain__put_page', slug='x'),
+                      self.tool('Bash', command='cd ~/Projects/ai-brain && git add knowledge/me.md && git commit -qm x')):
             with self.subTest(saved['message']['content'][0]['name']):
                 self.cli._facts_write('s1', {**self.cli._facts_read('s1'), 'at': id(saved)})  # a fresh turn
                 self.assertIsNone(self.stop(self.log(self.his('the box is in my bedroom'), saved)))
+
+    def test_reads_and_project_memory_are_not_a_save(self):
+        self.prompt('the box is in my bedroom')
+        self.read_done()
+        path = self.log(self.his('the box is in my bedroom'),
+                        self.tool('Bash', command='ls ~/.claude/projects/x/memory/ 2>/dev/null; cat ai-brain/me.md > /dev/null'),
+                        self.tool('Write', file_path='/home/u/.claude/projects/-x/memory/user-box.md'))
+        self.assertIsNotNone(self.stop(path))  # one project's memory on one machine: the shared store still lacks it
 
     def test_a_save_before_his_message_does_not_count(self):
         self.prompt('the box is in my bedroom')
