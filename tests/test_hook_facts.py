@@ -191,6 +191,54 @@ class HookFacts(unittest.TestCase):
             with mock.patch.dict(os.environ, {'BEACON_ENDINGS': '1'}):
                 self.assertTrue(self.cli.facts_wanted())  # the dispatcher carrying his answer from the hub
 
+    def test_a_claude_p_run_never_gets_a_block_its_facts_go_to_a_saver(self):
+        self.prompt('the box is in my bedroom')
+        self.read_done()
+        ev = {'session_id': 's1', 'transcript_path': self.log(self.his('x')), 'last_assistant_message': 'Ok.'}
+        with mock.patch.object(self.cli, 'manual_here', return_value=False), \
+                mock.patch.object(self.cli, 'post_ending'), \
+                mock.patch.object(self.cli, 'hooks_off', return_value=True), \
+                mock.patch.object(self.cli, 'facts_wanted', return_value=True):
+            out, _ = self.quiet(self.cli.hook_stop, io.StringIO(json.dumps(ev)))
+        self.assertEqual(out, '')  # the dispatcher's output reaches his phone untouched
+        saves = [a for a in self.spawned if '--save' in a]
+        self.assertEqual(len(saves), 1)
+        with open(saves[0][-1], encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['facts'], FACTS)
+
+    def test_the_same_words_again_are_read_once(self):
+        self.prompt('check the backup on the box in my bedroom')
+        self.read_done(facts=[])
+        self.spawned.clear()
+        self.prompt('check the backup on the box in my bedroom')  # a /loop tick
+        self.assertEqual(self.spawned, [])
+        self.prompt('the box moved to the hall today')
+        self.assertEqual(len(self.spawned), 1)
+
+    def test_a_stop_killed_before_it_printed_leaves_its_facts_to_the_watch(self):
+        self.prompt('the box is in my bedroom')
+        self.read_done()
+        self.assertIsNotNone(self.cli.facts_due({'session_id': 's1'}))  # read at Stop, then the hook was killed
+        watch = [a for a in self.spawned if '--watch' in a]
+        self.assertEqual(len(watch), 1)
+        self.cli.FACTS_WATCH = 0
+        saved = []
+        with mock.patch.object(self.cli, 'save_late_facts', side_effect=saved.append):
+            self.cli.facts_watch(*watch[0][-2:])
+            self.cli.facts_watch(*watch[0][-2:])
+        self.assertEqual([r['facts'] for r in saved], [FACTS])  # once
+
+    def test_the_watch_leaves_a_read_the_stop_handed_back(self):
+        self.prompt('the box is in my bedroom')
+        self.read_done()
+        self.assertIsNotNone(self.stop(self.log(self.his('the box is in my bedroom'))))
+        watch = [a for a in self.spawned if '--watch' in a]
+        self.cli.FACTS_WATCH = 0
+        saved = []
+        with mock.patch.object(self.cli, 'save_late_facts', side_effect=saved.append):
+            self.cli.facts_watch(*watch[0][-2:])
+        self.assertEqual(saved, [])
+
     def test_the_daily_cap_holds(self):
         self.cli.FACTS_DAILY = 2
         self.assertEqual([self.cli.facts_budget() for _ in range(3)], [True, True, False])

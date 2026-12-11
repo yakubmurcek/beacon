@@ -26,6 +26,7 @@ TASKS_URL (default http://beacon). Standard library only.
 """
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -2490,8 +2491,7 @@ def hook_stop(stdin):
         ev = json.load(stdin)
         facts = _facts_at_stop(ev)
         if manual_here():  # outside Beacon: no card, never a reply sent back for tasks; facts still go to the store
-            if facts:
-                _emit_facts(facts)
+            _hand_facts(facts)
             return
         sid = ev.get('session_id')
         reply = ev.get('last_assistant_message') or last_reply(ev.get('transcript_path'))
@@ -2499,9 +2499,11 @@ def hook_stop(stdin):
             post_ending(ev, reply)
         except Exception as e:  # noqa: BLE001 - the card is a nicety, the session goes on
             print(f'tasks hook-stop: ending not posted: {e}', file=sys.stderr)
-        if ev.get('stop_hook_active') or not sid or hooks_off():
-            if facts:
-                _emit_facts(facts)
+        if ev.get('stop_hook_active') or not sid:
+            _hand_facts(facts)
+            return
+        if hooks_off():  # a `claude -p` (the dispatcher's resume): a block would rewrite the output sent to his phone
+            _hand_facts(facts, off=True)
             return
         check = _StopCheck(ev, sid, reply, facts)
         try:
@@ -2520,6 +2522,17 @@ def _facts_at_stop(ev):
     except Exception as e:  # facts are a nicety, the session goes on
         print(f'tasks hook-stop facts: {e}', file=sys.stderr)
         return None
+
+
+def _hand_facts(facts, off=None):
+    """Facts with no other block to ride on: a block in a session he talks to; in a one-shot `claude -p` (whose
+    output an automation passes on) a saver run instead."""
+    if not facts:
+        return
+    if hooks_off() if off is None else off:
+        facts.to_saver()
+    else:
+        _emit_facts(facts)
 
 
 def _emit_facts(facts):
@@ -2977,6 +2990,7 @@ FACTS_MIN_CHARS = 12  # "ok", "continue", "yes" hold no fact
 FACTS_WAIT = 2.5  # seconds the Stop hook waits for a read still running (its whole budget is 10 s)
 FACTS_MAX = 3
 FACTS_KEEP_DAYS = 3  # state, claim and counter files older than this are swept once a day
+FACTS_WATCH = 20  # seconds after a Stop with facts before its backstop looks (the Stop hook's limit is 10 s)
 SAVER_DAILY = 20  # saver runs per machine a day
 SAVER_BUDGET_USD = 0.5
 # The prompt hook also fires on what is not his: background notifications, another session's or a subagent's message,
@@ -3028,11 +3042,7 @@ def _facts_read(sid):
 
 
 def _facts_write(sid, rec):
-    os.makedirs(FACTS_DIR, exist_ok=True)
-    tmp = _facts_file(sid) + f'.{os.getpid()}.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(rec, f, ensure_ascii=False)
-    os.replace(tmp, _facts_file(sid))
+    _write_json(_facts_file(sid), rec)  # retries a Windows reader holding the file open this instant
 
 
 def _day_count(kind, cap):
@@ -3115,16 +3125,37 @@ def start_facts(sid, prompt, cwd=None):
     before that its Stop read but never handed on (the hook failed or was killed) go to a saver first."""
     old = _facts_read(sid)
     if old and old.get('state') == 'done' and old.get('facts') and not _facts_claimed(sid, old) and facts_claim(sid, old):
-        orphan = os.path.join(FACTS_DIR, f"{sid}.{old.get('at')}.orphan.json")
-        with open(orphan, 'w', encoding='utf-8') as f:
-            json.dump(old, f, ensure_ascii=False)
-        spawn_detached(['hook-facts', '--save', orphan])
+        _facts_to_saver(sid, old)
     text = (prompt or '').strip()
-    if len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<')) or NOT_HIS.search(text[:400]):
-        _facts_write(sid, {'state': 'none', 'at': time.time()})  # this turn has nothing; an old record must not answer
+    digest = hashlib.sha1(text.encode('utf-8', 'replace')).hexdigest()[:16]
+    # A /loop tick or a scheduled re-prompt sends the same words again: read once, never a block every tick
+    repeat = bool(old) and old.get('hash') == digest
+    if repeat or len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<')) or NOT_HIS.search(text[:400]):
+        # this turn has nothing; an old record must not answer
+        _facts_write(sid, {'state': 'none', 'at': time.time(), 'hash': digest})
         return
-    _facts_write(sid, {'state': 'pending', 'at': time.time(), 'message': text[:3000], 'cwd': cwd or os.getcwd()})
+    _facts_write(sid, {'state': 'pending', 'at': time.time(), 'message': text[:3000], 'cwd': cwd or os.getcwd(),
+                       'hash': digest})
     spawn_detached(['hook-facts', '--bg', sid])
+
+
+def _facts_to_saver(sid, rec):
+    """A read already claimed by the caller goes to a saver run of its own, detached."""
+    orphan = os.path.join(FACTS_DIR, f"{sid}.{rec.get('at')}.orphan.json")
+    with open(orphan, 'w', encoding='utf-8') as f:
+        json.dump(rec, f, ensure_ascii=False)
+    spawn_detached(['hook-facts', '--save', orphan])
+
+
+def facts_watch(sid, at):
+    """Detached from a Stop that has facts to hand back: a Stop hook killed at its 10 s limit (a slow hub) never
+    printed them, and he may never prompt that session again. After the hook's limit, a read still unclaimed goes to a
+    saver."""
+    time.sleep(FACTS_WATCH)
+    rec = _facts_read(sid)
+    if (rec and str(rec.get('at')) == at and rec.get('state') == 'done' and rec.get('facts')
+            and facts_claim(sid, rec)):
+        save_late_facts(rec)
 
 
 def facts_bg(sid):
@@ -3192,6 +3223,11 @@ class StopFacts:
     def __init__(self, sid, rec):
         self.sid, self.rec = sid, rec
 
+    def to_saver(self):
+        if self.rec and facts_claim(self.sid, self.rec):
+            _facts_to_saver(self.sid, self.rec)
+        self.rec = None
+
     def take(self):
         if not self.rec or not facts_claim(self.sid, self.rec):
             self.rec = None
@@ -3218,6 +3254,7 @@ def facts_due(ev):
         rec = _facts_read(sid)  # the read may have landed meanwhile: then it is handed back here after all
     if not rec or rec.get('state') != 'done' or not rec.get('facts') or _facts_claimed(sid, rec):
         return None
+    spawn_detached(['hook-facts', '--watch', sid, str(rec.get('at'))])
     return StopFacts(sid, rec)
 
 
@@ -3225,6 +3262,8 @@ def cmd_hook_facts(a):
     try:
         if a.bg:
             facts_bg(a.bg)
+        elif a.watch:
+            facts_watch(*a.watch)
         elif a.save:
             with open(a.save, encoding='utf-8') as f:
                 rec = json.load(f)
@@ -3527,6 +3566,7 @@ def hook_parsers(sub):
     hn.set_defaults(run=cmd_hook_name)
     hf = sub.add_parser('hook-facts', help=argparse.SUPPRESS)
     hf.add_argument('--bg', metavar='SESSION')  # the detached helper: read that session's last message for facts
+    hf.add_argument('--watch', nargs=2, metavar=('SESSION', 'AT'))  # the detached backstop of a Stop with facts
     hf.add_argument('--save', metavar='FILE')  # the detached helper: a saver run for a read its Stop never handed on
     hf.set_defaults(run=cmd_hook_facts)
 

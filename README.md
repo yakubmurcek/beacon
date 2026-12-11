@@ -773,9 +773,11 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   not one project's auto-memory. A read the Stop could not hand on (later than the Stop, replaced by a newer prompt,
   or a Stop hook that failed: the next prompt finds it unclaimed) goes to a saver run of its own (`hook-facts --save`):
   Sonnet in the session's folder with his rules and skills, $0.50 and 20 runs a day at most. A claim file per read
-  makes sure exactly one of them acts. Runs in every session he talks to, a `manual` machine too, and in the
-  dispatcher's resume that carries his answer; never in an automation's `claude -p` or a helper's own run
-  (`TASKS_FACTS=0` in its env). `TASKS_FACTS=0/1` forces it off or on.
+  makes sure exactly one of them acts; a Stop with facts also starts a backstop that, 20 s later, sends a read still
+  unclaimed (the hook was killed at its 10 s limit) to a saver. The same words again (a `/loop` tick) are not read
+  twice. Runs in every session he talks to, a `manual` machine too, and in the dispatcher's resume that carries his
+  answer (there the facts go to a saver, never a block that would rewrite the reply sent to his phone); never in an
+  automation's `claude -p` or a helper's own run (`TASKS_FACTS=0` in its env). `TASKS_FACTS=0/1` forces it off or on.
   `tasks handoff ID "…"` leaves the rest to the task agent: noted, todo, `claude` added (never on an `auto` task).
   A `tasks ask` question he answers in the asking session's own chat is logged with `tasks answer ID "…" --chat`:
   it lands in the log as taken, so answer-dispatcher never runs it a second time (never withdraw it).
