@@ -51,7 +51,7 @@ class HookFacts(unittest.TestCase):
         return out.getvalue(), err.getvalue()
 
     def prompt(self, text, sid='s1'):
-        ev = {'session_id': sid, 'prompt': text, 'transcript_path': self.log(self.his(text)), 'cwd': '/tmp'}
+        ev = {'session_id': sid, 'prompt': text, 'transcript_path': self.log(self.his(text)), 'cwd': self.cli.FACTS_DIR}
         with mock.patch.object(self.cli, 'hooks_off', return_value=True), \
                 mock.patch.object(self.cli, 'facts_wanted', return_value=True):  # only the facts part runs
             out, _ = self.quiet(self.cli.hook_prompt, io.StringIO(json.dumps(ev)))
