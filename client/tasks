@@ -2989,6 +2989,7 @@ FACTS_DAILY = 200  # Haiku reads per machine a day (~$0.005 each)
 FACTS_MIN_CHARS = 12  # "ok", "continue", "yes" hold no fact
 FACTS_WAIT = 2.5  # seconds the Stop hook waits for a read still running (its whole budget is 10 s)
 FACTS_MAX = 3
+FACTS_SEEN = 20  # messages per session remembered as read, so a repeated one is not read again
 FACTS_KEEP_DAYS = 3  # state, claim and counter files older than this are swept once a day
 FACTS_WATCH = 20  # seconds after a Stop with facts before its backstop looks (the Stop hook's limit is 10 s)
 SAVER_DAILY = 20  # saver runs per machine a day
@@ -3128,14 +3129,15 @@ def start_facts(sid, prompt, cwd=None):
         _facts_to_saver(sid, old)
     text = (prompt or '').strip()
     digest = hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:16]
-    # A /loop tick or a scheduled re-prompt sends the same words again: read once, never a block every tick
-    repeat = bool(old) and old.get('hash') == digest
-    if repeat or len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<')) or NOT_HIS.search(text[:400]):
+    # A /loop tick or a scheduled re-prompt sends the same words again, between notifications: read once, never a
+    # block every tick. The session's last FACTS_SEEN messages read are remembered.
+    seen = [h for h in (old or {}).get('seen') or [] if isinstance(h, str)][-FACTS_SEEN:]
+    if digest in seen or len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<')) or NOT_HIS.search(text[:400]):
         # this turn has nothing; an old record must not answer
-        _facts_write(sid, {'state': 'none', 'at': time.time(), 'hash': digest})
+        _facts_write(sid, {'state': 'none', 'at': time.time(), 'seen': seen})
         return
     _facts_write(sid, {'state': 'pending', 'at': time.time(), 'message': text[:3000], 'cwd': cwd or os.getcwd(),
-                       'hash': digest})
+                       'seen': [*seen, digest][-FACTS_SEEN:]})
     spawn_detached(['hook-facts', '--bg', sid])
 
 

@@ -212,6 +212,10 @@ class HookFacts(unittest.TestCase):
         self.spawned.clear()
         self.prompt('check the backup on the box in my bedroom')  # a /loop tick
         self.assertEqual(self.spawned, [])
+        self.prompt('<task-notification>\n<task-id>b1</task-id> done')  # a notification between two ticks
+        self.prompt('ok')
+        self.prompt('check the backup on the box in my bedroom')
+        self.assertEqual(self.spawned, [])
         self.prompt('the box moved to the hall today')
         self.assertEqual(len(self.spawned), 1)
 
