@@ -3127,7 +3127,7 @@ def start_facts(sid, prompt, cwd=None):
     if old and old.get('state') == 'done' and old.get('facts') and not _facts_claimed(sid, old) and facts_claim(sid, old):
         _facts_to_saver(sid, old)
     text = (prompt or '').strip()
-    digest = hashlib.sha1(text.encode('utf-8', 'replace')).hexdigest()[:16]
+    digest = hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:16]
     # A /loop tick or a scheduled re-prompt sends the same words again: read once, never a block every tick
     repeat = bool(old) and old.get('hash') == digest
     if repeat or len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<')) or NOT_HIS.search(text[:400]):
