@@ -167,3 +167,33 @@
 
 /* a question said out loud to a speaker box, shown here live */
 .lab-q[data-from]::before { content: '🎙 '; }
+
+/* flow: one automation as connected boxes, top to bottom, each with its machine and live status */
+.lc-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.lc-step { padding: 12px 14px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--panel-2); min-width: 0; }
+.lc-step.focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.lc-step.tone-bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, var(--panel)); }
+.lc-step-top { display: flex; align-items: center; gap: 8px; }
+.lc-step-top .lc-dot { margin-top: 0; }
+.lc-step-name { min-width: 0; overflow-wrap: anywhere; font: 800 17px/1.2 var(--display); letter-spacing: -0.01em; }
+.lc-step-state { margin-left: auto; flex: none; font: 600 12.5px/1.2 var(--sans); color: var(--muted); }
+.lc-step.tone-good .lc-step-state { color: var(--good); }
+.lc-step.tone-warn .lc-step-state { color: var(--warn); }
+.lc-step.tone-bad .lc-step-state { color: var(--bad); }
+.lc-step-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.lc-step-machine { padding: 1px 8px; border-radius: var(--r-pill); background: var(--panel); border: 1px solid var(--line);
+  font-weight: 600; color: var(--text); }
+.lc-step-what { margin: 8px 0 0; font-size: 14px; line-height: 1.4; }
+.lc-step-why { margin: 8px 0 0; font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--bad); }
+.lc-step-parts { margin-top: 8px; font-size: 13.5px; }
+.lc-step-parts summary { cursor: pointer; font-weight: 600; color: var(--accent-ink); }
+.lc-step-parts ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); line-height: 1.4; }
+.lc-step-parts li + li { margin-top: 3px; }
+.lc-step-out { color: var(--text); }
+.lc-step-to { margin-top: 8px; font: 600 13px/1.3 var(--sans); color: var(--accent-ink); }
+.lc-step-arrow { position: relative; height: 26px; }
+.lc-step-arrow::before { content: ''; position: absolute; left: 50%; top: 3px; bottom: 9px; width: 2px; margin-left: -1px; background: var(--muted); }
+.lc-step-arrow::after { content: ''; position: absolute; left: 50%; bottom: 3px; margin-left: -6px;
+  border: 6px solid transparent; border-bottom: none; border-top-color: var(--muted); }
+.lc-step-arrow.apart { height: 12px; }
+.lc-step-arrow.apart::before, .lc-step-arrow.apart::after { content: none; }

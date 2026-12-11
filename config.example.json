@@ -61,6 +61,11 @@
     "power": {"unit": "hal-power"},
     "buildlog": {"unit": "buildlog-shots", "url": "http://devbox:8097"}
   },
+  "workflows": {
+    "_about": "The automations registry Labs draws as flow cards (hub/workflows.py): a TOML file of [[workflow]] entries. machines: registry machine name -> this hub's machine name, where they differ.",
+    "registry": "~/projects/linux-setup/workflows/registry.toml",
+    "machines": {}
+  },
   "paths": {
     "projects": "~/projects",
     "work": "~/agent-work",
