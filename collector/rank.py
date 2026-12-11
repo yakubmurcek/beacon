@@ -283,9 +283,8 @@ def invoiced(days, hub):
     return {'ok': True}
 
 
-def mail(days):
-    """Emails he sent from iCloud: the Sent folder's own dates, read over IMAP (headers only, read-only). The corpus
-    copy missed sent mail (its Sent folder stopped on 6 Nov while iCloud had more), so the folder is the source."""
+def icloud(read):
+    """Runs read(m) on a read-only iCloud IMAP login (the app password is in the vault), then logs out."""
     import imaplib
     pw = run(['secrets', 'get', 'ICLOUD_MAIL_APP_PASSWORD'], timeout=30).strip()
     m = imaplib.IMAP4_SSL('imap.mail.me.com', timeout=60)
@@ -294,6 +293,19 @@ def mail(days):
         typ, _ = m.select('"Sent Messages"', readonly=True)
         if typ != 'OK':
             raise RuntimeError('no Sent Messages folder')
+        read(m)
+    finally:
+        try:
+            m.logout()
+        except (OSError, imaplib.IMAP4.error):
+            pass  # the mail is read; a failed goodbye changes nothing
+    return {'ok': True, 'through': today().isoformat()}
+
+
+def mail(days):
+    """Emails he sent from iCloud: the Sent folder's own dates, read over IMAP (headers only, read-only). The corpus
+    copy missed sent mail (its Sent folder stopped on 6 Nov while iCloud had more), so the folder is the source."""
+    def read(m):
         since = (since_day() - datetime.timedelta(days=1)).strftime('%d-%b-%Y')
         typ, data = m.search(None, 'SINCE', since)
         ids = data[0].split() if typ == 'OK' and data and data[0] else []
@@ -305,12 +317,65 @@ def mail(days):
                 if mm:
                     when = datetime.datetime.strptime(mm.group(1), '%d-%b-%Y %H:%M:%S %z')
                     add(days, when.astimezone(TZ).date().isoformat(), 'emails_sent', 1)
-    finally:
-        try:
-            m.logout()
-        except (OSError, imaplib.IMAP4.error):
-            pass  # the mail is read; a failed goodbye changes nothing
-    return {'ok': True, 'through': today().isoformat()}
+    return icloud(read)
+
+
+def replies(days):
+    """Replies to his mail, for the sales scoreboard (hub/sales.py); its own step, so a failure here never costs the
+    sent count."""
+    return icloud(lambda m: count_replies(m, days))
+
+
+MSG_ID = re.compile(r'<[^<>\s]+>')
+REPLY_LOOKBACK = 60  # days before the window whose sent mail a reply in the window may answer
+
+
+def header_blocks(rows):
+    """IMAP FETCH answers as (INTERNALDATE line, header bytes) pairs."""
+    for row in rows or []:
+        if isinstance(row, tuple) and len(row) == 2:
+            yield (row[0].decode(errors='replace') if isinstance(row[0], bytes) else str(row[0]),
+                   row[1].decode(errors='replace') if isinstance(row[1], bytes) else str(row[1] or ''))
+
+
+def count_replies(m, days):
+    """INBOX mail whose In-Reply-To or References
+    names a Message-ID from his Sent folder; one per sender a day (a thread's back-and-forth is one reply that day).
+    Headers only, on a read-only login that starts in the Sent folder."""
+    import email
+    import email.utils
+    since = (since_day() - datetime.timedelta(days=REPLY_LOOKBACK)).strftime('%d-%b-%Y')
+    typ, data = m.search(None, 'SINCE', since)
+    ids = data[0].split() if typ == 'OK' and data and data[0] else []
+    mine = set()
+    if ids:
+        typ, rows = m.fetch(b','.join(ids).decode(), '(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])')
+        for _, head in header_blocks(rows):
+            mine.update(MSG_ID.findall(head))
+    typ, _ = m.select('INBOX', readonly=True)
+    if typ != 'OK':
+        raise RuntimeError('no INBOX folder')
+    if not mine:
+        return
+    typ, data = m.search(None, 'SINCE', (since_day() - datetime.timedelta(days=1)).strftime('%d-%b-%Y'))
+    ids = data[0].split() if typ == 'OK' and data and data[0] else []
+    if not ids:
+        return
+    typ, rows = m.fetch(b','.join(ids).decode(), '(INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM IN-REPLY-TO REFERENCES)])')
+    seen = set()
+    for meta, head in header_blocks(rows):
+        mm = re.search(r'INTERNALDATE "([^"]+)"', meta)
+        msg = email.message_from_string(head)
+        refs = set(MSG_ID.findall((msg.get('In-Reply-To') or '') + ' ' + (msg.get('References') or '')))
+        if not mm or not refs & mine:
+            continue
+        sender = email.utils.parseaddr(msg.get('From') or '')[1].lower()
+        if sender == ICLOUD_USER.lower():
+            continue  # his own copy of a reply he sent
+        day = datetime.datetime.strptime(mm.group(1), '%d-%b-%Y %H:%M:%S %z').astimezone(TZ).date().isoformat()
+        if (sender, day) not in seen:
+            seen.add((sender, day))
+            add(days, day, 'replies', 1)
 
 
 def calls(days):
@@ -425,13 +490,15 @@ def collect(hub):
     step('github', github)
     step('invoiced', invoiced, hub)
     step('mail', mail)
+    step('replies', replies)
     step('calls', calls)
     step('bank', bank)
     step('reach', reach)
     # keys a working source owns are sent for every day of the window (0 where nothing happened), so the hub
     # can tell "nothing" from "not read"
     owned = {'appstore': ('appstore_new', 'appstore_kc', 'appstore_paid'), 'vercel': ('deploys',), 'github': ('prs',),
-             'invoiced': ('invoiced_kc',), 'mail': ('emails_sent',), 'calls': ('calls',), 'bank': ('bank_in',)}
+             'invoiced': ('invoiced_kc',), 'mail': ('emails_sent',), 'replies': ('replies',), 'calls': ('calls',),
+             'bank': ('bank_in',)}
     d0 = since_day()
     for name, keys in owned.items():
         if not sources.get(name, {}).get('ok'):

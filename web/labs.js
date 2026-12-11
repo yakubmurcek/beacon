@@ -45,7 +45,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   function delta(now, prev, span) {
     if (prev == null || !isFinite(prev) || prev === 0 || typeof now !== 'number') return null;
     const p = Math.round((now - prev) / prev * 100);
-    const word = /7/.test(span || '') ? 'last week' : /30/.test(span || '') ? 'the 30 days before' : 'before';
+    const word = /7|week/.test(span || '') ? 'last week' : /30/.test(span || '') ? 'the 30 days before' : 'before';
     if (Math.abs(p) < 3) return { text: 'about the same as ' + word, tone: '' };
     return { text: (p > 0 ? '↑ ' : '↓ ') + Math.abs(p) + '% vs ' + word, tone: p > 0 ? 'up' : 'down' };
   }
