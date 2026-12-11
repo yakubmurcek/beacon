@@ -2882,12 +2882,22 @@ def _start_naming(sid, path, headless=False, prompt=None):
         os.replace(marker + '.retry', marker)  # keeps the count of failed tries
     except OSError:
         open(marker, 'a').close()
-    kw = {'creationflags': 0x08000000 | 0x00000200} if os.name == 'nt' else {'start_new_session': True}
+    spawn_detached(['hook-name', '--bg', sid, path] + (['--headless'] if headless else [])
+                   + (['--prompt', prompt[:500]] if prompt else []))
+
+
+def spawn_detached(args):
+    """Run this script with `args` in the background, outliving the hook; its stderr goes to the naming log."""
+    argv = [sys.executable, os.path.abspath(__file__), *args]
     err = _naming_log()
+    out = err or subprocess.DEVNULL
     try:
-        subprocess.Popen([sys.executable, os.path.abspath(__file__), 'hook-name', '--bg', sid, path]
-                         + (['--headless'] if headless else []) + (['--prompt', prompt[:500]] if prompt else []),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err or subprocess.DEVNULL, **kw)
+        if os.name == 'nt':  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=out,
+                             creationflags=0x08000000 | 0x00000200)
+        else:
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=out,
+                             start_new_session=True)
     finally:
         if err:
             err.close()
@@ -2955,6 +2965,10 @@ FACTS_DAILY = 200  # Haiku reads per machine a day (~$0.007 each)
 FACTS_MIN_CHARS = 12  # "ok", "continue", "yes" hold no fact
 FACTS_WAIT = 3.0  # seconds the Stop hook waits for a read still running (its whole budget is 10 s)
 FACTS_MAX = 3
+# The prompt hook also fires on what is not his: background notifications, another session's or a subagent's message,
+# a /loop tick (it carries no source field, claude-code issue 94675).
+NOT_HIS = re.compile(r'<(task-notification|cross-session-message|agent-message|system-reminder)\b|\[SYSTEM NOTIFICATION'
+                     r'|^Another Claude session sent|\[Subagent hand-back\]')
 FACT_PROMPT = '''You read one message the owner of a software studio typed to his AI coding agent. Find only DURABLE facts a
 different agent session, weeks later and on other work, would need and could not get from the code: a fact about
 him, his life, his machines, rooms, devices, accounts, money, clients or business ("the home server is in my
@@ -3065,18 +3079,11 @@ def carried_facts(sid):
 def start_facts(sid, prompt):
     """UserPromptSubmit: read this message for facts in the background; the hook returns at once."""
     text = (prompt or '').strip()
-    if len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<')):
+    if len(text) < FACTS_MIN_CHARS or text.startswith(('/', '<', '[')) or NOT_HIS.search(text[:400]):
         _facts_write(sid, {'state': 'none', 'at': time.time()})  # this turn has nothing; an old record must not answer
         return
     _facts_write(sid, {'state': 'pending', 'at': time.time(), 'message': text[:3000]})
-    kw = {'creationflags': 0x08000000 | 0x00000200} if os.name == 'nt' else {'start_new_session': True}
-    err = _naming_log()
-    try:
-        subprocess.Popen([sys.executable, os.path.abspath(__file__), 'hook-facts', '--bg', sid],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err or subprocess.DEVNULL, **kw)
-    finally:
-        if err:
-            err.close()
+    spawn_detached(['hook-facts', '--bg', sid])
 
 
 def facts_bg(sid):

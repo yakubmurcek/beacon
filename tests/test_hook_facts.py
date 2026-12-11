@@ -122,7 +122,9 @@ class HookFacts(unittest.TestCase):
         self.assertTrue(self.cli._facts_read('s1')['handed'])
 
     def test_no_facts_no_block_and_short_or_slash_prompts_spawn_nothing(self):
-        for text in ('ok', '/compact', 'continue'):
+        for text in ('ok', '/compact', 'continue', '<task-notification>\n<task-id>b1</task-id> done',
+                     '[SYSTEM NOTIFICATION - NOT USER INPUT] the box is in my bedroom',
+                     'Another Claude session sent a message: the box is in my bedroom'):
             self.prompt(text)
         self.assertEqual(self.spawned, [])
         self.prompt('how much quieter is it then')
