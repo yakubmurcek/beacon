@@ -279,7 +279,7 @@ const byUrgency = (a, b) => (a.priority || 5) - (b.priority || 5) || (a.due || '
 // until kept (which touches them) or dropped, so months-old dates don't bury today.
 const isParked = (t) => t.tags.includes('parked');
 const isStale = (t) => !isParked(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
-const NEXT_CAP = 4, MINE_CAP = 8, AGENT_PROJECTS = 5;
+const NEXT_CAP = 4, MINE_CAP = 8;
 
 const snooze = (t, days, text) => save(t.id, { due: pragueToday(days) }, { text, fields: { due: t.due } });
 const done = (t) => save(t.id, { status: 'done' }, { text: `Done: ${t.title}`, fields: { status: t.status } });
@@ -322,7 +322,7 @@ function viewHome() {
 
   const stats = h('nav', { class: 'day-stats', 'aria-label': 'Today in numbers' },
     stat('#/now', mine.length, mine.length === 1 ? 'move for you' : 'moves for you', mine.length ? 'hot' : ''),
-    stat('#/backlog', pile.agents.length, working ? `agent tasks · ${working} live` : 'agent tasks', ''));
+    stat('#/backlog', pile.agents.length, working ? `agent tasks · ${working} working now` : 'agent tasks', ''));
 
   return [
     stats,
@@ -332,7 +332,7 @@ function viewHome() {
     mine.length > 1 && section('Then', mine.slice(1), { mine: true, limit: MINE_CAP, step: 10, noCount: true }),
     lateN > 0 && h('nav', { class: 'jump' }, jump('#/triage/late', `${lateN} late`, 'their day passed: give each a new day or drop it')),
     section('Up next', later, { limit: NEXT_CAP, moreHref: '#/backlog', more: 'in Projects' }),
-    agentsByProject(pile.agents),
+    agentsOnIt(pile.agents),
     footJumps(),
   ];
 }
@@ -349,23 +349,25 @@ function footJumps() {
     working > 0 && jump('/usage', 'Agent sessions', `${working} working now`));
 }
 
-// What the agents hold, one line per project: how many, how many live now, and the freshest one's title.
-function agentsByProject(tasks) {
+// What the agents hold, one row per task (2026-12-11, task 2407: a project line with a green dot and a bare count
+// opened a project list, and he could not tell what was worked on or whether it finished). Each row says the task,
+// its state in words, and opens that task's own page; the running ones come first.
+const AGENT_ROWS = 6;
+function agentsOnIt(tasks) {
   if (!tasks.length) return null;
-  const by = new Map();
-  for (const t of tasks) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
-  const rows = [...by].map(([p, ts]) => {
-    const live = ts.filter((t) => liveFor(t).some((s) => s.state === 'working')).length;
-    const top = [...ts].sort((a, b) => b.updated_at - a.updated_at)[0];
-    return { p, ts, live, top };
-  }).sort((a, b) => b.live - a.live || b.ts.length - a.ts.length);
-  return h('section', { class: 'group agents-by' }, h('h2', {}, 'Agents are on it', h('span', { class: 'n' }, tasks.length)),
-    h('ul', { class: 'proj-lines' }, rows.slice(0, AGENT_PROJECTS).map(({ p, ts, live, top }) => h('li', {},
-      h('a', { href: `#/backlog/${encodeURIComponent(p)}` },
-        projChip(p),
-        h('span', { class: 'pl-top' }, shortTitle(top)),
-        h('span', { class: 'pl-n' }, live ? h('span', { class: 'state working' }) : null, `${ts.length}`))))),
-    rows.length > AGENT_PROJECTS && h('a', { class: 'more-link', href: '#/backlog' }, `${rows.length - AGENT_PROJECTS} more projects →`));
+  const rank = { ...WORK_RANK, working: -1 };  // the running ones first: that is what the green dot promises
+  const rows = tasks.map((t) => ({ t, st: workState(t, liveFor(t)) }))
+    .sort((a, b) => rank[a.st.key] - rank[b.st.key] || (b.st.s?.last || b.t.updated_at) - (a.st.s?.last || a.t.updated_at));
+  const live = rows.filter((r) => r.st.key === 'working').length;
+  return h('section', { class: 'group agents-by' }, h('h2', {}, 'Agents are on it'),
+    h('p', { class: 'agents-sum' }, `${tasks.length} ${tasks.length === 1 ? 'task with an agent' : 'tasks with an agent'}`,
+      live ? h('span', { class: 'tpill work is-working' }, h('span', { 'aria-hidden': 'true' }, WORK.working.icon), h('span', {}, `${live} working now`)) : null),
+    h('ul', { class: 'proj-lines' }, rows.slice(0, AGENT_ROWS).map(({ t, st }) => h('li', {},
+      h('a', { href: `#/task/${t.id}` },
+        projChip(t.project),
+        h('span', { class: 'pl-top' }, shortTitle(t)),
+        h('span', { class: `tpill work is-${st.key}` }, h('span', { 'aria-hidden': 'true' }, WORK[st.key].icon), h('span', {}, WORK[st.key].label)))))),
+    rows.length > AGENT_ROWS && h('a', { class: 'more-link', href: '#/backlog' }, `All ${rows.length} agent tasks by project →`));
 }
 
 const jump = (href, title, sub) => h('a', { href }, h('strong', {}, title), h('span', {}, sub), h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
@@ -604,8 +606,9 @@ async function viewTask(id) {
   } catch (e) {
     return h('p', { class: 'muted' }, e.message === 'not found' ? 'No such task.' : e.message);
   }
-  // A queued task opened straight from a link: whether the agent is picking anything up comes with the list.
-  if (!state.loaded && withAgent(t) && t.status === 'todo') await listLoad;
+  // Opened straight from a link: the header's state (a question waiting on him, a live run, whether the agent is
+  // picking anything up) comes with the list.
+  if (!state.loaded && listLoad) await listLoad.catch(() => {});
   const field = (name, input) => h('label', { class: 'field' }, h('span', {}, name), input);
   const status = h('div', { class: 'seg' }, ['todo', 'doing', 'done', 'dropped'].map((s) =>
     h('button', { class: t.status === s ? 'on' : '', onclick: async () => { await save(t.id, { status: s }); route(); } }, s)));
@@ -652,7 +655,7 @@ async function viewTask(id) {
     } catch (e) { showError(e); }
   } }, 'Add note');
 
-  let agent = agentBar(t), sessions = sessionsSection(t), live = liveCard(t);
+  let agent = agentBar(t), sessions = sessionsSection(t), live = liveCard(t), top = glance(t);
   // While the agent has it, its state, sessions and notes follow along (the rest of the page
   // is left alone, so a half-typed edit survives).
   clearInterval(taskPoll);
@@ -662,8 +665,8 @@ async function viewTask(id) {
     const fresh = await api(`/api/tasks/${t.id}`).catch(() => null);
     if (!fresh) return;
     const a = agentBar(fresh), s = sessionsSection(fresh) || h('span', { hidden: true });
-    const l = liveCard(fresh);
-    agent.replaceWith(a); sessions.replaceWith(s); live.replaceWith(l); agent = a; sessions = s; live = l;
+    const l = liveCard(fresh), g = glance(fresh);
+    agent.replaceWith(a); sessions.replaceWith(s); live.replaceWith(l); top.replaceWith(g); agent = a; sessions = s; live = l; top = g;
     if (fresh.comments.length !== comments.children.length) {
       comments.replaceChildren(...fresh.comments.map(noteItem));
       notesCount.textContent = fresh.comments.length;
@@ -672,24 +675,76 @@ async function viewTask(id) {
 
   setTimeout(() => autoGrow(title), 0);
   return [
-    h('p', { class: 'crumb' }, h('a', { href: '#/now' }, '← Today'), ' · ', h('a', { href: `#/backlog/${encodeURIComponent(t.project)}` }, t.project), ` · #${t.id}`),
+    h('p', { class: 'crumb' }, h('a', { href: '#/now' }, '← Today'), ' · ', h('a', { href: `#/backlog/${encodeURIComponent(t.project)}` }, pname(t.project))),
     h('article', { class: 'detail' },
       title,
+      top,
       live,
       h('div', { class: 'fields' },
         field('Status', status), field('Priority', prio), field('Due', h('span', { class: 'due-in' }, dueDay, dueTime)),
         field('Project', project), field('Tags', tags)),
       agent,
-      h('p', { class: 'meta' }, `created ${ago(t.created_at)} · updated ${ago(t.updated_at)}`,
-        t.source ? ' · ' : '', sourceLink(t.source)),
       media,
       h('div', { class: 'body-head' }, h('h2', {}, 'Details'), editBtn),
       rendered, editor),
-    sessions || h('span', { hidden: true }),
     taskDecisions(t.id),
-    h('section', { class: 'group' }, h('h2', {}, 'Notes', notesCount), comments,
+    // the agents' running notes and their sessions sit below a fold: the header above already says where it stands
+    h('details', { class: 'group fold' }, h('summary', {}, h('h2', {}, 'Notes and agent runs', notesCount)),
+      h('p', { class: 'meta' }, `created ${ago(t.created_at)} · updated ${ago(t.updated_at)}`,
+        t.source ? ' · ' : '', sourceLink(t.source)),
+      sessions || h('span', { hidden: true }),
+      comments,
       h('div', { class: 'add-note' }, comment, addComment)),
   ];
+}
+
+// The top of a task in plain words (2026-12-11, task 2407: "I don't know what's happening"): why he asked, where
+// it stands (working / waiting on you / done) and, once closed, what came out; while open, the latest news.
+const GLANCE = {
+  done: { icon: '✅', label: 'Done' },
+  dropped: { icon: '✖️', label: 'Dropped' },
+  waiting: { icon: '❓', label: 'Waiting on you' },
+  mine: { icon: '👤', label: 'Yours, not started' },
+};
+/** The first sentence of the body's Goal section, else of its first paragraph. @param {string} body */
+function whyLine(body) {
+  const text = String(body || '');
+  const goal = text.match(/^##\s*Goal\s*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/m);
+  const para = (goal ? goal[1] : text.split(/^##\s/m)[0]).trim().split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
+  // a sentence ends before a capital, not inside "e.g. 2026"
+  const first = para.match(/^.+?[.!?](?=\s+[A-Z]|$)/);
+  return clip((first ? first[0] : para).replace(/^[-*]\s+/, ''), 220);
+}
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : text);
+/** @param {any} t the task as /api/tasks/ID returns it */
+function glanceState(t) {
+  if (t.status === 'done' || t.status === 'dropped') return { key: t.status, ...GLANCE[t.status] };
+  const l = listed(t);
+  if (t.waiting_on_him || agentAsks(l)) return { key: 'asks', ...GLANCE.waiting };
+  const st = workState(l, t.sessions.filter((s) => s.state).map((s) => ({ ...s, id: s.session_id })));
+  if (st.key === 'asks') return { key: 'asks', ...GLANCE.waiting };
+  if (t.status === 'todo' && !withAgent(t) && st.key === 'queued') return { key: 'idle', ...GLANCE.mine };
+  return { key: st.key, ...WORK[st.key] };
+}
+/** The note that closed it: the first one written as it closed, else the last. @param {any} t */
+function resultNote(t) {
+  const c = t.comments;
+  if (!c.length) return null;
+  return (t.closed_at && c.find((x) => x.at >= t.closed_at - 120)) || c[c.length - 1];
+}
+const firstLine = (text) => clip(String(text || '').trim().split('\n')[0], 240);
+/** @param {any} t */
+function glance(t) {
+  const st = glanceState(t);
+  const why = whyLine(t.body);
+  const closed = t.status === 'done' || t.status === 'dropped';
+  const note = closed ? resultNote(t) : t.comments[t.comments.length - 1];
+  const line = (label, ...value) => h('div', { class: 'glance-row' }, h('dt', {}, label), h('dd', {}, ...value));
+  return h('dl', { class: `glance is-${st.key}` },
+    why && line('Why', why),
+    line('State', h('span', { class: `tpill work is-${st.key}` }, h('span', { 'aria-hidden': 'true' }, st.icon), h('span', {}, st.label)),
+      closed && t.closed_at ? h('span', { class: 'muted' }, ` ${ago(t.closed_at)}`) : null),
+    note && line(closed ? 'Result' : `Latest · ${ago(note.at)}`, h('div', { class: 'md', html: markdown(firstLine(note.text)) })));
 }
 
 // Pictures, videos and sounds named in the details show on the task itself, the way a decision card shows

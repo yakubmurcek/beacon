@@ -4,6 +4,8 @@
 // Tykání, short spoken Czech; keep product names (Claude, Roblox, App Store) as they are.
 window.HUB_CS = {
   exact: {
+    // a task's top in plain words (task 2407)
+    'Why': 'Proč', 'Result': 'Výsledek', 'Yours, not started': 'Tvoje, nezačaté', 'Notes and agent runs': 'Poznámky a běhy agentů',
     // header and page titles
     'Beacon home': 'Beacon, domů', 'Hub': 'Hub', 'Views': 'Pohledy',
     'Team': 'Tým', 'Tasks': 'Úkoly', 'Decisions': 'Rozhodnutí', 'Business': 'Byznys', 'System': 'Systém',
@@ -434,6 +436,9 @@ window.HUB_CS = {
       'Session, jejich konce a rozdělení po strojích se ukážou, až hub přečte korpus (nastavení: week.corpus_db).',
   },
   patterns: {
+    '{n} task with an agent': '{n} úkol s agentem', '{n} tasks with an agent': '{n|úkol|úkoly|úkolů} s agentem',
+    'All {n} agent tasks by project →': 'Všech {n} úkolů agentů podle projektů →', 'agent tasks · {n} working now': 'úkoly agentů · {n} teď pracuje',
+    'Latest · {x}': 'Naposledy · {x}',
     '🧾 Waiting on your hands · {n}': '🧾 Čeká na tvoje ruce · {n}', 'of {n} on': 'z {n} zapnuto',
     'of {n} features on': 'z {n} funkcí zapnuto', 'waits {name}': 'čeká {name}', 'and {n} more, oldest first': 'a {n} dalších, od nejstaršího',
     'moved to {name}': 'přesunuto na {name}',
