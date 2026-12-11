@@ -2931,7 +2931,8 @@ def words(text):
 def hook_prompt(stdin):
     """UserPromptSubmit hook: a session opened anywhere (the app, the web, a terminal) that has not
     taken a task is shown the open tasks its prompt may be about, so it takes one (`tasks doing`),
-    marks a duplicate, or files its own. Its first 3 prompts at most; silent once it has a task."""
+    marks a duplicate, or files its own (its first 3 prompts at most). A session holding a task gets one line
+    on every prompt instead: work that is not that task's goes to a new session."""
     try:
         ev = json.load(stdin)
         sid, prompt = ev.get('session_id'), ev.get('prompt') or ''
@@ -2946,7 +2947,12 @@ def hook_prompt(stdin):
         if seen:
             _prompt_context(seen)
             return
-        if not _counted_prompt(sid) or _has_task(sid):
+        mine = _session_tasks(sid)
+        held = [t for t in mine if t['status'] == 'doing']
+        if held:  # one line on every prompt: other work goes to a new session (task 2404)
+            _prompt_context(one_session_line(held[0]))
+            return
+        if not _counted_prompt(sid) or mine:
             return
         _prompt_context(_task_hint(ev, prompt))
     except Exception as e:  # a broken hub or hook must never hold a prompt
@@ -3011,11 +3017,25 @@ def _counted_prompt(sid):
     return True
 
 
-def _has_task(sid):
-    """The session has taken (or finished) a task already."""
+def _session_tasks(sid):
+    """The tasks this session has taken or finished, the newest first."""
     q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'all', 'limit': 50})
     with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=2) as r:
-        return any(t['status'] in ('doing', 'done') for t in json.load(r)['tasks'])
+        mine = [t for t in json.load(r)['tasks'] if t['status'] in ('doing', 'done')]
+    return sorted(mine, key=lambda t: -(t.get('updated_at') or 0))
+
+
+def one_session_line(t, new_id=None):
+    """K7, one task = one session (Anthropic's advice too: a fresh context per task). The session already working
+    task `t` starts other work in a new session instead of switching here."""
+    held = f"This session works #{t['id']} \"{t['title'][:80]}\"."
+    if new_id:
+        return (f"{held} One task = one session: if #{new_id} is to be worked now, start it in a new session "
+                f"(create_session, prompt = its body + \"first run `tasks doing {new_id}`\"), not here; "
+                "one filed for later needs nothing more.")
+    return (f"{held} If this prompt asks for other work (another outcome, task or repo), don't do it here: file or "
+            "find its task, start it in a new session (create_session, prompt = the task body + \"first run "
+            "`tasks doing ID`\"), tell him its title and carry on with this one.")
 
 
 def _task_hint(ev, prompt):
@@ -3262,10 +3282,26 @@ def cmd_add(a):
     sid = None if a.no_link else session_id()
     if sid:  # the session link is the provenance (source is unique, a session files many)
         body['author'] = author()
+    held = _held_elsewhere(sid)
     t = call('/api/tasks', body)
     if sid:
         t = call(f"/api/tasks/{t['id']}/sessions", {'session_id': sid})
     print(json.dumps(t, ensure_ascii=False, indent=1) if a.json else f"{line(t)}\n{SITE}/#/task/{t['id']}")
+    if held:
+        print(one_session_line(held, t['id']), file=sys.stderr if a.json else sys.stdout)
+
+
+def _held_elsewhere(sid):
+    """The task this session works now (doing), asked before the new one is linked; None when the hub is away."""
+    if not sid:
+        return None
+    try:
+        q = urllib.parse.urlencode({'session': sid, 'status': 'doing', 'limit': 50})
+        with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=2) as r:
+            held = [t for t in json.load(r)['tasks'] if t['status'] == 'doing']
+    except (OSError, ValueError, KeyError):
+        return None
+    return max(held, key=lambda t: t.get('updated_at') or 0, default=None)
 
 
 def cmd_show(a):
