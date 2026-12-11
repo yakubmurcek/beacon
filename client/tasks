@@ -2992,7 +2992,8 @@ Message:
 SAVE_PATH = re.compile(r'(ai-brain/|claude-config/|\.claude/(skills|rules)/)')
 SAVE_TOOL = re.compile(r'(put_page|capture|add_timeline_entry|remember)$')
 SAVE_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|note|done)\b')
-SAVE_COMMIT = re.compile(r'(ai-brain|claude-config)\b[^\n]*\bgit\b[^\n]*\bcommit\b|\bgit\s+-C\s+\S*(ai-brain|claude-config)\S*\s+commit\b')
+SAVE_COMMIT = re.compile(r'(ai-brain|claude-config)\b[^\n]*\bgit\b[^\n]*\bcommit\b'
+                         r'|\bgit\s+-C\s+\S*(ai-brain|claude-config)\S*\s+commit\b')
 
 
 def facts_wanted():
