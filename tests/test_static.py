@@ -1,6 +1,7 @@
 """Pages, files and short links: what serve_static answers for each kind of path, pinned before it was split up."""
 import gzip
 import http.client
+import json
 import os
 import unittest
 
@@ -83,3 +84,38 @@ class StaticTest(LiveHub, unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PageOpensTest(LiveHub, unittest.TestCase):
+    """Task 2436 step 8: every page he loads is counted per page and day; scripts, APIs and headless checks are not."""
+
+    def setUp(self):
+        super().setUp()
+        from pageopens import PageOpens
+        self.server.Handler.pageopens = PageOpens(self.server.Handler.store)
+        self.addCleanup(setattr, self.server.Handler, 'pageopens', None)
+
+    def get(self, path, agent):
+        con = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)
+        try:
+            con.request('GET', path, headers={'User-Agent': agent} if agent else {})
+            res = con.getresponse()
+            res.read()
+            return res.status
+        finally:
+            con.close()
+
+    def test_pages_he_opens_are_counted_and_nothing_else(self):
+        phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
+        for path, agent in [('/decisions', phone), ('/decisions', phone), ('/inbox', phone), ('/', phone),
+                            ('/app.css', phone), ('/config.js', phone), ('/api/notify', phone),
+                            ('/decisions', 'Mozilla/5.0 HeadlessChrome/131.0'), ('/inbox', ''), ('/nothing-here', phone)]:
+            self.get(path, agent)
+        got = self.server.Handler.pageopens.view()
+        self.assertEqual({p['page']: p['opens'] for p in got['pages']}, {'/decisions': 2, '/inbox': 1, '/': 1})
+        self.assertEqual(got['total'], 4)
+        con = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)
+        con.request('GET', '/api/page-opens?days=7')
+        res = con.getresponse()
+        self.assertEqual((res.status, json.loads(res.read())['total']), (200, 4))
+        con.close()

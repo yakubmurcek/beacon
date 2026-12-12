@@ -13,6 +13,10 @@ whether it also buzzes the phone is decided here, never by the sender:
           A failure an agent can fix itself (an outdated copy, a stale collector, a job that keeps failing, red
           CI, a full disk: AGENT_FIXES) is never urgent, whatever its sender said: it goes as normal.
   inbox   kept for the record only (a self-fixed failure, a 🟢 "fixed" line). Never pushed.
+  agent   not his at all (task 2436, "make it work for me, not me for it"): Beacon's own tooling failing or nagging
+          (SELF_KEYS, SELF_WORDS: an outdated copy, a stopped collector, Beacon's own nightly checks, keys not in the
+          vault), and any alarm that kept coming back for REPEAT_DAYS days unfixed. Never pushed, off the inbox list;
+          each goes to an agent's fix task instead (`file_task`), which the task agent works. Kept for the record.
 
 On top of that: one budget a day (DAY_CAP) for the quiet pushes (digests and what his own tap started), urgent ones
 never count against it nor wait for it; a repeat of the same key within its `every`, or of
@@ -34,14 +38,16 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from settings import TIMEZONE
 
 log = logging.getLogger('beacon.notify')
 
-LEVELS = ('urgent', 'normal', 'inbox')
+LEVELS = ('urgent', 'normal', 'inbox', 'agent')
 DAY_CAP = 8            # quiet pushes a day (digests, his own taps): "not a notification every 5 minutes"
 URGENT_GUARD = 20      # urgent pushes a day: no limit he should ever meet, only a brake for a looping sender
 URGENT_GAP = 15 * 60   # two urgent pushes at least this far apart (a burst waits and goes as one)
@@ -61,6 +67,18 @@ AGENT_FIX_ENDS = (':disk',)  # the hub's own full-disk alarm, machine:<box>:disk
 HANDS_KEYS = (':sources',)  # drift:<hub>:sources is the hub's GitHub login gone: his hands (hub/machines.py _lag)
 AGENT_FIX_WORDS = ('fails its checks',)  # red CI on main, sent without a key
 DIGEST_LINES = 5
+# Beacon's own tooling (task 2436): 254 of 889 notices in 14 days were Beacon reporting on itself. An agent's work, never
+# his inbox or phone. The hands keys (HANDS_KEYS) stay his.
+SELF_KEYS = ('drift:',)  # outdated checkouts and tool copies, stopped collectors, dead hooks (hub/freshness.py)
+SELF_UNITS = ('beacon-',)  # Beacon's own scheduled checks (beacon-layout, beacon-ui-review, beacon-quality-nightly) failing:
+                           # a unit's OnFailure alarm (failed-<unit>) or the hub's job watch (job:<box>:<kind>:<unit>)
+SELF_WORDS = ('not in the vault yet',)  # the keys sweep: an agent moves them into the vault
+REPEAT_SQL = {  # the alarm's earlier notices, by its key or else its topic (never a resolved one)
+    'key': "SELECT created_at FROM notices WHERE key = ? AND created_at > ? AND level != 'inbox' "
+           "AND title NOT LIKE '🟢%' AND title NOT LIKE '✅%'",
+    'topic': "SELECT created_at FROM notices WHERE topic = ? AND created_at > ? AND level != 'inbox' "
+             "AND title NOT LIKE '🟢%' AND title NOT LIKE '✅%'"}
+REPEAT_DAYS = 3  # an alarm seen on this many days with no 🟢 in between: one task, and quiet (an offline box once buzzed 7 days running)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notices (
@@ -75,7 +93,7 @@ CREATE TABLE IF NOT EXISTS notices (
   topic TEXT NOT NULL DEFAULT '',
   repeats INTEGER NOT NULL DEFAULT 0,
   alone INTEGER NOT NULL DEFAULT 0, -- his own tap's result: goes out by itself, not in a digest
-  state TEXT NOT NULL,              -- held | pushed | kept (inbox only) | resolved | dropped
+  state TEXT NOT NULL,              -- held | pushed | kept (inbox only) | agent (an agent's fix task) | resolved | dropped
   push_id INTEGER,
   read_at REAL
 );
@@ -116,6 +134,8 @@ class Notify:
         self.lock = threading.Lock()  # a notice's dedupe and insert; never held while a push is sent
         self.sending = threading.Lock()  # one flush at a time (the minute loop and an urgent post's thread)
         self.inline = False  # tests: an urgent post flushes before it returns
+        # f(why, notice): an agent's fix task for a notice that is not his (task_filer below)
+        self.file_task: Callable[[str, dict[str, Any]], object] | None = None
         with store.connect() as con:
             con.executescript(SCHEMA)
             if 'alone' not in {r[1] for r in con.execute('PRAGMA table_info(notices)')}:
@@ -161,6 +181,10 @@ class Notify:
             if same:
                 con.execute('UPDATE notices SET repeats = repeats + 1 WHERE id = ?', (same['id'],))
                 return dict(self.get(same['id'], con), repeat=True)
+            why = '' if resolved else 'self' if level == 'agent' or self_tooling(key, title) else \
+                'repeat' if level != 'inbox' and self.repeating(con, key, row['topic'], now) else ''
+            if why:  # not his: an agent's fix task, never the inbox or the phone
+                row['level'] = row['state'] = level = 'agent'
             if level == 'urgent' and agent_fixes(key, title):
                 row['level'] = level = 'normal'  # an agent's job: it waits for a digest and its fix may withdraw it
             if level == 'urgent' and con.execute(  # the same trouble already buzzed today: its slot stays for new ones
@@ -171,6 +195,8 @@ class Notify:
                               'VALUES (:created_at, :level, :title, :body, :link, :source, :key, :topic, :alone, :state)',
                               row)
             nid = cur.lastrowid
+        if why:
+            self.hand_over(why, dict(row, id=nid))
         if level == 'urgent' or row['alone']:  # sent behind the request: a slow push never holds up the sender
             if self.inline:
                 self.flush(now)
@@ -178,6 +204,31 @@ class Notify:
                 threading.Thread(target=self.flush, daemon=True, name='notify-now').start()
         with self.store.connect() as con:
             return self.get(nid, con)
+
+    def repeating(self, con, key, topic_, now):
+        """This alarm (its key, else its topic) already came on REPEAT_DAYS - 1 other days of the last week, with no
+        🟢 for it since: today makes REPEAT_DAYS days unfixed."""
+        field, value = ('key', key) if key else ('topic', topic_)
+        since = now - 7 * 86400
+        if key:
+            base = key[:-3] if key.endswith(':ok') else key
+            fixed = con.execute("SELECT MAX(created_at) FROM notices WHERE key IN (?, ?) AND created_at > ? AND "
+                                "(title LIKE '🟢%' OR title LIKE '✅%')", (base, base + ':ok', since)).fetchone()[0]
+            since = max(since, fixed or 0)
+        rows = con.execute(REPEAT_SQL[field], (value, since)).fetchall()
+        days = {datetime.fromtimestamp(r[0], self.tz).date() for r in rows}
+        days.add(datetime.fromtimestamp(now, self.tz).date())
+        return len(days) >= REPEAT_DAYS
+
+    def hand_over(self, why, notice):
+        """The notice to an agent's fix task; a filer that fails loses only the hand-over (the notice stays kept)."""
+        filer = self.file_task
+        if not filer:
+            return
+        try:
+            filer(why, notice)
+        except Exception:
+            log.exception('handing notice %s to an agent failed', notice.get('id'))
 
     def get(self, nid, con):
         r = con.execute('SELECT * FROM notices WHERE id = ?', (nid,)).fetchone()
@@ -282,11 +333,15 @@ class Notify:
     def view(self, now=None, limit=300):
         now = now or time.time()
         with self.store.connect() as con:
-            notices = [dict(r) for r in con.execute('SELECT * FROM notices ORDER BY id DESC LIMIT ?', (limit,))]
-            unread = con.execute('SELECT COUNT(*) FROM notices WHERE read_at IS NULL').fetchone()[0]
+            notices = [dict(r) for r in con.execute("SELECT * FROM notices WHERE state != 'agent' ORDER BY id DESC LIMIT ?",
+                                                    (limit,))]
+            unread = con.execute("SELECT COUNT(*) FROM notices WHERE read_at IS NULL AND state != 'agent'").fetchone()[0]
             since = self.day_start(now) - 6 * 86400
             pushes = [dict(r) for r in con.execute('SELECT * FROM pushes WHERE at >= ? ORDER BY id DESC', (since,))]
-            made = con.execute('SELECT created_at, level FROM notices WHERE created_at >= ?', (since,)).fetchall()
+            made = con.execute("SELECT created_at, level FROM notices WHERE created_at >= ? AND state != 'agent'",
+                               (since,)).fetchall()
+            to_agent = con.execute("SELECT COUNT(*) FROM notices WHERE state = 'agent' AND created_at >= ?",
+                                   (since,)).fetchone()[0]
         days = []
         for i in range(6, -1, -1):
             start = self.day_start(now) - i * 86400
@@ -299,6 +354,7 @@ class Notify:
                 'urgent': sum(start <= p['at'] < end and p['ok'] and p['level'] == 'urgent' for p in pushes),
             })
         return {'now': now, 'unread': unread, 'notices': notices, 'pushes': pushes[:100], 'days': days,
+                'to_agent': to_agent,  # this week's notices an agent's fix task took instead of him
                 'channel': self.channel_name() if self.send else 'none',
                 'rules': {'day_cap': DAY_CAP, 'digest_gap_h': DIGEST_GAP // 3600,
                           'wake': list(WAKE), 'batch_min': BATCH // 60}}
@@ -349,6 +405,15 @@ def agent_fixes(key, title):
     return key.startswith(AGENT_FIXES) or key.endswith(AGENT_FIX_ENDS) or any(w in title.lower() for w in AGENT_FIX_WORDS)
 
 
+def self_tooling(key, title):
+    """Beacon reporting on its own tooling: an agent's fix task, never his inbox (task 2436)."""
+    if key.endswith(HANDS_KEYS):
+        return False
+    unit = key[len('failed-'):] if key.startswith('failed-') else key.split(':', 3)[3] if \
+        key.startswith('job:') and key.count(':') >= 3 else ''
+    return key.startswith(SELF_KEYS) or unit.startswith(SELF_UNITS) or any(w in title.lower() for w in SELF_WORDS)
+
+
 def settling(x, now):
     """A keyed 🔴 failure younger than SETTLE: its 🟢 may still come and withdraw it."""
     return bool(x['key']) and x['title'].startswith('🔴') and now - x['created_at'] < SETTLE
@@ -361,3 +426,66 @@ def from_alarm(text, key='', quiet=False, source='', urgent=False):
     level = 'urgent' if urgent or (title.startswith('🔴') and not quiet) else 'inbox' if quiet else 'normal'
     return {'text': text, 'key': key, 'source': source, 'level': level}
 
+
+
+# ------------------------------------------------------------ an agent's fix task instead of his inbox (task 2436)
+
+SELF_SOURCE = 'notify:self'      # the one task for Beacon's own tooling
+REPEAT_SOURCE = 'notify:repeat:'  # + the alarm's key (else its topic): one task per alarm that kept coming back
+NOTE_GAP = 86400                 # the same alarm adds a note to its task at most this often
+AGENT_TAG = 'claude'             # the task agent works it (step 1 of task 2436 is his go-ahead)
+
+SELF_BODY = """## Goal
+Beacon's own tooling stops failing and nagging: outdated copies, stopped collectors, its nightly checks, keys not in
+the vault. These notices never reach his inbox or phone (task 2436); this task is where they go instead.
+
+## Done-test
+- Every alarm noted below is fixed at its cause, or explained in a note when it is not Beacon's to fix.
+- No new note on this task for 24 h after the fix (the alarms stopped).
+
+## Steps
+1. 🤖 Read the notes, oldest first; group them by cause.
+2. 🤖 Fix each cause in its repo (a PR where the repo needs one); note what each fix was.
+3. 🤖 Close this task; the next self-alarm reopens it."""
+
+REPEAT_BODY = """## Goal
+An alarm kept coming back for {days} days with nothing fixing it, so it went quiet and became this task (task 2436:
+an alarm repeating unfixed costs his attention every day and pays nothing back).
+
+## Done-test
+- The cause of "{title}" is fixed and its 🟢 came, or a note says why it can't be and what it needs from him (a ⏳ card).
+
+## Steps
+1. 🤖 Find why "{title}" keeps firing (its source, key and the notes below).
+2. 🤖 Fix it, or ask him for his hands on one card when only he can (a box to plug in, a login).
+3. 🤖 Close this task once the alarm's 🟢 is in the inbox.
+
+## Context
+- Source: {source}
+- Key: {key}
+- Link: {link}"""
+
+
+def task_filer(tasks, project='beacon'):
+    """f(why, notice) for Notify.file_task: find or (re)open the fix task, then note the notice on it (once a day per
+    alarm). Tasks.create dedupes on `source`, so the same alarm always lands on the same task."""
+    def file(why, n):
+        alarm = n.get('key') or n.get('topic') or ''
+        if why == 'repeat':
+            title = clean(n['title'].lstrip('🔴🟠⚠️ '), 60)
+            fields = {'title': f'Alarm fixed for good: {title}', 'source': REPEAT_SOURCE + alarm[:150],
+                      'body': REPEAT_BODY.format(days=REPEAT_DAYS, title=n['title'], source=n.get('source') or '-',
+                                                 key=n.get('key') or '-', link=n.get('link') or '-')}
+        else:
+            fields = {'title': "Beacon's own checks pass and stop nagging", 'source': SELF_SOURCE, 'body': SELF_BODY}
+        t = tasks.create(dict(fields, project=project, tags=[AGENT_TAG], priority=3), 'agent')
+        if t['status'] in ('done', 'dropped'):
+            t = tasks.update(t['id'], {'status': 'todo'})
+        mark = f'[{alarm}]'
+        recent = [c for c in t.get('comments') or [] if mark in c['text'] and c['at'] > n['created_at'] - NOTE_GAP]
+        if not recent:
+            text = f'🔔 {n["title"]} {mark}' + (f'\n{n["body"]}' if n.get('body') else '') + \
+                (f'\n{n["link"]}' if n.get('link') else '')
+            tasks.comment(t['id'], text[:1500], 'notify', at=n['created_at'])
+        return t['id']
+    return file

@@ -1024,16 +1024,26 @@ One way anything reaches the owner's phone. Senders post a notice; the hub decid
   numbered copies of agent work (`task-agent-5`, `task-agent-9`) count as one trouble; `drift:<hub>:sources` (the hub's GitHub login) stays urgent.
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window.
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws the held alarm with its key.
+- **agent** (task 2436, "make it work for me, not me for it"): not his at all, so never pushed and off the inbox list.
+  Beacon's own tooling (keys `drift:` except `drift:<hub>:sources`, units named `beacon-*` failing as `failed-<unit>` or
+  `job:<box>:<kind>:<unit>`, "keys not in the vault yet") goes to one task, "Beacon's own checks pass and stop nagging"
+  (source `notify:self`, tag `claude`, reopened by the next such notice); an alarm seen on 3 days of the last week with
+  no 🟢 in between goes quiet and becomes a task of its own (source `notify:repeat:<key or topic>`). Each alarm adds at
+  most one note a day to its task. The inbox shows how many went to an agent this week.
 - At most 8 quiet pushes a day (urgent ones never count against it); normal ones never 22:00 to 8:00. The same key within
   its `every`, or the same first five words within 6 h, counts as a repeat of the first notice.
 
-Every notice lands in the inbox page (read/unread, filters, the week's notices vs pushes against the cap).
+Every notice but an agent's lands in the inbox page (read/unread, filters, the week's notices vs pushes against the cap).
+
+Page opens (task 2436): the hub counts each page load (the page's HTML, 200 or 304) per page and local day, never an API
+call, a script, a prefetch or a headless browser. The counts decide what goes on top, never which page is removed.
 
 | API | |
 |---|---|
 | `POST /api/notify` | `{text}` or `{title, body}`, `level` (urgent/normal/inbox), `link`, `source`, `key`, `every`; task token |
 | `GET /api/notify` | the inbox: notices, unread, pushes, 7-day log, the rules, the channel |
 | `POST /api/notify/read` | `{ids}` or `{all: true}` |
+| `GET /api/page-opens?days=14` | which pages he opened: per page and per day (`hub/pageopens.py`, task 2436) |
 | `GET /api/notify/vapid`, `POST /api/notify/subscribe`, `POST /api/notify/test` | Web Push: the key, a phone subscribing (owner only), a test push |
 
 Senders: the `telegram-alarm` command on every box posts here (Telegram only when the hub does not answer), the hub's

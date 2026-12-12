@@ -454,6 +454,8 @@ window.HUB_CS = {
     'Normal: one quiet digest at most every {n} h': 'Běžné: jeden tichý souhrn nejvýš každé {n} h',
     'Normal ones never at night, {a} to {b}': 'Běžné nikdy v noci, od {a} do {b}',
     'At most {n} quiet pushes a day': 'Nejvýš {n} tichých upozornění denně',
+    "Beacon's own nags and alarms back 3 days running go to an agent's task, not here: {n} this week":
+      'Vlastní hlášky Beaconu a poplachy, které se vracejí 3 dny, jdou do úkolu pro agenta, ne sem: {n} tento týden',
     '{n} urgent': '{n|naléhavé|naléhavá|naléhavých}',
     '{n} min ago': 'před {n} min', '{n}m ago': 'před {n} min', '{n}h ago': 'před {n} h', '{n}d ago': 'před {n} d', '{n} s ago': 'před {n} s',
     '{n} h ago': 'před {n} h', '{n} d ago': 'před {n} d', '{n} days ago': 'před {n|dnem|dny|dny}',

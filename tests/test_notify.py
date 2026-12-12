@@ -179,9 +179,8 @@ class NotifyTest(unittest.TestCase):
             pass
 
     def test_an_agents_job_never_wakes_him(self):
-        """Outdated copies, failing jobs, red CI and a full disk are agent work: normal, never urgent."""
-        for key, title in [('drift:cloud:collector', '🔴 cloud: its collector stopped updating 6 h ago'),
-                           ('job:devbox:systemd:sweep', '🔴 devbox: sweep keeps failing'),
+        """Failing jobs, red CI and a full disk are agent work: normal, never urgent (Beacon's own drift: below)."""
+        for key, title in [('job:devbox:systemd:sweep', '🔴 devbox: sweep keeps failing'),
                            ('failed-task-agent-5.service', '🔴 task-agent-5 keeps failing (no good run in 20 min)'),
                            ('disk-watch_', '🔴 cloud disk 86% full after cleanup'),
                            ('machine:gamer:disk', '🔴 gamer: disk C: 96% full'),
@@ -189,6 +188,80 @@ class NotifyTest(unittest.TestCase):
             x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20, 2))
             self.assertEqual((x['level'], x['state']), ('normal', 'held'), title)
         self.assertEqual(self.sent, [])
+
+    def test_beacons_own_nags_go_to_an_agents_task_not_his_inbox(self):
+        """Task 2436: Beacon reporting on its own tooling never reaches the inbox or the phone; one agent task takes it."""
+        filed = []
+        self.n.file_task = lambda why, x: filed.append((why, x['title']))
+        for key, title in [('drift:cloud:collector', '🔴 cloud: its collector stopped updating 6 h ago'),
+                           ('drift:laptop:codex', '🔴 laptop: codex 0.151.0 is outdated (newest here 0.172.0)'),
+                           ('failed-beacon-layout.service', '🔴 beacon-layout keeps failing'),
+                           ('job:cloud:systemd:beacon-quality-nightly', '🔴 cloud: beacon-quality-nightly keeps failing'),
+                           ('', '🔑 9 keys on devbox not in the vault yet')]:
+            for level in ('urgent', 'normal', 'inbox'):
+                x = self.n.post({'level': level, 'title': title, 'key': key}, now=at(20, 2))
+                if not x.get('repeat'):
+                    self.assertEqual((x['level'], x['state']), ('agent', 'agent'), title)
+        self.n.flush(at(20, 12))
+        self.assertEqual(self.sent, [])
+        self.assertEqual([w for w, _ in filed], ['self'] * 5)
+        view = self.n.view(now=at(20, 12))
+        self.assertEqual((view['notices'], view['unread'], view['to_agent']), ([], 0, 5))
+        self.assertEqual(sum(d['notices'] for d in view['days']), 0)
+
+    def test_his_hands_stay_his_when_beacon_nags(self):
+        """A dead GitHub login (drift:…:sources), keys he must enter and other units' failures still reach him."""
+        self.n.file_task = lambda *a: self.fail('handed to an agent')
+        for key, title in [('drift:hub:sources', "🔴 hub: GitHub login: can't read the source of beacon"),
+                           ('', '🔑 Keys on devbox need you: enter the vault password'),
+                           ('failed-task-agent-5.service', '🔴 task-agent-5 keeps failing'),
+                           ('job:cloud:systemd:event-scout', '🔴 cloud: event-scout keeps failing'),
+                           ('vault-health', '🔴 Vault disks: only 1 of 2 left, no second copy')]:
+            x = self.n.post({'level': 'normal', 'title': title, 'key': key}, now=at(20, 9))
+            self.assertNotEqual(x['state'], 'agent', title)
+        self.assertEqual(len(self.n.view(now=at(20, 12))['notices']), 5)
+
+    def test_an_alarm_back_three_days_unfixed_becomes_one_task_and_goes_quiet(self):
+        """kiosk buzzed 'stopped reporting' 7 days in a row: on its third day it is an agent's task, not a buzz."""
+        filed = []
+        self.n.file_task = lambda why, x: filed.append(why)
+        first = self.n.post({'level': 'urgent', 'title': '🔴 kiosk stopped reporting (24 h)', 'key': 'machine:kiosk'},
+                            now=at(20, 9))
+        second = self.n.post({'level': 'urgent', 'title': '🔴 kiosk stopped reporting (48 h)', 'key': 'machine:kiosk'},
+                             now=at(21, 9))
+        third = self.n.post({'level': 'urgent', 'title': '🔴 kiosk stopped reporting (72 h)', 'key': 'machine:kiosk'},
+                            now=at(22, 9))
+        self.assertEqual([first['state'], third['state']], ['pushed', 'agent'])
+        self.assertNotEqual(second['state'], 'agent')
+        self.assertEqual(filed, ['repeat'])
+        self.assertEqual(len(self.sent), 2)  # days one and two buzzed; day three is the agent's
+
+    def test_a_fix_in_between_resets_the_three_days(self):
+        self.n.file_task = lambda *a: self.fail('handed to an agent')
+        self.n.post({'title': '🔴 pi offline', 'key': 'machine:pi'}, now=at(20, 9))
+        self.n.post({'title': '🟢 pi back online', 'key': 'machine:pi:ok'}, now=at(20, 15))
+        self.n.post({'title': '🔴 pi offline', 'key': 'machine:pi'}, now=at(21, 9))
+        x = self.n.post({'title': '🔴 pi offline', 'key': 'machine:pi'}, now=at(22, 9))
+        self.assertEqual(x['state'], 'held')
+
+    def test_the_fix_task_is_one_task_noted_once_a_day_per_alarm(self):
+        sys.path.insert(0, os.path.join(ROOT, 'hub'))
+        from tasks import Tasks
+        tasks = Tasks(self.n.store)
+        self.n.file_task = notify.task_filer(tasks)
+        self.n.post({'title': '🔴 cloud: codex is outdated', 'key': 'drift:cloud:codex'}, now=at(20, 9))
+        self.n.post({'title': '🔴 cloud: codex is outdated', 'key': 'drift:cloud:codex'}, now=at(20, 16))
+        self.n.post({'title': '🔑 2 keys on cloud not in the vault yet', 'body': 'add them'}, now=at(20, 10))
+        open_ = tasks.list('open')
+        self.assertEqual(len(open_), 1, [t['title'] for t in open_])
+        t = tasks.get(open_[0]['id'])
+        self.assertIn('claude', t['tags'])
+        self.assertIn('## Done-test', t['body'])
+        self.assertEqual(len(t['comments']), 2)  # the second codex notice within a day adds nothing
+        tasks.update(t['id'], {'status': 'done'})
+        self.n.post({'title': '🔴 cloud: codex is outdated', 'key': 'drift:cloud:codex'}, now=at(21, 12))
+        self.assertEqual(tasks.get(t['id'])['status'], 'todo')  # a new self-alarm reopens it
+        self.assertEqual(len(tasks.get(t['id'])['comments']), 3)
 
     def test_his_hands_still_break_through(self):
         for key, title in [('machine:devbox', '🔴 devbox is offline (25 h)'),
