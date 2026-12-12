@@ -716,7 +716,9 @@ function whyLine(body) {
   const section = start >= 0 ? lines.slice(start + 1) : lines.filter((line) => !line.startsWith('#') || heading(line));
   const end = section.findIndex(heading);
   const block = (end >= 0 ? section.slice(0, end) : section).join('\n').trim();
-  const para = block.split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
+  // no Goal and nothing before the first section: the first paragraph under any heading
+  const text = block || (start < 0 ? lines.filter((line) => !line.startsWith('#')).join('\n').trim() : '');
+  const para = text.split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
   return clip(firstSentence(para).replace(/^[-*]\s+/, ''), 220);
 }
 /** Up to the first . ! or ? that ends the text or comes before a space and a capital (not "e.g. 2026"). @param {string} text */
@@ -736,7 +738,9 @@ function glanceState(t) {
   if (t.waiting_on_him || agentAsks(l)) return { key: 'asks', ...GLANCE.waiting };
   const st = workState(l, t.sessions.filter((s) => s.state).map((s) => ({ ...s, id: s.session_id })));
   if (st.key === 'asks') return { key: 'asks', ...GLANCE.waiting };
-  if (t.status === 'todo' && !withAgent(t) && !(t.next_step && !t.next_step.mine) && st.key === 'queued') return { key: 'idle', ...GLANCE.mine };
+  // next_step comes only with the list, not /api/tasks/ID: read it from the list copy, as the home row does
+  const step = t.next_step || state.tasks.find((x) => x.id === t.id)?.next_step;
+  if (t.status === 'todo' && !withAgent(t) && !(step && !step.mine) && st.key === 'queued') return { key: 'idle', ...GLANCE.mine };
   return { key: st.key, ...WORK[st.key] };
 }
 /** The note that closed it: the last one written as it closed, else the last note. @param {any} t */

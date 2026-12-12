@@ -6,6 +6,7 @@ window.HUB_CS = {
   exact: {
     // a task's top in plain words (task 2407)
     'Why': 'Proč', 'Result': 'Výsledek', 'Yours, not started': 'Tvoje, nezačaté', 'Notes and agent runs': 'Poznámky a běhy agentů',
+    'Also:': 'Taky:',
     // header and page titles
     'Beacon home': 'Beacon, domů', 'Hub': 'Hub', 'Views': 'Pohledy',
     'Team': 'Tým', 'Tasks': 'Úkoly', 'Decisions': 'Rozhodnutí', 'Business': 'Byznys', 'System': 'Systém',
