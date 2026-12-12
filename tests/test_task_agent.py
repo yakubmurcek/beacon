@@ -2676,6 +2676,7 @@ class AutoMergeTest(unittest.TestCase):
 
     def test_only_the_head_the_run_left_or_githubs_own_update_merges(self):
         fresh = self.fresh_agent('task_agent_head')
+        fresh.task_of = lambda url: None  # no session's hand-off: only the run's record (the hand-off has its own test)
         pr = self.pr(1, 'fix: a', headRefOid='h2')
         self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
         with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
@@ -2700,6 +2701,53 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
         cmp = {'status': 'diverged', 'commits': [update]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
+
+    def test_a_sessions_handoff_names_the_head_the_gate_may_merge(self):
+        fresh = self.fresh_agent('task_agent_ready')
+        url = 'https://github.com/o/app/pull/1'
+        notes = []
+        task = {'project': 'app', 'comments': notes}
+        fresh.task_of = lambda u: task
+        a, b = 'a' * 40, 'b' * 40
+        pr = self.pr(1, 'fix: a', headRefOid=a)
+        self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
+        notes.append({'author': 'Claude Code abcdef12', 'text': f'🟢 Ready for the merge gate: {url} at {a}'})
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        # Only a session hands over.
+        notes.append({'author': 'the owner', 'text': f'Ready for the merge gate: {url} at {b}'})
+        notes.append({'author': 'Claude Code 99999999', 'text': f'Ready for the merge gate: {url}2 at {b}'})  # /pull/12
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        notes.append({'author': 'Claude Code abcdef12', 'text': f'🟢 Ready for the merge gate: {url} at {b}'})
+        fresh.gh_json = lambda args, env: {'status': 'ahead', 'commits': [{'parents': [{'sha': b}],
+                                                                            'committer': {'login': 'bot'}}]}
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))  # the newest hand-off is a later head
+        self.assertEqual(fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}), '')
+        task = {'project': 'app', 'comments': [{'author': 'task-agent', 'text': '🤖 Picked up by the agent on box '
+                                                 '(session abcdef12, task-agent-1)'}, *notes]}
+        self.assertIn('no head', fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}))  # a run never hands over
+        task = {'project': 'app', 'comments': [{'author': 'task-agent', 'text': '🔁 Kontrola opravu zamítla: agent ji '
+                                                 'opravuje znovu (session abcdef12).'}, *notes]}
+        self.assertIn('no head', fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}))  # nor does a refix run
+        task = {'project': 'web', 'comments': notes}  # a hand-off on another repo's task never counts
+        self.assertIn('no head', fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}))
+        def down(u):
+            raise SystemExit('hub unreachable')  # what cli.call does when the hub is down
+        fresh.task_of = down  # the hub's blip: the run's record still counts, nothing else does
+        self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
+        with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
+            json.dump({url: {'head': a, 'task': 7}}, f)
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+
+    def test_a_jailed_run_cannot_hand_a_pr_to_the_gate(self):
+        proxy = self.agent.TaskProxy(7, 'abcdef12-3456', os.path.join(self.dir.name, 'p.sock'))
+        url = 'https://github.com/o/app/pull/1'
+        for cmd in ('note', 'done'):
+            with self.subTest(cmd), self.assertRaises(PermissionError):
+                proxy.answer({'cmd': cmd, 'id': 7, 'text': f'🟢 Ready for the merge gate: {url} at {"a" * 40}'})
+
+    def test_a_fail_first_exception_leaves_the_pr_to_a_person(self):
+        self.assertIn('Fail-first-exception',
+                      self.agent.commits_problem([{'commit': {'message': 'Refactor\n\nFail-first-exception: rename'}}]))
 
     def test_a_rework_run_on_an_earlier_runs_pr_records_its_new_head(self):
         url = 'https://github.com/o/app/pull/1'
