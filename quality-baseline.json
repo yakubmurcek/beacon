@@ -5,7 +5,7 @@
   "coverage hub %": 83.2
  },
  "at_most": {
-  "pyright client": 104,
+  "pyright client": 103,
   "pyright collector": 9,
   "pyright hub": 237,
   "pyright scripts": 3
@@ -17,14 +17,14 @@
   "B905": 8,
   "C901": 38,
   "E401": 6,
-  "E501": 289,
+  "E501": 288,
   "E731": 27,
   "E741": 4,
   "I001": 50,
   "PLR0911": 15,
   "PLR0912": 33,
   "PLR0913": 30,
-  "PLR0915": 22,
+  "PLR0915": 21,
   "PLR0917": 30,
   "PLW0108": 2,
   "PLW0603": 2,
