@@ -213,7 +213,8 @@ class TasksCliTest(unittest.TestCase):
         commands = {argv[0] if argv else 'ls' for _, argv, *_ in CASES}
         with open(os.path.join(ROOT, 'client', 'tasks')) as f:
             parser_names = set(re.findall(r"add_parser\('([\w-]+)'", f.read()))
-        self.assertEqual(parser_names - commands - {'hook-ask', 'hook-stop', 'hook-prompt', 'hook-gate', 'hook-name'},
+        self.assertEqual(parser_names - commands - {'hook-ask', 'hook-stop', 'hook-prompt', 'hook-gate', 'hook-name',
+                                                          'hook-facts'},
                          set())
 
 
