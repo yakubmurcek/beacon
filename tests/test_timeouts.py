@@ -104,10 +104,10 @@ class HungHelperTest(unittest.TestCase):
                 mock.patch.object(d.cli, 'went_on', return_value=False), \
                 mock.patch.object(d, 'asker_takes', return_value=False), \
                 mock.patch.object(d, 'reap'), mock.patch.object(d, 'watchdog'), \
-                mock.patch.object(d, 'start_run', return_value='answer-run-1') as start:
+                mock.patch.object(d, 'start_run', return_value='answer-run-1') as start, \
+                self.assertRaises(d.SystemctlHung) as e:
             t = time.time()
-            with self.assertRaises(d.SystemctlHung) as e:
-                d.tick()
+            d.tick()
         self.assertLess(time.time() - t, 10)
         self.assertIn('no answer in 0.5s', str(e.exception))
         start.assert_not_called()  # unknown is not none: no second run in a session that may be busy
@@ -121,9 +121,9 @@ class HungHelperTest(unittest.TestCase):
                 mock.patch.object(d, 'asker_takes', return_value=False), \
                 mock.patch.object(d, 'task_agent_scope', return_value=[]), \
                 mock.patch.object(d, 'reap'), mock.patch.object(d, 'watchdog'), \
-                mock.patch.object(d, 'start_run', return_value='answer-run-1') as start:
-            with self.assertRaises(d.SystemctlHung):
-                d.tick()
+                mock.patch.object(d, 'start_run', return_value='answer-run-1') as start, \
+                self.assertRaises(d.SystemctlHung):
+            d.tick()
         start.assert_not_called()
 
     def test_a_hung_task_agent_reply_is_told(self):

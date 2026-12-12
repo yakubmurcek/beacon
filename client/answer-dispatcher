@@ -873,6 +873,15 @@ def reopen(q, task):
     return True
 
 
+def agent_reply(q, task):
+    """`task-agent reply` with his answer; a hung one reads as a failed one (claimed already: told, never lost)."""
+    args = [TASK_AGENT, 'reply'] + (['--noted'] if q.get('answered_via') == 'task' else []) + [str(task['id']), q['answer']]
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, '', 'task-agent reply: no answer in 600s')
+
+
 def tick(dry=False):
     now = time.time()
     pending = cli.call('/api/questions?status=answered&pending=1&limit=5000', auth=False).get('questions') or []
@@ -911,11 +920,7 @@ def tick(dry=False):
                 print(f"?{q['id']}: task-agent reply {task['id']} {q['answer']!r}")
                 continue
             if claim(q):
-                args = [TASK_AGENT, 'reply'] + (['--noted'] if q.get('answered_via') == 'task' else []) + [str(task['id']), q['answer']]
-                try:
-                    r = subprocess.run(args, capture_output=True, text=True, timeout=600)
-                except subprocess.TimeoutExpired:  # claimed already: told as a failed reply, never lost silently
-                    r = subprocess.CompletedProcess(args, 124, '', 'task-agent reply: no answer in 600s')
+                r = agent_reply(q, task)
                 if q.get('answer_note'):  # not as the owner: that would answer the task's other questions
                     cli.call(f"/api/tasks/{task['id']}/comments", {'text': f"His note: {q['answer_note']}", 'author': 'decisions'})
                 if r.returncode:
