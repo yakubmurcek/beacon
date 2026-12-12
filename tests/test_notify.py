@@ -247,6 +247,15 @@ class NotifyTest(unittest.TestCase):
             x = self.n.post({'title': '🔑 Keys on devbox need you: enter the vault password'}, now=at(day, 10))
             self.assertNotEqual(x['state'], 'agent', day)
 
+    def test_a_task_agents_result_line_never_becomes_a_second_task(self):
+        self.n.file_task = lambda *a: self.fail('handed to an agent')
+        for day in (20, 21, 22):
+            x = self.n.post({'title': '🤖 Shop waitlist: two signups at once keep both (#2050)'}, now=at(day, 9))
+            self.assertNotEqual(x['state'], 'agent', day)
+        for day in (20, 21, 22):
+            x = self.n.post({'title': '🔴 Claude login needs a refresh on devbox'}, now=at(day, 11))
+            self.assertNotEqual(x['state'], 'agent', day)
+
     def test_a_fix_in_between_resets_the_three_days(self):
         self.n.file_task = lambda *a: self.fail('handed to an agent')
         self.n.post({'title': '🔴 pi offline', 'key': 'machine:pi'}, now=at(20, 9))

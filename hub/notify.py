@@ -76,7 +76,8 @@ SELF_UNITS = ('beacon-',)  # Beacon's own scheduled checks (beacon-layout, beaco
 SELF_WORDS = ('not in the vault yet',)  # the keys sweep: an agent moves them into the vault
 # Never quieted for repeating: only his hands fix these, and the day a sign-in runs out is the day it matters most.
 HANDS_PREFIXES = ('claude-login:', 'fab-signin')
-HANDS_WORDS = ('need you', 'signed out', 'signs out', 'sign in', 'log in')
+HANDS_WORDS = ('need you', 'signed out', 'signs out', 'sign in', 'log in', 'login')
+TASK_LINE = re.compile(r'\(#\d+\)$')  # a task agent's result line ("… (#2396)"): its task exists, never a second one
 REPEAT_SQL = {  # the alarm's earlier notices, by its key or else its topic (never a resolved one)
     'key': "SELECT created_at FROM notices WHERE key = ? AND created_at > ? AND level != 'inbox' "
            "AND title NOT LIKE '🟢%' AND title NOT LIKE '✅%'",
@@ -186,7 +187,7 @@ class Notify:
                 con.execute('UPDATE notices SET repeats = repeats + 1 WHERE id = ?', (same['id'],))
                 return dict(self.get(same['id'], con), repeat=True)
             why = '' if resolved else 'self' if level == 'agent' or self_tooling(key, title) else \
-                'repeat' if level != 'inbox' and not his_hands(key, title) and \
+                'repeat' if level != 'inbox' and not his_hands(key, title) and not TASK_LINE.search(title) and \
                 self.repeating(con, key, row['topic'], now) else ''
             if why:  # not his: an agent's fix task, never the inbox or the phone
                 row['level'] = row['state'] = level = 'agent'
