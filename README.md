@@ -654,10 +654,14 @@ Loose ends, every run, quietly (a task note, no Telegram):
   and a later push by anyone but GitHub's own update-branch merge holds it. A session hands its own finished PR over
   with `tasks ready <task> <pr>` (his call 2026-12-12: sessions never merge their own PRs, the gate does): it sets the
   label and notes the exact head it checked on the task; the newest such note from a session counts as the head, a
-  later push needs `tasks ready` again. Where the rules name a `fail_first` command, a PR that changes code and tests
-  merges only if its tests fail on the old code: a fresh clone at the PR's base with only its test files laid over it
-  runs the command (`{tests}` = the changed test files, no keys in its environment), and a pass holds the PR (a test
-  that can't fail proves nothing). Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
+  later push needs `tasks ready` again. `tasks ready` refuses unless the task is doing, belongs to the PR's repo and
+  already names the PR, and the head is the one the session checked (its checkout's HEAD, or `--head`); jailed runs
+  can't write a hand-off (TaskProxy refuses it), and the gate reads one only from a session on a task of the PR's own
+  repo. Leave the task doing: the merge closes it. Fail-first runs in CI, never on a home box (agent-written tests are
+  not run outside a sandbox): `scripts/fail_first.py`, part of `scripts/check`, makes a change to code and tests red
+  unless each changed `tests/test_*.py` passes on the change and fails on the merge base with only the change's
+  `tests/` files laid over it (a test that can't fail proves nothing). A change that may not bring one (a pure
+  refactor) says `Fail-first-exception: <why>` in a commit, and the gate then leaves it to a person. Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
   breaking `!` and no `BREAKING CHANGE` in the title, body or a commit; no commit carries `Quality-exception:`; no file
   (old or new name, any case) matches `deny_paths` or comes without a readable diff (binary, too big); no new module is
   named like a standard library one (it would replace it for the scripts next to it); no added line outside tests

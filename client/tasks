@@ -3106,6 +3106,7 @@ def task_parsers(sub):
     rd = sub.add_parser('ready', help='your PR is checked and reviewed: Beacon\'s merge gate may merge it')
     rd.add_argument('id', type=int)
     rd.add_argument('url', help='the PR, https://github.com/<owner>/<repo>/pull/<n>')
+    rd.add_argument('--head', help='the commit you checked (default: HEAD of the checkout you run this in)')
     rd.set_defaults(run=cmd_ready)
     lk = sub.add_parser('link')
     lk.add_argument('id', type=int)
@@ -3360,6 +3361,40 @@ def his_step_left(t):
 READY_PR = re.compile(r'^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$')
 
 
+def local_head(slug):
+    """HEAD of the checkout this command runs in, when its origin is `slug`; else None."""
+    try:
+        origin = subprocess.run(['git', 'remote', 'get-url', 'origin'], capture_output=True, text=True, timeout=30,
+                                check=False).stdout.strip()
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=30,
+                              check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$', origin)
+    return head if m and m.group(1).lower() == slug.lower() and re.fullmatch(r'[0-9a-f]{40}', head) else None
+
+
+def ready_refusal(t, pr, slug, head):
+    """Why this hand-off is refused ('' = none): the gate reads it only on a doing task of the PR's repo that already
+    named the PR, from a session, for the exact head the session checked."""
+    me = author() or ''
+    if not me.startswith('Claude Code'):
+        return 'only a Claude Code session hands a PR to the merge gate'
+    if t.get('status') != 'doing':
+        return f"#{t['id']} is {t.get('status')}: the gate reads only doing tasks (leave it doing; a merge closes it)"
+    if str(t.get('project') or '').lower() != slug.rsplit('/', 1)[-1].lower():
+        return f"#{t['id']} is a {t.get('project')} task, not {slug}'s"
+    if not any(pr['url'] in (c.get('text') or '') for c in t.get('comments') or []):
+        return f"note the PR on #{t['id']} first (what it does, how it was checked): `tasks note {t['id']} ...`"
+    if pr.get('state') != 'OPEN' or pr.get('isDraft'):
+        return f"{pr['url']} is not an open, ready PR"
+    if not head:
+        return 'run it in your checkout of the PR, or give --head <the sha you checked>'
+    if head != pr['headRefOid']:
+        return f"the PR's head is {pr['headRefOid'][:12]}, you checked {head[:12]}: push or check again first"
+    return ''
+
+
 def cmd_ready(a):
     """Hand a finished PR to Beacon's merge gate (`task-agent sync-prs`): the label it looks for and a note naming the
     exact head this session checked. Sessions never merge their own PRs (his call 2026-12-12): the gate merges when
@@ -3369,23 +3404,26 @@ def cmd_ready(a):
     if not m:
         sys.exit('tasks ready: give the PR as https://github.com/<owner>/<repo>/pull/<n>')
     slug, n = m.groups()
-    r = subprocess.run(['gh', 'pr', 'view', a.url, '--json', 'state,isDraft,headRefOid'], capture_output=True,
-                       text=True, timeout=60, check=False)
+    r = subprocess.run(['gh', 'pr', 'view', a.url.strip(), '--json', 'url,state,isDraft,headRefOid'],
+                       capture_output=True, text=True, timeout=60, check=False)
     try:
         pr = json.loads(r.stdout) if r.returncode == 0 else None
     except ValueError:
         pr = None
     if not pr:
         sys.exit(f"tasks ready: can't read {a.url}: {(r.stderr or r.stdout).strip()[:200]}")
-    if pr.get('state') != 'OPEN' or pr.get('isDraft'):
-        sys.exit(f'tasks ready: {a.url} is not an open, ready PR')
+    slug = pr['url'].split('github.com/', 1)[1].split('/pull/')[0]  # GitHub's own spelling: the gate matches it exactly
+    why = ready_refusal(call(f'/api/tasks/{a.id}'), pr, slug, a.head or local_head(slug))
+    if why:
+        sys.exit(f'tasks ready: {why}')
     lab = subprocess.run(['gh', 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f', 'labels[]=agent-run'],
                          capture_output=True, text=True, timeout=60, check=False)
     if lab.returncode:
-        sys.exit(f"tasks ready: can't label {a.url}: {(lab.stderr or lab.stdout).strip()[:200]}")
-    call(f'/api/tasks/{a.id}/comments', {'text': f"🟢 Ready for the merge gate: {a.url} at {pr['headRefOid']}",
+        sys.exit(f"tasks ready: can't label {pr['url']}: {(lab.stderr or lab.stdout).strip()[:200]}")
+    call(f'/api/tasks/{a.id}/comments', {'text': f"🟢 Ready for the merge gate: {pr['url']} at {pr['headRefOid']}",
                                          'author': author()})
-    print(f"#{a.id}: {a.url} handed to the merge gate at {pr['headRefOid'][:12]}")
+    print(f"#{a.id}: {pr['url']} handed to the merge gate at {pr['headRefOid'][:12]}. Leave #{a.id} doing: the "
+          'merge closes it; a hold shows in `task-agent sync-prs --dry-run`.')
 
 
 def cmd_link(a):

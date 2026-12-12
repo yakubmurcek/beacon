@@ -78,7 +78,7 @@ if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   done
   [ -n "$(git diff --name-only "$BASE" -- ruff.toml ruff.strict.toml biome.json .jscpd.json eslint.config.mjs knip.json vitest.config.mts tsconfig.base.json scripts/check-ts \
       pyrightconfig.json .coveragerc requirements-dev.in requirements-dev.txt uv.toml package.json package-lock.json .npmrc .gitleaksignore .github \
-      scripts/ratchet.py scripts/scores.py scripts/check scripts/supply-chain scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
+      scripts/ratchet.py scripts/scores.py scripts/check scripts/fail_first.py scripts/supply-chain scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
     && problems+=("changes a check's configuration")
   python3 scripts/ratchet.py --raised-since "$BASE" || problems+=("loosens quality-baseline.json")
   if [ ${#problems[@]} -gt 0 ] && ! grep -q '^Quality-exception: .\+' <<<"$messages"; then
@@ -92,6 +92,9 @@ if [ "$FAST" = "--fast" ]; then printf '\n✓ fast check passed (CI runs the tes
 step "tests, with coverage (.coveragerc): coverage per area may only go up"
 python -m coverage run -m unittest discover -s tests -q
 python scripts/scores.py coverage
+
+step "fail-first: a change's new tests fail on the old code (scripts/fail_first.py)"
+if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then python scripts/fail_first.py "$BASE"; fi
 
 step "layout: every page drawn in Chrome, phone + desktop, both looks (scripts/layout_check.py)"
 # What no static test sees: a stretched header pill, the header moving between pages, sideways scroll, text in a

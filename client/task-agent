@@ -71,7 +71,6 @@ import shutil
 import socketserver
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -820,6 +819,8 @@ class TaskProxy:
             with contextlib.redirect_stdout(buf):  # the client's own layout (the main thread prints nothing meanwhile)
                 cli.show(t)
             return buf.getvalue().rstrip('\n')
+        if text and READY.search(text):  # a jailed run's own PRs are labelled by the agent (label_prs), never handed over
+            raise PermissionError('a run cannot hand a PR to the merge gate')
         if cmd == 'note':
             if not (text or '').strip():
                 raise PermissionError('an empty note')
@@ -2532,6 +2533,8 @@ def commits_problem(commits):
         msg = (c.get('commit') or {}).get('message') or ''
         if re.search(r'^Quality-exception:', msg, re.M):
             return 'a commit carries Quality-exception: (a check was loosened)'
+        if re.search(r'^Fail-first-exception:', msg, re.M):
+            return 'a commit carries Fail-first-exception: (its tests need not fail on the old code)'
         if BREAKING.search(msg):
             return 'a commit says BREAKING CHANGE'
     return ''
@@ -2658,65 +2661,6 @@ def up_to_date(pr, repo, env):
     return False
 
 
-TEST_FILE = re.compile(r'((^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?)$', re.I)  # files a runner runs, not helpers
-FAIL_FIRST_MAX = 600  # seconds for the old code's run
-
-
-def fail_first_problem(pr, rules, files, env):
-    """'' unless the PR changes code and tests and its tests pass on the old code too: then they may not test the
-    change (a test that can't fail proves nothing; research 2026-12-12: fail-before-fix, Thoughtworks Radar on
-    mutation testing). The repo's `fail_first` command runs on a fresh clone at the PR's base with only the PR's test
-    files laid over it, `{tests}` replaced by the changed test files; it must fail. Off where the rules name no
-    command. The run gets no keys: only PATH, a temporary HOME and the language settings."""
-    cmd = rules.get('fail_first')
-    tests = [f['filename'] for f in files if TESTS.search(f['filename']) and f.get('status') != 'removed']
-    code = [f['filename'] for f in files if not TESTS.search(f['filename'])
-            and re.search(r'\.(py|[cm]?[jt]sx?|mjs|go|rs|swift|kt|rb)$|(^|/)client/[\w-]+$', f['filename'])]
-    runnable = [x for x in tests if TEST_FILE.search(x)]
-    if not (cmd and runnable and code):
-        return ''
-    n = pr['url'].rsplit('/', 1)[-1]
-    with tempfile.TemporaryDirectory(prefix='fail-first-') as tmp:
-        repo = os.path.join(tmp, 'repo')
-        def git(*args):
-            r = subprocess.run(['git', '-C', repo, *args], env=env, capture_output=True, text=True, timeout=300,
-                               check=False)
-            if r.returncode:
-                raise RuntimeError(f"git {args[0]}: {(r.stderr or r.stdout).strip()[:160]}")
-            return r.stdout.strip()
-        r = subprocess.run([GH, 'repo', 'clone', rules['repo'], repo, '--', '--quiet', '--no-tags'], env=env,
-                           capture_output=True, text=True, timeout=300, check=False)
-        if r.returncode:
-            raise RuntimeError(f"clone: {(r.stderr or r.stdout).strip()[:160]}")
-        git('fetch', '--quiet', 'origin', f'pull/{n}/head')
-        if git('rev-parse', 'FETCH_HEAD') != pr['headRefOid']:
-            raise RuntimeError('its head moved while the tests were set up')  # the next pass looks again
-        git('checkout', '--quiet', git('merge-base', 'FETCH_HEAD', f"origin/{rules.get('base', 'main')}"))
-        git('checkout', '--quiet', 'FETCH_HEAD', '--', *tests)
-        argv = [x for part in cmd for x in (runnable if part == '{tests}' else [part])]
-        clean = {k: v for k, v in os.environ.items() if k in ('PATH', 'LANG', 'LC_ALL')}
-        clean['HOME'] = tmp
-        try:
-            ran = subprocess.run(argv, cwd=repo, env=clean, capture_output=True, text=True,
-                                 timeout=rules.get('fail_first_timeout', FAIL_FIRST_MAX), check=False)
-            why = 'its new tests pass on the old code too: they may not test the change' if ran.returncode == 0 else ''
-        except subprocess.TimeoutExpired:
-            why = 'its tests ran too long on the old code'
-        except OSError as e:
-            why = f'its tests could not run on the old code ({str(e)[:80]})'
-    return why
-
-
-def before_review(pr, rules, env):
-    """(task, why it is held) before the paid review: its tests must fail on the old code, and a doing task must
-    name it (it is never reviewed against the PR's own, agent-written body)."""
-    weak = fail_first_problem(pr, rules, pr_files(pr, rules, env), env)
-    if weak:
-        return {}, weak
-    task = task_of(pr['url']) or {}
-    return task, ('' if task else 'no doing task names it')
-
-
 def automerge_one(pr, rules, env, tried):
     """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
     exactly the head that was checked and reviewed."""
@@ -2724,10 +2668,10 @@ def automerge_one(pr, rules, env, tried):
         return False
     if check_count(pr, env) < rules.get('min_checks', 1):
         return False  # none yet (just pushed) or none at all: never read as green
-    task, why = before_review(pr, rules, env)
-    if why:
+    task = task_of(pr['url'])
+    if not task:  # never reviewed against the PR's own (agent-written) body
         tried[pr['url']] = pr['headRefOid']
-        print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
+        print(f"task-agent: auto-merge {pr['url']} held: no doing task names it", file=sys.stderr)
         return False
     policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
     ok, why = agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
@@ -2833,8 +2777,10 @@ def ready_head(url):
     """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task."""
     try:
         task = task_of(url) or {}
-    except (KeyError, RuntimeError, OSError, ValueError):  # the hub's blip: no hand-off read, the run's record stands
+    except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # the hub's blip (cli.call exits): the run's record stands
         return None
+    if str(task.get('project') or '').lower() != url.split('/pull/')[0].rsplit('/', 1)[-1].lower():
+        return None  # a hand-off counts only on a task of the PR's own repo
     for c in reversed(task.get('comments') or []):
         if not str(c.get('author') or '').startswith('Claude Code'):
             continue
