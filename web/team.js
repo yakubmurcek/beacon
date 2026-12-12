@@ -115,7 +115,8 @@ function job(j) {
   const left = j.left === 'waiting for you' ? 'Waiting for you'
     : j.left ? `⏱️ ${j.left} left${j.first_guess ? ' (first guess)' : ''}` : null;
   return h('div', { class: 'job' },
-    h('span', { class: 'job-title' }, j.title),
+    // the title opens the task itself: what it is, why, and whether it finished (task 2407)
+    j.task ? h('a', { class: 'job-title', href: `/tasks#/task/${j.task}` }, j.title) : h('span', { class: 'job-title' }, j.title),
     h('div', { class: 'job-bar', role: 'img', 'aria-label': `Step ${j.at + 1} of ${j.steps.length}` },
       j.steps.map((_, i) => h('i', { class: i < j.at ? 'done' : i === j.at ? 'now' : null }))),
     h('span', { class: 'job-step' }, h('b', null, `Step ${j.at + 1} of ${j.steps.length}`), ` · ${now}`),
@@ -140,7 +141,8 @@ function node(p) {
       h('div', { class: 'id' }, h('h2', null, p.name), h('span', { class: 'tag' }, p.waiting ? 'Waiting for you' : k.label))),
     h('p', { class: 'line' }, p.headline),
     p.jobs && p.jobs.length ? job(p.jobs[0]) : null,
-    p.jobs && p.jobs.length > 1 ? h('p', { class: 'job-more' }, `Also: ${p.jobs.slice(1).map((j) => j.title).join(' · ')}`) : null,
+    p.jobs && p.jobs.length > 1 ? h('p', { class: 'job-more' }, 'Also: ', p.jobs.slice(1).flatMap((j, i) => [i ? ' · ' : null,
+      j.task ? h('a', { href: `/tasks#/task/${j.task}` }, j.title) : j.title])) : null,
     h('footer', { class: 'node-foot' },
       p.busy ? h('span', { class: 'state live' }, h('i'), many(p.busy, 'helper working', 'helpers working')) : null,
       idle ? h('span', { class: 'state wait' }, h('i'), `${idle} waiting for you`) : null,

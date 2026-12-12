@@ -819,6 +819,9 @@ class TaskProxy:
             with contextlib.redirect_stdout(buf):  # the client's own layout (the main thread prints nothing meanwhile)
                 cli.show(t)
             return buf.getvalue().rstrip('\n')
+        # A jailed run's own PRs are labelled by the agent (label_prs), never handed over by the run itself.
+        if text and READY.search(text):
+            raise PermissionError('a run cannot hand a PR to the merge gate')
         if cmd == 'note':
             if not (text or '').strip():
                 raise PermissionError('an empty note')
@@ -2394,13 +2397,18 @@ ROLLBACK = ('Rollback: Vercel instant rollback to the previous production deploy
             'commit (merged by the agent under the autonomy line, 2026-11-28).')
 
 
-AGENT_LABEL = 'agent-run'  # set by this script on a PR its own unattended run opened; the only PRs that may merge alone
+# Set on a PR an unattended run opened, or by `tasks ready` from a session; only these merge alone.
+AGENT_LABEL = 'agent-run'
+# A session's hand-off (`tasks ready`): the head it checked. The newest one naming the PR on its doing task counts.
+READY = re.compile(r'Ready for the merge gate: (https://github\.com/[\w.-]+/[\w.-]+/pull/\d+) at ([0-9a-f]{40})\b')
 # What the fresh reviewer holds whatever the rules file says (the studio rule: these wait for his OK).
 MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not passed (a finding each) when the change '
                 'touches sign-in or auth, keys, tokens or secrets, a check or its configuration, the merge or approval '
                 'machinery, the database shape (tables, columns, indexes, views, triggers, migrations), deletes or '
                 'rewrites stored data or shortens how long it is kept, money, or sends anything to other people; or when '
-                'it does more or less than the task asks.')
+                'it does more or less than the task asks; or when a behaviour change comes with no test that fails '
+                'without it, a test asserts nothing real (only that code runs, a mock checking a mock, a copy of an '
+                'existing test), or it adds far more tests than the change needs.')
 
 
 def automerge_rules(repo_dir):
@@ -2514,7 +2522,7 @@ def below_line(pr, rules):
     if pr.get('isCrossRepository') or ((pr.get('author') or {}).get('login') not in rules.get('authors', [])):
         return 'not the agents\' own PR'
     if AGENT_LABEL not in [x.get('name') for x in pr.get('labels') or []]:
-        return f'no {AGENT_LABEL} label: not opened by an unattended agent run'
+        return f'no {AGENT_LABEL} label: not handed to the gate (an unattended run, or `tasks ready`)'
     return ''
 
 
@@ -2527,6 +2535,8 @@ def commits_problem(commits):
         msg = (c.get('commit') or {}).get('message') or ''
         if re.search(r'^Quality-exception:', msg, re.M):
             return 'a commit carries Quality-exception: (a check was loosened)'
+        if re.search(r'^Fail-first-exception:', msg, re.M):
+            return 'a commit carries Fail-first-exception: (its tests need not fail on the old code)'
         if BREAKING.search(msg):
             return 'a commit says BREAKING CHANGE'
     return ''
@@ -2765,17 +2775,40 @@ def merge_hold(pr, rules, env):
             or commits_problem(pr_commits(pr, rules, env)))
 
 
+def ready_head(url):
+    """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task."""
+    try:
+        task = task_of(url) or {}
+    except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # a hub blip (cli.call exits): the run's record
+        return None
+    if str(task.get('project') or '').lower() != url.split('/pull/')[0].rsplit('/', 1)[-1].lower():
+        return None  # a hand-off counts only on a task of the PR's own repo
+    # Every session the agent started on this task (pickup, refix, checker) names itself in a task-agent note.
+    runs = {m.group(1) for c in task.get('comments') or [] if c.get('author') == ME
+            for m in [re.search(r'session ([0-9a-f]{8})', str(c.get('text') or ''))] if m}
+    for c in reversed(task.get('comments') or []):
+        who = str(c.get('author') or '')
+        if not who.startswith('Claude Code') or who.removeprefix('Claude Code ')[:8] in runs:
+            continue  # an agent run's PRs are labelled by label_prs (rework rules), never handed over by the run
+        m = READY.search(c.get('text') or '')
+        if m and m.group(1) == url:
+            return m.group(2)
+    return None
+
+
 def head_problem(pr, rules, env):
-    """'' when the PR's head is the one an unattended run left (label_prs), or that head plus only GitHub's own
-    update-branch merges (made by `up_to_date`); a push by anyone else since holds it."""
+    """'' when the PR's head is the one an unattended run left (label_prs) or a session handed over (`tasks ready`),
+    or that head plus only GitHub's own update-branch merges (made by `up_to_date`); a push by anyone else since
+    holds it. A session's hand-off, when there is one, counts over the run's record."""
     try:
         with open(os.path.join(CONTROL, LABELLED)) as f:
             left = json.load(f).get(pr['url'])
     except (OSError, ValueError):
         left = None
     left = left.get('head') if isinstance(left, dict) else left
+    left = ready_head(pr['url']) or left
     if not left:
-        return 'no head recorded by an unattended run'
+        return 'no head recorded by an unattended run or `tasks ready`'
     if left == pr['headRefOid']:
         return ''
     cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{left}...{pr['headRefOid']}"], env) or {}

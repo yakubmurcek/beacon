@@ -412,6 +412,11 @@
   "stdout": "noted on #7\n",
   "exit": null
  },
+ "ready bad link": {
+  "requests": [],
+  "stdout": "",
+  "exit": "tasks ready: give the PR as https://github.com/<owner>/<repo>/pull/<n>"
+ },
  "link": {
   "requests": [
    [
