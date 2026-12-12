@@ -72,8 +72,12 @@ def problems(base: str) -> list[str]:
         git('worktree', 'add', '--quiet', '--detach', old, mb)
         try:
             git('checkout', head, '--', *[p for _, p in rows if p.startswith('tests/')], cwd=old)
-            for t in tests:  # the first that fails on the old code and passes on the change settles it
+            # The first that fails on the old code and passes on the change settles it; smallest first, so the usual
+            # case costs seconds and CI's 30-minute job keeps room (the biggest file takes ~2.5 minutes a run).
+            for t in sorted(tests, key=lambda p: os.path.getsize(os.path.join(ROOT, p))):
                 rc, ran = run_file(old, os.path.basename(t))
+                if rc == -1:
+                    print(f'fail-first: {t} timed out on the old code ({TIMEOUT} s)')
                 if rc != 0 and ran > 0:  # it ran and failed (a file with no tests proves nothing)
                     rc, ran = run_file(ROOT, os.path.basename(t))
                     if rc == 0 and ran > 0:

@@ -2783,9 +2783,12 @@ def ready_head(url):
         return None
     if str(task.get('project') or '').lower() != url.split('/pull/')[0].rsplit('/', 1)[-1].lower():
         return None  # a hand-off counts only on a task of the PR's own repo
+    runs = {m.group(1) for c in task.get('comments') or [] if c.get('author') == ME
+            and str(c.get('text') or '').startswith(PICKUP) for m in [re.search(r'\(session ([0-9a-f]{8})', c['text'])] if m}
     for c in reversed(task.get('comments') or []):
-        if not str(c.get('author') or '').startswith('Claude Code'):
-            continue
+        who = str(c.get('author') or '')
+        if not who.startswith('Claude Code') or who.removeprefix('Claude Code ')[:8] in runs:
+            continue  # an agent run's PRs are labelled by label_prs (rework rules), never handed over by the run
         m = READY.search(c.get('text') or '')
         if m and m.group(1) == url:
             return m.group(2)

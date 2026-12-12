@@ -2722,6 +2722,9 @@ class AutoMergeTest(unittest.TestCase):
                                                                             'committer': {'login': 'bot'}}]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))  # the newest hand-off is a later head
         self.assertEqual(fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}), '')
+        task = {'project': 'app', 'comments': [{'author': 'task-agent', 'text': '🤖 Picked up by the agent on box '
+                                                 '(session abcdef12, task-agent-1)'}, *notes]}
+        self.assertIn('no head', fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}))  # a run never hands over
         task = {'project': 'web', 'comments': notes}  # a hand-off on another repo's task never counts
         self.assertIn('no head', fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}))
         def down(u):
