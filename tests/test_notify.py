@@ -217,8 +217,24 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual((got['count'], self.sent[0][1]), (1, 'news'))  # the failure is still settling
         self.n.post({'title': 'more news'}, now=at(20, 12, 10))
         got = self.n.flush(at(20, 12, 30))
+        self.assertEqual((got['count'], self.sent[1][1]), (1, 'more news'))  # an agent's failure waits a whole day
+        self.n.post({'title': 'next day news'}, now=at(21, 9, 10))
+        got = self.n.flush(at(21, 9, 30))
         self.assertEqual(got['count'], 2)
-        self.assertIn('🔴 devbox: sweep keeps failing', self.sent[1][2])
+        self.assertIn('🔴 devbox: sweep keeps failing', self.sent[2][2])
+
+    def test_an_agent_fix_that_lands_within_a_day_never_pings(self):
+        self.n.post({'title': '⚠️ Background job layout on hub keeps failing', 'key': 'job:hub:layout'}, now=at(20, 9))
+        for h in (10, 13, 17, 21):
+            self.assertIsNone(self.n.flush(at(20, h)), h)  # waiting for the agent's fix, not for him
+        self.n.post({'title': '🟢 fixed: job layout on hub', 'key': 'job:hub:layout:ok'}, now=at(20, 22))
+        self.assertIsNone(self.n.flush(at(21, 10)))
+        self.assertEqual(self.sent, [])
+
+    def test_his_own_trouble_still_settles_one_hour(self):
+        self.n.post({'title': '🔴 pi-1 is offline (2 h)', 'key': 'machine:pi-1'}, now=at(20, 9))
+        got = self.n.flush(at(20, 10, 5))
+        self.assertEqual(got['count'], 1)
 
     def test_numbered_copies_are_one_trouble(self):
         a = self.n.post({'title': '🔴 task-agent-5 keeps failing', 'key': 'failed-task-agent-5.service'}, now=at(20, 9))

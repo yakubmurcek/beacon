@@ -11,7 +11,8 @@ whether it also buzzes the phone is decided here, never by the sender:
   normal  something finished or worth knowing. Never pushed alone: held, then sent as one quiet digest at most
           every DIGEST_GAP, only in waking hours, after a burst has had BATCH seconds to gather.
           A failure an agent can fix itself (an outdated copy, a stale collector, a job that keeps failing, red
-          CI, a full disk: AGENT_FIXES) is never urgent, whatever its sender said: it goes as normal.
+          CI, a full disk: AGENT_FIXES) is never urgent, whatever its sender said: it goes as normal, and only rides
+          a digest when it is still unfixed after AGENT_SETTLE (a day).
   inbox   kept for the record only (a self-fixed failure, a 🟢 "fixed" line). Never pushed.
 
 On top of that: one budget a day (DAY_CAP) for the quiet pushes (digests and what his own tap started), urgent ones
@@ -50,6 +51,8 @@ BATCH = 10 * 60        # a digest waits this long after the first held notice, s
 WAKE = (8, 22)         # local hours a digest may go out; urgent ignores them
 REPEAT = 6 * 3600      # the same topic again within this is a repeat, not a new notice
 SETTLE = 3600          # a keyed 🔴 failure waits this long for its 🟢 before a digest may carry it
+AGENT_SETTLE = 24 * 3600  # a failure an agent fixes waits a day on /inbox and /machines before a digest carries it
+                          # (2026-12-12 audit: 153 of 404 such notices in 14 days reached his phone; "make it work for me")
 TOPIC_WORDS = 5        # a title's first words are its topic ("🔴 Claude login needs a" refresh on <any box list>)
 KEEP_DAYS = 60
 # Failures an agent fixes, not his hands (task 1967: 11-25 to 11-29 every urgent slot went to these, mostly at night).
@@ -350,7 +353,10 @@ def agent_fixes(key, title):
 
 
 def settling(x, now):
-    """A keyed 🔴 failure younger than SETTLE: its 🟢 may still come and withdraw it."""
+    """A keyed 🔴 failure younger than SETTLE: its 🟢 may still come and withdraw it. A failure an agent fixes waits
+    AGENT_SETTLE instead, whatever its mark: it reaches his phone only when it is still there a day later."""
+    if agent_fixes(x['key'] or '', x['title']):
+        return now - x['created_at'] < AGENT_SETTLE
     return bool(x['key']) and x['title'].startswith('🔴') and now - x['created_at'] < SETTLE
 
 
