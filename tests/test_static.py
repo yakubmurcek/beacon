@@ -55,6 +55,11 @@ class StaticTest(LiveHub, unittest.TestCase):
                 got = {h: res.getheader(h) for h in HEADERS if res.getheader(h) is not None}
                 self.assertEqual((res.status, got, res.getheader('ETag') is not None), want)
 
+    def test_an_api_answer_is_json_a_browser_never_sniffs(self):
+        res, _ = self.get('/api/nothing-here', {})
+        self.assertEqual((res.status, res.getheader('Content-Type'), res.getheader('X-Content-Type-Options')),
+                         (404, 'application/json', 'nosniff'))
+
     def test_a_file_is_sent_as_it_is_and_a_known_etag_is_a_304(self):
         res, body = self.get('/app.css', {'Accept-Encoding': 'gzip'})
         with open(os.path.join(ROOT, 'web', 'app.css'), 'rb') as f:

@@ -20,7 +20,9 @@ from routes import ROUTES
 NET_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 PREFIXES = {'/budget': 'budget', '/lighthouse': 'lighthouse'}  # path -> app (settings `apps`, hub/routes.py)
-NOWHERE = 'http://no-machine-reports-it.invalid'  # an app no machine runs: its pages answer 502, never another app
+# An app no machine runs: its pages answer 502, never another app.
+# Sonar S5332 (NOSONAR below): a reserved .invalid name that never resolves, so nothing is ever sent to it
+NOWHERE = 'http://no-machine-reports-it.invalid'  # NOSONAR
 
 
 def url(app):

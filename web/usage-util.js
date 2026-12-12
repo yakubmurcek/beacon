@@ -28,7 +28,13 @@ export function sessName(x) {
   const q = (x.first_prompt || '').replace(/^\[(scheduled|mid-run)\] /, '').replace(/[`*_#>]/g, '').trim();
   if (!q) return pname(x.project);
   const cut = q.split(/(?<=[.!?])\s|\n/)[0];
-  return cut.length > 48 ? cut.slice(0, 46).replace(/\s+\S*$/, '') + '…' : cut;
+  return cut.length > 48 ? dropLastWord(cut.slice(0, 46)) + '…' : cut;
+}
+// The text without its last, maybe cut-off word and the spaces before it (one word only: unchanged).
+function dropLastWord(s) {
+  let i = s.length;
+  while (i > 0 && !/\s/.test(s[i - 1])) i--;
+  return i > 0 ? s.slice(0, i).trimEnd() : s;
 }
 export const swatch = (color) => h('i', { class: 'sw', style: `background:${color}` });
 

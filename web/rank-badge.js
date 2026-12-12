@@ -44,7 +44,7 @@ export async function rankChip() {
     if (!r.ok) return;
     const n = (await r.json()).now;
     el.style.setProperty('--c', color(n.tier));
-    el.innerHTML = `${emblem(n.tier, 34)}<b class="rc-v">${escB(n.label)}</b><span class="rc-lp">${n.lp} LP</span>
+    el.innerHTML = `${emblem(n.tier, 34)}<b class="rc-v">${escB(n.label)}</b><span class="rc-lp">${escB(n.lp)} LP</span>
       <span class="rc-next">Next: ${escB(n.next)}</span><span class="rc-go">›</span>`;
     el.hidden = false;
   } catch { /* the chip is a nicety: the page works without it */ }

@@ -54,7 +54,7 @@ BADGE = ('try{const n=Number(localStorage.getItem("hub.decisionsOpen"));'
 BOOT = [  # (what finds the script on a page, what replaces it)
     (re.compile(r'<script>try\{if\(localStorage\.getItem\("hub\.theme"\).*?</script>'), THEME),
     (re.compile(r'<script>window\.hubLang=.*?</script>'), LANG),
-    (re.compile(r'<script>try\{[^<]*hub\.decisionsOpen.*?</script>'), f'<script>{BADGE}</script>'),
+    (re.compile(r'<script>try\{(?:(?!hub\.decisionsOpen)[^<])*hub\.decisionsOpen.*?</script>'), f'<script>{BADGE}</script>'),
 ]
 
 # (key, label, [(page id, label, href)]); the first page is where the main tab goes

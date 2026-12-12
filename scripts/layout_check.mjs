@@ -25,6 +25,9 @@
 //   - a picture that leaves most of its height empty (the Machines map: three dots on a line in a 460 px card)
 //   - on a phone, a button smaller than a finger with nothing around it that takes the tap either (the LIVE dot was
 //     22 px, Sign in 27 px high); checked on the pages in TAPS, a list that only grows
+// and what the feedback pen's picture got wrong (task 1964):
+//   - a pinned part (the header, the phone's tab bar) drawn somewhere else than the page shows it once he has
+//     scrolled (the header was missing from the picture in the night theme)
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
@@ -34,6 +37,7 @@ const arg = (name) => { const i = flags.indexOf(name); return i < 0 ? null : fla
 const SHOTS = arg('--shots') || process.env.LAYOUT_SHOTS || null;  // layout_check.py passes its own in the env
 const STATE = arg('--state');
 const ONLY = (arg('--pages') || process.env.LAYOUT_PAGES)?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
+const PEN_PAGE = '/tasks';  // the pen's picture is checked on one page: its copy is made by the shell, the same everywhere
 const COUNT = '188';  // a three-digit count: the widest the badge gets
 const TAPS = ['/machines'];  // pages whose every button takes a finger's tap on a phone (add a page once it passes)
 const FINGER = 40;  // px: a tap area at least this wide and high (Apple asks 44, the visible part may be smaller)
@@ -494,6 +498,49 @@ function strings(value, into) {
   else if (value && typeof value === 'object') for (const v of Object.values(value)) strings(v, into);
 }
 
+// Runs in the page, scrolled: the pen's copy of the page (web/feedback.js), laid out by itself the way its picture
+// is drawn, must hold every pinned part where the window shows it.
+async function penCopy(scroll) {
+  if (!window.hubFeedback) return ['the feedback pen is not on this page'];
+  const room = document.body.appendChild(document.createElement('div'));  // any page scrolls, however little the demo data
+  room.style.height = innerHeight + scroll + 'px';
+  scrollTo(0, scroll);
+  await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+  const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); };
+  const pinned = [...document.querySelectorAll('body *')].filter((el) => {
+    const cs = getComputedStyle(el);  // a canvas is copied as a picture without its attributes: no way to find it again
+    return ['fixed', 'sticky'].includes(cs.position) && el.localName !== 'canvas' && el.getClientRects().length
+      && cs.visibility !== 'hidden' && !el.closest('.fb-toggle,.fb,.fb-toast');
+  }).filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
+  const on = pinned.map((el, i) => { el.dataset.lcPin = String(i); return box(el); });
+  const frame = document.createElement('iframe');
+  const bad = [];
+  try {
+    if (scrollY !== scroll) return [`the page did not scroll to ${scroll}px`];
+    if (!pinned.length) return ['the page has no pinned part (header, tab bar) to check'];
+    const svg = await window.hubFeedback.copy();
+    frame.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px;border:0;opacity:0;pointer-events:none`;
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }));
+    await new Promise((ok, no) => {  // an iframe has no error event: a copy that never loads must not hang the check
+      frame.onload = ok; setTimeout(() => no(new Error('the copy did not load in 10 s')), 10000);
+      frame.src = url; document.body.appendChild(frame);
+    });
+    URL.revokeObjectURL(url);
+    pinned.forEach((el, i) => {
+      const copy = frame.contentDocument.querySelector(`[data-lc-pin="${i}"]`);
+      const name = el.localName + (el.classList[0] ? '.' + el.classList[0] : '');
+      if (!copy) { bad.push(`${name} is missing`); return; }
+      const got = box(copy);
+      if (got.some((v, k) => Math.abs(v - on[i][k]) > 2)) bad.push(`${name} is at ${got.join(',')}, on the page at ${on[i].join(',')}`);
+    });
+  } finally {
+    frame.remove(); room.remove();
+    pinned.forEach((el) => { delete el.dataset.lcPin; });
+    scrollTo(0, 0);
+  }
+  return bad;
+}
+
 async function systemFonts(page) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
@@ -584,6 +631,17 @@ for (const view of VIEWS) {
         }
       }
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/${path.slice(1)}${STATE ? '-' + STATE : ''}-${view.name}-${mode.theme}.png` });
+      if (path === PEN_PAGE) {
+        let bad;
+        for (let tries = 1; !bad; tries++) {  // as above: a page that reloads itself mid-copy is tried again
+          try { bad = await page.evaluate(penCopy, 500); } catch (e) {
+            if (tries === 3) throw e;
+            await page.waitForTimeout(4000);
+            await open(page, HUB + path);
+          }
+        }
+        for (const b of bad) problems.push(`${label}: the feedback picture, scrolled 500px: ${b}`);
+      }
     }
     for (const e of errors) problems.push(`(${view.name}, ${mode.theme}, ${mode.lang}): page error: ${e}`);
     // the shared header: the same boxes on every page

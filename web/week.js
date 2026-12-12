@@ -25,7 +25,14 @@ const taskLink = (id) => (id ? `/tasks#/task/${id}` : null);
 // a row's text as a link to its task when it has one, else plain
 const LINE = 70;        // a project line's characters before "…"; the whole sentence is one tap away
 const NEED_LINE = 90;   // the same for a row of "Needs you first"
-const clip = (t, n) => (t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t);
+// Cut to n characters at a word end, with an ellipsis. By hand, not /\s+\S*$/: that regex backtracks on long runs of spaces.
+const clip = (t, n) => {
+  if (t.length <= n) return t;
+  const s = t.slice(0, n - 1);
+  let end = s.length;
+  while (end > 0 && s[end - 1].trim() !== '') end--;  // back over the last, cut word
+  return (end === 0 ? s : s.slice(0, end).trimEnd()) + '…';  // one long word stays cut mid-word
+};
 // a row's text as a link to its task when it has one, else plain; cut to `n` characters, the full text on tap
 const rowText = (r, n = 0) => {
   const id = r.kind === 'task' ? r.id : r.task;

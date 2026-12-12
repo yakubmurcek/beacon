@@ -157,7 +157,7 @@ function renderDrawer() {
 function linkedWork(id) {
   const box = h('div', { class: 'linked' });
   const q = `status=all&limit=50&session=${encodeURIComponent(id)}`;
-  Promise.all([api(`/api/tasks?${q}`).catch(() => null), api(`/api/questions?${q}`).catch(() => null)]).then(([t, d]) => {
+  void Promise.all([api(`/api/tasks?${q}`).catch(() => null), api(`/api/questions?${q}`).catch(() => null)]).then(([t, d]) => {
     if (drawerSession?.id !== id) return;
     const tasks = t?.tasks || [], decisions = d?.questions || [];
     box.replaceChildren(...[  // replaceChildren would print a null as the text "null"
