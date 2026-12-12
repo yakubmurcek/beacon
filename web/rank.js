@@ -159,7 +159,7 @@ async function load() {
 
 // paint the last snapshot at once; an old one that no longer fits the page just waits for the fresh data
 try { const kept = snap.get('rank'); if (kept) show(kept); } catch { painted = ''; }
-load();
+void load();
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => last && render(last), 150); });
-setInterval(() => { if (!document.hidden) load(); }, 300000);
+setInterval(() => { if (!document.hidden) void load(); }, 300000);

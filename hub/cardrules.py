@@ -96,8 +96,12 @@ def read_rules_file(path):
             body = f.read()
     except OSError:
         return []
-    m = re.search(r'^## Rules\s*$(.*?)(?=^## |\Z)', body, re.M | re.S)  # only the Rules section, when it has one
-    return [clip(x.group(1), RULE_MAX) for x in re.finditer(r'^\s*[-*]\s+(.+)$', m.group(1) if m else body, re.M)]
+    head = re.search(r'^## Rules[^\S\n]*$', body, re.M)  # only the Rules section, when it has one
+    if head:
+        body = body[head.end():]
+        end = re.search(r'^## ', body, re.M)
+        body = body[:end.start()] if end else body
+    return [clip(x.group(1), RULE_MAX) for x in re.finditer(r'^[^\S\n]*[-*][^\S\n]+(\S.*)$', body, re.M)]
 
 
 class CardRules:

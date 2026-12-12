@@ -20,7 +20,6 @@ the machines' live snapshots) with no ending posted, and posts those it reads wi
 import hashlib
 import json
 import logging
-import re
 import threading
 import time
 
@@ -71,7 +70,6 @@ KIND = 'ending'
 CARD = 'ending-card:'  # source prefix of the deck card a needs/stuck ending files
 ASKS = ('needs', 'stuck')
 CARD_RULE = 'r3'  # a bump re-cards open replies: an answered one could come back
-URL = re.compile(r'\S+://\S+')  # a link's ?query is no question
 GO_LABEL = 'Go ahead'  # client/tasks: a card's button when the reply gave a next step but no buttons
 BODY_MAX = 1500
 DROP_LINE = 'Your answer goes back into that session; "Not needed" drops the card.'
@@ -300,12 +298,12 @@ class Endings:
     def source_of(e):
         """A re-stop of the same reply is the same card: an answered one never comes back."""
         words = '\x1f'.join(str(e.get(k) or '') for k in ('state', 'line', 'next', 'reply'))
-        return f"{CARD}{e['id']}:{CARD_RULE}{hashlib.sha1(words.encode()).hexdigest()[:12]}"
+        return f"{CARD}{e['id']}:{CARD_RULE}{hashlib.sha1(words.encode(), usedforsecurity=False).hexdigest()[:12]}"
 
     def asks(self, e):
         """Does the reply ask him anything: a question mark anywhere in it (links aside), or buttons of its own."""
-        words = URL.sub('', ' '.join(str(e.get(k) or '') for k in ('line', 'next', 'reply')))
-        return '?' in words or bool(self.actions_of(e))
+        words = ' '.join(str(e.get(k) or '') for k in ('line', 'next', 'reply')).split()
+        return any('?' in w for w in words if '://' not in w[1:-1]) or bool(self.actions_of(e))  # a link's ?query is no question
 
     def dropped_before(self, src):
         """A re-stop of the same reply is logged once."""
@@ -386,7 +384,7 @@ class Endings:
                             self.titles.annotate([s])
                         return s
         except Exception:  # noqa: BLE001 - a card without its machine is still a card
-            log.exception('reading the live session %s failed', sid)
+            log.exception('reading the live session %s failed', str(sid).replace('\r', ' ').replace('\n', ' '))
             return None
         return None
 

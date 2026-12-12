@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -120,7 +121,7 @@ def ask_model(prompt, timeout=120):
     try:
         r = subprocess.run([CLAUDE, '-p', prompt, '--model', MODEL, '--effort', EFFORT, '--setting-sources', '',
                             '--tools', '', '--strict-mcp-config', '--no-chrome', '--output-format', 'json'],
-                           capture_output=True, text=True, timeout=timeout, cwd='/tmp',
+                           capture_output=True, text=True, timeout=timeout, cwd=tempfile.gettempdir(),
                            env={**os.environ, 'HOME': os.path.expanduser('~'), 'TASKS_HOOKS': '0'}, stdin=subprocess.DEVNULL)
         out = json.loads(r.stdout).get('result') or ''
         m = re.search(r'\{.*\}', out, re.S)

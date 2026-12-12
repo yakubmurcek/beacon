@@ -63,7 +63,8 @@ EXAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 def call(path, body, token=None):
-    req = urllib.request.Request(HUB + path, data=json.dumps(body).encode(), method='POST',
+    # NOSONAR(S7044) on the next line: fixed /api routes plus ids the demo hub just returned
+    req = urllib.request.Request(HUB + path, data=json.dumps(body).encode(), method='POST',  # NOSONAR
                                  headers={'Content-Type': 'application/json',
                                           'Authorization': 'Bearer ' + (token or TOKEN)})
     with urllib.request.urlopen(req, timeout=10) as r:

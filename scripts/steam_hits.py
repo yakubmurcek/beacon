@@ -227,7 +227,7 @@ def sexual(d: J) -> bool:
 
 def store_tags(html: str) -> list[str]:
     """The store page's player tags, most used first."""
-    return [re.sub(r'\s+', ' ', t).strip() for t in re.findall(r'class="app_tag"[^>]*>\s*([^<]+?)\s*<', html)][:15]
+    return [re.sub(r'\s+', ' ', t).strip() for t in re.findall(r'class="app_tag"[^>]*>([^<]+)<', html)][:15]
 
 
 def new_release_ids(html: str) -> list[int]:
