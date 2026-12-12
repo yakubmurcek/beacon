@@ -48,8 +48,10 @@ LIMIT_SEC = 900           # a sign-in nobody finished ends by itself
 WARN_SEC = 3 * 86400      # the notice comes this long before a login ends
 CHECK_EVERY_SEC = 1800    # how often the hub reads each box's end date
 SSH = ['ssh', '-o', 'ConnectTimeout=10', '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR']  # no banner lines in the output
-LINUX_EXPIRY = ("python3 -c \"import json,os;print(json.load(open(os.path.expanduser('~/.claude/.credentials.json')))"
-                "['claudeAiOauth'].get('refreshTokenExpiresAt') or 0)\"")
+# A login whose tokens were wiped (the CLI's own logout or a failed refresh) keeps its old refreshTokenExpiresAt,
+# so the end date alone reads "ok" for weeks while the box is signed out: no refresh token counts as no login.
+LINUX_EXPIRY = ("python3 -c \"import json,os;o=json.load(open(os.path.expanduser('~/.claude/.credentials.json')))"
+                "['claudeAiOauth'];print(o.get('refreshToken') and o.get('refreshTokenExpiresAt') or 0)\"")
 URL_RE = re.compile(r'https://\S+/oauth/authorize\?\S+')
 ANSI_RE = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]')
 CODE_RE = re.compile(r'^[A-Za-z0-9_\-#.~]{10,400}$')
