@@ -19,7 +19,8 @@ HEAD = 'c' * 40
 def load(name: str, path: str) -> types.ModuleType:
     loader = importlib.machinery.SourceFileLoader(name, path)
     spec = importlib.util.spec_from_loader(name, loader)
-    assert spec is not None
+    if spec is None:
+        raise ImportError(path)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
@@ -29,7 +30,8 @@ def load_cli() -> types.ModuleType:
     return load('tasks_cli_ready', os.path.join(ROOT, 'client', 'tasks'))
 
 
-TASK: dict[str, object] = {'id': 7, 'status': 'doing', 'project': 'app', 'comments': [{'text': f'👉 PR {URL}: fixes x, tests pass'}]}
+TASK: dict[str, object] = {'id': 7, 'status': 'doing', 'project': 'app',
+                           'comments': [{'text': f'👉 PR {URL}: fixes x, tests pass'}]}
 
 
 class Ready(unittest.TestCase):

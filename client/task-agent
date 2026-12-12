@@ -819,7 +819,8 @@ class TaskProxy:
             with contextlib.redirect_stdout(buf):  # the client's own layout (the main thread prints nothing meanwhile)
                 cli.show(t)
             return buf.getvalue().rstrip('\n')
-        if text and READY.search(text):  # a jailed run's own PRs are labelled by the agent (label_prs), never handed over
+        # A jailed run's own PRs are labelled by the agent (label_prs), never handed over by the run itself.
+        if text and READY.search(text):
             raise PermissionError('a run cannot hand a PR to the merge gate')
         if cmd == 'note':
             if not (text or '').strip():
@@ -2396,7 +2397,8 @@ ROLLBACK = ('Rollback: Vercel instant rollback to the previous production deploy
             'commit (merged by the agent under the autonomy line, 2026-11-28).')
 
 
-AGENT_LABEL = 'agent-run'  # set on a PR an unattended run opened, or by `tasks ready` from a session; only these merge alone
+# Set on a PR an unattended run opened, or by `tasks ready` from a session; only these merge alone.
+AGENT_LABEL = 'agent-run'
 # A session's hand-off (`tasks ready`): the head it checked. The newest one naming the PR on its doing task counts.
 READY = re.compile(r'Ready for the merge gate: (https://github\.com/[\w.-]+/[\w.-]+/pull/\d+) at ([0-9a-f]{40})\b')
 # What the fresh reviewer holds whatever the rules file says (the studio rule: these wait for his OK).
@@ -2777,7 +2779,7 @@ def ready_head(url):
     """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task."""
     try:
         task = task_of(url) or {}
-    except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # the hub's blip (cli.call exits): the run's record stands
+    except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # a hub blip (cli.call exits): the run's record
         return None
     if str(task.get('project') or '').lower() != url.split('/pull/')[0].rsplit('/', 1)[-1].lower():
         return None  # a hand-off counts only on a task of the PR's own repo

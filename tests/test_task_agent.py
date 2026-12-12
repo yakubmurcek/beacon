@@ -2676,6 +2676,7 @@ class AutoMergeTest(unittest.TestCase):
 
     def test_only_the_head_the_run_left_or_githubs_own_update_merges(self):
         fresh = self.fresh_agent('task_agent_head')
+        fresh.task_of = lambda url: None  # no session's hand-off: only the run's record (the hand-off has its own test)
         pr = self.pr(1, 'fix: a', headRefOid='h2')
         self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
         with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
@@ -2712,7 +2713,8 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
         notes.append({'author': 'Claude Code abcdef12', 'text': f'🟢 Ready for the merge gate: {url} at {a}'})
         self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
-        notes.append({'author': 'the owner', 'text': f'Ready for the merge gate: {url} at {b}'})  # only a session hands over
+        # Only a session hands over.
+        notes.append({'author': 'the owner', 'text': f'Ready for the merge gate: {url} at {b}'})
         notes.append({'author': 'Claude Code 99999999', 'text': f'Ready for the merge gate: {url}2 at {b}'})  # /pull/12
         self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
         notes.append({'author': 'Claude Code abcdef12', 'text': f'🟢 Ready for the merge gate: {url} at {b}'})
