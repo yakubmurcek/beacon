@@ -3384,7 +3384,8 @@ def ready_refusal(t, pr, slug, head):
         return f"#{t['id']} is {t.get('status')}: the gate reads only doing tasks (leave it doing; a merge closes it)"
     if str(t.get('project') or '').lower() != slug.rsplit('/', 1)[-1].lower():
         return f"#{t['id']} is a {t.get('project')} task, not {slug}'s"
-    if not any(pr['url'] in (c.get('text') or '') for c in t.get('comments') or []):
+    named = re.compile(re.escape(pr['url']) + r'(?!\d)')  # /pull/1 is not /pull/12
+    if not any(named.search(c.get('text') or '') for c in t.get('comments') or []):
         return f"note the PR on #{t['id']} first (what it does, how it was checked): `tasks note {t['id']} ...`"
     if pr.get('state') != 'OPEN' or pr.get('isDraft'):
         return f"{pr['url']} is not an open, ready PR"

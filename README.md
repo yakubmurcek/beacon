@@ -659,8 +659,9 @@ Loose ends, every run, quietly (a task note, no Telegram):
   can't write a hand-off (TaskProxy refuses it), and the gate reads one only from a session on a task of the PR's own
   repo. Leave the task doing: the merge closes it. Fail-first runs in CI, never on a home box (agent-written tests are
   not run outside a sandbox): `scripts/fail_first.py`, part of `scripts/check`, makes a change to code and tests red
-  unless each changed `tests/test_*.py` passes on the change and fails on the merge base with only the change's
-  `tests/` files laid over it (a test that can't fail proves nothing). A change that may not bring one (a pure
+  unless at least one changed `tests/test_*.py` fails on where the branch left `origin/main` (only the change's
+  `tests/` files laid over it) and passes on the change: a test that can't fail proves nothing. Pure renames don't
+  count as changed tests; a follow-up push is judged as the whole change. A change that may not bring one (a pure
   refactor) says `Fail-first-exception: <why>` in a commit, and the gate then leaves it to a person. Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
   breaking `!` and no `BREAKING CHANGE` in the title, body or a commit; no commit carries `Quality-exception:`; no file
   (old or new name, any case) matches `deny_paths` or comes without a readable diff (binary, too big); no new module is

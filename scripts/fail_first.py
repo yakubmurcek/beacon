@@ -4,15 +4,18 @@
 
 A test that passes before the change as well as after it proves nothing about the change (research 2026-12-12:
 fail-before-fix; Thoughtworks Radar on mutation testing for AI-written tests). For each changed test file
-(`tests/test_*.py`), run the way CI runs the suite (`unittest discover -s tests -p <file>`):
-- on this checkout it must pass and run at least one test (the setup works);
-- on the merge base with only the change's files under `tests/` laid over it, it must not pass.
-Runs in CI as part of `scripts/check` (a sandbox with no keys), never on a home box.
+(`tests/test_*.py`) run the way CI runs the suite (`unittest discover -s tests -p <file>`). At least one of them
+must fail on the merge base with only the change's files under `tests/` laid over it, and pass on this checkout
+with at least one test run (so the failure is the change's, not the setup's). One is enough, the usual
+fail-before-fix rule: a shared helper or a tweaked old test that passes on both sides is fine next to it. A file
+only renamed (100% similar) is not a changed test. Compared with where the branch left main (`origin/main`), so a
+follow-up push is judged as the whole change, the way the PR is. Runs in CI as part of `scripts/check` (a sandbox
+with no keys), never on a home box.
 
 A change that may not bring a failing test (a pure refactor that edits a test, a test for behaviour that already
 works) says so in a commit line `Fail-first-exception: <why>`; the merge gate then leaves it to a person.
 
-Usage: scripts/fail_first.py <base-ref>
+Usage: scripts/fail_first.py <base-ref>   (CI: origin/main)
 """
 import os
 import re
@@ -48,7 +51,7 @@ def changed(base: str) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     for line in out.splitlines():
         parts = line.split('\t')
-        rows.append((parts[0][0], parts[-1]))
+        rows.append(('=' if parts[0] == 'R100' else parts[0][0], parts[-1]))  # '=': renamed, content unchanged
     return rows
 
 
@@ -58,31 +61,27 @@ def exempt(base: str) -> bool:
 
 def problems(base: str) -> list[str]:
     rows = [(s, p) for s, p in changed(base) if s != 'D']
-    tests = [p for _, p in rows if TEST_FILE.match(p)]
+    tests = [p for s, p in rows if TEST_FILE.match(p) and s != '=']
     code = [p for _, p in rows if CODE.search(p) and not p.startswith('tests/')]
     if not (tests and code):
         print(f'fail-first: nothing to check ({len(code)} code files, {len(tests)} test files changed)')
         return []
-    bad: list[str] = []
-    for t in tests:
-        rc, ran = run_file(ROOT, os.path.basename(t))
-        if rc != 0 or ran == 0:
-            bad.append(f'{t} does not pass on this change ({ran} tests ran, exit {rc})')
-    if bad:
-        return bad
     mb, head = git('merge-base', base, 'HEAD'), git('rev-parse', 'HEAD')
     with tempfile.TemporaryDirectory(prefix='fail-first-') as tmp:
         old = os.path.join(tmp, 'old')
         git('worktree', 'add', '--quiet', '--detach', old, mb)
         try:
             git('checkout', head, '--', *[p for _, p in rows if p.startswith('tests/')], cwd=old)
-            for t in tests:
+            for t in tests:  # the first that fails on the old code and passes on the change settles it
                 rc, ran = run_file(old, os.path.basename(t))
-                if rc == 0 and ran > 0:
-                    bad.append(f'{t} passes on the old code too: it does not test this change')
+                if rc != 0 and ran > 0:  # it ran and failed (a file with no tests proves nothing)
+                    rc, ran = run_file(ROOT, os.path.basename(t))
+                    if rc == 0 and ran > 0:
+                        print(f'fail-first: {t} fails on the old code and passes on this change')
+                        return []
         finally:
             git('worktree', 'remove', '--force', old)
-    return bad
+    return [f"none of the changed test files ({', '.join(tests)}) fails on the old code and passes on this change"]
 
 
 def main() -> int:

@@ -94,7 +94,7 @@ python -m coverage run -m unittest discover -s tests -q
 python scripts/scores.py coverage
 
 step "fail-first: a change's new tests fail on the old code (scripts/fail_first.py)"
-if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then python scripts/fail_first.py "$BASE"; fi
+if git rev-parse -q --verify origin/main >/dev/null; then python scripts/fail_first.py origin/main; fi
 
 step "layout: every page drawn in Chrome, phone + desktop, both looks (scripts/layout_check.py)"
 # What no static test sees: a stretched header pill, the header moving between pages, sideways scroll, text in a

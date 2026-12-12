@@ -86,6 +86,7 @@ class Ready(unittest.TestCase):
             'task done': lambda: self.ready(task=dict(TASK, status='done')),  # the gate reads only doing tasks
             "another repo's task": lambda: self.ready(task=dict(TASK, project='web')),
             'PR never noted': lambda: self.ready(task=dict(TASK, comments=[])),
+            'only /pull/42 noted': lambda: self.ready(task=dict(TASK, comments=[{'text': f'see {URL}2'}])),
             'pushed after the checks': lambda: self.ready(head='d' * 40),
             'no head known': lambda: self.ready(head=None),  # no checkout and no --head
             'not a session': lambda: self.ready(me='agent'),

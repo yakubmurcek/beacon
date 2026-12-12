@@ -60,7 +60,7 @@ class FailFirst(unittest.TestCase):
         self.change('self.assertTrue(callable(lib.add))')
         r = self.run_check()
         self.assertEqual(r.returncode, 1)
-        self.assertIn('passes on the old code too', r.stdout)
+        self.assertIn('none of the changed test files', r.stdout)
 
     def test_a_test_that_does_not_pass_on_the_change_is_red(self):
         self.change('self.assertEqual(lib.add(1, two()), 3)', fix=False)
@@ -68,7 +68,31 @@ class FailFirst(unittest.TestCase):
         self.commit('touch')
         r = self.run_check()
         self.assertEqual(r.returncode, 1)
-        self.assertIn('does not pass on this change', r.stdout)
+        self.assertIn('none of the changed test files', r.stdout)
+
+    def test_one_real_failing_test_is_enough_next_to_a_helper_or_an_old_test_tweak(self):
+        self.write('tests/test_old.py', 'import unittest\n\n\nclass O(unittest.TestCase):\n'
+                   '    def test_o(self):\n        self.assertTrue(True)\n')
+        self.commit('old test')
+        self.change('self.assertEqual(lib.add(1, two()), 3)')
+        self.write('tests/test_old.py', 'import unittest\n\n\nclass O(unittest.TestCase):\n'
+                   '    def test_o(self):\n        self.assertEqual(1, 1)\n')
+        self.write('tests/helper.py', HELPER + '\n\ndef three():\n    return 3\n')
+        self.commit('tweak the old test and the helper')
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_pure_rename_of_a_test_is_not_a_changed_test(self):
+        self.write('tests/test_old.py', 'import unittest\n\n\nclass O(unittest.TestCase):\n'
+                   '    def test_o(self):\n        self.assertTrue(True)\n')
+        self.commit('old test')
+        self.git('checkout', '-q', '-b', 'pr')
+        self.git('mv', 'tests/test_old.py', 'tests/test_moved.py')
+        self.write('lib.py', 'def add(a, b):\n    return a + b\n')
+        self.commit('move a test, fix add')
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('nothing to check', r.stdout)
 
     def test_an_exception_line_skips_it_for_a_person_to_judge(self):
         self.change('self.assertTrue(callable(lib.add))', msg='rename\n\nFail-first-exception: pure rename')
