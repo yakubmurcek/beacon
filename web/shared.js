@@ -13,7 +13,8 @@ export const snap = {
 // snapshots go (that page loads from the hub once) and the page in front keeps its instant paint.
 function snapPut(key, text) {
   for (let i = 0; i < 4; i++) {
-    try { localStorage.setItem(key, text); return; } catch { /* full, or blocked */ }  // NOSONAR(S8475): a fixed hub.snap.* key holding the page's own API JSON; read back only via JSON.parse and drawn with the same escaping as fresh data
+    // Sonar S8475 (NOSONAR below): a fixed hub.snap.* key holding the page's own API JSON; read back only via JSON.parse and drawn with the same escaping as fresh data
+    try { localStorage.setItem(key, text); return; } catch { /* full, or blocked */ }  // NOSONAR
     let big = null, size = 0;
     try {
       for (let j = 0; j < localStorage.length; j++) {
@@ -189,7 +190,8 @@ export async function api(path, body) {
   let r;
   for (let tries = body === undefined ? 5 : 1; ; ) {
     try {
-      r = await fetch(url, opts);  // NOSONAR(S7044,S8476): url passed hubApiUrl() above: this origin, under /api/, no ../ hop
+      // Sonar S7044,S8476 (NOSONAR below): url passed hubApiUrl() above: this origin, under /api/, no ../ hop
+      r = await fetch(url, opts);  // NOSONAR
       if (![502, 503, 504].includes(r.status) || --tries <= 0) break;
     } catch {
       if (--tries <= 0) throw new Error('Hub unreachable. Nothing below is live until it answers again.');

@@ -148,7 +148,8 @@ async function load() {
     if (s === painted) return;  // nothing new: no redraw, no blink
     painted = s;
     render(j);
-    if (hours === 24) try { localStorage.setItem(SNAP, s); localStorage.removeItem('power.snap'); } catch { /* full or blocked */ }  // NOSONAR(S8475): caches the hub's own /api/power JSON; read back only via JSON.parse into the same render as fresh data
+    // Sonar S8475 (NOSONAR below): caches the hub's own /api/power JSON; read back only via JSON.parse into the same render as fresh data
+    if (hours === 24) try { localStorage.setItem(SNAP, s); localStorage.removeItem('power.snap'); } catch { /* full or blocked */ }  // NOSONAR
   } catch {
     console.warn('power: the meter did not answer');
     // "the last numbers" only when some are on the page; with none, the charts and tables say so instead of standing blank

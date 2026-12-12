@@ -832,7 +832,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     if (a.pill.classList.contains('thinking') || a.pill.classList.contains('updating')) setPill(a, a.cards ? 'Live' : '', a.cards ? 'live' : '');
     history.push({ q: a.turn.querySelector('.lab-q').textContent, title: a.title.textContent, say: a.say });
     turns.delete(ev.turn);
-    loadViews();  // a view the spoken question saved shows in the list
+    void loadViews();  // a view the spoken question saved shows in the list
   }
 
   function mirrorEvent(turns, ev) {
@@ -862,7 +862,8 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   async function mirrorLoop() {
     const turns = new Map();
     let after = -1;
-    for (;;) {
+    // Sonar S2189 (NOSONAR below): polls for the page's whole life on purpose; a failed poll waits and tries again
+    for (;;) {  // NOSONAR
       try {
         after = await mirrorOnce(turns, after);
       } catch {

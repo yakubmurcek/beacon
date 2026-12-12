@@ -204,7 +204,8 @@ def main() -> int:
               'cost_usd': round(sum(r['cost_usd'] for r in reviews), 3),
               'errors': errors,
               'findings': findings, 'reviews': reviews}
-    out.mkdir(parents=True, exist_ok=True)  # NOSONAR(S8707): --out is the operator's own CLI path (local script)
+    # Sonar S8707 (NOSONAR below): --out is the operator's own CLI path (local script)
+    out.mkdir(parents=True, exist_ok=True)  # NOSONAR
     # NOSONAR(S8707) on the next line: --out is the operator's own CLI path (local script)
     (out / 'findings.json').write_text(json.dumps(report, indent=1, ensure_ascii=False) + '\n')  # NOSONAR
     for f in findings:

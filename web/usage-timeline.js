@@ -71,7 +71,7 @@ function renderZoomChips(d) {
   };
   $('zoom-chips').replaceChildren(
     h('button', { class: z ? null : 'on', onclick: () => setZoom(null) }, 'Whole day'),
-    quick(d.is_today ? 'Last 6 h' : 'Last 6 h', 6), quick('3 h', 3), quick('1 h', 1),
+    quick('Last 6 h', 6), quick('3 h', 3), quick('1 h', 1),
     z ? h('span', { class: 'zoom-now' }, `${clock(z[0])} – ${clock(z[1])}`) : h('span', { class: 'zoom-hint' }, 'or drag across the timeline'),
   );
 }

@@ -71,7 +71,8 @@ def locate(app: str, hosts: list[Host], now: float, own: str | None = None) -> R
                 continue  # it runs there, but nothing outside that box can reach it
             port = s['port'] if s.get('port') in ports else ports[0]  # several ports: settings `port` picks one
             route: Route = {'app': app, 'unit': unit, 'machine': machine, 'seen_at': seen_at,
-                            'url': f"http://{'127.0.0.1' if here else machine}:{port}",
+                            # Sonar S5332 (NOSONAR below): loopback or a tailnet name; WireGuard encrypts the hop
+                            'url': f"http://{'127.0.0.1' if here else machine}:{port}",  # NOSONAR
                             'fresh': now - (seen_at or 0) <= FRESH_SEC, 'via': 'report'}
             if best is None or (route['fresh'], seen_at or 0) > (best['fresh'], best['seen_at'] or 0):
                 best = route

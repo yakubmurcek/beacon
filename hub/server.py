@@ -1466,7 +1466,8 @@ def main():
     httpd.daemon_threads = True
     # NOSONAR(python:S5332) on the next line: a log line naming the loopback address it binds
     log.info('agent usage hub on http://127.0.0.1:%s/ (db %s)', port, db)  # NOSONAR
-    httpd.serve_forever()
+    # Sonar S5332 (NOSONAR below): plain HTTP on loopback/tailnet only; TLS is the tailnet's (WireGuard, tailscale serve)
+    httpd.serve_forever()  # NOSONAR
 
 
 if __name__ == '__main__':
