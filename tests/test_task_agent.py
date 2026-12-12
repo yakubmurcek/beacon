@@ -2725,6 +2725,9 @@ class AutoMergeTest(unittest.TestCase):
         task = {'project': 'app', 'comments': [{'author': 'task-agent', 'text': '🤖 Picked up by the agent on box '
                                                  '(session abcdef12, task-agent-1)'}, *notes]}
         self.assertIn('no head', fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}))  # a run never hands over
+        task = {'project': 'app', 'comments': [{'author': 'task-agent', 'text': '🔁 Kontrola opravu zamítla: agent ji '
+                                                 'opravuje znovu (session abcdef12).'}, *notes]}
+        self.assertIn('no head', fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}))  # nor does a refix run
         task = {'project': 'web', 'comments': notes}  # a hand-off on another repo's task never counts
         self.assertIn('no head', fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}))
         def down(u):

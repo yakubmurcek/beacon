@@ -2783,8 +2783,9 @@ def ready_head(url):
         return None
     if str(task.get('project') or '').lower() != url.split('/pull/')[0].rsplit('/', 1)[-1].lower():
         return None  # a hand-off counts only on a task of the PR's own repo
+    # Every session the agent started on this task (pickup, refix, checker) names itself in a task-agent note.
     runs = {m.group(1) for c in task.get('comments') or [] if c.get('author') == ME
-            and str(c.get('text') or '').startswith(PICKUP) for m in [re.search(r'\(session ([0-9a-f]{8})', c['text'])] if m}
+            for m in [re.search(r'session ([0-9a-f]{8})', str(c.get('text') or ''))] if m}
     for c in reversed(task.get('comments') or []):
         who = str(c.get('author') or '')
         if not who.startswith('Claude Code') or who.removeprefix('Claude Code ')[:8] in runs:
