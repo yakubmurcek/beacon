@@ -71,6 +71,7 @@ import shutil
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -2394,13 +2395,17 @@ ROLLBACK = ('Rollback: Vercel instant rollback to the previous production deploy
             'commit (merged by the agent under the autonomy line, 2026-11-28).')
 
 
-AGENT_LABEL = 'agent-run'  # set by this script on a PR its own unattended run opened; the only PRs that may merge alone
+AGENT_LABEL = 'agent-run'  # set on a PR an unattended run opened, or by `tasks ready` from a session; only these merge alone
+# A session's hand-off (`tasks ready`): the head it checked. The newest one naming the PR on its doing task counts.
+READY = re.compile(r'Ready for the merge gate: (https://github\.com/[\w.-]+/[\w.-]+/pull/\d+) at ([0-9a-f]{40})\b')
 # What the fresh reviewer holds whatever the rules file says (the studio rule: these wait for his OK).
 MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not passed (a finding each) when the change '
                 'touches sign-in or auth, keys, tokens or secrets, a check or its configuration, the merge or approval '
                 'machinery, the database shape (tables, columns, indexes, views, triggers, migrations), deletes or '
                 'rewrites stored data or shortens how long it is kept, money, or sends anything to other people; or when '
-                'it does more or less than the task asks.')
+                'it does more or less than the task asks; or when a behaviour change comes with no test that fails '
+                'without it, a test asserts nothing real (only that code runs, a mock checking a mock, a copy of an '
+                'existing test), or it adds far more tests than the change needs.')
 
 
 def automerge_rules(repo_dir):
@@ -2514,7 +2519,7 @@ def below_line(pr, rules):
     if pr.get('isCrossRepository') or ((pr.get('author') or {}).get('login') not in rules.get('authors', [])):
         return 'not the agents\' own PR'
     if AGENT_LABEL not in [x.get('name') for x in pr.get('labels') or []]:
-        return f'no {AGENT_LABEL} label: not opened by an unattended agent run'
+        return f'no {AGENT_LABEL} label: not handed to the gate (an unattended run, or `tasks ready`)'
     return ''
 
 
@@ -2653,6 +2658,65 @@ def up_to_date(pr, repo, env):
     return False
 
 
+TEST_FILE = re.compile(r'((^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?)$', re.I)  # files a runner runs, not helpers
+FAIL_FIRST_MAX = 600  # seconds for the old code's run
+
+
+def fail_first_problem(pr, rules, files, env):
+    """'' unless the PR changes code and tests and its tests pass on the old code too: then they may not test the
+    change (a test that can't fail proves nothing; research 2026-12-12: fail-before-fix, Thoughtworks Radar on
+    mutation testing). The repo's `fail_first` command runs on a fresh clone at the PR's base with only the PR's test
+    files laid over it, `{tests}` replaced by the changed test files; it must fail. Off where the rules name no
+    command. The run gets no keys: only PATH, a temporary HOME and the language settings."""
+    cmd = rules.get('fail_first')
+    tests = [f['filename'] for f in files if TESTS.search(f['filename']) and f.get('status') != 'removed']
+    code = [f['filename'] for f in files if not TESTS.search(f['filename'])
+            and re.search(r'\.(py|[cm]?[jt]sx?|mjs|go|rs|swift|kt|rb)$|(^|/)client/[\w-]+$', f['filename'])]
+    runnable = [x for x in tests if TEST_FILE.search(x)]
+    if not (cmd and runnable and code):
+        return ''
+    n = pr['url'].rsplit('/', 1)[-1]
+    with tempfile.TemporaryDirectory(prefix='fail-first-') as tmp:
+        repo = os.path.join(tmp, 'repo')
+        def git(*args):
+            r = subprocess.run(['git', '-C', repo, *args], env=env, capture_output=True, text=True, timeout=300,
+                               check=False)
+            if r.returncode:
+                raise RuntimeError(f"git {args[0]}: {(r.stderr or r.stdout).strip()[:160]}")
+            return r.stdout.strip()
+        r = subprocess.run([GH, 'repo', 'clone', rules['repo'], repo, '--', '--quiet', '--no-tags'], env=env,
+                           capture_output=True, text=True, timeout=300, check=False)
+        if r.returncode:
+            raise RuntimeError(f"clone: {(r.stderr or r.stdout).strip()[:160]}")
+        git('fetch', '--quiet', 'origin', f'pull/{n}/head')
+        if git('rev-parse', 'FETCH_HEAD') != pr['headRefOid']:
+            raise RuntimeError('its head moved while the tests were set up')  # the next pass looks again
+        git('checkout', '--quiet', git('merge-base', 'FETCH_HEAD', f"origin/{rules.get('base', 'main')}"))
+        git('checkout', '--quiet', 'FETCH_HEAD', '--', *tests)
+        argv = [x for part in cmd for x in (runnable if part == '{tests}' else [part])]
+        clean = {k: v for k, v in os.environ.items() if k in ('PATH', 'LANG', 'LC_ALL')}
+        clean['HOME'] = tmp
+        try:
+            ran = subprocess.run(argv, cwd=repo, env=clean, capture_output=True, text=True,
+                                 timeout=rules.get('fail_first_timeout', FAIL_FIRST_MAX), check=False)
+            why = 'its new tests pass on the old code too: they may not test the change' if ran.returncode == 0 else ''
+        except subprocess.TimeoutExpired:
+            why = 'its tests ran too long on the old code'
+        except OSError as e:
+            why = f'its tests could not run on the old code ({str(e)[:80]})'
+    return why
+
+
+def before_review(pr, rules, env):
+    """(task, why it is held) before the paid review: its tests must fail on the old code, and a doing task must
+    name it (it is never reviewed against the PR's own, agent-written body)."""
+    weak = fail_first_problem(pr, rules, pr_files(pr, rules, env), env)
+    if weak:
+        return {}, weak
+    task = task_of(pr['url']) or {}
+    return task, ('' if task else 'no doing task names it')
+
+
 def automerge_one(pr, rules, env, tried):
     """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
     exactly the head that was checked and reviewed."""
@@ -2660,10 +2724,10 @@ def automerge_one(pr, rules, env, tried):
         return False
     if check_count(pr, env) < rules.get('min_checks', 1):
         return False  # none yet (just pushed) or none at all: never read as green
-    task = task_of(pr['url'])
-    if not task:  # never reviewed against the PR's own (agent-written) body
+    task, why = before_review(pr, rules, env)
+    if why:
         tried[pr['url']] = pr['headRefOid']
-        print(f"task-agent: auto-merge {pr['url']} held: no doing task names it", file=sys.stderr)
+        print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
         return False
     policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
     ok, why = agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
@@ -2765,17 +2829,34 @@ def merge_hold(pr, rules, env):
             or commits_problem(pr_commits(pr, rules, env)))
 
 
+def ready_head(url):
+    """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task."""
+    try:
+        task = task_of(url) or {}
+    except (KeyError, RuntimeError, OSError, ValueError):  # the hub's blip: no hand-off read, the run's record stands
+        return None
+    for c in reversed(task.get('comments') or []):
+        if not str(c.get('author') or '').startswith('Claude Code'):
+            continue
+        m = READY.search(c.get('text') or '')
+        if m and m.group(1) == url:
+            return m.group(2)
+    return None
+
+
 def head_problem(pr, rules, env):
-    """'' when the PR's head is the one an unattended run left (label_prs), or that head plus only GitHub's own
-    update-branch merges (made by `up_to_date`); a push by anyone else since holds it."""
+    """'' when the PR's head is the one an unattended run left (label_prs) or a session handed over (`tasks ready`),
+    or that head plus only GitHub's own update-branch merges (made by `up_to_date`); a push by anyone else since
+    holds it. A session's hand-off, when there is one, counts over the run's record."""
     try:
         with open(os.path.join(CONTROL, LABELLED)) as f:
             left = json.load(f).get(pr['url'])
     except (OSError, ValueError):
         left = None
     left = left.get('head') if isinstance(left, dict) else left
+    left = ready_head(pr['url']) or left
     if not left:
-        return 'no head recorded by an unattended run'
+        return 'no head recorded by an unattended run or `tasks ready`'
     if left == pr['headRefOid']:
         return ''
     cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{left}...{pr['headRefOid']}"], env) or {}

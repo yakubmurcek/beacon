@@ -3103,6 +3103,10 @@ def task_parsers(sub):
     nt.add_argument('id', type=int)
     nt.add_argument('text')
     nt.set_defaults(run=cmd_note)
+    rd = sub.add_parser('ready', help='your PR is checked and reviewed: Beacon\'s merge gate may merge it')
+    rd.add_argument('id', type=int)
+    rd.add_argument('url', help='the PR, https://github.com/<owner>/<repo>/pull/<n>')
+    rd.set_defaults(run=cmd_ready)
     lk = sub.add_parser('link')
     lk.add_argument('id', type=int)
     lk.add_argument('session', nargs='?')
@@ -3351,6 +3355,37 @@ def his_step_left(t):
         return None
     return (f"⚠️ #{t['id']} still waits on his step {at} (👤 {plan[at - 1]['label']}). If he answered or did it, "
             f"move on: `tasks step {t['id']} {at + 1}`; else Decisions keeps asking him.")
+
+
+READY_PR = re.compile(r'^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$')
+
+
+def cmd_ready(a):
+    """Hand a finished PR to Beacon's merge gate (`task-agent sync-prs`): the label it looks for and a note naming the
+    exact head this session checked. Sessions never merge their own PRs (his call 2026-12-12): the gate merges when
+    every check is green on that head, nothing denied is touched and a fresh reviewer passes it; a later push needs
+    `tasks ready` again. Repos without an automerge.json on GitHub, or without CI, stay his."""
+    m = READY_PR.match(a.url.strip())
+    if not m:
+        sys.exit('tasks ready: give the PR as https://github.com/<owner>/<repo>/pull/<n>')
+    slug, n = m.groups()
+    r = subprocess.run(['gh', 'pr', 'view', a.url, '--json', 'state,isDraft,headRefOid'], capture_output=True,
+                       text=True, timeout=60, check=False)
+    try:
+        pr = json.loads(r.stdout) if r.returncode == 0 else None
+    except ValueError:
+        pr = None
+    if not pr:
+        sys.exit(f"tasks ready: can't read {a.url}: {(r.stderr or r.stdout).strip()[:200]}")
+    if pr.get('state') != 'OPEN' or pr.get('isDraft'):
+        sys.exit(f'tasks ready: {a.url} is not an open, ready PR')
+    lab = subprocess.run(['gh', 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f', 'labels[]=agent-run'],
+                         capture_output=True, text=True, timeout=60, check=False)
+    if lab.returncode:
+        sys.exit(f"tasks ready: can't label {a.url}: {(lab.stderr or lab.stdout).strip()[:200]}")
+    call(f'/api/tasks/{a.id}/comments', {'text': f"🟢 Ready for the merge gate: {a.url} at {pr['headRefOid']}",
+                                         'author': author()})
+    print(f"#{a.id}: {a.url} handed to the merge gate at {pr['headRefOid'][:12]}")
 
 
 def cmd_link(a):

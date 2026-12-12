@@ -107,6 +107,7 @@ CASES = [
     ('handoff running', ['handoff', '7', 'later'], {'/api/tasks/7': {**TASK, 'status': 'doing'}}),
     ('handoff closed', ['handoff', '7', 'later'], {'/api/tasks/7': {**TASK, 'status': 'done'}}),
     ('note', ['note', '7', 'progress'], {}),
+    ('ready bad link', ['ready', '7', 'https://github.com/o/app/issues/4'], {}),
     ('link', ['link', '7', 'abc'], {}),
     ('link full id', ['link', '7', 'Codex:xyz'], {}),
     ('ask', ['ask', 'Which name?', '-o', 'Beacon :: short', '-o', 'Hub', '-c', '- 💰 free', '--task', '7',

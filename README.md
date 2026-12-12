@@ -608,7 +608,7 @@ Loose ends, every run, quietly (a task note, no Telegram):
 - **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
   runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
   `task-agent --id N` keep working. A file (`~/.local/state/task-agent/paused`), so it survives
-  reboots and deploys. Paused since 2026-11-01, his call: no autonomous agents for now.
+  reboots and deploys. Not paused today (it was 2026-11-01 to early December, his call).
 - **Scoped mode** (`TASK_AGENT_ONLY=project:tag`, set in the since 2026-11-21, task
   1744): only `claude` tasks of that project with that tag are worked (today `clean-the-snow:discord`,
   the bugs the Discord watcher files); no routing, no page answers, no PR check, and the pause above
@@ -651,14 +651,21 @@ Loose ends, every run, quietly (a task note, no Telegram):
   label, which the task agent sets after a run on the PRs that run's own session named in its notes (its task's repo,
   opened after the claim or labelled by an earlier run, still open) and records the head it left (`agent-labelled.json`
   in the shared control folder): the agents push as his login, so a PR a session left open for his look has none,
-  and a later push by anyone but GitHub's own update-branch merge holds it. Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
+  and a later push by anyone but GitHub's own update-branch merge holds it. A session hands its own finished PR over
+  with `tasks ready <task> <pr>` (his call 2026-12-12: sessions never merge their own PRs, the gate does): it sets the
+  label and notes the exact head it checked on the task; the newest such note from a session counts as the head, a
+  later push needs `tasks ready` again. Where the rules name a `fail_first` command, a PR that changes code and tests
+  merges only if its tests fail on the old code: a fresh clone at the PR's base with only its test files laid over it
+  runs the command (`{tests}` = the changed test files, no keys in its environment), and a pass holds the PR (a test
+  that can't fail proves nothing). Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
   breaking `!` and no `BREAKING CHANGE` in the title, body or a commit; no commit carries `Quality-exception:`; no file
   (old or new name, any case) matches `deny_paths` or comes without a readable diff (binary, too big); no new module is
   named like a standard library one (it would replace it for the scripts next to it); no added line outside tests
   matches `deny_patch` (schema, data deletes, keys) and no removed one `deny_removed` (a key check taken out); no test is weakened (fewer lines, deleted, renamed
   away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
-  the merge machinery, the database shape and deletes are not passed); no doing task names it = held. Merged with
+  the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
+  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. Merged with
   `--match-head-commit`, the repo's `rollback` comment first. Weekdays in `hours` only, at most `per_day`; a later
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs

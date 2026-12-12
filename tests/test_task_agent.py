@@ -2701,6 +2701,87 @@ class AutoMergeTest(unittest.TestCase):
         cmp = {'status': 'diverged', 'commits': [update]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
 
+    def test_a_sessions_handoff_names_the_head_the_gate_may_merge(self):
+        fresh = self.fresh_agent('task_agent_ready')
+        url = 'https://github.com/o/app/pull/1'
+        notes = []
+        fresh.task_of = lambda u: {'comments': notes}
+        a, b = 'a' * 40, 'b' * 40
+        pr = self.pr(1, 'fix: a', headRefOid=a)
+        self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
+        notes.append({'author': 'Claude Code abcdef12', 'text': f'🟢 Ready for the merge gate: {url} at {a}'})
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        notes.append({'author': 'the owner', 'text': f'Ready for the merge gate: {url} at {b}'})  # only a session hands over
+        notes.append({'author': 'Claude Code 99999999', 'text': f'Ready for the merge gate: {url}2 at {b}'})  # /pull/12
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        notes.append({'author': 'Claude Code abcdef12', 'text': f'🟢 Ready for the merge gate: {url} at {b}'})
+        fresh.gh_json = lambda args, env: {'status': 'ahead', 'commits': [{'parents': [{'sha': b}],
+                                                                            'committer': {'login': 'bot'}}]}
+        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))  # the newest hand-off is a later head
+        self.assertEqual(fresh.head_problem(dict(pr, headRefOid=b), self.RULES, {}), '')
+        def down(u):
+            raise KeyError('tasks')
+        fresh.task_of = down  # the hub's blip: the run's record still counts, nothing else does
+        self.assertIn('no head', fresh.head_problem(pr, self.RULES, {}))
+        with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
+            json.dump({url: {'head': a, 'task': 7}}, f)
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+
+    def fail_first_repo(self, test_body):
+        """A tiny repo: main has a bug in add(), PR 1 fixes it and adds tests/test_add.py with `test_body`."""
+        import subprocess
+        import tempfile
+        src = tempfile.mkdtemp(dir=self.dir.name)
+        def git(*args):
+            subprocess.run(['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t', *args], check=True,
+                           capture_output=True)
+        os.makedirs(os.path.join(src, 'tests'))
+        git('init', '-q', '-b', 'main')
+        with open(os.path.join(src, 'lib.py'), 'w') as f:
+            f.write('def add(a, b):\n    return a - b\n')
+        with open(os.path.join(src, 'tests', '__init__.py'), 'w'):
+            pass
+        git('add', '.')
+        git('commit', '-qm', 'base')
+        with open(os.path.join(src, 'lib.py'), 'w') as f:
+            f.write('def add(a, b):\n    return a + b\n')
+        with open(os.path.join(src, 'tests', 'test_add.py'), 'w') as f:
+            f.write('import unittest\n\nimport lib\n\n\nclass T(unittest.TestCase):\n'
+                    f'    def test_add(self):\n        {test_body}\n')
+        git('add', '.')
+        git('commit', '-qm', 'fix')
+        head = subprocess.run(['git', '-C', src, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        git('update-ref', 'refs/pull/1/head', head)
+        git('reset', '-q', '--hard', 'HEAD~1')
+        return src, head
+
+    def fail_first(self, test_body, rules=None, files=None):
+        fresh = self.fresh_agent('task_agent_fail_first')
+        src, head = self.fail_first_repo(test_body)
+        real = fresh.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:3] == [fresh.GH, 'repo', 'clone']:  # GitHub stands in as the local repo
+                return real(['git', 'clone', '-q', src, cmd[4]], *a, **k)
+            return real(cmd, *a, **k)
+        self.addCleanup(setattr, fresh.subprocess, 'run', real)
+        fresh.subprocess.run = run
+        rules = dict(self.RULES, fail_first=['python3', '-m', 'unittest', '{tests}']) if rules is None else rules
+        files = files or [self.file('lib.py'), self.file('tests/test_add.py', status='added')]
+        return fresh.fail_first_problem(self.pr(1, 'fix: add', headRefOid=head), rules, files, dict(os.environ))
+
+    def test_new_tests_must_fail_on_the_old_code(self):
+        self.assertEqual(self.fail_first('self.assertEqual(lib.add(1, 2), 3)'), '')  # it catches the bug: fine
+        self.assertIn('pass on the old code', self.fail_first('self.assertTrue(callable(lib.add))'))  # proves nothing
+        self.assertEqual(self.fail_first('self.assertTrue(True)', rules=self.RULES), '')  # a repo without the command
+        self.assertEqual(self.fail_first('self.assertTrue(True)', files=[self.file('tests/test_add.py')]), '')  # tests only
+
+    def test_tests_that_pass_on_the_old_code_hold_the_pr(self):
+        self.agent.fail_first_problem = lambda pr, rules, files, env: 'its new tests pass on the old code too'
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), ([], []))
+
     def test_a_rework_run_on_an_earlier_runs_pr_records_its_new_head(self):
         url = 'https://github.com/o/app/pull/1'
         path = os.path.join(self.dir.name, self.agent.LABELLED)
