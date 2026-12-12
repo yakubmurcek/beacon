@@ -643,7 +643,6 @@ for (const view of VIEWS) {
         for (const b of bad) problems.push(`${label}: the feedback picture, scrolled 500px: ${b}`);
       }
     }
-    }
     for (const e of errors) problems.push(`(${view.name}, ${mode.theme}, ${mode.lang}): page error: ${e}`);
     // the shared header: the same boxes on every page
     const [refPath, ref] = seen[0];
