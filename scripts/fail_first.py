@@ -25,7 +25,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_FILE = re.compile(r'^tests/test_[^/]*\.py$')
-CODE = re.compile(r'^(hub|client|collector|scripts)/|\.py$')
+CODE = re.compile(r'(?:^(?:hub|client|collector|scripts)/)|(?:\.py$)')  # a file under those folders, or any .py
 RAN = re.compile(r'^Ran (\d+) tests? in ', re.M)
 TIMEOUT = 600
 
