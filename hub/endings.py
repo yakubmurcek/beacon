@@ -298,7 +298,7 @@ class Endings:
     def source_of(e):
         """A re-stop of the same reply is the same card: an answered one never comes back."""
         words = '\x1f'.join(str(e.get(k) or '') for k in ('state', 'line', 'next', 'reply'))
-        return f"{CARD}{e['id']}:{CARD_RULE}{hashlib.sha1(words.encode()).hexdigest()[:12]}"
+        return f"{CARD}{e['id']}:{CARD_RULE}{hashlib.sha1(words.encode(), usedforsecurity=False).hexdigest()[:12]}"
 
     def asks(self, e):
         """Does the reply ask him anything: a question mark anywhere in it (links aside), or buttons of its own."""
