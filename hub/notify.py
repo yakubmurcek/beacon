@@ -35,6 +35,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
@@ -73,12 +74,15 @@ SELF_KEYS = ('drift:',)  # outdated checkouts and tool copies, stopped collector
 SELF_UNITS = ('beacon-',)  # Beacon's own scheduled checks (beacon-layout, beacon-ui-review, beacon-quality-nightly) failing:
                            # a unit's OnFailure alarm (failed-<unit>) or the hub's job watch (job:<box>:<kind>:<unit>)
 SELF_WORDS = ('not in the vault yet',)  # the keys sweep: an agent moves them into the vault
+# Never quieted for repeating: only his hands fix these, and the day a sign-in runs out is the day it matters most.
+HANDS_PREFIXES = ('claude-login:', 'fab-signin')
+HANDS_WORDS = ('need you', 'signed out', 'signs out', 'sign in', 'log in')
 REPEAT_SQL = {  # the alarm's earlier notices, by its key or else its topic (never a resolved one)
     'key': "SELECT created_at FROM notices WHERE key = ? AND created_at > ? AND level != 'inbox' "
            "AND title NOT LIKE '🟢%' AND title NOT LIKE '✅%'",
     'topic': "SELECT created_at FROM notices WHERE topic = ? AND created_at > ? AND level != 'inbox' "
              "AND title NOT LIKE '🟢%' AND title NOT LIKE '✅%'"}
-REPEAT_DAYS = 3  # an alarm seen on this many days with no 🟢 in between: one task, and quiet (an offline box once buzzed 7 days running)
+REPEAT_DAYS = 3  # seen on this many days with no 🟢 in between: one task, and quiet (an offline box buzzed 7 days)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notices (
@@ -182,7 +186,8 @@ class Notify:
                 con.execute('UPDATE notices SET repeats = repeats + 1 WHERE id = ?', (same['id'],))
                 return dict(self.get(same['id'], con), repeat=True)
             why = '' if resolved else 'self' if level == 'agent' or self_tooling(key, title) else \
-                'repeat' if level != 'inbox' and self.repeating(con, key, row['topic'], now) else ''
+                'repeat' if level != 'inbox' and not his_hands(key, title) and \
+                self.repeating(con, key, row['topic'], now) else ''
             if why:  # not his: an agent's fix task, never the inbox or the phone
                 row['level'] = row['state'] = level = 'agent'
             if level == 'urgent' and agent_fixes(key, title):
@@ -414,6 +419,12 @@ def self_tooling(key, title):
     return key.startswith(SELF_KEYS) or unit.startswith(SELF_UNITS) or any(w in title.lower() for w in SELF_WORDS)
 
 
+def his_hands(key, title):
+    """An alarm only he can clear (a login, keys to enter): it keeps reaching him however often it comes back."""
+    t = title.lower()
+    return key.endswith(HANDS_KEYS) or key.startswith(HANDS_PREFIXES) or any(w in t for w in HANDS_WORDS)
+
+
 def settling(x, now):
     """A keyed 🔴 failure younger than SETTLE: its 🟢 may still come and withdraw it."""
     return bool(x['key']) and x['title'].startswith('🔴') and now - x['created_at'] < SETTLE
@@ -478,7 +489,10 @@ def task_filer(tasks, project='beacon'):
                                                  key=n.get('key') or '-', link=n.get('link') or '-')}
         else:
             fields = {'title': "Beacon's own checks pass and stop nagging", 'source': SELF_SOURCE, 'body': SELF_BODY}
-        t = tasks.create(dict(fields, project=project, tags=[AGENT_TAG], priority=3), 'agent')
+        try:
+            t = tasks.create(dict(fields, project=project, tags=[AGENT_TAG], priority=3), 'agent')
+        except sqlite3.IntegrityError:  # another hand-over made it a moment ago: its source now finds that one
+            t = tasks.create(dict(fields, project=project, tags=[AGENT_TAG], priority=3), 'agent')
         if t['status'] in ('done', 'dropped'):
             t = tasks.update(t['id'], {'status': 'todo'})
         mark = f'[{alarm}]'

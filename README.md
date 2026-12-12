@@ -1028,7 +1028,8 @@ One way anything reaches the owner's phone. Senders post a notice; the hub decid
   Beacon's own tooling (keys `drift:` except `drift:<hub>:sources`, units named `beacon-*` failing as `failed-<unit>` or
   `job:<box>:<kind>:<unit>`, "keys not in the vault yet") goes to one task, "Beacon's own checks pass and stop nagging"
   (source `notify:self`, tag `claude`, reopened by the next such notice); an alarm seen on 3 days of the last week with
-  no 🟢 in between goes quiet and becomes a task of its own (source `notify:repeat:<key or topic>`). Each alarm adds at
+  no 🟢 in between goes quiet and becomes a task of its own (source `notify:repeat:<key or topic>`), except an alarm
+  only his hands clear (a sign-in running out, keys he must enter: `his_hands`), which keeps reaching him. Each alarm adds at
   most one note a day to its task. The inbox shows how many went to an agent this week.
 - At most 8 quiet pushes a day (urgent ones never count against it); normal ones never 22:00 to 8:00. The same key within
   its `every`, or the same first five words within 6 h, counts as a repeat of the first notice.
@@ -1036,7 +1037,8 @@ One way anything reaches the owner's phone. Senders post a notice; the hub decid
 Every notice but an agent's lands in the inbox page (read/unread, filters, the week's notices vs pushes against the cap).
 
 Page opens (task 2436): the hub counts each page load (the page's HTML, 200 or 304) per page and local day, never an API
-call, a script, a prefetch or a headless browser. The counts decide what goes on top, never which page is removed.
+call, a HEAD, a script, a prefetch or a headless browser, under the page's own path (`/`, `/tasks` and
+`/tasks.html` are one page). The counts decide what goes on top, never which page is removed.
 
 | API | |
 |---|---|

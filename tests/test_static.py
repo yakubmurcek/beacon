@@ -111,8 +111,12 @@ class PageOpensTest(LiveHub, unittest.TestCase):
                             ('/app.css', phone), ('/config.js', phone), ('/api/notify', phone),
                             ('/decisions', 'Mozilla/5.0 HeadlessChrome/131.0'), ('/inbox', ''), ('/nothing-here', phone)]:
             self.get(path, agent)
+        con = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)
+        con.request('HEAD', '/inbox', headers={'User-Agent': phone})
+        con.getresponse().read()
+        con.close()
         got = self.server.Handler.pageopens.view()
-        self.assertEqual({p['page']: p['opens'] for p in got['pages']}, {'/decisions': 2, '/inbox': 1, '/': 1})
+        self.assertEqual({p['page']: p['opens'] for p in got['pages']}, {'/decisions': 2, '/inbox': 1, '/usage': 1})
         self.assertEqual(got['total'], 4)
         con = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)
         con.request('GET', '/api/page-opens?days=7')

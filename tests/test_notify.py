@@ -236,6 +236,17 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(filed, ['repeat'])
         self.assertEqual(len(self.sent), 2)  # days one and two buzzed; day three is the agent's
 
+    def test_a_login_running_out_keeps_reaching_him_every_day(self):
+        """A sign-in warned on day 1 and 2 expires on day 3: that day it must still reach him, never an agent."""
+        self.n.file_task = lambda *a: self.fail('handed to an agent')
+        for day, title in [(20, 'signs out Fri'), (21, 'signs out Fri'), (22, 'is signed out'), (23, 'is signed out')]:
+            x = self.n.post({'title': f'🔑 Claude on devbox {title}', 'key': 'claude-login:devbox', 'every': 86400},
+                            now=at(day, 9))
+            self.assertNotEqual(x['state'], 'agent', day)
+        for day in (20, 21, 22):
+            x = self.n.post({'title': '🔑 Keys on devbox need you: enter the vault password'}, now=at(day, 10))
+            self.assertNotEqual(x['state'], 'agent', day)
+
     def test_a_fix_in_between_resets_the_three_days(self):
         self.n.file_task = lambda *a: self.fail('handed to an agent')
         self.n.post({'title': '🔴 pi offline', 'key': 'machine:pi'}, now=at(20, 9))

@@ -172,6 +172,7 @@ CLI_FILES = {
     '/cli/config.json': settings_path,  # this deployment's names; no secrets live in it
 }
 # Old and short addresses: where each now lives.
+PAGE_OF = {f: p for p, f in reversed(PAGE_FILES.items())}  # a page file's own path (its first name), for page opens
 MOVED = {'/questions': ('/decisions', 301), '/outcomes': ('/team', 302),  # the results sit on top of Team
          '/system': ('/usage', 302), '/home': ('/power', 302),
          # an iPhone mic needs https: straight to the secure name
@@ -1047,15 +1048,16 @@ class Handler(BaseHTTPRequestHandler):
         if not full.startswith(os.path.realpath(WEB) + os.sep) or not os.path.isfile(full):
             self.send_error(404)
             return
-        self.count_open(page, full)
+        self.count_open(rel)
         return self.send_web_file(full, rel, query)
 
-    def count_open(self, page, full):
-        """A page he loaded (task 2436): counted per page and day, never a prefetch, a script or a picture."""
+    def count_open(self, rel):
+        """A page he loaded (task 2436): counted per page file and day (so /, /tasks and /tasks.html are one page),
+        never a HEAD, a prefetch, a script or a picture."""
         opens = getattr(self, 'pageopens', None)
-        if opens and full.endswith('.html') and 'prefetch' not in (self.headers.get('Sec-Purpose') or
-                                                                     self.headers.get('Purpose') or ''):
-            opens.count(page, self.headers.get('User-Agent') or '')
+        if opens and rel.endswith('.html') and not self.head and 'prefetch' not in (
+                self.headers.get('Sec-Purpose') or self.headers.get('Purpose') or ''):
+            opens.count(PAGE_OF.get(rel) or '/' + rel.removesuffix('.html'), self.headers.get('User-Agent') or '')
 
     def send_web_file(self, full, rel, query):
         """A file under web/, with its ETag. A page is revalidated on every load (edits go live at once) and names
