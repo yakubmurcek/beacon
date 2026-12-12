@@ -609,7 +609,7 @@ async function viewTask(id) {
   }
   // Opened straight from a link: the header's state (a question waiting on him, a live run, whether the agent is
   // picking anything up) comes with the list.
-  if (!state.loaded && listLoad) await listLoad.catch(() => {});
+  if (!state.loaded && listLoad !== null) await listLoad.catch(() => {});
   const field = (name, input) => h('label', { class: 'field' }, h('span', {}, name), input);
   const status = h('div', { class: 'seg' }, ['todo', 'doing', 'done', 'dropped'].map((s) =>
     h('button', { class: t.status === s ? 'on' : '', onclick: async () => { await save(t.id, { status: s }); route(); } }, s)));
@@ -709,12 +709,24 @@ const GLANCE = {
 };
 /** The first sentence of the body's Goal section, else of its first paragraph. @param {string} body */
 function whyLine(body) {
-  const text = String(body || '');
-  const goal = text.match(/^##\s*Goal\s*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/m);
-  const para = (goal ? goal[1] : text.split(/^##\s/m)[0].replace(/^#.*$/gm, '')).trim().split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
-  // a sentence ends before a capital, not inside "e.g. 2026"
-  const first = para.match(/^.+?[.!?](?=\s+\p{Lu}|$)/u);
-  return clip((first ? first[0] : para).replace(/^[-*]\s+/, ''), 220);
+  const lines = String(body || '').split('\n');
+  // line scans, not one regex: a lazy section match backtracks on long bodies
+  const heading = (line) => line.startsWith('##') && /^##\s/.test(line);
+  const start = lines.findIndex((line) => /^##\s*Goal\s*$/.test(line));
+  const section = start >= 0 ? lines.slice(start + 1) : lines.filter((line) => !line.startsWith('#') || heading(line));
+  const end = section.findIndex(heading);
+  const block = (end >= 0 ? section.slice(0, end) : section).join('\n').trim();
+  const para = block.split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
+  return clip(firstSentence(para).replace(/^[-*]\s+/, ''), 220);
+}
+/** Up to the first . ! or ? that ends the text or comes before a space and a capital (not "e.g. 2026"). @param {string} text */
+function firstSentence(text) {
+  for (let i = 0; i < text.length; i++) {
+    if ('.!?'.includes(text[i]) && (i === text.length - 1 || (text[i + 1] === ' ' && /\p{Lu}/u.test(text[i + 2] || '')))) {
+      return text.slice(0, i + 1);
+    }
+  }
+  return text;
 }
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : text);
 /** @param {any} t the task as /api/tasks/ID returns it */
