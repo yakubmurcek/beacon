@@ -270,6 +270,17 @@ class Schedule(unittest.TestCase):
             self.assertFalse((self.home / 'Library' / 'LaunchAgents' / f'{bf.LABEL}.plist').exists())   # cleanup went on
             self.assertFalse((self.home / 'bf').exists())   # the token is gone even so
 
+    def test_a_hung_user_systemd_falls_back_to_crontab(self):
+        def run(cmd, **kw):
+            self.assertIn('timeout', kw)
+            if cmd[:2] == ['systemctl', '--user']:
+                raise subprocess.TimeoutExpired(cmd, kw['timeout'])
+            return subprocess.CompletedProcess(cmd, 0, '', '')
+        with mock.patch.object(bf.subprocess, 'run', side_effect=run) as r, mock.patch.object(bf.sys, 'platform', 'linux'), \
+                mock.patch.object(bf.os, 'name', 'posix'), mock.patch.object(bf.shutil, 'which', return_value='/bin/systemctl'):
+            self.assertEqual(bf.schedule(), 'crontab line (every minute)')
+        self.assertEqual(r.call_args_list[-1].args[0], ['crontab', '-'])
+
 class Imports(unittest.TestCase):
     def test_repo_modules_never_shadow_the_standard_library(self):
         # the reporter puts hub/ and collector/ first on sys.path on a friend's machine

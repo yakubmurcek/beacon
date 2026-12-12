@@ -6,6 +6,7 @@ import os
 import pathlib
 import shutil
 import signal
+import subprocess
 import tempfile
 import time
 import unittest
@@ -95,7 +96,7 @@ class HungHelperTest(unittest.TestCase):
         self.d.tell('⚠️ something')
         self.assertLess(time.time() - t, 5)
 
-    def test_a_hung_systemctl_does_not_stop_the_tick(self):
+    def test_a_hung_systemctl_starts_no_run(self):
         q = {'id': 1, 'answer': 'Go', 'question': 'Go?', 'kind': 'decision', 'answered_at': time.time() - 3600}
         d = self.d
         with mock.patch.object(d.cli, 'call', return_value={'questions': [q]}), \
@@ -105,9 +106,46 @@ class HungHelperTest(unittest.TestCase):
                 mock.patch.object(d, 'reap'), mock.patch.object(d, 'watchdog'), \
                 mock.patch.object(d, 'start_run', return_value='answer-run-1') as start:
             t = time.time()
-            self.assertEqual(d.tick(), 0)
+            with self.assertRaises(d.SystemctlHung) as e:
+                d.tick()
         self.assertLess(time.time() - t, 10)
-        start.assert_called_once_with(q)  # the scope and the running list read as empty, the answer still started
+        self.assertIn('no answer in 0.5s', str(e.exception))
+        start.assert_not_called()  # unknown is not none: no second run in a session that may be busy
+
+    def test_a_hung_running_list_starts_no_run(self):
+        q = {'id': 1, 'answer': 'Go', 'question': 'Go?', 'kind': 'decision', 'answered_at': time.time() - 3600}
+        d = self.d
+        with mock.patch.object(d.cli, 'call', return_value={'questions': [q]}), \
+                mock.patch.object(d.cli, 'other_work', return_value=False), \
+                mock.patch.object(d.cli, 'went_on', return_value=False), \
+                mock.patch.object(d, 'asker_takes', return_value=False), \
+                mock.patch.object(d, 'task_agent_scope', return_value=[]), \
+                mock.patch.object(d, 'reap'), mock.patch.object(d, 'watchdog'), \
+                mock.patch.object(d, 'start_run', return_value='answer-run-1') as start:
+            with self.assertRaises(d.SystemctlHung):
+                d.tick()
+        start.assert_not_called()
+
+    def test_a_hung_task_agent_reply_is_told(self):
+        d = self.d
+        task = {'id': 7, 'tags': [], 'status': 'doing', 'project': 'p'}
+        q = {'id': 2, 'answer': 'Yes', 'question': 'Ok?', 'kind': 'decision', 'answered_at': time.time() - 3600,
+             'task_id': 7}
+        told = []
+        hung = subprocess.TimeoutExpired(['task-agent', 'reply'], 600)
+        def call(path, *_a, **_k):
+            return task if path.startswith('/api/tasks/') else {'questions': [q]}
+        with mock.patch.object(d.cli, 'call', side_effect=call), \
+                mock.patch.object(d, 'asker_takes', return_value=False), \
+                mock.patch.object(d.cli, 'other_work', return_value=False), \
+                mock.patch.object(d, 'task_agent_scope', return_value=[d.EVERY]), \
+                mock.patch.object(d, 'agents', return_value=True), \
+                mock.patch.object(d, 'claim', return_value=True), \
+                mock.patch.object(d, 'reap'), mock.patch.object(d, 'watchdog'), \
+                mock.patch.object(d, 'tell', side_effect=told.append), \
+                mock.patch.object(d.subprocess, 'run', side_effect=hung):
+            d.tick()
+        self.assertTrue(any('no answer in 600s' in t for t in told), told)
 
 
 if __name__ == '__main__':

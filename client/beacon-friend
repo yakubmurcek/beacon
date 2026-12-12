@@ -414,6 +414,14 @@ def unwrap_statusline(config: JSON) -> None:
 
 # ---- the every-minute schedule ----------------------------------------------------------------
 
+def best_effort(cmd: list[str]) -> bool:
+    """True when cmd ran and said yes; a failed or hung one (no user systemd, nothing to unload) is a plain no."""
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=HELPER_TIMEOUT).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def schedule() -> str:
     from xml.sax.saxutils import escape
     me, py = os.path.realpath(__file__), sys.executable
@@ -430,7 +438,7 @@ def schedule() -> str:
   <key>StandardErrorPath</key><string>{escape(str(HOME / 'error.log'))}</string>
 </dict></plist>
 ''')
-        subprocess.run(['launchctl', 'unload', str(plist)], capture_output=True, timeout=HELPER_TIMEOUT)
+        best_effort(['launchctl', 'unload', str(plist)])  # nothing loaded yet is the usual case
         subprocess.run(['launchctl', 'load', '-w', str(plist)], check=True, timeout=HELPER_TIMEOUT)
         return f'launchd agent {LABEL} (every minute)'
     if os.name == 'nt':
@@ -448,8 +456,7 @@ def schedule() -> str:
         except (OSError, subprocess.SubprocessError):
             on_battery = False
         return 'Windows scheduled task BeaconFriend (every minute' + (', on battery too)' if on_battery else ')')
-    if shutil.which('systemctl') and subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True,
-                                                    timeout=HELPER_TIMEOUT).returncode == 0:
+    if shutil.which('systemctl') and best_effort(['systemctl', '--user', 'show-environment']):  # else crontab
         unit_dir = Path.home() / '.config' / 'systemd' / 'user'
         unit_dir.mkdir(parents=True, exist_ok=True)
         sd_py, sd_me = py.replace('%', '%%'), me.replace('%', '%%')  # systemd expands %

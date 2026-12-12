@@ -298,14 +298,22 @@ def count_run():
         json.dump(recent_runs() + [time.time()], f)
 
 
+class SystemctlHung(RuntimeError):
+    """systemctl gave no answer in time: what is running is unknown, so this tick starts nothing and fails
+    (the unit's OnFailure alarms); the next tick asks again."""
+
+    def __init__(self, what):
+        super().__init__(f'systemctl {what}: no answer in {SYSTEMCTL_TIMEOUT}s, no run starts this tick')
+
+
 def running():
     """Run units still going (AT_ONCE at most)."""
     try:
         r = subprocess.run(['systemctl', 'list-units', '--plain', '--no-legend', '--state=active,activating', UNIT + '*'],
                            capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT)
-    except subprocess.TimeoutExpired:  # as a failed systemctl: none seen (a run claims its answer, never two)
-        print(f'systemctl list-units: no answer in {SYSTEMCTL_TIMEOUT}s', file=sys.stderr)
-        return []
+    except subprocess.TimeoutExpired:
+        # unknown is not none: an empty list would let a second run start in a busy session or folder
+        raise SystemctlHung('list-units') from None
     return [x.split()[0] for x in r.stdout.splitlines() if x.strip()]
 
 
@@ -340,9 +348,9 @@ def task_agent_scope():
             return []
         env = subprocess.run(['systemctl', 'show', 'task-agent.service', '-p', 'Environment', '--value'],
                              capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT).stdout
-    except subprocess.TimeoutExpired:  # as a failed systemctl: the task agent counts as off this tick
-        print(f'systemctl (task-agent scope): no answer in {SYSTEMCTL_TIMEOUT}s', file=sys.stderr)
-        return []
+    except subprocess.TimeoutExpired:
+        # unknown is not off: an off agent would send its own task's answer to a second, fresh run
+        raise SystemctlHung('task-agent scope') from None
     only = next((w.split('=', 1)[1] for w in env.split() if w.startswith('TASK_AGENT_ONLY=')), '')
     pairs = [tuple((x.strip().split(':', 1) + [''])[:2]) for x in only.split(',') if x.strip()]
     return pairs or [EVERY]
@@ -904,7 +912,10 @@ def tick(dry=False):
                 continue
             if claim(q):
                 args = [TASK_AGENT, 'reply'] + (['--noted'] if q.get('answered_via') == 'task' else []) + [str(task['id']), q['answer']]
-                r = subprocess.run(args, capture_output=True, text=True, timeout=600)
+                try:
+                    r = subprocess.run(args, capture_output=True, text=True, timeout=600)
+                except subprocess.TimeoutExpired:  # claimed already: told as a failed reply, never lost silently
+                    r = subprocess.CompletedProcess(args, 124, '', 'task-agent reply: no answer in 600s')
                 if q.get('answer_note'):  # not as the owner: that would answer the task's other questions
                     cli.call(f"/api/tasks/{task['id']}/comments", {'text': f"His note: {q['answer_note']}", 'author': 'decisions'})
                 if r.returncode:
