@@ -66,6 +66,7 @@ TELL = os.environ.get('BEACON_AGENTS_TELL', 'telegram-alarm')
 HC = os.environ.get('BEACON_AGENTS_HC') or shutil.which('hc') or '/usr/local/bin/hc'
 SPACE = 'beacon-agents'  # the Herdr app space every agent's tab sits in (labels herdr.space / herdr.tab)
 KEYS = {'Enter': 'enter', 'Down': 'down'}
+SYSTEMCTL_TIMEOUT = 30  # systemctl / systemd-run answer in well under a second
 UNIT = 'beacon-agent-'  # the usage brake never holds these (linux-setup claude-usage-brake HIS)
 MAX_LIVE = int(os.environ.get('BEACON_AGENTS_MAX', 5))  # ~460 MB each (measured) on a 10 GB box
 IDLE_H = float(os.environ.get('BEACON_AGENTS_IDLE_H', 2))
@@ -193,8 +194,12 @@ def mark(sid: str, name: str) -> None:
 
 def unit_running(sid: str) -> bool:
     """Its systemd unit is starting or running (two answers in one minute must not start it twice)."""
-    r = subprocess.run(['systemctl', 'list-units', '--all', '--plain', '--no-legend', f'{UNIT}*-{sid[:8]}.service'],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run(['systemctl', 'list-units', '--all', '--plain', '--no-legend', f'{UNIT}*-{sid[:8]}.service'],
+                           capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT)
+    except subprocess.TimeoutExpired:  # as a failed systemctl: not running (is_live still guards a second copy)
+        print(f'systemctl list-units: no answer in {SYSTEMCTL_TIMEOUT}s', file=sys.stderr)
+        return False
     return any(len(x.split()) > 2 and x.split()[2] in ('active', 'activating') for x in r.stdout.splitlines())
 
 
@@ -226,13 +231,15 @@ def start(task: int | None = None, brief: str | None = None, resume: str | None 
     write(sid, 'settings.json', {'hooks': {'PreToolUse': [{'matcher': 'AskUserQuestion', 'hooks': [
         {'type': 'command', 'command': f'{shlex.quote(sys.executable)} {shlex.quote(me)} hook-ask'}]}]}})
     unit = f'{UNIT}{task or "x"}-{sid[:8]}'
-    subprocess.run(['systemctl', 'reset-failed', unit], capture_output=True)
+    with contextlib.suppress(subprocess.TimeoutExpired):  # best effort, as its failure is
+        subprocess.run(['systemctl', 'reset-failed', unit], capture_output=True, timeout=SYSTEMCTL_TIMEOUT)
     try:
         subprocess.run(['systemd-run', '--no-block', '--collect', '--unit', unit,
                         f'--description=Beacon agent: {name}', '--setenv=HOME=/root',
                         f"--setenv=PATH={os.environ.get('PATH', '/usr/bin:/bin')}",
-                        f'--setenv=BEACON_AGENTS_DIR={STATE}', me, 'run', sid], check=True, capture_output=True, text=True)
-    except (OSError, subprocess.SubprocessError):
+                        f'--setenv=BEACON_AGENTS_DIR={STATE}', me, 'run', sid], check=True, capture_output=True, text=True,
+                       timeout=SYSTEMCTL_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):  # failed or hung (TimeoutExpired)
         mark(sid, 'broken')  # no start is under way: his answer goes the old way at once, not after START_S
         raise
     if task:

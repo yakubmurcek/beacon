@@ -1,8 +1,10 @@
 """beacon-friend: a friend's agents (every agent the collector reads) become a counts-only report for the TV wall."""
+import contextlib
 import datetime
 import http.server
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -248,6 +250,25 @@ class Schedule(unittest.TestCase):
             self.assertNotIn('beacon-friend', self.crontab)
             self.assertIn('MAILTO=x', self.crontab)
 
+
+    def test_a_hung_scheduler_does_not_freeze_install_or_uninstall(self):
+        def hang(cmd, **kw):
+            self.assertIn('timeout', kw)   # every scheduler call has a limit (task 2092)
+            raise subprocess.TimeoutExpired(cmd, kw['timeout'])
+        with mock.patch.object(bf.subprocess, 'run', hang), mock.patch.object(bf.sys, 'platform', 'darwin'), \
+                mock.patch.object(bf, 'SETTINGS', self.home / 'settings.json'), \
+                mock.patch.object(bf, 'BACKUP', self.home / 'settings.json.before-beacon-friend'):
+            config = mock.patch.object(bf, 'CONFIG', self.home / 'bf' / 'config.json')
+            with mock.patch.object(bf, 'send', return_value=0), mock.patch.object(bf, 'wrap_statusline', return_value='x'), \
+                    config, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(bf.install('http://x', 'tok', no_schedule=False), 1)
+            self.assertIn('schedule failed', out.getvalue())
+            with mock.patch.object(bf, 'unwrap_statusline') as unwrap, config, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(bf.uninstall(), 1)
+            unwrap.assert_called_once()
+            self.assertIn('may not be fully removed', out.getvalue())
+            self.assertFalse((self.home / 'Library' / 'LaunchAgents' / f'{bf.LABEL}.plist').exists())   # cleanup went on
+            self.assertFalse((self.home / 'bf').exists())   # the token is gone even so
 
 class Imports(unittest.TestCase):
     def test_repo_modules_never_shadow_the_standard_library(self):
