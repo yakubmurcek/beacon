@@ -662,8 +662,10 @@ Loose ends, every run, quietly (a task note, no Telegram):
   unless at least one changed `tests/test_*.py` fails on where the branch left `origin/main` (only the change's
   `tests/` files laid over it) and passes on the change: a test that can't fail proves nothing. Pure renames don't
   count as changed tests; a follow-up push is judged as the whole change. A change that may not bring one (a pure
-  refactor) says `Fail-first-exception: <why>` in a commit, and the gate then leaves it to a person. Also its `authors`, never a fork; the title's kind is listed (`"types": ["*"]`: any plain-words title) with no
-  breaking `!` and no `BREAKING CHANGE` in the title, body or a commit; no commit carries `Quality-exception:`; no file
+  refactor) says `Fail-first-exception: <why>` in a commit, and the gate then leaves it to a person.
+  Every other rule a PR must meet: it comes from the repo's `authors`, never a fork; the title's kind is listed
+  (`"types": ["*"]`: any plain-words title) with no breaking `!` and no `BREAKING CHANGE` in the title, body or a
+  commit; no commit carries `Quality-exception:`; no file
   (old or new name, any case) matches `deny_paths` or comes without a readable diff (binary, too big); no new module is
   named like a standard library one (it would replace it for the scripts next to it); no added line outside tests
   matches `deny_patch` (schema, data deletes, keys) and no removed one `deny_removed` (a key check taken out); no test is weakened (fewer lines, deleted, renamed
