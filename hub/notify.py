@@ -1,19 +1,21 @@
-"""Notices: the one way anything reaches the owner's phone, and the rules that keep it to a handful a day.
+"""Notices: the one way anything reaches the owner's phone, and the rules that keep the quiet ones to a handful a day.
 
 Every sender (the `notify` / `telegram-alarm` command on each box, the hub's own machine and talk alarms, the
 Outreach move that finished) posts a notice here. The notice always lands in the inbox on http://beacon/inbox;
 whether it also buzzes the phone is decided here, never by the sender:
 
   urgent  his hands are needed now (a box offline, a login dead, keys to enter). Pushed at once with sound, like Apple's
-          time-sensitive level, day or night, but at most URGENT_CAP a day, never twice in URGENT_GAP, and the
-          same trouble (key or topic) buzzes as urgent once a day only.
+          time-sensitive level, day or night, with no daily limit (a cap of 4 held back an offline box and the result
+          he was waiting for, 2026-12-11): never twice in URGENT_GAP (a burst goes as one), the same trouble (key or
+          topic) buzzes as urgent once a day only, and URGENT_GUARD is only a brake for a sender stuck in a loop.
   normal  something finished or worth knowing. Never pushed alone: held, then sent as one quiet digest at most
           every DIGEST_GAP, only in waking hours, after a burst has had BATCH seconds to gather.
           A failure an agent can fix itself (an outdated copy, a stale collector, a job that keeps failing, red
           CI, a full disk: AGENT_FIXES) is never urgent, whatever its sender said: it goes as normal.
   inbox   kept for the record only (a self-fixed failure, a 🟢 "fixed" line). Never pushed.
 
-On top of that: one push budget a day (DAY_CAP) for both levels; a repeat of the same key within its `every`, or of
+On top of that: one budget a day (DAY_CAP) for the quiet pushes (digests and what his own tap started), urgent ones
+never count against it nor wait for it; a repeat of the same key within its `every`, or of
 the same words within REPEAT, only counts on the first notice; a 🟢 resolved notice withdraws the unpushed ones
 with its key, and a keyed 🔴 failure waits SETTLE before a digest may carry it, so one that fixes itself
 never reaches the phone. Whatever a cap holds back waits in the inbox and rides the next digest.
@@ -40,8 +42,8 @@ from settings import TIMEZONE
 log = logging.getLogger('beacon.notify')
 
 LEVELS = ('urgent', 'normal', 'inbox')
-DAY_CAP = 8            # pushes a day, both levels together: "not a notification every 5 minutes"
-URGENT_CAP = 4         # of those, urgent ones
+DAY_CAP = 8            # quiet pushes a day (digests, his own taps): "not a notification every 5 minutes"
+URGENT_GUARD = 20      # urgent pushes a day: no limit he should ever meet, only a brake for a looping sender
 URGENT_GAP = 15 * 60   # two urgent pushes at least this far apart (a burst waits and goes as one)
 DIGEST_GAP = 3 * 3600  # normal notices reach the phone at most this often
 BATCH = 10 * 60        # a digest waits this long after the first held notice, so a burst lands as one push
@@ -214,19 +216,21 @@ class Notify:
             held = [dict(r) for r in con.execute("SELECT * FROM notices WHERE state = 'held' ORDER BY id").fetchall()]
             pushes = [dict(r) for r in con.execute(
                 'SELECT at, level FROM pushes WHERE ok = 1 AND at >= ? ORDER BY at', (self.day_start(now),))]
-        if not held or len(pushes) >= DAY_CAP:
+        if not held:
             return None, []
         sent = [p['at'] for p in pushes if p['level'] == 'urgent']
         urgent = [x for x in held if x['level'] == 'urgent']
-        if urgent and len(sent) < URGENT_CAP and now - max(sent, default=0) >= URGENT_GAP:
-            return 'urgent', urgent  # day or night: urgent breaks through (his ask)
-        if not self.awake(now):
+        if urgent and len(sent) < URGENT_GUARD and now - max(sent, default=0) >= URGENT_GAP:
+            return 'urgent', urgent  # day or night, past the quiet budget: urgent breaks through (his ask)
+        if len(pushes) - len(sent) >= DAY_CAP or not self.awake(now):
             return None, []
+        if len(sent) < URGENT_GUARD:  # an urgent notice waiting out URGENT_GAP goes with sound, never in a quiet push
+            held = [x for x in held if x['level'] != 'urgent']
         alone = [x for x in held if x['alone']]
         if alone:  # what his own tap started: by itself and quiet, no digest wait
             return 'alone', alone[:1]
         ready = [x for x in held if not settling(x, now)]
-        last = max((p['at'] for p in pushes), default=0)
+        last = max((p['at'] for p in pushes if p['level'] != 'urgent'), default=0)  # an urgent push never delays a digest
         if not ready or now - last < DIGEST_GAP or now - ready[0]['created_at'] < BATCH:
             return None, []
         return 'digest', ready
@@ -296,7 +300,7 @@ class Notify:
             })
         return {'now': now, 'unread': unread, 'notices': notices, 'pushes': pushes[:100], 'days': days,
                 'channel': self.channel_name() if self.send else 'none',
-                'rules': {'day_cap': DAY_CAP, 'urgent_cap': URGENT_CAP, 'digest_gap_h': DIGEST_GAP // 3600,
+                'rules': {'day_cap': DAY_CAP, 'digest_gap_h': DIGEST_GAP // 3600,
                           'wake': list(WAKE), 'batch_min': BATCH // 60}}
 
 

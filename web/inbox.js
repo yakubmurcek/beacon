@@ -55,7 +55,8 @@ function tiles(d) {
     h('div', { class: 'v' }, v), h('div', { class: 's' }, tr(s)));
   return h('section', { class: 'tiles' },
     tile('✉️', 'Unread', d.unread, 'notices you have not opened', d.unread ? 'hot' : ''),
-    tile('📱', 'Pushes today', `${today.pushes}/${d.rules.day_cap}`, `of ${today.notices} notices today`),
+    tile('📱', 'Quiet pushes today', `${today.pushes - today.urgent}/${d.rules.day_cap}`,
+      `${today.urgent} urgent · of ${today.notices} notices today`),
     tile('⏳', 'Waiting', held, 'go out in the next digest'),
     tile(d.channel === 'webpush' ? '🔔' : d.channel === 'telegram' ? '✈️' : '⚠️', 'Channel',
       { webpush: 'Beacon app', telegram: 'Telegram', none: 'None' }[d.channel] || d.channel,
@@ -121,7 +122,7 @@ function pingPanel() {
   if (s === 'denied') return box('🔕', 'Notifications are blocked for Beacon',
     h('p', { class: 'muted' }, tr('Settings → Notifications → Beacon → Allow, then reload.')));
   return box('🔔', 'Get pings on this phone',
-    h('p', { class: 'muted' }, tr('Urgent ones at once, the rest as a quiet digest. A handful a day at most.')),
+    h('p', { class: 'muted' }, tr('Urgent ones always at once, the rest as a quiet digest.')),
     h('button', { type: 'button', class: 'primary', onclick: turnOn }, tr('Turn on')));
 }
 
@@ -139,11 +140,11 @@ function week(d) {
       h('span', { class: 'muted' }, tr('Notices that came in, and the pushes that reached the phone'))),
     h('div', { class: 'days' }, bars),
     h('ul', { class: 'rules' }, [
-      ['🔴', `Urgent: at once, at most ${d.rules.urgent_cap} a day`],
+      ['🔴', 'Urgent: always at once, no daily limit'],
       ['🔔', `Normal: one quiet digest at most every ${d.rules.digest_gap_h} h`],
       ['🌙', `Normal ones never at night, ${d.rules.wake[1]}:00 to ${d.rules.wake[0]}:00`],
       ['🟢', 'Fixed by itself: never pings'],
-      ['📵', `At most ${d.rules.day_cap} pushes a day`],
+      ['📵', `At most ${d.rules.day_cap} quiet pushes a day`],
     ].map(([i, t]) => h('li', null, h('span', { 'aria-hidden': 'true' }, i), h('span', null, tr(t))))));
 }
 
