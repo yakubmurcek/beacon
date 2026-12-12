@@ -5,7 +5,8 @@
 // Loaded by hub.js on every hub page (not yet in the passed-through Next.js apps); standalone on purpose.
 (function () {
   if (window.hubFeedback) return;
-  window.hubFeedback = true;
+  // copy(): the page copy as elements instead of a picture, so scripts/layout_check.mjs can measure where its parts landed
+  window.hubFeedback = { copy: () => capture('domToForeignObjectSvg') };
   const TAPS = 'hub.fb.taps', ERRORS = 'hub.fb.errors', DRAFT = 'hub.fb.draft';
   const LIB = '/vendor/modern-screenshot.min.js';
   const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
@@ -81,7 +82,7 @@
   }
   loadLib().catch(() => {});  // ready before he taps
   const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timed out')), ms))]);
-  async function capture() {
+  async function capture(how = 'domToCanvas') {
     const ms = await loadLib();
     const scale = Math.min(window.devicePixelRatio || 1, 2);
     const w = innerWidth, h = innerHeight, x = scrollX, y = scrollY;
@@ -107,7 +108,7 @@
     // (his Mac at 125 % zoom), and with every box's width copied, chips and labels wrapped and overflowed (2026-11-24)
     const oneLine = oneLineText(h);
     try {
-      return await ms.domToCanvas(document.documentElement, {
+      return await ms[how](document.documentElement, {
         // lazy logos below the fold never load, and the library waits 30 s for every image: cap the wait
         timeout: 2500,
         width: w, height: h, scale, backgroundColor: getComputedStyle(document.body).backgroundColor,
@@ -116,10 +117,14 @@
         onCloneNode: (clone) => {
           if (!clone.querySelectorAll) return;
           clone.querySelectorAll('[data-fb-line]').forEach((c) => { c.style.whiteSpace = 'nowrap'; });
+          // !important: the library also writes each clone's place as inset-block/inset-inline, and where those come
+          // later in the style than top/left they win, sending the header back to the top of the page (night theme,
+          // where the backdrop canvas changes what it writes; task 1964)
+          const put = (c, css) => { for (const [k, v] of Object.entries(css)) c.style.setProperty(k, v, 'important'); };
           clone.querySelectorAll('[data-fb-pin]').forEach((c) => {
             const [l, t, cw, ch] = c.dataset.fbPin.split(',');
-            if (l === 'sticky') { Object.assign(c.style, { position: 'relative', top: t + 'px' }); return; }
-            Object.assign(c.style, { position: 'absolute', left: l + 'px', top: t + 'px', width: cw + 'px', height: ch + 'px',
+            if (l === 'sticky') { put(c, { position: 'relative', top: t + 'px' }); return; }
+            put(c, { position: 'absolute', left: l + 'px', top: t + 'px', width: cw + 'px', height: ch + 'px',
               right: 'auto', bottom: 'auto', margin: '0' });
           });
         },
