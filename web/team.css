@@ -128,3 +128,4 @@
 .rank-chip .rc-lp { font-weight: 700; }
 .rank-chip .rc-next { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rank-chip .rc-go { margin-left: 4px; font-weight: 700; color: var(--accent-ink); }
+a.job-title, .job-more a { color: inherit; text-decoration-color: var(--line-strong); }
