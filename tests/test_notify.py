@@ -193,7 +193,8 @@ class NotifyTest(unittest.TestCase):
             self.n.flush(at(20, 10, 1))  # failure 2, then wait 2 min
             self.n.flush(at(20, 10, 2))
             self.n.flush(at(20, 10, 3))  # failure 3, then wait 4 min
-            self.assertEqual(self.n.health(at(20, 10, 3)), 'phone pings fail: 3 tries in a row, nothing reached the phone for 1 h')
+            self.assertEqual(self.n.health(at(20, 10, 3)),
+                             'phone pings fail: 3 tries in a row, nothing reached the phone for 1 h')
             for minute in range(4, 60):
                 self.n.flush(at(20, 10, minute))
         self.assertEqual(len(self.sent), 6)  # 10:00, :01, :03, :07, :15, :31: not one a minute
