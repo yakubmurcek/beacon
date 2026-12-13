@@ -236,6 +236,13 @@ check = { type = "manual", how = "-" }
         tiles, _ = self.tiles(laptop={'jobs': []}, box={'jobs': []})
         self.assertEqual(tiles['Notes sync']['state'], 'missing')
 
+    def test_a_socket_or_user_unit_is_unwatched_not_missing(self):
+        doc = tomllib.loads('[[workflow]]\nname = "wake"\nmachine = "box"\ncheck = { type = "systemd", unit = "wake.socket" }\n'
+                            '[[workflow]]\nname = "led"\nmachine = "box"\n'
+                            'check = { type = "systemd", unit = "led", user = true }\n')
+        states = {t['key']: t['state'] for t in flows.automations(doc, self.machines(), {})['automations']}
+        self.assertEqual(states, {'wake': 'unwatched', 'led': 'unwatched'})
+
     def test_each_pipeline_step_knows_its_tile(self):
         with tempfile.NamedTemporaryFile('w', suffix='.toml', delete=False) as f:
             f.write(REGISTRY)

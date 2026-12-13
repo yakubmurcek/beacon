@@ -167,7 +167,11 @@ def owned(wf: Obj, machine: str, boxes: dict[str, Obj], alias: dict[str, str]) -
     if jobs:
         return jobs, None
     box = boxes.get(machine, {})
-    if unit_of({}, wf) and box:  # the registry names a job its machine does not run
+    check = as_dict(wf.get('check'))
+    unit = unit_of({}, wf) or ''
+    if check.get('user') or unit.endswith(('.socket', '.path', '.mount')):
+        return [], 'unwatched'  # a kind the collectors never list: its absence proves nothing
+    if unit and box:  # the registry names a job its machine does not run
         if job_state({}, box) == 'down':
             return [], 'down'
         return [], 'asleep' if box.get('state') in ('asleep', 'offline') else 'missing'
