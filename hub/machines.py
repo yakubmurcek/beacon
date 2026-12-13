@@ -442,6 +442,7 @@ class Machines:
         self._node = {}
         self._lock = threading.Lock()
         self.sources = freshness.Sources()
+        self.internal = []  # f(now) -> [job]: loops inside the hub itself (hub/site_events.py), as the hub machine's jobs
         self.routes = Routes(store)
         self.flows = Flows()
         # The alarm path watching itself, read by the home server's hub-watch through /api/live: a hub that
@@ -610,6 +611,8 @@ class Machines:
         reporting = bool(online and host)  # its own collector's block is fresh: stats, versions and scans count
         stats = self._stats(name, data, reporting, ts)
         jobs = self._jobs(data, seen, always, name, runs or {})
+        if name == HUB_MACHINE:  # the hub runs these itself: listed whether or not its collector reports
+            jobs = sorted(jobs + self._internal(now), key=lambda j: (JOB_ORDER.get(j['status'], 9), j['name'] or ''))
         mine = [j for j in jobs if j.get('own', True)]  # a package's broken timer is listed, not his problem
         drift = self._drift(name, data, now) if reporting else []
         problems = [problem_text(j) for j in mine if j['status'] in ('failed', 'overdue', 'gone')]
@@ -623,6 +626,16 @@ class Machines:
              'serve': data.get('serve') if online else None}
         m['state'] = machine_state(m, mine, bool(host or pushed), now)
         return m
+
+    def _internal(self, now):
+        """The hub's own loops as jobs; a broken provider costs only its own lines, never the view."""
+        out = []
+        for jobs in self.internal:
+            try:
+                out += jobs(now)
+            except Exception as e:
+                log.warning('hub jobs: %s: %s', type(e).__name__, e)
+        return out
 
     def _stats(self, name, data, reporting, ts):
         """Its collector's stats, or a Pi's from node_exporter when only tailscale sees it."""

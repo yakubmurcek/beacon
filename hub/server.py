@@ -42,6 +42,7 @@ from labs import Labs
 from logins import Logins
 from machines import Machines
 from machines import telegram as machines_telegram
+from site_events import SiteEvents
 from moves import Moves
 from names import Names
 from narrate import Narrator
@@ -443,6 +444,11 @@ class Handler(BaseHTTPRequestHandler):
     def get_logins(self, path, q):
         """Every box's Claude sign-in: days left, and a sign-in going on (its link only for his own login)."""
         return self.send_json(200, self.logins.view(with_url=self.task_writer() == 'owner'))
+
+    def get_site_events(self, path, q):
+        """Each website source the hub fetches events from, and whether it works (503 while one fails)."""
+        out = self.site_events.view()
+        return self.send_json(503 if any(x['status'] == 'failed' for x in out['sources']) else 200, out)
 
     def post_logins(self, path):
         """His tap on Sign in, or the code he pasted: POST /api/logins/<box>/start | /code. His login only."""
@@ -1211,6 +1217,7 @@ GET_ROUTES = {
     '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
     '/api/machines': ('machines', _view('machines', 'api')),
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
+    '/api/site-events': ('site_events', Handler.get_site_events),  # the websites' events the hub fetches (hub/site_events.py)
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
@@ -1458,6 +1465,11 @@ def main():
     Handler.logins = Logins(notify=None, base=HUB.get('https') or HUB.get('url') or '')
     if live:  # the notice that a sign-in ends soon goes where every alarm goes
         Handler.logins.notify = lambda n: getattr(Handler, 'notify').post(n)  # noqa: B009 (set by start_notify)
+    # Bookings, sign-ups and briefs the websites store, fetched and posted as notices; only the live hub fetches.
+    Handler.site_events = SiteEvents(Handler.store, lambda n: Handler.notify.post(n))
+    Handler.machines.internal.append(Handler.site_events.jobs)
+    if live and loops:
+        Handler.site_events.watch()
     Handler.questions.harvesting = True  # screenshots a question links to (a PR body) land on its card
     if loops:
         start_background()
