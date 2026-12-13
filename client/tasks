@@ -49,7 +49,8 @@ PAGE = os.environ.get('QUESTIONS_URL', 'http://beacon/decisions').rstrip('/')  #
 #     no RISK_TEXT word. The agent's --blocking can raise that, never lower it.
 #   Layer 2, `tasks hook-gate` (a global PreToolUse hook): a risky tool call (RISK_CALLS) passes only
 #     with his yes: his own words in this chat, or a question he answered on the page or a task.
-#     GATE_MODE (~/.claude/gate-mode, else shadow) decides: shadow only logs, enforce denies.
+#     GATE_MODE (~/.claude/gate-mode, else shadow) decides: shadow only logs, enforce denies. Words after
+#     `enforce` narrow where it denies (gate_setting): categories, and `alone` (runs he typed nothing in).
 # Kept above the heavy imports: the hook runs before every Bash and MCP call (~40 ms).
 
 def fold(text):
@@ -208,7 +209,8 @@ SAFE_RM = re.compile(r'^(/tmp/|/var/tmp/|/private/tmp/|/var/folders/|/mnt/|\$\{?
                      r'\$\{?work|\$\{?out|\$\{?build|\$\{?(d|t|td|dir|tmpd|w|wt|sp)\}?(/|$)|\./?$|'
                      r'(/root|~|\$home)/agent-work/|(/root|~|\$home)/\.cache/)|(^|/)(node_modules|dist|build|\.next|\.nuxt|\.cache|'
                      r'__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|coverage|target|out|\.turbo|\.parcel-cache|'
-                     r'deriveddata|\.expo|\.vercel|\.svelte-kit|tmp|temp|\.tmp|scratch|\.venv|venv|pods)(/|$)|'
+                     r'deriveddata|\.expo|\.vercel|\.svelte-kit|tmp|temp|\.tmp|scratch|\.venv|venv|pods|test-results|'
+                     r'playwright-report)(/|$)|'
                      r'\.(log|tmp|pyc|o|zip|tar|tgz|gz|png|jpg|webp|mp4|mov|wav|mp3)$|^/tmp$')
 OWN = settings.OWNER['github']
 CLIENT_UNITS = tuple(settings.CONFIG['agent'].get('client_units') or ())
@@ -247,10 +249,13 @@ BASH_RULES = [
     ('delete', 'SQL delete', r'\bdrop\s+(table|database|schema|view|materialized|function|type|index|extension)\b|'
                              r'\btruncate\s+(table\s+)?["\w]|\bdelete\s+from\s+["\w]'),
     ('delete', 'delete a project', r'\bgh\s+repo\s+(delete|archive)\b|\bvercel\s+(remove|rm|project\s+rm|domains\s+rm)\b|'
-                                   r'\bsupabase\s+(projects\s+delete|db\s+reset\b(?!.*--local))|'
+                                   r'\bsupabase\s+(projects\s+delete|db\s+reset\b(?=[^|;&\n]*[\s\'"]--(linked|db-url)\b))|'
                                    r'\bgh\s+api\b[^\n]*\s(-x|--method)\s*delete\b|\bcurl\b[^\n]*\s(-x|--request)\s*delete\b'),
+    # (a plain `supabase db reset` is the local stack: only --linked or --db-url reaches a hosted database)
     # live: production for client and public projects (his internal tools are exempt, see INTERNAL_REPOS)
-    ('live', 'production deploy', r'\bvercel\b[^|;&]*\s--prod(uction)?\b|\bvercel\s+(promote|alias\s+set)\b|'
+    ('live', 'production deploy', r'(?<![\w.-])vercel(?![\w-]|\.(?!cmd\b|exe\b))(\.\w+)?(?!\s+(ls|list|inspect|logs?)\b)'
+                                  r'[^|;&]*\s--prod(uction)?\b|'
+                                  r'\bvercel\s+(promote|alias\s+set)\b|'
                                   r'\bnetlify\s+deploy\b.*--prod|\bfly(ctl)?\s+deploy\b|\bwrangler\s+(deploy|publish)\b|'
                                   r'\bfirebase\s+deploy\b|\bsupabase\s+(db\s+push|functions\s+deploy)\b|\beas\s+update\b|'
                                   r'\bgit\s+push\s+heroku\b|\bheroku\s+releases'),
@@ -336,7 +341,7 @@ MCP_RULES = [
 ]
 # MCP servers that only reach his own things: agent sessions and routines, his brain, his docs.
 INTERNAL_MCP = frozenset({'claude-code-remote', 'gbrain', 'claude_ai_gbrain', 'claude_ai_claude_docs', 'tasks',
-                          'plugin_claude-code-remote', 'scheduled-tasks'})
+                          'plugin_claude-code-remote', 'scheduled-tasks', 'ccd_session_mgmt'})
 SQL_TOOLS = re.compile(r'__(execute_sql|apply_migration|run_sql|query)$')
 SQL_DELETE = next(r[2] for r in BASH_RULES if r[1] == 'SQL delete')
 SQL_WRITE = re.compile(r'\b(insert\s+into|update\s+[\w."]+\s+set|delete\s+from|alter\s+(table|function|policy)|create\s+(or\s+replace\s+)?'
@@ -360,6 +365,27 @@ def _scratch(path):
     p = (path or '').lower().rstrip('/') + '/'
     return bool(SAFE_RM.search(p + 'x')) or any(s in p for s in ('/agent-work/', '/.claude/worktrees/', '/scratchpad/',
                                                                   '/.worktrees/', '-wt-', '-wt/'))
+
+
+def _linked_worktree(path):
+    """Is the checkout holding `path` a linked git worktree (its .git is a file pointing into
+    <repo>/.git/worktrees/)? A session makes one for its own task; the main checkout is not one."""
+    d = path or ''
+    for _ in range(8):
+        git = os.path.join(d, '.git')
+        if os.path.isdir(git):
+            return False
+        if os.path.isfile(git):
+            try:
+                with open(git) as f:
+                    return '/worktrees/' in f.read(400).split('gitdir:', 1)[1]
+            except (OSError, IndexError):
+                return False
+        parent = os.path.dirname(d)
+        if not d or parent == d:
+            return False
+        d = parent
+    return False
 
 
 def _repo_owner(cwd):
@@ -410,7 +436,8 @@ def _shared_branch(cmd, where):
     args = [a for a in (m.group(1).split() if m else []) if not a.startswith('-') and not a.startswith('2>')]
     if any(SHARED.search(' ' + a) for a in args[1:]) or '--mirror' in cmd:
         return True
-    if len(args) >= 2:  # remote + branch(es), none shared
+    # remote + branch(es), none shared (HEAD or @: whatever is checked out, so look)
+    if len(args) >= 2 and not any(a.lstrip('+') in ('head', '@') for a in args[1:]):
         return False
     return _checkout_is_shared(where)
 
@@ -451,7 +478,7 @@ def _after_cd(here, line):
     if not c:
         return here
     d = os.path.expanduser(c.group(1).strip('"\''))
-    return d if os.path.isabs(d) else os.path.join(here, d)
+    return os.path.normpath(d if os.path.isabs(d) else os.path.join(here, d))  # (`cd ..` really leaves)
 
 
 def _here_of(cmd, rx, cwd):
@@ -468,8 +495,36 @@ def _internal(path):
     return any(f'/{r}' in path.lower() for r in INTERNAL_REPOS)
 
 
-def _rm_risky(args, where=''):
-    """rm -r of anything but scratch and build output (a relative path inside a scratch folder is scratch)."""
+def _leaves(arg):
+    """Can this argument name something outside the folder the command runs in? An absolute or home path,
+    a `..` step, a variable, a substitution or a brace list (nobody here knows where those point)."""
+    arg = re.sub(r'[\'"\\]', '', arg)
+    dots = any(seg[:1] in ('.', '?', '[') and re.search(r'[*?\[]', seg) for seg in arg.split('/'))  # (`.[.]` is `..`)
+    return arg.startswith(('/', '~')) or '..' in arg.split('/') or any(c in arg for c in '$`{') or dots
+
+
+# The worktree pass is an allow-list: a line with any of these on it is judged as if the pass did not exist.
+# Words that run a command somewhere else or move where it runs, and every form of `cd`.
+ELSEWHERE = re.compile(r'(^|[\s/;&|(])(ssh|rsh|mosh|su|sudo|doas|env|chroot|nsenter|wsl|lxc|kubectl|podman|docker|adb|limactl|'
+                       r'heroku|systemd-run|watch|pushd|popd|bash|sh|zsh|eval|exec|xargs|find|source|alias|function|'
+                       r'cd|config)(\s|$|[;&|)<>])|(^|[;&|(])\s*\.\s|\bgit_\w+=|\bcdpath\b|core\.worktree|--work-tree|'
+                       r'--git-dir|\(\)\s*\{', re.I)
+SHELL_QUOTED = re.compile(r"""(['"])(.*?)\1""", re.S)
+
+
+def _plain_line(raw):
+    """Is this a line the worktree pass can trust? No `cd` in any spelling (so every command runs in the
+    session's own folder), nothing that runs commands elsewhere, and no `rm` or `git` inside quotes or a
+    heredoc, where another command could be the one that runs it."""
+    texts = [m.group(2) for m in SHELL_QUOTED.finditer(raw)] + [m.group(3) for m in HEREDOC.finditer(raw)]
+    if any(re.search(r'\b(rm|git)\s', t) for t in texts):
+        return False
+    return not ELSEWHERE.search(re.sub(r'[\'"\\]', '', raw))
+
+
+def _rm_risky(args, where='', sure=False):
+    """rm -r of anything but scratch and build output (a relative path inside a scratch folder is scratch; inside
+    a session's own worktree too, when the folder is known for sure and the path cannot leave it)."""
     flags, rest = args
     if not re.search(r'(^|\s)-\w*r|--recursive', flags):
         return False
@@ -477,10 +532,12 @@ def _rm_risky(args, where=''):
     targets = [t for t in targets if t not in ('2>/dev/null', '>/dev/null', '2>&1', '||', 'true', '&&')
                and not t.startswith(('>', '2>')) and re.search(r'[\w~$*]', t) and not re.match(r'^[\d)(]+$', t)]
     scratch = SAFE_RM.search((where or '').lower().rstrip('/') + '/x') or '/agent-work' in (where or '')
+    mine = sure and _linked_worktree(where)  # inside its own worktree a session only removes its own work
 
     def safe(t):
         t = t.lower()
-        return bool(SAFE_RM.search(t)) or (scratch and not t.startswith(('/', '~', '$home', '..')))
+        return (bool(SAFE_RM.search(t)) or bool(scratch and not t.startswith(('/', '~', '$home', '..')))
+                or bool(mine and not _leaves(t)))
     return any(not safe(t) for t in targets) if targets else False
 
 
@@ -649,6 +706,9 @@ class _BashCall:
         self.where = _where(self.raw, cwd)
         shell, code = _executed(re.sub(r'\\\n', ' ', self.raw))
         self.cmd = shell.lower()
+        # (the line as matched, the line as typed: folders keep their case)
+        self.lines = list(zip(self.cmd.split('\n'), shell.split('\n'), strict=False))
+        self.sure = _plain_line(self.raw) and _linked_worktree(cwd)  # (the worktree pass, see in_scratch)
         self.body = '\n'.join(code).lower()
 
     def risk(self):
@@ -656,44 +716,75 @@ class _BashCall:
 
     def rule_hit(self):
         for cat, what, rx in BASH_RULES:
-            if rx.search(self.cmd) and not self.exempt(cat, what, rx):
+            if rx.search(self.cmd) and not all(self.exempt(cat, what, rx, part, here) for part, here in self.hits(rx)):
                 return cat, what
         return None
 
-    def exempt(self, cat, what, rx):
+    def hits(self, rx):
+        """(the command, the folder it runs in) for every command of the line the rule hits, so one that is
+        housekeeping never covers for another that is not. A hit spanning commands: the whole line, as one."""
+        out, here = [], self.cwd or ''
+        for part, typed in self.lines:
+            here = _after_cd(here, typed)
+            if rx.search(part):
+                out.append((part, here))
+        return out or [(self.cmd, self.where)]
+
+    def exempt(self, cat, what, rx, part, here):
         """A rule's hit that is his own housekeeping, not a risk."""
         if cat == 'live' and what == 'production deploy':
             return _internal(self.where)  # his internal tools ship straight to production
         if cat == 'people' and what.startswith('GitHub'):
-            return self.own_repo(rx)
+            return self.own_repo(part, here)
         check = next((getattr(self, name) for w, name in self.EXEMPT if w == what), None)
-        return bool(check and check(rx))
+        return bool(check and check(rx, part, here))
 
-    def own_repo(self, rx):
+    def own_repo(self, part, here):
         """gh writes only to someone else's repo count: named in the command, or the checkout it runs in.
         No GitHub checkout (owner None) leaves gh no repo to write to."""
-        m = GH_REPO.search(self.cmd) or GH_API_REPO.search(self.cmd)
-        owner = m.group(1).lower() if m else _repo_owner(_here_of(self.cmd, rx, self.cwd))
+        m = GH_REPO.search(part) or GH_API_REPO.search(part)
+        owner = m.group(1).lower() if m else _repo_owner(here)
         return owner in (OWN, None)
 
-    def own_branch_delete(self, rx):
-        """Deleting his own feature branch through the GitHub API."""
-        cmd = self.cmd
-        return bool(re.search(rf'api\.github\.com/repos/{OWN}/[^/\s]+/git/refs/heads/', cmd)
-                    and not SHARED.search(cmd.split('/git/refs/heads/', 1)[1][:40].split()[0]
-                                          if '/git/refs/heads/' in cmd else ''))
+    def own_branch_delete(self, rx, part, here):
+        """Deleting his own feature branch through the GitHub API (`gh api`, or curl to api.github.com), and
+        nothing else with it: one literal branch name, not a shared one."""
+        repo = rf'repos/{re.escape(OWN.lower())}/[\w.-]+/git/refs/heads/([^\s\'"]+)'
+        if re.match(r'gh\s+api\s', part.strip()) and '\n' not in part:
+            refs = re.findall(r'(?:^|\s)/?' + repo, part)
+        elif re.match(r'curl\s', part.strip()) and '\n' not in part and part.count('://') == 1:
+            refs = re.findall(r'(?:^|[\s\'"])https://api\.github\.com/' + repo, part)
+        else:
+            return False
+        return len(refs) == 1 and bool(re.fullmatch(r'[\w.-]+(/[\w.-]+)*', refs[0])) and not SHARED.search(refs[0])
 
-    def preview_protection_off(self, rx):
+    def preview_protection_off(self, rx, part, here):
         return 'ssoprotection' in self.raw.lower()  # his rule: preview protection off with exactly this PATCH
 
-    def db_read(self, rx):
+    def db_read(self, rx, part, here):
         return 'database/query' in rx.pattern and not SQL_WRITE.search(self.raw.lower())  # a Management API read
 
-    def in_scratch(self, rx):
-        return _scratch(_here_of(self.cmd, rx, self.cwd))  # scratch clones and agent worktrees hold only its own work
+    def in_scratch(self, rx, part, here):
+        """Scratch clones hold only the session's own work, and so does its own linked worktree when the folder
+        is known for sure and the command stays in it. The stash is one pile for every worktree of a repo:
+        emptying it, or dropping whatever is on top, is own work only in a throwaway clone."""
+        part = re.sub(r'\d?>>?\s*&?\S*', ' ', part)  # (redirects and their targets are not arguments)
+        drop = re.search(r'\bstash\s+(clear|drop)\b(.*)', part)
+        if drop:
+            entry = [a for a in drop.group(2).split() if not a.startswith('-')]
+            named = entry and re.fullmatch(r'stash@\{[1-9]\d*\}|[1-9]\d*|\$\{?\w+\}?', entry[0].strip('"\''))
+            if drop.group(1) == 'clear' or not named:  # (one entry it looked up, by number or in a variable, is its own)
+                return _scratch(here) and not _linked_worktree(here)
+        if _scratch(here):
+            return True
+        words = part.split()  # the pass: `git <reset|clean|checkout|stash> …` itself, nothing before the subcommand
+        if not self.sure or words[:1] != ['git'] or len(words) < 2 or words[1] not in ('reset', 'clean', 'checkout', 'stash'):
+            return False
+        paths = [] if words[1] in ('reset', 'stash') else words[2:]  # (a ref cannot leave the checkout)
+        return _linked_worktree(here) and not any(_leaves(a) for a in paths)
 
-    def own_branch_push(self, rx):
-        return not _shared_branch(self.cmd, self.where)  # rewriting his own feature branch is housekeeping
+    def own_branch_push(self, rx, part, here):
+        return not _shared_branch(part, here)  # rewriting his own feature branch is housekeeping
 
     EXEMPT = (  # (rule, the check that makes its hit housekeeping)
         ('delete a project', 'own_branch_delete'),
@@ -717,9 +808,9 @@ class _BashCall:
     def delete_hit(self):
         """rm -r, rm on an external drive and find -delete, each judged where the cd's before it left off."""
         here = self.cwd or ''
-        for part in self.cmd.split('\n'):
-            here = _after_cd(here, part)
-            hit = _line_deletes(part, here)
+        for part, typed in self.lines:
+            here = _after_cd(here, typed)
+            hit = _line_deletes(part, here, self.sure)
             if hit:
                 return hit
         return None
@@ -733,9 +824,11 @@ class _BashCall:
         return None
 
 
-def _line_deletes(part, here):
+def _line_deletes(part, here, sure=False):
+    if re.match(r'git\s+rm\s', part.lstrip()):
+        return None  # `git rm -r` takes tracked files out of the next commit: history keeps them
     m = RM_RE.search(part)
-    if m and _rm_risky(m.groups(), here):
+    if m and _rm_risky(m.groups(), here, sure and m.start() == 0 and part.startswith('rm')):
         return 'delete', 'rm -r ' + m.group(2).strip()[:60]
     if here.lower().startswith('/volumes/') and re.search(r'(^|\s)rm\s', part):
         return 'delete', 'rm on an external drive'
@@ -874,20 +967,58 @@ def chat_yes(transcript, category, words=None):
     return None
 
 
-def gate_mode():
-    """shadow (log only, the default) or enforce. The env can raise it for one run (the live test),
-    never lower it: a nested agent can't switch the gate off for itself."""
-    mode = 'shadow'
+GATE_SCOPES = (frozenset(CATEGORIES) - {'account'}) | {'alone'}  # (no Layer 2 rule names `account`)
+
+
+def gate_setting():
+    """(mode, scope) from the mode file: `shadow` (log only, the default), `off` or `enforce`, and the
+    words after `enforce` that narrow where it denies: categories (`enforce delete send`) and `alone`
+    (only runs he typed nothing in: task agents, answer runs, timers). A word it does not know, or a
+    misspelt `enforce…`, leaves enforce whole, so a typo never opens the gate. The env can raise it to a
+    whole enforce for one run (the live test), never lower it: a nested agent can't switch the gate off
+    for itself."""
+    words = []
     for p in (os.path.expanduser('~/.claude/gate-mode'), os.path.expanduser('~/.claude-config/gate-mode')):
         try:
-            with open(p) as f:
-                mode = f.read().strip().lower() or 'shadow'
+            with open(p, encoding='utf-8-sig', errors='replace') as f:
+                words = [w for w in re.split(r'[^a-z]+', f.read().lower()) if w]
             break
         except OSError:
             continue
+    mode, scope = (words[0] if words else 'shadow'), frozenset(words[1:])
     if os.environ.get('GATE_MODE') == 'enforce':
-        mode = 'enforce'
-    return mode if mode in ('shadow', 'enforce', 'off') else 'shadow'
+        return 'enforce', frozenset()
+    if mode not in ('shadow', 'enforce', 'off'):  # (unreadable: an `enforce…` anywhere in it stays a whole enforce)
+        return ('enforce' if any(w.startswith('enforce') for w in words) else 'shadow'), frozenset()
+    return mode, (scope if mode == 'enforce' and scope <= GATE_SCOPES else frozenset())
+
+
+def gate_mode():
+    """shadow, off, enforce (everywhere) or partial (enforce inside the scope the mode file names)."""
+    mode, scope = gate_setting()
+    return 'partial' if scope else mode
+
+
+def he_typed(transcript):
+    """Is there a turn he typed or dictated anywhere in this transcript? Stops at the first one (his prompt
+    opens a chat he started); a run nobody typed in is read to its end."""
+    try:
+        with open(transcript, encoding='utf-8', errors='replace') as f:
+            return any('"user"' in line and _his_turn(line) for line in f)
+    except (OSError, TypeError):
+        return False
+
+
+def gate_denies(mode, category, transcript, scope=None):
+    """Does an unapproved call of this category get denied here? Whole enforce: always. Partial: inside its
+    scope (the one the caller read, so the log and the decision agree)."""
+    if mode != 'partial':
+        return mode == 'enforce'
+    scope = gate_setting()[1] if scope is None else scope
+    kinds = scope & frozenset(CATEGORIES)
+    if kinds and category not in kinds:
+        return False
+    return 'alone' not in scope or not he_typed(transcript)
 
 
 IRREVERSIBLE = ('send', 'pay', 'publish', 'delete', 'people')
@@ -932,6 +1063,8 @@ DENY = ('🛑 Brána schválení: tahle akce {cz} ({what}) a čeká na jeho ano.
         'Zeptej se ho: `tasks ask "<přesně co a komu>" -o "Ano, {verb}" -o "Ne" -k {cat} --blocking --task <ID>` '
         'a ukonči tah (až odpoví, dispatcher tuhle session vzbudí), nebo ať to napíše sám v chatu ("ano, {verb}"). '
         'Mezitím dělej zbytek; koncept/draft pro něj projde bez schválení.')
+# What an agent can do by itself instead of asking, per category.
+HINT = {'delete': ' Vlastní dočasné soubory dělej v /tmp nebo ve svém worktree: tam se brána neptá.'}
 VERB = {'send': 'pošli to', 'pay': 'zaplať', 'publish': 'zveřejni to', 'delete': 'smaž to', 'live': 'nasaď to',
         'people': 'pošli to', 'account': 'udělej to'}
 
@@ -944,10 +1077,12 @@ def gate(ev, now=None, hub=None):
         return None, None
     cat, what = hit
     mode = gate_mode()
+    scope = gate_setting()[1] if mode == 'partial' else frozenset()
+    said = ' '.join(['enforce', *sorted(scope)]) if scope else mode
     sid = ev.get('session_id')
     rec = {'ts': now or time.time(), 'machine': socket_host(), 'session': sid, 'tool': tool, 'category': cat,
            'what': what, 'input': (ti.get('command') if tool == 'Bash' else json.dumps(ti, ensure_ascii=False))[:500],
-           'cwd': cwd, 'mode': mode, 'permission_mode': ev.get('permission_mode')}
+           'cwd': cwd, 'mode': said, 'permission_mode': ev.get('permission_mode')}
     yes = chat_yes(ev.get('transcript_path'), cat)
     if yes:
         rec['approved'] = 'chat: ' + yes
@@ -964,7 +1099,7 @@ def gate(ev, now=None, hub=None):
         rec['approved'] = f'question #{h[0]}: {h[1]}'[:200]
         return None, rec
     rec['approved'] = None
-    return ('deny' if mode == 'enforce' else None), rec
+    return ('deny' if gate_denies(mode, cat, ev.get('transcript_path'), scope) else None), rec
 
 
 def socket_host():
@@ -998,6 +1133,7 @@ def hook_gate(stdin):
             gate_log(rec)
         if decision == 'deny':
             reason = DENY.format(cz=CZ[rec['category']], what=rec['what'], verb=VERB[rec['category']], cat=rec['category'])
+            reason += HINT.get(rec['category'], '')
             print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                                      'permissionDecisionReason': reason}}, ensure_ascii=False))
         return 0
@@ -1008,7 +1144,7 @@ def hook_gate(stdin):
             hit = None
         gate_log({'ts': time.time(), 'session': ev.get('session_id'), 'tool': ev.get('tool_name'),
                   'error': f'{type(e).__name__}: {e}'[:300], 'category': hit and hit[0]})
-        if hit and hit[0] in IRREVERSIBLE and gate_mode() == 'enforce':
+        if hit and hit[0] in IRREVERSIBLE and gate_denies(gate_mode(), hit[0], ev.get('transcript_path')):
             print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                                      'permissionDecisionReason': '🛑 Brána schválení spadla na riskantní '
                                                      'akci: čeká na jeho ano (`tasks ask --blocking`).'}}, ensure_ascii=False))
