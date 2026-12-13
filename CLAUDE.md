@@ -26,8 +26,8 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 - Pages are ES modules: a page's HTML lists only its entry module, which imports the shared ones (`web/shared.js` …);
   `tsc -p web` (JSDoc types, `web/tsconfig.json`) checks every import and type.
 - Anything that runs on its own (loop, timer, agent) must show on `/machines` and alarm when broken; one that calls
-  a model also shows on `/ai`. When it may act shows too (hours, daily caps, stop switches): read live in
-  `hub/limits.py` from the file the job reads; `tests/test_limits.py` fails on a new hour window or cap it doesn't show.
+  a model also shows on `/ai`. When it may act shows too (its hours and daily caps, on the Jobs tab): read live in
+  `hub/limits.py` from the file the job reads; `tests/test_limits.py` flags a new one in the hub or the task agent.
 - Bulk model runs (evals, labeling): the cheapest model that works and a hard cap.
 - New views start as a Labs question (`hub/labs.py`: add a data source, not a page).
 

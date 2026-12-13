@@ -36,7 +36,7 @@ class Limits(unittest.TestCase):
         self.assertIn(f"at most {rules['per_day']} a day", gate['rule'])
         self.assertEqual(gate['state'], 'open')
         self.assertEqual(by_id(at(hi))['merge-gate']['state'], 'closed')
-        self.assertEqual(by_id(at(hi))['merge-gate']['now'], f'Not merging now · again at {lo}:00')
+        self.assertEqual(by_id(at(hi))['merge-gate']['now'], f'Outside merge hours · again at {lo}:00')
 
     def test_the_gate_defaults_are_the_gates_own(self):
         with open(limits.TASK_AGENT, encoding='utf-8') as f:
@@ -44,10 +44,12 @@ class Limits(unittest.TestCase):
         self.assertIsNotNone(hours, 'merge_hours no longer reads rules.get("hours", [..]): update limits.gate_defaults')
         self.assertIsNotNone(cap, 'the gate no longer reads rules.get("per_day", n): update limits.gate_defaults')
 
-    def test_a_window_over_midnight(self):
-        self.assertTrue(limits.inside(22, 8, 23))
-        self.assertTrue(limits.inside(22, 8, 3))
-        self.assertFalse(limits.inside(22, 8, 12))
+    def test_each_window_is_tested_as_its_job_tests_it(self):
+        self.assertFalse(limits.merge_open(22, 6, 23))  # the gate never wraps: 22-6 never merges
+        self.assertTrue(limits.agent_quiet((22, 8), 3))
+        self.assertTrue(limits.agent_quiet((1, 6), 12))  # quiet_now's own test: (1, 6) is quiet all day
+        self.assertFalse(limits.notify_awake((8, 22), 22))
+        self.assertIn('Mondays from 9:00', by_id(at(12))['agent-cap']['now'])
         quiet = by_id(at(23))['agent-quiet']
         self.assertEqual(quiet['state'], 'closed')
         self.assertEqual(by_id(at(12))['agent-quiet']['state'], 'open')
@@ -69,14 +71,18 @@ class Limits(unittest.TestCase):
                 line = by_id(at(12))['merge-gate']
             self.assertEqual(line['state'], 'broken')
             self.assertIn('could not be read', line['rule'])
+            with open(f.name, 'w', encoding='utf-8') as g:
+                g.write('[1, 2]')  # parses, but not a rules object: still one broken line, not a broken page
+            with mock.patch.object(limits, 'AUTOMERGE', f.name):
+                self.assertEqual(by_id(at(12))['merge-gate']['state'], 'broken')
         finally:
             os.unlink(f.name)
 
 
 # An hour window or a daily cap: a comparison with the clock's hour or weekday, a QUIET/WAKE hours constant, a
 # *_A_DAY or DAY_CAP constant, or a rules file's per_day.
-LIMIT = re.compile(r"\.hour\s*(<|>|<=|>=|==|!=)|(<|>|<=|>=)\s*\w*\.hour\b|tm_hour|\.weekday\(\)\s*(==|!=|<|>|in)"
-                   r"|^(QUIET|WAKE|[A-Z_]*_A_DAY|DAY_CAP)\s*=|rules\.get\('per_day'")
+LIMIT = re.compile(r"\bhour\s*(<|>|<=|>=|==|!=|in\b)|(<|>|<=|>=)\s*[\w.]*\bhour\b|tm_hour|\.weekday\(\)\s*(==|!=|<|>|in)"
+                   r"|^(QUIET|WAKE|[A-Z_]*_A_DAY|[A-Z_]*_PER_DAY|[A-Z_]*DAILY[A-Z_]*|DAY_CAP)\s*=|rules\.get\('per_day'")
 
 
 class NothingHides(unittest.TestCase):

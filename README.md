@@ -953,11 +953,16 @@ act"), with its state right now ("Not merging now · again at 9:00"), so a quiet
 working. `hub/limits.py` reads every number live from the file the job itself reads, never a copy: the merge gate's
 hours and `per_day` from the repo's `.agent/automerge.json` (and the gate's own fallbacks in `client/task-agent` when
 the file leaves one out), the task agent's quiet hours and run caps from its constants, the phone digests' hours and
-cap from `hub/notify.py`, Labs' daily cap from `hub/labs.py` (and its env, which is the hub's). `/api/machines`
+cap from `hub/notify.py`, the daily caps of Labs and the hub's model helpers (narration, team view, session names,
+decision rewording, 👎 lessons) from their modules and the hub's env. `/api/machines`
 carries them as `limits`. A cap a box sets in its own unit's env (`TASK_AGENT_MAX_RUNS`) is not visible from the hub:
 the card says the default and that a box may set its own. `tests/test_limits.py` scans the hub and the task agent for
 an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY`/`DAY_CAP` constant or a rules file's
-`per_day`; one whose function or constant is not in `limits.COVERS` fails it, so a new one can't hide.
+`per_day`; one whose function or constant is not in `limits.COVERS` fails it. It can't see a new window inside a
+function already listed, nor jobs outside this repo (linux-setup timers): those are for the review. The merge card
+says "inside merge hours", never "merging": the day's count, a reverted merge (the breaker) and the kill switch live
+in the gate's state on its own box, which the hub can't read. It shows this checkout's rules file only (main, as
+deployed); a repo of another checkout with its own `automerge.json` is not drawn yet.
 
 ## AI jobs: http://beacon/ai
 

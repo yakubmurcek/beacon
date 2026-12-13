@@ -734,9 +734,9 @@ function limitsPanel(list) {
 
 function jobsView(list) {
   const pairs = list.flatMap((m) => (m.jobs || []).map((j) => ({ j, m: m.machine })));
-  if (!pairs.length) {
-    return h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
-      'A box lists its jobs a minute after its collector first reports. ', h('a', { href: '#/' }, 'See the boxes →')));
+  if (!pairs.length) {  // the rules still show: an idle page is exactly when "is it even running?" comes up
+    return [limitsPanel(data && data.limits), h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
+      'A box lists its jobs a minute after its collector first reports. ', h('a', { href: '#/' }, 'See the boxes →')))];
   }
   const own = merge(pairs.filter((p) => p.j.own));
   const count = (f) => own.filter((it) => f(it)).length;
