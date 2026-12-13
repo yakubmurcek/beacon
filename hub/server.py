@@ -191,6 +191,7 @@ class Handler(BaseHTTPRequestHandler):
     moves: Moves  # set in main(), like logins
     labs: Labs  # set in main(), like logins
     week: Week  # set in main(), like logins
+    site_events: SiteEvents  # set in main(), like logins
     knowledge = None
     rules = None
     endings = None
@@ -1467,7 +1468,8 @@ def main():
         Handler.logins.notify = lambda n: getattr(Handler, 'notify').post(n)  # noqa: B009 (set by start_notify)
     # Bookings, sign-ups and briefs the websites store, fetched and posted as notices; only the live hub fetches.
     Handler.site_events = SiteEvents(Handler.store, Handler.notify.post)
-    Handler.machines.internal.append(Handler.site_events.jobs)
+    if isinstance(Handler.machines, Machines):  # each source a job of the hub's machine on /machines
+        Handler.machines.internal.append(Handler.site_events.jobs)
     if live and loops:
         Handler.site_events.watch()
     Handler.questions.harvesting = True  # screenshots a question links to (a PR body) land on its card
