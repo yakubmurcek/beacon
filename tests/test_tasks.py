@@ -220,6 +220,13 @@ class TasksServerTest(LiveHub, unittest.TestCase):
         self.assertEqual((code, t['title']), (201, 'mine'))
         self.assertEqual(self.call('/api/tasks', {'title': 'agent', 'body': '## Goal\nx\n## Done-test\ny\n## Steps\n1. z'}, {'Authorization': 'Bearer tok'})[0], 201)
 
+    def test_an_agent_files_an_idea_in_one_line_but_a_task_needs_its_plan(self):
+        tok = {'Authorization': 'Bearer tok'}
+        self.assertEqual(self.call('/api/tasks', {'title': 'Try a dark mode', 'body': 'why'}, tok)[0], 400)
+        code, t = self.call('/api/tasks', {'title': 'Try a dark mode', 'body': 'why', 'tags': ['auto']}, tok)
+        self.assertEqual((code, t['tags']), (201, ['auto']))
+        self.assertEqual(self.call('/api/tasks', {'title': 'Try (a) dark mode', 'tags': ['auto']}, tok)[0], 400)
+
     def test_only_his_own_device_signs_as_him(self):
         """A note or task under his name answers its task's open cards: an agent's token never signs with it."""
         OWNER_ID = sys.modules['settings'].OWNER_ID  # loaded by the hub modules above, from config.example.json

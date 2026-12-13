@@ -279,7 +279,11 @@ const byUrgency = (a, b) => (a.priority || 5) - (b.priority || 5) || (a.due || '
 // Home shows what is alive. Parked tasks wait in the backlog; ones untouched for STALE_DAYS wait in Clean up
 // until kept (which touches them) or dropped, so months-old dates don't bury today.
 const isParked = (t) => t.tags.includes('parked');
-const isStale = (t) => !isParked(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
+// An agent's own follow-up is an idea, not a task (2026-12-13): out of every live list, in Ideas until he picks it
+// (adds claude) or it expires after 14 days into dropped + expired-idea, never deleted.
+const isIdea = (t) => t.tags.includes('auto') && !t.tags.includes('claude') && t.status !== 'doing';
+const isAside = (t) => isParked(t) || isIdea(t);
+const isStale = (t) => !isAside(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
 const NEXT_CAP = 4, MINE_CAP = 8;
 
 const snooze = (t, days, text) => save(t.id, { due: pragueToday(days) }, { text, fields: { due: t.due } });
@@ -291,6 +295,7 @@ const drop = (t) => save(t.id, { status: 'dropped' }, { text: `Dropped: ${t.titl
 // nobody else holds. Agents: everything started or handed over. Later: the rest.
 const dueBy = (t, day) => t.due && t.due.slice(0, 10) <= day;
 function whose(t, today = pragueToday()) {
+  if (isIdea(t)) return 'idea';
   if (isParked(t)) return 'parked';
   // A decision is never a task here (2026-11-24: "you mix decisions with tasks"): a blocking card, an agent's
   // question, a step that says to answer on Decisions or a "Decide:" task all live on Decisions alone.
@@ -342,10 +347,12 @@ const stat = (href, num, label, cls) => h('a', { class: `day-stat ${cls}`, href 
   h('strong', {}, String(num)), h('span', {}, label));
 
 function footJumps() {
-  const stale = state.tasks.filter((t) => isStale(t) && !withAgent(t) && !agentAsks(t)).length;
+  const stale = state.tasks.filter((t) => isStale(t) && !isIdea(t) && !withAgent(t) && !agentAsks(t)).length;
+  const ideas = state.tasks.filter(isIdea).length;
   const working = state.live.filter((s) => s.state === 'working').length;
   return h('nav', { class: 'jump' },
-    jump('#/backlog', 'All by project', `${state.tasks.filter((t) => !isParked(t)).length} open`),
+    jump('#/backlog', 'All by project', `${state.tasks.filter((t) => !isAside(t)).length} open`),
+    ideas > 0 && jump('#/backlog', 'Ideas', `${ideas} from agents, expire in 14 days`),
     stale > 0 && jump('#/triage', 'Clean up', `${stale} untouched for ${STALE_DAYS}+ days`),
     working > 0 && jump('/usage', 'Agent sessions', `${working} ${working === 1 ? 'session' : 'sessions'} working now`));
 }
@@ -395,7 +402,7 @@ function heroCard(t) {
 
 // Every open task by project, sorted the way he picks (remembered on this device). All: one block per project,
 // his moves first; a project: its tasks split by whose move it is, parked ones folded at the bottom.
-const WHOSE_RANK = { mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6 };
+const WHOSE_RANK = { mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6, idea: 7 };
 const SORTS = {
   whose: { label: 'Yours first', cmp: (a, b) => WHOSE_RANK[whose(a)] - WHOSE_RANK[whose(b)] || mineOrder(a, b) },
   due: { label: 'Due date', cmp: (a, b) => (a.due || '9').localeCompare(b.due || '9') || byUrgency(a, b) },
@@ -421,8 +428,8 @@ function viewBacklog(project) {
   const by = new Map();
   for (const t of state.tasks) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
   const count = (ts, w) => ts.filter((t) => whose(t) === w).length;
-  const projects = [...by].map(([p, ts]) => ({ p, ts, live: ts.filter((t) => !isParked(t)).sort(cmp), mine: count(ts, 'mine') }))
-    .filter((x) => x.live.length || x.p === project);
+  const projects = [...by].map(([p, ts]) => ({ p, ts, live: ts.filter((t) => !isAside(t)).sort(cmp), mine: count(ts, 'mine') }))
+    .filter((x) => x.live.length || x.ts.some(isIdea) || x.p === project);
   // Blocks follow the sort (a project's best row decides its place); "Yours first" puts the most of his first.
   const blocks = [...projects].sort((a, b) => sortKey === 'whose' ? b.mine - a.mine || b.live.length - a.live.length
     : Number(!a.live.length) - Number(!b.live.length) || (a.live.length && b.live.length ? cmp(a.live[0], b.live[0]) : 0));
@@ -434,7 +441,7 @@ function viewBacklog(project) {
   const bar = h('div', { class: 'backlog-bar' }, chips, sortSwitch());
 
   if (!project) {
-    return [bar, blocks.map(({ p, live, mine }) => {
+    return [bar, blocks.filter((x) => x.live.length).map(({ p, live, mine }) => {
       const ts = live;
       const agents = count(live, 'agents');
       return h('section', { class: 'group proj-block' },
@@ -443,12 +450,13 @@ function viewBacklog(project) {
             h('span', {}, `${live.length} open`)), h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→')),
         h('ul', { class: 'tasks' }, ts.slice(0, PER_PROJECT).map((t) => row(t, { noProject: true }))),
         ts.length > PER_PROJECT && h('a', { class: 'more-link', href: `#/backlog/${encodeURIComponent(p)}` }, `${ts.length - PER_PROJECT} more →`));
-    })];
+    }), section('Ideas', state.tasks.filter(isIdea).sort(cmp), { limit: 0, step: 20 })];
   }
 
   const all = (by.get(project) || []);
-  const live = all.filter((t) => !isParked(t)).sort(cmp);
-  const parked = all.filter(isParked).sort(cmp);
+  const live = all.filter((t) => !isAside(t)).sort(cmp);
+  const parked = all.filter((t) => isParked(t) && !isIdea(t)).sort(cmp);
+  const ideas = all.filter(isIdea).sort(cmp);
   const split = sortKey === 'whose';
   const pick = (w) => live.filter((t) => whose(t) === w);
   return [
@@ -462,6 +470,7 @@ function viewBacklog(project) {
     ] : [section(pname(project) || project, live, { noProject: true, always: true, limit: 40, step: 40, empty: 'No open tasks.' }),
       workSection(workIn(project, []), { title: 'Sessions with no task' })],
     !live.length && split && h('p', { class: 'muted empty' }, 'Nothing open here.'),
+    section('Ideas', ideas, { noProject: true, limit: 0, step: 20 }),
     section('Parked', parked, { noProject: true, limit: 0, step: 20 }),
   ];
 }
