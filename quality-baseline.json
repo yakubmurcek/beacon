@@ -63,11 +63,11 @@
   "lint/complexity/noUselessEscapeInRegex": 1,
   "lint/complexity/useArrowFunction": 8,
   "lint/complexity/useFlatMap": 1,
-  "lint/complexity/useOptionalChain": 55,
+  "lint/complexity/useOptionalChain": 54,
   "lint/correctness/noUnusedFunctionParameters": 4,
   "lint/correctness/noUnusedVariables": 13,
   "lint/style/useConst": 1,
-  "lint/style/useTemplate": 273,
+  "lint/style/useTemplate": 272,
   "lint/suspicious/noAssignInExpressions": 21,
   "lint/suspicious/noRedundantUseStrict": 2,
   "lint/suspicious/useIterableCallbackReturn": 11

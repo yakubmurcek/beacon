@@ -2,9 +2,10 @@
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
 import { $, api, DAY, date, dayName, emptyState, h, showError, snap } from './shared.js';
+import { automationsView, close as closeAutomation } from './automations.js';
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
-import { detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
+import { cadence, detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
 
 mountMoves('machines');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -22,6 +23,7 @@ const KEY_WARN_SEC = 30 * DAY;
 let data = snap.get('machines');
 let names = snap.get('names');  // GET /api/names: every tailnet name, from scripts/tailnet_check.py
 let query = '';
+let aiJobs = null;  // GET /api/ai: each model-calling job's cost, shown on its automation's tile
 
 // ------------------------------------------------------------------ formatting
 
@@ -378,19 +380,6 @@ function title(j) {
   if (lead && jobKey(lead[1]) === jobKey(j.name)) return upper(lead[2]);
   return d;
 }
-function cadence(j) {
-  if (j.kind === 'daemon' || j.desc === 'always on') return 'always on';
-  const every = (j.desc || '').match(SCHEDULE);
-  if (every && every[2]) return often(+every[2]);
-  if (j.next_run && j.last_run && j.next_run > j.last_run) return often(j.next_run - j.last_run);
-  return '';
-}
-function often(sec) {  // timers drift a little: 3590 s reads "hourly", not "every 60 min"
-  if (Math.abs(sec - DAY) < 1800) return 'daily';
-  if (Math.abs(sec - 3600) < 120) return 'hourly';
-  return 'every ' + (sec >= 3300 && sec < 2 * DAY ? `${Math.round(sec / 3600)} h` : span(sec));
-}
-
 /** One row per job key: the same job on four boxes, or the same server for seven folders. */
 function merge(pairs) {
   const by = new Map();
@@ -818,6 +807,7 @@ function route() {
   if (hash.startsWith('desk')) return { view: 'desk' };
   if (hash.startsWith('flow/')) return { view: 'flows', flow: decodeURIComponent(hash.slice(5)) };
   if (hash.startsWith('flows')) return { view: 'flows' };
+  if (hash.startsWith('auto')) return { view: 'auto', area: hash.slice(5) || null };
   return hash.startsWith('jobs') ? { view: 'jobs' } : hash.startsWith('names') ? { view: 'names' } : { view: 'map', machine: hash.startsWith('m/') ? decodeURIComponent(hash.slice(2)) : null };
 }
 
@@ -832,7 +822,7 @@ function clearSearch() {
 
 /** The tab's content for a route. */
 function viewFor(r, list) {
-  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView,
+  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView, auto: () => automationsView(data.flows, aiJobs, now(), query, r.area),
     flows: () => (r.flow ? flowView(data.flows, r.flow, now()) : flowsList(data.flows)) };
   return (views[r.view] || (() => overview(list)))();
 }
@@ -843,9 +833,11 @@ function render(scroll) {
   const r = route();
   for (const a of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#tabs a'))) a.classList.toggle('on', a.dataset.view === r.view);
   showLogins(r.view);
+  if (r.view !== 'auto') closeAutomation();
   if (!data) return;
   const list = data.machines || [];
-  const bad = list.reduce((sum, m) => sum + badJobs(m).length, 0);
+  const tiles = data.flows?.automations;  // the tab's badge counts what the tab shows: broken automations
+  const bad = tiles?.length ? tiles.filter((t) => t.state === 'bad' || t.state === 'missing').length : list.reduce((sum, m) => sum + badJobs(m).length, 0);
   $('bad-count').textContent = bad ? String(bad) : '';
   const flagged = names && names.flags ? names.flags.filter((f) => !f.decided).length : 0;
   $('names-count').textContent = flagged ? String(flagged) : '';
@@ -867,11 +859,13 @@ function jumpTo(r) {  // a link into the page: one machine's card, or one box's 
 let scrolled = false;
 async function load() {
   try {
-    const [d, n, l] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
+    const [d, n, l, a] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
+      api('/api/ai').catch(() => aiJobs),
       route().view === 'desk' ? loadDesk() : null]);
     d.fetchedAt = Date.now() / 1000;
     names = n;
     logins = l;
+    aiJobs = a;
     snap.set('logins', l);
     snap.set('names', n);
     data = d;

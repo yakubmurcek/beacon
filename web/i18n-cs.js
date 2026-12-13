@@ -4,6 +4,19 @@
 // Tykání, short spoken Czech; keep product names (Claude, Roblox, App Store) as they are.
 window.HUB_CS = {
   exact: {
+    // Automations on the machines page (web/automations.js)
+    'Automations': 'Automatizace', 'Memory and transcripts': 'Paměť a přepisy', 'Apps and games': 'Aplikace a hry',
+    'Work and leads': 'Práce a kontakty', 'Watchers': 'Hlídači', 'Backups': 'Zálohy', 'Home and devices': 'Domov a zařízení',
+    'Not found': 'Nenalezeno', 'Machine offline': 'Stroj je offline', 'working': 'funguje', 'broken': 'rozbité',
+    'machine offline': 'stroj je offline', 'moved': 'přesunuto', 'machine asleep': 'stroj spí', 'not watched live': 'nehlídá se živě',
+    'switched off': 'vypnuto', 'all fine': 'vše v pořádku', 'needs a look': 'chce se podívat', 'automations': 'automatizací', 'this week': 'tento týden', 'every minute': 'každou minutu', 'ran just now': 'běželo právě teď', 'ran in a minute': 'běží za minutu', 'Not in any workflow': 'V žádném workflow',
+    '⚠️ Needs a look': '⚠️ Chce se podívat', '❔ Not in any workflow': '❔ V žádném workflow',
+    'the daily check alarms on new ones': 'denní kontrola hlásí každou novou',
+    'They run, or ran, but no workflow names them. A new one sets off the daily drift alarm.': 'Běží nebo běžely, ale žádný workflow je nejmenuje. Každá nová spustí denní alarm.',
+    'No workflow registry is set, or it is empty.': 'Registr workflowů není nastavený, nebo je prázdný.', '🟢 Always on': '🟢 Běží pořád',
+    '⚙️ Script': '⚙️ Skript', '✨ AI': '✨ AI', '👤 When you ask': '👤 Když řekneš', 'Runs on': 'Běží na', 'AI this week': 'AI tento týden',
+    'Next run': 'Další běh', 'When': 'Kdy', 'Its job': 'Jeho úloha', 'Why it exists': 'Proč existuje', 'due now': 'teď na řadě', 'in a minute': 'za minutu', 'running': 'běží',
+    'Automation': 'Automatizace',
     // Workflows on the machines page (web/flows.js)
     'Workflows': 'Workflowy', 'You': 'Ty', 'Outside service': 'Cizí služba', 'Job': 'Úloha', 'AI': 'AI', 'Saved': 'Uloženo',
     'Reaches you': 'Dojde k tobě', 'Running now': 'Právě běží', 'Failing': 'Padá',
@@ -491,6 +504,10 @@ window.HUB_CS = {
     'Quiet digests only {n}:00 to {n2}:00, at most {n3} a day': 'Tiché souhrny jen {n}:00–{n2}:00, nejvýš {n3} denně',
     'At most {n} answers a day, then it waits for tomorrow': 'Nejvýš {n} odpovědí denně, pak čeká na zítřek',
     'Its rules could not be read: {x}': 'Jeho pravidla nejdou přečíst: {x}',
+    '{n} automations stopped: {x}': '{n} automatizací stojí: {x}', '{x} is offline': '{x} je offline', 'Its {n} jobs': 'Jeho {n} úloh',
+    'Part of: {x}': 'Součást: {x}', '✨ AI · {x}': '✨ AI · {x}', 'in {n} min': 'za {n} min', 'in {n} h': 'za {n} h', 'in {n} d': 'za {n} d',
+    'AI {x} this week': 'AI {x} tento týden', 'ran {n} min ago': 'běželo před {n} min', 'ran {n} h ago': 'běželo před {n} h', 'ran {n} d ago': 'běželo před {n} d',
+    '1 automation stopped: {x}': '1 automatizace stojí: {x}',
     '{x} · ran {t} ago': '{x} · běželo před {t}',
     '{n} of {n2} steps watched live · tap a step for what happens when it breaks': '{n} z {n2} kroků hlídaných živě · klepni na krok, co se stane, když se rozbije',
     '{x} · {n} steps': '{x} · {n|krok|kroky|kroků}',
