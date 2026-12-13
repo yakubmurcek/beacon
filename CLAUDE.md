@@ -16,8 +16,8 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   header copies in the sibling budget and Lighthouse checkouts, when present).
 - Several sessions edit this repo at once: work in a worktree (`git worktree add ../beacon-<topic>`), rebase on
   `origin/main` right before pushing, never touch another session's uncommitted files, pick a free port for a local server.
-- Deploy: the server's checkout is the live app. `git pull --rebase` there; `web/` shows on reload, `hub/` changes
-  need a restart of the hub's service.
+- Deploy: a merged change whose CI is green reaches every box by itself (README "Deploy"): the server's checkout
+  is the live app and follows `main`; `web/` shows on reload, a `hub/` change restarts the hub. Never hot-patch a box.
 - Test: `python3 -m unittest discover -s tests`; lint: `ruff check`. Screenshot web changes at 390 px and desktop
   and look at them before calling them done.
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,
