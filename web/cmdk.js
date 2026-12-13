@@ -18,7 +18,7 @@ const ALIASES = {
   usage: 'tokens cost limits sessions spotřeba', ai: 'models jobs cost', machines: 'servers boxes jobs stroje',
   power: 'electricity watts elektřina', labs: 'ask chart question', rank: 'leaderboard score', today: 'lighthouse', wall: 'tv lighthouse',
 };
-const P = 'stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"';
+const PEN = { stroke: 'currentColor', 'stroke-width': '2', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
 const ICON = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   task: GROUPS.find((g) => g.key === 'tasks')?.icon || '',
@@ -30,7 +30,8 @@ const ICON = {
   labs: '<path d="M9 3h6"/><path d="M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/>',
   recent: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
 };
-const icon = (svg) => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', html: `${svg.replace('<', `<g ${P}><`)}</g>` });
+// the icons are the hub's own fixed shapes (nav.py's ICONS and the ones above), never text from data
+const icon = (svg) => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('g', { ...PEN, html: svg }));
 
 const GROUP_NAME = { recent: 'Recent', page: 'Pages', action: 'Actions', task: 'Tasks', decision: 'Decisions', note: 'Notes', more: 'Search deeper' };
 const STATUS = { todo: 'To do', doing: 'Doing', done: 'Done', dropped: 'Dropped', open: 'Open', answered: 'Answered' };
