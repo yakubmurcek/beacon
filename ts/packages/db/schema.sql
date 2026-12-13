@@ -651,6 +651,33 @@ CREATE TABLE public.session_titles (
 
 
 --
+-- Name: site_events_seen; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.site_events_seen (
+    source text NOT NULL,
+    item text NOT NULL,
+    at double precision NOT NULL,
+    posted integer NOT NULL
+);
+
+
+--
+-- Name: site_events_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.site_events_state (
+    source text NOT NULL,
+    first_at double precision,
+    cursor text,
+    tried_at double precision,
+    ok_at double precision,
+    fail_since double precision,
+    error text
+);
+
+
+--
 -- Name: steamhits_snapshot; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1023,6 +1050,22 @@ ALTER TABLE ONLY public.session_names
 
 ALTER TABLE ONLY public.session_titles
     ADD CONSTRAINT session_titles_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: site_events_seen site_events_seen_source_item_pk; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.site_events_seen
+    ADD CONSTRAINT site_events_seen_source_item_pk PRIMARY KEY (source, item);
+
+
+--
+-- Name: site_events_state site_events_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.site_events_state
+    ADD CONSTRAINT site_events_state_pkey PRIMARY KEY (source);
 
 
 --
