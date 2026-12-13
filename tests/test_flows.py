@@ -243,6 +243,25 @@ check = { type = "manual", how = "-" }
         states = {t['key']: t['state'] for t in flows.automations(doc, self.machines(), {})['automations']}
         self.assertEqual(states, {'wake': 'unwatched', 'led': 'unwatched'})
 
+    def test_a_job_two_entries_claim_shows_once_and_colours_only_its_tile(self):
+        doc = tomllib.loads('[[workflow]]\nname = "all"\nmachine = "box"\njobs = ["*"]\ncheck = { type = "manual", how = "-" }\n'
+                            '[[workflow]]\nname = "s"\nmachine = "box"\ncheck = { type = "systemd", unit = "sync.service" }\n')
+        tiles = {t['key']: t for t in flows.automations(doc, self.machines(), {})['automations']}
+        self.assertNotEqual(tiles['s']['state'], 'bad')  # its job sits on the first tile: no red tile without a job
+        self.assertEqual(tiles['all']['state'], 'bad')
+
+    def test_a_job_that_never_ran_is_not_drawn_working(self):
+        tiles, _ = self.tiles(laptop={'jobs': [{'name': 'sync', 'status': 'never', 'own': True}]})
+        laptop = next(j for j in tiles['Notes sync']['jobs'] if j['machine'] == 'laptop')
+        self.assertEqual(laptop['state'], 'unwatched')
+
+    def test_a_colon_in_a_job_name_is_not_a_machine(self):
+        doc = tomllib.loads('[[workflow]]\nname = "w"\nmachine = "box"\njobs = ["Odd: name", "pi:collector"]\n'
+                            'check = { type = "manual", how = "-" }\n')
+        boxes = self.machines(box={'jobs': [{'name': 'Odd: name', 'status': 'ok', 'own': True}]})
+        jobs = flows.automations(doc, boxes, {})['automations'][0]['jobs']
+        self.assertEqual(sorted((j['machine'], j['name']) for j in jobs), [('box', 'Odd: name'), ('pi', 'collector')])
+
     def test_each_pipeline_step_knows_its_tile(self):
         with tempfile.NamedTemporaryFile('w', suffix='.toml', delete=False) as f:
             f.write(REGISTRY)

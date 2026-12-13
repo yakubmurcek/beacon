@@ -127,7 +127,7 @@ def step_state(step: Obj, wf: Obj, boxes: dict[str, Obj], alias: dict[str, str])
 
 # worst first: a family of jobs shows its worst; off and unwatched never hide a broken one
 RANK = ('bad', 'missing', 'down', 'running', 'ok', 'moved', 'asleep', 'unwatched', 'off')
-JOB_STATE = {'failed': 'bad', 'overdue': 'bad', 'gone': 'bad', 'running': 'running', 'moved': 'moved'}
+JOB_STATE = {'failed': 'bad', 'overdue': 'bad', 'gone': 'bad', 'running': 'running', 'moved': 'moved', 'ok': 'ok'}
 JOB_KEYS = ('name', 'kind', 'desc', 'last_run', 'next_run', 'why', 'ai')
 
 
@@ -135,7 +135,7 @@ def worst(states: list[str]) -> str:
     return min(states, key=RANK.index) if states else 'unwatched'
 
 
-def claims(wf: Obj, machine: str, alias: dict[str, str]) -> list[tuple[str, str]]:
+def claims(wf: Obj, machine: str, alias: dict[str, str], boxes: dict[str, Obj]) -> list[tuple[str, str]]:
     """(machine, job name or glob) for every job a workflow owns: its check's unit and its `jobs` list."""
     out: list[tuple[str, str]] = []
     unit = unit_of({}, wf)
@@ -143,22 +143,23 @@ def claims(wf: Obj, machine: str, alias: dict[str, str]) -> list[tuple[str, str]
         out.append((machine, unit))
     for j in as_list(wf.get('jobs')):
         if isinstance(j, str) and j:
-            box, _, name = j.rpartition(':')
-            out.append((alias.get(box, box) if box else machine, name))
+            box, _, name = j.partition(':')  # only a known machine is a prefix: a job name may hold a colon
+            known = box in boxes or box in alias
+            out.append((alias.get(box, box), name) if name and known else (machine, j))
     return out
 
 
 def job_state(job: Obj, box: Obj) -> str:
     if box.get('always_on') and box.get('online') is False:
         return 'down'  # an always-on box went silent: its job list is old, the box is the problem
-    state = JOB_STATE.get(str(job.get('status')), 'ok')
+    state = JOB_STATE.get(str(job.get('status')), 'unwatched')  # never ran, or unreadable: not drawn as working
     return 'asleep' if state != 'bad' and box.get('state') in ('asleep', 'offline') else state
 
 
 def owned(wf: Obj, machine: str, boxes: dict[str, Obj], alias: dict[str, str]) -> tuple[list[Obj], str | None]:
     """The live jobs a workflow owns, and the state it has when none is found (None when some are)."""
     jobs: list[Obj] = []
-    for m, pattern in claims(wf, machine, alias):
+    for m, pattern in claims(wf, machine, alias, boxes):
         box = boxes.get(m, {})
         for j in map(as_dict, as_list(box.get('jobs'))):
             name = str(j.get('name'))
@@ -196,12 +197,11 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
             'key': name, 'title': title, 'area': area, 'kind': text(wf.get('kind')), 'purpose': text(wf.get('purpose')),
             'why': text(wf.get('why')), 'trigger': text(wf.get('trigger')), 'workflows': [], 'jobs': [], 'states': []})
         tile['workflows'].append(name)
-        for j in jobs:
-            if (j['machine'], j['name']) not in taken:
-                taken.add((j['machine'], j['name']))
-                tile['jobs'].append(j)
+        kept = [j for j in jobs if (j['machine'], j['name']) not in taken]  # a job two entries claim shows once
+        taken.update((j['machine'], j['name']) for j in kept)
+        tile['jobs'] += kept
         off = wf.get('state') == 'off'
-        tile['states'] += ['off'] if off and not jobs else [j['state'] for j in jobs] or [none_state or 'unwatched']
+        tile['states'] += ['off'] if off and not kept else [j['state'] for j in kept] or [none_state or 'unwatched']
     out = [dict({k: v for k, v in t.items() if k != 'states'}, state=worst(t['states'])) for t in tiles.values()]
     # without a registry every job would be loose: that says nothing and doubles the page's payload
     loose = [{'name': j.get('name'), 'machine': m, 'state': job_state(j, box)}
