@@ -236,5 +236,26 @@
     "_about": "The TV wall's X feed (scripts/x_feed.py, task 2193): the newest posts of these accounts, fetched through Apify (APIFY_TOKEN secret) every 3 hours (the x-feed timer), kept when a Haiku pass calls them on-niche. monthly_usd_cap stops fetching for the rest of the calendar month. Empty handles = the job does nothing.",
     "handles": ["example_builder", "example_model_lab", "example_saas_founder"],
     "monthly_usd_cap": 2.5
+  },
+  "site_events": {
+    "_about": "Events the public websites store (bookings, sign-ups, briefs), fetched by the hub and posted as normal notices (hub/site_events.py). Each source: kind vercel_blob (prefix) | cloudflare_kv (account, namespace, prefix) | json_feed (url answering ?since=<ISO time> with {events: [{id, at, ...}]}); token_env names the hub env var holding its read token; events render each stored record by the first rule whose match starts its id (title/body take {field}, labels map a field's codes to words). Put what tells two events apart first in the title: the inbox folds the same first five words within 6 h. Empty sources = no loop.",
+    "sources": {
+      "_example_bookings": {
+        "kind": "vercel_blob", "label": "bookings", "source": "📅 example.com", "link": "https://example.com",
+        "prefix": "bookings/", "token_env": "SITE_BOOKINGS_BLOB_TOKEN",
+        "events": [{"match": "bookings/", "title": "📅 {name} booked: {offer}", "body": "{email} · {phone}\n{message}",
+                    "labels": {"offer": {"call": "a free call"}}}]
+      },
+      "_example_signups": {
+        "kind": "cloudflare_kv", "label": "game sign-ups", "source": "🎮 example game", "link": "https://example.com",
+        "account": "<cloudflare account id>", "namespace": "<kv namespace id>", "prefix": "", "token_env": "SITE_KV_TOKEN",
+        "events": [{"match": "signup:", "title": "🎮 {email} signed up for the playtest"}]
+      },
+      "_example_runs": {
+        "kind": "json_feed", "label": "playtest runs", "source": "🎮 example game", "url": "https://example.com/api/events",
+        "token_env": "SITE_FEED_TOKEN",
+        "events": [{"match": "run:", "title": "🎮 Playtest run at {time}: {minutes} min, {outcome}", "body": "build {build}"}]
+      }
+    }
   }
 }

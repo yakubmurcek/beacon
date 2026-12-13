@@ -1109,6 +1109,22 @@ lead card. The channel is Web Push to the home-screen app (`hub/webpush.py`, `we
 `VAPID_PRIVATE_KEY`; the page must be opened on the `hub.https` name), with the old Telegram sender as the fallback
 until a phone has subscribed.
 
+## Site events: the websites' bookings, sign-ups and briefs in the inbox (`hub/site_events.py`, task 2462)
+
+Beacon stays on the tailnet, so no public site can post to it. Each site only stores its events; the live hub lists
+each store and posts every event it has not seen yet as a **normal** notice (inbox history, digest rules, quiet hours).
+
+- Sources come from settings `site_events.sources` (see `config.example.json`): `vercel_blob` (a private Blob store's
+  pathname prefix), `cloudflare_kv` (a KV namespace through the Cloudflare API; listed every 5 min, since a Workers Free
+  account has 1,000 KV list calls a day) or `json_feed` (a site endpoint answering `?since=<ISO time>` with
+  `{"events": [{"id", "at", ...}]}` behind a bearer token). Each read token is an env var of the hub (`token_env`).
+- Every event id seen is kept (`site_events_seen`), so a restart repeats nothing; an event is remembered only after its
+  notice is filed, so a crash in between repeats rather than loses. A source's very first look files only the last
+  day's events (`backfill`), the older ones quietly.
+- Each source is a job of the hub's machine on `/machines` (`site-events-<name>`); one failing 20 min alarms like any of
+  his jobs, and its 🟢 comes after the next good look. `GET /api/site-events` gives each source's state (503 while one fails).
+- One look by hand, notices printed, nothing posted: `python3 hub/site_events.py [db]`.
+
 ## Live agents: answers land in the chat that asked (task 1996)
 
 Until now his answer on Decisions ran in a hidden copy of the asking chat (`claude -p --resume`, a fork while it was

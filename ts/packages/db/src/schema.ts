@@ -428,6 +428,27 @@ export const deskFeatures = pgTable("desk_features", {
   updatedAt: doublePrecision("updated_at").notNull(),
 });
 
+export const siteEventsSeen = pgTable(
+  "site_events_seen",
+  {
+    source: text("source").notNull(),
+    item: text("item").notNull(),
+    at: doublePrecision("at").notNull(),
+    posted: integer("posted").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.source, t.item] })],
+);
+
+export const siteEventsState = pgTable("site_events_state", {
+  source: text("source").primaryKey(),
+  firstAt: doublePrecision("first_at"),
+  cursor: text("cursor"),
+  triedAt: doublePrecision("tried_at"),
+  okAt: doublePrecision("ok_at"),
+  failSince: doublePrecision("fail_since"),
+  error: text("error"),
+});
+
 export const talkUsage = pgTable(
   "talk_usage",
   {
@@ -516,6 +537,8 @@ export const tables = [
   steamhitsSnapshot,
   xfeedSnapshot,
   deskFeatures,
+  siteEventsSeen,
+  siteEventsState,
   rankDays,
   rankReleases,
   rankMeta,

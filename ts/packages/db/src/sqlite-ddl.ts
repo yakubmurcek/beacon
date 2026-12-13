@@ -54,4 +54,6 @@ export const SQLITE_DDL: readonly string[] = [
   "CREATE INDEX notices_topic ON notices(topic, created_at)",
   "CREATE TABLE pushes (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  at REAL NOT NULL,\n  level TEXT NOT NULL,              -- urgent | digest\n  title TEXT NOT NULL,\n  body TEXT NOT NULL DEFAULT '',\n  link TEXT NOT NULL DEFAULT '',\n  count INTEGER NOT NULL,\n  channel TEXT NOT NULL,\n  ok INTEGER NOT NULL,\n  error TEXT\n)",
   "CREATE INDEX pushes_at ON pushes(at)",
+  "CREATE TABLE site_events_seen (\n  source TEXT NOT NULL, item TEXT NOT NULL, at REAL NOT NULL, posted INTEGER NOT NULL,\n  PRIMARY KEY (source, item))",
+  "CREATE TABLE site_events_state (\n  source TEXT PRIMARY KEY,\n  first_at REAL,      -- its first look (the backfill line)\n  cursor TEXT,        -- json_feed: the newest `at` seen\n  tried_at REAL, ok_at REAL,\n  fail_since REAL,    -- first failure of the current run of failures; NULL while it works\n  error TEXT)",
 ];
