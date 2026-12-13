@@ -8,8 +8,10 @@ file at the moment the page asks (the repo's `.agent/automerge.json`, `client/ta
 so changing the job changes the page.
 
 GET /api/machines carries them as `limits`: [{"id", "icon", "title", "rule", "state": "open"|"closed"|"info"|"broken", "now",
-"source"}]; the Jobs tab draws them on top. Only what the hub can read: a merge gate's day count, its breaker and the
-kill switch live in the gate's state on its own box, so the card says "inside merge hours", never "merging". Only
+"source"}]; the Jobs tab draws them on top. The merge gate's switches (the kill switch, a reverted merge, the merges
+of the last 24 h) live in its state on its own box: that box's collector sends them with every push
+(collector/host.py `gate`), and only a report under 15 minutes old lets the card say "Merging" or "Switched off";
+without one it says "inside merge hours" and that the switches are not reported. Only
 this checkout's rules file (main, as deployed); a repo of another checkout with its own automerge.json is not shown.
 `tests/test_limits.py` fails when a new hour comparison or daily cap appears in the hub or the task agent inside a
 function or constant not listed here (COVERS); a new one inside a listed function is for the review to catch.
@@ -18,6 +20,7 @@ import ast
 import json
 import os
 import re
+import time
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
@@ -32,6 +35,8 @@ NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 
 Limit = dict[str, str]
+Ctx = dict[str, Any]
+GATE_FRESH = 15 * 60  # the gate's box reports every minute: older than this, its switches are not known now
 
 # The names (functions or constants) whose hour windows and daily caps this module shows; the test reads it.
 COVERS: dict[str, set[str]] = {
@@ -118,7 +123,32 @@ def now_words(is_open: bool, open_word: str, closed_word: str, until: int, again
     return 'closed', f'{closed_word} · again at {hhmm(again)}'
 
 
-def merge_gate(hour: int) -> list[Limit]:
+def gate_now(inside: bool, lo: int, hi: int, cap: int, repo: str, ctx: Ctx) -> tuple[str, str]:
+    """('open'|'closed'|'broken', words for right now): the hours, and the switches its box reported (the kill switch,
+    a reverted merge, the day's cap). Without a fresh report only the hours are known: "inside merge hours", never
+    "merging"."""
+    gate = ctx.get('gate')
+    fresh = isinstance(gate, dict) and ctx.get('gate_seen') and ctx['now'] - ctx['gate_seen'] < GATE_FRESH
+    if not fresh:
+        state, words = now_words(inside, 'Inside merge hours', 'Outside merge hours', hi, lo)
+        return state, words + ' · its switches not reported'
+    g = cast(dict[str, Any], gate)
+    repos = cast(dict[str, Any], g.get('repos') or {})
+    mine = cast(dict[str, Any], repos.get(repo) or {})
+    breaker = str(mine.get('breaker') or g.get('every') or '')
+    if g.get('stopped'):
+        return 'broken', 'Switched off · nothing merges until it is started again'
+    if breaker:
+        return 'broken', 'Stopped for good: one of its merges was reverted'
+    done = int(mine.get('merged_24h') or 0)
+    if done >= cap:
+        return 'closed', f'Done for now: {done} of {cap} in 24 h'
+    if not inside:
+        return 'closed', f'Outside merge hours · again at {hhmm(lo)}'
+    return 'open', f'Merging · until {hhmm(hi)} · {done} of {cap} in 24 h'
+
+
+def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
     if not os.path.exists(AUTOMERGE):  # a deployment whose repo merges nothing by itself
         return []
     default_hours, default_cap = gate_defaults(source_text(TASK_AGENT))
@@ -129,16 +159,14 @@ def merge_gate(hour: int) -> list[Limit]:
     rules = cast(dict[str, Any], rules)
     lo, hi = need(rules.get('hours') or default_hours, 'merge hours')
     cap = need(rules.get('per_day', default_cap), 'merges a day')
-    # Only the hours: the day's cap, a reverted merge (the breaker) and the kill switch live in the gate's state on
-    # its own box, which the hub can't read, so "inside merge hours" never claims a merge will happen.
-    state, now = now_words(merge_open(lo, hi, hour), 'Inside merge hours', 'Outside merge hours', hi, lo)
+    state, now = gate_now(merge_open(lo, hi, hour), lo, hi, cap, str(rules.get('repo') or ''), ctx)
     return [{'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
                     'one reverted merge stops it for good',
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 
 
-def agent_runs(hour: int) -> list[Limit]:
+def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
     text = source_text(TASK_AGENT)
     c = constants(TASK_AGENT)
     cap, _var = env_default(text, 'MAX_RUNS_A_DAY')
@@ -159,7 +187,7 @@ def agent_runs(hour: int) -> list[Limit]:
                                       if week else ''), 'source': 'client/task-agent'}]
 
 
-def phone_pings(hour: int) -> list[Limit]:
+def phone_pings(hour: int, _ctx: Ctx) -> list[Limit]:
     c = constants(NOTIFY)
     lo, hi = need(c.get('WAKE'), 'digest hours')
     state, now = now_words(notify_awake((lo, hi), hour), 'Digests go out', 'Digests wait', hi, lo)
@@ -169,14 +197,14 @@ def phone_pings(hour: int) -> list[Limit]:
             'state': state, 'now': now, 'source': 'hub/notify.py'}]
 
 
-def labs(_hour: int) -> list[Limit]:
+def labs(_hour: int, _ctx: Ctx) -> list[Limit]:
     cap = hub_cap(LABS, 'DAY_CAP')  # Labs runs in this process: its env is this env
     return [{'id': 'labs', 'icon': '🧪', 'title': 'Labs answers',
             'rule': f'At most {need(cap, "answers a day")} answers a day, then it waits for tomorrow', 'state': 'info',
             'now': '', 'source': 'hub/labs.py'}]
 
 
-def model_calls(_hour: int) -> list[Limit]:
+def model_calls(_hour: int, _ctx: Ctx) -> list[Limit]:
     """The hub's own model helpers, each with a daily cap; past it the plain version stays (no model words)."""
     hub = os.path.join(ROOT, 'hub')
     parts = [f'Live narration {hub_cap(os.path.join(hub, "narrate.py"), "DAILY_CALLS")}',
@@ -189,20 +217,23 @@ def model_calls(_hour: int) -> list[Limit]:
             'source': 'hub/narrate.py, studio.py, titles.py, endings.py, cardrules.py'}]
 
 
-Builder = Callable[[int], list[Limit]]
+Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls))
 
 
-def view(now: float | None = None) -> list[Limit]:
-    """Every limit, worded for right now; a file that can't be read becomes a line that says so, never a gap."""
-    hour = datetime.fromtimestamp(now, ZoneInfo(TIMEZONE)).hour if now else datetime.now(ZoneInfo(TIMEZONE)).hour
+def view(now: float | None = None, gate: dict[str, Any] | None = None, gate_seen: float | None = None) -> list[Limit]:
+    """Every limit, worded for right now; a file that can't be read becomes a line that says so, never a gap.
+    gate: the merge gate's switches as its box last reported them (collector/host.py gate), at gate_seen."""
+    t = now or time.time()
+    hour = datetime.fromtimestamp(t, ZoneInfo(TIMEZONE)).hour
+    ctx: Ctx = {'now': t, 'gate': gate, 'gate_seen': gate_seen}
     out: list[Limit] = []
     for lid, title, build in BUILDERS:
         try:
-            got = build(hour)
+            got = build(hour, ctx)
         except Exception as e:  # any odd file is one broken line, never a broken Machines page
             got = [{'id': lid, 'icon': '⚠️', 'title': title, 'rule': f'Its rules could not be read: {e}',
                    'state': 'broken', 'now': '', 'source': ''}]

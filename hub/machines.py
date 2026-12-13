@@ -554,7 +554,21 @@ class Machines:
         """GET /api/machines: the view as the page reads it (public()), plus every workflow drawn from the
         owner's registry with each step's live state (hub/flows.py)."""
         out = public(self.view())
-        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view())
+        gate, seen = self._gate()
+        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
+
+    def _gate(self):
+        """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""
+        best, seen = None, None
+        with self.store.connect() as con:
+            for r in con.execute('SELECT seen_at, data FROM hosts'):
+                try:
+                    g = json.loads(r['data']).get('gate')
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(g, dict) and (seen is None or r['seen_at'] > seen):
+                    best, seen = g, r['seen_at']
+        return best, seen
 
     def pages(self, now):
         """Where each hub page's app runs now (hub/routes.py), for the machines page and the cards."""

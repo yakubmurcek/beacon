@@ -959,9 +959,12 @@ carries them as `limits`. A cap a box sets in its own unit's env (`TASK_AGENT_MA
 the card says the default and that a box may set its own. `tests/test_limits.py` scans the hub and the task agent for
 an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY`/`DAY_CAP` constant or a rules file's
 `per_day`; one whose function or constant is not in `limits.COVERS` fails it. It can't see a new window inside a
-function already listed, nor jobs outside this repo (linux-setup timers): those are for the review. The merge card
-says "inside merge hours", never "merging": the day's count, a reverted merge (the breaker) and the kill switch live
-in the gate's state on its own box, which the hub can't read. It shows this checkout's rules file only (main, as
+function already listed, nor jobs outside this repo (linux-setup timers): those are for the review. The gate's
+switches live in its state on its own box (`TASK_AGENT_STATE`/`CONTROL`: `automerged.json`, `stopped`): that box's
+collector reads them (same user and defaults as the gate; a test fails if the defaults drift) and sends them as
+`gate` with every push. With a report under 15 minutes old the card says "Merging · 2 of 5 in 24 h", "Switched off",
+"Stopped for good: one of its merges was reverted" or "Done for now"; without one it says only "inside merge hours"
+and that the switches are not reported. It shows this checkout's rules file only (main, as
 deployed); a repo of another checkout with its own `automerge.json` is not drawn yet.
 
 ## AI jobs: http://beacon/ai

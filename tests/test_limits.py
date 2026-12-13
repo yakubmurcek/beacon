@@ -36,7 +36,8 @@ class Limits(unittest.TestCase):
         self.assertIn(f"at most {rules['per_day']} a day", gate['rule'])
         self.assertEqual(gate['state'], 'open')
         self.assertEqual(by_id(at(hi))['merge-gate']['state'], 'closed')
-        self.assertEqual(by_id(at(hi))['merge-gate']['now'], f'Outside merge hours · again at {lo}:00')
+        self.assertEqual(by_id(at(hi))['merge-gate']['now'],
+                         f'Outside merge hours · again at {lo}:00 · its switches not reported')
 
     def test_the_gate_defaults_are_the_gates_own(self):
         with open(limits.TASK_AGENT, encoding='utf-8') as f:
@@ -77,6 +78,61 @@ class Limits(unittest.TestCase):
                 self.assertEqual(by_id(at(12))['merge-gate']['state'], 'broken')
         finally:
             os.unlink(f.name)
+
+
+class GateSwitches(unittest.TestCase):
+    """The merge gate's switches, sent by its box's collector (collector/host.py gate), on the card."""
+
+    def setUp(self):
+        with open(os.path.join(ROOT, '.agent', 'automerge.json'), encoding='utf-8') as f:
+            self.rules = json.load(f)
+        self.repo, (self.lo, self.hi), self.cap = self.rules['repo'], self.rules['hours'], self.rules['per_day']
+
+    def line(self, hour, gate, seen_ago=60):
+        t = at(hour)
+        return next(x for x in limits.view(t, gate, t - seen_ago) if x['id'] == 'merge-gate')
+
+    def report(self, merged=0, breaker='', stopped=''):
+        return {'stopped': stopped, 'every': '', 'repos': {self.repo: {'merged_24h': merged, 'breaker': breaker}}}
+
+    def test_merging_only_when_its_box_says_nothing_stops_it(self):
+        got = self.line(self.lo, self.report(merged=2))
+        self.assertEqual((got['state'], got['now']), ('open', f'Merging · until {self.hi}:00 · 2 of {self.cap} in 24 h'))
+        self.assertEqual(self.line(self.lo, self.report(stopped='x'))['now'],
+                         'Switched off · nothing merges until it is started again')
+        self.assertEqual(self.line(self.lo, self.report(breaker='reverted'))['state'], 'broken')
+        self.assertEqual(self.line(self.lo, self.report(merged=self.cap))['now'],
+                         f'Done for now: {self.cap} of {self.cap} in 24 h')
+
+    def test_an_old_or_missing_report_claims_only_the_hours(self):
+        for got in (self.line(self.lo, None), self.line(self.lo, self.report(), seen_ago=3600)):
+            self.assertEqual(got['now'], f'Inside merge hours · until {self.hi}:00 · its switches not reported')
+
+    def test_the_collector_reads_the_gates_files(self):
+        sys.path.insert(0, os.path.join(ROOT, 'collector'))
+        import host
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(host, 'GATE_STATE', d), \
+                mock.patch.object(host, 'GATE_CONTROL', d):
+            self.assertIsNone(host.gate(1000.0))  # never merged here: not the gate's box
+            with open(os.path.join(d, 'automerged.json'), 'w', encoding='utf-8') as f:
+                json.dump({'o/a': [{'at': 99000.0}, {'at': 1.0}], '_stopped': {'o/b': 'reverted "x"'}}, f)
+            with open(os.path.join(d, 'stopped'), 'w', encoding='utf-8') as f:
+                f.write('stop\n')
+            got = host.gate(100000.0)
+        self.assertEqual(got['stopped'], 'stop')
+        self.assertEqual(got['repos']['o/a'], {'merged_24h': 1, 'breaker': ''})
+        self.assertEqual(got['repos']['o/b']['breaker'], 'reverted "x"')
+
+    def test_the_collector_looks_where_the_gate_writes(self):
+        with open(os.path.join(ROOT, 'collector', 'host.py'), encoding='utf-8') as f:
+            collector = f.read()
+        with open(limits.TASK_AGENT, encoding='utf-8') as f:
+            agent = f.read()
+        for name, mine in (('STATE', 'GATE_STATE'), ('CONTROL', 'GATE_CONTROL')):
+            theirs = re.search(rf"^{name} = (.+)$", agent, re.M)
+            ours = re.search(rf"^{mine} = (.+)$", collector, re.M)
+            self.assertIsNotNone(theirs and ours)
+            self.assertEqual(theirs.group(1), ours.group(1).replace('GATE_STATE', 'STATE'))
 
 
 # An hour window or a daily cap: a comparison with the clock's hour or weekday, a QUIET/WAKE hours constant, a
