@@ -42,7 +42,6 @@ from labs import Labs
 from logins import Logins
 from machines import Machines
 from machines import telegram as machines_telegram
-from site_events import SiteEvents
 from moves import Moves
 from names import Names
 from narrate import Narrator
@@ -57,6 +56,7 @@ from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
 from settings import browser as browser_settings
 from settings import path as settings_path
+from site_events import SiteEvents
 from steamhits import SteamHits
 from store import Store, parse_filter
 from studio import Studio
@@ -1466,7 +1466,7 @@ def main():
     if live:  # the notice that a sign-in ends soon goes where every alarm goes
         Handler.logins.notify = lambda n: getattr(Handler, 'notify').post(n)  # noqa: B009 (set by start_notify)
     # Bookings, sign-ups and briefs the websites store, fetched and posted as notices; only the live hub fetches.
-    Handler.site_events = SiteEvents(Handler.store, lambda n: Handler.notify.post(n))
+    Handler.site_events = SiteEvents(Handler.store, Handler.notify.post)
     Handler.machines.internal.append(Handler.site_events.jobs)
     if live and loops:
         Handler.site_events.watch()
