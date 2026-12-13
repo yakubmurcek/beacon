@@ -95,7 +95,6 @@ def stubs(tmp: str) -> str:
 # the box the check runs on (a box with no tailnet drew another map than one with fourteen boxes): the example
 # settings' always-on machines and more, a long name, asleep, offline, relayed and expiring ones. An empty hub sees
 # no tailnet: its map is the hub and its two always-on boxes on one line.
-# (No box named like one of the page's own words, "phone" or "laptop": the Czech check would take its name for English.)
 TAILNET_EXTRA = ['gamer', 'nas', 'tv', 'tablet', 'printer', 'build-runner-01', 'living-room-media-server']
 
 

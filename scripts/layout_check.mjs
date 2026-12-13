@@ -114,7 +114,7 @@ function inspect([finger]) {
     return null;
   };
 
-  // the header's round buttons (feedback, theme, CZ / EN) sit on the logo's line, or beside the page's own tools
+  // the header's round buttons (feedback, theme) sit on the logo's line, or beside the page's own tools
   // when those wrap; never on a row of their own
   if (innerWidth > 900) {
     const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };

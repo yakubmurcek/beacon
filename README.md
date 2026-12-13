@@ -98,7 +98,7 @@ Power (a meter on another box, no write API) and Knowledge (notes and calls the 
 every state. `scripts/ui_states.mjs` saves each as screen-sized pictures with the page's text and controls,
 and taps every button to list the ones that change nothing. Then one Sonnet call per page, state and look reads both
 sizes against the brief in `.claude/agents/ui-reviewer.md` (numbers add up, nothing clipped or overlapping, readable
-contrast, every label translated, honest empty states, controls that act) and answers findings as JSON.
+contrast, honest empty states, controls that act) and answers findings as JSON.
 
 ```sh
 scripts/ui_review.py                         # 76 reviews; UI_REVIEW_CAP (60) keeps the first by state name, so
