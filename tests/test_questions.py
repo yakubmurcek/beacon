@@ -1166,7 +1166,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         for text in ("I'll fix it now.", "Tomorrow's picks will show whether it worked.",
                      "When the reminder comes tomorrow, write it here and I'll read the log.",
                      "Tell me and I'll start the import tonight.", 'Run `tomorrow I\'ll check` in the shell.',
-                     'The scout runs every night at 01:00.', "If it fails tonight, I'll get a Telegram alarm.",
+                     'The scout runs every night at 01:00.', "If it fails tonight, I'll get a phone alarm.",
                      "I'll fix the Monday bug now.", "Next step: reply and I'll make the change tonight.",
                      'Napiš mi a zítra to zkontroluju.'):
             self.assertFalse(cli.later_promise(text), text)

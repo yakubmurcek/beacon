@@ -57,8 +57,8 @@ function tiles(d) {
     tile('📱', 'Quiet pushes today', `${today.pushes - today.urgent}/${d.rules.day_cap}`,
       `${today.urgent} urgent · of ${today.notices} notices today`),
     tile('⏳', 'Waiting', held, 'go out in the next digest'),
-    tile(d.channel === 'webpush' ? '🔔' : d.channel === 'telegram' ? '✈️' : '⚠️', 'Channel',
-      { webpush: 'Beacon app', telegram: 'Telegram', none: 'None' }[d.channel] || d.channel,
+    tile(d.channel === 'webpush' ? '🔔' : '⚠️', 'Channel',
+      { webpush: 'Beacon app', none: 'None' }[d.channel] || d.channel,
       d.channel === 'webpush' ? 'pings from Beacon itself' : 'until pings are on in the Beacon app', d.channel === 'none' ? 'bad' : ''));
 }
 

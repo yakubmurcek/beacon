@@ -13,7 +13,7 @@ answer is an event on that task. A systemd timer runs this every minute
     session goes to a fresh run (ai-brain claude-code-session-size, 2026-11-22). A short live `tasks wait` (10 min
     at most) still claims it;
   - the task is the scoped task agent's (TASK_AGENT_ONLY): `task-agent reply` applies it (merge,
-    drop, mine, or noted and handed back), as his Telegram reply would;
+    drop, mine, or noted and handed back), as his note on that task would;
   - he picked what a non-blocking asker already went on with: taken, nothing to run;
   - a button he tapped on a session's card in the feed (kind `ending`, task 1857): that session itself carries
     it on (`claude -p --resume`, or `--fork-session` while it is still open) when its log is on this box and it
@@ -23,10 +23,10 @@ answer is an event on that task. A systemd timer runs this every minute
     shell timeout and burns the usage limit);
   - else one fresh headless Claude Code run with the task's body, its notes and his answer, in a
     transient unit of its own (one at a time, RUNS_PER_HOUR, never under the paid usage brake); its
-    result becomes a note on the task and one Telegram line.
+    result becomes a note on the task and one line in his Beacon inbox (a phone push).
 
 Every take is the hub's atomic claim, so a waiting asker and this never both carry it out. The
-watchdog: an answer still untaken WATCHDOG seconds after he gave it sends one Telegram alarm.
+watchdog: an answer still untaken WATCHDOG seconds after he gave it sends one alarm to his Beacon inbox.
 
   answer-dispatcher            one tick (the timer)
   answer-dispatcher --dry-run  what a tick would do
@@ -67,8 +67,8 @@ ME = 'answer-dispatcher'
 PROJECTS = os.environ.get('DISPATCH_PROJECTS', settings.p('projects'))
 CLAUDE = os.environ.get('DISPATCH_CLAUDE') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude')
 TASK_AGENT = os.environ.get('DISPATCH_TASK_AGENT') or os.path.join(HERE, 'task-agent')
-TELL = os.environ.get('DISPATCH_TELL', 'telegram-alarm')  # tests swap in a stub
-TELL_TIMEOUT = 60  # a phone message: the Telegram send and its retries
+TELL = os.environ.get('DISPATCH_TELL') or shutil.which('notify') or 'telegram-alarm'  # Beacon's inbox; tests swap in a stub
+TELL_TIMEOUT = 60  # a phone message: the inbox post and its retries
 SYSTEMCTL_TIMEOUT = 30  # systemctl / systemd-run answer in well under a second; the tick itself has 5 min
 STATE = os.environ.get('DISPATCH_STATE', '/var/lib/answer-dispatcher')
 BRAKE = os.environ.get('DISPATCH_BRAKE', '/var/lib/claude-usage/brake.json')
@@ -915,7 +915,7 @@ def tick(dry=False):
                 continue
             if state and not stuck and q.get('kind') != ENDING and now - q['answered_at'] < LIVE_GRACE:
                 continue  # its chat is open: his next prompt there takes it (`tasks hook-prompt`)
-        if agents(task, scope):  # the scoped task agent's own task: applied its way, as a Telegram reply
+        if agents(task, scope):  # the scoped task agent's own task: applied its way, as his task note
             if dry:
                 print(f"?{q['id']}: task-agent reply {task['id']} {q['answer']!r}")
                 continue

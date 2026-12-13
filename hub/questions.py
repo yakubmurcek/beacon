@@ -6,7 +6,7 @@ An agent asks with its own pick as the default and goes on working with it (`tas
 question with no safe default blocks: that agent does everything else and ends its turn, and
 answer-dispatcher resumes it when he answers (task 1884). Three more ways in, so the page holds every question:
   - a `⏳` note on a task (the task agent's and the router's questions) becomes a question; his
-    note on that task, wherever he wrote it (Telegram replies land as his notes), answers it;
+    note on that task, wherever he wrote it (the task page, the tasks CLI), answers it;
   - an AskUserQuestion he answered in a chat is logged as an answered one (a PostToolUse hook);
   - `tasks answer` from a terminal.
 The log is the answered ones: what was asked, the agent's default, his answer, and the kind.
@@ -111,7 +111,7 @@ LATER_SECONDS = 5 * 3600  # his Later: quiet this long on every device (2026-11-
 FLAG_ANSWER = '👎 Makes no sense, ask again as a new card with what I need:'
 DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the task and closes it itself
 ANSWER_AUTHOR = 'decisions'  # his page answer, copied onto the task as a note: not the owner's id, which would answer again
-APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note (Telegram). An agent logs cli and chat.
+APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note. An agent logs cli and chat.
 APPROVAL_SECONDS = 24 * 3600
 
 
@@ -746,7 +746,7 @@ class Questions:
     def answer(self, qid, fields, via='page', hands=True):
         """His answer: an option's label or his own words, a note, and whether it should become a
         standing rule. A task's question answered here is passed to the task agent, which applies it
-        the way it applies a Telegram reply (applied_at stays empty until it has). `hands`: as in create()."""
+        the way it applies his note on the task (applied_at stays empty until it has). `hands`: as in create()."""
         if not isinstance(fields, dict):
             raise ValueError('body: expected a JSON object')
         q = self.get(qid)
