@@ -37,6 +37,7 @@ from cardrules import CardRules
 from desk import Desk
 from endings import Endings
 from feedback import Feedback
+from find import find
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
@@ -1227,6 +1228,8 @@ GET_ROUTES = {
     '/api/range': (None, Handler.get_range),
     '/api/search': (None, lambda h, path, q: h.send_json(200, h.store.search(q['q'][:200], q['from'], q['to']))),
     '/api/session': (None, Handler.get_session),
+    '/api/find': (None, lambda h, path, q: h.send_json(200, find(  # ⌘K: tasks, decisions and, for him, notes
+        q.get('q') or '', h.tasks, h.questions, h.knowledge if h.knowledge and h.task_writer() else None))),
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
     '/api/labs/views': (None, Handler.get_labs_views),

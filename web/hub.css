@@ -90,6 +90,8 @@
 .top .tools .datenav { flex: none; }
 .top .top-row > .theme-toggle { margin-left: auto; }
 .top .tools + .theme-toggle { margin-left: 0; }
+.top .top-row > .cmdk-btn { margin-left: auto; }  /* ⌘K search, right before the theme button */
+.top .tools + .cmdk-btn, .top .top-row > .cmdk-btn + .theme-toggle { margin-left: 0; }
 .top .top-row > .theme-toggle + .lang-toggle { margin-left: 0; }
 .lang-toggle { font: 700 var(--fs-xs)/1 var(--sans); letter-spacing: .04em; }
 
@@ -98,6 +100,9 @@
 @media (min-width: 901px) {
   .top .top-row > .theme-toggle:has(+ .lang-toggle) { margin-right: calc(36px + var(--top-gap)); }
   .top .top-row > .theme-toggle + .lang-toggle { margin-left: calc(-36px - var(--top-gap)); }
+  /* the ⌘K search button goes first and holds the room for all three, so the three wrap together */
+  .top .top-row > .cmdk-btn:has(+ .theme-toggle + .lang-toggle) { margin-right: calc(2 * (36px + var(--top-gap))); }
+  .top .top-row > .cmdk-btn + .theme-toggle { margin-left: calc(-2 * (36px + var(--top-gap))); }
 }
 
 /* a laptop (1280 px): a main tab with a group row (System's five pages) needs the whole first line, so everything

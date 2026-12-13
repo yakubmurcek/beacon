@@ -106,7 +106,7 @@ def codex_request(text):
     return body or text
 
 
-def fold(text):
+def fold(text: str | None) -> str | None:
     """Lowercase without accents, for search."""
     if text is None:
         return None
