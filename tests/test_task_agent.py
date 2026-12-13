@@ -2717,8 +2717,17 @@ class AutoMergeTest(unittest.TestCase):
         base = {'sha': 'm1', 'parents': [{'sha': 'm0'}], 'committer': {'login': 'someone'}}  # main's own, brought in
         cmp = {'status': 'ahead', 'commits': [base, update]}  # GitHub lists the base's commits too
         side = {'status': 'behind'}  # the merged-in parent against main
-        fresh.gh_json = lambda args, env: side if args[1].endswith('main...m1') else cmp
+        alone = {}  # commits read on their own (past the compare's first page)
+        fresh.gh_json = lambda args, env: (side if args[1].endswith(('main...m1', 'main...m2')) else
+                                           alone.get(args[1].rsplit('/', 1)[-1], {}) if '/commits/' in args[1] else cmp)
         self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        alone = {'h2': update}  # the head is past the compare's page: read on its own, still GitHub's own merge
+        cmp = {'status': 'ahead', 'commits': [base]}
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        alone = {}
+        second = dict(update, sha='h3', parents=[{'sha': 'h2'}, {'sha': 'm2'}])  # two updates in a row
+        cmp = {'status': 'ahead', 'commits': [base, update, second]}
+        self.assertEqual(fresh.head_problem(dict(pr, headRefOid='h3'), self.RULES, {}), '')
         cmp = {'status': 'ahead', 'commits': [base, dict(update, commit={'verification': {'verified': False}})]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))  # web-flow by email only: a local merge
         cmp = {'status': 'ahead', 'commits': [base, update]}
@@ -2728,8 +2737,9 @@ class AutoMergeTest(unittest.TestCase):
         pushed = {'sha': 'b1', 'parents': [{'sha': 'h1'}], 'committer': {'login': 'bot'}}  # a push, then an update
         cmp = {'status': 'ahead', 'commits': [pushed, base, dict(update, parents=[{'sha': 'b1'}, {'sha': 'm1'}])]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
-        cmp = {'status': 'ahead', 'commits': [base, update, dict(pushed, sha='h2', parents=[{'sha': 'h2x'}])]}
-        self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))  # a push on top of the update
+        on_top = dict(pushed, sha='h3', parents=[{'sha': 'h2'}])  # a push on top of a real update
+        cmp = {'status': 'ahead', 'commits': [base, update, on_top]}
+        self.assertIn('pushed to', fresh.head_problem(dict(pr, headRefOid='h3'), self.RULES, {}))
         cmp = {'status': 'diverged', 'commits': [base, update]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
 

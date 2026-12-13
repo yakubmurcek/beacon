@@ -2823,10 +2823,13 @@ def head_problem(pr, rules, env):
     cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{left}...{pr['headRefOid']}"], env) or {}
     # The compare lists the base's own commits an update brought in too (2026-12-13: #95 was held for main's 21), so
     # walk the head's first-parent line back to the recorded head: every step must be GitHub's own update merge.
+    # The compare's list stops after a page (oldest first): a step missing from it is read on its own.
     by = {c.get('sha'): c for c in cmp.get('commits') or []}
-    sha, ours = pr['headRefOid'], cmp.get('status') == 'ahead' and bool(by)
+    sha, ours, steps = pr['headRefOid'], cmp.get('status') == 'ahead', 0
     while ours and sha != left:
-        c = by.get(sha) or {}
+        steps += 1  # each update adds one step: far more than any PR sees, never an endless walk
+        c = by.get(sha) or (gh_json(['api', f"repos/{rules['repo']}/commits/{sha}"], env) or {}
+                            if sha and steps <= 20 else {})
         ours = (len(c.get('parents') or []) == 2 and (c.get('committer') or {}).get('login') == 'web-flow'
                 # the login comes from the email, which anyone can set locally: only GitHub's own signature proves it
                 and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
