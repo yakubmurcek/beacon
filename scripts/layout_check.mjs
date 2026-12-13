@@ -42,9 +42,9 @@ const SHOTS = arg('--shots') || process.env.LAYOUT_SHOTS || null;  // layout_che
 const STATE = arg('--state');
 const ONLY = (arg('--pages') || process.env.LAYOUT_PAGES)?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
 const PEN_PAGE = '/tasks';  // the pen's picture is checked on one page: its copy is made by the shell, the same everywhere
-const COUNT = '188';
+const COUNT = '188';  // a three-digit count: the widest the badge gets
 // desktop widths the header is measured at: both ends of each step in web/hub.css, small laptops to a 1920 screen
-const HEADER_WIDTHS = [901, 960, 1024, 1160, 1161, 1240, 1241, 1366, 1400, 1401, 1440, 1536, 1680, 1920];  // a three-digit count: the widest the badge gets
+const HEADER_WIDTHS = [901, 960, 1024, 1160, 1161, 1240, 1241, 1366, 1400, 1401, 1440, 1536, 1680, 1920];
 const TAPS = ['/machines'];  // pages whose every button takes a finger's tap on a phone (add a page once it passes)
 const FINGER = 40;  // px: a tap area at least this wide and high (Apple asks 44, the visible part may be smaller)
 // the classes the shell adds at run time (the badge's pulse after a new decision): forced on, as they happen live

@@ -203,9 +203,11 @@
   const wide = matchMedia('(min-width: 901px)');
   const brk = row.querySelector('.row-break');
   const mid = (/** @type {Element} */ el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
-  // what must share the logo's line: everything before the line break, else the logo, the main tabs and the pages
+  // what must share the logo's line: everything before the line break, else the logo, the main tabs, the pages and,
+  // unless they ride with the page's search, the round buttons
   const line = () => [...row.children].filter((el) => (brk ? el.compareDocumentPosition(brk) & Node.DOCUMENT_POSITION_FOLLOWING
-    : el.matches('.brand, .apps, .sys')) && el.getClientRects().length);
+    : el.matches('.brand, .apps, .sys') || (el.matches('.theme-toggle') && !row.querySelector('.tools:not(:empty)')))
+    && el.getClientRects().length);
   const fits = () => { const els = line(), y = els.length ? mid(els[0]) : 0; return els.every((el) => Math.abs(mid(el) - y) < 8); };
   const set = (/** @type {number} */ n) => {
     for (let i = 1; i <= STEPS; i++) top.classList.toggle('fit' + i, i <= n);
