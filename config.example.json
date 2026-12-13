@@ -153,6 +153,7 @@
   },
   "agent": {
     "voice": "a calm, brief assistant",
+    "gate_wake": "devbox:7655",
     "publish_gated": [
       "snow-game"
     ],

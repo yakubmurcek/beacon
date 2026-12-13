@@ -54,11 +54,32 @@ class Ready(unittest.TestCase):
             noted.append((path, body))
             return {}
 
+        def connect(where: tuple[str, int], timeout: float = 0):
+            self.woke.append(where)
+            if self.wake_fails:
+                raise ConnectionRefusedError(where)
+            return mock.MagicMock()
+
         with mock.patch.object(cli.subprocess, 'run', run), mock.patch.object(cli, 'call', call), \
                 mock.patch.object(cli, 'author', return_value=me), \
-                mock.patch.object(cli, 'local_head', return_value=None):
+                mock.patch.object(cli, 'local_head', return_value=None), \
+                mock.patch.object(cli.socket, 'create_connection', connect):
             cli.cmd_ready(argparse.Namespace(id=7, url=url, head=head))
         return ran, noted
+
+    def setUp(self):
+        self.woke: list[tuple[str, int]] = []
+        self.wake_fails = False
+
+    def test_a_hand_off_wakes_the_gate_at_once(self):
+        self.ready()
+        self.assertEqual(self.woke, [('devbox', 7655)])  # the example settings' agent.gate_wake
+
+    def test_a_gate_that_does_not_answer_still_leaves_the_hand_off_done(self):
+        self.wake_fails = True
+        _, noted = self.ready()  # no SystemExit: the 10-minute pass picks it up
+        self.assertEqual(len(noted), 1)
+        self.assertEqual(self.woke, [('devbox', 7655)])
 
     def test_an_open_pr_is_labelled_and_its_checked_head_noted(self):
         ran, noted = self.ready()
@@ -94,6 +115,7 @@ class Ready(unittest.TestCase):
         for name, attempt in cases.items():
             with self.subTest(name), self.assertRaises(SystemExit):
                 attempt()
+        self.assertEqual(self.woke, [])  # a refused hand-off never wakes the gate
 
 
 if __name__ == '__main__':
