@@ -29,7 +29,7 @@ TITLE_MAX = 120
 DUE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$')
 SENTENCE_END = re.compile(r'[.!?](?=\s)')
 DEFAULT_PROJECT = 'personal'
-# An agent's own follow-up: an idea, not a task (2026-12-13). The router never runs it, lists hide it, and
+# An agent's own follow-up: an idea, not a task (2026-12-13). The task agent never runs it, lists hide it, and
 # `tasks expire-ideas` drops it (tag expired-idea, never deleted) 14 days after it was filed unless he picked it.
 IDEA_TAG = 'auto'
 PICKUP = '🤖 Picked up by the agent'  # client/task-agent's note when it starts a run
