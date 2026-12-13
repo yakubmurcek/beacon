@@ -7,9 +7,13 @@ step with the live job state the collectors already report. No pipeline is descr
 Beacon, so the picture and what the agents know can never drift.
 
 Registry shape read here:
-  [[workflow]]  name, machine, purpose, check = {type: systemd|launchd|..., unit | label}
+  [[workflow]]  name, title, area, machine, kind, purpose, why, trigger, state, jobs = ["[machine:]name or glob"],
+                check = {type: systemd|launchd|schtask|..., unit | label | task}
   [[pipeline]]  name, title, why
-  [[pipeline.step]]  id, label, kind (you|service|job|ai|store|notify), machine, workflow, unit, next, breaks
+  [[pipeline.step]]  id, title, label, kind (you|service|job|ai|store|notify), machine, workflow, unit, next, breaks
+
+Two views of it: `automations` (one tile per area and title, with every live job its entries own, and `loose`: his own
+jobs no entry owns) and `pipelines` (each step joined with its job, and `auto`, the key of the tile it belongs to).
 
 A step's live state comes from the job named `unit` (or the workflow's systemd unit / launchd label) on its
 machine (registry machine names map to Beacon's through settings `workflows.machines`):
@@ -18,6 +22,7 @@ machine (registry machine names map to Beacon's through settings `workflows.mach
   asleep         its machine is off         missing  Beacon sees no such job there (the registry is wrong, or
   unwatched      nothing reports it (his own step, an outside service): drawn as such, never as fine
 """
+import fnmatch
 import logging
 import os
 import threading
@@ -30,7 +35,7 @@ log = logging.getLogger('beacon.flows')
 
 Obj = dict[str, Any]
 BAD = {'failed', 'overdue', 'gone'}
-WATCH = {'systemd': 'unit', 'launchd': 'label'}
+WATCH = {'systemd': 'unit', 'launchd': 'label', 'schtask': 'task'}
 
 
 def as_dict(v: object) -> Obj:
@@ -84,7 +89,7 @@ def unit_of(step: Obj, wf: Obj) -> str | None:
     check = as_dict(wf.get('check'))
     field = WATCH.get(str(check.get('type') or ''))
     name = str(check.get(field) or '') if field else ''
-    return name.removesuffix('.service') or None
+    return name.removesuffix('.service').removesuffix('.timer') or None
 
 
 def text(v: object) -> str | None:
@@ -120,6 +125,87 @@ def step_state(step: Obj, wf: Obj, boxes: dict[str, Obj], alias: dict[str, str])
     return dict(out, state=state, last_run=job.get('last_run'), next_run=job.get('next_run'), why=why)
 
 
+# worst first: a family of jobs shows its worst; off and unwatched never hide a broken one
+RANK = ('bad', 'missing', 'down', 'running', 'ok', 'moved', 'asleep', 'unwatched', 'off')
+JOB_STATE = {'failed': 'bad', 'overdue': 'bad', 'gone': 'bad', 'running': 'running', 'moved': 'moved'}
+JOB_KEYS = ('name', 'kind', 'desc', 'last_run', 'next_run', 'why', 'ai')
+
+
+def worst(states: list[str]) -> str:
+    return min(states, key=RANK.index) if states else 'unwatched'
+
+
+def claims(wf: Obj, machine: str, alias: dict[str, str]) -> list[tuple[str, str]]:
+    """(machine, job name or glob) for every job a workflow owns: its check's unit and its `jobs` list."""
+    out: list[tuple[str, str]] = []
+    unit = unit_of({}, wf)
+    if unit:
+        out.append((machine, unit))
+    for j in as_list(wf.get('jobs')):
+        if isinstance(j, str) and j:
+            box, _, name = j.rpartition(':')
+            out.append((alias.get(box, box) if box else machine, name))
+    return out
+
+
+def job_state(job: Obj, box: Obj) -> str:
+    if box.get('always_on') and box.get('online') is False:
+        return 'down'  # an always-on box went silent: its job list is old, the box is the problem
+    state = JOB_STATE.get(str(job.get('status')), 'ok')
+    return 'asleep' if state != 'bad' and box.get('state') in ('asleep', 'offline') else state
+
+
+def owned(wf: Obj, machine: str, boxes: dict[str, Obj], alias: dict[str, str]) -> tuple[list[Obj], str | None]:
+    """The live jobs a workflow owns, and the state it has when none is found (None when some are)."""
+    jobs: list[Obj] = []
+    for m, pattern in claims(wf, machine, alias):
+        box = boxes.get(m, {})
+        for j in map(as_dict, as_list(box.get('jobs'))):
+            name = str(j.get('name'))
+            if name == pattern or ('*' in pattern and fnmatch.fnmatchcase(name, pattern)):
+                jobs.append(dict({k: j.get(k) for k in JOB_KEYS}, machine=m, state=job_state(j, box)))
+    if jobs:
+        return jobs, None
+    box = boxes.get(machine, {})
+    if unit_of({}, wf) and box:  # the registry names a job its machine does not run
+        if job_state({}, box) == 'down':
+            return [], 'down'
+        return [], 'asleep' if box.get('state') in ('asleep', 'offline') else 'missing'
+    return [], 'unwatched'
+
+
+def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> Obj:
+    """Every workflow as the page's tile: one per (area, title), the live jobs it owns, and the jobs nobody owns.
+
+    Same-titled entries on several machines (a sync on every box) are one tile with all their jobs."""
+    names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(settings().get('machines')).items()}
+    boxes = {str(m.get('machine')): m for m in machines}
+    tiles: dict[tuple[str, str], Obj] = {}
+    taken: set[tuple[str, str]] = set()
+    for wf in map(as_dict, as_list(doc.get('workflow'))):
+        name = str(wf.get('name') or '')
+        machine = names.get(str(wf.get('machine') or ''), str(wf.get('machine') or ''))
+        title = text(wf.get('title')) or name.replace('-', ' ').capitalize()
+        area = text(wf.get('area')) or 'other'
+        jobs, none_state = owned(wf, machine, boxes, names)
+        tile = tiles.setdefault((area, title), {
+            'key': name, 'title': title, 'area': area, 'kind': text(wf.get('kind')), 'purpose': text(wf.get('purpose')),
+            'why': text(wf.get('why')), 'trigger': text(wf.get('trigger')), 'workflows': [], 'jobs': [], 'states': []})
+        tile['workflows'].append(name)
+        for j in jobs:
+            if (j['machine'], j['name']) not in taken:
+                taken.add((j['machine'], j['name']))
+                tile['jobs'].append(j)
+        off = wf.get('state') == 'off'
+        tile['states'] += ['off'] if off and not jobs else [j['state'] for j in jobs] or [none_state or 'unwatched']
+    out = [dict({k: v for k, v in t.items() if k != 'states'}, state=worst(t['states'])) for t in tiles.values()]
+    # without a registry every job would be loose: that says nothing and doubles the page's payload
+    loose = [{'name': j.get('name'), 'machine': m, 'state': job_state(j, box)}
+             for m, box in boxes.items() for j in map(as_dict, as_list(box.get('jobs')))
+             if tiles and j.get('own') and (m, str(j.get('name'))) not in taken]
+    return {'automations': out, 'loose': loose}
+
+
 def build(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> list[Obj]:
     """The pipelines as the page draws them, from a parsed registry and the /api/machines list."""
     names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(settings().get('machines')).items()}
@@ -132,7 +218,8 @@ def build(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) ->
         steps: list[Obj] = []
         for st in map(as_dict, as_list(p.get('step'))):
             wf = workflows.get(str(st.get('workflow')), {})
-            steps.append({'id': text(st.get('id')), 'label': text(st.get('label') or st.get('id')),
+            steps.append({'id': text(st.get('id')), 'title': text(st.get('title') or st.get('id')),
+                          'label': text(st.get('label') or st.get('id')),
                           'kind': text(st.get('kind')) or 'job',
                           'next': [n for n in as_list(st.get('next')) if isinstance(n, str)], 'breaks': text(st.get('breaks')),
                           'workflow': text(st.get('workflow')), 'purpose': text(wf.get('purpose')),
@@ -150,10 +237,17 @@ class Flows:
         self.registry = Registry(path)
 
     def view(self, machines: list[Obj]) -> Obj:
-        """{'pipelines': [...], 'error': str | None, 'source': str}; empty when no registry is set."""
+        """{'pipelines', 'automations', 'loose', 'error': str | None, 'source': str}; empty when no registry is set."""
         try:
-            pipes = build(self.registry.read(), machines)
+            doc = self.registry.read()
+            pipes = build(doc, machines)
+            tiles = automations(doc, machines)
+            of = {w: t['key'] for t in tiles['automations'] for w in t['workflows']}
+            for p in pipes:
+                for st in p['steps']:
+                    st['auto'] = of.get(str(st.get('workflow')))
         except Exception as e:  # anything a hand edit does: the machines page still loads, and says why
             log.warning('flows: %s: %s', type(e).__name__, e)
-            return {'pipelines': [], 'error': f'the workflow registry has an odd entry: {e}', 'source': self.registry.path}
-        return {'pipelines': pipes, 'error': self.registry.error, 'source': self.registry.path}
+            return {'pipelines': [], 'automations': [], 'loose': [], 'error': f'the workflow registry has an odd entry: {e}',
+                    'source': self.registry.path}
+        return dict(tiles, pipelines=pipes, error=self.registry.error, source=self.registry.path)

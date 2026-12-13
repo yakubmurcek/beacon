@@ -155,5 +155,96 @@ class Flows(unittest.TestCase):
         self.assertEqual(flows.Flows('').view(machines())['pipelines'], [])
 
 
+class Automations(unittest.TestCase):
+    DOC = tomllib.loads('''
+[[workflow]]
+name = "sync-laptop"
+title = "Notes sync"
+area = "brain"
+machine = "laptop"
+check = { type = "systemd", unit = "sync.service" }
+
+[[workflow]]
+name = "sync-box"
+title = "Notes sync"
+area = "brain"
+machine = "box"
+check = { type = "systemd", unit = "sync.timer" }
+
+[[workflow]]
+name = "agents"
+title = "Agents"
+area = "agents"
+machine = "box"
+jobs = ["worker@*", "pi:collector"]
+check = { type = "cmd", run = "true" }
+
+[[workflow]]
+name = "old"
+machine = "box"
+state = "off"
+check = { type = "manual", how = "-" }
+''')
+
+    def machines(self, **over):
+        boxes = [
+            {'machine': 'laptop', 'state': 'ok', 'online': True,
+             'jobs': [{'name': 'sync', 'status': 'ok', 'own': True, 'ai': True}]},
+            {'machine': 'box', 'state': 'ok', 'online': True, 'always_on': True, 'jobs': [
+                {'name': 'sync', 'status': 'failed', 'own': True, 'why': 'exit 1'},
+                {'name': 'worker@a', 'status': 'ok', 'own': True}, {'name': 'worker@b', 'status': 'running', 'own': True},
+                {'name': 'stray', 'status': 'ok', 'own': True}, {'name': 'cron', 'status': 'ok', 'own': False}]},
+            {'machine': 'pi', 'state': 'bad', 'online': False, 'always_on': True,
+             'jobs': [{'name': 'collector', 'status': 'ok', 'own': True}]},
+        ]
+        for b in boxes:
+            b.update(over.get(b['machine'], {}))
+        return boxes
+
+    def tiles(self, **over):
+        out = flows.automations(self.DOC, self.machines(**over), {})
+        return {t['title']: t for t in out['automations']}, out['loose']
+
+    def test_same_title_on_two_machines_is_one_tile_with_its_worst_state(self):
+        tiles, _ = self.tiles()
+        sync = tiles['Notes sync']
+        self.assertEqual(sorted((j['machine'], j['name']) for j in sync['jobs']), [('box', 'sync'), ('laptop', 'sync')])
+        self.assertEqual(sync['state'], 'bad')
+        self.assertTrue(next(j for j in sync['jobs'] if j['machine'] == 'laptop')['ai'])
+
+    def test_jobs_list_owns_globs_and_other_machines(self):
+        tiles, _ = self.tiles()
+        self.assertEqual(sorted(j['name'] for j in tiles['Agents']['jobs']), ['collector', 'worker@a', 'worker@b'])
+
+    def test_an_always_on_box_gone_silent_is_down_not_working(self):
+        tiles, _ = self.tiles()
+        self.assertEqual(next(j for j in tiles['Agents']['jobs'] if j['name'] == 'collector')['state'], 'down')
+        self.assertEqual(tiles['Agents']['state'], 'down')
+
+    def test_his_jobs_nobody_owns_are_loose_never_hidden(self):
+        _, loose = self.tiles()
+        self.assertEqual([(j['machine'], j['name']) for j in loose], [('box', 'stray')])
+        self.assertEqual(flows.automations({}, self.machines(), {})['loose'], [])
+
+    def test_an_entry_without_title_or_area_still_shows(self):
+        tiles, _ = self.tiles()
+        self.assertEqual((tiles['Old']['area'], tiles['Old']['state']), ('other', 'off'))
+
+    def test_a_named_job_its_machine_does_not_run_is_missing(self):
+        tiles, _ = self.tiles(laptop={'jobs': []})
+        self.assertEqual(tiles['Notes sync']['state'], 'bad')
+        tiles, _ = self.tiles(laptop={'jobs': []}, box={'jobs': []})
+        self.assertEqual(tiles['Notes sync']['state'], 'missing')
+
+    def test_each_pipeline_step_knows_its_tile(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.toml', delete=False) as f:
+            f.write(REGISTRY)
+        view = flows.Flows(f.name).view([])
+        os.unlink(f.name)
+        step = next(s for s in view['pipelines'][0]['steps'] if s.get('workflow') == 'sync')
+        self.assertEqual(step['auto'], 'sync')
+        self.assertEqual(step['title'], step['id'])
+
+
 if __name__ == '__main__':
     unittest.main()
