@@ -429,6 +429,57 @@ class View(Box):
         self.assertEqual((pi['state'], pi['problems']), ('bad', ['offline']))
 
 
+class ClaudeLogs(Box):
+    """Claude working while no usage is read from its logs: the log format changed under the collector."""
+    def working(self, name, at, last):
+        self.push(name, [], at=at)
+        session = {'agent': 'Claude Code', 'id': 'abc', 'state': 'working', 'last': last}
+        with self.store.connect() as con:
+            con.execute('UPDATE live SET sessions = ? WHERE machine = ?', (json.dumps([session]), name))
+
+    def read_usage(self, name, ts):
+        with self.store.connect() as con:
+            con.execute("INSERT INTO events(id, machine, agent, session, ts, kind) VALUES (?, ?, 'claude', 's', ?, 'call')",
+                        (f'e{ts}', name, ts))
+
+    def drift(self, now):
+        devbox = next(x for x in self.m.view(now=now)['machines'] if x['machine'] == 'devbox')
+        return [d['key'] for d in devbox['drift']]
+
+    def test_unread_logs_alarm_after_half_an_hour(self):
+        t = time.time()
+        self.working('devbox', t, t - 60)
+        self.assertEqual(self.drift(t), [])  # a blip: maybe the reader is just behind
+        self.working('devbox', t + 1800, t + 1790)
+        self.assertEqual(self.drift(t + 1800), ['drift:devbox:claude-logs'])
+
+    def test_usage_read_means_no_alarm(self):
+        t = time.time()
+        self.read_usage('devbox', t - 300)
+        self.working('devbox', t, t - 60)
+        self.drift(t)
+        self.working('devbox', t + 1800, t + 1790)
+        self.read_usage('devbox', t + 1700)
+        self.assertEqual(self.drift(t + 1800), [])
+
+    def test_idle_session_is_not_working(self):
+        t = time.time()
+        self.working('devbox', t, t - 3600)
+        self.drift(t)
+        self.working('devbox', t + 1800, t - 3600)
+        self.assertEqual(self.drift(t + 1800), [])
+
+    def test_a_reading_gap_resets_the_wait(self):
+        t = time.time()
+        self.working('devbox', t, t - 60)
+        self.drift(t)
+        self.read_usage('devbox', t + 900)
+        self.working('devbox', t + 1000, t + 990)
+        self.assertEqual(self.drift(t + 1000), [])
+        self.working('devbox', t + 1800, t + 1790)
+        self.assertEqual(self.drift(t + 1800), [])  # usage read 15 min ago: fine
+
+
 class Collector(unittest.TestCase):
     def test_report_has_stats_and_caches_jobs(self):
         with tempfile.TemporaryDirectory() as d:
