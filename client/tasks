@@ -2079,7 +2079,8 @@ def offers_work(reply):
 LATER_SELF = re.compile(r"\b(i'll|i will|i'll be|i'm going to|i am going to|i'll be (checking|back)|zkontroluj[iu]|overim|"
                         r"podivam se|mrknu|dam (ti )?vedet|ukazu|poslu|spocitam|projdu|ozvu se)\b", re.I)
 LATER_WHEN = re.compile(
-    r"\b(tomorrow|tonight|this evening|overnight|later(?=( today| tonight| on)?\W*$| today| tonight)|in the morning|first thing|next (run|week|time it runs)|"
+    r"\b(tomorrow|tonight|this evening|overnight|later(?=( today| tonight| on)?\W*$| today| tonight)|"
+    r"in the morning|first thing|next (run|week|time it runs)|"
     r"(on )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (an?|one|two|three|\d+) (hours?|days?|weeks?)|"
     r"at \d{1,2}[:.]\d{2}|after (tonight|the (first|next|night|nightly|morning)\b[\w' -]{0,30}?\brun)|"
     r"zitra|rano|vecer|v noci|pozdeji|pristi tyden|za (hodinu|den|tyden|\d+ (hodin|dni))|"
@@ -2090,7 +2091,8 @@ LATER_DONE = re.compile(r"\b((once|when|after) (it|that|the [\w-]+( [\w-]+)?) (r
                         r"is done|completes|has completed)|az (to|se) (probehne|dobehne|dokonci))\b", re.I)
 # He triggers it ("when you write 'check' here tomorrow, I'll read the log"): a session he wakes is fine.
 LATER_HIS = re.compile(r"\b(napises|posles|reknes|otevres|odpovis|klepnes|you (write|send|tell|ask|reply|tap|open|say|type))\b|"
-                       r"(^|[,:;])\W*(or )?(tell me|say( yes| so| go| the word)?|reply|answer|write|send|ask|type)\b[^.]{0,40}\band i'll\b|"
+                       r"(^|[,:;])\W*(or )?(tell me|say( yes| so| go| the word)?|reply|answer|write|send|ask|type)\b"
+                       r"[^.]{0,40}\band i'll\b|"
                        r"(^|[,:;])\W*(rekni|napis|posli|odpovez)\b[^.]{0,40}\ba\b", re.I)
 # Not a promise to come back: work done now, or a thing that happens to him ("I'll get an alarm if it fails tonight").
 LATER_NOT = re.compile(r"\b(now|right away|ted|hned)\b|\bif\b[^.]{0,30}\bfails?\b|\bi'll (get|leave|keep)\b", re.I)
@@ -2370,7 +2372,8 @@ def hub_now(ts=None):
     machine reads it (a VPS on UTC would otherwise start a 06:00 hand-off an hour or two off)."""
     import datetime
     from zoneinfo import ZoneInfo
-    return datetime.datetime.fromtimestamp(time.time() if ts is None else ts, ZoneInfo(settings.TIMEZONE)).strftime('%Y-%m-%dT%H:%M')
+    at = datetime.datetime.fromtimestamp(time.time() if ts is None else ts, ZoneInfo(settings.TIMEZONE))
+    return at.strftime('%Y-%m-%dT%H:%M')
 
 
 def not_yet(body, now=None):
@@ -3213,7 +3216,8 @@ def task_parsers(sub):
     ho = sub.add_parser('handoff', help='what is left goes to the task agent (todo + claude, unless auto)')
     ho.add_argument('id', type=int)
     ho.add_argument('text', help='the next step, concrete; - reads stdin')
-    ho.add_argument('--at', help='not before this hub time (YYYY-MM-DD or YYYY-MM-DDTHH:MM, settings timezone): the agent waits till then')
+    ho.add_argument('--at', help='not before this hub time (YYYY-MM-DD or YYYY-MM-DDTHH:MM, settings timezone): '
+                                 'the agent waits till then')
     ho.set_defaults(run=cmd_handoff)
     nt = sub.add_parser('note')
     nt.add_argument('id', type=int)
@@ -3518,7 +3522,8 @@ def cmd_handoff(a):
     if body != old.rstrip():
         fields['body'] = body
     print(line(call(f'/api/tasks/{a.id}', fields)))
-    held = [f'{d}T{x.zfill(5)}' if x else d for d, x in NOT_BEFORE.findall(body) if not_yet(f'Not before {d}T{x.zfill(5)}' if x else f'Not before {d}')]
+    marks = [f'{d}T{x.zfill(5)}' if x else d for d, x in NOT_BEFORE.findall(body)]
+    held = [m for m in marks if not_yet(f'Not before {m}')]
     if wait:
         print(HELD[wait[0]])
     elif held:  # what really happens, so the reply can say it (task 2455: "set for after 06:00" was a guess, and wrong)

@@ -1098,7 +1098,8 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
 
     def test_a_timed_handoff_waits_and_says_so(self):
         tasks = self.server.Handler.tasks
-        t = tasks.create({'title': 'Check the night run', 'status': 'doing', 'body': 'Goal.\n\n**Not before 2000-01-01** (hand-off: old)'})
+        old = 'Goal.\n\n**Not before 2000-01-01** (hand-off: old)'
+        t = tasks.create({'title': 'Check the night run', 'status': 'doing', 'body': old})
         out = self.run_cli('handoff', str(t['id']), 'read the log', '--at', '2999-01-02T06:00')
         self.assertIn('after 2999-01-02 06:00 (Europe/Prague), not before', out)
         t = tasks.get(t['id'])
@@ -1106,7 +1107,8 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertTrue(t['body'].endswith('**Not before 2999-01-02T06:00** (hand-off: the task agent waits till then)'))
         self.assertNotIn('2000-01-01', t['body'])  # the old hand-off's line gave way
         self.assertIn('(not before 2999-01-02 06:00)', t['comments'][-1]['text'])
-        self.assertIn('within about a minute', self.run_cli('handoff', str(tasks.create({'title': 'Now', 'status': 'doing'})['id']), 'go'))
+        now = tasks.create({'title': 'Now', 'status': 'doing'})
+        self.assertIn('within about a minute', self.run_cli('handoff', str(now['id']), 'go'))
         for bad in ('2000-01-01T06:00', 'tomorrow', '2999-13-01'):
             with self.assertRaises(SystemExit):
                 self.run_cli('handoff', str(t['id']), 'x', '--at', bad)
