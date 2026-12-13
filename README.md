@@ -945,6 +945,20 @@ scheduled task) lives with each deployment. On the server, `agent-usage-backup.t
 snapshots the database daily into `~/backups/agent-usage/` (30 days kept): agent logs
 can be cleaned up on the machines, so the hub may hold the only copy of old history.
 
+## When the jobs may act: http://beacon/machines#/jobs (2026-12-13)
+
+His rule: "nothing should be hidden in background … this applies to anything, any script job like this". A job that
+acts only in some hours or stops after a daily cap says so on the Jobs tab, in the card on top ("When the jobs may
+act"), with its state right now ("Not merging now · again at 9:00"), so a quiet night or a held merge reads as the rule
+working. `hub/limits.py` reads every number live from the file the job itself reads, never a copy: the merge gate's
+hours and `per_day` from the repo's `.agent/automerge.json` (and the gate's own fallbacks in `client/task-agent` when
+the file leaves one out), the task agent's quiet hours and run caps from its constants, the phone digests' hours and
+cap from `hub/notify.py`, Labs' daily cap from `hub/labs.py` (and its env, which is the hub's). `/api/machines`
+carries them as `limits`. A cap a box sets in its own unit's env (`TASK_AGENT_MAX_RUNS`) is not visible from the hub:
+the card says the default and that a box may set its own. `tests/test_limits.py` scans the hub and the task agent for
+an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY`/`DAY_CAP` constant or a rules file's
+`per_day`; one whose function or constant is not in `limits.COVERS` fails it, so a new one can't hide.
+
 ## AI jobs: http://beacon/ai
 
 Every job that runs a model by itself (timers, daemons, launchd agents, cron, transient `answer-run-*` units,
