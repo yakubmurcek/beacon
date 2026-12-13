@@ -195,10 +195,10 @@
 // The logo line fits itself (hub.css, fit1 to fit3): after the buttons are in, and again whenever the header's size,
 // the fonts or the Decisions badge change, it takes the lightest step that keeps the logo, the main tabs, the main
 // tab's pages and the theme and CZ / EN buttons on one line. Phones (900 px and less) have their own layout.
-(function () {
+(() => {
   const top = document.querySelector('.top');
-  const row = top && top.querySelector('.top-row');
-  if (!row) return;
+  const row = top?.querySelector('.top-row');
+  if (!top || !row) return;
   const STEPS = 3;
   const wide = matchMedia('(min-width: 901px)');
   const brk = row.querySelector('.row-break');
@@ -210,7 +210,7 @@
     && el.getClientRects().length);
   const fits = () => { const els = line(), y = els.length ? mid(els[0]) : 0; return els.every((el) => Math.abs(mid(el) - y) < 8); };
   const set = (/** @type {number} */ n) => {
-    for (let i = 1; i <= STEPS; i++) top.classList.toggle('fit' + i, i <= n);
+    for (let i = 1; i <= STEPS; i++) top.classList.toggle(`fit${i}`, i <= n);
     for (const a of top.querySelectorAll('.apps .app')) {  // icons only: the name shows on hover
       const name = a.querySelector('span:not(.badge)');
       if (n === STEPS && name) a.setAttribute('title', (name.textContent || '').trim()); else a.removeAttribute('title');
