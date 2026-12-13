@@ -79,3 +79,18 @@ export const PURPOSE = [  // first match wins; checked against the live job list
 ];
 /** The group a job of /api/machines goes in. @param {any} j */
 export const purpose = (j) => PURPOSE.find(([, , test]) => test(j, `${j.name} ${j.desc || ''}`))[0];
+
+/** How often a job runs, in words: "always on", "daily", "every 5 min". */
+export function cadence(j) {
+  if (j.kind === 'daemon' || j.desc === 'always on') return 'always on';
+  const every = (j.desc || '').match(/^every (\d+) s$/);
+  if (every) return often(+every[1]);
+  if (j.next_run && j.last_run && j.next_run > j.last_run) return often(j.next_run - j.last_run);
+  return '';
+}
+function often(sec) {  // timers drift a little: 3590 s reads "hourly", not "every 60 min"
+  if (Math.abs(sec - DAY) < 1800) return 'daily';
+  if (Math.abs(sec - 3600) < 120) return 'hourly';
+  if (sec < 90) return 'every minute';
+  return `every ${sec >= 3300 && sec < 2 * DAY ? `${Math.round(sec / 3600)} h` : span(sec)}`;
+}
