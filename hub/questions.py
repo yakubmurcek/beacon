@@ -12,6 +12,7 @@ answer-dispatcher resumes it when he answers (task 1884). Three more ways in, so
 The log is the answered ones: what was asked, the agent's default, his answer, and the kind.
 """
 import base64
+import datetime
 import hashlib
 import json
 import logging
@@ -33,7 +34,8 @@ except ImportError:  # run as a script from hub/
 log = logging.getLogger('beacon.questions')
 
 STATUSES = ('open', 'answered', 'withdrawn')
-VIA = ('page', 'chat', 'task', 'cli', 'rule')  # rule: a standing rule he approved answered it (hub/rules.py)
+VIA = ('page', 'chat', 'task', 'cli', 'rule', 'desk')  # rule: a standing rule he approved answered it (hub/rules.py);
+# desk: the button box on his desk (hub/desk.py), which writes with the agents' token, so never his approval
 KIND_RE = re.compile(r'[^a-z0-9]+')
 QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, TEXT_MAX = 400, 200, 8, 20000
 ASK_NOTE = re.compile(r'^⏳\s*(?:Needs you:)?\s*', re.I)
@@ -236,6 +238,24 @@ def said_text(task_id, said):
                  '`tasks ask` again: it passes this time.')
     return '\n'.join(lines)
 
+
+
+REASONS_SECONDS = 3600
+REASONS_MAX = 1500
+
+
+def reasons(task, note):
+    """The plain note an agent wrote right before its one-line ⏳ question (the task agent's brief: "any reasons go
+    in a plain tasks note first"): the card's context, so he can answer without opening the task. Of 112 ⏳ cards in
+    the week to 2026-12-01, every one had only the task title as context and 90 were withdrawn unanswered."""
+    for c in reversed(task.get('comments') or []):
+        if c['id'] == note['id'] or c['at'] > note['at']:
+            continue
+        if c['author'] != note['author'] or c['text'].startswith('⏳') or note['at'] - c['at'] > REASONS_SECONDS:
+            return ''
+        said = c['text'].strip()
+        return said if len(said) <= REASONS_MAX else said[:REASONS_MAX - 1].rstrip() + '…'
+    return ''
 
 class Questions:
     def __init__(self, store, tasks=None):
@@ -466,6 +486,23 @@ class Questions:
                                'ORDER BY flagged_at IS NULL, COALESCE(flagged_at, created_at) DESC LIMIT ?',
                                (since, limit)).fetchall()
         return [self.row(r) for r in rows]
+
+    def lint_rate(self, weeks=4, now=None):
+        """Cards the lint caught, per way in (the source before its first ':', '(none)' for `tasks ask`) and ISO week,
+        newest week first: [{'source', 'week', 'cards', 'failing'}]. Feedback screenshots are work, not cards."""
+        now = now or time.time()
+        start = now - weeks * 7 * 86400
+        with self.store.connect() as con:
+            rows = con.execute('SELECT source, lint, created_at FROM questions WHERE created_at >= ? AND kind != ?',
+                               (start, FEEDBACK_KIND)).fetchall()
+        out = {}
+        for r in rows:
+            y, w, _ = datetime.date.fromtimestamp(r['created_at']).isocalendar()
+            key = ((r['source'] or '').split(':', 1)[0] or '(none)', f'{y}-W{w:02d}')
+            c = out.setdefault(key, {'source': key[0], 'week': key[1], 'cards': 0, 'failing': 0})
+            c['cards'] += 1
+            c['failing'] += (r['lint'] or '[]') != '[]'
+        return sorted(out.values(), key=lambda c: (c['week'], c['source']), reverse=True)
 
     # ------------------------------------------------------------ writes
 
@@ -746,11 +783,13 @@ class Questions:
             return q
         if q['applied_at']:
             raise ValueError('status: the agent already took this answer')
-        with self.store.connect() as con:
-            con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = NULL, standing = 0, '
-                        'answered_via = NULL, answered_at = NULL, handoff_at = NULL, handoff_reason = NULL, '
-                        'later_until = NULL, updated_at = ? '
-                        'WHERE id = ?', ('open', time.time(), qid))
+        with self.store.connect() as con:  # only while nobody has taken it: a claim that lands now wins (task 1899)
+            cur = con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = NULL, standing = 0, '
+                              'answered_via = NULL, answered_at = NULL, handoff_at = NULL, handoff_reason = NULL, '
+                              'later_until = NULL, updated_at = ? '
+                              'WHERE id = ? AND applied_at IS NULL', ('open', time.time(), qid))
+        if not cur.rowcount:  # claimed between the read above and the write: it stays answered, a run has it
+            raise ValueError('status: the agent already took this answer')
         return self.get(qid)
 
     def later(self, qid, off=False):
@@ -761,21 +800,6 @@ class Questions:
             con.execute('UPDATE questions SET later_until = ?, updated_at = ? WHERE id = ? AND status = ?',
                         (None if off else time.time() + LATER_SECONDS, time.time(), qid, 'open'))
         return self.get(qid)
-
-    def reword(self, qid, question, options, default, context):
-        """An open card rewritten as a decision (hub/endings.py: a session's reply turned into question + buttons).
-        Never over an answer that landed meanwhile. Returns the card, or None when it is no longer open."""
-        question = text(question, 'question', QUESTION_MAX, required=True)
-        options = check_options(options)
-        default = text(default, 'default', OPTION_MAX)
-        if default not in [o['label'] for o in options]:
-            default = options[0]['label'] if options else None
-        with self.store.connect() as con:
-            cur = con.execute("UPDATE questions SET question = ?, options = ?, default_answer = ?, context = ?, updated_at = ? "
-                              "WHERE id = ? AND status = 'open'",
-                              (question, json.dumps(options, ensure_ascii=False), default,
-                               text(context, 'context', TEXT_MAX) or '', time.time(), qid))
-        return self.get(qid) if cur.rowcount else None
 
     def withdraw(self, qid, note=None, drop=True):
         """The asker no longer needs it (it found out, or the work moved on), or he dismissed it."""
@@ -869,7 +893,7 @@ class Questions:
         asked = ASK_NOTE.sub('', body).strip() or body
         # The first line is the card's question, the lines under it its context (what he needs to answer it).
         line, _, rest = asked.partition('\n')
-        more = asked if len(line) > QUESTION_MAX else rest.strip()
+        more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
         self.create({
             'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),

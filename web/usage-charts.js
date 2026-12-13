@@ -1,16 +1,16 @@
 // Usage page charts: per-day bars (7 / 30 days), the year calendar and the weekday × hour heat map.
-import { $, h, s } from './shared.js';
+import { $, date, dayLong, dayShort, h, s, usd } from './shared.js';
 import { pname } from './names.js';
 import { markOn } from './usage-header.js';
 import { go, spanDays, state } from './usage-state.js';
 import { costText } from './usage-tables.js';
 import { FLAT, hideTip, moveTip, roving, showTip, tipRow } from './usage-timeline.js';
-import { cap, CLICK, count, fmtMin, fmtShare, fmtTok, fmtUsd, fmtUsdAxis, niceHours, niceMax, prettyDate, projectColor, shortDate, slotColor, sum, svgText, weekday, WEEKDAY_NAMES, WEEKDAYS } from './usage-util.js';
+import { cap, CLICK, count, fmtMin, fmtShare, fmtTok, niceHours, niceMax, projectColor, slotColor, sum, svgText, weekday, WEEKDAY_NAMES, WEEKDAYS } from './usage-util.js';
 
 // Both metrics stack by project: the question is where the money and the time went.
 // (By model family it was one color: Opus is nearly all of the value.)
 // Agents are few and fixed, so each keeps one color; the legend names them.
-const AGENT_COLORS = { 'Claude Code': 2, Codex: 1, Antigravity: 3, OpenCode: 4, Muse: 7, Grok: 8 };
+const AGENT_COLORS = { 'Claude Code': 2, Codex: 1, Antigravity: 3, OpenCode: 4, 'oh-my-pi': 5, Muse: 7, Grok: 8 };
 const agentColor = (a) => slotColor(AGENT_COLORS[a]);
 
 // Who drove the tokens (hub/store.py aggregate()), from most hands-on to most autonomous.
@@ -37,7 +37,7 @@ function foldSeries(buckets) {
   }
   const cost = state.trend === 'cost';
   const fmts = cost
-    ? { fmt: fmtUsd, axis: fmtUsdAxis, total: (i) => buckets[i].cost, totalText: (i) => costText(buckets[i]), totalLabel: 'API value' }
+    ? { fmt: usd, axis: usd, total: (i) => buckets[i].cost, totalText: (i) => costText(buckets[i]), totalLabel: 'API value' }
     : { fmt: fmtMin, axis: (m) => `${+(m / 60).toFixed(1)}h`, nice: niceHours, total: (i) => buckets[i].active_min, totalLabel: 'wall-clock active' };
   if (state.trendBy === 'agent') {
     const key = cost ? 'cost_by_agent' : 'active_by_agent';
@@ -111,7 +111,7 @@ export function renderTrend(d) {
   if (!buckets.some((x) => x.cost || x.active_min)) {
     const before = state.meta.first_date && state.date < state.meta.first_date;
     $('trend').replaceChildren(h('p', { class: 'empty' }, before
-      ? `Nothing yet: tracking began ${shortDate(state.meta.first_date)}.` : 'No agent activity in this period.'));
+      ? `Nothing yet: tracking began ${dayShort(state.meta.first_date)}.` : 'No agent activity in this period.'));
     $('trend-legend').replaceChildren();
     $('trend-note').textContent = '';
     return;
@@ -145,7 +145,7 @@ function stackedColumns(el, days, { series, fmt, axis = fmt, nice = niceMax, tot
   }
   const every = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor((W - padL) / 64))));
   const todayLast = days.at(-1)?.date === state.meta.today && !days.at(-1).month;
-  const monthName = (x) => new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { month: 'short', timeZone: 'UTC' }).format(new Date(x.date + 'T12:00:00Z'));
+  const monthName = (x) => date(x.date, { month: 'short' });
   days.forEach((day, i) => {
     const x = padL + i * slot + (slot - bw) / 2;
     let base = padT + plotH;
@@ -170,9 +170,9 @@ function stackedColumns(el, days, { series, fmt, axis = fmt, nice = niceMax, tot
       // The last label hangs off the right edge on a narrow chart unless it ends at its column.
       const last = i === days.length - 1 && slot < 40;
       svg.append(svgText({ x: padL + i * slot + (last ? slot : slot / 2), y: H - 6, 'text-anchor': last ? 'end' : 'middle' },
-        day.month ? monthName(day) : partial ? 'today' : shortDate(day.date)));
+        day.month ? monthName(day) : partial ? 'today' : dayShort(day.date)));
     }
-    const when = (day.month ? `${monthName(day)} ${day.date.slice(0, 4)}` : prettyDate(day.date)) + (partial ? ' · so far' : '');
+    const when = (day.month ? `${monthName(day)} ${day.date.slice(0, 4)}` : dayLong(day.date)) + (partial ? ' · so far' : '');
     const tip = () => [
       h('b', null, when),
       tipRow('var(--text)', totalText(i), totalLabel),
@@ -245,7 +245,7 @@ export function renderCalendar(d) {
   const cost = state.trend === 'cost';
   $('calendar-title').textContent = cost ? 'API value per day' : 'Active time per day';
   const val = (x) => (cost ? x.cost : x.active_min);
-  const fmt = cost ? fmtUsd : fmtMin;
+  const fmt = cost ? usd : fmtMin;
   const level = levels(d.days.map(val), 0.5);
   const wd0 = weekday(d.days[0].date);
   const cols = Math.ceil((d.days.length + wd0) / 7);
@@ -260,12 +260,12 @@ export function renderCalendar(d) {
     if (!(day.date.endsWith('-01') || (i === 0 && Number(day.date.slice(8)) <= 21))) return;
     const col = Math.floor((i + wd0) / 7);
     if (col < cols - 1) svg.append(svgText({ x: labelW + col * (cell + gap), y: 11 },
-      new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { month: 'short', timeZone: 'UTC' }).format(new Date(day.date + 'T12:00:00Z'))));
+      date(day.date, { month: 'short' })));
   });
   d.days.forEach((day, i) => {
     const col = Math.floor((i + wd0) / 7), row = (i + wd0) % 7;
     const x = labelW + col * (cell + gap), y = top + row * (cell + gap);
-    const tip = () => [h('b', null, prettyDate(day.date, true)),
+    const tip = () => [h('b', null, dayLong(day.date, true)),
       tipRow('var(--q4)', cost ? costText(day) : fmt(val(day)), cost ? 'API value' : 'agent-active'),
       h('div', { class: 'muted' }, cost ? `active ${fmtMin(day.active_min)}` : `${costText(day)} API value`),
       h('div', { class: 'muted' }, `${count(day.sessions, 'session')} · ${count(day.prompts, 'prompt')}`)];
@@ -274,7 +274,7 @@ export function renderCalendar(d) {
       class: ['cell', day.date === state.meta.today && 'today', cost && !day.cost && day.active_min > 0 && 'unpriced'].filter(Boolean).join(' '),
       x, y, width: cell, height: cell, rx: 2,
       style: `fill:var(--q${level(val(day))})`, tabindex: 0, role: 'button',
-      'aria-label': `${prettyDate(day.date, true)}: ${costText(day)} API value, active ${fmtMin(day.active_min)}`,
+      'aria-label': `${dayLong(day.date, true)}: ${costText(day)} API value, active ${fmtMin(day.active_min)}`,
       onmouseenter: (e) => showTip(e, tip()), onmousemove: moveTip, onmouseleave: hideTip,
       onfocus: (e) => showTip(e, tip()), onblur: hideTip,
       onclick: () => { hideTip(); go({ view: 'day', date: day.date }); },
@@ -298,7 +298,7 @@ export function renderCalendar(d) {
   const busiest = d.days.reduce((a, b) => (val(b) > val(a) ? b : a), d.days[0]);
   const active = d.days.filter((x) => x.active_min > 0).length;
   $('calendar-note').textContent = `${active} active days · current streak ${current} · longest ${best}`;
-  scaleLegend($('calendar-scale'), val(busiest) ? `busiest: ${shortDate(busiest.date)} (${fmt(val(busiest))})` : null);
+  scaleLegend($('calendar-scale'), val(busiest) ? `busiest: ${dayShort(busiest.date)} (${fmt(val(busiest))})` : null);
   if (cost && d.days.some((x) => !x.cost && x.active_min > 0)) {
     $('calendar-scale').append(h('span', { class: 'muted', style: 'margin-left:14px' }, h('i', { class: 'unpriced-key' }), ' active, unpriced'));
   }

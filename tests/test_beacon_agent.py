@@ -82,6 +82,70 @@ class DeliveryTest(unittest.TestCase):
                                 'content': '<channel source="beacon" card="79">Blue</channel>'}) + '\n')
         self.assertFalse(agent.landed(self.log, 0, '79'))
 
+    def test_a_queued_message_a_running_turn_read_is_delivered(self):
+        """Mid-turn the session hands the queued message to the turn at its next step: an attachment, no user entry."""
+        with open(self.log, 'a') as f:
+            f.write(json.dumps({'type': 'queue-operation', 'operation': 'remove', 'content': '<channel card="80">'}) + '\n')
+            f.write(json.dumps({'type': 'attachment', 'attachment': {
+                'type': 'queued_command', 'origin': {'kind': 'channel', 'server': 'beacon'},
+                'prompt': '<channel source="beacon" card="80">\nBlue\n</channel>'}}) + '\n')
+            f.write(json.dumps({'type': 'attachment', 'attachment': {
+                'type': 'queued_command', 'origin': {'kind': 'human'}, 'prompt': 'he pasted card="81" himself'}}) + '\n')
+        self.assertTrue(agent.landed(self.log, 0, '80'))
+        self.assertFalse(agent.landed(self.log, 0, '81'))
+
+    def queue_then(self, card, screens, land_after):
+        """A push the session queues; `screens` are what its terminal shows at each look; it lands after N sleeps."""
+        ch, n = agent.Channel(SID, out=io.StringIO()), [0]
+        held = []
+
+        def tick(*_):
+            n[0] += 1
+            with open(self.log, 'a') as f:
+                if n[0] == 1:
+                    f.write(json.dumps({'type': 'queue-operation', 'operation': 'enqueue',
+                                        'content': f'<channel source="beacon" card="{card}">Blue</channel>'}) + '\n')
+                if n[0] == land_after:
+                    f.write(json.dumps({'type': 'user', 'origin': {'kind': 'channel'}, 'message': {
+                        'content': f'<channel source="beacon" card="{card}">Blue</channel>'}}) + '\n')
+            held.append(agent.holds(SID))
+        self.addCleanup(ch.release)
+        with mock.patch.object(agent.time, 'sleep', side_effect=tick), mock.patch.object(agent, 'CONFIRM_WAIT', 0), \
+                mock.patch.object(agent, 'screen', side_effect=screens) as looks:
+            return ch.push('Blue', card), held, looks.call_count, ch
+
+    def test_a_busy_session_keeps_the_answer_queued_until_its_turn_reads_it(self):
+        ok, held, _, ch = self.queue_then('82', [agent.BUSY_TEXT] * 3, land_after=4)
+        self.assertTrue(ok)
+        self.assertEqual(held, [False, True, True, True])  # the dispatcher's watchdog leaves it meanwhile
+        self.assertTrue(agent.holds(SID))  # still held until the claim is made (the channel's loop releases it)
+        ch.release()
+        self.assertFalse(agent.holds(SID))
+
+    def test_the_turns_end_gives_a_last_wait_before_it_counts_as_lost(self):
+        """The look that finds the turn over may fall between the dequeue and the entry: one more wait, no look."""
+        ok, _, looks, _ = self.queue_then('84', [agent.BUSY_TEXT, 'idle'], land_after=3)
+        self.assertTrue(ok)
+        self.assertEqual(looks, 2)
+
+    def test_a_queued_answer_an_idle_session_never_reads_is_not_delivered(self):
+        ok, _, looks, _ = self.queue_then('83', [agent.BUSY_TEXT, 'idle'], land_after=99)
+        self.assertFalse(ok)
+        self.assertEqual(looks, 2)
+
+    def test_a_failed_look_is_not_an_idle_session(self):
+        ok, _, _, _ = self.queue_then('85', ['', '', agent.BUSY_TEXT], land_after=4)
+        self.assertTrue(ok)
+        ok, _, looks, _ = self.queue_then('86', [''] * 9, land_after=99)  # blind three times: given up, not forever
+        self.assertFalse(ok)
+        self.assertEqual(looks, 3)
+
+    def test_a_turn_past_the_cap_stops_holding_the_answer(self):
+        with mock.patch.object(agent, 'QUEUE_MAX', -1):
+            ok, held, looks, _ = self.queue_then('87', [agent.BUSY_TEXT] * 9, land_after=99)
+        self.assertFalse(ok)
+        self.assertEqual((looks, any(held)), (1, False))
+
     def test_a_push_that_never_lands_is_not_delivered(self):
         ch = agent.Channel(SID, out=io.StringIO())
         t0 = time.time()
@@ -341,6 +405,24 @@ class ReapTest(unittest.TestCase):
             agent.reap()
         stop.assert_called_once_with(self.sid)
         self.assertIn('went quiet', tell.call_args.args[0])
+
+    def test_an_agent_still_starting_is_left_alone(self):
+        """No prompt yet, no channel beat yet: the minute's reap must not read that as a quiet channel
+        (2026-11-29: an agent started 5 s before the tick was ended and alarmed)."""
+        agent.write(self.sid, 'meta.json', {'sid': self.sid, 'name': 'Starting', 'started': time.time() - 20})
+        with mock.patch.object(agent, 'has_session', return_value=True), mock.patch.object(agent, 'stop') as stop, \
+                mock.patch.object(agent, 'tell') as tell:
+            agent.reap()
+        stop.assert_not_called()
+        tell.assert_not_called()
+        self.assertFalse(os.path.exists(os.path.join(agent.folder(self.sid), 'broken')))
+
+    def test_a_start_that_never_showed_its_prompt_is_ended(self):
+        agent.write(self.sid, 'meta.json', {'sid': self.sid, 'name': 'Hung', 'started': time.time() - agent.START_S - 5})
+        with mock.patch.object(agent, 'has_session', return_value=True), mock.patch.object(agent, 'stop') as stop, \
+                mock.patch.object(agent, 'tell'), mock.patch('sys.stdout', io.StringIO()):
+            agent.reap()
+        stop.assert_called_once_with(self.sid)
 
     def test_an_idle_chat_ends_but_never_mid_turn(self):
         agent.mark(self.sid, 'ready')

@@ -50,6 +50,12 @@ def p(key):
     return os.path.expanduser(CONFIG['paths'][key])
 
 
+def corpus_db():
+    """The ai-corpus SQLite (read-only): CORPUS_DB, else settings `week.corpus_db`, else corpus.db in `paths.corpus`."""
+    explicit = os.environ.get('CORPUS_DB') or (CONFIG.get('week') or {}).get('corpus_db')
+    return os.path.expanduser(explicit) if explicit else os.path.join(p('corpus'), 'corpus.db')
+
+
 def browser():
     """The part of the settings pages need, served as /config.js before any page script."""
     return {

@@ -74,13 +74,48 @@ class Judge(unittest.TestCase):
 class Passes(unittest.TestCase):
     def test_check_cards_skips_the_last_hour_and_joins_each_decision_to_its_card(self):
         cards = [card(1, 7, NOW - 2 * 86400), card(2, None, NOW - 60), card(3, None, NOW - 86400, status='answered')]
-        with mock.patch.object(cc, 'get', side_effect=lambda path: {'questions': cards} if 'questions' in path else {}), \
+        def get(path):
+            if 'status=open' in path:
+                return {'questions': [c for c in cards if c['status'] == 'open']}
+            return {'questions': cards} if 'questions' in path else {}
+        with mock.patch.object(cc, 'get', side_effect=get), \
              mock.patch.object(cc, 'judge', return_value=[{'id': 1, 'evidence': 'done'}]) as judge, \
              mock.patch.object(cc, 'machines_lines', return_value=[]):
             decisions, n = cc.check_cards(NOW)
         self.assertEqual(n, 1)
         self.assertEqual(judge.call_args.args[1], {1})
         self.assertEqual(decisions[0]['card']['id'], 1)
+
+    def test_more_cards_than_batches_grow_to_fit_the_calls_given(self):
+        cards = [card(i, None, NOW - 86400 - i) for i in range(47)]
+        with mock.patch.object(cc, 'get', return_value={'questions': cards}), \
+             mock.patch.object(cc, 'judge', return_value=[]) as judge, \
+             mock.patch.object(cc, 'machines_lines', return_value=[]):
+            _, n = cc.check_cards(NOW, calls=cc.MAX_CALLS - 1)
+        self.assertEqual(n, 47)
+        self.assertLessEqual(judge.call_count, cc.MAX_CALLS - 1)
+        self.assertEqual(sum(len(c.args[1]) for c in judge.call_args_list), 47)
+
+    def test_past_the_largest_batch_the_newest_cards_wait(self):
+        cards = [card(i, None, NOW - 86400 - i) for i in range(cc.BATCH_MAX * 2 + 5)]
+        with mock.patch.object(cc, 'get', return_value={'questions': cards}), \
+             mock.patch.object(cc, 'judge', return_value=[]) as judge, \
+             mock.patch.object(cc, 'machines_lines', return_value=[]):
+            cc.check_cards(NOW, calls=2)
+        judged = set().union(*(c.args[1] for c in judge.call_args_list))
+        self.assertEqual(len(judged), cc.BATCH_MAX * 2)
+        self.assertNotIn(0, judged)  # card 0 is the newest
+
+    def test_a_newer_answered_card_reaches_the_prompt(self):
+        old = card(1, 7, NOW - 2 * 86400)
+        newer = card(2, 7, NOW - 86400, status='answered', answer='done')
+        def get(path):
+            return {'questions': [old] if 'status=open' in path else [old, newer]}
+        with mock.patch.object(cc, 'get', side_effect=get), mock.patch.object(cc, 'tasks_by_id', return_value={}), \
+             mock.patch.object(cc, 'judge', return_value=[]) as judge, \
+             mock.patch.object(cc, 'machines_lines', return_value=[]):
+            cc.check_cards(NOW)
+        self.assertIn('newer card ?2 [answered]', judge.call_args.args[0])
 
     def test_old_tasks_skips_parked_recent_and_already_proposed(self):
         old = NOW - 30 * 86400

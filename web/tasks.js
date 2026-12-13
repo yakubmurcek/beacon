@@ -1,15 +1,20 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
 // Views by hash: #/now (home), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, DAY, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, closeMenu, DAY, dayLong, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
+import { mountMoves } from './moves.js';
+
+mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
 const PRIORITY = { 1: 'urgent', 2: 'high', 3: 'normal', 4: 'low' };
 const STALE_DAYS = 14;
 
-const state = { tasks: [], live: [], projects: [], questions: [], loaded: false };
+const state = { tasks: [], live: [], projects: [], questions: [], agentPickup: null, loaded: false };
+/** @type {Promise<void> | null} the page's first load of the list */
+let listLoad = null;
 
 // The agent: a task tagged `claude` (his go-ahead) waits for the task agent on its home machine
 // (client/task-agent), which claims it, links its session and works it to a PR.
@@ -28,7 +33,7 @@ function dueLabel(due) {
   if (day < today) word = `overdue · ${day.slice(5).replace('-', '/')}`;
   else if (day === today) word = 'today';
   else if (day === pragueToday(1)) word = 'tomorrow';
-  else word = new Date(day + 'T12:00').toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  else word = dayLong(day);
   return { text: time ? `${word} ${time}` : word, overdue: day < today, today: day === today };
 }
 
@@ -43,8 +48,11 @@ function sourceLink(source) {
 
 // ------------------------------------------------------------------ load + save
 
-function take([t, live, p, q]) {
+function take([t, live, p, q, out, done]) {
   state.tasks = t.tasks;
+  state.outcomes = out || null;
+  state.done = done ? done.tasks : [];
+  state.agentPickup = t.agent_pickup ?? null;
   state.questions = q ? q.questions : [];
   state.live = live ? live.machines.flatMap((m) => m.sessions) : [];
   state.projects = p.projects;
@@ -54,7 +62,8 @@ function take([t, live, p, q]) {
 async function load() {
   try {
     const got = await Promise.all([api('/api/tasks?status=open&limit=2000&brief=1'), api('/api/live').catch(() => null),
-      api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null)]);
+      api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null),
+      api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=1').catch(() => null)]);
     take(got);
     snap.set('tasks', got);
     if (got[3]) setDecisionsBadge(got[3].questions.filter((q) => !(q.later_until > Date.now() / 1000)).length);
@@ -63,13 +72,13 @@ async function load() {
     showError(e);
   }
   // A poll that brought nothing new leaves the page alone: open folds, scroll and focus stay (no blink).
-  const sig = JSON.stringify([state.tasks, state.projects, state.questions.map((q) => [q.id, q.updated_at]),
+  const sig = JSON.stringify([state.tasks, state.projects, state.outcomes?.collected_at, state.done.length, state.agentPickup, state.questions.map((q) => [q.id, q.updated_at]),
     state.live.map((x) => [x.id, x.state, x.project]), Math.floor(Date.now() / 60000)]);  // "touched 5 min ago" moves once a minute
   if (sig === state.sig) return;
   state.sig = sig;
   renderProjects();
   // never under an open editor or a half-typed answer
-  if (current().view !== 'task' && !document.activeElement?.matches('.answer-own input')) render();
+  if (current().view !== 'task' && !document.activeElement?.matches('.answer-own input')) void render();
   else state.sig = null;
 }
 
@@ -82,7 +91,7 @@ async function save(id, fields, undo) {
     } else if (i >= 0) state.tasks.splice(i, 1);
     if (undo) toast(undo.text, () => save(id, undo.fields));
     // The task page updates its own fields; rebuilding it would throw away a half-typed edit.
-    if (current().view !== 'task') render();
+    if (current().view !== 'task') void render();
     return t;
   } catch (e) {
     showError(e);
@@ -106,15 +115,25 @@ const readyToHand = (t) => t.status === 'todo' && !withAgent(t) && (t.has_done_t
 // What the agent is doing with a task: from its linked sessions that are live right now
 // (`live`: session objects with state, machine, doing) and its latest note.
 function agentStatus(t, live) {
-  const s = [...live].sort((a, b) => (b.last || 0) - (a.last || 0))[0];
+  // a run working it wins over a later one waiting, so this line agrees with the page's State (task 2407)
+  const s = live.find((x) => x.state === 'working') || [...live].sort((a, b) => (b.last || 0) - (a.last || 0))[0];
   const pr = t.last_note && (t.last_note.text.match(PR_URL) || [])[0];
-  if (t.status === 'todo') return { cls: 'queued', text: `Queued: the agent on ${AGENT_HOME} picks it up within a minute` };
+  if (t.status === 'todo') return stuck(t) ? { cls: 'queued stuck', text: stuckText(t) } : { cls: 'queued', text: `Queued: the agent on ${AGENT_HOME} picks it up within a minute` };
   if (s && s.state === 'working') return { cls: 'working', text: `Working on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
   if (pr) return { cls: 'review', text: 'PR open: yours to review', link: pr };
   if (s && s.state === 'waiting') return { cls: 'waiting', text: `Waiting on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
   return { cls: 'doing', text: 'On it' };
 }
 const liveFor = (t) => state.live.filter((s) => (t.sessions || []).includes(s.id));
+// The task agent can be paused, off, at its weekly limit or have every worker busy; the hub only sees its
+// pickup notes. A task that has waited over QUEUE_GRACE while the agent started nothing in that time:
+// "within a minute" would be a lie. (A quiet day with nothing queued says nothing about the agent.)
+const QUEUE_GRACE = 15 * 60;
+const stuck = (t) => withAgent(t) && t.status === 'todo' && Date.now() / 1000 - t.updated_at > QUEUE_GRACE
+  && Date.now() / 1000 - (state.agentPickup || 0) > QUEUE_GRACE;
+const stuckText = (t) => `Queued ${ago(t.updated_at)}, not picked up: `
+  + (state.agentPickup ? `the agent last started a task ${ago(state.agentPickup)}` : 'the agent has not started a task yet')
+  + ' (paused, busy or at its limit)';
 const AGENT_ORDER = { working: 0, waiting: 1, review: 2, queued: 3, doing: 4 };
 
 const handToAgent = (t) => save(t.id, { tags: [...new Set([...t.tags, AGENT_TAG])], status: 'todo' },
@@ -155,7 +174,7 @@ function row(t, opts = {}) {
       opts.mine && moveText(t) !== shortTitle(t) && h('span', { class: 'for' }, `👤 ${moveText(t)}`),
       h('span', { class: 'meta' },
         !opts.noProject && projChip(t.project),
-        !opts.mine && whose(t) === 'agents' && h('span', { class: 'tpill doing' }, withAgent(t) && t.status === 'todo' ? '🤖 Queued' : '🤖 Agent on it'),
+        !opts.mine && whose(t) === 'agents' && h('span', { class: 'tpill doing' }, withAgent(t) && t.status === 'todo' ? (stuck(t) ? '⏸ Queued, not picked up' : '🤖 Queued') : '🤖 Agent on it'),
         !opts.mine && whose(t) === 'mine' && h('span', { class: 'tpill mine' }, '👤 Yours'),
         duePill(due),
         t.priority && t.priority <= 2 && h('span', { class: `prio prio${t.priority}` }, PRIORITY[t.priority]),
@@ -263,8 +282,15 @@ const byUrgency = (a, b) => (a.priority || 5) - (b.priority || 5) || (a.due || '
 // Home shows what is alive. Parked tasks wait in the backlog; ones untouched for STALE_DAYS wait in Clean up
 // until kept (which touches them) or dropped, so months-old dates don't bury today.
 const isParked = (t) => t.tags.includes('parked');
-const isStale = (t) => !isParked(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
-const NEXT_CAP = 4, MINE_CAP = 8, AGENT_PROJECTS = 5;
+// An agent's own follow-up is an idea, not a task (2026-12-13): out of every live list, in Ideas until he picks it
+// (adds claude) or it expires after 14 days into dropped + expired-idea, never deleted.
+const isIdea = (t) => t.tags.includes('auto') && !t.tags.includes('claude') && t.status !== 'doing';
+const isAside = (t) => isParked(t) || isIdea(t);
+// The day's one goal (2026-12-13: "one goal a day", measured by what reaches clients and users, never PRs or tokens):
+// an open task tagged goal, on top of Today until it is done; an older one stays until done or dropped.
+const isGoal = (t) => t.tags.includes('goal');
+const isStale = (t) => !isAside(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
+const NEXT_CAP = 4, MINE_CAP = 8;
 
 const snooze = (t, days, text) => save(t.id, { due: pragueToday(days) }, { text, fields: { due: t.due } });
 const done = (t) => save(t.id, { status: 'done' }, { text: `Done: ${t.title}`, fields: { status: t.status } });
@@ -275,6 +301,8 @@ const drop = (t) => save(t.id, { status: 'dropped' }, { text: `Dropped: ${t.titl
 // nobody else holds. Agents: everything started or handed over. Later: the rest.
 const dueBy = (t, day) => t.due && t.due.slice(0, 10) <= day;
 function whose(t, today = pragueToday()) {
+  if (isGoal(t)) return 'goal';
+  if (isIdea(t)) return 'idea';
   if (isParked(t)) return 'parked';
   // A decision is never a task here (2026-11-24: "you mix decisions with tasks"): a blocking card, an agent's
   // question, a step that says to answer on Decisions or a "Decide:" task all live on Decisions alone.
@@ -286,7 +314,7 @@ function whose(t, today = pragueToday()) {
   return isStale(t) ? 'stale' : 'later';
 }
 // His say, not his hands: an OK, a pick, an answer, a question mark.
-const SAYS = /decisions|\b(OKs?|approves?|decides?|answers?|says?|picks?|confirms?)\b|\?\s*$/i;
+const SAYS = /decisions|\b(OKs?|approves?|decides?|answers?|says?|picks?|confirms?)\b|(?:\?\s*$)/i;
 const isDecision = (t) => t.waiting_on_him || agentAsks(t) || /^decide\b/i.test(t.title) || /\?\s*$/.test(t.title)
   || (t.next_step && t.next_step.mine && SAYS.test(t.next_step.label));
 // The words he acts on: his step, else the task itself.
@@ -305,51 +333,107 @@ function viewHome() {
   const lateN = pile.late.length;
   const working = state.live.filter((s) => s.state === 'working').length;
 
+  const goal = state.tasks.filter(isGoal).sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.id - b.id)[0];
   const stats = h('nav', { class: 'day-stats', 'aria-label': 'Today in numbers' },
     stat('#/now', mine.length, mine.length === 1 ? 'move for you' : 'moves for you', mine.length ? 'hot' : ''),
-    stat('#/backlog', pile.agents.length, working ? `agent tasks · ${working} live` : 'agent tasks', ''));
+    stat('#/backlog', pile.agents.length, working ? `agent tasks · ${working} ${working === 1 ? 'session' : 'sessions'} live` : 'agent tasks', ''));
 
   return [
+    goal ? goalCard(goal, today) : goalForm(today),
+    weekResults(),
     stats,
     hero ? heroCard(hero) : h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
-      h('h2', {}, 'Nothing on you'), h('p', {}, 'The agents have it. Pick something from Up next if you want.')),
+      h('h2', {}, 'Nothing on you'), // the hint names Up next only when that section is on the page
+      h('p', {}, later.length ? 'The agents have it. Pick something from Up next if you want.' : 'The agents have it.')),
     mine.length > 1 && section('Then', mine.slice(1), { mine: true, limit: MINE_CAP, step: 10, noCount: true }),
     lateN > 0 && h('nav', { class: 'jump' }, jump('#/triage/late', `${lateN} late`, 'their day passed: give each a new day or drop it')),
     section('Up next', later, { limit: NEXT_CAP, moreHref: '#/backlog', more: 'in Projects' }),
-    agentsByProject(pile.agents),
+    agentsOnIt(pile.agents),
     footJumps(),
   ];
+}
+
+function goalCard(t, today) {
+  const late = t.due && t.due.slice(0, 10) < today;  // yesterday's goal not done: it stays, with its day in red
+  return h('section', { class: 'hero now goal' }, h('span', { class: 'kicker hero-tab' }, "🎯 Today's goal"),
+    h('div', { class: 'hero-top' }, projChip(t.project), late && duePill(dueLabel(t.due))),
+    h('a', { class: 'hero-title', href: `#/task/${t.id}` }, shortTitle(t)),
+    h('div', { class: 'hero-actions' },
+      h('button', { class: 'primary', onclick: () => done(t) }, '✓ Done'),
+      h('button', { class: 'more', 'aria-label': 'More', onclick: (e) => { e.stopPropagation(); openMenu(e.currentTarget, taskMenu(t)); } }, '···')));
+}
+
+function goalForm(today) {
+  const input = h('input', { type: 'text', name: 'goal', 'aria-label': "Today's goal", autocomplete: 'off',
+    placeholder: 'What will a user or client get?' });
+  const submit = async (e) => {
+    e.preventDefault();
+    const p = parseCapture(/** @type {HTMLInputElement} */ (input).value.trim());
+    if (!p.text) return;
+    try {
+      const due = p.day ? `${p.day}${p.time ? `T${p.time}` : ''}` : today;  // "… friday" sets its own day, as in Add a task
+      state.tasks.unshift(listed(await api('/api/tasks', { body: p.text, project: p.project || undefined, tags: ['goal'], due,
+        ...(p.priority ? { priority: p.priority } : {}) })));
+      showError(null);
+      void render();
+    } catch (err) { showError(err); }
+  };
+  return h('form', { class: 'hero now goal', onsubmit: submit }, h('span', { class: 'kicker hero-tab' }, "🎯 Today's goal"),
+    h('p', { class: 'hero-for' }, 'One thing for today. Add #project if you like.'),
+    h('div', { class: 'goal-row' }, input, h('button', { class: 'primary', type: 'submit' }, 'Set goal')));
+}
+
+// This week in what reached people (hub/outcomes.py, the same numbers as the Team page) and the goals he finished.
+const WEEK_KEYS = [['users', 'new users'], ['paying', 'paying'], ['money', 'Kč in'], ['shipped', 'shipped'], ['emails', 'emails']];  // calls stay on Team: recordings, not only client ones
+const kc = (v) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(v));
+function weekResults() {
+  const week = state.outcomes?.periods?.week;
+  if (!week) return null;
+  // days in the hub's timezone (isoDay), like week.from: a browser elsewhere moves no goal across Monday
+  const goals = state.done.filter((t) => isGoal(t) && t.closed_at && isoDay(new Date(t.closed_at * 1000)) >= week.from).length;
+  const cards = new Map(week.cards.map((c) => [c.key, c]));
+  return h('section', { class: 'group week-results' }, h('h2', {}, h('a', { href: '/team' }, 'This week →')),
+    h('nav', { class: 'day-stats week', 'aria-label': 'This week in results' },
+      stat('#/now', goals, goals === 1 ? 'goal done' : 'goals done', goals ? 'hot' : ''),
+      WEEK_KEYS.filter(([k]) => cards.has(k)).map(([k, label]) => {
+        const v = cards.get(k).value;
+        return stat('/team', v == null ? '—' : k === 'money' ? kc(v) : v, label, v ? 'hot' : '');
+      })));
 }
 
 const stat = (href, num, label, cls) => h('a', { class: `day-stat ${cls}`, href },
   h('strong', {}, String(num)), h('span', {}, label));
 
 function footJumps() {
-  const stale = state.tasks.filter((t) => isStale(t) && !withAgent(t) && !agentAsks(t)).length;
+  const stale = state.tasks.filter((t) => isStale(t) && !isIdea(t) && !withAgent(t) && !agentAsks(t)).length;
+  const ideas = state.tasks.filter(isIdea).length;
   const working = state.live.filter((s) => s.state === 'working').length;
   return h('nav', { class: 'jump' },
-    jump('#/backlog', 'All by project', `${state.tasks.filter((t) => !isParked(t)).length} open`),
+    jump('#/backlog', 'All by project', `${state.tasks.filter((t) => !isAside(t)).length} open`),
+    ideas > 0 && jump('#/backlog', 'Ideas', `${ideas} from agents, expire in 14 days`),
     stale > 0 && jump('#/triage', 'Clean up', `${stale} untouched for ${STALE_DAYS}+ days`),
-    working > 0 && jump('/usage', 'Agent sessions', `${working} working now`));
+    working > 0 && jump('/usage', 'Agent sessions', `${working} ${working === 1 ? 'session' : 'sessions'} working now`));
 }
 
-// What the agents hold, one line per project: how many, how many live now, and the freshest one's title.
-function agentsByProject(tasks) {
+// What the agents hold, one row per task (2026-12-11, task 2407: a project line with a green dot and a bare count
+// opened a project list, and he could not tell what was worked on or whether it finished). Each row says the task,
+// its state in words, and opens that task's own page; the running ones come first.
+const AGENT_ROWS = 6;
+function agentsOnIt(tasks) {
   if (!tasks.length) return null;
-  const by = new Map();
-  for (const t of tasks) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
-  const rows = [...by].map(([p, ts]) => {
-    const live = ts.filter((t) => liveFor(t).some((s) => s.state === 'working')).length;
-    const top = [...ts].sort((a, b) => b.updated_at - a.updated_at)[0];
-    return { p, ts, live, top };
-  }).sort((a, b) => b.live - a.live || b.ts.length - a.ts.length);
-  return h('section', { class: 'group agents-by' }, h('h2', {}, 'Agents are on it', h('span', { class: 'n' }, tasks.length)),
-    h('ul', { class: 'proj-lines' }, rows.slice(0, AGENT_PROJECTS).map(({ p, ts, live, top }) => h('li', {},
-      h('a', { href: `#/backlog/${encodeURIComponent(p)}` },
-        projChip(p),
-        h('span', { class: 'pl-top' }, shortTitle(top)),
-        h('span', { class: 'pl-n' }, live ? h('span', { class: 'state working' }) : null, `${ts.length}`))))),
-    rows.length > AGENT_PROJECTS && h('a', { class: 'more-link', href: '#/backlog' }, `${rows.length - AGENT_PROJECTS} more projects →`));
+  const rank = { ...WORK_RANK, working: -1 };  // the running ones first: that is what the green dot promises
+  const rows = tasks.map((t) => ({ t, st: workState(t, liveFor(t)) }))
+    .sort((a, b) => rank[a.st.key] - rank[b.st.key] || (b.st.s?.last || b.t.updated_at) - (a.st.s?.last || a.t.updated_at));
+  const live = rows.filter((r) => r.st.key === 'working').length;
+  return h('section', { class: 'group agents-by' }, h('h2', {}, 'Agents are on it'),
+    h('p', { class: 'agents-sum' }, `${tasks.length} ${tasks.length === 1 ? 'task with an agent' : 'tasks with an agent'}`,
+      live ? h('span', { class: 'tpill work is-working' }, h('span', { 'aria-hidden': 'true' }, WORK.working.icon), h('span', {}, `${live} working now`)) : null),
+    h('ul', { class: 'proj-lines' }, rows.slice(0, AGENT_ROWS).map(({ t, st }) => h('li', {},
+      h('a', { href: `#/task/${t.id}` },
+        projChip(t.project),
+        h('span', { class: 'pl-top' }, shortTitle(t)),
+        h('span', { class: `tpill work is-${st.key}` }, h('span', { 'aria-hidden': 'true' }, WORK[st.key].icon), h('span', {}, WORK[st.key].label)))))),
+    rows.length > AGENT_ROWS && h('a', { class: 'more-link', href: '#/backlog' }, `All ${rows.length} agent tasks by project →`));
 }
 
 const jump = (href, title, sub) => h('a', { href }, h('strong', {}, title), h('span', {}, sub), h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
@@ -376,7 +460,7 @@ function heroCard(t) {
 
 // Every open task by project, sorted the way he picks (remembered on this device). All: one block per project,
 // his moves first; a project: its tasks split by whose move it is, parked ones folded at the bottom.
-const WHOSE_RANK = { mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6 };
+const WHOSE_RANK = { goal: 0, mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6, idea: 7 };
 const SORTS = {
   whose: { label: 'Yours first', cmp: (a, b) => WHOSE_RANK[whose(a)] - WHOSE_RANK[whose(b)] || mineOrder(a, b) },
   due: { label: 'Due date', cmp: (a, b) => (a.due || '9').localeCompare(b.due || '9') || byUrgency(a, b) },
@@ -393,7 +477,7 @@ function sortSwitch() {
     h('select', { 'aria-label': 'Sort tasks', onchange: (e) => {
       sortKey = e.target.value;
       try { localStorage.setItem('tasks.sort', sortKey); } catch { /* private window: sort just isn't kept */ }
-      render();
+      void render();
     } }, Object.entries(SORTS).map(([k, d]) => h('option', { value: k, selected: k === sortKey }, d.label))));
 }
 
@@ -402,8 +486,8 @@ function viewBacklog(project) {
   const by = new Map();
   for (const t of state.tasks) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
   const count = (ts, w) => ts.filter((t) => whose(t) === w).length;
-  const projects = [...by].map(([p, ts]) => ({ p, ts, live: ts.filter((t) => !isParked(t)).sort(cmp), mine: count(ts, 'mine') }))
-    .filter((x) => x.live.length || x.p === project);
+  const projects = [...by].map(([p, ts]) => ({ p, ts, live: ts.filter((t) => !isAside(t)).sort(cmp), mine: count(ts, 'mine') }))
+    .filter((x) => x.live.length || x.ts.some(isIdea) || x.p === project);
   // Blocks follow the sort (a project's best row decides its place); "Yours first" puts the most of his first.
   const blocks = [...projects].sort((a, b) => sortKey === 'whose' ? b.mine - a.mine || b.live.length - a.live.length
     : Number(!a.live.length) - Number(!b.live.length) || (a.live.length && b.live.length ? cmp(a.live[0], b.live[0]) : 0));
@@ -415,7 +499,7 @@ function viewBacklog(project) {
   const bar = h('div', { class: 'backlog-bar' }, chips, sortSwitch());
 
   if (!project) {
-    return [bar, blocks.map(({ p, live, mine }) => {
+    return [bar, blocks.filter((x) => x.live.length).map(({ p, live, mine }) => {
       const ts = live;
       const agents = count(live, 'agents');
       return h('section', { class: 'group proj-block' },
@@ -424,18 +508,19 @@ function viewBacklog(project) {
             h('span', {}, `${live.length} open`)), h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→')),
         h('ul', { class: 'tasks' }, ts.slice(0, PER_PROJECT).map((t) => row(t, { noProject: true }))),
         ts.length > PER_PROJECT && h('a', { class: 'more-link', href: `#/backlog/${encodeURIComponent(p)}` }, `${ts.length - PER_PROJECT} more →`));
-    })];
+    }), section('Ideas', state.tasks.filter(isIdea).sort(cmp), { limit: 0, step: 20 })];
   }
 
   const all = (by.get(project) || []);
-  const live = all.filter((t) => !isParked(t)).sort(cmp);
-  const parked = all.filter(isParked).sort(cmp);
+  const live = all.filter((t) => !isAside(t)).sort(cmp);
+  const parked = all.filter((t) => isParked(t) && !isIdea(t)).sort(cmp);
+  const ideas = all.filter(isIdea).sort(cmp);
   const split = sortKey === 'whose';
   const pick = (w) => live.filter((t) => whose(t) === w);
   return [
     bar,
     split ? [
-      section('Yours', pick('mine'), { noProject: true, mine: true }),
+      section('Yours', [...pick('goal'), ...pick('mine')], { noProject: true, mine: true }),
       // the agents' tasks, the cards they wait on him with, and sessions no task holds: one list
       workSection(workIn(project, [...pick('agents'), ...pick('decision')])),
       section('Overdue', pick('late'), { noProject: true, limit: 5, step: 20 }),
@@ -443,6 +528,7 @@ function viewBacklog(project) {
     ] : [section(pname(project) || project, live, { noProject: true, always: true, limit: 40, step: 40, empty: 'No open tasks.' }),
       workSection(workIn(project, []), { title: 'Sessions with no task' })],
     !live.length && split && h('p', { class: 'muted empty' }, 'Nothing open here.'),
+    section('Ideas', ideas, { noProject: true, limit: 0, step: 20 }),
     section('Parked', parked, { noProject: true, limit: 0, step: 20 }),
   ];
 }
@@ -472,7 +558,7 @@ function viewTriage(pile) {
   if (!t) return [tabs, h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
     h('h2', {}, 'Pile cleared'), h('p', {}, h('a', { href: '#/now' }, 'Back to Today')))];
   const seen = () => { triageSeen.add(t.id); };
-  const act = (fn) => async () => { if (await fn() !== undefined) seen(); render(); };
+  const act = (fn) => async () => { if (await fn() !== undefined) seen(); void render(); };
   const due = dueLabel(t.due);
   /** @type {[string, string, () => Promise<void>, string?][]} */
   const actions = kind === 'late' ? [
@@ -500,7 +586,68 @@ function viewTriage(pile) {
       h('div', { class: 'hero-actions' }, actions.map(([label, key, fn, cls]) =>
         h('button', { class: cls || '', onclick: fn, title: `Key: ${key}` }, label)))),
     h('p', { class: 'muted keys' }, 'Keys: ', actions.map(([label, key]) => h('span', {}, h('kbd', {}, key), ` ${label.toLowerCase()}  `))),
+    kind === 'stale' && staleByProject(pool),
   ];
+}
+
+// Hundreds of untouched tasks one card at a time is a pile nobody finishes: under the card, the same pile by
+// project, the biggest first, each with one Drop all (one Undo puts every one of them back).
+const STALE_PROJECTS = 6;
+function staleByProject(pool) {
+  const by = new Map();
+  for (const t of pool) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
+  const groups = [...by].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const line = ([project, tasks]) => h('li', {},
+    h('a', { href: `#/backlog/${encodeURIComponent(project)}` }, projChip(project),
+      h('span', { class: 'pl-top' }, `oldest touched ${ago(Math.min(...tasks.map((t) => t.updated_at)))}`)),
+    h('button', { class: 'danger', disabled: bulk.running, onclick: (e) => dropAll(project, tasks, e.currentTarget) }, `🗑 Drop all ${tasks.length}`));
+  const list = h('ul', { class: 'proj-lines stale-projects' }, groups.slice(0, STALE_PROJECTS).map(line));
+  return h('section', { class: 'group' }, h('h2', {}, 'Or clear a whole project', h('span', { class: 'n' }, groups.length)),
+    list,
+    groups.length > STALE_PROJECTS && h('button', { class: 'show-all', onclick: (e) => {
+      list.append(...groups.slice(STALE_PROJECTS).map(line)); e.currentTarget.remove();
+    } }, `Show ${groups.length - STALE_PROJECTS} more`));
+}
+
+// One write per task, one at a time (the hub is a small box). Neither the drop nor the undo touches a task
+// (`touch: false`), so an undo puts each back with its old date: still in this pile, not all at once on Today.
+// Dropping a task withdraws its open decision cards (hub); the undo opens those again. One project at a time
+// (a repaint mid-run must not offer the button again), and a second project's Undo also holds the first's.
+const BULK_UNDO_MS = 20000;
+/** @type {{ running: boolean, gone: any[], cards: number[], n: number }} */
+const bulk = { running: false, gone: [], cards: [], n: 0 };
+async function dropAll(project, tasks, btn) {
+  if (bulk.running) return;
+  bulk.running = true;
+  for (const b of document.querySelectorAll('.stale-projects button')) /** @type {HTMLButtonElement} */ (b).disabled = true;
+  const gone = [];
+  for (const t of tasks) {
+    try { await api(`/api/tasks/${t.id}`, { status: 'dropped', touch: false }); } catch (e) { showError(e); break; }
+    gone.push(t);
+    if (btn.isConnected) btn.textContent = `Dropping ${gone.length} of ${tasks.length}…`;
+  }
+  const ids = new Set(gone.map((t) => t.id));
+  bulk.gone.push(...gone);
+  bulk.cards.push(...state.questions.filter((q) => ids.has(q.task_id)).map((q) => q.id));
+  state.tasks = state.tasks.filter((t) => !ids.has(t.id));
+  state.sig = null;
+  bulk.running = false;
+  void render();
+  if (!gone.length) return;
+  const run = ++bulk.n;
+  setTimeout(() => { if (run === bulk.n) { bulk.gone = []; bulk.cards = []; } }, BULK_UNDO_MS);  // the offer is over
+  const all = bulk.gone.length;
+  toast(all > gone.length ? `Dropped ${gone.length} in ${pname(project) || project}, ${all} in all` : `Dropped ${gone.length} in ${pname(project) || project}`, async () => {
+    const back = bulk.gone, cards = bulk.cards;
+    bulk.gone = []; bulk.cards = [];
+    for (const t of back) {
+      try { await api(`/api/tasks/${t.id}`, { status: t.status, touch: false }); } catch (e) { showError(e); }
+    }
+    for (const id of cards) {
+      try { await api(`/api/questions/${id}/reopen`, {}); } catch (e) { showError(e); }
+    }
+    void load();
+  }, BULK_UNDO_MS);
 }
 let triageKeys = {};
 
@@ -527,6 +674,9 @@ async function viewTask(id) {
   } catch (e) {
     return h('p', { class: 'muted' }, e.message === 'not found' ? 'No such task.' : e.message);
   }
+  // Opened straight from a link: the header's state (a question waiting on him, a live run, whether the agent is
+  // picking anything up) comes with the list.
+  if (!state.loaded && listLoad !== null) await listLoad.catch(() => {});
   const field = (name, input) => h('label', { class: 'field' }, h('span', {}, name), input);
   const status = h('div', { class: 'seg' }, ['todo', 'doing', 'done', 'dropped'].map((s) =>
     h('button', { class: t.status === s ? 'on' : '', onclick: async () => { await save(t.id, { status: s }); route(); } }, s)));
@@ -573,7 +723,7 @@ async function viewTask(id) {
     } catch (e) { showError(e); }
   } }, 'Add note');
 
-  let agent = agentBar(t), sessions = sessionsSection(t), live = liveCard(t);
+  let agent = agentBar(t), sessions = sessionsSection(t) || h('span', { hidden: true }), live = liveCard(t), top = glance(t);
   // While the agent has it, its state, sessions and notes follow along (the rest of the page
   // is left alone, so a half-typed edit survives).
   clearInterval(taskPoll);
@@ -583,8 +733,8 @@ async function viewTask(id) {
     const fresh = await api(`/api/tasks/${t.id}`).catch(() => null);
     if (!fresh) return;
     const a = agentBar(fresh), s = sessionsSection(fresh) || h('span', { hidden: true });
-    const l = liveCard(fresh);
-    agent.replaceWith(a); sessions.replaceWith(s); live.replaceWith(l); agent = a; sessions = s; live = l;
+    const l = liveCard(fresh), g = glance(fresh);
+    agent.replaceWith(a); sessions.replaceWith(s); live.replaceWith(l); top.replaceWith(g); agent = a; sessions = s; live = l; top = g;
     if (fresh.comments.length !== comments.children.length) {
       comments.replaceChildren(...fresh.comments.map(noteItem));
       notesCount.textContent = fresh.comments.length;
@@ -593,24 +743,94 @@ async function viewTask(id) {
 
   setTimeout(() => autoGrow(title), 0);
   return [
-    h('p', { class: 'crumb' }, h('a', { href: '#/now' }, '← Today'), ' · ', h('a', { href: `#/backlog/${encodeURIComponent(t.project)}` }, t.project), ` · #${t.id}`),
+    h('p', { class: 'crumb' }, h('a', { href: '#/now' }, '← Today'), ' · ', h('a', { href: `#/backlog/${encodeURIComponent(t.project)}` }, pname(t.project))),
     h('article', { class: 'detail' },
       title,
+      top,
       live,
       h('div', { class: 'fields' },
         field('Status', status), field('Priority', prio), field('Due', h('span', { class: 'due-in' }, dueDay, dueTime)),
         field('Project', project), field('Tags', tags)),
       agent,
-      h('p', { class: 'meta' }, `created ${ago(t.created_at)} · updated ${ago(t.updated_at)}`,
-        t.source ? ' · ' : '', sourceLink(t.source)),
       media,
       h('div', { class: 'body-head' }, h('h2', {}, 'Details'), editBtn),
       rendered, editor),
-    sessions || h('span', { hidden: true }),
     taskDecisions(t.id),
-    h('section', { class: 'group' }, h('h2', {}, 'Notes', notesCount), comments,
+    // the agents' running notes and their sessions sit below a fold: the header above already says where it stands
+    h('details', { class: 'group fold' }, h('summary', {}, h('h2', {}, 'Notes and agent runs', notesCount)),
+      h('p', { class: 'meta' }, `created ${ago(t.created_at)} · updated ${ago(t.updated_at)}`,
+        t.source ? ' · ' : '', sourceLink(t.source)),
+      sessions,
+      comments,
       h('div', { class: 'add-note' }, comment, addComment)),
   ];
+}
+
+// The top of a task in plain words (2026-12-11, task 2407: "I don't know what's happening"): why he asked, where
+// it stands (working / waiting on you / done) and, once closed, what came out; while open, the latest news.
+const GLANCE = {
+  done: { icon: '✅', label: 'Done' },
+  dropped: { icon: '✖️', label: 'Dropped' },
+  waiting: { icon: '❓', label: 'Waiting on you' },
+  mine: { icon: '👤', label: 'Yours, not started' },
+};
+/** The first sentence of the body's Goal section, else of its first paragraph. @param {string} body */
+function whyLine(body) {
+  const lines = String(body || '').split('\n');
+  // line scans, not one regex: a lazy section match backtracks on long bodies
+  const heading = (line) => line.startsWith('##') && /^##\s/.test(line);
+  const start = lines.findIndex((line) => /^##\s*Goal\s*$/.test(line));
+  const section = start >= 0 ? lines.slice(start + 1) : lines.filter((line) => !line.startsWith('#') || heading(line));
+  const end = section.findIndex(heading);
+  const block = (end >= 0 ? section.slice(0, end) : section).join('\n').trim();
+  // no Goal and nothing before the first section: the first paragraph under any heading
+  const text = block || (start < 0 ? lines.filter((line) => !line.startsWith('#')).join('\n').trim() : '');
+  const para = text.split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
+  return clip(firstSentence(para).replace(/^[-*]\s+/, ''), 220);
+}
+/** Up to the first . ! or ? that ends the text or comes before a space and a capital (not "e.g. 2026"). @param {string} text */
+function firstSentence(text) {
+  for (let i = 0; i < text.length; i++) {
+    if ('.!?'.includes(text[i]) && (i === text.length - 1 || (text[i + 1] === ' ' && /\p{Lu}/u.test(text[i + 2] || '')))) {
+      return text.slice(0, i + 1);
+    }
+  }
+  return text;
+}
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : text);
+/** @param {any} t the task as /api/tasks/ID returns it */
+function glanceState(t) {
+  if (t.status === 'done' || t.status === 'dropped') return { key: t.status, ...GLANCE[t.status] };
+  const l = listed(t);
+  if (t.waiting_on_him || agentAsks(l)) return { key: 'asks', ...GLANCE.waiting };
+  const st = workState(l, t.sessions.filter((s) => s.state).map((s) => ({ ...s, id: s.session_id })));
+  if (st.key === 'asks') return { key: 'asks', ...GLANCE.waiting };
+  // next_step comes only with the list, not /api/tasks/ID: read it from the list copy, as the home row does
+  const step = t.next_step || state.tasks.find((x) => x.id === t.id)?.next_step;
+  if (t.status === 'todo' && !withAgent(t) && !(step && !step.mine) && st.key === 'queued') return { key: 'idle', ...GLANCE.mine };
+  return { key: st.key, ...WORK[st.key] };
+}
+/** The note that closed it: the last one written as it closed, else the last note. @param {any} t */
+function resultNote(t) {
+  const c = t.comments;
+  if (!c.length) return null;
+  // `tasks done -m` writes its note just before closing: the last one around that moment
+  const near = t.closed_at ? c.filter((x) => x.at >= t.closed_at - 120 && x.at <= t.closed_at + 5) : [];
+  return near[near.length - 1] || c[c.length - 1];
+}
+const firstLine = (text) => clip(String(text || '').trim().split('\n')[0], 240);
+/** @param {any} t */
+function glance(t) {
+  const st = glanceState(t);
+  const why = whyLine(t.body);
+  const closed = t.status === 'done' || t.status === 'dropped';
+  const note = closed ? resultNote(t) : t.comments[t.comments.length - 1];
+  const line = (label, ...value) => h('div', { class: 'glance-row' }, h('dt', {}, label), h('dd', {}, ...value));
+  return h('dl', { class: `glance is-${st.key}` },
+    why && line('Why', h('div', { class: 'md', html: markdown(why) })),
+    line('State', h('span', { class: `tpill work is-${st.key}` }, h('span', { 'aria-hidden': 'true' }, st.icon), h('span', {}, st.label)),
+      closed && t.closed_at ? h('span', { class: 'muted' }, ` ${ago(t.closed_at)}`) : null),
+    note && line(closed ? 'Result' : `Latest · ${ago(note.at)}`, h('div', { class: 'md', html: markdown(firstLine(note.text)) })));
 }
 
 // Pictures, videos and sounds named in the details show on the task itself, the way a decision card shows
@@ -622,7 +842,9 @@ const IMAGE_EXT = /\.(png|jpe?g|webp|gif|avif)$/i;
 function taskMedia(body) {
   const pics = [], videos = [], sounds = [];
   for (const raw of new Set(String(body || '').match(MEDIA_URL) || [])) {
-    const url = raw.replace(/[.,;:!?]+$/, '');
+    let end = raw.length;  // without its closing punctuation (a /[.,;:!?]+$/ replace backtracks)
+    while (end && '.,;:!?'.includes(raw[end - 1])) end--;
+    const url = raw.slice(0, end);
     let path;
     try { path = new URL(url, location.href).pathname; } catch { continue; }
     if (AUDIO_EXT.test(path)) sounds.push(url);
@@ -650,7 +872,7 @@ function taskDecisions(id) {
         h('span', { class: 'muted' }, q.status === 'answered' ? ` · ✓ ${q.answer}` : ' · no longer needed')))));
     box.hidden = false;
   }).catch(() => {});
-  fill();
+  void fill();
   return box;
 }
 
@@ -785,7 +1007,7 @@ function route() {
   } else /** @type {HTMLInputElement} */ ($('search')).value = '';
   if (view === 'new') { history.replaceState(null, '', '#/now'); $('capture-text').focus(); }
   window.scrollTo(0, 0);
-  render();
+  void render();
 }
 
 function renderProjects() {
@@ -890,7 +1112,7 @@ async function capture(e) {
     }
     toast(`Added to ${t.project}: ${t.title}`, () => save(t.id, { status: 'dropped' }));
     showError(null);
-    render();
+    void render();
   } catch (err) {
     showError(err);
   } finally {
@@ -913,7 +1135,7 @@ $('search').addEventListener('input', (e) => {
   const q = /** @type {HTMLInputElement} */ (e.target).value.trim();
   searchTimer = setTimeout(() => {
     const hash = q ? `#/search/${encodeURIComponent(q)}` : '#/now';
-    if (location.hash === hash) render(); else location.hash = hash;
+    if (location.hash === hash) void render(); else location.hash = hash;
   }, 250);
 });
 $('search').addEventListener('keydown', (e) => {
@@ -929,11 +1151,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-setInterval(() => { if (!document.hidden && !document.activeElement?.matches('textarea, input')) load(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
+setInterval(() => { if (!document.hidden && !document.activeElement?.matches('textarea, input')) void load(); }, 30000);
 if (location.pathname === '/new') { history.replaceState(null, '', '/#/now'); setTimeout(() => $('capture-text').focus(), 0); }
 // paint the last snapshot at once (a few seconds old at most), then the fresh data
 const last = snap.get('tasks');
 if (last) { try { take(last); renderProjects(); } catch { /* an old shape: wait for fresh data */ } }
 route();
-load();
+listLoad = load();

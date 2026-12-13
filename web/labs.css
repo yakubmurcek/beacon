@@ -164,3 +164,6 @@
   .lab-view-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .labs-page .top .apps::after { display: none; }
+
+/* a question said out loud to a speaker box, shown here live */
+.lab-q[data-from]::before { content: '🎙 '; }

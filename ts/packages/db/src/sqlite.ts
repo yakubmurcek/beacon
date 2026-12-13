@@ -3,6 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import { columnList, quote, type TableSpec, TABLES } from "./tables.js";
 import { DataError, Digest, fromSqlite, rowLine, type SqliteValue, storageClass } from "./values.js";
 
+/** UTF-16 code-unit order, the same on every machine (localeCompare depends on the ICU locale): dumps stay diffable. */
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+
 /**
  * A snapshot opened read-only: the tools never write the file they copy from. A non-empty -wal beside it means a
  * live file, not a `.backup` snapshot (writes may still land), so it is refused unless `allowWal` says otherwise.
@@ -27,7 +30,7 @@ export function checkSchema(db: DatabaseSync, specs: readonly TableSpec[] = TABL
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
     .all()
     .map((r) => String(r["name"]));
-  const expected = specs.map((s) => s.name).sort();
+  const expected = specs.map((s) => s.name).sort(byCodeUnit);
   const problems: string[] = [];
   for (const n of names.filter((x) => !expected.includes(x))) {
     problems.push(`table ${n} is not in the Postgres schema`);
@@ -40,8 +43,8 @@ export function checkSchema(db: DatabaseSync, specs: readonly TableSpec[] = TABL
       .prepare(`SELECT name FROM pragma_table_info(?)`)
       .all(spec.name)
       .map((r) => String(r["name"]))
-      .sort();
-    const want = spec.columns.map((c) => c.name).sort();
+      .sort(byCodeUnit);
+    const want = spec.columns.map((c) => c.name).sort(byCodeUnit);
     if (have.join() !== want.join()) {
       problems.push(`${spec.name} has columns (${have.join(", ")}), the schema (${want.join(", ")})`);
     }
@@ -115,10 +118,10 @@ export function* dumpLines(db: DatabaseSync): Generator<string> {
   checkSchema(db);
   for (const spec of [...TABLES].sort((a, b) => (a.name < b.name ? -1 : 1))) {
     yield `-- ${spec.name} (${spec.columns.map((c) => c.name).join(", ")})`;
-    yield* [...sqliteLines(db, spec, true)].sort();
+    yield* [...sqliteLines(db, spec, true)].sort(byCodeUnit);
   }
   yield `-- ${SEQUENCE}`;
-  yield* [...sqliteSequence(db)].map(([name, v]) => rowLine([name, v.toString()])).sort();
+  yield* [...sqliteSequence(db)].map(([name, v]) => rowLine([name, v.toString()])).sort(byCodeUnit);
 }
 
 export function dump(db: DatabaseSync): string {

@@ -192,6 +192,138 @@ class CodexCollectorTest(unittest.TestCase):
         self.assertEqual({e['id'] for e in collect.collect_codex(state, 'pc', os.path.join(tmp.name, 'sessions'))}, {'codex:G:2'})
 
 
+class OmpCollectorTest(unittest.TestCase):
+    """oh-my-pi (omp): any model, its own log format."""
+    SID, SUB = '01a2aaaa-0000-7000-8000-000000000001', '01a2bbbb-0000-7000-8000-000000000002'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, 'sessions')
+        self.state = collect.State(os.path.join(self.tmp.name, 'state.json'))
+        self.state.pending = {}
+
+    def collect(self):
+        events = collect.collect_omp(self.state, 'pc', self.root)
+        for k, v in self.state.pending.items():
+            self.state.set(k, v)
+        self.state.pending = {}
+        return events
+
+    @staticmethod
+    def msg(i, ts, role, content, **kw):
+        return {'type': 'message', 'id': i, 'timestamp': ts, 'message': dict({'role': role, 'content': content}, **kw)}
+
+    @staticmethod
+    def usage(cost=0.5, **kw):
+        return dict({'input': 10, 'output': 20, 'cacheRead': 300, 'cacheWrite': 50, 'totalTokens': 380,
+                     'cost': {'total': cost}}, **kw)
+
+    def log(self, folder='-x-Projects-demo', cwd='/x/Projects/demo'):
+        path = os.path.join(self.root, folder, f'2026-11-25T10-00-00-000Z_{self.SID}.jsonl')
+        write_jsonl(path, [
+            {'type': 'title', 'v': 1, 'title': '\U000f030c DEMO: Ship the fix', 'source': 'auto', 'pad': '   '},
+            {'type': 'session', 'version': 3, 'id': self.SID, 'timestamp': '2026-11-25T10:00:00Z', 'cwd': cwd},
+            {'type': 'thinking_level_change', 'id': 'a0', 'timestamp': '2026-11-25T10:00:00Z', 'thinkingLevel': 'high'},
+            {'type': 'model_usage', 'id': 'a1', 'timestamp': '2026-11-25T10:00:01Z', 'purpose': 'title',
+             'provider': 'openrouter', 'model': 'deepseek/deepseek-chat', 'usage': self.usage(0.001, cacheWrite=0)},
+            self.msg('a2', '2026-11-25T10:00:02Z', 'user', [{'type': 'text', 'text': 'ship the fix'}], attribution='user'),
+            self.msg('a3', '2026-11-25T10:00:03Z', 'assistant',
+                     [{'type': 'thinking', 'thinking': '…'}, {'type': 'toolCall', 'name': 'bash', 'arguments': {}},
+                      {'type': 'toolCall', 'name': 'read', 'arguments': {}}],
+                     model='claude-opus-5-5', provider='anthropic', stopReason='toolUse',
+                     usage=self.usage(cttl={'ephemeral1h': 40})),
+            self.msg('a4', '2026-11-25T10:00:04Z', 'toolResult', [{'type': 'text', 'text': 'ok'}]),
+            {'type': 'custom', 'customType': 'session_exit', 'id': 'a5', 'timestamp': '2026-11-25T10:00:05Z'}])
+        return path
+
+    def test_prompts_calls_side_calls_and_the_title(self):
+        self.log()
+        events = self.collect()
+        self.assertEqual({(e['agent'], e['session'], e['project']) for e in events},
+                         {('oh-my-pi', 'oh-my-pi:' + self.SID, 'demo')})
+        prompt, = (e for e in events if e['kind'] == 'prompt')
+        self.assertEqual((prompt['id'], prompt['text']), ('omp-u:a2:1795600802000', 'ship the fix'))
+        side, turn = sorted((e for e in events if e['kind'] == 'call'), key=lambda e: e['ts'])
+        self.assertEqual((side['id'], side['model'], side['tools'], side['cost_reported']),
+                         ('omp:a1:1795600801000', 'deepseek/deepseek-chat', 0, 0.001))
+        self.assertNotIn('effort', side)  # the thinking level is the turn's, not a title call's
+        self.assertEqual({k: turn[k] for k in ('model', 'tools', 'effort', 'subagent', 'input', 'output', 'cache_read',
+                                               'cache_write_5m', 'cache_write_1h', 'cost_reported')},
+                         {'model': 'claude-opus-5-5', 'tools': 2, 'effort': 'high', 'subagent': 0, 'input': 10,
+                          'output': 20, 'cache_read': 300, 'cache_write_5m': 10, 'cache_write_1h': 40, 'cost_reported': 0.5})
+        self.assertEqual(self.state.names, {'oh-my-pi:' + self.SID: {  # the icon-font glyph is dropped
+            'session': 'oh-my-pi:' + self.SID, 'title': 'DEMO: Ship the fix', 'source': 'ai'}})
+        self.assertEqual(self.collect(), [])  # nothing new, nothing sent again
+
+    def test_a_subagents_calls_go_under_its_parent_and_its_brief_is_no_prompt(self):
+        path = self.log()
+        write_jsonl(os.path.join(path[:-len('.jsonl')], 'Scout.jsonl'), [
+            {'type': 'title', 'v': 1, 'title': 'Scout', 'source': 'auto'},
+            {'type': 'session', 'id': self.SUB, 'cwd': '/x/Projects/demo', 'parentSession': path},
+            self.msg('a2', '2026-11-25T10:00:06Z', 'user', [{'type': 'text', 'text': 'look around'}], attribution='agent'),
+            self.msg('a3', '2026-11-25T10:00:07Z', 'assistant', [{'type': 'text', 'text': 'done'}],
+                     model='claude-opus-5-5', stopReason='stop', usage=self.usage())])
+        write_jsonl(os.path.join(path[:-len('.jsonl')], 'changes.jsonl'), [{'type': 'change', 'at': 1, 'path': '/x'}])
+        events = self.collect()
+        self.assertEqual([e['text'] for e in events if e['kind'] == 'prompt'], ['ship the fix'])
+        sub, = (e for e in events if e.get('subagent'))
+        # The same entry id as the parent's a3: the entry's time keeps the two apart.
+        self.assertEqual((sub['id'], sub['session']), ('omp:a3:1795600807000', 'oh-my-pi:' + self.SID))
+        self.assertEqual(len({e['id'] for e in events}), len(events))
+        self.assertEqual(list(self.state.names), ['oh-my-pi:' + self.SID])  # a subagent's name names nothing
+
+    def test_a_log_moved_to_another_folder_keeps_its_event_ids(self):
+        path = self.log()
+        first = {e['id'] for e in self.collect()}
+        os.remove(path)
+        self.log('-x-Projects-other', '/x/Projects/other')
+        again = self.collect()
+        self.assertEqual({e['id'] for e in again}, first)
+        self.assertEqual({e['project'] for e in again}, {'other'})
+
+    def test_a_fork_repeats_its_parents_history_under_the_same_event_ids(self):
+        path = self.log()
+        with open(path, encoding='utf-8') as f:
+            rows = [json.loads(x) for x in f]
+        rows[1]['id'] = self.SUB  # a fork: a new log and session id, the copied entries as they were
+        for r in rows:
+            if r.get('type') == 'message' and 'usage' in r['message']:
+                r['message']['usage']['cost'] = {'total': 0}  # a clone zeroes the copied cost
+        write_jsonl(os.path.join(self.root, '-x-Projects-demo', f'2026-11-25T11-00-00-000Z_{self.SUB}.jsonl'), [
+            *rows, self.msg('f1', '2026-11-25T11:00:01Z', 'user', 'and the docs', attribution='user')])
+        events = self.collect()
+        by_id = {}
+        for e in events:
+            by_id.setdefault(e['id'], []).append(e)
+        self.assertEqual(sorted(len(v) for v in by_id.values()), [1, 2, 2, 2])  # only the fork's own prompt is new
+        store = Store(os.path.join(self.tmp.name, 'u.db'))
+        store.ingest('pc', events)
+        with store.connect() as con:
+            n, cost = con.execute("SELECT count(*), sum(cost_reported) FROM events WHERE kind = 'call'").fetchone()
+        self.assertEqual((n, round(cost, 3)), (2, 0.501))  # counted once, at the price the real call logged
+
+    def test_broken_rows_are_skipped(self):
+        path = os.path.join(self.root, '-x', f'2026-11-25T10-00-00-000Z_{self.SID}.jsonl')
+        write_jsonl(path, [
+            {'type': 'session', 'id': self.SID, 'cwd': '/x/Projects/demo'},
+            self.msg('b1', '2026-11-25T10:00:03Z', 'assistant', [], model='m', stopReason='error'),   # no usage: no call
+            self.msg('b2', 'not a time', 'assistant', [], model='m', usage=self.usage()),
+            self.msg('b3', '2026-11-25T10:00:04Z', 'user', [{'type': 'text', 'text': '  '}], attribution='user'),
+            [], 'x', None, {'type': 'message', 'id': 'b5', 'timestamp': '2026-11-25T10:00:05Z', 'message': 'text'},
+            {'type': 'message', 'id': 'b6', 'timestamp': ['2026'], 'message': {'role': 'user', 'content': 'hi'}},
+            self.msg('b7', '2026-11-25T10:00:05Z', 'assistant', 7, model='m', usage={'input': 'many', 'cacheWrite': '5',
+                                                                                   'cttl': {'ephemeral1h': '5'}}),
+            self.msg('b8', '2026-11-25T10:00:05Z', 'user', [{'type': 'text', 'text': 5}], attribution='user'),
+            self.msg('b9', '2026-11-25T10:00:05Z', 'assistant', [], model='m', stopReason='aborted',
+                     usage={'input': 0, 'output': 0}),  # stopped before the model answered: no call
+            self.msg('b4', '2026-11-25T10:00:05Z', 'assistant', 'plain', model='m', usage={'input': 1, 'cost': 'x'})])
+        write_jsonl(os.path.join(self.root, '-x', 'notes.jsonl'), [self.msg('c1', '2026-11-25T10:00:03Z', 'user', 'hi')])
+        events = self.collect()
+        self.assertEqual([(e['id'], e['cost_reported'], e['cache_write_5m']) for e in events],
+                         [('omp:b4:1795600805000', None, 0)])
+
+
 class OpenCodeCollectorTest(unittest.TestCase):
     def test_v2_stores_messages_in_session_message(self):
         tmp = tempfile.TemporaryDirectory()

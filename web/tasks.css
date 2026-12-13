@@ -67,6 +67,8 @@ body.on-task .capture { display: none; }
 .state.waiting { background: var(--warn); } .state.working { background: var(--good); }
 .state.queued { background: transparent; border: 1.5px solid var(--s7); }
 .state.review { background: var(--s1); } .state.doing { background: var(--s7); }
+.state.queued.stuck { border-style: dashed; border-color: var(--warn); }
+.agent-line.stuck { color: var(--warn); }
 .asks { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; overflow: hidden; }
 .agent-line { display: flex; align-items: baseline; gap: 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
@@ -125,7 +127,7 @@ a.tpill { text-decoration: none; }
 .add-note textarea { flex: 1; resize: vertical; }
 
 /* toast and menu (look in app.css) */
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 40;
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 46;  /* over the feedback pen (45): Undo must stay tappable */
   display: flex; gap: var(--sp-3); align-items: center; max-width: calc(100vw - 32px); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 .toast { animation-name: toast-in; }
@@ -215,6 +217,12 @@ a.tpill { text-decoration: none; }
 
 /* Today read on waking: three numbers, his move as the headline, agents as one line per project (2026-11-24). */
 .day-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-2); }
+.week-results h2 a { color: inherit; text-decoration: none; }
+.day-stats.week { grid-template-columns: repeat(3, 1fr); }
+.day-stats.week .day-stat { padding: var(--sp-2) var(--sp-3); }
+.day-stats.week .day-stat strong { font-size: var(--fs-xl); }
+.goal-row { display: flex; gap: var(--sp-2); }
+.goal-row input { flex: 1; min-width: 0; }
 .day-stat { display: grid; gap: 2px; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel);
   text-decoration: none; color: inherit; }
 .day-stat strong { font: 800 var(--fs-3xl)/1 var(--display); letter-spacing: -.02em; }
@@ -231,8 +239,31 @@ a.tpill { text-decoration: none; }
 .proj-lines a { display: flex; align-items: center; gap: 10px; padding: 10px var(--sp-3); text-decoration: none; color: inherit; min-width: 0; }
 .proj-lines a:hover { background: var(--hover); color: inherit; }
 .pl-top { flex: 1; min-width: 0; font-size: var(--fs-md); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pl-n { flex: none; display: inline-flex; align-items: center; gap: 6px; font: 700 var(--fs-lg)/1 var(--display); }
-.pl-n .state { margin-top: 0; }
+/* Agents are on it: one row per task, its state in words, a tap opens the task (task 2407) */
+.agents-sum { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
+.agents-by .proj-lines a { flex-wrap: wrap; row-gap: var(--sp-1); }
+.agents-by .pl-top { order: -1; flex: 1 0 100%; color: var(--text); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.agents-by .proj-lines .tpill { flex: none; margin-left: auto; }
+@media (min-width: 720px) {
+  .agents-by .proj-lines a { flex-wrap: nowrap; }
+  .agents-by .pl-top { order: 0; flex: 1 1 auto; }
+}
+/* A task's top in plain words: why, where it stands, what came out (task 2407) */
+.glance { display: grid; gap: var(--sp-2); margin: 0; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); }
+.glance-row { display: grid; gap: 2px; min-width: 0; }
+.glance dt { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.glance dd { margin: 0; font-size: var(--fs-md); overflow-wrap: anywhere; }
+.glance .md p { margin: 0; }
+.tpill.work.is-done { color: var(--good); border-color: currentColor; } .tpill.work.is-dropped { color: var(--muted); }
+.glance.is-done { border-color: var(--good); } .glance.is-asks { border-color: var(--accent); }
+.fold > summary { cursor: pointer; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary h2::before { content: '▸ '; } .fold[open] > summary h2::before { content: '▾ '; }
+/* Clean up: the untouched pile by project, one Drop all each */
+.stale-projects li { display: flex; align-items: center; gap: var(--sp-2); padding-right: var(--sp-3); }
+.stale-projects a { flex: 1; }
+.stale-projects button { flex: none; min-height: 36px; color: var(--bad); white-space: nowrap; }
+@media (max-width: 600px) { .stale-projects .pl-top { display: none; } }
 /* Projects: chips + sort on one bar, then one block per project. */
 .backlog-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .sort { display: inline-flex; align-items: center; gap: var(--sp-2); justify-self: end; font-size: var(--fs-sm); color: var(--muted); }

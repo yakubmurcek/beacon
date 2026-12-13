@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'hub'))
@@ -61,9 +62,22 @@ Evidence is one short line (max 200 chars), in English, quoting only what you ve
 it is, task # + its note). Read and search only; edit nothing."""
 
 
-def get(path):
-    with urllib.request.urlopen(URL + path, timeout=30) as r:
-        d = json.load(r)
+def get(path, wait=300, pause=15):
+    """GET a hub path. The run that catches up after a boot starts before the tailnet resolves names
+    (2026-11-28 09:32: 'Temporary failure in name resolution'), so an unreachable hub is retried for
+    `wait` seconds; an HTTP error answer is real and raises at once."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with urllib.request.urlopen(URL + path, timeout=30) as r:
+                d = json.load(r)
+            break
+        except urllib.error.HTTPError:
+            raise
+        except OSError:  # URLError (no name, refused) and timeouts
+            if time.monotonic() + pause > deadline:
+                raise
+            time.sleep(pause)
     return d.get('tasks', d) if isinstance(d, dict) else d
 
 
@@ -148,6 +162,13 @@ def settle(decisions, tasks):
     return decisions
 
 
+def judgeable(ts):
+    """The todo tasks the model judges, oldest first. An idea (auto, not picked with claude) is not a task: it
+    expires on its own after 14 days (`tasks expire-ideas`), so it never costs a model call (2026-12-13)."""
+    return sorted([t for t in ts if t['status'] == 'todo' and not ('auto' in t['tags'] and 'claude' not in t['tags'])],
+                  key=lambda t: t['created_at'])
+
+
 def sweep(projects, days, size=BATCH, effort='medium', cap=None):
     tasks = get('/api/tasks?status=all&limit=2000')
     now = time.time()
@@ -159,7 +180,7 @@ def sweep(projects, days, size=BATCH, effort='medium', cap=None):
         if projects and project not in projects:
             continue
         # a doing task is a live session's: never judged. Parked ones are (hidden is not done).
-        open_ = sorted([t for t in ts if t['status'] == 'todo'], key=lambda t: t['created_at'])
+        open_ = judgeable(ts)
         if not open_:
             continue
         repo = repo_for(project)
@@ -207,6 +228,20 @@ def parkable(tasks, decided):
             and t['updated_at'] - t['created_at'] < DAY]
 
 
+HELPER_TIMEOUT = 60  # secrets and telegram-alarm answer in seconds; a hung one must not stall the night
+TASKS_TIMEOUT = 420  # `tasks` waits out a frozen hub for up to 5 min itself (client/tasks RETRY_BUDGET): never cut that
+
+
+def helper(cmd, **kw):
+    """A helper command with a time limit: hung, it reads as a failed one (exit 124), so the sweep goes on."""
+    limit = TASKS_TIMEOUT if cmd[0] == 'tasks' else HELPER_TIMEOUT
+    try:
+        return subprocess.run(cmd, timeout=limit, **kw)
+    except subprocess.TimeoutExpired:
+        print(f'{cmd[0]} {cmd[1] if len(cmd) > 1 else ""}: no answer in {limit}s', file=sys.stderr)
+        return subprocess.CompletedProcess(cmd, 124, '', f'timed out after {limit}s')
+
+
 def apply(decisions, park):
     stamp = f'auto-triage {datetime.date.today()}'
     n = 0
@@ -215,16 +250,16 @@ def apply(decisions, park):
         if v == 'open':
             continue
         why = d['evidence'] if v != 'duplicate' else f"duplicate of #{d.get('duplicate_of')}: {d['evidence']}"
-        r = subprocess.run(['tasks', 'done' if v == 'done' else 'drop', str(d['id']), '-m', f'{stamp}: {why}'[:900]],
-                           capture_output=True, text=True)
+        r = helper(['tasks', 'done' if v == 'done' else 'drop', str(d['id']), '-m', f'{stamp}: {why}'[:900]],
+                   capture_output=True, text=True)
         n += r.returncode == 0
         if r.returncode:
             print(f"#{d['id']}: {r.stderr.strip()}", file=sys.stderr)
     for t in park:
         tags = ','.join(t['tags'] + ['parked'])
-        subprocess.run(['tasks', 'set', str(t['id']), f'tags={tags}'], capture_output=True)
-        subprocess.run(['tasks', 'note', str(t['id']), f'{stamp}: parked, a ClickUp import nobody touched since'],
-                       capture_output=True)
+        helper(['tasks', 'set', str(t['id']), f'tags={tags}'], capture_output=True)
+        helper(['tasks', 'note', str(t['id']), f'{stamp}: parked, a ClickUp import nobody touched since'],
+               capture_output=True)
     return n
 
 
@@ -263,15 +298,17 @@ def main():
         if d['verdict'] != 'open':
             print(f"  #{d['id']} {d['verdict']}: {clip(d.get('title'), 70)} | {clip(d['evidence'], 140)}")
     if a.apply or a.apply_file:
-        token = os.environ.get('TASKS_TOKEN') or subprocess.run(['secrets', 'get', 'TASKS_TOKEN'],
-                                                                 capture_output=True, text=True).stdout.strip()
+        token = os.environ.get('TASKS_TOKEN') or helper(['secrets', 'get', 'TASKS_TOKEN'],
+                                                         capture_output=True, text=True).stdout.strip()
         os.environ['TASKS_TOKEN'] = token
+        if a.days:  # nightly: ideas he never picked go after 14 days (2026-12-13), into dropped, never deleted
+            helper(['tasks', 'expire-ideas'])
         n = apply(decisions, park)
         print(f'closed {n}, parked {len(park)}')
         if a.days and n:  # one line to him per night that closed something, so a wrong close gets seen
-            subprocess.run(['telegram-alarm', '--from', '🧹 Tasks',
-                            f'{n} úkolů zavřeno jako hotové podle důkazů (poznámka auto-triage). Špatně? tasks todo ID.'],
-                           capture_output=True)
+            helper(['telegram-alarm', '--from', '🧹 Tasks',
+                    f'{n} úkolů zavřeno jako hotové podle důkazů (poznámka auto-triage). Špatně? tasks todo ID.'],
+                   capture_output=True)
     if FAILED and not decisions:
         sys.exit(f'tasks-sweep: every model call failed ({len(FAILED)}): is the Claude login alive?')
 

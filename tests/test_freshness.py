@@ -19,12 +19,16 @@ DAY = 86400
 
 
 class Fake(freshness.Sources):
-    def __init__(self, heads=None, files=None):
+    def __init__(self, heads=None, files=None, hist=None):
         super().__init__(gh=lambda repo: (heads or {}).get(repo))
         self.files = files or {}
+        self.hist = hist or {}
 
     def file(self, source):
         return self.files.get(source)
+
+    def history(self, source):
+        return self.hist.get(source)
 
 
 def co(sha='old', when=NOW - 3 * DAY, branch='main', dirty=False):
@@ -67,6 +71,31 @@ class Check(unittest.TestCase):
         self.assertEqual(freshness.check('laptop', rep, src, NOW), [])
         self.assertEqual(freshness.check('gamer', {'files': [{'name': 'tasks CLI', 'sha256': 'def'}]}, src, NOW), [])
 
+    def test_a_copy_is_dated_from_the_first_change_it_lacks(self):
+        # The copy is two versions behind; the latest change is inside the grace, the one after the copy is not.
+        hist = {'client/tasks': [('v3', NOW - 3600), ('v2', NOW - 2 * DAY), ('v1', NOW - 3 * DAY)]}
+        src = Fake(files={'client/tasks': ('v3', NOW - 3600)}, hist=hist)
+        [p] = freshness.check('gamer', {'files': [{'name': 'tasks CLI', 'sha256': 'v1'}]}, src, NOW)
+        self.assertEqual(p['since'], NOW - 2 * DAY)
+        self.assertIn('missing changes from 48 h ago', p['text'])
+        # One version behind, and that change is an hour old: still in its grace.
+        self.assertEqual(freshness.check('gamer', {'files': [{'name': 'tasks CLI', 'sha256': 'v2'}]}, src, NOW), [])
+        # A copy matching no version (a hand edit) counts from the oldest version read.
+        [p] = freshness.check('gamer', {'files': [{'name': 'tasks CLI', 'sha256': 'edited'}]}, src, NOW)
+        self.assertEqual(p['since'], NOW - 3 * DAY)
+        # No readable history: the latest change, as before.
+        bare = Fake(files={'client/tasks': ('v3', NOW - 3600)})
+        self.assertEqual(freshness.check('gamer', {'files': [{'name': 'tasks CLI', 'sha256': 'v1'}]}, bare, NOW), [])
+
+    def test_the_hub_file_history(self):
+        src = freshness.Sources()
+        hist = src.history('client/tasks')
+        self.assertEqual(hist[0][0], freshness.Sources.file('client/tasks')[0])
+        self.assertEqual(src.history('client/tasks'), hist)  # cached per latest commit
+        self.assertIsNone(src.history('no/such/file'))
+        if len(hist) > 1:
+            self.assertEqual(src.behind('client/tasks', hist[1][0]), hist[0][1])
+
     def test_inventory(self):
         self.assertEqual([c['name'] for c in freshness.inventory('laptop')['checkouts']], ['Agent config'])
         self.assertEqual(freshness.inventory('devbox')['checkouts'][1]['paths'], ['~/projects/machine-setup'])
@@ -97,6 +126,16 @@ class Versions(unittest.TestCase):
         self.assertEqual(list(out), ['cloud'])
         self.assertEqual(out['cloud'][0]['text'], 'claude 2.1.291 is outdated (newest here 2.1.330)')
         self.assertEqual(out['cloud'][0]['fix'], 'update')
+
+    def test_opencode_behind_by_a_minor_or_a_major_release(self):
+        ms = [{'machine': 'laptop', 'online': True, 'versions': {'opencode': 'opencode v2.5.1'}},
+              {'machine': 'gamer', 'online': True, 'versions': {'opencode': 'opencode v2.1.2'}},
+              {'machine': 'devbox', 'online': True, 'versions': {'opencode': '1.19.5'}}]
+        out = freshness.version_lag(ms)
+        self.assertEqual(sorted(out), ['devbox', 'gamer'])
+        self.assertEqual(out['gamer'][0]['text'], 'opencode 2.1.2 is outdated (newest here 2.5.1)')
+        self.assertEqual(out['gamer'][0]['fix'], 'update')
+        self.assertIsNone(out['devbox'][0]['fix'])  # its own updater stays on 1.x: report, never loop
 
 
 class Hooks(unittest.TestCase):
@@ -151,6 +190,23 @@ class Collector(unittest.TestCase):
         self.assertEqual(len(host.file_hash(os.path.join(ROOT, 'client', 'tasks'))), 64)
         self.assertIsNone(host.checkout(tempfile.gettempdir()))
         self.assertEqual(host.existing(['~/no-such-dir-x', ROOT]), os.path.realpath(ROOT))
+
+    def test_a_tool_update_is_not_started_again_within_its_cooldown(self):
+        import io
+        import json
+        from unittest import mock
+        started = []
+
+        def answer(*_a, **_k):
+            return io.BytesIO(json.dumps({'update': ['opencode']}).encode())
+        with mock.patch('urllib.request.urlopen', answer), mock.patch.object(host.shutil, 'which', lambda c: '/bin/' + c), \
+                mock.patch.object(host.subprocess, 'Popen', lambda cmd, **k: started.append(cmd)):
+            seen = {}
+            self.assertEqual(host.fresh('http://hub', 'devbox', seen)['updated'], ['opencode'])
+            self.assertNotIn('updated', host.fresh('http://hub', 'devbox', seen))  # the next round, minutes later
+            seen['opencode'] -= host.UPDATE_EVERY
+            host.fresh('http://hub', 'devbox', seen)
+        self.assertEqual(started, [['/bin/opencode', 'upgrade']] * 2)
 
 
 if __name__ == '__main__':

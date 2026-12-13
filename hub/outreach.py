@@ -268,14 +268,17 @@ class Outreach:
 
     # ------------------------------------------------------------ view
 
-    def view(self):
+    def leads_view(self):
+        """Projects and leads only, from the cache: what the spoken brief reads. The agents, decisions and feeds
+        that view() adds ask the machines and session views, which took 4-6 s and made the brief drop its lines."""
         with self.lock:
             sig = self.signature()
-            if self.cache[0] == sig:
-                view = self.cache[1]
-            else:
-                view = self.build()
-                self.cache = (sig, view)
+            if self.cache[0] != sig:
+                self.cache = (sig, self.build())
+            return self.cache[1]
+
+    def view(self):
+        view = self.leads_view()
         agents = self.agents()
         leads = [dict(x, agent=agents[_mark(x)]) if _mark(x) in agents else x for x in view['leads']] if agents else view['leads']
         return dict(view, leads=leads, waiting=self.waiting({p['id'] for p in view['projects'] if p['leads']}, view['single']), feeds=self.feeds())
@@ -564,7 +567,7 @@ def render_md(text, base=''):
             flush()
             n = len(m.group(1))
             out.append(f'<h{n}>{_inline(m.group(2), base)}</h{n}>')
-        elif st.startswith('|') and i + 1 < len(lines) and re.match(r'\s*\|?\s*:?-{2,}', lines[i + 1]):
+        elif st.startswith('|') and i + 1 < len(lines) and re.match(r'\s*(?:\|\s*)?:?-{2,}', lines[i + 1]):
             flush()
             cells = lambda r: [c.strip() for c in r.strip().strip('|').split('|')]  # noqa: E731
             rows = ['<tr>' + ''.join(f'<th>{_inline(c, base)}</th>' for c in cells(line)) + '</tr>']
@@ -581,7 +584,7 @@ def render_md(text, base=''):
             while i < len(lines) and (re.match(r'\s*([-*+]|\d+[.)])\s+', lines[i]) or
                                       (lines[i].startswith('  ') and lines[i].strip() and items)):
                 if re.match(r'\s*([-*+]|\d+[.)])\s+', lines[i]):
-                    items.append(re.sub(r'\s*([-*+]|\d+[.)])\s+', '', lines[i], count=1))
+                    items.append(re.sub(r'^\s*([-*+]|\d+[.)])\s+', '', lines[i], count=1))
                 else:
                     items[-1] += ' ' + lines[i].strip()
                 i += 1

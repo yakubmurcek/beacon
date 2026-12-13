@@ -4,7 +4,7 @@
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
 // equal weight, for today / this week / this month. Reads GET /api/outcomes (hub/outcomes.py); fills itself.
-import { $, api, h, snap } from './shared.js';
+import { $, api, h, num as fmtNum, snap } from './shared.js';
 import { rankChip } from './rank-badge.js';
 
 const REFRESH_MS = 15000;
@@ -33,7 +33,7 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 
 function num(v, unit) {
   if (v == null) return '—';
-  const s = Math.abs(v) >= 10000 ? (v / 1000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k' : Math.round(v).toLocaleString('en-US');
+  const s = Math.abs(v) >= 10000 ? (v / 1000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k' : fmtNum(v);
   return unit === 'kc' ? s + ' Kč' : s;
 }
 const kShort = (v) => (v >= 10000 ? Math.round(v / 1000) + 'k' : v >= 1000 ? (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(v));
@@ -56,7 +56,7 @@ function card(c) {
   const age = ageLine(c);
   const isOpen = open === c.key;
   let bar = null;
-  if (c.key === 'money' && c.burn) {
+  if (c.key === 'money' && c.burn && c.value != null) {  // no amount read: no bar, or the line would start with "of"
     const pct = Math.min(100, Math.max(c.value ? 2 : 0, ((c.value || 0) / c.burn.low) * 100));
     bar = h('div', { class: 'burn' },
       h('div', { class: 'burn-track' }, h('i', { style: `width:${pct}%` })),
@@ -101,7 +101,8 @@ function renderResults() {
       h('h1', null, 'Results'),
       h('nav', { class: 'period', 'aria-label': 'Period' }, PERIODS.map(([k, label]) => h('button', { type: 'button', class: k === period ? 'on' : null,
         'aria-pressed': String(k === period), onclick: () => { period = k; try { localStorage.setItem('hub.outcomes.period', k); } catch { /* blocked */ } renderResults(); } }, label)))),
-    out.stale ? h('p', { class: 'res-stale' }, `⚠️ Numbers last came in ${mins == null ? 'never' : mins < 120 ? mins + ' min' : Math.round(mins / 60) + ' h'} ago: the rank collector stopped`) : null,
+    out.stale ? h('p', { class: 'res-stale' }, mins == null ? '⚠️ No numbers have come in yet: the rank collector has not reported'
+      : `⚠️ Numbers last came in ${mins < 120 ? mins + ' min' : Math.round(mins / 60) + ' h'} ago: the rank collector stopped`) : null,
     // the open card's sources right under its own row (the grid backfills the row around it)
     h('div', { class: 'res-grid' }, cards.flatMap((c) => (c === sel ? [card(c), detail(c)] : [card(c)])))].filter(Boolean));
 }
@@ -114,7 +115,8 @@ function job(j) {
   const left = j.left === 'waiting for you' ? 'Waiting for you'
     : j.left ? `⏱️ ${j.left} left${j.first_guess ? ' (first guess)' : ''}` : null;
   return h('div', { class: 'job' },
-    h('span', { class: 'job-title' }, j.title),
+    // the title opens the task itself: what it is, why, and whether it finished (task 2407)
+    j.task ? h('a', { class: 'job-title', href: `/tasks#/task/${j.task}` }, j.title) : h('span', { class: 'job-title' }, j.title),
     h('div', { class: 'job-bar', role: 'img', 'aria-label': `Step ${j.at + 1} of ${j.steps.length}` },
       j.steps.map((_, i) => h('i', { class: i < j.at ? 'done' : i === j.at ? 'now' : null }))),
     h('span', { class: 'job-step' }, h('b', null, `Step ${j.at + 1} of ${j.steps.length}`), ` · ${now}`),
@@ -139,7 +141,8 @@ function node(p) {
       h('div', { class: 'id' }, h('h2', null, p.name), h('span', { class: 'tag' }, p.waiting ? 'Waiting for you' : k.label))),
     h('p', { class: 'line' }, p.headline),
     p.jobs && p.jobs.length ? job(p.jobs[0]) : null,
-    p.jobs && p.jobs.length > 1 ? h('p', { class: 'job-more' }, `Also: ${p.jobs.slice(1).map((j) => j.title).join(' · ')}`) : null,
+    p.jobs && p.jobs.length > 1 ? h('p', { class: 'job-more' }, 'Also: ', p.jobs.slice(1).flatMap((j, i) => [i ? ' · ' : null,
+      j.task ? h('a', { href: `/tasks#/task/${j.task}` }, j.title) : j.title])) : null,
     h('footer', { class: 'node-foot' },
       p.busy ? h('span', { class: 'state live' }, h('i'), many(p.busy, 'helper working', 'helpers working')) : null,
       idle ? h('span', { class: 'state wait' }, h('i'), `${idle} waiting for you`) : null,
@@ -188,7 +191,7 @@ async function loadResults() {
 }
 
 async function load() {
-  loadResults();
+  void loadResults();
   try {
     data = await api('/api/team');
     $('error').hidden = true;
@@ -201,7 +204,7 @@ async function load() {
 }
 
 render();
-load();
-setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-rankChip();
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
+void rankChip();

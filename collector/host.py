@@ -135,11 +135,12 @@ def windows_stats():
 
 
 def disks():
-    """Real local filesystems: size and free bytes, one row per device."""
+    """Real local filesystems: size and free bytes, one row per device; a ZFS dataset also names its pool (the hub
+    shows a pool's datasets as one disk, as they share its free space)."""
     if WIN:
-        mounts = [f'{d}:\\' for d in 'CDEFG' if os.path.exists(f'{d}:\\')]
+        mounts = [(f'{d}:\\', None) for d in 'CDEFG' if os.path.exists(f'{d}:\\')]
     elif MAC:
-        mounts = ['/System/Volumes/Data' if os.path.isdir('/System/Volumes/Data') else '/']
+        mounts = [('/System/Volumes/Data' if os.path.isdir('/System/Volumes/Data') else '/', None)]
     else:
         mounts, seen = [], set()
         try:
@@ -148,16 +149,16 @@ def disks():
                     dev, mnt, fs = line.split()[:3]
                     if fs in ('ext4', 'xfs', 'btrfs', 'zfs', 'ext3', 'f2fs') and dev not in seen:
                         seen.add(dev)
-                        mounts.append(mnt.replace('\\040', ' '))
+                        mounts.append((mnt.replace('\\040', ' '), re.split(r'[/@]', dev)[0] if fs == 'zfs' else None))
         except OSError:
-            mounts = ['/']
+            mounts = [('/', None)]
     out = []
-    for mnt in mounts:
+    for mnt, pool in mounts:
         try:
             u = shutil.disk_usage(mnt)
         except OSError:
             continue
-        out.append({'mount': mnt, 'size': u.total, 'free': u.free})
+        out.append({'mount': mnt, 'size': u.total, 'free': u.free, **({'pool': pool} if pool else {})})
     return out
 
 
@@ -172,7 +173,7 @@ def versions():
     v = {'os': os_name(), 'python': platform.python_version(),
          'collector': first_line(['git', '-C', here, 'log', '-1', '--format=%h %cs'])}
     for name, cmd in (('claude', ['claude', '--version']), ('codex', ['codex', '--version']), ('hc', ['hc', '--version']),
-                      ('tailscale', ['tailscale', 'version'])):
+                      ('opencode', ['opencode', '--version']), ('tailscale', ['tailscale', 'version'])):
         exe = shutil.which(cmd[0]) or (os.path.expanduser('~/.local/bin/' + cmd[0])
                                        if os.path.exists(os.path.expanduser('~/.local/bin/' + cmd[0])) else None)
         if exe:
@@ -216,11 +217,14 @@ def existing(paths):
 
 # The tools a box updates by itself when the hub says it trails the newest machine. A fixed list: the hub only
 # names a tool, it never sends a command (its answer is an open read on the tailnet).
-UPDATERS = {'claude': ['claude', 'update']}
+UPDATERS = {'claude': ['claude', 'update'], 'opencode': ['opencode', 'upgrade']}
+UPDATE_EVERY = 6 * 3600  # an update started on the hub's say is not started again for this long (it may still run)
 
 
-def fresh(hub, machine):
-    """What this box has of each copy the hub lists for it; a clean checkout the hub calls stale is pulled first."""
+def fresh(hub, machine, updated_at=None):
+    """What this box has of each copy the hub lists for it; a clean checkout the hub calls stale is pulled first.
+    updated_at ({tool: when}, kept in the report cache across runs) holds a tool update back for UPDATE_EVERY."""
+    updated_at = {} if updated_at is None else updated_at
     import urllib.parse
     import urllib.request
     url = hub.rstrip('/') + '/api/freshness?' + urllib.parse.urlencode({'machine': machine})
@@ -241,10 +245,11 @@ def fresh(hub, machine):
         cmd = UPDATERS.get(tool)
         exe = cmd and (shutil.which(cmd[0]) or (os.path.expanduser('~/.local/bin/' + cmd[0])
                                                 if os.path.exists(os.path.expanduser('~/.local/bin/' + cmd[0])) else None))
-        if exe:  # in the background: an update takes minutes and the collector runs every 10 s
+        if exe and time.time() - updated_at.get(tool, 0) >= UPDATE_EVERY:  # in the background: it takes minutes
             try:
                 subprocess.Popen([exe] + cmd[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, start_new_session=not WIN)
+                updated_at[tool] = time.time()
                 out['updated'] = out.get('updated', []) + [tool]
             except OSError:
                 pass
@@ -551,14 +556,37 @@ SERVE_EVERY = 120       # seconds between backend probes (the cheap connection s
 PROXY = re.compile(r'^(?:https?|https\+insecure)://(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)')
 
 
-def serve_config():
-    """{svc:name: [backend url, ...]} this box serves through `tailscale serve`; None without tailscale."""
+def serve_status():
+    """`tailscale serve status --json` as a dict; None without tailscale or when it can't say."""
     exe = shutil.which('tailscale') or ('/Applications/Tailscale.app/Contents/MacOS/Tailscale' if MAC else None)
     if not exe or not os.path.exists(exe):
         return None
     try:
-        d = json.loads(run([exe, 'serve', 'status', '--json'], timeout=10, strict=True) or '{}')
+        return json.loads(run([exe, 'serve', 'status', '--json'], timeout=10, strict=True) or '{}')
     except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def node_serve(d):
+    """{tailnet port: local port} that `tailscale serve` publishes on this machine's own name (http://<box>:port),
+    as opposed to a Tailscale Service (svc:name). Only proxies to this box's loopback count."""
+    out = {}
+    tcp = (d or {}).get('TCP') or {}
+    for hostport, web in ((d or {}).get('Web') or {}).items():
+        port = hostport.rsplit(':', 1)[-1]
+        if not (tcp.get(port) or {}).get('HTTP'):
+            continue  # an https port (443, --https): the hub calls http://<box>:port, which would not answer
+        for h in (web.get('Handlers') or {}).values():
+            m = PROXY.match(h.get('Proxy') or '')
+            if m:
+                out[port] = m.group(1)
+    return out
+
+
+def serve_config():
+    """{svc:name: [backend url, ...]} this box serves through `tailscale serve`; None without tailscale."""
+    d = serve_status()
+    if d is None:
         return None
     out = {}
     for name, svc in (d.get('Services') or {}).items():
@@ -589,29 +617,82 @@ def busy_ports():
     return out
 
 
-def listeners():
-    """{port: what runs there} for local listening ports (Linux): the systemd unit's Description, else
-    the process name. Lets the names list say "Budget app" instead of a port."""
+def sockets(strict=False):
+    """[(port, address, systemd unit or None, process name)] for every local TCP listener (Linux), tailscaled's own
+    node ports left out (they are the serve proxies, not the app). strict: raise when `ss` fails."""
     if WIN or MAC:
-        return {}
-    out, units = {}, {}
-    for line in run(['ss', '-ltnpH'], timeout=5).splitlines():
+        return []
+    out, units = [], {}
+    for line in run(['ss', '-ltnpH'], timeout=5, strict=strict).splitlines():
         f = line.split()
         m = re.search(r'users:\(\("([^"]+)",pid=(\d+)', line)
         if len(f) < 4 or not m or m.group(1) == 'tailscaled':  # tailscaled also listens on node ports
             continue
-        port = f[3].rsplit(':', 1)[-1]
-        unit = None
-        try:
-            with open(f'/proc/{m.group(2)}/cgroup') as c:
-                u = re.search(r'/([^/]+\.service)\s*$', c.read().strip().splitlines()[-1])
-                unit = u.group(1) if u else None
-        except OSError:
-            pass
-        if unit and unit not in units:
-            units[unit] = run(['systemctl', 'show', '-p', 'Description', '--value', unit], timeout=5).strip()
-        out.setdefault(port, units.get(unit) or m.group(1))
+        addr, port = f[3].rsplit(':', 1)
+        if m.group(2) not in units:
+            units[m.group(2)] = None
+            try:
+                with open(f'/proc/{m.group(2)}/cgroup') as c:
+                    u = re.search(r'/([^/]+\.service)\s*$', c.read().strip().splitlines()[-1])
+                    units[m.group(2)] = u.group(1) if u else None
+            except (OSError, IndexError):
+                pass
+        out.append((port, addr, units[m.group(2)], m.group(1)))
     return out
+
+
+def listeners():
+    """{port: what runs there} for local listening ports (Linux): the systemd unit's Description, else
+    the process name. Lets the names list say "Budget app" instead of a port."""
+    out, desc = {}, {}
+    for port, _, unit, proc in sockets():
+        if unit and unit not in desc:
+            desc[unit] = run(['systemctl', 'show', '-p', 'Description', '--value', unit], timeout=5).strip()
+        out.setdefault(port, desc.get(unit) or proc)
+    return out
+
+
+LOOPBACK = ('127.', '[::1]', '::1', 'localhost')
+
+
+def served_units(socks, node):
+    """[{"unit", "ports", "tailnet"}]: each systemd unit that listens, its local ports, and the ports other
+    machines reach it on at http://<this box>:port (bound beyond loopback, or published by `tailscale serve`
+    on the box's own name). The hub routes its pages by this, so a moved app is found where it runs now."""
+    by = {}
+    owner = {}
+    for port, addr, unit, _ in socks:
+        if not unit:
+            continue
+        u = by.setdefault(unit, {'unit': unit, 'ports': set(), 'tailnet': set()})
+        u['ports'].add(int(port))
+        if addr.startswith(LOOPBACK):
+            owner.setdefault(port, unit)
+        else:
+            u['tailnet'].add(int(port))
+    for tport, lport in node.items():
+        if lport in owner:
+            by[owner[lport]]['tailnet'].add(int(tport))
+    return [{'unit': u['unit'], 'ports': sorted(u['ports']), 'tailnet': sorted(u['tailnet'])}
+            for u in sorted(by.values(), key=lambda u: u['unit'])]
+
+
+def listen(cache, now):
+    """served_units, refreshed every SERVE_EVERY; None where it can't be told: Windows, macOS, or not root (`ss`
+    hides other users' processes, so their units would look stopped). A failed `ss` keeps the last good list."""
+    if WIN or MAC or os.geteuid() != 0:
+        return None
+    if not 0 <= now - cache.get('listen_at', 0) < SERVE_EVERY:
+        try:
+            socks = sockets(strict=True)
+        except (OSError, subprocess.SubprocessError):
+            socks = []
+        status = serve_status()
+        if not socks or (status is None and shutil.which('tailscale')):
+            return cache.get('listen')  # ss or tailscale failed: retried next run, the hub keeps the last good routes
+        cache['listen'] = served_units(socks, node_serve(status))
+        cache['listen_at'] = now
+    return cache.get('listen')
 
 
 def probe(url):
@@ -622,7 +703,8 @@ def probe(url):
     import urllib.request
     ctx = None
     if url.startswith('https+insecure://'):  # tailscale serve's own scheme: https, certificate not checked
-        url, ctx = 'https://' + url[len('https+insecure://'):], ssl._create_unverified_context()
+        # NOSONAR(python:S5527) on the next line: the backend's self-signed cert has no CA to check; only the status code is read
+        url, ctx = 'https://' + url[len('https+insecure://'):], ssl._create_unverified_context()  # NOSONAR
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={'Connection': 'close'}), timeout=2,
                                     context=ctx):
@@ -686,7 +768,8 @@ def report(cache_path, now=None, hub=None, machine=None):
     """This machine for the hub: stats every call, jobs and versions from a cache refreshed on its own clock."""
     now = now or time.time()
     try:
-        with open(cache_path) as f:
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        with open(cache_path) as f:  # NOSONAR
             cache = json.load(f)
     except (OSError, ValueError):
         cache = {}
@@ -698,7 +781,7 @@ def report(cache_path, now=None, hub=None, machine=None):
         cache['versions'], cache['versions_at'] = versions(), now
     if hub and machine and now - cache.get('fresh_at', 0) >= FRESH_EVERY:
         try:
-            cache['fresh'] = fresh(hub, machine)
+            cache['fresh'] = fresh(hub, machine, cache.setdefault('updated_at', {}))
         except Exception as e:  # noqa: BLE001 - the hub away: keep the last report
             log.warning('fresh: %s: %s', type(e).__name__, e)
         cache['fresh_at'] = now
@@ -711,10 +794,16 @@ def report(cache_path, now=None, hub=None, machine=None):
     except Exception as e:  # never lose the rest of the report over the names
         log.warning('serve: %s: %s', type(e).__name__, e)
     try:
+        out['listen'] = listen(cache, now)
+    except Exception as e:  # never lose the rest of the report over what listens
+        log.warning('listen: %s: %s', type(e).__name__, e)
+    try:
         tmp = cache_path + '.tmp'
-        with open(tmp, 'w') as f:
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        with open(tmp, 'w') as f:  # NOSONAR
             json.dump(cache, f)
-        os.replace(tmp, cache_path)
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        os.replace(tmp, cache_path)  # NOSONAR
     except OSError:
         pass
     return out

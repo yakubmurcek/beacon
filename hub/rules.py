@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -38,7 +39,7 @@ SIMILAR = 0.25        # word overlap (Jaccard) for "the same kind of question", 
 PROPOSAL_KIND = 'rule'
 STATUSES = ('proposed', 'active', 'off', 'declined')
 NOT_COUNTED = (PROPOSAL_KIND, 'test', 'feedback')  # rule proposals, test pings and his page feedback are not decisions
-HIS_VIA = ('page', 'task', 'chat', 'cli')  # answered by him (not by a rule)
+HIS_VIA = ('page', 'task', 'chat', 'cli', 'desk')  # answered by him (not by a rule)
 SWEEP_DAYS, SWEEP_REPEATS, SWEEP_CALLS = 30, 3, 5  # the evening sweep: last 3 the same within 30 days, 5 model calls
 
 SCHEMA = '''
@@ -120,7 +121,7 @@ def ask_model(prompt, timeout=120):
     try:
         r = subprocess.run([CLAUDE, '-p', prompt, '--model', MODEL, '--effort', EFFORT, '--setting-sources', '',
                             '--tools', '', '--strict-mcp-config', '--no-chrome', '--output-format', 'json'],
-                           capture_output=True, text=True, timeout=timeout, cwd='/tmp',
+                           capture_output=True, text=True, timeout=timeout, cwd=tempfile.gettempdir(),
                            env={**os.environ, 'HOME': os.path.expanduser('~'), 'TASKS_HOOKS': '0'}, stdin=subprocess.DEVNULL)
         out = json.loads(r.stdout).get('result') or ''
         m = re.search(r'\{.*\}', out, re.S)

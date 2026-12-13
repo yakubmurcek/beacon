@@ -3,7 +3,7 @@
 Sources: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-11-22: Fable 5.2, Sonnet 5.5, Haiku 5.5),
 https://platform.minimax.io/docs/guides/pricing-paygo.md (checked 2026-09-26).
 Only models with a verified public price from their maker are listed. Anything else counts as
-unpriced unless the agent itself logged a cost (Grok, OpenCode do).
+unpriced unless the agent itself logged a cost (Grok, OpenCode and oh-my-pi do).
 
 Columns: input, 5m cache write, 1h cache write, cache read, output.
 """

@@ -1,6 +1,6 @@
 // Inbox: every notice the agents and machines sent (hub/notify.py), whether it reached the phone, and the week's
 // pushes against the daily cap. Nothing is lost when a push is held back: it waits here.
-import { $, ago, h } from './shared.js';
+import { $, ago, clock, dateTime, dayName, h } from './shared.js';
 const st = { filter: 'all', data: null, open: null };
 let painted = '';
 
@@ -25,8 +25,6 @@ const split = (title) => {  // the title's own emoji becomes the card's icon
   return m ? [m[0].trim(), title.slice(m[0].length)] : ['', title];
 };
 const tr = (s) => (window.hubT ? window.hubT(s) : s);
-const dayName = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short' });
-const clock = (t) => new Date(t * 1000).toLocaleTimeString(window.hubLocale || 'en-GB', { hour: '2-digit', minute: '2-digit' });
 
 async function load() {
   try {
@@ -57,7 +55,8 @@ function tiles(d) {
     h('div', { class: 'v' }, v), h('div', { class: 's' }, tr(s)));
   return h('section', { class: 'tiles' },
     tile('✉️', 'Unread', d.unread, 'notices you have not opened', d.unread ? 'hot' : ''),
-    tile('📱', 'Pushes today', `${today.pushes}/${d.rules.day_cap}`, `of ${today.notices} notices today`),
+    tile('📱', 'Quiet pushes today', `${today.pushes - today.urgent}/${d.rules.day_cap}`,
+      `${today.urgent} urgent · of ${today.notices} notices today`),
     tile('⏳', 'Waiting', held, 'go out in the next digest'),
     tile(d.channel === 'webpush' ? '🔔' : d.channel === 'telegram' ? '✈️' : '⚠️', 'Channel',
       { webpush: 'Beacon app', telegram: 'Telegram', none: 'None' }[d.channel] || d.channel,
@@ -123,7 +122,7 @@ function pingPanel() {
   if (s === 'denied') return box('🔕', 'Notifications are blocked for Beacon',
     h('p', { class: 'muted' }, tr('Settings → Notifications → Beacon → Allow, then reload.')));
   return box('🔔', 'Get pings on this phone',
-    h('p', { class: 'muted' }, tr('Urgent ones at once, the rest as a quiet digest. A handful a day at most.')),
+    h('p', { class: 'muted' }, tr('Urgent ones always at once, the rest as a quiet digest.')),
     h('button', { type: 'button', class: 'primary', onclick: turnOn }, tr('Turn on')));
 }
 
@@ -141,11 +140,11 @@ function week(d) {
       h('span', { class: 'muted' }, tr('Notices that came in, and the pushes that reached the phone'))),
     h('div', { class: 'days' }, bars),
     h('ul', { class: 'rules' }, [
-      ['🔴', `Urgent: at once, at most ${d.rules.urgent_cap} a day`],
+      ['🔴', 'Urgent: always at once, no daily limit'],
       ['🔔', `Normal: one quiet digest at most every ${d.rules.digest_gap_h} h`],
       ['🌙', `Normal ones never at night, ${d.rules.wake[1]}:00 to ${d.rules.wake[0]}:00`],
       ['🟢', 'Fixed by itself: never pings'],
-      ['📵', `At most ${d.rules.day_cap} pushes a day`],
+      ['📵', `At most ${d.rules.day_cap} quiet pushes a day`],
     ].map(([i, t]) => h('li', null, h('span', { 'aria-hidden': 'true' }, i), h('span', null, tr(t))))));
 }
 
@@ -160,7 +159,7 @@ function card(x) {
     else { st.open = open ? null : x.id; render(); }
   };
   return h('article', { class: `notice ${x.level}${x.read_at ? '' : ' unread'}`, tabindex: 0, onclick: go,
-    onkeydown: (e) => { if (e.key === 'Enter') go(); } },
+    onkeydown: (e) => { if (e.key === 'Enter') void go(); } },
     h('div', { class: 'icon', 'aria-hidden': 'true' }, icon || lvIcon),
     h('div', { class: 'main' },
       h('div', { class: 'title' }, text, x.repeats ? h('span', { class: 'rep' }, `×${x.repeats + 1}`) : null),
@@ -169,7 +168,7 @@ function card(x) {
         x.level === 'urgent' ? h('span', { class: 'chip lv urgent' }, h('span', { 'aria-hidden': 'true' }, lvIcon), tr(lvName)) : null,
         h('span', { class: `chip st ${x.state}` }, h('span', { 'aria-hidden': 'true' }, sIcon), tr(sName)),
         x.source ? h('span', { class: 'chip' }, x.source) : null,
-        h('span', { class: 'when muted', title: new Date(x.created_at * 1000).toLocaleString() }, ago(x.created_at)),
+        h('span', { class: 'when muted', title: dateTime(x.created_at) }, ago(x.created_at)),
         x.link ? h('span', { class: 'go' }, tr('Open it'), ' →') : null)));
 }
 
@@ -184,7 +183,7 @@ function render() {
       onclick: () => { st.filter = k; render(); } }, tr(label), h('b', null, counts[k]))),
     d.unread ? h('button', { class: 'linkish', type: 'button', onclick: async () => {
       await markRead({ all: true }).catch((e) => { $('error').textContent = e.message; $('error').hidden = false; });
-      painted = ''; load();
+      painted = ''; void load();
     } }, '✓ ', tr('Mark all read')) : null);
   const list = rows.length ? h('section', { class: 'list' }, rows.map(card))
     : h('p', { class: 'empty muted' }, st.filter === 'unread' ? tr('All read.') : tr('Nothing here.'));
@@ -194,6 +193,6 @@ function render() {
 }
 
 pingState().then(render, () => {});
-load();
-setInterval(() => { if (!document.hidden) load(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
