@@ -62,10 +62,11 @@ class OneSource(unittest.TestCase):
 
 class Formats(unittest.TestCase):
     def run_js(self, calls):
-        """Each call (a JS expression over the shared module `f`); the hub's zone is Prague."""
+        """Each call (a JS expression over the shared module `f`); the hub's zone is Prague. The window still says
+        Czech, as a browser that switched before the switch was removed (2026-12-13): the hub reads English anyway."""
         js = r"""
 const [shared, calls] = process.argv.slice(1);
-global.window = { BEACON: { timezone: 'Europe/Prague' } };
+global.window = { BEACON: { timezone: 'Europe/Prague' }, hubLocale: 'cs-CZ' };  // a browser left with Czech stored
 global.document = { documentElement: {} }; global.MutationObserver = class { observe() {} };
 const f = await import('file://' + shared);
 console.log(JSON.stringify(JSON.parse(calls).map((c) => String(eval(c)))));
