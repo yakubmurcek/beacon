@@ -2339,6 +2339,13 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(self.merged, [])
 
+    def test_a_weekend_inside_the_hours_merges(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        now = self.agent.NOW()  # a Wednesday, 10:00
+        self.agent.NOW = lambda: now + 3 * 86400  # Saturday, 10:00 (he works weekends, 2026-12-13)
+        self.agent.automerge()
+        self.assertEqual(len(self.merged), 1)
+
     def test_no_checks_yet_is_not_green(self):
         self.prs = [self.pr(1, 'fix: a')]
         real = self.agent.gh_json
