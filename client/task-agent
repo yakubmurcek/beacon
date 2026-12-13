@@ -2655,12 +2655,20 @@ def names(url, text):
 
 
 def up_to_date(pr, repo, env):
-    """True when the PR's branch has every commit of its base; else asks GitHub to bring it up to date (its checks
-    then run again on the new head, and the next pass looks again)."""
+    """True when the PR's branch has every commit of its base; else asks GitHub to bring it up to date, pinned to the
+    head this pass read (its checks then run again on the new head, and the next pass looks again). The REST call,
+    which every gh has: `gh pr update-branch` came in gh 2.47 and the gate's box runs Ubuntu's 2.46, so every PR
+    behind its base waited forever, silently (2026-12-13). A refusal is printed now."""
     cmp = gh_json(['api', f"repos/{repo}/compare/{pr['baseRefName']}...{pr['headRefOid']}"], env)
     if not cmp.get('behind_by'):
         return True
-    subprocess.run([GH, 'pr', 'update-branch', pr['url']], env=env, capture_output=True, text=True, timeout=120, check=False)
+    n = pr['url'].rstrip('/').rsplit('/', 1)[-1]
+    r = subprocess.run([GH, 'api', '-X', 'PUT', f'repos/{repo}/pulls/{n}/update-branch',
+                        '-f', f"expected_head_sha={pr['headRefOid']}"],
+                       env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:
+        print(f"task-agent: auto-merge {pr['url']} not brought up to date: {(r.stderr or r.stdout).strip()[:200]}",
+              file=sys.stderr)
     return False
 
 

@@ -5,10 +5,12 @@ import importlib.util
 import os
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
+import subprocess
 import sys
 import time
 import tempfile
 import unittest
+import unittest.mock
 from typing import ClassVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -2331,6 +2333,24 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(self.merged, ['https://github.com/o/app/pull/1', 'https://github.com/o/app/pull/3'])
         self.agent.automerge()
         self.assertEqual(len(self.merged), 2)  # the day's two are used
+
+    def test_a_pr_behind_its_base_is_brought_up_to_date_with_any_gh(self):
+        loader = importlib.machinery.SourceFileLoader('task_agent_utd', os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader('task_agent_utd', loader)
+        agent = importlib.util.module_from_spec(spec)
+        loader.exec_module(agent)  # the real up_to_date (setUp stubs it on self.agent)
+        agent.gh_json = lambda args, env: {'behind_by': 3}
+        ran = []
+
+        def run(cmd, **k):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, '{}', '')
+        pr = {'url': 'https://github.com/o/app/pull/4', 'baseRefName': 'main', 'headRefOid': 'h' * 40}
+        with unittest.mock.patch.object(agent.subprocess, 'run', run):
+            self.assertFalse(agent.up_to_date(pr, 'o/app', {}))
+        # the REST call (gh 2.46 on the gate's box has no `gh pr update-branch`), pinned to the head this pass read
+        self.assertEqual(ran, [[agent.GH, 'api', '-X', 'PUT', 'repos/o/app/pulls/4/update-branch',
+                                '-f', 'expected_head_sha=' + 'h' * 40]])
 
     def test_nothing_merges_outside_working_hours(self):
         self.prs = [self.pr(1, 'fix: a')]
