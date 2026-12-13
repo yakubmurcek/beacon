@@ -7,7 +7,7 @@ cached in the collector's state dir and refreshed every JOBS_EVERY / VERSIONS_EV
 Jobs are read from the scheduler itself, never from a list someone keeps by hand, so a new job
 is watched the moment it is installed (2026-11-22: alarms were lost for jobs nobody listed):
   - Linux: every systemd timer and its service, plus any failed or crash-looping service.
-    alarm@X.service.service (the OnFailure Telegram hook) folds into X as alarm_failed.
+    alarm@X.service.service (the OnFailure alarm hook, posting to Beacon's inbox) folds into X as alarm_failed.
   - macOS: his launchd agents (~/Library/LaunchAgents, not com.apple.*) and their last exit code.
   - Windows: non-Microsoft scheduled tasks, read with a hidden PowerShell (no console window).
   - his crontab lines are listed as not watched: cron keeps no result.
@@ -415,6 +415,15 @@ def linux_jobs():
     return jobs + cron_jobs()
 
 
+# A cron line that calls the alarm command, by its name or its old one, as a word of its own (never sd_notify,
+# notify-send or a --notify flag), or that starts an alarm@ unit.
+ALARM_CMD = re.compile(r'(?:^|[\s/;&|(])(?:notify|telegram-alarm)(?=$|[\s;&|)])|\balarm@')
+
+
+def alarmed(cmd):
+    return bool(ALARM_CMD.search(cmd or ''))
+
+
 def cron_jobs():
     """His own crontab (the distro's /etc/cron.d is left out: packages own those)."""
     out = []
@@ -428,7 +437,7 @@ def cron_jobs():
         sched, cmd = (parts[0], line.split(None, 1)[1]) if line.startswith('@') else (' '.join(parts[:5]), parts[5])
         out.append({'id': 'cron:' + re.sub(r'\W+', '-', cmd)[:60], 'name': cmd[:80], 'kind': 'cron', 'desc': sched,
                     'state': 'unknown', 'last_run': None, 'next_run': None, 'code': None,
-                    'alarm': 'telegram-alarm' in cmd, 'alarm_failed': False, 'own': True, 'why': None,
+                    'alarm': alarmed(cmd), 'alarm_failed': False, 'own': True, 'why': None,
                     'ai': ai_of(cmd.split())})
     return out
 

@@ -459,6 +459,37 @@ class Collector(unittest.TestCase):
             host.run = real
         self.assertEqual(got, {'Train': 'failed', 'Killed': 'unknown', 'Cut': 'failed', 'Updater': 'unknown'})
 
+    def test_a_cron_line_calling_notify_is_alarmed(self):
+        tab = ('MAILTO=x\n'
+               '0 3 * * * backup.sh || notify --from Backup "failed"\n'
+               '5 3 * * * sync.sh || /usr/local/bin/telegram-alarm "sync failed"\n'
+               '9 3 * * * run.sh || systemctl start alarm@run.service\n'
+               '0 4 * * * notify-send hi\n'
+               '0 5 * * * fetch.sh --notify\n')
+        real = host.run
+        host.run = lambda cmd, *a, **k: tab if cmd == ['crontab', '-l'] else ''
+        try:
+            got = [j['alarm'] for j in host.cron_jobs()]
+        finally:
+            host.run = real
+        self.assertEqual(got, [True, True, True, False, False])
+
+    def test_the_hub_alarm_falls_back_to_the_notify_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('notify', 'telegram-alarm'):
+                with open(os.path.join(d, name), 'w') as f:
+                    f.write('#!/bin/sh\n')
+                os.chmod(os.path.join(d, name), 0o755)
+            path = os.environ.get('PATH', '')
+            os.environ['PATH'] = d
+            try:
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'notify'))
+                os.remove(os.path.join(d, 'notify'))
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'telegram-alarm'))  # the old name still works
+            finally:
+                os.environ['PATH'] = path
+        self.assertFalse(hasattr(machines, 'telegram'))
+
     def test_service_state(self):
         self.assertEqual(host.service_state({'ActiveState': 'failed', 'Result': 'exit-code'}), 'failed')
         self.assertEqual(host.service_state({'ActiveState': 'activating', 'SubState': 'auto-restart'}), 'failed')

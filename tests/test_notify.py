@@ -146,6 +146,44 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         self.assertEqual(self.n.view(now=at(20, 11))['notices'][0]['state'], 'pushed')
 
+    def test_a_failed_web_push_stays_in_the_inbox_and_never_goes_to_telegram(self):
+        import subprocess
+        import server
+        import webpush
+        from tasks import Tasks
+        self.assertFalse(any(hasattr(notify, f) for f in ('telegram', 'legacy_bin', 'first_of')))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        saved = {k: getattr(server.Handler, k, None) for k in ('store', 'tasks', 'webpush', 'notify', 'talk')}
+        real_run, real_env = subprocess.run, os.environ.pop('VAPID_PRIVATE_KEY', None)
+        server.Handler.store = Store(os.path.join(tmp.name, 'u.db'))
+        server.Handler.tasks = Tasks(server.Handler.store)
+        server.Handler.talk = type('Talk', (), {'send': None})()
+
+        def no_subprocess(*a, **k):
+            raise AssertionError(f'no command may carry a push: {a}')
+        subprocess.run = no_subprocess
+        try:
+            server.start_notify(live=True, loops=False)
+            n = server.Handler.notify
+            n.inline = True
+            self.assertIsInstance(server.Handler.webpush, webpush.WebPush)
+            n.post({'level': 'urgent', 'title': '🔴 atlas offline'}, now=at(20, 10))
+            n.flush(at(20, 10, 20))
+            got = n.view(now=at(20, 11))
+            self.assertEqual(got['notices'][0]['state'], 'held')  # waits in the inbox, tried again next pass
+            self.assertEqual({p['channel'] for p in got['pushes']}, {'webpush'})
+            self.assertFalse(any(p['ok'] for p in got['pushes']))
+            self.assertEqual(got['channel'], 'none')
+            self.assertTrue(server.Handler.talk.send('🔇 Beacon talk lost its own voice'))  # talk's alarm: a notice too
+            self.assertEqual(n.view()['notices'][0]['source'], '🗣️ Talk')
+        finally:
+            subprocess.run = real_run
+            if real_env is not None:
+                os.environ['VAPID_PRIVATE_KEY'] = real_env
+            for k, v in saved.items():
+                setattr(server.Handler, k, v)
+
     def test_the_same_trouble_buzzes_once_a_day(self):
         self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on devbox'}, now=at(20, 9))
         again = self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on cloud, devbox'},

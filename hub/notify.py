@@ -1,6 +1,6 @@
 """Notices: the one way anything reaches the owner's phone, and the rules that keep the quiet ones to a handful a day.
 
-Every sender (the `notify` / `telegram-alarm` command on each box, the hub's own machine and talk alarms, the
+Every sender (the `notify` command on each box, `telegram-alarm` its old name, the hub's own machine and talk alarms, the
 Outreach move that finished) posts a notice here. The notice always lands in the inbox on http://beacon/inbox;
 whether it also buzzes the phone is decided here, never by the sender:
 
@@ -20,7 +20,8 @@ the same words within REPEAT, only counts on the first notice; a 🟢 resolved n
 with its key, and a keyed 🔴 failure waits SETTLE before a digest may carry it, so one that fixes itself
 never reaches the phone. Whatever a cap holds back waits in the inbox and rides the next digest.
 
-The channel is pluggable: Web Push to Beacon's home-screen app (hub/webpush.py), else the legacy Telegram sender.
+The channel is Web Push to Beacon's home-screen app (hub/webpush.py), and nothing else (Telegram retired 2026-12-13).
+A push that fails leaves its notices held in the inbox; the minute loop tries them again on its next pass.
 
 GET  /api/notify            the inbox: notices, unread count, pushes, a 7-day send log, the rules
 POST /api/notify            {level, title, body, link, source, key, every}  -> the notice and what happened to it
@@ -28,10 +29,7 @@ POST /api/notify/read       {ids: [...]} or {all: true}
 """
 import json
 import logging
-import os
 import re
-import shutil
-import subprocess
 import threading
 import time
 from datetime import datetime
@@ -302,37 +300,6 @@ class Notify:
                 'channel': self.channel_name() if self.send else 'none',
                 'rules': {'day_cap': DAY_CAP, 'digest_gap_h': DIGEST_GAP // 3600,
                           'wake': list(WAKE), 'batch_min': BATCH // 60}}
-
-
-# ------------------------------------------------------------ channels
-
-def legacy_bin():
-    exe = shutil.which('telegram-alarm') or '/usr/local/bin/telegram-alarm'
-    return exe if os.access(exe, os.X_OK) else None
-
-
-def telegram(kind, title, body, link):
-    """The old Telegram sender straight (its --direct skips the hub, so this never loops back here): the channel
-    until the phone has subscribed to Beacon's own pushes, and the fallback when those fail."""
-    exe = legacy_bin()
-    if not exe:
-        return False, 'none', 'no channel'
-    text = title + (f'\n{body}' if body else '') + (f'\n{link}' if link else '')
-    args = [exe, '--direct', '--from', '🔔 Beacon'] + (['--quiet'] if kind != 'urgent' else []) + [text]
-    r = subprocess.run(args, capture_output=True, text=True, timeout=90, check=False)
-    return r.returncode == 0, 'telegram', None if r.returncode == 0 else (r.stderr or r.stdout).strip()[:200]
-
-
-def first_of(*senders):
-    """A sender that tries each in turn until one takes the push."""
-    def send(kind, title, body, link):
-        got = (False, 'none', 'no channel')
-        for f in senders:
-            got = f(kind, title, body, link)
-            if got[0]:
-                return got
-        return got
-    return send
 
 
 def topic(title, fold=False):
