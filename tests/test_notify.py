@@ -157,6 +157,8 @@ class NotifyTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         saved = {k: getattr(server.Handler, k, None) for k in ('store', 'tasks', 'webpush', 'notify', 'talk')}
         real_run, real_env = subprocess.run, os.environ.pop('VAPID_PRIVATE_KEY', None)
+        import machines
+        hooks = machines.NOTIFY, machines.PHONE  # start_notify sets both: other tests must not inherit them
         server.Handler.store = Store(os.path.join(tmp.name, 'u.db'))
         server.Handler.tasks = Tasks(server.Handler.store)
         server.Handler.talk = type('Talk', (), {'send': None})()
@@ -176,10 +178,12 @@ class NotifyTest(unittest.TestCase):
             self.assertEqual({p['channel'] for p in got['pushes']}, {'webpush'})
             self.assertFalse(any(p['ok'] for p in got['pushes']))
             self.assertEqual(got['channel'], 'none')
+            self.assertEqual(machines.PHONE(at(20, 11)), 'phone pings are off: the hub has no push key')  # on /machines
             self.assertTrue(server.Handler.talk.send('🔇 Beacon talk lost its own voice'))  # talk's alarm: a notice too
             self.assertEqual(n.view()['notices'][0]['source'], '🗣️ Talk')
         finally:
             subprocess.run = real_run
+            machines.NOTIFY, machines.PHONE = hooks
             if real_env is not None:
                 os.environ['VAPID_PRIVATE_KEY'] = real_env
             for k, v in saved.items():
