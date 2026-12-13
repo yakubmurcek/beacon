@@ -1,3 +1,4 @@
+# pyright: strict
 """The rules the background jobs obey: when each may act and how much, read live from the files the jobs read.
 
 His rule (2026-12-13, "nothing should be hidden in background … this applies to anything, any script job like this"):
@@ -17,7 +18,9 @@ import ast
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from settings import TIMEZONE
@@ -28,8 +31,10 @@ TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 
+Limit = dict[str, str]
+
 # The names (functions or constants) whose hour windows and daily caps this module shows; the test reads it.
-COVERS = {
+COVERS: dict[str, set[str]] = {
     'task-agent': {'merge_hours', 'automerge_repo', 'merge_round', 'quiet_now', 'QUIET', 'MAX_RUNS_A_DAY',
                    'RETRIES_A_DAY', 'DAILY_USD', 'weekly'},
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
@@ -39,11 +44,11 @@ COVERS = {
 }
 
 
-def constants(path):
+def constants(path: str) -> dict[str, Any]:
     """{NAME: value} for the plain literal assignments at the top of a Python file (no import, so no side effects)."""
     with open(path, encoding='utf-8') as f:
         tree = ast.parse(f.read(), path)
-    out = {}
+    out: dict[str, Any] = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             try:
@@ -53,84 +58,87 @@ def constants(path):
     return out
 
 
-def source_text(path):
+def source_text(path: str) -> str:
     with open(path, encoding='utf-8') as f:
         return f.read()
 
 
-def env_default(text, name):
+def env_default(text: str, name: str) -> tuple[int | float | None, str | None]:
     """The default of `NAME = int(os.environ.get('VAR', 'N'))` (or float): (N, VAR), or (None, None)."""
     m = re.search(rf"^{name}\s*=\s*(?:int|float)\(os\.environ\.get\('(\w+)',\s*'([\d.]+)'\)\)", text, re.M)
     return (float(m.group(2)) if '.' in m.group(2) else int(m.group(2)), m.group(1)) if m else (None, None)
 
 
-def hub_cap(path, name):
+def hub_cap(path: str, name: str) -> int:
     """A daily cap of a module the hub itself runs: its env is this process's env, so the value is the live one."""
     text = source_text(path)
     cap, var = env_default(text, name)
     if var:
-        return int(os.environ.get(var, cap))
-    return need(constants(path).get(name), name)
+        return int(os.environ.get(var, str(cap)))
+    return int(need(constants(path).get(name), name))
 
 
-def gate_defaults(text):
+def gate_defaults(text: str) -> tuple[list[int] | None, int | None]:
     """What the merge gate assumes when a rules file leaves `hours` or `per_day` out (client/task-agent)."""
     h = re.search(r"rules\.get\('hours',\s*\[(\d+),\s*(\d+)\]\)", text)
     p = re.search(r"rules\.get\('per_day',\s*(\d+)\)", text)
     return ([int(h.group(1)), int(h.group(2))] if h else None), (int(p.group(1)) if p else None)
 
 
-def need(value, what):
+def need(value: Any, what: str) -> Any:
     """A number the page must show: one the file no longer gives is a broken line, never 'at most None'."""
     if value is None:
         raise ValueError(f'{what} not found')
     return value
 
 
-def hhmm(hour):
+def hhmm(hour: int | str) -> str:
     return f'{hour}:00'
 
 
 # Each window is tested exactly as its job tests it, so the card can't disagree with the job:
-def merge_open(lo, hi, hour):
+def merge_open(lo: int, hi: int, hour: int) -> bool:
     """client/task-agent merge_hours: `lo <= hour < hi` (no wrap past midnight)."""
     return lo <= hour < hi
 
 
-def agent_quiet(q, hour):
+def agent_quiet(q: tuple[int, int], hour: int) -> bool:
     """client/task-agent quiet_now: `hour >= QUIET[0] or hour < QUIET[1]`."""
     return hour >= q[0] or hour < q[1]
 
 
-def notify_awake(w, hour):
+def notify_awake(w: tuple[int, int], hour: int) -> bool:
     """hub/notify.py awake: `WAKE[0] <= hour < WAKE[1]`."""
     return w[0] <= hour < w[1]
 
 
-def now_words(is_open, open_word, closed_word, until, again):
+def now_words(is_open: bool, open_word: str, closed_word: str, until: int, again: int) -> tuple[str, str]:
     if is_open:
         return 'open', f'{open_word} · until {hhmm(until)}'
     return 'closed', f'{closed_word} · again at {hhmm(again)}'
 
 
-def merge_gate(hour):
+def merge_gate(hour: int) -> list[Limit]:
     if not os.path.exists(AUTOMERGE):  # a deployment whose repo merges nothing by itself
         return []
     default_hours, default_cap = gate_defaults(source_text(TASK_AGENT))
     with open(AUTOMERGE, encoding='utf-8') as f:
         rules = json.load(f)
+    if not isinstance(rules, dict):
+        raise ValueError('the rules file is not an object')
+    rules = cast(dict[str, Any], rules)
     lo, hi = need(rules.get('hours') or default_hours, 'merge hours')
     cap = need(rules.get('per_day', default_cap), 'merges a day')
     # Only the hours: the day's cap, a reverted merge (the breaker) and the kill switch live in the gate's state on
     # its own box, which the hub can't read, so "inside merge hours" never claims a merge will happen.
     state, now = now_words(merge_open(lo, hi, hour), 'Inside merge hours', 'Outside merge hours', hi, lo)
-    return {'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
+    return [{'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
                     'one reverted merge stops it for good',
-            'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}
+            'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 
 
-def agent_runs(hour):
+def agent_runs(hour: int) -> list[Limit]:
     text = source_text(TASK_AGENT)
     c = constants(TASK_AGENT)
     cap, _var = env_default(text, 'MAX_RUNS_A_DAY')
@@ -151,25 +159,24 @@ def agent_runs(hour):
                                       if week else ''), 'source': 'client/task-agent'}]
 
 
-def phone_pings(hour):
+def phone_pings(hour: int) -> list[Limit]:
     c = constants(NOTIFY)
     lo, hi = need(c.get('WAKE'), 'digest hours')
     state, now = now_words(notify_awake((lo, hi), hour), 'Digests go out', 'Digests wait', hi, lo)
-    return {'id': 'phone', 'icon': '📱', 'title': 'Phone pings',
+    return [{'id': 'phone', 'icon': '📱', 'title': 'Phone pings',
             'rule': f'Quiet digests only {hhmm(lo)} to {hhmm(hi)}, at most {need(c.get("DAY_CAP"), "pushes a day")} '
                     'a day · urgent any time',
-            'state': state, 'now': now, 'source': 'hub/notify.py'}
+            'state': state, 'now': now, 'source': 'hub/notify.py'}]
 
 
-def labs(_hour):
-    cap, var = env_default(source_text(LABS), 'DAY_CAP')
-    cap = int(os.environ.get(var, cap)) if var else cap  # Labs runs in this process: its env is this env
-    return {'id': 'labs', 'icon': '🧪', 'title': 'Labs answers',
+def labs(_hour: int) -> list[Limit]:
+    cap = hub_cap(LABS, 'DAY_CAP')  # Labs runs in this process: its env is this env
+    return [{'id': 'labs', 'icon': '🧪', 'title': 'Labs answers',
             'rule': f'At most {need(cap, "answers a day")} answers a day, then it waits for tomorrow', 'state': 'info',
-            'now': '', 'source': 'hub/labs.py'}
+            'now': '', 'source': 'hub/labs.py'}]
 
 
-def model_calls(_hour):
+def model_calls(_hour: int) -> list[Limit]:
     """The hub's own model helpers, each with a daily cap; past it the plain version stays (no model words)."""
     hub = os.path.join(ROOT, 'hub')
     parts = [f'Live narration {hub_cap(os.path.join(hub, "narrate.py"), "DAILY_CALLS")}',
@@ -177,25 +184,27 @@ def model_calls(_hour):
              f'session names {hub_cap(os.path.join(hub, "titles.py"), "DAILY_CALLS")}',
              f'decision cards from replies {hub_cap(os.path.join(hub, "endings.py"), "REWORD_DAILY")}',
              f'lessons from 👎 {hub_cap(os.path.join(hub, "cardrules.py"), "DAILY")}']
-    return {'id': 'model-calls', 'icon': '🤖', 'title': 'Model calls a day',
+    return [{'id': 'model-calls', 'icon': '🤖', 'title': 'Model calls a day',
             'rule': ' · '.join(parts) + ' · past a cap the plain version stays', 'state': 'info', 'now': '',
-            'source': 'hub/narrate.py, studio.py, titles.py, endings.py, cardrules.py'}
+            'source': 'hub/narrate.py, studio.py, titles.py, endings.py, cardrules.py'}]
 
 
-BUILDERS = (('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
-            ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
-            ('model-calls', 'Model calls a day', model_calls))
+Builder = Callable[[int], list[Limit]]
+BUILDERS: tuple[tuple[str, str, Builder], ...] = (
+    ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
+    ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
+    ('model-calls', 'Model calls a day', model_calls))
 
 
-def view(now=None):
+def view(now: float | None = None) -> list[Limit]:
     """Every limit, worded for right now; a file that can't be read becomes a line that says so, never a gap."""
     hour = datetime.fromtimestamp(now, ZoneInfo(TIMEZONE)).hour if now else datetime.now(ZoneInfo(TIMEZONE)).hour
-    out = []
+    out: list[Limit] = []
     for lid, title, build in BUILDERS:
         try:
             got = build(hour)
         except Exception as e:  # any odd file is one broken line, never a broken Machines page
-            got = {'id': lid, 'icon': '⚠️', 'title': title, 'rule': f'Its rules could not be read: {e}',
-                   'state': 'broken', 'now': '', 'source': ''}
-        out.extend(got if isinstance(got, list) else [got])
+            got = [{'id': lid, 'icon': '⚠️', 'title': title, 'rule': f'Its rules could not be read: {e}',
+                   'state': 'broken', 'now': '', 'source': ''}]
+        out.extend(got)
     return out
