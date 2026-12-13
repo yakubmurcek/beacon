@@ -445,7 +445,7 @@
     true
    ]
   ],
-  "stdout": "#7  Fix the login  [beacon]  high  due 2026-11-30\nthe task agent picks it up (claude)\n",
+  "stdout": "#7  Fix the login  [beacon]  high  due 2026-11-30\nthe task agent picks it up within about a minute (claude); to wait for a time, hand off with --at\n",
   "exit": null
  },
  "handoff auto": {

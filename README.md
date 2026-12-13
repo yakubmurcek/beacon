@@ -578,7 +578,7 @@ login, live since 2026-10-07); systemd never starts a second run while one is go
 in `~/.local/state/task-agent` keeps a run by hand (`--id`) from overlapping it, so it is one
 task at a time. Claude Code's auto mode refuses to install an unattended agent, so changes to that
 timer are made from a session in Ask mode. Each run
-takes the most urgent open `todo` task tagged `claude` (not `parked`, nor one whose body says `Not before YYYY-MM-DD` until that day), marks it `doing`, links the
+takes the most urgent open `todo` task tagged `claude` (not `parked`, nor one whose body says `Not before YYYY-MM-DD` or `Not before YYYY-MM-DDTHH:MM`, local time, until then), marks it `doing`, links the
 session id it is about to run under and notes the pickup, then runs headless Claude Code
 (`claude -p --permission-mode auto`, 80 minutes at most) with the senior-engineer steps in its brief in a fresh git
 worktree of the task's repo under `~/agent-work` (cloned into `~/projects` first if
@@ -785,6 +785,14 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   task holds it: the session files the task with 🤖/👤 steps and asks his next 1-3 steps as a `--step` card; each
   "Done" resumes it for the next ones (task 1891: ideas used to die as a ✅ how-to in a chat).
   `tasks handoff ID "…"` leaves the rest to the task agent: noted, todo, `claude` added (never on an `auto` task).
+  It starts within about a minute; `--at YYYY-MM-DDTHH:MM` writes `**Not before …**` into the body so the agent waits
+  till then (a check after tonight's run), and the command prints which of the two will happen.
+  A reply that promises this session acts later by itself ("Tomorrow morning I'll check the run log", "zítra ráno to
+  zkontroluju": a first-person future and a time in one sentence, `later_promise`) goes back once, before the ⚠️/❓
+  checks, unless a linked task waits on a timed hand-off; "once it finishes" passes when the Stop input's
+  `background_tasks` or `session_crons` will wake the session, and a step he starts ("write it here and I'll…") passes.
+  The session makes it true (`handoff --at`) or says who does it, then corrects the line (task 2455: about 9 such
+  promises in 3 weeks, none backed by anything).
   A `tasks ask` question he answers in the asking session's own chat is logged with `tasks answer ID "…" --chat`:
   it lands in the log as taken, so answer-dispatcher never runs it a second time (never withdraw it).
 - **The page** (plain words, no slugs or machine names, so it never reads like a dev tool): questions

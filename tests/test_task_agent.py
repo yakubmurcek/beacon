@@ -180,6 +180,11 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.tasks.create({'title': 'now', 'tags': ['claude'], 'body': 'Not before 2000-01-01.'})
         self.assertEqual([t['title'] for t in self.agent.queue()], ['now'])
 
+    def test_a_task_marked_not_before_a_later_minute_waits_for_it(self):
+        self.tasks.create({'title': 'tonight', 'tags': ['claude'], 'body': '**Not before 2999-01-01T06:00** (hand-off)'})
+        self.tasks.create({'title': 'past', 'tags': ['claude'], 'body': '**Not before 2000-01-01T06:00** (hand-off)'})
+        self.assertEqual([t['title'] for t in self.agent.queue()], ['past'])
+
     def test_an_empty_queue_does_nothing(self):
         self.tasks.create({'title': 'mine'})
         self.assertEqual(self.agent.main([]), 0)

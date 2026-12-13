@@ -10,7 +10,7 @@ never starts a second run while one is going, so one task at a time:
      tool-less model call says agent (it gets the `claude` tag), his (a note says why), or ask
      (one question for him on Telegram). The Hand to agent button still works by hand;
   1. take the most urgent open `todo` task tagged `claude` (parked ones wait, and so does one
-     whose body says `Not before YYYY-MM-DD` until that day; at most MAX_RUNS_A_DAY runs in 24 h);
+     whose body says `Not before YYYY-MM-DD[THH:MM]` until then; at most MAX_RUNS_A_DAY runs in 24 h);
   2. claim it: status `doing`, a note, and the session id it is about to run under, linked, so
      the task page shows the agent live (state and what it is doing, from /api/live);
   3. gather what he typed in the sessions linked to it (the one that filed it) from the hub, which
@@ -90,7 +90,6 @@ _spec.loader.exec_module(cli)
 TAG = 'claude'
 AUTO = 'auto'  # an agent proposed it on its own: the router never routes it; only his `claude` tag starts it (2026-11-21)
 WAITS = ('parked', 'needs-spec')  # needs-spec: open questions left, not ready to work
-NOT_BEFORE = re.compile(r'not before:?\**\s*(\d{4}-\d{2}-\d{2})', re.I)
 ME = 'task-agent'
 # After a failed preflight (Studio's PC off), that product's tasks step aside this long so the queue isn't stuck behind
 # them; the repo's own `preflight_backoff_min` still spaces the retries (review 2026-11-28).
@@ -204,9 +203,8 @@ def tapped(t):
 
 def queue():
     tasks = cli.call('/api/tasks?status=todo&limit=2000', auth=False)['tasks']
-    today = time.strftime('%Y-%m-%d')
     ready = [t for t in tasks if TAG in t['tags'] and allowed(t) and my_share(t) and not any(w in t['tags'] for w in WAITS)
-             and not any(d > today for d in NOT_BEFORE.findall(t.get('body') or ''))]
+             and not cli.not_yet(t.get('body'))]  # `Not before` a day or a minute (task 2455)
     return sorted(ready, key=lambda t: (not tapped(t), t.get('priority') or 5, (t.get('due') or '9999')[:16], t['created_at']))
 
 
