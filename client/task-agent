@@ -2655,12 +2655,20 @@ def names(url, text):
 
 
 def up_to_date(pr, repo, env):
-    """True when the PR's branch has every commit of its base; else asks GitHub to bring it up to date (its checks
-    then run again on the new head, and the next pass looks again)."""
+    """True when the PR's branch has every commit of its base; else asks GitHub to bring it up to date, pinned to the
+    head this pass read (its checks then run again on the new head, and the next pass looks again). The REST call,
+    which every gh has: `gh pr update-branch` came in gh 2.47 and the gate's box runs Ubuntu's 2.46, so every PR
+    behind its base waited forever, silently (2026-12-13). A refusal is printed now."""
     cmp = gh_json(['api', f"repos/{repo}/compare/{pr['baseRefName']}...{pr['headRefOid']}"], env)
     if not cmp.get('behind_by'):
         return True
-    subprocess.run([GH, 'pr', 'update-branch', pr['url']], env=env, capture_output=True, text=True, timeout=120, check=False)
+    n = pr['url'].rstrip('/').rsplit('/', 1)[-1]
+    r = subprocess.run([GH, 'api', '-X', 'PUT', f'repos/{repo}/pulls/{n}/update-branch',
+                        '-f', f"expected_head_sha={pr['headRefOid']}"],
+                       env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:
+        print(f"task-agent: auto-merge {pr['url']} not brought up to date: {(r.stderr or r.stdout).strip()[:200]}",
+              file=sys.stderr)
     return False
 
 
@@ -2813,12 +2821,20 @@ def head_problem(pr, rules, env):
     if left == pr['headRefOid']:
         return ''
     cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{left}...{pr['headRefOid']}"], env) or {}
-    since = cmp.get('commits') or []
-    ours = cmp.get('status') == 'ahead' and since and all(
-        len(c.get('parents') or []) == 2 and (c.get('committer') or {}).get('login') == 'web-flow'
-        # the login comes from the email, which anyone can set locally: only GitHub's own signature proves it
-        and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
-        and on_base(c['parents'][1].get('sha'), rules, env) for c in since)
+    # The compare lists the base's own commits an update brought in too (2026-12-13: #95 was held for main's 21), so
+    # walk the head's first-parent line back to the recorded head: every step must be GitHub's own update merge.
+    # The compare's list stops after a page (oldest first): a step missing from it is read on its own.
+    by = {c.get('sha'): c for c in cmp.get('commits') or []}
+    sha, ours, steps = pr['headRefOid'], cmp.get('status') == 'ahead', 0
+    while ours and sha != left:
+        steps += 1  # each update adds one step: far more than any PR sees, never an endless walk
+        c = by.get(sha) or (gh_json(['api', f"repos/{rules['repo']}/commits/{sha}"], env) or {}
+                            if sha and steps <= 20 else {})
+        ours = (len(c.get('parents') or []) == 2 and (c.get('committer') or {}).get('login') == 'web-flow'
+                # the login comes from the email, which anyone can set locally: only GitHub's own signature proves it
+                and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
+                and on_base(c['parents'][1].get('sha'), rules, env))
+        sha = c['parents'][0].get('sha') if ours else sha
     return '' if ours else 'pushed to since the agent run left it'
 
 
