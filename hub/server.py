@@ -1467,7 +1467,7 @@ def main():
     if live:  # the notice that a sign-in ends soon goes where every alarm goes
         Handler.logins.notify = lambda n: getattr(Handler, 'notify').post(n)  # noqa: B009 (set by start_notify)
     # Bookings, sign-ups and briefs the websites store, fetched and posted as notices; only the live hub fetches.
-    Handler.site_events = SiteEvents(Handler.store, Handler.notify.post)
+    Handler.site_events = SiteEvents(Handler.store, vars(Handler)['notify'].post)  # notify: set by start_notify above
     if isinstance(Handler.machines, Machines):  # each source a job of the hub's machine on /machines
         Handler.machines.internal.append(Handler.site_events.jobs)
     if live and loops:
