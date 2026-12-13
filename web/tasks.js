@@ -48,8 +48,10 @@ function sourceLink(source) {
 
 // ------------------------------------------------------------------ load + save
 
-function take([t, live, p, q]) {
+function take([t, live, p, q, out, done]) {
   state.tasks = t.tasks;
+  state.outcomes = out || null;
+  state.done = done ? done.tasks : [];
   state.agentPickup = t.agent_pickup ?? null;
   state.questions = q ? q.questions : [];
   state.live = live ? live.machines.flatMap((m) => m.sessions) : [];
@@ -60,7 +62,8 @@ function take([t, live, p, q]) {
 async function load() {
   try {
     const got = await Promise.all([api('/api/tasks?status=open&limit=2000&brief=1'), api('/api/live').catch(() => null),
-      api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null)]);
+      api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null),
+      api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=1').catch(() => null)]);
     take(got);
     snap.set('tasks', got);
     if (got[3]) setDecisionsBadge(got[3].questions.filter((q) => !(q.later_until > Date.now() / 1000)).length);
@@ -69,7 +72,7 @@ async function load() {
     showError(e);
   }
   // A poll that brought nothing new leaves the page alone: open folds, scroll and focus stay (no blink).
-  const sig = JSON.stringify([state.tasks, state.projects, state.agentPickup, state.questions.map((q) => [q.id, q.updated_at]),
+  const sig = JSON.stringify([state.tasks, state.projects, state.outcomes?.collected_at, state.done.length, state.agentPickup, state.questions.map((q) => [q.id, q.updated_at]),
     state.live.map((x) => [x.id, x.state, x.project]), Math.floor(Date.now() / 60000)]);  // "touched 5 min ago" moves once a minute
   if (sig === state.sig) return;
   state.sig = sig;
@@ -283,6 +286,9 @@ const isParked = (t) => t.tags.includes('parked');
 // (adds claude) or it expires after 14 days into dropped + expired-idea, never deleted.
 const isIdea = (t) => t.tags.includes('auto') && !t.tags.includes('claude') && t.status !== 'doing';
 const isAside = (t) => isParked(t) || isIdea(t);
+// The day's one goal (2026-12-13: "one goal a day", measured by what reaches clients and users, never PRs or tokens):
+// an open task tagged goal, on top of Today until it is done; an older one stays until done or dropped.
+const isGoal = (t) => t.tags.includes('goal');
 const isStale = (t) => !isAside(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
 const NEXT_CAP = 4, MINE_CAP = 8;
 
@@ -295,6 +301,7 @@ const drop = (t) => save(t.id, { status: 'dropped' }, { text: `Dropped: ${t.titl
 // nobody else holds. Agents: everything started or handed over. Later: the rest.
 const dueBy = (t, day) => t.due && t.due.slice(0, 10) <= day;
 function whose(t, today = pragueToday()) {
+  if (isGoal(t)) return 'goal';
   if (isIdea(t)) return 'idea';
   if (isParked(t)) return 'parked';
   // A decision is never a task here (2026-11-24: "you mix decisions with tasks"): a blocking card, an agent's
@@ -326,11 +333,14 @@ function viewHome() {
   const lateN = pile.late.length;
   const working = state.live.filter((s) => s.state === 'working').length;
 
+  const goal = state.tasks.filter(isGoal).sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.id - b.id)[0];
   const stats = h('nav', { class: 'day-stats', 'aria-label': 'Today in numbers' },
     stat('#/now', mine.length, mine.length === 1 ? 'move for you' : 'moves for you', mine.length ? 'hot' : ''),
     stat('#/backlog', pile.agents.length, working ? `agent tasks · ${working} ${working === 1 ? 'session' : 'sessions'} live` : 'agent tasks', ''));
 
   return [
+    goal ? goalCard(goal, today) : goalForm(today),
+    weekResults(),
     stats,
     hero ? heroCard(hero) : h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
       h('h2', {}, 'Nothing on you'), // the hint names Up next only when that section is on the page
@@ -341,6 +351,51 @@ function viewHome() {
     agentsOnIt(pile.agents),
     footJumps(),
   ];
+}
+
+function goalCard(t, today) {
+  const late = t.due && t.due.slice(0, 10) < today;  // yesterday's goal not done: it stays, with its day in red
+  return h('section', { class: 'hero now goal' }, h('span', { class: 'kicker hero-tab' }, "🎯 Today's goal"),
+    h('div', { class: 'hero-top' }, projChip(t.project), late && duePill(dueLabel(t.due))),
+    h('a', { class: 'hero-title', href: `#/task/${t.id}` }, shortTitle(t)),
+    h('div', { class: 'hero-actions' },
+      h('button', { class: 'primary', onclick: () => done(t) }, '✓ Done'),
+      h('button', { class: 'more', 'aria-label': 'More', onclick: (e) => { e.stopPropagation(); openMenu(e.currentTarget, taskMenu(t)); } }, '···')));
+}
+
+function goalForm(today) {
+  const input = h('input', { type: 'text', name: 'goal', 'aria-label': "Today's goal", autocomplete: 'off',
+    placeholder: 'What will a user or client get?' });
+  const submit = async (e) => {
+    e.preventDefault();
+    const p = parseCapture(/** @type {HTMLInputElement} */ (input).value.trim());
+    if (!p.text) return;
+    try {
+      state.tasks.unshift(listed(await api('/api/tasks', { body: p.text, project: p.project || undefined, tags: ['goal'], due: today })));
+      showError(null);
+      void render();
+    } catch (err) { showError(err); }
+  };
+  return h('form', { class: 'hero now goal', onsubmit: submit }, h('span', { class: 'kicker hero-tab' }, "🎯 Today's goal"),
+    h('p', { class: 'hero-for' }, 'One thing for today. Add #project if you like.'),
+    h('div', { class: 'goal-row' }, input, h('button', { class: 'primary', type: 'submit' }, 'Set goal')));
+}
+
+// This week in what reached people (hub/outcomes.py, the same numbers as the Team page) and the goals he finished.
+const WEEK_KEYS = [['users', 'new users'], ['paying', 'paying'], ['money', 'Kč in'], ['shipped', 'shipped'], ['emails', 'emails']];  // calls stay on Team: recordings, not only client ones
+function weekResults() {
+  const week = state.outcomes?.periods?.week;
+  if (!week) return null;
+  const monday = Date.parse(week.from + 'T00:00:00') / 1000;
+  const goals = state.done.filter((t) => isGoal(t) && (t.closed_at || 0) >= monday).length;
+  const cards = new Map(week.cards.map((c) => [c.key, c]));
+  return h('section', { class: 'group week-results' }, h('h2', {}, h('a', { href: '/team' }, 'This week →')),
+    h('nav', { class: 'day-stats week', 'aria-label': 'This week in results' },
+      stat('#/now', goals, goals === 1 ? 'goal done' : 'goals done', goals ? 'hot' : ''),
+      WEEK_KEYS.filter(([k]) => cards.has(k)).map(([k, label]) => {
+        const v = cards.get(k).value;
+        return stat('/team', v == null ? '—' : v, label, v ? 'hot' : '');
+      })));
 }
 
 const stat = (href, num, label, cls) => h('a', { class: `day-stat ${cls}`, href },
