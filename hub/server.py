@@ -1358,15 +1358,15 @@ def start_notify(live, loops=True):
     def name():
         return 'webpush' if wp.ready() and wp.count() else 'none'
     send = wp.send if live else None  # no key or no phone: it says so, and the notice waits in the inbox
-    Handler.notify = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
+    notices = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
+    Handler.notify = notices
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
-        Handler.notify.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
-    Handler.tasks.on_close = outreach_done(Handler.tasks, Handler.notify, Handler.tasks.on_close)
+        notices.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
+    Handler.tasks.on_close = outreach_done(Handler.tasks, notices, Handler.tasks.on_close)
     if live:  # the live hub tells him when talk loses its own voice
-        Handler.talk.send = lambda text: bool(
-            Handler.notify.post(notify_mod.from_alarm(text, 'talk-voice', False, '🗣️ Talk')))
+        Handler.talk.send = lambda text: bool(notices.post(notify_mod.from_alarm(text, 'talk-voice', False, '🗣️ Talk')))
         if loops:
-            Handler.notify.watch()
+            notices.watch()
 
 
 def outreach_done(tasks, notices, then=None):
