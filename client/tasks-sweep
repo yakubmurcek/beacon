@@ -294,6 +294,8 @@ def main():
         token = os.environ.get('TASKS_TOKEN') or helper(['secrets', 'get', 'TASKS_TOKEN'],
                                                          capture_output=True, text=True).stdout.strip()
         os.environ['TASKS_TOKEN'] = token
+        if a.days:  # nightly: ideas he never picked go after 14 days (2026-12-13), into dropped, never deleted
+            helper(['tasks', 'expire-ideas'])
         n = apply(decisions, park)
         print(f'closed {n}, parked {len(park)}')
         if a.days and n:  # one line to him per night that closed something, so a wrong close gets seen

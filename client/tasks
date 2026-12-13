@@ -3083,21 +3083,12 @@ def task_parsers(sub):
     add.add_argument('--due')
     add.add_argument('-t', '--tag', action='append', default=[])
     add.add_argument('--no-link', action='store_true', help="don't link it to this Claude Code session")
-    add.add_argument('--where', choices=PLACES, help='his own to-do: desk (at the computer), phone (anywhere), out (somewhere physical)')
+    add.add_argument('--where', choices=PLACES,
+                     help='his own to-do: desk (at the computer), phone (anywhere), out (somewhere physical)')
     add.add_argument('--doing', action='store_true',
                      help="this session is doing it: filed as doing, so it is never routed to the task agent")
     add.add_argument('--json', action='store_true')
     add.set_defaults(run=cmd_add)
-    idea = sub.add_parser('idea', help="an agent's follow-up: an idea, not a task (never run, expires after 14 days)")
-    idea.add_argument('title')
-    idea.add_argument('-b', '--body', help='a line or two of why; - reads stdin')
-    idea.add_argument('-p', '--project', help='default: the repo you are in, else personal')
-    idea.add_argument('--json', action='store_true')
-    idea.set_defaults(run=cmd_idea)
-    exp = sub.add_parser('expire-ideas', help='drop ideas filed more than DAYS ago that he never picked (tag expired-idea)')
-    exp.add_argument('--days', type=float, default=IDEA_DAYS)
-    exp.add_argument('--dry-run', action='store_true')
-    exp.set_defaults(run=cmd_expire_ideas)
     stp = sub.add_parser('step', help='mark the step of the task\'s ## Steps you are on now (shown on the Team card)')
     stp.add_argument('id', type=int)
     stp.add_argument('n', type=int)
@@ -3134,6 +3125,20 @@ def task_parsers(sub):
     lk.add_argument('session', nargs='?')
     lk.set_defaults(run=cmd_link)
     sub.add_parser('auth').set_defaults(run=cmd_auth)
+
+
+def idea_parsers(sub):
+    """Ideas (2026-12-13): an agent's own follow-up, kept but never a task."""
+    idea = sub.add_parser('idea', help="an agent's follow-up: an idea, not a task (never run, expires after 14 days)")
+    idea.add_argument('title')
+    idea.add_argument('-b', '--body', help='a line or two of why; - reads stdin')
+    idea.add_argument('-p', '--project', help='default: the repo you are in, else personal')
+    idea.add_argument('--json', action='store_true')
+    idea.set_defaults(run=cmd_idea)
+    exp = sub.add_parser('expire-ideas', help='drop ideas filed more than DAYS ago that he never picked (tag expired-idea)')
+    exp.add_argument('--days', type=float, default=IDEA_DAYS)
+    exp.add_argument('--dry-run', action='store_true')
+    exp.set_defaults(run=cmd_expire_ideas)
 
 
 def ask_parser(sub):
@@ -3230,6 +3235,7 @@ def build_parser():
     ap = argparse.ArgumentParser(prog='tasks', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd')
     task_parsers(sub)
+    idea_parsers(sub)
     question_parsers(sub)
     hook_parsers(sub)
     return ap
