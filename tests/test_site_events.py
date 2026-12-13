@@ -101,6 +101,11 @@ class SiteEventsTest(unittest.TestCase):
         self.assertEqual((n['level'], n['source'], n['link']), ('normal', '📅 example.com', 'https://example.com'))
         self.assertEqual(n['key'], 'site:bookings:bookings/2027-01-15/a.json')
 
+    def test_empty_fields_leave_no_stray_separators(self):
+        rule = {'title': '📅 {name} booked: {offer}', 'body': '{email} · {phone} · {company}\n{message}'}
+        title, body = site_events.render(rule, {'name': 'A', 'offer': '', 'email': 'a@example.com', 'company': 'Acme'})
+        self.assertEqual((title, body), ('📅 A booked', 'a@example.com · Acme'))
+
     def test_a_restart_repeats_nothing(self):
         self.web.kv['signup:abc'] = {'email': 'kid@example.com', 'at': iso(NOW - 60)}
         self.se.poll(NOW)

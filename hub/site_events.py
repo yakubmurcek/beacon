@@ -31,6 +31,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -64,6 +65,7 @@ BLOB_API_VERSION = '11'
 BLOB_HOST = '.blob.vercel-storage.com'
 CF_API = 'https://api.cloudflare.com/client/v4'
 FIELD_MAX = 300
+SEPS = re.compile(r'(?:\s*·\s*)+')  # an empty field between two dots leaves one dot
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS site_events_seen (
@@ -129,8 +131,8 @@ def render(rule: Obj, item: Obj) -> tuple[str, str]:
     vals = Fields({k: one_line((labels.get(k) or {}).get(str(v), v)) for k, v in item.items()})
 
     def fill(template: object) -> str:
-        lines = (str(x).format_map(vals) for x in str(template or '').split('\n'))
-        return '\n'.join(' '.join(x.split()).strip(' ·:,') for x in lines if x.strip(' ·:,'))
+        lines = (SEPS.sub(' · ', ' '.join(str(x).format_map(vals).split())) for x in str(template or '').split('\n'))
+        return '\n'.join(x.strip(' ·:,') for x in lines if x.strip(' ·:,'))
     return fill(rule.get('title')), fill(rule.get('body'))
 
 
