@@ -3423,8 +3423,25 @@ def cmd_ready(a):
         sys.exit(f"tasks ready: can't label {pr['url']}: {(lab.stderr or lab.stdout).strip()[:200]}")
     call(f'/api/tasks/{a.id}/comments', {'text': f"🟢 Ready for the merge gate: {pr['url']} at {pr['headRefOid']}",
                                          'author': author()})
-    print(f"#{a.id}: {pr['url']} handed to the merge gate at {pr['headRefOid'][:12]}. Leave #{a.id} doing: the "
-          'merge closes it; a hold shows in `task-agent sync-prs --dry-run`.')
+    when = 'checks it now' if wake_gate() else 'picks it up within 10 minutes'
+    print(f"#{a.id}: {pr['url']} handed to the merge gate at {pr['headRefOid'][:12]}; the gate {when}. Leave #{a.id} "
+          'doing: the merge closes it; a hold shows in `task-agent sync-prs --dry-run`.')
+
+
+def wake_gate():
+    """Best effort, after the hand-off note: one connection to the gate's wake socket (the settings' agent.gate_wake,
+    "host:port", tailnet only) starts its pass at once instead of at the next 10-minute tick (his call 2026-12-13:
+    events over minute timers). The socket only starts the gate's own unit, so a wake mid-pass joins that pass (which
+    may already have read the PRs: then the next tick takes it); a miss of any kind, a bad setting included, is fine,
+    the 10-minute pass is the net and the hand-off above already stands."""
+    host, _, port = str(settings.CONFIG['agent'].get('gate_wake') or '').rpartition(':')
+    if not host or not port.isdigit():
+        return False
+    try:
+        with socket.create_connection((host, int(port)), timeout=2):
+            return True
+    except (OSError, ValueError, OverflowError):  # unreachable, refused, unknown name, a port or host Python refuses
+        return False
 
 
 def cmd_link(a):

@@ -2496,10 +2496,11 @@ def weakens_tests(files):
 
 
 def merge_hours(rules):
-    """Inside the repo's merge hours (local weekdays): someone is around when a merge breaks something."""
+    """Inside the repo's merge hours, any day of the week: someone is around when a merge breaks something (he works
+    weekends too, his call 2026-12-13; Spotify's weekdays-only rule fit a team with weekends off)."""
     now = datetime.datetime.fromtimestamp(NOW(), zoneinfo.ZoneInfo(settings.TIMEZONE))
     lo, hi = rules.get('hours', [9, 17])
-    return now.weekday() < 5 and lo <= now.hour < hi
+    return lo <= now.hour < hi
 
 
 def below_line(pr, rules):

@@ -642,7 +642,12 @@ Loose ends, every run, quietly (a task note, no Telegram):
   him, no fix); its `suite` runs right before the fixer and after its claimed fix (worse = rejected); its `lock`
   re-checks Studio's Team Create before the checker. `task-agent scorecard` (per bug: runs, minutes, cost, verdict,
   his answer; Mondays a Czech summary); a report he leaves unanswered is recalled after 2 days, closed after 7.
-- **Merges below the autonomy line** (`sync-prs`, every 10 minutes; he chose it 2026-11-28 after the research in
+- **Merges below the autonomy line** (`sync-prs`, every 10 minutes and at once on a hand-off: `tasks ready` makes one
+  best-effort connection to the settings' `agent.gate_wake` ("host:port"), a tailnet-only socket on the gate's box
+  (linux-setup `task-pr-wake.socket`) whose only act is `systemctl start --no-block task-pr-sync.service`, so a wake
+  during a pass joins it and never runs a second one beside it (a pass that already read the PRs leaves that hand-off
+  to the next tick); a miss waits for the next tick, his call
+  2026-12-13: events over minute timers; he chose the gate 2026-11-28 after the research in
   ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets
   the PRs its unattended task-agent runs opened into its production `base` by themselves. The rules are read only from
   the repo's default branch on GitHub, and only when its `base` branch holds the same copy; a checkout under the
@@ -673,7 +678,8 @@ Loose ends, every run, quietly (a task note, no Telegram):
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
   without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. Merged with
-  `--match-head-commit`, the repo's `rollback` comment first. Weekdays in `hours` only, at most `per_day`; a later
+  `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
+  weekends), at most `per_day`; a later
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,

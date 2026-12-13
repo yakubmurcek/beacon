@@ -9,7 +9,11 @@ STATE="${QUALITY_STATE:-$HOME/.local/state/beacon-quality}"
 mkdir -p "$STATE"
 
 git -C "$REPO" fetch -q origin main
-[ -d "$TREE" ] || git -C "$REPO" worktree add -q --detach "$TREE" origin/main
+if ! [ -e "$TREE/.git" ] || ! git -C "$TREE" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  # missing, or a folder whose worktree link is gone (2026-12-11/12: its .git vanished and every night went red)
+  rm -rf "$TREE"; git -C "$REPO" worktree prune
+  git -C "$REPO" worktree add -q --detach "$TREE" origin/main || exit 1
+fi
 cd "$TREE" && git checkout -q --detach --force origin/main && git clean -qfdx -e .venv -e node_modules -e .tools
 sha=$(git rev-parse --short HEAD)
 
