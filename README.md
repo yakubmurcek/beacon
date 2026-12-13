@@ -561,7 +561,7 @@ when it carries the `claude` tag (he, or the session he asked, sets it) or he ta
 notes on tasks are the removed router's (2026-10-07 to 2026-12-13). Every run it starts names its model (`client/agentrun.py` `MODEL`, Opus, at
 medium effort): never the CLI's default, and never Fable, even when a repo conf asks for it (2026-11-29: the
 default became Fable overnight and 72 unattended runs used it). Everything the agent says reaches him
-as one short Telegram message from the Hermes bot, starting `🤖 #<id>` or `🧭 #<id>` and saying what a
+as one short Telegram message from the Hermes bot, starting `🤖 #<id>` and saying what a
 reply does (the agent's words are capped at 200 characters; the rest stays on the task). He replies in Telegram; Hermes sees the replied-to text and runs
 `task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
 closes the task, `drop` drops it and closes the PR, `mine` keeps it his, anything else is noted

@@ -142,7 +142,7 @@ CONF_SCHEMA = json.dumps({'type': 'object', 'required': ['phone'], 'properties':
               "someone else's Play, the machine or Studio not ready, the gate unreachable) and changed nothing: the "
               'task is queued again quietly. Otherwise false or left out.'}}})
 
-# Notes the removed router (2026-10..12-13) signed; old tasks still carry them, and no_done_test signs this way.
+# The author of the removed router's notes (2026-10-07 to 2026-12-13): old tasks still carry them.
 ROUTER = 'task-router'
 MAX_RUNS_A_DAY = int(os.environ.get('TASK_AGENT_MAX_RUNS', '15'))  # a guard on the plan's quota
 STATE = os.environ.get('TASK_AGENT_STATE', os.path.expanduser('~/.local/state/task-agent'))
@@ -1910,8 +1910,8 @@ def no_done_test(task, full):
     tags = [t for t in full['tags'] if t not in (TAG, 'needs-spec')]
     cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
     # A quiet note, not a "⏳" ask: that would be a card by another door.
-    note(tid, '🧭 Yours: no player bug report and no ## Done-test, so the game agent cannot tell when it is done. '
-              'Back on the list, no card: whoever picks it up writes the Done-test first.', ROUTER)
+    note(tid, '↩️ Yours: no player bug report and no ## Done-test, so the game agent cannot tell when it is done. '
+              'Back on the list, no card: whoever picks it up writes the Done-test first.', ME)
     return 0
 
 
