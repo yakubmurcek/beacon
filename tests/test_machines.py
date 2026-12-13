@@ -439,7 +439,7 @@ class ClaudeLogs(Box):
 
     def read_usage(self, name, ts):
         with self.store.connect() as con:
-            con.execute("INSERT INTO events(id, machine, agent, session, ts, kind) VALUES (?, ?, 'claude', 's', ?, 'call')",
+            con.execute("INSERT INTO events(id, machine, agent, session, ts, kind) VALUES (?, ?, 'Claude Code', 's', ?, 'call')",
                         (f'e{ts}', name, ts))
 
     def drift(self, now):

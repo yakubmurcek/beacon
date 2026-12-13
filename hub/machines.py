@@ -88,6 +88,7 @@ BEHIND_SEC = 4 * 3600     # a box missing a commit this old (updates run hourly)
 WRITING_SEC = 600         # a Claude session whose log grew this recently is working
 UNREAD_SEC = 3600         # ...while no Claude usage was read on its machine for this long
 BLIND_GRACE_SEC = 1800    # and both held this long: the collector can't read Claude's logs (a format change)
+CLAUDE = 'Claude Code'    # the agent name both the usage rows and the live sessions carry (collector/collect.py, live.py)
 DISK_FULL_PCT = 90        # a disk this full, as the card shows it (rounded), is a problem
 DISK_WARN_PCT = 80        # ...and this full is drawn in the warning colour
 MAIN_MOUNTS = ('/', '/System/Volumes/Data')  # the system disk, on Linux and on a Mac
@@ -591,7 +592,7 @@ class Machines:
             with self.store.connect() as con:
                 live = con.execute('SELECT machine, sessions FROM live WHERE seen_at > ?', (now - WRITING_SEC,)).fetchall()
                 read = {r['machine'] for r in con.execute(
-                    "SELECT DISTINCT machine FROM events WHERE agent = 'claude' AND ts > ?", (now - UNREAD_SEC,))}
+                    'SELECT DISTINCT machine FROM events WHERE agent = ? AND ts > ?', (CLAUDE, now - UNREAD_SEC))}
         except Exception as e:  # a bad report never breaks the view
             log.warning('claude logs: %s: %s', type(e).__name__, e)
             return {}
@@ -601,7 +602,7 @@ class Machines:
                 sessions = json.loads(r['sessions'])
             except ValueError:
                 continue
-            if any(isinstance(x, dict) and x.get('agent') == 'Claude Code' and not str(x.get('id', '')).startswith('pid-')
+            if any(isinstance(x, dict) and x.get('agent') == CLAUDE and not str(x.get('id', '')).startswith('pid-')
                    and isinstance(x.get('last'), (int, float)) and now - x['last'] <= WRITING_SEC for x in sessions):
                 working.add(r['machine'])
         blind = working - read
