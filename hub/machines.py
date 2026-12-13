@@ -28,6 +28,8 @@ GET /api/machines (the contract both faces build on):
    "pages": [{"app", "path", "machine", "via": "report"|"settings"|"env", "fresh", "unit"}],
    "flows": {"pipelines": [{"name", "title", "why", "state", "steps": [{"id", "label", "kind", "next", "breaks",
              "workflow", "purpose", "machine", "job", "state", "last_run", "next_run", "why"}]}], "error", "source"}}
+  limits: [{"id", "icon", "title", "rule", "state": "open"|"closed"|"info"|"broken", "now", "source"}]: when each job may act
+  and how much (merge hours, daily caps, quiet hours), read live from the job's own files (hub/limits.py).
   flows: every workflow end to end from the owner's registry file, each step joined with its job here (hub/flows.py).
   A job gone from one machine and running on another is "moved": shown for a week, never alarmed.
   Machines sort bad first. Jobs sort failed/overdue/gone first, then by name.
@@ -55,6 +57,7 @@ import urllib.request
 from datetime import datetime
 
 import freshness
+import limits
 from apps import NET_ERRORS
 from flows import Flows
 from routes import PATHS, Routes
@@ -551,7 +554,21 @@ class Machines:
         """GET /api/machines: the view as the page reads it (public()), plus every workflow drawn from the
         owner's registry with each step's live state (hub/flows.py)."""
         out = public(self.view())
-        return dict(out, flows=self.flows.view(out['machines']))
+        gate, seen = self._gate()
+        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
+
+    def _gate(self):
+        """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""
+        best, seen = None, None
+        with self.store.connect() as con:
+            for r in con.execute('SELECT seen_at, data FROM hosts'):
+                try:
+                    g = json.loads(r['data']).get('gate')
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(g, dict) and (seen is None or r['seen_at'] > seen):
+                    best, seen = g, r['seen_at']
+        return best, seen
 
     def pages(self, now):
         """Where each hub page's app runs now (hub/routes.py), for the machines page and the cards."""

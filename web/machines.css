@@ -342,3 +342,15 @@ details.wf-node > .wf-top { cursor: pointer; }
   .wf-together { display: block; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .wf-node { flex: none; }
 }
+
+/* ---- when the jobs may act (hub/limits.py) */
+.limit-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+.limit { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 10px 12px;
+  border-radius: var(--r-lg); background: var(--panel-2); }
+.limit.st-quiet { --st: var(--faint); }
+.limit-icon { font-size: 22px; line-height: 1.2; }
+.limit-top { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; }
+.limit-now { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.limit-now .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--st); }
+.limit-rule { margin-top: 2px; font-size: 14px; color: var(--muted); }

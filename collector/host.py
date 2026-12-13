@@ -37,6 +37,10 @@ JOBS_EVERY = 120        # seconds between job scans
 VERSIONS_EVERY = 3600   # seconds between version checks
 FRESH_EVERY = 600       # seconds between outdated-copy reports (hub/freshness.py)
 log = logging.getLogger('host')
+# The merge gate's state on the box that runs it (client/task-agent sync-prs, same user): the same defaults as there,
+# tests/test_limits.py fails if they drift apart.
+GATE_STATE = os.environ.get('TASK_AGENT_STATE', os.path.expanduser('~/.local/state/task-agent'))
+GATE_CONTROL = os.environ.get('TASK_AGENT_CONTROL', GATE_STATE)
 WIN = sys.platform == 'win32'
 MAC = sys.platform == 'darwin'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -764,6 +768,32 @@ def scan_jobs():
         return None
 
 
+def gate(now):
+    """The merge gate's switches, for Beacon's Jobs tab (hub/limits.py): None on a box where it never merged.
+    {'stopped': the kill switch's words or '', 'repos': {repo: {'merged_24h': n, 'breaker': why a revert stopped it}}}"""
+    path = os.path.join(GATE_STATE, 'automerged.json')
+    try:
+        # NOSONAR(S8707) on the next line: the gate's own state file on this box
+        with open(path) as f:  # NOSONAR
+            merged = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(os.path.join(GATE_CONTROL, 'stopped')) as f:
+            stopped = f.read().strip()[:200] or 'stopped'
+    except OSError:
+        stopped = ''
+    breakers = merged.get('_stopped')  # {repo: why}; an older file: one string that stops every repo
+    every = breakers if isinstance(breakers, str) else ''
+    per_repo = breakers if isinstance(breakers, dict) else {}
+    repos = {}
+    for repo in {k for k in merged if not k.startswith('_')} | set(per_repo):
+        runs = merged.get(repo) if isinstance(merged.get(repo), list) else []
+        repos[repo] = {'merged_24h': sum(1 for x in runs if isinstance(x, dict) and x.get('at', 0) > now - 86400),
+                       'breaker': str(per_repo.get(repo) or every)[:200]}
+    return {'stopped': stopped, 'repos': repos, 'every': every[:200], 'at': round(now)}
+
+
 def report(cache_path, now=None, hub=None, machine=None):
     """This machine for the hub: stats every call, jobs and versions from a cache refreshed on its own clock."""
     now = now or time.time()
@@ -797,6 +827,12 @@ def report(cache_path, now=None, hub=None, machine=None):
         out['listen'] = listen(cache, now)
     except Exception as e:  # never lose the rest of the report over what listens
         log.warning('listen: %s: %s', type(e).__name__, e)
+    try:
+        g = gate(now)
+        if g:
+            out['gate'] = g
+    except Exception as e:  # never lose the rest of the report over the gate
+        log.warning('gate: %s: %s', type(e).__name__, e)
     try:
         tmp = cache_path + '.tmp'
         # NOSONAR(S8707) on the next line: beside the operator's own --state file

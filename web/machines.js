@@ -715,11 +715,28 @@ function overview(list) {
   ];
 }
 
+// When each job may act and how much (merge hours, daily caps, quiet hours), read live from the job's own files
+// (hub/limits.py): a quiet night or a held merge then reads as a rule working, not as something broken.
+const LIMIT_ST = { open: 'ok', closed: 'asleep', info: 'quiet', broken: 'bad' };
+
+function limitsPanel(list) {
+  if (!list || !list.length) return null;
+  return h('section', { class: 'panel limits', id: 'limits' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'When the jobs may act'),
+      h('span', { class: 'sum' }, 'read live from each job\'s own files')),
+    h('ul', { class: 'limit-list' }, list.map((l) => h('li', { class: `limit st-${LIMIT_ST[l.state] || 'quiet'}`, title: l.source || null },
+      h('span', { class: 'limit-icon', 'aria-hidden': 'true' }, l.icon),
+      h('div', { class: 'limit-body' },
+        h('div', { class: 'limit-top' }, h('strong', {}, l.title),
+          l.now ? h('span', { class: 'limit-now' }, h('span', { class: 'dot' }), l.now) : null),
+        h('div', { class: 'limit-rule' }, l.rule))))));
+}
+
 function jobsView(list) {
   const pairs = list.flatMap((m) => (m.jobs || []).map((j) => ({ j, m: m.machine })));
-  if (!pairs.length) {
-    return h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
-      'A box lists its jobs a minute after its collector first reports. ', h('a', { href: '#/' }, 'See the boxes →')));
+  if (!pairs.length) {  // the rules still show: an idle page is exactly when "is it even running?" comes up
+    return [limitsPanel(data?.limits), h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
+      'A box lists its jobs a minute after its collector first reports. ', h('a', { href: '#/' }, 'See the boxes →')))];
   }
   const own = merge(pairs.filter((p) => p.j.own));
   const count = (f) => own.filter((it) => f(it)).length;
@@ -728,11 +745,11 @@ function jobsView(list) {
     ['quiet', merge(pairs.filter((p) => !p.j.own)).length, 'built into the system']]
     .map(([st, nr, label]) => h('div', { class: `nm-tile st-${st}` }, h('span', { class: 'dot' }), h('strong', {}, String(nr)), h('span', {}, label)));
   const groups = jobGroups(pairs, 'all', true);
-  return h('section', { class: 'panel jobs' },
+  return [limitsPanel(data?.limits), h('section', { class: 'panel jobs' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Jobs that run by themselves'),
       h('span', { class: 'sum' }, h('strong', {}, String(own.length)), ` of yours on ${new Set(pairs.filter((p) => p.j.own).map((p) => p.m)).size} machines`)),
     h('div', { class: 'nm-tiles' }, tiles),
-    groups.length ? groups : emptyState('🔎', 'No job matches.', clearSearch()));
+    groups.length ? groups : emptyState('🔎', 'No job matches.', clearSearch()))];
 }
 
 // ------------------------------------------------------------------ names
