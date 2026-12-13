@@ -645,7 +645,8 @@ Loose ends, every run, quietly (a task note, no Telegram):
 - **Merges below the autonomy line** (`sync-prs`, every 10 minutes and at once on a hand-off: `tasks ready` makes one
   best-effort connection to the settings' `agent.gate_wake` ("host:port"), a tailnet-only socket on the gate's box
   (linux-setup `task-pr-wake.socket`) whose only act is `systemctl start --no-block task-pr-sync.service`, so a wake
-  during a pass merges into it and never runs a second one beside it; a miss waits for the next tick, his call
+  during a pass joins it and never runs a second one beside it (a pass that already read the PRs leaves that hand-off
+  to the next tick); a miss waits for the next tick, his call
   2026-12-13: events over minute timers; he chose the gate 2026-11-28 after the research in
   ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets
   the PRs its unattended task-agent runs opened into its production `base` by themselves. The rules are read only from

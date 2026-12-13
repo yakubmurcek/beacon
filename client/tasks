@@ -3440,7 +3440,7 @@ def wake_gate():
     try:
         with socket.create_connection((host, int(port)), timeout=2):
             return True
-    except OSError:
+    except (OSError, ValueError, OverflowError):  # unreachable, refused, unknown name, a port or host Python refuses
         return False
 
 

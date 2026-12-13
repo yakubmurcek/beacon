@@ -58,6 +58,8 @@ class Ready(unittest.TestCase):
             self.woke.append(where)
             if self.wake_fails:
                 raise ConnectionRefusedError(where)
+            if self.wake_error:
+                raise self.wake_error
             return mock.MagicMock()
 
         with mock.patch.object(cli.subprocess, 'run', run), mock.patch.object(cli, 'call', call), \
@@ -70,6 +72,12 @@ class Ready(unittest.TestCase):
     def setUp(self):
         self.woke: list[tuple[str, int]] = []
         self.wake_fails = False
+        self.wake_error: Exception | None = None
+
+    def test_a_bad_wake_setting_still_leaves_the_hand_off_done(self):
+        self.wake_error = ValueError('bad host')  # e.g. an empty label in the name: not an OSError
+        _, noted = self.ready()  # no traceback after the note: the hand-off stands
+        self.assertEqual(len(noted), 1)
 
     def test_a_hand_off_wakes_the_gate_at_once(self):
         self.ready()
