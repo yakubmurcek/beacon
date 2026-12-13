@@ -1,6 +1,5 @@
 // What the Machines page says about a box, in plain words: pure functions of the hub's data (GET /api/machines) and
-// the time, so tests/test_i18n.py can run them on a made-up view and check every line has its Czech.
-// Each line is one whole phrase ("asleep · 5 h", "1 needs a look"): the Czech switch swaps whole text nodes.
+// the time, so tests/test_machines.py can run them on a made-up view.
 
 const DAY = 86400;
 const pct = (used, total) => (total > 0 ? Math.round((used / total) * 100) : 0);

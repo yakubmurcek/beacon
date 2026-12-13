@@ -672,5 +672,33 @@ class Api(Box):
         self.assertTrue(all('online' in m for m in api['machines']))
 
 
+class MapWords(unittest.TestCase):
+    """What the map writes under a box's name (web/machines-words.js detail), on a made-up view."""
+
+    def test_the_map_says_a_word_or_a_number_under_a_name(self):
+        """'nightly-check keeps fail…' under a box was a problem sentence cut short; the sheet has it whole."""
+        now = 1_800_000_000
+        ts = {'online': True, 'last_seen': None, 'os': 'linux', 'ip': '100.64.0.1', 'relay': 'Frankfurt',
+              'direct': False, 'key_expiry': None}
+        view = [
+            {'machine': 'cloud', 'online': True, 'state': 'ok', 'problems': [], 'tailscale': dict(ts, direct=True)},
+            {'machine': 'devbox', 'online': True, 'state': 'bad', 'problems': ['a', 'b'], 'tailscale': ts},
+            {'machine': 'gamer', 'online': True, 'state': 'warn', 'problems': ['a'], 'tailscale': dict(ts, relay=None)},
+            {'machine': 'laptop', 'online': False, 'state': 'asleep', 'problems': [], 'seen_at': now - 5 * 3600,
+             'tailscale': dict(ts, online=False, last_seen=now - 5 * 3600)},
+            {'machine': 'pi', 'online': False, 'state': 'offline', 'problems': [], 'tailscale': None},
+        ]
+        js = ("const [words, input, now] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(JSON.parse(input).map((m) => w.detail(m, Number(now)))));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(view), str(now)],
+                                      capture_output=True, text=True, check=True).stdout
+        details = json.loads(out)
+        self.assertIn('2 problems', details)
+        self.assertIn('asleep · 5 h', details)
+        for d in details:
+            self.assertLessEqual(len(d), 16, d)
+
+
 if __name__ == '__main__':
     unittest.main()

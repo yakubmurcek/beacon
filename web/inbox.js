@@ -24,7 +24,6 @@ const split = (title) => {  // the title's own emoji becomes the card's icon
   const m = title.match(EMOJI);
   return m ? [m[0].trim(), title.slice(m[0].length)] : ['', title];
 };
-const tr = (s) => (window.hubT ? window.hubT(s) : s);
 
 async function load() {
   try {
@@ -51,8 +50,8 @@ function tiles(d) {
   const today = d.days[d.days.length - 1] || { pushes: 0, notices: 0 };
   const held = d.notices.filter((x) => x.state === 'held').length;
   const tile = (icon, k, v, s, cls) => h('div', { class: `tile ${cls || ''}` },
-    h('div', { class: 'k' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, icon), tr(k)),
-    h('div', { class: 'v' }, v), h('div', { class: 's' }, tr(s)));
+    h('div', { class: 'k' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, icon), k),
+    h('div', { class: 'v' }, v), h('div', { class: 's' }, s));
   return h('section', { class: 'tiles' },
     tile('✉️', 'Unread', d.unread, 'notices you have not opened', d.unread ? 'hot' : ''),
     tile('📱', 'Quiet pushes today', `${today.pushes - today.urgent}/${d.rules.day_cap}`,
@@ -103,7 +102,7 @@ async function turnOn() {
 async function test() {
   const r = await fetch('/api/notify/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"urgent": true}' });
   const out = await r.json().catch(() => ({}));
-  ping.note = r.ok ? tr('Test sent: it shows on this phone in a few seconds.') : out.error || `The hub answered ${r.status}`;
+  ping.note = r.ok ? 'Test sent: it shows on this phone in a few seconds.' : out.error || `The hub answered ${r.status}`;
   render();
 }
 
@@ -111,19 +110,19 @@ function pingPanel() {
   const s = ping.state;
   if (s === 'unknown' || s === 'unsupported' || s === 'nohttps') return null;
   const box = (icon, text, ...more) => h('section', { class: `panel ping ${s}` },
-    h('div', { class: 'pi', 'aria-hidden': 'true' }, icon), h('div', { class: 'pt' }, h('b', null, tr(text)), ...more,
+    h('div', { class: 'pi', 'aria-hidden': 'true' }, icon), h('div', { class: 'pt' }, h('b', null, text), ...more,
       ping.note ? h('p', { class: 'muted note' }, ping.note) : null));
-  if (s === 'on') return box('✅', 'Pings are on for this phone', ' ', h('button', { type: 'button', class: 'linkish', onclick: test }, tr('Send a test')));
+  if (s === 'on') return box('✅', 'Pings are on for this phone', ' ', h('button', { type: 'button', class: 'linkish', onclick: test }, 'Send a test'));
   if (s === 'http') return box('🔒', 'Phone pings need Beacon’s secure address',
-    h('p', { class: 'muted' }, tr('Open it there, add it to the Home Screen, and turn pings on from that app.')),
-    h('a', { class: 'btn', href: `${ping.https}/inbox` }, tr('Open the secure Beacon'), ' →'));
+    h('p', { class: 'muted' }, 'Open it there, add it to the Home Screen, and turn pings on from that app.'),
+    h('a', { class: 'btn', href: `${ping.https}/inbox` }, 'Open the secure Beacon', ' →'));
   if (s === 'install') return box('📲', 'Add Beacon to the Home Screen first',
-    h('p', { class: 'muted' }, tr('Share → Add to Home Screen, open Beacon from there, then come back to Inbox.')));
+    h('p', { class: 'muted' }, 'Share → Add to Home Screen, open Beacon from there, then come back to Inbox.'));
   if (s === 'denied') return box('🔕', 'Notifications are blocked for Beacon',
-    h('p', { class: 'muted' }, tr('Settings → Notifications → Beacon → Allow, then reload.')));
+    h('p', { class: 'muted' }, 'Settings → Notifications → Beacon → Allow, then reload.'));
   return box('🔔', 'Get pings on this phone',
-    h('p', { class: 'muted' }, tr('Urgent ones always at once, the rest as a quiet digest.')),
-    h('button', { type: 'button', class: 'primary', onclick: turnOn }, tr('Turn on')));
+    h('p', { class: 'muted' }, 'Urgent ones always at once, the rest as a quiet digest.'),
+    h('button', { type: 'button', class: 'primary', onclick: turnOn }, 'Turn on'));
 }
 
 function week(d) {
@@ -136,8 +135,8 @@ function week(d) {
         x.pushes ? h('b', null, `📱 ${x.pushes}`) : null)),
     h('div', { class: 'dn' }, dayName(x.day))));
   return h('section', { class: 'panel week' },
-    h('div', { class: 'row' }, h('h2', null, tr('This week')),
-      h('span', { class: 'muted' }, tr('Notices that came in, and the pushes that reached the phone'))),
+    h('div', { class: 'row' }, h('h2', null, 'This week'),
+      h('span', { class: 'muted' }, 'Notices that came in, and the pushes that reached the phone')),
     h('div', { class: 'days' }, bars),
     h('ul', { class: 'rules' }, [
       ['🔴', 'Urgent: always at once, no daily limit'],
@@ -145,7 +144,7 @@ function week(d) {
       ['🌙', `Normal ones never at night, ${d.rules.wake[1]}:00 to ${d.rules.wake[0]}:00`],
       ['🟢', 'Fixed by itself: never pings'],
       ['📵', `At most ${d.rules.day_cap} quiet pushes a day`],
-    ].map(([i, t]) => h('li', null, h('span', { 'aria-hidden': 'true' }, i), h('span', null, tr(t))))));
+    ].map(([i, t]) => h('li', null, h('span', { 'aria-hidden': 'true' }, i), h('span', null, t)))));
 }
 
 function card(x) {
@@ -165,11 +164,11 @@ function card(x) {
       h('div', { class: 'title' }, text, x.repeats ? h('span', { class: 'rep' }, `×${x.repeats + 1}`) : null),
       x.body ? h('div', { class: `body${open ? ' open' : ''}` }, x.body) : null,
       h('div', { class: 'meta' },
-        x.level === 'urgent' ? h('span', { class: 'chip lv urgent' }, h('span', { 'aria-hidden': 'true' }, lvIcon), tr(lvName)) : null,
-        h('span', { class: `chip st ${x.state}` }, h('span', { 'aria-hidden': 'true' }, sIcon), tr(sName)),
+        x.level === 'urgent' ? h('span', { class: 'chip lv urgent' }, h('span', { 'aria-hidden': 'true' }, lvIcon), lvName) : null,
+        h('span', { class: `chip st ${x.state}` }, h('span', { 'aria-hidden': 'true' }, sIcon), sName),
         x.source ? h('span', { class: 'chip' }, x.source) : null,
         h('span', { class: 'when muted', title: dateTime(x.created_at) }, ago(x.created_at)),
-        x.link ? h('span', { class: 'go' }, tr('Open it'), ' →') : null)));
+        x.link ? h('span', { class: 'go' }, 'Open it', ' →') : null)));
 }
 
 function render() {
@@ -180,15 +179,15 @@ function render() {
   const rows = d.notices.filter(FILTERS.find(([k]) => k === st.filter)[2]);
   const chips = h('div', { class: 'filters' },
     FILTERS.map(([k, label]) => h('button', { class: `chip${st.filter === k ? ' on' : ''}`, type: 'button',
-      onclick: () => { st.filter = k; render(); } }, tr(label), h('b', null, counts[k]))),
+      onclick: () => { st.filter = k; render(); } }, label, h('b', null, counts[k]))),
     d.unread ? h('button', { class: 'linkish', type: 'button', onclick: async () => {
       await markRead({ all: true }).catch((e) => { $('error').textContent = e.message; $('error').hidden = false; });
       painted = ''; void load();
-    } }, '✓ ', tr('Mark all read')) : null);
+    } }, '✓ ', 'Mark all read') : null);
   const list = rows.length ? h('section', { class: 'list' }, rows.map(card))
-    : h('p', { class: 'empty muted' }, st.filter === 'unread' ? tr('All read.') : tr('Nothing here.'));
+    : h('p', { class: 'empty muted' }, st.filter === 'unread' ? 'All read.' : 'Nothing here.');
   const last = d.pushes.find((p) => p.ok);
-  const lastLine = last ? h('p', { class: 'last muted' }, '📱 ', tr('Last push'), ` ${clock(last.at)}: ${last.title}`) : null;
+  const lastLine = last ? h('p', { class: 'last muted' }, '📱 ', 'Last push', ` ${clock(last.at)}: ${last.title}`) : null;
   view.replaceChildren(...[pingPanel()].filter(Boolean), tiles(d), week(d), h('section', { class: 'panel' }, chips, lastLine, list));
 }
 

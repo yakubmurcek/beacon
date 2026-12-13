@@ -449,8 +449,8 @@ input.cmdk-input::-webkit-search-cancel-button { display: none; }
   font-size: var(--fs-xs); color: var(--faint); }
 .cmdk-foot span { display: inline-flex; align-items: center; gap: 4px; }
 @media (max-width: 900px) {
-  /* the phone: a round icon on the logo's line, left of the night-theme and language buttons; the box is a full sheet */
-  .top .top-row > .cmdk-btn { position: absolute; top: 10px; right: calc(var(--gutter) + 88px); }
+  /* the phone: a round icon on the logo's line, left of the night-theme button; the box is a full sheet */
+  .top .top-row > .cmdk-btn { position: absolute; top: 10px; right: calc(var(--gutter) + 44px); }
   dialog.cmdk { padding: 0; }
   .cmdk-box { width: 100%; max-height: none; height: 100%; border: 0; border-radius: 0; animation: rise-in var(--t-fast) var(--ease); }
   .cmdk-bar { padding-top: env(safe-area-inset-top); }
