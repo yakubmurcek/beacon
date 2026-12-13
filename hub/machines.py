@@ -554,7 +554,7 @@ class Machines:
         """GET /api/machines: the view as the page reads it (public()), plus every workflow drawn from the
         owner's registry with each step's live state (hub/flows.py)."""
         out = public(self.view())
-        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(out['now']))
+        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view())
 
     def pages(self, now):
         """Where each hub page's app runs now (hub/routes.py), for the machines page and the cards."""
