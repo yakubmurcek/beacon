@@ -448,6 +448,7 @@ class Machines:
         self.routes = Routes(store)
         self.flows = Flows()
         self._blind_since = {}  # machine -> first time Claude was seen working there with no usage read
+        self._calls_read = set()  # machines with Claude calls read in the last UNREAD_SEC: the only fix for claude-logs
         # The alarm path watching itself, read by the home server's hub-watch through /api/live: a hub that
         # can't send (no token, as on 2026-11-06..08 when ~1,181 alarms were lost) must not be silent.
         self.health = {'alarms': self.alarms, 'tick_at': None, 'sent_at': None, 'send_failing_since': None}
@@ -590,9 +591,11 @@ class Machines:
         only show as wrong numbers."""
         try:
             with self.store.connect() as con:
-                live = con.execute('SELECT machine, sessions FROM live WHERE seen_at > ?', (now - WRITING_SEC,)).fetchall()
+                live = con.execute('SELECT machine, sessions FROM live WHERE seen_at > ?',
+                                   (now - WRITING_SEC,)).fetchall()
                 read = {r['machine'] for r in con.execute(
-                    'SELECT DISTINCT machine FROM events WHERE agent = ? AND ts > ?', (CLAUDE, now - UNREAD_SEC))}
+                    "SELECT DISTINCT machine FROM events WHERE agent = ? AND kind = 'call' AND ts > ?",
+                    (CLAUDE, now - UNREAD_SEC))}
         except Exception as e:  # a bad report never breaks the view
             log.warning('claude logs: %s: %s', type(e).__name__, e)
             return {}
@@ -602,13 +605,15 @@ class Machines:
                 sessions = json.loads(r['sessions'])
             except ValueError:
                 continue
-            if any(isinstance(x, dict) and x.get('agent') == CLAUDE and not str(x.get('id', '')).startswith('pid-')
+            if any(isinstance(x, dict) and x.get('agent') == CLAUDE and ':pid-' not in str(x.get('id', ''))
                    and isinstance(x.get('last'), (int, float)) and now - x['last'] <= WRITING_SEC for x in sessions):
                 working.add(r['machine'])
+        self._calls_read = read
         blind = working - read
         self._blind_since = {k: self._blind_since.get(k, now) for k in blind}
-        return {k: {'key': f'drift:{k}:claude-logs', 'since': since, 'name': 'the usage collector',
-                    'text': "Claude is working but Beacon read no usage from its logs for 1 h (did Claude's log format change?)"}
+        return {k: {'key': f'drift:{k}:claude-logs', 'since': since, 'name': "Beacon's Claude log reader",
+                    'text': 'Claude is working but Beacon read no model calls from its logs for 1 h '
+                            "(Claude's log format changed, or every call fails on a limit)"}
                 for k, since in self._blind_since.items() if now - since >= BLIND_GRACE_SEC}
 
     def _lag(self, machines, now):
@@ -762,6 +767,8 @@ class Machines:
         for k, r in gone.items():
             if k.endswith(':disk') and not has_room(stats.get(k.split(':')[1]), r['text'] or ''):
                 continue  # just under the line, or no numbers this pass: still told, not fixed
+            if k.endswith(':claude-logs') and k.split(':')[1] not in self._calls_read:
+                continue  # Claude only went quiet (a break, a hub restart): fixed once its calls are read again
             fixed = is_fixed(k, r, listed, online)
             if fixed is None:  # no longer listed and no longer shown as gone: let it go quietly
                 self._delete(k)
