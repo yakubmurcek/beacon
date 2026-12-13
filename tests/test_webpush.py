@@ -1,13 +1,15 @@
 """Web Push (hub/webpush.py): what it sends decrypts on the phone's side, and the VAPID header verifies."""
 import base64
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_tasks import ROOT
+from test_tasks import ROOT, LiveHub
 
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 import webpush
@@ -82,12 +84,57 @@ class WebPushTest(unittest.TestCase):
         self.assertEqual(base64.urlsafe_b64decode(self.public + '=')[0], 4)  # an uncompressed P-256 point
 
 
-if __name__ == '__main__':
-    unittest.main()
+    # The boxes' backup route (task 2462): the hub hands out its subscriptions, a box pushes from its copy.
+    def test_a_box_pushes_from_its_cached_copy_without_the_hub(self):
+        self.wp.subscribe(self.sub, 'iPhone')
+        path = os.path.join(self.tmp.name, 'subs.json')
+        with open(path, 'w') as f:
+            json.dump({'subject': 'mailto:me@example.com', 'subscriptions': self.wp.subscriptions()}, f)
+        got = []
 
+        def deliver(sub, data, urgency, key, subject):
+            got.append((sub, urgency, subject, decrypt(webpush.encrypt(data, sub['p256dh'], sub['auth']),
+                                                       self.phone, self.auth)))
+            return 201, None
+        out = io.StringIO()
+        with mock.patch.object(webpush, 'deliver', deliver):
+            ok = webpush.send_cached(path, {'kind': 'urgent', 'title': '🔴 hub down', 'body': 'look'}, self.private, out)
+        self.assertTrue(ok)
+        sub, urgency, subject, plain = got[0]
+        self.assertEqual((sub['endpoint'], urgency, subject), (self.sub['endpoint'], 'high', 'mailto:me@example.com'))
+        self.assertEqual(json.loads(plain)['title'], '🔴 hub down')
+        self.assertIn('201 push.example iPhone', out.getvalue())
+        with mock.patch.object(webpush, 'deliver', lambda *a: (410, '410 gone')):
+            self.assertFalse(webpush.send_cached(path, {'title': 't'}, self.private, io.StringIO()))
+
+    def test_send_needs_the_key(self):
+        with mock.patch.dict(os.environ, {'VAPID_PRIVATE_KEY': ''}), mock.patch('sys.stderr', io.StringIO()):
+            self.assertEqual(webpush.main(['send', '--subs', '/nonexistent', '--title', 't']), 2)
 
 class ContactTest(unittest.TestCase):
     def test_a_short_tailnet_name_gives_way_to_the_owners_mail(self):
         self.assertEqual(webpush.contact('https://hub', ['me@example.com']), 'mailto:me@example.com')
         self.assertEqual(webpush.contact('https://hub.example.com', ['me@example.com']), 'https://hub.example.com')
         self.assertEqual(webpush.contact('http://hub', []), 'https://example.com')
+
+
+class SubscriptionsRouteTest(LiveHub, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.server.Handler.webpush = WebPush(self.server.Handler.store, webpush.new_keys()[0], 'mailto:me@example.com')
+        self.addCleanup(lambda: setattr(self.server.Handler, 'webpush', None))
+        self.server.Handler.webpush.subscribe({'endpoint': 'https://push.example/p/1',
+                                               'keys': {'p256dh': 'pk', 'auth': 'au'}}, 'iPhone')
+
+    def test_only_the_token_or_his_login_reads_them(self):
+        self.assertEqual(self.call('/api/notify/subscriptions')[0], 401)
+        self.assertEqual(self.call('/api/notify/subscriptions', headers={'X-Forwarded-For': self.SERVER_IP})[0], 401)
+        status, got = self.call('/api/notify/subscriptions', headers={'Authorization': 'Bearer tok'})
+        self.assertEqual(status, 200)
+        self.assertEqual(got['subject'], 'mailto:me@example.com')
+        self.assertEqual(got['subscriptions'], [{'endpoint': 'https://push.example/p/1',
+                                                 'keys': {'p256dh': 'pk', 'auth': 'au'}, 'device': 'iPhone'}])
+
+
+if __name__ == '__main__':
+    unittest.main()

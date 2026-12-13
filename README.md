@@ -1102,6 +1102,7 @@ Every notice lands in the inbox page (read/unread, filters, the week's notices v
 | `GET /api/notify` | the inbox: notices, unread, pushes, 7-day log, the rules, the channel |
 | `POST /api/notify/read` | `{ids}` or `{all: true}` |
 | `GET /api/notify/vapid`, `POST /api/notify/subscribe`, `POST /api/notify/test` | Web Push: the key, a phone subscribing (owner only), a test push |
+| `GET /api/notify/subscriptions` | every phone's subscription and the VAPID contact, task token or his login: the boxes cache it and push straight from `hub/webpush.py send` while the hub is down (task 2462) |
 
 Senders: the `telegram-alarm` command on every box posts here (Telegram only when the hub does not answer), the hub's
 machine alarms call it in process, and a tapped Outreach move's task closing posts one normal notice that opens the
