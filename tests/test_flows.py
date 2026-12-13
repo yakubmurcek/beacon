@@ -121,12 +121,13 @@ class Flows(unittest.TestCase):
         s = self.by_id(flows.build(doc, machines(), {'laptop': 'mac'})[0])
         self.assertEqual(s['agent']['state'], 'missing')
 
-    def test_a_moved_job_is_not_fine(self):
+    def test_a_moved_job_is_said_not_drawn_fine(self):
         ms = machines()
         ms[0]['jobs'][0] = {'name': 'sync', 'status': 'moved', 'moved_to': 'other'}
         s = self.by_id(flows.build(tomllib.loads(REGISTRY), ms, {'laptop': 'mac'})[0])
-        self.assertEqual(s['sync']['state'], 'missing')
+        self.assertEqual(s['sync']['state'], 'moved')
         self.assertEqual(s['sync']['why'], 'moved to other')
+        self.assertEqual(flows.build(tomllib.loads(REGISTRY), ms, {'laptop': 'mac'})[0]['state'], 'ok')  # never an alarm
 
     def test_dates_and_numbers_become_text(self):
         import json

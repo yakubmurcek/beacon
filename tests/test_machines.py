@@ -658,3 +658,17 @@ class Api(Box):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+    def test_flows_ride_along_joined_with_the_jobs(self):
+        """/api/machines carries every pipeline from the registry file, each step with the job state shown here."""
+        with tempfile.NamedTemporaryFile('w', suffix='.toml', delete=False) as f:
+            f.write('[[workflow]]\nname = "copy"\nmachine = "devbox"\ncheck = { type = "systemd", unit = "job-1.service" }\n'
+                    '[[pipeline]]\nname = "p"\ntitle = "P"\nwhy = "w"\n'
+                    '[[pipeline.step]]\nid = "a"\nlabel = "A"\nkind = "job"\nworkflow = "copy"\n')
+        self.addCleanup(os.unlink, f.name)
+        self.m.flows = machines.Flows(f.name)
+        api = self.view()
+        json.dumps(api)
+        step = api['flows']['pipelines'][0]['steps'][0]
+        self.assertEqual((step['machine'], step['job'], step['state']), ('devbox', 'job-1', 'ok'))

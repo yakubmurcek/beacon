@@ -14,6 +14,7 @@ Registry shape read here:
 A step's live state comes from the job named `unit` (or the workflow's systemd unit / launchd label) on its
 machine (registry machine names map to Beacon's through settings `workflows.machines`):
   ok | running   the job is fine            bad      failed, overdue or gone
+  moved          runs on another box now (the registry names the old one; shown, never colours the pipeline)
   asleep         its machine is off         missing  Beacon sees no such job there (the registry is wrong, or
   unwatched      nothing reports it (his own step, an outside service): drawn as such, never as fine
 """
@@ -109,8 +110,10 @@ def step_state(step: Obj, wf: Obj, boxes: dict[str, Obj], alias: dict[str, str])
     if job is None:
         return dict(out, state='asleep' if asleep else 'missing')
     status = job.get('status')
-    # 'moved': the job runs on another box now, so this step's machine in the registry is out of date
-    state = 'bad' if status in BAD else 'running' if status == 'running' else 'ok' if status == 'ok' else 'missing'
+    # 'moved': the job runs on another box now. Never an alarm (machines.py), but the registry names the old box,
+    # so the step says so instead of drawing the old box's last state as fine
+    state = ('bad' if status in BAD else 'running' if status == 'running' else 'ok' if status == 'ok'
+             else 'moved' if status == 'moved' else 'missing')
     if state != 'bad' and asleep:
         state = 'asleep'
     why = f"moved to {job.get('moved_to')}" if status == 'moved' else text(job.get('why'))
