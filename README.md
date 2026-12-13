@@ -671,7 +671,8 @@ Loose ends, every run, quietly (a task note, no Telegram):
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
   without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. Merged with
-  `--match-head-commit`, the repo's `rollback` comment first. Weekdays in `hours` only, at most `per_day`; a later
+  `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
+  weekends), at most `per_day`; a later
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
