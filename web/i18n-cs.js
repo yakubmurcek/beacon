@@ -477,7 +477,7 @@ window.HUB_CS = {
     '{n} asks you': '{n} se tě ptá', '{n} ask you': '{n} se tě ptají',
     '{n} finished its turn': '{n} dokončilo tah', '{n} queued, no agent yet': '{n} ve frontě, zatím bez agenta', '{n} no agent running': '{n} bez běžícího agenta',
     '{n} untouched for {n2}+ days': '{n} bez úprav víc než {n2} dní',
-    '{n} from agents, gone after {n2} days unless picked': '{n} od agentů, po {n2} dnech zmizí, pokud si žádný nevybereš',
+    '{n} from agents, expire in {n2} days': '{n} od agentů, za {n2} dní zmizí',
     'Queued {a}, not picked up: the agent last started a task {b} (paused, busy or at its limit)':
       'Ve frontě {a}, agent to nevzal: naposledy začal úkol {b} (stojí, má plno nebo je na limitu)',
     'Queued {a}, not picked up: the agent has not started a task yet (paused, busy or at its limit)':

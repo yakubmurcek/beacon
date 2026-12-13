@@ -352,7 +352,7 @@ function footJumps() {
   const working = state.live.filter((s) => s.state === 'working').length;
   return h('nav', { class: 'jump' },
     jump('#/backlog', 'All by project', `${state.tasks.filter((t) => !isAside(t)).length} open`),
-    ideas > 0 && jump('#/backlog', 'Ideas', `${ideas} from agents, gone after 14 days unless picked`),
+    ideas > 0 && jump('#/backlog', 'Ideas', `${ideas} from agents, expire in 14 days`),
     stale > 0 && jump('#/triage', 'Clean up', `${stale} untouched for ${STALE_DAYS}+ days`),
     working > 0 && jump('/usage', 'Agent sessions', `${working} ${working === 1 ? 'session' : 'sessions'} working now`));
 }
