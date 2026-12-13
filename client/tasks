@@ -2101,7 +2101,7 @@ def later_promise(reply, woken=False):
     session has background work or a session cron that brings it back, so "once it finishes" can be true."""
     text = QUOTED.sub(' ', reply or '')
     for sent in re.split(r'(?<=[.!?])\s+|\n+', text):
-        flat = ''.join(c for c in unicodedata.normalize('NFKD', sent) if not unicodedata.combining(c)).replace('’', "'")
+        flat = ''.join(c for c in unicodedata.normalize('NFKD', sent) if not unicodedata.combining(c)).replace('\u2019', "'")
         flat = re.sub(r'^[\W_]+', '', plain(flat))  # emoji, bullets and bold off, so "Tell me and…" starts the line
         when = LATER_WHEN.search(flat) or (not woken and LATER_DONE.search(flat))
         if LATER_SELF.search(flat) and when and not LATER_HIS.search(flat) and not LATER_NOT.search(flat):

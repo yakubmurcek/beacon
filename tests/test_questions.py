@@ -1157,7 +1157,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         cli = self.cli
         for text in ("🔍 **Tomorrow morning** I'll check the run log.", "⏰ I'll check tomorrow at 8:40: photo counts.",
                      'Zítra ráno to zkontroluju.', "In a week I'll check real chats.",
-                     "I'll confirm here once it finishes.", 'I’ll check tomorrow morning.',
+                     "I'll confirm here once it finishes.", 'I\u2019ll check tomorrow morning.',
                      "I'll send a summary tomorrow.", "After tonight's run I'll show you the numbers.",
                      'I will look at it later.'):
             self.assertTrue(cli.later_promise(text), text)
