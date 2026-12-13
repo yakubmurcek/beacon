@@ -281,7 +281,7 @@ const byUrgency = (a, b) => (a.priority || 5) - (b.priority || 5) || (a.due || '
 const isParked = (t) => t.tags.includes('parked');
 // An agent's own follow-up is an idea, not a task (2026-12-13): out of every live list, in Ideas until he picks it
 // (adds claude) or it expires after 14 days into dropped + expired-idea, never deleted.
-const isIdea = (t) => t.tags.includes('auto') && !t.tags.includes('claude');
+const isIdea = (t) => t.tags.includes('auto') && !t.tags.includes('claude') && t.status !== 'doing';
 const isAside = (t) => isParked(t) || isIdea(t);
 const isStale = (t) => !isAside(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
 const NEXT_CAP = 4, MINE_CAP = 8;
@@ -429,7 +429,7 @@ function viewBacklog(project) {
   for (const t of state.tasks) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
   const count = (ts, w) => ts.filter((t) => whose(t) === w).length;
   const projects = [...by].map(([p, ts]) => ({ p, ts, live: ts.filter((t) => !isAside(t)).sort(cmp), mine: count(ts, 'mine') }))
-    .filter((x) => x.live.length || x.p === project);
+    .filter((x) => x.live.length || x.ts.some(isIdea) || x.p === project);
   // Blocks follow the sort (a project's best row decides its place); "Yours first" puts the most of his first.
   const blocks = [...projects].sort((a, b) => sortKey === 'whose' ? b.mine - a.mine || b.live.length - a.live.length
     : Number(!a.live.length) - Number(!b.live.length) || (a.live.length && b.live.length ? cmp(a.live[0], b.live[0]) : 0));
@@ -441,7 +441,7 @@ function viewBacklog(project) {
   const bar = h('div', { class: 'backlog-bar' }, chips, sortSwitch());
 
   if (!project) {
-    return [bar, blocks.map(({ p, live, mine }) => {
+    return [bar, blocks.filter((x) => x.live.length).map(({ p, live, mine }) => {
       const ts = live;
       const agents = count(live, 'agents');
       return h('section', { class: 'group proj-block' },
@@ -450,7 +450,7 @@ function viewBacklog(project) {
             h('span', {}, `${live.length} open`)), h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→')),
         h('ul', { class: 'tasks' }, ts.slice(0, PER_PROJECT).map((t) => row(t, { noProject: true }))),
         ts.length > PER_PROJECT && h('a', { class: 'more-link', href: `#/backlog/${encodeURIComponent(p)}` }, `${ts.length - PER_PROJECT} more →`));
-    })];
+    }), section('Ideas', state.tasks.filter(isIdea).sort(cmp), { limit: 0, step: 20 })];
   }
 
   const all = (by.get(project) || []);

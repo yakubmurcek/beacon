@@ -162,6 +162,13 @@ def settle(decisions, tasks):
     return decisions
 
 
+def judgeable(ts):
+    """The todo tasks the model judges, oldest first. An idea (auto, not picked with claude) is not a task: it
+    expires on its own after 14 days (`tasks expire-ideas`), so it never costs a model call (2026-12-13)."""
+    return sorted([t for t in ts if t['status'] == 'todo' and not ('auto' in t['tags'] and 'claude' not in t['tags'])],
+                  key=lambda t: t['created_at'])
+
+
 def sweep(projects, days, size=BATCH, effort='medium', cap=None):
     tasks = get('/api/tasks?status=all&limit=2000')
     now = time.time()
@@ -173,7 +180,7 @@ def sweep(projects, days, size=BATCH, effort='medium', cap=None):
         if projects and project not in projects:
             continue
         # a doing task is a live session's: never judged. Parked ones are (hidden is not done).
-        open_ = sorted([t for t in ts if t['status'] == 'todo'], key=lambda t: t['created_at'])
+        open_ = judgeable(ts)
         if not open_:
             continue
         repo = repo_for(project)

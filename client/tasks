@@ -2049,7 +2049,7 @@ def hooks_off():
 # went out with no task behind it, against "every later step is a task filed before the reply".
 OFFER = re.compile(r'(^|[\s*_>"„(])(m[aá]m\b|chce[sš],? abych|nem[aá]m\b|shall i\b|should i\b|want me to\b|'
                    r'do you want me\b|let me know if you want me)', re.I)
-TASK_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|note|doing|set|ask|done|handoff|answer|withdraw)\b')
+TASK_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|idea|note|doing|set|ask|done|handoff|answer|withdraw)\b')
 
 
 # A first-person promise anywhere in the reply ("once it's online, I'll point the logger at it", "až to bude, pustím
@@ -3313,7 +3313,8 @@ def cmd_idea(a):
 
 
 def is_idea(t):
-    return IDEA in t['tags'] and 'claude' not in t['tags']
+    """An idea nobody picked: his claude tag makes it work, and a session that took it (doing) works it."""
+    return IDEA in t['tags'] and 'claude' not in t['tags'] and t.get('status') != 'doing'
 
 
 def cmd_expire_ideas(a):
@@ -3323,13 +3324,14 @@ def cmd_expire_ideas(a):
     cutoff = time.time() - a.days * 86400
     since = datetime.datetime.fromisoformat(IDEA_CUTOVER).timestamp()
     tasks = call('/api/tasks?' + urllib.parse.urlencode({'status': 'open', 'limit': 2000}), auth=False)['tasks']
-    old = [t for t in tasks if is_idea(t) and since <= t['created_at'] < cutoff]
+    old = [t for t in tasks if is_idea(t) and t['status'] == 'todo' and 'expired-idea' not in t['tags']
+           and since <= t['created_at'] < cutoff]
     for t in old:
         if a.dry_run:
             print('would expire', line(t))
             continue
         call(f"/api/tasks/{t['id']}/comments", {'text': f'💤 Idea expired after {a.days:g} days unpicked. '
-                                                        '`tasks todo ID` and the claude tag bring it back.',
+                                                        'To bring it back for good: status todo plus the claude tag.',
                                                 'author': author()})
         call(f"/api/tasks/{t['id']}", {'status': 'dropped', 'tags': [*t['tags'], 'expired-idea']})
         print('expired', line(t))

@@ -189,7 +189,7 @@
    [
     "/api/tasks/9/comments",
     {
-     "text": "💤 Idea expired after 14 days unpicked. `tasks todo ID` and the claude tag bring it back.",
+     "text": "💤 Idea expired after 14 days unpicked. To bring it back for good: status todo plus the claude tag.",
      "author": "Claude Code abc12345"
     },
     true

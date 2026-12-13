@@ -43,7 +43,10 @@ IDEA = {**TASK, 'id': 9, 'tags': ['auto'], 'created_at': 1_798_000_000.0}
 IDEA_FRESH = {**TASK, 'id': 10, 'tags': ['auto'], 'created_at': NOW - 86400}
 IDEA_PICKED = {**TASK, 'id': 11, 'tags': ['auto', 'claude'], 'created_at': 1_790_000_000.0}
 IDEA_OLD_PILE = {**TASK, 'id': 12, 'tags': ['auto'], 'created_at': 1_790_000_000.0}
-OPEN_IDEAS = {'/api/tasks?status=open&limit=2000': {'tasks': [TASK, IDEA, IDEA_FRESH, IDEA_PICKED, IDEA_OLD_PILE]}}
+IDEA_REVIVED = {**IDEA, 'id': 13, 'tags': ['auto', 'expired-idea']}  # brought back once: never expired again
+IDEA_TAKEN = {**IDEA, 'id': 14, 'status': 'doing'}  # a session works it
+OPEN_IDEAS = {'/api/tasks?status=open&limit=2000': {'tasks': [TASK, IDEA, IDEA_FRESH, IDEA_PICKED, IDEA_OLD_PILE,
+                                                             IDEA_REVIVED, IDEA_TAKEN]}}
 
 
 class FakeHub:
