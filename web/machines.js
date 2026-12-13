@@ -735,7 +735,7 @@ function limitsPanel(list) {
 function jobsView(list) {
   const pairs = list.flatMap((m) => (m.jobs || []).map((j) => ({ j, m: m.machine })));
   if (!pairs.length) {  // the rules still show: an idle page is exactly when "is it even running?" comes up
-    return [limitsPanel(data && data.limits), h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
+    return [limitsPanel(data?.limits), h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
       'A box lists its jobs a minute after its collector first reports. ', h('a', { href: '#/' }, 'See the boxes →')))];
   }
   const own = merge(pairs.filter((p) => p.j.own));
@@ -745,7 +745,7 @@ function jobsView(list) {
     ['quiet', merge(pairs.filter((p) => !p.j.own)).length, 'built into the system']]
     .map(([st, nr, label]) => h('div', { class: `nm-tile st-${st}` }, h('span', { class: 'dot' }), h('strong', {}, String(nr)), h('span', {}, label)));
   const groups = jobGroups(pairs, 'all', true);
-  return [limitsPanel(data && data.limits), h('section', { class: 'panel jobs' },
+  return [limitsPanel(data?.limits), h('section', { class: 'panel jobs' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Jobs that run by themselves'),
       h('span', { class: 'sum' }, h('strong', {}, String(own.length)), ` of yours on ${new Set(pairs.filter((p) => p.j.own).map((p) => p.m)).size} machines`)),
     h('div', { class: 'nm-tiles' }, tiles),

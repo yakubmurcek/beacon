@@ -125,7 +125,7 @@ def merge_gate(hour):
     # its own box, which the hub can't read, so "inside merge hours" never claims a merge will happen.
     state, now = now_words(merge_open(lo, hi, hour), 'Inside merge hours', 'Outside merge hours', hi, lo)
     return {'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
-            'rule': f'Only {hhmm(lo)}–{hhmm(hi)}, every day · at most {cap} a day · '
+            'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
                     'one reverted merge stops it for good',
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}
 
@@ -141,12 +141,12 @@ def agent_runs(hour):
     state, now = now_words(not agent_quiet(quiet, hour), 'Messages go out', 'Messages wait', quiet[0], quiet[1])
     days = ('Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays')
     return [{'id': 'agent-quiet', 'icon': '🌙', 'title': 'Task agent messages',
-             'rule': f'Its Telegram waits {hhmm(quiet[0])}–{hhmm(quiet[1])}; the agent may still work',
+             'rule': f'Its Telegram waits {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
              'state': state, 'now': now, 'source': 'client/task-agent'},
             {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
              'rule': f'At most {need(cap, "runs a day")} runs in 24 h · stops for the day past '
-                     f'${need(usd, "work a day"):g} of work at API prices · a run that could not start is tried again at most '
-                     f'{retries}× in 24 h · its machine may set its own caps',
+                     f'{need(usd, "work a day"):g} USD of work at API prices · a run that could not start is tried again at most '
+                     f'{retries} times in 24 h · its machine may set its own caps',
              'state': 'info', 'now': (f'Weekly scorecard: {days[int(week.group(1))]} from {hhmm(week.group(2))}'
                                       if week else ''), 'source': 'client/task-agent'}]
 
@@ -156,7 +156,7 @@ def phone_pings(hour):
     lo, hi = need(c.get('WAKE'), 'digest hours')
     state, now = now_words(notify_awake((lo, hi), hour), 'Digests go out', 'Digests wait', hi, lo)
     return {'id': 'phone', 'icon': '📱', 'title': 'Phone pings',
-            'rule': f'Quiet digests only {hhmm(lo)}–{hhmm(hi)}, at most {need(c.get("DAY_CAP"), "pushes a day")} '
+            'rule': f'Quiet digests only {hhmm(lo)} to {hhmm(hi)}, at most {need(c.get("DAY_CAP"), "pushes a day")} '
                     'a day · urgent any time',
             'state': state, 'now': now, 'source': 'hub/notify.py'}
 

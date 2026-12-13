@@ -32,7 +32,7 @@ class Limits(unittest.TestCase):
             rules = json.load(f)
         lo, hi = rules['hours']
         gate = by_id(at(lo))['merge-gate']
-        self.assertIn(f'Only {lo}:00–{hi}:00', gate['rule'])
+        self.assertIn(f'Only {lo}:00 to {hi}:00', gate['rule'])
         self.assertIn(f"at most {rules['per_day']} a day", gate['rule'])
         self.assertEqual(gate['state'], 'open')
         self.assertEqual(by_id(at(hi))['merge-gate']['state'], 'closed')
@@ -90,7 +90,7 @@ class NothingHides(unittest.TestCase):
     here until hub/limits.py shows it (add its function or constant to COVERS and a line to view())."""
 
     def test_every_hour_window_and_daily_cap_is_shown(self):
-        files = [os.path.join(ROOT, 'client', 'task-agent')] + sorted(glob.glob(os.path.join(ROOT, 'hub', '*.py')))
+        files = [os.path.join(ROOT, 'client', 'task-agent'), *sorted(glob.glob(os.path.join(ROOT, 'hub', '*.py')))]
         hidden = []
         for path in files:
             name = os.path.basename(path)
