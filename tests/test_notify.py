@@ -169,7 +169,7 @@ class NotifyTest(unittest.TestCase):
             n = server.Handler.notify
             n.inline = True
             self.assertIsInstance(server.Handler.webpush, webpush.WebPush)
-            n.post({'level': 'urgent', 'title': '🔴 atlas offline'}, now=at(20, 10))
+            n.post({'level': 'urgent', 'title': '🔴 the home server is offline'}, now=at(20, 10))
             n.flush(at(20, 10, 20))
             got = n.view(now=at(20, 11))
             self.assertEqual(got['notices'][0]['state'], 'held')  # waits in the inbox, tried again next pass
