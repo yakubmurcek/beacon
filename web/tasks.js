@@ -386,7 +386,7 @@ const WEEK_KEYS = [['users', 'new users'], ['paying', 'paying'], ['money', 'Kč 
 function weekResults() {
   const week = state.outcomes?.periods?.week;
   if (!week) return null;
-  const monday = Date.parse(week.from + 'T00:00:00') / 1000;
+  const monday = Date.parse(`${week.from}T00:00:00`) / 1000;
   const goals = state.done.filter((t) => isGoal(t) && (t.closed_at || 0) >= monday).length;
   const cards = new Map(week.cards.map((c) => [c.key, c]));
   return h('section', { class: 'group week-results' }, h('h2', {}, h('a', { href: '/team' }, 'This week →')),
