@@ -48,8 +48,8 @@ log) in its own Play, and can reject it: a reject goes back to the fixer once, t
 
 Guardrails on a repo's own run (task 1744, 2026-11-21): at most 2 fix attempts per bug (then straight to him
 with what was tried), a daily cost cap and his plan's quota, a circuit breaker (3 failed runs in a row stop it) and a
-kill switch (`stop` / `start` as his answer to any of its cards, or `task-agent stop|start`), the frozen "Hotovo když" every fix is judged
-against (none = a question for him, no fix), the project's regression suite right before the fix and after it, a
+kill switch (`stop` / `start` as his answer to any of its cards, or `task-agent stop|start`), the frozen
+"Hotovo když" every fix is judged against (none = a question for him, no fix), the project's regression suite right before the fix and after it, a
 Team Create lock before the checker, a scorecard with a weekly Czech summary (`task-agent scorecard`), and a report
 he leaves unanswered is recalled after 2 days and closed after 7.
 
@@ -1711,8 +1711,8 @@ def give_back(task, why, words='', conf=None, since=None, cz=None):
 
 def tell(task, text, hint='', icon='🤖', sender='', photos=(), limit=TELL_CHARS, quiet=False):
     """One message to his Beacon inbox (TELL, the `notify` command). It starts with the task (its number
-    once let the retired Hermes bot route a Telegram reply; his answers now come from Decisions). Proof photos go first, each captioned with
-    the task number (a repo run's: also what it shows), then the message. A repo run's message (or
+    once let the retired Hermes bot route a Telegram reply; his answers now come from Decisions).
+    Proof photos go first, each captioned with the task number (a repo run's: also what it shows), then the message. A repo run's message (or
     any in scoped mode) waits out the night (QUIET)."""
     if limit and len(text) > limit:  # he reads it on a phone; the full text is on the task
         text = short(text, limit)

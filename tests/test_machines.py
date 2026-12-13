@@ -479,7 +479,7 @@ class Collector(unittest.TestCase):
             for name in ('notify', 'telegram-alarm'):
                 with open(os.path.join(d, name), 'w') as f:
                     f.write('#!/bin/sh\n')
-                os.chmod(os.path.join(d, name), 0o755)
+                os.chmod(os.path.join(d, name), 0o700)
             path = os.environ.get('PATH', '')
             os.environ['PATH'] = d
             try:

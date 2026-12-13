@@ -148,6 +148,7 @@ class NotifyTest(unittest.TestCase):
 
     def test_a_failed_web_push_stays_in_the_inbox_and_never_goes_to_telegram(self):
         import subprocess
+
         import server
         import webpush
         from tasks import Tasks
