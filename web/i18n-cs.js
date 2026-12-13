@@ -101,7 +101,7 @@ window.HUB_CS = {
     'No details. Click Edit to add some.': 'Bez podrobností. Doplníš je přes Upravit.', 'No open task matches.': 'Žádný otevřený úkol neodpovídá.',
     'No open tasks.': 'Žádné otevřené úkoly.', 'No priority': 'Bez priority', 'No such task.': 'Takový úkol není.', 'Not urgent': 'Není urgentní',
     'Nothing on you': 'Nic na tobě', 'Nothing open here.': 'Tady nic otevřeného není.', 'On it': 'Dělá se na tom', 'Open PR': 'Otevřít PR',
-    'PR open: yours to review': 'PR čeká na tvou kontrolu', 'Parked': 'Odložené', 'Pile cleared': 'Hromádka vyřízená', 'Priority': 'Priorita',
+    'PR open: yours to review': 'PR čeká na tvou kontrolu', 'Parked': 'Odložené', 'Ideas': 'Nápady', 'Pile cleared': 'Hromádka vyřízená', 'Priority': 'Priorita',
     'Project': 'Projekt', 'Reopen': 'Znovu otevřít', 'Snooze a week': 'Odložit o týden', 'Snooze to tomorrow': 'Odložit na zítra',
     'Snoozed a week': 'Odloženo o týden', 'Snoozed to tomorrow': 'Odloženo na zítra', 'Sort tasks': 'Řadit úkoly', 'Start (doing)': 'Začít',
     'Status': 'Stav', 'Tags': 'Štítky', 'Take back from the agent': 'Vzít agentovi zpátky',
@@ -477,6 +477,7 @@ window.HUB_CS = {
     '{n} asks you': '{n} se tě ptá', '{n} ask you': '{n} se tě ptají',
     '{n} finished its turn': '{n} dokončilo tah', '{n} queued, no agent yet': '{n} ve frontě, zatím bez agenta', '{n} no agent running': '{n} bez běžícího agenta',
     '{n} untouched for {n2}+ days': '{n} bez úprav víc než {n2} dní',
+    '{n} from agents, gone after {n2} days unless picked': '{n} od agentů, po {n2} dnech zmizí, pokud si žádný nevybereš',
     'Queued {a}, not picked up: the agent last started a task {b} (paused, busy or at its limit)':
       'Ve frontě {a}, agent to nevzal: naposledy začal úkol {b} (stojí, má plno nebo je na limitu)',
     'Queued {a}, not picked up: the agent has not started a task yet (paused, busy or at its limit)':
