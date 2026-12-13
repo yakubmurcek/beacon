@@ -185,6 +185,39 @@ class NotifyTest(unittest.TestCase):
             for k, v in saved.items():
                 setattr(server.Handler, k, v)
 
+    def test_a_dead_channel_backs_off_and_is_named(self):
+        self.ok = False
+        with self.assertLogs('beacon.notify', 'WARNING') as logs:
+            self.n.post({'level': 'urgent', 'title': '🔴 login dead'}, now=at(20, 10))  # failure 1
+            self.n.flush(at(20, 10, 0) + 30)  # inside RETRY: no try
+            self.n.flush(at(20, 10, 1))  # failure 2, then wait 2 min
+            self.n.flush(at(20, 10, 2))
+            self.n.flush(at(20, 10, 3))  # failure 3, then wait 4 min
+            self.assertEqual(self.n.health(at(20, 10, 3)), 'phone pings fail: 3 tries in a row, nothing reached the phone for 1 h')
+            for minute in range(4, 60):
+                self.n.flush(at(20, 10, minute))
+        self.assertEqual(len(self.sent), 6)  # 10:00, :01, :03, :07, :15, :31: not one a minute
+        self.assertEqual(len(self.n.view(now=at(20, 11))['pushes']), 6)
+        self.assertEqual(sum('fail' in x for x in logs.output), 1)  # one warning when it went down
+        self.assertEqual(self.n.health(at(20, 11)), 'phone pings fail: 6 tries in a row, nothing reached the phone for 1 h')
+        self.n.flush(at(20, 11, 30))  # past RETRY_MAX: tried again even at its slowest
+        self.assertEqual(len(self.sent), 7)
+        self.ok = True
+        with self.assertLogs('beacon.notify', 'WARNING') as logs:
+            self.n.flush(at(20, 12, 1))
+        self.assertEqual(self.n.view(now=at(20, 13))['notices'][0]['state'], 'pushed')
+        self.assertIn('work again', logs.output[0])
+        self.assertIsNone(self.n.health(at(20, 13)))
+
+    def test_an_urgent_notice_stuck_in_the_inbox_is_named(self):
+        self.ok = False
+        self.n.post({'level': 'urgent', 'title': '🔴 login dead'}, now=at(20, 10))
+        self.assertIsNone(self.n.health(at(20, 10, 30)))  # one failure, half an hour: not yet
+        self.assertEqual(self.n.health(at(20, 12)),
+                         'urgent notices wait in the inbox (1): none reached the phone for 2 h')
+        self.n.off = lambda: 'no phone turned them on in the Beacon app'
+        self.assertEqual(self.n.health(at(20, 12)), 'phone pings are off: no phone turned them on in the Beacon app')
+
     def test_the_same_trouble_buzzes_once_a_day(self):
         self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on devbox'}, now=at(20, 9))
         again = self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on cloud, devbox'},

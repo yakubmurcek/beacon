@@ -177,7 +177,7 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
     state, now = now_words(not agent_quiet(quiet, hour), 'Messages go out', 'Messages wait', quiet[0], quiet[1])
     days = ('Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays')
     return [{'id': 'agent-quiet', 'icon': '🌙', 'title': 'Task agent messages',
-             'rule': f'Its Telegram waits {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
+             'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
              'state': state, 'now': now, 'source': 'client/task-agent'},
             {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
              'rule': f'At most {need(cap, "runs a day")} runs in 24 h · stops for the day past '

@@ -1358,8 +1358,11 @@ def start_notify(live, loops=True):
     def name():
         return 'webpush' if wp.ready() and wp.count() else 'none'
     send = wp.send if live else None  # no key or no phone: it says so, and the notice waits in the inbox
-    notices = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
+    def off():
+        return 'the hub has no push key' if not wp.ready() else '' if wp.count() else 'no phone turned them on in the Beacon app'
+    notices = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name, off)
     Handler.notify = notices
+    machines_mod.PHONE = notices.health  # a dead push channel shows on the hub's own card (and the wall TV)
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
         notices.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
     Handler.tasks.on_close = outreach_done(Handler.tasks, notices, Handler.tasks.on_close)

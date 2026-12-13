@@ -603,6 +603,10 @@ class Machines:
             lag.setdefault(HUB_MACHINE, []).append({
                 'key': f'drift:{HUB_MACHINE}:sources', 'since': None, 'name': 'GitHub login',
                 'text': f"can't read the source of {', '.join(blind)} to spot outdated copies"})
+        phone = PHONE(now) if PHONE and HUB_MACHINE else None
+        if phone:  # with no second channel, a dead one would be silent: the hub's card says it, and so does the TV
+            lag.setdefault(HUB_MACHINE, []).append({'key': f'drift:{HUB_MACHINE}:phone', 'since': None,
+                                                     'name': 'phone pings', 'text': phone})
         return lag
 
     def machine(self, name, report, seen, ts, now, runs=None):
@@ -800,14 +804,16 @@ def problem_text(j):
     return f"{j['name']} is no longer {'running' if j.get('kind') == 'daemon' else 'scheduled'}"
 
 
+PHONE = None  # f(now) -> words or None: why phone pushes don't reach him (hub/notify.py Notify.health)
 NOTIFY = None  # f(text, key, quiet) -> bool: the live hub's notices (hub/notify.py); else the box's `notify` command
 ALARM_BINS = ('notify', 'telegram-alarm')  # the command, then its old name (a compat link while boxes move over)
+ALARM_DIRS = ('/usr/local/bin', '~/.local/bin')  # where it lives when PATH (a systemd unit's) misses it
 
 
 def alarm_bin():
     """The box's alarm command (it posts to the hub's inbox), or None."""
     for name in ALARM_BINS:
-        exe = shutil.which(name) or next((p for p in (f'/usr/local/bin/{name}', os.path.expanduser(f'~/.local/bin/{name}'))
+        exe = shutil.which(name) or next((p for p in (os.path.join(os.path.expanduser(d), name) for d in ALARM_DIRS)
                                           if os.access(p, os.X_OK)), None)
         if exe:
             return exe

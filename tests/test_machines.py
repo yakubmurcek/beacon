@@ -64,6 +64,23 @@ class Box(unittest.TestCase):
         return [k for k, _ in self.sent]
 
 
+class PhoneDown(Box):
+    def test_a_dead_push_channel_shows_on_the_hubs_card(self):
+        hub = machines.HUB_MACHINE
+        self.push(hub, [])
+        old = machines.PHONE
+        machines.PHONE = lambda now: 'phone pings are off: the hub has no push key'
+        try:
+            card = next(m for m in self.m.view()['machines'] if m['machine'] == hub)
+            self.assertIn('phone pings are off: the hub has no push key', card['problems'])
+            self.assertEqual(card['state'], 'warn')
+            machines.PHONE = lambda now: None
+            card = next(m for m in self.m.view()['machines'] if m['machine'] == hub)
+            self.assertEqual(card['problems'], [])
+        finally:
+            machines.PHONE = old
+
+
 class StuckUpdate(Box):
     def problems(self, collector, lacks_since):
         machines._MISSING.clear()
@@ -465,14 +482,16 @@ class Collector(unittest.TestCase):
                '5 3 * * * sync.sh || /usr/local/bin/telegram-alarm "sync failed"\n'
                '9 3 * * * run.sh || systemctl start alarm@run.service\n'
                '0 4 * * * notify-send hi\n'
-               '0 5 * * * fetch.sh --notify\n')
+               '0 5 * * * fetch.sh --notify\n'
+               '1 5 * * * run.sh || $HOME/bin/telegram-alarm.sh "run failed"\n'
+               '2 5 * * * cp a.txt /srv/notify/ && ls notify\n')
         real = host.run
         host.run = lambda cmd, *a, **k: tab if cmd == ['crontab', '-l'] else ''
         try:
             got = [j['alarm'] for j in host.cron_jobs()]
         finally:
             host.run = real
-        self.assertEqual(got, [True, True, True, False, False])
+        self.assertEqual(got, [True, True, True, False, False, True, False])
 
     def test_the_hub_alarm_falls_back_to_the_notify_command(self):
         with tempfile.TemporaryDirectory() as d:
@@ -480,14 +499,22 @@ class Collector(unittest.TestCase):
                 with open(os.path.join(d, name), 'w') as f:
                     f.write('#!/bin/sh\n')
                 os.chmod(os.path.join(d, name), 0o700)
-            path = os.environ.get('PATH', '')
-            os.environ['PATH'] = d
+            path, dirs = os.environ.get('PATH', ''), machines.ALARM_DIRS
+            os.environ['PATH'], machines.ALARM_DIRS = d, ()  # this box's own notify must not answer
             try:
                 self.assertEqual(machines.alarm_bin(), os.path.join(d, 'notify'))
                 os.remove(os.path.join(d, 'notify'))
                 self.assertEqual(machines.alarm_bin(), os.path.join(d, 'telegram-alarm'))  # the old name still works
+                os.remove(os.path.join(d, 'telegram-alarm'))
+                self.assertIsNone(machines.alarm_bin())
+                machines.ALARM_DIRS = (d,)  # off PATH, found in a known folder
+                os.environ['PATH'] = ''
+                with open(os.path.join(d, 'notify'), 'w') as f:
+                    f.write('#!/bin/sh\n')
+                os.chmod(os.path.join(d, 'notify'), 0o700)
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'notify'))
             finally:
-                os.environ['PATH'] = path
+                os.environ['PATH'], machines.ALARM_DIRS = path, dirs
         self.assertFalse(hasattr(machines, 'telegram'))
 
     def test_service_state(self):

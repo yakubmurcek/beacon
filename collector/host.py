@@ -415,13 +415,24 @@ def linux_jobs():
     return jobs + cron_jobs()
 
 
-# A cron line that calls the alarm command, by its name or its old one, as a word of its own (never sd_notify,
-# notify-send or a --notify flag), or that starts an alarm@ unit.
-ALARM_CMD = re.compile(r'(?:^|[\s/;&|(])(?:notify|telegram-alarm)(?=$|[\s;&|)])|\balarm@')
+# A cron line that calls the alarm command (its name or its old one, a path to it, .sh or not) as the command word
+# of one of its commands, or that starts an alarm@ unit. An argument named notify, a notify/ folder, sd_notify,
+# notify-send or a --notify flag never count.
+ALARM_NAMES = ('notify', 'telegram-alarm')
+WRAPPERS = ('sudo', 'env', 'nice', 'nohup', 'timeout', 'then', 'do', 'else', '!')
 
 
 def alarmed(cmd):
-    return bool(ALARM_CMD.search(cmd or ''))
+    cmd = cmd or ''
+    if re.search(r'\balarm@', cmd):
+        return True
+    for part in re.split(r'[;&|()]+|\$\(|`', cmd):
+        words = part.split()
+        while words and (words[0] in WRAPPERS or re.match(r'^[A-Za-z_]\w*=', words[0]) or re.match(r'^-|^\d+[smhd]?$', words[0])):
+            words.pop(0)
+        if words and re.sub(r'\.sh$', '', words[0].strip('\'"').rsplit('/', 1)[-1]) in ALARM_NAMES:
+            return True
+    return False
 
 
 def cron_jobs():

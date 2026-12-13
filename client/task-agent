@@ -1719,8 +1719,7 @@ def tell(task, text, hint='', icon='🤖', sender='', photos=(), limit=TELL_CHAR
     if limit and len(text) > limit:  # he reads it on a phone; the full text is on the task
         text = short(text, limit)
     # Line 1 is what a lock-screen notification shows: the project's emoji and the task in words; its
-    # number only at the end of that line as "(#N)", which Hermes routes a reply by (SOUL.md). Not at the
-    # message's end: Hermes quotes only the first 500 chars of a replied-to message. 2026-11-22.
+    # number only at the end of that line as "(#N)", so the inbox line still names the task (2026-11-22).
     if sender and icon == '🤖':
         icon = sender.split(' ', 1)[0]
     msg = f"{icon} {task['title'][:60]} (#{task['id']})\n{text}" + (f'\n{hint}' if hint else '')
