@@ -98,25 +98,33 @@
 @media (min-width: 901px) {
   .top .top-row > .theme-toggle:has(+ .lang-toggle) { margin-right: calc(36px + var(--top-gap)); }
   .top .top-row > .theme-toggle + .lang-toggle { margin-left: calc(-36px - var(--top-gap)); }
+  /* and the page's tools hold the room for both, so on a page with no line break (Tasks) the search and the two
+     buttons wrap together instead of the buttons dropping to a row of their own */
+  .top .tools:not(:empty):has(+ .theme-toggle) { margin-right: calc(72px + 2 * var(--top-gap)); }
+  .top .tools:not(:empty) + .theme-toggle { margin-left: calc(-72px - 2 * var(--top-gap)); }
 }
 
-/* a laptop (1280 px): a main tab with a group row (System's five pages) needs the whole first line, so everything
-   sits a little closer and the CZ / EN button stays beside the theme button instead of dropping to a row of its own;
-   a bit narrower, the logo goes without its name */
-@media (min-width: 1161px) and (max-width: 1400px) {
+/* the logo line (logo, main tabs, the main tab's pages, theme and CZ / EN) is one line at every width. The header
+   row stops growing at 1200 px, so from 901 px up the main tabs sit a little closer on every screen (a 1920 px screen
+   too: a viewport-only rule that let them spread out again above 1400 px pushed the theme and CZ buttons onto a row
+   of their own, 2026-12-13); a small laptop also drops the logo's name and the tabs' icons. Every page the same, so
+   nothing moves when he switches pages. */
+@media (min-width: 901px) {
   .top .top-row { --top-gap: var(--sp-2); }
   .apps .app { gap: 6px; padding: 0 var(--sp-2); }
   .top .sys a { padding: 0 var(--sp-2); }
 }
-@media (min-width: 1161px) and (max-width: 1240px) { .top .brand span { display: none; } }
+@media (min-width: 901px) and (max-width: 1240px) { .top .brand span { display: none; } }
+@media (min-width: 901px) and (max-width: 1160px) { .apps .app svg { display: none; } }
 
-/* a small laptop: the main tabs drop their icons; the page's tools move under the tabs when they don't fit */
-@media (min-width: 901px) and (max-width: 1160px) {
-  .apps .app svg { display: none; }
-  .top .brand span { display: none; }
-  .apps .app { padding: 0 10px; }
-  .top .top-row { flex-wrap: wrap; row-gap: var(--sp-2); }
-}
+/* and when that is still not enough (his browser zoom, a longer Czech word, a new tab, a big badge), hub.js measures
+   the line and steps down only as far as it must: fit1 the logo without its name · fit2 the main tabs without their
+   icons · fit3 the main tabs as icons only, the name in their tooltip */
+.top.fit1 .brand span { display: none; }
+.top.fit2 .apps .app svg { display: none; }
+.top.fit3 .apps .app { position: relative; padding: 0 10px; }
+.top.fit3 .apps .app svg { display: block; }
+.top.fit3 .apps .app > span:not(.badge) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (max-width: 900px) {
   /* phones and tablets: the header scrolls away; the main tabs move to a bottom tab bar under the thumb */

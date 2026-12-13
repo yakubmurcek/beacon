@@ -28,6 +28,10 @@
 // and what the feedback pen's picture got wrong (task 1964):
 //   - a pinned part (the header, the phone's tab bar) drawn somewhere else than the page shows it once he has
 //     scrolled (the header was missing from the picture in the night theme)
+// and what the header did on wide screens (2026-12-13: the theme and CZ / EN buttons on a row of their own at 1440 px
+// and wider, while 1280 px, the one desktop width drawn, was fine):
+//   - the header measured at every common desktop width (HEADER_WIDTHS), not only 1280: the logo, the main tabs and
+//     the main tab's pages on one line, the round buttons beside them or beside the page's own views, two rows at most
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
@@ -38,7 +42,9 @@ const SHOTS = arg('--shots') || process.env.LAYOUT_SHOTS || null;  // layout_che
 const STATE = arg('--state');
 const ONLY = (arg('--pages') || process.env.LAYOUT_PAGES)?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
 const PEN_PAGE = '/tasks';  // the pen's picture is checked on one page: its copy is made by the shell, the same everywhere
-const COUNT = '188';  // a three-digit count: the widest the badge gets
+const COUNT = '188';
+// desktop widths the header is measured at: both ends of each step in web/hub.css, small laptops to a 1920 screen
+const HEADER_WIDTHS = [901, 960, 1024, 1160, 1161, 1240, 1241, 1366, 1400, 1401, 1440, 1536, 1680, 1920];  // a three-digit count: the widest the badge gets
 const TAPS = ['/machines'];  // pages whose every button takes a finger's tap on a phone (add a page once it passes)
 const FINGER = 40;  // px: a tap area at least this wide and high (Apple asks 44, the visible part may be smaller)
 // the classes the shell adds at run time (the badge's pulse after a new decision): forced on, as they happen live
@@ -98,6 +104,28 @@ function measure([count, live]) {
     if (m) leaks.push(`"${t.nodeValue.trim().slice(0, 60)}" in ${el.localName}${el.getAttribute('class') ? '.' + el.getAttribute('class').split(' ')[0] : ''}`);
   }
   return { header, pills, bars, leaks, overflow: document.documentElement.scrollWidth - innerWidth };
+}
+
+// Runs in the page: the header at this width. The logo, the main tabs and the main tab's pages share one line; the
+// round buttons sit on it or beside the page's own views; two lines at most.
+function headerRows() {
+  const row = document.querySelector('.top .top-row');
+  if (!row) return [];
+  const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkVisibilityCSS: true });
+  const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+  const kids = [...row.children].filter((el) => shown(el) && el.getBoundingClientRect().height > 0);
+  const name = (el) => (el.getAttribute('class') || el.localName).split(/\s+/).pop();
+  const lines = [];
+  for (const el of kids) { const y = mid(el); if (!lines.some((l) => Math.abs(l - y) < 14)) lines.push(y); }
+  const out = [];
+  const logo = kids.filter((el) => el.matches('.brand, .apps, .sys'));
+  const off = logo.filter((el) => Math.abs(mid(el) - mid(logo[0])) >= 14).map(name);
+  if (off.length) out.push(`${off.join(', ')} below the logo's line`);
+  const mates = kids.filter((el) => el.matches('.brand, .apps, .sys, .tabs, .tools')).map(mid);
+  const alone = kids.filter((el) => el.localName === 'button' && !mates.some((y) => Math.abs(y - mid(el)) < 14)).map(name);
+  if (alone.length) out.push(`${alone.join(', ')} on a row of their own`);
+  if (lines.length > 2) out.push(`${lines.length} rows`);
+  return out;
 }
 
 // Runs in the page: what the AI reviewer used to find by eye. Each list holds one line per problem.
@@ -621,6 +649,14 @@ for (const view of VIEWS) {
           else if (k !== 'foreign') problems.push(`${label}: ${SAYS[k]}: ${x}`);
           else if (own(x[0]) || madeUpHere(x[0], data)) problems.push(`${label}: ${SAYS[k]}: "${x[0].slice(0, 70)}" in ${x[1]}`);
         }
+      }
+      if (view.name === 'desktop') {
+        for (const w of HEADER_WIDTHS) {
+          await page.setViewportSize({ width: w, height: view.viewport.height });
+          await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+          for (const x of await page.evaluate(headerRows)) problems.push(`${label} at ${w}px: ${SAYS.rows}: ${x}`);
+        }
+        await page.setViewportSize(view.viewport);
       }
       if (view.name === 'desktop' && mode.theme === 'paper') {
         // a second load, as he sees the page all day: fonts cached, nothing held back by font-display: optional
