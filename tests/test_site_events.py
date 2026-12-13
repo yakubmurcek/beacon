@@ -23,6 +23,7 @@ SECTION = settings.load(settings.EXAMPLE)['site_events']['sources']
 EXAMPLE = {k.removeprefix('_example_'): v for k, v in SECTION.items() if k.startswith('_example_')}
 ENV = {'SITE_BOOKINGS_BLOB_TOKEN': 'blob-tok', 'SITE_KV_TOKEN': 'kv-tok', 'SITE_FEED_TOKEN': 'feed-tok'}
 BLOB_HOST = 'https://abc.private.blob.vercel-storage.com/'
+FEED_URL = 'https://example.com/api/events?'
 
 
 def iso(t):
@@ -61,7 +62,7 @@ class FakeWeb:
                 return 200, json.dumps({'success': True, 'result': [{'name': k} for k in sorted(self.kv)],
                                         'result_info': {'cursor': ''}}).encode()
             return 200, json.dumps(self.kv[unquote(url.rsplit('/values/', 1)[1])]).encode()
-        if url.startswith('https://example.com/api/events'):
+        if url.startswith(FEED_URL):
             need(headers, 'feed-tok')
             since = url.split('since=', 1)[1]
             return 200, json.dumps({'events': [e for e in self.feed if e['at'] >= unquote(since)]}).encode()
@@ -126,7 +127,7 @@ class SiteEventsTest(unittest.TestCase):
         self.se.poll(NOW + 90)
         self.assertEqual(self.titles(), ['🎮 Playtest run at 21:40: 3.2 min, finished',
                                          '🎮 Playtest run at 21:40: 3.2 min, stopped at step 4'])
-        feed_calls = [u for u, _ in self.web.calls if u.startswith('https://example.com')]
+        feed_calls = [u for u, _ in self.web.calls if u.startswith(FEED_URL)]
         self.assertTrue(feed_calls[-1].endswith('since=' + iso(NOW + 10).replace(':', '%3A')))
 
     def test_kv_is_listed_only_every_five_minutes(self):
