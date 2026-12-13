@@ -1,7 +1,7 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
 // Views by hash: #/now (home), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, DAY, dayLong, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, closeMenu, DAY, dayLong, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
@@ -371,7 +371,9 @@ function goalForm(today) {
     const p = parseCapture(/** @type {HTMLInputElement} */ (input).value.trim());
     if (!p.text) return;
     try {
-      state.tasks.unshift(listed(await api('/api/tasks', { body: p.text, project: p.project || undefined, tags: ['goal'], due: today })));
+      const due = p.day ? `${p.day}${p.time ? `T${p.time}` : ''}` : today;  // "… friday" sets its own day, as in Add a task
+      state.tasks.unshift(listed(await api('/api/tasks', { body: p.text, project: p.project || undefined, tags: ['goal'], due,
+        ...(p.priority ? { priority: p.priority } : {}) })));
       showError(null);
       void render();
     } catch (err) { showError(err); }
@@ -383,18 +385,19 @@ function goalForm(today) {
 
 // This week in what reached people (hub/outcomes.py, the same numbers as the Team page) and the goals he finished.
 const WEEK_KEYS = [['users', 'new users'], ['paying', 'paying'], ['money', 'Kč in'], ['shipped', 'shipped'], ['emails', 'emails']];  // calls stay on Team: recordings, not only client ones
+const kc = (v) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(v));
 function weekResults() {
   const week = state.outcomes?.periods?.week;
   if (!week) return null;
-  const monday = Date.parse(`${week.from}T00:00:00`) / 1000;
-  const goals = state.done.filter((t) => isGoal(t) && (t.closed_at || 0) >= monday).length;
+  // days in the hub's timezone (isoDay), like week.from: a browser elsewhere moves no goal across Monday
+  const goals = state.done.filter((t) => isGoal(t) && t.closed_at && isoDay(new Date(t.closed_at * 1000)) >= week.from).length;
   const cards = new Map(week.cards.map((c) => [c.key, c]));
   return h('section', { class: 'group week-results' }, h('h2', {}, h('a', { href: '/team' }, 'This week →')),
     h('nav', { class: 'day-stats week', 'aria-label': 'This week in results' },
       stat('#/now', goals, goals === 1 ? 'goal done' : 'goals done', goals ? 'hot' : ''),
       WEEK_KEYS.filter(([k]) => cards.has(k)).map(([k, label]) => {
         const v = cards.get(k).value;
-        return stat('/team', v == null ? '—' : v, label, v ? 'hot' : '');
+        return stat('/team', v == null ? '—' : k === 'money' ? kc(v) : v, label, v ? 'hot' : '');
       })));
 }
 
@@ -457,7 +460,7 @@ function heroCard(t) {
 
 // Every open task by project, sorted the way he picks (remembered on this device). All: one block per project,
 // his moves first; a project: its tasks split by whose move it is, parked ones folded at the bottom.
-const WHOSE_RANK = { mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6, idea: 7 };
+const WHOSE_RANK = { goal: 0, mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6, idea: 7 };
 const SORTS = {
   whose: { label: 'Yours first', cmp: (a, b) => WHOSE_RANK[whose(a)] - WHOSE_RANK[whose(b)] || mineOrder(a, b) },
   due: { label: 'Due date', cmp: (a, b) => (a.due || '9').localeCompare(b.due || '9') || byUrgency(a, b) },
@@ -517,7 +520,7 @@ function viewBacklog(project) {
   return [
     bar,
     split ? [
-      section('Yours', pick('mine'), { noProject: true, mine: true }),
+      section('Yours', [...pick('goal'), ...pick('mine')], { noProject: true, mine: true }),
       // the agents' tasks, the cards they wait on him with, and sessions no task holds: one list
       workSection(workIn(project, [...pick('agents'), ...pick('decision')])),
       section('Overdue', pick('late'), { noProject: true, limit: 5, step: 20 }),
