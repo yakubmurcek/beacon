@@ -70,16 +70,21 @@ def ranked(hits: list[tuple[float, Hit]]) -> list[Hit]:
     return [h for _, h in sorted(hits, key=lambda x: -x[0])][:PER_KIND]
 
 
+def task_number(q: str) -> int | None:
+    """A query that is a task's number (an agent's message names one), else None."""
+    return int(q) if q.isascii() and q.isdigit() and len(q) < 10 else None
+
+
 def tasks(store: TaskStore, q: str, needle: str) -> list[Hit]:
     hits: list[tuple[float, Hit]] = []
-    if q.isdigit():  # a task's number (an agent's message names one): that task, however old
-        one = store.get(int(q))
-        rows = [one] if one else []
-    else:
-        rows = store.list('all', q=q, limit=SCAN)
+    want = task_number(q)
+    rows = store.list('all', q=q, limit=SCAN)
+    one = store.get(want) if want is not None else None
+    if one:  # that task first, however old; titles with the number still follow
+        rows = [one, *(t for t in rows if t['id'] != want)]
     for t in rows:
         open_ = t['status'] not in ('done', 'dropped')
-        s = 1000.0 if q.isdigit() else score(needle, t['title'], t['body'], open_, t.get('updated_at'))
+        s = 1000.0 if t['id'] == want else score(needle, t['title'], t['body'], open_, t.get('updated_at'))
         if s is None:
             continue
         in_title = needle in fold(t['title'])
@@ -121,8 +126,8 @@ def find(q: str, task_store: TaskStore, questions: QuestionStore, knowledge: Not
     groups: list[dict[str, Any]] = []
     if needle:
         groups.append({'kind': 'task', 'hits': tasks(task_store, q, needle)})
-        groups.append({'kind': 'decision', 'hits': [] if q.isdigit() else decisions(questions, q, needle)})
-        if knowledge is not None and not q.isdigit():
+        groups.append({'kind': 'decision', 'hits': decisions(questions, q, needle)})
+        if knowledge is not None:
             with contextlib.suppress(OSError):  # no ai-brain on this box: no notes, the rest still answers
                 groups.append({'kind': 'note', 'hits': notes(knowledge, needle)})
     return {'q': q, 'groups': [g for g in groups if g['hits']]}

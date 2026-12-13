@@ -256,7 +256,7 @@ tbody tr.click:hover { background: var(--hover); }
 :root[data-theme="cyber"] body { isolation: isolate; }
 
 /* the theme switch (hub.js puts it in the header) */
-.theme-toggle { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0;
+.theme-toggle { flex: none; display: inline-grid; place-items: center; width: var(--tb, 36px); height: var(--tb, 36px); padding: 0;
   border-radius: var(--r-pill); color: var(--muted); }
 .theme-toggle svg { width: 18px; height: 18px; transition: transform var(--t-slow) var(--ease); }
 .theme-toggle:hover { color: var(--text); }
@@ -397,7 +397,7 @@ html.fb-open, html.fb-open body { overflow: hidden; }
 
 /* ---------- ⌘K search (cmdk.js; hub.js puts the button in the header) ---------- */
 /* a round icon like the theme button beside it: the header's first row has no room for a wide box (the shortcut is its tooltip) */
-.cmdk-btn { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: var(--r-pill); color: var(--muted); }
+.cmdk-btn { flex: none; display: inline-grid; place-items: center; width: var(--tb, 36px); height: var(--tb, 36px); padding: 0; border-radius: var(--r-pill); color: var(--muted); }
 .cmdk-btn svg { width: 17px; height: 17px; flex: none; }
 .cmdk-btn:hover, .cmdk-btn:focus-visible { color: var(--text); }
 .cmdk-open { overflow: hidden; }

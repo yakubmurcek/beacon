@@ -53,10 +53,16 @@ class FindTest(LiveHub, unittest.TestCase):
         hit = self.kinds(find.find('pricing', self.tasks, self.questions))['decision'][0]
         self.assertEqual((hit['href'], hit['status'], hit['sub']), (f"/decisions#/q/{q['id']}", 'answered', 'Yes'))
 
-    def test_a_number_jumps_to_that_task(self):
+    def test_a_number_puts_that_task_first_and_still_finds_titles(self):
         t = self.tasks.create({'title': 'Something else'})
-        out = find.find(str(t['id']), self.tasks, self.questions)
-        self.assertEqual([(g['kind'], [h['id'] for h in g['hits']]) for g in out['groups']], [('task', [t['id']])])
+        n = str(t['id'])
+        year = self.tasks.create({'title': f'Plan for 202{n}'})
+        out = find.find(n, self.tasks, self.questions)
+        self.assertEqual([h['id'] for h in self.kinds(out)['task']], [t['id'], year['id']])
+
+    def test_odd_numbers_are_no_error(self):
+        for q in ('²', '9' * 25):
+            self.assertEqual(find.find(q, self.tasks, self.questions)['groups'], [])
 
     def test_empty_query_and_no_match_give_no_groups(self):
         self.tasks.create({'title': 'Anything'})

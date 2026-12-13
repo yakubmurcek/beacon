@@ -98,18 +98,18 @@
 /* the theme and CZ / EN buttons wrap as a pair, never one of them alone on a row: the first holds the room for both,
    the second sits in it */
 @media (min-width: 901px) {
-  .top .top-row > .theme-toggle:has(+ .lang-toggle) { margin-right: calc(36px + var(--top-gap)); }
-  .top .top-row > .theme-toggle + .lang-toggle { margin-left: calc(-36px - var(--top-gap)); }
+  .top .top-row > .theme-toggle:has(+ .lang-toggle) { margin-right: calc(var(--tb, 36px) + var(--top-gap)); }
+  .top .top-row > .theme-toggle + .lang-toggle { margin-left: calc(-1 * var(--tb, 36px) - var(--top-gap)); }
   /* the ⌘K search button goes first and holds the room for all three, so the three wrap together */
-  .top .top-row > .cmdk-btn:has(+ .theme-toggle + .lang-toggle) { margin-right: calc(2 * (36px + var(--top-gap))); }
-  .top .top-row > .cmdk-btn + .theme-toggle { margin-left: calc(-2 * (36px + var(--top-gap))); }
+  .top .top-row > .cmdk-btn:has(+ .theme-toggle + .lang-toggle) { margin-right: calc(2 * (var(--tb, 36px) + var(--top-gap))); }
+  .top .top-row > .cmdk-btn + .theme-toggle { margin-left: calc(-2 * (var(--tb, 36px) + var(--top-gap))); }
 }
 
 /* a laptop (1280 px): a main tab with a group row (System's five pages) needs the whole first line, so everything
    sits a little closer and the CZ / EN button stays beside the theme button instead of dropping to a row of its own;
    a bit narrower, the logo goes without its name */
 @media (min-width: 1161px) and (max-width: 1400px) {
-  .top .top-row { --top-gap: var(--sp-2); }
+  .top .top-row { --top-gap: var(--sp-2); --tb: 32px; }  /* the round header buttons a little smaller */
   .apps .app { gap: 6px; padding: 0 var(--sp-2); }
   .top .sys a { padding: 0 var(--sp-2); }
 }

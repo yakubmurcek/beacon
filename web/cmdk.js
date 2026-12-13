@@ -100,8 +100,12 @@ let list = /** @type {HTMLElement} */ (/** @type {unknown} */ (null));
 let items = /** @type {Item[]} */ ([]);
 let active = 0;
 let back = /** @type {Element | null} */ (null);
+let failed = '';
+let picked = false;  // he moved the highlight himself since the last keystroke
 let timer = 0, ctrl = /** @type {AbortController | null} */ (null);
-const cache = new Map();
+const cache = new Map();  // query -> {at, groups}: fresh for 30 s, so a task filed meanwhile shows up
+const FRESH = 30000;
+const cached = (q) => { const c = cache.get(q); return c && Date.now() - c.at < FRESH ? c : null; };
 
 function build() {
   input = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'cmdk-input', placeholder: 'Search pages, tasks, decisions…',
@@ -115,16 +119,22 @@ function build() {
   dlg = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'cmdk', 'aria-label': 'Search' },
     h('div', { class: 'cmdk-box' }, h('div', { class: 'cmdk-bar' }, icon(ICON.search), input, close), list, keys)));
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg?.close(); });  // a tap on the dimmed page
+  // Keys typed here are the box's own: the page's shortcuts ("/" to its search, Esc to close its drawer) never see
+  // them. ⌘K (Ctrl+K off the Mac) closes the box, as it opened it.
+  dlg.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if ((mac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); dlg?.close(); }
+  });  // a tap on the dimmed page
   dlg.addEventListener('close', () => {
     clearTimeout(timer); ctrl?.abort();
     document.documentElement.classList.remove('cmdk-open');
     if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
   });
-  input.addEventListener('input', () => { active = 0; draw(); fetchSoon(); });
+  input.addEventListener('input', () => { active = 0; picked = false; draw(); fetchSoon(); });
   input.addEventListener('keydown', onKey);
   list.addEventListener('pointermove', (e) => {
     const el = /** @type {HTMLElement} */ (e.target).closest('[role=option]');
-    if (el) setActive(Number(/** @type {HTMLElement} */ (el).dataset.i), false);
+    if (el) { picked = true; setActive(Number(/** @type {HTMLElement} */ (el).dataset.i), false); }
   });
   list.addEventListener('click', (e) => {
     const el = /** @type {HTMLElement} */ (e.target).closest('[role=option]');
@@ -138,9 +148,10 @@ function build() {
 /** @param {KeyboardEvent} e */
 function onKey(e) {
   if (e.isComposing) return;
-  const move = (d) => { e.preventDefault(); if (items.length) setActive((active + d + items.length) % items.length, true); };
+  const move = (d) => { e.preventDefault(); picked = true; if (items.length) setActive((active + d + items.length) % items.length, true); };
   if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) move(1);
   else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) move(-1);
+  else if (e.key === 'Escape') { e.preventDefault(); dlg?.close(); }  // a search field would only clear itself
   else if (e.key === 'Enter') { e.preventDefault(); if (items[active]) go(items[active], e.metaKey || e.ctrlKey); }
 }
 
@@ -171,15 +182,17 @@ function go(it, newTab) {
 function fetchSoon() {
   clearTimeout(timer); ctrl?.abort();
   const q = input.value.trim();
-  if (!q || cache.has(q)) return;
+  if (!q || cached(q)) return;
   timer = window.setTimeout(async () => {
     ctrl = new AbortController();
     try {
       const r = await fetch(`/api/find?q=${encodeURIComponent(q)}`, { signal: ctrl.signal, cache: 'no-store' });
-      cache.set(q, r.ok ? await r.json() : { groups: [] });
+      if (!r.ok) throw new Error(String(r.status));
+      cache.set(q, { ...(await r.json()), at: Date.now() });
+      failed = '';
     } catch (e) {
       if (/** @type {Error} */ (e).name === 'AbortError') return;
-      cache.set(q, { groups: [], failed: true });
+      failed = q;  // said once, not kept: the next keystroke asks again
     }
     if (input.value.trim() === q) draw();
   }, 120);
@@ -205,6 +218,15 @@ function row(/** @type {Item} */ it, i, q) {
   meta.length ? h('span', { class: 'cmdk-meta' }, ...meta) : null);
 }
 
+/** Where the hub's answer stands, as one line: searching (above the deeper searches), failed, or nothing at all. */
+function addNote(kids, raw, onlyDeeper) {
+  const found = cached(raw);
+  const note = (...k) => h('div', { class: 'cmdk-note', role: 'status' }, ...k);
+  if (!found && failed !== raw) kids.splice(kids.length - 1, 0, note(h('span', { class: 'cmdk-spin', 'aria-hidden': 'true' }), 'Searching tasks and decisions…'));
+  else if (!found) kids.splice(kids.length - 1, 0, note('The hub didn’t answer; pages still work.'));
+  else if (!found.groups.length && onlyDeeper) kids.unshift(note(`Nothing found for “${raw}”.`));
+}
+
 function draw() {
   const raw = input.value.trim(), q = fold(raw);
   /** @type {[string, Item[]][]} */
@@ -217,26 +239,22 @@ function draw() {
     const best = (xs) => xs.map((x) => [rank(q, x.title, x.words), x]).filter(([r]) => r > 0)
       .sort((a, b) => Number(b[0]) - Number(a[0])).map(([, x]) => /** @type {Item} */ (x));
     const pg = best(pages()).slice(0, 5), ac = best(actions());
-    const found = cache.get(raw);
+    const found = cached(raw);
     if (pg.length) groups.push(['page', pg]);
     for (const g of (found?.groups || [])) groups.push([g.kind, g.hits.map((x) => ({ ...x, kind: g.kind, title: dropProject(x.title, x.project)[0] }))]);
     if (ac.length) groups.push(['action', ac]);
     groups.push(['more', deeper(raw)]);
   }
+  const key = (/** @type {Item | undefined} */ x) => x && `${x.kind}|${x.href || x.title}`;
+  const was = picked ? key(items[active]) : null;
   items = groups.flatMap(([, xs]) => xs);
-  active = Math.min(active, Math.max(0, items.length - 1));
+  const same = was ? items.findIndex((x) => key(x) === was) : -1;  // results landing above keep his pick where it is
+  active = same >= 0 ? same : picked ? Math.min(active, Math.max(0, items.length - 1)) : 0;
   let i = 0;
   const kids = groups.map(([key, xs]) => h('div', { class: 'cmdk-group', role: 'group', 'aria-label': GROUP_NAME[key] },
     h('div', { class: 'cmdk-head', 'aria-hidden': 'true' }, key === 'recent' ? icon(ICON.recent) : null, GROUP_NAME[key]),
     ...xs.map((x) => row(x, i++, q))));
-  if (q) {
-    const found = cache.get(raw);
-    const searching = !found;
-    const nothing = found && !found.groups.length && groups.length === 1;  // only the deeper searches left
-    if (searching) kids.splice(Math.max(0, kids.length - 1), 0, h('div', { class: 'cmdk-note', role: 'status' }, h('span', { class: 'cmdk-spin', 'aria-hidden': 'true' }), 'Searching tasks and decisions…'));
-    else if (found.failed) kids.splice(kids.length - 1, 0, h('div', { class: 'cmdk-note', role: 'status' }, 'The hub didn’t answer; pages still work.'));
-    else if (nothing) kids.unshift(h('div', { class: 'cmdk-note', role: 'status' }, `Nothing found for “${raw}”.`));
-  }
+  if (q) addNote(kids, raw, groups.length === 1);
   list.replaceChildren(...kids);
   setActive(active, false);
 }
@@ -249,6 +267,7 @@ export function toggle() {
   back = document.activeElement;
   input.value = '';
   active = 0;
+  picked = false;
   draw();
   document.documentElement.classList.add('cmdk-open');
   d.showModal();

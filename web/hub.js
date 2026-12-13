@@ -248,10 +248,15 @@
   const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.altKey) return;
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); open(); return; }
+    if ((mac ? e.metaKey : e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); open(); return; }  // Ctrl+K on a Mac deletes to the line's end
     if (e.key === '/' && !e.metaKey && !e.ctrlKey && !typing(e.target) && !document.querySelector('input[type="search"]:not(.cmdk-input)')) {
       e.preventDefault(); open();
     }
+  });
+  // a page that shows "Search  /" in its box but has no "/" of its own (Tasks): the hub focuses that box
+  window.addEventListener('keydown', (e) => {
+    const box = /** @type {HTMLInputElement | null} */ (document.querySelector('.top input[type="search"]'));
+    if (e.key === '/' && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !typing(e.target) && box) { e.preventDefault(); box.focus(); }
   });
   const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
   idle(() => { void load().catch(() => { /* offline: it loads on the first ⌘K */ }); });
