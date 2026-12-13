@@ -2648,7 +2648,7 @@ class _StopCheck:
             return False
         try:
             linked = self.linked_tasks()
-        except Exception as e:  # noqa: BLE001 - the hub down: say nothing rather than block on a guess
+        except Exception as e:  # the hub down: say nothing rather than block on a guess
             print(f'tasks hook-stop: promise check skipped: {e}', file=sys.stderr)
             return False
         if any(handed_off(t) and not_yet(t.get('body')) for t in linked):
