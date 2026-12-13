@@ -2,6 +2,7 @@
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
 import { $, api, DAY, date, dayName, emptyState, h, showError, snap } from './shared.js';
+import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
 import { detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
 
@@ -798,6 +799,8 @@ function route() {
   const hash = location.hash.replace(/^#\/?/, '');
   if (hash.startsWith('login/')) return { view: 'map', machine: null, login: decodeURIComponent(hash.slice(6)) };
   if (hash.startsWith('desk')) return { view: 'desk' };
+  if (hash.startsWith('flow/')) return { view: 'flows', flow: decodeURIComponent(hash.slice(5)) };
+  if (hash.startsWith('flows')) return { view: 'flows' };
   return hash.startsWith('jobs') ? { view: 'jobs' } : hash.startsWith('names') ? { view: 'names' } : { view: 'map', machine: hash.startsWith('m/') ? decodeURIComponent(hash.slice(2)) : null };
 }
 
@@ -808,6 +811,13 @@ function clearSearch() {
     query = '';
     render();
   } }, 'Clear the search');
+}
+
+/** The tab's content for a route. */
+function viewFor(r, list) {
+  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView,
+    flows: () => (r.flow ? flowView(data.flows, r.flow, now()) : flowsList(data.flows)) };
+  return (views[r.view] || (() => overview(list)))();
 }
 
 const openMore = new Set();  // folds he opened (id) or closed (-id) stay so across the 30 s refresh
@@ -822,7 +832,7 @@ function render(scroll) {
   $('bad-count').textContent = bad ? String(bad) : '';
   const flagged = names && names.flags ? names.flags.filter((f) => !f.decided).length : 0;
   $('names-count').textContent = flagged ? String(flagged) : '';
-  const parts = [r.view === 'jobs' ? jobsView(list) : r.view === 'names' ? namesView() : r.view === 'desk' ? deskView() : overview(list)].flat().filter(Boolean);
+  const parts = [viewFor(r, list)].flat().filter(Boolean);
   const view = $('view');
   if (r.view === 'map' && view.firstChild === parts[0]) {  // the live map stays put: only what follows it is redrawn
     while (parts[0].nextSibling) parts[0].nextSibling.remove();

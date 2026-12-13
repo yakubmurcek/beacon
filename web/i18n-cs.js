@@ -4,6 +4,15 @@
 // Tykání, short spoken Czech; keep product names (Claude, Roblox, App Store) as they are.
 window.HUB_CS = {
   exact: {
+    // Workflows on the machines page (web/flows.js)
+    'Workflows': 'Workflowy', 'You': 'Ty', 'Outside service': 'Cizí služba', 'Job': 'Úloha', 'AI': 'AI', 'Saved': 'Uloženo',
+    'Reaches you': 'Dojde k tobě', 'Running now': 'Právě běží', 'Failing': 'Padá',
+    'Not found on its machine': 'Na svém stroji chybí', 'Machine asleep': 'Stroj spí', 'Moved to another machine': 'Přesunuto na jiný stroj', 'Not watched live': 'Nehlídá se živě',
+    'Every watched step works': 'Každý hlídaný krok funguje', 'A step is failing': 'Jeden krok padá', 'A step is not found': 'Jeden krok chybí',
+    'When it breaks: ': 'Když se rozbije: ', 'Then, side by side': 'Pak vedle sebe', 'Starts with any of these': 'Začíná kterýmkoli z nich', 'Part of ': 'Součást ', '← Every workflow': '← Všechny workflowy',
+    'No workflow by that name.': 'Takový workflow tu není.', 'See every workflow →': 'Všechny workflowy →',
+    'No workflow is drawn yet.': 'Zatím tu není žádný workflow.', ' end to end, every step live': ' od začátku do konce, každý krok živě',
+    'Each one comes from the workflow registry named in the settings (workflows.registry).': 'Každý se kreslí z registru workflowů z nastavení (workflows.registry).',
     // a task's top in plain words (task 2407)
     'Why': 'Proč', 'Result': 'Výsledek', 'Yours, not started': 'Tvoje, nezačaté', 'Notes and agent runs': 'Poznámky a běhy agentů',
     'Also:': 'Taky:',
@@ -438,6 +447,9 @@ window.HUB_CS = {
       'Session, jejich konce a rozdělení po strojích se ukážou, až hub přečte korpus (nastavení: week.corpus_db).',
   },
   patterns: {
+    '{x} · ran {t} ago': '{x} · běželo před {t}',
+    '{n} of {n2} steps watched live · tap a step for what happens when it breaks': '{n} z {n2} kroků hlídaných živě · klepni na krok, co se stane, když se rozbije',
+    '{x} · {n} steps': '{x} · {n|krok|kroky|kroků}',
     '{n} task with an agent': '{n} úkol s agentem', '{n} tasks with an agent': '{n|úkol|úkoly|úkolů} s agentem',
     'All {n} agent tasks by project →': 'Všech {n} úkolů agentů podle projektů →', 'agent tasks · {n} session live': 'úkoly agentů · {n} session živě', 'agent tasks · {n} sessions live': 'úkoly agentů · {n} session živě',
     '{n} session working now': '{n} session teď pracuje', '{n} sessions working now': '{n} session teď pracuje',
