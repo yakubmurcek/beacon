@@ -5,10 +5,12 @@ import importlib.util
 import os
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
+import subprocess
 import sys
 import time
 import tempfile
 import unittest
+import unittest.mock
 from typing import ClassVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -2332,6 +2334,24 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(len(self.merged), 2)  # the day's two are used
 
+    def test_a_pr_behind_its_base_is_brought_up_to_date_with_any_gh(self):
+        loader = importlib.machinery.SourceFileLoader('task_agent_utd', os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader('task_agent_utd', loader)
+        agent = importlib.util.module_from_spec(spec)
+        loader.exec_module(agent)  # the real up_to_date (setUp stubs it on self.agent)
+        agent.gh_json = lambda args, env: {'behind_by': 3}
+        ran = []
+
+        def run(cmd, **k):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, '{}', '')
+        pr = {'url': 'https://github.com/o/app/pull/4', 'baseRefName': 'main', 'headRefOid': 'h' * 40}
+        with unittest.mock.patch.object(agent.subprocess, 'run', run):
+            self.assertFalse(agent.up_to_date(pr, 'o/app', {}))
+        # the REST call (gh 2.46 on the gate's box has no `gh pr update-branch`), pinned to the head this pass read
+        self.assertEqual(ran, [[agent.GH, 'api', '-X', 'PUT', 'repos/o/app/pulls/4/update-branch',
+                                '-f', 'expected_head_sha=' + 'h' * 40]])
+
     def test_nothing_merges_outside_working_hours(self):
         self.prs = [self.pr(1, 'fix: a')]
         now = self.agent.NOW()
@@ -2692,21 +2712,35 @@ class AutoMergeTest(unittest.TestCase):
         with open(os.path.join(self.dir.name, fresh.LABELLED), 'w') as f:
             json.dump({pr['url']: {'head': 'h1', 'task': 7}}, f)
         self.assertEqual(fresh.head_problem(dict(pr, headRefOid='h1'), self.RULES, {}), '')
-        update = {'parents': [{'sha': 'h1'}, {'sha': 'm1'}], 'committer': {'login': 'web-flow'},
+        update = {'sha': 'h2', 'parents': [{'sha': 'h1'}, {'sha': 'm1'}], 'committer': {'login': 'web-flow'},
                   'commit': {'verification': {'verified': True}}}
-        cmp = {'status': 'ahead', 'commits': [update]}
+        base = {'sha': 'm1', 'parents': [{'sha': 'm0'}], 'committer': {'login': 'someone'}}  # main's own, brought in
+        cmp = {'status': 'ahead', 'commits': [base, update]}  # GitHub lists the base's commits too
         side = {'status': 'behind'}  # the merged-in parent against main
-        fresh.gh_json = lambda args, env: side if args[1].endswith('main...m1') else cmp
+        alone = {}  # commits read on their own (past the compare's first page)
+        fresh.gh_json = lambda args, env: (side if args[1].endswith(('main...m1', 'main...m2')) else
+                                           alone.get(args[1].rsplit('/', 1)[-1], {}) if '/commits/' in args[1] else cmp)
         self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
-        cmp = {'status': 'ahead', 'commits': [dict(update, commit={'verification': {'verified': False}})]}
+        alone = {'h2': update}  # the head is past the compare's page: read on its own, still GitHub's own merge
+        cmp = {'status': 'ahead', 'commits': [base]}
+        self.assertEqual(fresh.head_problem(pr, self.RULES, {}), '')
+        alone = {}
+        second = dict(update, sha='h3', parents=[{'sha': 'h2'}, {'sha': 'm2'}])  # two updates in a row
+        cmp = {'status': 'ahead', 'commits': [base, update, second]}
+        self.assertEqual(fresh.head_problem(dict(pr, headRefOid='h3'), self.RULES, {}), '')
+        cmp = {'status': 'ahead', 'commits': [base, dict(update, commit={'verification': {'verified': False}})]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))  # web-flow by email only: a local merge
-        cmp = {'status': 'ahead', 'commits': [update]}
+        cmp = {'status': 'ahead', 'commits': [base, update]}
         side = {'status': 'ahead'}  # a web-flow merge of some other branch
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
         side = {'status': 'identical'}
-        cmp = {'status': 'ahead', 'commits': [update, {'parents': [{'sha': 'h1'}], 'committer': {'login': 'bot'}}]}
+        pushed = {'sha': 'b1', 'parents': [{'sha': 'h1'}], 'committer': {'login': 'bot'}}  # a push, then an update
+        cmp = {'status': 'ahead', 'commits': [pushed, base, dict(update, parents=[{'sha': 'b1'}, {'sha': 'm1'}])]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
-        cmp = {'status': 'diverged', 'commits': [update]}
+        on_top = dict(pushed, sha='h3', parents=[{'sha': 'h2'}])  # a push on top of a real update
+        cmp = {'status': 'ahead', 'commits': [base, update, on_top]}
+        self.assertIn('pushed to', fresh.head_problem(dict(pr, headRefOid='h3'), self.RULES, {}))
+        cmp = {'status': 'diverged', 'commits': [base, update]}
         self.assertIn('pushed to', fresh.head_problem(pr, self.RULES, {}))
 
     def test_a_sessions_handoff_names_the_head_the_gate_may_merge(self):

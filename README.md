@@ -971,6 +971,20 @@ list prices. Under System. Built so he can see which jobs run on Opus vs Sonnet 
   calls, cost, $ per run, models with cost share, efforts, 7 daily costs. Cached a minute.
 - The page flags "Opus on a frequent job" (Opus over 60% of its cost and 10+ runs a week).
 
+## Workflows: every outcome end to end (`/api/machines` `flows`, task 2445)
+
+A job row says one unit is fine; the owner judges outcomes (a meeting recorded → saved → digested → tasks →
+searchable), which run over several jobs and machines plus pieces nothing reports (his own step, an outside
+service). The owner's workflow registry describes each outcome once, as a TOML `[[pipeline]]` with
+`[[pipeline.step]]` entries (`id`, `label`, `kind`, `machine`, `workflow` or `unit`, `next`, `breaks`); the
+agents' own tool prints the same file, so the hub and the agents never describe a workflow twice.
+
+`hub/flows.py` reads it (settings `"workflows": {"registry": "<path to the TOML>", "machines": {"<registry
+name>": "<machine here>"}}`; no setting = an empty list) and joins each step with the job its machine reports:
+`ok`, `running`, `bad` (failed, overdue, gone, or its always-on box went silent), `moved`, `asleep`, `missing`
+(no such job or workflow: the registry is wrong) and `unwatched` (nothing reports it). Only `bad` and `missing`
+colour a whole pipeline. A registry that does not parse keeps the last good copy and says why in `flows.error`.
+
 ## Tailnet names (/machines → Names)
 
 Every Tailscale Service name, what serves it, whether it opens, when it was last used. Collectors add a

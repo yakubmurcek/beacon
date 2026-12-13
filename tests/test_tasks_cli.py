@@ -38,6 +38,17 @@ QUESTION = {'id': 41, 'question': 'Which name?', 'project': 'beacon', 'kind': 'n
             'blocking': False, 'default_answer': 'Beacon', 'answer': None, 'task_id': 7, 'see': [], 'steps': []}
 
 
+# ideas (2026-12-13): one filed after the cutover and over 14 days old, one too new, one he picked, one from the old pile
+IDEA = {**TASK, 'id': 9, 'tags': ['auto'], 'created_at': 1_798_000_000.0}
+IDEA_FRESH = {**TASK, 'id': 10, 'tags': ['auto'], 'created_at': NOW - 86400}
+IDEA_PICKED = {**TASK, 'id': 11, 'tags': ['auto', 'claude'], 'created_at': 1_790_000_000.0}
+IDEA_OLD_PILE = {**TASK, 'id': 12, 'tags': ['auto'], 'created_at': 1_790_000_000.0}
+IDEA_REVIVED = {**IDEA, 'id': 13, 'tags': ['auto', 'expired-idea']}  # brought back once: never expired again
+IDEA_TAKEN = {**IDEA, 'id': 14, 'status': 'doing'}  # a session works it
+OPEN_IDEAS = {'/api/tasks?status=open&limit=2000': {'tasks': [TASK, IDEA, IDEA_FRESH, IDEA_PICKED, IDEA_OLD_PILE,
+                                                             IDEA_REVIVED, IDEA_TAKEN]}}
+
+
 class FakeHub:
     """Answers the CLI's `call(path, body, auth)` from canned rows; `script` overrides a path with a list of
     answers given in turn (the last one repeats), or an exception to raise."""
@@ -89,6 +100,12 @@ CASES = [
     ('add', ['add', 'Ship it', '-b', 'the body', '--priority', '2', '--due', '2026-12-01', '-t', 'x', '--doing'], {}),
     ('add no link json', ['add', 'Ship it', '--no-link', '--json', '-p', 'other'], {}),
     ('add progress refused', ['add', 'DONE: shipped'], {}),
+    ('add where', ['add', 'Pick up the card', '--where', 'out', '--no-link'], {}),
+    ('idea', ['idea', 'Try a dark mode', '-b', 'why'], {}),
+    ('ls ideas', ['ls', '--ideas'], {'/api/tasks?status=open': {'tasks': [TASK, IDEA]}}),
+    ('ls hides ideas', ['ls'], {'/api/tasks?status=open': {'tasks': [TASK, IDEA, IDEA_PICKED]}}),
+    ('expire ideas dry run', ['expire-ideas', '--dry-run'], OPEN_IDEAS),
+    ('expire ideas', ['expire-ideas'], OPEN_IDEAS),
     ('show', ['show', '7'], {}),
     ('show json', ['show', '7', '--json'], {}),
     ('done', ['done', '7', '-m', 'merged'], {}),

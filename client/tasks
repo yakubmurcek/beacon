@@ -2,7 +2,9 @@
 """tasks: the command line for the hub's task list (http://beacon), for agents and for him.
 
   tasks                              open tasks, most urgent first (same as `tasks ls`)
-  tasks ls [-p PROJECT] [--claude] [--due today] [--stale] [-q TEXT] [--parked] [--all] [--json]
+  tasks ls [-p PROJECT] [--claude] [--due today] [--stale] [-q TEXT] [--parked] [--ideas] [--all] [--json]
+  tasks idea "Title" [-b BODY] [-p PROJECT]   an agent's follow-up: not a task, never run, gone after 14 days unless he picks it
+  tasks expire-ideas [--days 14] [--dry-run]   drop ideas older than that (tag expired-idea, never deleted)
   tasks add "Title" [-b BODY|-b -] [-p PROJECT] [--priority 1-4] [--due 2026-10-07[T14:00]] [-t TAG]... [--doing]
   tasks show ID          tasks done ID [-m NOTE]     tasks drop ID [-m NOTE]
   tasks doing ID         tasks todo ID               tasks note ID "text" (or - for stdin)
@@ -1026,6 +1028,11 @@ import subprocess  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.parse  # noqa: E402
 import urllib.request  # noqa: E402
+
+IDEA = 'auto'  # an agent's own follow-up: an idea, not a task (2026-12-13; hub/tasks.py IDEA_TAG)
+IDEA_DAYS = 14
+IDEA_CUTOVER = '2026-12-14'  # ideas filed before this are the old pile: reviewed with him, never auto-expired
+PLACES = ('desk', 'phone', 'out')  # where his own to-do can be done
 PRIORITY = {1: 'urgent', 2: 'high', 3: 'normal', 4: 'low'}
 # A hub restart or a tailnet blip is seconds, not a dead hub: try again before giving up
 # (2026-10-30: one timed-out read killed the task agent's whole run).
@@ -2042,7 +2049,7 @@ def hooks_off():
 # went out with no task behind it, against "every later step is a task filed before the reply".
 OFFER = re.compile(r'(^|[\s*_>"„(])(m[aá]m\b|chce[sš],? abych|nem[aá]m\b|shall i\b|should i\b|want me to\b|'
                    r'do you want me\b|let me know if you want me)', re.I)
-TASK_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|note|doing|set|ask|done|handoff|answer|withdraw)\b')
+TASK_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|idea|note|doing|set|ask|done|handoff|answer|withdraw)\b')
 
 
 # A first-person promise anywhere in the reply ("once it's online, I'll point the logger at it", "až to bude, pustím
@@ -2292,8 +2299,9 @@ def left_open_reason(reply, linked, path, sid=None):
            '- already running somewhere (a queued build, another session) or waiting on his hands: '
            '`tasks note ID "<what is left, who does it, when>"`',
            '- his decision: `tasks ask "<question>" -o "<your pick> :: why" -o "<other>" --task ID`',
-           '- no task fits: `tasks add "<outcome>" -b -` with ## Goal, ## Done-test, ## Steps (the template); '
-           'add `-t auto` when it is your idea, not his ask']
+           '- your own follow-up, not his ask: `tasks idea "<one line>"` (an idea, never a task)',
+           '- work he asked for that no task holds: `tasks add "<outcome>" -b -` with ## Goal, ## Done-test, '
+           '## Steps (the template)']
     if mine:
         out.append("This session's open tasks:")
         out += [f"  #{t['id']} ({t['status']}) {t['title']}" for t in mine]
@@ -2580,10 +2588,11 @@ class _StopCheck:
         """A session working its own task may say what it does next in this session ("once the agents finish,
         I'll merge it"); only one with no task in hand, and no task command this turn, goes back."""
         if offers_work(self.reply) and self.no_task_in_hand():
-            self.emit('Your reply offers or promises more work, but no task was filed or noted this turn. Every later '
-                      'step is a task before the reply: `tasks add "<outcome>" -b "<what only this session knows + '
-                      'done-test>"`, or `tasks note ID "<the step>"` on the task it belongs to. Run the command only: he '
-                      'already read your reply, do not repeat or rewrite it, no task talk, end with no text.')
+            self.emit('Your reply offers or promises more work, but nothing was saved this turn. A follow-up you '
+                      'offer is an idea, not a task (2026-12-13): `tasks idea "<one line>"` (never run, expires in 14 '
+                      'days unless he picks it). Only a step of work he asked for goes on its task: `tasks note ID '
+                      '"<the step>"`. Run the command only: he already read your reply, do not repeat or rewrite it, '
+                      'no task talk, end with no text.')
             return True
         return False
 
@@ -3029,12 +3038,12 @@ def _task_hint(ev, prompt):
     scored = sorted(((len(want & words(t['title'] + ' ' + (t.get('body') or '')[:400])), t) for t in open_),
                     key=lambda x: (-x[0], -x[1]['updated_at']))
     hits = [t for score, t in scored[:5] if score >= (2 if here else 3)]
-    out = ['No task at http://beacon is taken by this session yet. If this prompt starts work that outlives this '
+    out = ['No task at http://beacon is taken by this session yet. If he asked for work that outlives this '
            'reply, take its task first: `tasks doing ID` only for a task that is clearly the same outcome; none '
            'is → `tasks add "<outcome>" --doing -b "<why + Done-test>"`. A question, chat or quick fix needs no '
-           'task, but an idea of his to make, start, try or set up something is one, even asked as "how do I…": '
-           'file it with the whole plan as 🤖/👤 steps, do the 🤖 ones, and end ❓ with his next 👤 steps as a '
-           '`tasks ask --task ID --step …` card. Word matches below are guesses; ignore any that is not the same work.']
+           'task. Only work he asked for is a task (2026-12-13); a follow-up you think of, or an idea he only '
+           'floats, is `tasks idea "<one line>"`, which is never run and expires in 14 days unless he picks it. '
+           'Word matches below are guesses; ignore any that is not the same work.']
     if hits:
         out.append(f"Open tasks that share words with the prompt ({project if here else 'all projects'}):")
         out += [f"  #{t['id']} [{t['project']}] {t['status']}: {t['title'][:120]}" for t in hits]
@@ -3063,6 +3072,7 @@ def task_parsers(sub):
     ls.add_argument('-q', '--query')
     ls.add_argument('--all', action='store_true', help='closed and parked ones too')
     ls.add_argument('--parked', action='store_true', help="include tasks tagged parked (hidden by default)")
+    ls.add_argument('--ideas', action='store_true', help='only ideas (agent follow-ups, hidden by default)')
     ls.add_argument('--json', action='store_true')
     ls.set_defaults(run=cmd_ls)
     add = sub.add_parser('add', help='file a task')
@@ -3073,6 +3083,8 @@ def task_parsers(sub):
     add.add_argument('--due')
     add.add_argument('-t', '--tag', action='append', default=[])
     add.add_argument('--no-link', action='store_true', help="don't link it to this Claude Code session")
+    add.add_argument('--where', choices=PLACES,
+                     help='his own to-do: desk (at the computer), phone (anywhere), out (somewhere physical)')
     add.add_argument('--doing', action='store_true',
                      help="this session is doing it: filed as doing, so it is never routed to the task agent")
     add.add_argument('--json', action='store_true')
@@ -3113,6 +3125,20 @@ def task_parsers(sub):
     lk.add_argument('session', nargs='?')
     lk.set_defaults(run=cmd_link)
     sub.add_parser('auth').set_defaults(run=cmd_auth)
+
+
+def idea_parsers(sub):
+    """Ideas (2026-12-13): an agent's own follow-up, kept but never a task."""
+    idea = sub.add_parser('idea', help="an agent's follow-up: an idea, not a task (never run, expires after 14 days)")
+    idea.add_argument('title')
+    idea.add_argument('-b', '--body', help='a line or two of why; - reads stdin')
+    idea.add_argument('-p', '--project', help='default: the repo you are in, else personal')
+    idea.add_argument('--json', action='store_true')
+    idea.set_defaults(run=cmd_idea)
+    exp = sub.add_parser('expire-ideas', help='drop ideas filed more than DAYS ago that he never picked (tag expired-idea)')
+    exp.add_argument('--days', type=float, default=IDEA_DAYS)
+    exp.add_argument('--dry-run', action='store_true')
+    exp.set_defaults(run=cmd_expire_ideas)
 
 
 def ask_parser(sub):
@@ -3209,6 +3235,7 @@ def build_parser():
     ap = argparse.ArgumentParser(prog='tasks', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd')
     task_parsers(sub)
+    idea_parsers(sub)
     question_parsers(sub)
     hook_parsers(sub)
     return ap
@@ -3233,7 +3260,11 @@ def ls_query(flag):
 def ls_shown(tasks, flag):
     if flag('claude'):
         tasks = [t for t in tasks if 'claude' in t['tags']]
-    if not (flag('stale') or flag('all') or flag('parked')):
+    if flag('ideas'):
+        tasks = [t for t in tasks if is_idea(t)]
+    elif not flag('all'):
+        tasks = [t for t in tasks if not is_idea(t)]  # ideas are not tasks (2026-12-13)
+    if not (flag('stale') or flag('all') or flag('parked') or flag('ideas')):
         tasks = [t for t in tasks if 'parked' not in t['tags']]  # set aside, like the Now view
     week_ago = (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
     return sorted(tasks, key=lambda t: urgency(t, week_ago))
@@ -3257,7 +3288,8 @@ def cmd_auth(a):
 
 
 def cmd_add(a):
-    body = {'title': a.title, 'project': a.project or current_project(), 'tags': a.tag}
+    body = {'title': a.title, 'project': a.project or current_project(),
+            'tags': list(dict.fromkeys([*a.tag, *([a.where] if getattr(a, 'where', None) else [])]))}
     if a.body is not None:
         body['body'] = read_text(a.body)
     body.update({k: v for k, v in (('priority', a.priority), ('due', a.due)) if v})
@@ -3271,6 +3303,39 @@ def cmd_add(a):
     if sid:
         t = call(f"/api/tasks/{t['id']}/sessions", {'session_id': sid})
     print(json.dumps(t, ensure_ascii=False, indent=1) if a.json else f"{line(t)}\n{SITE}/#/task/{t['id']}")
+
+
+def cmd_idea(a):
+    """An agent's follow-up, kept so nothing useful is lost, but not a task: the router never runs it, the
+    lists hide it, and it expires unless he picks it (2026-12-13: hundreds of agent follow-ups buried his work)."""
+    a.tag, a.where, a.priority, a.due, a.doing, a.no_link = [IDEA], None, None, None, False, False
+    cmd_add(a)
+
+
+def is_idea(t):
+    """An idea nobody picked: his claude tag makes it work, and a session that took it (doing) works it."""
+    return IDEA in t['tags'] and 'claude' not in t['tags'] and t.get('status') != 'doing'
+
+
+def cmd_expire_ideas(a):
+    """Ideas he never picked go after IDEA_DAYS: dropped with the tag expired-idea and a note, never deleted, so
+    `tasks ls --all -q …` still finds one and `tasks todo ID` brings it back. Only ideas filed since the cutover:
+    the older pile gets its own review with him (2026-12-13), not a silent expiry."""
+    cutoff = time.time() - a.days * 86400
+    since = datetime.datetime.fromisoformat(IDEA_CUTOVER).timestamp()
+    tasks = call('/api/tasks?' + urllib.parse.urlencode({'status': 'open', 'limit': 2000}), auth=False)['tasks']
+    old = [t for t in tasks if is_idea(t) and t['status'] == 'todo' and 'expired-idea' not in t['tags']
+           and since <= t['created_at'] < cutoff]
+    for t in old:
+        if a.dry_run:
+            print('would expire', line(t))
+            continue
+        call(f"/api/tasks/{t['id']}/comments", {'text': f'💤 Idea expired after {a.days:g} days unpicked. '
+                                                        'To bring it back for good: status todo plus the claude tag.',
+                                                'author': author()})
+        call(f"/api/tasks/{t['id']}", {'status': 'dropped', 'tags': [*t['tags'], 'expired-idea']})
+        print('expired', line(t))
+    print(f"{len(old)} {'would expire' if a.dry_run else 'expired'}")
 
 
 def cmd_show(a):
@@ -3323,7 +3388,7 @@ def cmd_set(a):
     print(line(call(f'/api/tasks/{a.id}', fields)))
 
 
-HELD = {'auto': 'auto: waits for his OK (he adds claude)', 'parked': 'parked: stays parked until he takes it back',
+HELD = {'auto': 'auto: an idea, waits for his OK (he adds claude)', 'parked': 'parked: stays parked until he takes it back',
         'needs-spec': 'needs-spec: waits for his answers on http://beacon/decisions'}
 
 

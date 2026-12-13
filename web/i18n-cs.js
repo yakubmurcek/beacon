@@ -101,13 +101,13 @@ window.HUB_CS = {
     'No details. Click Edit to add some.': 'Bez podrobností. Doplníš je přes Upravit.', 'No open task matches.': 'Žádný otevřený úkol neodpovídá.',
     'No open tasks.': 'Žádné otevřené úkoly.', 'No priority': 'Bez priority', 'No such task.': 'Takový úkol není.', 'Not urgent': 'Není urgentní',
     'Nothing on you': 'Nic na tobě', 'Nothing open here.': 'Tady nic otevřeného není.', 'On it': 'Dělá se na tom', 'Open PR': 'Otevřít PR',
-    'PR open: yours to review': 'PR čeká na tvou kontrolu', 'Parked': 'Odložené', 'Pile cleared': 'Hromádka vyřízená', 'Priority': 'Priorita',
+    'PR open: yours to review': 'PR čeká na tvou kontrolu', 'Parked': 'Odložené', 'Ideas': 'Nápady', 'Pile cleared': 'Hromádka vyřízená', 'Priority': 'Priorita',
     'Project': 'Projekt', 'Reopen': 'Znovu otevřít', 'Snooze a week': 'Odložit o týden', 'Snooze to tomorrow': 'Odložit na zítra',
     'Snoozed a week': 'Odloženo o týden', 'Snoozed to tomorrow': 'Odloženo na zítra', 'Sort tasks': 'Řadit úkoly', 'Start (doing)': 'Začít',
     'Status': 'Stav', 'Tags': 'Štítky', 'Take back from the agent': 'Vzít agentovi zpátky',
     'The agents have it. Pick something from Up next if you want.': 'Agenti to mají. Jestli chceš, vezmi si něco z Na řadě.',
     'Then': 'Potom', 'Title': 'Název', 'Today in numbers': 'Dnešek v číslech', 'Type, then add': 'Napiš a přidej',
-    'Untouched': 'Neupravované', 'Up next': 'Na řadě', 'Yes, urgent': 'Ano, urgentní', 'Your move': 'Na tahu jsi ty', 'Yours': 'Tvoje',
+    'Untouched': 'Neupravované', 'Up next': 'Na řadě', 'Yes, urgent': 'Ano, urgentní', 'Your move': 'Na tahu jsi ty', "🎯 Today's goal": '🎯 Dnešní cíl', "Today's goal": 'Dnešní cíl', 'What will a user or client get?': 'Co dostane zákazník?', 'One thing for today. Add #project if you like.': 'Jedna věc na dnešek. Klidně přidej #projekt.', 'Set goal': 'Nastavit cíl', 'This week in results': 'Tento týden ve výsledcích', 'This week →': 'Tento týden →', 'goal done': 'cíl splněn', 'goals done': 'cílů splněno', 'paying': 'platící', 'shipped': 'vydáno', 'emails': 'e-maily', 'Yours': 'Tvoje',
     'Yours first': 'Nejdřív tvoje', 'agent tasks': 'úkoly agentů', 'check on': 'zkontrolovat', 'from ClickUp': 'z ClickUpu',
     'if you like': 'jestli chceš', 'in Projects': 'v Projektech', 'move for you': 'tah pro tebe', 'moves for you': 'tahy pro tebe',
     'task closed': 'úkol uzavřen', 'their day passed: give each a new day or drop it': 'termín uplynul: dej každému nový den, nebo ho zahoď',
@@ -477,6 +477,7 @@ window.HUB_CS = {
     '{n} asks you': '{n} se tě ptá', '{n} ask you': '{n} se tě ptají',
     '{n} finished its turn': '{n} dokončilo tah', '{n} queued, no agent yet': '{n} ve frontě, zatím bez agenta', '{n} no agent running': '{n} bez běžícího agenta',
     '{n} untouched for {n2}+ days': '{n} bez úprav víc než {n2} dní',
+    '{n} from agents, expire in {n2} days': '{n} od agentů, za {n2} dní zmizí',
     'Queued {a}, not picked up: the agent last started a task {b} (paused, busy or at its limit)':
       'Ve frontě {a}, agent to nevzal: naposledy začal úkol {b} (stojí, má plno nebo je na limitu)',
     'Queued {a}, not picked up: the agent has not started a task yet (paused, busy or at its limit)':

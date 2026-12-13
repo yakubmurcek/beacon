@@ -29,6 +29,9 @@ TITLE_MAX = 120
 DUE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$')
 SENTENCE_END = re.compile(r'[.!?](?=\s)')
 DEFAULT_PROJECT = 'personal'
+# An agent's own follow-up: an idea, not a task (2026-12-13). The router never runs it, lists hide it, and
+# `tasks expire-ideas` drops it (tag expired-idea, never deleted) 14 days after it was filed unless he picked it.
+IDEA_TAG = 'auto'
 PICKUP = '🤖 Picked up by the agent'  # client/task-agent's note when it starts a run
 PICKUP_AUTHOR = 'task-agent'
 
@@ -58,6 +61,8 @@ def agent_problem(fields, new):
             return (f'title: {why}. Title = the outcome with a result anyone can check, readable on any day: '
                     '"Sleep Like CEO: 5 downloads from 3 TikTok slideshows". No (…), PR/# numbers, URLs, '
                     '"tonight/tomorrow" or "needs your OK": steps go in the body, timing in due')
+    if new and IDEA_TAG in (fields.get('tags') or []):  # an idea is one line, not a plan (2026-12-13)
+        return None
     if new and not fields.get('source'):
         body = fields.get('body') or ''
         missing = [h for h, rx in BODY_SECTIONS if not rx.search(body)]
