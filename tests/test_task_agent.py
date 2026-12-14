@@ -57,6 +57,9 @@ if mode == 'crash':
     sys.exit(3)
 if os.environ.get('STUB_NOTE'):
     subprocess.run([cli, 'note', tid, os.environ['STUB_NOTE']], check=True, stdout=sys.stderr)
+if os.environ.get('STUB_RESULT') and '--resume' in sys.argv:  # a resumed chat answers in plain text (-p)
+    print(os.environ['STUB_RESULT'])
+    sys.exit(0)
 out = {'result': 'Opened PR 7: https://github.com/o/r/pull/7\n\n✅ All done.', 'is_error': False}
 if os.environ.get('STUB_PHONE'):  # the structured answer --json-schema asks for
     out['structured_output'] = {'phone': os.environ['STUB_PHONE']}
@@ -104,7 +107,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.env = {k: os.environ.get(k) for k in (
             'BEACON_AGENT_VIEW',
             'TASKS_URL', 'TASKS_TOKEN', 'CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASK_AGENT_CLAUDE', 'TASK_AGENT_TELL',
-            'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN',
+            'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN', 'STUB_RESULT',
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
             'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
@@ -1863,21 +1866,27 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertNotEqual(copy, 'sess3')
         self.assertIn(f'Claude Code:{copy}', [s['session_id'] for s in self.tasks.get(t['id'])['sessions']])
 
-    def test_a_resumed_tap_closes_the_hubs_holder_task(self):
+    def test_a_resumed_tap_closes_the_hubs_holder_task_only_on_its_checkmark(self):
         home = os.path.join(self.dir.name, 'claude-home')
         os.makedirs(os.path.join(home, 'projects', 'p'))
         with open(os.path.join(home, 'projects', 'p', 'sess2.jsonl'), 'w') as f:
             f.write(json.dumps({'cwd': self.dir.name}) + '\n')
         self.d.CLAUDE_HOME = home
         self.d.live_sessions = lambda: {}
-        q = self.qs.create({'question': 'Ship the build?', 'options': ['Go ahead', 'Not now'], 'kind': 'ending',
-                            'session_id': 'Claude Code:sess2', 'project': 'web'})
-        holder = self.tasks.get(q['task_id'])
-        self.assertIn('decision', holder['tags'])
-        os.environ.update(STUB_MODE='progress', STUB_TASK=str(holder['id']))
-        self.call(f"/api/questions/{q['id']}/answer", {'answer': 'Go ahead'}, self.me())
-        self.d.tick()
-        self.assertEqual(self.tasks.get(holder['id'])['status'], 'done')  # held only that card: nothing left in it
+        status = {}
+        for reply in ('Pushed the build, the upload still runs.\n✅ Will be in TestFlight soon.',
+                      '✅ Shipped: build 42 is in TestFlight.'):
+            q = self.qs.create({'question': f'Ship build {len(status)}?', 'options': ['Go ahead', 'Not now'],
+                                'kind': 'ending', 'session_id': 'Claude Code:sess2', 'project': 'web'})
+            self.call(f"/api/questions/{q['id']}/answer", {'answer': 'Go ahead'}, self.me())
+            holder = self.tasks.get(q['task_id'])  # asked outside any task: the hub filed one to hold it
+            self.assertIn('decision', holder['tags'])
+            os.environ.update(STUB_MODE='progress', STUB_TASK=str(holder['id']), STUB_RESULT=reply)
+            self.d.tick()
+            status[reply[:1]] = self.tasks.get(holder['id'])
+        self.assertEqual(status['P']['status'], 'dropped')  # no ✅ result line: handed back, never done
+        self.assertTrue(any(c['text'].startswith('↩️') for c in status['P']['comments']))
+        self.assertEqual(status['✅']['status'], 'done')  # the session said ✅: done
 
     def test_a_session_mid_turn_is_never_forked(self):
         # review of task 1884: a fork while the asker works would be a second agent in its folder
@@ -2157,7 +2166,7 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.d.tick()
         self.assertEqual(self.tasks.get(t['id'])['tags'], ['discord'])
 
-    def test_a_question_outside_a_task_files_one_and_the_default_closes_it(self):
+    def test_a_question_outside_a_task_files_one_and_the_default_hands_it_back(self):
         s, q = self.call('/api/questions', {'question': 'Call the helper fold or norm?', 'options': ['fold', 'norm'], 'kind': 'naming',
                                             'project': 'web'}, {'Authorization': 'Bearer tok'})
         t = self.tasks.get(q['task_id'])
@@ -2165,7 +2174,7 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.call(f"/api/questions/{q['id']}/answer", {'answer': 'fold'}, self.me())
         self.d.tick()
         self.assertEqual(self.started, [])  # he took the default it went on with: nothing to run
-        self.assertEqual(self.tasks.get(t['id'])['status'], 'done')
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'dropped')  # nothing was done here: handed back, not done
 
     def test_a_run_that_crashes_after_its_claim_tells_him(self):
         t = self.tasks.create({'title': 'Pick a plan', 'project': 'web'})
@@ -2190,13 +2199,14 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.d.tick()
         self.assertEqual(self.started, [q['id']])
 
-    def test_a_filed_task_closes_when_the_asking_chat_takes_the_answer(self):
+    def test_a_filed_task_is_handed_back_not_done_when_the_asking_chat_takes_the_answer(self):
         s, q = self.call('/api/questions', {'question': 'Which bank?', 'options': ['Fio', 'Air'], 'kind': 'design',
                                             'session_id': 'Claude Code:lone'}, {'Authorization': 'Bearer tok'})
         self.call(f"/api/questions/{q['id']}/answer", {'answer': 'Air'}, self.me())
         s, r = self.call(f"/api/questions/{q['id']}/claim", {'by': 'Claude Code:lone'}, {'Authorization': 'Bearer tok'})
         self.assertTrue(r['won'])
-        self.assertEqual(self.tasks.get(q['task_id'])['status'], 'done')
+        # taking his answer is the start of the work, not its end (2026-12-14): handed back, never done
+        self.assertEqual(self.tasks.get(self.qs.get(q['id'])['task_id'])['status'], 'dropped')
 
 
 for _name in dir(TaskAgentTest):  # the dispatcher's tests only, not the task agent's again

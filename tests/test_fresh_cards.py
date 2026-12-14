@@ -117,7 +117,7 @@ class FreshCardsTest(unittest.TestCase):
         self.assertTrue(any('unanswered' in n for n in notes))
 
 
-    def test_a_decided_holder_task_closes_done_not_dropped(self):
+    def test_a_holder_task_taken_by_its_chat_is_handed_back_never_done(self):
         t = self.qs.file_task('Which plan?', PLAIN, 'budget', 'Claude Code:h')
         now = time.time()
         self.qs.create({'question': 'Monthly or yearly?', 'context': PLAIN, 'options': ['Monthly', 'Yearly'], 'kind': 'naming',
@@ -125,7 +125,9 @@ class FreshCardsTest(unittest.TestCase):
         new = self.qs.create({'question': 'Which plan name?', 'context': PLAIN, 'options': ['Pro', 'Plus'], 'kind': 'naming',
                               'task_id': t, 'session_id': 'Claude Code:h'})
         self.qs.answer(new['id'], {'answer': 'Plus'}, via='chat')  # taken at once by its own chat
-        self.assertEqual(self.tasks.get(t)['status'], 'done')
+        held = self.tasks.get(t)
+        self.assertEqual(held['status'], 'dropped')  # the work goes on in that chat: handed back, never done
+        self.assertTrue(held['comments'][-1]['text'].startswith('↩️'))
 
     def test_a_card_turns_blocking_in_place_never_lowered(self):
         q = self.plain('Name the app Lull?')

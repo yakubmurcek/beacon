@@ -612,7 +612,7 @@ def resume(q):
         except SystemExit:
             pass
     if q.get('task_id') and not out.startswith('⚠️'):
-        close_holder(q['task_id'])
+        close_holder(q['task_id'], out)
     if out.startswith('⚠️'):  # a success is already the session's card on Beacon: no echo (2026-11-22, "spam")
         tell(out)
     print(out)
@@ -629,14 +629,28 @@ def link_run(tid, sid):
         pass
 
 
-def close_holder(tid):
-    """The small "Decide: …" task the hub filed only to hold a question (tag `decision`): once the session carried
-    the answer on, nothing is left in it (2026-11-23: they stayed open for good and blocked its later ✅ replies)."""
+HANDED_BACK = ('↩️ His answer went back to the session that asked, so the work goes on there; this task only held '
+               'the question. That session reports its own result.')
+
+
+def close_holder(tid, reply=''):
+    """The small "Decide: …" task the hub filed only to hold a question (tag `decision`), once his answer went back
+    to the session that asked: done only when that session's reply opens with ✅ (the result line answer_prompt
+    asks for), with its reply as the note; else closed as handed back, the work going on in that session. Never
+    done because an answer was delivered or a run merely ended (2026-12-14: a paywall redo showed Done while its
+    session still worked; 80 of 100 had closed on his answer alone). Never left open either (2026-11-23: open
+    holders blocked later ✅ replies)."""
+    first = next((ln.strip().lstrip('*_ ') for ln in (reply or '').splitlines() if ln.strip()), '')
     try:
         t = cli.call(f'/api/tasks/{tid}', auth=False)
         still = cli.call(f'/api/questions?status=open&task={tid}', auth=False).get('questions') or []
         if 'decision' in (t.get('tags') or []) and t['status'] in ('todo', 'doing') and not still:
-            cli.call(f'/api/tasks/{tid}', {'status': 'done'})  # never one holding another open question: closing withdraws it
+            # never one holding another open question: closing withdraws it
+            if first.startswith('✅'):
+                cli.call(f'/api/tasks/{tid}', {'status': 'done'})
+            else:
+                note(tid, HANDED_BACK)
+                cli.call(f'/api/tasks/{tid}', {'status': 'dropped'})
     except SystemExit:
         pass
 
@@ -824,6 +838,7 @@ def hc_deliver(q, term, now, dry):
             with contextlib.suppress(SystemExit):
                 note(q['task_id'], f"📨 His answer „{q['answer'][:80]}“ went into the asking agent's terminal "
                                    f"(herdr-core {term}).")
+            close_holder(q['task_id'])  # a filed holder: handed back, that agent reports its own result
     return True
 
 
@@ -932,7 +947,7 @@ def tick(dry=False):
             if dry:
                 print(f"?{q['id']}: took the default, nothing to run")
             elif claim(q) and task and 'decision' in task['tags'] and task['status'] in ('todo', 'doing'):
-                cli.call(f"/api/tasks/{task['id']}", {'status': 'done'})
+                close_holder(task['id'])  # the asker already did it: nothing done here, so never marked done here
             continue
         if not dry:
             watchdog(q, now)  # ready to run: from here on, waiting is the queue's, not its chat's

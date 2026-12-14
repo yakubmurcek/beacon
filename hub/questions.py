@@ -107,6 +107,8 @@ AUDIO_TYPES = {'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'wav': 'audio/wav', 'ogg
 AUDIO_URL = re.compile(r'\.(mp3|m4a|wav|ogg)(\?.*)?$', re.I)
 FEEDBACK_KIND = 'feedback'  # his marked-up screenshot from a page's feedback button: work to start, not a decision
 DECISION_TAG = 'decision'  # the small task filed for a question asked outside any task (task 1776)
+HANDED_BACK = ('↩️ His answer went back to the chat that asked, so the work goes on there; this task only held '
+               'the question. That session reports its own result.')
 LATER_SECONDS = 5 * 3600  # his Later: quiet this long on every device (2026-11-24: "at least 5 hours")
 FLAG_ANSWER = '👎 Makes no sense, ask again as a new card with what I need:'
 DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the task and closes it itself
@@ -697,8 +699,8 @@ class Questions:
                 (q['session_id'], q['task_id'], q['id'], q['created_at'] - SUPERSEDED_SEC))]
         for qid in ids:
             self.withdraw(qid, f"he answered a newer card of the same session (?{q['id']})", drop=False)
-        if ids and self.tasks is not None:  # he decided on it: a hub-filed task closes done once his answer is taken
-            self.drop_emptied(q['task_id'], 'done')
+        if ids and self.tasks is not None:  # the older cards were all it held: the asking session carries on
+            self.drop_emptied(q['task_id'], 'dropped', HANDED_BACK)
 
     @staticmethod
     def notify(fn, q):
@@ -740,8 +742,8 @@ class Questions:
         if q.get('answer_note'):
             line += f"\n{q['answer_note']}"
         self.tasks.comment(q['task_id'], line, ANSWER_AUTHOR)
-        if q.get('taken_by') != DISPATCHER:  # taken by its live chat: the filed task held only the question
-            self.drop_emptied(q['task_id'], 'done')
+        if q.get('taken_by') != DISPATCHER:  # taken by its live chat: the work goes on there, not on this task
+            self.drop_emptied(q['task_id'], 'dropped', HANDED_BACK)
 
     def answer(self, qid, fields, via='page', hands=True):
         """His answer: an option's label or his own words, a note, and whether it should become a
@@ -767,7 +769,7 @@ class Questions:
                          via, now, applied, now, qid, 'open'))
         if not cur.rowcount:  # answered in the meantime, by another device or a relay
             raise ValueError('status: this question was just answered')
-        q = self.get(qid)
+        q = self.get(qid) or q
         if applied:
             self.notify(self.note_answer, q)
         self.notify(self.supersede, q)
@@ -814,18 +816,23 @@ class Questions:
                 self.drop_emptied(q['task_id'])
         return self.get(qid)
 
-    def drop_emptied(self, task_id, status='dropped'):
-        """A task the hub filed only to hold a question, with nothing left to decide or do: closed (dropped
-        when withdrawn, done when his answer was taken by the asking chat). A run answer-dispatcher starts
-        closes its own."""
-        t = self.tasks.get(task_id)
-        if not t or t['status'] != 'todo' or DECISION_TAG not in t['tags']:
+    def drop_emptied(self, task_id, status='dropped', why=''):
+        """A task the hub filed only to hold a question, with nothing left on it: closed, never done (2026-12-14:
+        80 of 100 closed done on his answer alone, a paywall redo showed Done while its session still worked).
+        Dropped when withdrawn, or with `why` when its answer went back to the chat that asked, where the work
+        goes on. Done only by whoever did the work, with its result (a fresh run's `tasks done`, a resumed
+        session's ✅ reply: answer-dispatcher)."""
+        tasks = self.tasks
+        t = tasks.get(task_id) if tasks is not None else None
+        if tasks is None or not t or t['status'] != 'todo' or DECISION_TAG not in t['tags']:
             return
         with self.store.connect() as con:
             left = con.execute("SELECT count(*) FROM questions WHERE task_id = ? AND (status = 'open' OR "
                                "(status = 'answered' AND applied_at IS NULL))", (task_id,)).fetchone()[0]
         if not left:
-            self.tasks.update(task_id, {'status': status})
+            if why:
+                tasks.comment(task_id, why, ANSWER_AUTHOR)
+            tasks.update(task_id, {'status': status})
 
     def applied(self, qid):
         """The asker took the answer (`tasks wait` got it, the task agent applied it)."""

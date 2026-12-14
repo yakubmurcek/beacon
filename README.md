@@ -770,8 +770,14 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
 
 - **A question is a state of its task** (task 1776, 2026-11-22, after ?139 fell between two pickers): every
   question belongs to a task, the asking session's own, else a small `decision` task the hub files (dropped
-  again when the question is withdrawn); a task with a blocking question open shows `waiting_on_him`. Every
-  answer (page, his note on the task, `tasks answer`) waits to be taken by an atomic claim
+  again when the question is withdrawn); a task with a blocking question open shows `waiting_on_him`.
+- **Taking an answer never makes a task done** (2026-12-14: a paywall redo showed Done while its session still
+  worked on it; 80 of the 100 hub-filed tasks of the 45 days before had closed on his answer alone). A filed
+  `decision` task ends one of two ways: **done** only by whoever did the work, with its result (a fresh run's
+  `tasks done -m`, or a resumed session whose reply opens with ✅), else **dropped with a ↩️ note** that his
+  answer went back to the session that asked and the work goes on there (its chat took it, it was typed into
+  its terminal, it had already gone on with his pick, or its resumed reply was not ✅). A closed task shows no "Working on it now", even when its session works on other things.
+- **Every answer** (page, his note on the task, `tasks answer`) waits to be taken by an atomic claim
   (`/api/questions/ID/claim`), so it is carried out once. The asker never waits live (task 1884: a background
   `tasks wait` re-woke it at every shell timeout and burned the usage limit); **answer-dispatcher**
   ([client/answer-dispatcher](client/answer-dispatcher), the home server, every minute) takes it after 60 s:
