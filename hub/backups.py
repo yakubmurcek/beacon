@@ -377,18 +377,32 @@ def photos_row(c: Ctx) -> Row:
             'how': f'photo library on {c.box_name}; not proven that new photos keep reaching it'}
 
 
+def repo_lines(rp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every repo the Mac check names, worst first: commits only on the Mac, then files not committed, then no GitHub."""
+    def line(name: object, count: str, check: str, tone: str) -> dict[str, Any]:
+        return {'icon': '🧑\u200d💻', 'name': str(name), 'size': '', 'count': count, 'check': check, 'tone': tone}
+    ahead = [line(u.get('repo'), f"{int(u.get('commits') or 0):,} commits", 'only on the Mac', 'warn')
+             for u in cast(list[dict[str, Any]], rp.get('unpushed') or [])]
+    dirty = [line(u.get('repo'), f"{int(u.get('files') or 0):,} files", 'not committed · on atlas', 'live')
+             for u in cast(list[dict[str, Any]], rp.get('uncommitted') or [])]
+    loose = [line(n, '', 'no GitHub · on atlas', 'live') for n in cast(list[Any], rp.get('no_remote') or [])]
+    return ahead + dirty + loose
+
+
 def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
     """6. Mac work GitHub doesn't have, folders left to a cloud drive (one copy there), and anything no backup covers."""
     out: list[Row] = []
     rp = cast(dict[str, Any], report.get('repos') or {})
-    counts = [(len(cast(list[Any], rp.get(k) or [])), what) for k, what in
-              (('no_remote', 'with no GitHub'), ('unpushed', 'with unsent commits'), ('uncommitted', 'with unsaved changes'))]
-    bits = [f'{n} {what}' for n, what in counts if n]
-    if bits:
-        total = rp.get('total') or '?'
-        out.append({'icon': '📤', 'name': 'Mac work not on GitHub', 'what': ', '.join(bits) + f' (of {total} repos)',
-                    'where': [c.box], 'bytes': None, 'at': report.get('at'), 'tone': 'warn',
-                    'why': '', 'how': 'the Mac checks every repo each night'})
+    lines = repo_lines(rp)
+    if lines:
+        total, only = rp.get('total') or '?', sum(1 for x in lines if x['tone'] == 'warn')
+        what = (f'{only} repo{"s" * (only != 1)} with commits only on the Mac' if only
+                else 'every commit is on GitHub') + f' (of {total} repos)'
+        where = [c.box] if only else [c.github, c.box]
+        out.append({'icon': '📤', 'name': 'Mac work not on GitHub', 'what': what, 'where': where, 'bytes': None,
+                    'at': report.get('at'), 'tone': 'warn' if only else 'good', 'folders': lines, 'checked': None,
+                    'proof': 'Each repo, Mac against GitHub', 'why': '',
+                    'how': f'the rest is uncommitted files or folders without git: copied to {c.box_name} only'})
     for e in cast(list[dict[str, Any]], report.get('excluded') or []):
         cloud = CLOUD_ONLY.get(str(e.get('path') or ''))
         if cloud and e.get('kind') == 'elsewhere':
@@ -433,9 +447,9 @@ def item(r: Row, now: float) -> dict[str, Any]:
     places = [{'label': label, 'kind': kind} for label, kind in r['where']]
     return {'icon': r['icon'], 'title': r['name'], 'sub': r['what'], 'places': places, 'copies': r['copies'], 'chips': chips,
             'note': r['why'] or r['how'], 'tone': r['tone'],
-            **({'folders': r['folders'], 'apps': r.get('apps') or [],
+            **({'folders': r['folders'], 'apps': r.get('apps') or [], 'proof': r.get('proof') or '',
                 'checked': (f"counted file by file {ago(r['checked'], now)}" if r.get('checked')
-                            else 'not counted file by file yet')}
+                            else '' if r.get('proof') else 'not counted file by file yet')}
                if r.get('folders') else {})}
 
 

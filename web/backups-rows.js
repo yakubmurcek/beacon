@@ -22,11 +22,11 @@ function folderLine(f) {
     h('ul', { class: 'bk-folders bk-parts' }, f.parts.map(folderLine))));
 }
 
-/** @param {{folders?: Folder[], apps?: Folder[], checked?: string}} x */
+/** @param {{folders?: Folder[], apps?: Folder[], checked?: string, proof?: string}} x */
 function folderProof(x) {
   if (!x.folders?.length) return null;
   return h('div', { class: 'bk-proof' },
-    h('div', { class: 'bk-proof-head' }, `Every folder, Mac against atlas · ${x.checked || ''}`),
+    h('div', { class: 'bk-proof-head' }, [x.proof || 'Every folder, Mac against atlas', x.checked].filter(Boolean).join(' · ')),
     h('ul', { class: 'bk-folders' }, x.folders.map(folderLine)),
     x.apps?.length ? h('div', { class: 'bk-proof-head' }, 'Inside app data') : null,
     x.apps?.length ? h('ul', { class: 'bk-folders' }, x.apps.map(folderLine)) : null);
@@ -34,7 +34,7 @@ function folderProof(x) {
 
 /**
  * @param {{icon?: string, title?: string, sub?: string, tone?: string, copies?: string, note?: string,
- *   places?: {label: string, kind: string}[], chips?: string[], folders?: Folder[], apps?: Folder[], checked?: string}} x
+ *   places?: {label: string, kind: string}[], chips?: string[], folders?: Folder[], apps?: Folder[], checked?: string, proof?: string}} x
  */
 export function backupRow(x) {
   const places = (x.places || []).map((p) => h('span', { class: `bk-place kind-${p.kind}` },
