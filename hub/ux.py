@@ -9,7 +9,8 @@ asset); every number on the Usage map page is counted from them on read.
 
 POST /api/ux   {"v": 1, "device": "phone"|"desktop", "build": "...", "vw": 390, "vh": 844, "events": [...]}
                each event {"t": epoch ms, "k": kind, "page": "/tasks", "part": "tasks.add" | null, "ms": n, ...}
-GET  /api/ux?days=14&device=phone   the counted view: health, pages, parts, taps on no named part, nav paths
+GET  /api/ux?days=14&device=phone   the counted view: health, pages, parts (each with last_tap and last_seen, all
+                                    time), taps on no named part, nav paths
 """
 from __future__ import annotations
 
@@ -56,6 +57,7 @@ SCHEMA = (
     'CREATE INDEX IF NOT EXISTS ux_events_at ON ux_events(at)',
     'CREATE UNIQUE INDEX IF NOT EXISTS ux_events_uid ON ux_events(uid)',
     'CREATE INDEX IF NOT EXISTS ux_events_got ON ux_events(got)',
+    'CREATE INDEX IF NOT EXISTS ux_events_part ON ux_events(part, kind, at)',  # each part's last use, at once
 )
 
 Event = dict[str, Any]
@@ -216,13 +218,15 @@ class Tally:
                 'rage': got['rage'], 'dead': got['dead'],
                 'share': round(sum(share) / len(share), 2) if share else None}
 
-    def result(self, fmap: dict[str, Any]) -> dict[str, Any]:
+    def result(self, fmap: dict[str, Any], last: dict[str, dict[str, float | None]] | None = None) -> dict[str, Any]:
         listed = cast('list[object]', fmap.get('parts') or [])
         known = {p['id']: p for p in (cast('dict[str, Any]', x) for x in listed if isinstance(x, dict))}
         parts = dict(self.parts)
         # every mapped part, used or not ("never on screen" is a finding too), then any named part the map lacks
         out = [self.finish(parts.pop(pid, None) or self.blank(pid, ''), p) for pid, p in known.items()]
         out += [self.finish(got, {'id': got['id'], 'label': got['id']}) for got in parts.values()]
+        for p in out:  # when he last tapped it or had it on screen, ever (not only in this range)
+            p.update((last or {}).get(str(p['id']), {'last_tap': None, 'last_seen': None}))
         pages: list[dict[str, Any]] = [{**{k: v for k, v in pg.items() if k not in ('depth', 'days')},
                   'depth': round(sum(pg['depth']) / len(pg['depth'])) if pg['depth'] else None,
                   'active_days': len(pg['days'])} for pg in self.pages.values()]
@@ -277,12 +281,26 @@ class Ux:
                 rows = con.execute(sql + ' AND device = ? ORDER BY at', (since, device)).fetchall()
             else:
                 rows = con.execute(sql + ' ORDER BY at', (since,)).fetchall()
+            last = self.last_used(con)
         tally = Tally()
         for r in rows:
             tally.add(r['kind'], r['page'], r['part'], r['at'], r['ms'] or 0, json.loads(r['data']) if r['data'] else {})
         fmap = load_map(self.map_file)
         return {'days': days, 'device': device if device in DEVICES else 'all', 'health': self.health(),
-                'map_pages': fmap.get('pages') or {}, **tally.result(fmap)}
+                'map_pages': fmap.get('pages') or {}, **tally.result(fmap, last)}
+
+    @staticmethod
+    def last_used(con: Any) -> dict[str, dict[str, float | None]]:
+        """Each part's last tap and last time on his screen, over all time: {part: {"last_tap", "last_seen"}}.
+        Read by the Usage map and the feature map (task 2497), which shows "last used" per feature."""
+        rows = con.execute("SELECT part, max(CASE WHEN kind = 'tap' THEN at END) AS tap, "
+                           "max(CASE WHEN kind = 'seen' THEN at END) AS seen FROM ux_events "
+                           "WHERE part IS NOT NULL GROUP BY part").fetchall()
+        return {r['part']: {'last_tap': r['tap'], 'last_seen': r['seen']} for r in rows}
+
+    def last(self) -> dict[str, dict[str, float | None]]:
+        with self.store.connect() as con:
+            return self.last_used(con)
 
     # ------------------------------------------------------------ Labs
 

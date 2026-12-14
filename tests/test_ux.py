@@ -67,6 +67,8 @@ class View(unittest.TestCase):
         self.assertEqual((parts['tasks.add']['seen'], parts['tasks.add']['taps']), (1, 0))
         self.assertEqual((parts['tasks.list']['taps'], parts['tasks.list']['rage']), (1, 1))
         self.assertEqual(parts['tasks.never']['seen'], 0)  # mapped but never on screen: listed, not lost
+        self.assertEqual((parts['tasks.list']['last_tap'], parts['tasks.never']['last_seen']), (NOW - 60, None))
+        self.assertEqual(self.ux.last()['tasks.add'], {'last_tap': None, 'last_seen': NOW - 60})
         pages = {p['page']: p for p in v['pages']}
         self.assertEqual((pages['/tasks']['views'], pages['/tasks']['ms'], pages['/tasks']['depth']), (1, 20000, 80))
         self.assertEqual(pages['/team']['quick_backs'], 1)

@@ -520,7 +520,12 @@ export const uxEvents = pgTable(
     vh: integer("vh"),
     uid: text("uid"),
   },
-  (t) => [index("ux_events_at").on(t.at), uniqueIndex("ux_events_uid").on(t.uid), index("ux_events_got").on(t.got)],
+  (t) => [
+    index("ux_events_at").on(t.at),
+    uniqueIndex("ux_events_uid").on(t.uid),
+    index("ux_events_got").on(t.got),
+    index("ux_events_part").on(t.part, t.kind, t.at),
+  ],
 );
 
 export const tables = [

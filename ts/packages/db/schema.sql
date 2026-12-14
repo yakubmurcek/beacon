@@ -1259,6 +1259,13 @@ CREATE INDEX ux_events_got ON public.ux_events USING btree (got);
 
 
 --
+-- Name: ux_events_part; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ux_events_part ON public.ux_events USING btree (part, kind, at);
+
+
+--
 -- Name: ux_events_uid; Type: INDEX; Schema: public; Owner: -
 --
 

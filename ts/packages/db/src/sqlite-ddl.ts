@@ -33,6 +33,7 @@ export const SQLITE_DDL: readonly string[] = [
   "CREATE INDEX ux_events_at ON ux_events(at)",
   "CREATE UNIQUE INDEX ux_events_uid ON ux_events(uid)",
   "CREATE INDEX ux_events_got ON ux_events(got)",
+  "CREATE INDEX ux_events_part ON ux_events(part, kind, at)",
   "CREATE TABLE steamhits_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL, data TEXT)",
   "CREATE TABLE xfeed_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL, data TEXT)",
   "CREATE TABLE rank_days (day TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY (day, key))",
