@@ -696,8 +696,9 @@ Loose ends, every run, quietly (a task note, no Telegram):
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
   without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
-  A handed-over PR it may never merge (a denied path, a denied line, a loosened check) gets one `⏳ Needs you: merge …?`
-  note on its task per head (`_told` in `automerged.json`), so it reaches him instead of waiting unseen.
+  Handed-over PRs it may never merge (a denied path, a denied line, a loosened check) get one `⏳ Needs you: merge …?`
+  note per task naming them all, again only when those PRs or heads change (`_told` in `automerged.json`), so they
+  reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
   unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
   (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check

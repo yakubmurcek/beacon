@@ -30,6 +30,9 @@ class InstructionsTest(unittest.TestCase):
         self.assertEqual(len(got), 1, got)
         self.assertIn('notes.md:1: names `web/brand.css`', got[0])
 
+    def test_a_whole_code_folder_gone_still_counts(self):
+        self.assertLessEqual({'hub', 'web', 'client', 'collector'}, check.tops())
+
 
 if __name__ == '__main__':
     unittest.main()
