@@ -29,7 +29,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   a model also shows on `/ai`. When it may act shows too (its hours and daily caps, on the Jobs tab): read live in
   `hub/limits.py` from the file the job reads; `tests/test_limits.py` flags a new one in the hub or the task agent.
 - Bulk model runs (evals, labeling): the cheapest model that works and a hard cap.
-- New views start as a Labs question (`hub/labs.py`: add a data source, not a page).
+- A view he asks to see in Beacon is a place in the nav (`scripts/nav.py`); its numbers are also a Labs source (`hub/labs.py`) he can ask about.
 
 ## Map
 
