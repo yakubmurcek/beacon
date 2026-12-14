@@ -3209,7 +3209,7 @@ def pause(cmd):
 # (a typical run takes 0.5 GB, a build-and-test one up to 5 GB). A product with too few runs yet sets aside RUN_MB.
 # A new run starts while free memory (MemAvailable plus the ZFS cache above its floor, which shrinks when asked),
 # less what live runs may still grow into and RESERVE_MB for the box, has room for its share. Starting until memory is
-# "almost full" instead fails late: runs grow after they start, and atlas hung from that on 2026-11-18.
+# "almost full" instead fails late: runs grow after they start, and the agent box hung from that on 2026-11-18.
 RUN_MB = int(os.environ.get('TASK_AGENT_RUN_MB', '2048'))
 RESERVE_MB = int(os.environ.get('TASK_AGENT_RESERVE_MB', '1536'))
 MIN_RUN_MB = 512
