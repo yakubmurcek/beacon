@@ -3233,6 +3233,9 @@ def task_parsers(sub):
     lk.add_argument('session', nargs='?')
     lk.set_defaults(run=cmd_link)
     sub.add_parser('auth').set_defaults(run=cmd_auth)
+
+
+def merge_path_parser(sub):
     mp = sub.add_parser('merge-path', help="a new repo's CI and merge-gate rules, run right after `gh repo create`")
     mp.add_argument('dir', nargs='?', default='.', help='the repo checkout (default: here)')
     mp.add_argument('--base', default='main', help='the branch PRs merge into (dev for a product with outside users)')
@@ -3349,6 +3352,7 @@ def build_parser():
     sub = ap.add_subparsers(dest='cmd')
     task_parsers(sub)
     idea_parsers(sub)
+    merge_path_parser(sub)
     question_parsers(sub)
     hook_parsers(sub)
     return ap

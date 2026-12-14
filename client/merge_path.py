@@ -114,7 +114,7 @@ def check_steps(repo_dir):
             steps += ['      - run: npm ci']
         else:
             steps += ['      - run: npm install']
-    return steps + [f'      - run: {run}']
+    return [*steps, f'      - run: {run}']
 
 
 def workflow(steps):
