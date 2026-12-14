@@ -2,7 +2,7 @@
 // Claude, tasks made, or marked done. Each card says who it was with, the topic in one line, and suggests tasks
 // (the digest's follow-ups and Wispr's next steps) that one tap files. Reads GET /api/meetings (hub/meetings.py).
 // Every line on the page is one whole phrase, so the Czech switch can swap it (web/i18n-cs.js).
-import { $, api, copyText, emptyState, h, num, showError, snap, toast } from './shared.js';
+import { $, api, clock, copyText, date, dayName, emptyState, h, num, showError, snap, toast } from './shared.js';
 import { projectHue } from './names.js';
 
 /** @type {any} */
@@ -21,18 +21,15 @@ const STATES = [['todo', '🔴', 'Not dealt with'], ['worked', '💬', 'Worked o
 const isDone = (m) => m.state === 'done' || m.state === 'skip';
 const bucket = (m) => (isDone(m) ? 'done' : m.state === 'worked' ? 'worked' : 'todo');
 const initials = (n) => n.replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
-const when = (at) => (at ? new Date(at * 1000) : null);
 const sessionHref = (id) => `/usage#/session/${encodeURIComponent(id)}`;
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 
 function dateBlock(m) {
-  const d = when(m.at);
-  if (!d) return h('div', { class: 'mt-date' }, '—');
-  const loc = window.hubLocale || 'en-GB';
+  if (!m.at) return h('div', { class: 'mt-date' }, '—');
   return h('div', { class: 'mt-date' },
-    h('b', null, String(d.getDate())),
-    h('span', null, d.toLocaleDateString(loc, { month: 'short' })),
-    h('small', null, d.toLocaleDateString(loc, { weekday: 'short' }) + ' ' + d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' })));
+    h('b', null, date(m.at, { day: 'numeric' })),
+    h('span', null, date(m.at, { month: 'short' })),
+    h('small', null, dayName(m.at) + ' ' + clock(m.at)));
 }
 
 function people(m) {

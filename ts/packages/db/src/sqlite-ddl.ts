@@ -45,6 +45,7 @@ export const SQLITE_DDL: readonly string[] = [
   "CREATE INDEX endings_open ON endings(cleared_at, updated_at)",
   "CREATE TABLE ending_seen (\n  session_id TEXT PRIMARY KEY,\n  agent TEXT,\n  machine TEXT,\n  project TEXT,\n  title TEXT,\n  line TEXT,\n  last REAL NOT NULL               -- when its turn ended (the live snapshot's last log row)\n)",
   "CREATE TABLE desk_features (\n    key TEXT PRIMARY KEY,\n    enabled INTEGER NOT NULL,\n    updated_at REAL NOT NULL\n)",
+  "CREATE TABLE meeting_marks (\n  base TEXT PRIMARY KEY,   -- the recording's file name without extension\n  state TEXT NOT NULL,     -- done | skip\n  at REAL NOT NULL\n)",
   "CREATE TABLE talk_usage (\n  at REAL NOT NULL,\n  kind TEXT NOT NULL,          -- hear, wake, say, act, brief, session\n  seconds REAL NOT NULL DEFAULT 0,\n  cost REAL NOT NULL DEFAULT 0,\n  device TEXT\n)",
   "CREATE INDEX talk_usage_at ON talk_usage(at)",
   "CREATE TABLE push_subs (\n  endpoint TEXT PRIMARY KEY,\n  p256dh TEXT NOT NULL,\n  auth TEXT NOT NULL,\n  device TEXT NOT NULL DEFAULT '',\n  created_at REAL NOT NULL,\n  last_ok REAL,\n  last_error TEXT\n)",
