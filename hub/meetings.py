@@ -178,7 +178,8 @@ def read_recording(out: pathlib.Path, base: str) -> dict[str, Any]:
     wtext = read_text(out / f'{base}.wispr.md')
     w = wispr_parts(wtext) if wtext else {}
     sp: object = meta.get('speakers')
-    names = cast(list[Any], list(cast(dict[str, Any], sp).values()) if isinstance(sp, dict) else sp if isinstance(sp, list) else [])
+    names: list[Any] = (list(cast(dict[str, Any], sp).values()) if isinstance(sp, dict)
+                        else cast(list[Any], sp) if isinstance(sp, list) else [])
     speakers = [str(v) for v in names if isinstance(v, str)]
     people: list[str] = []
     for n in speakers:
