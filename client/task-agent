@@ -3166,11 +3166,9 @@ def main(argv=None):
     p.add_argument('--dry-run', action='store_true', help="show what it would take, change nothing")
     p.add_argument('--id', type=int, help='work this task now (it must be handed to the agent)')
     a = p.parse_args(argv)
-    if a.dry_run:
-        return run(a)
-    if SLOT:  # a launched run: its claim is its lock, and the launcher sweeps. A handed-back task is told on the task
-        run(a)  # itself, so only a crash fails the unit (its OnFailure alarm pages him; each unit runs once)
-        return 0
+    if a.dry_run or SLOT:  # a launched run: its claim is its lock, and the launcher sweeps. A handed-back task is told
+        rc = run(a)  # on the task itself, so only a crash fails its unit (the OnFailure alarm pages him; it runs once)
+        return 0 if SLOT else rc
     lock = hold_lock()
     if not lock:
         print('task-agent: another run is going on this box', file=sys.stderr)
