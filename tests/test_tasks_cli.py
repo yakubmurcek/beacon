@@ -148,6 +148,7 @@ CASES = [
     ('block', ['block', '?41'], {}),
     ('see', ['see', '41', 'https://example.com/shot'], {}),
     ('steps', ['steps', '#41', 'Open it :: https://example.com', 'Tap Accept'], {}),
+    ('merge-path no origin', ['merge-path', '/nonexistent-merge-path-repo'], {}),
     ('questions', ['questions'], {}),
     ('questions none', ['questions', '--answered', '-k', 'naming', '-p', 'beacon', '--since', '2'],
      {'/api/questions?status=answered&limit=2000&kind=naming&project=beacon&since=1799827200.0': {'questions': []}}),

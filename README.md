@@ -675,7 +675,14 @@ Loose ends, every run, quietly (a task note, no push):
   to the next tick); a miss waits for the next tick, his call
   2026-12-13: events over minute timers; he chose the gate 2026-11-28 after the research in
   ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets
-  the PRs its unattended task-agent runs opened into its production `base` by themselves. The rules are read only from
+  the PRs its unattended task-agent runs opened into its production `base` by themselves. A new repo gets one at
+  creation: `tasks merge-path [DIR] [--base dev]` (client/merge_path.py, task 2483), run after `gh repo create`, writes
+  `.github/workflows/check.yml` (one `check` job running the repo's `scripts/check`, `npm run check` or `make check`)
+  and narrow rules for that repo's own slug (`min_checks` 1, 3 a day, 9-21, checks, deps, auth, keys, money and the
+  database shape denied), keeps any file already there, asks GitHub for branch rules (refused on a free plan's private
+  repo: the gate checks CI itself) and warns when the login lacks the `workflow` scope GitHub needs to push a CI file.
+  The gate finds repos two ways: a checkout under the projects folder on its box, and one GitHub search per pass for
+  open `agent-run` PRs by the agents' login, so a repo made on another machine lands too. The rules are read only from
   the repo's default branch on GitHub, and only when its `base` branch holds the same copy; a checkout under the
   projects folder only says which repos have them, so a worktree or another session's branch with looser rules
   changes nothing. A PR qualifies only with the `agent-run`

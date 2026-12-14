@@ -950,6 +950,11 @@
   "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\n  ☑️ 2 steps on the card\n",
   "exit": null
  },
+ "merge-path no origin": {
+  "requests": [],
+  "stdout": "",
+  "exit": "tasks merge-path: /nonexistent-merge-path-repo has no GitHub origin yet: `gh repo create <name> --private --source .` first"
+ },
  "questions": {
   "requests": [
    [

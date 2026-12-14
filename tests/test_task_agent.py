@@ -2536,6 +2536,36 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
 
+    def test_a_repo_with_no_checkout_here_is_found_by_its_handed_over_prs(self):
+        """Task 2483: a repo made on another machine has no folder on the gate's box; its `agent-run` PRs still land."""
+        remote = dict(self.RULES, repo='o/remote')
+        self.gh_rules['o/remote'] = remote
+        searched = []
+        def gh_json(args, env):
+            if args[:2] == ['search', 'prs']:
+                searched.append(args)
+                return [{'repository': {'nameWithOwner': 'o/remote'}}, {'repository': {'nameWithOwner': 'o/app'}}]
+            if args[:2] == ['pr', 'list']:
+                slug = args[args.index('-R') + 1]
+                return [p for p in self.prs if f'github.com/{slug}/' in p['url']]
+            if args[:2] == ['pr', 'view']:
+                return {'statusCheckRollup': [{'name': 'ci'}]}
+            return []
+        self.agent.gh_json = gh_json
+        self.prs = [self.pr(1, 'fix: a', url='https://github.com/o/remote/pull/1')]
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/remote/pull/1'])
+        self.assertIn('agent-run', searched[0])
+        self.assertEqual(sorted(self.agent.automerge_repos({})), ['o/app', 'o/remote'])  # each once
+
+    def test_a_failed_search_still_merges_the_repos_checked_out_here(self):
+        def gh_json(args, env):
+            if args[:2] == ['search', 'prs']:
+                raise RuntimeError('rate limited')
+            return []
+        self.agent.gh_json = gh_json
+        self.assertEqual(self.agent.automerge_repos({}), ['o/app'])
+
     def test_github_rules_for_another_repo_are_ignored(self):
         loader = importlib.machinery.SourceFileLoader('task_agent_gh2', os.path.join(ROOT, 'client', 'task-agent'))
         spec = importlib.util.spec_from_loader('task_agent_gh2', loader)
@@ -2641,6 +2671,8 @@ class AutoMergeTest(unittest.TestCase):
                 return lists[args[3]]
             if args[:2] == ['pr', 'view']:
                 return {'statusCheckRollup': [{'name': 'ci'}]}
+            if args[:2] == ['search', 'prs']:  # both repos are checked out here already
+                return []
             return commits[args[1].split('/commits')[0].split('repos/')[1]]
         self.agent.gh_json = gh_json
         self.agent.automerge()

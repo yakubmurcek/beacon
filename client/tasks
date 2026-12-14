@@ -3235,6 +3235,14 @@ def task_parsers(sub):
     sub.add_parser('auth').set_defaults(run=cmd_auth)
 
 
+def merge_path_parser(sub):
+    mp = sub.add_parser('merge-path', help="a new repo's CI and merge-gate rules, run right after `gh repo create`")
+    mp.add_argument('dir', nargs='?', default='.', help='the repo checkout (default: here)')
+    mp.add_argument('--base', default='main', help='the branch PRs merge into (dev for a product with outside users)')
+    mp.add_argument('--force', action='store_true', help='replace an existing workflow or rules file')
+    mp.set_defaults(run=cmd_merge_path)
+
+
 def idea_parsers(sub):
     """Ideas (2026-12-13): an agent's own follow-up, kept but never a task."""
     idea = sub.add_parser('idea', help="an agent's follow-up: an idea, not a task (never run, expires after 14 days)")
@@ -3344,6 +3352,7 @@ def build_parser():
     sub = ap.add_subparsers(dest='cmd')
     task_parsers(sub)
     idea_parsers(sub)
+    merge_path_parser(sub)
     question_parsers(sub)
     hook_parsers(sub)
     return ap
@@ -3618,6 +3627,41 @@ def cmd_ready(a):
     when = 'checks it now' if wake_gate() else 'picks it up within 10 minutes'
     print(f"#{a.id}: {pr['url']} handed to the merge gate at {pr['headRefOid'][:12]}; the gate {when}. Leave #{a.id} "
           'doing: the merge closes it; a hold shows in `task-agent sync-prs --dry-run`.')
+
+
+def cmd_merge_path(a):
+    """Write a new repo's CI (its one `check`) and `.agent/automerge.json`, and ask GitHub for branch rules, so the
+    PRs agents hand over with `tasks ready` can land from day one (task 2483). Commit the files on the default branch
+    and the base branch before any PR: the gate reads the rules only when both hold the same copy."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import merge_path  # client/merge_path.py, next to this script
+
+    repo = os.path.abspath(a.dir)
+    slug = merge_path.origin_slug(repo)
+    if not slug:
+        sys.exit(f'tasks merge-path: {repo} has no GitHub origin yet: `gh repo create <name> --private --source .` first')
+    try:
+        who = subprocess.run(['gh', 'api', 'user', '--jq', '.login'], capture_output=True, text=True, timeout=60,
+                             check=False)
+    except (OSError, subprocess.SubprocessError) as e:  # no gh here, or GitHub hung
+        sys.exit(f"tasks merge-path: can't run gh: {e}")
+    if who.returncode or not who.stdout.strip():
+        sys.exit(f"tasks merge-path: can't read the GitHub login: {(who.stderr or who.stdout).strip()[:200]}")
+    try:
+        written, kept = merge_path.write_files(repo, slug, who.stdout.strip(), a.base, a.force)
+    except ValueError as e:
+        sys.exit(f'tasks merge-path: {e}')
+    for line in [*(f'wrote {n}' for n in written), *kept]:
+        print(line)
+    if blocked := merge_path.push_problem():
+        print(f'tasks merge-path: {blocked}', file=sys.stderr)
+    refused = merge_path.protect(slug, a.base)  # needs the branch on GitHub: run this again after the first push
+    print(f'branch rules on {a.base}: ' + (f'not set ({refused}); the gate still requires green checks' if refused
+                                           else f'a PR needs the `{merge_path.JOB}` check green'))
+    if written:
+        print(f'Next: commit these on the default branch and on {a.base} (the gate reads the rules only when both hold '
+              'the same copy), push, then run this again for the branch rules; a PR handed over with `tasks ready` '
+              'then lands by itself.')
 
 
 def wake_gate():
