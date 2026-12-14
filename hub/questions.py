@@ -234,10 +234,14 @@ def said_text(task_id, said):
     for q in said:
         when = time.strftime('%m-%d %H:%M', time.localtime(q['answered_at'] or q['created_at']))
         lines.append(f"- {when} „{q['question'][:120]}“ → he said: {' '.join(q['answer'].split())[:400]}")
-    lines.append('If his words already answer your question, act on them and do not ask. Showing him something to look '
-                 'at or approve again? First have a fresh reviewer (a helper that never saw your work) check it against '
-                 'each point above, fix what it finds, and say on the card what changed for each. Then run the same '
-                 '`tasks ask` again: it passes this time.')
+    # A rough sketch or draft he asked to see skips the fresh reviewer: it only has to show the idea, and a helper's
+    # full review of a blockout cost time for nothing (his call, 2026-12-14: "Yes, skip for sketches").
+    lines.append('If his words already answer your question, act on them and do not ask. Showing him finished work to '
+                 'look at or approve again? First have a fresh reviewer (a helper that never saw your work) check it '
+                 'against each point above, fix what it finds, and say on the card what changed for each. A rough '
+                 'sketch or draft skips the reviewer (only one he asked for as a sketch): list its faults yourself '
+                 'against each point instead. Then run '
+                 'the same `tasks ask` again: it passes this time.')
     return '\n'.join(lines)
 
 

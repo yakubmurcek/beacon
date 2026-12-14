@@ -854,7 +854,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   Chat-button cards carry the session's name and the words that lead straight into the buttons (task 2379).
 - **Fresh cards** (task 1942, after three 👎 for asking what he had answered): `tasks ask` on a task where he
   answered in his own words (not the agent's pick, last 7 days) is refused once per session with those words, and
-  again after each new answer of his; a look or approval card first gets a fresh reviewer against each point. His
+  again after each new answer of his; a look or approval card for finished work first gets a fresh reviewer
+  against each point (a sketch or draft he asked for skips it: the agent lists its faults itself). His
   answer takes the same session's older open cards on that task (asked 10+ minutes earlier, not to-dos) off the
   deck. A session in a folder outside git (an Unreal game) files under that folder's name, like the usage
   collector names it.

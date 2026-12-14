@@ -59,6 +59,7 @@ class FreshCardsTest(unittest.TestCase):
             self.ask('Bigger font now: can all 3 shows go up?', session='Claude Code:b')
         self.assertIn('the font on top is super hard to read', str(e.exception))
         self.assertIn('fresh reviewer', str(e.exception))
+        self.assertIn('sketch or draft skips the reviewer', str(e.exception))
         again = self.ask('Bigger font now: can all 3 shows go up?', session='Claude Code:b')  # read: it passes
         self.assertEqual(again['status'], 'open')
 
