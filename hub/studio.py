@@ -132,7 +132,7 @@ class Studio:
     # ------------------------------------------------------------ the view
 
     def card_of(self, key):
-        if key in self.projects and key != 'hq':
+        if key in self.projects:  # 'hq' too: a session Haiku filed under the tools shows "The studio's HQ", never "Hq"
             return self.projects[key]
         name = PROJECT_NAMES.get(key) or key.replace('-', ' ').capitalize()
         return {'name': name, 'what': self.projects['hq']['what'] if key in self.hq_folders else '', 'stage': None}

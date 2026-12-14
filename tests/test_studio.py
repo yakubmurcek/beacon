@@ -72,6 +72,10 @@ class StudioTest(unittest.TestCase):
         st.run_once()
         self.assertEqual(sum(p.startswith('Which project') for p in self.asked), 1)
 
+    def test_a_session_filed_under_the_tools_shows_their_name(self):
+        st = self.studio([s('a', '(home)')], lambda p: {'1': 'hq'} if p.startswith('Which project') else None)
+        self.assertEqual(st.run_once()['projects'][0]['name'], st.projects['hq']['name'])
+
     def test_a_failed_classify_asks_again_instead_of_hiding_the_work(self):
         st = self.studio([s('a', '(home)')], lambda p: None)
         st.run_once()
