@@ -3,7 +3,8 @@
 
 Six main tabs, each page in exactly one of them; a main tab with more than one page gets one group row.
 Grouped by what he does there (2026-11-22, "home under System doesn't make sense"):
-  Team       what the agents did: results, the week, the build log, Lighthouse's Today and the wall TV
+  Team       what the agents did: results, the week, the build log, Lighthouse's Today and the wall TV. Team is the
+             home: no tab of its own (his call 2026-12-14), the Beacon logo opens it and its row shows on its pages.
   Tasks      the work
   Decisions  his say
   Business   users and money: leads, money
@@ -52,6 +53,8 @@ BOOT = [  # (what finds the script on a page, what replaces it)
     (re.compile(r'<script>try\{(?:(?!hub\.decisionsOpen)[^<])*hub\.decisionsOpen.*?</script>'), f'<script>{BADGE}</script>'),
 ]
 
+HOME = 'team'  # the group the logo opens; it gets no main tab (2026-12-14: "you still left the team card in the bar")
+
 # (key, label, [(page id, label, href)]); the first page is where the main tab goes
 NAV = [
     ('team', 'Team', [('team', 'Results', '/team'), ('week', 'Week', '/week'), ('buildlog', 'Build log', '/buildlog'),
@@ -76,19 +79,29 @@ PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks'
 
 def header_nav(page):
     """The main tabs, plus the group row when the page's group has more than one page."""
-    apps, group = [], ''
+    apps, group, home = [], '', ''
     hidden, page = page in HIDDEN, HIDDEN.get(page, page)
     for key, label, pages in NAV:
         ids = [p[0] for p in pages]
         cur = ' aria-current="page"' if page in ids else ''
+        if key == HOME:
+            home = cur
+            if cur and len(pages) > 1:
+                group = _group_row(label, pages, page, hidden)
+            continue
         badge = '<span class="badge" id="hub-decisions-badge"></span>' if key == 'decisions' else ''
         apps.append(f'<a class="app" href="{pages[0][2]}" data-app="{key}"{cur}>{_SVG}{ICONS[key]}</svg>'
                     f'<span>{label}</span>{badge}</a>')
         if cur and len(pages) > 1:
-            links = ''.join(f'<a href="{h}" class="on" aria-current="page">{t}</a>' if pid == page and not hidden else f'<a href="{h}">{t}</a>'
-                            for pid, t, h in pages)
-            group = f'<nav class="sys" aria-label="{label}">{links}</nav><span class="row-break" aria-hidden="true"></span>'
-    return f'{BRAND}<nav class="apps" aria-label="Hub">{"".join(apps)}</nav>{group}'
+            group = _group_row(label, pages, page, hidden)
+    brand = BRAND.replace('<a class="brand"', f'<a class="brand"{home}', 1) if home else BRAND
+    return f'{brand}<nav class="apps" aria-label="Hub">{"".join(apps)}</nav>{group}'
+
+
+def _group_row(label, pages, page, hidden):
+    links = ''.join(f'<a href="{h}" class="on" aria-current="page">{t}</a>' if pid == page and not hidden else f'<a href="{h}">{t}</a>'
+                    for pid, t, h in pages)
+    return f'<nav class="sys" aria-label="{label}">{links}</nav><span class="row-break" aria-hidden="true"></span>'
 
 
 # the old header: main tabs, an optional System row, and the old Home row of tools on some pages
