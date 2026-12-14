@@ -2418,7 +2418,7 @@ def automerge_rules(repo_dir):
                 rules = json.load(f)
         except (OSError, ValueError):
             continue
-        return rules if isinstance(rules, dict) and rules.get('repo') else None
+        return rules if isinstance(rules, dict) else None  # no `repo`: the starter, its checkout's own repo
     return None
 
 
@@ -2449,21 +2449,63 @@ def github_rules(slug, env):
     """The rules on GitHub, never a folder's copy: a worktree, another session's checkout or an unmerged branch with
     looser rules changes nothing. The default branch's copy, and only when the `base` branch (where the agents' PRs
     merge) holds the same one: where they differ, an agent's merge could have loosened them, so nothing merges. None
-    when absent or for another repo."""
+    when absent or for another repo. A file with no `repo` (the starter, `docs/automerge.starter.json`, copied into a
+    new repo as is) is the rules of the repo it was read from."""
     rules = rules_at(slug, env)
-    if not (isinstance(rules, dict) and str(rules.get('repo') or '').lower() == slug.lower()):
+    if not isinstance(rules, dict) or str(rules.get('repo') or slug).lower() != slug.lower():
         return None
-    return rules if rules_at(slug, env, rules.get('base', 'main')) == rules else None
+    if rules_at(slug, env, rules.get('base', 'main')) != rules:
+        return None
+    return rules if rules.get('repo') else dict(rules, repo=slug)
 
 
-def automerge_repos():
-    """GitHub slugs of the repos with a rules file in some checkout under PROJECTS, each once (worktrees collapse)."""
+# The owner's repos whose default branch carries a rules file, one query a page: a repo needs no checkout on this box
+# to be found, so a new repo made with the file (template, `docs/automerge.starter.json`) joins the gate at once.
+RULE_REPOS = """query($owner: String!, $after: String) {
+  repositoryOwner(login: $owner) {
+    repositories(first: 100, after: $after, isArchived: false, ownerAffiliations: OWNER) {
+      pageInfo { hasNextPage endCursor }
+      nodes { nameWithOwner
+        agent: object(expression: "HEAD:.agent/automerge.json") { id }
+        claude: object(expression: "HEAD:.claude/agent/automerge.json") { id } } } } }"""
+RULE_REPO_PAGES = 10
+
+
+def github_rule_repos(env):
+    """`owner/name` of every unarchived repo of GITHUB with a rules file on its default branch. Raises on a failed
+    read (the caller keeps the checkouts' list)."""
+    slugs, after = [], None
+    for _ in range(RULE_REPO_PAGES):
+        cmd = ['api', 'graphql', '-F', f'owner={GITHUB}', '-f', f'query={RULE_REPOS}']
+        page = gh_json(cmd + (['-F', f'after={after}'] if after else []), env)
+        repos = (((page or {}).get('data') or {}).get('repositoryOwner') or {}).get('repositories')
+        if not isinstance(repos, dict):
+            raise RuntimeError(f'no repositories in the answer: {str(page)[:200]}')
+        slugs += [n['nameWithOwner'] for n in repos.get('nodes') or []
+                  if n and n.get('nameWithOwner') and (n.get('agent') or n.get('claude'))]
+        info = repos.get('pageInfo') or {}
+        if not (info.get('hasNextPage') and info.get('endCursor')):
+            break
+        after = info['endCursor']
+    return slugs
+
+
+def automerge_repos(env=None):
+    """GitHub slugs of the repos with a rules file, each once (worktrees collapse): every checkout under PROJECTS
+    that has one, plus, with `env`, every repo of the owner whose default branch on GitHub has one. Which rules apply
+    is still read from GitHub (`github_rules`); this only says which repos to look at."""
     slugs = {}
     for repo_dir in sorted(glob.glob(os.path.join(PROJECTS, '*', ''))):
         if automerge_rules(repo_dir):
             slug = repo_slug(repo_dir)
             if slug:
                 slugs.setdefault(slug.lower(), slug)
+    if env is not None:
+        try:
+            for slug in github_rule_repos(env):
+                slugs.setdefault(slug.lower(), slug)
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
+            print(f'task-agent: repos with rules not read from GitHub, checkouts only: {str(e)[:200]}', file=sys.stderr)
     return list(slugs.values())
 
 
@@ -2518,7 +2560,7 @@ def below_line(pr, rules):
         return 'a draft'
     if pr.get('baseRefName') != rules.get('base', 'main'):
         return f"its base is {pr.get('baseRefName')}, not {rules.get('base', 'main')}"
-    if pr.get('isCrossRepository') or ((pr.get('author') or {}).get('login') not in rules.get('authors', [])):
+    if pr.get('isCrossRepository') or ((pr.get('author') or {}).get('login') not in rules.get('authors', [GITHUB])):
         return 'not the agents\' own PR'
     if AGENT_LABEL not in [x.get('name') for x in pr.get('labels') or []]:
         return f'no {AGENT_LABEL} label: not handed to the gate (an unattended run, or `tasks ready`)'
@@ -2754,9 +2796,8 @@ def breaker_tripped(rules, log, env):
 def automerge():
     """Every repo with an automerge.json on its GitHub default branch: its open PRs below the line, oldest first, up
     to `per_day` merges a day, in its merge hours, and never again after one of its merges was reverted (the breaker)."""
-    env = None
-    for slug in automerge_repos():
-        env = env or gh_env()
+    env = gh_env()
+    for slug in automerge_repos(env):
         step(f'auto-merge {slug}', automerge_repo, slug, env)  # one repo's failure never stops the next
 
 
@@ -2886,7 +2927,9 @@ def automerge_dry(rules_file=None):
     if rules_file:
         with open(rules_file) as f:
             local = json.load(f)
-    slugs = automerge_repos()
+    if local and not local.get('repo'):
+        sys.exit('a dry run with a rules file needs its "repo" (owner/name)')
+    slugs = automerge_repos(env)
     if local and local['repo'] not in slugs:
         slugs.append(local['repo'])
     for slug in slugs:
