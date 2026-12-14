@@ -317,7 +317,8 @@ function uptimePanel(list) {
         h('div', { class: 'up-top' },
           h('strong', { translate: 'no' }, m.machine), ' ', h('strong', { class: 'up-pct' }, `${u.uptime['30d']}%`),
           u.down_now ? h('span', { class: 'up-now' }, 'Down now') : null,
-          h('span', { class: 'up-sub' }, `${u.uptime_unplanned['30d']}%`, h('span', {}, ' without planned shutdowns'))),
+          u.uptime_unplanned['30d'] !== u.uptime['30d']
+            ? h('span', { class: 'up-sub' }, `${u.uptime_unplanned['30d']}%`, h('span', {}, ' without planned shutdowns')) : null),
         h('div', { class: 'up-bar', role: 'img', 'aria-label': `${m.machine}: ${u.uptime['30d']}%` },
           u.days.map((d) => h('span', { class: `up-day st-${dayState(d)}`, title: dayTitle(d) }))),
         h('div', { class: 'up-scale' }, h('span', {}, '30 days ago'), h('span', {}, 'today')),
