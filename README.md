@@ -678,9 +678,12 @@ Loose ends, every run, quietly (a task note, no push):
   2026-12-13: events over minute timers; he chose the gate 2026-11-28 after the research in
   ai-brain `agent-playbook/automerge-*.md`): a repo's `.agent/automerge.json` (or `.claude/agent/automerge.json`) lets
   the PRs its unattended task-agent runs opened into its production `base` by themselves. The rules are read only from
-  the repo's default branch on GitHub, and only when its `base` branch holds the same copy; a checkout under the
-  projects folder only says which repos have them, so a worktree or another session's branch with looser rules
-  changes nothing. A PR qualifies only with the `agent-run`
+  the repo's default branch on GitHub, and only when its `base` branch holds the same copy. Which repos have one is
+  read from GitHub too (one GraphQL query over the owner's unarchived repos, plus the checkouts under the projects
+  folder), so a repo needs no checkout on the gate's box, and a worktree or another session's branch with looser
+  rules changes nothing. A new repo gets a merge path by copying `docs/automerge.starter.json` unchanged to
+  `.agent/automerge.json` in the same commit as its CI: with no `repo` it is the rules of the repo it sits in, with
+  no `authors` only the owner's own PRs count; a product with outside users sets `base` to `dev`. A PR qualifies only with the `agent-run`
   label, which the task agent sets after a run on the PRs that run's own session named in its notes (its task's repo,
   opened after the claim or labelled by an earlier run, still open) and records the head it left (`agent-labelled.json`
   in the shared control folder): the agents push as his login, so a PR a session left open for his look has none,
@@ -711,7 +714,7 @@ Loose ends, every run, quietly (a task note, no push):
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
-  without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
+  without reviewing, updating or merging (the file stands in for its repo's GitHub copy, and must name its `repo`).
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
   unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
   (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check
