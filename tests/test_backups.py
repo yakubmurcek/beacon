@@ -87,12 +87,32 @@ class BackupsTest(unittest.TestCase):
         folders = [{'name': n, 'bytes': b} for n, b in (('Desktop', 1), ('.codex', 9), ('Pictures', 50), ('Music', 2),
                                                         ('Movies', 3), ('Documents', 4), ('.gemini', 5))]
         self.assertEqual(backups.folder_names(folders),
-                         'Pictures, Codex sessions, Gemini, Documents, Movies, Music and 1 more')
+                         "Pictures, app settings and AI tools' data, Documents, Movies, Music, Desktop")
+
+    def test_whole_home_report_folds_hidden_folders_and_shows_cloud_only_drives(self):
+        self.report.update(scope='whole home folder', unreadable=[], folders=[
+            {'name': 'Pictures', 'bytes': 9}, {'name': 'Library', 'bytes': 8}, {'name': '.claude', 'bytes': 7},
+            {'name': '.grok', 'bytes': 6}, {'name': '(files in the home folder: settings, shell history, keys)', 'bytes': 5},
+            {'name': 'Public', 'bytes': 0}])
+        self.report['excluded'] = [
+            {'path': '~/Library/Mobile Documents', 'why': 'iCloud Drive', 'kind': 'elsewhere'},
+            {'path': '~/Library/Caches', 'why': 'cache', 'kind': 'skip'}]
+        items = self.read()[0]
+        self.assertEqual(items[0]['sub'],
+                         "Whole home folder: Pictures, app data, app settings and AI tools' data, settings and keys")
+        drive = items[-1]
+        self.assertEqual((drive['title'], drive['tone'], drive['copies']), ('iCloud Drive', 'warn', '1 copy (iCloud only)'))
+        self.assertEqual(drive['note'], 'no second copy yet')
+
+    def test_unreadable_files_turn_the_mac_row_amber(self):
+        self.report['unreadable'] = ['~/a', '~/b']
+        mac = self.read()[0][0]
+        self.assertEqual((mac['tone'], mac['note']), ('warn', '2 files could not be read last night'))
 
     def test_places_count_one_roof_as_one(self):
         home, cloud = backups.HOME, backups.CLOUD
         self.assertEqual(backups.copies([('box', home), ('nas', home)]), ('only at home', 'warn'))
-        self.assertEqual(backups.copies([('iCloud', cloud)]), ('only one copy', 'warn'))
+        self.assertEqual(backups.copies([('iCloud', cloud)]), ('1 copy (iCloud only)', 'warn'))
         self.assertEqual(backups.copies([('iCloud', cloud), ('box', home)]), ('2 places, 1 in the cloud', 'good'))
         self.assertEqual(backups.copies([]), ('no copy anywhere', 'bad'))
 
