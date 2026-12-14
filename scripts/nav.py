@@ -121,6 +121,36 @@ def write_pages(check):
     return changed
 
 
+# The page list ⌘K offers (web/cmdk.js imports it): every nav page and every hidden one, with its tab's icon.
+HIDDEN_LABELS = {'rank': ('AI Rank', '/rank')}
+PAGES_JS = WEB / 'nav-pages.js'
+
+
+def _dump(v):
+    import json
+    return json.dumps(v, ensure_ascii=False, separators=(', ', ': '))
+
+
+def pages_js():
+    groups = [{'key': k, 'label': lab, 'icon': ICONS[k]} for k, lab, _ in NAV]
+    pages = [{'id': pid, 'label': t, 'href': h, 'group': k} for k, _, ps in NAV for pid, t, h in ps]
+    pages += [{'id': pid, 'label': t, 'href': h, 'group': HIDDEN[pid]} for pid, (t, h) in HIDDEN_LABELS.items()]
+    return ('// Written by scripts/nav.py from its NAV: do not edit here (`python3 scripts/nav.py` rewrites it).\n'
+            '/** @type {{key: string, label: string, icon: string}[]} */\n'
+            f'export const GROUPS = {_dump(groups)};\n'
+            '/** @type {{id: string, label: string, href: string, group: string}[]} */\n'
+            f'export const PAGES = {_dump(pages)};\n')
+
+
+def write_pages_js(check):
+    new = pages_js()
+    if PAGES_JS.exists() and PAGES_JS.read_text() == new:
+        return []
+    if not check:
+        PAGES_JS.write_text(new)
+    return [PAGES_JS.name]
+
+
 def header_html(page):
     """The whole header for the Next.js copies, in one line (they have no page views of their own)."""
     return (f'<header class="top"> <div class="top-row"> {header_nav(page)} '
@@ -160,6 +190,6 @@ def write_tsx(check):
 
 if __name__ == '__main__':
     check = '--check' in sys.argv
-    out = write_pages(check) + write_tsx(check)
+    out = write_pages(check) + write_pages_js(check) + write_tsx(check)
     print(('differ: ' if check else 'written: ') + (', '.join(out) or 'nothing'))
     sys.exit(1 if check and out else 0)

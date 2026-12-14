@@ -219,3 +219,45 @@
   s.src = '/feedback.js'; s.defer = true;
   document.head.appendChild(s);
 })();
+
+// ⌘K search (cmdk.js): a search button in the header, and ⌘K / Ctrl+K from anywhere. "/" opens it too, except on a
+// page with its own search box (Tasks, Machines, Knowledge), where "/" stays that box's. The box itself loads on the
+// first use, and in the background once the page is idle, so it opens at once without slowing any page down.
+(() => {
+  const row = document.querySelector('.top .top-row');
+  if (!row) return;
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  let mod = null;
+  const load = () => {
+    if (!mod) {
+      mod = import('./cmdk.js');
+      mod.catch(() => { mod = null; });  // offline: the next try loads it again
+    }
+    return mod;
+  };
+  const open = () => { void load().then((m) => m.toggle()); };
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'cmdk-btn';
+  btn.setAttribute('aria-label', 'Search');
+  btn.setAttribute('aria-keyshortcuts', mac ? 'Meta+K' : 'Control+K');
+  btn.title = `Search (${mac ? '⌘' : 'Ctrl+'}K)`;
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  btn.addEventListener('click', open);
+  const theme = row.querySelector(':scope > .theme-toggle');
+  if (theme) row.insertBefore(btn, theme); else row.appendChild(btn);
+  const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.altKey) return;
+    if ((mac ? e.metaKey : e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); open(); return; }  // Ctrl+K on a Mac deletes to the line's end
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !typing(e.target) && !document.querySelector('input[type="search"]:not(.cmdk-input)')) {
+      e.preventDefault(); open();
+    }
+  });
+  // a page that shows "Search  /" in its box but has no "/" of its own (Tasks): the hub focuses that box
+  window.addEventListener('keydown', (e) => {
+    const box = /** @type {HTMLInputElement | null} */ (document.querySelector('.top input[type="search"]'));
+    if (e.key === '/' && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !typing(e.target) && box) { e.preventDefault(); box.focus(); }
+  });
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
+  idle(() => { void load().catch(() => { /* offline: it loads on the first ⌘K */ }); });
+})();

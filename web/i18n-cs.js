@@ -4,6 +4,12 @@
 // Tykání, short spoken Czech; keep product names (Claude, Roblox, App Store) as they are.
 window.HUB_CS = {
   exact: {
+    // ⌘K search (web/cmdk.js, hub.js)
+    'Search': 'Hledat', 'Search (⌘K)': 'Hledat (⌘K)', 'Search (Ctrl+K)': 'Hledat (Ctrl+K)', 'Search Beacon': 'Hledat v Beaconu', 'Search pages, tasks, decisions…': 'Hledej stránky, úkoly, rozhodnutí…',
+    'Recent': 'Nedávné', 'Pages': 'Stránky', 'Actions': 'Akce', 'Search deeper': 'Hledat hlouběji', 'Day theme': 'Denní motiv',
+    'Searching tasks and decisions…': 'Hledám v úkolech a rozhodnutích…', 'The hub didn’t answer; pages still work.': 'Hub neodpověděl, stránky ale fungují.',
+    'move': 'posun', 'open': 'otevřít', 'new tab': 'nová karta', 'hide': 'skrýt',
+    'To do': 'Udělat', 'Doing': 'Rozdělané', 'Open': 'Otevřené', 'Answered': 'Zodpovězené',
     // Workflows on the machines page (web/flows.js)
     'Workflows': 'Workflowy', 'You': 'Ty', 'Outside service': 'Cizí služba', 'Job': 'Úloha', 'AI': 'AI', 'Saved': 'Uloženo',
     'Reaches you': 'Dojde k tobě', 'Running now': 'Právě běží', 'Failing': 'Padá',
@@ -472,6 +478,8 @@ window.HUB_CS = {
     'past a cap the plain version stays': 'po stropu zůstane obyčejná verze',
   },
   patterns: {
+    'Search tasks for “{q}”': 'Hledat „{q}“ v úkolech', 'Search Knowledge for “{q}”': 'Hledat „{q}“ ve Znalostech',
+    'Ask Labs: {q}': 'Zeptat se Labs: {q}', 'Nothing found for “{q}”.': 'Pro „{q}“ se nic nenašlo.',
     'Only {n}:00 to {n2}:00, every day': 'Jen {n}:00–{n2}:00, každý den',
     'at most {n} a day': 'nejvýš {n} denně',
     'until {n}:00': 'do {n}:00',

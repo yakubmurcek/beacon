@@ -1441,6 +1441,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
 
     def test_g2_a_spent_day_starts_no_run_and_says_so_once(self):
         self.agent.ONLY = [('app', 'discord')]
+        self.agent.weekly = lambda: None  # on a Monday the weekly summary is a second message (g7 tests it)
         t = self.conf_run()
         self.agent.spend(999, 'fixer', 'x', 30.0, 10)
         self.agent.main([])

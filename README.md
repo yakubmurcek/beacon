@@ -475,6 +475,20 @@ row (`nav.sys`) and its own views, never more (2026-11-22: the earlier fold put 
 Home, four rows deep). `scripts/nav.py` holds the only copy and writes it into `web/*.html` and the budget and
 Lighthouse `hub-header.tsx`; `--check` reports a page that drifted. Pages keep their URLs; `/system` redirects to `/usage`.
 
+## Search: ⌘K from any page (task 2464)
+
+⌘K / Ctrl+K anywhere, `/` on a page without its own search box, or the magnifier in the header (on the phone, on the
+logo's line) opens one search box over the whole hub, the way Linear, GitHub and Raycast do it. Empty, it lists what
+he opened last (localStorage `hub.recent`), every page and a few actions (night theme, language, feedback). Typing
+ranks pages and actions at once in the browser (prefix, word start, then letters in order: "bdl" finds Build log;
+each page also answers to a few extra words, `ALIASES` in `web/cmdk.js`), then `/api/find?q=` (`hub/find.py`) adds
+the best six tasks, decisions and, for his own devices only (the Knowledge rule), ai-brain notes: a title match beats
+a body match, open beats closed, newer breaks ties; a bare number opens that task. The last rows always offer the
+deeper searches (Tasks, Knowledge, ask Labs), so a miss is never a dead end. ↑↓ move, ↵ opens, ⌘/Ctrl+↵ opens a new
+tab, Esc closes and gives focus back. `web/hub.js` adds the button and keys on every page and loads `web/cmdk.js` only
+when the page is idle; the page list comes from `scripts/nav.py`, which writes `web/nav-pages.js` (`--check` reports
+drift). Budget and Lighthouse don't load `hub.js`, so they have no ⌘K yet.
+
 ## Czech: the CZ / EN switch
 
 English is the default; the CZ / EN button in the header (next to the night theme) switches the hub's own words to
