@@ -30,8 +30,8 @@ def starts(src):
         out.append(src[m.start():i + 1])
     return out
 # The only claude calls outside the policy: plain model one-shots with nothing loaded and no tools, never agents
-# (task-agent's router and its login refresh).
-ONE_SHOTS = 2
+# (task-agent's login refresh; its router was removed 2026-12-13).
+ONE_SHOTS = 1
 
 
 class PolicyTest(unittest.TestCase):

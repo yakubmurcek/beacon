@@ -6,9 +6,8 @@ never starts a second run while one is going, so one task at a time:
 
   -. loose ends first, quietly: a task a dead run left `doing` is given back, and a PR merged
      or closed on GitHub moves its task (done, or back to him), checked every 10 minutes;
-  0. route every new task (filed since ROUTE_SINCE and 5 minutes old, mostly by Claude sessions): one cheap
-     tool-less model call says agent (it gets the `claude` tag), his (a note says why), or ask
-     (one question for him on Telegram). The Hand to agent button still works by hand;
+  0. nothing is routed: a task reaches the agent only when he (or the session he asked) tags it `claude`
+     or taps Hand to agent (the model router was removed 2026-12-13, his call: no model sorts a backlog);
   1. take the most urgent open `todo` task tagged `claude` (parked ones wait, and so does one
      whose body says `Not before YYYY-MM-DD[THH:MM]` until then; at most MAX_RUNS_A_DAY runs in 24 h);
   2. claim it: status `doing`, a note, and the session id it is about to run under, linked, so
@@ -25,18 +24,18 @@ never starts a second run while one is going, so one task at a time:
      note), or whose run ended without a word on the task, goes back to `todo` without the tag,
      so it is never retried blind: his reply (`reply` below) hands it back.
 
-  task-agent              route new tasks, then work the next one (exits 0 when none is waiting)
+  task-agent              work the next task tagged `claude` (exits 0 when none is waiting)
   task-agent reply ID TEXT   his answer to a task's question on http://beacon/decisions, passed on by
                              answer-dispatcher (`--noted`: answered on the task): `merge`, `drop`, `mine`,
                              or an answer / change request (noted, and the task goes back to the agent).
   task-agent --dry-run    show the queue, the task it would take and the prompt
   task-agent sync-prs     only the PR check: a merged PR closes its task (own timer, any mode)
-  task-agent pause|resume   stop / restart everything autonomous (routing and runs); the PR check,
+  task-agent pause|resume   stop / restart everything autonomous (runs); the PR check,
                             the dead-run sweep, his replies and `--id` keep working
   task-agent --id N       work task N now (it must still be handed to the agent)
 
 Scoped mode (TASK_AGENT_ONLY=project:tag[,...], 2026-11-21 task 1744): only tasks of that project carrying that
-tag (and `claude`) are worked, nothing is routed, his page answers and PR states are left to him, and the global
+tag (and `claude`) are worked, his page answers and PR states are left to him, and the global
 pause doesn't apply (stop the timer to stop it). Today: clean-the-snow:discord, the Discord bug agent.
 A repo with `.claude/agent/task-agent.json` brings its own run: a preflight before the claim (a failure leaves the
 task queued), its own brief instead of the default one (his global core rules are appended
@@ -88,7 +87,7 @@ cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cli)
 
 TAG = 'claude'
-AUTO = 'auto'  # an agent proposed it on its own: the router never routes it; only his `claude` tag starts it (2026-11-21)
+AUTO = 'auto'  # an agent proposed it on its own: only his `claude` tag starts it (2026-11-21)
 WAITS = ('parked', 'needs-spec')  # needs-spec: open questions left, not ready to work
 ME = 'task-agent'
 # After a failed preflight (Studio's PC off), that product's tasks step aside this long so the queue isn't stuck behind
@@ -143,23 +142,13 @@ CONF_SCHEMA = json.dumps({'type': 'object', 'required': ['phone'], 'properties':
               "someone else's Play, the machine or Studio not ready, the gate unreachable) and changed nothing: the "
               'task is queued again quietly. Otherwise false or left out.'}}})
 
-# The router: every new open task gets one cheap, tool-less model call that decides who does it.
-# Tasks older than ROUTE_SINCE (the ClickUp backlog) are never routed: hand those over by hand.
+# The author of the removed router's notes (2026-10-07 to 2026-12-13): old tasks still carry them.
 ROUTER = 'task-router'
-ROUTE_SINCE = float(os.environ.get('TASK_AGENT_ROUTE_SINCE', '1791403200'))  # 2026-10-07 22:00 local time
-ROUTE_MODEL = os.environ.get('TASK_AGENT_ROUTE_MODEL', 'sonnet')
-ROUTE_PER_RUN = 5
-# A task this new may be its filer's own work (filed, then marked doing a second later): it gets
-# that long to claim it before the router hands it out (2026-11-01: routed to the agent 1 s after filing).
-ROUTE_GRACE = int(os.environ.get('TASK_AGENT_ROUTE_GRACE', str(5 * 60)))
 MAX_RUNS_A_DAY = int(os.environ.get('TASK_AGENT_MAX_RUNS', '15'))  # a guard on the plan's quota
 STATE = os.environ.get('TASK_AGENT_STATE', os.path.expanduser('~/.local/state/task-agent'))
 # Every instance's state folder on this box (a glob): their run locks say who is mid-run.
 SIBLINGS = os.environ.get('TASK_AGENT_SIBLINGS', os.path.join(os.path.dirname(STATE.rstrip('/')), 'task-agent*'))
-ROUTE_SCHEMA = json.dumps({'type': 'object', 'required': ['route', 'why'], 'properties': {
-    'route': {'type': 'string', 'enum': ['agent', 'human', 'ask']},
-    'why': {'type': 'string', 'description': 'one short sentence'},
-    'question': {'type': 'string', 'description': 'with route=ask: the one question for him'}}})
+
 
 # His answers (`task-agent reply ID "text"`, from answer-dispatcher).
 MERGE = {'merge', 'merge it', 'yes merge', 'ok merge', 'merge pls', 'merge please', 'ship it', 'mergni', 'mergni to'}
@@ -222,106 +211,6 @@ def gh_env():
         except (OSError, subprocess.SubprocessError):
             pass
     return env
-
-
-# ------------------------------------------------------------------ the router
-
-def to_route():
-    """New open tasks nobody has routed yet: todo, filed since ROUTE_SINCE but over ROUTE_GRACE
-    ago, not handed to the agent, not parked, and with no note from the router. Tasks once seen
-    routed are remembered on this box, so a minute costs one list read, not one read per task."""
-    tasks = cli.call('/api/tasks?status=todo&limit=2000', auth=False)['tasks']
-    routed = read_ids('routed')
-    fresh = [t for t in tasks if ROUTE_SINCE <= t['created_at'] <= time.time() - ROUTE_GRACE
-             and TAG not in t['tags'] and AUTO not in t['tags'] and not any(w in t['tags'] for w in WAITS)
-             and t['id'] not in routed]
-    out, seen = [], set()
-    for t in sorted(fresh, key=lambda t: t['created_at']):
-        if (t.get('last_note') or {}).get('author') == ROUTER:
-            seen.add(t['id'])
-            continue
-        full = cli.call(f"/api/tasks/{t['id']}", auth=False)
-        if any(c['author'] == ROUTER for c in full['comments']):
-            seen.add(t['id'])
-            continue
-        out.append(dict(t, comments=full['comments']))
-        if len(out) >= ROUTE_PER_RUN:
-            break
-    if seen:
-        write_ids('routed', routed | seen)
-    return out
-
-
-def read_ids(name):
-    try:
-        with open(os.path.join(STATE, name)) as f:
-            return {int(x) for x in f.read().split() if x.isdigit()}
-    except OSError:
-        return set()
-
-
-def write_ids(name, ids):
-    os.makedirs(STATE, exist_ok=True)
-    tmp = os.path.join(STATE, name + '.tmp')
-    with open(tmp, 'w') as f:
-        f.write('\n'.join(map(str, sorted(ids))))
-    os.replace(tmp, os.path.join(STATE, name))
-
-
-def route_prompt(task, context):
-    notes = '\n'.join(f"- {c['author']}: {c['text'][:600]}" for c in task.get('comments') or [])
-    return f"""Decide who does this task: an AI coding agent working alone, or {OWNER_NAME} (the owner).
-
-The agent is Claude Code running unattended on a Linux server ({MACHINE}) with: every one of his GitHub
-repos (it clones, branches, tests and opens a PR; it never merges or deploys to users), the web,
-his notes and past conversations (gbrain), his mail (read), ssh to his servers, and his task list.
-It can NOT: type a password or 2FA code, pay or spend money, sign anything, touch a physical device
-or his Mac/iPhone (Xcode, the simulator, Mac apps, App Store Connect in a browser), send messages to
-people in his name, make his product, pricing, taste or client decisions, or merge to production.
-
-route = "agent" when the agent can finish it alone and the result is clear enough to check.
-route = "human" when it needs his hands, his accounts, his decision or his voice.
-route = "ask" only when the agent could do it but what he wants is unclear: give the one question
-that would make it clear.
-
-Task #{task['id']} [{task['project']}]: {task['title']}
-
-{task.get('body') or '(no body)'}
-{('Notes:' + chr(10) + notes) if notes else ''}
-{('What he typed in the session that filed it:' + chr(10) + context) if context else ''}"""
-
-
-def decide(task, context):
-    cmd = [CLAUDE, '-p', route_prompt(task, context), '--model', ROUTE_MODEL, '--effort', 'low', '--tools', '',
-           '--system-prompt', 'You route tasks. Answer only with the JSON asked for.',
-           '--setting-sources', '', '--strict-mcp-config', '--output-format', 'json', '--json-schema', ROUTE_SCHEMA,
-           '--name', f"Route: {task['title']}"[:60]]  # a readable name in --resume and the usage page
-    try:
-        r = subprocess.run(cmd, cwd=WORK if os.path.isdir(WORK) else None, capture_output=True, text=True, timeout=300)
-        out = json.loads(r.stdout)
-        out = out.get('structured_output') if isinstance(out, dict) else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return out if isinstance(out, dict) and out.get('route') in ('agent', 'human', 'ask') else None
-
-
-def route(task):
-    tid = task['id']
-    d = decide(task, origin(task))
-    if not d:
-        return None  # no answer this time: tried again next minute
-    why = d.get('why', '').strip()
-    if d['route'] == 'agent':
-        note(tid, f'🧭 To the agent: {why}', ROUTER)
-        cli.call(f'/api/tasks/{tid}', {'tags': [*task['tags'], TAG]})
-    elif d['route'] == 'ask' and d.get('question'):
-        note(tid, f"🧭 Routing asks first: {why}", ROUTER)
-        note(tid, f"⏳ Needs you: {d['question'].strip()}", ROUTER)
-        tell(task, f"Before I hand this over, one question: {d['question'].strip()}",
-             'Answer here, or say mine and I will leave it to you.', icon='🧭')
-    else:
-        note(tid, f'🧭 Yours: {why}', ROUTER)
-    return d['route']
 
 
 def runs_today():
@@ -2020,9 +1909,9 @@ def no_done_test(task, full):
     tid = task['id']
     tags = [t for t in full['tags'] if t not in (TAG, 'needs-spec')]
     cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
-    # Signed as the router's call, so the router leaves it be: a fresh "⏳" ask would be the same card by another door.
-    note(tid, '🧭 Yours: no player bug report and no ## Done-test, so the game agent cannot tell when it is done. '
-              'Back on the list, no card: whoever picks it up writes the Done-test first.', ROUTER)
+    # A quiet note, not a "⏳" ask: that would be a card by another door.
+    note(tid, '↩️ Yours: no player bug report and no ## Done-test, so the game agent cannot tell when it is done. '
+              'Back on the list, no card: whoever picks it up writes the Done-test first.', ME)
     return 0
 
 
@@ -3191,8 +3080,8 @@ def pause(cmd):
             f.write(time.strftime('%Y-%m-%d %H:%M\n'))
     elif cmd == 'resume' and paused():
         os.remove(path)
-    print('paused: no routing, no runs (PR check and dead-run sweep still go)' if paused()
-          else 'running: routes new tasks and works the queue')
+    print('paused: no runs (PR check and dead-run sweep still go)' if paused()
+          else 'running: works the queue')
     return 0
 
 
@@ -3232,7 +3121,7 @@ def preflight_waits(project):
 
 def chores():
     """The passes of a scheduled run before any task is worked; which ones depends on this agent's scope. Worker 0
-    only, so n workers never route or sync the same task twice."""
+    only, so n workers never sync the same task twice."""
     if SHARD[0] != 0:
         return
     # His answers on http://beacon/decisions are answer-dispatcher's (task 1776): it calls `reply` for this agent's tasks.
@@ -3243,9 +3132,6 @@ def chores():
         step('moves land', land_moves)
     if not ONLY and not TAPPED_ONLY:
         step('PR sync', sync_prs)
-        if not paused():  # paused: nothing routed, and only a move he tapped is worked
-            for t in step('routing', to_route) or []:
-                step(f'routing #{t["id"]}', route, t)
 
 
 def held_back():

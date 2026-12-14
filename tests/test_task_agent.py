@@ -25,11 +25,10 @@ if any('"pass"' in a for a in sys.argv):  # the merge gate's fresh reviewer
     verdict = {'pass': not bad, 'findings': ['it breaks login'] if bad else []}
     print(json.dumps({'result': json.dumps(verdict), 'structured_output': verdict, 'is_error': False}))
     sys.exit(0)
-if '--session-id' not in sys.argv and '--resume' not in sys.argv:  # the router's call
+if '--session-id' not in sys.argv and '--resume' not in sys.argv:  # a session-less call: the removed router's kind
     with open(os.environ['STUB_SEEN'] + '.route', 'a') as f:
         f.write(sys.argv[sys.argv.index('-p') + 1] + '\n---\n')
-    route = json.loads(os.environ.get('STUB_ROUTE') or '{"route": "human", "why": "needs his card"}')
-    print(json.dumps({'result': json.dumps(route), 'structured_output': route, 'is_error': False}))
+    print(json.dumps({'result': '{}', 'structured_output': {}, 'is_error': False}))
     sys.exit(0)
 sid = sys.argv[sys.argv.index('--session-id' if '--session-id' in sys.argv else '--resume') + 1]
 os.environ['CLAUDE_CODE_SESSION_ID'] = sid
@@ -105,8 +104,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'BEACON_AGENT_VIEW',
             'TASKS_URL', 'TASKS_TOKEN', 'CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASK_AGENT_CLAUDE', 'TASK_AGENT_TELL',
             'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN',
-            'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
-            'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
+            'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_MAX_RUNS',
+            'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'STUB_PHONE', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
             'STUB_LESSON', 'TASK_AGENT_USAGE', 'TASK_AGENT_BRAKE_STATE')}
         # A run's own TASK_AGENT_* settings (the suite is run from inside a task-agent session, which sets SHARD,
@@ -116,8 +115,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             os.environ.pop(k)
         os.environ.update(TASKS_URL=self.base, BEACON_AGENT_VIEW='0', TASKS_TOKEN='tok', GH_TOKEN='x', TASK_AGENT_CLAUDE=stub,
                           TASK_AGENT_TELL=tell, STUB_TOLD=self.told, TASK_AGENT_GH=gh, STUB_GH_LOG=self.gh_log,
-                          TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'), TASK_AGENT_ROUTE_SINCE='0',
-                          TASK_AGENT_ROUTE_GRACE='0',
+                          TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'),
                           # never the box's own usage poller or brake: a busy week there held every test run
                           TASK_AGENT_USAGE=os.path.join(self.dir.name, 'usage.json'),
                           TASK_AGENT_BRAKE_STATE=os.path.join(self.dir.name, 'brake.json'),
@@ -133,7 +131,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                           TASK_AGENT_SOCK_DIR=os.path.join(self.dir.name, 'socks'))
         for k in [k for k in os.environ if k.startswith('TASK_AGENT_') and k not in self.env]:
             self.env[k] = os.environ.pop(k)  # a worker's settings (a run inside a live worker) never reach the tests
-        for k in ('CLAUDE_CODE_SESSION_ID', 'STUB_ROUTE', 'STUB_GH_EXIT', 'STUB_GH_CHECK', 'STUB_GH_RUN', 'STUB_REVIEW',
+        for k in ('CLAUDE_CODE_SESSION_ID', 'STUB_GH_EXIT', 'STUB_GH_CHECK', 'STUB_GH_RUN', 'STUB_REVIEW',
                   'TASK_AGENT_MAX_RUNS', 'STUB_PHONE', 'STUB_GH_STATE',
                   'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'STUB_LESSON'):
             os.environ.pop(k, None)
@@ -276,7 +274,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual([t['title'] for t in self.agent.queue()], ['app bug'])
         self.agent.work = lambda t, dry=False: 0
         self.agent.main([])
-        self.assertFalse(os.path.exists(self.seen + '.route'))  # no router call
+        self.assertFalse(os.path.exists(self.seen + '.route'))  # no model call
 
     def test_parallel_workers_split_the_queue_and_a_serial_product_stays_on_one(self):
         made = [self.tasks.create({'title': f'task {i}', 'tags': ['claude'], 'project': 'site'}) for i in range(4)]
@@ -289,11 +287,11 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertFalse(shares[0] & shares[1])
         self.assertEqual(shares[0] | shares[1], {t['id'] for t in [*made, game]})
         self.assertIn(game['id'], shares[0])
-        routed = []
-        self.agent.route = lambda *a, **k: routed.append(1)
+        synced = []
+        self.agent.sync_prs = lambda *a, **k: synced.append(1)
         self.agent.SHARD = (1, 2)
-        self.agent.chores()  # worker 1 never routes
-        self.assertEqual(routed, [])
+        self.agent.chores()  # worker 1 never does the chores
+        self.assertEqual(synced, [])
         self.agent.CONTROL = os.path.join(self.dir.name, 'first')  # one pause holds every worker
         self.agent.pause('pause')
         self.assertTrue(self.agent.paused())
@@ -415,50 +413,27 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         except OSError:
             return []
 
-    def test_a_new_task_the_agent_can_do_is_routed_to_it_and_worked(self):
-        import json
-        os.environ['STUB_ROUTE'] = json.dumps({'route': 'agent', 'why': 'a README change'})
+    def test_a_new_task_is_never_routed(self):
+        """No model sorts new tasks (router removed 2026-12-13): an untagged task stays his, untouched."""
         t = self.tasks.create({'title': 'Fix the README typo', 'body': '## Done-test\nNo typo.'})
-        os.environ.update(STUB_MODE='pr', STUB_TASK=str(t['id']))
         self.agent.main([])
         t = self.tasks.get(t['id'])
-        self.assertEqual(t['comments'][0]['author'], 'task-router')
-        self.assertTrue(t['comments'][0]['text'].startswith('🧭 To the agent'))
-        self.assertEqual((t['status'], 'claude' in t['tags']), ('doing', True))  # worked in the same run
-        self.assertIn('Fix the README typo', open(self.seen + '.route').read())
+        self.assertEqual((t['status'], t['tags'], t['comments']), ('todo', [], []))
+        self.assertFalse(os.path.exists(self.seen + '.route'))  # no model call
+        self.assertFalse(os.path.exists(self.seen))  # no run
+        self.assertEqual(self.messages(), [])
+
+    def test_a_handed_task_is_worked_and_its_pr_reaches_telegram(self):
+        t = self.hand('Fix the README typo', 'pr', body='## Done-test\nNo typo.')
+        self.agent.main([])
+        t = self.tasks.get(t['id'])
+        self.assertEqual(t['status'], 'doing')
         self.assertIn("Merge it, or tell me what to change.", self.messages()[-1])
         self.assertNotIn('https://', self.messages()[-1])  # a PR by number, never its URL
         self.assertIn('PR #7', self.messages()[-1])
         self.assertTrue(self.messages()[-1].startswith("🤖 "))
         self.assertIn(f" (#{t['id']})\n", self.messages()[-1])  # line 1 ends with the ref Hermes routes a reply by
         self.assertNotIn('http://', self.messages()[-1])
-
-    def test_a_task_that_needs_him_stays_his_quietly(self):
-        t = self.tasks.create({'title': 'Pay the hosting invoice'})
-        self.agent.main([])
-        t = self.tasks.get(t['id'])
-        self.assertEqual((t['status'], t['tags'], t['comments'][0]['text']), ('todo', [], '🧭 Yours: needs his card'))
-        self.assertFalse(os.path.exists(self.seen))
-        self.assertEqual(self.messages(), [])
-        self.agent.main([])  # routed once, never again
-        self.assertEqual(open(self.seen + '.route').read().count('---'), 1)
-
-    def test_an_unclear_task_asks_him_on_telegram(self):
-        import json
-        os.environ['STUB_ROUTE'] = json.dumps({'route': 'ask', 'why': 'which app?', 'question': 'Which app, budget or Rig?'})
-        t = self.tasks.create({'title': 'Make it faster'})
-        self.agent.main([])
-        t = self.tasks.get(t['id'])
-        self.assertEqual(t['comments'][-1]['text'], '⏳ Needs you: Which app, budget or Rig?')
-        self.assertNotIn('claude', t['tags'])
-        self.assertTrue(self.messages()[0].startswith(f"🧭 Make it faster (#{t['id']})\nBefore I hand this over, one question: Which app, budget or Rig?"))
-
-    def test_the_backlog_is_never_routed(self):
-        os.environ['TASK_AGENT_ROUTE_SINCE'] = str(2e10)
-        self.agent.ROUTE_SINCE = 2e10
-        self.tasks.create({'title': 'old ClickUp thing'})
-        self.agent.main([])
-        self.assertFalse(os.path.exists(self.seen + '.route'))
 
     def test_the_day_has_a_run_limit(self):
         self.agent.MAX_RUNS_A_DAY = 1
@@ -475,24 +450,6 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertIn('Answer here and the work carries on', self.messages()[-1])
 
     # ---------------------------------------------------------------- his replies
-
-    def test_a_task_just_filed_waits_for_its_filer_to_claim_it(self):
-        self.agent.ROUTE_GRACE = 300
-        t = self.tasks.create({'title': 'Fix the sync'})
-        self.agent.main([])
-        self.assertEqual(self.tasks.get(t['id'])['comments'], [])  # not routed yet
-        self.tasks.update(t['id'], {'status': 'doing'})  # its session took it
-        self.agent.ROUTE_GRACE = 0
-        self.agent.main([])
-        self.assertEqual(self.tasks.get(t['id'])['comments'], [])  # never routed: not todo
-
-    def test_a_routed_task_is_remembered(self):
-        t = self.tasks.create({'title': 'Renew the domain'})
-        self.agent.main([])
-        self.tasks.comment(t['id'], 'a later note by someone')
-        self.agent.main([])
-        self.assertEqual(open(self.seen + '.route').read().count('---'), 1)
-        self.assertIn(str(t['id']), open(os.path.join(os.environ['TASK_AGENT_STATE'], 'routed')).read().split())
 
     def orphan(self, title, at=None):
         t = self.tasks.create({'title': title, 'tags': ['claude'], 'status': 'doing'})
@@ -768,7 +725,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.tasks.comment(merged['id'], '👉 PR https://github.com/o/r/pull/7 (fix/x → main): the fix', 'Claude Code 1234abcd')
         os.environ['STUB_GH_STATE'] = 'MERGED'
         self.assertEqual(self.agent.main([]), 0)
-        self.assertFalse(os.path.exists(self.seen + '.route'))  # no router call
+        self.assertFalse(os.path.exists(self.seen + '.route'))  # no model call
         self.assertFalse(os.path.exists(self.seen))  # no run
         self.assertEqual(self.tasks.get(new['id'])['comments'], [])
         self.assertEqual(self.tasks.get(handed['id'])['status'], 'todo')
@@ -1706,9 +1663,6 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual([q for q in self.server.Handler.questions.list('open') if q.get('task_id') == t['id']], [])
         self.assertEqual(self.messages(), [])
         self.assertEqual(self.agent.queue(), [])
-        # The router leaves it be (its own call is the last note): no ⏳ ask, no phone ping on the next passes.
-        self.agent.ROUTE_SINCE = 0
-        self.assertNotIn(t['id'], [x['id'] for x in self.agent.to_route()])
 
     def test_g9_the_spec_card_still_asks_a_playtest_bug(self):
         self.app_repo({'brief': 'brief.md', 'from': '❄️ Game'}, [('brief.md', 'Fix task {id}.')])
@@ -1755,11 +1709,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.tasks.update(t['id'], {'body': '## Hotovo když\n- cokoli'})  # an edit later changes nothing
         self.assertIn('klíč v ruce', self.agent.criteria(self.tasks.get(t['id']), {'criteria_dir': folder}))
 
-    def test_g10_auto_tasks_are_never_routed_and_needs_spec_waits(self):
+    def test_g10_only_handed_tasks_are_worked_and_needs_spec_waits(self):
         self.tasks.create({'title': 'Idea from the analyst', 'tags': ['auto']})
         self.tasks.create({'title': 'Open questions', 'tags': ['needs-spec']})
-        ok = self.tasks.create({'title': 'His plain task'})
-        self.assertEqual([t['id'] for t in self.agent.to_route()], [ok['id']])
+        self.tasks.create({'title': 'His plain task'})
         self.tasks.create({'title': 'spec, handed', 'tags': ['claude', 'needs-spec']})
         approved = self.tasks.create({'title': 'auto he approved', 'tags': ['claude', 'auto']})
         self.assertEqual([t['id'] for t in self.agent.queue()], [approved['id']])

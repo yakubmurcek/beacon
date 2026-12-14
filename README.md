@@ -562,23 +562,20 @@ that reaches the port could write one. The gate hook's `POST /api/gate/log` also
 (`tasks add "Title" -b "runbook"`, `tasks ls --claude`, `tasks done 12 -m "what happened"`,
 `tasks --help`). Run inside a Claude Code session, `tasks add` links the task to that session
 (`CLAUDE_CODE_SESSION_ID`), and the project defaults to the repo it runs in. A task for the
-session's own work is filed with `--doing`, in the same request, so the router never hands it
-out. A hub restart or a tailnet blip is waited out (three retries over about 12 s; a write is
+session's own work is filed with `--doing`, in the same request, so it reads as taken from the start. A hub restart or a tailnet blip is waited out (three retries over about 12 s; a write is
 sent again only when the hub never got it), and a hub that stays down is a one-line exit. When every task a
 waiting session filed (linked within 30 minutes of its last reply) is closed, `/api/live` reports
 that session `done`: he did what it asked, wherever he did it. `GET /api/tasks/auth` answers 200
 for a good token (the vault's probe for `TASKS_TOKEN`).
 
 **How he uses it (since 2026-10-07): Telegram, not this page.** Most tasks are filed by Claude
-sessions. Each new one is **routed** by the task agent once it is 5 minutes old (time for the
-session that filed it to mark it `doing` if it is its own work): a cheap tool-less
-model call (Sonnet, effort low, his setup not loaded) reads the task, its notes and what he typed
-in the session that filed it, and decides `agent` (it gets the `claude` tag and is worked), his
-(a `🧭 Yours:` note, no message), or `ask` (a `⏳` question, sent to Telegram). Tasks filed before
-2026-10-07 22:00 (the ClickUp backlog) are never routed. Every run it starts names its model (`client/agentrun.py` `MODEL`, Opus, at
+sessions. **Nothing routes them** (2026-12-13, his call: no model sorts a backlog; practitioners route by a
+person's tag, a ticket's state or a coordinator they talk to, not by a classifier). A task reaches the agent only
+when it carries the `claude` tag (he, or the session he asked, sets it) or he taps Hand to agent. Old `🧭`
+notes on tasks are the removed router's (2026-10-07 to 2026-12-13). Every run it starts names its model (`client/agentrun.py` `MODEL`, Opus, at
 medium effort): never the CLI's default, and never Fable, even when a repo conf asks for it (2026-11-29: the
 default became Fable overnight and 72 unattended runs used it). Everything the agent says reaches him
-as one short Telegram message from the Hermes bot, starting `🤖 #<id>` or `🧭 #<id>` and saying what a
+as one short Telegram message from the Hermes bot, starting `🤖 #<id>` and saying what a
 reply does (the agent's words are capped at 200 characters; the rest stays on the task). He replies in Telegram; Hermes sees the replied-to text and runs
 `task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
 closes the task, `drop` drops it and closes the PR, `mine` keeps it his, anything else is noted
@@ -617,15 +614,14 @@ Loose ends, every run, quietly (a task note, no Telegram):
   its PRs still open, moves when GitHub says so: merged → `done`, closed unmerged → `todo` without
   the tag. A task with a later note (a review ask, a question) has moved past its PR and is left
   alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
-- Each housekeeping step (page answers, PR check, routing) fails on its own: a hub blip in one
+- Each housekeeping step (page answers, PR check) fails on its own: a hub blip in one
   never stops the others or the queue. `task-agent --dry-run` shows the queue and the prompt.
-- **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
-  runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
+- **Pause**: `task-agent pause` stops everything it does on its own (no runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
   `task-agent --id N` keep working. A file (`~/.local/state/task-agent/paused`), so it survives
   reboots and deploys. Not paused today (it was 2026-11-01 to early December, his call).
 - **Scoped mode** (`TASK_AGENT_ONLY=project:tag`, set in the since 2026-11-21, task
   1744): only `claude` tasks of that project with that tag are worked (today `clean-the-snow:discord`,
-  the bugs the Discord watcher files); no routing, no page answers, no PR check, and the pause above
+  the bugs the Discord watcher files); no page answers, no PR check, and the pause above
   doesn't apply. Stop it with the timer.
 - **A repo's own run**: `.claude/agent/task-agent.json` in the repo (clean-the-snow has one) gives a
   `preflight` command run before the claim (fails = the task stays queued, retried after
@@ -716,9 +712,9 @@ Loose ends, every run, quietly (a task note, no Telegram):
   `agentrun.NO_SENDING` (Gmail send/reply/forward, Calendar invites, mail CLIs, `gh issue comment/create`); drafts stay.
 - **Parallel workers** (2026-11-28): `TASK_AGENT_SHARD=i/n` makes an instance worker i of n (own state folder and
   unit); a task goes to worker `id % n`, a `TASK_AGENT_SERIAL` product (one Studio PC) always to worker 0, and only
-  worker 0 routes, does the chores and stops leftover jails. `TASK_AGENT_CONTROL` points every worker at one folder
+  worker 0 does the chores and stops leftover jails. `TASK_AGENT_CONTROL` points every worker at one folder
   for `pause`, `stop` and the breaker's streak; each pickup names its worker, which sweeps its own dead ones.
-- **Tags:** the router never routes `auto` (an agent proposed it); `needs-spec` waits like `parked`.
+- **Tags:** `auto` (an agent's idea) is never worked unless he also tags it `claude`; `needs-spec` waits like `parked`.
 
 The list API carries each task's
 `sessions` (ids) and `last_note`, which is what Now reads.
@@ -775,7 +771,7 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `tasks wait` (task 1884): it re-woke the session at every shell timeout and burned the usage limit;
   `tasks wait` now stops after 10 minutes and is only for a chat he is in live. `--blocking`, or no default at all, means the agent holds the work that depends on it. An asker that decides to hold the work after asking runs `tasks block ID`: the same card turns blocking (never withdrawn and asked twice).
   `-k` is a short kind (merge, scope, design, naming, copy…) that groups like questions.
-- **Every other question lands here too.** A task agent or router `⏳` note on a task becomes a
+- **Every other question lands here too.** A task agent `⏳` note on a task becomes a
   question (kind `task`); his note on that task, wherever he wrote it (a Telegram reply lands as
   his note), answers it. Closing the
   task (`done` or `dropped`, any way) withdraws its open questions with the note `task closed`

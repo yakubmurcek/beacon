@@ -5,7 +5,7 @@ rules and stop the asking.
 An agent asks with its own pick as the default and goes on working with it (`tasks ask`); only a
 question with no safe default blocks: that agent does everything else and ends its turn, and
 answer-dispatcher resumes it when he answers (task 1884). Three more ways in, so the page holds every question:
-  - a `⏳` note on a task (the task agent's and the router's questions) becomes a question; his
+  - a `⏳` note on a task (the task agent's questions) becomes a question; his
     note on that task, wherever he wrote it (Telegram replies land as his notes), answers it;
   - an AskUserQuestion he answered in a chat is logged as an answered one (a PostToolUse hook);
   - `tasks answer` from a terminal.
