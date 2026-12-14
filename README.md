@@ -56,7 +56,7 @@ git config core.hooksPath .githooks # once per clone: every push runs `scripts/c
 | Copy-paste | `jscpd` (`.jscpd.json`) | under 1% duplicated lines (0.27% on 2026-11-24) |
 | Checks not loosened | git diff against `origin/main` | a change may not delete or skip tests, add `noqa` / `biome-ignore` / `type: ignore` / `pyright: ignore`, edit a check's config or loosen the baseline (a count up, a score down), unless a commit line `Quality-exception: <why>` puts the reason on record |
 | Tests and coverage | `coverage run -m unittest discover -s tests` (`.coveragerc`, pinned in `requirements-dev.txt`), then `scripts/scores.py coverage` | runs on `config.example.json` only; line and branch coverage per area (hub, collector, client) in `quality-baseline.json` `at_least`, may only go up; a floor more than half a point behind the measure fails until it is updated |
-| Layout | `scripts/layout_check.py`: a throwaway hub, once full of `scripts/demo.py` data (many items, the longest text agents write) and once empty, every page drawn in Chrome (`playwright-core`, pinned in `package.json`) at 390 px and 1280 px, Paper + English and Night + Czech, with the shell's run-time states forced (a three-digit Decisions count, its pulse) and every fly-in finished. `node scripts/layout_check.mjs <hub> --pages /team` looks at one page | the shared header has the same boxes on every page; no header pill wider than its text; no sideways scroll; no text in a system font (it differs per device, so wrapping does too); no progress bar that disagrees with its "N of M"; no missing value drawn as a word (`null`, `undefined`, `NaN`). From the AI reviewer's findings (below): no header button on a row of its own; no control stuck under another pinned layer (wherever it is pinned, or at the end of the page); no broken sentence ("never ago", a doubled word, a line starting with "of" with no amount before it); no placeholder longer than its field; no text cut without "…" or running out of its picture; no text under 9 px; no table that is only a header; no button without a name; count chips (`data-total`) add up; in Czech, none of the hub's own English lines (a string in `web/` or `hub/`, or English put together in the page that the API did not send) without an entry in `web/i18n-cs.js`; a word that is the same in both languages gets an entry that says so. The feedback pen's picture, on a page scrolled 500 px, holds every pinned part (the header, the phone's tab bar) where the window shows it. `tests/test_shell_isolation.py` adds the static half: a page's own sheet may not style the shared header's classes by accident |
+| Layout | `scripts/layout_check.py`: a throwaway hub, once full of `scripts/demo.py` data (many items, the longest text agents write) and once empty, every page drawn in Chrome (`playwright-core`, pinned in `package.json`) at 390 px and 1280 px, in Paper and Night, with the shell's run-time states forced (a three-digit Decisions count, its pulse) and every fly-in finished. `node scripts/layout_check.mjs <hub> --pages /team` looks at one page | the shared header has the same boxes on every page; no header pill wider than its text; no sideways scroll; no text in a system font (it differs per device, so wrapping does too); no progress bar that disagrees with its "N of M"; no missing value drawn as a word (`null`, `undefined`, `NaN`). From the AI reviewer's findings (below): no header button on a row of its own; no control stuck under another pinned layer (wherever it is pinned, or at the end of the page); no broken sentence ("never ago", a doubled word, a line starting with "of" with no amount before it); no placeholder longer than its field; no text cut without "…" or running out of its picture; no text under 9 px; no table that is only a header; no button without a name; count chips (`data-total`) add up. The feedback pen's picture, on a page scrolled 500 px, holds every pinned part (the header, the phone's tab bar) where the window shows it. `tests/test_shell_isolation.py` adds the static half: a page's own sheet may not style the shared header's classes by accident |
 
 ### The TypeScript workspace (`ts/apps/`, `ts/packages/`)
 
@@ -89,16 +89,16 @@ desktop size, plus the moments a tap opens (a decision mid-answer):
 
 | State | Data (`scripts/demo.py`) | Looks |
 |---|---|---|
-| empty | none: a first run | light English, dark Czech |
+| empty | none: a first run | light, dark |
 | normal | `--usage`: 5 tasks, 3 decisions, and what collectors send: two weeks of agent sessions on the example boxes, live sessions, each box's stats and jobs, two AI jobs, 5 notices, a month of outside numbers | light English |
 | stale | `--usage --stale`: the same, but every collector last reported 5 h ago (the hub's arrival stamps aged in the throwaway SQLite), the App Store source failing, one job failed; only the pages that read collectors | light English |
-| full | `--many --long --usage`: 38 tasks, 36 decisions, three times the sessions, the longest text agents write | light English, dark Czech |
+| full | `--many --long --usage`: 38 tasks, 36 decisions, three times the sessions, the longest text agents write | light, dark |
 
 Power (a meter on another box, no write API) and Knowledge (notes and calls the hub reads as files) stay empty in
 every state. `scripts/ui_states.mjs` saves each as screen-sized pictures with the page's text and controls,
 and taps every button to list the ones that change nothing. Then one Sonnet call per page, state and look reads both
 sizes against the brief in `.claude/agents/ui-reviewer.md` (numbers add up, nothing clipped or overlapping, readable
-contrast, every label translated, honest empty states, controls that act) and answers findings as JSON.
+contrast, honest empty states, controls that act) and answers findings as JSON.
 
 ```sh
 scripts/ui_review.py                         # 76 reviews; UI_REVIEW_CAP (60) keeps the first by state name, so
@@ -479,7 +479,7 @@ Lighthouse `hub-header.tsx`; `--check` reports a page that drifted. Pages keep t
 
 ⌘K / Ctrl+K anywhere, `/` on a page without its own search box, or the magnifier in the header (on the phone, on the
 logo's line) opens one search box over the whole hub, the way Linear, GitHub and Raycast do it. Empty, it lists what
-he opened last (localStorage `hub.recent`), every page and a few actions (night theme, language, feedback). Typing
+he opened last (localStorage `hub.recent`), every page and a few actions (night theme, feedback). Typing
 ranks pages and actions at once in the browser (prefix, word start, then letters in order: "bdl" finds Build log;
 each page also answers to a few extra words, `ALIASES` in `web/cmdk.js`), then `/api/find?q=` (`hub/find.py`) adds
 the best six tasks, decisions and, for his own devices only (the Knowledge rule), ai-brain notes: a title match beats
@@ -489,14 +489,12 @@ tab, Esc closes and gives focus back. `web/hub.js` adds the button and keys on e
 when the page is idle; the page list comes from `scripts/nav.py`, which writes `web/nav-pages.js` (`--check` reports
 drift). Budget and Lighthouse don't load `hub.js`, so they have no ⌘K yet.
 
-## Czech: the CZ / EN switch
+## Czech: removed for now
 
-English is the default; the CZ / EN button in the header (next to the night theme) switches the hub's own words to
-Czech and remembers it per browser. A head script on each page loads `web/i18n.js` and the word list
-`web/i18n-cs.js` before the body, and swaps whole strings as the page draws them: exact entries, plus patterns with
-numbers (`{n|den|dny|dní}` picks the Czech plural). Data the agents write (task titles, card text) stays as written.
-Dates follow the language through `window.hubLocale`. A new English label shows in English until it gets a line in
-`i18n-cs.js`. Money, Today and Wall are separate apps and stay English.
+The CZ / EN switch and its word list (`web/i18n.js`, `web/i18n-cs.js`) were removed on 2026-12-13: every new label
+needed a Czech line and a check, and that slowed every change. Pages are English only. To bring it back, revert the
+commit that removed it ("Remove the Czech switch") and add the lines new labels got since. Czech speech in the voice
+desk (`X-Talk-Lang: cs`) and Czech due-date words are separate features and stay.
 
 ## AI Rank: http://beacon/rank
 

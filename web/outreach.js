@@ -170,7 +170,6 @@ function writeHash() {
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 
-const T = (text) => (window.hubT ? window.hubT(text) : text);  // Czech for a word inside a line built here
 // Every state these rows are in: the known ones in their order, then any a list's reader came up with
 // ("in progress"), so the bar and the chips always add up to the number of rows.
 function statesOf(rows) {
@@ -182,7 +181,7 @@ function statesOf(rows) {
 function statusBar(rows, big) {
   const n = rows.length || 1;
   const states = statesOf(rows);
-  const say = (x) => `${x.n} ${T(x.w)}`;  // put together here, so each state's word is swapped on its own
+  const say = (x) => `${x.n} ${x.w}`;
   return h('div', { class: 'sbar' + (big ? ' big' : ''), role: 'img', 'aria-label': states.map(say).join(', ') },
     states.map((x) => h('i', { style: `flex:${x.n / n};background:${x.c}`, title: say(x) })));
 }

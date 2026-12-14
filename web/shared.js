@@ -60,12 +60,11 @@ export const s = (tag, attrs, ...kids) => h(tag, { ...attrs, svg: true }, ...kid
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// Dates, times, numbers and money: every page writes them through these, in the hub's language
-// (window.hubLocale, set before any module loads; the CZ/EN switch reloads the page) and time zone
+// Dates, times, numbers and money: every page writes them through these, in English (en-GB) and the hub's time zone
 // (settings `timezone`). A timestamp is seconds and shows in the hub's zone; a 'YYYY-MM-DD' day is
 // a calendar day and shows as that day wherever the browser is. tests/test_formats.py keeps every
 // other module off Intl and toLocale*String.
-const locale = () => window.hubLocale || 'en-GB';
+const locale = () => 'en-GB';
 const asDate = (t) => (typeof t === 'number' ? new Date(t * 1000) : t instanceof Date ? t : new Date(`${t}T12:00:00Z`));
 /** A date or time in the hub's language: `opts` are Intl.DateTimeFormat options. */
 export function date(t, opts) {

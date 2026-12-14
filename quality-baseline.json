@@ -1,8 +1,8 @@
 {
  "at_least": {
-  "coverage client %": 81.1,
+  "coverage client %": 81.5,
   "coverage collector %": 50.0,
-  "coverage hub %": 83.2
+  "coverage hub %": 83.9
  },
  "at_most": {
   "pyright client": 103,
@@ -17,7 +17,7 @@
   "B905": 8,
   "C901": 38,
   "E401": 6,
-  "E501": 288,
+  "E501": 287,
   "E731": 27,
   "E741": 4,
   "I001": 49,
@@ -61,13 +61,13 @@
   "lint/complexity/noArguments": 1,
   "lint/complexity/noExcessiveCognitiveComplexity": 39,
   "lint/complexity/noUselessEscapeInRegex": 1,
-  "lint/complexity/useArrowFunction": 8,
+  "lint/complexity/useArrowFunction": 6,
   "lint/complexity/useFlatMap": 1,
-  "lint/complexity/useOptionalChain": 55,
+  "lint/complexity/useOptionalChain": 54,
   "lint/correctness/noUnusedFunctionParameters": 4,
   "lint/correctness/noUnusedVariables": 13,
   "lint/style/useConst": 1,
-  "lint/style/useTemplate": 273,
+  "lint/style/useTemplate": 271,
   "lint/suspicious/noAssignInExpressions": 21,
   "lint/suspicious/noRedundantUseStrict": 2,
   "lint/suspicious/useIterableCallbackReturn": 11

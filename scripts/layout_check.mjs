@@ -12,14 +12,13 @@
 //   - a progress bar that disagrees with the "3 of 9" counter beside it (the Decisions bar sat at 57% on
 //     "1 of 9": it counted answered cards while the counter said where he was, 2026-11-24)
 // and what the AI UI reviewer (scripts/ui_review.py) kept finding by eye, each now a rule (task 2000, 2026-11-29):
-//   - a header button pushed onto a second row (the CZ / EN button at 1280 px on the System pages)
+//   - a header button pushed onto a second row (a header button at 1280 px on the System pages)
 //   - a control that stays under another pinned layer wherever he scrolls (the feedback button on Decisions' Next)
 //   - a broken sentence: "never ago", a doubled word ("před před"), a line that starts with "of" (its amount missing)
 //   - a placeholder longer than its field, text cut with no "…", a drawn label running out of its picture
 //   - text drawn smaller than 9 px
 //   - a table that shows its header and nothing else: no rows, no word that it is empty
 //   - a button with no name: no text, no label for a screen reader
-//   - in Czech, one of the hub's own English lines left as written (no entry in web/i18n-cs.js)
 //   - count chips that do not add up to the list they split (Outreach: a lead in a state with no chip)
 // and what the /machines polish pass found (2026-12-01):
 //   - a picture that leaves most of its height empty (the Machines map: three dots on a line in a 460 px card)
@@ -102,7 +101,7 @@ function measure([count, live]) {
 
 // Runs in the page: what the AI reviewer used to find by eye. Each list holds one line per problem.
 function inspect([finger]) {
-  const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [], foreign: [],
+  const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [],
     empty: [], taps: [] };
   const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const said = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
@@ -115,7 +114,7 @@ function inspect([finger]) {
     return null;
   };
 
-  // the header's round buttons (feedback, theme, CZ / EN) sit on the logo's line, or beside the page's own tools
+  // the header's round buttons (feedback, theme) sit on the logo's line, or beside the page's own tools
   // when those wrap; never on a row of their own
   if (innerWidth > 900) {
     const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
@@ -207,19 +206,6 @@ function inspect([finger]) {
     const px = Number.parseFloat(cs.fontSize) * scale;
     // (one letter is a mark, like the tier's initial in the rank badge, not text to read)
     if (px >= 1 && px < 9 && /[\p{L}\d]{2}/u.test(t)) out.tiny.push(`"${t.slice(0, 40)}" in ${where} is drawn at ${px.toFixed(1)}px`);
-    // Czech: a line the word list has no entry for (the script keeps only the hub's own lines, see ownLines)
-    if (window.hubT?.has && /[A-Za-z]{3}/.test(t) && t.length <= 600 && !el.closest('code, pre, textarea, [contenteditable], [translate="no"]')
-      && !window.hubT.has(t)) {
-      // a run of parts is judged part by part: one Czech part must not hide an English one beside it
-      for (const part of t.includes(' · ') ? t.split(' · ') : [t]) if (!window.hubT.has(part)) out.foreign.push([part, where]);
-    }
-  }
-  for (const el of document.querySelectorAll('[placeholder], [title], [aria-label]')) {
-    if (!shown(el) || !window.hubT?.has) continue;
-    for (const a of ['placeholder', 'title', 'aria-label']) {
-      const v = (el.getAttribute(a) || '').trim().replace(/\s+/g, ' ');
-      if (/[A-Za-z]{3}/.test(v) && !window.hubT.has(v)) out.foreign.push([v, `${el.localName}[${a}]`]);
-    }
   }
 
   // a placeholder longer than its field
@@ -426,14 +412,6 @@ function jsonPart(body) {
   return from < 0 || to < from ? body : body.slice(from, to + 1);
 }
 
-// Every Czech line web/i18n-cs.js holds: the right-hand side of each exact entry, read as strings (never run).
-function czechLines() {
-  const src = readFileSync(new URL('../web/i18n-cs.js', import.meta.url), 'utf8');
-  const body = src.slice(src.indexOf('\n  exact: {'), src.indexOf('\n  patterns: {'));  // the header comment names both too
-  const words = jsStrings(body).map((w) => w.replace(/\\(['"`\\])/g, '$1'));
-  return new Set(words.filter((_, k) => k % 2 === 1));
-}
-
 // The hub's own English lines: every string the pages' and the hub's sources hold, to tell them from what agents wrote
 // (a task title stays as written). A template's ${...} or {...} matches anything, but then three whole words must be
 // fixed around it.
@@ -450,7 +428,7 @@ function ownLines() {
   };
   const web = new URL('../web/', import.meta.url);
   for (const file of readdirSync(web)) {
-    if (file === 'i18n-cs.js' || !/\.(js|html)$/.test(file)) continue;
+    if (!/\.(js|html)$/.test(file)) continue;
     const src = readFileSync(new URL(file, web), 'utf8');
     if (file.endsWith('.html')) {
       for (const m of withoutCode(src).matchAll(/>([^<>]+)<|(?:placeholder|title|aria-label)="([^"]+)"/g)) add(m[1] || m[2]);
@@ -468,19 +446,9 @@ function ownLines() {
     const code = pythonCode(readFileSync(new URL(file, hub), 'utf8'));
     for (const [text, formatted] of pyStrings(code)) add(text, formatted ? fHoles : (t) => [t]);
   }
-  // a line that is itself one of the Czech words (the voice desk speaks Czech from hub/) is a translation, not English
-  const czech = czechLines();
-  return (text) => !czech.has(text) && (exact.has(text) || loose.some((re) => re.test(text)));
+  return (text) => exact.has(text) || loose.some((re) => re.test(text));
 }
 
-// Also the hub's own: plain English nobody stored. A line put together in the page ("3 this week") matches no one
-// string in the sources, so: several ASCII words, one of them an everyday English one, and not part of anything the
-// hub's API sent (what agents wrote: task titles, questions, session names).
-// (no "to", "on", "no", "by", "a", "do": Czech has them too)
-const EVERYDAY = /\b(the|this|that|is|are|was|not|yet|of|in|for|with|from|ago|last|next|never|every|all|and|or|has|have|when|week|day|days|read|sent|before|since|until)\b/i;
-function madeUpHere(text, data) {
-  return /^[\x20-\x7E…·–—’“”]+$/.test(text) && text.split(' ').length > 1 && EVERYDAY.test(text) && !fromData(text, data);
-}
 // Part of something the hub's API sent, or holding it: what agents wrote. What the hub sent in its own words
 // ("never read") is not an agent's text and stays a suspect.
 const ownMemo = new Map();
@@ -576,7 +544,6 @@ const SAYS = {
   tables: 'a table shows only its header',
   unnamed: 'a button has no name',
   sums: 'count chips do not add up',
-  foreign: 'English left in the Czech look (add its line to web/i18n-cs.js)',
   empty: 'a picture leaves most of its height empty (fit it to what it draws)',
   taps: 'a button is too small to tap on a phone (give it a bigger tap area)',
 };
@@ -618,8 +585,7 @@ for (const view of VIEWS) {
       for (const [k, list] of Object.entries(seenBy)) {
         for (const x of list) {
           if (k === 'twice') { if (!fromData(x[0], data)) problems.push(`${label}: ${SAYS.words}: ${x[1]}`); }  // "bye bye" in a task title is his
-          else if (k !== 'foreign') problems.push(`${label}: ${SAYS[k]}: ${x}`);
-          else if (own(x[0]) || madeUpHere(x[0], data)) problems.push(`${label}: ${SAYS[k]}: "${x[0].slice(0, 70)}" in ${x[1]}`);
+          else problems.push(`${label}: ${SAYS[k]}: ${x}`);
         }
       }
       if (view.name === 'desktop' && mode.theme === 'paper') {

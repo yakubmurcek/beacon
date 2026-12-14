@@ -92,22 +92,16 @@
 .top .tools + .theme-toggle { margin-left: 0; }
 .top .top-row > .cmdk-btn { margin-left: auto; }  /* ⌘K search, right before the theme button */
 .top .tools + .cmdk-btn, .top .top-row > .cmdk-btn + .theme-toggle { margin-left: 0; }
-.top .top-row > .theme-toggle + .lang-toggle { margin-left: 0; }
-.lang-toggle { font: 700 var(--fs-xs)/1 var(--sans); letter-spacing: .04em; }
 
-/* the theme and CZ / EN buttons wrap as a pair, never one of them alone on a row: the first holds the room for both,
+/* the ⌘K and theme buttons wrap as a pair, never one of them alone on a row: the first holds the room for both,
    the second sits in it */
 @media (min-width: 901px) {
-  .top .top-row > .theme-toggle:has(+ .lang-toggle) { margin-right: calc(var(--tb, 36px) + var(--top-gap)); }
-  .top .top-row > .theme-toggle + .lang-toggle { margin-left: calc(-1 * var(--tb, 36px) - var(--top-gap)); }
-  /* the ⌘K search button goes first and holds the room for all three, so the three wrap together */
-  .top .top-row > .cmdk-btn:has(+ .theme-toggle + .lang-toggle) { margin-right: calc(2 * (var(--tb, 36px) + var(--top-gap))); }
-  .top .top-row > .cmdk-btn + .theme-toggle { margin-left: calc(-2 * (var(--tb, 36px) + var(--top-gap))); }
+  .top .top-row > .cmdk-btn:has(+ .theme-toggle) { margin-right: calc(var(--tb, 36px) + var(--top-gap)); }
+  .top .top-row > .cmdk-btn + .theme-toggle { margin-left: calc(-1 * (var(--tb, 36px) + var(--top-gap))); }
 }
 
 /* a laptop (1280 px): a main tab with a group row (System's five pages) needs the whole first line, so everything
-   sits a little closer and the CZ / EN button stays beside the theme button instead of dropping to a row of its own;
-   a bit narrower, the logo goes without its name */
+   sits a little closer; a bit narrower, the logo goes without its name */
 @media (min-width: 1161px) and (max-width: 1400px) {
   .top .top-row { --top-gap: var(--sp-2); --tb: 32px; }  /* the round header buttons a little smaller */
   .apps .app { gap: 6px; padding: 0 var(--sp-2); }
@@ -139,9 +133,8 @@
   .top .tools .datenav { flex: 1 1 auto; }
   .top .tools .datenav button { height: 34px; }
   .top .tools + .theme-toggle { margin-left: auto; }
-  /* night theme and CZ / EN: on the logo's own line, so the page's views keep the row */
-  .top .top-row > .theme-toggle { position: absolute; top: 10px; right: calc(var(--gutter) + 44px); margin: 0; }
-  .top .top-row > .theme-toggle + .lang-toggle { right: var(--gutter); }
+  /* night theme: on the logo's own line, so the page's views keep the row */
+  .top .top-row > .theme-toggle { position: absolute; top: 10px; right: var(--gutter); margin: 0; }
   .apps { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; gap: 0; height: calc(60px + env(safe-area-inset-bottom));
     padding: var(--sp-1) var(--sp-2) env(safe-area-inset-bottom); background: color-mix(in srgb, var(--bg) 94%, transparent);
     -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); border-top: 1px solid var(--line); }

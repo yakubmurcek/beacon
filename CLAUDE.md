@@ -22,7 +22,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   and look at them before calling them done.
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,
   no second skin or `:not(#x)` override (`tests/test_design.py` fails on both).
-- Czech is a switch (README "Czech"): every new English label or message on a page gets its Czech line in `web/i18n-cs.js`.
+- English only: the Czech switch was removed 2026-12-13 (it slowed every change); add no Czech UI lines. README "Czech".
 - Pages are ES modules: a page's HTML lists only its entry module, which imports the shared ones (`web/shared.js` …);
   `tsc -p web` (JSDoc types, `web/tsconfig.json`) checks every import and type.
 - Anything that runs on its own (loop, timer, agent) must show on `/machines` and alarm when broken; one that calls
