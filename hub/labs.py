@@ -25,10 +25,9 @@ import tempfile
 import threading
 import time
 import unicodedata
-from zoneinfo import ZoneInfo
 
 from playtests import Playtests
-from settings import CONFIG, OWNER_NAME, TIMEZONE
+from settings import CONFIG, OWNER_NAME
 from steamhits import SteamHits
 from xfeed import XFeed
 
@@ -203,32 +202,6 @@ class Labs:
         return {'kind': 'items', 'items': items, 'count': len(items),
                 'problems': sum(x['tone'] in ('warn', 'bad') for x in items)}
 
-    def uptime(self, days=None):
-        """Each watched machine's uptime and outages, from the command settings `uptime_commands` names for it
-        (it prints {uptime, uptime_unplanned, outages, down_now} as JSON; the box's own outage log stays the one source)."""
-        items = []
-        zone = ZoneInfo(TIMEZONE)
-        for machine, cmd in (CONFIG.get('uptime_commands') or {}).items():
-            if machine.startswith('_'):
-                continue
-            try:
-                d = json.loads(subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=True).stdout)
-                u, uu = d['uptime'], d['uptime_unplanned']
-            except Exception:
-                log.exception('uptime command failed: %s', machine)
-                items.append({'title': f'{machine}: outage log unreadable', 'sub': ' '.join(cmd), 'tone': 'bad'})
-                continue
-            tone = 'bad' if d.get('down_now') else 'good' if uu['7d'] >= 99.5 else 'warn'
-            items.append({'title': f"{machine}: up {u['7d']}% of 7 days, {u['30d']}% of 30 days",
-                          'sub': f"not counting planned shutdowns: {uu['7d']}% and {uu['30d']}%"
-                                 + (' · DOWN NOW' if d.get('down_now') else ''), 'tone': tone})
-            for o in reversed(d.get('outages') or []):
-                when = datetime.datetime.fromtimestamp(o['start'], zone).strftime('%a %d %b %H:%M')
-                items.append({'title': f"{machine} down {o['minutes']} min from {when}",
-                              'sub': clip(' · '.join(x for x in (o.get('kind'), o.get('note')) if x), 110),
-                              'tone': '' if o.get('kind') == 'planned' else 'warn'})
-        return {'kind': 'items', 'items': items, 'count': len(items)}
-
     def steam_hits(self):
         return self.steamhits.items()
 
@@ -352,9 +325,6 @@ class Labs:
         'spend_models': ('work value (API list price, not money spent) by model family, $', lambda s, d: s.models(d)),
         'sessions_live': ('agent sessions open right now: working, or waiting for him', lambda s, d: s.sessions_live()),
         'machines': ('his machines and their problems (disk, failing jobs, offline)', lambda s, d: s.machine_list()),
-        'uptime': ('how often and how long his always-on machines were down: uptime % for 7 and 30 days (also '
-                   'without planned shutdowns he asked for) and every outage of the last 30 days with its start, minutes '
-                   'and kind (unreachable = hung or off the network, reboot, planned)', lambda s, d: s.uptime()),
         'decisions_open': ('decisions agents are waiting on him for', lambda s, d: s.decisions()),
         'bad_questions': ('decision cards he could not answer as asked: his 👎 flags (with his words) and the ones '
                           'the hub caught (no context, nothing to tap, the same words as another card), cards held back or reworded '

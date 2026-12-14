@@ -62,6 +62,7 @@ from apps import NET_ERRORS
 from flows import Flows
 from routes import PATHS, Routes
 from settings import HUB, MACHINES
+from uptime import Uptime
 
 log = logging.getLogger('beacon.machines')
 
@@ -444,6 +445,8 @@ class Machines:
         self.sources = freshness.Sources()
         self.routes = Routes(store)
         self.flows = Flows()
+        self.uptime = Uptime()
+        self.uptime.warm()
         # The alarm path watching itself, read by the home server's hub-watch through /api/live: a hub that
         # can't send (no token, as on 2026-11-06..08 when ~1,181 alarms were lost) must not be silent.
         self.health = {'alarms': self.alarms, 'tick_at': None, 'sent_at': None, 'send_failing_since': None}
@@ -620,7 +623,7 @@ class Machines:
         m = {'machine': name, 'role': role, 'always_on': always, 'state': None, 'online': online,
              'seen_at': seen_at, 'problems': problems, 'drift': drift, 'stats': stats, 'versions': data.get('versions') or {},
              'tailscale': ts, 'jobs_at': data.get('jobs_at'), 'jobs': jobs,
-             'serve': data.get('serve') if online else None}
+             'serve': data.get('serve') if online else None, 'uptime': self.uptime.get(name)}
         m['state'] = machine_state(m, mine, bool(host or pushed), now)
         return m
 

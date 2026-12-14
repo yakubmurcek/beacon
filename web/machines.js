@@ -1,7 +1,7 @@
 // Machines: every tailnet box, how it reaches the hub, its health and its background jobs.
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
-import { $, api, DAY, date, dayName, emptyState, h, showError, snap } from './shared.js';
+import { $, api, DAY, date, dateTime, dayName, emptyState, h, showError, snap } from './shared.js';
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
 import { detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
@@ -284,6 +284,27 @@ function select(name) {
   });
 }
 
+/** Outage kinds in plain words (uptime-watch on the box that probes it). */
+const OUTAGE_KIND = { unreachable: 'not answering', reboot: 'rebooted', planned: 'planned', 'down now': 'still down' };
+
+/** "Uptime 94.3% of the last 7 days · 97.5% of 30 days" and its last outages, read live from the box that probes
+ * this one (hub/uptime.py); null when nothing probes it. */
+function uptimeBlock(m) {
+  const u = m.uptime;
+  if (!u) return null;
+  if (u.error) return h('p', { class: 'facts uptime' }, h('b', {}, 'Uptime'), ' ', h('span', {}, 'outage log unreadable'));
+  const pct = (x) => `${x}%`;
+  const planned = u.uptime_unplanned['30d'] !== u.uptime['30d'];
+  const head = h('p', { class: `facts uptime${u.down_now ? ' down' : ''}` },
+    h('b', {}, u.down_now ? 'Down now' : 'Uptime'), ' ', pct(u.uptime['7d']), h('span', {}, ' of the last 7 days'), ' · ',
+    pct(u.uptime['30d']), h('span', {}, ' of 30 days'),
+    planned ? h('span', { class: 'muted' }, ' · ', h('span', {}, 'without planned shutdowns'), ` ${pct(u.uptime_unplanned['30d'])}`) : null);
+  const rows = (u.outages || []).map((o) => h('li', { class: o.kind === 'planned' ? 'planned' : '' },
+    dateTime(o.start * 1000), ' · ', o.end ? span(o.minutes * 60) : h('span', {}, 'still down'), ' · ',
+    h('span', {}, OUTAGE_KIND[o.kind] || o.kind), o.note ? ` · ${o.note}` : ''));
+  return [head, rows.length ? h('ul', { class: 'outages' }, rows) : null];
+}
+
 /** "Hub pages from here: Power, Budget": what this box serves the hub now, from its own report, never typed in. */
 function servesLine(m) {
   const pages = (m.pages || []).filter((p) => PAGE_LABEL[p]);
@@ -494,6 +515,7 @@ function card(m, tailnet) {
     st ? h('p', { class: 'facts' }, [st.cpu_pct != null ? `CPU ${st.cpu_pct}%` : null, st.load ? `load ${st.load[0]}` : null,
       st.cpus ? `${st.cpus} cores` : null, st.temp_c != null ? `${st.temp_c} °C` : null, st.uptime_s ? `up ${span(st.uptime_s)}` : null]
       .filter(Boolean).join(' · ')) : null,
+    uptimeBlock(m),
     connection(m, tailnet),
     versions(m),
     jobsBlock(m));
