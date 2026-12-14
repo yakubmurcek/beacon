@@ -1621,35 +1621,40 @@
    "page": "map",
    "label": "A feature's flow diagram",
    "kind": "card",
-   "selector": ".map-page .map-space"
+   "selector": ".map-page .map-space",
+   "when": "open after tapping a star"
   },
   {
    "id": "map.knobs",
    "page": "map",
    "label": "Knobs as they really run",
    "kind": "card",
-   "selector": ".map-page .map-knobs"
+   "selector": ".map-page .map-knobs",
+   "when": "open after tapping a star"
   },
   {
    "id": "map.watched",
    "page": "map",
    "label": "Watched by",
    "kind": "list",
-   "selector": ".map-page .map-watch"
+   "selector": ".map-page .map-watch",
+   "when": "open after tapping a star"
   },
   {
    "id": "map.underneath",
    "page": "map",
    "label": "Code and jobs underneath",
    "kind": "card",
-   "selector": ".map-page .map-under"
+   "selector": ".map-page .map-under",
+   "when": "open after tapping a star"
   },
   {
    "id": "map.back",
    "page": "map",
    "label": "Back to all of Beacon",
    "kind": "control",
-   "selector": ".map-page .map-back"
+   "selector": ".map-page .map-back",
+   "when": "open after tapping a star"
   }
  ]
 }

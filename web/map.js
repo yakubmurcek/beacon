@@ -11,7 +11,7 @@ let data = null;
 let open = null;
 const phone = () => innerWidth <= 700;
 const STATE = {
-  ok: ['ok', 'Running'], bad: ['bad', 'Needs a look'], missing: ['warn', 'A job is gone'], unwatched: ['dim', 'No live check yet'],
+  ok: ['ok', 'Running'], bad: ['bad', 'Needs a look'], warn: ['warn', 'Runs, but work piles up'], missing: ['warn', 'A job is gone'], unwatched: ['dim', 'No live check yet'],
 };
 const pageOf = (part) => {
   const id = String(part).split('.')[0];
@@ -53,7 +53,7 @@ function render(id, animate) {
 
 function hero() {
   const fs = data.features;
-  const bad = fs.filter((f) => f.state === 'bad' || f.state === 'missing').length;
+  const bad = fs.filter((f) => ['bad', 'warn', 'missing'].includes(f.state)).length;
   const blind = fs.filter((f) => f.state === 'unwatched').length;
   const tile = (n, label, tone) => h('div', { class: `map-stat ${tone}` }, h('b', {}, num(n)), h('span', {}, label));
   return h('header', { class: 'map-hero' },
@@ -190,6 +190,7 @@ function watched(f) {
       `${bad ? `${bad} failing` : 'all fine'} · ran ${last ? ago(last) : 'never'} · on ${[...new Set(js.map((j) => j.machine))].join(', ')}`, bad ? 'bad' : ''));
   }
   for (const n of f.jobs_missing || []) rows.push(card('👻', n, 'no machine reports this job any more', 'warn'));
+  if (f.stuck?.stuck_all) rows.push(card('⚠️', 'Work still piles up', `${f.stuck.stuck_all} tasks untouched ${f.stuck.stuck_hours} h+ although the sweep runs`, 'warn'));
   if (f.live?.tasks.stuck) rows.push(card('⚠️', 'Nothing alarms on stuck tasks', `${f.live.tasks.stuck} agent tasks untouched ${f.live.tasks.stuck_hours} h+, ${f.live.tasks.stuck_all} across all work`, 'warn'));
   if (!rows.length) rows.push(card('🫥', 'Nothing watches it yet', 'it runs inside the hub when a page asks; no job reports on it', 'warn'));
   return h('section', { class: 'map-sec' }, h('h3', {}, '🛡️ Watched by'), h('div', { class: 'map-watch' }, ...rows));

@@ -114,7 +114,8 @@ class Machines:
     def view(self):
         return {'machines': [{'machine': 'home', 'online': True, 'jobs': [
             {'name': 'task-agent', 'status': 'ok', 'last_run': 1}, {'name': 'task-agent-2', 'status': 'failed', 'last_run': 2},
-            {'name': 'answer-dispatcher', 'status': 'ok', 'last_run': 3}]}]}
+            {'name': 'answer-dispatcher', 'status': 'ok', 'last_run': 3},
+            {'name': 'tasks-sweep', 'status': 'ok', 'last_run': 4}]}]}
 
 
 class View(unittest.TestCase):
@@ -132,6 +133,7 @@ class View(unittest.TestCase):
         self.assertEqual(live['workers']['bad'], 1)
         self.assertEqual(by['agent-tasks']['state'], 'bad')
         self.assertEqual(by['answers-resume']['state'], 'ok')
+        self.assertEqual(by['task-sweep']['state'], 'warn', 'the sweep job runs, yet work sits stuck: not green')
         self.assertEqual(by['endings']['state'], 'missing', 'a job no machine reports reads as gone, not fine')
         self.assertEqual(by['search']['state'], 'unwatched')
         self.assertFalse(by['money']['used']['measured'], 'no parts: "not measured", never "unused"')

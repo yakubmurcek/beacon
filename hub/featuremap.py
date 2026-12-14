@@ -198,7 +198,12 @@ class FeatureMap:
                 live = self.task_agent(jobs, now)
                 item['live'] = live
                 if live['tasks']['stuck']:
-                    item['state'] = 'bad' if state != 'bad' else state
+                    item['state'] = 'bad'
+            elif f['id'] == 'task-sweep':
+                # outcome over mechanism: the sweep job running is not tasks closing; stuck work says how it goes
+                item['stuck'] = self.tasks_now(now)
+                if item['stuck']['stuck_all'] and state == 'ok':
+                    item['state'] = 'warn'
             out.append(item)
         return {'read_at': now, 'areas': doc['areas'], 'features': out,
                 'mapped': sum(bool(f.get('flow')) for f in doc['features']), 'total': len(doc['features'])}
@@ -206,10 +211,11 @@ class FeatureMap:
     def labs(self) -> Obj:
         """Labs source `beacon_map`: every feature, its state and when he last had it on screen."""
         v = self.view()
-        icon = {'ok': '🟢', 'bad': '🔴', 'missing': '🟠', 'unwatched': '⚪'}
-        tone = {'ok': 'good', 'bad': 'bad', 'missing': 'warn', 'unwatched': 'warn'}
+        icon = {'ok': '🟢', 'bad': '🔴', 'warn': '🟠', 'missing': '🟠', 'unwatched': '⚪'}
+        tone = {'ok': 'good', 'bad': 'bad', 'warn': 'warn', 'missing': 'warn', 'unwatched': 'warn'}
         items = [{'icon': icon[f['state']], 'title': f['title'],
-                  'sub': {'ok': 'its jobs run', 'bad': 'something is failing or stuck', 'missing': 'a job of it is gone',
+                  'sub': {'ok': 'its jobs run', 'bad': 'something is failing or stuck', 'warn': 'its job runs, but work piles up',
+                          'missing': 'a job of it is gone',
                           'unwatched': 'no live check yet'}[f['state']]
                          + (' · last on your screen ' + time.strftime('%d %b', time.localtime(f['used']['last_seen']))
                             if f['used']['last_seen'] else ' · not used yet' if f['used']['measured'] else ' · use not measured'),

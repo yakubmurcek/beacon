@@ -116,7 +116,7 @@
    "parts": ["machines.job-limits"], "code": ["hub/limits.py"], "jobs": []},
   {"id": "backups", "area": "machines", "title": "Everything is backed up",
    "what": "One row per kind of data: where the copies live and how fresh the last good one is.",
-   "parts": ["machines.backup-verdict", "machines.backups"], "code": ["hub/backups.py"], "jobs": []},
+   "parts": ["machines.backup-verdict", "machines.backups"], "code": ["hub/backups.py", "hub/storage.py"], "jobs": []},
   {"id": "freshness", "area": "machines", "title": "No outdated copies",
    "what": "Every checkout, file and tool version on every machine, compared with its source.",
    "parts": ["machines.machine"], "code": ["hub/freshness.py"], "jobs": []},

@@ -48,4 +48,5 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 | Jobs that run a model by themselves, their model and cost | `hub/aijobs.py`, README "AI jobs" |
 | Phone pings and the inbox: what buzzes, caps, digest, Web Push | `hub/notify.py`, `hub/webpush.py`, README "Inbox and phone pings" |
 | Live agents Beacon starts: answers pushed into the chat that asked (channel, dialog hook, reopen) | `client/beacon-agent`, README "Live agents" |
+| Beacon map: every thing Beacon does as a star, its live state, flow, knobs and code (`/map`, a Labs experiment); a new hub/ or client/ file must join a feature there or `tests/test_featuremap.py` fails | `web/features.json`, `hub/featuremap.py`, README "Beacon map" |
 | Bad decision cards: the lint every ask passes, his 👎 flags, the one log | `hub/questions.py` (`lint`, `flag`, `bad`), README "Bad questions" |
