@@ -400,14 +400,18 @@ def repo_lines(rp: dict[str, Any]) -> list[dict[str, Any]]:
         return {'icon': '🧑\u200d💻', 'name': str(name), 'size': '', 'count': count, 'check': check, 'tone': tone}
     ahead = [line(u.get('repo'), f"{int(u.get('commits') or 0):,} commits", 'only on the Mac', 'warn')
              for u in cast(list[dict[str, Any]], rp.get('unpushed') or [])]
-    dirty = [line(u.get('repo'), f"{int(u.get('files') or 0):,} files", 'not committed · on atlas', 'live')
-             for u in cast(list[dict[str, Any]], rp.get('uncommitted') or [])]
+    dirty = [line(u.get('repo'), f"{int(u.get('files') or 0):,} file{'s' * (int(u.get('files') or 0) != 1)}",
+                  'on atlas', 'live') for u in cast(list[dict[str, Any]], rp.get('uncommitted') or [])]
     unknown = [line(n, '', 'GitHub not reachable: not checked', 'warn') for n in cast(list[Any], rp.get('unknown') or [])]
     bundled = [line(u.get('repo'), ', '.join(map(str, u.get('branches') or [])), '✓ on atlas as a bundle', 'good')
                for u in cast(list[dict[str, Any]], rp.get('bundled') or [])]
     loose = [line(n, '', 'no GitHub · on atlas', 'live') for n in cast(list[Any], rp.get('no_remote') or [])]
-    plain = [dict(line(n, '', 'no git · on atlas', 'live'), icon='📁') for n in cast(list[Any], rp.get('plain_folders') or [])]
-    return ahead + unknown + dirty + bundled + loose + plain
+    plain = [dict(line(n, '', 'on atlas', 'live'), icon='📁') for n in cast(list[Any], rp.get('plain_folders') or [])]
+    def group(items: list[dict[str, Any]], what: tuple[str, str], icon: str) -> dict[str, Any]:
+        n = len(items)
+        return dict(line(f'{n} {what[0]}{"s" * (n != 1)} {what[1]}', '', '✓ on atlas', 'live'), icon=icon, parts=items)
+    groups = [group(dirty, ('repo', 'with files not committed'), '📝'), group(plain, ('folder', 'without git'), '📁')]
+    return ahead + unknown + bundled + loose + [g for g in groups if g['parts']]
 
 
 def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:

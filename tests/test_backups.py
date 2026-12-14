@@ -171,9 +171,10 @@ class BackupsTest(unittest.TestCase):
         self.assertEqual((work['title'], work['tone']), ('Mac work not on GitHub', 'warn'))
         self.assertEqual(work['sub'], '1 repo with commits only on the Mac (of 40 repos)')
         self.assertEqual([(f['name'], f['count'], f['check'], f['tone']) for f in work['folders']],
-                         [('site', '2 commits', 'only on the Mac', 'warn'),
-                          ('shop', '3 files', 'not committed · on atlas', 'live'),
-                          ('scratch', '', 'no GitHub · on atlas', 'live'), ('pdfs', '', 'no git · on atlas', 'live')])
+                         [('site', '2 commits', 'only on the Mac', 'warn'), ('scratch', '', 'no GitHub · on atlas', 'live'),
+                          ('1 repo with files not committed', '', '✓ on atlas', 'live'),
+                          ('1 folder without git', '', '✓ on atlas', 'live')])
+        self.assertEqual([(f['name'], f['count']) for f in work['folders'][2]['parts']], [('shop', '3 files')])
         self.assertEqual((work['proof'], work['checked']), ('Each repo, Mac against GitHub', ''))
         self.report['repos'].update(unpushed=[], bundled=[{'repo': 'app', 'branches': ['dev', 'wip']}])
         work = self.read()[0][5]
