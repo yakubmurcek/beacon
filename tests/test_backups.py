@@ -70,7 +70,7 @@ class BackupsTest(unittest.TestCase):
         mac = items[0]  # fresh, but its one copy sits at home with the Mac: not safe yet
         self.assertEqual(mac['chips'], ['5.0 GB', 'copied 1 h ago'])
         self.assertEqual(mac['places'], [{'label': 'box', 'kind': 'home'}])
-        self.assertEqual((mac['copies'], mac['note']), ('only at home', 'only at home, no cloud copy yet'))
+        self.assertEqual((mac['copies'], mac['note']), ('only at home', 'no copy outside the house yet'))
         code = items[1]
         self.assertEqual([p['label'] for p in code['places']], ['GitHub', 'box', 'cloud'])
         self.assertEqual(code['copies'], '3 places, 2 in the cloud')

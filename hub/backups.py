@@ -292,8 +292,8 @@ def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     for r in out:  # a fresh copy in one place, or only at home, is still not safe
         words, tone = copies(r['where'])
         r['copies'] = words
-        if tone != 'good' and not r['why']:
-            r['why'] = words + (', no cloud copy yet' if words == 'only at home' else '')
+        if tone == 'warn' and not r['why']:  # the badge already says how many: the note says what is missing
+            r['why'] = 'no copy outside the house yet' if words == 'only at home' else 'no second copy yet'
         r['tone'] = worst(r['tone'], tone)
     return out
 
