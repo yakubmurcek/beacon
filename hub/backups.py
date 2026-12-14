@@ -149,13 +149,18 @@ def folder_line(f: dict[str, Any], name: str, icon: str) -> dict[str, Any]:
             'bytes': f.get('bytes')}
 
 
+def biggest(x: dict[str, Any]) -> int:
+    """Sort key, biggest first; a folder counted but not sized (Projects, its own copy) goes first."""
+    b = x.get('bytes')
+    return -(int(b) if b is not None else 1 << 50)
+
+
 def folder_lines(folders: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Every folder in the copy, biggest first, as a line with its own count and check; hidden folders as one summed
     line whose parts come along (drawn folded). Folders with no files are left out of both."""
     lines: list[dict[str, Any]] = []
     dots: list[dict[str, Any]] = []
-    # Projects is counted but not sized (its own copy): it goes first, as the biggest
-    for f in sorted(folders, key=lambda f: -(f.get('bytes') if f.get('bytes') is not None else 1 << 50)):
+    for f in sorted(folders, key=biggest):
         name = str(f.get('name') or '')
         if not f.get('bytes') and not f.get('files'):
             continue
@@ -170,7 +175,7 @@ def folder_lines(folders: list[dict[str, Any]]) -> list[dict[str, Any]]:
         line = folder_line(total, DOTS, '⚙️')
         line['parts'] = [folder_line(d, f'{plain(str(d["name"]))} ({d["name"]})', '•') for d in dots]
         lines.append(line)
-    return sorted(lines, key=lambda x: -(x['bytes'] if x['bytes'] is not None else 1 << 50))
+    return sorted(lines, key=biggest)
 
 
 def day(at: float) -> str:
