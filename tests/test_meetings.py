@@ -1,6 +1,7 @@
 """The Meetings page's data (hub/meetings.py) on a tiny calls folder and corpus: who and what each recording is,
 its suggested tasks, the tasks that name it, the sessions that talked it through (not a listing, not a job, not a
 passing mention hours later), his Done mark, and "Make task" linking back."""
+import importlib
 import json
 import os
 import pathlib
@@ -12,9 +13,9 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-import meetings  # noqa: E402
-from store import Store  # noqa: E402
-from tasks import Tasks  # noqa: E402
+meetings = importlib.import_module('meetings')
+Store = importlib.import_module('store').Store
+Tasks = importlib.import_module('tasks').Tasks
 
 TALK = 'roadmap-review-with-sam_2026-12-13_14-03-05'
 NOTE = 'wispr_2026-12-12_09-00-00'
