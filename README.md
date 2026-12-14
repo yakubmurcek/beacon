@@ -491,6 +491,20 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
   `awaiting-merge` and a note. The next read closes it once GitHub shows the PR merged, or puts it back on his list
   (todo) when it was closed unmerged. GitHub never read: nothing is held.
 
+## Project registry: where a request goes (`hub/registry.py`, orchestrator phase 0)
+
+The front desk (the orchestrator, ai-brain spec `orchestrator-2026-12-14`) routes what he asks to a project and the
+machine its work runs on. It reads one generated file, never a hand-written list: `python3 hub/registry.py` builds it
+from the folders under each machine's projects folder (settings `registry.hosts`, over ssh; clones that share a git
+remote fold into one project; a machine that does not answer is named under `sources`), the session corpus (which
+machine each project's sessions ran on, the words of their first messages) and Beacon's tasks (projects, titles, open
+counts), plus `project_names` and `projects` from the settings. Machine: a kind rule first (`registry.machine_rules`:
+Unreal and Godot projects on the games PC, iOS on the laptop), else the default machine when the repo is cloned there,
+else where most of its sessions ran. Words are the ones that set a project apart (tf-idf, Czech folded to plain
+letters); `registry.extra` adds aliases or words, or pins a machine. `--until DAY` builds it from older data only (a
+registry that has not seen a test set); `--prompt` prints the one line per active project a routing model reads. The
+output holds project names, so it lives outside the repo (`registry.path`). Tests: `tests/test_registry.py`.
+
 ## Week: http://beacon/week
 
 One page for the week on every machine and project: what got done, what is still open and what waits on the owner.

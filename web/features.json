@@ -13,7 +13,7 @@
   {"id": "agent-tasks", "area": "work", "title": "Tasks get worked by agents",
    "what": "A task you or a session files is routed, picked up by a worker, and ends as a PR or a question to you.",
    "parts": ["tasks.hand-to-agent", "tasks.agents-on-it", "tasks.agent-sessions", "tasks.notes-runs"],
-   "code": ["client/task-agent", "client/agentrun.py", "client/tasks-jail", "hub/progress.py"],
+   "code": ["client/task-agent", "client/agentrun.py", "client/tasks-jail", "hub/progress.py", "hub/registry.py"],
    "jobs": ["task-agent", "task-agent-moves"],
    "flow": {
     "nodes": [

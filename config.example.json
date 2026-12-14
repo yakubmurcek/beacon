@@ -220,6 +220,20 @@
       "opencode": 3
     }
   },
+  "registry": {
+    "_about": "Project registry for the front desk (hub/registry.py, README \"Project registry\"): where each machine keeps its projects (ssh target, shell, folder; no ssh = this box), the kind rules (a project with Unreal, Godot or iOS files runs on that machine), the machine everything else runs on, other host names the session corpus uses for the same machine, extra aliases or words per project (or a pinned machine), folders that are no project.",
+    "path": "~/.local/share/beacon/registry.json",
+    "default_machine": "devbox",
+    "hosts": {
+      "devbox": {"projects": "~/projects"},
+      "gamer": {"ssh": "gamer", "shell": "powershell", "projects": "~/Projects"},
+      "laptop": {"ssh": "laptop", "projects": "~/Projects"}
+    },
+    "machine_rules": [{"kind": "unreal", "machine": "gamer"}, {"kind": "godot", "machine": "gamer"}, {"kind": "ios", "machine": "laptop"}],
+    "host_aliases": {"laptop.local": "laptop"},
+    "skip": [],
+    "extra": {}
+  },
   "week": {
     "_about": "The Week page (hub/week.py, http://beacon/week): what got done, what is open and what waits on the owner, from the agents' own session transcripts. corpus_db: the ai-corpus SQLite on the hub's box, read-only (empty = corpus.db in paths.corpus; CORPUS_DB overrides). automation_markers: a session whose first typed message starts with one of these is an agent run, not one he drove (one he drove also has 2+ messages in the week).",
     "corpus_db": "",
