@@ -85,7 +85,9 @@ function render() {
 
 async function load() {
   try {
-    data = await api('/api/loose');
+    const got = await api('/api/loose');
+    if (!got.read_at && data && data.read_at) return;  // the hub just started and has not read GitHub yet: keep the last numbers
+    data = got;
     snap.set('loose1', data);
     render();
   } catch { /* keep the last numbers */ }
