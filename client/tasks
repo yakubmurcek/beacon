@@ -776,7 +776,7 @@ def _risky_mcp(name, ti):
 
 def _mcp_reaches_nobody(name):
     if 'claude-in-chrome' in name or 'claude_browser' in name:
-        return True  # clicks carry no meaning here; see the gap in the README
+        return True  # clicks carry no meaning here; see the gap in the reference
     return name.split('__')[1] in INTERNAL_MCP or 'draft' in name  # his own agent sessions, notes and drafts
 
 

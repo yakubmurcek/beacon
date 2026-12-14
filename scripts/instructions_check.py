@@ -2,7 +2,7 @@
 # pyright: strict
 """Instructions that name a repo file that is gone: the drift check for what agents read.
 
-Agents act on CLAUDE.md, the agent and skill files under .claude/ and the README; the deployment adds its owner's
+Agents act on CLAUDE.md, the files under .claude/, the README and docs/reference.md; the deployment adds its owner's
 notes and the sessions' memory notes, kept outside the repo. A file renamed or deleted in the code while a line
 still names it sends every later session the wrong way (2026-12-14: the owner notes still named web/brand.css and
 a header script removed weeks before). This reads every `backticked` word that starts with one of the repo's own
@@ -21,7 +21,7 @@ import sys
 from collections.abc import Iterator
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OWN = ['CLAUDE.md', 'README.md', '.claude']
+OWN = ['CLAUDE.md', 'README.md', 'docs/reference.md', '.claude']
 TICKED = re.compile(r'`([^`\n]+)`')
 # a placeholder or a pattern, not a file: `<name>`, `*.md`, `{a,b}`, `$VAR`, `...`
 VAGUE = re.compile(r'[<>*{}$…]|\.\.\.')

@@ -1,7 +1,7 @@
 # pyright: strict
 """The project registry: every project the front desk can route a request to, generated from what exists.
 
-One source of truth, never a hand-written list (orchestrator phase 0, README "Project registry"). Per project:
+One source of truth, never a hand-written list (orchestrator phase 0, docs/reference.md "Project registry"). Per project:
 the repo (folder name and git remote), the machine its work runs on, aliases and words in English and Czech, its
 open tasks and when it was last worked on. Built from:
 

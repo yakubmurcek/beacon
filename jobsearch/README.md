@@ -1,14 +1,65 @@
 # Job search
 
-A job hunt run by agents, end to end, inside Beacon. Every night a scout reads the job boards and has Claude rate each
-new opening against one person's profile. The best openings go to their phone. Every morning a checker opens every
-tracked ad and marks the closed ones. Beacon's Outreach page shows the whole search as one card per company: open
-roles, fit, how much AI each ad asks for, whether the ad is still open, the drafted mail and the next step as a
-button. One tap on a button hands that step to an agent, which drafts the mail. Sending always stays a person's step.
+Let agents run your job hunt. You only read, decide and hit send.
 
-![The job search on Beacon's Outreach page, drawn from the example](../docs/shots/2026-12-14-job-search-example.jpg)
+- 🌙 **Every night** a scout reads the job boards (StartupJobs, jobs.cz, LinkedIn, Webtrh and company career pages)
+  and has Claude rate every new opening 1 to 5 against your profile. The 4s and 5s go to your phone.
+- ☀️ **Every morning** a checker opens every ad you track and marks the ones that closed.
+- 🗂️ **One card per company** in Beacon: the role, how well it fits, how much AI the ad wants, whether the ad is still
+  up, the drafted mail and the next step as a button.
+- ✋ **Agents never send anything.** They draft, you send.
 
-## The pieces
+<p align="center">
+  <img src="../docs/shots/2026-12-14-job-search-example.jpg" width="820" alt="The job search in Beacon: one card per company, filters on top">
+</p>
+
+## Try it in one minute
+
+```sh
+git clone https://github.com/yakubmurcek/beacon && cd beacon
+JOB_SEARCH_DATA=examples/job-search TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py
+```
+
+Open http://127.0.0.1:4829/outreach. The companies and people there are made up.
+
+## Run your own search
+
+You need Python 3.11+ and [Claude Code](https://claude.com/claude-code), signed in. The scout rates openings with
+`claude -p`, so the ratings count against your Claude plan.
+
+1. **Copy the example somewhere private.** Your CV and applications go in there, never in this repo. A private git
+   repo works best: the jobs commit their own files, so every machine sees the same state.
+   ```sh
+   cp -r examples/job-search ~/job-search
+   ```
+2. **Write your profile.** Open `~/job-search/profile.toml` and replace Sam with you: who you are, what you want, the
+   search words, the boards and how to rate. The comments in the file say what each part does.
+3. **Test the scout without sending anything.** `--seed` marks today's openings as seen. `--dry` rates the new ones
+   and prints the message.
+   ```sh
+   export JOB_SEARCH_DATA=~/job-search SCOUT_DIR=~/.job-scout
+   python3 jobsearch/scout.py --seed
+   JOB_SCOUT_LINKEDIN=0 python3 jobsearch/scout.py --dry
+   ```
+4. **Set up phone messages.** The scout sends picks with a `notify` command. Put any script by that name on your
+   PATH, for example one that posts to [ntfy.sh](https://ntfy.sh):
+   ```sh
+   #!/bin/sh
+   # ~/bin/notify  --from "<who>" "<message>"
+   shift 2; curl -s -d "$*" ntfy.sh/<your-secret-topic>
+   ```
+5. **Run it every day.** For example with cron (`crontab -e`). LinkedIn is asked slowly, so the night run takes hours:
+   ```
+   0 1 * * * cd ~/beacon && JOB_SEARCH_DATA=~/job-search SCOUT_DIR=~/.job-scout python3 jobsearch/scout.py
+   0 7 * * * cd ~/beacon && JOB_SEARCH_DATA=~/job-search python3 jobsearch/adcheck.py
+   ```
+6. **Open your cards.** Start Beacon with `JOB_SEARCH_DATA=~/job-search` (as in "Try it") and go to `/outreach`.
+   To draft a mail, open Claude Code in `~/job-search` and ask, for example "draft the mail for Northwind Labs". Its
+   `CLAUDE.md` makes every agent draft into `drafts/`, log it in `applications.md` and never send.
+
+## How it works
+
+### The pieces
 
 | What | When | File |
 |---|---|---|
@@ -18,7 +69,7 @@ button. One tap on a button hands that step to an agent, which drafts the mail. 
 | **Buttons**: a tap files the card's brief as a task; the task agent writes the draft into `drafts/` | on tap | `cards.py` `Brief`, `client/task-agent` |
 | **Where the data lives** | | `data.py` |
 
-## Code here, the person in a data folder
+### Code here, the person in a data folder
 
 The code is generic. Everything about the person lives in one data folder outside this repo: a private git repo
 in practice, so every machine sees the same files. Point at it with `JOB_SEARCH_DATA` or settings
@@ -40,7 +91,7 @@ push their own output files.
 | `ai-levels.json` | `{levels: {url: {level, quote}}}`: how much AI the ad asks for, in its own words | an agent, as it reads a new ad |
 | `companies.json` | `{sites: {name: url}}`: firms' websites, for logos | agents |
 
-## The scout's night
+### The scout's night
 
 1. Fetch: StartupJobs (the main source, so the run stops without it), Ashby, Greenhouse, Lever and BambooHR boards of
    named companies, jobs.cz, Webtrh and LinkedIn's public guest pages (`[search]` in `profile.toml`). LinkedIn
@@ -66,8 +117,8 @@ prints the message, but sends and writes nothing. `JOB_SCOUT_LINKEDIN=0` keeps a
 night's LinkedIn allowance. Beacon's Jobs tab shows the scout's nightly caps, read live from `scout.py`
 (`hub/limits.py`).
 
-## The page
+### The page
 
 `JOB_SEARCH_DATA=examples/job-search OUTREACH_BRAIN=/nonexistent TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py`, then open
-`http://127.0.0.1:4829/outreach#leads?p=job-search`. Every card field is listed in the main README,
-"Outreach and the job search". The tests are in `tests/test_jobsearch.py`, on the example.
+`http://127.0.0.1:4829/outreach#leads?p=job-search`. Every card field is listed in the reference,
+[docs/reference.md "Outreach and the job search"](../docs/reference.md#outreach-and-the-job-search-httpbeaconoutreach). The tests are in `tests/test_jobsearch.py`, on the example.

@@ -2,7 +2,7 @@
 
 A one-person hub for a studio run by AI agents: tasks, decisions, usage, machines and results in one web app
 (Python standard library server in `hub/`, plain JS pages in `web/`, collectors in `collector/`, agent CLIs in `client/`).
-README.md has the architecture, the APIs and how to run it.
+`docs/reference.md` has the architecture, the APIs and how to run it; `README.md` is the short front page.
 
 Before any work here, read `~/.config/beacon/notes.md` when it exists: the deployment owner's own notes (who uses
 the hub, how it must look and read, past decisions). They win over defaults; they are kept outside the repo.
@@ -27,7 +27,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,
   no second skin or `:not(#x)` override (`tests/test_design.py` fails on both).
-- English only: add no Czech UI lines (README "Czech").
+- English only: add no Czech UI lines (docs/reference.md "Czech").
 - Pages are ES modules: a page's HTML lists only its entry module, which imports the shared ones (`web/shared.js` …);
   `tsc -p web` (JSDoc types, `web/tsconfig.json`) checks every import and type.
 - Anything that runs on its own (loop, timer, agent) must show on `/machines` and alarm when broken; one that calls
@@ -40,13 +40,13 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 
 | What | Where |
 |---|---|
-| Architecture, APIs, collectors | `README.md` |
-| The Week page: done, open and waiting on him from the session transcripts (ai-corpus) and tasks | `hub/week.py`, README "Week" |
-| Every session ending as a card in the Decisions feed (hook, tap back into the session, nightly backstop) | `hub/endings.py`, README "Endings" |
+| Architecture, APIs, collectors | `docs/reference.md` (`README.md` is the front page) |
+| The Week page: done, open and waiting on him from the session transcripts (ai-corpus) and tasks | `hub/week.py`, docs/reference.md "Week" |
+| Every session ending as a card in the Decisions feed (hook, tap back into the session, nightly backstop) | `hub/endings.py`, docs/reference.md "Endings" |
 | Deployment settings and what reads them | `hub/settings.py`, `config.example.json` |
-| Outdated copies on any machine (checkouts, files, tool versions, dead hooks) | `hub/freshness.py`, README "Outdated copies" |
-| Jobs that run a model by themselves, their model and cost | `hub/aijobs.py`, README "AI jobs" |
-| Phone pings and the inbox: what buzzes, caps, digest, Web Push | `hub/notify.py`, `hub/webpush.py`, README "Inbox and phone pings" |
-| Live agents Beacon starts: answers pushed into the chat that asked (channel, dialog hook, reopen) | `client/beacon-agent`, README "Live agents" |
-| Beacon map: every thing Beacon does as a star, its live state, flow, knobs and code (`/map`, a Labs experiment); a new hub/ or client/ file must join a feature there or `tests/test_featuremap.py` fails | `web/features.json`, `hub/featuremap.py`, README "Beacon map" |
-| Bad decision cards: the lint every ask passes, his 👎 flags, the one log | `hub/questions.py` (`lint`, `flag`, `bad`), README "Bad questions" |
+| Outdated copies on any machine (checkouts, files, tool versions, dead hooks) | `hub/freshness.py`, docs/reference.md "Outdated copies" |
+| Jobs that run a model by themselves, their model and cost | `hub/aijobs.py`, docs/reference.md "AI jobs" |
+| Phone pings and the inbox: what buzzes, caps, digest, Web Push | `hub/notify.py`, `hub/webpush.py`, docs/reference.md "Inbox and phone pings" |
+| Live agents Beacon starts: answers pushed into the chat that asked (channel, dialog hook, reopen) | `client/beacon-agent`, docs/reference.md "Live agents" |
+| Beacon map: every thing Beacon does as a star, its live state, flow, knobs and code (`/map`, a Labs experiment); a new hub/ or client/ file must join a feature there or `tests/test_featuremap.py` fails | `web/features.json`, `hub/featuremap.py`, docs/reference.md "Beacon map" |
+| Bad decision cards: the lint every ask passes, his 👎 flags, the one log | `hub/questions.py` (`lint`, `flag`, `bad`), docs/reference.md "Bad questions" |
