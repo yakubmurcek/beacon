@@ -22,8 +22,8 @@ button. One tap on a button hands that step to an agent, which drafts the mail. 
 
 The code is generic. Everything about the person lives in one data folder outside this repo: a private git repo
 in practice, so every machine sees the same files. Point at it with `JOB_SEARCH_DATA` or settings
-`job_search.data`. `config.example.json` points at `examples/job-search`, a real search with the names changed
-(the employer, the firms and the contacts are made up, and the pay asks are left out). The jobs write only into the
+`job_search.data`; with neither set, the page shows no job search. `examples/job-search` is a worked example to copy
+(the employer, the firms and the contacts are made up, and there are no pay asks). The jobs write only into the
 data folder and never into this repo (`data.inside_repo`, tested). When the folder is a git checkout, they commit and
 push their own output files.
 

@@ -12,7 +12,8 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
-os.environ.pop('JOB_SEARCH_DATA', None)
+# The example drives the scout's module-level profile.
+os.environ['JOB_SEARCH_DATA'] = os.path.join(ROOT, 'examples', 'job-search')
 sys.path.insert(0, os.path.join(ROOT, 'jobsearch'))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 sys.path.insert(0, ROOT)
@@ -217,7 +218,18 @@ class RatingLog(unittest.TestCase):
 class DataFolder(unittest.TestCase):
     """The code is generic; the person is the data folder's profile.toml."""
 
-    def test_the_example_is_the_default_and_its_profile_drives_the_scout(self):
+    def test_no_folder_set_means_no_job_search(self):
+        with mock.patch.dict(os.environ, {'JOB_SEARCH_DATA': ''}):
+            self.assertEqual(data.folder(), '')  # config.example.json sets none: the page shows no example cards
+
+    def test_a_profile_typo_gives_an_empty_profile_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, 'profile.toml'), 'w') as f:
+                f.write('[person\nname = ')
+            with mock.patch('sys.stderr'):
+                self.assertEqual(data.profile(tmp), {})
+
+    def test_the_example_profile_drives_the_scout(self):
         self.assertEqual(os.path.realpath(data.folder()), os.path.realpath(EXAMPLE))
         self.assertIn('react native', scout.STARTUPJOBS_QUERIES)
         self.assertTrue(scout.nondev_skip('Senior controller'))
@@ -227,7 +239,7 @@ class DataFolder(unittest.TestCase):
 
     def test_jobs_never_write_into_the_code_repo(self):
         self.assertTrue(data.inside_repo(os.path.join(ROOT, 'jobsearch', 'x.json')))
-        self.assertFalse(data.inside_repo(os.path.join(EXAMPLE, 'ads-live.json')))  # the example may be written in a test copy
+        self.assertTrue(data.inside_repo(os.path.join(EXAMPLE, 'ads-live.json')))  # the example is copied, never written
         self.assertIn('inside the code repo', data.commit(['x'], 'm', base=os.path.join(ROOT, 'hub')))
         with mock.patch.dict(os.environ, {'JOB_SEARCH_DATA': os.path.join(ROOT, 'hub')}), self.assertRaises(SystemExit):
             scout.write_found([{'score': 5, 'company': 'A', 'title': 'B', 'place': '', 'pay': '', 'why': '', 'url': ''}])
@@ -286,7 +298,7 @@ class Cards(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.view = Outreach(os.path.join(self.tmp.name, 'brain'), self.tmp.name, job_search=EXAMPLE).view()
+        self.view = Outreach(os.path.join(self.tmp.name, 'brain'), self.tmp.name).use_job_search(EXAMPLE).view()
         self.cards = {x['name']: x for x in self.view['leads']}
 
     def test_one_card_per_firm_from_every_file(self):

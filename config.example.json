@@ -250,7 +250,7 @@
     "_about": "Machines page uptime line (hub/uptime.py): per machine, a command that prints its uptime and outages as JSON ({uptime: {7d, 30d}, uptime_unplanned: {7d, 30d}, outages: [{start, end, minutes, kind, note}], down_now}). Empty = no uptime line."
   },
   "job_search": {
-    "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. The example is a made-up search; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",
-    "data": "examples/job-search"
+    "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. Empty = no job search on the page. examples/job-search is a worked example to copy; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",
+    "data": ""
   }
 }

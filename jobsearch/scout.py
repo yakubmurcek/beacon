@@ -581,14 +581,16 @@ def alive(url):
 def prompt_for(path):
     """The rating prompt: the person (profile [person] about) and their rules (rating_rules), then the format."""
     person = PROFILE.get('person') or {}
+    rules = person.get('rating_rules', '').strip()
+    scale = 'Rate EVERY opening 1-5 for them: 5 = apply today, 4 = good, worth a look, 3 = maybe, 2 = weak, 1 = no.\n'
+    scale = '' if '5 =' in rules else scale  # the person's rules may bring their own scale
     return f"""You screen job openings for one person. Read {path} (a JSON list of openings).
 
 Who they are and what they want:
 {person.get('about', '').strip()}
 
-{person.get('rating_rules', '').strip()}
-Rate EVERY opening 1-5 for them: 5 = apply today, 4 = good, worth a look, 3 = maybe, 2 = weak, 1 = no.
-For each opening with score 4 or 5 write `why`: ONE short line in {person.get('why_language', 'English')} (max 110
+{rules}
+{scale}For each opening with score 4 or 5 write `why`: ONE short line in {person.get('why_language', 'English')} (max 110
 characters), plain spoken words, the concrete reason (remote? pay? what the work is), no hype. Also `pay` = the pay if
 the text says it, else "".
 Read the WHOLE file (page through it with offset if it is long) and return a rating for every id.

@@ -36,7 +36,8 @@ import settings
 from apps import NET_ERRORS
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root: jobsearch/
-from jobsearch import cards as jobcards  # noqa: E402
+jobcards = importlib.import_module('jobsearch.cards')
+jobdata = importlib.import_module('jobsearch.data')
 
 log = logging.getLogger('beacon.outreach')
 
@@ -88,7 +89,7 @@ def _lead(**kw):
 
 
 class Outreach:
-    def __init__(self, brain=None, projects=None, questions=None, machines=None, tasks=None, live=None, job_search=''):
+    def __init__(self, brain=None, projects=None, questions=None, machines=None, tasks=None, live=None):
         self.brain = os.path.realpath(os.path.expanduser(brain or os.environ.get('OUTREACH_BRAIN') or settings.p('brain')))
         self.projects = os.path.realpath(os.path.expanduser(projects or os.environ.get('OUTREACH_PROJECTS') or settings.p('projects')))
         self.lock = threading.Lock()
@@ -100,7 +101,14 @@ class Outreach:
         self.tasks = tasks  # the hub's Tasks: a lead's next move becomes a task for the task agent
         self.live = live  # () -> the live sessions view, to show the agent working a lead's task
         self.move_lock = threading.Lock()  # two taps (two tabs) never file the same move twice
-        self.job_search = job_search if job_search and os.path.isdir(job_search) else ''  # the job search's data folder
+        self.job_search = ''  # the job search's data folder (use_job_search)
+
+    def use_job_search(self, folder=None):
+        """Build the job-search group from this data folder (default: the deployment's, jobsearch/data.py)."""
+        folder = jobdata.folder() if folder is None else folder
+        self.job_search = folder if folder and os.path.isdir(folder) else ''
+        self.cache = (None, None)
+        return self
 
     # ------------------------------------------------------------ sources
 

@@ -56,7 +56,8 @@ def read(rel):
 
 
 def ads():
-    """Every ad url we track, with a posted date our own notes already know (a Czech firm list's titles may say 'zveřejněno D.M.YYYY')."""
+    """Every ad url we track, with a posted date our own notes already know (a Czech firm list's titles may say
+    'zveřejněno D.M.YYYY')."""
     out = {}
 
     def add(url, hint=''):
@@ -143,6 +144,8 @@ def check(url):
 
 
 def main():
+    if not data.folder() or not os.path.isdir(data.folder()):
+        sys.exit('ad-check: no data folder (JOB_SEARCH_DATA or settings job_search.data)')
     try:
         old = json.loads(read('ads-live.json') or '{}').get('ads', {})
     except ValueError:
@@ -184,8 +187,7 @@ def main():
             f.write('\n')
         why = data.commit(['ads-live.json'], f"ad-check: {summary['open']} open, {summary['closed']} closed {TODAY}")
         if why:
-            print(f'ad-check: {why}', file=sys.stderr)
-            return 1
+            print(f'ad-check: {why}', file=sys.stderr)  # the file is written; the next run pushes it
     if result and unread > len(result) / 2:
         print(f'ad-check: {unread} of {len(result)} ads could not be read', file=sys.stderr)
         return 1

@@ -228,7 +228,8 @@ def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
     hours = need(c.get('BUDGET'), 'hours a night') / 3600
     return [{'id': 'job-scout', 'icon': '💼', 'title': 'Job scout',
              'rule': f'At most {runs} model runs a night, {batch} openings each (the rest wait for the next night) · '
-                     f'reads at most {need(ads, "LinkedIn ads")} LinkedIn ads, one call every {need(gap, "LinkedIn gap") // 60} min · '
+                     f'reads at most {need(ads, "LinkedIn ads")} LinkedIn ads, '
+                     f'one call every {need(gap, "LinkedIn gap") // 60} min · '
                      f'stops after {hours:g} h',
              'state': 'info', 'now': '', 'source': 'jobsearch/scout.py'}]
 

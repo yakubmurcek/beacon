@@ -1,5 +1,5 @@
-# An example job search, run by Beacon's jobsearch/ (scout.py, adcheck.py, cards.py). It is a real person's search
-# with the names changed: the employer, the firms and the contacts are made up, and the pay asks are left out.
+# An example job search, run by Beacon's jobsearch/ (scout.py, adcheck.py, cards.py). Copy it to a private folder
+# and make it yours. The firms, the employer and the contacts are made up, and there are no pay asks.
 # A deployment keeps its own copy of this folder outside the repo (settings `job_search.data` or JOB_SEARCH_DATA).
 # Regexes are Python, case-insensitive.
 
@@ -33,8 +33,8 @@ lang = "en"                     # the phone message: "en" or "cs"
 
 [search]
 startupjobs = ["react", "react native", "typescript", "next.js", "frontend", "fullstack", "AI engineer", "python"]
-ashby = ["supabase", "apify"]   # company job boards (Ashby, Greenhouse, Lever, BambooHR slugs)
-greenhouse = ["make"]
+ashby = ["example-studio"]   # company job boards (Ashby, Greenhouse, Lever, BambooHR slugs)
+greenhouse = ["example-labs"]
 lever = []
 bamboo = []
 jobscz = ["react", "typescript", "react native", "frontend", "javascript", "fullstack", "node.js"]

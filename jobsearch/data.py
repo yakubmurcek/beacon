@@ -2,7 +2,7 @@
 
 The code in this folder is generic; everything about the person lives in a data folder outside this repo:
   JOB_SEARCH_DATA            the folder (an explicit path wins; the systemd units set it)
-  settings `job_search.data` else (config.example.json points at examples/job-search, a made-up search)
+  settings `job_search.data` else; empty means no job search (examples/job-search is a worked example to copy)
 Inside it, `profile.toml` (who they are, the search words, the rating rules, the drafting rules; see
 examples/job-search/profile.toml) and the files the jobs and the page share (see jobsearch/README.md).
 """
@@ -34,12 +34,14 @@ def profile(base=None):
             return tomllib.load(f)
     except OSError:
         return {}
+    except tomllib.TOMLDecodeError as e:  # a typo must not take the Outreach page down: no profile until fixed
+        print(f'job search: profile.toml does not parse: {e}', file=sys.stderr)
+        return {}
 
 
 def inside_repo(p):
-    """True when a path is inside this code repo (the examples aside): the jobs never write there."""
-    real = os.path.realpath(p)
-    return real.startswith(ROOT + os.sep) and not real.startswith(os.path.join(ROOT, 'examples') + os.sep)
+    """True when a path is inside this code repo, the example included: the jobs never write or commit there."""
+    return os.path.realpath(p).startswith(ROOT + os.sep)
 
 
 def commit(files, message, base=None):
