@@ -31,6 +31,7 @@ from featuremap import FeatureMap
 from playtests import Playtests
 from settings import CONFIG, OWNER_NAME
 from steamhits import SteamHits
+from storage import Storage
 from ux import Ux
 from xfeed import XFeed
 
@@ -104,6 +105,7 @@ class Labs:
         self.cardrules = None  # hub/cardrules.py, set by the server
         self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
         self.backups = Backups()  # its backups sources: the backup jobs' own stamps, read live
+        self.storage = Storage()  # its storage source: the hand-measured disk map (settings storage.file)
         self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
@@ -338,6 +340,10 @@ class Labs:
                     lambda s, d: s.backups.items()),
         'backups_verdict': ('one-line verdict on backups ("All backed up" or how many are not covered); bind a number card',
                             lambda s, d: s.backups.summary()),
+        'storage': ('where his data lives, disk by disk: each disk (USB disks, the boxes, the Mac) with its size, free '
+                    'space and the three biggest kinds on it (photos, RAW, backups, games…), measured by hand, not live; '
+                    'warn = nearly full or wearing out. Bind a list card with "limit":8',
+                    lambda s, d: s.storage.items()),
         'beacon_use': ('how he himself uses Beacon (the hub): every part of every page with how often it was on his '
                        'screen and how often he tapped it in the last 14 days, least used first (warn = on screen 20+ '
                        'times, never tapped). Bind a list card with "limit":12',

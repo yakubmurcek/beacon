@@ -60,6 +60,7 @@ from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
 from settings import browser as browser_settings
 from settings import path as settings_path
 from steamhits import SteamHits
+from storage import Storage
 from store import Store, parse_filter
 from studio import Studio
 from swr import SWR
@@ -197,6 +198,7 @@ class Handler(BaseHTTPRequestHandler):
     moves: Moves  # set in main(), like logins
     labs: Labs  # set in main(), like logins
     backups: Backups  # Handler.labs.backups, set in main()
+    storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
@@ -1251,6 +1253,7 @@ GET_ROUTES = {
     '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
     '/api/machines': ('machines', _view('machines', 'api')),
     '/api/backups': ('backups', _view('backups', 'view')),  # is everything backed up (the Backups tab on Machines)
+    '/api/storage': ('storage', _view('storage', 'view')),  # where his data lives, disk by disk (the Storage tab on Machines)
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
@@ -1506,6 +1509,7 @@ def main():
     Handler.labs.ux = Handler.ux  # its beacon_use source
     Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
     Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
+    Handler.storage = Handler.labs.storage
     Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}

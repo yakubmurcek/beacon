@@ -1181,6 +1181,15 @@ sizes, the photo library's count and newest item, the key check's journal. Nothi
 Green = a job proved a fresh copy within 36 h; amber = older, partial or unproven (a report not written yet, a key check
 with missing keys, a photo copy behind iCloud); red = a job reported a failure, or something has no copy at all.
 
+## Storage: where the data lives, disk by disk (http://beacon/machines#/storage, `/api/storage`; Labs `storage`)
+
+A hand-measured map, not a live read: every disk as a bar filled by kind (photos, RAW, backups, games, free), the plan
+for each kind with how many copies it gets, how much of a photo pile is already in the photo library, old backups, RAW
+per year, every memory card and what fills the Mac, plus the next steps (a step tied to a decision card shows that
+card's state live). `hub/storage.py` reads one JSON file, settings `storage.file` (relative to `paths.brain` unless
+absolute), again only when it changes; the file is the one copy of the numbers, its shape is in the module's docstring.
+`web/storage-view.js` draws it. No setting or no file = the tab says so. What is backed up right now is the Backups tab.
+
 ## Steam hits: new Steam games with no Roblox copy yet (Labs `steam_hits`, task 2071)
 
 The studio's Roblox research found that the copies that won were simple Steam hits copied within 0-3 days, so

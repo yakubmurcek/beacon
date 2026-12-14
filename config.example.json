@@ -246,6 +246,10 @@
     "setup_repos": [],
     "places": {"box": "the backup box", "offsite": "off-site"}
   },
+  "storage": {
+    "_about": "The Storage tab on Machines and Labs `storage` (hub/storage.py): `file` is the hand-measured disk map (JSON; its shape is in hub/storage.py), absolute or relative to `paths.brain`. Empty = the tab says no map is set up.",
+    "file": ""
+  },
   "uptime_commands": {
     "_about": "Machines page uptime line (hub/uptime.py): per machine, a command that prints its uptime and outages as JSON ({uptime: {7d, 30d}, uptime_unplanned: {7d, 30d}, outages: [{start, end, minutes, kind, note}], down_now}). Empty = no uptime line."
   },
