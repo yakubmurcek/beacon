@@ -4,6 +4,7 @@ that every write lands in the data folder, never in this repo. Runs on config.ex
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -245,6 +246,21 @@ class DataFolder(unittest.TestCase):
         self.assertFalse(scout.nondev_skip('Junior controller'))
         self.assertIn('Who they are', scout.prompt_for('openings.json'))
         self.assertIn('Sam, Ostrava', scout.prompt_for('openings.json'))
+
+    def test_a_commit_takes_only_the_jobs_own_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*a):
+                return subprocess.run(['git', '-C', tmp, *a], capture_output=True, text=True, check=True).stdout
+            git('init', '-q')
+            git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'start')
+            for name in ('ads-live.json', 'notes.md'):
+                with open(os.path.join(tmp, name), 'w') as f:
+                    f.write('x')
+            git('add', 'notes.md')  # a session's staged work, not the job's
+            env = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+            with mock.patch.dict(os.environ, env):
+                data.commit(['ads-live.json'], 'ad-check', base=tmp)  # no remote: the pull fails after the commit
+            self.assertEqual(git('show', '--name-only', '--format=', 'HEAD').split(), ['ads-live.json'])
 
     def test_jobs_never_write_into_the_code_repo(self):
         self.assertTrue(data.inside_repo(os.path.join(ROOT, 'jobsearch', 'x.json')))

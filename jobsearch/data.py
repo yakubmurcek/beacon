@@ -57,7 +57,7 @@ def commit(files, message, base=None):
     if git('rev-parse', '--is-inside-work-tree').returncode != 0:
         return ''  # a plain folder (the example, a test): the files are written, nothing to push
     git('add', '--', *files)
-    if git('commit', '-qm', message).returncode != 0:
+    if git('commit', '-qm', message, '--', *files).returncode != 0:
         return ''  # nothing changed
     if git('pull', '-q', '--rebase', '--autostash').returncode != 0:
         git('rebase', '--abort')  # never leave the checkout mid-rebase: the next run's pull would fail
