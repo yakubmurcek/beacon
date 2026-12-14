@@ -874,57 +874,79 @@ refuses a card the lint catches),
 
 ## Outreach and the job search: http://beacon/outreach
 
-Every lead list and research report in one page (Business > Outreach). A job search is one lead group: one card per
-firm, with its open roles, how well each fits, how much AI the ad asks for, whether the ad is still open, the drafted
-mail and the next move. A made-up job search runs on the real page code in `examples/job-search` (start below).
+Beacon is a one-person hub (this repo); Outreach is its page for every lead list and research report. A job search
+is one lead group on it: one card per firm, with its open roles, how well each fits, how much AI the ad asks for,
+whether the ad is still open, the drafted mail and the next move as a button.
 
-**The page is generic; the lists are the deployment's own.** `hub/outreach.py` holds no one's leads. It reads, on
-request and cached until a source file changes, from a notes checkout (`OUTREACH_BRAIN`, default settings
-`paths.brain`):
+![The job search, drawn from the made-up example](docs/shots/2026-12-14-job-search-example.jpg)
 
-- `knowledge/reference/outreach/leads.json`: hand-kept leads (`{"leads": [{name, project, town, status, next, ...}]}`);
-  it wins when a list has the same firm (same name in the same town).
-- `knowledge/reference/outreach/sources.py`: the deployment's own list readers, loaded fresh when the file changes.
-  It defines `LABELS` (group id -> name, in page order), `FEEDS` (group id -> `[{job, what}]`, the jobs that keep the
-  list fresh), `WATCHED` / `watched(o)` (files whose change rebuilds the page) and `readers(o)` (functions that each
-  return leads built with `o.lead(...)`). A reader that raises hides only its own list, never the page.
-  `examples/job-search/knowledge/reference/outreach/sources.py` is a full example with every field.
-- Research: `artifacts.json`, `research-files.json` and every run folder under `knowledge/reference/research/`.
-
-**A lead** (`o.lead(...)`, defaults in `_lead`): `name`, `project` (its group), `town`, `segment` (the role it is
-about), `know` (one line on the firm), `status` (`not contacted`, `drafted`, `sent`, `replied`, `meeting`, `client`,
-`rejected`, `dropped`, or a word of the list's own), `next`, `touched`, `web` (its logo is fetched once and cached in
-`OUTREACH_LOGOS`), `chance` (`high`/`mid`/`low`) with `chance_why`, `person`, and `detail`: sections a tap opens,
-`[{title, rows: [{label?, text, url?, path?}], mail?}]`. A section with `mail` (`to, subject, attach, body`) draws
-as the mail itself, with a send link and a Copy text button. A job search adds per role, in an "Open roles" section: `fit`, `field`, `ai`
-(`native`/`daily`/`mentioned`/`none`) with `ai_quote` (the ad's own words), `posted`, `live` (`open`/`closed`),
-`closed_since`, `checked`; and per card `ad: 'closed'`, `ai`, `ai_why`, `posted` (newest open ad).
-
-**Filters and sort.** A lead's `facets` (`{"Where": [...], "Field": [...], "Open role": [...], "AI": [...]}`, a card
-may hold several values) become the page's filter dropdowns with counts; the page adds State, Chance and Posted
-itself. Sort: next move first, newest ad, recently active, best chance, most AI. The whole filter state lives in the
-URL hash, so a filtered view is a link.
-
-**Moves: a tap starts an agent.** A lead's `moves` (`[{id, label, icon, primary?, task, brief}]`) draw as buttons
-("Write the draft", "Rewrite the draft", "Drop it", "Draft a follow-up"). `POST /api/outreach/move` files the move's
-brief, written by the reader and never by the page, as a task for the task agent (`client/task-agent`); the card
-shows the agent working until the task closes. One open agent task per lead. The agent drafts; sending stays a
-person's step.
-
-**Kept fresh by.** Each group's `FEEDS` jobs show on top with their last run, next run and state, read live from
-`/machines`; a job not seen on any machine shows as unknown, not hidden. For a job search these are typically a
-nightly scout (reads the job boards, a model rates each new role's fit and AI level), a morning ad check (opens every
-ad, marks closed ones, reads when each went up) and a learner that marks drafts as sent once the mail went out.
-They live in the deployment's own job-search repo, not here.
-
-Try it on the example:
+Run it on the made-up example (the tokens are any string for a local hub; see "Run it" above):
 
 ```
 OUTREACH_BRAIN=examples/job-search TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py
-# http://127.0.0.1:4829/outreach#leads?p=job-search
+# then open http://127.0.0.1:4829/outreach#leads?p=job-search
 ```
 
-`tests/test_outreach.py` loads the example through the same code, so it cannot drift from what the page reads.
+**Make your own list: write one reader.** The page holds no one's leads. It loads a Python file from a notes folder
+(`OUTREACH_BRAIN`, default settings `paths.brain`) at `knowledge/reference/outreach/sources.py`, reloaded whenever it
+changes. The smallest one:
+
+```python
+LIST = 'knowledge/reference/outreach/roles.json'
+LABELS = {'job-search': 'Job search'}   # group id -> the name on the page
+WATCHED = [LIST]                        # files whose change rebuilds the page
+
+def readers(o):                         # o: the page's helpers (o.p path, o.read, o.tsv, o.csv, o.clip, o.lead)
+    def jobs():
+        import json
+        return [o.lead(name=f['name'], project='job-search', town=f['town'], status=f['status'])
+                for f in json.loads(o.read(o.p(LIST)))['firms']]
+    return [jobs]
+```
+
+`examples/job-search/knowledge/reference/outreach/sources.py` is the full version with every field below. It may also
+define `FEEDS` (group id -> `[{job, what}]`: the background jobs that keep the list fresh, shown on top with their
+last and next run from `/machines`) and `watched(o)` (files in other checkouts). A reader that raises hides only its
+own list, never the page. Hand-kept leads can also go in `knowledge/reference/outreach/leads.json`
+(`{"leads": [<the same fields as o.lead>]}`); they win over a list holding the same firm (same name, same town).
+
+**A card's fields** (`o.lead(...)`, defaults in `hub/outreach.py` `_lead`):
+
+| Field | What |
+|---|---|
+| `name`, `town`, `web` | the firm; its logo is fetched from `web` once and cached (`OUTREACH_LOGOS`) |
+| `project` | the group it belongs to (a key of `LABELS`) |
+| `segment`, `know` | the role it is about; one line on what the firm does |
+| `status` | `not contacted`, `drafted`, `sent`, `replied`, `meeting`, `client`, `rejected`, `dropped` (or the list's own word) |
+| `next`, `touched` | the next step in words; the day it last moved |
+| `chance`, `chance_why`, `person` | `high` / `mid` / `low` and why; who to write to |
+| `facets` | `{"Where": [...], "Field": [...], "Open role": [...], "AI": [...]}`: the filter dropdowns, with counts; a card may hold several values. The page adds State, Chance, Type and Posted filters from the fields here |
+| `ai`, `ai_why`, `posted`, `ad` | the most AI any role asks for (`native` / `daily` / `mentioned` / `none`) and the ad's own words; the newest open ad's date; `closed` when every ad closed |
+| `moves` | the buttons, below |
+| `detail` | the sections a tap opens: `[{title, rows, mail?}]` |
+
+A `detail` row is `{label?, text, url?, path?}` (`path` opens a file in the page's viewer). Rows of a section titled
+"Open roles" also carry `fit` (`high`/`mid`/`low`), `field`, `ai`, `ai_quote`, `posted`, `live` (`open`/`closed`),
+`closed_since` and `checked` (the day an ad check last opened it). A section with `mail` (`{to, subject, attach,
+body}`, plus `firm` and `where`, the firm and the form or site to send it through) draws as the mail itself, with a
+send link and a Copy text button.
+
+Sort: next move first, newest ad, recently active, best chance, most AI. The filters and sort live in the URL hash,
+so a filtered view is a link.
+
+**Moves: a button hands the next step to an agent.** `moves` is `[{id, label, icon, primary?, task, brief}]`
+("Write the draft", "Rewrite the draft", "Drop it", "Draft a follow-up"). A tap (`POST /api/outreach/move`) files
+the move's brief, written by the reader and never by the page, as a task in Beacon's task list; the task agent
+(`client/task-agent`, an unattended coding agent that works through that list) picks it up, and the card shows it
+working until the task closes. One open agent task per lead. The agent only drafts; sending stays a person's step.
+
+**What keeps a job search fresh** is not in this repo: the owner's own job-search repo runs a nightly scout (reads
+the job boards, a model rates each new role's fit and AI level), a morning ad check (opens every ad, marks closed
+ones, reads when each went up) and a learner that marks drafts sent once the mail went out. They write the files the
+reader reads; the page only shows them and their last run.
+
+`tests/test_outreach.py` loads the example through the same code the page uses, so a change that breaks the example
+fails the tests.
 
 ## Feedback from any page (task 1913)
 
