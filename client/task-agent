@@ -3199,7 +3199,7 @@ def pause(cmd):
 
 
 # How many runs go at once is the box's memory, not a fixed number (2026-12-13, his "set the limit dynamically").
-# A run reserves RUN_MB (atlas, 14 days of runs doing real work: p50 0.5 GB, p90 2 GB, max 5 GB); a new one starts only
+# A run reserves RUN_MB (the agent box, 14 days of runs doing real work: p50 0.5 GB, p90 2 GB, max 5 GB); a new one starts only
 # while MemAvailable, less what running runs may still grow into and RESERVE_MB for the box, has room for another.
 RUN_MB = int(os.environ.get('TASK_AGENT_RUN_MB', '2048'))
 RESERVE_MB = int(os.environ.get('TASK_AGENT_RESERVE_MB', '1536'))

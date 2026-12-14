@@ -351,7 +351,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.agent.room({}), 4)  # (9728 - 1536) / 2048
         self.assertEqual(self.agent.room({'a': 500, 'b': 3000}), 3)  # a may still grow 1548 MB; b is past its share
         box(3400)
-        self.assertEqual(self.agent.room({}), 0)  # atlas today: 3.4 GB free is not room for one more
+        self.assertEqual(self.agent.room({}), 0)  # the agent box on a busy day: 3.4 GB free is not room for one more
         box(9728, psi10=25.0)
         self.assertEqual(self.agent.room({}), 0)  # the box already waits on memory
         os.remove(psi)
