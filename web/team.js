@@ -6,6 +6,7 @@
 // equal weight, for today / this week / this month. Reads GET /api/outcomes (hub/outcomes.py); fills itself.
 import { $, api, h, num as fmtNum, snap } from './shared.js';
 import { rankChip } from './rank-badge.js';
+import { startLoose } from './loose.js';
 
 const REFRESH_MS = 15000;
 
@@ -208,3 +209,4 @@ void load();
 setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
 void rankChip();
+startLoose();

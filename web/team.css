@@ -129,3 +129,28 @@
 .rank-chip .rc-next { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rank-chip .rc-go { margin-left: 4px; font-weight: 700; color: var(--accent-ink); }
 a.job-title, .job-more a { color: inherit; text-decoration-color: var(--line-strong); }
+
+/* Loose ends (web/loose.js): four tiles on top, the list behind a tile under them */
+.loose { display: grid; gap: 12px; margin-bottom: 22px; }
+.lo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+a.res.lo { text-decoration: none; }
+.res.lo.bad .res-num { color: var(--warn); }
+.lo-detail .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lo-repos .chip { color: var(--warn); }
+.lo-note { margin: 0; font-size: 13px; color: var(--muted); }
+.lo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lo-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: baseline;
+  padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.lo-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.lo-repo { padding: 2px 8px; border-radius: var(--r-pill); background: var(--panel-2); color: var(--muted); font: 700 12px/1.4 var(--sans); white-space: nowrap; }
+.lo-repo.none { color: var(--warn); }
+.lo-title { min-width: 0; color: var(--text); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.lo-title:hover, .lo-task:hover { text-decoration: underline; }
+.lo-meta { color: var(--faint); font-size: 13px; white-space: nowrap; }
+.lo-task { color: var(--accent-ink); font-weight: 600; text-decoration: none; white-space: nowrap; }
+@media (max-width: 760px) {
+  .lo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lo-grid .res:last-of-type { grid-column: auto; }
+  .lo-list li { grid-template-columns: auto minmax(0, 1fr); }
+  .lo-meta, .lo-task { grid-column: 2; }
+}

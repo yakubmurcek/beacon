@@ -1015,7 +1015,8 @@ class HubLoopsTest(unittest.TestCase):
         self.assertEqual(sorted(got), sorted(['Titles.loop', 'Narrator.loop', 'Progress.loop', 'Studio.loop',
                                               'Notify.watch.<locals>.loop', 'Logins.watch.<locals>.loop',
                                               'Machines.watch.<locals>.loop',
-                                              'Questions.harvest_open', 'start_background.<locals>.warm']))
+                                              'Questions.harvest_open', 'Loose.refresh',
+                                              'start_background.<locals>.warm']))
         self.assertEqual(self.started(HUB_LOOPS='1', HUB_ALARMS='1'), got)
 
 

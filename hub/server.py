@@ -42,6 +42,7 @@ from find import find
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
+from loose import Loose
 from machines import Machines
 from moves import Moves
 from names import Names
@@ -192,6 +193,7 @@ class Handler(BaseHTTPRequestHandler):
     labs: Labs  # set in main(), like logins
     backups: Backups  # Handler.labs.backups, set in main()
     week: Week  # set in main(), like logins
+    loose: Loose  # set in main(), like logins
     knowledge = None
     rules = None
     endings = None
@@ -1195,6 +1197,7 @@ KNOWLEDGE_LOOKUPS = ('thread', 'call', 'note', 'gbrain')
 GET_ROUTES = {
     '/ca.crt': (None, lambda h, path, q: h.send_ca()),  # the authority behind https://<hub>, for his devices
     '/api/outcomes': ('outcomes', _view('outcomes', 'view')),  # the results strip on top of Team
+    '/api/loose': ('loose', _view('loose', 'view')),  # loose ends on top of Team
     '/api/team': (None, lambda h, path, q: h.send_json(  # what each project's AI team does, in plain words
         200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
     '/api/live': (None, Handler.get_live),
@@ -1405,10 +1408,11 @@ def outreach_link(body):
 
 
 def start_background():
-    """The hub's own start-up jobs (HUB_LOOPS=0 skips them): the alarm watch, old cards' pictures, the warm-up."""
+    """The hub's own start-up jobs (HUB_LOOPS=0 skips them): the alarm watch, old cards' pictures, open PRs, the warm-up."""
     Handler.machines.watch()  # alarms only where HUB_ALARMS=1 (the live hub)
     Handler.logins.watch()  # the Claude sign-ins' end dates; the notice only where HUB_ALARMS=1
     threading.Thread(target=Handler.questions.harvest_open, daemon=True).start()
+    Handler.loose.kick()  # the open PRs from GitHub, so Team's loose ends are there on the first load
 
     def warm():
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
@@ -1430,6 +1434,8 @@ def main():
     Handler.store = Store(db, TIMEZONE)
     Handler.tasks = Tasks(Handler.store)
     Handler.questions = Questions(Handler.store, Handler.tasks)
+    Handler.loose = Loose(Handler.store, Handler.tasks, Handler.questions)
+    Handler.loose.attach()  # done means merged (task 2480)
     Handler.feedback = Feedback(Handler.tasks, Handler.questions)
     Handler.rules = Rules(Handler.store, Handler.questions)
     Handler.titles = Titles(Handler.store, background=loops)
