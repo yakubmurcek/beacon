@@ -236,5 +236,8 @@
     "_about": "The TV wall's X feed (scripts/x_feed.py, task 2193): the newest posts of these accounts, fetched through Apify (APIFY_TOKEN secret) every 3 hours (the x-feed timer), kept when a Haiku pass calls them on-niche. monthly_usd_cap stops fetching for the rest of the calendar month. Empty handles = the job does nothing.",
     "handles": ["example_builder", "example_model_lab", "example_saas_founder"],
     "monthly_usd_cap": 2.5
+  },
+  "uptime_commands": {
+    "_about": "Labs source `uptime` (hub/labs.py): per machine, a command that prints its uptime and outages as JSON ({uptime: {7d, 30d}, uptime_unplanned: {7d, 30d}, outages: [{start, end, minutes, kind, note}], down_now}). Empty = no uptime card."
   }
 }

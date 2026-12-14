@@ -101,6 +101,22 @@ class LabsTest(unittest.TestCase):
         self.assertGreaterEqual(similarity("How much did I spend this week?", "how much did i spend this week"), 0.5)
         self.assertLess(similarity("How much did I spend this week?", "Are my machines OK?"), 0.5)
 
+    def test_uptime_lists_each_machine_and_its_outages(self):
+        import json as _json
+        from unittest import mock
+        out = {"uptime": {"7d": 98.0, "30d": 99.0}, "uptime_unplanned": {"7d": 100.0, "30d": 99.6}, "down_now": False,
+               "outages": [{"start": 1797000000, "end": 1797000600, "minutes": 10, "kind": "planned", "note": "disk resize"},
+                           {"start": 1797100000, "end": 1797101200, "minutes": 20, "kind": "unreachable", "note": ""}]}
+        cmds = {"devbox": [sys.executable, "-c", "print(" + repr(_json.dumps(out)) + ")"],
+                "broken": [sys.executable, "-c", "raise SystemExit(1)"]}
+        with mock.patch.dict("labs.CONFIG", {"uptime_commands": cmds}):
+            items = Labs(self.store, model=scripted()).uptime()["items"]
+        self.assertEqual(items[0]["title"], "devbox: up 98.0% of 7 days, 99.0% of 30 days")
+        self.assertEqual(items[0]["tone"], "good")
+        self.assertTrue(items[1]["title"].startswith("devbox down 20 min"))  # newest first
+        self.assertEqual((items[1]["tone"], items[2]["tone"]), ("warn", ""))  # a planned one is no warning
+        self.assertEqual(items[3]["title"], "broken: outage log unreadable")
+
 
 if __name__ == "__main__":
     unittest.main()
