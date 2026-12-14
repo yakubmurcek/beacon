@@ -181,7 +181,7 @@ OWN_PICKUP = re.compile(r', ([\w.-]+)\)')
 SERIAL = {x.strip() for x in os.environ.get('TASK_AGENT_SERIAL', '').split(',') if x.strip()}
 
 
-_CLAIMS = {}  # this process's held claim locks, by name: kept open until it exits
+_CLAIMS = {}  # this process's held claim locks (file descriptors), by name: kept open until it exits
 
 
 def _lock(name, hold=True):
@@ -189,16 +189,16 @@ def _lock(name, hold=True):
     if name in _CLAIMS:
         return True
     os.makedirs(os.path.join(CONTROL, 'claims'), exist_ok=True)
-    f = open(os.path.join(CONTROL, 'claims', f'{name}.lock'), 'w')
+    fd = os.open(os.path.join(CONTROL, 'claims', f'{name}.lock'), os.O_WRONLY | os.O_CREAT, 0o644)
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        f.close()
+        os.close(fd)
         return False
     if hold:
-        _CLAIMS[name] = f
+        _CLAIMS[name] = fd
     else:
-        f.close()
+        os.close(fd)
     return True
 
 
@@ -217,7 +217,7 @@ def claim(t):
     for n in claim_names(t):
         if not _lock(n):
             for g in got:
-                _CLAIMS.pop(g).close()
+                os.close(_CLAIMS.pop(g))
             return False
         got.append(n)
     return True
@@ -284,7 +284,7 @@ def state_locked(fn):
     def wrapped(*a, **k):
         if _STATE_LOCK['depth'] == 0:
             os.makedirs(STATE, exist_ok=True)
-            _STATE_LOCK['f'] = open(os.path.join(STATE, 'state.lock'), 'w')
+            _STATE_LOCK['f'] = os.open(os.path.join(STATE, 'state.lock'), os.O_WRONLY | os.O_CREAT, 0o644)
             fcntl.flock(_STATE_LOCK['f'], fcntl.LOCK_EX)
         _STATE_LOCK['depth'] += 1
         try:
@@ -292,7 +292,7 @@ def state_locked(fn):
         finally:
             _STATE_LOCK['depth'] -= 1
             if _STATE_LOCK['depth'] == 0:
-                _STATE_LOCK['f'].close()
+                os.close(_STATE_LOCK['f'])
                 _STATE_LOCK['f'] = None
     wrapped.__name__, wrapped.__doc__ = fn.__name__, fn.__doc__
     return wrapped
@@ -719,9 +719,9 @@ def stop_leftover_jails(every=False):
                 print(f'task-agent: stopping leftover {name}', file=sys.stderr)
                 stop_unit(name[:-len('.service')])
             finally:
-                f = _CLAIMS.pop(claim_name, None) if not every else None
-                if f:
-                    f.close()
+                fd = _CLAIMS.pop(claim_name, None) if not every else None
+                if fd is not None:
+                    os.close(fd)
 
 
 class TaskProxy:
@@ -2345,7 +2345,7 @@ RUN_UNIT = 'task-agent-run-{id}'  # a launched run's transient unit: one per tas
 
 def unit_active(unit):
     try:
-        return subprocess.run([SYSTEMCTL, 'is-active', '--quiet', f'{unit}.service'], timeout=60).returncode == 0
+        return subprocess.run([SYSTEMCTL, 'is-active', '--quiet', f'{unit}.service'], timeout=60, check=False).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return True  # unknown: never sweep a run that may be live
 
@@ -3228,7 +3228,7 @@ def live_runs():
     """This box's launched runs now: {unit: MB they use}."""
     try:
         r = subprocess.run([SYSTEMCTL, 'list-units', RUN_UNIT.format(id='*') + '.service', '--state=active', '--plain',
-                            '--no-legend'], capture_output=True, text=True, timeout=60)
+                            '--no-legend'], capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     runs = {}
@@ -3238,7 +3238,7 @@ def live_runs():
             continue
         try:
             q = subprocess.run([SYSTEMCTL, 'show', '-p', 'MemoryCurrent', '--value', f'{unit}.service'],
-                               capture_output=True, text=True, timeout=60).stdout.strip()
+                               capture_output=True, text=True, timeout=60, check=False).stdout.strip()
             runs[unit] = int(q) // 2**20 if q.isdigit() else 0
         except (OSError, subprocess.SubprocessError):
             runs[unit] = 0
@@ -3261,7 +3261,7 @@ def launch_run(t):
     """One task in its own transient unit, with this launcher's settings: the run claims it (claim()) and works it."""
     unit = RUN_UNIT.format(id=t['id'])
     with contextlib.suppress(OSError, subprocess.SubprocessError):  # a failed earlier run's unit blocks the name
-        subprocess.run([SYSTEMCTL, 'reset-failed', f'{unit}.service'], capture_output=True, timeout=60)
+        subprocess.run([SYSTEMCTL, 'reset-failed', f'{unit}.service'], capture_output=True, timeout=60, check=False)
     env = {k: v for k, v in os.environ.items() if k.startswith('TASK_AGENT_') or k in ('HOME', 'PATH', 'LANG')}
     env.update(TASK_AGENT_SLOT='1', TASK_AGENT_UNIT=unit, TASK_AGENT_STATE=STATE, TASK_AGENT_CONTROL=CONTROL)
     cmd = ['systemd-run', f'--unit={unit}', '--collect', '--quiet', f'--working-directory={os.getcwd()}',
@@ -3269,7 +3269,7 @@ def launch_run(t):
     cmd += [f'--setenv={k}={v}' for k, v in sorted(env.items())]
     cmd += [sys.executable, os.path.abspath(__file__), '--id', str(t['id'])]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError) as e:
         print(f"task-agent: could not start #{t['id']}: {e}", file=sys.stderr)
         return False
@@ -3284,39 +3284,51 @@ def launch(dry=False):
     if not lock:
         return 0
     try:
-        if not dry:
-            step('held messages', flush_held)
-            step('leftover jails', stop_leftover_jails)
-            step('orphan sweep', sweep_orphans)
-            chores()
-            if held_back():
-                return 0
-        ready = [t for t in queue() if not preflight_waits(t['project'])]
-        if (paused() or TAPPED_ONLY) and not ONLY:
-            ready = [t for t in ready if tapped(t)]
-        runs = live_runs()
-        if runs is None:
-            return 0  # systemd unreadable: never start blind
-        busy = set()
-        todo = []
-        for t in ready:  # a SERIAL product: one run at a time, so one of its tasks per tick at most
-            if t['project'] in SERIAL and t['project'] in busy:
-                continue
-            busy.add(t['project'])
-            if RUN_UNIT.format(id=t['id']) not in runs:
-                todo.append(t)
-        n = room(runs)
-        if dry:
-            print(f'room for {n} more run(s) ({len(runs)} going); would start: '
-                  + (', '.join(f"#{t['id']}" for t in todo[:n]) or 'none'))
-            return 0
-        for t in todo[:n]:
-            launch_run(t)
-        if len(todo) > n:
-            print(f'task-agent: {len(todo) - n} ready task(s) wait for memory ({len(runs)} run(s) going)', file=sys.stderr)
-        return 0
+        if dry or not launch_chores():
+            launch_ready(dry)
     finally:
         lock.close()
+    return 0
+
+
+def launch_chores():
+    """The tick's passes before any start; True when nothing may start now."""
+    step('held messages', flush_held)
+    step('leftover jails', stop_leftover_jails)
+    step('orphan sweep', sweep_orphans)
+    chores()
+    return held_back()
+
+
+def to_launch(runs):
+    """Ready tasks with no run going, a SERIAL product's first one only (one run at a time on its machine)."""
+    ready = [t for t in queue() if not preflight_waits(t['project'])]
+    if (paused() or TAPPED_ONLY) and not ONLY:
+        ready = [t for t in ready if tapped(t)]
+    seen, todo = set(), []
+    for t in ready:
+        if t['project'] in SERIAL and t['project'] in seen:
+            continue
+        seen.add(t['project'])
+        if RUN_UNIT.format(id=t['id']) not in runs:
+            todo.append(t)
+    return todo
+
+
+def launch_ready(dry):
+    runs = live_runs()
+    if runs is None:
+        print('task-agent: systemd unreadable, nothing started', file=sys.stderr)
+        return  # never start blind
+    todo, n = to_launch(runs), room(runs)
+    if dry:
+        print(f'room for {n} more run(s) ({len(runs)} going); would start: '
+              + (', '.join(f"#{t['id']}" for t in todo[:n]) or 'none'))
+        return
+    for t in todo[:n]:
+        launch_run(t)
+    if len(todo) > n:
+        print(f'task-agent: {len(todo) - n} ready task(s) wait for memory ({len(runs)} run(s) going)', file=sys.stderr)
 
 
 def run(a):
@@ -3345,12 +3357,16 @@ def run(a):
         return 0
     if a.dry_run:
         return work(ready[0], dry=True)
-    task = next((t for t in ready if claim(t)), None)  # another run may have claimed it since the queue was read
-    if not task:
-        if a.id:
-            print(f'task-agent: #{a.id} is already being worked by another run', file=sys.stderr)
-        return 0
-    return work(task)
+    task = claim_first(ready, a.id)
+    return work(task) if task else 0
+
+
+def claim_first(ready, tid=None):
+    """The first ready task no other run has claimed since the queue was read, now claimed by this run."""
+    task = next((t for t in ready if claim(t)), None)
+    if not task and tid:
+        print(f'task-agent: #{tid} is already being worked by another run', file=sys.stderr)
+    return task
 
 
 def preflight_waits(project):

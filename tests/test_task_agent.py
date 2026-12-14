@@ -280,10 +280,11 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         """Another run (its own process) holding a claim: a lock on its own open file."""
         import fcntl
         os.makedirs(os.path.join(self.agent.CONTROL, 'claims'), exist_ok=True)
-        f = open(os.path.join(self.agent.CONTROL, 'claims', f'{name}.lock'), 'w')
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        self.addCleanup(f.close)
-        return f
+        fd = os.open(os.path.join(self.agent.CONTROL, 'claims', f'{name}.lock'), os.O_WRONLY | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held = [fd]
+        self.addCleanup(lambda: held and os.close(held.pop()))
+        return lambda: held and os.close(held.pop())
 
     def test_a_task_another_run_holds_is_skipped_and_a_serial_product_runs_once(self):
         site = [self.tasks.create({'title': f'site {i}', 'tags': ['claude'], 'project': 'site'}) for i in range(2)]
@@ -291,9 +292,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.SERIAL = {'game'}
         self.hold_claim(f"task-{site[0]['id']}")
         self.assertEqual({t['id'] for t in self.agent.queue()}, {site[1]['id'], *(t['id'] for t in game)})
-        held = self.hold_claim('project-game')  # a run is on the one game machine: no other game task goes
+        let_go = self.hold_claim('project-game')  # a run is on the one game machine: no other game task goes
         self.assertEqual([t['id'] for t in self.agent.queue()], [site[1]['id']])
-        held.close()
+        let_go()
         self.assertTrue(self.agent.claim(game[0]))
         self.assertTrue(self.agent.claim(game[0]))  # its own claim, again: still its
         self.assertFalse(self.agent.claim(site[0]))  # all or nothing: nothing of it is kept
@@ -383,10 +384,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.sweep_orphans()
         self.assertEqual(self.tasks.get(t['id'])['status'], 'doing')  # its unit still runs
         self.agent.unit_active = lambda unit: False
-        held = self.hold_claim(f"task-{t['id']}")
+        let_go = self.hold_claim(f"task-{t['id']}")
         self.agent.sweep_orphans()
         self.assertEqual(self.tasks.get(t['id'])['status'], 'doing')  # its claim is held: the run is alive
-        held.close()
+        let_go()
         self.agent.sweep_orphans()
         self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
 
