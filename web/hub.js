@@ -192,6 +192,48 @@
   theme.after(btn);
 })();
 
+// The logo line fits itself (hub.css, fit1 to fit3): after the buttons are in, and again whenever the header's size,
+// the fonts or the Decisions badge change, it takes the lightest step that keeps the logo, the main tabs, the main
+// tab's pages and the theme and CZ / EN buttons on one line. Phones (900 px and less) have their own layout.
+(() => {
+  const top = document.querySelector('.top');
+  const row = top?.querySelector('.top-row');
+  if (!top || !row) return;
+  const STEPS = 3;
+  const wide = matchMedia('(min-width: 901px)');
+  const brk = row.querySelector('.row-break');
+  const mid = (/** @type {Element} */ el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+  // what must share the logo's line: everything before the line break, else the logo, the main tabs, the pages and,
+  // unless they ride with the page's search, the round buttons
+  const line = () => [...row.children].filter((el) => (brk ? el.compareDocumentPosition(brk) & Node.DOCUMENT_POSITION_FOLLOWING
+    : el.matches('.brand, .apps, .sys') || (el.matches('.theme-toggle') && !row.querySelector('.tools:not(:empty)')))
+    && el.getClientRects().length);
+  const fits = () => { const els = line(), y = els.length ? mid(els[0]) : 0; return els.every((el) => Math.abs(mid(el) - y) < 8); };
+  const set = (/** @type {number} */ n) => {
+    for (let i = 1; i <= STEPS; i++) top.classList.toggle(`fit${i}`, i <= n);
+    for (const a of top.querySelectorAll('.apps .app')) {  // icons only: the name shows on hover
+      const name = a.querySelector('span:not(.badge)');
+      if (n === STEPS && name) a.setAttribute('title', (name.textContent || '').trim()); else a.removeAttribute('title');
+    }
+  };
+  let busy = false;
+  function fit() {
+    if (busy) return;
+    busy = true;
+    let n = 0;
+    set(0);
+    if (wide.matches) while (n < STEPS && !fits()) set(++n);
+    busy = false;
+  }
+  fit();
+  wide.addEventListener('change', fit);
+  if (document.fonts) document.fonts.ready.then(fit, () => {});
+  let w = 0;
+  new ResizeObserver(() => { if (row.clientWidth !== w) { w = row.clientWidth; fit(); } }).observe(row);
+  // a word changes width: the Decisions count arrives, the page names its views, Czech replaces the English
+  new MutationObserver(fit).observe(row, { childList: true, characterData: true, subtree: true });
+})();
+
 // The tab icon is the Beacon tower: its windows glow. Browsers show only a still
 // frame of an animated SVG icon, so the frames are built from favicon.svg once and cycled.
 (function () {
