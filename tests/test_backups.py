@@ -73,6 +73,17 @@ class BackupsTest(unittest.TestCase):
         self.assertIn('restore tested 3 days ago', items[1]['note'])
         self.assertEqual(items[4]['sub'], '25,073 photos and videos')
 
+    def test_app_data_folders_get_plain_names_biggest_first(self):
+        self.assertEqual(backups.plain('Library/Group Containers/group.com.apple.VoiceMemos.shared'), 'Voice Memos')
+        self.assertEqual(backups.plain('Library/Group Containers/group.com.apple.notes'), 'Notes')
+        self.assertEqual(backups.plain('Library/Application Support/Wispr Flow'), 'Wispr Flow')
+        self.assertEqual(backups.plain('.codex'), 'Codex sessions')
+        self.assertEqual(backups.plain('.local/share/some_tool'), 'Some tool')
+        folders = [{'name': n, 'bytes': b} for n, b in (('Desktop', 1), ('.codex', 9), ('Pictures', 50), ('Music', 2),
+                                                        ('Movies', 3), ('Documents', 4), ('.gemini', 5))]
+        self.assertEqual(backups.folder_names(folders),
+                         'Pictures, Codex sessions, Gemini, Documents, Movies, Music and 1 more')
+
     def test_old_stamp_turns_amber(self):
         self.stamps['code_offsite'] = NOW - 40 * 3600
         items, verdict = self.read()

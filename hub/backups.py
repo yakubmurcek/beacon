@@ -87,6 +87,32 @@ def ago(at: float | None, now: float) -> str:
     return f'{int(s // 86400)} days ago'
 
 
+# App data folders the Mac report names by path: what a person calls them.
+APP_NAMES = {'voicememos': 'Voice Memos', 'notes': 'Notes', 'codex': 'Codex sessions', 'gemini': 'Gemini', 'grok': 'Grok',
+             'opencode': 'OpenCode', 'qoder': 'Qoder', 'transcribe-auto': 'Transcripts', 'storage-scan': 'Storage scan'}
+
+
+def plain(path: str) -> str:
+    """'Library/Group Containers/group.com.apple.VoiceMemos.shared' → 'Voice Memos'; '.codex' → 'Codex sessions'."""
+    leaf = path.rstrip('/').split('/')[-1].lstrip('.')
+    if leaf.startswith('group.'):  # group.<reverse domain>.<App>[.shared]
+        parts = [x for x in leaf.split('.')[1:] if x not in ('com', 'shared', 'apple', 'group')]
+        leaf = parts[-1] if parts else leaf
+    known = APP_NAMES.get(leaf.lower())
+    if known:
+        return known
+    words = re.sub(r'([a-z])([A-Z])', r'\1 \2', leaf).replace('-', ' ').replace('_', ' ').strip()
+    return words[:1].upper() + words[1:] if words else path
+
+
+def folder_names(folders: list[dict[str, Any]], shown: int = 6) -> str:
+    """The biggest folders in plain words, the rest counted."""
+    big = sorted(folders, key=lambda f: -int(f.get('bytes') or 0))
+    names = list(dict.fromkeys(plain(str(f.get('name') or '')) for f in big))
+    more = len(names) - shown
+    return ', '.join(names[:shown]) + (f' and {more} more' if more > 0 else '')
+
+
 def day(at: float) -> str:
     t = time.localtime(at)
     return f'{t.tm_mday} {time.strftime("%b", t)}'
@@ -176,7 +202,7 @@ def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     else:
         mac_at = float(report.get('at') or 0) or mac_at
         tone, why = fresh(mac_at, now), ''
-    names = ', '.join(str(f.get('name')) for f in folders[:8]) or 'Desktop, Documents, Pictures, Projects and more'
+    names = folder_names(folders) or 'Desktop, Documents, Pictures, Projects and more'
     out.append({'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [box],
                 'bytes': sum(int(f.get('bytes') or 0) for f in folders) or sizes.get(sets.get('mac', '')),
                 'at': mac_at, 'tone': worst(tone, fresh(mac_at, now)), 'why': why,
