@@ -318,15 +318,15 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         started = []
         self.agent.launch_run = lambda t: started.append(t['id'])
         self.agent.live_runs = lambda: {}
-        self.agent.room = lambda runs: 3
+        self.agent.admit = lambda todo, runs: todo[:3]
         self.assertEqual(self.agent.main(['launch']), 0)
         self.assertEqual(len(started), 3)  # memory for three: the rest wait for the next tick
-        self.agent.room = lambda runs: 10
+        self.agent.admit = lambda todo, runs: todo
         started.clear()
         self.agent.main(['launch'])
         self.assertEqual(sorted(started), sorted([*(t['id'] for t in made), game[0]['id']]))  # one game task a tick
         started.clear()
-        self.agent.live_runs = lambda: {f"task-agent-run-{made[0]['id']}": 900}
+        self.agent.live_runs = lambda: {f"task-agent-run-{made[0]['id']}": (900, 'site')}
         self.agent.main(['launch'])
         self.assertNotIn(made[0]['id'], started)  # its run still goes
         started.clear()
@@ -338,25 +338,50 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main(['launch'])
         self.assertEqual(started, [])  # the kill switch holds the launcher
 
-    def test_room_is_free_memory_less_what_live_runs_may_still_take(self):
+    def box(self, avail_mb, psi10=0.0, arc_mb=0):
         meminfo, psi = os.path.join(self.dir.name, 'meminfo'), os.path.join(self.dir.name, 'psi')
-        self.agent.MEMINFO, self.agent.PSI_MEM = meminfo, psi
+        arc = os.path.join(self.dir.name, 'arcstats')
+        self.agent.MEMINFO, self.agent.PSI_MEM, self.agent.ARCSTATS = meminfo, psi, arc
         self.agent.RUN_MB, self.agent.RESERVE_MB = 2048, 1536
-        def box(avail_mb, psi10=0.0):
-            with open(meminfo, 'w') as f:
-                f.write(f'MemTotal: 11000000 kB\nMemAvailable: {avail_mb * 1024} kB\n')
-            with open(psi, 'w') as f:
-                f.write(f'some avg10={psi10} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n')
-        box(9728)
-        self.assertEqual(self.agent.room({}), 4)  # (9728 - 1536) / 2048
-        self.assertEqual(self.agent.room({'a': 500, 'b': 3000}), 3)  # a may still grow 1548 MB; b is past its share
-        box(3400)
-        self.assertEqual(self.agent.room({}), 0)  # the agent box on a busy day: 3.4 GB free is not room for one more
-        box(9728, psi10=25.0)
-        self.assertEqual(self.agent.room({}), 0)  # the box already waits on memory
-        os.remove(psi)
-        box_psi_gone = self.agent.room({})
-        self.assertEqual(box_psi_gone, 4)  # no PSI on this kernel: memory alone decides
+        with open(meminfo, 'w') as f:
+            f.write(f'MemTotal: 11000000 kB\nMemAvailable: {avail_mb * 1024} kB\n')
+        with open(psi, 'w') as f:
+            f.write(f'some avg10={psi10} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n')
+        with open(arc, 'w') as f:
+            f.write(f'13 1 0x01 147 39984 1 1\nname type data\nc_min 4 {256 * 2**20}\nsize 4 {(256 + arc_mb) * 2**20}\n')
+
+    def peaks(self, project, *mbs):
+        with open(os.path.join(self.agent.STATE, 'peaks.jsonl'), 'a') as f:
+            for mb in mbs:
+                f.write(json.dumps({'at': 1, 'project': project, 'mb': mb}) + '\n')
+
+    def test_a_product_sets_aside_what_its_runs_really_used(self):
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        self.assertEqual(self.agent.need_mb('site'), 2048)  # no history yet: the safe share
+        self.peaks('site', 300, 400, 420, 450, 500, 520, 540, 560, 600, 4000)
+        self.assertEqual(self.agent.need_mb('site'), 5000)  # its p90 is the 5 GB build, plus a quarter
+        self.peaks('web', 200, 220, 240, 260, 280)
+        self.assertEqual(self.agent.need_mb('web'), 512)  # never below the floor
+
+    def test_admit_fits_runs_by_their_products_share_of_free_memory(self):
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        self.peaks('web', *[600] * 10)  # 750 MB a run
+        tasks = [{'id': i, 'project': 'web'} for i in range(10)]
+        self.box(4536)  # 3000 MB over the reserve
+        self.assertEqual(len(self.agent.admit(tasks, {})), 4)  # four small runs, where the flat 2 GB allowed one
+        self.assertEqual(len(self.agent.admit(tasks, {'u': (150, 'web')})), 3)  # a live one may still grow 600 MB
+        got = self.agent.admit([{'id': 99, 'project': 'big'}, *tasks], {})  # no history: 2 GB, then 952 MB left
+        self.assertEqual([t['id'] for t in got], [99, 0])
+        got = self.agent.admit([*tasks[:3], {'id': 99, 'project': 'big'}, *tasks[3:]], {})
+        self.assertEqual([t['id'] for t in got], [0, 1, 2])  # the big one does not fit: nobody behind it jumps it
+        self.box(1400, arc_mb=800)
+        self.assertEqual(len(self.agent.admit(tasks, {})), 0)  # 2.2 GB with the ZFS cache: under the reserve + 750
+        self.box(1400, arc_mb=1000)
+        self.assertEqual(len(self.agent.admit(tasks, {})), 1)  # its cache above the floor counts as free
+        self.box(9728, psi10=25.0)
+        self.assertEqual(self.agent.admit(tasks, {}), [])  # the box already waits on memory
+        os.remove(self.agent.PSI_MEM)
+        self.assertEqual(len(self.agent.admit(tasks, {})), 10)  # no PSI on this kernel: memory alone decides
 
     def test_a_jail_is_stopped_only_once_its_run_is_gone(self):
         with open(self.systemctl_log + '.out', 'w') as f:
@@ -413,7 +438,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             self.tasks.create({'title': f'task {i}', 'tags': ['claude'], 'project': 'site'})
         started = []
         self.agent.launch_run = lambda t: started.append(t['id'])
-        self.agent.live_runs, self.agent.room = (lambda: {}), (lambda runs: 10)
+        self.agent.live_runs, self.agent.admit = (lambda: {}), (lambda todo, runs: todo)
         self.agent.MAX_RUNS_A_DAY = 3
         self.agent.log_run()
         self.agent.main(['launch'])
@@ -423,7 +448,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.tasks.create({'title': 'task', 'tags': ['claude'], 'project': 'site'})
         started = []
         self.agent.launch_run = lambda t: started.append(t['id'])
-        self.agent.live_runs, self.agent.room = (lambda: {}), (lambda runs: 10)
+        self.agent.live_runs, self.agent.admit = (lambda: {}), (lambda todo, runs: todo)
         box = self.agent.hold_lock()  # a run by hand holds the box lock for hours
         self.addCleanup(box.close)
         self.agent.main(['launch'])
@@ -442,9 +467,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.addCleanup(setattr, self.agent.subprocess, 'run', real)
         os.environ['TASK_AGENT_SERIAL'] = 'game'
         self.addCleanup(os.environ.pop, 'TASK_AGENT_SERIAL', None)
-        self.assertTrue(self.agent.launch_run({'id': 42}))
+        self.assertTrue(self.agent.launch_run({'id': 42, 'project': 'game'}))
         cmd = seen[0]
         self.assertIn('--unit=task-agent-run-42', cmd)
+        self.assertIn('--description=task agent run #42 (game)', cmd)
         self.assertIn('OnFailure=alarm@task-agent-run-42.service', cmd)
         self.assertEqual(cmd[-2:], ['--id', '42'])
         env = dict(c[len('--setenv='):].split('=', 1) for c in cmd if c.startswith('--setenv='))

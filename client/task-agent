@@ -181,6 +181,7 @@ OWN_PICKUP = re.compile(r', ([\w.-]+)\)')
 SERIAL = {x.strip() for x in os.environ.get('TASK_AGENT_SERIAL', '').split(',') if x.strip()}
 
 
+CLAIMED = []  # the task this process claimed to work
 _CLAIMS = {}  # this process's held claim locks (file descriptors), by name: kept open until it exits
 
 
@@ -3168,6 +3169,8 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.dry_run or SLOT:  # a launched run: its claim is its lock, and the launcher sweeps. A handed-back task is told
         rc = run(a)  # on the task itself, so only a crash fails its unit (the OnFailure alarm pages him; it runs once)
+        if SLOT and CLAIMED:
+            step('memory peak', record_peak, CLAIMED[0]['project'])
         return 0 if SLOT else rc
     lock = hold_lock()
     if not lock:
@@ -3202,20 +3205,59 @@ def pause(cmd):
 
 
 # How many runs go at once is the box's memory, not a fixed number (2026-12-13, his "set the limit dynamically").
-# A run reserves RUN_MB (the agent box, 14 days of runs doing real work: p50 0.5 GB, p90 2 GB, max 5 GB); a new one starts only
-# while MemAvailable, less what running runs may still grow into and RESERVE_MB for the box, has room for another.
+# Each run sets aside what runs on its product really used: the 90th percentile of their last peaks, plus a quarter
+# (a typical run takes 0.5 GB, a build-and-test one up to 5 GB). A product with too few runs yet sets aside RUN_MB.
+# A new run starts while free memory (MemAvailable plus the ZFS cache above its floor, which shrinks when asked),
+# less what live runs may still grow into and RESERVE_MB for the box, has room for its share. Starting until memory is
+# "almost full" instead fails late: runs grow after they start, and atlas hung from that on 2026-11-18.
 RUN_MB = int(os.environ.get('TASK_AGENT_RUN_MB', '2048'))
 RESERVE_MB = int(os.environ.get('TASK_AGENT_RESERVE_MB', '1536'))
+MIN_RUN_MB = 512
+PEAK_RUNS = 5  # a product's peaks needed before they count
 PSI_MEM_MAX = float(os.environ.get('TASK_AGENT_PSI_MEM', '10'))  # % of the last 10 s some task waited on memory
-MEMINFO, PSI_MEM = '/proc/meminfo', '/proc/pressure/memory'
+MEMINFO, PSI_MEM, ARCSTATS = '/proc/meminfo', '/proc/pressure/memory', '/proc/spl/kstat/zfs/arcstats'
 
 
 def mem_available_mb():
     with open(MEMINFO) as f:
         for line in f:
             if line.startswith('MemAvailable:'):
-                return int(line.split()[1]) // 1024
+                return int(line.split()[1]) // 1024 + zfs_cache_mb()
     raise OSError('no MemAvailable')
+
+
+def zfs_cache_mb():
+    """The ZFS cache above its floor: the kernel counts it as used, but it gives it back under pressure."""
+    try:
+        with open(ARCSTATS) as f:
+            stats = {p[0]: int(p[2]) for p in (line.split() for line in f) if len(p) == 3 and p[2].isdigit()}
+    except OSError:
+        return 0
+    return max(0, stats.get('size', 0) - stats.get('c_min', 0)) // 2**20
+
+
+def record_peak(project):
+    """This run's memory peak (its own unit's cgroup), kept per product for need_mb()."""
+    with open('/proc/self/cgroup') as f:
+        group = f.read().strip().split(':', 2)[-1]
+    with open(f'/sys/fs/cgroup{group}/memory.peak') as f:
+        mb = int(f.read()) // 2**20
+    with open(os.path.join(STATE, 'peaks.jsonl'), 'a') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(json.dumps({'at': NOW(), 'project': project, 'mb': mb}) + '\n')
+
+
+def need_mb(project):
+    """What a run on this product sets aside: p90 of its last 30 peaks plus a quarter, else RUN_MB."""
+    try:
+        with open(os.path.join(STATE, 'peaks.jsonl')) as f:
+            rows = [json.loads(x) for x in f if x.strip()]
+    except (OSError, ValueError):
+        rows = []
+    mbs = sorted(r['mb'] for r in rows if r.get('project') == project)[-30:]
+    if len(mbs) < PEAK_RUNS:
+        return RUN_MB
+    return max(MIN_RUN_MB, int(mbs[min(len(mbs) - 1, int(len(mbs) * 0.9))] * 1.25))
 
 
 def memory_pressure():
@@ -3229,7 +3271,7 @@ def memory_pressure():
 
 
 def live_runs():
-    """This box's launched runs now: {unit: MB they use}."""
+    """This box's launched runs now: {unit: (MB they use, their product)}."""
     try:
         r = subprocess.run([SYSTEMCTL, 'list-units', RUN_UNIT.format(id='*') + '.service', '--state=active', '--plain',
                             '--no-legend'], capture_output=True, text=True, timeout=60, check=False)
@@ -3241,24 +3283,35 @@ def live_runs():
         if not re.fullmatch(RUN_UNIT.format(id=r'\d+'), unit):
             continue
         try:
-            q = subprocess.run([SYSTEMCTL, 'show', '-p', 'MemoryCurrent', '--value', f'{unit}.service'],
-                               capture_output=True, text=True, timeout=60, check=False).stdout.strip()
-            runs[unit] = int(q) // 2**20 if q.isdigit() else 0
+            q = subprocess.run([SYSTEMCTL, 'show', '-p', 'MemoryCurrent', '-p', 'Description', f'{unit}.service'],
+                               capture_output=True, text=True, timeout=60, check=False).stdout
         except (OSError, subprocess.SubprocessError):
-            runs[unit] = 0
+            q = ''
+        props = dict(x.split('=', 1) for x in q.splitlines() if '=' in x)
+        mem, desc = props.get('MemoryCurrent', ''), props.get('Description', '')
+        m = re.search(r'\(([\w.-]+)\)$', desc)
+        runs[unit] = (int(mem) // 2**20 if mem.isdigit() else 0, m.group(1) if m else '')
     return runs
 
 
-def room(runs):
-    """How many more runs fit now (memory alone decides; see RUN_MB)."""
+def admit(todo, runs):
+    """The ready tasks that fit now, in queue order: each takes its product's share of free memory (need_mb). The
+    first that does not fit stops the rest, so a big run is never starved by small ones behind it."""
     if memory_pressure() > PSI_MEM_MAX:
-        return 0  # the box is already short: whatever MemAvailable says, wait
+        return []  # the box is already short: whatever MemAvailable says, wait
     try:
         free = mem_available_mb()
     except (OSError, ValueError):
-        return 0
-    growth = sum(max(0, RUN_MB - mb) for mb in runs.values())  # what live runs may still take
-    return max(0, (free - RESERVE_MB - growth) // RUN_MB)
+        return []
+    left = free - RESERVE_MB - sum(max(0, need_mb(p) - mb) for mb, p in runs.values())  # what live runs may grow into
+    fit = []
+    for t in todo:
+        need = need_mb(t['project'])
+        if need > left:
+            break
+        fit.append(t)
+        left -= need
+    return fit
 
 
 def launch_run(t):
@@ -3269,6 +3322,7 @@ def launch_run(t):
     env = {k: v for k, v in os.environ.items() if k.startswith('TASK_AGENT_') or k in ('HOME', 'PATH', 'LANG')}
     env.update(TASK_AGENT_SLOT='1', TASK_AGENT_UNIT=unit, TASK_AGENT_STATE=STATE, TASK_AGENT_CONTROL=CONTROL)
     cmd = ['systemd-run', f'--unit={unit}', '--collect', '--quiet', f'--working-directory={os.getcwd()}',
+           f"--description=task agent run #{t['id']} ({t.get('project') or 'none'})",
            '-p', 'RuntimeMaxSec=12h', '-p', f'OnFailure=alarm@{unit}.service']
     cmd += [f'--setenv={k}={v}' for k, v in sorted(env.items())]
     cmd += [sys.executable, os.path.abspath(__file__), '--id', str(t['id'])]
@@ -3337,15 +3391,16 @@ def launch_ready(dry):
         print('task-agent: systemd unreadable, nothing started', file=sys.stderr)
         return  # never start blind
     todo = to_launch(runs)
-    n = min(room(runs), max(0, MAX_RUNS_A_DAY - len(runs_today())))  # the day's run cap holds for a whole batch
+    fit = admit(todo, runs)[:max(0, MAX_RUNS_A_DAY - len(runs_today()))]  # the day's run cap holds for a whole batch
     if dry:
-        print(f'room for {n} more run(s) ({len(runs)} going); would start: '
-              + (', '.join(f"#{t['id']}" for t in todo[:n]) or 'none'))
+        print(f'{len(runs)} run(s) going; would start: '
+              + (', '.join(f"#{t['id']} ({need_mb(t['project'])} MB)" for t in fit) or 'none'))
         return
-    for t in todo[:n]:
+    for t in fit:
         launch_run(t)
-    if len(todo) > n:
-        print(f'task-agent: {len(todo) - n} ready task(s) wait for memory ({len(runs)} run(s) going)', file=sys.stderr)
+    if len(todo) > len(fit):
+        print(f'task-agent: {len(todo) - len(fit)} ready task(s) wait for memory ({len(runs)} run(s) going)',
+              file=sys.stderr)
 
 
 def run(a):
@@ -3390,6 +3445,8 @@ def not_waiting(tid):
 def claim_first(ready, tid=None):
     """The first ready task no other run has claimed since the queue was read, now claimed by this run."""
     task = next((t for t in ready if claim(t)), None)
+    if task:
+        CLAIMED[:] = [task]
     if not task and tid:
         print(f'task-agent: #{tid} is already being worked by another run', file=sys.stderr)
     return task
