@@ -2082,7 +2082,8 @@ LATER_SELF = re.compile(r"\b(i'll|i will|i'll be|i'm going to|i am going to|i'll
                         # "Když se to stane podruhé, postavím tu kontrolu" and "Až doběhne research, … pošlu" passed)
                         r"ulozim|postavim|spustim|udelam|dodelam|opravim|pridam|doplnim|zapisu|napisu|prepisu|nasadim|"
                         r"pripomenu|zjistim|zkusim|otestuj[iu]|pohlidam|ohlidam|zaridim|vratim se|pustim|nahraju|"
-                        r"odeslu|navrhnu|predam)\b", re.I)
+                        r"odeslu|navrhnu|predam|vratim|ozvu|rozjedu|"
+                        r"budu (kontrolovat|sledovat|hlidat|testovat|zkouset))\b", re.I)
 LATER_WHEN = re.compile(
     r"\b(tomorrow|tonight|this evening|overnight|later(?=( today| tonight| on)?\W*$| today| tonight)|"
     r"in the morning|first thing|next (run|week|time it runs)|"
@@ -2091,8 +2092,9 @@ LATER_WHEN = re.compile(
     r"zitra|rano|vecer|v noci|pozdeji|pristi tyden|za (hodinu|den|tyden|\d+ (hodin|dni))|"
     r"po (dnesnim|prvnim|nocnim|rannim) behu|v (dalsi|pristi) session|za par (minut|hodin|dni)|"
     # an event nobody watches: "když se to stane podruhé", "až se to zopakuje", "při další chybě"
-    r"(kdyz|az|jakmile|jestli) se to (stane|zopakuje|objevi|rozbije)|podruhe|"
-    r"(pri|po) (dalsi|pristi|druhe) (chybe)?)\b", re.I)
+    r"(kdyz|az|jakmile|jestli) se to (stane|zopakuje|objevi) (znovu|podruhe)|"
+    r"(pri|po) (dalsi\w*|pristi\w*|druhe\w*) (chybe|padu|behu|chybou|padem|behem)|"
+    r"v (pondeli|utery|stredu|ctvrtek|patek|sobotu|nedeli)|pozitri|na konci tydne)\b", re.I)
 # "once it finishes" is true when this session has background work that wakes it (the Stop hook's background_tasks
 # or session_crons), else the same empty promise.
 LATER_DONE = re.compile(r"\b((once|when|after) (it|that|the [\w-]+( [\w-]+)?) (run )?(has )?(run|runs|ran|finished|finishes|"

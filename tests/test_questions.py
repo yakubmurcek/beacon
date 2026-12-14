@@ -1164,7 +1164,9 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
                      'I will look at it later.',
                      '👉 Když se to stane podruhé, postavím tu kontrolu bez dalšího ptaní.',
                      'Až doběhne research, uložím ho do stejné složky a pošlu ti plán.',
-                     'Za pár hodin spustím import.', 'Zítra ráno na čísla pustím analytika.'):
+                     'Za pár hodin spustím import.', 'Zítra ráno na čísla pustím analytika.',
+                     'Po dalším běhu to ověřím.', 'V pondělí ti pošlu fakturu.', 'Zítra budu kontrolovat logy.',
+                     'Když se to stane znovu, opravím to.'):
             self.assertTrue(cli.later_promise(text), text)
         for text in ("I'll fix it now.", "Tomorrow's picks will show whether it worked.",
                      "When the reminder comes tomorrow, write it here and I'll read the log.",
@@ -1174,7 +1176,9 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
                      'Napiš mi a zítra to zkontroluju.', 'Když chceš, zítra ti pošlu přehled.',
                      'Teď to opravím a pošlu ti odkaz.', 'Hned to uložím.', 'Zítra ráno běží scout sám.',
                      'Uložím tvůj styl jako skill, aby se příště nemusel opakovat.',
-                     'Jakmile skok zopakuješ, uvidím, odkud jsi skočil, a test opravím.'):
+                     'Jakmile skok zopakuješ, uvidím, odkud jsi skočil, a test opravím.',
+                     'Podruhé už to prošlo, opravím ještě test.', 'Opravím to, aby se to podruhé nestalo.',
+                     'Po další úpravě to otestuju.'):
             self.assertFalse(cli.later_promise(text), text)
         self.assertFalse(cli.later_promise("I'll confirm here once it finishes.", woken=True))  # background work wakes it
         # a running agent wakes it
