@@ -106,7 +106,7 @@ def wispr_parts(text: str) -> dict[str, Any]:
     for ln in lines:
         s = ln.strip()
         if s.startswith('## '):
-            in_summary, in_next = s.lower().startswith('## wispr summary'), False
+            in_summary, in_next = s.lower().startswith('## wispr summary'), bool(NEXT_HEAD.match(s))
             continue
         if s.startswith('#'):
             in_next = bool(NEXT_HEAD.match(s))
@@ -122,13 +122,22 @@ def wispr_parts(text: str) -> dict[str, Any]:
 def epoch(started: str) -> float:
     """When it began, in seconds; a time without a zone is the deployment's own (file names are local time)."""
     try:
-        d = datetime.datetime.fromisoformat(started.replace('Z', '+00:00'))
+        d = datetime.datetime.fromisoformat(str(started).replace('Z', '+00:00'))
     except ValueError:
         return 0.0
     if d.tzinfo is None:
-        with contextlib.suppress(Exception):  # an unknown zone name: read it as UTC
+        try:
             d = d.replace(tzinfo=ZoneInfo(settings.TIMEZONE))
+        except Exception:  # an unknown zone name: read it as UTC
+            d = d.replace(tzinfo=datetime.UTC)
     return d.timestamp()
+
+
+def read_text(path: pathlib.Path) -> str:
+    try:
+        return path.read_text(encoding='utf-8', errors='replace')
+    except (OSError, ValueError):
+        return ''
 
 
 def minutes(txt: str) -> int:
@@ -142,7 +151,8 @@ def minutes(txt: str) -> int:
 def suggestions(meta: dict[str, Any], steps: list[str]) -> list[str]:
     """Things he could make a task of: the digest's follow-ups, his own action items, Wispr's next steps."""
     out: list[str] = []
-    for f in cast(list[Any], meta.get('follow_ups') or []):
+    fups: object = meta.get('follow_ups')
+    for f in cast(list[Any], fups if isinstance(fups, list) else []):
         if isinstance(f, dict) and isinstance(cast(dict[str, Any], f).get('what'), str):
             out.append(str(cast(dict[str, Any], f)['what']))
     for a in strs(meta.get('action_items')):
@@ -163,22 +173,20 @@ def suggestions(meta: dict[str, Any], steps: list[str]) -> list[str]:
 
 
 def read_recording(out: pathlib.Path, base: str) -> dict[str, Any]:
-    txt_path = out / f'{base}.txt'
-    try:
-        txt = txt_path.read_text(encoding='utf-8')
-    except OSError:
-        txt = ''
+    txt = read_text(out / f'{base}.txt')
     meta = read_json(out / f'{base}.meta.json')
-    wispr_path = out / f'{base}.wispr.md'
-    w = wispr_parts(wispr_path.read_text(encoding='utf-8')) if wispr_path.exists() else {}
-    speakers = [str(v) for v in cast(dict[str, Any], meta.get('speakers') or {}).values() if isinstance(v, str)]
+    wtext = read_text(out / f'{base}.wispr.md')
+    w = wispr_parts(wtext) if wtext else {}
+    sp: object = meta.get('speakers')
+    names = cast(list[Any], list(cast(dict[str, Any], sp).values()) if isinstance(sp, dict) else sp if isinstance(sp, list) else [])
+    speakers = [str(v) for v in names if isinstance(v, str)]
     people: list[str] = []
     for n in speakers:
         if n.strip() and not is_me(n) and not GENERIC.match(n.strip()) and n not in people:
             people.append(n.strip()[:48])
     when = WHEN.search(base)
-    started = str(meta.get('started_at') or w.get('start') or
-                  (f'{when.group(1)}T{when.group(2)}:{when.group(3)}:{when.group(4)}' if when else ''))
+    at = next((e for e in (epoch(str(c)) for c in (meta.get('started_at'), w.get('start'),
+               f'{when.group(1)}T{when.group(2)}:{when.group(3)}:{when.group(4)}' if when else '') if c) if e > 0), 0.0)
     source = 'note' if base.startswith('note-') else 'wispr' if meta.get('source') == 'wispr' or w else 'memo'
     summary = str(meta.get('summary') or '')
     gist = str(w.get('gist') or '') or summary.split('. ')[0]
@@ -187,17 +195,23 @@ def read_recording(out: pathlib.Path, base: str) -> dict[str, Any]:
     title = next((t for t in (str(w.get('title') or '').strip(), str(meta.get('title') or '').strip())
                   if t and not re.match(r'^wispr[ _-]*\d{4}', t, re.I) and t != base), '')
     mins = minutes(txt)
-    if w.get('end') and w.get('start'):  # Wispr's own clock: its transcript times are only estimated
-        mins = max(mins, round((epoch(str(w['end'])) - epoch(str(w['start']))) / 60))
+    w0, w1 = epoch(str(w.get('start') or '')), epoch(str(w.get('end') or ''))
+    if 0 < w0 <= w1:  # Wispr's own clock: its transcript times are only estimated
+        mins = max(mins, round((w1 - w0) / 60))
     return {
-        'base': base, 'source': source, 'at': epoch(started), 'minutes': mins,
+        'base': base, 'source': source, 'at': at, 'minutes': mins,
         'title': title if fold(title) not in ('', 'wispr') else _name_of(base),
         'gist': gist, 'people': people, 'solo': bool(summary) and not people,
         'short': mins < SHORT_MIN and len(txt) < 1500,
-        'digested': bool(summary), 'wispr_link': w.get('link') or meta.get('share_link') or '',
+        'digested': bool(summary), 'wispr_link': w.get('link') or _wispr_link(meta.get('share_link')),
         'wispr_id': str(meta.get('wispr_id') or ''),
         'suggested': suggestions(meta, cast(list[str], w.get('steps') or [])),
     }
+
+
+def _wispr_link(v: object) -> str:
+    """A Wispr share link only when it is one (it becomes a link and a search key)."""
+    return v if isinstance(v, str) and WISPR_LINK.fullmatch(v) else ''
 
 
 def _name_of(base: str) -> str:
@@ -209,7 +223,13 @@ def _name_of(base: str) -> str:
 def read_folder(root: str) -> list[dict[str, Any]]:
     out = pathlib.Path(root) / 'output-scribe'
     bases = sorted({p.name[:-4] for p in out.glob('*.txt')})
-    return [read_recording(out, b) for b in bases]
+    recs: list[dict[str, Any]] = []
+    for b in bases:
+        try:
+            recs.append(read_recording(out, b))
+        except Exception:  # one odd file must not take the page down
+            log.exception('meetings: skipped %s', b)
+    return recs
 
 
 # ------------------------------------------------------------ talked through: the corpus
@@ -252,7 +272,12 @@ def _talked(con: sqlite3.Connection, recs: list[dict[str, Any]], marks: tuple[st
         if not keys:
             continue
         q = ' OR '.join(f'text:{k}' if k.startswith('"') else f'text:"{k}"' for k in keys)
-        for tid, ts in con.execute(HITS, (q, SOURCE)):
+        try:
+            found = con.execute(HITS, (q, SOURCE)).fetchall()
+        except sqlite3.Error:
+            log.warning('meetings: search failed for %s', r['base'])
+            continue
+        for tid, ts in found:
             hits.setdefault(r['base'], {})[tid] = ts
     per_thread: dict[str, int] = {}
     for ts in hits.values():
@@ -333,7 +358,8 @@ class Meetings:
         if not self.tasks:
             return {}
         out: dict[str, list[dict[str, Any]]] = {}
-        rows = cast(list[dict[str, Any]], self.tasks.list(status='all', limit=2000))
+        with self.store.connect() as con:  # every task, however old: no cap, no annotate
+            rows = [dict(r) for r in con.execute("SELECT id, title, status, body FROM tasks WHERE body LIKE '%output-scribe/%'")]
         for t in rows:
             body = str(t.get('body') or '')
             if 'output-scribe/' not in body:
@@ -372,7 +398,7 @@ class Meetings:
         title = text if len(text) <= 70 else text[:69].rsplit(' ', 1)[0] + '…'
         name = rec['title'] or base
         body = '\n'.join([
-            '## Goal', f'{text}.', f'From the recording "{name}" ({datetime.date.fromtimestamp(rec["at"]).isoformat()}).', '',
+            '## Goal', f'{text}.', f'From the recording "{name}"' + (f' ({_day(rec["at"])}).' if rec['at'] else '.'), '',
             '## Done-test', f'- Done: {text}', '',
             '## Steps', f'1. 👤 {settings.OWNER_NAME}: {text}', '',
             '## Context', f'- Transcript: output-scribe/{base}.txt',
@@ -383,6 +409,13 @@ class Meetings:
         if project:
             fields['project'] = project
         return cast(dict[str, Any], self.tasks.create(fields))
+
+
+def _day(at: float) -> str:
+    try:
+        return datetime.datetime.fromtimestamp(at, ZoneInfo(settings.TIMEZONE)).date().isoformat()
+    except Exception:
+        return datetime.datetime.fromtimestamp(at, datetime.UTC).date().isoformat()
 
 
 def _suggestion_of(body: str) -> str:

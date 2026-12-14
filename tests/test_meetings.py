@@ -149,6 +149,22 @@ class Page(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.m.mark(NOTE, 'maybe')
 
+    def test_odd_files_never_take_the_page_down(self):
+        bad = pathlib.Path(self.folder) / 'output-scribe'
+        (bad / 'broken_2026-12-01_10-00-00.txt').write_bytes(b'\xff\xfe junk')
+        (bad / 'broken_2026-12-01_10-00-00.meta.json').write_text(json.dumps(
+            {'speakers': ['Petr Novak'], 'follow_ups': 5, 'started_at': 'n/a',
+             'share_link': 'javascript:alert(1)"'}), encoding='utf-8')
+        x = self.one('broken_2026-12-01_10-00-00')
+        self.assertEqual(x['people'], ['Petr Novak'])
+        self.assertEqual(x['wispr_link'], '')  # never a javascript: link, never a broken search
+        self.assertGreater(x['at'], 0)  # the file name's date, when started_at is junk
+        self.assertEqual([s['id'] for s in self.one(TALK)['sessions']], ['t-talk'])
+
+    def test_level_two_next_steps(self):
+        w = meetings.wispr_parts('# T\n\n## Next steps\n- Call Sam\n')
+        self.assertEqual(w['steps'], ['Call Sam'])
+
     def test_no_folder_no_corpus(self):
         m = meetings.Meetings(self.store, self.tasks, corpus_db=os.path.join(self.tmp.name, 'none.db'),
                               root=os.path.join(self.tmp.name, 'none'))
