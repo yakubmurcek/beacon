@@ -3216,6 +3216,7 @@ MIN_RUN_MB = 512
 PEAK_RUNS = 5  # a product's peaks needed before they count
 PSI_MEM_MAX = float(os.environ.get('TASK_AGENT_PSI_MEM', '10'))  # % of the last 10 s some task waited on memory
 MEMINFO, PSI_MEM, ARCSTATS = '/proc/meminfo', '/proc/pressure/memory', '/proc/spl/kstat/zfs/arcstats'
+CGROUP_SELF, CGROUP_ROOT = '/proc/self/cgroup', '/sys/fs/cgroup'
 
 
 def mem_available_mb():
@@ -3238,9 +3239,9 @@ def zfs_cache_mb():
 
 def record_peak(project):
     """This run's memory peak (its own unit's cgroup), kept per product for need_mb()."""
-    with open('/proc/self/cgroup') as f:
+    with open(CGROUP_SELF) as f:
         group = f.read().strip().split(':', 2)[-1]
-    with open(f'/sys/fs/cgroup{group}/memory.peak') as f:
+    with open(f'{CGROUP_ROOT}{group}/memory.peak') as f:
         mb = int(f.read()) // 2**20
     with open(os.path.join(STATE, 'peaks.jsonl'), 'a') as f:
         fcntl.flock(f, fcntl.LOCK_EX)

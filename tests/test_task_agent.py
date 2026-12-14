@@ -363,6 +363,28 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.peaks('web', 200, 220, 240, 260, 280)
         self.assertEqual(self.agent.need_mb('web'), 512)  # never below the floor
 
+    def test_a_launched_run_records_its_peak_for_its_product(self):
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        root = os.path.join(self.dir.name, 'cg')
+        os.makedirs(os.path.join(root, 'system.slice', 'task-agent-run-7.service'))
+        with open(os.path.join(root, 'system.slice', 'task-agent-run-7.service', 'memory.peak'), 'w') as f:
+            f.write(str(700 * 2**20))
+        me = os.path.join(self.dir.name, 'self-cgroup')
+        with open(me, 'w') as f:
+            f.write('0::/system.slice/task-agent-run-7.service\n')
+        self.agent.CGROUP_SELF, self.agent.CGROUP_ROOT = me, root
+        for _ in range(5):
+            self.agent.record_peak('web')
+        self.assertEqual(self.agent.need_mb('web'), 875)
+
+    def test_live_runs_reads_each_units_memory_and_product(self):
+        stub = os.environ['TASK_AGENT_SYSTEMCTL']
+        with open(stub, 'w') as f:
+            f.write('#!/bin/sh\ncase "$1" in\n'
+                    'list-units) printf "task-agent-run-5.service loaded active running x\\nother.service a b c\\n";;\n'
+                    'show) printf "MemoryCurrent=%s\\nDescription=task agent run #5 (web)\\n" 314572800;;\nesac\n')
+        self.assertEqual(self.agent.live_runs(), {'task-agent-run-5': (300, 'web')})
+
     def test_admit_fits_runs_by_their_products_share_of_free_memory(self):
         os.makedirs(self.agent.STATE, exist_ok=True)
         self.peaks('web', *[600] * 10)  # 750 MB a run
