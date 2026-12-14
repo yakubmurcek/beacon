@@ -134,6 +134,18 @@ function session(x) {
     h('a', { class: 'sess-open', href: `/usage#/session/${encodeURIComponent(x.id)}`, 'aria-label': `Open the session: ${x.title}` }, x.working ? 'working' : 'waiting'));
 }
 
+// Where the project stands on the road to money (settings `stage`) and how long the current job has left; the dots
+// already say how many work, so no "1 working" (his note 2026-12-14: "completely redundant").
+const STAGE = { build: '🛠️ Building v1', out: '🚀 Live', players: '👥 Has players', money: '💰 Earning' };
+function facts(p) {
+  const j = p.jobs?.[0];
+  const left = j?.left && j.left !== 'waiting for you' ? `⏱️ ${j.left} left` : null;
+  const bits = [p.waiting ? h('span', { class: 'tag wait' }, 'Waiting for you') : null,
+    STAGE[p.stage] ? h('span', { class: 'tag' }, STAGE[p.stage]) : null,
+    !p.waiting && left ? h('span', { class: 'tag' }, left) : null].filter(Boolean);
+  return bits.length ? h('div', { class: 'facts' }, bits) : null;
+}
+
 // The card's face: the project's own app icon or logo, else its emoji, else its initial; the tools card keeps 🧑‍💻.
 function face(p, k) {
   const ic = p.icon || {};
@@ -149,7 +161,7 @@ function node(p) {
   return h('article', { class: 'node' + (p.waiting ? ' waiting' : ' busy'), style: `--c:${c}` },
     h('div', { class: 'node-top' },
       face(p, k),
-      h('div', { class: 'id' }, h('h2', null, p.name), h('span', { class: 'tag' }, p.waiting ? 'Waiting for you' : `${p.busy} working`))),
+      h('div', { class: 'id' }, h('h2', null, p.name), facts(p))),
     h('p', { class: 'doing' }, line),
     // the sessions as dots, one per helper (green working, amber waiting); a tap opens who they are
     ss.length ? h('details', { class: 'who' },
