@@ -104,6 +104,31 @@ class BackupsTest(unittest.TestCase):
         self.assertEqual((drive['title'], drive['tone'], drive['copies']), ('iCloud Drive', 'warn', '1 copy (iCloud only)'))
         self.assertEqual(drive['note'], 'no second copy yet')
 
+    def test_every_folder_is_listed_with_its_own_count_against_the_box(self):
+        self.report.update(verified_at=NOW - 1800, folders=[
+            {'name': 'Pictures', 'bytes': 9_000, 'files': 13026, 'atlas_files': 13026, 'missing': 0, 'changed': 0},
+            {'name': 'Projects', 'bytes': None, 'files': 900, 'atlas_files': 890, 'missing': 10, 'changed': 2},
+            {'name': 'Movies', 'bytes': 5_000, 'files': 3, 'atlas_files': 0, 'missing': 3, 'changed': 0},
+            {'name': '.codex', 'bytes': 400, 'files': 1, 'atlas_files': 1, 'missing': 0, 'changed': 0},
+            {'name': '.grok', 'bytes': 300, 'files': 2, 'atlas_files': 2, 'missing': 0, 'changed': 1},
+            {'name': '(files in the home folder: settings, shell history, keys)', 'bytes': 200},
+            {'name': 'Drop', 'bytes': 0, 'files': 0, 'atlas_files': 0}])
+        self.report['apps'] = [{'name': 'Voice Memos', 'bytes': 100, 'files': 4, 'atlas_files': 4, 'missing': 0}]
+        mac = self.read()[0][0]
+        got = [(f['name'], f['count'], f['check'], f['tone']) for f in mac['folders']]
+        self.assertEqual(got, [
+            ('Projects', '900 files', '12 newer on Mac', 'warn'),
+            ('Pictures', '13,026 files', '✓ on atlas', 'good'),
+            ('Movies', '3 files', '✗ not on atlas', 'bad'),
+            ("app settings and AI tools' data", '3 files', '1 newer on Mac', 'warn'),
+            ('settings and keys', '', 'not counted', 'warn')])
+        dots = mac['folders'][3]['parts']
+        self.assertEqual([d['name'] for d in dots], ['Codex sessions (.codex)', 'Grok (.grok)'])
+        self.assertEqual(mac['apps'][0]['check'], '✓ on atlas')
+        self.assertEqual(mac['checked'], 'counted file by file 30 min ago')
+        self.assertEqual((mac['tone'], mac['note']), ('bad', 'not on atlas: Movies'))
+        self.assertEqual(mac['sub'], '1 of 5 folders match atlas file for file')
+
     def test_unreadable_files_turn_the_mac_row_amber(self):
         self.report['unreadable'] = ['~/a', '~/b']
         mac = self.read()[0][0]

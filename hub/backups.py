@@ -122,6 +122,56 @@ def folder_names(folders: list[dict[str, Any]], shown: int = 6) -> str:
     return ', '.join(names[:shown]) + (f' and {more} more' if more > 0 else '')
 
 
+FOLDER_ICONS = {'Pictures': '🖼️', 'Downloads': '📥', 'Movies': '🎬', 'Documents': '📄', 'Music': '🎵', 'Desktop': '🖥️',
+                'Projects': '🧑‍💻', 'Library': '🧩', 'Applications': '📦'}
+DOTS = "app settings and AI tools' data"
+
+
+def folder_check(f: dict[str, Any]) -> tuple[str, str]:
+    """One folder's proof, counted file by file after the copy: ('all on atlas ✓', 'good') or what differs."""
+    if f.get('files') is None:
+        return 'not counted', 'warn'
+    n, there = int(f.get('files') or 0), int(f.get('atlas_files') or 0)
+    newer = int(f.get('missing') or 0) + int(f.get('changed') or 0)
+    if n and not there:
+        return '✗ not on atlas', 'bad'
+    if newer:
+        return f'{newer:,} newer on Mac', 'warn'
+    return '✓ on atlas', 'good'
+
+
+def folder_line(f: dict[str, Any], name: str, icon: str) -> dict[str, Any]:
+    check, tone = folder_check(f)
+    n = f.get('files')
+    count = f'{int(n):,} file{"s" * (int(n) != 1)}' if n is not None else ''
+    return {'icon': icon, 'name': name, 'size': size(f.get('bytes')), 'count': count, 'check': check, 'tone': tone,
+            'bytes': f.get('bytes')}
+
+
+def folder_lines(folders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every folder in the copy, biggest first, as a line with its own count and check; hidden folders as one summed
+    line whose parts come along (drawn folded). Folders with no files are left out of both."""
+    lines: list[dict[str, Any]] = []
+    dots: list[dict[str, Any]] = []
+    # Projects is counted but not sized (its own copy): it goes first, as the biggest
+    for f in sorted(folders, key=lambda f: -(f.get('bytes') if f.get('bytes') is not None else 1 << 50)):
+        name = str(f.get('name') or '')
+        if not f.get('bytes') and not f.get('files'):
+            continue
+        if name.startswith('.'):
+            dots.append(f)
+            continue
+        icon = '🔑' if name.startswith('(') else FOLDER_ICONS.get(name, '📁')
+        lines.append(folder_line(f, folder_word(name) if name.startswith('(') or name == 'Library' else name, icon))
+    if dots:
+        keys = ('bytes', 'files', 'atlas_files', 'missing', 'changed')
+        total = {k: sum(int(d.get(k) or 0) for d in dots) for k in keys}
+        line = folder_line(total, DOTS, '⚙️')
+        line['parts'] = [folder_line(d, f'{plain(str(d["name"]))} ({d["name"]})', '•') for d in dots]
+        lines.append(line)
+    return sorted(lines, key=lambda x: -(x['bytes'] if x['bytes'] is not None else 1 << 50))
+
+
 def day(at: float) -> str:
     t = time.localtime(at)
     return f'{t.tm_mday} {time.strftime("%b", t)}'
@@ -252,7 +302,20 @@ def mac_row(c: Ctx, report: dict[str, Any], raw: str | None) -> Row:
     names = folder_names(folders) or 'Desktop, Documents, Pictures, Projects and more'
     if report.get('scope'):
         names = f"{str(report['scope']).capitalize()}: {names}"
-    return {'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [c.box],
+    lines = folder_lines(folders)
+    apps = [folder_line(a, str(a.get('name') or plain(str(a.get('path') or ''))), '•')
+            for a in cast(list[dict[str, Any]], report.get('apps') or [])]
+    checked = float(report.get('verified_at') or 0) or None
+    if lines and checked:
+        same = sum(x['tone'] == 'good' for x in lines)
+        names = f'{same} of {len(lines)} folders match atlas file for file'
+        if not why and same < len(lines):
+            why = 'the rest changed after the copy: the next copy takes them'
+        lost = [x['name'] for x in lines if x['tone'] == 'bad']
+        if lost:
+            tone, why = 'bad', 'not on atlas: ' + ', '.join(lost)
+    return {'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [c.box], 'folders': lines, 'apps': apps,
+            'checked': checked,
             'bytes': sum(int(f.get('bytes') or 0) for f in folders) or c.size_of('mac'),
             'at': mac_at, 'tone': worst(tone, fresh(mac_at, c.now)), 'why': why,
             'how': 'the Mac copies them every night and says what it sent'}
@@ -359,7 +422,10 @@ def item(r: Row, now: float) -> dict[str, Any]:
     chips = [x for x in (size(r.get('bytes')), age) if x]
     places = [{'label': label, 'kind': kind} for label, kind in r['where']]
     return {'icon': r['icon'], 'title': r['name'], 'sub': r['what'], 'places': places, 'copies': r['copies'], 'chips': chips,
-            'note': r['why'] or r['how'], 'tone': r['tone']}
+            'note': r['why'] or r['how'], 'tone': r['tone'],
+            **({'folders': r['folders'], 'apps': r.get('apps') or [],
+                'checked': f"counted file by file {ago(r['checked'], now)}" if r.get('checked') else 'not counted file by file yet'}
+               if r.get('folders') else {})}
 
 
 class Backups:
