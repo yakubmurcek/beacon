@@ -2459,15 +2459,32 @@ def github_rules(slug, env):
     return rules if rules_at(slug, env, rules.get('base', 'main')) == rules else None
 
 
-def automerge_repos():
-    """GitHub slugs of the repos with a rules file in some checkout under PROJECTS, each once (worktrees collapse)."""
+def automerge_repos(env=None):
+    """GitHub slugs of the repos with a rules file in some checkout under PROJECTS, each once (worktrees collapse),
+    plus, with `env`, every repo with an open `agent-run` PR by the agents' login: a repo made on another machine has
+    no checkout on this box, yet its handed-over PRs must land too (task 2483). `github_rules` then decides; a repo
+    without rules on GitHub is skipped there."""
     slugs = {}
     for repo_dir in sorted(glob.glob(os.path.join(PROJECTS, '*', ''))):
         if automerge_rules(repo_dir):
             slug = repo_slug(repo_dir)
             if slug:
                 slugs.setdefault(slug.lower(), slug)
+    for slug in labelled_repos(env) if env is not None else []:
+        slugs.setdefault(slug.lower(), slug)
     return list(slugs.values())
+
+
+def labelled_repos(env):
+    """Repos with an open PR the agents' login opened and that carries AGENT_LABEL, from one GitHub search; [] when
+    the search fails (the checkouts above still count)."""
+    try:
+        found = gh_json(['search', 'prs', '--author', '@me', '--state', 'open', '--label', AGENT_LABEL,
+                         '--json', 'repository', '--limit', '200'], env) or []
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
+        print(f'task-agent: auto-merge: GitHub search for {AGENT_LABEL} PRs failed: {e}', file=sys.stderr)
+        return []
+    return sorted({str((p.get('repository') or {}).get('nameWithOwner') or '') for p in found} - {''})
 
 
 TESTS = re.compile(r'(\.test\.|\.spec\.|(^|/)(tests?|e2e|__tests__)/)', re.I)
@@ -2757,9 +2774,8 @@ def breaker_tripped(rules, log, env):
 def automerge():
     """Every repo with an automerge.json on its GitHub default branch: its open PRs below the line, oldest first, up
     to `per_day` merges a day, in its merge hours, and never again after one of its merges was reverted (the breaker)."""
-    env = None
-    for slug in automerge_repos():
-        env = env or gh_env()
+    env = gh_env()
+    for slug in automerge_repos(env):
         step(f'auto-merge {slug}', automerge_repo, slug, env)  # one repo's failure never stops the next
 
 
@@ -2919,7 +2935,7 @@ def automerge_dry(rules_file=None):
     if rules_file:
         with open(rules_file) as f:
             local = json.load(f)
-    slugs = automerge_repos()
+    slugs = automerge_repos(env)
     if local and local['repo'] not in slugs:
         slugs.append(local['repo'])
     for slug in slugs:
