@@ -169,8 +169,8 @@ TAPPED = re.compile(r'^Beacon move: \S+$', re.M)
 # so a tap never waits behind, or depends on, the scoped game agent.
 TAPPED_ONLY = os.environ.get('TASK_AGENT_TAPPED') == '1'
 # Parallel runs (2026-12-13, his call: no fixed worker count). `task-agent launch` (one timer) does the chores and
-# starts a run in its own transient unit (task-agent-slot-N, own state folder) for each ready task while the box has
-# room (admit()); a slot run (TASK_AGENT_SLOT=1) does no chores and works the first ready task it can claim. A claim is
+# starts a run in its own transient unit (task-agent-run-<id>, the launcher's state folder) for each ready task while
+# the box has room (room()); a launched run (TASK_AGENT_SLOT=1) does no chores and works its task once claimed. A claim is
 # a lock in CONTROL/claims held for the whole run: two runs never take one task, and a SERIAL product (one Studio PC,
 # one dev copy) has one lock for all its tasks, so two runs never share its machine. Replaced 12 fixed workers.
 # Where the pause, the kill switch and the claims live: the launcher's state folder, so one `pause` holds every run.
@@ -713,7 +713,7 @@ def stop_leftover_jails(every=False):
             if not m:
                 continue
             claim_name = f'task-{m.group(1)}'
-            if not every and not _lock(claim_name):
+            if not every and (claim_name in _CLAIMS or not _lock(claim_name)):  # this run's own, or another live one
                 continue  # its run is alive
             try:
                 print(f'task-agent: stopping leftover {name}', file=sys.stderr)
@@ -2373,6 +2373,8 @@ def sweep_dead_pickups(own=False):
                 continue
         elif named:
             continue
+        if not _lock(f"task-{t['id']}", hold=False):
+            continue  # a run holds it (a launched run mid-check notes 🔎/🔁 with no name): alive
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
         again = (died == 0 and time.time() - n['at'] < 86400 and TAG in full['tags']
@@ -3097,11 +3099,11 @@ def step(name, fn, *args):
         return None
 
 
-def hold_lock():
+def hold_lock(name='lock'):
     """The box's run lock, held until the process exits: a run by hand (`--id`) and the timer's
     never work at once, and while it is held nobody is mid-run, which the orphan sweep relies on."""
     os.makedirs(STATE, exist_ok=True)
-    f = open(os.path.join(STATE, 'lock'), 'w')
+    f = open(os.path.join(STATE, name), 'w')
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -3164,8 +3166,11 @@ def main(argv=None):
     p.add_argument('--dry-run', action='store_true', help="show what it would take, change nothing")
     p.add_argument('--id', type=int, help='work this task now (it must be handed to the agent)')
     a = p.parse_args(argv)
-    if a.dry_run or SLOT:
-        return run(a)  # a launched run: its claim is its lock, and the launcher sweeps
+    if a.dry_run:
+        return run(a)
+    if SLOT:  # a launched run: its claim is its lock, and the launcher sweeps. A handed-back task is told on the task
+        run(a)  # itself, so only a crash fails the unit (its OnFailure alarm pages him; each unit runs once)
+        return 0
     lock = hold_lock()
     if not lock:
         print('task-agent: another run is going on this box', file=sys.stderr)
@@ -3281,7 +3286,7 @@ def launch_run(t):
 
 def launch(dry=False):
     """The timer's tick: the chores once, then one run per ready task while the box has memory for it."""
-    lock = hold_lock()
+    lock = hold_lock('launch.lock')  # its own: a run by hand (the box lock, for hours) never stalls the ticks
     if not lock:
         return 0
     try:
@@ -3292,8 +3297,20 @@ def launch(dry=False):
     return 0
 
 
+def adopt_held():
+    """The night's messages the old fixed workers held (task-agent-2 … -12, gone 2026-12-13) join this one's."""
+    for path in glob.glob(os.path.join(os.path.dirname(STATE.rstrip('/')), 'task-agent-[0-9]*', 'held.jsonl')):
+        with open(path) as f:
+            rows = f.read()
+        with open(os.path.join(STATE, 'held.jsonl'), 'a') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.write(rows)
+        os.remove(path)
+
+
 def launch_chores():
     """The tick's passes before any start; True when nothing may start now."""
+    step('old held messages', adopt_held)
     step('held messages', flush_held)
     step('leftover jails', stop_leftover_jails)
     step('orphan sweep', sweep_orphans)
@@ -3321,7 +3338,8 @@ def launch_ready(dry):
     if runs is None:
         print('task-agent: systemd unreadable, nothing started', file=sys.stderr)
         return  # never start blind
-    todo, n = to_launch(runs), room(runs)
+    todo = to_launch(runs)
+    n = min(room(runs), max(0, MAX_RUNS_A_DAY - len(runs_today())))  # the day's run cap holds for a whole batch
     if dry:
         print(f'room for {n} more run(s) ({len(runs)} going); would start: '
               + (', '.join(f"#{t['id']}" for t in todo[:n]) or 'none'))
@@ -3335,7 +3353,7 @@ def launch_ready(dry):
 def run(a):
     if not a.dry_run and not SLOT:
         step('held messages', flush_held)  # the night's messages first, in the order they were held
-    if not a.dry_run and not a.id:
+    if not a.dry_run and (not a.id or SLOT):  # a launched run checks the brakes again: they may have moved since
         if not SLOT:
             chores()
         if held_back():
@@ -3348,7 +3366,11 @@ def run(a):
     if a.id:
         ready = [t for t in ready if t['id'] == a.id]
         if not ready:
-            sys.exit(f'task-agent: #{a.id} is not waiting for the agent (open, todo, tagged {TAG}, not parked)')
+            why = f'task-agent: #{a.id} is not waiting for the agent (open, todo, tagged {TAG}, not parked)'
+            if SLOT:  # taken by another run since the launch: nothing wrong, no alarm
+                print(why, file=sys.stderr)
+                return 0
+            sys.exit(why)
     if a.dry_run:
         for t in ready:
             print(cli.line(t))

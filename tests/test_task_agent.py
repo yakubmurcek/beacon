@@ -376,6 +376,94 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         with open(self.systemctl_log) as f:
             self.assertIn('stop cts-agent-7.service', f.read())  # the kill switch stops live ones too
 
+    def test_a_launched_run_works_its_task_by_id_and_names_its_unit(self):
+        t = self.hand('Fix login', 'pr')
+        self.agent.SLOT, self.agent.WORKER = True, f"task-agent-run-{t['id']}"
+        self.assertEqual(self.agent.main(['--id', str(t['id'])]), 0)
+        got = self.tasks.get(t['id'])
+        self.assertEqual(got['status'], 'doing')
+        self.assertIn(f"task-agent-run-{t['id']})", got['comments'][0]['text'])  # its pickup names its unit
+        self.assertIn(f"task-{t['id']}", self.agent._CLAIMS)  # held until the run's process ends
+
+    def test_a_launched_run_whose_task_is_gone_exits_quietly(self):
+        t = self.tasks.create({'title': 'done already', 'tags': ['claude'], 'status': 'done'})
+        self.agent.SLOT = True
+        self.assertEqual(self.agent.main(['--id', str(t['id'])]), 0)  # no failed unit, so no alarm to his phone
+
+    def test_a_launched_run_checks_the_brakes_again_before_it_starts(self):
+        t = self.hand('Fix login', 'pr')
+        self.agent.SLOT = True
+        self.agent.stop_agent('stopped between the launch and the start')
+        self.assertEqual(self.agent.main(['--id', str(t['id'])]), 0)
+        self.assertFalse(os.path.exists(self.seen))  # no model call
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+
+    def test_a_launched_run_mid_check_is_never_swept(self):
+        t = self.tasks.create({'title': 'checked', 'tags': ['claude'], 'status': 'doing'})
+        self.tasks.comment(t['id'], '🔁 Kontrola opravu zamítla, druhý pokus.', 'task-agent')
+        let_go = self.hold_claim(f"task-{t['id']}")  # its run (no lock in any state folder) is alive
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'doing')
+        let_go()
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+
+    def test_the_launcher_starts_no_more_runs_than_the_day_has_left(self):
+        for i in range(4):
+            self.tasks.create({'title': f'task {i}', 'tags': ['claude'], 'project': 'site'})
+        started = []
+        self.agent.launch_run = lambda t: started.append(t['id'])
+        self.agent.live_runs, self.agent.room = (lambda: {}), (lambda runs: 10)
+        self.agent.MAX_RUNS_A_DAY = 3
+        self.agent.log_run()
+        self.agent.main(['launch'])
+        self.assertEqual(len(started), 2)
+
+    def test_a_run_by_hand_never_stalls_the_launcher(self):
+        self.tasks.create({'title': 'task', 'tags': ['claude'], 'project': 'site'})
+        started = []
+        self.agent.launch_run = lambda t: started.append(t['id'])
+        self.agent.live_runs, self.agent.room = (lambda: {}), (lambda runs: 10)
+        box = self.agent.hold_lock()  # a run by hand holds the box lock for hours
+        self.addCleanup(box.close)
+        self.agent.main(['launch'])
+        self.assertEqual(len(started), 1)
+
+    def test_launch_run_starts_its_own_unit_with_the_launchers_settings(self):
+        import subprocess
+        seen = []
+        real = subprocess.run
+        def fake(cmd, *a, **k):
+            if cmd[0] == 'systemd-run':
+                seen.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+            return real(cmd, *a, **k)
+        self.agent.subprocess.run = fake
+        self.addCleanup(setattr, self.agent.subprocess, 'run', real)
+        os.environ['TASK_AGENT_SERIAL'] = 'game'
+        self.addCleanup(os.environ.pop, 'TASK_AGENT_SERIAL', None)
+        self.assertTrue(self.agent.launch_run({'id': 42}))
+        cmd = seen[0]
+        self.assertIn('--unit=task-agent-run-42', cmd)
+        self.assertIn('OnFailure=alarm@task-agent-run-42.service', cmd)
+        self.assertEqual(cmd[-2:], ['--id', '42'])
+        env = dict(c[len('--setenv='):].split('=', 1) for c in cmd if c.startswith('--setenv='))
+        self.assertEqual((env['TASK_AGENT_SLOT'], env['TASK_AGENT_UNIT']), ('1', 'task-agent-run-42'))
+        self.assertEqual((env['TASK_AGENT_STATE'], env['TASK_AGENT_SERIAL']), (self.agent.STATE, 'game'))
+        self.assertFalse([k for k in env if k.startswith(('TASKS_', 'GH_'))])  # no token in a unit's settings
+
+    def test_the_old_workers_held_messages_are_not_lost(self):
+        self.agent.STATE = os.environ['TASK_AGENT_STATE'] = os.path.join(self.dir.name, 'task-agent')
+        old = os.path.join(self.dir.name, 'task-agent-2')
+        os.makedirs(old, exist_ok=True)
+        with open(os.path.join(old, 'held.jsonl'), 'w') as f:
+            f.write('{"args": ["x"], "at": 1}\n')
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        self.agent.adopt_held()
+        self.assertFalse(os.path.exists(os.path.join(old, 'held.jsonl')))
+        with open(os.path.join(self.agent.STATE, 'held.jsonl')) as f:
+            self.assertIn('"x"', f.read())
+
     def test_a_launched_runs_dead_pickup_is_swept_once_its_unit_is_gone(self):
         t = self.tasks.create({'title': 'launched', 'tags': ['claude'], 'status': 'doing'})
         self.tasks.comment(t['id'], f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd, '
