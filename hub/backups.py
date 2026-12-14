@@ -1,0 +1,303 @@
+# pyright: strict
+"""Is everything backed up? One row per kind of data, read live from the backup jobs' own files (Labs `backups`).
+
+The jobs that make the copies leave stamps on the backup box (an epoch in a file when a run went well, a report
+the Mac's nightly copy writes, the key check's journal). Settings `backups` name those files and commands; the hub
+pipes PROBE to that box over the configured command (an ssh hop, or nothing for this machine) and gets them all
+back in one JSON round trip. Nothing is copied: every view reads the stamps again (cached MAX_AGE).
+
+A row is green when its job proved a good copy within STALE_H hours, amber when the proof is older, partial or
+not written yet, red when a job reported a failure or something on the Mac has no copy at all.
+"""
+import json
+import logging
+import re
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from typing import Any, cast
+
+from settings import CONFIG
+
+log = logging.getLogger('beacon.backups')
+
+MAX_AGE = 300  # the stamps change once a night: no need to hop to the box on every view
+TIMEOUT = 12
+STALE_H = 36
+
+Probe = dict[str, Any]
+Row = dict[str, Any]
+
+# Runs on the backup box (python3 on stdin): reads each named file and runs each named command, prints one JSON.
+PROBE = r'''
+import json, os, subprocess, sys
+spec = json.loads(SPEC)
+out = {"files": {}, "commands": {}}
+for k, p in spec.get("files", {}).items():
+    try:
+        st = os.stat(p)
+        with open(p, encoding="utf-8", errors="replace") as f:
+            out["files"][k] = {"mtime": st.st_mtime, "text": f.read(1 << 20)}
+    except OSError as e:
+        out["files"][k] = {"error": e.strerror or str(e)}
+for k, cmd in spec.get("commands", {}).items():
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+        out["commands"][k] = {"rc": r.returncode, "out": r.stdout[-65536:]}
+    except Exception as e:
+        out["commands"][k] = {"rc": -1, "out": "", "error": str(e)}
+print(json.dumps(out))
+'''
+
+
+def settings() -> dict[str, Any]:
+    return cast(dict[str, Any], CONFIG.get('backups') or {})
+
+
+def probe(cfg: dict[str, Any]) -> Probe:
+    """The files and command outputs settings `backups` name, read on the backup box in one round trip."""
+    spec: dict[str, Any] = {'files': cfg.get('files') or {}, 'commands': cfg.get('commands') or {}}
+    src = 'SPEC = ' + repr(json.dumps(spec)) + '\n' + PROBE
+    remote: list[str] = [str(x) for x in cast(list[Any], cfg.get('remote') or [])]
+    r = subprocess.run([*remote, 'python3', '-'], input=src, capture_output=True, text=True, timeout=TIMEOUT, check=True)
+    return cast(Probe, json.loads(r.stdout))
+
+
+# ------------------------------------------------------------ plain words for sizes and ages
+
+def size(n: float | None) -> str:
+    if not n:
+        return ''
+    for unit, k in (('TB', 1e12), ('GB', 1e9), ('MB', 1e6)):
+        if n >= k:
+            v = n / k
+            return f'{v:.0f} {unit}' if v >= 10 else f'{v:.1f} {unit}'
+    return f'{max(1, round(n / 1e3))} KB'
+
+
+def ago(at: float | None, now: float) -> str:
+    if not at:
+        return 'never'
+    s = max(0.0, now - at)
+    if s < 3600:
+        return 'just now' if s < 120 else f'{int(s // 60)} min ago'
+    if s < 48 * 3600:
+        return f'{int(s // 3600)} h ago'
+    return f'{int(s // 86400)} days ago'
+
+
+def day(at: float) -> str:
+    t = time.localtime(at)
+    return f'{t.tm_mday} {time.strftime("%b", t)}'
+
+
+# ------------------------------------------------------------ reading the probe
+
+def part(p: Probe, group: str, key: str) -> dict[str, Any]:
+    return cast(dict[str, Any], cast(dict[str, Any], p.get(group) or {}).get(key) or {})
+
+
+def stamp(p: Probe, key: str) -> float | None:
+    """An epoch the job wrote into its stamp file (the file's own time when it holds none)."""
+    f = part(p, 'files', key)
+    if 'text' not in f:
+        return None
+    m = re.search(r'\d{9,}(\.\d+)?', str(f['text']))
+    return float(m.group()) if m else float(f.get('mtime') or 0) or None
+
+
+def text(p: Probe, key: str) -> str | None:
+    f = part(p, 'files', key)
+    return str(f['text']) if 'text' in f else None
+
+
+def output(p: Probe, key: str) -> str | None:
+    c = part(p, 'commands', key)
+    return str(c.get('out') or '') if c.get('rc') == 0 else None
+
+
+def dataset_sizes(p: Probe) -> dict[str, int]:
+    """`zfs list -Hp -o name,used` → {dataset: bytes}."""
+    out: dict[str, int] = {}
+    for line in (output(p, 'sizes') or '').splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].isdigit():
+            out[parts[0]] = int(parts[1])
+    return out
+
+
+def key_problems(journal: str) -> list[str]:
+    """The key check's last run, from its journal: the '!' lines it printed (none = every key fine)."""
+    runs = re.split(r'^.*Starting .*$', journal, flags=re.M)
+    last = next((r for r in reversed(runs) if r.strip()), '')
+    return [ln.split('!', 1)[1].strip() for ln in last.splitlines() if re.search(r'\]:\s+! |^\s*! ', ln)]
+
+
+def key_words(problems: list[str]) -> str:
+    missing = sum(len(x.split(':', 1)[1].split(',')) for x in problems if 'not in the vault' in x)
+    dead = sum('is dead' in x for x in problems)
+    parts = ([f'{dead} key{"s" * (dead != 1)} stopped working'] if dead else []) + \
+            ([f'{missing} key{"s" * (missing != 1)} not in the vault yet'] if missing else [])
+    return ', '.join(parts) or f'{len(problems)} key problem{"s" * (len(problems) != 1)}'
+
+
+# ------------------------------------------------------------ the rows
+
+def worst(*tones: str) -> str:
+    return 'bad' if 'bad' in tones else 'warn' if 'warn' in tones else 'good'
+
+
+def fresh(at: float | None, now: float) -> str:
+    return 'good' if at and now - at < STALE_H * 3600 else 'warn'
+
+
+def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
+    places = cast(dict[str, str], cfg.get('places') or {})
+    box, offsite = places.get('box') or 'the backup box', places.get('offsite') or 'off-site'
+    sets = cast(dict[str, str], cfg.get('datasets') or {})
+    sizes = dataset_sizes(p)
+    out: list[Row] = []
+
+    # 1. The Mac's personal folders, from the report its nightly copy writes.
+    raw = text(p, 'mac_report')
+    report: dict[str, Any] = {}
+    if raw:
+        try:
+            report = cast(dict[str, Any], json.loads(raw))
+        except ValueError:
+            report = {'ok': False, 'error': 'the report is not readable'}
+    mac_at = stamp(p, 'mac_ok')
+    folders = cast(list[dict[str, Any]], report.get('folders') or [])
+    if not raw:
+        tone, why = 'warn', 'its folder report is not written yet'
+    elif report.get('ok') is False:
+        tone, why = 'bad', 'last copy failed: ' + str(report.get('error') or 'no reason given')[:80]
+    else:
+        mac_at = float(report.get('at') or 0) or mac_at
+        tone, why = fresh(mac_at, now), ''
+    names = ', '.join(str(f.get('name')) for f in folders[:8]) or 'Desktop, Documents, Pictures, Projects and more'
+    out.append({'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [box],
+                'bytes': sum(int(f.get('bytes') or 0) for f in folders) or sizes.get(sets.get('mac', '')),
+                'at': mac_at, 'tone': worst(tone, fresh(mac_at, now)), 'why': why,
+                'how': 'the Mac copies them every night and says what it sent'})
+
+    # 2. Code: every GitHub repo, mirrored nightly with an off-site copy.
+    ok, off, restore = stamp(p, 'code_ok'), stamp(p, 'code_offsite'), stamp(p, 'code_restore')
+    repos = [x for x in (text(p, 'code_repos') or '').split() if '/' in x]
+    oldest = min(ok or 0, off or 0) or None
+    why = '' if fresh(ok, now) == 'good' else f'mirror last good {ago(ok, now)}'
+    if fresh(ok, now) == 'good' and fresh(off, now) != 'good':
+        why = f'{offsite} copy last good {ago(off, now)}'
+    out.append({'icon': '🧑‍💻', 'name': 'Code', 'what': f'all {len(repos)} GitHub repos' if repos else 'every GitHub repo',
+                'where': ['GitHub', box, offsite], 'bytes': sizes.get(sets.get('code', '')), 'at': oldest,
+                'tone': worst(fresh(ok, now), fresh(off, now)), 'why': why,
+                'how': 'nightly mirror job' + (f', restore tested {ago(restore, now)}' if restore else '')})
+
+    # 3. Machine setup: the repos that rebuild a machine, inside the same mirror.
+    want = cast(list[str], cfg.get('setup_repos') or [])
+    lost = [r for r in want if r not in repos]
+    out.append({'icon': '🛠️', 'name': 'Machine setup', 'what': 'setup scripts, app list, Claude settings',
+                'where': ['GitHub', box, offsite], 'bytes': None, 'at': ok,
+                'tone': 'bad' if lost else fresh(ok, now),
+                'why': ('not in the mirror: ' + ', '.join(r.split('/')[-1] for r in lost)) if lost else '',
+                'how': 'same nightly mirror job'})
+
+    # 4. Keys and passwords: the encrypted vault in git, checked hourly; the Apple keychain no job can see.
+    journal = output(p, 'keys')
+    probs = key_problems(journal) if journal is not None else []
+    runs = re.findall(r'^(\d{9,})(?:\.\d+)?\s', journal or '', flags=re.M)
+    key_at = float(runs[-1]) if runs else None
+    out.append({'icon': '🔑', 'name': 'Keys and passwords',
+                'what': 'API keys and passwords',
+                'where': ['vault in git', 'iCloud Keychain'], 'bytes': None, 'at': key_at, 'verb': 'checked',
+                'tone': 'warn' if journal is None or probs else fresh(key_at, now),
+                'why': 'key check not readable' if journal is None else key_words(probs) if probs else '',
+                'how': 'hourly key check; iCloud Keychain is not checked by any job'})
+
+    # 5. Photos: originals in iCloud, a copy in the photo library on the box.
+    ph = (output(p, 'photos') or '').strip().split('|')
+    count = int(ph[0]) if ph[0].isdigit() else None
+    newest = float(ph[1]) if len(ph) > 1 and re.fullmatch(r'\d+(\.\d+)?', ph[1]) else None
+    tone = fresh(newest, now) if count is not None else 'warn'
+    out.append({'icon': '📷', 'name': 'Photos', 'what': f'{count:,} photos and videos' if count else 'photos and videos',
+                'where': ['iCloud', box], 'bytes': sizes.get(sets.get('photos', '')), 'at': newest, 'tone': tone,
+                'why': ('photo library not readable' if count is None else
+                        f'{box} copy is from {day(newest)}: newer photos are only in iCloud'
+                        if tone != 'good' and newest else ''),
+                'how': 'photo library on ' + box + ' (no job copies new photos from iCloud yet)'})
+
+    # 6. Work on the Mac that GitHub doesn't have, and anything big no backup covers (the nightly scan learns these).
+    rp = cast(dict[str, Any], report.get('repos') or {})
+    no_remote = cast(list[Any], rp.get('no_remote') or [])
+    unpushed = cast(list[Any], rp.get('unpushed') or [])
+    dirty = cast(list[Any], rp.get('uncommitted') or [])
+    if no_remote or unpushed or dirty:
+        bits = [f'{n} {what}' for n, what in ((len(no_remote), 'with no GitHub'), (len(unpushed), 'with unsent commits'),
+                                              (len(dirty), 'with unsaved changes')) if n]
+        total = rp.get('total') or '?'
+        out.append({'icon': '📤', 'name': 'Mac work not on GitHub', 'what': ', '.join(bits) + f' (of {total} repos)',
+                    'where': [box], 'bytes': None, 'at': mac_at, 'tone': 'warn',
+                    'why': '', 'how': 'the Mac checks every repo each night'})
+    for u in cast(list[dict[str, Any]], report.get('uncovered') or []):
+        out.append({'icon': '📁', 'name': str(u.get('path') or '?'), 'what': 'big and new on the Mac',
+                    'where': ['no copy anywhere'],
+                    'bytes': u.get('bytes'), 'at': None, 'tone': 'bad', 'why': 'not covered by any backup',
+                    'how': 'found by the nightly scan of the home folder'})
+    return out
+
+
+def verdict(rs: list[Row]) -> dict[str, Any]:
+    bad = sum(r['tone'] == 'bad' for r in rs)
+    warn = sum(r['tone'] == 'warn' for r in rs)
+    if not bad and not warn:
+        return {'value': 'All backed up', 'tone': 'good', 'next': f'{len(rs)} kinds of data, every copy fresh'}
+    if bad:
+        return {'value': f'{bad} not covered', 'tone': 'bad',
+                'next': f'{warn} more need{"s" * (warn == 1)} a look' if warn else 'the rest is backed up'}
+    return {'value': f'{warn} to check', 'tone': 'warn', 'next': 'nothing is lost, but some copies are old or partial'}
+
+
+def item(r: Row, now: float) -> dict[str, Any]:
+    """A row as the Labs list draws it: icon and name, what it is, chips for where · size · age, then why or how we know."""
+    age = f"{r.get('verb') or 'copied'} {ago(r['at'], now)}" if r.get('at') else ''
+    chips = [x for x in (*r['where'], size(r.get('bytes')), age) if x]
+    return {'icon': r['icon'], 'title': r['name'], 'sub': r['what'], 'chips': chips,
+            'note': r['why'] or r['how'], 'tone': r['tone']}
+
+
+class Backups:
+    def __init__(self, run: Callable[[dict[str, Any]], Probe] = probe) -> None:
+        self.run = run
+        self.cache: tuple[float, list[Row] | None, str] = (0.0, None, '')
+        self.lock = threading.Lock()
+
+    def read(self) -> tuple[list[Row] | None, str]:
+        cfg = settings()
+        if not (cfg.get('files') or cfg.get('commands')):
+            return None, 'no backup jobs set up in settings'
+        at, rs, err = self.cache
+        if time.time() - at < MAX_AGE:
+            return rs, err
+        with self.lock:
+            try:
+                rs, err = rows(self.run(cfg), cfg, time.time()), ''
+            except Exception as e:  # a box that doesn't answer is a red row, never a broken page
+                log.warning('backup probe failed: %s', e)
+                rs, err = None, 'the backup box did not answer'
+            self.cache = (time.time(), rs, err)
+        return rs, err
+
+    def items(self) -> dict[str, Any]:
+        rs, err = self.read()
+        now = time.time()
+        if rs is None:
+            return {'kind': 'items', 'count': 1, 'items': [{'icon': '⛔', 'title': 'Backups not readable', 'sub': err,
+                                                            'note': 'nothing here proves a copy right now', 'tone': 'bad'}]}
+        return {'kind': 'items', 'count': len(rs), 'items': [item(r, now) for r in rs]}
+
+    def summary(self) -> dict[str, Any]:
+        rs, err = self.read()
+        if rs is None:
+            return {'kind': 'metric', 'value': 'Not readable', 'tone': 'bad', 'next': err}
+        return {'kind': 'metric', **verdict(rs)}

@@ -1037,6 +1037,17 @@ seen through tailscaled's sockets). `scripts/tailnet_check.py` runs on the home 
 cleanup questions on /decisions (deduped by `source`). It never removes anything; each question carries the steps.
 
 
+## Backups: is everything backed up (Labs `backups`, saved view "Backups")
+
+One row per kind of data (Mac folders, code, machine setup, keys, photos, Mac work not on GitHub, and each big thing
+on the Mac no backup covers), each with where its copies live, size, the age of its last good copy and a green / amber
+/ red state, under a one-line verdict (`backups_verdict`). `hub/backups.py` pipes a small reader over settings
+`backups.remote` (an ssh hop to the box holding the jobs' stamps) and reads, in one round trip, the files and command
+outputs settings `backups.files` / `commands` name: the jobs' own epoch stamps, the Mac copy's coverage report, `zfs list`
+sizes, the photo library's count and newest item, the key check's journal. Nothing is copied into the hub (cached 5 min).
+Green = a job proved a fresh copy within 36 h; amber = older, partial or unproven (a report not written yet, a key check
+with missing keys, a photo copy behind iCloud); red = a job reported a failure, or something has no copy at all.
+
 ## Steam hits: new Steam games with no Roblox copy yet (Labs `steam_hits`, task 2071)
 
 The studio's Roblox research found that the copies that won were simple Steam hits copied within 0-3 days, so

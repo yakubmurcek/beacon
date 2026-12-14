@@ -1,0 +1,133 @@
+"""Backups (hub/backups.py): every row's state from the jobs' own stamps, read through the real probe on this machine."""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'hub'))
+
+import backups
+
+NOW = time.time()
+JOURNAL_OK = (f'{NOW - 7200:.0f}.1 box systemd[1]: Starting secrets-check.service - check...\n'
+              f'{NOW - 7196:.0f}.2 box secrets[1]:   ! Keys not in the vault yet (ask Claude to add them): /a/.env:A, /a/.env:B\n'
+              f'{NOW - 3600:.0f}.1 box systemd[1]: Starting secrets-check.service - check...\n'
+              f'{NOW - 3596:.0f}.5 box secrets[2]:   ok: 12 secrets on box, all present\n'
+              f'{NOW - 3596:.0f}.6 box systemd[1]: Finished secrets-check.service - check.\n')
+
+
+def echo(text):
+    return [sys.executable, '-c', 'import sys; sys.stdout.write(' + repr(text) + ')']
+
+
+class BackupsTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.report = {'at': NOW - 3600, 'ok': True, 'error': '',
+                       'folders': [{'name': 'Pictures', 'bytes': 2_000_000_000, 'files': 10, 'copied_to': 'box'},
+                                   {'name': 'Projects', 'bytes': 3_000_000_000, 'files': 99, 'copied_to': 'box'}],
+                       'excluded': [], 'repos': {'total': 40, 'no_remote': [], 'unpushed': [], 'uncommitted': []},
+                       'uncovered': []}
+        self.stamps = {'code_ok': NOW - 3600, 'code_offsite': NOW - 3600, 'code_restore': NOW - 86400 * 3 - 60,
+                       'mac_ok': NOW - 3600}
+        self.journal = JOURNAL_OK
+        self.photos = f'25073|{NOW - 3600:.3f}'
+
+    def cfg(self):
+        files = {}
+        for k, v in self.stamps.items():
+            files[k] = self.write(k, f'{v:.0f}\n')
+        files['code_repos'] = self.write('repos', 'me/linux-setup\nme/claude-config\nme/game\n')
+        if self.report is not None:
+            files['mac_report'] = self.write('report', json.dumps(self.report))
+        else:
+            files['mac_report'] = os.path.join(self.dir, 'missing.json')
+        return {'remote': [], 'files': files,
+                'commands': {'sizes': echo('vault/github\t6000000000\nvault/photos\t213000000000\n'),
+                             'photos': echo(self.photos), 'keys': echo(self.journal)},
+                'datasets': {'code': 'vault/github', 'photos': 'vault/photos', 'mac': 'vault/mac'},
+                'setup_repos': ['me/linux-setup', 'me/claude-config'], 'places': {'box': 'box', 'offsite': 'cloud'}}
+
+    def write(self, name, text):
+        p = os.path.join(self.dir, name)
+        Path(p).write_text(text)
+        return p
+
+    def read(self):
+        with mock.patch.dict('backups.CONFIG', {'backups': self.cfg()}):
+            b = backups.Backups()
+            return b.items()['items'], b.summary()
+
+    def test_all_fresh_is_green(self):
+        items, verdict = self.read()
+        self.assertEqual([x['title'] for x in items], ['Mac folders', 'Code', 'Machine setup', 'Keys and passwords', 'Photos'])
+        self.assertEqual({x['tone'] for x in items}, {'good'})
+        self.assertEqual((verdict['value'], verdict['tone']), ('All backed up', 'good'))
+        mac = items[0]
+        self.assertEqual(mac['chips'], ['box', '5.0 GB', 'copied 1 h ago'])
+        self.assertEqual(items[1]['sub'], 'all 3 GitHub repos')
+        self.assertIn('restore tested 3 days ago', items[1]['note'])
+        self.assertEqual(items[4]['sub'], '25,073 photos and videos')
+
+    def test_old_stamp_turns_amber(self):
+        self.stamps['code_offsite'] = NOW - 40 * 3600
+        items, verdict = self.read()
+        code = items[1]
+        self.assertEqual(code['tone'], 'warn')
+        self.assertEqual(code['note'], 'cloud copy last good 40 h ago')
+        self.assertEqual((verdict['value'], verdict['tone']), ('1 to check', 'warn'))
+
+    def test_missing_report_is_amber_and_dates_from_the_stamp(self):
+        self.report = None
+        mac = self.read()[0][0]
+        self.assertEqual(mac['tone'], 'warn')
+        self.assertEqual(mac['note'], 'its folder report is not written yet')
+        self.assertIn('copied 1 h ago', mac['chips'])
+
+    def test_failed_run_is_red_with_its_reason(self):
+        self.report.update(ok=False, error='disk full on box')
+        mac = self.read()[0][0]
+        self.assertEqual(mac['tone'], 'bad')
+        self.assertEqual(mac['note'], 'last copy failed: disk full on box')
+
+    def test_uncovered_and_unpushed_show_as_their_own_rows(self):
+        self.report['uncovered'] = [{'path': '~/Games', 'bytes': 12_000_000_000}]
+        self.report['repos'].update(no_remote=['scratch'], unpushed=[{'repo': 'site', 'commits': 2}])
+        items, verdict = self.read()
+        work, games = items[5], items[6]
+        self.assertEqual((work['title'], work['tone']), ('Mac work not on GitHub', 'warn'))
+        self.assertEqual(work['sub'], '1 with no GitHub, 1 with unsent commits (of 40 repos)')
+        self.assertEqual((games['title'], games['tone'], games['chips']), ('~/Games', 'bad', ['no copy anywhere', '12 GB']))
+        self.assertEqual((verdict['value'], verdict['tone']), ('1 not covered', 'bad'))
+
+    def test_key_problems_come_from_the_last_run_only(self):
+        self.assertEqual(self.read()[0][3]['tone'], 'good')
+        self.journal = JOURNAL_OK.split(f'{NOW - 3600:.0f}.1')[0]  # the last run is the one with missing keys
+        keys = self.read()[0][3]
+        self.assertEqual((keys['tone'], keys['note']), ('warn', '2 keys not in the vault yet'))
+
+    def test_old_photo_copy_says_new_ones_are_only_in_icloud(self):
+        self.photos = f'25073|{NOW - 6 * 86400:.0f}'
+        photos = self.read()[0][4]
+        self.assertEqual(photos['tone'], 'warn')
+        self.assertIn('newer photos are only in iCloud', photos['note'])
+
+    def test_box_not_answering_is_one_red_row(self):
+        down = [sys.executable, '-c', 'raise SystemExit(3)', '--']
+        with mock.patch.dict('backups.CONFIG', {'backups': {**self.cfg(), 'remote': down}}):
+            b = backups.Backups()
+            items, verdict = b.items()['items'], b.summary()
+        self.assertEqual([(x['title'], x['tone']) for x in items], [('Backups not readable', 'bad')])
+        self.assertEqual(verdict['tone'], 'bad')
+
+    def test_no_settings_no_card(self):
+        with mock.patch.dict('backups.CONFIG', {'backups': {}}):
+            self.assertEqual(backups.Backups().summary()['value'], 'Not readable')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -237,6 +237,15 @@
     "handles": ["example_builder", "example_model_lab", "example_saas_founder"],
     "monthly_usd_cap": 2.5
   },
+  "backups": {
+    "_about": "Labs `backups` (hub/backups.py): is everything backed up. `remote` is the command that reaches the box holding the backup jobs' stamps (empty = this machine; it runs `python3 -` there). `files`: the stamps each job writes (code_ok / code_offsite / code_restore: epoch files of the nightly repo mirror, its off-site copy and its restore test; code_repos: the repo list it backs up; mac_ok: the Mac copy's epoch; mac_report: the Mac copy's coverage report JSON). `commands`: sizes (`zfs list -Hp -o name,used`), photos (prints `count|newest epoch` from the photo library), keys (the key check's journal, `-o short-unix`). `datasets` name the ZFS datasets per row; `setup_repos` the repos that rebuild a machine; `places` the words for the box and the off-site store. Empty = no backups card.",
+    "remote": [],
+    "files": {},
+    "commands": {},
+    "datasets": {},
+    "setup_repos": [],
+    "places": {"box": "the backup box", "offsite": "off-site"}
+  },
   "uptime_commands": {
     "_about": "Machines page uptime line (hub/uptime.py): per machine, a command that prints its uptime and outages as JSON ({uptime: {7d, 30d}, uptime_unplanned: {7d, 30d}, outages: [{start, end, minutes, kind, note}], down_now}). Empty = no uptime line."
   }

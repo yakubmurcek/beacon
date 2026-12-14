@@ -26,6 +26,7 @@ import threading
 import time
 import unicodedata
 
+from backups import Backups
 from playtests import Playtests
 from settings import CONFIG, OWNER_NAME
 from steamhits import SteamHits
@@ -100,6 +101,7 @@ class Labs:
         self.model = model or self.run_model
         self.cardrules = None  # hub/cardrules.py, set by the server
         self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
+        self.backups = Backups()  # its backups sources: the backup jobs' own stamps, read live
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
         self.playtests = Playtests(pt.get('stats_url'), None, goal=int(pt.get('goal_players') or 10))
@@ -325,6 +327,13 @@ class Labs:
         'spend_models': ('work value (API list price, not money spent) by model family, $', lambda s, d: s.models(d)),
         'sessions_live': ('agent sessions open right now: working, or waiting for him', lambda s, d: s.sessions_live()),
         'machines': ('his machines and their problems (disk, failing jobs, offline)', lambda s, d: s.machine_list()),
+        'backups': ('is everything on his machines backed up: one row per kind of data (Mac folders, code, machine setup, '
+                    'keys, photos, Mac work not on GitHub, and each big thing on the Mac no backup covers) with where the '
+                    'copies live, size, how long ago the last good copy was, and tone (good = fresh copy, warn = old, '
+                    'partial or unproven, bad = failed or no copy at all). Bind a list card with "limit":12',
+                    lambda s, d: s.backups.items()),
+        'backups_verdict': ('one-line verdict on backups ("All backed up" or how many are not covered); bind a number card',
+                            lambda s, d: s.backups.summary()),
         'decisions_open': ('decisions agents are waiting on him for', lambda s, d: s.decisions()),
         'bad_questions': ('decision cards he could not answer as asked: his 👎 flags (with his words) and the ones '
                           'the hub caught (no context, nothing to tap, the same words as another card), cards held back or reworded '

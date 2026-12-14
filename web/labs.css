@@ -121,6 +121,19 @@
 .tone-good .lc-dot { background: var(--good); }
 .tone-warn .lc-dot { background: var(--warn); }
 .tone-bad .lc-dot { background: var(--bad); }
+.lc-icon { flex: none; width: 36px; height: 36px; display: grid; place-items: center; font-size: 19px; border-radius: 50%;
+  border: 2px solid var(--line); background: var(--panel); }
+.tone-good .lc-icon { border-color: var(--good); background: color-mix(in srgb, var(--good) 10%, var(--panel)); }
+.tone-warn .lc-icon { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--panel)); }
+.tone-bad .lc-icon { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+.lc-row-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
+.lc-tag { font-size: var(--fs-sm); padding: 2px var(--sp-2); border-radius: var(--r-pill); background: var(--hover); color: var(--text); }
+.lc-row-note { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
+.tone-warn .lc-row-note { color: var(--warn); }
+.tone-bad .lc-row-note { color: var(--bad); }
+.lc-number.tone-good .lc-big { color: var(--good); }
+.lc-number.tone-warn .lc-big { color: var(--warn); }
+.lc-number.tone-bad .lc-big { color: var(--bad); }
 .lc-row-t { flex: 1; min-width: 0; }
 .lc-row-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
 .lc-row-sub { margin-top: 2px; font-size: 13px; color: var(--muted); line-height: 1.35; }

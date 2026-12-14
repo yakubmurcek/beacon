@@ -76,7 +76,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       if (d && d.kind === 'series') { value = d.total; unit = d.unit; dl = delta(d.total, d.prev, d.span); if (!dl) note = note || d.span; }
       else if (d && d.kind === 'items') { value = d.count; note = note || null; }
       else if (d && d.kind === 'breakdown') { value = d.total != null ? d.total : d.items.reduce((a, x) => a + x.value, 0); unit = d.unit; }
-      else if (d && d.kind === 'metric') { value = d.value; note = note || d.next; }
+      else if (d && d.kind === 'metric') { value = d.value; note = note || d.next; if (d.tone) card.classList.add(`tone-${d.tone}`); }
       // money and hours carry their unit; a count reads from its title ("New users 3,786")
       card.appendChild(el('div', 'lc-big', fmt(value, ['$', 'Kč', 'h'].includes(unit) ? unit : '')));
       if (dl) card.appendChild(el('div', 'lc-delta ' + dl.tone, dl.text));
@@ -108,10 +108,11 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       const ul = el('ul', 'lc-rows');
       for (const x of items.slice(0, lim)) {
         const li = el('li', 'tone-' + (x.tone || 'none'));
-        li.appendChild(el('span', 'lc-dot'));
+        li.appendChild(x.icon ? el('span', 'lc-icon', x.icon) : el('span', 'lc-dot'));  // an icon ringed in the row's tone, else a dot
         const t = el('div', 'lc-row-t');
         t.appendChild(el('div', 'lc-row-title', x.title || x.label || ''));
         if (x.sub) t.appendChild(el('div', 'lc-row-sub', x.sub));
+        rowExtras(t, x);
         li.appendChild(t);
         if (x.value != null) li.appendChild(el('span', 'lc-row-v', fmt(x.value, c.unit)));
         ul.appendChild(li);
@@ -166,6 +167,16 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       return card;
     },
   };
+
+  // a row's chips (where, size, age) and its note (why it is amber or red, else how we know)
+  function rowExtras(t, x) {
+    if (x.chips?.length) {
+      const chips = el('div', 'lc-row-chips');
+      for (const ch of x.chips) chips.appendChild(el('span', 'lc-tag', ch));
+      t.appendChild(chips);
+    }
+    if (x.note) t.appendChild(el('div', 'lc-row-note', x.note));
+  }
 
   function columns(card, pts, unit) {
     if (!pts || !pts.length) { card.appendChild(el('p', 'lc-empty', 'No numbers yet.')); return card; }
