@@ -3,9 +3,9 @@
 Each card answers the coffee-machine question in at most five plain words ("Animating the paywall", "Building the
 feature map"; his spec 2026-11-22 and 2026-12-14: no task labels on the face, a friend gets it at once). The line is
 Haiku's rewrite of the working sessions' own job titles only (all waiting: the waiting ones'), never goals or
-last words (fed those, it once wrote "Recording game dev YouTube videos" while nothing recorded), asked only when
-that set of jobs changes, and kept only when it is short and shares a word with those titles; until then the card
-shows no line of its own.
+last words (fed those, it once wrote "Recording game dev YouTube videos" while nothing recorded), asked when that set
+of jobs changes (at most every 5 min; the last good line stands meanwhile), and kept only when it is short and
+shares a word with those titles; a project's first line takes one sample to come.
 
 Every live session is folded into its project (its task's project, else its folder, else Haiku picks one of the
 known projects in the settings' `projects`, at most DAILY_CALLS calls a day). Each of the team's own tools (the folders
@@ -29,6 +29,7 @@ log = logging.getLogger('beacon.studio')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_SEC = 30
+MIN_GAP_SEC = 300           # a project's line is asked again at most this often (sessions flip working/idle a lot)
 ACTIVE_SEC = 6 * 3600       # a project whose helpers waited on him longer than this is resting
 DAILY_CALLS = int(os.environ.get('STUDIO_DAILY_CALLS', '240'))
 LOOSE = re.compile(r'^\(|^(scratch|r|tmp|review|grade|\d+)$')  # folders that say nothing about the project
@@ -168,7 +169,8 @@ class Studio:
         for key, rs in groups.items():
             titles = sorted({r['job'] for r in self.work_of(rs)})
             sig = '\n'.join(titles)
-            if not titles or (self.said.get(key) or {}).get('sig') == sig:
+            old = self.said.get(key) or {}
+            if not titles or old.get('sig') == sig or time.time() - old.get('at', 0) < MIN_GAP_SEC:
                 continue
             due.append((key, sig, titles))
         if not due or not self.budget_left():
@@ -180,7 +182,9 @@ class Studio:
         if not isinstance(got, dict) or not got:
             return  # failed: ask again on the next sample
         for i, (key, sig, titles) in enumerate(due):
-            self.said[key] = {'sig': sig, 'line': grounded(got.get(str(i + 1)), titles)}
+            line = grounded(got.get(str(i + 1)), titles)
+            # a dropped line keeps the last good one (minutes old, still that team's work) rather than blank the card
+            self.said[key] = {'sig': sig, 'at': time.time(), 'line': line or (self.said.get(key) or {}).get('line')}
 
     @staticmethod
     def work_of(rs):
@@ -191,10 +195,7 @@ class Studio:
         work = self.work_of(rs)
         if not work:
             return None
-        said = self.said.get(key) or {}
-        if said.get('line') and said.get('sig') == '\n'.join(sorted({r['job'] for r in work})):
-            return said['line']
-        return None  # no five words yet (the first 30 s after a change): the page says so plainly, never a job label
+        return (self.said.get(key) or {}).get('line')  # none yet: the page says so plainly, never a job label
 
     # ------------------------------------------------------------ the view
 

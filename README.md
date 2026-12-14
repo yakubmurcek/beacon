@@ -415,8 +415,8 @@ page, Working now follows, Your asks (5 rows, then "Show all") comes last.
 
 The five words are Haiku's rewrite of the working sessions' own job titles (all waiting: the waiting ones'), never
 their goals or last words: fed those, it once wrote "Recording game dev YouTube videos" while nothing recorded. One
-call per change of a project's jobs, all changed projects at once; a line is kept only at five words or fewer and
-sharing a word with those titles, else the card shows no line until the next change.
+call per change of a project's jobs (at most every 5 min each), all changed projects at once; a line is kept only at
+five words or fewer and sharing a word with those titles, else the last good line stands.
 
 [hub/studio.py](hub/studio.py) folds every live session into its project (its task's project, else its folder,
 else Haiku picks one of the settings' `projects`, at most 240 calls a day), the team's own tools into "hq", every 30 s.

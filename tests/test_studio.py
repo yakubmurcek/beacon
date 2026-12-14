@@ -72,6 +72,15 @@ class StudioTest(unittest.TestCase):
         st = self.studio([dict(s('b', 'beacon', state='waiting', idle=60), title='Old waiting job')], said)
         self.assertEqual(st.run_once()['projects'][0]['doing'], 'Old waiting job')
 
+    def test_a_flip_keeps_the_last_line_and_waits_before_asking_again(self):
+        st = self.studio([dict(s('a', 'beacon'), title='Feature map: every job'), dict(s('b', 'beacon'), title='Storage map')],
+                         lambda p: {'1': 'Building the feature map'})
+        st.run_once()
+        st.store.sessions[1]['state'] = 'waiting'
+        st.store.sessions[1]['idle_s'] = 60
+        self.assertEqual(st.run_once()['projects'][0]['doing'], 'Building the feature map')
+        self.assertEqual(sum(p.startswith('Your manager') for p in self.asked), 1)
+
     def test_a_project_only_waiting_on_him_says_so_and_old_waits_rest(self):
         st = self.studio([s('a', 'habit-app', state='waiting', idle=600), s('b', 'weddings', state='waiting', idle=7 * 3600)],
                          lambda p: None)
