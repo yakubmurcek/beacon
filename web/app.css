@@ -500,7 +500,7 @@ input.cmdk-input::-webkit-search-cancel-button { display: none; }
 .bk-f details[open] summary .bk-f-name::after { content: " ▾"; }
 .bk-f-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .bk-f-meta { grid-column: 2; font-size: var(--fs-sm); color: var(--muted); }
-.bk-f-check { grid-column: 3; grid-row: 1 / span 2; align-self: center; font-size: var(--fs-sm); text-align: right; max-width: 11em; }
+.bk-f-check { grid-column: 3; grid-row: 1 / span 2; align-self: center; font-size: var(--fs-sm); text-align: right; max-width: 15em; }
 .bk-f-check.tone-good { color: var(--good); }
 .bk-f-check.tone-live { color: var(--muted); }
 .bk-f-check.tone-warn { color: var(--warn); }
