@@ -186,7 +186,7 @@ def worst(*tones: str) -> str:
 HOME, CLOUD = 'home', 'cloud'
 # Home folders the Mac copy leaves to a cloud drive (its report's `excluded`): one row each, its one copy in that cloud.
 CLOUD_ONLY = {'~/Library/Mobile Documents': ('☁️', 'iCloud Drive', 'iCloud'),
-              '~/Library/CloudStorage': ('🗂️', 'Cloud drives', 'Google Drive, Dropbox')}
+              '~/Library/CloudStorage': ('🗂️', 'Cloud drives', 'Google Drive etc.')}
 
 
 def copies(places: list[tuple[str, str]]) -> tuple[str, str]:
