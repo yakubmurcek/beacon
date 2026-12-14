@@ -158,9 +158,8 @@ class MergePathTest(unittest.TestCase):
         self.assertEqual(json.loads(self.read(merge_path.RULES_FILE))['repo'], 'o/new')
         self.assertIn('wrote .github/workflows/check.yml', out.getvalue())
         self.assertIn('not set (Branch not found)', out.getvalue())
-        with mock.patch('subprocess.run', run), contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaises(SystemExit):
-                cli.main(['merge-path', os.path.join(self.repo, 'scripts')])  # no check there: refused
+        with mock.patch('subprocess.run', run), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            cli.main(['merge-path', os.path.join(self.repo, 'scripts')])  # no check there: refused
 
     def test_origin_slug(self):
         import subprocess
