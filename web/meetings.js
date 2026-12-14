@@ -29,7 +29,7 @@ function dateBlock(m) {
   return h('div', { class: 'mt-date' },
     h('b', null, date(m.at, { day: 'numeric' })),
     h('span', null, date(m.at, { month: 'short' })),
-    h('small', null, dayName(m.at) + ' ' + clock(m.at)));
+    h('small', null, `${dayName(m.at)} ${clock(m.at)}`));
 }
 
 function people(m) {
@@ -54,7 +54,7 @@ function status(m) {
   }
   if (m.tasks.length) {
     const open = m.tasks.filter((t) => !['done', 'dropped'].includes(t.status)).length;
-    marks.push(h('span', { class: 'mt-badge tasks' }, `🗂️ ${plural(m.tasks.length, 'task', 'tasks')}` + (open ? `, ${num(open)} open` : ', all closed')));
+    marks.push(h('span', { class: 'mt-badge tasks' }, `🗂️ ${plural(m.tasks.length, 'task', 'tasks')}${open ? `, ${num(open)} open` : ', all closed'}`));
   } else if (!isDone(m)) {
     marks.push(h('span', { class: 'mt-badge none' }, 'No tasks yet'));
   }
@@ -62,7 +62,7 @@ function status(m) {
 }
 
 async function makeTask(m, text, btn) {
-  const key = m.base + '\n' + text;
+  const key = `${m.base}\n${text}`;
   if (busy.has(key)) return;
   busy.add(key);
   btn.disabled = true;
@@ -103,7 +103,7 @@ function suggested(m) {
 function taskList(m) {
   if (!m.tasks.length) return null;
   return h('details', { class: 'mt-tasks' }, h('summary', null, 'Tasks from this recording'),
-    h('ul', null, m.tasks.map((t) => h('li', { class: 'st-' + t.status },
+    h('ul', null, m.tasks.map((t) => h('li', { class: `st-${t.status}` },
       h('a', { href: `/tasks#/task/${t.id}` }, t.title), h('span', { class: 'mt-tstat' }, t.status)))));
 }
 
@@ -135,7 +135,7 @@ function actions(m) {
 
 function card(m) {
   const [icon, label] = SOURCE[m.source] || SOURCE.memo;
-  return h('article', { class: 'mt-card st-' + bucket(m) },
+  return h('article', { class: `mt-card st-${bucket(m)}` },
     dateBlock(m),
     h('div', { class: 'mt-body' },
       h('div', { class: 'mt-top' },
@@ -144,7 +144,7 @@ function card(m) {
       h('h2', { class: 'mt-title' }, m.title || 'Untitled recording'),
       m.gist ? h('p', { class: 'mt-gist' }, m.gist) : null,
       status(m),
-      m.sessions.length ? h('p', { class: 'mt-sline' }, h('a', { href: sessionHref(m.sessions[0].id) }, '“' + m.sessions[0].line + '”')) : null,
+      m.sessions.length ? h('p', { class: 'mt-sline' }, h('a', { href: sessionHref(m.sessions[0].id) }, `“${m.sessions[0].line}”`)) : null,
       suggested(m),
       taskList(m),
       actions(m)));
@@ -158,7 +158,7 @@ function hero(list) {
   const talked = real.filter((m) => m.sessions.length).length;
   const withTasks = real.filter((m) => m.tasks.length).length;
   const done = real.filter(isDone).length;
-  const kpi = (n, label, cls) => h('div', { class: 'mt-kpi ' + (cls || '') }, h('b', null, num(n)), h('span', null, label));
+  const kpi = (n, label, cls) => h('div', { class: `mt-kpi ${cls || ''}` }, h('b', null, num(n)), h('span', null, label));
   return h('section', { class: 'mt-hero' },
     h('h1', { class: 'mt-h1' }, todo ? `${plural(todo, 'recording', 'recordings')} not dealt with yet.` : 'Every recording is dealt with.'),
     h('div', { class: 'mt-kpis' },
@@ -172,12 +172,12 @@ function chips(list) {
   const real = list.filter((m) => !m.short);
   const count = (f) => real.filter((m) => f === 'all' || bucket(m) === f).length;
   const stateRow = h('div', { class: 'filters mt-filters', role: 'group', 'aria-label': 'State' },
-    STATES.map(([k, icon, label]) => h('button', { type: 'button', class: 'chip' + (filter === k ? ' on' : ''), 'aria-pressed': String(filter === k),
+    STATES.map(([k, icon, label]) => h('button', { type: 'button', class: `chip${filter === k ? ' on' : ''}`, 'aria-pressed': String(filter === k),
       onclick: () => { filter = k; render(); } }, `${icon} ${label}`, h('b', { class: 'mt-n' }, num(count(k))))));
   const kinds = [['all', 'Everyone'], ['people', '👥 With people'], ['solo', '🧠 Notes to self']];
   const kcount = (k) => real.filter((m) => (filter === 'all' || bucket(m) === filter) && (k === 'all' || (k === 'solo') === !m.people.length)).length;
   const kindRow = h('div', { class: 'filters mt-filters', role: 'group', 'aria-label': 'Who' },
-    kinds.map(([k, label]) => h('button', { type: 'button', class: 'chip' + (kind === k ? ' on' : ''), 'aria-pressed': String(kind === k),
+    kinds.map(([k, label]) => h('button', { type: 'button', class: `chip${kind === k ? ' on' : ''}`, 'aria-pressed': String(kind === k),
       onclick: () => { kind = k; render(); } }, label, h('b', { class: 'mt-n' }, num(kcount(k))))));
   return h('div', { class: 'mt-chips' }, stateRow, kindRow);
 }

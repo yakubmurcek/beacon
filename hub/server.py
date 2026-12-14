@@ -44,6 +44,7 @@ from labs import Labs
 from logins import Logins
 from machines import Machines
 from machines import telegram as machines_telegram
+from meetings import Meetings
 from moves import Moves
 from names import Names
 from narrate import Narrator
@@ -65,7 +66,6 @@ from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
-from meetings import Meetings
 from week import Week
 from whois import Whois, peer_address
 from xfeed import XFeed
