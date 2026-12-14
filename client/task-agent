@@ -3219,9 +3219,10 @@ def memory_pressure():
     """% of the last 10 s some task stalled on memory (the kernel's PSI); 0 where the kernel has none."""
     try:
         with open(PSI_MEM) as f:
-            return float(re.search(r'some avg10=([\d.]+)', f.read()).group(1))
-    except (OSError, AttributeError):
+            m = re.search(r'some avg10=([\d.]+)', f.read())
+    except OSError:
         return 0.0
+    return float(m.group(1)) if m else 0.0
 
 
 def live_runs():
