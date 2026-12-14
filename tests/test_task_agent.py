@@ -2333,6 +2333,41 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(said, ['Rollback: git revert, the deploy timer ships it.'])
 
+    def test_handed_over_prs_the_gate_can_never_merge_are_one_question_on_their_task(self):
+        notes = []
+        self.agent.note = lambda tid, text, *a, **k: notes.append((tid, text))
+        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql')]
+        never = self.pr(3, 'fix: c', labels=[])  # never handed to the gate: not his to merge yet
+        self.prs = [self.pr(1, 'fix: a'), self.pr(2, 'fix: b'), never]
+        self.agent.automerge()
+        self.agent.automerge()  # the same PRs and heads: said once
+        self.assertEqual(self.merged, [])
+        self.assertEqual(len(notes), 1)  # one card: a second note on a task withdraws the first
+        tid, text = notes[0]
+        self.assertEqual(tid, 7)
+        self.assertTrue(text.startswith('⏳ Needs you: merge https://github.com/o/app/pull/1, '
+                                        'https://github.com/o/app/pull/2?'), text)
+        self.assertIn('#1 it touches migrations/1.sql', text)
+        self.assertNotIn('pull/3', text)
+        self.prs = [self.pr(1, 'fix: a', headRefOid='sha1b'), self.pr(2, 'fix: b')]  # a new push: asked again
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+
+    def test_a_hub_blip_while_saying_it_is_tried_again(self):
+        notes = []
+        def note(tid, text, *a, **k):
+            if not notes:
+                notes.append(None)
+                raise SystemExit('hub down')
+            notes.append(text)
+        self.agent.note = note
+        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql')]
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+        self.assertIn('pull/1', notes[1])
+
     def test_merges_oldest_first_up_to_the_day_cap(self):
         self.prs = [self.pr(3, 'fix: c'), self.pr(1, 'fix: a'), self.pr(2, 'feat: b'), self.pr(4, 'fix: d')]
         self.agent.automerge()

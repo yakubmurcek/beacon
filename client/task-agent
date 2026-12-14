@@ -2779,12 +2779,6 @@ def automerge_repo(slug, env):
 PR_FIELDS = 'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository,labels'
 
 
-def merge_hold(pr, rules, env):
-    """Every reason this PR stays his, cheapest first ('' = none): the PR, its files, its commits."""
-    return (below_line(pr, rules) or head_problem(pr, rules, env) or files_problem(pr_files(pr, rules, env), rules)
-            or commits_problem(pr_commits(pr, rules, env)))
-
-
 def ready_head(url):
     """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task."""
     try:
@@ -2848,14 +2842,47 @@ def on_base(sha, rules, env):
     return got.get('status') in ('behind', 'identical')
 
 
+def say_his_merges(held, log):
+    """PRs handed to the gate that it may never merge (a denied path, a loosened check) wait on him: say so on their
+    task as one question naming every such PR of that task (a second `⏳` note on a task withdraws the first card),
+    again only when that set of PRs or heads changes, instead of only in `sync-prs --dry-run` (task 2478: two
+    finished PRs sat a day marked ready while the gate could never land them). A hub blip or a PR with no doing
+    task is tried again next round."""
+    told = log.setdefault('_told', {})
+    by_task = {}
+    for pr, why in held:
+        try:
+            task = task_of(pr['url'])
+        except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # a hub blip (cli.call exits)
+            continue
+        if task:
+            by_task.setdefault(str(task['id']), (task, []))[1].append((pr, why))
+    for tid, (task, prs) in by_task.items():
+        key = sorted(f"{pr['url']}@{pr['headRefOid']}" for pr, _ in prs)
+        if told.get(tid) == key:
+            continue
+        urls = ', '.join(pr['url'] for pr, _ in prs)
+        whys = '; '.join(f"#{pr['url'].rsplit('/', 1)[-1]} {why}" for pr, why in prs)
+        try:
+            note(task['id'], f"⏳ Needs you: merge {urls}? The merge gate can't: {whys}.")
+        except (SystemExit, KeyError, RuntimeError, OSError, ValueError):
+            continue
+        told[tid] = key
+
+
 def merge_round(rules, env, path, log, today):
     prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json', PR_FIELDS], env)
     tried = log.setdefault('_reviewed', {})
+    held = []
     for pr in sorted(prs, key=lambda p: p['createdAt']):
         if len(today) >= rules.get('per_day', 3) or stopped():
             break
         try:
-            if merge_hold(pr, rules, env):
+            if below_line(pr, rules) or head_problem(pr, rules, env):
+                continue  # not handed over, or pushed since: the session's to redo, not his
+            why = files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
+            if why:
+                held.append((pr, why))
                 continue
             task = automerge_one(pr, rules, env, tried)
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
@@ -2872,6 +2899,9 @@ def merge_round(rules, env, path, log, today):
         save_log(path, log)  # before anything else can fail: the day cap and the breaker need it
         print(f"task-agent: auto-merged {pr['url']}", file=sys.stderr)
         step('auto-merge task', merged_bookkeeping, pr, task, rules)
+    if held:
+        say_his_merges(held, log)
+        save_log(path, log)
 
 
 def merge_and_sync():
