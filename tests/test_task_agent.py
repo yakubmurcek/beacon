@@ -2556,11 +2556,15 @@ class AutoMergeTest(unittest.TestCase):
         self.addCleanup(setattr, fresh.subprocess, 'run', real)
         fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(cmd, 0, json.dumps(starter), '')
         rules = fresh.github_rules('o/new', {})
+        self.assertEqual(fresh.github_rules('O/New', {})['repo'], 'o/new')  # one key whatever the case it was found in
         self.assertEqual(rules['repo'], 'o/new')
         self.assertEqual(fresh.below_line(dict(self.pr(1, 'Fix the header'), author={'login': fresh.GITHUB}), rules), '')
         self.assertIn('own PR', fresh.below_line(self.pr(1, 'Fix the header'), rules))  # 'bot' is not the owner
+        self.assertIn('own PR', fresh.below_line(dict(self.pr(1, 'Fix the header'), author={'login': fresh.GITHUB}),
+                                                 dict(rules, authors=[])))  # an explicit empty list stays empty
         for path in ('.agent/automerge.json', '.github/workflows/check.yml', 'package.json', 'pnpm-lock.yaml',
-                     'lib/auth/session.ts', 'supabase/migrations/1.sql', 'CLAUDE.md', 'scripts/check'):
+                     'lib/auth/session.ts', 'supabase/migrations/1.sql', 'CLAUDE.md', 'scripts/check', 'uv.lock',
+                     'web/vite.config.ts', 'web/.claude/settings.json', 'deploy/app.service', '.sops.yaml'):
             self.assertIn('touches', fresh.files_problem([self.file(path)], rules), path)
         self.assertEqual(fresh.files_problem([self.file('app/page.tsx', patch='+<h1>Hi</h1>')], rules), '')
         self.assertTrue(fresh.files_problem([self.file('app/db.py', patch='+DELETE FROM users')], rules))

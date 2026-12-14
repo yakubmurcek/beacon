@@ -698,7 +698,7 @@ Loose ends, every run, quietly (a task note, no Telegram):
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
-  without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
+  without reviewing, updating or merging (the file stands in for its repo's GitHub copy, and must name its `repo`).
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
   unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
   (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check

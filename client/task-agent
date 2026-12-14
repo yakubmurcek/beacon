@@ -2456,14 +2456,14 @@ def github_rules(slug, env):
         return None
     if rules_at(slug, env, rules.get('base', 'main')) != rules:
         return None
-    return rules if rules.get('repo') else dict(rules, repo=slug)
+    return rules if rules.get('repo') else dict(rules, repo=slug.lower())  # one key for its day cap and breaker
 
 
 # The owner's repos whose default branch carries a rules file, one query a page: a repo needs no checkout on this box
 # to be found, so a new repo made with the file (template, `docs/automerge.starter.json`) joins the gate at once.
 RULE_REPOS = """query($owner: String!, $after: String) {
   repositoryOwner(login: $owner) {
-    repositories(first: 100, after: $after, isArchived: false, ownerAffiliations: OWNER) {
+    repositories(first: 100, after: $after, isArchived: false, isFork: false, ownerAffiliations: OWNER) {
       pageInfo { hasNextPage endCursor }
       nodes { nameWithOwner
         agent: object(expression: "HEAD:.agent/automerge.json") { id }
