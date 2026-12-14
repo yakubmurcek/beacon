@@ -378,15 +378,18 @@ def photos_row(c: Ctx) -> Row:
 
 
 def repo_lines(rp: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every repo the Mac check names, worst first: commits only on the Mac, then files not committed, then no GitHub."""
+    """Every repo the Mac check names, worst first: commits only on the Mac, not checked, files not committed, no GitHub,
+    then plain folders with no git."""
     def line(name: object, count: str, check: str, tone: str) -> dict[str, Any]:
         return {'icon': '🧑\u200d💻', 'name': str(name), 'size': '', 'count': count, 'check': check, 'tone': tone}
     ahead = [line(u.get('repo'), f"{int(u.get('commits') or 0):,} commits", 'only on the Mac', 'warn')
              for u in cast(list[dict[str, Any]], rp.get('unpushed') or [])]
     dirty = [line(u.get('repo'), f"{int(u.get('files') or 0):,} files", 'not committed · on atlas', 'live')
              for u in cast(list[dict[str, Any]], rp.get('uncommitted') or [])]
+    unknown = [line(n, '', 'GitHub not reachable: not checked', 'warn') for n in cast(list[Any], rp.get('unknown') or [])]
     loose = [line(n, '', 'no GitHub · on atlas', 'live') for n in cast(list[Any], rp.get('no_remote') or [])]
-    return ahead + dirty + loose
+    plain = [dict(line(n, '', 'no git · on atlas', 'live'), icon='📁') for n in cast(list[Any], rp.get('plain_folders') or [])]
+    return ahead + unknown + dirty + loose + plain
 
 
 def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
@@ -395,12 +398,14 @@ def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
     rp = cast(dict[str, Any], report.get('repos') or {})
     lines = repo_lines(rp)
     if lines:
-        total, only = rp.get('total') or '?', sum(1 for x in lines if x['tone'] == 'warn')
+        total, only = rp.get('total') or '?', len(cast(list[Any], rp.get('unpushed') or []))
+        unknown = len(cast(list[Any], rp.get('unknown') or []))
         what = (f'{only} repo{"s" * (only != 1)} with commits only on the Mac' if only
+                else f'{unknown} not checked: GitHub not reachable' if unknown
                 else 'every commit is on GitHub') + f' (of {total} repos)'
-        where = [c.box] if only else [c.github, c.box]
+        where = [c.box] if only or unknown else [c.github, c.box]
         out.append({'icon': '📤', 'name': 'Mac work not on GitHub', 'what': what, 'where': where, 'bytes': None,
-                    'at': report.get('at'), 'tone': 'warn' if only else 'good', 'folders': lines, 'checked': None,
+                    'at': report.get('at'), 'tone': 'warn' if only or unknown else 'good', 'folders': lines, 'checked': None,
                     'proof': 'Each repo, Mac against GitHub', 'why': '',
                     'how': f'the rest is uncommitted files or folders without git: copied to {c.box_name} only'})
     for e in cast(list[dict[str, Any]], report.get('excluded') or []):

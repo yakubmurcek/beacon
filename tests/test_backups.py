@@ -165,7 +165,7 @@ class BackupsTest(unittest.TestCase):
     def test_uncovered_and_unpushed_show_as_their_own_rows(self):
         self.report['uncovered'] = [{'path': '~/Games', 'bytes': 12_000_000_000}]
         self.report['repos'].update(no_remote=['scratch'], unpushed=[{'repo': 'site', 'commits': 2}],
-                                    uncommitted=[{'repo': 'shop', 'files': 3}])
+                                    uncommitted=[{'repo': 'shop', 'files': 3}], plain_folders=['pdfs'])
         items, verdict = self.read()
         work, games = items[5], items[6]
         self.assertEqual((work['title'], work['tone']), ('Mac work not on GitHub', 'warn'))
@@ -173,11 +173,14 @@ class BackupsTest(unittest.TestCase):
         self.assertEqual([(f['name'], f['count'], f['check'], f['tone']) for f in work['folders']],
                          [('site', '2 commits', 'only on the Mac', 'warn'),
                           ('shop', '3 files', 'not committed · on atlas', 'live'),
-                          ('scratch', '', 'no GitHub · on atlas', 'live')])
+                          ('scratch', '', 'no GitHub · on atlas', 'live'), ('pdfs', '', 'no git · on atlas', 'live')])
         self.assertEqual((work['proof'], work['checked']), ('Each repo, Mac against GitHub', ''))
         self.report['repos'].update(unpushed=[])
         work = self.read()[0][5]
         self.assertEqual((work['tone'], work['sub']), ('good', 'every commit is on GitHub (of 40 repos)'))
+        self.report['repos'].update(unknown=['site'])
+        work = self.read()[0][5]
+        self.assertEqual((work['tone'], work['sub']), ('warn', '1 not checked: GitHub not reachable (of 40 repos)'))
         self.assertEqual((games['title'], games['tone'], games['chips']), ('~/Games', 'bad', ['12 GB']))
         self.assertEqual((games['places'], games['copies']), ([], 'no copy anywhere'))
         self.assertEqual((verdict['value'], verdict['tone']), ('1 not covered', 'bad'))
