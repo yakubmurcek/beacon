@@ -168,25 +168,12 @@ class BackupsTest(unittest.TestCase):
                                     uncommitted=[{'repo': 'shop', 'files': 3}], plain_folders=['pdfs'])
         items, verdict = self.read()
         work, games = items[5], items[6]
-        self.assertEqual((work['title'], work['tone']), ('Mac work not on GitHub', 'warn'))
-        self.assertEqual(work['sub'], '1 repo with commits only on the Mac (of 40 repos)')
-        self.assertEqual([(f['name'], f['count'], f['check'], f['tone']) for f in work['folders']],
-                         [('site', '2 commits', 'only on the Mac', 'warn'), ('scratch', '', 'no GitHub · on atlas', 'live'),
-                          ('1 repo with files not committed', '', '✓ on atlas', 'live'),
-                          ('1 folder without git', '', '✓ on atlas', 'live')])
-        self.assertEqual([(f['name'], f['count']) for f in work['folders'][2]['parts']], [('shop', '3 files')])
-        self.assertEqual((work['proof'], work['checked']), ('Each repo, Mac against GitHub', ''))
-        self.report['repos'].update(unpushed=[], bundled=[{'repo': 'app', 'branches': ['dev', 'wip']}])
-        work = self.read()[0][5]
-        self.assertIn(('app', 'dev, wip', '✓ on atlas as a bundle', 'good'),
-                      [(f['name'], f['count'], f['check'], f['tone']) for f in work['folders']])
-        self.assertEqual(work['sub'], 'every commit is saved, 1 only on atlas as a bundle (of 40 repos)')
-        self.report['repos'].update(bundled=[])
-        work = self.read()[0][5]
-        self.assertEqual((work['tone'], work['sub']), ('good', 'every commit is on GitHub (of 40 repos)'))
-        self.report['repos'].update(unknown=['site'])
-        work = self.read()[0][5]
-        self.assertEqual((work['tone'], work['sub']), ('warn', '1 not checked: GitHub not reachable (of 40 repos)'))
+        self.assertEqual((work['title'], work['tone'], work['sub']),
+                         ('Code only on the Mac', 'warn', '1 repo GitHub does not have'))
+        self.assertEqual([(f['name'], f['count'], f['check']) for f in work['folders']],
+                         [('site', '2 commits', 'only on the Mac')])
+        self.report['repos'].update(unpushed=[], bundled=[{'repo': 'app', 'branches': ['dev']}])
+        self.assertNotIn('Code only on the Mac', [i['title'] for i in self.read()[0]])  # bundles, loose files: in the Mac copy
         self.assertEqual((games['title'], games['tone'], games['chips']), ('~/Games', 'bad', ['12 GB']))
         self.assertEqual((games['places'], games['copies']), ([], 'no copy anywhere'))
         self.assertEqual((verdict['value'], verdict['tone']), ('1 not covered', 'bad'))
