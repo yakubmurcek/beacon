@@ -66,7 +66,7 @@ class StorageTest(unittest.TestCase):
 
     def test_relative_setting_lives_under_the_brain(self):
         with mock.patch.dict(storage.CONFIG, {'storage': {'file': 'ref/map.json'}}):
-            self.assertEqual(storage.path(), os.path.join(storage.p('brain'), 'ref/map.json'))
+            self.assertEqual(storage.path(), os.path.join(storage.brain(), 'ref/map.json'))
 
 
 if __name__ == '__main__':

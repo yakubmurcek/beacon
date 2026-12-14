@@ -14,9 +14,14 @@ import json
 import os
 from typing import Any, cast
 
-from settings import CONFIG, p
+from settings import CONFIG
 
 Doc = dict[str, Any]
+
+
+def brain() -> str:
+    """The brain checkout, settings `paths.brain`."""
+    return os.path.expanduser(str(cast(dict[str, Any], CONFIG.get('paths') or {}).get('brain') or ''))
 
 
 def path() -> str | None:
@@ -25,7 +30,7 @@ def path() -> str | None:
     if not name:
         return None
     name = os.path.expanduser(name)
-    return name if os.path.isabs(name) else os.path.join(p('brain'), name)
+    return name if os.path.isabs(name) else os.path.join(brain(), name)
 
 
 def as_list(v: object) -> list[Any]:
