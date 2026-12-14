@@ -175,8 +175,10 @@ class BackupsTest(unittest.TestCase):
                           ('shop', '3 files', 'not committed · on atlas', 'live'),
                           ('scratch', '', 'no GitHub · on atlas', 'live'), ('pdfs', '', 'no git · on atlas', 'live')])
         self.assertEqual((work['proof'], work['checked']), ('Each repo, Mac against GitHub', ''))
-        self.report['repos'].update(unpushed=[])
+        self.report['repos'].update(unpushed=[], bundled=[{'repo': 'app', 'branches': ['dev', 'wip']}])
         work = self.read()[0][5]
+        self.assertIn(('app', 'dev, wip', '✓ on atlas as a bundle', 'good'),
+                      [(f['name'], f['count'], f['check'], f['tone']) for f in work['folders']])
         self.assertEqual((work['tone'], work['sub']), ('good', 'every commit is on GitHub (of 40 repos)'))
         self.report['repos'].update(unknown=['site'])
         work = self.read()[0][5]
@@ -184,6 +186,15 @@ class BackupsTest(unittest.TestCase):
         self.assertEqual((games['title'], games['tone'], games['chips']), ('~/Games', 'bad', ['12 GB']))
         self.assertEqual((games['places'], games['copies']), ([], 'no copy anywhere'))
         self.assertEqual((verdict['value'], verdict['tone']), ('1 not covered', 'bad'))
+
+    def test_the_copy_running_old_code_turns_amber(self):
+        self.report['code'] = {'branch': 'main', 'behind_main': 0}
+        self.assertNotIn('ran', self.read()[0][0]['note'])
+        self.report['code'] = {'branch': 'langfuse-keys', 'behind_main': 0}
+        mac = self.read()[0][0]
+        self.assertEqual((mac['tone'], mac['note']), ('warn', 'the copy ran from branch langfuse-keys, not main'))
+        self.report['code'] = {'branch': 'main', 'behind_main': 3}
+        self.assertEqual(self.read()[0][0]['note'], 'the copy ran code 3 commits behind GitHub')
 
     def test_key_problems_come_from_the_last_run_only(self):
         self.assertEqual(self.read()[0][3]['tone'], 'good')

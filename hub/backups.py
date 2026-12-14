@@ -326,6 +326,10 @@ def mac_row(c: Ctx, report: dict[str, Any], raw: str | None) -> Row:
         lost = [x['name'] for x in lines if x['tone'] == 'bad']
         if lost:
             tone, why = 'bad', 'not on atlas: ' + ', '.join(lost)
+    code = cast(dict[str, Any], report.get('code') or {})
+    stale = code_words(code)
+    if stale and tone != 'bad':
+        tone, why = 'warn', f'{why}; {stale}' if why else stale
     return {'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [c.box], 'folders': lines, 'apps': apps,
             'checked': checked,
             'bytes': sum(int(f.get('bytes') or 0) for f in folders) or c.size_of('mac'),
@@ -379,6 +383,16 @@ def photos_row(c: Ctx) -> Row:
             'how': f'photo library on {c.box_name}; not proven that new photos keep reaching it'}
 
 
+def code_words(code: dict[str, Any]) -> str:
+    """The backup script the Mac ran: not main, or main behind GitHub, means a fix may not have reached it."""
+    if not code:
+        return ''
+    branch, behind = str(code.get('branch') or '?'), int(code.get('behind_main') or 0)
+    if branch != 'main':
+        return f'the copy ran from branch {branch}, not main'
+    return f'the copy ran code {behind} commit{"s" * (behind != 1)} behind GitHub' if behind else ''
+
+
 def repo_lines(rp: dict[str, Any]) -> list[dict[str, Any]]:
     """Every repo the Mac check names, worst first: commits only on the Mac, not checked, files not committed, no GitHub,
     then plain folders with no git."""
@@ -389,9 +403,11 @@ def repo_lines(rp: dict[str, Any]) -> list[dict[str, Any]]:
     dirty = [line(u.get('repo'), f"{int(u.get('files') or 0):,} files", 'not committed · on atlas', 'live')
              for u in cast(list[dict[str, Any]], rp.get('uncommitted') or [])]
     unknown = [line(n, '', 'GitHub not reachable: not checked', 'warn') for n in cast(list[Any], rp.get('unknown') or [])]
+    bundled = [line(u.get('repo'), ', '.join(map(str, u.get('branches') or [])), '✓ on atlas as a bundle', 'good')
+               for u in cast(list[dict[str, Any]], rp.get('bundled') or [])]
     loose = [line(n, '', 'no GitHub · on atlas', 'live') for n in cast(list[Any], rp.get('no_remote') or [])]
     plain = [dict(line(n, '', 'no git · on atlas', 'live'), icon='📁') for n in cast(list[Any], rp.get('plain_folders') or [])]
-    return ahead + unknown + dirty + loose + plain
+    return ahead + unknown + dirty + bundled + loose + plain
 
 
 def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
