@@ -492,6 +492,16 @@ export const pushes = pgTable(
   (t) => [index("pushes_at").on(t.at)],
 );
 
+export const pageOpens = pgTable(
+  "page_opens",
+  {
+    day: text("day").notNull(),
+    page: text("page").notNull(),
+    opens: integer("opens").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.page] })],
+);
+
 export const tables = [
   tasks,
   questions,
@@ -530,4 +540,5 @@ export const tables = [
   pushSubs,
   notices,
   pushes,
+  pageOpens,
 ] as const;

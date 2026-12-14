@@ -145,6 +145,7 @@ function week(d) {
       ['🌙', `Normal ones never at night, ${d.rules.wake[1]}:00 to ${d.rules.wake[0]}:00`],
       ['🟢', 'Fixed by itself: never pings'],
       ['📵', `At most ${d.rules.day_cap} quiet pushes a day`],
+      ['🤖', `Beacon's own nags and alarms back 3 days running go to an agent's task, not here: ${d.to_agent || 0} this week`],
     ].map(([i, t]) => h('li', null, h('span', { 'aria-hidden': 'true' }, i), h('span', null, tr(t))))));
 }
 

@@ -49,6 +49,7 @@ from narrate import Narrator
 from outcomes import Outcomes
 from outreach import Outreach
 from outreach import logo as outreach_logo
+from pageopens import PageOpens
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
@@ -172,6 +173,7 @@ CLI_FILES = {
     '/cli/config.json': settings_path,  # this deployment's names; no secrets live in it
 }
 # Old and short addresses: where each now lives.
+PAGE_OF = {f: p for p, f in reversed(PAGE_FILES.items())}  # a page file's own path (its first name), for page opens
 MOVED = {'/questions': ('/decisions', 301), '/outcomes': ('/team', 302),  # the results sit on top of Team
          '/system': ('/usage', 302), '/home': ('/power', 302),
          # an iPhone mic needs https: straight to the secure name
@@ -185,6 +187,7 @@ class Handler(BaseHTTPRequestHandler):
     questions = None
     machines = None
     names = None
+    pageopens: 'PageOpens | None' = None  # which pages he opens (task 2436)
     steamhits: 'SteamHits | None' = None
     xfeed: 'XFeed | None' = None
     logins: Logins  # set in main(); a test server without it answers its routes 404
@@ -1046,7 +1049,16 @@ class Handler(BaseHTTPRequestHandler):
         if not full.startswith(os.path.realpath(WEB) + os.sep) or not os.path.isfile(full):
             self.send_error(404)
             return
+        self.count_open(rel)
         return self.send_web_file(full, rel, query)
+
+    def count_open(self, rel):
+        """A page he loaded (task 2436): counted per page file and day (so /, /tasks and /tasks.html are one page),
+        never a HEAD, a prefetch, a script or a picture."""
+        opens = getattr(self, 'pageopens', None)
+        if opens and rel.endswith('.html') and not self.head and 'prefetch' not in (
+                self.headers.get('Sec-Purpose') or self.headers.get('Purpose') or ''):
+            opens.count(PAGE_OF.get(rel) or '/' + rel.removesuffix('.html'), self.headers.get('User-Agent') or '')
 
     def send_web_file(self, full, rel, query):
         """A file under web/, with its ETag. A page is revalidated on every load (edits go live at once) and names
@@ -1218,6 +1230,8 @@ GET_ROUTES = {
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
+    '/api/page-opens': ('pageopens', lambda h, path, q: h.send_json(  # which pages he opens (task 2436)
+        200, h.pageopens.view(int(q.get('days') or 14)))),
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
     '/api/outreach': ('outreach', _view('outreach', 'view')),  # every lead and research report
@@ -1355,7 +1369,9 @@ def start_notify(live, loops=True):
     def name():
         return 'webpush' if wp.ready() and wp.count() else 'telegram' if notify_mod.legacy_bin() else 'none'
     send = notify_mod.first_of(*([wp.send] if wp.ready() else []), notify_mod.telegram) if live else None
-    Handler.notify = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
+    notices = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
+    notices.file_task = notify_mod.task_filer(Handler.tasks)  # Beacon's own nags and stuck alarms (task 2436)
+    Handler.notify = notices
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
         Handler.notify.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
     Handler.tasks.on_close = outreach_done(Handler.tasks, Handler.notify, Handler.tasks.on_close)
@@ -1432,6 +1448,7 @@ def main():
     Handler.machines = Machines(Handler.store)
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
+    Handler.pageopens = PageOpens(Handler.store)
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now)
