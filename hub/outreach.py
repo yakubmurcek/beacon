@@ -412,7 +412,10 @@ class Outreach:
     def feeds(self):
         """The jobs that keep each lead group fresh (sources.py FEEDS: {group: [{job, what}]}), each with its live
         state from the machines view, so a list shows what updates it and when, not only /machines."""
-        want = {**({jobcards.GROUP: jobcards.FEEDS} if self.job_search else {}), **(getattr(self.sources(), 'FEEDS', None) or {})}
+        want = {jobcards.GROUP: list(jobcards.FEEDS)} if self.job_search else {}
+        for group, rows in (getattr(self.sources(), 'FEEDS', None) or {}).items():  # a deployment adds its own jobs
+            have = {f.get('job') for f in want.get(group, [])}
+            want[group] = want.get(group, []) + [f for f in rows if f.get('job') not in have]
         if not want:
             return []
         jobs = {}

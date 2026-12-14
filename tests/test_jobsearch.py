@@ -309,6 +309,16 @@ class Cards(unittest.TestCase):
         self.assertEqual(self.view['projects'][0]['name'], 'Job search')
         self.assertEqual([f['job'] for f in self.view['feeds']], ['job-scout', 'job-ad-check'])
 
+    def test_a_deployment_adds_its_own_jobs_to_the_built_in_ones(self):
+        ref = os.path.join(self.tmp.name, 'brain', 'knowledge', 'reference', 'outreach')
+        os.makedirs(ref)
+        with open(os.path.join(ref, 'sources.py'), 'w') as f:
+            f.write("FEEDS = {'job-search': [{'job': 'job-scout', 'what': 'dup'},\n"
+                    "                       {'job': 'mail-sync', 'what': 'Brings mail in'}]}\n"
+                    "def readers(o):\n    return []\n")
+        view = Outreach(os.path.join(self.tmp.name, 'brain'), self.tmp.name).use_job_search(EXAMPLE).view()
+        self.assertEqual([f['job'] for f in view['feeds']], ['job-scout', 'job-ad-check', 'mail-sync'])
+
     def test_a_drafted_application_shows_its_mail_and_offers_a_rewrite(self):
         north = self.cards['Northwind Labs']
         self.assertEqual((north['status'], north['ai'], north['posted']), ('drafted', 'native', '2026-12-01'))
