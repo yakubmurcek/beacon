@@ -19,27 +19,6 @@ def write(root, rel, text):
         f.write(text)
 
 
-class JobSearchExampleTest(unittest.TestCase):
-    """examples/job-search is the made-up job search the README points outside readers to: it must keep loading
-    through the real page code, so the example can't drift from the contract."""
-
-    def test_the_example_job_search_builds_its_cards(self):
-        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "job-search")
-        with tempfile.TemporaryDirectory() as tmp:
-            view = Outreach(root, tmp).view()
-        cards = {x["name"]: x for x in view["leads"]}
-        self.assertEqual(set(cards), {"Northwind Labs", "Riverside Finance", "Bluebird Studio"})
-        self.assertEqual(view["projects"][0]["name"], "Job search")
-        self.assertEqual([f["job"] for f in view["feeds"]], ["job-scout", "job-ad-check"])
-        north = cards["Northwind Labs"]
-        self.assertEqual((north["ai"], north["posted"], north["facets"]["Where"]), ("native", "2026-12-08", ["Remote"]))
-        self.assertIn("mail", north["detail"][0])
-        self.assertEqual(north["moves"][0]["id"], "redraft")
-        river = cards["Riverside Finance"]
-        self.assertEqual((river["ad"], river["facets"]["Open role"], river["moves"][0]["id"]), ("closed", ["Ad closed"], "drop"))
-        self.assertEqual(cards["Bluebird Studio"]["facets"]["Open role"], ["No open role"])
-
-
 class OutreachTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

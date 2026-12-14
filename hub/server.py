@@ -50,6 +50,7 @@ from narrate import Narrator
 from outcomes import Outcomes
 from outreach import Outreach
 from outreach import logo as outreach_logo
+from jobsearch import data as jobsearch_data  # noqa: E402  (outreach put the repo root on the path)
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
@@ -1447,7 +1448,8 @@ def main():
     Handler.names = Names(Handler.store)
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
-    Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now)
+    Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now,
+                                job_search=jobsearch_data.folder())
     Handler.knowledge = Knowledge()
     Handler.rank = Rank(Handler.store)
     Handler.outcomes = Outcomes(Handler.store)

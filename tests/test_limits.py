@@ -55,6 +55,11 @@ class Limits(unittest.TestCase):
         self.assertEqual(quiet['state'], 'closed')
         self.assertEqual(by_id(at(12))['agent-quiet']['state'], 'open')
 
+    def test_the_job_scout_shows_its_nightly_caps(self):
+        scout = by_id(at(12))['job-scout']
+        self.assertIn('At most 3 model runs a night, 30 openings each', scout['rule'])
+        self.assertIn('at most 30 LinkedIn ads, one call every 5 min', scout['rule'])
+
     def test_phone_and_labs_read_their_modules(self):
         sys_notify = limits.constants(limits.NOTIFY)
         phone = by_id(at(12))['phone']
@@ -146,7 +151,8 @@ class NothingHides(unittest.TestCase):
     here until hub/limits.py shows it (add its function or constant to COVERS and a line to view())."""
 
     def test_every_hour_window_and_daily_cap_is_shown(self):
-        files = [os.path.join(ROOT, 'client', 'task-agent'), *sorted(glob.glob(os.path.join(ROOT, 'hub', '*.py')))]
+        files = [os.path.join(ROOT, 'client', 'task-agent'), *sorted(glob.glob(os.path.join(ROOT, 'hub', '*.py'))),
+                 *sorted(glob.glob(os.path.join(ROOT, 'jobsearch', '*.py')))]
         hidden = []
         for path in files:
             name = os.path.basename(path)

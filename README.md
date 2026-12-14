@@ -885,40 +885,30 @@ refuses a card the lint catches),
 
 ## Outreach and the job search: http://beacon/outreach
 
-Beacon is a one-person hub (this repo); Outreach is its page for every lead list and research report. A job search
-is one lead group on it: one card per firm, with its open roles, how well each fits, how much AI the ad asks for,
-whether the ad is still open, the drafted mail and the next move as a button.
+Beacon is a one-person hub (this repo); Outreach is its page for every lead list and research report. The job search
+is built in: a nightly scout, a morning ad check and one card per company. **`jobsearch/README.md` tells the whole
+story** (the pieces, the data folder, the scout's night, how to run it on the example).
 
-![The job search, drawn from the made-up example](docs/shots/2026-12-14-job-search-example.jpg)
+![The job search, drawn from the example](docs/shots/2026-12-14-job-search-example.jpg)
 
-Run it on the made-up example (the tokens are any string for a local hub; see "Run it" above):
-
-```
-OUTREACH_BRAIN=examples/job-search TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py
-# then open http://127.0.0.1:4829/outreach#leads?p=job-search
-```
-
-**Make your own list: write one reader.** The page holds no one's leads. It loads a Python file from a notes folder
-(`OUTREACH_BRAIN`, default settings `paths.brain`) at `knowledge/reference/outreach/sources.py`, reloaded whenever it
-changes. The smallest one:
+**Other lead lists: write one reader.** Besides the job search, the page holds no one's leads. It loads a Python file
+from a notes folder (`OUTREACH_BRAIN`, default settings `paths.brain`) at `knowledge/reference/outreach/sources.py`,
+reloaded whenever it changes. The smallest one:
 
 ```python
-LIST = 'knowledge/reference/outreach/roles.json'
-LABELS = {'job-search': 'Job search'}   # group id -> the name on the page
+LIST = 'knowledge/reference/lists/gyms.tsv'
+LABELS = {'gyms': 'Gyms'}               # group id -> the name on the page
 WATCHED = [LIST]                        # files whose change rebuilds the page
 
 def readers(o):                         # o: the page's helpers (o.p path, o.read, o.tsv, o.csv, o.clip, o.lead)
-    def jobs():
-        import json
-        return [o.lead(name=f['name'], project='job-search', town=f['town'], status=f['status'])
-                for f in json.loads(o.read(o.p(LIST)))['firms']]
-    return [jobs]
+    def gyms():
+        return [o.lead(name=r['name'], project='gyms', town=r['town']) for r in o.tsv(o.p(LIST))]
+    return [gyms]
 ```
 
-`examples/job-search/knowledge/reference/outreach/sources.py` is the full version with every field below. It may also
-define `FEEDS` (group id -> `[{job, what}]`: the background jobs that keep the list fresh, shown on top with their
-last and next run from `/machines`) and `watched(o)` (files in other checkouts). A reader that raises hides only its
-own list, never the page. Hand-kept leads can also go in `knowledge/reference/outreach/leads.json`
+It may also define `FEEDS` (group id -> `[{job, what}]`: the background jobs that keep the list fresh, shown on top
+with their last and next run from `/machines`) and `watched(o)` (files in other checkouts). A reader that raises hides
+only its own list, never the page. Hand-kept leads can also go in `knowledge/reference/outreach/leads.json`
 (`{"leads": [<the same fields as o.lead>]}`); they win over a list holding the same firm (same name, same town).
 
 **A card's fields** (`o.lead(...)`, defaults in `hub/outreach.py` `_lead`):
@@ -951,13 +941,8 @@ the move's brief, written by the reader and never by the page, as a task in Beac
 (`client/task-agent`, an unattended coding agent that works through that list) picks it up, and the card shows it
 working until the task closes. One open agent task per lead. The agent only drafts; sending stays a person's step.
 
-**What keeps a job search fresh** is not in this repo: the owner's own job-search repo runs a nightly scout (reads
-the job boards, a model rates each new role's fit and AI level), a morning ad check (opens every ad, marks closed
-ones, reads when each went up) and a learner that marks drafts sent once the mail went out. They write the files the
-reader reads; the page only shows them and their last run.
-
-`tests/test_outreach.py` loads the example through the same code the page uses, so a change that breaks the example
-fails the tests.
+`tests/test_jobsearch.py` builds the example's cards through the same code the page uses, so a change that breaks
+the example fails the tests.
 
 ## Feedback from any page (task 1913)
 

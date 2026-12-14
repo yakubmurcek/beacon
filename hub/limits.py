@@ -33,6 +33,7 @@ AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
+SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 
 Limit = dict[str, str]
 Ctx = dict[str, Any]
@@ -46,6 +47,7 @@ COVERS: dict[str, set[str]] = {
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
     'notify.py': {'awake', 'WAKE', 'DAY_CAP'},
     'labs.py': {'DAY_CAP'},
+    'scout.py': {'MAX_BATCHES', 'BATCH', 'BUDGET', 'LINKEDIN_ADS', 'LINKEDIN_GAP'},
 }
 
 
@@ -217,11 +219,25 @@ def model_calls(_hour: int, _ctx: Ctx) -> list[Limit]:
             'source': 'hub/narrate.py, studio.py, titles.py, endings.py, cardrules.py'}]
 
 
+def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
+    """The nightly job scout (jobsearch/scout.py): how much it may rate and read in one night."""
+    text, c = source_text(SCOUT), constants(SCOUT)
+    ads, _var = env_default(text, 'LINKEDIN_ADS')
+    gap, _var = env_default(text, 'LINKEDIN_GAP')
+    runs, batch = need(c.get('MAX_BATCHES'), 'model runs a night'), need(c.get('BATCH'), 'openings a run')
+    hours = need(c.get('BUDGET'), 'hours a night') / 3600
+    return [{'id': 'job-scout', 'icon': '💼', 'title': 'Job scout',
+             'rule': f'At most {runs} model runs a night, {batch} openings each (the rest wait for the next night) · '
+                     f'reads at most {need(ads, "LinkedIn ads")} LinkedIn ads, one call every {need(gap, "LinkedIn gap") // 60} min · '
+                     f'stops after {hours:g} h',
+             'state': 'info', 'now': '', 'source': 'jobsearch/scout.py'}]
+
+
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
-    ('model-calls', 'Model calls a day', model_calls))
+    ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout))
 
 
 def view(now: float | None = None, gate: dict[str, Any] | None = None, gate_seen: float | None = None) -> list[Limit]:

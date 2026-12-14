@@ -11,6 +11,9 @@ The data stays where it is; this reads it on request (cached until a source file
   OUTREACH_LOGOS     folder caching firms' logos (default: data/logos next to the hub)
   OUTREACH_PROJECTS  folder holding the other checkouts a research file may live in (default: settings `paths.projects`)
 
+The job search is built in: given a data folder (the hub passes jobsearch/data.py's), jobsearch/cards.py makes its
+cards, its group comes first and its jobs show as the group's feeds.
+
 A lead group's open decision cards (same project id) ride along as `waiting`, read fresh on every request.
 """
 import csv
@@ -31,6 +34,9 @@ import urllib.request
 
 import settings
 from apps import NET_ERRORS
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root: jobsearch/
+from jobsearch import cards as jobcards  # noqa: E402
 
 log = logging.getLogger('beacon.outreach')
 
@@ -82,7 +88,7 @@ def _lead(**kw):
 
 
 class Outreach:
-    def __init__(self, brain=None, projects=None, questions=None, machines=None, tasks=None, live=None):
+    def __init__(self, brain=None, projects=None, questions=None, machines=None, tasks=None, live=None, job_search=''):
         self.brain = os.path.realpath(os.path.expanduser(brain or os.environ.get('OUTREACH_BRAIN') or settings.p('brain')))
         self.projects = os.path.realpath(os.path.expanduser(projects or os.environ.get('OUTREACH_PROJECTS') or settings.p('projects')))
         self.lock = threading.Lock()
@@ -94,6 +100,7 @@ class Outreach:
         self.tasks = tasks  # the hub's Tasks: a lead's next move becomes a task for the task agent
         self.live = live  # () -> the live sessions view, to show the agent working a lead's task
         self.move_lock = threading.Lock()  # two taps (two tabs) never file the same move twice
+        self.job_search = job_search if job_search and os.path.isdir(job_search) else ''  # the job search's data folder
 
     # ------------------------------------------------------------ sources
 
@@ -121,6 +128,8 @@ class Outreach:
                  REF + 'research', REF + 'market-research']
         mod = self.sources()
         files += list(getattr(mod, 'WATCHED', None) or [])
+        if self.job_search:
+            files += jobcards.Cards(self.job_search).watched()
         if callable(getattr(mod, 'watched', None)):  # paths in other checkouts (absolute), from o.repo(...)
             try:
                 files += list(mod.watched(self) or [])
@@ -169,7 +178,9 @@ class Outreach:
 
     def labels(self):
         mod = self.sources()
-        return {**(getattr(mod, 'LABELS', None) or {}), **{k: v for k, v in PROJECTS.items() if k not in (getattr(mod, 'LABELS', None) or {})}}
+        own = {jobcards.GROUP: jobcards.LABEL} if self.job_search else {}
+        mine = {**own, **(getattr(mod, 'LABELS', None) or {})}
+        return {**mine, **{k: v for k, v in PROJECTS.items() if k not in mine}}
 
     def manual(self):
         try:
@@ -184,7 +195,8 @@ class Outreach:
         # the same business twice (a hand-kept lead also in a scraped list): same name in the same town
         key = lambda x: (re.sub(r'[^a-z0-9]', '', x['name'].lower()), (x['town'].split() or [''])[0].lower())  # noqa: E731
         mod = self.sources()
-        for part in (self.manual, *(mod.readers(self) if mod else [])):  # hand-kept first: it wins a duplicate
+        job = [lambda: jobcards.Cards(self.job_search).leads(self)] if self.job_search else []
+        for part in (self.manual, *job, *(mod.readers(self) if mod else [])):  # hand-kept first: it wins a duplicate
             try:
                 rows = part()
             except Exception as e:  # a broken list reader hides only its own list, never the page
@@ -392,7 +404,7 @@ class Outreach:
     def feeds(self):
         """The jobs that keep each lead group fresh (sources.py FEEDS: {group: [{job, what}]}), each with its live
         state from the machines view, so a list shows what updates it and when, not only /machines."""
-        want = getattr(self.sources(), 'FEEDS', None) or {}
+        want = {**({jobcards.GROUP: jobcards.FEEDS} if self.job_search else {}), **(getattr(self.sources(), 'FEEDS', None) or {})}
         if not want:
             return []
         jobs = {}

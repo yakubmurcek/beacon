@@ -1,0 +1,12 @@
+{
+  "about": "Firms in the tech park, researched once; the cards read every field. Made up for the example.",
+  "firms": [
+    {"name": "Riverside Finance s.r.o.", "status": "write now", "chance": "mid",
+     "chance_why": "Economics degree fits; the role asks for Excel, not code.", "web": "https://riverside.example",
+     "what": "Accounting and controlling for small businesses.", "size": "20", "there": "office",
+     "person": "Dana Novak, office manager", "email": "office@riverside.example", "careers": "https://riverside.example/jobs",
+     "openings": [{"title": "Financial controller (junior)", "url": "https://jobs.example/riverside/7", "where": "Ostrava, on site", "fit": "mid"}]},
+    {"name": "Bluebird Studio", "status": "sent", "chance": "low", "chance_why": "No opening; they hired a junior last month.",
+     "web": "https://bluebird.example", "what": "Small web agency, React and WordPress.", "there": "office", "person": "Kim Roe"}
+  ]
+}

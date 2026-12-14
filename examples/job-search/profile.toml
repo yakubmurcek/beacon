@@ -1,0 +1,71 @@
+# An example job search, run by Beacon's jobsearch/ (scout.py, adcheck.py, cards.py). It is a real person's search
+# with the names changed: the employer, the firms and the contacts are made up, and the pay asks are left out.
+# A deployment keeps its own copy of this folder outside the repo (settings `job_search.data` or JOB_SEARCH_DATA).
+# Regexes are Python, case-insensitive.
+
+[person]
+name = "Sam"                    # how the drafting agents' briefs name the person
+why_language = "English"        # the language of the scout's one-line `why` for each pick
+# Read by the scout's rating prompt as "who they are and what they want".
+about = """(Stack fence: JS / TS / Python or similar; never C++, C#, .NET.)
+Sam, Ostrava (CZ). Developer since 2019, mostly React and TypeScript, web and mobile (React Native, Expo), some
+Node.js, Supabase, Python, Swift. Writes most code with AI agents (Claude Code, Codex, MCP) every day. Senior Software
+Engineer at Northwind Studio (AI-first studio) 2023-2026, shipped a Roblox game with agents (59k visits). No big-team /
+big-tech background. English C1, Czech native.
+Wants: a paid role or contract. Remote from CZ, or Ostrava hybrid/on-site; Prague/Brno only if mostly remote.
+Not: pure backend (Java, .NET, Go), data science, staff/principal, people management, 5 days in a Prague office.
+Second track, non-dev: an engineer's degree in economics, strong in Excel, reporting and automating office work with
+AI; no years of practice in accounting, controlling or finance. In Ostrava (or remote) also roles in economics,
+finance/controlling, admin, Excel/reporting, IT or application support, project or product management."""
+# How to score; the prompt adds the 1-5 scale, the `why` line and the output format.
+rating_rules = """AI in the ad is NOT required and NOT a bonus by itself. A normal React / TypeScript / React Native / Next.js /
+Node engineering role scores exactly like an AI role. Judge stack, place and pay only.
+A role whose main language is C++, C#, .NET, Java, PHP, Go, Kotlin, Swift-only, embedded, SAP/ABAP is 1, even if it
+mentions AI. If the stack isn't stated at all, at most 3.
+Openings with "track": "nondev" are Ostrava roles outside development: rate them by whether a fresh economics
+graduate strong in Excel, reporting and AI tools could really get and do the job. A role that demands years of
+practice in the field, a language they don't have (German, Polish) or a trade is at most 2.
+5 = apply today (their stack, remote from CZ or Ostrava). Be strict: a generic senior Java role is 1, a role that
+needs 5 days in a Prague office is at most 2, an unpaid or junior-pay role is at most 2."""
+
+[notify]
+lang = "en"                     # the phone message: "en" or "cs"
+
+[search]
+startupjobs = ["react", "react native", "typescript", "next.js", "frontend", "fullstack", "AI engineer", "python"]
+ashby = ["supabase", "apify"]   # company job boards (Ashby, Greenhouse, Lever, BambooHR slugs)
+greenhouse = ["make"]
+lever = []
+bamboo = []
+jobscz = ["react", "typescript", "react native", "frontend", "javascript", "fullstack", "node.js"]
+webtrh = ["https://webtrh.cz/poptavky/poptavky-vyvoje-a-programovani/"]
+# LinkedIn searches: [keywords, location, f_WT ("2" = remote, "" = any), track (default "dev")]
+linkedin = [
+  ["react OR typescript OR \"react native\"", "Czechia", "2"],
+  ["react OR typescript", "Ostrava", ""],
+  ["controlling OR reporting OR \"business analyst\"", "Ostrava", "", "nondev"],
+]
+title_ok = 'front|full.?stack|react|typescript|javascript|node|python|mobile|web|ai\b|llm|agent|software engineer|developer'
+title_no = '\b(staff|principal|director|head of|manager|intern|recruit|sales|marketing|designer|data scientist|qa\b|devops|java\b|php|golang|kotlin|rust|embedded|abap|sap)\b|c\+\+|c#|\.net'
+place_ok = 'czech|česk|praha|prague|brno|ostrava|remote|europe|emea|anywhere|cet\b'
+nondev_no = 'účetní|accountant|german|deutsch|polish|working student|intern(ship)?\b|c\+\+|c#|\.net'
+nondev_senior = 'senior|head of|vedoucí|ředitel|director|sales'
+nondev_entry = 'junior|asistent|assistant|support'
+
+[search.jobscz_local]           # the "nondev" track: one town on jobs.cz
+base = "https://www.jobs.cz/prace/ostrava/"
+radius = "0"
+queries = ["controlling", "reporting", "business analytik", "projektový manažer", "aplikační podpora"]
+
+[cards]
+# The Where filter on the cards: [name, regex over the town and the roles' places]; none matches = Elsewhere.
+places = [["Ostrava", "ostrava|tech park"], ["Remote", "remote|home office|anywhere"], ["Prague", "prague|praha"], ["Brno", "brno"]]
+# How a tapped "Write / Rewrite the draft" agent writes, after reading this folder's CLAUDE.md.
+writer = """Read the firm's facts in firms.json / roles-*.md / scout/found.md. English for an English ad, Czech for a Czech one.
+Model the file on drafts/northwind-labs.md (Where / Attach / To lines, then ---, then the mail; notes after the mail)."""
+
+[[cards.firm_lists]]            # researched firms: {firms: [{name, status, chance, chance_why, web, what, person, openings...}]}
+path = "firms.json"
+town = "Tech Park, Ostrava"
+label = "Tech park firms research"
+since = "2026-11-23"
