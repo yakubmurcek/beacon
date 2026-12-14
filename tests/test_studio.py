@@ -36,8 +36,8 @@ class StudioTest(unittest.TestCase):
         st = self.studio([s('a', 'snow-game'), s('b', 'snow-game', state='waiting', idle=60), s('c', 'ai-brain'),
                           s('d', 'beacon')], lambda p: None)
         view = st.run_once()
-        self.assertEqual(sorted(p['key'] for p in view['projects']), ['ai-brain', 'beacon', 'snow-game'])
-        self.assertEqual(view['projects'][-1]['kind'], 'hq')
+        self.assertEqual(sorted(p['key'] for p in view['projects']), ['hq', 'snow-game'])  # ai-brain + beacon: one tools card
+        self.assertEqual((view['projects'][-1]['kind'], view['projects'][-1]['helpers']), ('hq', 2))
         self.assertEqual(view['projects'][-1]['what'], 'the tools the AI team works with')
         game = view['projects'][0]
         self.assertEqual((game['working'], game['helpers'], game['busy']), (True, 2, 1))

@@ -8,8 +8,8 @@ of jobs changes (at most every 5 min; the last good line stands meanwhile), and 
 shares a word with those titles; a project's first line takes one sample to come.
 
 Every live session is folded into its project (its task's project, else its folder, else Haiku picks one of the
-known projects in the settings' `projects`, at most DAILY_CALLS calls a day). Each of the team's own tools (the folders
-of `projects.hq`) is its own card of kind "hq". Under the line, folded, a card lists its sessions as
+known projects in the settings' `projects`, at most DAILY_CALLS calls a day). The team's own tools (the folders of
+`projects.hq`) are one card of kind "hq", named in the settings (Beacon). Under the line, folded, a card lists its sessions as
 themselves (task title, working or waiting, linked). A step bar shows only for a working session.
 GET /api/team returns {"now", "warming"?, "projects": [{key, name, what, doing, kind, working, waiting, helpers, busy, stage,
 since, sessions: [{id, title, task, working, last}], jobs}], "resting": [...]}; "warming" until the first sample after
@@ -114,7 +114,9 @@ class Studio:
     def key_of(self, folder):
         if not folder:
             return None
-        if folder in self.projects or folder in self.hq_folders:
+        if folder in self.hq_folders:
+            return 'hq'  # every tool folder is the one tools card (his call 2026-12-14: one "Beacon" card, not one per repo)
+        if folder in self.projects:
             return folder
         return None if LOOSE.search(folder) else folder
 
