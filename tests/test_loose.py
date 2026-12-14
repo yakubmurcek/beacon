@@ -182,5 +182,33 @@ class LooseTest(unittest.TestCase):
         self.assertEqual(v['counts']['waiting'], 1)
 
 
+    def test_your_asks_one_true_state_each_and_jobs_left_out(self):
+        def new(title, **kw):
+            return self.tasks.create({'title': title, 'project': 'beacon', **kw})['id']
+        ask = new('Needs a word', status='doing')
+        self.questions.create({'question': 'Pick one?', 'project': 'beacon', 'options': ['a', 'b'], 'kind': 'choice',
+                               'context': 'x', 'task_id': ask})
+        red, open_pr, live, stuck, fresh = (new(t, status='doing') for t in ('Red PR', 'Open PR', 'Live', 'Stuck', 'Fresh'))
+        queued, done = new('Not started'), new('Finished', status='done')
+        new('A job filed this', tags=['auto'])
+        new('Old ask', status='doing')
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 8 * 3600, stuck))
+            con.execute("UPDATE tasks SET created_at = ? WHERE title = 'Old ask'", (time.time() - 5 * 86400,))
+            con.execute('INSERT INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, 1)', (live, 's-live'))
+        lo, _ = self.make([node('beacon', 7, body=f'http://beacon/#/task/{red}', checks='FAILURE'), node('beacon', 8, body=f'http://beacon/#/task/{open_pr}')])
+        lo.refresh()
+        sessions = [{'id': 's-live', 'state': 'working', 'idle_s': 5}]
+        with mock.patch.object(self.store, 'live_now', return_value={'machines': [{'sessions': sessions}]}):
+            asks = {a['id']: a for a in lo.view()['asks']}
+        self.assertEqual({k: a['state'] for k, a in asks.items()},
+                         {ask: 'needs_you', red: 'red', stuck: 'stuck', open_pr: 'unmerged', live: 'working',
+                          fresh: 'between', queued: 'queued', done: 'done'})  # no job's task, nothing older than 3 days
+        self.assertEqual(asks[red]['pr'], f'{GH}/beacon/pull/7')
+        self.assertEqual(asks[live]['session'], 's-live')
+        self.assertIsNotNone(asks[ask]['question'])
+        self.assertEqual(next(iter(asks)), ask)  # what needs him first
+
+
 if __name__ == '__main__':
     unittest.main()

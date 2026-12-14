@@ -13,6 +13,8 @@ what a session said:
   - red: its checks fail.
 - stalled: tasks marked doing that nobody touched for STALL_HOURS.
 - waiting: decisions open on his deck.
+- asks: his own asks of the last few days, one true state each (needs him, red, stuck, unmerged, working, done),
+  which is what the page shows (2026-12-14, his pick over the four count tiles: "it's not really helping me").
 
 Done means merged: `held(task)` names the open PRs of a task, and Tasks.update keeps a task with one open as doing
 (tag `awaiting-merge`) instead of done; `settle()` closes it once GitHub shows the PR merged, or puts it back on his
@@ -42,6 +44,11 @@ PAGES = 10
 STALL_HOURS = 48
 RETRY = 60  # seconds after a failed read
 OLD_DAYS = 7
+ASK_DAYS = 3  # "Your asks": what he asked for in the last few days
+STUCK_HOURS = 6  # doing, no session at work and no news this long: stuck
+NOT_ASKS = ('auto', 'decision', 'parked', 'idea')  # tags of tasks a job or a card filed, not his asks
+# the order a row's state is picked in, and the page's order: what needs him first, done last
+ASK_STATES = ('needs_you', 'red', 'stuck', 'unmerged', 'working', 'between', 'queued', 'done')
 
 QUERY = """query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: PAGE, after: $after) {
@@ -256,6 +263,65 @@ class Loose:
         return [{'id': r['id'], 'project': r['project'], 'title': r['title'],
                  'idle_days': int((now - float(r['updated_at'])) // 86400)} for r in rows]
 
+    def asks(self, now: float) -> list[dict[str, Any]]:
+        """His asks of the last ASK_DAYS (tasks, minus the ones jobs and cards file), each with one true state and
+        where a tap goes: needs_you (a decision open on it) > red (its PR fails checks) > stuck (doing, nothing at
+        work, no news for STUCK_HOURS) > unmerged (its PR open) > working (a linked session at work) > between (doing,
+        quiet less than STUCK_HOURS) > queued (not started) > done. Read from the task list, GitHub and the live
+        sessions, never from what a session said."""
+        with self.store.connect() as con:
+            rows: list[Any] = con.execute(
+                "SELECT id, project, title, status, tags, updated_at, closed_at FROM tasks WHERE created_at > ? "
+                "AND status != 'dropped' ORDER BY id DESC", (now - ASK_DAYS * 86400,)).fetchall()
+            mine = [r for r in rows if not set(json.loads(r['tags'] or '[]')) & set(NOT_ASKS)]
+            cut = (now - ASK_DAYS * 86400,)
+            sess: list[Any] = con.execute('SELECT l.task_id, l.session_id FROM task_sessions l JOIN tasks t ON t.id = l.task_id '
+                                          'WHERE t.created_at > ? ORDER BY l.linked_at', cut).fetchall()
+            asked: list[Any] = con.execute("SELECT q.task_id, q.id FROM questions q JOIN tasks t ON t.id = q.task_id "
+                                           "WHERE q.status = 'open' AND t.created_at > ?", cut).fetchall()
+        live_now: dict[str, Any] = self.store.live_now()
+        machines: list[dict[str, Any]] = live_now.get('machines') or []
+        working: set[str] = set()
+        for m in machines:
+            on: list[dict[str, Any]] = m.get('sessions') or []
+            working |= {str(x['id']) for x in on if x.get('state') == 'working' and (x.get('idle_s') or 0) < 600}
+        by_task: dict[int, list[str]] = {}
+        for r in sess:
+            by_task.setdefault(int(r['task_id']), []).append(str(r['session_id']))
+        q = {int(r['task_id']): int(r['id']) for r in asked}
+        prs: dict[int, list[PR]] = {}
+        for p in self.prs or []:
+            for t in p['tasks']:
+                prs.setdefault(t, []).append(p)
+        out: list[dict[str, Any]] = []
+        for r in mine:
+            tid = int(r['id'])
+            ss = by_task.get(tid, [])
+            live = [x for x in ss if x in working]
+            own = prs.get(tid, [])
+            red = [p for p in own if p['red']]
+            quiet = (now - float(r['updated_at'])) / 3600
+            if r['status'] == 'done':
+                state = 'done'
+            elif tid in q:
+                state = 'needs_you'
+            elif red:
+                state = 'red'
+            elif own or HOLD_TAG in (r['tags'] or ''):
+                state = 'working' if live else 'unmerged'
+            elif live:
+                state = 'working'
+            elif r['status'] == 'doing':
+                state = 'stuck' if quiet >= STUCK_HOURS else 'between'
+            else:
+                state = 'queued'
+            pr = (red or own or [None])[0]
+            out.append({'id': tid, 'project': r['project'], 'title': r['title'], 'state': state,
+                        'hours': int(quiet), 'session': (live or ss or [None])[-1], 'question': q.get(tid),
+                        'pr': pr['url'] if pr else None, 'pr_repo': pr['repo'] if pr else None})
+        out.sort(key=lambda a: (ASK_STATES.index(a['state']), a['hours']))
+        return out
+
     def waiting(self) -> int:
         return 0 if self.questions is None else len(self.questions.list(limit=500))
 
@@ -278,4 +344,5 @@ class Loose:
             'no_path_repos': sorted(repos.items(), key=lambda kv: -kv[1]),
             'prs': prs,
             'stalled': stalled,
+            'asks': self.asks(now),
         }

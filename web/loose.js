@@ -1,96 +1,78 @@
-// Loose ends on top of Team (task 2480): what his sessions left unfinished, read from GitHub and the task list, never
-// from what a session said. Four tiles with one number each: unmerged PRs (and how many can never land by themselves),
-// red checks, asks nobody touched for two days, decisions waiting on him. A tap opens the list behind the number.
-// Reads GET /api/loose (hub/loose.py).
+// "Your asks" on top of Team (task 2486, his pick 2026-12-14 over four count tiles that "made me feel lost"): only what
+// he asked for in the last few days, one row each with its true state, read from the task list, GitHub and the live
+// sessions (never from what a session said), and where a tap goes: the decision, the red or open PR, the session,
+// the task. Chips with counts filter the list; jobs' own tasks and the old PR pile stay out.
+// Reads GET /api/loose (hub/loose.py, `asks`).
 import { $, api, h, snap } from './shared.js';
 
 const REFRESH_MS = 60000;
+const SHOWN = 10;
 let data = snap.get('loose1');
-let open = null;  // the open tile
-let filter = 'all';  // the chip row inside the unmerged list
-let repo = null;  // one repo picked under "Can't land"
+let filter = 'all';
+let all = false;  // every row, not just the first SHOWN
 
-const FILTERS = [['all', 'All'], ['none', "Can't land"], ['notask', 'No task'], ['old', 'Over a week']];
-const keep = { all: () => true, none: (p) => p.path === 'none', notask: (p) => !p.tasks.length, old: (p) => p.age_days >= 7 };
-const age = (d) => (d < 1 ? 'today' : d === 1 ? '1 day' : `${d} days`);
+// state -> [word on the row, colour token, chip]
+const STATE = {
+  needs_you: ['Needs you', 'bad', 'needs'],
+  red: ['Checks red', 'bad', 'merge'],
+  stuck: ['Stuck', 'warn', 'stuck'],
+  unmerged: ['Not merged', 'warn', 'merge'],
+  working: ['Working', 'good', 'working'],
+  between: ['Between steps', 'muted', 'working'],
+  queued: ['Not started', 'muted', 'queued'],
+  done: ['Done', 'good', 'done'],
+};
+const CHIPS = [['all', 'All'], ['needs', '🙋 Needs you'], ['merge', '🔀 Not merged'], ['stuck', '💤 Stuck'],
+  ['working', '🟢 Working'], ['queued', '🕒 Not started'], ['done', '✅ Done']];
+const hours = (n) => (n < 1 ? 'just now' : n < 48 ? `${n} h` : `${Math.round(n / 24)} days`);
+const session = (id) => `/usage#/session/${encodeURIComponent(id)}`;
 
-function tile(key, icon, label, n, sub, bad) {
-  const isOpen = open === key;
-  const attrs = { class: `res lo${n ? ' has' : ''}${bad && n ? ' bad' : ''}${isOpen ? ' open' : ''}`, type: 'button',
-    'aria-expanded': String(isOpen), onclick: () => { open = isOpen ? null : key; render(); } };
-  const kids = [h('span', { class: 'res-label' }, h('i', { 'aria-hidden': 'true' }, icon), label),
-    h('span', { class: `res-num${n == null ? ' none' : ''}` }, n == null ? '—' : String(n)),
-    h('span', { class: 'res-parts' }, sub)];
-  return key === 'waiting' ? h('a', { ...attrs, href: '/decisions', onclick: null }, ...kids) : h('button', attrs, ...kids);
+// where the row's state chip goes: what he would open next
+function action(a) {
+  if (a.state === 'needs_you') return ['Answer →', '/decisions'];
+  if ((a.state === 'red' || a.state === 'unmerged') && a.pr) return [a.state === 'red' ? 'Open the PR →' : 'PR →', a.pr];
+  if (a.state === 'working' && a.session) return ['Session →', session(a.session)];
+  if (a.state === 'stuck') return [`quiet ${hours(a.hours)}`, a.session ? session(a.session) : `/tasks#/task/${a.id}`];
+  return [null, null];
 }
 
-function prRow(p) {
-  return h('li', null,
-    h('span', { class: `lo-repo${p.path === 'none' ? ' none' : ''}` }, p.repo),
-    h('a', { class: 'lo-title', href: p.url, target: '_blank', rel: 'noopener' }, (p.red ? '🔴 ' : '') + p.title),
-    h('span', { class: 'lo-meta' }, [age(p.age_days), p.path === 'none' ? "can't land" : null,
-      p.tasks.length ? null : 'no task'].filter(Boolean).join(' · ')),
-    p.tasks.length ? h('a', { class: 'lo-task', href: `/tasks#/task/${p.tasks[0]}` }, 'Task →') : null);
-}
-
-// Under "Can't land": the repos with no merge path, biggest pile first, as chips that narrow the list to one repo.
-function repoChips() {
-  const all = data.no_path_repos;
-  const top = all.slice(0, 6);
-  const rest = all.slice(6).reduce((a, [, n]) => a + n, 0);
-  return h('nav', { class: 'chips lo-repos', 'aria-label': 'No merge path yet' },
-    top.map(([r, n]) => h('button', { type: 'button', class: `chip${r === repo ? ' on' : ''}`, 'aria-pressed': String(r === repo),
-      onclick: () => { repo = r === repo ? null : r; render(); } }, `${r} ${n}`)),
-    rest ? h('span', { class: 'lo-note' }, `+${rest} in ${all.length - 6} more repos`) : null);
-}
-
-function list() {
-  if (open === 'unmerged' || open === 'red') {
-    const rows = data.prs.filter(open === 'red' ? (p) => p.red : keep[filter]).filter((p) => !repo || filter !== 'none' || p.repo === repo);
-    return h('div', { class: 'res-detail lo-detail' },
-      open === 'unmerged' ? h('nav', { class: 'chips', 'aria-label': 'Filter' }, FILTERS.map(([k, label]) => h('button', {
-        type: 'button', class: `chip${k === filter ? ' on' : ''}`, 'aria-pressed': String(k === filter),
-        onclick: () => { filter = k; render(); } }, `${label} ${data.prs.filter(keep[k]).length}`))) : null,
-      open === 'unmerged' && filter === 'none' ? repoChips() : null,
-      h('ul', { class: 'lo-list' }, rows.slice(0, 80).map(prRow)),
-      rows.length > 80 ? h('p', { class: 'lo-note' }, `${rows.length - 80} more, oldest last`) : null);
-  }
-  if (open === 'stalled') {
-    return h('div', { class: 'res-detail lo-detail' }, h('ul', { class: 'lo-list' }, data.stalled.map((t) => h('li', null,
-      h('span', { class: 'lo-repo' }, t.project),
-      h('a', { class: 'lo-title', href: `/tasks#/task/${t.id}` }, t.title),
-      h('span', { class: 'lo-meta' }, `untouched ${t.idle_days} days`)))));
-  }
-  return null;
+function row(a) {
+  const [word, tone] = STATE[a.state];
+  const [go, href] = action(a);
+  return h('li', { class: `ask t-${tone}` },
+    h('i', { 'aria-hidden': 'true' }),
+    h('div', { class: 'ask-main' },
+      h('a', { class: 'ask-title', href: `/tasks#/task/${a.id}` }, a.title),
+      h('span', { class: 'ask-meta' }, h('b', null, word), ` · ${a.project}`)),
+    go ? h('a', { class: 'ask-go', href, target: href.startsWith('http') ? '_blank' : null, rel: 'noopener' }, go) : null);
 }
 
 function render() {
   const box = $('loose');
-  if (!box || !data) return;
-  const c = data.counts;
-  const mins = data.read_at ? Math.round((Date.now() / 1000 - data.read_at) / 60) : 0;
+  if (!box || !data || !data.asks) return;
   box.hidden = false;
-  const tiles = [
-    tile('unmerged', '🔀', 'Unmerged', c.unmerged, c.unmerged == null ? 'GitHub not read' : `${c.no_path} can't land by themselves`, true),
-    tile('red', '🧯', 'Red checks', c.red, c.red == null ? 'GitHub not read' : c.red ? 'checks failing' : 'all checks pass', true),
-    tile('stalled', '💤', 'Stalled', c.stalled, 'doing, untouched 2+ days', true),
-    tile('waiting', '🙋', 'Waiting on you', c.waiting, 'decisions open →', false)];
-  const sel = list();
+  const asks = data.asks;
+  const count = (k) => (k === 'all' ? asks.length : asks.filter((a) => STATE[a.state][2] === k).length);
+  const rows = asks.filter((a) => filter === 'all' || STATE[a.state][2] === filter);
   box.replaceChildren(
-    h('div', { class: 'res-top' }, h('h1', null, 'Loose ends'),
-      data.error ? h('span', { class: 'res-age warn' }, `⚠️ ${data.error}`)
-        : mins > 15 ? h('span', { class: 'res-age' }, `PRs read ${mins < 120 ? `${mins} min` : `${Math.round(mins / 60)} h`} ago`) : null),
-    h('div', { class: 'res-grid lo-grid' }, sel ? [...tiles, sel] : tiles));
+    h('div', { class: 'res-top' }, h('h1', null, 'Your asks'), h('span', { class: 'res-age' }, 'last 3 days')),
+    h('nav', { class: 'chips', 'aria-label': 'Filter' }, CHIPS.filter(([k]) => k === 'all' || count(k)).map(([k, label]) =>
+      h('button', { type: 'button', class: `chip${k === filter ? ' on' : ''}`, 'aria-pressed': String(k === filter),
+        onclick: () => { filter = k; all = false; render(); } }, `${label} ${count(k)}`))),
+    rows.length ? h('ul', { class: 'asks' }, (all ? rows : rows.slice(0, SHOWN)).map(row))
+      : h('p', { class: 'quiet' }, 'Nothing here'),
+    rows.length > SHOWN && !all ? h('button', { type: 'button', class: 'ask-more', onclick: () => { all = true; render(); } },
+      `Show all ${rows.length}`) : null);
 }
 
 async function load() {
   try {
     const got = await api('/api/loose');
-    if (!got.read_at && data && data.read_at) return;  // the hub just started and has not read GitHub yet: keep the last numbers
+    if (!got.read_at && data && data.read_at) return;  // the hub just started and has not read GitHub yet: keep the last list
     data = got;
     snap.set('loose1', data);
     render();
-  } catch { /* keep the last numbers */ }
+  } catch { /* keep the last list */ }
 }
 
 export function startLoose() {

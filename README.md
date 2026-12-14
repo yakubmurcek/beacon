@@ -445,13 +445,18 @@ TikTok views and Roblox visits from rival-watch, Roblox buyers = payer rate x da
 A source that failed shows "not read", one that runs late (Apple, Roblox) says the last day it covers, never a 0.
 The bank is the one hand-fed source (CSV drops at /budget/import), so it says how old it is. `GET /api/outcomes`.
 
-### Loose ends on top of Team (task 2480)
+### Your asks on top of Team (tasks 2480, 2486)
 
-What his sessions left unfinished, read from GitHub and the task list, never from what a session said (`hub/loose.py`,
-`web/loose.js`, `GET /api/loose`). Four tiles: **Unmerged** (every open PR in `owner.github`'s repos, and how many
-can't land by themselves), **Red checks**, **Stalled** (tasks doing, untouched 48 h) and **Waiting on you** (open
-decisions). A tap opens the list: chips for All / Can't land / No task / Over a week, and the repos with no merge path.
+His asks of the last 3 days, one row each with one true state, read from the task list, GitHub and the live sessions,
+never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api/loose`). It replaced four count tiles
+(207 unmerged, 89 stalled …) that counted bots and the old pile and "made me feel lost" (his pick, 2026-12-14).
 
+- His asks: tasks created in the last 3 days, minus the ones jobs and cards file (tags `auto`, `decision`, `parked`, `idea`).
+- State, first that fits: **Needs you** (a decision open on it) > **Checks red** (its PR fails) > **Stuck** (doing,
+  no session at work, no news for 6 h) > **Not merged** (its PR open) > **Working** (a linked session at work) >
+  Between steps > Not started > **Done**. The row taps into the task; its chip into what he opens next: the decision,
+  the PR or the session. Chips with counts filter the list; 10 rows, then "Show all".
+- The counts of every open PR, red check and stalled task stay in the API (`counts`, `prs`, `stalled`) for Labs.
 - One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
   read keeps the last one, says "GitHub not read" and retries in a minute.
 - Merge path: `gate` when the repo's default branch has `.agent/automerge.json` and `.github/workflows`, else `none`.

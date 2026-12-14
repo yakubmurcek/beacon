@@ -127,27 +127,26 @@
 .rank-chip .rc-go { margin-left: 4px; font-weight: 700; color: var(--accent-ink); }
 a.job-title, .job-more a { color: inherit; text-decoration-color: var(--line-strong); }
 
-/* Loose ends (web/loose.js): four tiles on top, the list behind a tile under them */
-.loose { display: grid; gap: 12px; margin-bottom: 22px; }
-.lo-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-a.res.lo { text-decoration: none; }
-.res.lo.bad .res-num { color: var(--warn); }
-.lo-detail .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.lo-repos .chip { color: var(--warn); }
-.lo-note { margin: 0; font-size: 13px; color: var(--muted); }
-.lo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.lo-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: baseline;
-  padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 14px; }
-.lo-list li:last-child { border-bottom: 0; padding-bottom: 0; }
-.lo-repo { padding: 2px 8px; border-radius: var(--r-pill); background: var(--panel-2); color: var(--muted); font: 700 12px/1.4 var(--sans); white-space: nowrap; }
-.lo-repo.none { color: var(--warn); }
-.lo-title { min-width: 0; color: var(--text); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
-.lo-title:hover, .lo-task:hover { text-decoration: underline; }
-.lo-meta { color: var(--faint); font-size: 13px; white-space: nowrap; }
-.lo-task { color: var(--accent-ink); font-weight: 600; text-decoration: none; white-space: nowrap; }
-@media (max-width: 760px) {
-  .lo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lo-grid .res:last-of-type { grid-column: auto; }
-  .lo-list li { grid-template-columns: auto minmax(0, 1fr); }
-  .lo-meta, .lo-task { grid-column: 2; }
-}
+/* Your asks (web/loose.js): his asks of the last days, one row each: a dot in the state's colour, the title into the
+   task, the state in words, and a chip to what he would open next (the decision, the PR, the session) */
+.loose { display: grid; gap: 10px; margin-bottom: 22px; }
+.loose .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.asks { list-style: none; margin: 0; padding: 4px 14px; display: grid; border-radius: var(--r-xl); background: var(--panel);
+  border: 1px solid var(--line); }
+.ask { --t: var(--muted); display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ask:last-child { border-bottom: 0; }
+.ask.t-bad { --t: var(--bad); }
+.ask.t-warn { --t: var(--warn); }
+.ask.t-good { --t: var(--good); }
+.ask > i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--t); }
+.ask.t-muted > i { background: transparent; border: 2px solid var(--line-strong); }
+.ask-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ask-title { font: 600 15px/1.3 var(--sans); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.ask-title:hover { text-decoration: underline; }
+.ask-meta { font: 500 13px/1.3 var(--sans); color: var(--muted); }
+.ask-meta b { color: var(--t); font-weight: 700; }
+.ask.t-muted .ask-meta b { color: var(--muted); }
+.ask-go { flex: none; padding: 5px 10px; border-radius: var(--r-pill); font: 700 13px/1.2 var(--sans); text-decoration: none; white-space: nowrap;
+  color: var(--t); background: color-mix(in srgb, var(--t) 12%, transparent); }
+.ask-more { justify-self: start; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel);
+  color: var(--text); font: 600 14px/1.2 var(--sans); cursor: pointer; }
