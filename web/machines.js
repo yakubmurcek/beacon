@@ -300,7 +300,7 @@ function uptimeBlock(m) {
     pct(u.uptime['30d']), h('span', {}, ' of 30 days'),
     planned ? h('span', { class: 'muted' }, ' · ', h('span', {}, 'without planned shutdowns'), ` ${pct(u.uptime_unplanned['30d'])}`) : null);
   const rows = (u.outages || []).map((o) => h('li', { class: o.kind === 'planned' ? 'planned' : '' },
-    dateTime(o.start * 1000), ' · ', o.end ? span(o.minutes * 60) : h('span', {}, 'still down'), ' · ',
+    dateTime(o.start), ' · ', o.end ? span(o.minutes * 60) : h('span', {}, 'still down'), ' · ',
     h('span', {}, OUTAGE_KIND[o.kind] || o.kind), o.note ? ` · ${o.note}` : ''));
   return [head, rows.length ? h('ul', { class: 'outages' }, rows) : null];
 }
