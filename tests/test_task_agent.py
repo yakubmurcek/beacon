@@ -1494,8 +1494,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.agent.main([])
         self.assertFalse(os.path.exists(self.seen))
-        self.assertEqual(len(self.messages()), 1)
-        self.assertIn('rozpočet agenta je vyčerpaný ($30.00 z $25', self.messages()[0])
+        told = [m for m in self.messages() if 'rozpočet' in m]  # on a Monday the weekly summary goes out too
+        self.assertEqual(len(told), 1)
+        self.assertIn('rozpočet agenta je vyčerpaný ($30.00 z $25', told[0])
         self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
 
     def usage(self, **kw):
