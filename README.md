@@ -407,23 +407,21 @@ the ✅/⚠️ line Claude ended on, time, API value, and that day's commits; op
 
 ## Team: http://beacon/team
 
-The studio at a glance, for anyone, even friends who know nothing about software (2026-11-22: "the highest
-abstraction"). One room per project its AI team is on right now: a character doing that kind of work (next update,
-fixing, getting players, studying the numbers, earning more, making content, finding customers, hunting trends,
-behind the scenes), one plain headline ("Making TikToks to bring new players"), whether it waits for the owner, and the
-road to money (Building, Out there, Getting people, Making money). No agents, tasks, sessions or machines: Tasks
-and Usage have those. Resting projects as chips below.
+What is happening right now, true and tappable. One card per project its AI team is on: whether any session works
+or all wait for the owner, then each session as itself (its task title, else its own title; a green dot working, an
+amber one waiting), the title opening the task and the state chip opening the session (`/usage#/session/<id>`).
+No owner card and no invented project headline: Haiku captions once said "Recording game dev YouTube videos" while
+nothing recorded (2026-12-14). Resting projects as one line below.
 
 [hub/studio.py](hub/studio.py) folds every live session into its project (its task's project, else its folder,
-else Haiku picks one from [hub/projects.json](hub/projects.json)), the team's own tools into "hq", and every 30 s
-re-captions the projects whose work changed (one Haiku call for all of them, at most every 2 min, 240 a day).
-`GET /api/team`. The stage on the road comes from `projects.json` and is set only where a source says so.
-Per-session sentences (`now`, `role` in `/api/live`) come from [hub/narrate.py](hub/narrate.py) and feed the captions.
+else Haiku picks one of the settings' `projects`, at most 240 calls a day), the team's own tools into "hq", every 30 s.
+`GET /api/team` says `"warming": true` until its first sample after a start; the page then keeps its last picture
+instead of an empty team (a restart used to show 0 helpers for a moment).
 `/api/live` titles are the session's own name or task title (hub/titles.py), never a made-up "projects-e4".
 
 ### Each running job's own plan and time left (task 1901)
 
-Under the headline, each running task (newest two) shows its own `## Steps` as one thin bar (a segment per step), the
+Under the sessions, the newest working task shows its own `## Steps` as one thin bar (a segment per step), the
 step it is on and "~1 h left · then Upload to TestFlight". Nothing is drafted: a task without `## Steps` shows no bar,
 and `tasks doing` tells its agent to write them first. The agent marks the step it starts (`tasks step ID N`, the
 task's `step` column); unmarked, the first step not ticked ✅ counts. A 👤 step reads "Waiting for you".

@@ -1,6 +1,6 @@
-// Team: who works on what right now. The owner's card (team lead) first, then one card per project his AI team is on,
-// on the page itself, no stage behind them. Plain words only: kind of work on the tag, a headline, how many helpers
-// work or wait for him, what it should change. Projects nobody is on sit in one "Resting" line.
+// Team: who works on what right now. One card per project his AI team is on, each listing its sessions as themselves
+// (task title, working or waiting, tap into the task or the session); no owner card, no invented headline (2026-12-14).
+// Projects nobody is on sit in one "Resting" line.
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
 // equal weight, for today / this week / this month. Reads GET /api/outcomes (hub/outcomes.py); fills itself.
@@ -10,17 +10,10 @@ import { startLoose } from './loose.js';
 
 const REFRESH_MS = 15000;
 
-// The kind of work, as a person doing it.
+// A product's card or one of the team's own tools.
 const KIND = {
-  update: { label: 'Next update', who: '👷', c: '#5b9dff' },
-  fix: { label: 'Fixing', who: '🧑‍🔧', c: '#ff8a5c' },
-  players: { label: 'Getting players', who: '🧑‍🎤', c: '#2fd39a' },
-  numbers: { label: 'Studying numbers', who: '🧑‍🔬', c: '#a78bfa' },
-  money: { label: 'Earning more', who: '🧑‍💼', c: '#fbbf24' },
-  content: { label: 'Making content', who: '🧑‍🎨', c: '#f472b6' },
-  customers: { label: 'Finding customers', who: '🧑‍🏫', c: '#38bdf8' },
-  trends: { label: 'Hunting trends', who: '🕵️', c: '#c084fc' },
-  hq: { label: 'Behind the scenes', who: '🧑‍💻', c: '#94a3b8' },
+  update: { who: '👷', c: '#5b9dff' },
+  hq: { who: '🧑‍💻', c: '#94a3b8' },
 };
 const AMBER = '#f5a524';
 
@@ -131,36 +124,26 @@ function guessLine(g) {
   return h('p', { class: 'resting' }, h('b', null, '⏱️ Time guesses'), `off by ~${g.off_pct}% on the last ${g.jobs} ${g.jobs === 1 ? 'job' : 'jobs'}`);
 }
 
+// One session as itself: its task (else its own title), working or waiting, tapping into the task and the session.
+function session(x) {
+  return h('li', { class: `sess ${x.working ? 'live' : 'wait'}` },
+    h('i', { 'aria-hidden': 'true' }),
+    h('a', { class: 'sess-title', href: x.task ? `/tasks#/task/${x.task}` : `/usage#/session/${encodeURIComponent(x.id)}` }, x.title),
+    h('a', { class: 'sess-open', href: `/usage#/session/${encodeURIComponent(x.id)}`, 'aria-label': `Open the session: ${x.title}` }, x.working ? 'working' : 'waiting'));
+}
+
+const SHOWN = 4;
 function node(p) {
   const k = KIND[p.kind] || KIND.update;
   const c = p.waiting ? AMBER : k.c;
-  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
-  const idle = p.helpers - p.busy;
+  const ss = p.sessions || [];
   return h('article', { class: 'node' + (p.waiting ? ' waiting' : ' busy'), style: `--c:${c}` },
     h('div', { class: 'node-top' },
       h('span', { class: 'tile', 'aria-hidden': 'true' }, k.who),
-      h('div', { class: 'id' }, h('h2', null, p.name), h('span', { class: 'tag' }, p.waiting ? 'Waiting for you' : k.label))),
-    h('p', { class: 'line' }, p.headline),
-    p.jobs && p.jobs.length ? job(p.jobs[0]) : null,
-    p.jobs && p.jobs.length > 1 ? h('p', { class: 'job-more' }, 'Also: ', p.jobs.slice(1).flatMap((j, i) => [i ? ' · ' : null,
-      j.task ? h('a', { href: `/tasks#/task/${j.task}` }, j.title) : j.title])) : null,
-    h('footer', { class: 'node-foot' },
-      p.busy ? h('span', { class: 'state live' }, h('i'), many(p.busy, 'helper working', 'helpers working')) : null,
-      idle ? h('span', { class: 'state wait' }, h('i'), `${idle} waiting for you`) : null,
-      p.aim ? h('span', { class: 'aim' }, '🎯 ', p.aim) : null));
-}
-
-function lead(real) {
-  const helpers = real.reduce((a, p) => a + (p.helpers || 1), 0);
-  const busy = real.reduce((a, p) => a + (p.busy || 0), 0);
-  return h('article', { class: 'node lead' },
-    h('div', { class: 'node-top' },
-      h('span', { class: 'tile', 'aria-hidden': 'true' }, '🧑‍✈️'),
-      h('div', { class: 'id' }, h('h2', null, window.BEACON.owner.name), h('span', { class: 'tag' }, 'Team lead'))),
-    h('div', { class: 'lead-nums' },
-      h('span', null, h('b', null, String(busy)), busy === 1 ? 'helper working' : 'helpers working'),
-      h('span', null, h('b', null, String(helpers - busy)), 'waiting for you'),
-      h('span', null, h('b', null, String(real.length)), real.length === 1 ? 'project' : 'projects')));
+      h('div', { class: 'id' }, h('h2', null, p.name), h('span', { class: 'tag' }, p.waiting ? 'Waiting for you' : `${p.busy} working`))),
+    h('ul', { class: 'sessions' }, ss.slice(0, SHOWN).map(session)),
+    ss.length > SHOWN ? h('p', { class: 'job-more' }, `+${ss.length - SHOWN} more`) : null,
+    p.jobs && p.jobs.length ? job(p.jobs[0]) : null);
 }
 
 function render() {
@@ -176,7 +159,7 @@ function render() {
     h('section', { class: 'studio', 'aria-label': 'Working now' },
       h('div', { class: 'res-top' }, h('h1', null, 'Working now'),
         real.some((p) => p.busy) ? h('span', { class: 'on-air' }, h('i'), 'Live') : null),
-      h('div', { class: 'crew' }, lead(real), real.map(node)),
+      h('div', { class: 'crew' }, real.map(node)),
       real.length ? null : h('p', { class: 'quiet' }, '☕ Quiet right now: no helper at work'),
       resting.length ? h('p', { class: 'resting' }, h('b', null, 'Resting'), resting.join(' · ')) : null,
       guessLine(data.guesses)));
@@ -194,8 +177,10 @@ async function loadResults() {
 async function load() {
   void loadResults();
   try {
-    data = await api('/api/team');
+    const got = await api('/api/team');
     $('error').hidden = true;
+    if (got.warming && data) return;  // the hub just started: keep the last picture, never an empty team
+    data = got;
     render();
     snap.set('team2', data);
   } catch (e) {

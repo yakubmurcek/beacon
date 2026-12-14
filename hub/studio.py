@@ -1,15 +1,13 @@
-"""The studio view behind http://beacon/team: what each PROJECT's AI team is doing, in words a friend who knows
-nothing about software gets at once (2026-11-22: "the highest abstraction … even for my friends, YouTubers";
-"working on the next update", "fixing a bug a player told me on Discord", "studying the stats to earn more").
+"""The studio view behind http://beacon/team: what each PROJECT's AI team is doing right now, true and tappable.
 
-No agents, tasks, sessions or machines here: every live session is folded into its project (its task's project,
-else its folder, else Haiku picks one of the known projects in the settings' `projects`). Each of the team's own
-tools (the folders of `projects.hq`) is its own card of kind "hq", so a day spent on tools still shows what moves.
-Every SAMPLE_SEC the studio regroups /api/live; a project whose jobs changed gets a fresh headline and kind from
-Haiku, at most every MIN_GAP_SEC, all changed projects in one call, at most DAILY_CALLS calls a day. Until a caption
-comes (a restart, an empty budget) a project shows its newest task title, so a busy project never vanishes.
-GET /api/team returns {"now", "projects": [{key, name, what, headline, aim, kind, working, waiting, helpers, busy,
-stage, since}], "resting": [...]}.
+Every live session is folded into its project (its task's project, else its folder, else Haiku picks one of the
+known projects in the settings' `projects`, at most DAILY_CALLS calls a day). Each of the team's own tools (the folders
+of `projects.hq`) is its own card of kind "hq". A card lists its sessions as themselves: the task title (else the
+session's own title), working or waiting, linked to the task and the session. No invented project headline (2026-12-14:
+a caption said "Recording game dev YouTube videos" while nothing recorded). A step bar shows only for a working session.
+GET /api/team returns {"now", "warming"?, "projects": [{key, name, what, kind, working, waiting, helpers, busy, stage,
+since, sessions: [{id, title, task, working, last}], jobs}], "resting": [...]}; "warming" until the first sample after
+a start, so the page keeps its last picture instead of showing an empty team.
 """
 import logging
 import os
@@ -25,28 +23,9 @@ log = logging.getLogger('beacon.studio')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_SEC = 30
-MIN_GAP_SEC = 300
 ACTIVE_SEC = 6 * 3600       # a project whose helpers waited on him longer than this is resting
 DAILY_CALLS = int(os.environ.get('STUDIO_DAILY_CALLS', '240'))
-KINDS = ('update', 'fix', 'players', 'numbers', 'money', 'content', 'customers', 'trends', 'hq')
 LOOSE = re.compile(r'^\(|^(scratch|r|tmp|review|grade|\d+)$')  # folders that say nothing about the project
-
-PROMPT = '''You write the captions for a big screen in a small studio, where AI helpers work on the owner's projects.
-The people reading it are his friends, YouTubers who know nothing about software. For each project below you get what
-its helpers are on right now (the job, why, and their last words). Write:
-- "headline": what the project's team is doing right now, 4-9 words, the big picture a friend gets at once, like
-  "Getting the winter update ready", "Fixing a bug a player found on Discord", "Studying the numbers to earn more",
-  "Hunting viral TikTok trends", "Making 10 TikToks to bring new players", "Pricing the coaching offer",
-  "Making the team's own tools faster". Never use words like code, page, screen, branch, deploy, session, agent, task,
-  hub, server, script, API, tailnet, dashboard, PR. Say what it is FOR (players, money, fans, customers), not how.
-- "aim": what this work should change for the project, 2-5 words, a result a friend cares about, like "More players",
-  "The first sale", "Fewer crashes", "Players come back", "A bigger audience", "A paying client", "A faster team".
-- "kind": one of {kinds} (update = making the next version, fix = repairing something broken, players = getting more
-  players or users, numbers = learning from stats, money = prices, offers, earning more, content = videos and posts,
-  customers = finding clients, trends = researching what works elsewhere, hq = improving the team's own tools).
-If the words are Czech, still answer in English. Reply with JSON only: {{"1": {{"headline": "...", "aim": "...", "kind": "..."}}, ...}}
-
-{items}'''
 
 CLASSIFY = '''Which project is each piece of work for? Projects: {projects}. Answer "other" if none fits.
 Reply with JSON only: {{"1": "project-key", ...}}
@@ -78,8 +57,7 @@ class Studio:
         self.hq_folders = set(self.projects['hq'].get('folders', []))
         self.lock = threading.Lock()
         self.picked = {}     # session id -> project key Haiku chose for a session in a loose folder
-        self.said = {}       # project -> {'headline', 'kind', 'sig', 'at'}
-        self.state = {'now': time.time(), 'projects': [], 'resting': []}
+        self.state = {'now': time.time(), 'projects': [], 'resting': [], 'warming': True}  # until the first sample: the page keeps its last picture
         self.calls = []
         if background:
             threading.Thread(target=self.loop, daemon=True).start()
@@ -121,7 +99,7 @@ class Studio:
         for x in out:
             t = tasks.get(x['id']) or {}
             key = self.key_of(t.get('project')) or self.key_of(x.get('project')) or self.picked.get(x['id'])
-            rows.append({'id': x['id'], 'key': key, 'task': t.get('title') or '', 'task_row': t if t.get('status') == 'doing' else None, 'working': x.get('state') == 'working' and (x.get('idle_s') or 0) < 600,
+            rows.append({'id': x['id'], 'key': key, 'task': t.get('title') or '', 'task_id': t.get('id'), 'title': x.get('title') or '', 'task_row': t if t.get('status') == 'doing' else None, 'working': x.get('state') == 'working' and (x.get('idle_s') or 0) < 600,
                          'job': t.get('title') or x.get('title') or '', 'goal': t.get('goal') or '',
                          'words': (x.get('now') or x.get('doing') or x.get('prompt') or '')[:160], 'last': x.get('last') or 0})
         return rows
@@ -151,31 +129,6 @@ class Studio:
         self.calls = [t for t in self.calls if now - t < 86400]
         return len(self.calls) < DAILY_CALLS
 
-    def caption(self, groups):
-        now = time.time()
-        due = []
-        for key, rs in groups.items():
-            sig = '\n'.join(sorted({f'{r["job"]}|{r["working"]}' for r in rs}))  # jobs, not their changing last words: those burnt the day's budget by noon
-            old = self.said.get(key)
-            if old and (old['sig'] == sig or now - old['at'] < MIN_GAP_SEC):
-                continue
-            due.append((key, sig, rs))
-        if not due or not self.budget_left():
-            return
-        self.calls.append(now)
-        items = []
-        for i, (key, _, rs) in enumerate(due):
-            p = self.card_of(key)
-            lines = [f'   - {"working" if r["working"] else "waiting for the owner"}: job "{r["job"][:100]}"; why: {r["goal"][:200]}; '
-                     f'last words: {r["words"][:140]}'.replace('\n', ' ') for r in sorted(rs, key=lambda r: -r['last'])[:6]]
-            items.append(f'{i + 1}. project: {p["name"]} ({p["what"]})\n' + '\n'.join(lines))
-        got = self.model(PROMPT.format(kinds=', '.join(KINDS), items='\n'.join(items))) or {}
-        for i, (key, sig, _) in enumerate(due):
-            one = got.get(str(i + 1))
-            if isinstance(one, dict) and tidy(one.get('headline')):
-                self.said[key] = {'headline': tidy(one['headline']), 'aim': tidy(one.get('aim')), 'kind': one.get('kind') if one.get('kind') in KINDS else 'update',
-                                  'sig': sig, 'at': time.time()}
-
     # ------------------------------------------------------------ the view
 
     def card_of(self, key):
@@ -187,17 +140,17 @@ class Studio:
     def build(self, groups):
         out = []
         for key, rs in groups.items():
-            said = self.said.get(key) or {}
             busy = sum(r['working'] for r in rs)
             newest = max(rs, key=lambda r: r['last'])
-            # no caption yet: the newest task title (plain words), else a plain line; never a folder or session name
-            headline = said.get('headline') or tidy(max((r for r in rs if r['task']), key=lambda r: r['last'], default=newest)['task']) or ('On the next step' if busy else 'Waiting for your next word')
             p = self.card_of(key)
             hq = key == 'hq' or key in self.hq_folders
-            out.append({'key': key, 'name': p['name'], 'what': p.get('what', ''), 'headline': headline,
-                        'aim': said.get('aim'), 'kind': 'hq' if hq else said.get('kind', 'update'), 'working': bool(busy),
-                        'waiting': not busy, 'helpers': len(rs), 'busy': busy, 'stage': p.get('stage'),
-                        'since': newest['last'], 'jobs': self.jobs_of(rs)})
+            # each session as itself: its own task or title and its own state, never one invented line for the project
+            # (2026-12-14: "Recording game dev YouTube videos" while nothing recorded)
+            sessions = [{'id': r['id'], 'title': tidy(r['task']) or tidy(r['title']) or 'Untitled session', 'task': r['task_id'],
+                         'working': r['working'], 'last': r['last']} for r in sorted(rs, key=lambda r: (not r['working'], -r['last']))]
+            out.append({'key': key, 'name': p['name'], 'what': p.get('what', ''), 'kind': 'hq' if hq else 'update',
+                        'working': bool(busy), 'waiting': not busy, 'helpers': len(rs), 'busy': busy, 'stage': p.get('stage'),
+                        'since': newest['last'], 'sessions': sessions, 'jobs': self.jobs_of([r for r in rs if r['working']])})
         out.sort(key=lambda p: (p['waiting'], p['kind'] == 'hq', -p['since']))
         busy = {p['key'] for p in out}
         resting = [{'key': k, 'name': v['name'], 'what': v['what'], 'stage': v.get('stage')}
@@ -234,7 +187,6 @@ class Studio:
         for r in rows:
             if r['key'] and r['key'] != 'other':
                 groups.setdefault(r['key'], []).append(r)
-        self.caption(groups)
         view = self.build(groups)
         with self.lock:
             self.state = view
