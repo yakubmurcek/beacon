@@ -285,7 +285,8 @@ window.HUB_CS = {
     'Down: set up, but nothing answers. Dead: no box serves it any more. Unused: a preview nobody opened for two weeks. Box off: its box is switched off.':
       'Nejede: nastavené, ale nic neodpovídá. Mrtvé: už ho žádný stroj neposkytuje. Nepoužívané: náhled, který dva týdny nikdo neotevřel. Stroj vypnutý: jeho stroj je vypnutý.',
     'Uptime': 'Dostupnost', 'Down now': 'Teď nejede', ' without planned shutdowns': ' bez plánovaných vypnutí',
-    '30 days ago': 'před 30 dny', 'Outages': 'Výpadky',
+    '30 days ago': 'před 30 dny', 'Outages': 'Výpadky', 'Up': 'Jede', 'Down < 1 h': 'Výpadek < 1 h', 'Down 1 h+': 'Výpadek 1 h+',
+    'Planned': 'Plánované', 'Not watched': 'Nehlídáno',
     'still down': 'pořád nejede', 'not answering': 'neodpovídal', 'rebooted': 'restart', 'planned': 'plánované',
     'Failed': 'Selhalo', 'Gone': 'Pryč', 'Moved': 'Přesunuto', 'Hub pages from here:': 'Stránky hubu odsud:', 'Budget': 'Rozpočet', 'In the device list ↓': 'V seznamu zařízení ↓', 'Jobs that run by themselves': 'Úlohy, které běží samy',
     'Never ran': 'Nikdy neběželo', 'No job matches.': 'Žádná úloha neodpovídá.', 'No machine reported any jobs yet.': 'Zatím žádný stroj nenahlásil úlohy.',

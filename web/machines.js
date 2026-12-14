@@ -287,7 +287,7 @@ function select(name) {
 /** Outage kinds in plain words (uptime-watch on the box that probes it). */
 const OUTAGE_KIND = { unreachable: 'not answering', reboot: 'rebooted', planned: 'planned', 'down now': 'still down' };
 
-/** One day's block: green = up all day, yellow = down under an hour, red = longer, blue = only planned, grey = not watched. */
+/** One day's block: green = up all day, yellow = down under an hour, red = longer, cyan = only planned, grey = not watched. */
 function dayState(d) {
   if (!d.known) return 'none';
   if (d.down >= 60) return 'bad';
@@ -309,6 +309,8 @@ function uptimePanel(list) {
   if (!rows.length) return null;
   return h('section', { class: 'panel uptime-panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Uptime'), h('span', { class: 'sum' }, 'last 30 days')),
+    h('p', { class: 'up-legend' }, [['good', 'Up'], ['warn', 'Down < 1 h'], ['bad', 'Down 1 h+'], ['planned', 'Planned'], ['none', 'Not watched']]
+      .map(([st, label]) => h('span', {}, h('span', { class: `up-day st-${st}` }), label))),
     rows.map((m) => {
       const u = m.uptime;
       return h('div', { class: 'up-row' },
