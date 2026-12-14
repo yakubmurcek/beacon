@@ -202,6 +202,13 @@
   document.head.appendChild(s);
 })();
 
+// How he uses Beacon (ux.js, task 2496): loaded after the page like the pen; it only watches, never changes the page.
+(() => {
+  const s = document.createElement('script');
+  s.src = '/ux.js'; s.defer = true;
+  document.head.appendChild(s);
+})();
+
 // ⌘K search (cmdk.js): a search button in the header, and ⌘K / Ctrl+K from anywhere. "/" opens it too, except on a
 // page with its own search box (Tasks, Machines, Knowledge), where "/" stays that box's. The box itself loads on the
 // first use, and in the background once the page is idle, so it opens at once without slowing any page down.

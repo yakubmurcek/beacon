@@ -30,6 +30,7 @@ from backups import Backups
 from playtests import Playtests
 from settings import CONFIG, OWNER_NAME
 from steamhits import SteamHits
+from ux import Ux
 from xfeed import XFeed
 
 log = logging.getLogger('beacon.labs')
@@ -102,6 +103,7 @@ class Labs:
         self.cardrules = None  # hub/cardrules.py, set by the server
         self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
         self.backups = Backups()  # its backups sources: the backup jobs' own stamps, read live
+        self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
         self.playtests = Playtests(pt.get('stats_url'), None, goal=int(pt.get('goal_players') or 10))
@@ -334,6 +336,10 @@ class Labs:
                     lambda s, d: s.backups.items()),
         'backups_verdict': ('one-line verdict on backups ("All backed up" or how many are not covered); bind a number card',
                             lambda s, d: s.backups.summary()),
+        'beacon_use': ('how he himself uses Beacon (the hub): every part of every page with how often it was on his '
+                       'screen and how often he tapped it in the last 14 days, least used first (warn = on screen 20+ '
+                       'times, never tapped). Bind a list card with "limit":12',
+                       lambda s, d: s.ux.labs_parts() if getattr(s, 'ux', None) else {'kind': 'items', 'count': 0, 'items': []}),
         'decisions_open': ('decisions agents are waiting on him for', lambda s, d: s.decisions()),
         'bad_questions': ('decision cards he could not answer as asked: his 👎 flags (with his words) and the ones '
                           'the hub caught (no context, nothing to tap, the same words as another card), cards held back or reworded '

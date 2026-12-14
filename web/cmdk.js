@@ -16,7 +16,7 @@ const ALIASES = {
   decisions: 'questions asks cards rozhodnutí otázky', inbox: 'notifications pings alerts upozornění',
   outreach: 'leads sales clients klienti', money: 'budget spending finance peníze', knowledge: 'brain notes mail calls znalosti',
   usage: 'tokens cost limits sessions spotřeba', ai: 'models jobs cost', machines: 'servers boxes jobs stroje',
-  power: 'electricity watts elektřina', labs: 'ask chart question', rank: 'leaderboard score', today: 'lighthouse', wall: 'tv lighthouse',
+  power: 'electricity watts elektřina', labs: 'ask chart question', rank: 'leaderboard score', 'usage-map': 'my use clicks taps heatmap features parts tracking', today: 'lighthouse', wall: 'tv lighthouse',
 };
 const PEN = { stroke: 'currentColor', 'stroke-width': '2', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
 const ICON = {
@@ -101,6 +101,7 @@ let active = 0;
 let back = /** @type {Element | null} */ (null);
 let failed = '';
 let picked = false;  // he moved the highlight himself since the last keystroke
+let opened = false;  // he opened something from the box this time (a search that opened nothing is a miss: web/ux.js)
 let timer = 0, ctrl = /** @type {AbortController | null} */ (null);
 const cache = new Map();  // query -> {at, groups}: fresh for 30 s, so a task filed meanwhile shows up
 const FRESH = 30000;
@@ -126,6 +127,8 @@ function build() {
   });  // a tap on the dimmed page
   dlg.addEventListener('close', () => {
     clearTimeout(timer); ctrl?.abort();
+    const q = input.value.trim();
+    if (q) window.hubUx?.log('search', { q: q.slice(0, 80), opened });
     document.documentElement.classList.remove('cmdk-open');
     if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
   });
@@ -168,6 +171,7 @@ function setActive(i, scroll) {
 /** @param {Item} it @param {boolean} newTab */
 function go(it, newTab) {
   if (!it) return;
+  opened = true;
   if (it.run) { dlg?.close(); it.run(); return; }
   if (!it.href) return;
   if (it.group !== 'more') remember(it);
@@ -267,6 +271,7 @@ export function toggle() {
   input.value = '';
   active = 0;
   picked = false;
+  opened = false;
   draw();
   document.documentElement.classList.add('cmdk-open');
   d.showModal();

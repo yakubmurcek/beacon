@@ -372,3 +372,9 @@ td.prompt span { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-cla
 @media (max-width: 720px) {
   .feed-row { grid-template-columns: 34px minmax(0, 1fr) 70px; }
 }
+
+/* the slim way to the Usage map (task 2496): the System row has no room for a sixth page */
+.usemap-badge { display: inline-flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); padding: 4px var(--sp-3);
+  border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--text);
+  font: 600 var(--fs-sm)/1.4 var(--sans); text-decoration: none; }
+.usemap-badge:hover, .usemap-badge:focus-visible { border-color: var(--accent); color: var(--accent-ink); }

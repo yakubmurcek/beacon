@@ -65,13 +65,13 @@ NAV = [
 ]
 
 # pages reached from another page, not from the nav: page id -> the page whose tab and row they show
-HIDDEN = {'rank': 'team'}
+HIDDEN = {'rank': 'team', 'usage-map': 'usage'}  # usage-map: the System row is full at 1280 px (2026-12-14)
 
 # hub pages: file -> page id
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
-         'inbox.html': 'inbox', 'week.html': 'week'}
+         'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map'}
 
 
 def header_nav(page):
@@ -117,7 +117,7 @@ def write_pages(check):
 
 
 # The page list ⌘K offers (web/cmdk.js imports it): every nav page and every hidden one, with its tab's icon.
-HIDDEN_LABELS = {'rank': ('AI Rank', '/rank')}
+HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'usage-map': ('Usage map', '/usage-map')}
 PAGES_JS = WEB / 'nav-pages.js'
 
 
@@ -129,7 +129,8 @@ def _dump(v):
 def pages_js():
     groups = [{'key': k, 'label': lab, 'icon': ICONS[k]} for k, lab, _ in NAV]
     pages = [{'id': pid, 'label': t, 'href': h, 'group': k} for k, _, ps in NAV for pid, t, h in ps]
-    pages += [{'id': pid, 'label': t, 'href': h, 'group': HIDDEN[pid]} for pid, (t, h) in HIDDEN_LABELS.items()]
+    group_of = {pid: k for k, _, ps in NAV for pid, _, _ in ps}
+    pages += [{'id': pid, 'label': t, 'href': h, 'group': group_of[HIDDEN[pid]]} for pid, (t, h) in HIDDEN_LABELS.items()]
     return ('// Written by scripts/nav.py from its NAV: do not edit here (`python3 scripts/nav.py` rewrites it).\n'
             '/** @type {{key: string, label: string, icon: string}[]} */\n'
             f'export const GROUPS = {_dump(groups)};\n'

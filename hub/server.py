@@ -65,6 +65,7 @@ from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
+from ux import Ux
 from week import Week
 from whois import Whois, peer_address
 from xfeed import XFeed
@@ -93,6 +94,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/ai': 'ai.html',  # every job that runs a model by itself, its model, effort and cost
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
+              '/usage-map': 'usage-map.html',  # how he uses Beacon itself (hub/ux.py, task 2496)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/week': 'week.html'}  # done, open and waiting on him, from the sessions themselves
 
@@ -178,6 +180,7 @@ MOVED = {'/questions': ('/decisions', 301), '/outcomes': ('/team', 302),  # the 
          # an iPhone mic needs https: straight to the secure name
          '/talk': (lambda: (HUB.get('https') or '').rstrip('/') + '/labs?talk', 302)}
 ENDING_PATH = re.compile(r'^/api/endings/(\d+)/(clear|unclear|act)$')
+UX_BODY_MAX = 256 * 1024  # one batch of the pages' usage events (hub/ux.py)
 QUESTION_BODY_MAX = 24 * 1024 * 1024  # an ask may carry up to 4 screenshots (base64)
 
 class Handler(BaseHTTPRequestHandler):
@@ -193,6 +196,7 @@ class Handler(BaseHTTPRequestHandler):
     labs: Labs  # set in main(), like logins
     backups: Backups  # Handler.labs.backups, set in main()
     week: Week  # set in main(), like logins
+    ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     loose: Loose  # set in main(), like logins
     knowledge = None
     rules = None
@@ -899,6 +903,28 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_ux(self, path):
+        """The pages' usage batches (web/ux.js): kept only from his own device's login, never from a token or a tagged
+        server, so an agent's headless check can't fill his numbers (204 either way: the page has nothing to fix)."""
+        if self.task_writer() != 'owner' or self.cross_site():
+            self.send_response(204)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return None
+        body = self.read_json(UX_BODY_MAX, required=True)
+        if body is None:
+            return None
+        try:
+            return self.send_json(200, self.ux.save(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def get_ux(self, path, q):
+        """The Usage map page: his own use of Beacon, counted (his login or the agents' token)."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.ux.view(int(q.get('days') or 14), q.get('device')))
+
     def post_names(self, path):
         who, body = self.writer_body()
         if not who:
@@ -1220,6 +1246,7 @@ GET_ROUTES = {
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
+    '/api/ux': ('ux', Handler.get_ux),  # how he uses Beacon (hub/ux.py)
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
@@ -1318,6 +1345,7 @@ POST_ROUTES = {
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
     '/api/names': ('names', Handler.post_names),
+    '/api/ux': ('ux', Handler.post_ux),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
@@ -1445,6 +1473,7 @@ def main():
     Handler.machines = Machines(Handler.store)
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
+    Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,
@@ -1463,6 +1492,7 @@ def main():
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
+    Handler.labs.ux = Handler.ux  # its beacon_use source
     Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
     # every page's next moves (task 1960): each page's own service is its data source

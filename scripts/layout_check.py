@@ -227,7 +227,7 @@ def main() -> int:
     # handed over in the environment, so the browser's command line holds only fixed words
     pages = [p.strip() for p in (args.pages or '').split(',') if p.strip()]
     for p in pages:
-        if not re.fullmatch(r'/[a-z]+', p):
+        if not re.fullmatch(r'/[a-z-]+', p):
             parser.error(f'not a page: {p!r} (write /team,/power)')
     chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '', 'LAYOUT_PAGES': ','.join(pages)}
     for name, seed in STATES:

@@ -957,6 +957,27 @@ The picture is a redrawn copy of the page, moved up by the scroll, so the pen pu
 the window shows them. Known gap: the night theme's backdrop (glows, grid, node network) is fixed to the window and
 is drawn at the top of the page in the copy, so a scrolled night picture has a plainer background than the page.
 
+## Usage map: how he uses Beacon itself (http://beacon/usage-map, task 2496)
+
+Design: [docs/design/2026-12-usage-sensing.md](docs/design/2026-12-usage-sensing.md). Three layers; the first two are built.
+
+- **Map.** `web/ux-map.json` names every meaningful part of every page once (`id` `<page>.<part>`, a plain label, a
+  kind and a CSS selector; `when` for a part that only shows in some state). `tests/test_ux_map.py` checks the entries;
+  `scripts/layout_check.mjs` fails when a selector no longer finds its part on the drawn page.
+- **Sense.** `web/ux.js` (loaded by `web/hub.js` after first paint, never changes the page) records page views and the
+  time each was in front of him, scroll depth, how long each part was at least half on screen and how much of the
+  screen it took, taps (the innermost named part, else the element in words), desktop pointer rests over 600 ms,
+  angry taps (3 within a second), taps on something tappable that changed nothing within a second, and ⌘K searches
+  that opened nothing (`web/cmdk.js`). Batches go to `POST /api/ux` (`hub/ux.py`) every 15 s and when the page hides;
+  offline they wait in `localStorage`. The hub keeps a batch only from his own tailnet login, never from the agents'
+  token, a tagged server or another site's page (204 either way), and a browser driven by a program sends nothing,
+  so screenshots and checks never fill his numbers. Raw events stay in `ux_events` forever; `GET /api/ux?days=&device=`
+  counts them on read. Not covered yet: Money and Lighthouse (no `hub.js` there).
+- **Adapt** (not built): suggestions as decision cards, never applied by themselves, each change undone in one tap.
+
+The page shows whether collecting works (events in the last 24 h, from which devices), pages by visits and time, and
+every mapped part by how often it was on screen and tapped, phone and desktop apart. Labs source `beacon_use`.
+
 ## Next moves on every page (task 1960)
 
 Tasks, Decisions, Machines, AI jobs, Knowledge and Labs each show one slim "Next" row under the header with at most
