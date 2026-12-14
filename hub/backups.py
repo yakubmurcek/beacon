@@ -122,7 +122,8 @@ def folder_names(folders: list[dict[str, Any]], shown: int = 6) -> str:
     return ', '.join(names[:shown]) + (f' and {more} more' if more > 0 else '')
 
 
-FOLDER_ICONS = {'Pictures': '🖼️', 'Downloads': '📥', 'Movies': '🎬', 'Documents': '📄', 'Music': '🎵', 'Desktop': '🖥️',
+FOLDER_ICONS = {'Pictures': '🖼️', 'Downloads': '📥', 'Movies': '🎬', 'Documents': '📄', 'Music': '🎵',
+                'Desktop': '🖥️',
                 'Projects': '🧑‍💻', 'Library': '🧩', 'Applications': '📦'}
 DOTS = "app settings and AI tools' data"
 
@@ -424,7 +425,8 @@ def item(r: Row, now: float) -> dict[str, Any]:
     return {'icon': r['icon'], 'title': r['name'], 'sub': r['what'], 'places': places, 'copies': r['copies'], 'chips': chips,
             'note': r['why'] or r['how'], 'tone': r['tone'],
             **({'folders': r['folders'], 'apps': r.get('apps') or [],
-                'checked': f"counted file by file {ago(r['checked'], now)}" if r.get('checked') else 'not counted file by file yet'}
+                'checked': (f"counted file by file {ago(r['checked'], now)}" if r.get('checked')
+                            else 'not counted file by file yet')}
                if r.get('folders') else {})}
 
 
