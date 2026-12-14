@@ -25,6 +25,15 @@ from outreach import Outreach  # noqa: E402
 from jobsearch import cards  # noqa: E402
 
 EXAMPLE = os.path.join(ROOT, 'examples', 'job-search')
+os.environ.pop('JOB_SEARCH_DATA')  # set only while this module's tests run: the env reaches other tests' hubs
+
+
+def setUpModule():
+    os.environ['JOB_SEARCH_DATA'] = EXAMPLE
+
+
+def tearDownModule():
+    os.environ.pop('JOB_SEARCH_DATA', None)
 
 PAGE = '<div class="show-more-less-html__markup relative">\n<p>React &amp; <b>TypeScript</b>, remote.</p>\n</div><div>x</div>'
 
