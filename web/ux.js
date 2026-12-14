@@ -4,32 +4,59 @@
 // Nothing here changes the page. A browser driven by a program (an agent's screenshot) sends nothing.
 (() => {
   if (window.hubUx || navigator.webdriver) return;
-  const QUEUE = 'hub.ux.queue', LAST = 'hub.ux.last';
   const SEND_EVERY = 15000, CHUNK = 150, KEEP = 600;  // a chunk stays under keepalive's 64 KB
-  const SEEN_MIN = 500, HOVER_MIN = 600, DEAD_AFTER = 1000, RAGE_TAPS = 3, RAGE_PX = 30;
+  const SEEN_MIN = 500, HOVER_MIN = 600, DEAD_AFTER = 1000, RAGE_TAPS = 3, RAGE_PX = 30, ORPHAN_MS = 120000;
+  const CONTROL = 'a,button,[role="button"],[role="tab"],input,select,textarea,label,summary';
   const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
   const device = phone ? 'phone' : 'desktop';
   const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
-  const build = (document.querySelector('script[src*="ux.js"]')?.getAttribute('src')?.match(/[?&]v=([\w.-]+)/) || [])[1] || '';
-  const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
-  const put = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked or full */ } };
-  // every event's own id: a batch sent as the page closes may also be sent again by the next page; the hub keeps one
+  const store = (s) => ({
+    get: (k) => { try { return s.getItem(k); } catch { return null; } },
+    put: (k, v) => { try { s.setItem(k, v); } catch { /* storage blocked or full */ } },
+  });
+  const local = store(localStorage), tab = store(sessionStorage);
+  // every event's own id: a batch sent as the page closes may be sent again by the next page; the hub keeps one
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   const words = (s, max) => (s || '').replace(/\s+/g, ' ').trim().slice(0, max);
 
+  // ------------------------------------------------------------ the queue: one per tab, kept until the hub has it
+  // Each tab keeps its own copy (sessionStorage names it, so the next page in the same tab picks it up); a copy
+  // left by a tab that closed offline is taken over by the next page that loads.
+  const TAB = tab.get('hub.ux.tab') || uid();
+  tab.put('hub.ux.tab', TAB);
+  const KEY = `hub.ux.q.${TAB}`;
+  /** This tab's queue, plus any a closed tab left behind. @returns {any[]} */
+  function adopt() {
+    let q = [];
+    try {
+      const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) || '').filter((k) => k.startsWith('hub.ux.q.'));
+      for (const k of keys) {
+        const got = JSON.parse(local.get(k) || '{}');
+        if (k !== KEY && Date.now() - (got.at || 0) <= ORPHAN_MS) continue;  // another tab that is still open
+        q = q.concat(Array.isArray(got.q) ? got.q : []);
+        if (k !== KEY) localStorage.removeItem(k);
+      }
+    } catch { return []; }
+    return q;
+  }
+  let queue = adopt();
+  const keep = () => local.put(KEY, JSON.stringify({ at: Date.now(), q: queue }));
+
   /** @type {{id: string, page: string, selector: string}[]} */
   let parts = [];
-  /** @type {object[]} */
-  let queue = [];
-  try { queue = JSON.parse(get(QUEUE) || '[]'); } catch { queue = []; }
 
   // ------------------------------------------------------------ which page, which part
-  // a hash view is its own page (/machines#/jobs), with ids and queries cut so the views add up
-  function pageKey() {
-    const h = location.hash.split('?')[0].replace(/\/\d+(?=\/|$)/g, '/:id');
-    return location.pathname.replace(/\/+$/, '') + (h.length > 1 ? h : '') || '/';
+  // The page's own path: the bare host serves Tasks at "/", which its header marks as the current tab.
+  function base() {
+    const p = location.pathname.replace(/\/+$/, '');
+    return p || document.querySelector('.apps a[aria-current="page"]')?.getAttribute('href') || '/';
   }
-  const pageId = () => location.pathname.replace(/^\/+/, '').split('/')[0] || 'team';
+  // a hash view is its own page (/machines#/jobs); only its first word counts, so ids and searches never split it
+  function pageKey() {
+    const h = (location.hash.split('?')[0].match(/^#\/?[\w-]*/) || [''])[0];
+    return base() + (h.replace(/^#\/?/, '') ? h : '');
+  }
+  const pageId = () => base().replace(/^\/+/, '').split('/')[0] || 'team';
   const mine = () => parts.filter((p) => p.page === 'shell' || p.page === pageId());
   /** The innermost named part an element sits in, or null. */
   function partOf(el) {
@@ -39,10 +66,13 @@
     }
     return null;
   }
+  // What he tapped, in words: a control's own label; anything else only its kind of element, never the text in it
+  // (a tap on a mail or a note would otherwise keep a sentence of it).
   function what(el) {
-    const hit = el.closest('a,button,[role="button"],[role="tab"],input,select,textarea,label,summary') || el;
-    if (/^(HTML|BODY|MAIN)$/.test(hit.tagName) || hit.id === 'view') return 'empty space';  // not every word on the page
-    const said = hit.getAttribute('aria-label') || hit.getAttribute('title') || (hit.tagName === 'INPUT' ? hit.getAttribute('placeholder') : hit.innerText);
+    const hit = el.closest(CONTROL);
+    if (!hit) return /^(HTML|BODY|MAIN)$/.test(el.tagName) || el.id === 'view' ? 'empty space' : el.tagName.toLowerCase();
+    const typed = /^(INPUT|TEXTAREA|SELECT)$/.test(hit.tagName);
+    const said = hit.getAttribute('aria-label') || hit.getAttribute('title') || (typed ? hit.getAttribute('placeholder') : hit.textContent);
     const text = words(said, 50);
     return hit.tagName.toLowerCase() + (text ? ` “${text}”` : '');
   }
@@ -52,75 +82,101 @@
     if (queue.length > KEEP) queue = queue.slice(-KEEP);
   }
 
-  // ------------------------------------------------------------ a view: time in front of him, depth, parts seen
-  const view = { page: '', start: 0, shown: 0, since: 0, depth: 0, closed: false };
-  /** @type {Map<string, {ms: number, share: number | null, top: number}>} */
+  // ------------------------------------------------------------ a view and its stretches in front of him
+  // A view is one page (or hash view) opened; it may be hidden and shown again (another app, another tab). Each
+  // stretch ends in a `leave` with its own time and the view's total; parts report their time per stretch, and
+  // `again` on every stretch after the first, so the hub counts a part once per view.
+  const view = { page: '', shown: 0, total: 0, since: 0, depth: 0, closed: false };
+  /** @type {Map<string, {ms: number, share: number, top: number}>} parts seen in this stretch */
   let seen = new Map();
-  /** @type {Map<Element, number>} when each part's element came half into view */
-  const onScreen = new Map();
+  /** @type {Set<string>} parts already reported in this view */
+  let told = new Set();
+  /** @type {Map<string, Set<Element>>} each part's elements now on screen */
+  const showing = new Map();
+  /** @type {Map<string, number>} since when each part has been on his screen (0: page hidden) */
+  const timers = new Map();
   /** @type {Map<string, {n: number, ms: number}>} */
   let hovers = new Map();
+  const hover = { over: /** @type {string | null} */ (null), since: 0 };
 
-  function begin() {
-    const from = get(LAST);
-    view.page = pageKey(); view.start = Date.now(); view.shown = 0; view.depth = 0; view.closed = false;
-    view.since = document.visibilityState === 'visible' ? Date.now() : 0;
-    seen = new Map(); hovers = new Map();
-    log('view', { hash: location.hash.slice(0, 60), from: from && from !== view.page ? from : null, theme: document.documentElement.dataset.theme || 'paper' });
-    put(LAST, view.page);
-    for (const el of onScreen.keys()) {  // parts still on screen after a hash switch are seen in the new view too
-      sight(/** @type {HTMLElement} */ (el).dataset.uxPart || '', el.getBoundingClientRect());
-      onScreen.set(el, view.since ? Date.now() : 0);
+  const visible = () => document.visibilityState === 'visible';
+  function sight(id, r) {  // first sight in this stretch: how much of the screen the part takes and how far down it sits
+    if (!seen.has(id)) seen.set(id, { ms: 0, share: Math.round(Math.min(1, r.height / innerHeight) * 100) / 100, top: Math.round(r.top + scrollY) });
+  }
+  function startAll() {
+    for (const [id, els] of showing) {
+      const first = els.values().next().value;
+      if (first) sight(id, first.getBoundingClientRect());
+      timers.set(id, Date.now());
     }
   }
-  function pause() {
-    if (view.since) { view.shown += Date.now() - view.since; view.since = 0; }
-    for (const [el, at] of onScreen) { if (at) { add(el, Date.now() - at); onScreen.set(el, 0); } }
+  function stopAll() {
+    for (const [id, at] of timers) { if (at) { const s = seen.get(id); if (s) s.ms += Date.now() - at; } timers.set(id, 0); }
+  }
+  function begin() {
+    const from = tab.get('hub.ux.last');
+    view.page = pageKey(); view.shown = 0; view.total = 0; view.depth = 0; view.closed = false;
+    view.since = visible() ? Date.now() : 0;
+    seen = new Map(); told = new Set(); hovers = new Map();
+    log('view', { from: from && from !== view.page ? from : null, theme: document.documentElement.dataset.theme || 'paper' });
+    tab.put('hub.ux.last', view.page);
+    if (view.since) startAll();  // parts still on screen after a hash switch are seen in the new view too
   }
   function resume() {
-    view.closed = false;
-    if (!view.since) view.since = Date.now();
-    for (const el of onScreen.keys()) onScreen.set(el, Date.now());
+    if (!view.closed) return;
+    view.closed = false; view.since = Date.now();
+    startAll();
   }
-  function markGone() {
-    const last = /** @type {any} */ (queue.findLast((e) => /** @type {any} */ (e).k === 'leave'));
-    if (last) last.gone = true;
+  function restHere() {  // the pointer's rest on a part so far, before he moves on or the stretch ends
+    const now = Date.now();
+    if (hover.over && now - hover.since >= HOVER_MIN) {
+      const h = hovers.get(hover.over) || { n: 0, ms: 0 };
+      h.n += 1; h.ms += now - hover.since; hovers.set(hover.over, h);
+    }
+    hover.since = now;
   }
   function end(gone) {
-    if (view.closed) {  // hidden first, then gone (a navigation fires both): the view's one leave says it was left
-      if (gone) markGone();
+    if (view.closed) {  // hidden first, then gone (a navigation fires both): say the view ended, with its total
+      if (gone) log('gone', { total: view.total });
       return;
     }
     view.closed = true;
-    pause();
-    for (const [part, s] of seen) if (s.ms >= SEEN_MIN) log('seen', { part, ms: s.ms, share: s.share, top: s.top });
+    if (view.since) { view.shown += Date.now() - view.since; view.since = 0; }
+    view.total += view.shown;
+    stopAll();
+    if (fine) restHere();
+    for (const [part, s] of seen) {
+      if (s.ms < SEEN_MIN) continue;
+      log('seen', { part, ms: s.ms, share: s.share, top: s.top, again: told.has(part) || undefined });
+      told.add(part);
+    }
     for (const [part, h] of hovers) log('hover', { part, ms: h.ms, n: h.n });
-    log('leave', { ms: view.shown, depth: view.depth, gone });
+    log('leave', { ms: view.shown, total: view.total, depth: view.depth, gone });
     seen = new Map(); hovers = new Map(); view.shown = 0;
-  }
-  function add(el, ms) {
-    const id = /** @type {HTMLElement} */ (el).dataset.uxPart;
-    const s = id && seen.get(id);
-    if (s) s.ms += ms;
   }
 
   // ------------------------------------------------------------ what is on his screen
-  // first sight in this view: how much of the screen the part takes and how far down it sits
-  function sight(id, r) {
-    if (!seen.has(id)) seen.set(id, { ms: 0, share: Math.round(Math.min(1, r.height / innerHeight) * 100) / 100, top: Math.round(r.top + scrollY) });
-  }
+  // A part counts as on screen when half of it shows, or, for a part taller than the screen, when it fills half
+  // the screen; a list's rows are one part, timed once while any row shows.
   function entry(e) {
-    const el = /** @type {HTMLElement} */ (e.target);
-    if (e.isIntersecting && e.intersectionRatio >= 0.5) {
-      sight(el.dataset.uxPart || '', e.boundingClientRect);
-      onScreen.set(el, document.visibilityState === 'visible' ? Date.now() : 0);
+    const el = e.target, id = /** @type {HTMLElement} */ (el).dataset.uxPart || '';
+    const r = e.boundingClientRect, on = e.isIntersecting && e.intersectionRect.height >= Math.min(r.height, innerHeight) * 0.5;
+    const els = showing.get(id) || new Set();
+    if (on === els.has(el)) return;
+    if (on) {
+      els.add(el); showing.set(id, els);
+      if (els.size === 1 && visible() && !view.closed) { sight(id, r); timers.set(id, Date.now()); }
       return;
     }
-    const at = onScreen.get(el);
-    if (at) add(el, Date.now() - at);
-    onScreen.delete(el);
+    els.delete(el);
+    if (els.size) return;
+    showing.delete(id);
+    const at = timers.get(id), s = seen.get(id);
+    if (at && s) s.ms += Date.now() - at;
+    timers.delete(id);
   }
-  const io = new IntersectionObserver((entries) => { for (const e of entries) entry(e); }, { threshold: [0, 0.5] });
+  const io = new IntersectionObserver((entries) => { for (const e of entries) entry(e); },
+    { threshold: [0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.75, 1] });
   const watched = new WeakSet();
   function scan() {
     for (const p of mine()) {
@@ -141,7 +197,11 @@
     if (recs.every((r) => r.attributeName === 'data-ux-part')) return;  // our own naming of parts is no change
     changed = Date.now(); later();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
-  try { new PerformanceObserver(() => { changed = Date.now(); }).observe({ type: 'resource', buffered: false }); } catch { /* old browser */ }
+  try {
+    new PerformanceObserver((list) => {  // the page asked the hub for something (our own posts don't count)
+      if (list.getEntries().some((x) => !x.name.includes('/api/ux'))) changed = Date.now();
+    }).observe({ type: 'resource', buffered: false });
+  } catch { /* old browser */ }
   /** @type {{t: number, x: number, y: number}[]} */
   let recent = [];
   let raged = 0;
@@ -153,26 +213,22 @@
     recent = recent.filter((r) => now - r.t < 1000 && Math.hypot(r.x - e.clientX, r.y - e.clientY) < RAGE_PX).concat({ t: now, x: e.clientX, y: e.clientY });
     if (recent.length >= RAGE_TAPS && now - raged > 1000) { raged = now; log('rage', { part, what: said }); }
     // a dead tap: it looks tappable (a link, a button, a pointer cursor) and nothing happened within a second
-    const tappable = el.closest('a,button,[role="button"],[role="tab"],summary,label') || getComputedStyle(el).cursor === 'pointer';
-    if (tappable) {
+    if (el.closest(CONTROL) || getComputedStyle(el).cursor === 'pointer') {
       const at = location.href;
-      window.setTimeout(() => { if (changed < now && location.href === at && !document.hidden) log('dead', { part, what: said }); }, DEAD_AFTER);
+      window.setTimeout(() => { if (changed < now && location.href === at && visible()) log('dead', { part, what: said }); }, DEAD_AFTER);
     }
   }, true);
 
   // ------------------------------------------------------------ desktop: where the pointer rests
   if (fine) {
-    let over = /** @type {string | null} */ (null), since = 0, tick = 0;
+    let tick = 0;
     document.addEventListener('pointermove', (e) => {
       if (tick > e.timeStamp - 200) return;
       tick = e.timeStamp;
-      const p = partOf(/** @type {Element} */ (e.target)), now = Date.now();
-      if (p === over) return;
-      if (over && now - since >= HOVER_MIN) {
-        const h = hovers.get(over) || { n: 0, ms: 0 };
-        h.n += 1; h.ms += now - since; hovers.set(over, h);
-      }
-      over = p; since = now;
+      const p = partOf(/** @type {Element} */ (e.target));
+      if (p === hover.over) return;
+      restHere();
+      hover.over = p;
     }, { passive: true });
   }
 
@@ -194,15 +250,15 @@
   // ------------------------------------------------------------ sending
   let sending = false;
   function send(leaving) {
-    put(QUEUE, JSON.stringify(queue));
+    keep();
     if (!queue.length || (sending && !leaving)) return;
-    const batch = queue.slice(0, CHUNK);
-    const body = JSON.stringify({ v: 1, device, build, vw: innerWidth, vh: innerHeight, events: batch });
+    const batch = queue.slice(0, CHUNK), ids = new Set(batch.map((x) => x.i));
+    const body = JSON.stringify({ v: 1, device, vw: innerWidth, vh: innerHeight, events: batch });
     sending = true;
     fetch('/api/ux', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true })
       .then((r) => {
         if (r.ok || r.status === 204 || r.status === 400) {  // stored, not his, or a batch the hub will never take
-          queue = queue.slice(batch.length); put(QUEUE, JSON.stringify(queue));
+          queue = queue.filter((x) => !ids.has(x.i)); keep();  // by id: another send may have taken some meanwhile
         }
       })
       .catch(() => { /* offline: kept for the next try */ })

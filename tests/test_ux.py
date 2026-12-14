@@ -78,6 +78,21 @@ class View(unittest.TestCase):
         self.assertEqual(both['tasks.add']['seen'], 2)  # phone and desktop together when no device is asked
         self.assertEqual(self.ux.health()['devices_24h'], {'phone': 11, 'desktop': 2})
 
+    def test_a_view_hidden_and_shown_again_counts_once(self):
+        self.ux.save({'device': 'phone', 'events': [
+            ev('view'), ev('seen', part='tasks.add', ms=60000),
+            ev('leave', ms=60000, total=60000, gone=False),                 # he switched apps after a minute
+            ev('seen', part='tasks.add', ms=2000, again=True),
+            ev('leave', ms=2000, total=62000, gone=True),                   # back, then on to another page
+            ev('view', page='/team'), ev('leave', page='/team', ms=900, total=900, gone=False),
+            ev('gone', page='/team', total=900)]})                          # hidden, then left: a wrong turn
+        v = self.ux.view(14)
+        pages = {p['page']: p for p in v['pages']}
+        self.assertEqual((pages['/tasks']['views'], pages['/tasks']['ms'], pages['/tasks']['quick_backs']), (1, 62000, 0))
+        self.assertEqual(pages['/team']['quick_backs'], 1)
+        add = next(p for p in v['parts'] if p['id'] == 'tasks.add')
+        self.assertEqual((add['seen'], add['seen_s']), (1, 62))
+
     def test_a_batch_sent_twice_is_kept_once(self):
         batch = {'device': 'phone', 'events': [ev('view', i='a1'), ev('tap', i='a2'), ev('tap')]}
         self.assertEqual(self.ux.save(batch)['stored'], 3)

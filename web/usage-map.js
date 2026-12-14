@@ -1,7 +1,7 @@
 // Usage map (task 2496): how he uses Beacon itself. Every part of every page from /ux-map.json, how often it was on
 // his screen and how often he tapped it, phone and desktop apart, and whether the collector (web/ux.js) is working.
 // Read-only: nothing here changes a page. Later layers (proposals, the change history with Undo) build on this.
-import { $, ago, emptyState, h, num } from './shared.js';
+import { $, ago, dayMonth, emptyState, h, num } from './shared.js';
 import { GROUPS, PAGES } from './nav-pages.js';
 
 const st = { device: 'phone', days: 14, show: 'all', data: null };
@@ -54,7 +54,7 @@ function health(d) {
     h('div', { class: 'hl' }, h('span', { class: `dot ${tone}` }), h('b', null, said)),
     h('p', { class: 'muted' }, 'Kept fresh by: your own taps and scrolling on Beacon pages (no job, nothing scheduled). ',
       x.last_at ? `Last event ${ago(x.last_at)}` : '', devs ? ` · ${devs}` : '',
-      x.since ? ` · collecting since ${new Date(x.since * 1000).toLocaleDateString()}` : ''),
+      x.since ? ` · collecting since ${dayMonth(x.since)}` : ''),
     h('p', { class: 'muted small' }, 'Counts only your own device (an agent\'s screenshots and the TV wall are left out). ',
       'Money and Lighthouse pages are not covered yet. “On screen” means at least half of the part was visible, not that you read it.'));
 }

@@ -20,8 +20,9 @@ from typing import Any, cast
 
 KINDS = {
     'view',   # a page opened: hash, from (the page before), theme
-    'leave',  # a page left or hidden: ms it was in front of him, depth (deepest scroll, % of the page)
-    'seen',   # a part was on his screen: ms at least half visible during this view; top/h/share at first sight
+    'leave',  # a stretch of a view ended (hidden or left): ms of this stretch, total of the view, depth, gone
+    'gone',   # a view already hidden was then left: total
+    'seen',   # a part was on his screen in a stretch: ms, share and top at first sight; again = not its first stretch
     'tap',    # a tap or click: part (or null) and what (the element in words)
     'hover',  # desktop: the pointer rested on a part over 600 ms: ms
     'rage',   # 3+ taps on one spot within a second
@@ -54,6 +55,7 @@ SCHEMA = (
     )''',
     'CREATE INDEX IF NOT EXISTS ux_events_at ON ux_events(at)',
     'CREATE UNIQUE INDEX IF NOT EXISTS ux_events_uid ON ux_events(uid)',
+    'CREATE INDEX IF NOT EXISTS ux_events_got ON ux_events(got)',
 )
 
 Event = dict[str, Any]
@@ -159,12 +161,8 @@ class Tally:
             src = data.get('from')
             if isinstance(src, str) and src != page:
                 self.paths[(src, page)] = self.paths.get((src, page), 0) + 1
-        elif kind == 'leave':
-            pg['ms'] += ms
-            if isinstance(data.get('depth'), (int, float)):
-                pg['depth'].append(data['depth'])
-            if ms < QUICK_BACK_MS and data.get('gone'):
-                pg['quick_backs'] += 1
+        elif kind in ('leave', 'gone'):
+            self.leave(pg, kind, ms, data)
         elif kind == 'search':
             if not data.get('opened') and data.get('q'):
                 q = str(data['q']).lower()
@@ -175,6 +173,17 @@ class Tally:
             self.on_part(pg, kind, self.part(part, page), ms, data)
         elif kind in ('rage', 'dead'):  # a page's struggles count with or without a named part
             pg[kind] += 1
+
+    @staticmethod
+    def leave(pg: dict[str, Any], kind: str, ms: int, data: dict[str, Any]) -> None:
+        if kind == 'leave':
+            pg['ms'] += ms
+            if isinstance(data.get('depth'), (int, float)):
+                pg['depth'].append(data['depth'])
+        total = data.get('total')
+        total = total if isinstance(total, (int, float)) else ms
+        if (kind == 'gone' or data.get('gone')) and total < QUICK_BACK_MS:  # the whole view was short: wrong turn
+            pg['quick_backs'] += 1
 
     def tap(self, pg: dict[str, Any], page: str, part: str | None, data: dict[str, Any]) -> None:
         pg['taps'] += 1
@@ -187,7 +196,7 @@ class Tally:
     @staticmethod
     def on_part(pg: dict[str, Any], kind: str, pt: dict[str, Any], ms: int, data: dict[str, Any]) -> None:
         if kind == 'seen':
-            pt['seen'] += 1
+            pt['seen'] += 0 if data.get('again') else 1  # once per view, however often he came back to it
             pt['seen_ms'] += ms
             if isinstance(data.get('share'), (int, float)):
                 pt['share'].append(data['share'])
@@ -261,13 +270,13 @@ class Ux:
 
     def view(self, days: int = 14, device: str | None = None) -> dict[str, Any]:
         days = max(1, min(int(days), 365))
-        where, args = 'at > ?', [self.clock() - days * DAY_SEC]
-        if device in DEVICES:
-            where += ' AND device = ?'
-            args.append(device)
+        since = self.clock() - days * DAY_SEC
+        sql = 'SELECT at, device, page, part, kind, ms, data FROM ux_events WHERE at > ?'
         with self.store.connect() as con:
-            rows = con.execute(f'SELECT at, device, page, part, kind, ms, data FROM ux_events WHERE {where} '  # noqa: S608 - fixed text
-                               'ORDER BY at', args).fetchall()
+            if device in DEVICES:
+                rows = con.execute(sql + ' AND device = ? ORDER BY at', (since, device)).fetchall()
+            else:
+                rows = con.execute(sql + ' ORDER BY at', (since,)).fetchall()
         tally = Tally()
         for r in rows:
             tally.add(r['kind'], r['page'], r['part'], r['at'], r['ms'] or 0, json.loads(r['data']) if r['data'] else {})
