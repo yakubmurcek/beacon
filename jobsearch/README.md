@@ -68,6 +68,6 @@ night's LinkedIn allowance. Beacon's Jobs tab shows the scout's nightly caps, re
 
 ## The page
 
-`OUTREACH_BRAIN=/nonexistent TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py`, then open
+`JOB_SEARCH_DATA=examples/job-search OUTREACH_BRAIN=/nonexistent TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py`, then open
 `http://127.0.0.1:4829/outreach#leads?p=job-search`. Every card field is listed in the main README,
 "Outreach and the job search". The tests are in `tests/test_jobsearch.py`, on the example.
