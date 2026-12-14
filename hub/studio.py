@@ -1,11 +1,17 @@
 """The studio view behind http://beacon/team: what each PROJECT's AI team is doing right now, true and tappable.
 
+Each card answers the coffee-machine question in at most five plain words ("Animating the paywall", "Building the
+feature map"; his spec 2026-11-22 and 2026-12-14: no task labels on the face, a friend gets it at once). The line is
+Haiku's rewrite of the working sessions' own job titles only (all waiting: the waiting ones'), never goals or
+last words (fed those, it once wrote "Recording game dev YouTube videos" while nothing recorded), asked only when
+that set of jobs changes, and kept only when it is short and shares a word with those titles; until then the card
+shows no line of its own.
+
 Every live session is folded into its project (its task's project, else its folder, else Haiku picks one of the
 known projects in the settings' `projects`, at most DAILY_CALLS calls a day). Each of the team's own tools (the folders
-of `projects.hq`) is its own card of kind "hq". A card lists its sessions as themselves: the task title (else the
-session's own title), working or waiting, linked to the task and the session. No invented project headline (2026-12-14:
-a caption said "Recording game dev YouTube videos" while nothing recorded). A step bar shows only for a working session.
-GET /api/team returns {"now", "warming"?, "projects": [{key, name, what, kind, working, waiting, helpers, busy, stage,
+of `projects.hq`) is its own card of kind "hq". Under the line, folded, a card lists its sessions as
+themselves (task title, working or waiting, linked). A step bar shows only for a working session.
+GET /api/team returns {"now", "warming"?, "projects": [{key, name, what, doing, kind, working, waiting, helpers, busy, stage,
 since, sessions: [{id, title, task, working, last}], jobs}], "resting": [...]}; "warming" until the first sample after
 a start, so the page keeps its last picture instead of showing an empty team.
 """
@@ -26,6 +32,32 @@ SAMPLE_SEC = 30
 ACTIVE_SEC = 6 * 3600       # a project whose helpers waited on him longer than this is resting
 DAILY_CALLS = int(os.environ.get('STUDIO_DAILY_CALLS', '240'))
 LOOSE = re.compile(r'^\(|^(scratch|r|tmp|review|grade|\d+)$')  # folders that say nothing about the project
+
+MAX_WORDS = 5
+DOING = '''Your manager walks past the coffee machine and asks each team "what are you working on?". Answer for each
+team below in at most 5 plain words, like a person would: "Animating the paywall", "Building the interactive feature map",
+"Fixing the login crash", "Making TikToks for launch". Use only what the job titles say; never add anything they do not
+say. No jargon (no task, session, PR, deploy, repo, API). If the titles are Czech, answer in English.
+Reply with JSON only: {{"1": "...", ...}}
+
+{items}'''
+STOP = {'a', 'an', 'the', 'and', 'or', 'of', 'for', 'to', 'in', 'on', 'with', 'by', 'at', 'from', 'is', 'are', 'be', 'it',
+        'its', 'his', 'her', 'their', 'this', 'that', 'each', 'every', 'one', 'all', 'no', 'not', 'new', 'now'}
+
+
+def words(text):
+    return {w for w in re.findall(r'[a-z0-9]+', (text or '').lower()) if w not in STOP and len(w) > 2}
+
+
+def grounded(line, titles):
+    """A caption to keep: at most MAX_WORDS words and at least one of them taken from the jobs it describes."""
+    t = tidy(line)
+    if not t or len(t.split()) > MAX_WORDS:
+        return None
+    src = set().union(*(words(x) for x in titles)) if titles else set()
+    stems = {w[:5] for w in src}
+    return t if any(w in src or w[:5] in stems for w in words(t)) else None
+
 
 CLASSIFY = '''Which project is each piece of work for? Projects: {projects}. Answer "other" if none fits.
 Reply with JSON only: {{"1": "project-key", ...}}
@@ -59,6 +91,7 @@ class Studio:
         self.picked = {}     # session id -> project key Haiku chose for a session in a loose folder
         self.state = {'now': time.time(), 'projects': [], 'resting': [], 'warming': True}  # until the first sample: the page keeps its last picture
         self.calls = []
+        self.said = {}       # project key -> {'sig': its working jobs, 'line': the five words or None}
         if background:
             threading.Thread(target=self.loop, daemon=True).start()
 
@@ -129,6 +162,40 @@ class Studio:
         self.calls = [t for t in self.calls if now - t < 86400]
         return len(self.calls) < DAILY_CALLS
 
+    def caption(self, groups):
+        """Five words per project from its working jobs, asked once per change of those jobs, all projects in one call."""
+        due = []
+        for key, rs in groups.items():
+            titles = sorted({r['job'] for r in self.work_of(rs)})
+            sig = '\n'.join(titles)
+            if not titles or (self.said.get(key) or {}).get('sig') == sig:
+                continue
+            due.append((key, sig, titles))
+        if not due or not self.budget_left():
+            return
+        self.calls.append(time.time())
+        items = '\n'.join(f'{i + 1}. team "{self.card_of(k)["name"]}", jobs: ' + '; '.join(t[:120] for t in ts[:4])
+                          for i, (k, _, ts) in enumerate(due))
+        got = self.model(DOING.format(items=items))
+        if not isinstance(got, dict) or not got:
+            return  # failed: ask again on the next sample
+        for i, (key, sig, titles) in enumerate(due):
+            self.said[key] = {'sig': sig, 'line': grounded(got.get(str(i + 1)), titles)}
+
+    @staticmethod
+    def work_of(rs):
+        """The jobs the line speaks for: the working ones, else (all waiting on him) the waiting ones."""
+        return [r for r in rs if r['working'] and r['job']] or [r for r in rs if r['job']]
+
+    def doing_of(self, key, rs):
+        work = self.work_of(rs)
+        if not work:
+            return None
+        said = self.said.get(key) or {}
+        if said.get('line') and said.get('sig') == '\n'.join(sorted({r['job'] for r in work})):
+            return said['line']
+        return None  # no five words yet (the first 30 s after a change): the page says so plainly, never a job label
+
     # ------------------------------------------------------------ the view
 
     def card_of(self, key):
@@ -144,11 +211,10 @@ class Studio:
             newest = max(rs, key=lambda r: r['last'])
             p = self.card_of(key)
             hq = key == 'hq' or key in self.hq_folders
-            # each session as itself: its own task or title and its own state, never one invented line for the project
-            # (2026-12-14: "Recording game dev YouTube videos" while nothing recorded)
             sessions = [{'id': r['id'], 'title': tidy(r['task']) or tidy(r['title']) or 'Untitled session', 'task': r['task_id'],
                          'working': r['working'], 'last': r['last']} for r in sorted(rs, key=lambda r: (not r['working'], -r['last']))]
-            out.append({'key': key, 'name': p['name'], 'what': p.get('what', ''), 'kind': 'hq' if hq else 'update',
+            out.append({'key': key, 'name': p['name'], 'what': p.get('what', ''), 'doing': self.doing_of(key, rs),
+                        'kind': 'hq' if hq else 'update',
                         'working': bool(busy), 'waiting': not busy, 'helpers': len(rs), 'busy': busy, 'stage': p.get('stage'),
                         'since': newest['last'], 'sessions': sessions, 'jobs': self.jobs_of([r for r in rs if r['working']])})
         out.sort(key=lambda p: (p['waiting'], p['kind'] == 'hq', -p['since']))
@@ -187,6 +253,7 @@ class Studio:
         for r in rows:
             if r['key'] and r['key'] != 'other':
                 groups.setdefault(r['key'], []).append(r)
+        self.caption(groups)
         view = self.build(groups)
         with self.lock:
             self.state = view

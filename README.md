@@ -407,11 +407,16 @@ the ✅/⚠️ line Claude ended on, time, API value, and that day's commits; op
 
 ## Team: http://beacon/team
 
-What is happening right now, true and tappable. One card per project its AI team is on: whether any session works
-or all wait for the owner, then each session as itself (its task title, else its own title; a green dot working, an
-amber one waiting), the title opening the task and the state chip opening the session (`/usage#/session/<id>`).
-No owner card and no invented project headline: Haiku captions once said "Recording game dev YouTube videos" while
-nothing recorded (2026-12-14). Resting projects as one line below.
+What each project's AI team is doing right now, in at most five plain words: the answer to a manager passing the
+coffee machine ("Animating the paywall", "Building our project map"; the owner's spec). Under it the project's sessions
+as dots (green working, amber waiting); a tap lists them, each title opening its task and its state the session
+(`/usage#/session/<id>`). No task labels on the face of a card. Resting projects as one line below. Results lead the
+page, Working now follows, Your asks (5 rows, then "Show all") comes last.
+
+The five words are Haiku's rewrite of the working sessions' own job titles (all waiting: the waiting ones'), never
+their goals or last words: fed those, it once wrote "Recording game dev YouTube videos" while nothing recorded. One
+call per change of a project's jobs, all changed projects at once; a line is kept only at five words or fewer and
+sharing a word with those titles, else the card shows no line until the next change.
 
 [hub/studio.py](hub/studio.py) folds every live session into its project (its task's project, else its folder,
 else Haiku picks one of the settings' `projects`, at most 240 calls a day), the team's own tools into "hq", every 30 s.
@@ -421,7 +426,7 @@ instead of an empty team (a restart used to show 0 helpers for a moment).
 
 ### Each running job's own plan and time left (task 1901)
 
-Under the sessions, the newest working task shows its own `## Steps` as one thin bar (a segment per step), the
+Inside the opened dots, the newest working task shows its own `## Steps` as one thin bar (a segment per step), the
 step it is on and "~1 h left · then Upload to TestFlight". Nothing is drafted: a task without `## Steps` shows no bar,
 and `tasks doing` tells its agent to write them first. The agent marks the step it starts (`tasks step ID N`, the
 task's `step` column); unmarked, the first step not ticked ✅ counts. A 👤 step reads "Waiting for you".

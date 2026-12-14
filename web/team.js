@@ -1,5 +1,7 @@
-// Team: who works on what right now. One card per project his AI team is on, each listing its sessions as themselves
-// (task title, working or waiting, tap into the task or the session); no owner card, no invented headline (2026-12-14).
+// Team: what each project's AI team is doing right now, in at most five plain words, the answer you'd give your manager
+// at the coffee machine ("Animating the paywall"; his spec 2026-11-22 and 2026-12-14). Its sessions sit folded under
+// the line as dots, one per helper (his note 2026-12-14: "much less detailed, just dots"); a tap lists them.
+// Results and Working now lead; Your asks sits under them, short.
 // Projects nobody is on sit in one "Resting" line.
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
@@ -132,18 +134,22 @@ function session(x) {
     h('a', { class: 'sess-open', href: `/usage#/session/${encodeURIComponent(x.id)}`, 'aria-label': `Open the session: ${x.title}` }, x.working ? 'working' : 'waiting'));
 }
 
-const SHOWN = 4;
 function node(p) {
   const k = KIND[p.kind] || KIND.update;
   const c = p.waiting ? AMBER : k.c;
   const ss = p.sessions || [];
+  const line = p.doing || (p.waiting ? 'Waiting for your word' : 'On the next step');
   return h('article', { class: 'node' + (p.waiting ? ' waiting' : ' busy'), style: `--c:${c}` },
     h('div', { class: 'node-top' },
       h('span', { class: 'tile', 'aria-hidden': 'true' }, k.who),
       h('div', { class: 'id' }, h('h2', null, p.name), h('span', { class: 'tag' }, p.waiting ? 'Waiting for you' : `${p.busy} working`))),
-    h('ul', { class: 'sessions' }, ss.slice(0, SHOWN).map(session)),
-    ss.length > SHOWN ? h('p', { class: 'job-more' }, `+${ss.length - SHOWN} more`) : null,
-    p.jobs && p.jobs.length ? job(p.jobs[0]) : null);
+    h('p', { class: 'doing' }, line),
+    // the sessions as dots, one per helper (green working, amber waiting); a tap opens who they are
+    ss.length ? h('details', { class: 'who' },
+      h('summary', { 'aria-label': `${ss.length} ${ss.length === 1 ? 'helper' : 'helpers'}: ${p.busy} working` },
+        h('span', { class: 'dots', 'aria-hidden': 'true' }, ss.map((x) => h('i', { class: x.working ? 'live' : null })))),
+      h('ul', { class: 'sessions' }, ss.map(session)),
+      p.jobs && p.jobs.length ? job(p.jobs[0]) : null) : null);
 }
 
 function render() {

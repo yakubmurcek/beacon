@@ -6,7 +6,7 @@
 import { $, api, h, snap } from './shared.js';
 
 const REFRESH_MS = 60000;
-const SHOWN = 10;
+const SHOWN = 5;  // under Results and Working now, short so they stay the page (his note 2026-12-14)
 let data = snap.get('loose1');
 let filter = 'all';
 let all = false;  // every row, not just the first SHOWN

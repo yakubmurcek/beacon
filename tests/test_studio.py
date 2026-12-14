@@ -42,14 +42,35 @@ class StudioTest(unittest.TestCase):
         game = view['projects'][0]
         self.assertEqual((game['working'], game['helpers'], game['busy']), (True, 2, 1))
         self.assertNotIn('Snow Game', [r['name'] for r in view['resting']])
-        self.assertEqual(self.asked, [])  # no caption call: the page shows what is true, nothing a model made up
 
     def test_each_session_shows_as_itself_working_first(self):
         st = self.studio([s('b', 'snow-game', state='waiting', idle=60), s('a', 'snow-game')], lambda p: None)
         game = st.run_once()['projects'][0]
         self.assertEqual([(x['id'], x['title'], x['working']) for x in game['sessions']],
                          [('a', 'job a', True), ('b', 'job b', False)])
-        self.assertNotIn('headline', game)
+
+    def test_five_words_from_the_working_jobs_asked_once(self):
+        def reply(p):
+            return {'1': 'Animating the paywall'} if p.startswith('Your manager') else None
+        st = self.studio([dict(s('a', 'habit-app'), title='Paywall: animated plan cards and price pop')], reply)
+        self.assertEqual(st.run_once()['projects'][0]['doing'], 'Animating the paywall')
+        st.run_once()
+        self.assertEqual(sum(p.startswith('Your manager') for p in self.asked), 1)  # same jobs: no new call
+
+    def test_an_invented_or_long_line_is_dropped(self):
+        for said in ('Recording game dev YouTube videos', 'Making the paywall animated and the prices pop'):
+            st = self.studio([dict(s('a', 'habit-app'), title='Paywall: animated plan cards')],
+                             lambda p, said=said: {'1': said} if p.startswith('Your manager') else None)
+            self.assertIsNone(st.run_once()['projects'][0]['doing'], said)
+
+    def test_working_jobs_speak_for_the_card_else_the_waiting_ones(self):
+        def said(p):
+            return {'1': 'Building the feature map'} if 'Feature map' in p and 'Old' not in p else {'1': 'Old waiting job'}
+        st = self.studio([dict(s('a', 'beacon'), title='Feature map: every job on one page'),
+                          dict(s('b', 'beacon', state='waiting', idle=60), title='Old waiting job')], said)
+        self.assertEqual(st.run_once()['projects'][0]['doing'], 'Building the feature map')
+        st = self.studio([dict(s('b', 'beacon', state='waiting', idle=60), title='Old waiting job')], said)
+        self.assertEqual(st.run_once()['projects'][0]['doing'], 'Old waiting job')
 
     def test_a_project_only_waiting_on_him_says_so_and_old_waits_rest(self):
         st = self.studio([s('a', 'habit-app', state='waiting', idle=600), s('b', 'weddings', state='waiting', idle=7 * 3600)],
