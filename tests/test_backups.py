@@ -65,10 +65,15 @@ class BackupsTest(unittest.TestCase):
     def test_all_fresh_is_green(self):
         items, verdict = self.read()
         self.assertEqual([x['title'] for x in items], ['Mac folders', 'Code', 'Machine setup', 'Keys and passwords', 'Photos'])
-        self.assertEqual({x['tone'] for x in items}, {'good'})
-        self.assertEqual((verdict['value'], verdict['tone']), ('All backed up', 'good'))
-        mac = items[0]
-        self.assertEqual(mac['chips'], ['box', '5.0 GB', 'copied 1 h ago'])
+        self.assertEqual([x['tone'] for x in items], ['warn', 'good', 'good', 'good', 'good'])
+        self.assertEqual((verdict['value'], verdict['tone']), ('1 to check', 'warn'))
+        mac = items[0]  # fresh, but its one copy sits at home with the Mac: not safe yet
+        self.assertEqual(mac['chips'], ['5.0 GB', 'copied 1 h ago'])
+        self.assertEqual(mac['places'], [{'label': 'box', 'kind': 'home'}])
+        self.assertEqual((mac['copies'], mac['note']), ('only at home', 'only at home, no cloud copy yet'))
+        code = items[1]
+        self.assertEqual([p['label'] for p in code['places']], ['GitHub', 'box', 'cloud'])
+        self.assertEqual(code['copies'], '3 places, 2 in the cloud')
         self.assertEqual(items[1]['sub'], 'all 3 GitHub repos')
         self.assertIn('restore tested 3 days ago', items[1]['note'])
         self.assertEqual(items[4]['sub'], '25,073 photos and videos')
@@ -84,13 +89,20 @@ class BackupsTest(unittest.TestCase):
         self.assertEqual(backups.folder_names(folders),
                          'Pictures, Codex sessions, Gemini, Documents, Movies, Music and 1 more')
 
+    def test_places_count_one_roof_as_one(self):
+        home, cloud = backups.HOME, backups.CLOUD
+        self.assertEqual(backups.copies([('box', home), ('nas', home)]), ('only at home', 'warn'))
+        self.assertEqual(backups.copies([('iCloud', cloud)]), ('only one copy', 'warn'))
+        self.assertEqual(backups.copies([('iCloud', cloud), ('box', home)]), ('2 places, 1 in the cloud', 'good'))
+        self.assertEqual(backups.copies([]), ('no copy anywhere', 'bad'))
+
     def test_old_stamp_turns_amber(self):
         self.stamps['code_offsite'] = NOW - 40 * 3600
         items, verdict = self.read()
         code = items[1]
         self.assertEqual(code['tone'], 'warn')
         self.assertEqual(code['note'], 'cloud copy last good 40 h ago')
-        self.assertEqual((verdict['value'], verdict['tone']), ('1 to check', 'warn'))
+        self.assertEqual((verdict['value'], verdict['tone']), ('2 to check', 'warn'))
 
     def test_missing_report_is_amber_and_dates_from_the_stamp(self):
         self.report = None
@@ -112,7 +124,8 @@ class BackupsTest(unittest.TestCase):
         work, games = items[5], items[6]
         self.assertEqual((work['title'], work['tone']), ('Mac work not on GitHub', 'warn'))
         self.assertEqual(work['sub'], '1 with no GitHub, 1 with unsent commits (of 40 repos)')
-        self.assertEqual((games['title'], games['tone'], games['chips']), ('~/Games', 'bad', ['no copy anywhere', '12 GB']))
+        self.assertEqual((games['title'], games['tone'], games['chips']), ('~/Games', 'bad', ['12 GB']))
+        self.assertEqual((games['places'], games['copies']), ([], 'no copy anywhere'))
         self.assertEqual((verdict['value'], verdict['tone']), ('1 not covered', 'bad'))
 
     def test_key_problems_come_from_the_last_run_only(self):

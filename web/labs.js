@@ -169,13 +169,28 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   };
 
   // a row's chips (where, size, age) and its note (why it is amber or red, else how we know)
+  const PLACE_ICON = { cloud: '☁️', home: '🏠' };
   function rowExtras(t, x) {
+    if (x.places) t.appendChild(placesRow(x));
     if (x.chips?.length) {
       const chips = el('div', 'lc-row-chips');
       for (const ch of x.chips) chips.appendChild(el('span', 'lc-tag', ch));
       t.appendChild(chips);
     }
     if (x.note) t.appendChild(el('div', 'lc-row-note', x.note));
+  }
+
+  // where the copies live: the count in words first ("only at home"), then one icon per place, cloud or home
+  function placesRow(x) {
+    const row = el('div', 'lc-places');
+    row.appendChild(el('span', 'lc-copies', x.copies || ''));
+    for (const p of x.places) {
+      const tag = el('span', `lc-place kind-${p.kind}`);
+      tag.appendChild(el('span', 'lc-place-i', PLACE_ICON[p.kind] || '•'));
+      tag.appendChild(el('span', '', p.label));
+      row.appendChild(tag);
+    }
+    return row;
   }
 
   function columns(card, pts, unit) {

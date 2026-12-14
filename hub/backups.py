@@ -174,13 +174,32 @@ def worst(*tones: str) -> str:
     return 'bad' if 'bad' in tones else 'warn' if 'warn' in tones else 'good'
 
 
+HOME, CLOUD = 'home', 'cloud'
+
+
+def copies(places: list[tuple[str, str]]) -> tuple[str, str]:
+    """How many separate places hold a copy, and the tone that earns: copies under one roof (the backup box sits at
+    home, like the Mac) count as one place. 2+ places with one in the cloud = good; one place or all at home = warn;
+    none = bad."""
+    sites = {HOME if kind == HOME else label for label, kind in places}
+    cloud = sum(kind == CLOUD for _, kind in places)
+    if not sites:
+        return 'no copy anywhere', 'bad'
+    if not cloud:
+        return 'only at home', 'warn'
+    if len(sites) == 1:
+        return 'only one copy', 'warn'
+    return f'{len(sites)} places, {cloud} in the cloud', 'good'
+
+
 def fresh(at: float | None, now: float) -> str:
     return 'good' if at and now - at < STALE_H * 3600 else 'warn'
 
 
 def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     places = cast(dict[str, str], cfg.get('places') or {})
-    box, offsite = places.get('box') or 'the backup box', places.get('offsite') or 'off-site'
+    box_name, offsite_name = places.get('box') or 'the backup box', places.get('offsite') or 'off-site'
+    box, offsite, github, icloud = (box_name, HOME), (offsite_name, CLOUD), ('GitHub', CLOUD), ('iCloud', CLOUD)
     sets = cast(dict[str, str], cfg.get('datasets') or {})
     sizes = dataset_sizes(p)
     out: list[Row] = []
@@ -214,9 +233,9 @@ def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     oldest = min(ok or 0, off or 0) or None
     why = '' if fresh(ok, now) == 'good' else f'mirror last good {ago(ok, now)}'
     if fresh(ok, now) == 'good' and fresh(off, now) != 'good':
-        why = f'{offsite} copy last good {ago(off, now)}'
+        why = f'{offsite_name} copy last good {ago(off, now)}'
     out.append({'icon': '🧑‍💻', 'name': 'Code', 'what': f'all {len(repos)} GitHub repos' if repos else 'every GitHub repo',
-                'where': ['GitHub', box, offsite], 'bytes': sizes.get(sets.get('code', '')), 'at': oldest,
+                'where': [github, box, offsite], 'bytes': sizes.get(sets.get('code', '')), 'at': oldest,
                 'tone': worst(fresh(ok, now), fresh(off, now)), 'why': why,
                 'how': 'nightly mirror job' + (f', restore tested {ago(restore, now)}' if restore else '')})
 
@@ -224,7 +243,7 @@ def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     want = cast(list[str], cfg.get('setup_repos') or [])
     lost = [r for r in want if r not in repos]
     out.append({'icon': '🛠️', 'name': 'Machine setup', 'what': 'setup scripts, app list, Claude settings',
-                'where': ['GitHub', box, offsite], 'bytes': None, 'at': ok,
+                'where': [github, box, offsite], 'bytes': None, 'at': ok,
                 'tone': 'bad' if lost else fresh(ok, now),
                 'why': ('not in the mirror: ' + ', '.join(r.split('/')[-1] for r in lost)) if lost else '',
                 'how': 'same nightly mirror job'})
@@ -236,10 +255,10 @@ def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     key_at = float(runs[-1]) if runs else None
     out.append({'icon': '🔑', 'name': 'Keys and passwords',
                 'what': 'API keys and passwords',
-                'where': ['vault in git', 'iCloud Keychain'], 'bytes': None, 'at': key_at, 'verb': 'checked',
+                'where': [github, box, offsite, ('iCloud Keychain', CLOUD)], 'bytes': None, 'at': key_at, 'verb': 'checked',
                 'tone': 'warn' if journal is None or probs else fresh(key_at, now),
                 'why': 'key check not readable' if journal is None else key_words(probs) if probs else '',
-                'how': 'hourly key check; iCloud Keychain is not checked by any job'})
+                'how': 'vault is in git; hourly key check; iCloud Keychain is not checked by any job'})
 
     # 5. Photos: originals in iCloud, a copy in the photo library on the box.
     ph = (output(p, 'photos') or '').strip().split('|')
@@ -247,11 +266,11 @@ def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     newest = float(ph[1]) if len(ph) > 1 and re.fullmatch(r'\d+(\.\d+)?', ph[1]) else None
     tone = fresh(newest, now) if count is not None else 'warn'
     out.append({'icon': '📷', 'name': 'Photos', 'what': f'{count:,} photos and videos' if count else 'photos and videos',
-                'where': ['iCloud', box], 'bytes': sizes.get(sets.get('photos', '')), 'at': newest, 'tone': tone,
+                'where': [icloud, box], 'bytes': sizes.get(sets.get('photos', '')), 'at': newest, 'tone': tone,
                 'why': ('photo library not readable' if count is None else
-                        f'{box} copy is from {day(newest)}: newer photos are only in iCloud'
+                        f'{box_name} copy is from {day(newest)}: newer photos are only in iCloud'
                         if tone != 'good' and newest else ''),
-                'how': 'photo library on ' + box + ' (no job copies new photos from iCloud yet)'})
+                'how': f'photo library on {box_name}; not proven that new photos keep reaching it'})
 
     # 6. Work on the Mac that GitHub doesn't have, and anything big no backup covers (the nightly scan learns these).
     rp = cast(dict[str, Any], report.get('repos') or {})
@@ -267,9 +286,15 @@ def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
                     'why': '', 'how': 'the Mac checks every repo each night'})
     for u in cast(list[dict[str, Any]], report.get('uncovered') or []):
         out.append({'icon': '📁', 'name': str(u.get('path') or '?'), 'what': 'big and new on the Mac',
-                    'where': ['no copy anywhere'],
+                    'where': [],
                     'bytes': u.get('bytes'), 'at': None, 'tone': 'bad', 'why': 'not covered by any backup',
                     'how': 'found by the nightly scan of the home folder'})
+    for r in out:  # a fresh copy in one place, or only at home, is still not safe
+        words, tone = copies(r['where'])
+        r['copies'] = words
+        if tone != 'good' and not r['why']:
+            r['why'] = words + (', no cloud copy yet' if words == 'only at home' else '')
+        r['tone'] = worst(r['tone'], tone)
     return out
 
 
@@ -281,14 +306,15 @@ def verdict(rs: list[Row]) -> dict[str, Any]:
     if bad:
         return {'value': f'{bad} not covered', 'tone': 'bad',
                 'next': f'{warn} more need{"s" * (warn == 1)} a look' if warn else 'the rest is backed up'}
-    return {'value': f'{warn} to check', 'tone': 'warn', 'next': 'nothing is lost, but some copies are old or partial'}
+    return {'value': f'{warn} to check', 'tone': 'warn', 'next': 'nothing is lost, but some copies are old or in one place'}
 
 
 def item(r: Row, now: float) -> dict[str, Any]:
     """A row as the Labs list draws it: icon and name, what it is, chips for where · size · age, then why or how we know."""
     age = f"{r.get('verb') or 'copied'} {ago(r['at'], now)}" if r.get('at') else ''
-    chips = [x for x in (*r['where'], size(r.get('bytes')), age) if x]
-    return {'icon': r['icon'], 'title': r['name'], 'sub': r['what'], 'chips': chips,
+    chips = [x for x in (size(r.get('bytes')), age) if x]
+    places = [{'label': label, 'kind': kind} for label, kind in r['where']]
+    return {'icon': r['icon'], 'title': r['name'], 'sub': r['what'], 'places': places, 'copies': r['copies'], 'chips': chips,
             'note': r['why'] or r['how'], 'tone': r['tone']}
 
 
