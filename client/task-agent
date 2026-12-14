@@ -3149,8 +3149,10 @@ def main(argv=None):
     if argv[:1] == ['sync-prs']:  # its own timer (task-pr-sync): runs whatever mode the agent is in (task 1828)
         # `sync-prs --dry-run [rules.json]`: read-only, which open PRs would merge alone and why the rest stay his
         return automerge_dry(*argv[2:3]) if argv[1:2] == ['--dry-run'] else merge_and_sync()
-    if argv[:1] == ['scorecard']:
-        return show_scorecard(argv[1:])
+    plain = {'scorecard': show_scorecard,  # `launch`: the timer's entry, chores then a run per ready task with room
+             'launch': lambda rest: launch(dry='--dry-run' in rest)}
+    if argv[:1] and argv[0] in plain:
+        return plain[argv[0]](argv[1:])
     if argv[:1] == ['reply']:
         r = argparse.ArgumentParser(prog='task-agent reply', description='Pass on his reply about a task.')
         r.add_argument('--noted', action='store_true', help='he answered on the task: his note is there already')
@@ -3158,8 +3160,6 @@ def main(argv=None):
         r.add_argument('text', nargs='+')
         a = r.parse_args(argv[1:])
         return reply(a.id, ' '.join(a.text), a.noted)
-    if argv[:1] == ['launch']:  # the timer's entry: chores, then a run per ready task while the box has room
-        return launch(dry='--dry-run' in argv[1:])
     p = argparse.ArgumentParser(description='Work the next task handed to the agent.')
     p.add_argument('--dry-run', action='store_true', help="show what it would take, change nothing")
     p.add_argument('--id', type=int, help='work this task now (it must be handed to the agent)')
