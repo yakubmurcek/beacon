@@ -2845,6 +2845,19 @@ def on_base(sha, rules, env):
     return got.get('status') in ('behind', 'identical')
 
 
+def say_his_merge(pr, why, log):
+    """A PR handed to the gate that it may never merge (a denied path, a loosened check) waits on him: say so on its
+    task once per head, as a question he sees, instead of only in `sync-prs --dry-run` (task 2478: two finished PRs
+    sat a day marked ready while the gate could never land them)."""
+    told = log.setdefault('_told', {})
+    if told.get(pr['url']) == pr['headRefOid']:
+        return
+    task = task_of(pr['url'])
+    if task:
+        note(task['id'], f"⏳ Needs you: merge {pr['url']}? The merge gate can't: {why}.")
+    told[pr['url']] = pr['headRefOid']
+
+
 def merge_round(rules, env, path, log, today):
     prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json', PR_FIELDS], env)
     tried = log.setdefault('_reviewed', {})
@@ -2852,7 +2865,12 @@ def merge_round(rules, env, path, log, today):
         if len(today) >= rules.get('per_day', 3) or stopped():
             break
         try:
-            if merge_hold(pr, rules, env):
+            if below_line(pr, rules) or head_problem(pr, rules, env):
+                continue  # not handed over, or pushed since: the session's to redo, not his
+            why = files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
+            if why:
+                say_his_merge(pr, why, log)
+                save_log(path, log)
                 continue
             task = automerge_one(pr, rules, env, tried)
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:

@@ -491,7 +491,7 @@ drift). Budget and Lighthouse don't load `hub.js`, so they have no ⌘K yet.
 
 ## Czech: removed for now
 
-The CZ / EN switch and its word list (`web/i18n.js`, `web/i18n-cs.js`) were removed on 2026-12-13: every new label
+The CZ / EN switch and its word list (i18n.js and i18n-cs.js in web/, now only in git history) were removed on 2026-12-13: every new label
 needed a Czech line and a check, and that slowed every change. Pages are English only. To bring it back, revert the
 commit that removed it ("Remove the Czech switch") and add the lines new labels got since. Czech speech in the voice
 desk (`X-Talk-Lang: cs`) and Czech due-date words are separate features and stay.
@@ -696,6 +696,8 @@ Loose ends, every run, quietly (a task note, no Telegram):
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
   without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
+  A handed-over PR it may never merge (a denied path, a denied line, a loosened check) gets one `⏳ Needs you: merge …?`
+  note on its task per head (`_told` in `automerged.json`), so it reaches him instead of waiting unseen.
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
   unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
   (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check

@@ -18,11 +18,16 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   `origin/main` right before pushing, never touch another session's uncommitted files, pick a free port for a local server.
 - Deploy: the server's checkout is the live app. `git pull --rebase` there; `web/` shows on reload, `hub/` changes
   need a restart of the hub's service.
-- Test: `python3 -m unittest discover -s tests`; lint: `ruff check`. Screenshot web changes at 390 px and desktop
-  and look at them before calling them done.
+- Check: `scripts/check` is the one check (lint, types, ratchets, tests, layout); the pre-push hook runs `--fast`.
+  For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push. Screenshot web changes
+  at 390 px and desktop and look at them before calling them done.
+- Merge: small changes go straight to `main`. A PR is handed over with `tasks ready` and never merged by its author;
+  one touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
+- Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
+  `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,
   no second skin or `:not(#x)` override (`tests/test_design.py` fails on both).
-- English only: the Czech switch was removed 2026-12-13 (it slowed every change); add no Czech UI lines. README "Czech".
+- English only: add no Czech UI lines (README "Czech").
 - Pages are ES modules: a page's HTML lists only its entry module, which imports the shared ones (`web/shared.js` …);
   `tsc -p web` (JSDoc types, `web/tsconfig.json`) checks every import and type.
 - Anything that runs on its own (loop, timer, agent) must show on `/machines` and alarm when broken; one that calls

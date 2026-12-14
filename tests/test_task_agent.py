@@ -2333,6 +2333,23 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(said, ['Rollback: git revert, the deploy timer ships it.'])
 
+    def test_a_handed_over_pr_the_gate_can_never_merge_is_said_on_its_task_once(self):
+        notes = []
+        self.agent.note = lambda tid, text, *a, **k: notes.append((tid, text))
+        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql')]
+        self.prs = [self.pr(1, 'fix: a'), self.pr(2, 'fix: b', labels=[])]  # #2 was never handed to the gate
+        self.agent.automerge()
+        self.agent.automerge()  # the same head: said once
+        self.assertEqual(self.merged, [])
+        self.assertEqual(len(notes), 1)
+        tid, text = notes[0]
+        self.assertEqual(tid, 7)
+        self.assertTrue(text.startswith('⏳ Needs you: merge https://github.com/o/app/pull/1'), text)
+        self.assertIn('touches migrations/1.sql', text)
+        self.prs = [self.pr(1, 'fix: a', headRefOid='sha1b')]  # a new push: said again
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+
     def test_merges_oldest_first_up_to_the_day_cap(self):
         self.prs = [self.pr(3, 'fix: c'), self.pr(1, 'fix: a'), self.pr(2, 'feat: b'), self.pr(4, 'fix: d')]
         self.agent.automerge()
