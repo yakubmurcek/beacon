@@ -8,7 +8,7 @@ GitHub refresh failed on an expired login, 2026-11-22). Each fix covered one cop
   reports what it has.
 - The hub compares with the source on its own credentials: a GitHub repo's default-branch head (`gh api`, cached),
   or a file of the hub's own checkout. A copy older than the source past its grace is a machine problem: red on
-  /machines and one Telegram line (hub/machines.py).
+  /machines and one alarm line in the inbox (hub/machines.py).
 - The collector pulls a clean checkout the hub calls stale (`git pull --ff-only`), so he only hears when that failed.
 - Two checks need no list: a tool (Claude Code, Codex) far behind the newest version on another machine, and a
   machine whose sessions post no cards through their hook while the nightly backstop keeps filling them in.

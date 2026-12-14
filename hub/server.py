@@ -43,7 +43,6 @@ from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
 from machines import Machines
-from machines import telegram as machines_telegram
 from moves import Moves
 from names import Names
 from narrate import Narrator
@@ -1346,7 +1345,8 @@ def loops_on():
 
 def start_notify(live, loops=True):
     """Notices (hub/notify.py): every alarm and finished move lands in /inbox; only the live hub pushes to the phone,
-    through Beacon's own home-screen app (hub/webpush.py), Telegram while no phone has subscribed."""
+    through Beacon's own home-screen app (hub/webpush.py) only. A failed push stays held in the inbox and the minute
+    loop sends it again; there is no second channel (Telegram retired 2026-12-13)."""
     import machines as machines_mod  # after the sys.path line above, like every hub module
     import notify as notify_mod
     import webpush
@@ -1356,16 +1356,20 @@ def start_notify(live, loops=True):
     wp = Handler.webpush
 
     def name():
-        return 'webpush' if wp.ready() and wp.count() else 'telegram' if notify_mod.legacy_bin() else 'none'
-    send = notify_mod.first_of(*([wp.send] if wp.ready() else []), notify_mod.telegram) if live else None
-    Handler.notify = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
+        return 'webpush' if wp.ready() and wp.count() else 'none'
+    send = wp.send if live else None  # no key or no phone: it says so, and the notice waits in the inbox
+    def off():
+        return 'the hub has no push key' if not wp.ready() else '' if wp.count() else 'no phone turned them on in the Beacon app'
+    notices = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name, off)
+    Handler.notify = notices
+    machines_mod.PHONE = notices.health  # a dead push channel shows on the hub's own card (and the wall TV)
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
-        Handler.notify.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
-    Handler.tasks.on_close = outreach_done(Handler.tasks, Handler.notify, Handler.tasks.on_close)
+        notices.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
+    Handler.tasks.on_close = outreach_done(Handler.tasks, notices, Handler.tasks.on_close)
     if live:  # the live hub tells him when talk loses its own voice
-        Handler.talk.send = lambda text: machines_telegram(text, 'talk-voice')
+        Handler.talk.send = lambda text: bool(notices.post(notify_mod.from_alarm(text, 'talk-voice', False, '🗣️ Talk')))
         if loops:
-            Handler.notify.watch()
+            notices.watch()
 
 
 def outreach_done(tasks, notices, then=None):

@@ -1,6 +1,6 @@
 """Notices: the one way anything reaches the owner's phone, and the rules that keep the quiet ones to a handful a day.
 
-Every sender (the `notify` / `telegram-alarm` command on each box, the hub's own machine and talk alarms, the
+Every sender (the `notify` command on each box, `telegram-alarm` its old name, the hub's own machine and talk alarms, the
 Outreach move that finished) posts a notice here. The notice always lands in the inbox on http://beacon/inbox;
 whether it also buzzes the phone is decided here, never by the sender:
 
@@ -20,7 +20,10 @@ the same words within REPEAT, only counts on the first notice; a 🟢 resolved n
 with its key, and a keyed 🔴 failure waits SETTLE before a digest may carry it, so one that fixes itself
 never reaches the phone. Whatever a cap holds back waits in the inbox and rides the next digest.
 
-The channel is pluggable: Web Push to Beacon's home-screen app (hub/webpush.py), else the legacy Telegram sender.
+The channel is Web Push to Beacon's home-screen app (hub/webpush.py), and nothing else (Telegram retired 2026-12-13).
+A push that fails leaves its notices held in the inbox; the minute loop tries them again, waiting RETRY after the
+first failure and twice as long after each next one (RETRY_MAX at most). With Telegram gone a dead channel would be
+silent, so health() names it and the machines page shows it on the hub's own card (hub/machines.py PHONE).
 
 GET  /api/notify            the inbox: notices, unread count, pushes, a 7-day send log, the rules
 POST /api/notify            {level, title, body, link, source, key, every}  -> the notice and what happened to it
@@ -28,10 +31,7 @@ POST /api/notify/read       {ids: [...]} or {all: true}
 """
 import json
 import logging
-import os
 import re
-import shutil
-import subprocess
 import threading
 import time
 from datetime import datetime
@@ -52,6 +52,10 @@ REPEAT = 6 * 3600      # the same topic again within this is a repeat, not a new
 SETTLE = 3600          # a keyed 🔴 failure waits this long for its 🟢 before a digest may carry it
 TOPIC_WORDS = 5        # a title's first words are its topic ("🔴 Claude login needs a" refresh on <any box list>)
 KEEP_DAYS = 60
+RETRY = 60             # after a failed push the next try waits this long, doubling with each failure in a row ...
+RETRY_MAX = 30 * 60    # ... up to this: a dead channel writes a failed push twice an hour, not every minute
+FAILS_DOWN = 3         # failed pushes in a row that make the channel a problem on /machines
+STUCK = 3600           # an urgent notice held this long with nothing reaching the phone is a problem too
 # Failures an agent fixes, not his hands (task 1967: 11-25 to 11-29 every urgent slot went to these, mostly at night).
 AGENT_FIXES = ('drift:',    # an outdated checkout, an old tool copy, a collector that stopped (hub/freshness.py)
                'job:',      # a scheduled job that keeps failing or did not run (hub/machines.py)
@@ -107,7 +111,7 @@ def clean(text, limit, lines=False):
 
 
 class Notify:
-    def __init__(self, store, send=None, tz=TIMEZONE, base='', channel_name=None):
+    def __init__(self, store, send=None, tz=TIMEZONE, base='', channel_name=None, off=None):
         self.store = store
         self.channel_name = channel_name or (lambda: 'none')  # what the inbox says pushes go through
         self.send = send  # f(kind, title, body, link) -> (ok, channel, error); None: nothing leaves the hub
@@ -116,6 +120,8 @@ class Notify:
         self.lock = threading.Lock()  # a notice's dedupe and insert; never held while a push is sent
         self.sending = threading.Lock()  # one flush at a time (the minute loop and an urgent post's thread)
         self.inline = False  # tests: an urgent post flushes before it returns
+        self.off = off or (lambda: '')  # why the channel can't push at all ('' = it can): no key, no phone
+        self.down = False  # the last push failed: logged once when it goes down and once when it is back
         with store.connect() as con:
             con.executescript(SCHEMA)
             if 'alone' not in {r[1] for r in con.execute('PRAGMA table_info(notices)')}:
@@ -207,6 +213,8 @@ class Notify:
         """One pass of the rules: push what may go now. The live hub runs it every minute; an urgent post runs it at once."""
         with self.sending:
             now = now or time.time()
+            if self.backing_off(now):
+                return None
             kind, items = self.due(now)
             return self.push(kind, items, now) if items else None
 
@@ -258,7 +266,46 @@ class Notify:
                             (cur.lastrowid, json.dumps(ids)))
             con.execute('DELETE FROM notices WHERE created_at < ?', (now - KEEP_DAYS * 86400,))
             con.execute('DELETE FROM pushes WHERE at < ?', (now - KEEP_DAYS * 86400,))
+        if ok == self.down:  # a change: down after a good run, or back after failures
+            self.down = not ok
+            if ok:
+                log.warning('phone pushes work again (%s)', channel)
+            else:
+                log.warning('phone pushes fail (%s): %s; held notices wait in the inbox and are tried again', channel, error)
         return {'kind': kind, 'count': len(items), 'ok': ok, 'channel': channel, 'error': error}
+
+    def failing(self, con):
+        """(failed pushes since the last good one, the first of them, the last of them, the last good one's time)."""
+        good = con.execute('SELECT MAX(at) FROM pushes WHERE ok = 1').fetchone()[0] or 0
+        n, first, last = con.execute('SELECT COUNT(*), MIN(at), MAX(at) FROM pushes WHERE ok = 0 AND at > ?',
+                                     (good,)).fetchone()
+        return n, first, last, good
+
+    def backing_off(self, now):
+        """True while the channel failed lately: the next try waits RETRY, doubling per failure, RETRY_MAX at most."""
+        with self.store.connect() as con:
+            n, _, last, _ = self.failing(con)
+        return bool(n) and now - last < min(RETRY * 2 ** min(n - 1, 16), RETRY_MAX)
+
+    def health(self, now=None):
+        """Why the phone gets nothing, in words for the machines page, or None while it works (or the hub never
+        pushes: a test or dev hub)."""
+        if not self.send:
+            return None
+        now = now or time.time()
+        off = self.off()
+        if off:
+            return f'phone pings are off: {off}'
+        with self.store.connect() as con:
+            n, first, _, good = self.failing(con)
+            urgent = con.execute("SELECT COUNT(*), MIN(created_at) FROM notices WHERE state = 'held' AND level = 'urgent' "
+                                 'AND created_at > ?', (good,)).fetchone()
+        if n >= FAILS_DOWN:
+            return f'phone pings fail: {n} tries in a row, nothing reached the phone for {max(1, round((now - first) / 3600))} h'
+        if urgent[0] and now - urgent[1] >= STUCK:
+            return (f'urgent notices wait in the inbox ({urgent[0]}): none reached the phone for '
+                    f'{round((now - urgent[1]) / 3600)} h')
+        return None
 
     def call(self, kind, title, body, link):
         try:
@@ -302,37 +349,6 @@ class Notify:
                 'channel': self.channel_name() if self.send else 'none',
                 'rules': {'day_cap': DAY_CAP, 'digest_gap_h': DIGEST_GAP // 3600,
                           'wake': list(WAKE), 'batch_min': BATCH // 60}}
-
-
-# ------------------------------------------------------------ channels
-
-def legacy_bin():
-    exe = shutil.which('telegram-alarm') or '/usr/local/bin/telegram-alarm'
-    return exe if os.access(exe, os.X_OK) else None
-
-
-def telegram(kind, title, body, link):
-    """The old Telegram sender straight (its --direct skips the hub, so this never loops back here): the channel
-    until the phone has subscribed to Beacon's own pushes, and the fallback when those fail."""
-    exe = legacy_bin()
-    if not exe:
-        return False, 'none', 'no channel'
-    text = title + (f'\n{body}' if body else '') + (f'\n{link}' if link else '')
-    args = [exe, '--direct', '--from', '🔔 Beacon'] + (['--quiet'] if kind != 'urgent' else []) + [text]
-    r = subprocess.run(args, capture_output=True, text=True, timeout=90, check=False)
-    return r.returncode == 0, 'telegram', None if r.returncode == 0 else (r.stderr or r.stdout).strip()[:200]
-
-
-def first_of(*senders):
-    """A sender that tries each in turn until one takes the push."""
-    def send(kind, title, body, link):
-        got = (False, 'none', 'no channel')
-        for f in senders:
-            got = f(kind, title, body, link)
-            if got[0]:
-                return got
-        return got
-    return send
 
 
 def topic(title, fold=False):

@@ -49,7 +49,7 @@ DAY_MINUTES = float(os.environ.get('TALK_DAY_MINUTES', '30'))  # heard + spoken,
 GPU_PER_MIN = float(os.environ.get('TALK_TTS_GPU_PER_HOUR', '1.95')) / 60
 PRICE = {'hear': 0.003, 'say': 0.015, 'wake': 0.003, 'say-own': round(GPU_PER_MIN * 0.85, 4), 'say-pc': 0.0}
 WARM_COST = GPU_PER_MIN * 5.5
-MISS_ALARM = 3  # own-voice misses in a row before Telegram hears (once a day)
+MISS_ALARM = 3  # own-voice misses in a row before an alarm goes to the inbox (once a day)
 MAX_AUDIO = 4 * 1024 * 1024
 HEAR_PROMPT = {  # the words a turn is likely to hold, so the transcriber spells them right
     'en': 'Beacon, brief me. Hey Beacon. Yes, do it. Decisions, agents, tasks.',
@@ -167,8 +167,8 @@ class Talk:
         self.warmed = 0.0  # last wake asked (at most one a minute)
         self.ready = 0.0  # last time the own voice answered or finished waking
         self.misses = 0  # own-voice misses in a row
-        self.alarmed = ''  # the day the misses last reached Telegram
-        self.send = None  # f(text) -> bool; the live hub passes telegram-alarm
+        self.alarmed = ''  # the day the misses last raised the alarm
+        self.send = None  # f(text) -> bool; the live hub posts it as a notice (hub/notify.py)
         self.feature_on = lambda key: False  # the desk's voice switches (task 2207); wired to hub/desk.py (2205)
         with store.connect() as con:
             con.executescript(SCHEMA)

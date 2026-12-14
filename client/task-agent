@@ -8,7 +8,7 @@ never starts a second run while one is going, so one task at a time:
      or closed on GitHub moves its task (done, or back to him), checked every 10 minutes;
   0. route every new task (filed since ROUTE_SINCE and 5 minutes old, mostly by Claude sessions): one cheap
      tool-less model call says agent (it gets the `claude` tag), his (a note says why), or ask
-     (one question for him on Telegram). The Hand to agent button still works by hand;
+     (one question for him on Decisions). The Hand to agent button still works by hand;
   1. take the most urgent open `todo` task tagged `claude` (parked ones wait, and so does one
      whose body says `Not before YYYY-MM-DD[THH:MM]` until then; at most MAX_RUNS_A_DAY runs in 24 h);
   2. claim it: status `doing`, a note, and the session id it is about to run under, linked, so
@@ -20,8 +20,8 @@ never starts a second run while one is going, so one task at a time:
      with no Done-test gets one written first (or a question), the repo's check, a docs pass and
      an independent review by a fresh subagent come before any PR, and it stops at an open PR
      noted on the task, closes work that needs no code, or notes what it needs from him;
-  5. report back: one Telegram message (telegram-alarm, the Hermes bot) that starts with the
-     task number and says what a reply does. A task whose agent asked him something (a `⏳`
+  5. report back: one message to his Beacon inbox (the `notify` command, a phone push) that starts
+     with the task and says what an answer does. A task whose agent asked him something (a `⏳`
      note), or whose run ended without a word on the task, goes back to `todo` without the tag,
      so it is never retried blind: his reply (`reply` below) hands it back.
 
@@ -41,15 +41,16 @@ pause doesn't apply (stop the timer to stop it). Today: clean-the-snow:discord, 
 A repo with `.claude/agent/task-agent.json` brings its own run: a preflight before the claim (a failure leaves the
 task queued), its own brief instead of the default one (his global core rules are appended
 to it), its own MCP servers and settings (hooks), env, a folder for proof
-images that go to Telegram as photos, and the Telegram header (`from`). Its `checker` (task 1744, 2026-11-21): when
+images that go with its report (`--photo`), and the message's header (`from`). Its `checker` (task 1744, 2026-11-21): when
 the run claims a fix that works (its last note `⏳ … Otestuj`) and changed the game, a FRESH run that never saw the
 fixer's session verifies it from evidence only (the report, the fixer's shots, the real diff from the Studio gate's
 log) in its own Play, and can reject it: a reject goes back to the fixer once, then the report says `neověřeno`.
 
 Guardrails on a repo's own run (task 1744, 2026-11-21): at most 2 fix attempts per bug (then straight to him
 with what was tried), a daily cost cap and his plan's quota, a circuit breaker (3 failed runs in a row stop it) and a
-kill switch (`stop` / `start` on Telegram, or `task-agent stop|start`), the frozen "Hotovo když" every fix is judged
-against (none = a question for him, no fix), the project's regression suite right before the fix and after it, a
+kill switch (`stop` / `start` as his answer to any of its cards, or `task-agent stop|start`), the frozen
+"Hotovo když" every fix is judged against (none = a question for him, no fix), the project's regression suite
+right before the fix and after it, a
 Team Create lock before the checker, a scorecard with a weekly Czech summary (`task-agent scorecard`), and a report
 he leaves unanswered is recalled after 2 days and closed after 7.
 
@@ -106,8 +107,8 @@ GITHUB = os.environ.get('TASK_AGENT_GITHUB', settings.OWNER['github'])
 TIMEOUT = int(os.environ.get('TASK_AGENT_TIMEOUT', str(80 * 60)))
 CLAUDE = os.environ.get('TASK_AGENT_CLAUDE') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude')
 MACHINE = os.environ.get('TASK_AGENT_MACHINE') or os.uname().nodename.split('.')[0]
-TELL = os.environ.get('TASK_AGENT_TELL', 'telegram-alarm')  # tests swap in `true`
-TELL_CHARS = 200  # the most of an agent's words that go to Telegram
+TELL = os.environ.get('TASK_AGENT_TELL') or shutil.which('notify') or 'telegram-alarm'  # Beacon's inbox; tests swap in `true`
+TELL_CHARS = 200  # the most of an agent's words that go to his phone
 DONE_TEST = re.compile(r'^#{1,4}\s*done[- ]test', re.I | re.M)
 SCHEDULED, SELF = '[scheduled]', 'You are the task agent'  # loop fires and this agent's own prompts
 ONLY = [tuple((x.strip().split(':', 1) + [''])[:2]) for x in os.environ.get('TASK_AGENT_ONLY', '').split(',') if x.strip()]
@@ -121,7 +122,7 @@ JAIL_UNIT = 'cts-agent-{id}'  # a jailed run's transient unit: a fixed name, so 
 SOCK_DIR = os.environ.get('TASK_AGENT_SOCK_DIR', '/run/cts-tasks')
 JAIL_SOCK = '/run/cts-tasks.sock'
 JAIL_TASKS = os.path.join(HERE, 'tasks-jail')
-QUIET = (22, 8)  # local hours (settings.TIMEZONE) in which a repo run's (scoped mode's) Telegram waits for the morning
+QUIET = (22, 8)  # local hours (settings.TIMEZONE) in which a repo run's (scoped mode's) message waits for the morning
 RETRIES_A_DAY = 4  # a run that could not start (retry=true) is queued again at most this often in 24 h
 PROMPTS, PROMPT_CHARS, CONTEXT_CHARS = 15, 800, 8000  # what of a linked session goes into the prompt
 GH = os.environ.get('TASK_AGENT_GH') or shutil.which('gh') or '/usr/bin/gh'
@@ -129,7 +130,7 @@ PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
 PICKUP = '🤖 Picked up by the agent'
 SYNC_EVERY = int(os.environ.get('TASK_AGENT_SYNC_EVERY', str(10 * 60)))  # how often PRs on doing tasks are checked
 # The worker's final answer: the line for his phone, apart from whatever ending his setup asks a
-# session for (a `⏳ Needs you` block's last line went to Telegram as is, 2026-10-31).
+# session for (a `⏳ Needs you` block's last line went to his phone as is, 2026-10-31).
 # Its `lesson`: what a later run on the same product should know, kept in that product's memory (see `remember`).
 LESSON = {'type': 'string', 'description': 'optional: ONE sentence a later agent run on this same product must know, '
           'learned in this run and not already in "What earlier runs on this product left you" (a trap you hit, a '
@@ -1710,15 +1711,15 @@ def give_back(task, why, words='', conf=None, since=None, cz=None):
 
 
 def tell(task, text, hint='', icon='🤖', sender='', photos=(), limit=TELL_CHARS, quiet=False):
-    """One Telegram message. It starts with the task number, which is how Hermes knows what a
-    reply to it is about (it sees the replied-to text). Proof photos go first, each captioned with
-    the task number (a repo run's: also what it shows), then the message. A repo run's message (or
+    """One message to his Beacon inbox (TELL, the `notify` command). It starts with the task (its number
+    once let the retired Hermes bot route a Telegram reply; his answers now come from Decisions).
+    Proof photos go first, each captioned with the task number (a repo run's: also what it shows), then the
+    message. A repo run's message (or
     any in scoped mode) waits out the night (QUIET)."""
     if limit and len(text) > limit:  # he reads it on a phone; the full text is on the task
         text = short(text, limit)
     # Line 1 is what a lock-screen notification shows: the project's emoji and the task in words; its
-    # number only at the end of that line as "(#N)", which Hermes routes a reply by (SOUL.md). Not at the
-    # message's end: Hermes quotes only the first 500 chars of a replied-to message. 2026-11-22.
+    # number only at the end of that line as "(#N)", so the inbox line still names the task (2026-11-22).
     if sender and icon == '🤖':
         icon = sender.split(' ', 1)[0]
     msg = f"{icon} {task['title'][:60]} (#{task['id']})\n{text}" + (f'\n{hint}' if hint else '')
@@ -1760,7 +1761,7 @@ CRITERIA_HEAD = re.compile(r'^#{1,4}\s*(hotovo když|done when)\b.*$', re.I | re
 
 
 def stopped():
-    """The kill switch (his `stop` on Telegram) or the circuit breaker: why the agent is stopped, or ''."""
+    """The kill switch (his `stop` answer, or `task-agent stop`) or the circuit breaker: why the agent is stopped, or ''."""
     try:
         with open(os.path.join(CONTROL, 'stopped')) as f:
             return f.read().strip() or 'stopped'
@@ -2035,7 +2036,7 @@ def needs_spec(task, full, conf):  # conf: same signature as the other outcomes
     # Not a ⏳ note (that card would carry only the task's title): the note is the task's history, and his answer
     # after it is the spec (criteria() looks for SPEC_ASK).
     note(tid, f"❓ {SPEC_ASK} Zeptal jsem se na Decisions (?{q['id']}): co má hráč vidět, až to bude hotové.")
-    # The ⏳ note is already his Decisions card (hub/questions.py): no Telegram buzz on top, four of those in four
+    # The ⏳ note is already his Decisions card (hub/questions.py): no phone buzz on top, four of those in four
     # minutes were the spam he named (2026-11-22). His answer there hands the task back to this agent.
     return 0
 
@@ -2144,7 +2145,7 @@ def week_summary(card, since):
 
 
 def weekly():
-    """Mondays from 9:00 local time, once a week: the scorecard's last 7 days on Telegram, in Czech."""
+    """Mondays from 9:00 local time, once a week: the scorecard's last 7 days to his inbox, in Czech."""
     now = datetime.datetime.fromtimestamp(NOW(), zoneinfo.ZoneInfo(settings.TIMEZONE))
     if now.weekday() != 0 or now.hour < 9:
         return
@@ -2321,7 +2322,7 @@ def flush_held():
 
 
 def cap_notice(why=None):
-    """Scoped mode, the day's runs (or its budget) used up while a task waits: one Telegram a day says so."""
+    """Scoped mode, the day's runs (or its budget) used up while a task waits: one message a day says so."""
     ready = queue()
     if not ready:
         return

@@ -211,7 +211,7 @@ of quiet hangs up. His answer goes through Labs, so it is drawn as cards and rea
 - Own voice: `TALK_TTS_URL` gets `{"text"}` with `Authorization: Bearer $TALK_TTS_TOKEN` and returns audio, or an
   error for a line it can't render well; that line is spoken by OpenAI and not cached. The page asks for one sentence
   at a time (the next one while one plays) and `POST /api/talk/warm` wakes `TALK_TTS_WARM_URL` when a talk page opens.
-  Misses count as `say-miss` on `/ai`; three in a row reach Telegram once a day.
+  Misses count as `say-miss` on `/ai`; three in a row post one alarm to the inbox a day.
 - Acting: Labs may add an `act` card that answers one open decision. The page reads it back, and only his "yes"
   (said or tapped) calls `POST /api/talk/act`. Nothing sends, pays or submits.
 - Cost: every heard and spoken second is counted in `talk_usage`, capped at `TALK_DAY_MINUTES` (30) a day, and
@@ -567,18 +567,19 @@ waiting session filed (linked within 30 minutes of its last reply) is closed, `/
 that session `done`: he did what it asked, wherever he did it. `GET /api/tasks/auth` answers 200
 for a good token (the vault's probe for `TASKS_TOKEN`).
 
-**How he uses it (since 2026-10-07): Telegram, not this page.** Most tasks are filed by Claude
+**How he uses it: Decisions and phone pushes, not this page** (from 2026-10-07 to 2026-12-13 through Telegram and
+its Hermes bot, now retired). Most tasks are filed by Claude
 sessions. Each new one is **routed** by the task agent once it is 5 minutes old (time for the
 session that filed it to mark it `doing` if it is its own work): a cheap tool-less
 model call (Sonnet, effort low, his setup not loaded) reads the task, its notes and what he typed
 in the session that filed it, and decides `agent` (it gets the `claude` tag and is worked), his
-(a `🧭 Yours:` note, no message), or `ask` (a `⏳` question, sent to Telegram). Tasks filed before
+(a `🧭 Yours:` note, no message), or `ask` (a `⏳` question, a card on Decisions). Tasks filed before
 2026-10-07 22:00 (the ClickUp backlog) are never routed. Every run it starts names its model (`client/agentrun.py` `MODEL`, Opus, at
 medium effort): never the CLI's default, and never Fable, even when a repo conf asks for it (2026-11-29: the
 default became Fable overnight and 72 unattended runs used it). Everything the agent says reaches him
-as one short Telegram message from the Hermes bot, starting `🤖 #<id>` or `🧭 #<id>` and saying what a
-reply does (the agent's words are capped at 200 characters; the rest stays on the task). He replies in Telegram; Hermes sees the replied-to text and runs
-`task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
+as one short line in his Beacon inbox (the `notify` command; a phone push), starting with the task and saying what an
+answer does (the agent's words are capped at 200 characters; the rest stays on the task). He answers its card on
+Decisions; answer-dispatcher runs `task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
 closes the task, `drop` drops it and closes the PR, `mine` keeps it his, anything else is noted
 as his answer or change request and hands the task back to the agent (which continues on its
 open PR's branch). Merging or closing the PR on GitHub instead works too (see the PR check
@@ -596,13 +597,13 @@ session id it is about to run under and notes the pickup, then runs headless Cla
 worktree of the task's repo under `~/agent-work` (cloned into `~/projects` first if
 GitHub has it; never a checkout, which on the home server can be a live app). Unattended rules: code stops
 at an open PR noted on the task (`👉 PR <url>`, left `doing`), work with no code is done and
-closed, and a question for him is a `⏳ Needs you:` note. Afterwards it sends one Telegram line
-(`telegram-alarm`): the run's structured `phone` answer (`--json-schema`), never the last line
+closed, and a question for him is a `⏳ Needs you:` note. Afterwards it sends one line to his inbox
+(`notify`): the run's structured `phone` answer (`--json-schema`), never the last line
 of its reply, which his setup fills with a `⏳ Needs you:` block. A task with a `⏳` question, or whose run ended with no outcome on it (no PR, no
 question, not closed), goes back to `todo` without the tag, so it is never retried blind: he answers in a note and hands it over
 again. A run that breaks off (the hub gone mid-run, a bug) gives its task back the same way.
 
-Loose ends, every run, quietly (a task note, no Telegram):
+Loose ends, every run, quietly (a task note, no push):
 - **Dead runs**: a `doing` task whose last note is this box's pickup, while no run holds the
   lock, was left by a run that died (a reboot, a kill). The first time within a day it goes back
   in the queue; otherwise back to him without the tag. While another task-agent instance of the box
@@ -628,15 +629,15 @@ Loose ends, every run, quietly (a task note, no Telegram):
 - **A repo's own run**: `.claude/agent/task-agent.json` in the repo (clean-the-snow has one) gives a
   `preflight` command run before the claim (fails = the task stays queued, retried after
   `preflight_backoff_min`), a `brief` used instead of the default one (his global core rules are appended), `mcp_config` + `settings` (only those MCP
-  servers, its guard hooks, no Chrome), `env`, `proof_env` (a folder whose images go to Telegram as
-  photos) and `from` (the Telegram header).
+  servers, its guard hooks, no Chrome), `env`, `proof_env` (a folder whose images go with the report,
+  `--photo`) and `from` (the message's header).
 - **Its independent checker** (`checker` in that file, task 1744, 2026-11-21): when the run's last note
   claims a fix (`⏳ … Otestuj`) and it changed the game, a fresh jailed run that never saw the fixer's
   session (own worktree and Claude config dir, no hub, no Bash) gets only the bug report, the fixer's
   shots and the real diff from the Studio gate's log, plays it in its own Play through the gate's check
   mode (no edits) and answers pass / reject / cant_verify. A reject goes back to the fixer once, then a
   fresh checker; a pass without its own `before-*` AND `after-*` shot counts as unverified (the open
-  question is withdrawn during the check and asked again after it). One Telegram message at
+  question is withdrawn during the check and asked again after it). One inbox message at
   the end says what the checker saw (`🔎 Nezávislá kontrola: ✅ ověřeno` / `⚠️ neověřeno`). Why:
   clean-the-snow `docs/research/independent-checker-2026-11-21.md`.
 - **When the checker decides** (autonomy line he approved 2026-11-28, ai-brain `agent-playbook/autonomy-line.md`): for
@@ -763,10 +764,10 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   - the scoped task agent's task: `task-agent reply`; the default a non-blocking asker already went on with:
     only marked taken.
   Runs go in units of their own (`answer-run-*`, 5 at a time, 30 an hour, held only by the paid usage brake); a result
-  becomes a task note, only a failure reaches Telegram. An answer queued 2 hours behind the cap (not the brake)
+  becomes a task note, only a failure reaches his phone. An answer queued 2 hours behind the cap (not the brake)
   sends one alarm.
   Once taken, his answer is also a note on the task (`decisions`). An answer untaken for 15 minutes sends
-  one Telegram alarm (the watchdog).
+  one alarm to his inbox (the watchdog).
 - **Asking** (`tasks ask "Q?" -o "my pick" -o "other" -k merge`): the agent's pick is the default
   (the first option, or one labelled `(Recommended)`), it goes on working with it and ends its turn; when he answers, answer-dispatcher resumes that
   same session with his answer (`claude -p --resume`, a fork while it is open). No background
@@ -774,8 +775,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `tasks wait` now stops after 10 minutes and is only for a chat he is in live. `--blocking`, or no default at all, means the agent holds the work that depends on it. An asker that decides to hold the work after asking runs `tasks block ID`: the same card turns blocking (never withdrawn and asked twice).
   `-k` is a short kind (merge, scope, design, naming, copy…) that groups like questions.
 - **Every other question lands here too.** A task agent or router `⏳` note on a task becomes a
-  question (kind `task`); his note on that task, wherever he wrote it (a Telegram reply lands as
-  his note), answers it. Closing the
+  question (kind `task`); his note on that task, wherever he wrote it (the task page, the tasks
+  CLI), answers it. Closing the
   task (`done` or `dropped`, any way) withdraws its open questions with the note `task closed`
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
@@ -1060,7 +1061,7 @@ The studio's Roblox research found that the copies that won were simple Steam hi
   two words of a phrase. Any failed search leaves the game unknown: never open, never pinged.
   Visits count as well as players now, so a copy that faded still served the wave.
 - Open: indie, new, allowed, searched, and nothing found with 1,000+ playing or 1M+ visits. It POSTs the list to
-  `/api/steamhits` (`hub/steamhits.py`, TASKS_TOKEN) and pings once per newly open game (`telegram-alarm`, at
+  `/api/steamhits` (`hub/steamhits.py`, TASKS_TOKEN) and pings once per newly open game (`notify`, at
   most 3 a run). Ask Labs "new Steam hits for Roblox?".
 - `--backtest` scores the Roblox step on Steam hits with known Roblox copies (`scripts/steam_hits_cases.json`):
   2 of 12 served before the phrases and visits (2026-11-28), 10 of 12 after; the two left open (Probably Stolen,
@@ -1087,7 +1088,7 @@ The wall rotates on-niche X posts from the accounts the owner picked (settings `
 ## Outdated copies: every machine's checkouts, files and tools (task 1886)
 
 A bug that traces back to one box running an old copy (a clone, a copied script, the agents' CLI, a tool) shows up
-on `/machines` as a problem and one Telegram line, instead of being found by luck. `hub/freshness.py`:
+on `/machines` as a problem and one inbox line, instead of being found by luck. `hub/freshness.py`:
 
 - The settings' `freshness` section lists the copies: `checkouts` (path, GitHub repo, branch, machines, `grace_h`,
   `strict` machines where it must stay on its branch) and `files` (path, the file it copies in the hub's checkout or
@@ -1126,11 +1127,12 @@ Every notice lands in the inbox page (read/unread, filters, the week's notices v
 | `POST /api/notify/read` | `{ids}` or `{all: true}` |
 | `GET /api/notify/vapid`, `POST /api/notify/subscribe`, `POST /api/notify/test` | Web Push: the key, a phone subscribing (owner only), a test push |
 
-Senders: the `telegram-alarm` command on every box posts here (Telegram only when the hub does not answer), the hub's
-machine alarms call it in process, and a tapped Outreach move's task closing posts one normal notice that opens the
+Senders: the `notify` command on every box posts here (`telegram-alarm`, its old name, stays as a link while boxes
+move over), the hub's machine and talk alarms post in process, and a tapped Outreach move's task closing posts one normal notice that opens the
 lead card. The channel is Web Push to the home-screen app (`hub/webpush.py`, `web/sw.js`; needs `cryptography` and
-`VAPID_PRIVATE_KEY`; the page must be opened on the `hub.https` name), with the old Telegram sender as the fallback
-until a phone has subscribed.
+`VAPID_PRIVATE_KEY`; the page must be opened on the `hub.https` name), and nothing else: Telegram was retired on 2026-12-13. A push that
+fails (no key, no phone subscribed, the push service down) leaves its notices held in the inbox, and the minute loop
+sends them again on its next pass.
 
 ## Live agents: answers land in the chat that asked (task 1996)
 

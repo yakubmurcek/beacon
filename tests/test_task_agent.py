@@ -443,7 +443,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])  # routed once, never again
         self.assertEqual(open(self.seen + '.route').read().count('---'), 1)
 
-    def test_an_unclear_task_asks_him_on_telegram(self):
+    def test_an_unclear_task_asks_him_on_decisions(self):
         import json
         os.environ['STUB_ROUTE'] = json.dumps({'route': 'ask', 'why': 'which app?', 'question': 'Which app, budget or Rig?'})
         t = self.tasks.create({'title': 'Make it faster'})
@@ -468,7 +468,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.assertEqual(self.tasks.get(t2['id'])['status'], 'todo')  # waits for tomorrow
 
-    def test_a_question_from_the_agent_reaches_telegram_with_how_to_answer(self):
+    def test_a_question_from_the_agent_reaches_his_phone_with_how_to_answer(self):
         self.hand('Pick a plan', 'ask')
         self.agent.main([])
         self.assertIn('One question first: which plan, monthly or yearly?', self.messages()[-1])
@@ -1095,7 +1095,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             self.assertEqual(self.agent.runs_today(), [])  # not one of the day's runs
             self.assertTrue(os.path.exists(stamp))  # the next try waits the preflight's backoff
             os.remove(stamp)
-        self.assertEqual(self.messages(), [])  # no Telegram
+        self.assertEqual(self.messages(), [])  # no phone message
         self.assertEqual(self.agent.main([]), 1)  # the fifth time today: back to him
         got = self.tasks.get(t['id'])
         self.assertEqual((got['status'], got['tags']), ('todo', ['discord']))
@@ -1511,7 +1511,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.outcome(t, False, 'c')
         self.assertEqual(self.agent.stopped(), '')
 
-    def test_g2_stop_on_telegram_stops_runs_and_live_jails(self):
+    def test_g2_his_stop_answer_stops_runs_and_live_jails(self):
         t = self.conf_run()
         self.assertEqual(self.agent.reply(t['id'], 'Stop'), 0)
         self.assertIn('Stop', self.agent.stopped())
@@ -1679,7 +1679,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         got = self.tasks.get(t['id'])
         self.assertEqual(sorted(got['tags']), ['discord', 'needs-spec'])
         self.assertIn('Kdy to bude opravené?', got['comments'][-1]['text'])
-        self.assertEqual(self.messages(), [])  # a Decisions card, never a Telegram buzz (2026-11-22)
+        self.assertEqual(self.messages(), [])  # a Decisions card, never a phone buzz (2026-11-22)
         cards = [q for q in self.server.Handler.questions.list('open') if q.get('task_id') == t['id']]
         self.assertEqual(len(cards), 1)
         self.assertEqual(self.agent.queue(), [])
@@ -1812,7 +1812,7 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertIn('He decided ?', next(c['text'] for c in notes if c['author'] == 'decisions'))
         self.assertIn('Resumed after his answer', notes[-1]['text'])
         self.assertIn('All done.', notes[-1]['text'])
-        self.assertEqual(self.messages(), [])  # a success is his Beacon card, never a Telegram echo (2026-11-22)
+        self.assertEqual(self.messages(), [])  # a success is his Beacon card, never a phone echo (2026-11-22)
         self.assertEqual(self.qs.get(q['id'])['taken_by'], 'answer-dispatcher')
         self.d.tick()  # taken: never a second run
         self.assertEqual(self.started, [q['id']])
@@ -2026,7 +2026,7 @@ class AnswerDispatcherTest(TaskAgentTest):
             qs.append(q)
         self.d.running = lambda: ['answer-run-9-sdeadbeef-pabcdef-1', 'answer-run-8-sfeedface-p123456-1']
         keys = []
-        self.d.tell = lambda text, key=None, every=None: keys.append(key)  # telegram-alarm sends a key once
+        self.d.tell = lambda text, key=None, every=None: keys.append(key)  # the notify command sends a key once
         for q in qs:  # two runs busy, the backlog waits: 2 hours later he hears once, for the queue
             self.d.watchdog(self.qs.get(q['id']), time.time() + 3 * 3600)
         self.assertEqual(set(keys), {'dispatch-stuck'})

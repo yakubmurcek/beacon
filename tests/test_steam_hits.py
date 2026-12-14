@@ -219,7 +219,7 @@ class Pings(unittest.TestCase):
 
 
 class Fakes:
-    """Stand-ins for subprocess (the telegram-alarm and Haiku calls) and time, reporting to the test."""
+    """Stand-ins for subprocess (the notify and Haiku calls) and time, reporting to the test."""
 
     def __init__(self, test):
         self.test = test

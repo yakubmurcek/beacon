@@ -71,7 +71,7 @@ def wait_up(port: int, proc: subprocess.Popen[bytes], seconds: float = 20) -> No
 # Programs the hub runs that reach outside this box (a box over ssh, the tailnet, GitHub, the phone, the key store,
 # the model): a throwaway hub finds stubs first on its PATH. Each logs its call to STUB_LOG and answers like a box
 # that is away; tailscale answers with the made-up tailnet in TAILNET (seed_tailnet), else "no devices".
-STUBS = ('ssh', 'tailscale', 'gh', 'telegram-alarm', 'secrets', 'claude')
+STUBS = ('ssh', 'tailscale', 'gh', 'notify', 'telegram-alarm', 'secrets', 'claude')
 STUB_LOG = 'stub-calls.log'
 TAILNET = 'tailnet.json'
 
