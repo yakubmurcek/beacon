@@ -2480,7 +2480,7 @@ def labelled_repos(env):
     the search fails (the checkouts above still count)."""
     try:
         found = gh_json(['search', 'prs', '--author', '@me', '--state', 'open', '--label', AGENT_LABEL,
-                         '--json', 'repository', '--limit', '200'], env) or []
+                         '--json', 'repository', '--limit', '1000'], env) or []
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
         print(f'task-agent: auto-merge: GitHub search for {AGENT_LABEL} PRs failed: {e}', file=sys.stderr)
         return []

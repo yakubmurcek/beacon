@@ -42,8 +42,12 @@ class MergePathTest(unittest.TestCase):
         with open(os.path.join(self.repo, name)) as f:
             return f.read()
 
-    def test_the_gate_reads_and_obeys_the_rules_it_writes(self):
+    def put_check(self):
         self.put('scripts/check', '#!/bin/sh\n')
+        os.chmod(os.path.join(self.repo, 'scripts', 'check'), 0o700)
+
+    def test_the_gate_reads_and_obeys_the_rules_it_writes(self):
+        self.put_check()
         written, kept = merge_path.write_files(self.repo, 'o/new', 'bot')
         self.assertEqual((sorted(written), kept), (sorted([merge_path.RULES_FILE, merge_path.WORKFLOW_FILE]), []))
         agent = gate()
@@ -62,6 +66,8 @@ class MergePathTest(unittest.TestCase):
             self.assertIn('touches', touches(held), held)
         self.assertTrue(touches('src/db.py', '+cur.execute("DROP TABLE users")'))
         self.assertTrue(touches('src/x.ts', '+// eslint-disable-next-line'))
+        self.assertTrue(touches('src/x.py', '+# ruff: noqa'))
+        self.assertIn('touches', touches('vite.config.ts'))
 
     def test_ci_runs_the_one_check_as_the_job_the_gate_counts(self):
         self.put('package.json', json.dumps({'scripts': {'check': 'vitest run'}}))
@@ -80,11 +86,14 @@ class MergePathTest(unittest.TestCase):
     def test_a_makefile_check_and_python_setup(self):
         self.put('Makefile', 'check:\n\truff check\n')
         self.put('pyproject.toml')
+        self.put('requirements-dev.txt', 'ruff==0.8.0\n')
         merge_path.write_files(self.repo, 'o/new', 'bot', base='dev')
         ci = self.read(merge_path.WORKFLOW_FILE)
         self.assertIn('setup-python', ci)
         self.assertNotIn('setup-node', ci)
         self.assertTrue(ci.rstrip().endswith('- run: make check'))
+        self.assertIn('pip install -r requirements-dev.txt', ci)  # the check's tools, before the check
+        self.assertIn('branches: [dev]', ci)
         self.assertEqual(json.loads(self.read(merge_path.RULES_FILE))['base'], 'dev')
 
     def test_no_check_yet_writes_nothing(self):
@@ -92,8 +101,13 @@ class MergePathTest(unittest.TestCase):
             merge_path.write_files(self.repo, 'o/new', 'bot')
         self.assertEqual(os.listdir(self.repo), [])
 
+    def test_a_check_script_that_cannot_run_is_refused(self):
+        self.put('scripts/check', '#!/bin/sh\n')
+        with self.assertRaisesRegex(ValueError, 'chmod'):
+            merge_path.write_files(self.repo, 'o/new', 'bot')
+
     def test_existing_files_are_kept_unless_forced(self):
-        self.put('scripts/check')
+        self.put_check()
         self.put(merge_path.WORKFLOW_FILE, 'name: theirs\n')
         written, kept = merge_path.write_files(self.repo, 'o/new', 'bot')
         self.assertEqual(written, [merge_path.RULES_FILE])
@@ -141,7 +155,7 @@ class MergePathTest(unittest.TestCase):
         from unittest import mock
         subprocess.run(['git', 'init', '-q', self.repo], check=True)
         subprocess.run(['git', '-C', self.repo, 'remote', 'add', 'origin', 'https://github.com/o/new.git'], check=True)
-        self.put('scripts/check')
+        self.put_check()
         real = subprocess.run
         def run(cmd, *a, **k):
             if cmd[:2] == ['gh', 'api'] and cmd[2:] == ['user', '--jq', '.login']:
@@ -158,7 +172,8 @@ class MergePathTest(unittest.TestCase):
         self.assertEqual(json.loads(self.read(merge_path.RULES_FILE))['repo'], 'o/new')
         self.assertIn('wrote .github/workflows/check.yml', out.getvalue())
         self.assertIn('not set (Branch not found)', out.getvalue())
-        with mock.patch('subprocess.run', run), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+        with mock.patch('subprocess.run', run), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, 'no `check` command yet'):
             cli.main(['merge-path', os.path.join(self.repo, 'scripts')])  # no check there: refused
 
     def test_origin_slug(self):

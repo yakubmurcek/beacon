@@ -30,7 +30,10 @@ DENY_PATHS = [
     r'(^|/)pyproject\.toml$', r'^requirements', r'(^|/)uv\.lock$', r'(^|/)setup\.cfg$', r'(^|/)tox\.ini$',
     r'(^|/)pytest\.ini$', r'(^|/)conftest\.py$', r'pyrightconfig', r'(^|/)\.?ruff(\.strict)?\.toml$',
     r'tsconfig', r'biome', r'jscpd', r'knip', r'(^|/)\.?eslint(rc|ignore|\.config)', r'(^|/)\.prettier',
-    r'(^|/)\.lintstagedrc', r'(^|/)(vitest|playwright|jest)\.(config|workspace|setup)', r'(^|/)\.coveragerc$',
+    r'(^|/)\.lintstagedrc',
+    r'(^|/)vite\.config', r'mypy\.ini$', r'(^|/)\.flake8$', r'(^|/)\.pylintrc$',
+    r'(^|/)\.stylelintrc', r'(^|/)lefthook', r'sonar-project', r'(^|/)\.(c8|nyc)rc',
+    r'(^|/)(vitest|playwright|jest)\.(config|workspace|setup)', r'(^|/)\.coveragerc$',
     r'^\.gitleaks', r'\.env', r'auth', r'secret', r'session', r'middleware\.', r'billing', r'stripe', r'payment',
     r'webhook', r'^migrations/', r'^supabase/', r'drizzle', r'prisma', r'\.sql$',
     r'(^|/)(vercel|netlify|wrangler|fly)\.(json|toml)$', r'(^|/)Dockerfile$',
@@ -42,6 +45,7 @@ DENY_PATCH = [
     r'secrets\s+(get|set)', r'Authorization', r'\bBearer\b', r'compare_digest',
     r'(?-i:\b[A-Z0-9_]*(TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY|_KEY)[A-Z0-9_]*\b)',
     r'@ts-(ignore|nocheck|expect-error)|eslint-disable|#\s*noqa|type:\s*ignore|pyright:\s*(ignore|basic)|biome-ignore',
+    r'ruff:\s*noqa|pragma:\s*no\s*cover|mypy:\s*ignore|pylint:\s*disable|istanbul\s+ignore|c8\s+ignore',
 ]
 # Removed lines that were a key or auth check.
 DENY_REMOVED = [r'compare_digest', r'Authorization', r'\bBearer\b', r'_TOKEN\b', r'secrets\s+(get|set)']
@@ -99,6 +103,8 @@ def check_steps(repo_dir: str) -> list[str] | None:
     npm_check = isinstance(scripts, dict) and 'check' in scripts
     make_check = re.search(r'^check\s*:', _read(os.path.join(repo_dir, 'Makefile')) or '', re.M)
     if has('scripts/check'):
+        if not os.access(os.path.join(repo_dir, 'scripts', 'check'), os.X_OK):
+            raise ValueError('scripts/check is not executable: `chmod +x scripts/check` (CI runs it as a program)')
         run = 'scripts/check'
     elif npm_check:
         run = 'pnpm run check' if has('pnpm-lock.yaml') else 'npm run check'
@@ -109,6 +115,13 @@ def check_steps(repo_dir: str) -> list[str] | None:
     steps = [f'      - uses: {CHECKOUT}', '        with:', '          persist-credentials: false']
     if has('pyproject.toml') or has('requirements.txt'):
         steps += [f'      - uses: {SETUP_PYTHON}', '        with:', "          python-version: '3.12'"]
+        # The check's tools (ruff, pyright, pytest) come from the repo's own pins; a fresh runner has none of them.
+        if has('requirements-dev.txt'):
+            steps += ['      - run: python -m pip install -r requirements-dev.txt']
+        elif has('requirements.txt'):
+            steps += ['      - run: python -m pip install -r requirements.txt']
+        else:
+            steps += ['      - run: python -m pip install -e ".[dev]" || python -m pip install -e .']
     if pkg is not None:
         steps += [f'      - uses: {SETUP_NODE}', '        with:', "          node-version: '24'"]
         if has('pnpm-lock.yaml'):
@@ -120,12 +133,13 @@ def check_steps(repo_dir: str) -> list[str] | None:
     return [*steps, f'      - run: {run}']
 
 
-def workflow(steps: list[str]) -> str:
+def workflow(steps: list[str], base: str = 'main') -> str:
     """The CI workflow around those steps: every push and PR, read-only token, a newer push cancels the older run."""
     return '\n'.join([
         'name: CI',
         'on:',
         '  push:',
+        f'    branches: [{base}]  # a PR branch runs once, as the PR',
         '  pull_request:',
         '',
         'permissions:',
@@ -164,7 +178,7 @@ def write_files(repo_dir: str, slug: str, author: str, base: str = 'main',
                          'target): add the one check first (engineering-standards skill), then run this again')
     written: list[str] = []
     problems: list[str] = []
-    for name, text in ((WORKFLOW_FILE, workflow(steps)), (RULES_FILE, json.dumps(rules_for(slug, author, base),
+    for name, text in ((WORKFLOW_FILE, workflow(steps, base)), (RULES_FILE, json.dumps(rules_for(slug, author, base),
                                                                                   indent=2) + '\n')):
         path = os.path.join(repo_dir, name)
         if os.path.exists(path) and not force:
