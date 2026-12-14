@@ -447,6 +447,21 @@ TikTok views and Roblox visits from rival-watch, Roblox buyers = payer rate x da
 A source that failed shows "not read", one that runs late (Apple, Roblox) says the last day it covers, never a 0.
 The bank is the one hand-fed source (CSV drops at /budget/import), so it says how old it is. `GET /api/outcomes`.
 
+### Loose ends on top of Team (task 2480)
+
+What his sessions left unfinished, read from GitHub and the task list, never from what a session said (`hub/loose.py`,
+`web/loose.js`, `GET /api/loose`). Four tiles: **Unmerged** (every open PR in `owner.github`'s repos, and how many
+can't land by themselves), **Red checks**, **Stalled** (tasks doing, untouched 48 h) and **Waiting on you** (open
+decisions). A tap opens the list: chips for All / Can't land / No task / Over a week, and the repos with no merge path.
+
+- One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
+  read keeps the last one, says "GitHub not read" and retries in a minute.
+- Merge path: `gate` when the repo's default branch has `.agent/automerge.json` and `.github/workflows`, else `none`.
+- A PR's task: `/#/task/N` or `Task #N` in its body, `task-N` in its branch, or a task note that links its URL.
+- **Done means merged**: `Tasks.update` asks `Loose.held(task)`; a task whose PR is still open stays doing with tag
+  `awaiting-merge` and a note. The next read closes it once GitHub shows the PR merged, or puts it back on his list
+  (todo) when it was closed unmerged. GitHub never read: nothing is held.
+
 ## Week: http://beacon/week
 
 One page for the week on every machine and project: what got done, what is still open and what waits on the owner.
