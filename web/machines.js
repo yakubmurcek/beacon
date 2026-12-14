@@ -1,7 +1,7 @@
 // Machines: every tailnet box, how it reaches the hub, its health and its background jobs.
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
-import { $, api, DAY, date, dateTime, dayName, emptyState, h, showError, snap } from './shared.js';
+import { $, api, DAY, date, dateTime, dayMonth, dayName, emptyState, h, showError, snap } from './shared.js';
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
 import { detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
@@ -287,22 +287,44 @@ function select(name) {
 /** Outage kinds in plain words (uptime-watch on the box that probes it). */
 const OUTAGE_KIND = { unreachable: 'not answering', reboot: 'rebooted', planned: 'planned', 'down now': 'still down' };
 
-/** "Uptime 94.3% of the last 7 days · 97.5% of 30 days" and its last outages, read live from the box that probes
- * this one (hub/uptime.py); null when nothing probes it. */
-function uptimeBlock(m) {
-  const u = m.uptime;
-  if (!u) return null;
-  if (u.error) return h('p', { class: 'facts uptime' }, h('b', {}, 'Uptime'), ' ', h('span', {}, 'outage log unreadable'));
-  const pct = (x) => `${x}%`;
-  const planned = u.uptime_unplanned['30d'] !== u.uptime['30d'];
-  const head = h('p', { class: `facts uptime${u.down_now ? ' down' : ''}` },
-    h('b', {}, u.down_now ? 'Down now' : 'Uptime'), ' ', pct(u.uptime['7d']), h('span', {}, ' of the last 7 days'), ' · ',
-    pct(u.uptime['30d']), h('span', {}, ' of 30 days'),
-    planned ? h('span', { class: 'muted' }, ' · ', h('span', {}, 'without planned shutdowns'), ` ${pct(u.uptime_unplanned['30d'])}`) : null);
-  const rows = (u.outages || []).map((o) => h('li', { class: o.kind === 'planned' ? 'planned' : '' },
-    dateTime(o.start), ' · ', o.end ? span(o.minutes * 60) : h('span', {}, 'still down'), ' · ',
-    h('span', {}, OUTAGE_KIND[o.kind] || o.kind), o.note ? ` · ${o.note}` : ''));
-  return [head, rows.length ? h('ul', { class: 'outages' }, rows) : null];
+/** One day's block: green = up all day, yellow = down under an hour, red = longer, blue = only planned, grey = not watched. */
+function dayState(d) {
+  if (!d.known) return 'none';
+  if (d.down >= 60) return 'bad';
+  if (d.down > 0) return 'warn';
+  return d.planned > 0 ? 'planned' : 'good';
+}
+
+function dayTitle(d) {
+  const day = dayMonth(d.day);
+  if (!d.known) return `${day}: not watched yet`;
+  const parts = [d.down ? `down ${span(d.down * 60)}` : 'up all day', d.planned ? `planned ${span(d.planned * 60)}` : ''];
+  return `${day}: ${parts.filter(Boolean).join(', ')}`;
+}
+
+/** Status-page rows: each always-on machine's uptime % and a block per day of the last 30, read live from the box
+ * that probes it (hub/uptime.py). The outages themselves fold under each row. */
+function uptimePanel(list) {
+  const rows = list.filter((m) => m.uptime && !m.uptime.error && (m.uptime.days || []).length);
+  if (!rows.length) return null;
+  return h('section', { class: 'panel uptime-panel' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Uptime'), h('span', { class: 'sum' }, 'last 30 days')),
+    rows.map((m) => {
+      const u = m.uptime;
+      return h('div', { class: 'up-row' },
+        h('div', { class: 'up-top' },
+          h('strong', { translate: 'no' }, m.machine), ' ', h('strong', { class: 'up-pct' }, `${u.uptime['30d']}%`),
+          u.down_now ? h('span', { class: 'up-now' }, 'Down now') : null,
+          h('span', { class: 'up-sub' }, `${u.uptime_unplanned['30d']}%`, h('span', {}, ' without planned shutdowns'))),
+        h('div', { class: 'up-bar', role: 'img', 'aria-label': `${m.machine}: ${u.uptime['30d']}%` },
+          u.days.map((d) => h('span', { class: `up-day st-${dayState(d)}`, title: dayTitle(d) }))),
+        h('div', { class: 'up-scale' }, h('span', {}, '30 days ago'), h('span', {}, 'today')),
+        (u.outages || []).length ? h('details', { class: 'up-list' }, h('summary', {}, h('span', {}, 'Outages'), ` · ${u.outages_30d}`),
+          h('ul', { class: 'outages' }, u.outages.map((o) => h('li', { class: o.kind === 'planned' ? 'planned' : '' },
+            dateTime(o.start), ' · ', o.end ? span(o.minutes * 60) : h('span', {}, 'still down'), ' · ',
+            h('span', {}, OUTAGE_KIND[o.kind] || o.kind), o.note ? ` · ${o.note}` : ''))))
+          : null);
+    }));
 }
 
 /** "Hub pages from here: Power, Budget": what this box serves the hub now, from its own report, never typed in. */
@@ -515,7 +537,6 @@ function card(m, tailnet) {
     st ? h('p', { class: 'facts' }, [st.cpu_pct != null ? `CPU ${st.cpu_pct}%` : null, st.load ? `load ${st.load[0]}` : null,
       st.cpus ? `${st.cpus} cores` : null, st.temp_c != null ? `${st.temp_c} °C` : null, st.uptime_s ? `up ${span(st.uptime_s)}` : null]
       .filter(Boolean).join(' · ')) : null,
-    uptimeBlock(m),
     connection(m, tailnet),
     versions(m),
     jobsBlock(m));
@@ -731,6 +752,7 @@ function overview(list) {
   const shown = full.filter((m) => matches(m.machine, m.role, ...(m.problems || []), ...(m.jobs || []).flatMap((j) => [j.name, j.desc, j.why])));
   return [
     mapPanel(list),
+    uptimePanel(list),
     h('div', { class: 'cards' }, shown.map((m) => card(m, list.some((x) => x.tailscale)))),
     devices.length ? h('section', { class: 'panel devices' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Phones and other devices')),
       h('ul', {}, devices.filter((m) => matches(m.machine, m.role)).map(deviceRow))) : null,

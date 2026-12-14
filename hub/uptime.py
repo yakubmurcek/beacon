@@ -52,6 +52,7 @@ def read(cmd: list[str]) -> Summary:
     out['probed_since'] = d.get('probed_since') or ''
     out['outages'] = [{k: o.get(k) for k in OUTAGE_KEYS} for o in reversed(rows)][:SHOWN]
     out['outages_30d'] = len(rows)
+    out['days'] = d.get('days') or []
     return out
 
 
