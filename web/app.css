@@ -486,7 +486,7 @@ input.cmdk-input::-webkit-search-cancel-button { display: none; }
 .bk-note { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .bk-row.tone-warn .bk-note { color: var(--warn); }
 .bk-row.tone-bad .bk-note { color: var(--bad); }
-/* The Mac copy, folder by folder: name, size · files, and its own check against atlas. */
+/* The Mac copy, folder by folder: name, size · files, and its own check against the backup box. */
 .bk-proof { margin-top: var(--sp-3); border-top: 1px solid var(--line); padding-top: var(--sp-2); }
 .bk-proof-head { font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-2) 0 var(--sp-1); }
 /* Lines pack into as many columns as the width holds: one per line only on a phone */

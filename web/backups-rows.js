@@ -6,7 +6,7 @@ import { h } from './shared.js';
 const PLACE_ICON = { cloud: '☁️', home: '🏠' };
 
 /**
- * One folder of the Mac copy: icon, name, size and file count, and its own check against atlas (all on atlas ✓, or what
+ * One folder of the Mac copy: icon, name, size and file count, and its own check against the backup box (all there ✓, or what
  * differs). Hidden folders come as one line that opens to each of them.
  * @typedef {{icon?: string, name?: string, size?: string, count?: string, check?: string, tone?: string,
  *   parts?: Folder[]}} Folder
@@ -26,7 +26,7 @@ function folderLine(f) {
 function folderProof(x) {
   if (!x.folders?.length) return null;
   return h('div', { class: 'bk-proof' },
-    h('div', { class: 'bk-proof-head' }, [x.proof || 'Every folder, Mac against atlas', x.checked].filter(Boolean).join(' · ')),
+    h('div', { class: 'bk-proof-head' }, [x.proof, x.checked].filter(Boolean).join(' · ')),
     h('ul', { class: 'bk-folders' }, x.folders.map(folderLine)),
     x.apps?.length ? h('div', { class: 'bk-proof-head' }, 'Inside app data') : null,
     x.apps?.length ? h('ul', { class: 'bk-folders' }, x.apps.map(folderLine)) : null);

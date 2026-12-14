@@ -130,8 +130,8 @@ FOLDER_ICONS = {'Pictures': '🖼️', 'Downloads': '📥', 'Movies': '🎬', 'D
 DOTS = "app settings and AI tools' data"
 
 
-def folder_check(f: dict[str, Any]) -> tuple[str, str]:
-    """One folder's proof, counted file by file right after the copy. Files new on the Mac and not on atlas are amber;
+def folder_check(f: dict[str, Any], box: str) -> tuple[str, str]:
+    """One folder's proof, counted file by file right after the copy. Files new on the Mac and not on the box are amber;
     files on both that differ are app or agent state written during the run, so they read as changing, not as a gap.
     Lines that sum loose files (names in brackets) carry no counts."""
     if f.get('files') is None:
@@ -139,16 +139,16 @@ def folder_check(f: dict[str, Any]) -> tuple[str, str]:
     n, there = int(f.get('files') or 0), int(f.get('atlas_files') or 0)
     new, changing = int(f.get('missing') or 0), int(f.get('changed') or 0)
     if n and not there:
-        return '✗ not on atlas', 'bad'
+        return f'✗ not on {box}', 'bad'
     if new:
-        return f'{new:,} new, not on atlas yet', 'warn'
+        return f'{new:,} new, not on {box} yet', 'warn'
     if changing:
-        return f'✓ on atlas · {changing:,} changing', 'live'
-    return '✓ on atlas', 'good'
+        return f'✓ on {box} · {changing:,} changing', 'live'
+    return f'✓ on {box}', 'good'
 
 
-def folder_line(f: dict[str, Any], name: str, icon: str) -> dict[str, Any]:
-    check, tone = folder_check(f)
+def folder_line(f: dict[str, Any], name: str, icon: str, box: str) -> dict[str, Any]:
+    check, tone = folder_check(f, box)
     n = f.get('files')
     count = f'{int(n):,} file{"s" * (int(n) != 1)}' if n is not None else ''
     return {'icon': icon, 'name': name, 'size': size(f.get('bytes')), 'count': count, 'check': check, 'tone': tone,
@@ -161,7 +161,7 @@ def biggest(x: dict[str, Any]) -> int:
     return -(int(b) if b is not None else 1 << 50)
 
 
-def folder_lines(folders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def folder_lines(folders: list[dict[str, Any]], box: str) -> list[dict[str, Any]]:
     """Every folder in the copy, biggest first, as a line with its own count and check; hidden folders as one summed
     line whose parts come along (drawn folded). Folders with no files are left out of both."""
     lines: list[dict[str, Any]] = []
@@ -174,12 +174,12 @@ def folder_lines(folders: list[dict[str, Any]]) -> list[dict[str, Any]]:
             dots.append(f)
             continue
         icon = '🔑' if name.startswith('(') else FOLDER_ICONS.get(name, '📁')
-        lines.append(folder_line(f, folder_word(name) if name.startswith('(') or name == 'Library' else name, icon))
+        lines.append(folder_line(f, folder_word(name) if name.startswith('(') or name == 'Library' else name, icon, box))
     if dots:
         keys = ('bytes', 'files', 'atlas_files', 'missing', 'changed')
         total = {k: sum(int(d.get(k) or 0) for d in dots) for k in keys}
-        line = folder_line(total, DOTS, '⚙️')
-        line['parts'] = [folder_line(d, f'{plain(str(d["name"]))} ({d["name"]})', '•') for d in dots]
+        line = folder_line(total, DOTS, '⚙️', box)
+        line['parts'] = [folder_line(d, f'{plain(str(d["name"]))} ({d["name"]})', '•', box) for d in dots]
         lines.append(line)
     return sorted(lines, key=biggest)
 
@@ -314,24 +314,25 @@ def mac_row(c: Ctx, report: dict[str, Any], raw: str | None) -> Row:
     names = folder_names(folders) or 'Desktop, Documents, Pictures, Projects and more'
     if report.get('scope'):
         names = f"{str(report['scope']).capitalize()}: {names}"
-    lines = folder_lines(folders)
-    apps = [folder_line(a, str(a.get('name') or plain(str(a.get('path') or ''))), APP_ICONS.get(str(a.get('name')), '📱'))
+    lines = folder_lines(folders, c.box_name)
+    apps = [folder_line(a, str(a.get('name') or plain(str(a.get('path') or ''))), APP_ICONS.get(str(a.get('name')), '📱'),
+                        c.box_name)
             for a in cast(list[dict[str, Any]], report.get('apps') or [])]
     checked = float(report.get('verified_at') or 0) or None
     if lines and checked:
         same = sum(x['tone'] in ('good', 'live') for x in lines)
-        names = f'{same} of {len(lines)} folders on atlas file for file'
+        names = f'{same} of {len(lines)} folders on {c.box_name} file for file'
         if not why and same < len(lines):
             why = 'the rest have new files made after the copy: the next copy takes them'
         lost = [x['name'] for x in lines if x['tone'] == 'bad']
         if lost:
-            tone, why = 'bad', 'not on atlas: ' + ', '.join(lost)
+            tone, why = 'bad', f'not on {c.box_name}: ' + ', '.join(lost)
     code = cast(dict[str, Any], report.get('code') or {})
     stale = code_words(code)
     if stale and tone != 'bad':
         tone, why = 'warn', f'{why}; {stale}' if why else stale
     return {'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [c.box], 'folders': lines, 'apps': apps,
-            'checked': checked,
+            'checked': checked, 'proof': f'Every folder, Mac against {c.box_name}',
             'bytes': sum(int(f.get('bytes') or 0) for f in folders) or c.size_of('mac'),
             'at': mac_at, 'tone': worst(tone, fresh(mac_at, c.now)), 'why': why,
             'how': 'the Mac copies them every night and says what it sent'}
