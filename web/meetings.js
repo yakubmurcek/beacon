@@ -11,6 +11,7 @@ let shown = '';
 let filter = 'todo';     // todo | worked | done | all
 let kind = 'all';        // all | people | solo
 let showShort = false;
+let showMemos = false;  // the Voice Memo calls from before Wispr: folded at the bottom (his pick, 2026-12-14)
 const busy = new Set();  // suggestions being filed, so a double tap files one task
 
 const SOURCE = { wispr: ['🎙️', 'Wispr'], memo: ['📱', 'Voice memo'], note: ['📝', 'Note'] };
@@ -152,8 +153,10 @@ function card(m) {
 
 // ------------------------------------------------------------------ page
 
+const isMemo = (m) => m.source === 'memo';
+
 function hero(list) {
-  const real = list.filter((m) => !m.short);
+  const real = list.filter((m) => !m.short && !isMemo(m));
   const todo = real.filter((m) => bucket(m) === 'todo').length;
   const talked = real.filter((m) => m.sessions.length).length;
   const withTasks = real.filter((m) => m.tasks.length).length;
@@ -169,7 +172,7 @@ function hero(list) {
 }
 
 function chips(list) {
-  const real = list.filter((m) => !m.short);
+  const real = list.filter((m) => !m.short && !isMemo(m));
   const count = (f) => real.filter((m) => f === 'all' || bucket(m) === f).length;
   const stateRow = h('div', { class: 'filters mt-filters', role: 'group', 'aria-label': 'State' },
     STATES.map(([k, icon, label]) => h('button', { type: 'button', class: `chip${filter === k ? ' on' : ''}`, 'aria-pressed': String(filter === k),
@@ -193,16 +196,21 @@ function page(x) {
   if (!x.folder) {
     return [emptyState('🎙️', 'No recordings on this box yet.', 'They show once the hub can read the calls repo (settings: paths.calls_repo).')];
   }
-  const pick = list.filter((m) => !m.short && (filter === 'all' || bucket(m) === filter)
+  const pick = list.filter((m) => !m.short && !isMemo(m) && (filter === 'all' || bucket(m) === filter)
     && (kind === 'all' || (kind === 'solo') === !m.people.length));
-  const short = list.filter((m) => m.short);
+  const short = list.filter((m) => m.short && !isMemo(m));
+  const memos = list.filter(isMemo);
+  const memoFold = memos.length ? h('section', { class: 'mt-short' },
+    h('button', { type: 'button', class: 'linkish', onclick: () => { showMemos = !showMemos; render(); } },
+      showMemos ? 'Hide the older Voice Memo calls' : `📱 ${plural(memos.length, 'older Voice Memo call', 'older Voice Memo calls')}`),
+    showMemos ? h('div', { class: 'mt-list' }, memos.map(card)) : null) : null;
   const cards = pick.length ? h('div', { class: 'mt-list' }, pick.map(card))
     : emptyState('🎉', filter === 'todo' ? 'Nothing left to deal with.' : 'No recording here.', 'Pick another filter above.');
   const fold = short.length ? h('section', { class: 'mt-short' },
     h('button', { type: 'button', class: 'linkish', onclick: () => { showShort = !showShort; render(); } },
       showShort ? 'Hide the short fragments' : `${plural(short.length, 'short fragment', 'short fragments')} under 2 minutes`),
     showShort ? h('div', { class: 'mt-list' }, short.map(card)) : null) : null;
-  return [hero(list), chips(list), fresh(), cards, fold,
+  return [hero(list), chips(list), fresh(), cards, fold, memoFold,
     x.corpus ? null : h('p', { class: 'mt-fresh' }, '⚠️ Session transcripts are not on this box, so "talked through" cannot be seen.')];
 }
 
