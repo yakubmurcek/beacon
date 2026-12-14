@@ -72,6 +72,10 @@
   "rank": {
    "label": "AI Rank",
    "href": "/rank"
+  },
+  "map": {
+   "label": "Beacon map",
+   "href": "/map"
   }
  },
  "parts": [
@@ -1414,6 +1418,13 @@
    "selector": "#tariff"
   },
   {
+   "id": "labs.experiments",
+   "page": "labs",
+   "label": "Experiments row",
+   "kind": "nav",
+   "selector": ".lab-exps"
+  },
+  {
    "id": "labs.intro",
    "page": "labs",
    "label": "Ask Beacon intro",
@@ -1590,6 +1601,55 @@
    "label": "Link to how you use Beacon",
    "kind": "control",
    "selector": "a.usemap-badge"
+  },
+  {
+   "id": "map.sky",
+   "page": "map",
+   "label": "The sky of everything Beacon does",
+   "kind": "card",
+   "selector": ".map-page .map-sky"
+  },
+  {
+   "id": "map.star",
+   "page": "map",
+   "label": "A star (one thing Beacon does)",
+   "kind": "control",
+   "selector": ".map-page .map-star"
+  },
+  {
+   "id": "map.flow",
+   "page": "map",
+   "label": "A feature's flow diagram",
+   "kind": "card",
+   "selector": ".map-page .map-space"
+  },
+  {
+   "id": "map.knobs",
+   "page": "map",
+   "label": "Knobs as they really run",
+   "kind": "card",
+   "selector": ".map-page .map-knobs"
+  },
+  {
+   "id": "map.watched",
+   "page": "map",
+   "label": "Watched by",
+   "kind": "list",
+   "selector": ".map-page .map-watch"
+  },
+  {
+   "id": "map.underneath",
+   "page": "map",
+   "label": "Code and jobs underneath",
+   "kind": "card",
+   "selector": ".map-page .map-under"
+  },
+  {
+   "id": "map.back",
+   "page": "map",
+   "label": "Back to all of Beacon",
+   "kind": "control",
+   "selector": ".map-page .map-back"
   }
  ]
 }

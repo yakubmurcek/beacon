@@ -186,7 +186,8 @@ The sections below describe each page and API in detail.
 
 ## Labs (http://beacon/labs)
 
-Ask in words (typed, or by voice on the hub's HTTPS name (settings `hub.https`), where the browser allows the mic) and the
+Labs is where every experiment lives (the owner, 2026-12-14); the tiles on top open each one (the Beacon map is
+another). Its first one, Ask Beacon: ask in words (typed, or by voice on the hub's HTTPS name (settings `hub.https`), where the browser allows the mic) and the
 answer streams in as cards. `hub/labs.py` hands Sonnet (`claude -p`, his subscription, 200 answers a day, 2 at once) a
 compact digest of every data source and a small card catalog; the model answers in JSONL, one card per line, and the
 page draws each card with `textContent` (`web/labs.js`). Cards bind to named sources (`spend_days`, `machines`,
@@ -247,6 +248,24 @@ and in each bundle's task; the hub only holds the switches, the queue and the an
   yes / done / ano / hotovo takes the card's own pick, and is refused on a card with options and no pick) or files an
   answered card on the waiting session, so answer-dispatcher carries it in like a tap on the page. Stored with
   `answered_via` `desk`, which is never his approval at the gate: the box writes with the agents' token.
+
+## Beacon map: http://beacon/map (a Labs experiment, task 2497)
+
+Labs holds every experiment, not only the ask-in-words chat: a row of tiles on top of `/labs` opens each one.
+The Beacon map is everything Beacon does, drawn live, so a feature built in one session is never forgotten: each star
+is one outcome for the owner, grouped by area, coloured by its live state (its jobs run / one fails or work is stuck / a
+job is gone / no live check yet). Tapping a star zooms into it: what it does, its flow (the task agent's is drawn: the
+router, the queue, the workers, open PRs and the tasks stuck in doing, with moving dots where work flows), its knobs as
+they really run, what watches it, the files and jobs underneath and the pages it shows on.
+
+- One source: `web/features.json` (layer 1, one entry per outcome) only points at the other layers: page parts in
+  `web/ux-map.json` (and so his last use, hub/ux.py), files in this repo, and job names as the machines report them.
+- `hub/featuremap.py` joins them live (`GET /api/map`, his login or the token; Labs source `beacon_map`). The task
+  agent's knobs are read from `client/task-agent` and from the worker units in the owner's setup repo (next to the
+  workflow registry), so a unit that lifts the code's daily cap shows as "No cap", not as the code's 15.
+- `tests/test_featuremap.py` fails when a part, file or flow node a feature names does not exist, and when a file in
+  `hub/` or `client/` belongs to no feature: a new module lands on the map in the same commit.
+- Read-only: changing a knob spends his weekly limit, so it comes as a decision card.
 
 ## Beacon inside Claude and ChatGPT (MCP Apps)
 

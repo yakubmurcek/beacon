@@ -37,6 +37,7 @@ from buildlog import BuildLog
 from cardrules import CardRules
 from desk import Desk
 from endings import Endings
+from featuremap import FeatureMap
 from feedback import Feedback
 from find import find
 from knowledge import Knowledge
@@ -95,6 +96,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
               '/usage-map': 'usage-map.html',  # how he uses Beacon itself (hub/ux.py, task 2496)
+              '/map': 'map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/week': 'week.html'}  # done, open and waiting on him, from the sessions themselves
 
@@ -197,6 +199,7 @@ class Handler(BaseHTTPRequestHandler):
     backups: Backups  # Handler.labs.backups, set in main()
     week: Week  # set in main(), like logins
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
+    featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
     loose: Loose  # set in main(), like logins
     knowledge = None
     rules = None
@@ -919,6 +922,12 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def get_map(self, path, q):
+        """The Beacon map (a Labs experiment): it carries his own use of Beacon, so his login or the agents' token."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.featuremap.view())
+
     def get_ux(self, path, q):
         """The Usage map page: his own use of Beacon, counted (his login or the agents' token)."""
         if not self.task_writer():
@@ -1247,6 +1256,7 @@ GET_ROUTES = {
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
     '/api/ux': ('ux', Handler.get_ux),  # how he uses Beacon (hub/ux.py)
+    '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
@@ -1474,6 +1484,7 @@ def main():
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
+    Handler.featuremap = FeatureMap(Handler.store, Handler.machines, Handler.loose, Handler.ux)  # the Beacon map (task 2497)
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,
@@ -1493,6 +1504,7 @@ def main():
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
     Handler.labs.ux = Handler.ux  # its beacon_use source
+    Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
     Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
     # every page's next moves (task 1960): each page's own service is its data source

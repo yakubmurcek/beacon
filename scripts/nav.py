@@ -65,13 +65,13 @@ NAV = [
 ]
 
 # pages reached from another page, not from the nav: page id -> the page whose tab and row they show
-HIDDEN = {'rank': 'team', 'usage-map': 'usage'}  # usage-map: the System row is full at 1280 px (2026-12-14)
+HIDDEN = {'rank': 'team', 'usage-map': 'usage', 'map': 'labs'}  # usage-map: the System row is full at 1280 px (2026-12-14)
 
 # hub pages: file -> page id
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
-         'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map'}
+         'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map', 'map.html': 'map'}
 
 
 def header_nav(page):
@@ -117,7 +117,7 @@ def write_pages(check):
 
 
 # The page list ⌘K offers (web/cmdk.js imports it): every nav page and every hidden one, with its tab's icon.
-HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'usage-map': ('Usage map', '/usage-map')}
+HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'usage-map': ('Usage map', '/usage-map'), 'map': ('Beacon map', '/map')}
 PAGES_JS = WEB / 'nav-pages.js'
 
 
