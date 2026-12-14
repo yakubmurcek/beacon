@@ -3,11 +3,11 @@
 Let agents run your job hunt. You only read, decide and hit send.
 
 - 🌙 **Every night** a scout reads the job boards (StartupJobs, jobs.cz, LinkedIn, Webtrh and company career pages)
-  and has Claude rate every new opening 1 to 5 against your profile. The 4s and 5s go to your phone.
+  and has Claude rate every new opening 1 to 5 against your profile. Anything rated 4 or 5 goes to your phone.
 - ☀️ **Every morning** a checker opens every ad you track and marks the ones that closed.
 - 🗂️ **One card per company** in Beacon: the role, how well it fits, how much AI the ad wants, whether the ad is still
   up, the drafted mail and the next step as a button.
-- ✋ **Agents never send anything.** They draft, you send.
+- ✋ **Agents never send anything.** The card shows the drafted mail with a send link and a Copy text button. You send it.
 
 <p align="center">
   <img src="../docs/shots/2026-12-14-job-search-example.jpg" width="820" alt="The job search in Beacon: one card per company, filters on top">
@@ -24,8 +24,15 @@ Open http://127.0.0.1:4829/outreach. The companies and people there are made up.
 
 ## Run your own search
 
-You need Python 3.11+ and [Claude Code](https://claude.com/claude-code), signed in. The scout rates openings with
-`claude -p`, so the ratings count against your Claude plan.
+You need Python 3.11+ and [Claude Code](https://claude.com/claude-code), signed in. You also run Beacon itself, because
+that's where the cards live. The scout and the checker run without it.
+
+- 💳 **Cost:** ratings run through Claude Code (`claude -p`, Sonnet) on your own plan, no API key. At most 3 runs of 30
+  openings a night.
+- 🌍 **Where:** the built-in boards are Czech (StartupJobs, jobs.cz, Webtrh), plus LinkedIn and any company that hires
+  through Ashby, Greenhouse, Lever or BambooHR. You set the search words, the places and the boards in your profile.
+- 🔗 **LinkedIn:** the scout reads LinkedIn's public job pages, one request every few minutes. Read their terms first,
+  and turn it off with `JOB_SCOUT_LINKEDIN=0` if you'd rather not.
 
 1. **Copy the example somewhere private.** Your CV and applications go in there, never in this repo. A private git
    repo works best: the jobs commit their own files, so every machine sees the same state.
@@ -58,6 +65,9 @@ You need Python 3.11+ and [Claude Code](https://claude.com/claude-code), signed 
    `CLAUDE.md` makes every agent draft into `drafts/`, log it in `applications.md` and never send.
 
 ## How it works
+
+<details>
+<summary>The files, the data folder and the scout's night, for tinkerers</summary>
 
 ### The pieces
 
@@ -122,3 +132,7 @@ night's LinkedIn allowance. Beacon's Jobs tab shows the scout's nightly caps, re
 `JOB_SEARCH_DATA=examples/job-search OUTREACH_BRAIN=/nonexistent TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py`, then open
 `http://127.0.0.1:4829/outreach#leads?p=job-search`. Every card field is listed in the reference,
 [docs/reference.md "Outreach and the job search"](../docs/reference.md#outreach-and-the-job-search-httpbeaconoutreach). The tests are in `tests/test_jobsearch.py`, on the example.
+
+`OUTREACH_BRAIN=/nonexistent` keeps Beacon's other lead lists off the page, so you see only the job search.
+
+</details>

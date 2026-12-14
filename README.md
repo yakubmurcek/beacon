@@ -26,6 +26,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.jpg">
     <img alt="Beacon's home page: this week's results (reach, new users, paying, money in) and every project's team at work" src="docs/readme/hero-light.jpg">
   </picture>
+  <br><sub>Demo data. Light and night themes.</sub>
 </p>
 
 ## Why
@@ -111,8 +112,9 @@ Then open http://127.0.0.1:4829/outreach. To run your own search, follow [jobsea
 
 - **No dependencies.** It's the Python standard library and SQLite, with plain JS pages and no build step.
 - **Agents are users.** They file tasks and ask questions through the same API you use (`client/tasks`).
-- **Private by default.** Bind it to your own network, for example Tailscale. Nothing personal lives in the code:
-  names, machines and paths come from your config.
+- **Your data stays home.** The collector reads your agents' local session logs and sends usage (project, model,
+  tokens, time), session names and machine health only to your own Beacon, with a token. Keep Beacon on your own network, for example Tailscale.
+- **Nothing personal in the code.** Names, machines and paths come from your config.
 
 ## Status
 
