@@ -1,6 +1,7 @@
 // Machines: every tailnet box, how it reaches the hub, its health and its background jobs.
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
+import { backupList } from './backups-rows.js';
 import { $, api, DAY, date, dateTime, dayMonth, dayName, emptyState, h, showError, snap } from './shared.js';
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
@@ -20,7 +21,8 @@ const PAGE_LABEL = { power: 'Power', budget: 'Budget', lighthouse: 'Lighthouse',
 const KEY_WARN_SEC = 30 * DAY;
 
 let data = snap.get('machines');
-let names = snap.get('names');  // GET /api/names: every tailnet name, from scripts/tailnet_check.py
+let names = snap.get('names');
+let backups = snap.get('backups');  // GET /api/backups: the verdict and one row per kind of data (hub/backups.py)  // GET /api/names: every tailnet name, from scripts/tailnet_check.py
 let query = '';
 
 // ------------------------------------------------------------------ formatting
@@ -859,10 +861,32 @@ function namesView() {
   ];
 }
 
+// ------------------------------------------------------------------ backups
+
+const VERDICT_ICON = { good: '✅', warn: '⚠️', bad: '⛔' };
+
+/** Is everything backed up: the verdict big, then one row per kind of data with where its copies live. */
+function backupsView() {
+  if (!backups) return emptyState('🛡️', 'Reading the backup jobs…');
+  const v = backups.verdict || {};
+  return [
+    h('section', { class: `panel bk-verdict tone-${v.tone || 'none'}` },
+      h('span', { class: 'bk-verdict-i' }, VERDICT_ICON[v.tone] || '•'),
+      h('div', {}, h('div', { class: 'bk-verdict-v' }, v.value || ''), h('div', { class: 'bk-verdict-n' }, v.next || ''))),
+    h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'What is backed up, and where')),
+      backupList(backups.items)),
+  ];
+}
+
+function backupsToCheck() {
+  return backups ? (backups.items || []).filter((x) => x.tone === 'warn' || x.tone === 'bad').length : 0;
+}
+
 function route() {
   const hash = location.hash.replace(/^#\/?/, '');
   if (hash.startsWith('login/')) return { view: 'map', machine: null, login: decodeURIComponent(hash.slice(6)) };
   if (hash.startsWith('desk')) return { view: 'desk' };
+  if (hash.startsWith('backups')) return { view: 'backups' };
   if (hash.startsWith('flow/')) return { view: 'flows', flow: decodeURIComponent(hash.slice(5)) };
   if (hash.startsWith('flows')) return { view: 'flows' };
   return hash.startsWith('jobs') ? { view: 'jobs' } : hash.startsWith('names') ? { view: 'names' } : { view: 'map', machine: hash.startsWith('m/') ? decodeURIComponent(hash.slice(2)) : null };
@@ -879,7 +903,7 @@ function clearSearch() {
 
 /** The tab's content for a route. */
 function viewFor(r, list) {
-  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView,
+  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView, backups: backupsView,
     flows: () => (r.flow ? flowView(data.flows, r.flow, now()) : flowsList(data.flows)) };
   return (views[r.view] || (() => overview(list)))();
 }
@@ -896,6 +920,8 @@ function render(scroll) {
   $('bad-count').textContent = bad ? String(bad) : '';
   const flagged = names && names.flags ? names.flags.filter((f) => !f.decided).length : 0;
   $('names-count').textContent = flagged ? String(flagged) : '';
+  const toCheck = backupsToCheck();
+  $('backups-count').textContent = toCheck ? String(toCheck) : '';
   const parts = [viewFor(r, list)].flat().filter(Boolean);
   const view = $('view');
   if (r.view === 'map' && view.firstChild === parts[0]) {  // the live map stays put: only what follows it is redrawn
@@ -914,12 +940,14 @@ function jumpTo(r) {  // a link into the page: one machine's card, or one box's 
 let scrolled = false;
 async function load() {
   try {
-    const [d, n, l] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
-      route().view === 'desk' ? loadDesk() : null]);
+    const [d, n, l, b] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
+      api('/api/backups').catch(() => backups), route().view === 'desk' ? loadDesk() : null]);
     d.fetchedAt = Date.now() / 1000;
     names = n;
     logins = l;
+    backups = b;
     snap.set('logins', l);
+    snap.set('backups', b);
     snap.set('names', n);
     data = d;
     snap.set('machines', d);

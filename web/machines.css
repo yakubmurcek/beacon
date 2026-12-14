@@ -372,3 +372,12 @@ details.wf-node > .wf-top { cursor: pointer; }
 .limit-now { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .limit-now .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--st); }
 .limit-rule { margin-top: 2px; font-size: 14px; color: var(--muted); }
+
+/* the Backups tab: the verdict at a glance */
+.bk-verdict { display: flex; align-items: center; gap: var(--sp-4); }
+.bk-verdict-i { font-size: var(--fs-3xl); line-height: 1; }
+.bk-verdict-v { font: 800 var(--fs-3xl)/1.1 var(--display); letter-spacing: -0.02em; }
+.bk-verdict-n { margin-top: var(--sp-1); color: var(--muted); }
+.bk-verdict.tone-good .bk-verdict-v { color: var(--good); }
+.bk-verdict.tone-warn .bk-verdict-v { color: var(--warn); }
+.bk-verdict.tone-bad .bk-verdict-v { color: var(--bad); }

@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import apps
 import voicedesk
 from aijobs import AIJobs
+from backups import Backups
 from beacon_mcp import BeaconMCP
 from buildlog import BuildLog
 from cardrules import CardRules
@@ -190,6 +191,7 @@ class Handler(BaseHTTPRequestHandler):
     logins: Logins  # set in main(); a test server without it answers its routes 404
     moves: Moves  # set in main(), like logins
     labs: Labs  # set in main(), like logins
+    backups: Backups  # Handler.labs.backups, set in main()
     week: Week  # set in main(), like logins
     knowledge = None
     rules = None
@@ -1211,6 +1213,7 @@ GET_ROUTES = {
     # 0.2 s to build: served from the last build, rebuilt behind it
     '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
     '/api/machines': ('machines', _view('machines', 'api')),
+    '/api/backups': ('backups', _view('backups', 'view')),  # is everything backed up (the Backups tab on Machines)
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
@@ -1449,6 +1452,7 @@ def main():
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
+    Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}

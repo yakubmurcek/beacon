@@ -1,6 +1,7 @@
 // Labs: ask Beacon in words or by voice; the answer streams in as cards (hub/labs.py writes the catalog).
 // Everything the model wrote goes in through textContent, never as markup.
 import { mountMoves } from './moves.js';
+import { backupRow } from './backups-rows.js';
 import { num } from './shared.js';
 
 mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
@@ -107,12 +108,12 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       if (!items.length) { card.appendChild(el('p', 'lc-empty', 'Nothing here right now.')); return card; }
       const ul = el('ul', 'lc-rows');
       for (const x of items.slice(0, lim)) {
+        if (x.places) { ul.appendChild(backupRow(x)); continue; }  // a backup row (hub/backups.py)
         const li = el('li', 'tone-' + (x.tone || 'none'));
-        li.appendChild(x.icon ? el('span', 'lc-icon', x.icon) : el('span', 'lc-dot'));  // an icon ringed in the row's tone, else a dot
+        li.appendChild(el('span', 'lc-dot'));
         const t = el('div', 'lc-row-t');
         t.appendChild(el('div', 'lc-row-title', x.title || x.label || ''));
         if (x.sub) t.appendChild(el('div', 'lc-row-sub', x.sub));
-        rowExtras(t, x);
         li.appendChild(t);
         if (x.value != null) li.appendChild(el('span', 'lc-row-v', fmt(x.value, c.unit)));
         ul.appendChild(li);
@@ -167,31 +168,6 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       return card;
     },
   };
-
-  // a row's chips (where, size, age) and its note (why it is amber or red, else how we know)
-  const PLACE_ICON = { cloud: '☁️', home: '🏠' };
-  function rowExtras(t, x) {
-    if (x.places) t.appendChild(placesRow(x));
-    if (x.chips?.length) {
-      const chips = el('div', 'lc-row-chips');
-      for (const ch of x.chips) chips.appendChild(el('span', 'lc-tag', ch));
-      t.appendChild(chips);
-    }
-    if (x.note) t.appendChild(el('div', 'lc-row-note', x.note));
-  }
-
-  // where the copies live: the count in words first ("only at home"), then one icon per place, cloud or home
-  function placesRow(x) {
-    const row = el('div', 'lc-places');
-    row.appendChild(el('span', 'lc-copies', x.copies || ''));
-    for (const p of x.places) {
-      const tag = el('span', `lc-place kind-${p.kind}`);
-      tag.appendChild(el('span', 'lc-place-i', PLACE_ICON[p.kind] || '•'));
-      tag.appendChild(el('span', '', p.label));
-      row.appendChild(tag);
-    }
-    return row;
-  }
 
   function columns(card, pts, unit) {
     if (!pts || !pts.length) { card.appendChild(el('p', 'lc-empty', 'No numbers yet.')); return card; }

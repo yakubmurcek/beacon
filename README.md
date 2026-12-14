@@ -1037,7 +1037,7 @@ seen through tailscaled's sockets). `scripts/tailnet_check.py` runs on the home 
 cleanup questions on /decisions (deduped by `source`). It never removes anything; each question carries the steps.
 
 
-## Backups: is everything backed up (Labs `backups`, saved view "Backups")
+## Backups: is everything backed up (http://beacon/machines#/backups, `/api/backups`; Labs `backups`)
 
 One row per kind of data (Mac folders, code, machine setup, keys, photos, Mac work not on GitHub, and each big thing
 on the Mac no backup covers), each with where its copies live, size, the age of its last good copy and a green / amber

@@ -148,6 +148,12 @@ class BackupsTest(unittest.TestCase):
         self.assertEqual([(x['title'], x['tone']) for x in items], [('Backups not readable', 'bad')])
         self.assertEqual(verdict['tone'], 'bad')
 
+    def test_view_is_the_verdict_and_the_rows(self):
+        with mock.patch.dict('backups.CONFIG', {'backups': self.cfg()}):
+            v = backups.Backups().view()
+        self.assertEqual(v['verdict']['value'], '1 to check')
+        self.assertEqual(len(v['items']), 5)
+
     def test_no_settings_no_card(self):
         with mock.patch.dict('backups.CONFIG', {'backups': {}}):
             self.assertEqual(backups.Backups().summary()['value'], 'Not readable')

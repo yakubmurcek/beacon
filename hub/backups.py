@@ -353,3 +353,7 @@ class Backups:
         if rs is None:
             return {'kind': 'metric', 'value': 'Not readable', 'tone': 'bad', 'next': err}
         return {'kind': 'metric', **verdict(rs)}
+
+    def view(self) -> dict[str, Any]:
+        """GET /api/backups: the verdict and the rows, for the Backups tab on Machines."""
+        return {'verdict': self.summary(), 'items': self.items()['items']}
