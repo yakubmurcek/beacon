@@ -303,7 +303,7 @@ class Tasks:
                             [*cols.values(), tid])
         if held:  # never ⏳: that note would be a question for him (questions.task_note)
             wait = '🔒 Waiting for merge: ' + ', '.join(held) + '. The task closes by itself once it merges on GitHub.'
-            notes = self.get(tid)['comments']
+            notes = (self.get(tid) or {}).get('comments') or []
             if not notes or notes[-1]['text'] != wait:  # a retried done adds no second note
                 self.comment(tid, wait, author='beacon')
         if self.on_close and cols.get('status') in CLOSED:  # after the commit, like on_note
