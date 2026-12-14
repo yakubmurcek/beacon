@@ -276,26 +276,263 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.assertFalse(os.path.exists(self.seen + '.route'))  # no model call
 
-    def test_parallel_workers_split_the_queue_and_a_serial_product_stays_on_one(self):
-        made = [self.tasks.create({'title': f'task {i}', 'tags': ['claude'], 'project': 'site'}) for i in range(4)]
-        game = self.tasks.create({'title': 'game bug', 'tags': ['claude'], 'project': 'game'})
+    def hold_claim(self, name):
+        """Another run (its own process) holding a claim: a lock on its own open file."""
+        import fcntl
+        os.makedirs(os.path.join(self.agent.CONTROL, 'claims'), exist_ok=True)
+        fd = os.open(os.path.join(self.agent.CONTROL, 'claims', f'{name}.lock'), os.O_WRONLY | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held = [fd]
+        self.addCleanup(lambda: held and os.close(held.pop()))
+        return lambda: held and os.close(held.pop())
+
+    def test_a_task_another_run_holds_is_skipped_and_a_serial_product_runs_once(self):
+        site = [self.tasks.create({'title': f'site {i}', 'tags': ['claude'], 'project': 'site'}) for i in range(2)]
+        game = [self.tasks.create({'title': f'game {i}', 'tags': ['claude'], 'project': 'game'}) for i in range(2)]
         self.agent.SERIAL = {'game'}
-        shares = []
-        for i in range(2):
-            self.agent.SHARD = (i, 2)
-            shares.append({t['id'] for t in self.agent.queue()})
-        self.assertFalse(shares[0] & shares[1])
-        self.assertEqual(shares[0] | shares[1], {t['id'] for t in [*made, game]})
-        self.assertIn(game['id'], shares[0])
+        self.hold_claim(f"task-{site[0]['id']}")
+        self.assertEqual({t['id'] for t in self.agent.queue()}, {site[1]['id'], *(t['id'] for t in game)})
+        let_go = self.hold_claim('project-game')  # a run is on the one game machine: no other game task goes
+        self.assertEqual([t['id'] for t in self.agent.queue()], [site[1]['id']])
+        let_go()
+        self.assertTrue(self.agent.claim(game[0]))
+        self.assertTrue(self.agent.claim(game[0]))  # its own claim, again: still its
+        self.assertFalse(self.agent.claim(site[0]))  # all or nothing: nothing of it is kept
+        self.assertNotIn(f"task-{site[0]['id']}", self.agent._CLAIMS)
+
+    def test_a_launched_run_does_no_chores_and_one_pause_holds_every_run(self):
         synced = []
         self.agent.sync_prs = lambda *a, **k: synced.append(1)
-        self.agent.SHARD = (1, 2)
-        self.agent.chores()  # worker 1 never does the chores
+        self.agent.SLOT = True
+        self.agent.chores()
         self.assertEqual(synced, [])
-        self.agent.CONTROL = os.path.join(self.dir.name, 'first')  # one pause holds every worker
+        self.agent.CONTROL = os.path.join(self.dir.name, 'first')
         self.agent.pause('pause')
         self.assertTrue(self.agent.paused())
         self.assertFalse(os.path.exists(os.path.join(self.agent.STATE, 'paused')))
+
+    def test_the_launcher_starts_a_run_per_ready_task_while_memory_lasts(self):
+        made = [self.tasks.create({'title': f'task {i}', 'tags': ['claude'], 'project': 'site'}) for i in range(4)]
+        game = [self.tasks.create({'title': f'game {i}', 'tags': ['claude'], 'project': 'game'}) for i in range(2)]
+        self.agent.SERIAL = {'game'}
+        started = []
+        self.agent.launch_run = lambda t: started.append(t['id'])
+        self.agent.live_runs = lambda: {}
+        self.agent.admit = lambda todo, runs: todo[:3]
+        self.assertEqual(self.agent.main(['launch']), 0)
+        self.assertEqual(len(started), 3)  # memory for three: the rest wait for the next tick
+        self.agent.admit = lambda todo, runs: todo
+        started.clear()
+        self.agent.main(['launch'])
+        self.assertEqual(sorted(started), sorted([*(t['id'] for t in made), game[0]['id']]))  # one game task a tick
+        started.clear()
+        self.agent.live_runs = lambda: {f"task-agent-run-{made[0]['id']}": (900, 'site')}
+        self.agent.main(['launch'])
+        self.assertNotIn(made[0]['id'], started)  # its run still goes
+        started.clear()
+        self.agent.live_runs = lambda: None
+        self.agent.main(['launch'])
+        self.assertEqual(started, [])  # systemd unreadable: nothing starts blind
+        self.agent.live_runs = lambda: {}
+        self.agent.stop_agent('test')
+        self.agent.main(['launch'])
+        self.assertEqual(started, [])  # the kill switch holds the launcher
+
+    def box(self, avail_mb, psi10=0.0, arc_mb=0):
+        meminfo, psi = os.path.join(self.dir.name, 'meminfo'), os.path.join(self.dir.name, 'psi')
+        arc = os.path.join(self.dir.name, 'arcstats')
+        self.agent.MEMINFO, self.agent.PSI_MEM, self.agent.ARCSTATS = meminfo, psi, arc
+        self.agent.RUN_MB, self.agent.RESERVE_MB = 2048, 1536
+        with open(meminfo, 'w') as f:
+            f.write(f'MemTotal: 11000000 kB\nMemAvailable: {avail_mb * 1024} kB\n')
+        with open(psi, 'w') as f:
+            f.write(f'some avg10={psi10} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n')
+        with open(arc, 'w') as f:
+            f.write(f'13 1 0x01 147 39984 1 1\nname type data\nc_min 4 {256 * 2**20}\nsize 4 {(256 + arc_mb) * 2**20}\n')
+
+    def peaks(self, project, *mbs):
+        with open(os.path.join(self.agent.STATE, 'peaks.jsonl'), 'a') as f:
+            for mb in mbs:
+                f.write(json.dumps({'at': 1, 'project': project, 'mb': mb}) + '\n')
+
+    def test_a_product_sets_aside_what_its_runs_really_used(self):
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        self.assertEqual(self.agent.need_mb('site'), 2048)  # no history yet: the safe share
+        self.peaks('site', 300, 400, 420, 450, 500, 520, 540, 560, 600, 4000)
+        self.assertEqual(self.agent.need_mb('site'), 5000)  # its p90 is the 5 GB build, plus a quarter
+        self.peaks('web', 200, 220, 240, 260, 280)
+        self.assertEqual(self.agent.need_mb('web'), 512)  # never below the floor
+
+    def test_a_launched_run_records_its_peak_for_its_product(self):
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        root = os.path.join(self.dir.name, 'cg')
+        os.makedirs(os.path.join(root, 'system.slice', 'task-agent-run-7.service'))
+        with open(os.path.join(root, 'system.slice', 'task-agent-run-7.service', 'memory.peak'), 'w') as f:
+            f.write(str(700 * 2**20))
+        me = os.path.join(self.dir.name, 'self-cgroup')
+        with open(me, 'w') as f:
+            f.write('0::/system.slice/task-agent-run-7.service\n')
+        self.agent.CGROUP_SELF, self.agent.CGROUP_ROOT = me, root
+        for _ in range(5):
+            self.agent.record_peak('web')
+        self.assertEqual(self.agent.need_mb('web'), 875)
+
+    def test_live_runs_reads_each_units_memory_and_product(self):
+        stub = os.environ['TASK_AGENT_SYSTEMCTL']
+        with open(stub, 'w') as f:
+            f.write('#!/bin/sh\ncase "$1" in\n'
+                    'list-units) printf "task-agent-run-5.service loaded active running x\\nother.service a b c\\n";;\n'
+                    'show) printf "MemoryCurrent=%s\\nDescription=task agent run #5 (web)\\n" 314572800;;\nesac\n')
+        self.assertEqual(self.agent.live_runs(), {'task-agent-run-5': (300, 'web')})
+
+    def test_admit_fits_runs_by_their_products_share_of_free_memory(self):
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        self.peaks('web', *[600] * 10)  # 750 MB a run
+        tasks = [{'id': i, 'project': 'web'} for i in range(10)]
+        self.box(4536)  # 3000 MB over the reserve
+        self.assertEqual(len(self.agent.admit(tasks, {})), 4)  # four small runs, where the flat 2 GB allowed one
+        self.assertEqual(len(self.agent.admit(tasks, {'u': (150, 'web')})), 3)  # a live one may still grow 600 MB
+        got = self.agent.admit([{'id': 99, 'project': 'big'}, *tasks], {})  # no history: 2 GB, then 952 MB left
+        self.assertEqual([t['id'] for t in got], [99, 0])
+        got = self.agent.admit([*tasks[:3], {'id': 99, 'project': 'big'}, *tasks[3:]], {})
+        self.assertEqual([t['id'] for t in got], [0, 1, 2])  # the big one does not fit: nobody behind it jumps it
+        self.box(1400, arc_mb=800)
+        self.assertEqual(len(self.agent.admit(tasks, {})), 0)  # 2.2 GB with the ZFS cache: under the reserve + 750
+        self.box(1400, arc_mb=1000)
+        self.assertEqual(len(self.agent.admit(tasks, {})), 1)  # its cache above the floor counts as free
+        self.box(9728, psi10=25.0)
+        self.assertEqual(self.agent.admit(tasks, {}), [])  # the box already waits on memory
+        os.remove(self.agent.PSI_MEM)
+        self.assertEqual(len(self.agent.admit(tasks, {})), 10)  # no PSI on this kernel: memory alone decides
+
+    def test_a_jail_is_stopped_only_once_its_run_is_gone(self):
+        with open(self.systemctl_log + '.out', 'w') as f:
+            f.write('cts-agent-7.service loaded active running x\ncts-agent-8.service loaded active running x\n')
+        stub = os.environ['TASK_AGENT_SYSTEMCTL']
+        with open(stub, 'w') as f:
+            f.write('#!/bin/sh\necho "$@" >> "$STUB_SYSTEMCTL_LOG"\n'
+                    'case "$1" in list-units) case "$2" in cts-agent-*) cat "$STUB_SYSTEMCTL_LOG.out";; esac;; esac\n')
+        self.hold_claim('task-7')  # #7's run is alive
+        self.agent.stop_leftover_jails()
+        with open(self.systemctl_log) as f:
+            log = f.read()
+        self.assertIn('stop cts-agent-8.service', log)
+        self.assertNotIn('stop cts-agent-7.service', log)
+        self.assertNotIn('task-8', self.agent._CLAIMS)  # the claim taken while stopping is let go
+        self.agent.stop_agent('kill switch')
+        with open(self.systemctl_log) as f:
+            self.assertIn('stop cts-agent-7.service', f.read())  # the kill switch stops live ones too
+
+    def test_a_launched_run_works_its_task_by_id_and_names_its_unit(self):
+        t = self.hand('Fix login', 'pr')
+        self.agent.SLOT, self.agent.WORKER = True, f"task-agent-run-{t['id']}"
+        self.assertEqual(self.agent.main(['--id', str(t['id'])]), 0)
+        got = self.tasks.get(t['id'])
+        self.assertEqual(got['status'], 'doing')
+        self.assertIn(f"task-agent-run-{t['id']})", got['comments'][0]['text'])  # its pickup names its unit
+        self.assertIn(f"task-{t['id']}", self.agent._CLAIMS)  # held until the run's process ends
+
+    def test_a_launched_run_whose_task_is_gone_exits_quietly(self):
+        t = self.tasks.create({'title': 'done already', 'tags': ['claude'], 'status': 'done'})
+        self.agent.SLOT = True
+        self.assertEqual(self.agent.main(['--id', str(t['id'])]), 0)  # no failed unit, so no alarm to his phone
+
+    def test_a_launched_run_checks_the_brakes_again_before_it_starts(self):
+        t = self.hand('Fix login', 'pr')
+        self.agent.SLOT = True
+        self.agent.stop_agent('stopped between the launch and the start')
+        self.assertEqual(self.agent.main(['--id', str(t['id'])]), 0)
+        self.assertFalse(os.path.exists(self.seen))  # no model call
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+
+    def test_a_launched_run_mid_check_is_never_swept(self):
+        t = self.tasks.create({'title': 'checked', 'tags': ['claude'], 'status': 'doing'})
+        self.tasks.comment(t['id'], '🔁 Kontrola opravu zamítla, druhý pokus.', 'task-agent')
+        let_go = self.hold_claim(f"task-{t['id']}")  # its run (no lock in any state folder) is alive
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'doing')
+        let_go()
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+
+    def test_the_launcher_starts_no_more_runs_than_the_day_has_left(self):
+        for i in range(4):
+            self.tasks.create({'title': f'task {i}', 'tags': ['claude'], 'project': 'site'})
+        started = []
+        self.agent.launch_run = lambda t: started.append(t['id'])
+        self.agent.live_runs, self.agent.admit = (lambda: {}), (lambda todo, runs: todo)
+        self.agent.MAX_RUNS_A_DAY = 3
+        self.agent.log_run()
+        self.agent.main(['launch'])
+        self.assertEqual(len(started), 2)
+
+    def test_a_run_by_hand_never_stalls_the_launcher(self):
+        self.tasks.create({'title': 'task', 'tags': ['claude'], 'project': 'site'})
+        started = []
+        self.agent.launch_run = lambda t: started.append(t['id'])
+        self.agent.live_runs, self.agent.admit = (lambda: {}), (lambda todo, runs: todo)
+        box = self.agent.hold_lock()  # a run by hand holds the box lock for hours
+        self.addCleanup(box.close)
+        self.agent.main(['launch'])
+        self.assertEqual(len(started), 1)
+
+    def test_launch_run_starts_its_own_unit_with_the_launchers_settings(self):
+        import subprocess
+        seen = []
+        real = subprocess.run
+        def fake(cmd, *a, **k):
+            if cmd[0] == 'systemd-run':
+                seen.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+            return real(cmd, *a, **k)
+        self.agent.subprocess.run = fake
+        self.addCleanup(setattr, self.agent.subprocess, 'run', real)
+        os.environ['TASK_AGENT_SERIAL'] = 'game'
+        self.addCleanup(os.environ.pop, 'TASK_AGENT_SERIAL', None)
+        self.assertTrue(self.agent.launch_run({'id': 42, 'project': 'game'}))
+        cmd = seen[0]
+        self.assertIn('--unit=task-agent-run-42', cmd)
+        self.assertIn('--description=task agent run #42 (game)', cmd)
+        self.assertIn('OnFailure=alarm@task-agent-run-42.service', cmd)
+        self.assertEqual(cmd[-2:], ['--id', '42'])
+        env = dict(c[len('--setenv='):].split('=', 1) for c in cmd if c.startswith('--setenv='))
+        self.assertEqual((env['TASK_AGENT_SLOT'], env['TASK_AGENT_UNIT']), ('1', 'task-agent-run-42'))
+        self.assertEqual((env['TASK_AGENT_STATE'], env['TASK_AGENT_SERIAL']), (self.agent.STATE, 'game'))
+        self.assertFalse([k for k in env if k.startswith(('TASKS_', 'GH_'))])  # no token in a unit's settings
+
+    def test_the_old_workers_held_messages_are_not_lost(self):
+        self.agent.STATE = os.environ['TASK_AGENT_STATE'] = os.path.join(self.dir.name, 'task-agent')
+        old = os.path.join(self.dir.name, 'task-agent-2')
+        os.makedirs(old, exist_ok=True)
+        with open(os.path.join(old, 'held.jsonl'), 'w') as f:
+            f.write('{"args": ["x"], "at": 1}\n')
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        self.agent.adopt_held()
+        self.assertFalse(os.path.exists(os.path.join(old, 'held.jsonl')))
+        with open(os.path.join(self.agent.STATE, 'held.jsonl')) as f:
+            self.assertIn('"x"', f.read())
+
+    def test_a_launched_runs_dead_pickup_is_swept_once_its_unit_is_gone(self):
+        t = self.tasks.create({'title': 'launched', 'tags': ['claude'], 'status': 'doing'})
+        self.tasks.comment(t['id'], f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd, '
+                           f"task-agent-run-{t['id']}).", 'task-agent')
+        self.agent.unit_active = lambda unit: True
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'doing')  # its unit still runs
+        self.agent.unit_active = lambda unit: False
+        let_go = self.hold_claim(f"task-{t['id']}")
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'doing')  # its claim is held: the run is alive
+        let_go()
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+
+    def test_state_files_change_under_one_lock(self):
+        self.agent.log_run()
+        self.agent.score(5, runs=1)
+        self.assertEqual(len(self.agent.runs_today()), 1)
+        self.assertEqual(self.agent._STATE_LOCK['depth'], 0)
+        self.assertIsNone(self.agent._STATE_LOCK['f'])
 
     def test_a_product_whose_preflight_just_failed_steps_aside_for_the_rest(self):
         self.tasks.create({'title': 'game bug', 'tags': ['claude'], 'project': 'game', 'priority': 1})
@@ -524,16 +761,6 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.tasks.get(theirs['id'])['status'], 'doing')  # another worker's: never touched
         self.agent.sweep_orphans()
         self.assertEqual(self.tasks.get(theirs['id'])['status'], 'doing')  # still its owner's to sweep
-
-    def test_only_worker_zero_stops_leftover_jails(self):
-        stopped = []
-        self.agent.stop_leftover_jails = lambda: stopped.append(1)
-        self.agent.SHARD = (1, 3)
-        self.agent.main([])
-        self.assertEqual(stopped, [])
-        self.agent.SHARD = (0, 3)
-        self.agent.main([])
-        self.assertEqual(stopped, [1])
 
     def test_a_run_that_breaks_off_is_given_back_not_left_doing(self):
         t = self.hand('Fix login', 'pr')
@@ -1403,8 +1630,9 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.agent.main([])
         self.assertFalse(os.path.exists(self.seen))
-        self.assertEqual(len(self.messages()), 1)
-        self.assertIn('rozpočet agenta je vyčerpaný ($30.00 z $25', self.messages()[0])
+        told = [m for m in self.messages() if 'rozpočet' in m]  # on a Monday the weekly summary goes out too
+        self.assertEqual(len(told), 1)
+        self.assertIn('rozpočet agenta je vyčerpaný ($30.00 z $25', told[0])
         self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
 
     def usage(self, **kw):

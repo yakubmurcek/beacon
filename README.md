@@ -696,10 +696,13 @@ Loose ends, every run, quietly (a task note, no Telegram):
   his commit-to-main and self-merge rules don't apply to an unattended run.
 - **Nothing sent in his name** (2026-11-28): every run `agentrun.flags` starts gets `--disallowedTools` with
   `agentrun.NO_SENDING` (Gmail send/reply/forward, Calendar invites, mail CLIs, `gh issue comment/create`); drafts stay.
-- **Parallel workers** (2026-11-28): `TASK_AGENT_SHARD=i/n` makes an instance worker i of n (own state folder and
-  unit); a task goes to worker `id % n`, a `TASK_AGENT_SERIAL` product (one Studio PC) always to worker 0, and only
-  worker 0 does the chores and stops leftover jails. `TASK_AGENT_CONTROL` points every worker at one folder
-  for `pause`, `stop` and the breaker's streak; each pickup names its worker, which sweeps its own dead ones.
+- **Parallel runs** (2026-12-13, replaced 12 fixed workers): the timer runs `task-agent launch`, which does the
+  chores once, then starts each ready task in its own transient unit (`task-agent-run-<id>`) while the box's
+  MemAvailable, less what live runs may still grow into (`TASK_AGENT_RUN_MB` each) and `TASK_AGENT_RESERVE_MB`, has
+  room for one more; memory pressure (PSI) above `TASK_AGENT_PSI_MEM` holds new starts. A run claims its task (and a
+  `TASK_AGENT_SERIAL` product, one Studio PC) with a lock in `TASK_AGENT_CONTROL/claims` for its whole life, so two
+  runs never share one; leftover jails and dead pickups are judged by those claims. `TASK_AGENT_CONTROL` is also the
+  one folder for `pause`, `stop` and the breaker's streak.
 - **Tags:** `auto` (an agent's idea) is never worked unless he also tags it `claude`; `needs-spec` waits like `parked`.
 
 The list API carries each task's

@@ -146,6 +146,7 @@ CONF_SCHEMA = json.dumps({'type': 'object', 'required': ['phone'], 'properties':
 ROUTER = 'task-router'
 MAX_RUNS_A_DAY = int(os.environ.get('TASK_AGENT_MAX_RUNS', '15'))  # a guard on the plan's quota
 STATE = os.environ.get('TASK_AGENT_STATE', os.path.expanduser('~/.local/state/task-agent'))
+SLOT = os.environ.get('TASK_AGENT_SLOT') == '1'  # a run the launcher started for one task (see launch())
 # Every instance's state folder on this box (a glob): their run locks say who is mid-run.
 SIBLINGS = os.environ.get('TASK_AGENT_SIBLINGS', os.path.join(os.path.dirname(STATE.rstrip('/')), 'task-agent*'))
 
@@ -167,21 +168,65 @@ TAPPED = re.compile(r'^Beacon move: \S+$', re.M)
 # TASK_AGENT_TAPPED=1: an instance that works only those (task-agent-moves on the home server, its own state and lock),
 # so a tap never waits behind, or depends on, the scoped game agent.
 TAPPED_ONLY = os.environ.get('TASK_AGENT_TAPPED') == '1'
-# Parallel workers (2026-11-28, his "do all of them, now"): TASK_AGENT_SHARD=i/n makes this instance worker i of n,
-# each with its own state folder and unit. A task goes to worker id % n; a SERIAL product (one Studio PC, one dev copy)
-# always to worker 0, so two runs never share its machine. Only worker 0 routes and does the chores.
-SHARD = tuple(int(x) for x in os.environ.get('TASK_AGENT_SHARD', '0/1').split('/', 1))
-# Where the pause and the kill switch live: the first worker's state folder, so one `pause` or `stop` holds them all.
+# Parallel runs (2026-12-13, his call: no fixed worker count). `task-agent launch` (one timer) does the chores and
+# starts a run in its own transient unit (task-agent-run-<id>, the launcher's state folder) for each ready task while
+# the box has room (room()); a launched run (TASK_AGENT_SLOT=1) does no chores and works its task once claimed. A claim is
+# a lock in CONTROL/claims held for the whole run: two runs never take one task, and a SERIAL product (one Studio PC,
+# one dev copy) has one lock for all its tasks, so two runs never share its machine. Replaced 12 fixed workers.
+# Where the pause, the kill switch and the claims live: the launcher's state folder, so one `pause` holds every run.
 CONTROL = os.environ.get('TASK_AGENT_CONTROL', STATE)
-WORKER = os.path.basename(STATE.rstrip('/')) or 'task-agent'  # named in its pickups: its own lock tells if it's live
+WORKER = os.environ.get('TASK_AGENT_UNIT') if SLOT else None
+WORKER = WORKER or os.path.basename(STATE.rstrip('/')) or 'task-agent'  # named in its pickups: its lock tells if it's live
 OWN_PICKUP = re.compile(r', ([\w.-]+)\)')
 SERIAL = {x.strip() for x in os.environ.get('TASK_AGENT_SERIAL', '').split(',') if x.strip()}
 
 
+CLAIMED = []  # the task this process claimed to work
+_CLAIMS = {}  # this process's held claim locks (file descriptors), by name: kept open until it exits
+
+
+def _lock(name, hold=True):
+    """Take CONTROL/claims/<name>.lock without waiting. hold=False only tests it (the launcher counting free work)."""
+    if name in _CLAIMS:
+        return True
+    os.makedirs(os.path.join(CONTROL, 'claims'), exist_ok=True)
+    fd = os.open(os.path.join(CONTROL, 'claims', f'{name}.lock'), os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    if hold:
+        _CLAIMS[name] = fd
+    else:
+        os.close(fd)
+    return True
+
+
+def claim_names(t):
+    return [f"task-{t['id']}"] + ([f"project-{t['project']}"] if t['project'] in SERIAL else [])
+
+
+def claimable(t):
+    """No other run holds this task (or its SERIAL product)."""
+    return all(_lock(n, hold=False) for n in claim_names(t))
+
+
+def claim(t):
+    """Hold this task's locks (and its SERIAL product's) for the rest of this process, or nothing at all."""
+    got = []
+    for n in claim_names(t):
+        if not _lock(n):
+            for g in got:
+                os.close(_CLAIMS.pop(g))
+            return False
+        got.append(n)
+    return True
+
+
 def my_share(t):
-    """This worker's task (always true with one worker)."""
-    i, n = SHARD
-    return n <= 1 or (i == 0 if t['project'] in SERIAL else t['id'] % n == i)
+    """Free to take: no other run holds it."""
+    return claimable(t)
 # The systemd service this instance runs as: the usage brake freezes it by that name.
 SELF_UNIT = os.environ.get('TASK_AGENT_UNIT') or ('task-agent-moves' if TAPPED_ONLY else 'task-agent')
 
@@ -231,6 +276,30 @@ def runs_today():
     return out
 
 
+_STATE_LOCK = {'f': None, 'depth': 0}
+
+
+def state_locked(fn):
+    """Runs launched side by side share one state folder: its read-modify-write files (runs, retries, scorecard)
+    change under one lock, re-entrant within a process."""
+    def wrapped(*a, **k):
+        if _STATE_LOCK['depth'] == 0:
+            os.makedirs(STATE, exist_ok=True)
+            _STATE_LOCK['f'] = os.open(os.path.join(STATE, 'state.lock'), os.O_WRONLY | os.O_CREAT, 0o644)
+            fcntl.flock(_STATE_LOCK['f'], fcntl.LOCK_EX)
+        _STATE_LOCK['depth'] += 1
+        try:
+            return fn(*a, **k)
+        finally:
+            _STATE_LOCK['depth'] -= 1
+            if _STATE_LOCK['depth'] == 0:
+                os.close(_STATE_LOCK['f'])
+                _STATE_LOCK['f'] = None
+    wrapped.__name__, wrapped.__doc__ = fn.__name__, fn.__doc__
+    return wrapped
+
+
+@state_locked
 def unlog_run(at):
     """A run that could not start is not one of the day's runs: its stamp (log_run's, within a second or two) goes."""
     keep, gone = [], False
@@ -243,6 +312,7 @@ def unlog_run(at):
         f.write('\n'.join(f'{x:.0f}' for x in keep))
 
 
+@state_locked
 def log_run():
     os.makedirs(STATE, exist_ok=True)
     keep = runs_today() + [time.time()]
@@ -628,8 +698,10 @@ def stop_unit(unit):
             pass
 
 
-def stop_leftover_jails():
-    """Called holding the run lock, so no run is going: a jailed unit still alive is a leftover (task-agent killed)."""
+def stop_leftover_jails(every=False):
+    """A jailed unit still alive while nobody holds its task's claim is a leftover (task-agent killed): the run that
+    started it holds that claim for as long as it lives. The claim is taken while stopping, so no run starts one
+    mid-way. every: the kill switch, which stops live ones too."""
     for pattern in (JAIL_UNIT, CHECK_UNIT):  # a fixer's or a checker's run
         try:
             r = subprocess.run([SYSTEMCTL, 'list-units', pattern.format(id='*') + '.service', '--all', '--plain',
@@ -638,9 +710,19 @@ def stop_leftover_jails():
             continue
         for line in r.stdout.splitlines():
             name = line.split()[0] if line.split() else ''
-            if re.fullmatch(pattern.format(id=r'\d+') + r'\.service', name):
+            m = re.fullmatch(pattern.format(id=r'(\d+)') + r'\.service', name)
+            if not m:
+                continue
+            claim_name = f'task-{m.group(1)}'
+            if not every and (claim_name in _CLAIMS or not _lock(claim_name)):  # this run's own, or another live one
+                continue  # its run is alive
+            try:
                 print(f'task-agent: stopping leftover {name}', file=sys.stderr)
                 stop_unit(name[:-len('.service')])
+            finally:
+                fd = _CLAIMS.pop(claim_name, None) if not every else None
+                if fd is not None:
+                    os.close(fd)
 
 
 class TaskProxy:
@@ -1533,6 +1615,18 @@ def requeue(task, after, claimed, words):
     day's runs; the preflight's backoff applies before the next try. False once it has done so RETRIES_A_DAY times
     in 24 h (then it goes back to him)."""
     tid = task['id']
+    if not retry_stamp(tid):
+        return False
+    note(tid, '↩️ Agent nemohl začít' + (f' ({words})' if words else '') + '; zkusí to znovu za chvíli.')
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': list(dict.fromkeys([*after['tags'], TAG]))})
+    unlog_run(claimed)
+    open(os.path.join(STATE, f"preflight-failed-{task['project']}"), 'w').close()
+    return True
+
+
+@state_locked
+def retry_stamp(tid):
+    """Count one more failed start of this task today; False once RETRIES_A_DAY are used."""
     path = os.path.join(STATE, 'retries')
     try:
         with open(path) as f:
@@ -1547,10 +1641,6 @@ def requeue(task, after, claimed, words):
     with open(path + '.tmp', 'w') as f:
         json.dump({k: v for k, v in seen.items() if v}, f)
     os.replace(path + '.tmp', path)
-    note(tid, '↩️ Agent nemohl začít' + (f' ({words})' if words else '') + '; zkusí to znovu za chvíli.')
-    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': list(dict.fromkeys([*after['tags'], TAG]))})
-    unlog_run(claimed)
-    open(os.path.join(STATE, f"preflight-failed-{task['project']}"), 'w').close()
     return True
 
 
@@ -1662,7 +1752,7 @@ def stop_agent(why, by=OWNER):
     os.makedirs(CONTROL, exist_ok=True)
     with open(os.path.join(CONTROL, 'stopped'), 'w') as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {by}: {why}\n")
-    stop_leftover_jails()
+    stop_leftover_jails(every=True)
 
 
 def start_agent():
@@ -1986,6 +2076,7 @@ def lock_ok(conf, where=None):
 
 
 # The scorecard (guardrail 7): per bug, every run's minutes and cost, the checker's verdict and his answer.
+@state_locked
 def score(tid, **kv):
     path = os.path.join(STATE, 'scorecard.json')
     try:
@@ -2250,6 +2341,24 @@ def sweep_orphans():
         sweep_dead_pickups(own=False)
 
 
+RUN_UNIT = 'task-agent-run-{id}'  # a launched run's transient unit: one per task, so one run per task
+
+
+def unit_active(unit):
+    try:
+        return subprocess.run([SYSTEMCTL, 'is-active', '--quiet', f'{unit}.service'], timeout=60, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return True  # unknown: never sweep a run that may be live
+
+
+def launched_and_gone(name, t):
+    """A pickup by a run this box's launcher started (or by one of the old fixed workers), whose run is over: its
+    task's claim is free and its unit no longer runs."""
+    if not re.fullmatch(r'task-agent-(\d+|run-\d+)', name) or not _lock(f"task-{t['id']}", hold=False):
+        return False
+    return not unit_active(name)
+
+
 def sweep_dead_pickups(own=False):
     """`own`: only pickups this worker named itself in (2026-11-28, parallel workers: waiting for every sibling to be
     idle starved the sweep); else the unnamed ones (older pickups, a check's notes), only while all siblings are idle."""
@@ -2260,8 +2369,13 @@ def sweep_dead_pickups(own=False):
         if not allowed(t) or n.get('author') != ME or not (text.startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
             continue
         named = OWN_PICKUP.search(text.split('\n', 1)[0]) if not mid_check else None
-        if (not named or named.group(1) != WORKER) if own else bool(named):
+        if own:
+            if not named or not (named.group(1) == WORKER or launched_and_gone(named.group(1), t)):
+                continue
+        elif named:
             continue
+        if not _lock(f"task-{t['id']}", hold=False):
+            continue  # a run holds it (a launched run mid-check notes 🔎/🔁 with no name): alive
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
         again = (died == 0 and time.time() - n['at'] < 86400 and TAG in full['tags']
@@ -2986,11 +3100,11 @@ def step(name, fn, *args):
         return None
 
 
-def hold_lock():
+def hold_lock(name='lock'):
     """The box's run lock, held until the process exits: a run by hand (`--id`) and the timer's
     never work at once, and while it is held nobody is mid-run, which the orphan sweep relies on."""
     os.makedirs(STATE, exist_ok=True)
-    f = open(os.path.join(STATE, 'lock'), 'w')
+    f = open(os.path.join(STATE, name), 'w')
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -3038,8 +3152,10 @@ def main(argv=None):
     if argv[:1] == ['sync-prs']:  # its own timer (task-pr-sync): runs whatever mode the agent is in (task 1828)
         # `sync-prs --dry-run [rules.json]`: read-only, which open PRs would merge alone and why the rest stay his
         return automerge_dry(*argv[2:3]) if argv[1:2] == ['--dry-run'] else merge_and_sync()
-    if argv[:1] == ['scorecard']:
-        return show_scorecard(argv[1:])
+    plain = {'scorecard': show_scorecard,  # `launch`: the timer's entry, chores then a run per ready task with room
+             'launch': lambda rest: launch(dry='--dry-run' in rest)}
+    if argv[:1] and argv[0] in plain:
+        return plain[argv[0]](argv[1:])
     if argv[:1] == ['reply']:
         r = argparse.ArgumentParser(prog='task-agent reply', description='Pass on his reply about a task.')
         r.add_argument('--noted', action='store_true', help='he answered on the task: his note is there already')
@@ -3047,18 +3163,21 @@ def main(argv=None):
         r.add_argument('text', nargs='+')
         a = r.parse_args(argv[1:])
         return reply(a.id, ' '.join(a.text), a.noted)
-    p = argparse.ArgumentParser(description='Route new tasks, then work the next one handed to the agent.')
+    p = argparse.ArgumentParser(description='Work the next task handed to the agent.')
     p.add_argument('--dry-run', action='store_true', help="show what it would take, change nothing")
     p.add_argument('--id', type=int, help='work this task now (it must be handed to the agent)')
     a = p.parse_args(argv)
-    if a.dry_run:
-        return run(a)
+    if a.dry_run or SLOT:  # a launched run: its claim is its lock, and the launcher sweeps. A handed-back task is told
+        rc = run(a)  # on the task itself, so only a crash fails its unit (the OnFailure alarm pages him; it runs once)
+        if SLOT and CLAIMED:
+            step('memory peak', record_peak, CLAIMED[0]['project'])
+        return 0 if SLOT else rc
     lock = hold_lock()
     if not lock:
         print('task-agent: another run is going on this box', file=sys.stderr)
         return 0
     try:
-        if SHARD[0] == 0 and not TAPPED_ONLY:  # jailed runs are worker 0's alone: another worker would kill its live one
+        if not SLOT and not TAPPED_ONLY:
             step('leftover jails', stop_leftover_jails)
         step('orphan sweep', sweep_orphans)
         return run(a)
@@ -3085,11 +3204,212 @@ def pause(cmd):
     return 0
 
 
+# How many runs go at once is the box's memory, not a fixed number (2026-12-13, his "set the limit dynamically").
+# Each run sets aside what runs on its product really used: the 90th percentile of their last peaks, plus a quarter
+# (a typical run takes 0.5 GB, a build-and-test one up to 5 GB). A product with too few runs yet sets aside RUN_MB.
+# A new run starts while free memory (MemAvailable plus the ZFS cache above its floor, which shrinks when asked),
+# less what live runs may still grow into and RESERVE_MB for the box, has room for its share. Starting until memory is
+# "almost full" instead fails late: runs grow after they start, and the agent box hung from that on 2026-11-18.
+RUN_MB = int(os.environ.get('TASK_AGENT_RUN_MB', '2048'))
+RESERVE_MB = int(os.environ.get('TASK_AGENT_RESERVE_MB', '1536'))
+MIN_RUN_MB = 512
+PEAK_RUNS = 5  # a product's peaks needed before they count
+PSI_MEM_MAX = float(os.environ.get('TASK_AGENT_PSI_MEM', '10'))  # % of the last 10 s some task waited on memory
+MEMINFO, PSI_MEM, ARCSTATS = '/proc/meminfo', '/proc/pressure/memory', '/proc/spl/kstat/zfs/arcstats'
+CGROUP_SELF, CGROUP_ROOT = '/proc/self/cgroup', '/sys/fs/cgroup'
+
+
+def mem_available_mb():
+    with open(MEMINFO) as f:
+        for line in f:
+            if line.startswith('MemAvailable:'):
+                return int(line.split()[1]) // 1024 + zfs_cache_mb()
+    raise OSError('no MemAvailable')
+
+
+def zfs_cache_mb():
+    """The ZFS cache above its floor: the kernel counts it as used, but it gives it back under pressure."""
+    try:
+        with open(ARCSTATS) as f:
+            stats = {p[0]: int(p[2]) for p in (line.split() for line in f) if len(p) == 3 and p[2].isdigit()}
+    except OSError:
+        return 0
+    return max(0, stats.get('size', 0) - stats.get('c_min', 0)) // 2**20
+
+
+def record_peak(project):
+    """This run's memory peak (its own unit's cgroup), kept per product for need_mb()."""
+    with open(CGROUP_SELF) as f:
+        group = f.read().strip().split(':', 2)[-1]
+    with open(f'{CGROUP_ROOT}{group}/memory.peak') as f:
+        mb = int(f.read()) // 2**20
+    with open(os.path.join(STATE, 'peaks.jsonl'), 'a') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(json.dumps({'at': NOW(), 'project': project, 'mb': mb}) + '\n')
+
+
+def need_mb(project):
+    """What a run on this product sets aside: p90 of its last 30 peaks plus a quarter, else RUN_MB."""
+    try:
+        with open(os.path.join(STATE, 'peaks.jsonl')) as f:
+            rows = [json.loads(x) for x in f if x.strip()]
+    except (OSError, ValueError):
+        rows = []
+    mbs = sorted(r['mb'] for r in rows if r.get('project') == project)[-30:]
+    if len(mbs) < PEAK_RUNS:
+        return RUN_MB
+    return max(MIN_RUN_MB, int(mbs[min(len(mbs) - 1, int(len(mbs) * 0.9))] * 1.25))
+
+
+def memory_pressure():
+    """% of the last 10 s some task stalled on memory (the kernel's PSI); 0 where the kernel has none."""
+    try:
+        with open(PSI_MEM) as f:
+            m = re.search(r'some avg10=([\d.]+)', f.read())
+    except OSError:
+        return 0.0
+    return float(m.group(1)) if m else 0.0
+
+
+def live_runs():
+    """This box's launched runs now: {unit: (MB they use, their product)}."""
+    try:
+        r = subprocess.run([SYSTEMCTL, 'list-units', RUN_UNIT.format(id='*') + '.service', '--state=active', '--plain',
+                            '--no-legend'], capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    runs = {}
+    for line in r.stdout.splitlines():
+        unit = line.split()[0][:-len('.service')] if line.split() else ''
+        if not re.fullmatch(RUN_UNIT.format(id=r'\d+'), unit):
+            continue
+        try:
+            q = subprocess.run([SYSTEMCTL, 'show', '-p', 'MemoryCurrent', '-p', 'Description', f'{unit}.service'],
+                               capture_output=True, text=True, timeout=60, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            q = ''
+        props = dict(x.split('=', 1) for x in q.splitlines() if '=' in x)
+        mem, desc = props.get('MemoryCurrent', ''), props.get('Description', '')
+        m = re.search(r'\(([\w.-]+)\)$', desc)
+        runs[unit] = (int(mem) // 2**20 if mem.isdigit() else 0, m.group(1) if m else '')
+    return runs
+
+
+def admit(todo, runs):
+    """The ready tasks that fit now, in queue order: each takes its product's share of free memory (need_mb). The
+    first that does not fit stops the rest, so a big run is never starved by small ones behind it."""
+    if memory_pressure() > PSI_MEM_MAX:
+        return []  # the box is already short: whatever MemAvailable says, wait
+    try:
+        free = mem_available_mb()
+    except (OSError, ValueError):
+        return []
+    left = free - RESERVE_MB - sum(max(0, need_mb(p) - mb) for mb, p in runs.values())  # what live runs may grow into
+    fit = []
+    for t in todo:
+        need = need_mb(t['project'])
+        if need > left:
+            break
+        fit.append(t)
+        left -= need
+    return fit
+
+
+def launch_run(t):
+    """One task in its own transient unit, with this launcher's settings: the run claims it (claim()) and works it."""
+    unit = RUN_UNIT.format(id=t['id'])
+    with contextlib.suppress(OSError, subprocess.SubprocessError):  # a failed earlier run's unit blocks the name
+        subprocess.run([SYSTEMCTL, 'reset-failed', f'{unit}.service'], capture_output=True, timeout=60, check=False)
+    env = {k: v for k, v in os.environ.items() if k.startswith('TASK_AGENT_') or k in ('HOME', 'PATH', 'LANG')}
+    env.update(TASK_AGENT_SLOT='1', TASK_AGENT_UNIT=unit, TASK_AGENT_STATE=STATE, TASK_AGENT_CONTROL=CONTROL)
+    cmd = ['systemd-run', f'--unit={unit}', '--collect', '--quiet', f'--working-directory={os.getcwd()}',
+           f"--description=task agent run #{t['id']} ({t.get('project') or 'none'})",
+           '-p', 'RuntimeMaxSec=12h', '-p', f'OnFailure=alarm@{unit}.service']
+    cmd += [f'--setenv={k}={v}' for k, v in sorted(env.items())]
+    cmd += [sys.executable, os.path.abspath(__file__), '--id', str(t['id'])]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"task-agent: could not start #{t['id']}: {e}", file=sys.stderr)
+        return False
+    if r.returncode:
+        print(f"task-agent: could not start #{t['id']}: {r.stderr.strip()[:300]}", file=sys.stderr)
+    return r.returncode == 0
+
+
+def launch(dry=False):
+    """The timer's tick: the chores once, then one run per ready task while the box has memory for it."""
+    lock = hold_lock('launch.lock')  # its own: a run by hand (the box lock, for hours) never stalls the ticks
+    if not lock:
+        return 0
+    try:
+        if dry or not launch_chores():
+            launch_ready(dry)
+    finally:
+        lock.close()
+    return 0
+
+
+def adopt_held():
+    """The night's messages the old fixed workers held (task-agent-2 … -12, gone 2026-12-13) join this one's."""
+    for path in glob.glob(os.path.join(os.path.dirname(STATE.rstrip('/')), 'task-agent-[0-9]*', 'held.jsonl')):
+        with open(path) as f:
+            rows = f.read()
+        with open(os.path.join(STATE, 'held.jsonl'), 'a') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.write(rows)
+        os.remove(path)
+
+
+def launch_chores():
+    """The tick's passes before any start; True when nothing may start now."""
+    step('old held messages', adopt_held)
+    step('held messages', flush_held)
+    step('leftover jails', stop_leftover_jails)
+    step('orphan sweep', sweep_orphans)
+    chores()
+    return held_back()
+
+
+def to_launch(runs):
+    """Ready tasks with no run going, a SERIAL product's first one only (one run at a time on its machine)."""
+    ready = [t for t in queue() if not preflight_waits(t['project'])]
+    if (paused() or TAPPED_ONLY) and not ONLY:
+        ready = [t for t in ready if tapped(t)]
+    seen, todo = set(), []
+    for t in ready:
+        if t['project'] in SERIAL and t['project'] in seen:
+            continue
+        seen.add(t['project'])
+        if RUN_UNIT.format(id=t['id']) not in runs:
+            todo.append(t)
+    return todo
+
+
+def launch_ready(dry):
+    runs = live_runs()
+    if runs is None:
+        print('task-agent: systemd unreadable, nothing started', file=sys.stderr)
+        return  # never start blind
+    todo = to_launch(runs)
+    fit = admit(todo, runs)[:max(0, MAX_RUNS_A_DAY - len(runs_today()))]  # the day's run cap holds for a whole batch
+    if dry:
+        print(f'{len(runs)} run(s) going; would start: '
+              + (', '.join(f"#{t['id']} ({need_mb(t['project'])} MB)" for t in fit) or 'none'))
+        return
+    for t in fit:
+        launch_run(t)
+    if len(todo) > len(fit):
+        print(f'task-agent: {len(todo) - len(fit)} ready task(s) wait for memory ({len(runs)} run(s) going)',
+              file=sys.stderr)
+
+
 def run(a):
-    if not a.dry_run:
+    if not a.dry_run and not SLOT:
         step('held messages', flush_held)  # the night's messages first, in the order they were held
-    if not a.dry_run and not a.id:
-        chores()
+    if not a.dry_run and (not a.id or SLOT):  # a launched run checks the brakes again: they may have moved since
+        if not SLOT:
+            chores()
         if held_back():
             return 0
     ready = queue()
@@ -3100,7 +3420,7 @@ def run(a):
     if a.id:
         ready = [t for t in ready if t['id'] == a.id]
         if not ready:
-            sys.exit(f'task-agent: #{a.id} is not waiting for the agent (open, todo, tagged {TAG}, not parked)')
+            not_waiting(a.id)
     if a.dry_run:
         for t in ready:
             print(cli.line(t))
@@ -3108,7 +3428,29 @@ def run(a):
         if a.dry_run:
             print('queue empty')
         return 0
-    return work(ready[0], dry=a.dry_run)
+    if a.dry_run:
+        return work(ready[0], dry=True)
+    task = claim_first(ready, a.id)
+    return work(task) if task else 0
+
+
+def not_waiting(tid):
+    """An --id task that is not the agent's to take. By hand: an error. A launched run: taken by another run since the
+    launch, nothing wrong, so no failed unit and no alarm (run() then finds the queue empty)."""
+    why = f'task-agent: #{tid} is not waiting for the agent (open, todo, tagged {TAG}, not parked)'
+    if not SLOT:
+        sys.exit(why)
+    print(why, file=sys.stderr)
+
+
+def claim_first(ready, tid=None):
+    """The first ready task no other run has claimed since the queue was read, now claimed by this run."""
+    task = next((t for t in ready if claim(t)), None)
+    if task:
+        CLAIMED[:] = [task]
+    if not task and tid:
+        print(f'task-agent: #{tid} is already being worked by another run', file=sys.stderr)
+    return task
 
 
 def preflight_waits(project):
@@ -3120,9 +3462,9 @@ def preflight_waits(project):
 
 
 def chores():
-    """The passes of a scheduled run before any task is worked; which ones depends on this agent's scope. Worker 0
-    only, so n workers never sync the same task twice."""
-    if SHARD[0] != 0:
+    """The passes of a scheduled run before any task is worked; which ones depends on this agent's scope. Never in a
+    slot run: the launcher does them once."""
+    if SLOT:
         return
     # His answers on http://beacon/decisions are answer-dispatcher's (task 1776): it calls `reply` for this agent's tasks.
     if ONLY:
