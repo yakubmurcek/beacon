@@ -57,7 +57,8 @@ NAV = [
     ('team', 'Team', [('team', 'Results', '/team'), ('week', 'Week', '/week'), ('buildlog', 'Build log', '/buildlog'),
                       ('today', 'Today', '/lighthouse/today'), ('wall', 'Wall', '/lighthouse/dashboard')]),
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
-    ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions'), ('inbox', 'Inbox', '/inbox')]),
+    ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions'), ('inbox', 'Inbox', '/inbox'),
+                                ('meetings', 'Meetings', '/meetings')]),
     ('business', 'Business', [('outreach', 'Outreach', '/outreach'), ('money', 'Money', '/budget')]),
     ('knowledge', 'Knowledge', [('knowledge', 'Knowledge', '/knowledge')]),
     ('system', 'System', [('usage', 'Usage', '/usage'), ('ai', 'AI jobs', '/ai'), ('machines', 'Machines', '/machines'),
@@ -71,7 +72,7 @@ HIDDEN = {'rank': 'team'}
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
-         'inbox.html': 'inbox', 'week.html': 'week'}
+         'inbox.html': 'inbox', 'week.html': 'week', 'meetings.html': 'meetings'}
 
 
 def header_nav(page):

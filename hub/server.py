@@ -65,6 +65,7 @@ from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
+from meetings import Meetings
 from week import Week
 from whois import Whois, peer_address
 from xfeed import XFeed
@@ -94,7 +95,8 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
-              '/week': 'week.html'}  # done, open and waiting on him, from the sessions themselves
+              '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
+              '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
 
 BRIEF_BODY, BRIEF_NOTE = 320, 240
 PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
@@ -193,6 +195,7 @@ class Handler(BaseHTTPRequestHandler):
     labs: Labs  # set in main(), like logins
     backups: Backups  # Handler.labs.backups, set in main()
     week: Week  # set in main(), like logins
+    meetings: Meetings
     knowledge = None
     rules = None
     endings = None
@@ -738,6 +741,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {'error': f'bad request: {e}'})
         return self.send_json(201, {'task': t['id'], 'title': t['title']})
 
+    def get_meetings(self, path, q):
+        """The Meetings page (hub/meetings.py): what was said in his meetings, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.meetings.view())  # the slow part, the corpus search, is cached inside
+
+    def post_meetings(self, path):
+        """His Done / Skip on a recording, or one suggested task filed from it."""
+        who, body = self.writer_body()
+        if not who:
+            return
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he marks his meetings'})
+        try:
+            if path == '/api/meetings/task':
+                t = self.meetings.make_task(str(body.get('base') or ''), str(body.get('text') or ''),
+                                            body.get('project') or None)
+                out = {'task': t['id'], 'title': t['title']}
+            else:
+                out = self.meetings.mark(str(body.get('base') or ''), str(body.get('state') or ''))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        return self.send_json(201 if path == '/api/meetings/task' else 200, out)
+
     def post_notify(self, path):
         """A notice from any sender (agents and boxes with the task token), or his read marks on the inbox."""
         who, body = self.writer_body(64 * 1024)
@@ -1202,6 +1229,7 @@ GET_ROUTES = {
     '/api/rank': ('rank', _view('rank', 'get')),  # AI Rank: http://beacon/rank and the Home tile
     '/api/ai': ('aijobs', _view('aijobs', 'view')),  # AI jobs: http://beacon/ai
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
+    '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
         200, {'endings': h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))})),
@@ -1311,6 +1339,8 @@ TALK_ACTIONS = {
 # set on this box answers 404. Every handler checks its own caller: a writer, a collector, or the MCP key.
 POST_ROUTES = {
     '/api/outreach/move': (None, Handler.post_outreach_move),
+    '/api/meetings/mark': ('meetings', Handler.post_meetings),  # his Done / Skip on a recording
+    '/api/meetings/task': ('meetings', Handler.post_meetings),  # one suggested task filed from a recording
     '/api/moves': ('moves', Handler.post_moves),
     '/api/feedback': ('feedback', Handler.post_feedback),
     '/mcp': (None, Handler.post_mcp),
@@ -1454,6 +1484,7 @@ def main():
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
     Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
+    Handler.meetings = Meetings(Handler.store, Handler.tasks)
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
