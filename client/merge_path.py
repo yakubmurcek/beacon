@@ -1,3 +1,4 @@
+# pyright: strict
 """A new repo's merge path, set up with its first commit: CI that runs the repo's one `check`, and the
 `.agent/automerge.json` that lets Beacon's merge gate (`task-agent sync-prs`) land the PRs agents hand over.
 
@@ -13,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+from typing import Any, cast
 
 RULES_FILE = os.path.join('.agent', 'automerge.json')
 WORKFLOW_FILE = os.path.join('.github', 'workflows', 'check.yml')
@@ -50,7 +52,7 @@ SETUP_PYTHON = 'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  #
 SETUP_NODE = 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0'
 
 
-def rules_for(slug, author, base='main'):
+def rules_for(slug: str, author: str, base: str = 'main') -> dict[str, Any]:
     """The rules file for a new repo `owner/name`: the gate reads exactly these keys (client/task-agent)."""
     return {
         'why': ('Set up with the repo (Beacon `tasks merge-path`): PRs an unattended agent run opened, or a session '
@@ -76,7 +78,7 @@ def rules_for(slug, author, base='main'):
     }
 
 
-def _read(path):
+def _read(path: str) -> str | None:
     try:
         with open(path) as f:
             return f.read()
@@ -84,16 +86,17 @@ def _read(path):
         return None
 
 
-def check_steps(repo_dir):
+def check_steps(repo_dir: str) -> list[str] | None:
     """The CI steps that set up and run the repo's one `check`, found the engineering-standards way: `scripts/check`,
     else `npm run check` (package.json), else `make check`. None when the repo has no check yet."""
-    def has(name):
+    def has(name: str) -> bool:
         return os.path.exists(os.path.join(repo_dir, name))
     pkg = _read(os.path.join(repo_dir, 'package.json'))
     try:
-        npm_check = bool(pkg and 'check' in (json.loads(pkg).get('scripts') or {}))
-    except ValueError:
-        npm_check = False
+        scripts: object = json.loads(pkg).get('scripts') if pkg else None
+    except (ValueError, AttributeError):  # not JSON, or not an object
+        scripts = None
+    npm_check = isinstance(scripts, dict) and 'check' in scripts
     make_check = re.search(r'^check\s*:', _read(os.path.join(repo_dir, 'Makefile')) or '', re.M)
     if has('scripts/check'):
         run = 'scripts/check'
@@ -117,7 +120,7 @@ def check_steps(repo_dir):
     return [*steps, f'      - run: {run}']
 
 
-def workflow(steps):
+def workflow(steps: list[str]) -> str:
     """The CI workflow around those steps: every push and PR, read-only token, a newer push cancels the older run."""
     return '\n'.join([
         'name: CI',
@@ -143,7 +146,7 @@ def workflow(steps):
     ])
 
 
-def origin_slug(repo_dir):
+def origin_slug(repo_dir: str) -> str | None:
     """`owner/name` of the checkout's GitHub origin, else None."""
     r = subprocess.run(['git', '-C', repo_dir, 'remote', 'get-url', 'origin'], capture_output=True, text=True,
                        timeout=30, check=False)
@@ -151,14 +154,16 @@ def origin_slug(repo_dir):
     return m.group(1) if m else None
 
 
-def write_files(repo_dir, slug, author, base='main', force=False):
+def write_files(repo_dir: str, slug: str, author: str, base: str = 'main',
+                force: bool = False) -> tuple[list[str], list[str]]:
     """Write the workflow and the rules file. Returns (written, problems): an existing file is kept unless `force`
     (a repo's own CI or rules are never replaced by surprise). ValueError when the repo has no check to run."""
     steps = check_steps(repo_dir)
     if steps is None:
         raise ValueError('no `check` command yet (scripts/check, an npm "check" script or a Makefile `check:` '
                          'target): add the one check first (engineering-standards skill), then run this again')
-    written, problems = [], []
+    written: list[str] = []
+    problems: list[str] = []
     for name, text in ((WORKFLOW_FILE, workflow(steps)), (RULES_FILE, json.dumps(rules_for(slug, author, base),
                                                                                   indent=2) + '\n')):
         path = os.path.join(repo_dir, name)
@@ -172,7 +177,7 @@ def write_files(repo_dir, slug, author, base='main', force=False):
     return written, problems
 
 
-def protect(slug, base='main'):
+def protect(slug: str, base: str = 'main') -> str:
     """Branch rules on GitHub: a PR into `base` needs the `check` job green. GitHub refuses them on private repos of
     a free plan; the gate checks green CI itself, so a refusal is reported, never fatal. Returns '' or the reason."""
     body = json.dumps({'required_status_checks': {'strict': False, 'contexts': [JOB]}, 'enforce_admins': False,
@@ -182,6 +187,22 @@ def protect(slug, base='main'):
     if r.returncode == 0:
         return ''
     try:
-        return str(json.loads(r.stdout).get('message') or r.stderr.strip())[:200]
+        said: object = json.loads(r.stdout)
     except ValueError:
-        return (r.stderr or r.stdout).strip()[:200]
+        said = None
+    message: object = cast(dict[str, object], said).get('message') if isinstance(said, dict) else None
+    return str(message or r.stderr or r.stdout).strip()[:200]
+
+
+def push_problem() -> str:
+    """'' unless the GitHub login here is a classic token without the `workflow` scope: GitHub then refuses every
+    push that adds or changes a file under .github/workflows (found on the agents' box, 2026-12-14), so the CI this
+    writes must be pushed from a login that has it. A fine-grained token lists no scopes: not judged here."""
+    r = subprocess.run(['gh', 'api', '-i', 'user'], capture_output=True, text=True, timeout=60, check=False)
+    m = re.search(r'^x-oauth-scopes:(.*)$', r.stdout, re.I | re.M) if r.returncode == 0 else None
+    if not m or not m.group(1).strip():
+        return ''
+    scopes = {x.strip() for x in m.group(1).split(',')}
+    return '' if 'workflow' in scopes else ('this GitHub login lacks the `workflow` scope, so GitHub refuses a push '
+                                            'of the CI file: push it from a login that has it (`gh auth refresh -s '
+                                            'workflow` there)')

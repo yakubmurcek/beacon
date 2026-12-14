@@ -4,22 +4,26 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import sys
 import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault('BEACON_CONFIG', os.path.join(ROOT, 'config.example.json'))
-sys.path.insert(0, os.path.join(ROOT, 'client'))
-import merge_path  # noqa: E402
 
 
-def gate():
-    loader = importlib.machinery.SourceFileLoader('task_agent_mp', os.path.join(ROOT, 'client', 'task-agent'))
-    spec = importlib.util.spec_from_loader('task_agent_mp', loader)
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+merge_path = load('merge_path', os.path.join(ROOT, 'client', 'merge_path.py'))
+
+
+def gate():
+    return load('task_agent_mp', os.path.join(ROOT, 'client', 'task-agent'))
 
 
 class MergePathTest(unittest.TestCase):
@@ -98,6 +102,19 @@ class MergePathTest(unittest.TestCase):
         written, _ = merge_path.write_files(self.repo, 'o/new', 'bot', force=True)
         self.assertIn(merge_path.WORKFLOW_FILE, written)
         self.assertNotEqual(self.read(merge_path.WORKFLOW_FILE), 'name: theirs\n')
+
+    def test_a_login_without_the_workflow_scope_is_named_before_the_push_fails(self):
+        from unittest import mock
+        def gh(scopes):
+            out = f'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: {scopes}\r\n\r\n{{}}' if scopes is not None else '{}'
+            return mock.patch.object(merge_path.subprocess, 'run',
+                                     return_value=merge_path.subprocess.CompletedProcess([], 0, out, ''))
+        with gh('gist, read:org, repo'):
+            self.assertIn('workflow', merge_path.push_problem())
+        with gh('repo, workflow'):
+            self.assertEqual(merge_path.push_problem(), '')
+        with gh(None):  # a fine-grained token lists no scopes
+            self.assertEqual(merge_path.push_problem(), '')
 
     def test_origin_slug(self):
         import subprocess

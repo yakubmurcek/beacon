@@ -3647,8 +3647,10 @@ def cmd_merge_path(a):
         written, kept = merge_path.write_files(repo, slug, who.stdout.strip(), a.base, a.force)
     except ValueError as e:
         sys.exit(f'tasks merge-path: {e}')
-    for line in [f'wrote {n}' for n in written] + kept:
+    for line in [*(f'wrote {n}' for n in written), *kept]:
         print(line)
+    if blocked := merge_path.push_problem():
+        print(f'tasks merge-path: {blocked}', file=sys.stderr)
     refused = merge_path.protect(slug, a.base)  # needs the branch on GitHub: run this again after the first push
     print(f'branch rules on {a.base}: ' + (f'not set ({refused}); the gate still requires green checks' if refused
                                            else f'a PR needs the `{merge_path.JOB}` check green'))
