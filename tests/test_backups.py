@@ -117,17 +117,17 @@ class BackupsTest(unittest.TestCase):
         mac = self.read()[0][0]
         got = [(f['name'], f['count'], f['check'], f['tone']) for f in mac['folders']]
         self.assertEqual(got, [
-            ('Projects', '900 files', '12 newer on Mac', 'warn'),
+            ('Projects', '900 files', '10 new, not on atlas yet', 'warn'),
             ('Pictures', '13,026 files', '✓ on atlas', 'good'),
             ('Movies', '3 files', '✗ not on atlas', 'bad'),
-            ("app settings and AI tools' data", '3 files', '1 newer on Mac', 'warn'),
-            ('settings and keys', '', 'not counted', 'warn')])
+            ("app settings and AI tools' data", '3 files', '✓ on atlas · 1 changing', 'live'),
+            ('settings and keys', '', 'copied, not counted', 'live')])
         dots = mac['folders'][3]['parts']
         self.assertEqual([d['name'] for d in dots], ['Codex sessions (.codex)', 'Grok (.grok)'])
         self.assertEqual(mac['apps'][0]['check'], '✓ on atlas')
         self.assertEqual(mac['checked'], 'counted file by file 30 min ago')
         self.assertEqual((mac['tone'], mac['note']), ('bad', 'not on atlas: Movies'))
-        self.assertEqual(mac['sub'], '1 of 5 folders match atlas file for file')
+        self.assertEqual(mac['sub'], '3 of 5 folders on atlas file for file')
 
     def test_unreadable_files_turn_the_mac_row_amber(self):
         self.report['unreadable'] = ['~/a', '~/b']

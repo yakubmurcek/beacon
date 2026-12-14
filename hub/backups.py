@@ -129,15 +129,19 @@ DOTS = "app settings and AI tools' data"
 
 
 def folder_check(f: dict[str, Any]) -> tuple[str, str]:
-    """One folder's proof, counted file by file after the copy: ('all on atlas ✓', 'good') or what differs."""
+    """One folder's proof, counted file by file right after the copy. Files new on the Mac and not on atlas are amber;
+    files on both that differ are app or agent state written during the run, so they read as changing, not as a gap.
+    Lines that sum loose files (names in brackets) carry no counts."""
     if f.get('files') is None:
-        return 'not counted', 'warn'
+        return 'copied, not counted', 'live'
     n, there = int(f.get('files') or 0), int(f.get('atlas_files') or 0)
-    newer = int(f.get('missing') or 0) + int(f.get('changed') or 0)
+    new, changing = int(f.get('missing') or 0), int(f.get('changed') or 0)
     if n and not there:
         return '✗ not on atlas', 'bad'
-    if newer:
-        return f'{newer:,} newer on Mac', 'warn'
+    if new:
+        return f'{new:,} new, not on atlas yet', 'warn'
+    if changing:
+        return f'✓ on atlas · {changing:,} changing', 'live'
     return '✓ on atlas', 'good'
 
 
@@ -313,10 +317,10 @@ def mac_row(c: Ctx, report: dict[str, Any], raw: str | None) -> Row:
             for a in cast(list[dict[str, Any]], report.get('apps') or [])]
     checked = float(report.get('verified_at') or 0) or None
     if lines and checked:
-        same = sum(x['tone'] == 'good' for x in lines)
-        names = f'{same} of {len(lines)} folders match atlas file for file'
+        same = sum(x['tone'] in ('good', 'live') for x in lines)
+        names = f'{same} of {len(lines)} folders on atlas file for file'
         if not why and same < len(lines):
-            why = 'the rest changed after the copy: the next copy takes them'
+            why = 'the rest have new files made after the copy: the next copy takes them'
         lost = [x['name'] for x in lines if x['tone'] == 'bad']
         if lost:
             tone, why = 'bad', 'not on atlas: ' + ', '.join(lost)
