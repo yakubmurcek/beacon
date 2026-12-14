@@ -116,6 +116,52 @@ class MergePathTest(unittest.TestCase):
         with gh(None):  # a fine-grained token lists no scopes
             self.assertEqual(merge_path.push_problem(), '')
 
+    def test_branch_rules_ask_for_the_check_and_report_a_refusal(self):
+        from unittest import mock
+        sent = []
+        def gh(out, code):
+            def run(cmd, **k):
+                sent.append((cmd, json.loads(k['input'])))
+                return merge_path.subprocess.CompletedProcess(cmd, code, out, '')
+            return mock.patch.object(merge_path.subprocess, 'run', run)
+        with gh('{}', 0):
+            self.assertEqual(merge_path.protect('o/new', 'dev'), '')
+        cmd, body = sent[0]
+        self.assertIn('repos/o/new/branches/dev/protection', cmd)
+        self.assertEqual(body['required_status_checks']['contexts'], [merge_path.JOB])
+        with gh('{"message": "Upgrade to GitHub Pro"}', 1):
+            self.assertEqual(merge_path.protect('o/new'), 'Upgrade to GitHub Pro')
+        with gh('not json', 1):
+            self.assertEqual(merge_path.protect('o/new'), 'not json')
+
+    def test_the_command_sets_up_a_fresh_repo(self):
+        import contextlib
+        import io
+        import subprocess
+        from unittest import mock
+        subprocess.run(['git', 'init', '-q', self.repo], check=True)
+        subprocess.run(['git', '-C', self.repo, 'remote', 'add', 'origin', 'https://github.com/o/new.git'], check=True)
+        self.put('scripts/check')
+        real = subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:2] == ['gh', 'api'] and cmd[2:] == ['user', '--jq', '.login']:
+                return subprocess.CompletedProcess(cmd, 0, 'bot\n', '')
+            if cmd[:3] == ['gh', 'api', '-i']:
+                return subprocess.CompletedProcess(cmd, 0, 'X-Oauth-Scopes: repo, workflow\r\n\r\n{}', '')
+            if cmd[:2] == ['gh', 'api']:
+                return subprocess.CompletedProcess(cmd, 1, '{"message": "Branch not found"}', '')
+            return real(cmd, *a, **k)
+        cli = load('tasks_cli_mp', os.path.join(ROOT, 'client', 'tasks'))
+        out = io.StringIO()
+        with mock.patch('subprocess.run', run), contextlib.redirect_stdout(out):
+            cli.main(['merge-path', self.repo])
+        self.assertEqual(json.loads(self.read(merge_path.RULES_FILE))['repo'], 'o/new')
+        self.assertIn('wrote .github/workflows/check.yml', out.getvalue())
+        self.assertIn('not set (Branch not found)', out.getvalue())
+        with mock.patch('subprocess.run', run), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                cli.main(['merge-path', os.path.join(self.repo, 'scripts')])  # no check there: refused
+
     def test_origin_slug(self):
         import subprocess
         subprocess.run(['git', 'init', '-q', self.repo], check=True)
