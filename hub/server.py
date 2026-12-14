@@ -63,6 +63,7 @@ from steamhits import SteamHits
 from storage import Storage
 from store import Store, parse_filter
 from studio import Studio
+from studio import icon_file as studio_icon_file
 from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
@@ -311,6 +312,20 @@ class Handler(BaseHTTPRequestHandler):
         if self.machines:
             live['alarms'] = self.machines.health  # the home server's hub-watch checks the alarm path is alive
         return self.send_json(200, live)
+
+    def get_team_icon(self, path, q):
+        """A project's own picture for its Team card (hub/studio.py icon_file)."""
+        got = studio_icon_file(q.get('k', ''))
+        if not got:
+            return self.send_json(404, {'error': 'no icon'})
+        with open(got[0], 'rb') as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header('Content-Type', got[1])
+        self.send_header('Cache-Control', 'public, max-age=604800')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        return self.wfile.write(data)
 
     def get_outreach_logo(self, path, q):
         """A firm's icon by its website, cached."""
@@ -1237,6 +1252,7 @@ GET_ROUTES = {
     '/api/loose': ('loose', _view('loose', 'view')),  # loose ends on top of Team
     '/api/team': (None, lambda h, path, q: h.send_json(  # what each project's AI team does, in plain words
         200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
+    '/api/team/icon': (None, Handler.get_team_icon),
     '/api/live': (None, Handler.get_live),
     '/api/rank': ('rank', _view('rank', 'get')),  # AI Rank: http://beacon/rank and the Home tile
     '/api/ai': ('aijobs', _view('aijobs', 'view')),  # AI jobs: http://beacon/ai

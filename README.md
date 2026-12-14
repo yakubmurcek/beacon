@@ -430,7 +430,9 @@ What each project's AI team is doing right now, in at most five plain words: the
 coffee machine ("Animating the paywall", "Building our project map"; the owner's spec). Under it the project's sessions
 as dots (green working, amber waiting); a tap lists them, each title opening its task and its state the session
 (`/usage#/session/<id>`). No task labels on the face of a card. Resting projects as one line below. Results lead the
-page, Working now follows, Your asks (5 rows, then "Show all") comes last.
+page, Working now follows, Your asks (5 rows, then "Show all") comes last. A card's face is the project's own app
+icon or logo (`paths.project_icons`, default `~/.config/beacon/icons/<key>.png|svg|jpg|webp`, served by
+`/api/team/icon?k=<key>`), else its emoji in the settings' `project_icons`, else its initial.
 
 The five words are Haiku's rewrite of the working sessions' own job titles (all waiting: the waiting ones'), never
 their goals or last words: fed those, it once wrote "Recording game dev YouTube videos" while nothing recorded. One

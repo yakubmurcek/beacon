@@ -111,6 +111,23 @@ class StudioTest(unittest.TestCase):
         st.run_once()
         self.assertNotIn('a', st.picked)
 
+    def test_a_card_shows_its_own_picture_else_its_emoji(self):
+        import tempfile
+
+        import studio
+        with tempfile.TemporaryDirectory() as d:
+            old = studio.ICON_DIR
+            studio.ICON_DIR = d
+            try:
+                with open(os.path.join(d, 'habit-app.png'), 'wb') as f:
+                    f.write(b'png')
+                self.assertTrue(studio.icon_of('habit-app')['img'].startswith('/api/team/icon?k=habit-app&v='))
+                self.assertEqual(studio.icon_of('snow-game'), {'emoji': '❄️'})  # config.example.json project_icons
+                self.assertIsNone(studio.icon_of('weddings'))
+                self.assertIsNone(studio.icon_file('../habit-app'))  # never a path outside the folder
+            finally:
+                studio.ICON_DIR = old
+
 
 if __name__ == '__main__':
     unittest.main()

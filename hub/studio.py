@@ -11,7 +11,10 @@ Every live session is folded into its project (its task's project, else its fold
 known projects in the settings' `projects`, at most DAILY_CALLS calls a day). The team's own tools (the folders of
 `projects.hq`) are one card of kind "hq", named in the settings (Beacon). Under the line, folded, a card lists its sessions as
 themselves (task title, working or waiting, linked). A step bar shows only for a working session.
-GET /api/team returns {"now", "warming"?, "projects": [{key, name, what, doing, kind, working, waiting, helpers, busy, stage,
+Each card's face is the project's own picture (ICON_DIR/<key>.png …, served by /api/team/icon?k=), else its emoji
+in the settings' `project_icons`, else its initial (2026-12-14: the same worker emoji on every card said nothing).
+GET /api/team returns {"now", "warming"?, "projects": [{key, name, what, doing, icon, kind, working, waiting, helpers,
+busy, stage,
 since, sessions: [{id, title, task, working, last}], jobs}], "resting": [...]}; "warming" until the first sample after
 a start, so the page keeps its last picture instead of showing an empty team.
 """
@@ -64,6 +67,30 @@ CLASSIFY = '''Which project is each piece of work for? Projects: {projects}. Ans
 Reply with JSON only: {{"1": "project-key", ...}}
 
 {items}'''
+
+
+ICON_DIR = os.path.expanduser((CONFIG.get('paths') or {}).get('project_icons') or '~/.config/beacon/icons')
+ICON_TYPES = {'.png': 'image/png', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.webp': 'image/webp'}
+
+
+def icon_file(key):
+    """The project's own picture (its app icon or logo) in ICON_DIR as <key>.png/.svg/.jpg/.webp, else None."""
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', key or '') or key.startswith('.'):
+        return None
+    for ext, kind in ICON_TYPES.items():
+        f = os.path.join(ICON_DIR, key + ext)
+        if os.path.isfile(f):
+            return f, kind
+    return None
+
+
+def icon_of(key):
+    """A card's face: the project's own picture, else its emoji from the settings' `project_icons`, else None."""
+    got = icon_file(key)
+    if got:
+        return {'img': f'/api/team/icon?k={key}&v={int(os.path.getmtime(got[0]))}'}
+    emoji = (CONFIG.get('project_icons') or {}).get(key)
+    return {'emoji': emoji} if emoji else None
 
 
 def load_projects():
@@ -217,12 +244,12 @@ class Studio:
             sessions = [{'id': r['id'], 'title': tidy(r['task']) or tidy(r['title']) or 'Untitled session', 'task': r['task_id'],
                          'working': r['working'], 'last': r['last']} for r in sorted(rs, key=lambda r: (not r['working'], -r['last']))]
             out.append({'key': key, 'name': p['name'], 'what': p.get('what', ''), 'doing': self.doing_of(key, rs),
-                        'kind': 'hq' if hq else 'update',
+                        'icon': icon_of(key), 'kind': 'hq' if hq else 'update',
                         'working': bool(busy), 'waiting': not busy, 'helpers': len(rs), 'busy': busy, 'stage': p.get('stage'),
                         'since': newest['last'], 'sessions': sessions, 'jobs': self.jobs_of([r for r in rs if r['working']])})
         out.sort(key=lambda p: (p['waiting'], p['kind'] == 'hq', -p['since']))
         busy = {p['key'] for p in out}
-        resting = [{'key': k, 'name': v['name'], 'what': v['what'], 'stage': v.get('stage')}
+        resting = [{'key': k, 'name': v['name'], 'what': v['what'], 'stage': v.get('stage'), 'icon': icon_of(k)}
                    for k, v in self.projects.items() if k not in busy and k != 'hq']
         return {'now': time.time(), 'projects': out, 'resting': resting,
                 'guesses': self.progress.accuracy() if self.progress else None}

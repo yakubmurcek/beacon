@@ -134,6 +134,13 @@ function session(x) {
     h('a', { class: 'sess-open', href: `/usage#/session/${encodeURIComponent(x.id)}`, 'aria-label': `Open the session: ${x.title}` }, x.working ? 'working' : 'waiting'));
 }
 
+// The card's face: the project's own app icon or logo, else its emoji, else its initial; the tools card keeps 🧑‍💻.
+function face(p, k) {
+  const ic = p.icon || {};
+  if (ic.img) return h('span', { class: 'tile pic', 'aria-hidden': 'true' }, h('img', { src: ic.img, alt: '', width: '42', height: '42' }));
+  return h('span', { class: `tile${ic.emoji ? '' : ' letter'}`, 'aria-hidden': 'true' }, ic.emoji || (p.kind === 'hq' ? k.who : (p.name || '?').trim().charAt(0).toUpperCase()));
+}
+
 function node(p) {
   const k = KIND[p.kind] || KIND.update;
   const c = p.waiting ? AMBER : k.c;
@@ -141,7 +148,7 @@ function node(p) {
   const line = p.doing || (p.waiting ? 'Waiting for your word' : 'On the next step');
   return h('article', { class: 'node' + (p.waiting ? ' waiting' : ' busy'), style: `--c:${c}` },
     h('div', { class: 'node-top' },
-      h('span', { class: 'tile', 'aria-hidden': 'true' }, k.who),
+      face(p, k),
       h('div', { class: 'id' }, h('h2', null, p.name), h('span', { class: 'tag' }, p.waiting ? 'Waiting for you' : `${p.busy} working`))),
     h('p', { class: 'doing' }, line),
     // the sessions as dots, one per helper (green working, amber waiting); a tap opens who they are
