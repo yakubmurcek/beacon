@@ -122,6 +122,8 @@ def folder_names(folders: list[dict[str, Any]], shown: int = 6) -> str:
     return ', '.join(names[:shown]) + (f' and {more} more' if more > 0 else '')
 
 
+APP_ICONS = {'Voice Memos': '🎙️', 'Notes': '📝', 'Messages': '💬', 'Mail': '✉️', 'Contacts': '👤', 'Reminders': '☑️',
+             'Calendar': '📅', 'Shortcuts': '⚡', 'Safari': '🧭', 'Call history': '📞', 'Wispr Flow': '🎤'}
 FOLDER_ICONS = {'Pictures': '🖼️', 'Downloads': '📥', 'Movies': '🎬', 'Documents': '📄', 'Music': '🎵',
                 'Desktop': '🖥️',
                 'Projects': '🧑‍💻', 'Library': '🧩', 'Applications': '📦'}
@@ -313,7 +315,7 @@ def mac_row(c: Ctx, report: dict[str, Any], raw: str | None) -> Row:
     if report.get('scope'):
         names = f"{str(report['scope']).capitalize()}: {names}"
     lines = folder_lines(folders)
-    apps = [folder_line(a, str(a.get('name') or plain(str(a.get('path') or ''))), '•')
+    apps = [folder_line(a, str(a.get('name') or plain(str(a.get('path') or ''))), APP_ICONS.get(str(a.get('name')), '📱'))
             for a in cast(list[dict[str, Any]], report.get('apps') or [])]
     checked = float(report.get('verified_at') or 0) or None
     if lines and checked:
