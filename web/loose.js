@@ -68,16 +68,18 @@ function render() {
   const box = $('loose');
   if (!box || !data) return;
   const c = data.counts;
+  const mins = data.read_at ? Math.round((Date.now() / 1000 - data.read_at) / 60) : 0;
   box.hidden = false;
   const tiles = [
     tile('unmerged', '🔀', 'Unmerged', c.unmerged, c.unmerged == null ? 'GitHub not read' : `${c.no_path} can't land by themselves`, true),
-    tile('red', '🧯', 'Red checks', c.red, c.red ? 'checks failing' : 'all checks pass', true),
+    tile('red', '🧯', 'Red checks', c.red, c.red == null ? 'GitHub not read' : c.red ? 'checks failing' : 'all checks pass', true),
     tile('stalled', '💤', 'Stalled', c.stalled, 'doing, untouched 2+ days', true),
     tile('waiting', '🙋', 'Waiting on you', c.waiting, 'decisions open →', false)];
   const sel = list();
   box.replaceChildren(
     h('div', { class: 'res-top' }, h('h1', null, 'Loose ends'),
-      data.error ? h('span', { class: 'res-age warn' }, `⚠️ ${data.error}`) : null),
+      data.error ? h('span', { class: 'res-age warn' }, `⚠️ ${data.error}`)
+        : mins > 15 ? h('span', { class: 'res-age' }, `PRs read ${mins < 120 ? `${mins} min` : `${Math.round(mins / 60)} h`} ago`) : null),
     h('div', { class: 'res-grid lo-grid' }, sel ? [...tiles, sel] : tiles));
 }
 

@@ -53,10 +53,11 @@ QUERY = """query($q: String!, $after: String) {
   }
 }""".replace('PAGE', str(PAGE))
 
-TASK_IN_TEXT = re.compile(r'/#/task/(\d+)|\b[Tt]ask #?(\d{3,6})\b')
-TASK_IN_BRANCH = re.compile(r'task-(\d{3,6})\b')
+TASK_IN_TEXT = re.compile(r'/#/task/(\d+)|^[Tt]ask #(\d{3,6})\b', re.M)  # a task link, or a line that starts with it
+TASK_IN_BRANCH = re.compile(r'(?:^|/)task-(\d{3,6})\b')
 PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
 RED = ('FAILURE', 'ERROR')
+WAIT_NOTE = '🔒 Waiting for merge: '  # never ⏳: a ⏳ note is a question for him (questions.task_note)
 
 
 def search(owner, run=subprocess.run):
@@ -71,7 +72,7 @@ def search(owner, run=subprocess.run):
         if not page['pageInfo']['hasNextPage']:
             return nodes
         after = page['pageInfo']['endCursor']
-    return nodes
+    raise RuntimeError(f'more than {PAGES * PAGE} open PRs: the read would be partial')
 
 
 def read_page(cmd, run, tries=3):
@@ -110,11 +111,12 @@ def shape(node, linked, now):
     rolls = [c['commit'].get('statusCheckRollup') for c in (node.get('commits') or {}).get('nodes') or []]
     checks = (rolls[-1] or {}).get('state') if rolls else None
     created = parse_time(node['createdAt'])
-    tasks = sorted(tasks_in(node) | linked.get(node['url'], set()))
+    marked = tasks_in(node)
+    tasks = sorted(marked | linked.get(node['url'], set()))
     return {'repo': repo['name'], 'number': node['number'], 'title': node['title'], 'url': node['url'],
             'draft': bool(node.get('isDraft')), 'age_days': max(0, int((now - created) // 86400)),
             'path': 'gate' if repo.get('automerge') and repo.get('ci') else 'none',
-            'red': checks in RED, 'tasks': tasks}
+            'red': checks in RED, 'tasks': tasks, 'marked': sorted(marked)}
 
 
 def parse_time(iso):
@@ -160,11 +162,14 @@ class Loose:
             linked = self.linked()
             self.prs = sorted((shape(n, linked, now) for n in nodes), key=lambda p: -p['age_days'])
             self.read_at, self.error = now, None
-            self.settle()
         except Exception as e:  # GitHub down or a bad token: keep the last read, say so on the page
             log.warning('loose ends: GitHub read failed: %s', e)
             self.error = 'GitHub not read'
             self.read_at = time.time() - MAX_AGE + RETRY  # try again in a minute, not on every page view
+        try:
+            self.settle()
+        except Exception:  # a failed write must not look like a failed GitHub read
+            log.exception('loose ends: settling held tasks failed')
         finally:
             with self.lock:
                 self.busy = False
@@ -184,31 +189,39 @@ class Loose:
     # ---- done means merged
 
     def held(self, tid):
-        """The open PRs of a task, from the last read; [] when GitHub was never read (never block on a blind spot)."""
-        return [p['url'] for p in self.prs or [] if tid in p['tasks']]
+        """The task's own PRs that GitHub says are open right now. Its own: named in its newest note (the PR its
+        session reported, as the task agent's sync_prs reads it), or named anywhere on it while the PR's body or
+        branch carries the task's marker. Each is checked live, so a PR merged a second ago never holds a close;
+        GitHub unreadable holds nothing (never block on a blind spot)."""
+        task = self.tasks.get(tid) if self.tasks is not None else None
+        notes = task['comments'] if task else []
+        texts = [c['text'] for c in notes if not c['text'].startswith(WAIT_NOTE)]
+        newest = set(PR_URL.findall(texts[-1])) if texts else set()
+        named = {u for t in texts for u in PR_URL.findall(t)}
+        marked = {p['url'] for p in self.prs or [] if tid in p.get('marked', ())}
+        own = sorted(newest | (named & marked))
+        return [u for u in own if pr_state(u, self.run) == 'OPEN']
 
     def settle(self):
-        """A task held as doing for its PR moves once the PR leaves the open list: merged -> done, closed -> todo."""
-        if self.prs is None or self.tasks is None:
+        """A held task moves once every PR it waits on (its newest 🔒 note) has left OPEN on GitHub: one merged ->
+        done, all closed unmerged -> back on his list. One GitHub can't read waits for the next pass."""
+        if self.tasks is None:
             return
         with self.store.connect() as con:
-            rows = con.execute("SELECT id, tags FROM tasks WHERE status = 'doing' AND tags LIKE ?",
+            rows = con.execute("SELECT id FROM tasks WHERE status = 'doing' AND tags LIKE ?",
                                (f'%"{HOLD_TAG}"%',)).fetchall()
-        open_urls = {p['url'] for p in self.prs}
-        linked = None
         for r in rows:
-            if self.held(r['id']):
-                continue
-            linked = linked if linked is not None else self.linked()
-            urls = [u for u, ids in linked.items() if r['id'] in ids and u not in open_urls]
+            notes = [c['text'] for c in self.tasks.get(r['id'])['comments'] if c['text'].startswith(WAIT_NOTE)]
+            urls = PR_URL.findall(notes[-1]) if notes else []
             states = [pr_state(u, self.run) for u in urls]
-            if None in states:
-                continue  # GitHub can't say now: the next read looks again
-            tags = [t for t in json.loads(r['tags'] or '[]') if t != HOLD_TAG]
-            merged = 'MERGED' in states or not urls
-            self.tasks.update(r['id'], {'status': 'done' if merged else 'todo', 'tags': tags})
-            self.tasks.comment(r['id'], '✅ Its PR merged on GitHub, so the task is done.' if merged
-                               else '↩️ Its PR was closed without merging. Back on his list.', author='beacon')
+            if None in states or 'OPEN' in states:
+                continue
+            if 'MERGED' in states:  # done; the hold looks live again, so another open PR of its own holds it anew
+                self.tasks.update(r['id'], {'status': 'done'})
+                self.tasks.comment(r['id'], '✅ Its PR merged on GitHub, so the task is done.', author='beacon')
+            else:
+                self.tasks.update(r['id'], {'status': 'todo'})
+                self.tasks.comment(r['id'], '↩️ Its PR was closed without merging. Back on his list.', author='beacon')
 
     # ---- the page
 
@@ -216,7 +229,8 @@ class Loose:
         cut = now - STALL_HOURS * 3600
         with self.store.connect() as con:
             rows = con.execute("SELECT id, project, title, updated_at FROM tasks WHERE status = 'doing' "
-                               "AND updated_at < ? ORDER BY updated_at", (cut,)).fetchall()
+                               "AND updated_at < ? AND tags NOT LIKE ? ORDER BY updated_at",
+                               (cut, f'%"{HOLD_TAG}"%')).fetchall()
         return [{'id': r['id'], 'project': r['project'], 'title': r['title'],
                  'idle_days': int((now - r['updated_at']) // 86400)} for r in rows]
 
@@ -237,11 +251,12 @@ class Loose:
         for p in no_path:
             repos[p['repo']] = repos.get(p['repo'], 0) + 1
         return {
-            'read_at': self.read_at or None, 'error': self.error,
+            'read_at': self.read_at if self.prs is not None else None, 'error': self.error,
             'counts': {'unmerged': len(prs) if self.prs is not None else None,
                        'no_path': len(no_path), 'no_task': sum(not p['tasks'] for p in prs),
                        'old': sum(p['age_days'] >= OLD_DAYS for p in prs),
-                       'red': sum(p['red'] for p in prs), 'stalled': len(stalled), 'waiting': len(waiting)},
+                       'red': sum(p['red'] for p in prs) if self.prs is not None else None,
+                       'stalled': len(stalled), 'waiting': len(waiting)},
             'no_path_repos': sorted(repos.items(), key=lambda kv: -kv[1]),
             'prs': prs,
             'stalled': stalled,

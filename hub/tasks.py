@@ -283,10 +283,12 @@ class Tasks:
             if not isinstance(fields.get('title'), str) or not split_paste(fields['title'])[1]:
                 del fields['body']
         cols = self.clean(fields, new=False)
-        held = self.hold(tid) if self.hold and cols.get('status') == 'done' else []
-        if held:  # done means merged (task 2480): its PR still open keeps it doing until GitHub shows the merge
-            tags = json.loads(cols.get('tags') or cur['tags'] or '[]')
+        held = self.hold(tid) if self.hold and cols.get('status') == 'done' and cur['status'] not in CLOSED else []
+        tags = json.loads(cols.get('tags') or cur['tags'] or '[]')
+        if held:  # done means merged (task 2480): its own PR still open keeps it doing until GitHub shows the merge
             cols['status'], cols['tags'] = 'doing', json.dumps(tags + [HOLD_TAG] * (HOLD_TAG not in tags))
+        elif 'status' in cols and HOLD_TAG in tags:  # any other move ends the hold
+            cols['tags'] = json.dumps([t for t in tags if t != HOLD_TAG])
         now = time.time()
         with self.store.connect() as con:
             if 'status' in cols:
@@ -299,9 +301,11 @@ class Tasks:
             if cols:
                 con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ?',
                             [*cols.values(), tid])
-        if held:
-            self.comment(tid, '⏳ Not done yet: ' + ', '.join(held) + ' is still open. The task closes by itself once '
-                         'it merges.', author='beacon')
+        if held:  # never ⏳: that note would be a question for him (questions.task_note)
+            wait = '🔒 Waiting for merge: ' + ', '.join(held) + '. The task closes by itself once it merges on GitHub.'
+            notes = self.get(tid)['comments']
+            if not notes or notes[-1]['text'] != wait:  # a retried done adds no second note
+                self.comment(tid, wait, author='beacon')
         if self.on_close and cols.get('status') in CLOSED:  # after the commit, like on_note
             self.on_close(tid)
         return self.get(tid)

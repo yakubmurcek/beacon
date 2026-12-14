@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'hub'))
@@ -83,32 +84,79 @@ class LooseTest(unittest.TestCase):
                                        'stalled': 0, 'waiting': 0})
         self.assertEqual(v['no_path_repos'], [('site', 2)])
 
-    def test_a_task_with_its_pr_open_stays_doing_until_github_shows_the_merge(self):
-        t = self.tasks.create({'title': 'Ship the strip', 'project': 'beacon', 'status': 'doing'})
-        lo, gh = self.make([node('beacon', 7, body=f'http://beacon/#/task/{t["id"]}')])
+    def held_task(self, title='Ship the strip'):
+        t = self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing'})
+        url = f'{GH}/beacon/pull/7'
+        self.tasks.comment(t['id'], f'PR opened: {url}', author='agent')
+        lo, gh = self.make([node('beacon', 7)])
         lo.refresh()
-        got = self.tasks.update(t['id'], {'status': 'done'})
+        return t['id'], url, lo, gh
+
+    def test_a_task_with_its_own_pr_open_stays_doing_until_github_shows_the_merge(self):
+        tid, url, lo, gh = self.held_task()
+        got = self.tasks.update(tid, {'status': 'done'})
         self.assertEqual(got['status'], 'doing')
         self.assertIn(HOLD_TAG, got['tags'])
-        self.assertIn('/beacon/pull/7 is still open', self.tasks.get(t['id'])['comments'][-1]['text'])
-        # merged: it leaves the open list, the next read closes the task
-        gh.nodes, gh.states = [], {f'{GH}/beacon/pull/7': 'MERGED'}
-        self.tasks.comment(t['id'], f'{GH}/beacon/pull/7')  # the link the hold found it by lives on in a note
+        self.assertTrue(got['comments'][-1]['text'].startswith(loose.WAIT_NOTE))
+        self.tasks.update(tid, {'status': 'done'})  # a retried done: no second note
+        self.assertEqual(sum(c['text'].startswith(loose.WAIT_NOTE) for c in self.tasks.get(tid)['comments']), 1)
+        gh.nodes, gh.states = [], {url: 'MERGED'}
         lo.refresh()
-        got = self.tasks.get(t['id'])
+        got = self.tasks.get(tid)
         self.assertEqual(got['status'], 'done')
         self.assertNotIn(HOLD_TAG, got['tags'])
 
-    def test_a_pr_closed_unmerged_puts_the_task_back_on_his_list(self):
-        t = self.tasks.create({'title': 'Try a thing', 'project': 'beacon', 'status': 'doing'})
-        url = f'{GH}/beacon/pull/8'
-        self.tasks.comment(t['id'], url)
-        lo, gh = self.make([node('beacon', 8)])
-        lo.refresh()
-        self.assertEqual(self.tasks.update(t['id'], {'status': 'done'})['status'], 'doing')
+    def test_a_pr_closed_unmerged_puts_the_task_back_on_his_list_without_the_tag(self):
+        tid, url, lo, gh = self.held_task()
+        self.assertEqual(self.tasks.update(tid, {'status': 'done'})['status'], 'doing')
         gh.nodes, gh.states = [], {url: 'CLOSED'}
         lo.refresh()
-        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+        got = self.tasks.get(tid)
+        self.assertEqual(got['status'], 'todo')
+        self.assertNotIn(HOLD_TAG, got['tags'])
+
+    def test_the_hold_asks_him_nothing_and_leaves_his_open_question_alone(self):
+        tid, _, _, _ = self.held_task()
+        self.tasks.comment(tid, '⏳ Blue or green?', author='agent')
+        self.tasks.comment(tid, f'Still on {GH}/beacon/pull/7', author='agent')
+        before = [q['id'] for q in self.questions.list()]
+        self.tasks.update(tid, {'status': 'done'})
+        self.assertEqual([q['id'] for q in self.questions.list()], before)
+        self.assertEqual(len(before), 1)
+
+    def test_a_pr_merged_a_second_ago_never_holds_the_close(self):
+        tid, url, _, gh = self.held_task()
+        gh.states = {url: 'MERGED'}  # the cached read still lists it open
+        self.assertEqual(self.tasks.update(tid, {'status': 'done'})['status'], 'done')
+
+    def test_only_its_own_pr_holds_a_task(self):
+        t = self.tasks.create({'title': 'Unrelated', 'project': 'beacon', 'status': 'doing'})
+        self.tasks.comment(t['id'], f'Blocked by {GH}/site/pull/9 for a while', author='agent')
+        self.tasks.comment(t['id'], 'Worked around it, no PR needed.', author='agent')
+        lo, _ = self.make([node('site', 9, body='Like task 1776 did'), node('beacon', 10, body=f'Task #{t["id"]}x')])
+        lo.refresh()
+        self.assertEqual(lo.held(t['id']), [])  # an old mention without its marker, a marker never named on the task
+        self.assertEqual(self.tasks.update(t['id'], {'status': 'done'})['status'], 'done')
+
+    def test_a_closed_task_is_never_reopened_by_the_hold(self):
+        tid, _, _, _ = self.held_task()
+        with self.store.connect() as con:
+            con.execute("UPDATE tasks SET status = 'done' WHERE id = ?", (tid,))
+        self.assertEqual(self.tasks.update(tid, {'status': 'done'})['status'], 'done')
+
+    def test_a_held_task_is_not_also_stalled(self):
+        tid, _, lo, _ = self.held_task()
+        self.tasks.update(tid, {'status': 'done'})
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 5 * 86400, tid))
+        self.assertEqual(lo.view()['counts']['stalled'], 0)
+
+    def test_a_read_cut_short_is_an_error_not_a_low_count(self):
+        lo, _ = self.make([node('beacon', n) for n in range(5)])
+        with mock.patch.object(loose, 'PAGES', 2):
+            lo.refresh()
+        self.assertEqual(lo.view()['error'], 'GitHub not read')
+        self.assertIsNone(lo.view()['counts']['unmerged'])
 
     def test_github_unread_never_blocks_done_and_the_page_says_so(self):
         t = self.tasks.create({'title': 'Anything', 'project': 'beacon', 'status': 'doing'})

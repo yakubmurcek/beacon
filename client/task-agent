@@ -1049,7 +1049,9 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
     # What the task shows decides, not how the process ended: a PR opened, a question asked or the
     # task closed stands even if the run errored after it; anything else would sit doing with
     # nobody on it, so it goes back.
-    if not (run['asked'] or run.get('waiting') or run['opened'] or run['after']['status'] in ('done', 'dropped')):
+    # awaiting-merge: it said done while its PR is open; the hub holds it doing until the merge (hub/loose.py)
+    held = 'awaiting-merge' in (run['after'].get('tags') or [])
+    if not (run['asked'] or run.get('waiting') or run['opened'] or held or run['after']['status'] in ('done', 'dropped')):
         why = run['err'] or ('it ended without a note on the task' if not run['said']
                              else 'it ended without a PR, a question or closing the task')
         remember(task, f'given back: {why[:120]}', *run.get('earlier_outs', []), run['out'])
