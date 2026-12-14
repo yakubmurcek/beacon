@@ -750,8 +750,8 @@ class Handler(BaseHTTPRequestHandler):
     def post_meetings(self, path):
         """His Done / Skip on a recording, or one suggested task filed from it."""
         who, body = self.writer_body()
-        if not who:
-            return
+        if not who or body is None:
+            return None
         if who != 'owner':
             return self.send_json(403, {'error': 'forbidden: only he marks his meetings'})
         try:
