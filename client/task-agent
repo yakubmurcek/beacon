@@ -3366,11 +3366,7 @@ def run(a):
     if a.id:
         ready = [t for t in ready if t['id'] == a.id]
         if not ready:
-            why = f'task-agent: #{a.id} is not waiting for the agent (open, todo, tagged {TAG}, not parked)'
-            if SLOT:  # taken by another run since the launch: nothing wrong, no alarm
-                print(why, file=sys.stderr)
-                return 0
-            sys.exit(why)
+            not_waiting(a.id)
     if a.dry_run:
         for t in ready:
             print(cli.line(t))
@@ -3382,6 +3378,15 @@ def run(a):
         return work(ready[0], dry=True)
     task = claim_first(ready, a.id)
     return work(task) if task else 0
+
+
+def not_waiting(tid):
+    """An --id task that is not the agent's to take. By hand: an error. A launched run: taken by another run since the
+    launch, nothing wrong, so no failed unit and no alarm (run() then finds the queue empty)."""
+    why = f'task-agent: #{tid} is not waiting for the agent (open, todo, tagged {TAG}, not parked)'
+    if not SLOT:
+        sys.exit(why)
+    print(why, file=sys.stderr)
 
 
 def claim_first(ready, tid=None):
