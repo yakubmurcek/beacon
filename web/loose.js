@@ -29,7 +29,7 @@ const session = (id) => `/usage#/session/${encodeURIComponent(id)}`;
 
 // where the row's state chip goes: what he would open next
 function action(a) {
-  if (a.state === 'needs_you') return ['Answer →', '/decisions'];
+  if (a.state === 'needs_you') return ['Answer →', a.question ? `/decisions#/q/${a.question}` : '/decisions'];
   if ((a.state === 'red' || a.state === 'unmerged') && a.pr) return [a.state === 'red' ? 'Open the PR →' : 'PR →', a.pr];
   if (a.state === 'working' && a.session) return ['Session →', session(a.session)];
   if (a.state === 'stuck') return [`quiet ${hours(a.hours)}`, a.session ? session(a.session) : `/tasks#/task/${a.id}`];

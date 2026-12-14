@@ -33,7 +33,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, TypedDict
 
-from settings import OWNER
+from settings import OWNER, PROJECT_NAMES
 from tasks import HOLD_TAG
 
 log = logging.getLogger('beacon.loose')
@@ -316,7 +316,8 @@ class Loose:
             else:
                 state = 'queued'
             pr = (red or own or [None])[0]
-            out.append({'id': tid, 'project': r['project'], 'title': r['title'], 'state': state,
+            name = str(PROJECT_NAMES.get(r['project']) or r['project'])
+            out.append({'id': tid, 'project': name, 'title': r['title'], 'state': state,
                         'hours': int(quiet), 'session': (live or ss or [None])[-1], 'question': q.get(tid),
                         'pr': pr['url'] if pr else None, 'pr_repo': pr['repo'] if pr else None})
         out.sort(key=lambda a: (ASK_STATES.index(a['state']), a['hours']))
