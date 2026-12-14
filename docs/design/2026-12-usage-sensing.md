@@ -1,6 +1,6 @@
 # Design note: Beacon learns from how its owner uses it
 
-Status: proposed 2026-12-14, waiting on the owner's four calls (section 9). Task 2496.
+Status: accepted in direction 2026-12-14; layer 2 (the collector) is the focus now. Task 2496.
 
 ## 1. Problem
 
@@ -40,8 +40,12 @@ tracking of anyone but the owner. No eye tracking. No third-party analytics serv
 | Findlater & McGrenere, CHI 2004, static vs adaptive vs adaptable menus; Gajos et al., AVI 2006, design space of adaptive UIs | Interfaces that rearrange themselves are disliked when the change is unpredictable or frequent; users accept **adaptable** (they confirm) and **split** designs (the frequent part promoted, the full original still there in a stable place) | Changes are proposed, not silent; nothing moves out of its place without a stable "More" where the full original still sits; at most one change per page per week |
 | Feature flags (OpenFeature, LaunchDarkly) | Ship every variant in the code, switch which one is live as data; a rollback is a flag flip, not a deploy | Rollback design in section 6 |
 
-Self-hosted PostHog was considered and dropped: it needs ClickHouse, Kafka and Redis, and the hub server already
-swaps (the TS migration note, section 2). One user's events are a few thousand rows a day: a table is enough.
+PostHog was considered both ways. Self-hosted: about 20 services (ClickHouse, Kafka, Redis …), 8 GB RAM as the
+practical floor, while the hub server has 3.7 GB and already uses swap. PostHog Cloud: free at this volume (1M events
+and 5k replays a month as of 2026-12), and it would give replay and heatmaps at once, but the raw data would live in a
+third-party app (against the owner's keep-raw-inputs rule unless exported), and its events know CSS selectors, not
+the named parts and layout forms that layer 3 needs. So the collector is our own; PostHog Cloud replay can be added
+beside it later if the owner wants recordings. One user's events are a few thousand rows a day: a table is enough.
 
 ## 3. Layer 1: the feature map
 
@@ -70,6 +74,7 @@ swaps (the TS migration note, section 2). One user's events are a few thousand r
 | Hover dwell | pointer resting on a part > 600 ms | no (no hover on touch) | his call, section 9 |
 | Struggle | rage tap (3+ taps on one spot in 1 s), dead tap (tap with no navigation, DOM change or request within 1 s), quick back (left a page within 5 s of opening it), ⌘K search that opened nothing | yes | yes |
 | Nav path | from which page to which | yes | yes |
+| Part size and place | per view: each part's height and its share of the first screen, for the layer-3 engine | yes | yes |
 
 Every event carries: time, page, part, device class (`phone` / `desktop` by viewport and pointer), theme, build
 (git commit of `web/`) and the active form of each adaptable part on the page, so a later number is always tied to
@@ -131,12 +136,19 @@ Only switch a part between the forms its registry entry lists, written by a deve
 "More" row that stays in the same place on the page), `lower` (moved below the page's main list). Never hidden with
 no way back on the page, never deleted.
 
-### Proposed, not silent (first months)
+### A smarter engine than fixed thresholds (owner, 2026-12-14)
 
-The weekly analyzer turns findings into proposal cards on Decisions, one card per change, with the numbers that
+The thresholds above are the floor for what may be *considered*, not the decision. The engine should weigh the
+part's screen cost (share of the first screen it takes, per device), trends (use falling or rising), how its use
+moves with other parts and pages (a part used only right after another), the struggle signals around it, and how
+past proposals of the same kind were answered. Design deferred until layer 2 has data; noted so layer 2 records
+what such an engine needs (part size and position on screen per view, not only taps).
+
+### Proposed, never silent (owner, 2026-12-14)
+
+The analyzer turns findings into proposal cards on Decisions, one card per change, with the numbers that
 led to it ("Add task: on screen 212 times in 14 days on the phone, tapped 0 times, 18 % of the first screen") and a
-before/after picture. He answers Apply or Keep. Once he has accepted a kind of change several times, he can let
-that kind apply by itself (his call, section 9).
+before/after picture. He answers Apply or Keep. Nothing applies by itself (his call 2026-12-14).
 
 ## 6. History and one-tap undo
 
@@ -176,7 +188,7 @@ Its numbers are a Labs source (`hub/labs.py`), so he can ask "what do I never us
 
 ## 9. His calls
 
-1. Changes are proposed on Decisions first (pick), or applied by themselves with an undo.
+1. Decided 2026-12-14: changes are only proposed, he applies them.
 2. Desktop hover tracking: on (pick: on, it is the "where my cursor is" he asked for) or off.
 3. Keep raw events forever (pick, his data rule) or a year.
 4. Where the page lives: System > "Usage map" (pick) or its own tab.
