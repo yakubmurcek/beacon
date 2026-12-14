@@ -872,6 +872,60 @@ refuses a card the lint catches),
 `POST /api/questions/<id>/answer` (`answer`, `note`, `standing`), `…/reopen`, `…/withdraw`,
 `…/applied`, `…/flag` (`note`; his login only). Same writers as tasks: his tailnet login or `TASKS_TOKEN`.
 
+## Outreach and the job search: http://beacon/outreach
+
+Every lead list and research report in one page (Business > Outreach). A job search is one lead group: one card per
+firm, with its open roles, how well each fits, how much AI the ad asks for, whether the ad is still open, the drafted
+mail and the next move. A made-up job search runs on the real page code in `examples/job-search` (start below).
+
+**The page is generic; the lists are the deployment's own.** `hub/outreach.py` holds no one's leads. It reads, on
+request and cached until a source file changes, from a notes checkout (`OUTREACH_BRAIN`, default settings
+`paths.brain`):
+
+- `knowledge/reference/outreach/leads.json`: hand-kept leads (`{"leads": [{name, project, town, status, next, ...}]}`);
+  it wins when a list has the same firm (same name in the same town).
+- `knowledge/reference/outreach/sources.py`: the deployment's own list readers, loaded fresh when the file changes.
+  It defines `LABELS` (group id -> name, in page order), `FEEDS` (group id -> `[{job, what}]`, the jobs that keep the
+  list fresh), `WATCHED` / `watched(o)` (files whose change rebuilds the page) and `readers(o)` (functions that each
+  return leads built with `o.lead(...)`). A reader that raises hides only its own list, never the page.
+  `examples/job-search/knowledge/reference/outreach/sources.py` is a full example with every field.
+- Research: `artifacts.json`, `research-files.json` and every run folder under `knowledge/reference/research/`.
+
+**A lead** (`o.lead(...)`, defaults in `_lead`): `name`, `project` (its group), `town`, `segment` (the role it is
+about), `know` (one line on the firm), `status` (`not contacted`, `drafted`, `sent`, `replied`, `meeting`, `client`,
+`rejected`, `dropped`, or a word of the list's own), `next`, `touched`, `web` (its logo is fetched once and cached in
+`OUTREACH_LOGOS`), `chance` (`high`/`mid`/`low`) with `chance_why`, `person`, and `detail`: sections a tap opens,
+`[{title, rows: [{label?, text, url?, path?}], mail?}]`. A section with `mail` (`to, subject, attach, body`) draws
+as the mail itself, with a send link and a Copy text button. A job search adds per role, in an "Open roles" section: `fit`, `field`, `ai`
+(`native`/`daily`/`mentioned`/`none`) with `ai_quote` (the ad's own words), `posted`, `live` (`open`/`closed`),
+`closed_since`, `checked`; and per card `ad: 'closed'`, `ai`, `ai_why`, `posted` (newest open ad).
+
+**Filters and sort.** A lead's `facets` (`{"Where": [...], "Field": [...], "Open role": [...], "AI": [...]}`, a card
+may hold several values) become the page's filter dropdowns with counts; the page adds State, Chance and Posted
+itself. Sort: next move first, newest ad, recently active, best chance, most AI. The whole filter state lives in the
+URL hash, so a filtered view is a link.
+
+**Moves: a tap starts an agent.** A lead's `moves` (`[{id, label, icon, primary?, task, brief}]`) draw as buttons
+("Write the draft", "Rewrite the draft", "Drop it", "Draft a follow-up"). `POST /api/outreach/move` files the move's
+brief, written by the reader and never by the page, as a task for the task agent (`client/task-agent`); the card
+shows the agent working until the task closes. One open agent task per lead. The agent drafts; sending stays a
+person's step.
+
+**Kept fresh by.** Each group's `FEEDS` jobs show on top with their last run, next run and state, read live from
+`/machines`; a job not seen on any machine shows as unknown, not hidden. For a job search these are typically a
+nightly scout (reads the job boards, a model rates each new role's fit and AI level), a morning ad check (opens every
+ad, marks closed ones, reads when each went up) and a learner that marks drafts as sent once the mail went out.
+They live in the deployment's own job-search repo, not here.
+
+Try it on the example:
+
+```
+OUTREACH_BRAIN=examples/job-search TASKS_TOKEN=demo USAGE_TOKEN=demo python3 hub/server.py
+# http://127.0.0.1:4829/outreach#leads?p=job-search
+```
+
+`tests/test_outreach.py` loads the example through the same code, so it cannot drift from what the page reads.
+
 ## Feedback from any page (task 1913)
 
 Every page's header has a pen (`web/feedback.js`, loaded by `hub.js`). A tap takes a screenshot of what is on screen
