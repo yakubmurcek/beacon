@@ -179,6 +179,9 @@ class BackupsTest(unittest.TestCase):
         work = self.read()[0][5]
         self.assertIn(('app', 'dev, wip', '✓ on atlas as a bundle', 'good'),
                       [(f['name'], f['count'], f['check'], f['tone']) for f in work['folders']])
+        self.assertEqual(work['sub'], 'every commit is saved, 1 only on atlas as a bundle (of 40 repos)')
+        self.report['repos'].update(bundled=[])
+        work = self.read()[0][5]
         self.assertEqual((work['tone'], work['sub']), ('good', 'every commit is on GitHub (of 40 repos)'))
         self.report['repos'].update(unknown=['site'])
         work = self.read()[0][5]

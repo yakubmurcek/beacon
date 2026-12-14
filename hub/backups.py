@@ -418,8 +418,10 @@ def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
     if lines:
         total, only = rp.get('total') or '?', len(cast(list[Any], rp.get('unpushed') or []))
         unknown = len(cast(list[Any], rp.get('unknown') or []))
+        bundled = len(cast(list[Any], rp.get('bundled') or []))
         what = (f'{only} repo{"s" * (only != 1)} with commits only on the Mac' if only
                 else f'{unknown} not checked: GitHub not reachable' if unknown
+                else f'every commit is saved, {bundled} only on atlas as a bundle' if bundled
                 else 'every commit is on GitHub') + f' (of {total} repos)'
         where = [c.box] if only or unknown else [c.github, c.box]
         out.append({'icon': '📤', 'name': 'Mac work not on GitHub', 'what': what, 'where': where, 'bytes': None,
