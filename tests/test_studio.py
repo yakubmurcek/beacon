@@ -134,6 +134,16 @@ class StudioTest(unittest.TestCase):
         st.run_once()
         self.assertEqual(sum(p.startswith('Which project') for p in self.asked), 1)
 
+    def test_a_one_off_folder_is_no_card_of_its_own(self):
+        def reply(p):
+            return {'1': 'other'} if p.startswith('Which project') else None
+        st = self.studio([s('a', 'effort-bakeoff')], reply)
+        self.assertEqual(st.run_once()['projects'], [])
+        st.read_task_projects = lambda: {'effort-bakeoff'}  # once it has tasks of its own it is a real project
+        st.week = ({}, 0)
+        st.picked.clear()
+        self.assertEqual([p['key'] for p in st.run_once()['projects']], ['effort-bakeoff'])
+
     def test_a_session_filed_under_the_tools_shows_their_name(self):
         st = self.studio([s('a', '(home)')], lambda p: {'1': 'hq'} if p.startswith('Which project') else None)
         self.assertEqual(st.run_once()['projects'][0]['name'], st.projects['hq']['name'])
