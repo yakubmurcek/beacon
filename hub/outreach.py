@@ -370,6 +370,8 @@ class Outreach:
         self.dates = {}  # a source changed: its last-touched day may have too
         leads, research = self.leads(), self.research()
         for x in leads:  # a viewer link only for a file this box has (else the GitHub url, if any, carries it)
+            if x['status'] == 'contacted':  # one stage, one word: we reached out and wait (the owner's call 2026-12-15)
+                x['status'] = 'sent'
             if x['source'].get('path') and self.resolve(x['source']['path']):
                 x['source']['link'] = '/outreach/doc?p=' + urllib.parse.quote(x['source']['path'])
             for sec in x.get('detail') or []:

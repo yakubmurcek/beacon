@@ -34,8 +34,12 @@
    "href": "/inbox"
   },
   "outreach": {
-   "label": "Outreach",
-   "href": "/outreach"
+   "label": "Leads",
+   "href": "/outreach#leads"
+  },
+  "research": {
+   "label": "Research",
+   "href": "/outreach#research"
   },
   "money": {
    "label": "Money",
@@ -833,13 +837,6 @@
    "when": "only when there are notices"
   },
   {
-   "id": "outreach.views",
-   "page": "outreach",
-   "label": "Leads / Research tabs",
-   "kind": "nav",
-   "selector": "nav.views"
-  },
-  {
    "id": "outreach.summary",
    "page": "outreach",
    "label": "Summary numbers",
@@ -858,9 +855,9 @@
   {
    "id": "outreach.waiting",
    "page": "outreach",
-   "label": "Waiting on you",
+   "label": "Needs you button",
    "kind": "list",
-   "selector": "section.waits",
+   "selector": "section.hero .needs",
    "when": "#leads, only when decisions wait"
   },
   {
@@ -882,7 +879,7 @@
   {
    "id": "outreach.filters",
    "page": "outreach",
-   "label": "Project chips and search",
+   "label": "Search",
    "kind": "filters",
    "selector": "#view > .filters",
    "when": "#leads and #research"
@@ -944,8 +941,8 @@
    "when": "after selecting text in a draft"
   },
   {
-   "id": "outreach.research",
-   "page": "outreach",
+   "id": "research.list",
+   "page": "research",
    "label": "Research list",
    "kind": "list",
    "selector": "#list.docs",
