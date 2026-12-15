@@ -25,7 +25,6 @@ import scout  # noqa: E402
 from outreach import Outreach  # noqa: E402
 
 from jobsearch import cards  # noqa: E402
-from jobsearch import mail as mailbox  # noqa: E402
 
 EXAMPLE = os.path.join(ROOT, 'examples', 'job-search')
 os.environ.pop('JOB_SEARCH_DATA')  # set only while this module's tests run: the env reaches other tests' hubs
@@ -483,6 +482,7 @@ class MailState(unittest.TestCase):
         self.assertIsNone(c['Northwind Labs'].get('mail'))
 
     def test_free_mail_domains_match_only_a_full_address(self):
+        mailbox = cards.mailbox  # jobsearch/mail.py
         firm = mailbox.firm_of({'boss@gmail.com'}, ['https://www.seznam.cz'], 'seznam')
         self.assertTrue(mailbox.matches('boss@gmail.com', firm))
         self.assertFalse(mailbox.matches('friend@gmail.com', firm))

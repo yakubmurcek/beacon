@@ -18,12 +18,9 @@ import json
 import os
 import re
 import sqlite3
-import sys
 import zoneinfo
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, 'hub'))
-import settings  # noqa: E402
+from .data import settings  # the hub's settings, read the way the hub reads them
 
 DAYS = 180  # how far back a conversation counts
 SENT = {'Sent Messages', 'Sent', 'Sent Items'}
