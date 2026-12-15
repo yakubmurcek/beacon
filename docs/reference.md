@@ -1023,8 +1023,10 @@ Design: [docs/design/2026-12-usage-sensing.md](design/2026-12-usage-sensing.md).
   token, a tagged server or another site's page (204 either way), and a browser driven by a program sends nothing,
   so screenshots and checks never fill his numbers. An agent driving his own Chrome (Claude in Chrome: his login, no
   webdriver flag) is caught another way: `tasks hook-gate` (`client/tasks`) posts each Beacon page such a call is
-  about to open to `POST /api/ux/agent`, and every event carries its tab's id, so a tab whose view opens that page
-  within 90 s is the agent's and is left out of every count (kept raw; the page shows how many agent views). On a
+  about to open to `POST /api/ux/agent` (one request, under a second), and every event carries its tab's id: a tab
+  whose *first* view opens that page within 90 s of the note is flagged once in `ux_agent_tabs` and left out of every
+  count (kept raw; the page shows how many agent views). Only the first view, so his own tab reloading the same page
+  stays his; the bare hub name counts as `/tasks` and an old redirected path as its new page. On a
   computer, time counts only while the window has focus and he moved, typed or scrolled in the last minute (a tab
   left on a second screen once counted 27 minutes). Raw events stay in `ux_events` forever; `GET /api/ux?days=&device=`
   counts them on read. Not covered yet: Money and Lighthouse (no `hub.js` there).
