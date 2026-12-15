@@ -43,7 +43,9 @@ AUTO = re.compile(
     r'(^|[-_.+])(no-?_?reply|do-?not-?reply|newsletters?|news|notifications?|notify|mailer-daemon|postmaster|marketing|bounces?)'
     r'([-_.+]|@)'
 )
-ROLE = re.compile(r'^(info|hello|hi|team|support|help|billing|invoices?|sales|office|contact|careers?|jobs?|hr|recruit\w*|kariera)@')
+ROLE = re.compile(
+    r'^(info|hello|hi|team|support|help|billing|invoices?|sales|office|contact|careers?|jobs?|hr|recruit\w*|kariera)@'
+)
 ADDR = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
 _stamp = {}  # db -> (when, value)
 
