@@ -1,0 +1,57 @@
+name: PR gates
+# Two of the checks main's ruleset requires (`merge-window`, `owner-ok`), decided by scripts/pr_gates.py and
+# .github/merge-rules.json. pull_request_target runs this file and the script from main, never from the PR, so a
+# change can't loosen the rules that gate it; nothing from the PR is checked out or run (the script reads the PR
+# through the API). The schedule re-posts merge-window on every open PR at the window's edges (Prague time, both
+# summer and winter in UTC), so GitHub's auto-merge lands a PR that waited overnight.
+on:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] no PR code is checked out or run; see above
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  schedule:
+    - cron: '1 7,8,19,20 * * *'
+
+permissions: {}
+
+jobs:
+  merge-window:
+    name: merge-window status
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (main's copy: no ref given)
+        with:
+          persist-credentials: false
+      - run: python3 scripts/pr_gates.py window --all
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python3 scripts/pr_gates.py window --sha "$SHA"
+        if: github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+
+  owner-ok:
+    name: owner-ok
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: owner-ok-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write  # takes the owner's label off after a push
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (main's copy: no ref given)
+        with:
+          persist-credentials: false
+      - run: python3 scripts/pr_gates.py owner --pr "$PR" ${PUSHED:+--pushed}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          PUSHED: ${{ github.event.action == 'synchronize' && '1' || '' }}

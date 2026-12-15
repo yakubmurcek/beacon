@@ -81,14 +81,34 @@ node ts/apps/api/build.mjs && node ts/apps/api/bundle/server.js   # http://127.0
 CI runs the same `scripts/check` once on every pull request and again on `main` after each merge
 (`.github/workflows/ci.yml`); Dependabot keeps the Actions current.
 
-**Every change is a PR (since 2026-12-15).** `main` is protected by a repository ruleset: no direct pushes, no force
-pushes, no deletion, nobody bypasses it (the agents act as the owner's login, so an admin bypass would cover them
-too). A PR merges only when the CI jobs `check`, `check-ts` and `supply chain` (their full `name:` strings) are green on a
-branch that is up to date with `main`, by squash. The gate's review is its own condition, shown on the PR as the
-`ai-review` status but not required by the ruleset: the owner's own PRs, Dependabot's and anything merged while the
-gate is paused or stopped by its breaker still merge on green CI (a status his login can post would be no guard). A session pushes a branch, opens the
-PR and hands it over with `tasks ready`; the merge gate below reviews it and merges it in its hours. The owner reversed
-his 2026-11-28 call ("one branch main, no PR wait") so that a red change never goes live before anyone sees it.
+**Every change is a PR, and GitHub merges it (since 2026-12-15).** The owner reversed his 2026-11-28 call ("one branch
+main, no PR wait") so that a red change never goes live before anyone sees it, and chose the standard GitHub flow over
+Beacon's own merge gate. `main` has a repository ruleset: no direct pushes, no force pushes, no deletion, nobody
+bypasses it (the agents act as the owner's login, so an admin bypass would cover them too), squash merges only, and
+these required checks, each pinned to GitHub Actions:
+- `check`, `check-ts`, `supply chain`: CI (their full job `name:` strings; renaming a job breaks the ruleset).
+- `ai-review` (`.github/workflows/ai-review.yml`): the one review of every PR. Claude reads the PR's description and
+  diff through the API (only `gh pr view` / `gh pr diff`) and passes or fails it; it signs in with the owner's Claude
+  subscription (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, a repository secret), so no API billing. A skipped
+  or empty run fails. Dependabot's bumps skip it (the supply chain check covers them).
+- `merge-window` and `owner-ok` (`.github/workflows/pr-gates.yml`, `scripts/pr_gates.py`, rules in
+  `.github/merge-rules.json`): `merge-window` is a commit status, green only 9:00 to 21:00 Prague time and re-posted on
+  every open PR at both edges by the workflow's schedule, so a PR finished at night merges in the morning (the owner
+  kept the window, 2026-12-15; the Jobs tab shows it). `owner-ok` fails while a PR touches an owner path (auth and
+  secrets, CI and the merge rules, the checks, the database shape), adds or removes a line the rules name outside
+  tests (a schema change, a data delete, a key, a lint silencer), or carries a `Quality-exception:` /
+  `Fail-first-exception:` line, until the owner puts the `owner-ok` label on it; a new push takes the label off. Since
+  01-12 that would have held 9 of 141 changes. Every other check config merges on green checks alone because
+  `scripts/check` fails a change to one without a `Quality-exception:` line.
+
+Both workflows run on `pull_request_target`, so GitHub runs main's copy of them and of the script, never the PR's: a
+change can't loosen the rules that gate it, and nothing from the PR is checked out or run. Strict "up to date" is off:
+nothing would bring a PR up to date by itself (GitHub's merge queue needs an organization), and main's own CI after
+each merge is the net. A session works on a branch, opens the PR, and `tasks ready` turns on GitHub's auto-merge
+(pinned to the head it checked) when the repo's ruleset requires `ai-review`; an unattended task-agent run's PR gets
+the same when it is labelled. The task closes when the PR merges (`task-agent sync-prs`). The `owner-ok` label is a
+convention, not a lock: the agents share the owner's login, so only their rules keep them from adding it (the
+standard fix is a separate account for the agents).
 
 ### AI UI review: the bugs no rule names yet (task 1998)
 
@@ -766,10 +786,9 @@ Loose ends, every run, quietly (a task note, no push):
   away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
-  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. The review's verdict is also posted on the head it read as the commit status
-  `ai-review`, so it shows among the PR's checks. Merged with
+  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. Merged with
   `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
-  weekends), at most `per_day` (`null`: no daily cap, Beacon since 2026-12-15); a later
+  weekends), at most `per_day`; a later
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
@@ -777,8 +796,9 @@ Loose ends, every run, quietly (a task note, no push):
   Handed-over PRs it may never merge (a denied path, a denied line, a loosened check) get one `⏳ Needs you: merge …?`
   note per task naming them all, again only when those PRs or heads change (`_told` in `automerged.json`), so they
   reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
-  Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221; since 2026-12-15 every change goes through it,
-  see "Every change is a PR" above). It denies the approval gate and merge machinery
+  Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221; removed 2026-12-15, when GitHub took over
+  Beacon's merges: see "Every change is a PR" above; the gate still serves other repos, and its last rules are kept as
+  `tests/fixtures/automerge-rules.json` for the gate's tests). It denied the approval gate and merge machinery
   (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check
   configuration (a test parses that list), sign-in and proxy code, and the schema capture; a column added inside a
   `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too.
@@ -1152,7 +1172,7 @@ an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY
 function already listed, nor jobs outside this repo (linux-setup timers): those are for the review. The gate's
 switches live in its state on its own box (`TASK_AGENT_STATE`/`CONTROL`: `automerged.json`, `stopped`): that box's
 collector reads them (same user and defaults as the gate; a test fails if the defaults drift) and sends them as
-`gate` with every push. With a report under 15 minutes old the card says "Merging · 2 of 5 in 24 h" (or "2 in 24 h" with no cap), "Switched off",
+`gate` with every push. With a report under 15 minutes old the card says "Merging · 2 of 5 in 24 h", "Switched off",
 "Stopped for good: one of its merges was reverted" or "Done for now"; without one it says only "inside merge hours"
 and that the switches are not reported. It shows this checkout's rules file only (main, as
 deployed); a repo of another checkout with its own `automerge.json` is not drawn yet.

@@ -1149,6 +1149,20 @@ def label_one(url, slug, n, claimed, env, tid=None):
         f.seek(0)
         f.truncate()
         json.dump(heads, f)
+    if github_merges(slug, env):  # Beacon since 2026-12-15: GitHub merges it once its required checks are green
+        r = subprocess.run([GH, 'pr', 'merge', url, '--auto', '--squash', '--match-head-commit',
+                            (pr.get('head') or {}).get('sha') or ''], env=env, capture_output=True, text=True,
+                           timeout=60, check=False)
+        if r.returncode:
+            raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+
+
+def github_merges(slug, env):
+    """The repo's default branch rules require the `ai-review` check: GitHub's auto-merge lands its PRs (the standard
+    flow, Beacon since 2026-12-15), not `automerge` below. Same test as `tasks ready`."""
+    rules = gh_json(['api', f'repos/{slug}/rules/branches/main'], env) or []
+    return any(c.get('context') == 'ai-review' for x in rules if x.get('type') == 'required_status_checks'
+               for c in (x.get('parameters') or {}).get('required_status_checks') or [])
 
 
 def only_since(slug, old, new, claimed, env):
@@ -2673,26 +2687,9 @@ def up_to_date(pr, repo, env):
     return False
 
 
-REVIEW_CONTEXT = 'ai-review'  # the review's verdict as a commit status on the PR's head: shown, never required
-
-
-def review_status(pr, repo, ok, why, env):
-    """The review's verdict as a commit status on the head it read, so it shows in the PR's checks next to CI. Not a
-    required check in the branch rules: an owner's own PR, a Dependabot PR or a paused gate would then block his merge
-    button, and a status his login can post is no guard anyway. A failed post is only printed."""
-    r = subprocess.run([GH, 'api', '-X', 'POST', f"repos/{repo}/statuses/{pr['headRefOid']}",
-                        '-f', f"state={'success' if ok else 'failure'}", '-f', f'context={REVIEW_CONTEXT}',
-                        '-f', f"description={('passed' if ok else 'not passed: ' + why)[:140]}",
-                        '-f', f"target_url={pr['url']}"],
-                       env=env, capture_output=True, text=True, timeout=60, check=False)
-    if r.returncode:
-        print(f"task-agent: review status on {pr['url']} not posted: {(r.stderr or r.stdout).strip()[:200]}",
-              file=sys.stderr)
-
-
 def automerge_one(pr, rules, env, tried):
-    """One candidate: up to date, checks there and green, a fresh review (once per head, its verdict also a commit
-    status on that head), then the squash merge of exactly the head that was checked and reviewed."""
+    """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
+    exactly the head that was checked and reviewed."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
     if check_count(pr, env) < rules.get('min_checks', 1):
@@ -2707,7 +2704,6 @@ def automerge_one(pr, rules, env, tried):
     if ok is None:
         return False  # checks still run
     tried[pr['url']] = pr['headRefOid']
-    review_status(pr, rules['repo'], ok, why, env)
     if not ok:
         print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
         return False
@@ -2789,16 +2785,9 @@ def automerge_repo(slug, env):
     if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
         save_log(path, log)
         return
-    if capped(rules, today) or not merge_hours(rules):
+    if len(today) >= rules.get('per_day', 3) or not merge_hours(rules):
         return
     merge_round(rules, env, path, log, today)
-
-
-def capped(rules, today):
-    """The day's merges reached the repo's cap. `per_day: null` is no cap (Beacon since 2026-12-15, his call: the
-    required checks, the review and the breaker are the brakes); left out, 3."""
-    cap = rules.get('per_day', 3)
-    return cap is not None and len(today) >= cap
 
 
 PR_FIELDS = 'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository,labels'
@@ -2900,7 +2889,7 @@ def merge_round(rules, env, path, log, today):
     tried = log.setdefault('_reviewed', {})
     held = []
     for pr in sorted(prs, key=lambda p: p['createdAt']):
-        if capped(rules, today) or stopped():
+        if len(today) >= rules.get('per_day', 3) or stopped():
             break
         try:
             if below_line(pr, rules) or head_problem(pr, rules, env):

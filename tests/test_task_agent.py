@@ -2268,13 +2268,10 @@ class AutoMergeTest(unittest.TestCase):
         self.addCleanup(setattr, self.agent.agentrun, 'merge_gate', self.agent.agentrun.merge_gate)  # shared module
         self.agent.agentrun.merge_gate = gate
         real_run = self.agent.subprocess.run
-        self.statuses = []
         def run(cmd, *a, **k):
             if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
                 self.merged.append(cmd[3])
                 self.assertIn('--match-head-commit', cmd)
-            if cmd[:4] == [self.agent.GH, 'api', '-X', 'POST'] and '/statuses/' in cmd[4]:
-                self.statuses.append((cmd[4].rsplit('/', 1)[-1], cmd[6]))
             if cmd[0] == self.agent.GH:
                 return self.agent.subprocess.CompletedProcess(cmd, 0, '', '')
             return real_run(cmd, *a, **k)
@@ -2420,25 +2417,6 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(len(self.merged), 1)
 
-    def test_the_reviews_verdict_shows_on_the_head_it_read(self):
-        self.prs = [self.pr(1, 'fix: a')]
-        self.agent.automerge()
-        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
-        self.assertEqual(self.statuses, [('sha1', 'state=success')])  # an ai-review check on the PR, not a required one
-
-    def test_a_failed_review_is_a_failing_status_and_never_merges(self):
-        self.prs = [self.pr(1, 'fix: a')]
-        self.agent.agentrun.merge_gate = lambda *a, **k: (False, 'a bug')
-        self.agent.automerge()
-        self.agent.automerge()
-        self.assertEqual((self.merged, self.statuses), ([], [('sha1', 'state=failure')]))  # reviewed once per head
-
-    def test_no_daily_cap_when_the_rules_say_null(self):
-        self.gh_rules = {'o/app': dict(self.RULES, per_day=None)}
-        self.prs = [self.pr(n, f'fix: {n}') for n in range(1, 5)]
-        self.agent.automerge()
-        self.assertEqual(len(self.merged), 4)
-
     def test_no_checks_yet_is_not_green(self):
         self.prs = [self.pr(1, 'fix: a')]
         real = self.agent.gh_json
@@ -2482,7 +2460,9 @@ class AutoMergeTest(unittest.TestCase):
     # ---- task 2221: Beacon's own rules, and the holes a fresh review found in the first try
 
     def beacon_rules(self):
-        with open(os.path.join(ROOT, '.agent', 'automerge.json')) as f:
+        """The rules Beacon's own merge gate used until 2026-12-15 (GitHub merges Beacon's PRs since): a full, real
+        rules file, kept to test the gate that other repos still use."""
+        with open(os.path.join(ROOT, 'tests', 'fixtures', 'automerge-rules.json')) as f:
             return json.load(f)
 
     def test_beacon_denies_the_gate_the_merge_machinery_and_every_check_config(self):

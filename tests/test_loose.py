@@ -24,7 +24,8 @@ def node(repo, n, **kw):
     created = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - days * 86400))
     return {'number': n, 'title': f'{repo} change {n}', 'url': f'{GH}/{repo}/pull/{n}', 'createdAt': created,
             'updatedAt': created, 'isDraft': False, 'headRefName': kw.get('branch', 'feature'), 'bodyText': kw.get('body', ''),
-            'repository': {'name': repo, 'automerge': {'id': 'x'} if gate else None, 'ci': {'id': 'y'} if gate else None},
+            'repository': {'name': repo, 'automerge': {'id': 'x'} if gate else None, 'ci': {'id': 'y'} if gate else None,
+                           'review': {'id': 'z'} if kw.get('review') else None},
             'commits': {'nodes': [{'commit': {'statusCheckRollup': {'state': checks} if checks else None}}]}}
 
 
@@ -79,6 +80,8 @@ class LooseTest(unittest.TestCase):
         self.assertEqual(by[4]['tasks'], [])
         self.assertTrue(by[2]['red'] and not by[1]['red'] and not by[4]['red'])
         self.assertEqual((by[1]['path'], by[3]['path']), ('gate', 'none'))
+        native = loose.shape(node('beacon', 5, gate=False, review=True), {}, time.time())
+        self.assertEqual(native['path'], 'github')  # the AI review workflow: GitHub's auto-merge lands it
         v = lo.view()
         self.assertEqual(v['counts'], {'unmerged': 4, 'no_path': 2, 'no_task': 1, 'old': 1, 'red': 1,
                                        'stalled': 0, 'waiting': 0})

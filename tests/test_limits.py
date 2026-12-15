@@ -26,19 +26,32 @@ def by_id(now):
     return {x['id']: x for x in limits.view(now)}
 
 
+FIXTURE = os.path.join(ROOT, 'tests', 'fixtures', 'automerge-rules.json')  # a gate's rules, as other repos keep them
+
+
 class Limits(unittest.TestCase):
+    def test_githubs_merge_window_is_its_rules_file(self):
+        with open(os.path.join(ROOT, '.github', 'merge-rules.json'), encoding='utf-8') as f:
+            w = json.load(f)['merge_window']
+        lo, hi = w['hours']
+        self.assertEqual(w['timezone'], TIMEZONE)  # at() builds hours in the hub's zone
+        line = by_id(at(lo))['merge-window']
+        self.assertIn(f'Only {lo}:00 to {hi}:00', line['rule'])
+        self.assertEqual((line['state'], line['now']), ('open', f'Merging · until {hi}:00'))
+        self.assertEqual(by_id(at(hi))['merge-window']['now'], f'Not merging now · again at {lo}:00')
+        self.assertNotIn('merge-gate', by_id(at(lo)))  # Beacon itself has no merge gate rules any more
+
     def test_the_merge_window_is_the_rules_file(self):
-        with open(os.path.join(ROOT, '.agent', 'automerge.json'), encoding='utf-8') as f:
+        with open(FIXTURE, encoding='utf-8') as f:
             rules = json.load(f)
         lo, hi = rules['hours']
-        gate = by_id(at(lo))['merge-gate']
+        with mock.patch.object(limits, 'AUTOMERGE', FIXTURE):
+            gate, late = by_id(at(lo))['merge-gate'], by_id(at(hi))['merge-gate']
         self.assertIn(f'Only {lo}:00 to {hi}:00', gate['rule'])
-        cap = rules['per_day']
-        self.assertIn('no daily cap' if cap is None else f'at most {cap} a day', gate['rule'])
+        self.assertIn(f"at most {rules['per_day']} a day", gate['rule'])
         self.assertEqual(gate['state'], 'open')
-        self.assertEqual(by_id(at(hi))['merge-gate']['state'], 'closed')
-        self.assertEqual(by_id(at(hi))['merge-gate']['now'],
-                         f'Outside merge hours · again at {lo}:00 · its switches not reported')
+        self.assertEqual(late['state'], 'closed')
+        self.assertEqual(late['now'], f'Outside merge hours · again at {lo}:00 · its switches not reported')
 
     def test_the_gate_defaults_are_the_gates_own(self):
         with open(limits.TASK_AGENT, encoding='utf-8') as f:
@@ -90,7 +103,10 @@ class GateSwitches(unittest.TestCase):
     """The merge gate's switches, sent by its box's collector (collector/host.py gate), on the card."""
 
     def setUp(self):
-        with open(os.path.join(ROOT, '.agent', 'automerge.json'), encoding='utf-8') as f:
+        patch = mock.patch.object(limits, 'AUTOMERGE', FIXTURE)
+        patch.start()
+        self.addCleanup(patch.stop)
+        with open(FIXTURE, encoding='utf-8') as f:
             self.rules = json.load(f)
         self.repo, (self.lo, self.hi), self.cap = self.rules['repo'], self.rules['hours'], self.rules['per_day']
 
@@ -103,23 +119,12 @@ class GateSwitches(unittest.TestCase):
 
     def test_merging_only_when_its_box_says_nothing_stops_it(self):
         got = self.line(self.lo, self.report(merged=2))
-        count = '2' if self.cap is None else f'2 of {self.cap}'
-        self.assertEqual((got['state'], got['now']), ('open', f'Merging · until {self.hi}:00 · {count} in 24 h'))
+        self.assertEqual((got['state'], got['now']), ('open', f'Merging · until {self.hi}:00 · 2 of {self.cap} in 24 h'))
         self.assertEqual(self.line(self.lo, self.report(stopped='x'))['now'],
                          'Switched off · nothing merges until it is started again')
         self.assertEqual(self.line(self.lo, self.report(breaker='reverted'))['state'], 'broken')
-        if self.cap is not None:
-            self.assertEqual(self.line(self.lo, self.report(merged=self.cap))['now'],
-                             f'Done for now: {self.cap} of {self.cap} in 24 h')
-
-    def test_a_capped_rules_file_stops_at_its_cap_and_null_never_does(self):
-        for cap, words in ((5, 'Done for now: 5 of 5 in 24 h'), (None, f'Merging · until {self.hi}:00 · 5 in 24 h')):
-            with tempfile.TemporaryDirectory() as d:
-                path = os.path.join(d, 'automerge.json')
-                with open(path, 'w', encoding='utf-8') as f:
-                    json.dump(dict(self.rules, per_day=cap), f)
-                with mock.patch.object(limits, 'AUTOMERGE', path):
-                    self.assertEqual(self.line(self.lo, self.report(merged=5))['now'], words)
+        self.assertEqual(self.line(self.lo, self.report(merged=self.cap))['now'],
+                         f'Done for now: {self.cap} of {self.cap} in 24 h')
 
     def test_an_old_or_missing_report_claims_only_the_hours(self):
         for got in (self.line(self.lo, None), self.line(self.lo, self.report(), seen_ago=3600)):

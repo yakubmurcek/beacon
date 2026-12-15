@@ -30,6 +30,7 @@ from settings import TIMEZONE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
+MERGE_RULES = os.path.join(ROOT, '.github', 'merge-rules.json')  # GitHub's merge window (scripts/pr_gates.py)
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
@@ -42,7 +43,7 @@ GATE_FRESH = 15 * 60  # the gate's box reports every minute: older than this, it
 
 # The names (functions or constants) whose hour windows and daily caps this module shows; the test reads it.
 COVERS: dict[str, set[str]] = {
-    'task-agent': {'merge_hours', 'capped', 'automerge_repo', 'merge_round', 'quiet_now', 'QUIET', 'MAX_RUNS_A_DAY',
+    'task-agent': {'merge_hours', 'automerge_repo', 'merge_round', 'quiet_now', 'QUIET', 'MAX_RUNS_A_DAY',
                    'RETRIES_A_DAY', 'DAILY_USD', 'weekly'},
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
@@ -126,7 +127,7 @@ def now_words(is_open: bool, open_word: str, closed_word: str, until: int, again
     return 'closed', f'{closed_word} · again at {hhmm(again)}'
 
 
-def gate_now(inside: bool, lo: int, hi: int, cap: int | None, repo: str, ctx: Ctx) -> tuple[str, str]:
+def gate_now(inside: bool, lo: int, hi: int, cap: int, repo: str, ctx: Ctx) -> tuple[str, str]:
     """('open'|'closed'|'broken', words for right now): the hours, and the switches its box reported (the kill switch,
     a reverted merge, the day's cap). Without a fresh report only the hours are known: "inside merge hours", never
     "merging"."""
@@ -144,11 +145,11 @@ def gate_now(inside: bool, lo: int, hi: int, cap: int | None, repo: str, ctx: Ct
     if breaker:
         return 'broken', 'Stopped for good: one of its merges was reverted'
     done = int(mine.get('merged_24h') or 0)
-    if cap is not None and done >= cap:
+    if done >= cap:
         return 'closed', f'Done for now: {done} of {cap} in 24 h'
     if not inside:
         return 'closed', f'Outside merge hours · again at {hhmm(lo)}'
-    return 'open', f'Merging · until {hhmm(hi)} · {done} {"" if cap is None else f"of {cap} "}in 24 h'
+    return 'open', f'Merging · until {hhmm(hi)} · {done} of {cap} in 24 h'
 
 
 def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
@@ -161,15 +162,29 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
         raise ValueError('the rules file is not an object')
     rules = cast(dict[str, Any], rules)
     lo, hi = need(rules.get('hours') or default_hours, 'merge hours')
-    # `per_day: null` in the rules file is no daily cap (Beacon since 2026-12-15); left out, the gate's own default.
-    cap = None if 'per_day' in rules and rules['per_day'] is None else need(rules.get('per_day', default_cap),
-                                                                             'merges a day')
+    cap = need(rules.get('per_day', default_cap), 'merges a day')
     state, now = gate_now(merge_open(lo, hi, hour), lo, hi, cap, str(rules.get('repo') or ''), ctx)
-    return [{'id': 'merge-gate', 'icon': '🔀', 'title': 'PRs merge by themselves',
-            'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · '
-                    f'{"no daily cap" if cap is None else f"at most {cap} a day"} · '
+    return [{'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
+            'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
                     'one reverted merge stops it for good',
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
+
+
+def github_merges(_hour: int, ctx: Ctx) -> list[Limit]:
+    """The merge window GitHub keeps for this repo's PRs: the `merge-window` check (scripts/pr_gates.py) is green only
+    inside the hours of .github/merge-rules.json, in that file's time zone, and auto-merge waits for it."""
+    if not os.path.exists(MERGE_RULES):  # a deployment whose repo has no such rules
+        return []
+    with open(MERGE_RULES, encoding='utf-8') as f:
+        rules: Any = json.load(f)
+    w: Any = need(rules.get('merge_window'), 'merge window')
+    lo, hi = need(w.get('hours'), 'merge hours')
+    hour = datetime.fromtimestamp(ctx['now'], ZoneInfo(str(need(w.get('timezone'), 'time zone')))).hour
+    state, now = now_words(lo <= hour < hi, 'Merging', 'Not merging now', hi, lo)
+    return [{'id': 'merge-window', 'icon': '🔀', 'title': 'PRs merge by themselves',
+             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · once CI and the AI review pass; '
+                     f"a change to an owner path also waits for your {rules.get('owner_label') or 'owner'} label",
+             'state': state, 'now': now, 'source': os.path.relpath(MERGE_RULES, ROOT)}]
 
 
 def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
@@ -241,7 +256,8 @@ def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
 
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
-    ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
+    ('merge-window', 'Merge window', github_merges), ('merge-gate', 'Merge gate', merge_gate),
+    ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout))
 

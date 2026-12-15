@@ -7,8 +7,10 @@ ended on "another session's test is broken". This module reads the truth from Gi
 what a session said:
 
 - unmerged: every open PR in his repos (one GitHub search), each marked with
-  - its merge path: `gate` when its repo has `.agent/automerge.json` and CI (Beacon's merge gate can land it), else
-    `none` (it waits for a person forever: the pile that grows),
+  - its merge path: `github` when its repo has the AI review workflow (`.github/workflows/ai-review.yml`: GitHub's
+    auto-merge lands it once its required checks pass, Beacon since 2026-12-15), `gate` when it has
+    `.agent/automerge.json` and CI (Beacon's merge gate can land it), else `none` (it waits for a person forever:
+    the pile that grows),
   - its task: a task id in its body or branch, or a task note that links it,
   - red: its checks fail.
 - stalled: tasks marked doing that nobody touched for STALL_HOURS.
@@ -58,6 +60,7 @@ QUERY = """query($q: String!, $after: String) {
       number title url createdAt updatedAt isDraft headRefName bodyText
       repository { name
         automerge: object(expression: "HEAD:.agent/automerge.json") { id }
+        review: object(expression: "HEAD:.github/workflows/ai-review.yml") { id }
         ci: object(expression: "HEAD:.github/workflows") { id } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     } }
@@ -80,7 +83,7 @@ class PR(TypedDict):
     url: str
     draft: bool
     age_days: int
-    path: str  # gate | none
+    path: str  # github | gate | none
     red: bool
     tasks: list[int]
     marked: list[int]
@@ -145,7 +148,7 @@ def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float) -> PR:
     url = str(node['url'])
     return {'repo': str(repo['name']), 'number': int(node['number']), 'title': str(node['title']), 'url': url,
             'draft': bool(node.get('isDraft')), 'age_days': max(0, int((now - created) // 86400)),
-            'path': 'gate' if repo.get('automerge') and repo.get('ci') else 'none',
+            'path': 'github' if repo.get('review') else 'gate' if repo.get('automerge') and repo.get('ci') else 'none',
             'red': checks in RED, 'tasks': sorted(marked | linked.get(url, set())), 'marked': sorted(marked)}
 
 

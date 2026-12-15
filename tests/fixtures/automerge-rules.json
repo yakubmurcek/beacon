@@ -1,10 +1,10 @@
 {
-  "why": "Every change to Beacon lands through a PR (the owner reversed his 2026-11-28 call 'one branch main, no PR wait' on 2026-12-15: main is protected by a ruleset, no direct pushes, the standard GitHub flow). A session hands its PR over with `tasks ready` (an unattended run's PR is labelled agent-run by its run); this file lets those PRs merge when every check is green on current main and a fresh reviewer passes them against their task (its verdict also shows as the `ai-review` status), only in working hours, no daily cap (his call 2026-12-15: required checks, the review and the breaker are the brakes), never one that touches the paths below, adds the lines below (a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern), takes lines out of a test, carries a Quality-exception: commit or says BREAKING CHANGE: those wait for the owner's merge; one reverted merge stops it. Read only from main on GitHub; changing it always needs the owner's merge. Its CI also runs scripts/fail_first.py: a change to code and tests is green only if its tests fail on the old code.",
+  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; his notes: one branch main, no PR wait). Unattended agent runs stop at a PR; this file lets the PRs those runs opened, and the PRs a session handed over with `tasks ready` (both carry the agent-run label), merge when every check is green on current main and a fresh reviewer passes them against their task, at most 5 a day in working hours, never one that touches the paths below, adds the lines below (a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern), takes lines out of a test, carries a Quality-exception: commit or says BREAKING CHANGE; one reverted merge stops it. Auth, secrets, the approval gate and merge machinery, the checks and their config, the database shape and deleting data stay for a session or the owner. Read only from main on GitHub; changing it always needs a session's or the owner's merge. Its CI also runs scripts/fail_first.py: a change to code and tests is green only if its tests fail on the old code.",
   "repo": "yakubmurcek/beacon",
   "types": [
     "*"
   ],
-  "per_day": null,
+  "per_day": 5,
   "max_lines": 400,
   "max_files": 30,
   "hours": [
@@ -16,7 +16,7 @@
     "yakubmurcek"
   ],
   "min_checks": 5,
-  "rollback": "Rollback: git revert this squash commit through a PR (main takes no direct pushes), then pull on the hub server (web/ shows on reload, hub/ needs a restart of its service).",
+  "rollback": "Rollback: git revert this squash commit on main, then pull on the hub server (web/ shows on reload, hub/ needs a restart of its service). Merged by the agent under the autonomy line (Beacon lands alone, approved 2026-11-28).",
   "deny_paths": [
     "^\\.agent/",
     "^\\.github/",
