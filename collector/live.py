@@ -535,19 +535,36 @@ def background_jobs(pid, procs):
     return out
 
 
+# A background job that never ends by itself (a dev server, a bundler, a file watcher, `tail -f`) is not work: it
+# runs for days after the turn that started it. 2026-12-15: a session waiting on his OK of a video read "working"
+# on Team for hours because its Expo dev server ran on. Builds, tests and installs stay work.
+SERVER_JOB = re.compile(
+    r'\b(?:expo|react-native)\s+start\b'
+    r'|\bmetro\b'
+    r'|\bnext\s+(?:dev|start)\b'
+    r'|\bvite\b(?![.\-/]|\s+build\b)'
+    r'|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview|watch)\b'
+    r'|\bnpx\s+(?:serve|http-server|live-server)\b'
+    r'|\bhttp\.server\b|\bmanage\.py\s+runserver\b|\b(?:uvicorn|gunicorn|nodemon|watchexec)\b'
+    r'|\bflask\s+run\b|\bhugo\s+server\b|\bjekyll\s+serve\b|\brails\s+s(?:erver)?\b'
+    r'|\s--watch\b|\btail\s+(?:-\w*\s+)*-[a-zA-Z]*[fF]\b')
+
+
 def after_turn(state, reg, helpers_busy, procs):
     """A session whose turn is over can still be at work (2026-11-22: the app looked stopped while its
     helper agent or background job ran): background helpers or jobs mean working; a background `tasks wait`
-    alone means it waits for his answer on http://beacon/decisions. Returns (state, doing) or None to keep it."""
+    alone means it waits for his answer on http://beacon/decisions; a dev server or watcher left running is
+    not work (SERVER_JOB). Returns (state, doing) or None to keep it."""
     if state not in ('waiting', 'done') or not reg.get('pid'):
         return None
     jobs = background_jobs(reg['pid'], procs)
-    work = [j for j in jobs if not DECISION_WAIT.search(j)]
+    waits = [j for j in jobs if DECISION_WAIT.search(j)]
+    work = [j for j in jobs if not DECISION_WAIT.search(j) and not SERVER_JOB.search(j)]
     if helpers_busy:
         return 'working', f"{helpers_busy} helper agent{'s' if helpers_busy > 1 else ''} working"
     if work:
         return 'working', f'Background: $ {short(work[0])}'
-    if len(jobs) > len(work):
+    if waits:
         return 'waiting', 'Waiting for your answer on http://beacon/decisions'
     return None
 
