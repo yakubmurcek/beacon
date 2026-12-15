@@ -1,6 +1,7 @@
 """Machines and background jobs: what the hub shows at /api/machines and when it tells him."""
 import json
 import os
+
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
 import sys
 import tempfile

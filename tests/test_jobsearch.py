@@ -21,10 +21,10 @@ sys.path.insert(0, os.path.join(ROOT, 'jobsearch'))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 sys.path.insert(0, ROOT)
 import adcheck  # noqa: E402
+import data  # noqa: E402
 import scout  # noqa: E402
 from outreach import Outreach  # noqa: E402
 
-import data  # noqa: E402
 from jobsearch import cards  # noqa: E402
 
 EXAMPLE = os.path.join(ROOT, 'examples', 'job-search')
