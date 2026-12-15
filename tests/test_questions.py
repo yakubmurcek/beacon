@@ -822,6 +822,50 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(chat)), '')  # a chat, not work
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'stop_hook_active': True})), '')  # never twice
 
+    def test_a_warning_that_waits_on_his_ok_needs_a_card(self):
+        # 2026-12-15: "⚠️ … waiting on your OK" ended with only a note, so the OK never reached Decisions
+        os.environ['HOME'] = tempfile.mkdtemp()
+        tasks = self.server.Handler.tasks
+        t = tasks.create({'title': 'Paywall motion', 'status': 'doing',
+                          'body': '## Steps\n1. 🤖 Build it\n2. 👤 Owner approves the look'})
+        tasks.link(t['id'], 'Claude Code:sok')
+        note = ('Bash', {'command': f'tasks note {t["id"]} "Video sent"'})
+        ev = {'session_id': 'sok', 'last_assistant_message': '⚠️ Video sent; still waiting on your OK of the look.',
+              'transcript_path': self._turn(note)}
+        out = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))
+        self.assertIn('tasks ask', out['reason'])
+        self.assertNotIn('tasks handoff ID', out['reason'])
+        self.server.Handler.questions.create({'question': '⚠️ Video sent', 'kind': 'ending', 'task_id': t['id'],
+                                              'session_id': 'Claude Code:sok'}, 'agent')  # its ending card: no question
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason'])
+        cz = {**ev, 'last_assistant_message': '⚠️ Video je venku, čeká na tvé schválení.'}
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(cz)))['reason'])
+        for said in ('⚠️ Tests are not done; waiting on your OK to merge.', '⚠️ Not merged: needs your sign-off.',
+                     '⚠️ Awaiting your approval.', '⚠️ Waiting on you.', '⚠️ Čekám na tvoje OK.'):
+            self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
+                {**ev, 'last_assistant_message': said})))['reason'], said)
+        # the reply hides it, the note says it
+        in_note = {**ev, 'last_assistant_message': '⚠️ Not finished.', 'transcript_path': self._turn(
+            ('Bash', {'command': f'tasks note {t["id"]} "Left: waiting on his look OK"'}))}
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(in_note)))['reason'])
+        # work left that is not his: a note is enough, as before
+        build = {**ev, 'last_assistant_message': '⚠️ The build still runs on devbox.'}
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(build)), '')
+        none = {**ev, 'last_assistant_message': '⚠️ Helpers still run; until then nothing needs you to act.'}
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(none)), '')
+        quoted = {**ev, 'last_assistant_message': '⚠️ The card now reads "waiting on your OK" for builds.'}
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(quoted)), '')
+        # asked this turn: passes
+        asked = {**ev, 'transcript_path': self._turn(note, ('Bash', {'command': 'tasks ask "Look right?" -o Yes -o No'}))}
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(asked)), '')
+        # standing on his step with no card: refused even without the words
+        tasks.update(t['id'], {'step': 2})
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(build)))['reason'])
+        # a card already open on the task: nothing filed twice
+        self.server.Handler.questions.create({'question': 'Does the motion look right?', 'task_id': t['id']}, 'agent')
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(ev)), '')
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(build)), '')
+
     PLAN = ('✅ You can do this cleanly.\n\n**Setup (about 20 minutes, in this order):**\n\n'
             '1. 📱 **Reset the spare phone** (Android is easier).\n'
             '2. 📶 **Turn Wi-Fi off and use mobile data only**.\n'

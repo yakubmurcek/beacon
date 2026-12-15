@@ -861,6 +861,9 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   session is told it is still open (`tasks hook-prompt`).
   Land the plane (`tasks hook-stop`, 2026-11-22): a reply starting ⚠️ goes back once unless a task command ran that
   turn, and one starting ❓ unless the question went to http://beacon/decisions (`tasks ask` or the next-step box).
+  A ⚠️ reply that waits on him (his OK, look, answer or hands, in the reply or in the note it wrote: `WAITS_ON_HIM`),
+  or whose task stands on a 👤 step, needs a card too: a note is not enough, and only `tasks ask`, the next-step box
+  or a card already open on its task lets it end (2026-12-15: an OK left in a note never reached Decisions).
   A plan the owner carries out himself (3+ list items that start with an order, `hands_plan`) goes back once when no
   task holds it: the session files the task with 🤖/👤 steps and asks his next 1-3 steps as a `--step` card; each
   "Done" resumes it for the next ones (task 1891: ideas used to die as a ✅ how-to in a chat).
