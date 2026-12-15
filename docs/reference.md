@@ -454,6 +454,16 @@ else Haiku picks one of the settings' `projects`, at most 240 calls a day), the 
 instead of an empty team (a restart used to show 0 helpers for a moment).
 `/api/live` titles are the session's own name or task title (hub/titles.py), never a made-up "projects-e4".
 
+### Two sessions on one task hear each other (task 2537)
+
+Two live sessions once held one task blind to each other: he answered one's card, the other kept the old plan and
+asked him again. Now `tasks doing` names any other live session linked to the task, and what others did on a
+session's tasks since it last looked (their notes, his answers to their cards, the questions they have open with him)
+reaches it as "task news" in `client/tasks`: on its next prompt (`tasks hook-prompt`), and before a dialog or a
+`tasks ask`, which are held back once while that news is unread (run them again after reading). His answers to the
+session's own cards are no news to it. Each look keeps within the hook's time (a slow hub: the rest waits, unmarked,
+for the next look); what it has shown is remembered in `~/.cache/tasks-hook/<session>.seen.json`.
+
 ### Each running job's own plan and time left (task 1901)
 
 Inside the opened dots, the newest working task shows its own `## Steps` as one thin bar (a segment per step), the
