@@ -2673,34 +2673,61 @@ def up_to_date(pr, repo, env):
     return False
 
 
-def automerge_one(pr, rules, env, tried):
-    """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
-    exactly the head that was checked and reviewed."""
-    if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
+REVIEW_CONTEXT = 'ai-review'  # the commit status the review leaves on the PR's head; a required check on Beacon's main
+
+
+def review_status(pr, repo, ok, why, env):
+    """The review's verdict as a commit status on the head it read, so GitHub's branch rules can require it like any
+    CI job (and his own merge button waits for it too). A failed post is printed; the next head posts again."""
+    r = subprocess.run([GH, 'api', '-X', 'POST', f"repos/{repo}/statuses/{pr['headRefOid']}",
+                        '-f', f"state={'success' if ok else 'failure'}", '-f', f'context={REVIEW_CONTEXT}',
+                        '-f', f"description={('passed' if ok else 'not passed: ' + why)[:140]}",
+                        '-f', f"target_url={pr['url']}"],
+                       env=env, capture_output=True, text=True, timeout=60, check=False)
+    if r.returncode:
+        print(f"task-agent: review status on {pr['url']} not posted: {(r.stderr or r.stdout).strip()[:200]}",
+              file=sys.stderr)
+
+
+def automerge_one(pr, rules, env, log, may_merge=True):
+    """One candidate: up to date, checks there and green, a fresh review (once per head, its verdict a commit status
+    on that head), then, when `may_merge` (inside the merge hours, below the cap, nothing his own), the squash merge
+    of exactly the head that was checked and reviewed. A head that passed outside the hours merges on a later pass
+    without a second review."""
+    tried, passed = log.setdefault('_reviewed', {}), log.setdefault('_passed', {})
+    head = pr['headRefOid']
+    if tried.get(pr['url']) == head and passed.get(pr['url']) != head:
+        return False  # reviewed and not passed: the session's to fix with a new head
+    if not up_to_date(pr, rules['repo'], env):
         return False
     if check_count(pr, env) < rules.get('min_checks', 1):
         return False  # none yet (just pushed) or none at all: never read as green
     task = task_of(pr['url'])
     if not task:  # never reviewed against the PR's own (agent-written) body
-        tried[pr['url']] = pr['headRefOid']
+        tried[pr['url']] = head
         print(f"task-agent: auto-merge {pr['url']} held: no doing task names it", file=sys.stderr)
         return False
-    policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
-    ok, why = agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
-    if ok is None:
-        return False  # checks still run
-    tried[pr['url']] = pr['headRefOid']
-    if not ok:
-        print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
-        return False
-    if stopped():
-        return False  # the kill switch came while it reviewed
+    if passed.get(pr['url']) != head:
+        policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
+        ok, why = agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
+        if ok is None:
+            return False  # checks still run
+        tried[pr['url']] = head
+        review_status(pr, rules['repo'], ok, why, env)
+        if not ok:
+            print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
+            return False
+        passed[pr['url']] = head
+    if not may_merge or stopped():
+        return False  # outside the hours, his to merge, or the kill switch came while it reviewed
     subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
-                        pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
+                        head], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
         print(f"task-agent: auto-merge {pr['url']} failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
         return False
+    passed.pop(pr['url'], None)
+    tried.pop(pr['url'], None)
     return task or {}
 
 
@@ -2771,9 +2798,14 @@ def automerge_repo(slug, env):
     if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
         save_log(path, log)
         return
-    if len(today) >= rules.get('per_day', 3) or not merge_hours(rules):
-        return
-    merge_round(rules, env, path, log, today)
+    merge_round(rules, env, path, log, today)  # reviews any time; merges only inside the hours, below the cap
+
+
+def capped(rules, today):
+    """The day's merges reached the repo's cap. `per_day: null` is no cap (Beacon since 2026-12-15, his call: the
+    required checks, the review and the breaker are the brakes); left out, 3."""
+    cap = rules.get('per_day', 3)
+    return cap is not None and len(today) >= cap
 
 
 PR_FIELDS = 'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository,labels'
@@ -2872,19 +2904,17 @@ def say_his_merges(held, log):
 
 def merge_round(rules, env, path, log, today):
     prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json', PR_FIELDS], env)
-    tried = log.setdefault('_reviewed', {})
     held = []
     for pr in sorted(prs, key=lambda p: p['createdAt']):
-        if len(today) >= rules.get('per_day', 3) or stopped():
+        if stopped():
             break
         try:
             if below_line(pr, rules) or head_problem(pr, rules, env):
                 continue  # not handed over, or pushed since: the session's to redo, not his
             why = files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
-            if why:
+            if why:  # still reviewed, so his merge button has the required review; never merged here
                 held.append((pr, why))
-                continue
-            task = automerge_one(pr, rules, env, tried)
+            task = automerge_one(pr, rules, env, log, not why and merge_hours(rules) and not capped(rules, today))
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
             print(f"task-agent: auto-merge {pr['url']} skipped: {str(e)[:200]}", file=sys.stderr)  # the next PR goes on
             continue

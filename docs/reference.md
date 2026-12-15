@@ -78,8 +78,15 @@ node ts/apps/api/build.mjs && node ts/apps/api/bundle/server.js   # http://127.0
 
 `scripts/check` runs `scripts/check-ts --fast` locally; CI runs it as its own job.
 
-CI runs the same `scripts/check` on every push and pull request (`.github/workflows/ci.yml`); Dependabot keeps
-the Actions current.
+CI runs the same `scripts/check` once on every pull request and again on `main` after each merge
+(`.github/workflows/ci.yml`); Dependabot keeps the Actions current.
+
+**Every change is a PR (since 2026-12-15).** `main` is protected by a repository ruleset: no direct pushes, no force
+pushes, no deletion, nobody bypasses it (the agents act as the owner's login, so an admin bypass would cover them
+too). A PR merges only when the CI jobs `check`, `check-ts` and `supply chain` (their full `name:` strings) and the
+gate's `ai-review` status are green on a branch that is up to date with `main`. A session pushes a branch, opens the
+PR and hands it over with `tasks ready`; the merge gate below reviews it and merges it in its hours. The owner reversed
+his 2026-11-28 call ("one branch main, no PR wait") so that a red change never goes live before anyone sees it.
 
 ### AI UI review: the bugs no rule names yet (task 1998)
 
@@ -757,18 +764,21 @@ Loose ends, every run, quietly (a task note, no push):
   away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
-  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. Merged with
+  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. The review's verdict is posted on the head it read as the commit status
+  `ai-review` (a required check in Beacon's ruleset, so his own merge button waits for it too); it runs at any hour,
+  and a head that passed outside the hours merges on a later pass without a second review. Merged with
   `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
-  weekends), at most `per_day`; a later
+  weekends), at most `per_day` (`null`: no daily cap, Beacon since 2026-12-15); a later
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
   without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
   Handed-over PRs it may never merge (a denied path, a denied line, a loosened check) get one `⏳ Needs you: merge …?`
   note per task naming them all, again only when those PRs or heads change (`_told` in `automerged.json`), so they
-  reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
-  Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
-  unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
+  reach him instead of waiting unseen; they are still reviewed, so the required `ai-review` status is there when he
+  merges.
+  Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221; since 2026-12-15 every change goes through it,
+  see "Every change is a PR" above). It denies the approval gate and merge machinery
   (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check
   configuration (a test parses that list), sign-in and proxy code, and the schema capture; a column added inside a
   `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too.
@@ -1142,7 +1152,7 @@ an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY
 function already listed, nor jobs outside this repo (linux-setup timers): those are for the review. The gate's
 switches live in its state on its own box (`TASK_AGENT_STATE`/`CONTROL`: `automerged.json`, `stopped`): that box's
 collector reads them (same user and defaults as the gate; a test fails if the defaults drift) and sends them as
-`gate` with every push. With a report under 15 minutes old the card says "Merging · 2 of 5 in 24 h", "Switched off",
+`gate` with every push. With a report under 15 minutes old the card says "Merging · 2 of 5 in 24 h" (or "2 in 24 h" with no cap), "Switched off",
 "Stopped for good: one of its merges was reverted" or "Done for now"; without one it says only "inside merge hours"
 and that the switches are not reported. It shows this checkout's rules file only (main, as
 deployed); a repo of another checkout with its own `automerge.json` is not drawn yet.

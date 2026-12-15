@@ -33,7 +33,8 @@ class Limits(unittest.TestCase):
         lo, hi = rules['hours']
         gate = by_id(at(lo))['merge-gate']
         self.assertIn(f'Only {lo}:00 to {hi}:00', gate['rule'])
-        self.assertIn(f"at most {rules['per_day']} a day", gate['rule'])
+        cap = rules['per_day']
+        self.assertIn('no daily cap' if cap is None else f'at most {cap} a day', gate['rule'])
         self.assertEqual(gate['state'], 'open')
         self.assertEqual(by_id(at(hi))['merge-gate']['state'], 'closed')
         self.assertEqual(by_id(at(hi))['merge-gate']['now'],
@@ -102,12 +103,23 @@ class GateSwitches(unittest.TestCase):
 
     def test_merging_only_when_its_box_says_nothing_stops_it(self):
         got = self.line(self.lo, self.report(merged=2))
-        self.assertEqual((got['state'], got['now']), ('open', f'Merging · until {self.hi}:00 · 2 of {self.cap} in 24 h'))
+        count = '2' if self.cap is None else f'2 of {self.cap}'
+        self.assertEqual((got['state'], got['now']), ('open', f'Merging · until {self.hi}:00 · {count} in 24 h'))
         self.assertEqual(self.line(self.lo, self.report(stopped='x'))['now'],
                          'Switched off · nothing merges until it is started again')
         self.assertEqual(self.line(self.lo, self.report(breaker='reverted'))['state'], 'broken')
-        self.assertEqual(self.line(self.lo, self.report(merged=self.cap))['now'],
-                         f'Done for now: {self.cap} of {self.cap} in 24 h')
+        if self.cap is not None:
+            self.assertEqual(self.line(self.lo, self.report(merged=self.cap))['now'],
+                             f'Done for now: {self.cap} of {self.cap} in 24 h')
+
+    def test_a_capped_rules_file_stops_at_its_cap_and_null_never_does(self):
+        for cap, words in ((5, 'Done for now: 5 of 5 in 24 h'), (None, f'Merging · until {self.hi}:00 · 5 in 24 h')):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, 'automerge.json')
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump(dict(self.rules, per_day=cap), f)
+                with mock.patch.object(limits, 'AUTOMERGE', path):
+                    self.assertEqual(self.line(self.lo, self.report(merged=5))['now'], words)
 
     def test_an_old_or_missing_report_claims_only_the_hours(self):
         for got in (self.line(self.lo, None), self.line(self.lo, self.report(), seen_ago=3600)):

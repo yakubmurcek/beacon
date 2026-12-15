@@ -1,6 +1,10 @@
 name: CI
+# A PR runs the check once (pull_request); main runs it again after each merge, for the release tarball and its badge.
+# The job names below are required status checks in main's ruleset: renaming a job breaks every merge until the
+# ruleset is updated too.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
