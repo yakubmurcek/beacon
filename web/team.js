@@ -134,9 +134,10 @@ function session(x) {
     h('a', { class: 'sess-open', href: `/usage#/session/${encodeURIComponent(x.id)}`, 'aria-label': `Open the session: ${x.title}` }, x.working ? 'working' : 'waiting'));
 }
 
-// Where the project stands on the road to money (settings `stage`) and how long the current job has left; the dots
-// already say how many work, so no "1 working" (his note 2026-12-14: "completely redundant").
-const STAGE = { build: '🛠️ Building v1', out: '🚀 Live', players: '👥 Has players', money: '💰 Earning' };
+// A milestone the project reached on the road to money (settings `stage`) and how long the current job has left; the
+// dots already say how many work, so no "1 working" (his note 2026-12-14: "completely redundant"). Not yet out
+// ('build') shows nothing: "Building v1" was jargon that said nothing (his note 2026-12-15: "useless and unecesary info").
+const STAGE = { out: '🚀 Live', players: '👥 Has players', money: '💰 Earning' };
 function ago(day) {
   if (!day) return null;
   const d = Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(day)) / 864e5);
