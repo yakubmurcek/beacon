@@ -1,11 +1,16 @@
 // How he uses Beacon (task 2496, docs/design/2026-12-usage-sensing.md): what he opens, what is on his screen,
 // what he taps, and where he struggles, named after the parts in /ux-map.json, sent in batches to /api/ux
 // (hub/ux.py), which keeps them only from his own login. Loaded by hub.js on every hub page, after first paint.
-// Nothing here changes the page. A browser driven by a program (an agent's screenshot) sends nothing.
+// Nothing here changes the page. A browser driven by a program (an agent's screenshot) sends nothing; an agent
+// driving his own Chrome is told apart on the hub by the tab id every event carries (hub/ux.py, agent_tabs).
 (() => {
   if (window.hubUx || navigator.webdriver) return;
   const SEND_EVERY = 15000, CHUNK = 150, KEEP = 600;  // a chunk stays under keepalive's 64 KB
   const SEEN_MIN = 500, HOVER_MIN = 600, DEAD_AFTER = 1000, RAGE_TAPS = 3, RAGE_PX = 30, ORPHAN_MS = 120000;
+  // desktop: a page counts as in front of him only while its window has focus and he moved, typed or scrolled in the
+  // last IDLE_MS (a tab left open on a second screen once counted 27 minutes); GA4 counts engagement the same way
+  const IDLE_MS = 60000;
+  const BUILD = 'ux-2';  // which collector a cached page runs; raise it when the events change
   const CONTROL = 'a,button,[role="button"],[role="tab"],input,select,textarea,label,summary';
   const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
   const device = phone ? 'phone' : 'desktop';
@@ -80,7 +85,7 @@
   }
 
   function log(k, fields) {
-    queue.push({ t: Date.now(), i: uid(), k, page: view.page, ...fields });
+    queue.push({ t: Date.now(), i: uid(), k, page: view.page, tab: TAB, ...fields });
     if (queue.length > KEEP) queue = queue.slice(-KEEP);
   }
 
@@ -102,6 +107,9 @@
   const hover = { over: /** @type {string | null} */ (null), since: 0 };
 
   const visible = () => document.visibilityState === 'visible';
+  let input = Date.now();  // his last move, key, scroll or tap (desktop idle)
+  /** In front of him: shown, and on a desktop also focused and not idle. */
+  const present = () => visible() && (phone || (document.hasFocus() && Date.now() - input < IDLE_MS));
   function sight(id, r) {  // first sight in this stretch: how much of the screen the part takes and how far down it sits
     if (!seen.has(id)) seen.set(id, { ms: 0, share: Math.round(Math.min(1, r.height / innerHeight) * 100) / 100, top: Math.round(r.top + scrollY) });
   }
@@ -112,41 +120,41 @@
       timers.set(id, Date.now());
     }
   }
-  function stopAll() {
-    for (const [id, at] of timers) { if (at) { const s = seen.get(id); if (s) s.ms += Date.now() - at; } timers.set(id, 0); }
+  function stopAll(now = Date.now()) {
+    for (const [id, at] of timers) { if (at) { const s = seen.get(id); if (s) s.ms += Math.max(0, now - at); } timers.set(id, 0); }
   }
   function begin() {
     const from = tab.get('hub.ux.last');
     view.page = pageKey(); view.shown = 0; view.total = 0; view.depth = 0; view.closed = false;
-    view.since = visible() ? Date.now() : 0;
+    view.since = present() ? Date.now() : 0;
     seen = new Map(); told = new Set(); hovers = new Map();
     log('view', { from: from && from !== view.page ? from : null, theme: document.documentElement.dataset.theme || 'paper' });
     tab.put('hub.ux.last', view.page);
     if (view.since) startAll();  // parts still on screen after a hash switch are seen in the new view too
   }
-  function resume() {
-    if (!view.closed) return;
-    view.closed = false; view.since = Date.now();
+  function resume() {  // a stretch starts: shown again, back in focus, or he moved after a while idle
+    if (view.since || !present()) return;
+    view.closed = false; view.since = Date.now(); hover.since = view.since;  // a rest starts again with the stretch
     startAll();
   }
-  function restHere() {  // the pointer's rest on a part so far, before he moves on or the stretch ends
-    const now = Date.now();
+  function restHere(now = Date.now()) {  // the pointer's rest on a part so far, before he moves on or the stretch ends
+    if (!view.since) { hover.since = now; return; }  // between stretches (blurred, idle, hidden) no rest counts
     if (hover.over && now - hover.since >= HOVER_MIN) {
       const h = hovers.get(hover.over) || { n: 0, ms: 0 };
       h.n += 1; h.ms += now - hover.since; hovers.set(hover.over, h);
     }
     hover.since = now;
   }
-  function end(gone) {
+  function end(gone, at = Date.now()) {
     if (view.closed) {  // hidden first, then gone (a navigation fires both): say the view ended, with its total
       if (gone) log('gone', { total: view.total });
       return;
     }
     view.closed = true;
-    if (view.since) { view.shown += Date.now() - view.since; view.since = 0; }
+    if (fine) restHere(at);  // before the stretch closes; an idle cut ends the rest at his last input + IDLE_MS
+    if (view.since) { view.shown += Math.max(0, at - view.since); view.since = 0; }
     view.total += view.shown;
-    stopAll();
-    if (fine) restHere();
+    stopAll(at);
     for (const [part, s] of seen) {
       if (s.ms < SEEN_MIN) continue;
       log('seen', { part, ms: s.ms, share: s.share, top: s.top, again: told.has(part) || undefined });
@@ -167,7 +175,7 @@
     if (on === els.has(el)) return;
     if (on) {
       els.add(el); showing.set(id, els);
-      if (els.size === 1 && visible() && !view.closed) { sight(id, r); timers.set(id, Date.now()); }
+      if (els.size === 1 && !view.closed && view.since) { sight(id, r); timers.set(id, Date.now()); }
       return;
     }
     els.delete(el);
@@ -240,8 +248,18 @@
     view.depth = Math.max(view.depth, Math.round(Math.min(1, (scrollY + innerHeight) / Math.max(h, 1)) * 100));
   }, { passive: true });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { end(false); send(true); } else resume();
+    if (document.hidden) { end(false); send(true); } else { input = Date.now(); resume(); }
   });
+  if (!phone) {
+    // another window in front, or no input for IDLE_MS: the stretch ends (at his last input + IDLE_MS when idle)
+    const stir = () => { input = Date.now(); resume(); };
+    addEventListener('blur', () => { if (view.since && !document.hidden) end(false); });
+    addEventListener('focus', stir);
+    for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'scroll', 'touchstart']) {
+      addEventListener(ev, stir, { passive: true, capture: true });
+    }
+    setInterval(() => { if (view.since && Date.now() - input >= IDLE_MS) end(false, input + IDLE_MS); }, 5000);
+  }
   addEventListener('pagehide', () => { end(true); send(true); });
   addEventListener('pageshow', (e) => { if (e.persisted) { begin(); scan(); } });  // back from the browser's page cache: a new view
   addEventListener('hashchange', () => {
@@ -255,7 +273,7 @@
     keep();
     if (!queue.length || (sending && !leaving)) return;
     const batch = queue.slice(0, CHUNK), ids = new Set(batch.map((x) => x.i));
-    const body = JSON.stringify({ v: 1, device, vw: innerWidth, vh: innerHeight, events: batch });
+    const body = JSON.stringify({ v: 1, device, build: BUILD, vw: innerWidth, vh: innerHeight, events: batch });
     sending = true;
     fetch('/api/ux', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true })
       .then((r) => {

@@ -940,6 +940,19 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_ux_agent(self, path):
+        """An agent is about to open a Beacon page in his Chrome (`tasks hook-gate`): that tab's events are left out of
+        his numbers (hub/ux.py). From a writer or one of his tagged servers (a hook there has no token at hand)."""
+        if not (self.task_writer() or getattr(self.caller(), 'tagged', False)) or self.cross_site():
+            return self.send_json(401, {'error': 'unauthorized'})
+        body = self.read_json(4000, required=True)
+        if body is None:
+            return None
+        try:
+            return self.send_json(201, self.ux.agent_open(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
     def get_map(self, path, q):
         """The Beacon map (a Labs experiment): it carries his own use of Beacon, so his login or the agents' token."""
         if not self.task_writer():
@@ -1376,6 +1389,7 @@ POST_ROUTES = {
     '/api/gate/log': (None, Handler.post_gate_log),
     '/api/names': ('names', Handler.post_names),
     '/api/ux': ('ux', Handler.post_ux),
+    '/api/ux/agent': ('ux', Handler.post_ux_agent),  # an agent opens a page in his Chrome
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
@@ -1506,7 +1520,7 @@ def main():
     Handler.machines = Machines(Handler.store)
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
-    Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
+    Handler.ux = Ux(Handler.store, moved={k: v[0] for k, v in MOVED.items() if isinstance(v[0], str)})  # task 2496
     Handler.featuremap = FeatureMap(Handler.store, Handler.machines, Handler.loose, Handler.ux)  # the Beacon map (task 2497)
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)

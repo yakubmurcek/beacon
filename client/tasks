@@ -986,6 +986,41 @@ MANUAL_NOTE = ("This session runs on a machine that is outside Beacon: he explor
                "the next-step card do not apply in this session.")
 
 
+CHROME_OPEN = ('mcp__claude-in-chrome__navigate', 'mcp__claude-in-chrome__browser_batch')
+
+
+def hub_pages_opened(tool, ti):
+    """The Beacon pages an agent's Claude in Chrome call is about to open in his own Chrome: those tabs carry his
+    login, so the hub leaves their usage events out of his numbers (hub/ux.py, task 2496)."""
+    if tool not in CHROME_OPEN or not isinstance(ti, dict):
+        return []
+    steps = [ti] if tool.endswith('__navigate') else [
+        a.get('input') or {} for a in (ti.get('actions') or []) if isinstance(a, dict) and a.get('name') == 'navigate']
+    import urllib.parse
+    hub = {urllib.parse.urlsplit(u).hostname for u in (URL, SITE)}
+    out = []
+    for st in steps:
+        url = st.get('url') if isinstance(st, dict) else None
+        if not isinstance(url, str) or url in ('back', 'forward'):
+            continue
+        host = urllib.parse.urlsplit(url if '//' in url else 'http://' + url).hostname or ''
+        # beacon == beacon.<tailnet>.ts.net; an address or localhost must match whole (100.x is any tailnet box)
+        names = {h.split('.')[0] for h in hub if h and not h[0].isdigit() and h != 'localhost'}
+        if host in hub or host.split('.')[0] in names:
+            out.append(url)
+    return out
+
+
+def note_agent_pages(ev):
+    """Tells the hub before the pages open, in one request under a second; never stops the call. Only the env's
+    token (a vault lookup can take seconds): without it the hub still takes the note from his tagged servers."""
+    urls = hub_pages_opened(ev.get('tool_name'), ev.get('tool_input'))
+    if urls:
+        # a missed note only lets one agent visit count; the call goes on whatever happens
+        with contextlib.suppress(Exception):
+            quick('/api/ux/agent', {'urls': urls, 'machine': socket_host()}, timeout=1, vault=False)
+
+
 def hook_gate(stdin):
     """The PreToolUse hook. Prints nothing (the call goes on, normal permissions apply) or a deny.
     Never an allow: that would raise permissions everywhere. On its own crash: a call the cheap
@@ -993,6 +1028,7 @@ def hook_gate(stdin):
     ev, hit = {}, None
     try:
         ev = json.load(stdin)
+        note_agent_pages(ev)
         if gate_mode() == 'off':
             return 0
         decision, rec = gate(ev)
@@ -1482,15 +1518,15 @@ APP_ACTIONS = {'commit': 'Commit', 'create_pr': 'Open a pull request', 'merge': 
                'verify': 'Verify it', 'archive': 'Archive the session', 'new_session': 'New session'}
 
 
-def quick(path, body=None, timeout=3):
+def quick(path, body=None, timeout=3, vault=True):
     """One try with a short timeout, for hooks: a hub that is down must never hold a session (call() retries
-    for over a minute). Raises on any failure; the hook swallows it."""
+    for over a minute). Raises on any failure; the hook swallows it. `vault=False`: only the env's token."""
     headers = {'Accept': 'application/json'}
     data = None
     if body is not None:
         headers['Content-Type'] = 'application/json'
         data = json.dumps(body).encode()
-        t = token()
+        t = token() if vault else os.environ.get('TASKS_TOKEN')
         if t:
             headers['Authorization'] = 'Bearer ' + t
     req = urllib.request.Request(URL + path, data=data, headers=headers, method='POST' if data is not None else 'GET')
