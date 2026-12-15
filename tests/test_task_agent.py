@@ -2590,6 +2590,28 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.label_prs({'project': 'app'}, {'said': said}, claimed, 'abcdef12-0000', 'abcdef12-0000')
         self.assertEqual(posted, ['repos/o/app/issues/1/labels'])
 
+    def test_a_run_pr_in_a_repo_github_merges_gets_auto_merge_on_its_head(self):
+        rules = [{'type': 'required_status_checks', 'parameters': {'required_status_checks': [{'context': 'ai-review'}]}}]
+        def gh_json(args, env):
+            if args[1].endswith('/rules/branches/main'):
+                return rules
+            return {'state': 'open', 'created_at': '1970-01-13T00:00:00Z', 'head': {'sha': 'f' * 40}}
+        self.agent.gh_json = gh_json
+        ran = []
+        real = self.agent.subprocess.run
+        def run(cmd, *a, **k):
+            if cmd[:3] == [self.agent.GH, 'pr', 'merge'] or cmd[:4] == [self.agent.GH, 'api', '-X', 'POST']:
+                ran.append(cmd[1:4])
+                return self.agent.subprocess.CompletedProcess(cmd, 0, '', '')
+            return real(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        self.agent.label_one('https://github.com/o/app/pull/1', 'o/app', '1', 1_000_000.0, {}, 7)
+        self.assertEqual(ran, [['api', '-X', 'POST'], ['pr', 'merge', 'https://github.com/o/app/pull/1']])
+        rules = []
+        ran.clear()
+        self.agent.label_one('https://github.com/o/app/pull/2', 'o/app', '2', 1_000_000.0, {}, 7)
+        self.assertEqual(ran, [['api', '-X', 'POST']])  # a repo the gate merges: labelled only
+
     def test_quality_exceptions_missing_diffs_and_breaking_changes_are_held(self):
         f = self.file
         self.assertIn('no readable diff', self.agent.files_problem([f('web/logo.png', 0, 0, status='added', patch=None)],
