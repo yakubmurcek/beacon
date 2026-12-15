@@ -2,7 +2,7 @@
  "at_least": {
   "coverage client %": 81.5,
   "coverage collector %": 50.0,
-  "coverage hub %": 83.9
+  "coverage hub %": 84.5
  },
  "at_most": {
   "pyright client": 103,
