@@ -528,6 +528,24 @@ export const uxEvents = pgTable(
   ],
 );
 
+// the Beacon pages agents opened in his own Chrome, and the tabs that makes theirs (hub/ux.py, task 2496)
+export const uxAgentOpens = pgTable(
+  "ux_agent_opens",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+    at: doublePrecision("at").notNull(),
+    page: text("page").notNull(),
+    machine: text("machine"),
+  },
+  (t) => [index("ux_agent_opens_at").on(t.at)],
+);
+
+export const uxAgentTabs = pgTable("ux_agent_tabs", {
+  tab: text("tab").primaryKey(),
+  at: doublePrecision("at").notNull(),
+  page: text("page").notNull(),
+});
+
 export const tables = [
   tasks,
   questions,
@@ -567,4 +585,6 @@ export const tables = [
   notices,
   pushes,
   uxEvents,
+  uxAgentOpens,
+  uxAgentTabs,
 ] as const;
