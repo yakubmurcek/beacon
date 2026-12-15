@@ -145,7 +145,7 @@
 
   {"id": "outreach", "area": "business", "title": "Every lead and research report",
    "what": "Leads we researched or scraped, the job search, and every research report in one place.",
-   "parts": ["outreach.leads", "research.list"], "code": ["hub/outreach.py"], "jobs": []},
+   "parts": ["outreach.leads", "outreach.board", "research.list"], "code": ["hub/outreach.py"], "jobs": []},
   {"id": "job-search", "area": "business", "title": "Job search from your real mail",
    "what": "Every night new openings are found and rated; each application's card follows your real mail (who wrote last), and dead ads are dropped.",
    "parts": ["outreach.leads", "outreach.lead"],

@@ -1,6 +1,7 @@
 // Outreach: every lead and business we researched or scraped (Leads), and every research report (Research).
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
+import { BOARD_STEP, board, colOf } from './outreach-board.js';
 import { $, clock, copyText, dayMonth, h, isoDay, pragueToday, showError, snap } from './shared.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
 const STEP = { leads: 25, research: 30 };
@@ -65,6 +66,8 @@ const ICONS = {
   sort: '<path d="M7 4v16M3 16l4 4 4-4"/><path d="M17 20V4M13 8l4-4 4 4"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
+  board: '<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>',
 };
 const ic = (name, cls) => h('span', { class: 'ic' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true',
   html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>` });
@@ -128,7 +131,9 @@ const KIND = { research: 'Research', plan: 'Plan', draft: 'Draft', notes: 'Notes
 const PCOL = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#4a3aa7', '#008300', '#e34948', '#0e8a96', '#9a6b2f'];
 
 let data = null;
-const st = { view: 'leads', project: '', q: '', status: '', lead: '', facets: {}, sort: '', shown: { ...STEP }, allChips: false, needsOpen: false };
+const st = { view: 'leads', project: '', q: '', status: '', lead: '', facets: {}, sort: '', shown: { ...STEP }, allChips: false, needsOpen: false,
+  board: false, cols: {}, closedOpen: false, focus: '' };  // board: the leads as columns by status (outreach-board.js)
+const BOARD_KEY = 'outreach.board';  // the List / Board choice, kept for the next visit
 const CHIPS = 8;  // project chips shown before "+ N more"
 
 const fmtDate = (d) => {  // a YYYY-MM-DD day (or the start of an ISO time) as today / yesterday / 3 days ago / 1 Dec
@@ -155,6 +160,7 @@ function readHash() {
   st.status = p.get('s') || '';
   st.lead = p.get('l') || '';
   st.sort = p.get('o') || '';
+  st.board = p.has('b') ? p.get('b') === '1' : (() => { try { return localStorage.getItem(BOARD_KEY) === '1'; } catch { return false; } })();
   st.facets = Object.fromEntries((p.get('f') || '').split('|').filter(Boolean).map((x) => x.split('~')));
 }
 function writeHash() {
@@ -164,6 +170,7 @@ function writeHash() {
   const f = Object.entries(st.facets).filter(([, v]) => v).map(([k, v]) => k + '~' + v).join('|');
   if (f) p.set('f', f);
   if (st.sort) p.set('o', st.sort);
+  if (st.board && st.view === 'leads') p.set('b', '1');
   if (st.lead) p.set('l', st.lead);
   const h = '#' + st.view + (p.toString() ? '?' + p : '');
   if (location.hash !== h) history.replaceState(null, '', h);
@@ -188,7 +195,8 @@ function statusBar(rows, big) {
 function legend(rows) {
   // data-total: the layout check adds the chips up against it
   return h('div', { class: 'legend', 'data-total': String(rows.filter((r) => r.status).length) }, statesOf(rows).map((x) =>
-    h('button', { type: 'button', class: 'lg' + (st.status === x.k ? ' on' : ''), onclick: () => { st.status = st.status === x.k ? '' : x.k; st.shown.leads = STEP.leads; render(); } },
+    h('button', { type: 'button', class: `lg${(st.board ? st.focus === colOf(x.k) : st.status === x.k) ? ' on' : ''}`,
+      onclick: () => { if (st.board) showColumn(colOf(x.k)); else { st.status = st.status === x.k ? '' : x.k; st.shown.leads = STEP.leads; render(); } } },
       h('i', { style: `background:${x.c}` }), x.w, h('b', null, String(x.n)))));
 }
 
@@ -267,6 +275,7 @@ function leadRows() {
   const rows = baseRows().filter((r) => facetOk(r));
   const by = (SORTS.find(([k]) => k === st.sort) || [])[2];
   if (by) rows.sort((a, b) => by(a, b) || (b.touched || '').localeCompare(a.touched || ''));
+  else if (st.board) rows.sort((a, b) => (b.touched || '').localeCompare(a.touched || ''));  // a column: most recently active first
   // one group: the threads in motion first (a sent or drafted one above the not-yet-contacted), newest first within
   else if (st.project) rows.sort((a, b) => (SRANK[a.status] ?? 99) - (SRANK[b.status] ?? 99) || (b.touched || '').localeCompare(a.touched || ''));
   return rows;
@@ -339,7 +348,9 @@ function openRoles(r) {
 }
 const bestAi = (rows) => rows.map((x) => x.ai).filter((x) => AI[x]).sort((a, b) => AI[b][0] - AI[a][0])[0] || '';
 
-function leadCard(r) {
+// compact: the board's card. Its column says the status, so the band shows only where it says more (a closed ad, or
+// the Closed column's rejected and dropped side by side); what we know, the next line and the links stay in the detail.
+function leadCard(r, compact = false, mixed = false) {
   const src = r.source || {};
   const links = [];
   if (src.url) links.push(h('a', { href: src.url, target: '_blank', rel: 'noopener' }, src.label || 'Source'));
@@ -353,30 +364,35 @@ function leadCard(r) {
   const ai = filtered ? bestAi(matching) || r.ai : r.ai;
   // a written draft is the next step itself: the state says it, so the card drops the 'Next' line
   const mail = (r.detail || []).some((x) => x.mail) && r.status === 'drafted';
-  return h('article', { class: 'lead', style: `--c:${pcolor(r.project)}`, tabindex: '0', role: 'button', 'aria-label': `${r.name}: open the detail`,
+  const closedAd = r.ad === 'closed' && ['drafted', 'not contacted'].includes(r.status);
+  return h('article', { class: `lead${compact ? ' compact' : ''}`, style: `--c:${pcolor(r.project)}`, tabindex: '0', role: 'button', 'aria-label': `${r.name}: open the detail`,
     onclick: (e) => { if (!e.target.closest('a')) openLead(r); },
     onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) openLead(r); } },
-    band(r),
+    !compact || mixed || closedAd ? band(r) : null,
     h('div', { class: 'lead-top' },
       avatar(r.name, r.web),
       h('div', { class: 'lead-id' },
         h('h3', null, r.name),
         h('div', { class: 'where' },
-          st.project && !r.group ? null : h('span', null, ic('building'), r.group || pname(r.project)),
+          (st.project || (compact && data.projects.filter((p) => p.leads).length < 2)) && !r.group ? null : h('span', null, ic('building'), r.group || pname(r.project)),
           segment ? h('span', null, ic((r.facets || {}).Field ? fieldIc((openRoles(r).find((x) => x.text.startsWith(segment)) || matching[0] || {}).field || ((r.facets || {}).Field || [])[0]) : 'briefcase'), segment) : null,
           r.town ? h('span', null, ic(placeIc(r.town)), r.town) : null)),
     ),
-    r.chance || r.person || roles || r.ai || r.posted ? h('div', { class: 'badges' },
+    compact ? (r.chance || ai || r.posted ? h('div', { class: 'badges' },
+      r.chance ? chanceChip(r.chance) : null,
+      ai ? aiChip(ai) : null,
+      r.posted && r.posted !== 'unknown' ? h('span', { class: 'bdg' + (postedAge(r.posted) === POSTED[0] ? ' fresh' : ''), title: r.posted }, ic('clock'), fmtDate(r.posted)) : null) : null)
+    : r.chance || r.person || roles || r.ai || r.posted ? h('div', { class: 'badges' },
       r.chance ? chanceChip(r.chance) : null,
       ai ? aiChip(ai) : null,
       roles ? h('span', { class: 'bdg' }, ic('briefcase'), (roles === 1 ? '1 open role' : roles + ' open roles') + (filtered ? ' that match' : '')) : null,
       r.person && !/^not found$/i.test(r.person) ? h('span', { class: 'bdg' }, ic('user'), r.person) : null,
       r.posted && r.posted !== 'unknown' ? h('span', { class: 'bdg' + (postedAge(r.posted) === POSTED[0] ? ' fresh' : ''), title: r.posted }, ic('clock'), 'Posted ' + fmtDate(r.posted)) : null) : null,
-    r.know ? h('p', { class: 'know' }, r.know) : null,
+    r.know && !compact ? h('p', { class: 'know' }, r.know) : null,
     movesFor(r, 'card'),
     // the move buttons are the answer to 'Next', so a card with them drops the line (the detail keeps it)
-    mail || r.ad === 'closed' || (r.moves || []).length || (r.agent && r.agent.status !== 'done') ? null : h('div', { class: 'next' + (r.next ? '' : ' none') }, h('span', null, 'Next'), r.next || (r.status === 'dropped' ? 'Nothing: dropped' : 'Not decided yet')),
-    h('div', { class: 'foot' }, h('span', { class: 'links' }, links), r.touched ? h('span', { class: 'when', title: r.touched }, fmtDate(r.touched)) : null));
+    compact || mail || r.ad === 'closed' || (r.moves || []).length || (r.agent && r.agent.status !== 'done') ? null : h('div', { class: 'next' + (r.next ? '' : ' none') }, h('span', null, 'Next'), r.next || (r.status === 'dropped' ? 'Nothing: dropped' : 'Not decided yet')),
+    compact && !r.touched ? null : h('div', { class: 'foot' }, compact ? null : h('span', { class: 'links' }, links), r.touched ? h('span', { class: 'when', title: r.touched }, fmtDate(r.touched)) : null));
 }
 
 // ------------------------------------------------------------ one lead, everything we know (a tap on its card)
@@ -636,6 +652,28 @@ function keepWatching() {  // while an agent works a lead, the page refreshes it
   if (!busy && polling) { clearInterval(polling); polling = 0; }
 }
 
+// List | Board: the same leads as cards or as columns by status; the choice stays for the next visit
+function viewSwitch() {
+  const pick = (on) => {
+    if (st.board === on) return;
+    st.board = on; st.focus = ''; st.status = '';  // on the board the legend finds a column instead of filtering
+    try { localStorage.setItem(BOARD_KEY, on ? '1' : '0'); } catch { /* blocked */ }
+    render();
+  };
+  return h('div', { class: 'vswitch', role: 'group', 'aria-label': 'Show the leads as' },
+    h('button', { type: 'button', 'aria-pressed': String(!st.board), onclick: () => pick(false) }, ic('list'), 'List'),
+    h('button', { type: 'button', 'aria-pressed': String(st.board), onclick: () => pick(true) }, ic('board'), 'Board'));
+}
+function showColumn(k) {  // a tap on the legend while the board shows: that column, outlined and scrolled to
+  st.focus = st.focus === k ? '' : k;
+  if (k === 'closed' && st.focus) st.closedOpen = true;
+  const lg = document.querySelector('.legend');
+  if (lg) lg.replaceWith(legend(st.project ? data.leads.filter((r) => r.project === st.project) : data.leads));
+  renderList();
+  const col = st.focus && document.querySelector(`.bcol[data-col="${CSS.escape(k)}"]`);
+  if (col) col.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+}
+
 function renderLeads(v) {
   const all = data.leads;
   const moving = all.filter((r) => !['not contacted', 'dropped', 'rejected'].includes(r.status)).length;
@@ -651,7 +689,7 @@ function renderLeads(v) {
       needsYou()),
     feedStrip(),
     projectCards(),
-    h('div', { class: 'filters' }, search('Search a name, town, what we know…')),
+    h('div', { class: 'filters' }, search('Search a name, town, what we know…'), viewSwitch()),
     facetBar() || h('div', { class: 'facets', hidden: true }),
     h('div', { id: 'list' })].filter(Boolean));
   renderList();
@@ -701,9 +739,13 @@ function renderList() {
   box.replaceChildren();
   if (st.view === 'leads') {
     const rows = leadRows();
-    box.className = 'leads';
+    box.className = st.board ? 'leads-board' : 'leads';
     if (!rows.length) return box.append(h('p', { class: 'empty' }, 'No lead matches.'));
-    box.append(...rows.slice(0, st.shown.leads).map(leadCard));
+    if (st.board) return box.append(board(rows, { word: (k) => SWORD[k] || `${k[0].toUpperCase()}${k.slice(1)}`, color: (k) => SCOLOR[k] || 'var(--dim)',
+      card: (r, mixed) => leadCard(r, true, mixed), shown: st.cols, closedOpen: st.closedOpen, focus: st.focus,
+      onMore: (k) => { st.cols[k] = (st.cols[k] || BOARD_STEP) + BOARD_STEP * 2; renderList(); },
+      onClosed: (open) => { st.closedOpen = open; renderList(); } }));
+    box.append(...rows.slice(0, st.shown.leads).map((r) => leadCard(r)));
     const m = more(rows.length, 'leads');
     if (m) box.append(m);
   } else {
