@@ -3063,7 +3063,7 @@ def hook_prompt(stdin):
             if _first_time(sid, 'manual'):
                 _prompt_context(MANUAL_NOTE)
             return
-        seen = '\n\n'.join(x for x in (_answers_news(sid, prompt), _news_quietly(sid)) if x)
+        seen = _answers_news(sid, prompt)
         if seen:
             _prompt_context(seen)
             return
@@ -3102,9 +3102,11 @@ def _first_time(sid, what):
 
 def _answers_news(sid, prompt):
     """What this prompt's session must know about answers to its questions ('' when nothing). Not in a live Beacon
-    agent: its channel pushes each answer in, so a claim here would hand the same answer in twice (task 1996)."""
+    agent: its channel pushes each answer in, so a claim here would hand the same answer in twice (task 1996).
+    What other sessions did on its tasks (task_news) reaches every session, a Beacon agent too (task 2537)."""
+    news = _news_quietly(sid)
     if os.environ.get('BEACON_AGENT') == '1':
-        return ''
+        return news
     try:
         seen = box_answer(sid, prompt)
     except Exception:  # the hub away: the box question stays open on the page
@@ -3113,7 +3115,7 @@ def _answers_news(sid, prompt):
         own = own_answers(sid)
     except Exception:  # the hub away: the dispatcher still carries the answers out
         own = ''
-    return '\n\n'.join(x for x in (seen, own) if x)
+    return '\n\n'.join(x for x in (seen, own, news) if x)
 
 
 def _news_quietly(sid):
