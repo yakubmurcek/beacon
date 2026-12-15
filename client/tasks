@@ -3533,11 +3533,25 @@ def cmd_handoff(a):
 
 
 def cmd_note(a):
+    refused = decision_note_refusal(call(f'/api/tasks/{a.id}'), author())
+    if refused:
+        sys.exit(refused)
     call(f'/api/tasks/{a.id}/comments', {'text': read_text(a.text), 'author': author()})
     print(f'noted on #{a.id}')
     nudge = his_step_left(call(f'/api/tasks/{a.id}'))
     if nudge:
         print(nudge)
+
+
+def decision_note_refusal(t, who):
+    """A session may not note on a still-open task the hub filed only to hold his question (2026-12-15: his two
+    task-page asks were parked there as a note, read only if he said yes to an unrelated card, and the note satisfied
+    the Stop hook). His new ask is its own task; more about the question goes on the card. '' = allowed."""
+    if 'decision' not in (t.get('tags') or []) or t.get('status') != 'todo' or not (who or '').startswith('Claude Code'):
+        return ''
+    return (f"tasks: refused: #{t['id']} only holds his open question; a note there is read only if he answers it. "
+            'Something he asked for: `tasks add "<outcome>" -b -` (then `tasks handoff` or work it). More about the '
+            'question itself: `tasks ask` the same question again with the new line in -c.')
 
 
 def his_step_left(t):

@@ -312,3 +312,28 @@ class RetryAfterTest(unittest.TestCase):
         self.assertIsNone(load_cli().retry_after(e))
         self.assertEqual(load_cli().retry_after(mock.Mock(code=503, headers={'Retry-After': '30'})), 30)
         self.assertIsNone(load_cli().retry_after(mock.Mock(code=502, headers={'Retry-After': '30'})))
+
+
+class DecisionNoteTest(unittest.TestCase):
+    """A session's note may not land on an open task that only holds his question (2026-12-15)."""
+
+    def test_refused_only_on_an_open_decision_task_from_a_session(self):
+        cli = load_cli()
+        held = {'id': 9, 'tags': ['decision'], 'status': 'todo'}
+        self.assertIn('only holds his open question', cli.decision_note_refusal(held, 'Claude Code abc12345'))
+        self.assertEqual(cli.decision_note_refusal({**held, 'status': 'doing'}, 'Claude Code abc12345'), '')
+        self.assertEqual(cli.decision_note_refusal({**held, 'tags': ['claude']}, 'Claude Code abc12345'), '')
+        self.assertEqual(cli.decision_note_refusal(held, None), '')
+
+    def test_note_writes_nothing_when_refused(self):
+        cli = load_cli()
+        sent = []
+
+        def hub(path, body=None, **_):
+            sent.append((path, body))
+            return {'id': 9, 'tags': ['decision'], 'status': 'todo'}
+        with mock.patch.object(cli, 'call', hub), mock.patch.object(cli, 'author', lambda: 'Claude Code abc12345'), \
+                self.assertRaises(SystemExit):
+            cli.cmd_note(mock.Mock(id=9, text='his other ask'))
+        self.assertEqual(sent, [('/api/tasks/9', None)])
+
