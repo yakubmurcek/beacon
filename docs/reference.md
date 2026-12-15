@@ -83,8 +83,10 @@ CI runs the same `scripts/check` once on every pull request and again on `main` 
 
 **Every change is a PR (since 2026-12-15).** `main` is protected by a repository ruleset: no direct pushes, no force
 pushes, no deletion, nobody bypasses it (the agents act as the owner's login, so an admin bypass would cover them
-too). A PR merges only when the CI jobs `check`, `check-ts` and `supply chain` (their full `name:` strings) and the
-gate's `ai-review` status are green on a branch that is up to date with `main`. A session pushes a branch, opens the
+too). A PR merges only when the CI jobs `check`, `check-ts` and `supply chain` (their full `name:` strings) are green on a
+branch that is up to date with `main`, by squash. The gate's review is its own condition, shown on the PR as the
+`ai-review` status but not required by the ruleset: the owner's own PRs, Dependabot's and anything merged while the
+gate is paused or stopped by its breaker still merge on green CI (a status his login can post would be no guard). A session pushes a branch, opens the
 PR and hands it over with `tasks ready`; the merge gate below reviews it and merges it in its hours. The owner reversed
 his 2026-11-28 call ("one branch main, no PR wait") so that a red change never goes live before anyone sees it.
 
@@ -764,9 +766,8 @@ Loose ends, every run, quietly (a task note, no push):
   away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
-  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. The review's verdict is posted on the head it read as the commit status
-  `ai-review` (a required check in Beacon's ruleset, so his own merge button waits for it too); it runs at any hour,
-  and a head that passed outside the hours merges on a later pass without a second review. Merged with
+  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. The review's verdict is also posted on the head it read as the commit status
+  `ai-review`, so it shows among the PR's checks. Merged with
   `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
   weekends), at most `per_day` (`null`: no daily cap, Beacon since 2026-12-15); a later
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
@@ -775,8 +776,7 @@ Loose ends, every run, quietly (a task note, no push):
   without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
   Handed-over PRs it may never merge (a denied path, a denied line, a loosened check) get one `⏳ Needs you: merge …?`
   note per task naming them all, again only when those PRs or heads change (`_told` in `automerged.json`), so they
-  reach him instead of waiting unseen; they are still reviewed, so the required `ai-review` status is there when he
-  merges.
+  reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221; since 2026-12-15 every change goes through it,
   see "Every change is a PR" above). It denies the approval gate and merge machinery
   (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check

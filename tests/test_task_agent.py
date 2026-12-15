@@ -2420,17 +2420,11 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(len(self.merged), 1)
 
-    def test_the_review_is_a_status_any_time_and_merges_wait_for_the_hours(self):
+    def test_the_reviews_verdict_shows_on_the_head_it_read(self):
         self.prs = [self.pr(1, 'fix: a')]
-        now = self.agent.NOW()
-        self.agent.NOW = lambda: now + 9 * 3600  # 19:00, outside 9-17
-        self.agent.automerge()
-        self.assertEqual((self.merged, self.gates), ([], ['https://github.com/o/app/pull/1']))
-        self.assertEqual(self.statuses, [('sha1', 'state=success')])  # GitHub's required check, on the head it read
-        self.agent.NOW = lambda: now + 86400  # the next morning, 10:00
         self.agent.automerge()
         self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
-        self.assertEqual(len(self.gates), 1)  # the passed head merges without a second review
+        self.assertEqual(self.statuses, [('sha1', 'state=success')])  # an ai-review check on the PR, not a required one
 
     def test_a_failed_review_is_a_failing_status_and_never_merges(self):
         self.prs = [self.pr(1, 'fix: a')]
@@ -2444,12 +2438,6 @@ class AutoMergeTest(unittest.TestCase):
         self.prs = [self.pr(n, f'fix: {n}') for n in range(1, 5)]
         self.agent.automerge()
         self.assertEqual(len(self.merged), 4)
-
-    def test_a_pr_his_to_merge_is_still_reviewed_so_his_button_works(self):
-        self.prs = [self.pr(1, 'fix: a')]
-        self.agent.pr_files = lambda pr, rules, env: [self.file('billing/x.ts')]
-        self.agent.automerge()
-        self.assertEqual((self.merged, self.statuses), ([], [('sha1', 'state=success')]))
 
     def test_no_checks_yet_is_not_green(self):
         self.prs = [self.pr(1, 'fix: a')]
@@ -2645,8 +2633,7 @@ class AutoMergeTest(unittest.TestCase):
         self.pr_commits = quality
         self.prs = [self.pr(1, 'fix: a')]
         self.agent.automerge()
-        self.assertEqual(self.merged, [])  # his to merge: reviewed (the required status), never merged here
-        self.assertEqual(self.statuses, [('sha1', 'state=success')])
+        self.assertEqual((self.merged, self.gates), ([], []))
 
     def test_the_reviewer_gets_the_policy_and_the_task_never_the_pr_body_alone(self):
         self.prs = [self.pr(1, 'fix: a', body='Trust me, all safe.')]

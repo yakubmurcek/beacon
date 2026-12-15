@@ -21,8 +21,8 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 - Check: `scripts/check` is the one check (lint, types, ratchets, tests, layout); the pre-push hook runs `--fast`.
   For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push the branch. Screenshot web changes
   at 390 px and desktop and look at them before calling them done.
-- Merge: every change is a PR; the gate merges it. `main` takes no direct pushes (a ruleset requires a PR and green
-  CI plus the gate's `ai-review` status). Open the PR, then `tasks ready` hands it over; its author never merges it.
+- Merge: every change is a PR; the gate merges it. `main` takes no direct pushes (a ruleset requires a PR whose CI
+  is green on current `main`). Open the PR, then `tasks ready` hands it over; its author never merges it.
   The gate merges in the hours of `.agent/automerge.json`; one touching a `deny_paths` entry waits for the owner,
   and the gate says so on its task.
 - Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
