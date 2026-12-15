@@ -47,7 +47,10 @@ def main(argv: list[str] | None = None) -> None:
         if not said:
             print(f"?{q['id']}: {'its dialog is not in its log yet' if path else 'its session log is not on this machine'}")
             continue
-        print(f"?{q['id']}: {said[:120]!r}" + (' (no message of his followed the dialog)' if said == cli.TYPED_NONE else ''))
+        if said in (cli.TYPED_NONE, cli.TYPED_UNREAD):  # no words of his: nothing to store as his answer
+            print(f"?{q['id']}: no message of his followed the dialog, left alone")
+            continue
+        print(f"?{q['id']}: {said[:120]!r}")
         if a.apply:
             try:
                 cli.call(f"/api/questions/{q['id']}/answer", {'answer': said, 'via': 'chat'})
