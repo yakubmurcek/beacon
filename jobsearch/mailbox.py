@@ -29,7 +29,10 @@ SHARED = {
 }
 log = logging.getLogger(__name__)
 # An out-of-office or an automatic 'we got it': nobody answered him yet.
-AUTO = re.compile(r'^(automatic reply|auto(matic)?[- ]?reply|autoreply|auto:|out of office|abwesenheit|automatická odpověď|nepřítomnost)', re.I)
+AUTO = re.compile(
+    r'^(automatic reply|auto(matic)?[- ]?reply|autoreply|auto:|out of office|abwesenheit|automatická odpověď|nepřítomnost)',
+    re.I,
+)
 # A machine wrote it (password resets, newsletters, calendar robots): no person answered him.
 ROBOT = re.compile(r'^(no-?reply|do-?not-?reply|notifications?|mailer|newsletter|news|marketing|bounce|postmaster)\b')
 EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
