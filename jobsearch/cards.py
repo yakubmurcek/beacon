@@ -559,13 +559,13 @@ def mail_card(c, mails, told=None):
 
 
 def told_next(told, n):
-    """The story's answer to give, else its last step when that step tells the last mail; '' without either."""
+    """The story's answer to give, else its last step when that step tells the last mail; '' without a story."""
     if not told:
         return ''
     if told.get('answer'):
         return told['answer']
     i, text = told['steps'][-1]
-    return text if i == n - 1 else ''
+    return text if i == n - 1 else 'They wrote back, nothing to answer'  # the model saw no question in it
 
 
 def role_card(c, r):
