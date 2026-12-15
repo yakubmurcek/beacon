@@ -1010,19 +1010,13 @@ def hub_pages_opened(tool, ti):
 
 
 def note_agent_pages(ev):
-    """Tells the hub before the page opens; never stops or slows the call more than a second."""
-    try:
-        urls = hub_pages_opened(ev.get('tool_name'), ev.get('tool_input'))
-        if not urls:
-            return
-        import urllib.request
-        for url in urls:
-            body = json.dumps({'url': url, 'machine': socket_host()}).encode()
-            req = urllib.request.Request(URL + '/api/ux/agent', data=body, method='POST',
-                                         headers={'Content-Type': 'application/json', **_auth_header()})
-            urllib.request.urlopen(req, timeout=1).close()
-    except Exception:  # noqa: BLE001 - a missed note only lets one agent visit count; the call goes on
-        pass
+    """Tells the hub before the pages open, in one request under a second; never stops the call. Only the env's
+    token (a vault lookup can take seconds): without it the hub still takes the note from his tagged servers."""
+    urls = hub_pages_opened(ev.get('tool_name'), ev.get('tool_input'))
+    if urls:
+        # a missed note only lets one agent visit count; the call goes on whatever happens
+        with contextlib.suppress(Exception):
+            quick('/api/ux/agent', {'urls': urls, 'machine': socket_host()}, timeout=1, vault=False)
 
 
 def hook_gate(stdin):
@@ -1522,15 +1516,15 @@ APP_ACTIONS = {'commit': 'Commit', 'create_pr': 'Open a pull request', 'merge': 
                'verify': 'Verify it', 'archive': 'Archive the session', 'new_session': 'New session'}
 
 
-def quick(path, body=None, timeout=3):
+def quick(path, body=None, timeout=3, vault=True):
     """One try with a short timeout, for hooks: a hub that is down must never hold a session (call() retries
-    for over a minute). Raises on any failure; the hook swallows it."""
+    for over a minute). Raises on any failure; the hook swallows it. `vault=False`: only the env's token."""
     headers = {'Accept': 'application/json'}
     data = None
     if body is not None:
         headers['Content-Type'] = 'application/json'
         data = json.dumps(body).encode()
-        t = token()
+        t = token() if vault else os.environ.get('TASKS_TOKEN')
         if t:
             headers['Authorization'] = 'Bearer ' + t
     req = urllib.request.Request(URL + path, data=data, headers=headers, method='POST' if data is not None else 'GET')

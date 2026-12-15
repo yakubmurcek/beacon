@@ -105,8 +105,8 @@ class View(unittest.TestCase):
         # he had /machines open in his own tab an hour earlier and /team at the same time
         clock = [NOW - 62]
         self.ux.clock = lambda: clock[0]
-        self.assertEqual(self.ux.agent_open({'url': 'http://beacon/machines/#jobs', 'machine': 'atlas'})['page'],
-                         '/machines')
+        self.assertEqual(self.ux.agent_open({'urls': ['http://beacon/machines/#jobs'], 'machine': 'atlas'})['pages'],
+                         ['/machines'])
         clock[0] = NOW
         self.ux.save({'device': 'desktop', 'events': [
             ev('view', page='/machines#/jobs', tab='A'), ev('tap', page='/machines#/jobs', tab='A', part='tasks.add'),
@@ -129,11 +129,30 @@ class View(unittest.TestCase):
             self.assertEqual(con.execute('SELECT count(*) FROM ux_events').fetchone()[0], 9)
 
     def test_page_path_names_pages_like_the_collector(self):
-        self.assertEqual([page_path(u) for u in ('http://beacon/machines/#x', 'http://beacon', 'beacon/team?v=2',
-                                                  'http://beacon/map#agent-tasks')],
-                         ['/machines', '/', '/team', '/map'])
-        with self.assertRaises(ValueError):
-            self.ux.agent_open({'url': ''})
+        moved = {'/questions': '/decisions'}
+        self.assertEqual([page_path(u, moved) for u in ('http://beacon/machines/#x', 'http://beacon', 'beacon/team?v=2',
+                                                         'http://beacon/map#agent-tasks', 'http://beacon/questions/')],
+                         ['/machines', '/tasks', '/team', '/map', '/decisions'])
+        for bad in ({'url': ''}, {'urls': []}, {'urls': ['x'] * 21}, {'urls': 'http://beacon'}, {'urls': [3]}):
+            with self.assertRaises(ValueError):
+                self.ux.agent_open(bad)
+
+    def test_only_a_tabs_first_view_makes_it_the_agents(self):
+        # an agent opens bare http://beacon (the tasks) and /team; meanwhile his own tabs reload /tasks (a deploy)
+        # and move to /team: those tabs were open before, so they stay his
+        self.ux.save({'device': 'desktop', 'events': [
+            ev('view', page='/tasks', at=NOW - 600, tab='H'), ev('view', page='/team', at=NOW - 500, tab='J')]})
+        self.ux.clock = lambda: NOW - 62
+        self.ux.moved = {'/questions': '/decisions'}
+        self.ux.agent_open({'urls': ['http://beacon', 'http://beacon/team', 'http://beacon/questions']})
+        self.ux.clock = lambda: NOW
+        self.ux.save({'device': 'desktop', 'events': [
+            ev('view', page='/tasks', at=NOW - 61, tab='H'), ev('view', page='/team', at=NOW - 60, tab='J'),
+            ev('view', page='/tasks', at=NOW - 60, tab='A'), ev('view', page='/decisions', at=NOW - 59, tab='B'),
+            ev('view', page='/team', at=NOW + 200 - 62, tab='C')]})  # a fresh tab of his, long after the note
+        with self.ux.store.connect() as con:
+            self.assertEqual(Ux.agent_tabs(con, 0.0), ['A', 'B'])
+        self.assertEqual(self.ux.health()['agent_views_24h'], 2)
 
     def test_labs_lists_least_used_first(self):
         self.ux.save({'device': 'phone', 'events': [ev('seen', part='tasks.add', ms=900)] * 21

@@ -213,17 +213,14 @@ class AgentPagesTest(unittest.TestCase):
     def test_the_hook_posts_them_and_never_fails_the_call(self):
         sent = []
 
-        class Resp:
-            def close(self):
-                pass
-
-        def urlopen(req, timeout):
-            sent.append((req.full_url, json.loads(req.data)['url'], timeout))
-            return Resp()
-        ev = {'tool_name': 'mcp__claude-in-chrome__navigate', 'tool_input': {'url': 'http://beacon/team'}}
-        with mock.patch('urllib.request.urlopen', urlopen):
+        def quick(path, body, timeout, vault):
+            sent.append((path, body['urls'], timeout, vault))
+        ev = {'tool_name': 'mcp__claude-in-chrome__browser_batch', 'tool_input': {'actions': [
+            {'name': 'navigate', 'input': {'url': 'http://beacon/team'}},
+            {'name': 'navigate', 'input': {'url': 'http://beacon/map'}}]}}
+        with mock.patch.object(T, 'quick', quick):
             T.note_agent_pages(ev)
-        self.assertEqual(sent, [(T.URL + '/api/ux/agent', 'http://beacon/team', 1)])
+        self.assertEqual(sent, [('/api/ux/agent', ['http://beacon/team', 'http://beacon/map'], 1, False)])  # one call
         with mock.patch('urllib.request.urlopen', side_effect=OSError('hub down')):
             T.note_agent_pages(ev)  # no raise: the browser call goes on
 
