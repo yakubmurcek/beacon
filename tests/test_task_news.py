@@ -93,6 +93,22 @@ class TaskNews(unittest.TestCase):
         self.hub.task['comments'].append({'id': 5, 'at': 301, 'author': 'decisions', 'text': '✅ He decided ?1251: no'})
         self.assertIn('?1251: no', self.news())  # his answer to the other session's card is
 
+    def test_a_flag_on_its_own_card_is_news_to_it(self):
+        self.news()
+        self.hub.task['comments'].append({'id': 4, 'at': 300, 'author': 'decisions',
+                                          'text': '👎 He flagged card ?1259 as a bad question: ask it again'})
+        self.assertIn('flagged card ?1259', self.news())
+
+    def test_each_read_gets_only_the_time_left(self):
+        waits = []
+
+        def slow(path, body=None, timeout=3):
+            waits.append(timeout)
+            return self.hub(path, body)
+        with mock.patch.object(self.cli, 'quick', side_effect=slow):
+            self.cli.task_news(B, budget=1.0)
+        self.assertTrue(waits and all(w <= 1.0 for w in waits), waits)
+
     def test_a_beacon_agent_asks_on_its_dialog_hook_does_not_read_a_refusal(self):
         a = self.cli.build_parser().parse_args(['ask', 'Merge it?', '-o', 'Yes', '-o', 'No', '--task', '7'])
         with mock.patch.dict(os.environ, {'BEACON_AGENT': '1'}), \
