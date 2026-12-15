@@ -428,6 +428,8 @@ class MailCards(unittest.TestCase):
         ])['Bluebird Studio']
         self.assertEqual((got['status'], got['next']), ('replied', 'Answer them: Re: Unsolicited: React developer'))
         self.assertEqual(got['touched'], '2026-11-27')
+        app = next(x for x in got['detail'] if x['title'] == 'Application')
+        self.assertEqual(next(x['text'] for x in app['rows'] if x['label'] == 'Status'), 'They replied')
         self.assertEqual(got['detail'][0]['title'], 'Mail')
         self.assertEqual([r['text'] for r in got['detail'][0]['rows']],
                          ['They: Re: Unsolicited: React developer', 'You: Unsolicited: React developer'])

@@ -222,14 +222,7 @@ class Cards:
         draft = re.search(r'drafts/[\w./-]+\.md', a['note'])
         cv = os.path.basename(a['cv'].split()[0]) if a['cv'] else ''
         cvnote = re.search(r'\(([^)]*)\)', a['cv'] or '')
-        word = {
-            'drafted': 'Draft written, not sent',
-            'sent': 'Sent',
-            'rejected': 'Rejected',
-            'replied': 'They replied',
-            'meeting': 'Meeting',
-            'client': 'Offer',
-        }[app_status(a['note'])]
+        word = STATUS_WORD[app_status(a['note'])]
         rows = [
             {'label': 'Role', 'text': a['role']},
             {'label': 'Date', 'text': a['date']},
@@ -543,6 +536,8 @@ def mail_card(c, mails):
             c['status'] = 'replied' if c['status'] != 'meeting' else c['status']
             c['next'] = 'Answer them: ' + (last['subject'] or 'their mail')
     c['touched'] = max(c['touched'] or '', day)
+    for row in (x for sec in c['app'] or [] for x in sec.get('rows') or [] if x.get('label') == 'Status'):
+        row['text'] = STATUS_WORD.get(c['status'], row['text'])  # the application box says what the card says
     rows = [
         {'label': _short(m['when'][:10]), 'text': ('You: ' if m['mine'] else 'They: ') + (m['subject'] or '(no subject)')}
         for m in reversed(mails[-6:])
@@ -606,6 +601,14 @@ def role_row(x):
     }
 
 
+STATUS_WORD = {
+    'drafted': 'Draft written, not sent',
+    'sent': 'Sent',
+    'rejected': 'Rejected',
+    'replied': 'They replied',
+    'meeting': 'Meeting',
+    'client': 'Offer',
+}
 NO_REPLY_YET = (r'(waiting|wait|waits) for (a |their |an )?(reply|replies|answer)|no (reply|answer)'
                 r'|čeká na odpově\w*|bez odpově\w*')  # still waiting is no reply
 
