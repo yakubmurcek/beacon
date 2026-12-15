@@ -409,20 +409,28 @@ class MailState(unittest.TestCase):
         self.n = 0
         me = 'alex@example.com'
         # Northwind: his mail to the draft's To: address, its autosaves (Drafts) after it, a copy in a second folder
-        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T11:49:51Z', 'Sent Messages', 'Re: Senior React Native Engineer', 't1', 'm1')
-        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T12:30:00Z', 'Drafts', 'Re: an autosave', 't1', 'd1')
-        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T11:49:51Z', 'Archive', 'Re: Senior React Native Engineer', 't1', 'm1')
+        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T11:49:51Z',
+                 ('Sent Messages', 'Re: Senior React Native Engineer'), ('t1', 'm1'))
+        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T12:30:00Z',
+                 ('Drafts', 'Re: an autosave'), ('t1', 'd1'))
+        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T11:49:51Z',
+                 ('Archive', 'Re: Senior React Native Engineer'), ('t1', 'm1'))
         # Bluebird (applied, sent): a recruiter writes from the firm's own domain, never written to before
-        self.add('hr@bluebird.example', [me], '2026-12-09T08:00:00Z', 'INBOX', 'Your application', 't2', 'm2')
+        self.add('hr@bluebird.example', [me], '2026-12-09T08:00:00Z',
+                 ('INBOX', 'Your application'), ('t2', 'm2'))
         # Pinecrest (never applied): its newsletter and a junk mail are not a reply
-        self.add('news@pinecrest.example', [me], '2026-12-11T08:00:00Z', 'INBOX', 'Our December update', 't3', 'm3')
-        self.add('ceo@pinecrest.example', [me], '2026-12-11T09:00:00Z', 'Junk', 'Hello', 't4', 'm4')
-        self.add('ceo@pinecrest.example', [me], '2026-12-11T09:00:00Z', 'INBOX', 'Webinar invite', 't5', 'm5')
+        self.add('news@pinecrest.example', [me], '2026-12-11T08:00:00Z',
+                 ('INBOX', 'Our December update'), ('t3', 'm3'))
+        self.add('ceo@pinecrest.example', [me], '2026-12-11T09:00:00Z',
+                 ('Junk', 'Hello'), ('t4', 'm4'))
+        self.add('ceo@pinecrest.example', [me], '2026-12-11T09:00:00Z',
+                 ('INBOX', 'Webinar invite'), ('t5', 'm5'))
         env = mock.patch.dict(os.environ, {'CORPUS_DB': self.db})
         env.start()
         self.addCleanup(env.stop)
 
-    def add(self, sender, to, ts, folder, subject, thread, mid):
+    def add(self, sender, to, ts, place, ids):
+        (folder, subject), (thread, mid) = place, ids
         self.n += 1
         con = sqlite3.connect(self.db)
         con.execute('INSERT INTO items VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -439,15 +447,18 @@ class MailState(unittest.TestCase):
         _, c = self.view()
         north = c['Northwind Labs']
         self.assertEqual((north['status'], north['next']), ('sent', 'Wait for their answer'))
-        self.assertEqual((north['mail']['who'], north['mail']['at'], north['mail']['count']), ('me', '2026-12-10T12:49', 1))
+        mail = north['mail']
+        self.assertEqual((mail['who'], mail['at'], mail['count']), ('me', '2026-12-10T12:49', 1))
         self.assertEqual(north['touched'], '2026-12-10T12:49')
         self.assertEqual(north['detail'][0]['title'], 'Mail')
-        self.assertEqual(north['detail'][0]['rows'][0], {'label': '10 Dec 12:49', 'text': 'You: Re: Senior React Native Engineer'})
+        first = north['detail'][0]['rows'][0]
+        self.assertEqual(first, {'label': '10 Dec 12:49', 'text': 'You: Re: Senior React Native Engineer'})
 
     def test_a_reply_shows_on_the_next_load_with_no_file_edit(self):
         o, c = self.view()
         self.assertEqual(c['Northwind Labs']['mail']['who'], 'me')
-        self.add('ann@northwind-labs.example', ['alex@example.com'], '2026-12-11T07:05:00Z', 'INBOX', 'Re: Senior React Native Engineer', 't1', 'm6')
+        self.add('ann@northwind-labs.example', ['alex@example.com'], '2026-12-11T07:05:00Z',
+                 ('INBOX', 'Re: Senior React Native Engineer'), ('t1', 'm6'))
         _, c = self.view(o)  # the same hub: the mailbox grew, so it rebuilds
         north = c['Northwind Labs']
         self.assertEqual((north['status'], north['next'], north['mail']['who']), ('replied', 'Answer them', 'them'))
@@ -456,7 +467,8 @@ class MailState(unittest.TestCase):
     def test_a_firm_he_applied_to_can_write_first(self):
         _, c = self.view()
         blue = c['Bluebird Studio']
-        self.assertEqual((blue['status'], blue['mail']['who'], blue['mail']['address']), ('replied', 'them', 'hr@bluebird.example'))
+        got = (blue['status'], blue['mail']['who'], blue['mail']['address'])
+        self.assertEqual(got, ('replied', 'them', 'hr@bluebird.example'))
 
     def test_newsletters_junk_and_firms_he_never_wrote_to_stay_quiet(self):
         _, c = self.view()

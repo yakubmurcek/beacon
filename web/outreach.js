@@ -147,7 +147,7 @@ function mailLine(r) {
   const m = r.mail;
   if (!m) return null;
   const mine = m.who === 'me';
-  return h('div', { class: 'mailst' + (mine ? '' : ' theirs'), title: m.subject || '' },
+  return h('div', { class: mine ? 'mailst' : 'mailst theirs', title: m.subject || '' },
     ic('mail'), h('b', null, `${mine ? 'You wrote' : 'They wrote'} ${mailWhen(m.at)}`), h('span', null, mine ? 'waiting on them' : 'your turn'),
     m.subject ? h('small', null, m.subject) : null);
 }

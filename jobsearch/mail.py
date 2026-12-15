@@ -33,7 +33,9 @@ FREE = {
     'mac.com', 'yahoo.com', 'proton.me', 'protonmail.com', 'seznam.cz', 'email.cz', 'centrum.cz', 'post.cz',
     'volny.cz', 'atlas.cz', 'tiscali.cz', 'quick.cz', 'gmx.com', 'gmx.net', 'aol.com',
 }
-AUTO = re.compile(r'^(no-?reply|do-?not-?reply|newsletter|news|notifications?|notify|mailer-daemon|postmaster|marketing|bounce)[\w.+-]*@')
+AUTO = re.compile(
+    r'^(no-?reply|do-?not-?reply|newsletter|news|notifications?|notify|mailer-daemon|postmaster|marketing|bounce)[\w.+-]*@'
+)
 ADDR = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
 
 
@@ -81,13 +83,13 @@ def read(db=None, me=None, now=None):
     finally:
         con.close()
     out, seen = [], set()
-    for rid, thread, sender, recipients, ts, text, meta in rows:
+    for rid, thread, raw_sender, recipients, ts, text, meta in rows:
         try:
             m = json.loads(meta or '{}') or {}
         except ValueError:
             m = {}
         folders = set(m.get('folders') or [m.get('folder')])
-        sender = (sender or '').strip().lower()
+        sender = (raw_sender or '').strip().lower()
         mine = sender in me
         if not (folders & (SENT if mine else RECEIVED)):
             continue  # drafts, junk, deleted; a mail of his outside Sent is a draft
@@ -141,7 +143,9 @@ def matches(addr, firm):
         return True
     parts = d.split('.')
     label, key = (parts[-2] if len(parts) >= 2 else ''), firm['key']
-    return bool(label) and (label == key or (len(label) >= 5 and key.startswith(label)) or (len(key) >= 5 and label.startswith(key)))
+    if not label:
+        return False
+    return label == key or (len(label) >= 5 and key.startswith(label)) or (len(key) >= 5 and label.startswith(key))
 
 
 def firm_of(emails, webs, key):
