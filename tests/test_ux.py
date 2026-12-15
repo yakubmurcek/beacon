@@ -105,7 +105,7 @@ class View(unittest.TestCase):
         # he had /machines open in his own tab an hour earlier and /team at the same time
         clock = [NOW - 62]
         self.ux.clock = lambda: clock[0]
-        self.assertEqual(self.ux.agent_open({'urls': ['http://beacon/machines/#jobs'], 'machine': 'atlas'})['pages'],
+        self.assertEqual(self.ux.agent_open({'urls': ['http://beacon/machines/#jobs'], 'machine': 'box1'})['pages'],
                          ['/machines'])
         clock[0] = NOW
         self.ux.save({'device': 'desktop', 'events': [

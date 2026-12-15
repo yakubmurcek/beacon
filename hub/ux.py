@@ -11,7 +11,7 @@ POST /api/ux   {"v": 1, "device": "phone"|"desktop", "build": "...", "vw": 390, 
                each event {"t": epoch ms, "k": kind, "page": "/tasks", "part": "tasks.add" | null, "ms": n, ...}
 GET  /api/ux?days=14&device=phone   the counted view: health, pages, parts (each with last_tap and last_seen, all
                                     time), taps on no named part, nav paths
-POST /api/ux/agent {"urls": ["http://beacon/team"], "machine": "atlas"}   an agent is about to open a Beacon page in his
+POST /api/ux/agent {"urls": ["http://beacon/team"], "machine": "box1"}   an agent is about to open a Beacon page in his
                own Chrome (`tasks hook-gate`, client/tasks): that tab carries his login and no webdriver flag, so its
                events reach the store; a tab whose first view opens that page within AGENT_BEFORE..AGENT_AFTER of
                the note is the agent's and is left out of every count (kept raw, flagged by this table)
