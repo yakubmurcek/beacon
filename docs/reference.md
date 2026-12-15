@@ -861,8 +861,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   hook reads the message he typed from the transcript, or, when it is not written there yet (the usual case: it
   lands a few seconds after the dialog's result), keeps the dialog in `~/.cache/tasks-hook/<session>.<call>.typed`
   and the Stop or next prompt hook stores it; a dialog of a session that ended first is settled by any hook on the
-  box once its transcript has been quiet 15 minutes. Only a message he typed counts; with none, a plain line says so,
-  and an answer he gave on the page meanwhile stands. The hub refuses the
+  box once its transcript has been quiet 15 minutes. Only a message he typed counts; with none (or none found
+  in an hour) its card is withdrawn, never logged as his answer, and an answer he gave on the page meanwhile stands. The hub refuses the
   placeholder as an answer and lets a chat answer stored as it be corrected once
   (`scripts/backfill_typed_answers.py`).
   While its dialog shows, the same buttons are a card (PreToolUse). An answer he gives on that card instead
