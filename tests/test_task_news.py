@@ -37,9 +37,9 @@ class Hub:
     def __init__(self):
         self.task = {'id': 7, 'title': 'RWBY Lab', 'status': 'doing', 'comments': [
             {'id': 1, 'at': 100, 'author': 'Claude Code bbbbbbbb', 'text': 'Left: he merges the card PR'}],
-            'sessions': [{'session_id': f'Claude Code:{A}', 'linked_at': 10, 'state': 'waiting', 'machine': 'atlas',
+            'sessions': [{'session_id': f'Claude Code:{A}', 'linked_at': 10, 'state': 'waiting', 'machine': 'box',
                           'doing': 'waiting for his pick of the card line'},
-                         {'session_id': f'Claude Code:{B}', 'linked_at': 50, 'state': 'working', 'machine': 'atlas'}]}
+                         {'session_id': f'Claude Code:{B}', 'linked_at': 50, 'state': 'working', 'machine': 'box'}]}
         self.open = [{'id': 1251, 'question': 'Which Czech line should the card use?', 'asked_by': 'Claude Code aaaaaaaa',
                       'session_id': f'Claude Code:{A}', 'task_id': 7}]
         self.asked = [*self.open, {'id': 1259, 'question': 'Merge it?', 'session_id': f'Claude Code:{B}', 'task_id': 7}]
@@ -143,7 +143,7 @@ class TaskNews(unittest.TestCase):
     def test_taking_a_task_another_live_session_holds_names_it(self):
         said = self.cli.others_line(self.hub.task, f'Claude Code:{B}')  # as cmd_doing passes it
         self.assertNotIn('bbbbbbbb', said)
-        self.assertIn('aaaaaaaa (waiting on atlas)', said)
+        self.assertIn('aaaaaaaa (waiting on box)', said)
         self.assertIn('card line', said)
         self.hub.task['sessions'][0]['state'] = None  # that one ended: nothing to say
         self.assertEqual(self.cli.others_line(self.hub.task, B), '')
