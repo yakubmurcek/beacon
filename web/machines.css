@@ -407,6 +407,8 @@ details.wf-node > .wf-top { cursor: pointer; }
 .st-disk-name b { display: block; }
 .st-disk-name small { color: var(--muted); font-size: var(--fs-sm); }
 .st-warn { color: var(--bad); font-weight: 700; }
+.st-live { color: var(--good); }
+.st-measured.st-drift { color: var(--bad); font-weight: 700; }
 .st-bar { display: flex; height: 30px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); overflow: hidden; }
 .st-bar > div { display: flex; align-items: center; justify-content: center; overflow: hidden; border-right: 1px solid var(--panel); }
 .st-bar > div:last-child { border-right: 0; }

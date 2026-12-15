@@ -161,6 +161,17 @@ class Alarms(Box):
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [('machine:gamer:disk:ok', '🟢 fixed: gamer: disk C: 96% full')])
 
+    def test_a_full_usb_disk_shows_but_never_alarms(self):
+        self.baseline()
+        usb = {'mount': '/mnt/red', 'size': 1000, 'free': 5, 'external': True, 'ro': True}
+        self.push('devbox', [job('sync')], disks=[{'mount': '/', 'size': 1000, 'free': 500}, usb])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        box = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')
+        self.assertEqual(box['problems'], [])
+        self.assertEqual([(d['label'], d.get('external'), d.get('ro')) for d in box['stats']['disks']],
+                         [('Main disk', None, None), ('Disk red', True, True)])
+
     def test_a_disk_watch_that_moved_away_watches_nothing_here(self):
         self.baseline()
         self.push('devbox', [job('disk-watch', 'moved')], disks=[{'mount': '/', 'size': 1000, 'free': 40}])
@@ -578,6 +589,26 @@ class Disks(unittest.TestCase):
                          [('/', None), ('/srv/data', 'tank'), ('/srv/data/models', 'tank'),
                           ('/srv/data/.zfs/snapshot/snap', 'tank'), ('/mnt/root', 'rpool')])
         self.assertNotIn('pool', rows[0])
+
+    def test_the_collector_reports_usb_disks_marked_external(self):
+        """An exFAT or NTFS USB disk is reported, marked external, and read-only when mounted so; vfat (/boot/efi) is not."""
+        mounts = ('/dev/sda5 / ext4 rw,relatime 0 0\n'
+                  '/dev/sda1 /boot/efi vfat rw 0 0\n'
+                  '/dev/sdj1 /mnt/red exfat ro,relatime,fmask=0022 0 0\n'
+                  '/dev/sdk1 /mnt/t7 exfat rw,relatime 0 0\n'
+                  '/dev/sdm1 /mnt/win fuseblk rw,user_id=0 0 0\n')
+        usage = __import__('collections').namedtuple('usage', 'total used free')
+        old = host.WIN, host.MAC, host.shutil.disk_usage
+        host.WIN = host.MAC = False
+        host.shutil.disk_usage = lambda mnt: usage(100 * GB, 40 * GB, 60 * GB)
+        host.open = lambda path, *a, **k: __import__('io').StringIO(mounts)
+        try:
+            rows = host.disks()
+        finally:
+            host.WIN, host.MAC, host.shutil.disk_usage = old
+            del host.open
+        self.assertEqual([(d['mount'], d.get('external'), d.get('ro')) for d in rows],
+                         [('/', None, None), ('/mnt/red', True, True), ('/mnt/t7', True, None), ('/mnt/win', True, None)])
 
     def test_two_full_disks_stay_two(self):
         """Two nearly full drives free about the same few MB: each keeps its own meter, its own size (a free-space

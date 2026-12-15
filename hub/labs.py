@@ -105,7 +105,8 @@ class Labs:
         self.cardrules = None  # hub/cardrules.py, set by the server
         self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
         self.backups = Backups()  # its backups sources: the backup jobs' own stamps, read live
-        self.storage = Storage()  # its storage source: the hand-measured disk map (settings storage.file)
+        # its storage source: the hand-measured disk map (settings storage.file), free space read live where it can be
+        self.storage = Storage(live=self.disks_now)
         self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
@@ -199,6 +200,13 @@ class Labs:
             if t and not re.match(r'^(\$ |Background: |\{|\[)', t):
                 return t
         return 'working' if x.get('state') == 'working' else 'waiting for you'
+
+    def disks_now(self):
+        """{machine: {online, disks}}: each machine's disks as its collector last reported them, for the storage map."""
+        if not self.machines:
+            return {}
+        return {m['machine']: {'online': m['online'], 'disks': (m.get('stats') or {}).get('disks') or []}
+                for m in self.machines.view()['machines']}
 
     def machine_list(self, days=None):
         if not self.machines:

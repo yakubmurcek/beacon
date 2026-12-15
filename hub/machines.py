@@ -17,7 +17,7 @@ GET /api/machines (the contract both faces build on):
       "online": bool, "seen_at": epoch | null,        # last collector push (null: no collector)
       "problems": ["khazix-bench-preview keeps failing", ...],
       "stats": {"cpus", "mem_total", "mem_avail", "load", "uptime_s", "cpu_pct", "temp_c",
-                "disks": [{"mount", "label", "size", "free", "pct", "state"}]} | null,   # plain_disks()
+                "disks": [{"mount", "label", "size", "free", "pct", "state", "external"?, "ro"?}]} | null,  # plain_disks()
       "versions": {"os", "python", "collector", "claude", "codex", "tailscale"} | {},
       "tailscale": {"online", "last_seen", "os", "ip", "relay" (a city: "Frankfurt"), "direct", "key_expiry"} | null,
       "jobs_at": epoch | null,
@@ -314,7 +314,8 @@ def plain_disks(disks):
     pools = {}
     for d in sorted(real, key=lambda d: (-under(d), len(str(d['mount'])), str(d['mount']))):
         pools.setdefault(('pool', d['pool']) if d.get('pool') else ('free', d['free']), []).append(d)
-    groups = sorted(pools.values(), key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', str(p[0]['mount'])))
+    groups = sorted(pools.values(), key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', bool(p[0].get('external')),
+                                                   str(p[0]['mount'])))  # USB disks after the box's own
     out = []
     for pool in groups:
         free = pool[0]['free']
@@ -322,14 +323,21 @@ def plain_disks(disks):
         pct = round(100 * (size - free) / size) if size else 0
         out.append({'mount': str(pool[0]['mount']), 'label': disk_label(str(pool[0]['mount'])),
                     'size': size, 'free': free, 'pct': pct,
-                    'state': 'bad' if pct >= DISK_FULL_PCT else 'warn' if pct >= DISK_WARN_PCT else 'ok'})
+                    'state': 'bad' if pct >= DISK_FULL_PCT else 'warn' if pct >= DISK_WARN_PCT else 'ok',
+                    **{k: True for k in ('external', 'ro') if pool[0].get(k)}})
     return out
+
+
+def watched(disks):
+    """The disks a full alarm is about: the ones the machine writes on by itself. A plugged-in USB disk (exFAT, NTFS)
+    is an archive or a shoot disk that is meant to fill up; it shows on the card and the Storage tab, never alarms."""
+    return [d for d in disks or [] if not d.get('external')]
 
 
 def has_room(stats, told=''):
     """Whether the disks a told alarm named ('🔴 box: disk C: 96% full') are clearly under the full line; every disk
     when it names none. No numbers: not known, so no. Another disk sitting at 89% does not keep C:'s alarm open."""
-    disks = [d for d in (stats or {}).get('disks') or [] if d.get('size')]
+    disks = [d for d in watched((stats or {}).get('disks')) if d.get('size')]
     named = [d for d in disks if f"{d['label'][:1].lower()}{d['label'][1:]} " in told]
     return bool(disks) and all(d['free'] / d['size'] >= DISK_ROOMY for d in named or disks)
 
@@ -337,7 +345,7 @@ def has_room(stats, told=''):
 def disk_problems(stats):
     """'main disk 94% full': the disks plain_disks() marked full, in the words their meters use."""
     return [f"{d['label'][:1].lower()}{d['label'][1:]} {d['pct']}% full"
-            for d in (stats or {}).get('disks') or [] if d.get('pct', 0) >= DISK_FULL_PCT]
+            for d in watched((stats or {}).get('disks')) if d.get('pct', 0) >= DISK_FULL_PCT]
 
 
 # a session id or a Windows GUID (any case, braces or not): four groups and at least the start of the fifth, as a table

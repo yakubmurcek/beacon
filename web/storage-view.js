@@ -1,7 +1,7 @@
 // The Storage tab on Machines: where his data lives, disk by disk (GET /api/storage, hub/storage.py). The numbers come
-// from one hand-measured JSON (settings storage.file); this file only draws them: stacked disk bars, the plan with
-// its copy dots, how much of the iCloud pile is in the photo library, old backups as boxes, RAW per year, every
-// memory card, and the Mac. Everything goes in as text; colours are chart tokens picked by class (machines.css).
+// from one hand-measured JSON (settings storage.file), free space read live where the hub can (`now`, `drift`); this
+// file only draws them: stacked disk bars, the plan with its copy dots, how much of the iCloud pile is in the photo
+// library, old backups as boxes, RAW per year, every memory card, and the Mac. Everything goes in as text; colours are chart tokens picked by class (machines.css).
 import { api, emptyState, h } from './shared.js';
 
 const COLORS = new Set(['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 'other', 'dim']);
@@ -32,7 +32,27 @@ function top(m) {
     lead(m.lead),
     m.stats?.length ? h('div', { class: 'st-stats' }, m.stats.map((x) =>
       h('div', { class: `st-stat tone-${x.tone || 'none'}` }, h('b', {}, x.value || ''), h('span', {}, x.label || '')))) : null,
-    h('p', { class: 'st-measured' }, `📏 Measured by hand ${m.measured || ''}, not a live read`));
+    measured(m));
+}
+
+/** When the map was measured, and whether the disks read live since agree with it (hub/storage.py overlay). */
+function measured(m) {
+  const live = (m.disks || []).filter((d) => d.now).length;
+  const drifted = m.drifted || 0;
+  if (drifted) {
+    return h('p', { class: 'st-measured st-drift' },
+      `⚠️ ${drifted} ${drifted === 1 ? 'disk has' : 'disks have'} changed since this map was measured (${m.measured || '?'}): `
+      + 'its free space is read live below, what fills it is out of date until it is measured again');
+  }
+  return h('p', { class: 'st-measured' }, `📏 Measured by hand ${m.measured || ''}`
+    + (live ? `; free space on ${live} ${live === 1 ? 'disk' : 'disks'} read live and still matches` : ', not a live read'));
+}
+
+/** A disk's live line: its free space now, how far the map is off, or why it can't be read. */
+function liveLine(d) {
+  if (d.drift) return h('span', { class: 'st-warn' }, ` · ⚠️ ${d.drift}`);
+  if (d.now) return h('span', { class: 'st-live' }, ` · 🟢 ${size(d.now.free)} free now`);
+  return d.live_note ? h('span', {}, ` · ${d.live_note}`) : null;
 }
 
 function legend(kinds, used) {
@@ -49,7 +69,7 @@ function disks(m, kinds) {
     legend(kinds, used),
     h('div', { class: 'st-disks' }, list.map((d) => h('div', { class: 'st-disk' },
       h('div', { class: 'st-disk-name' }, h('b', {}, `${d.icon || '💽'} ${d.name || ''}`),
-        h('small', {}, d.sub || '', d.warn ? h('span', { class: 'st-warn' }, ` · ⚠️ ${d.warn}`) : null)),
+        h('small', {}, d.sub || '', d.warn ? h('span', { class: 'st-warn' }, ` · ⚠️ ${d.warn}`) : null, liveLine(d))),
       h('div', { class: 'st-bar', style: `width:${((d.gb || 0) / max) * 100}%` }, (d.parts || []).map(([k, gb, l]) =>
         h('div', { class: tint(kinds, k), style: `flex:${gb}`, title: `${label(kinds, k)} ${size(gb)}` },
           gb / max > 0.12 ? h('span', {}, `${l || label(kinds, k)} ${size(gb)}`) : null)))))),

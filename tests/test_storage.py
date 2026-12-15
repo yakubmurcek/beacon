@@ -29,7 +29,7 @@ class StorageTest(unittest.TestCase):
         Path(self.file).write_text(json.dumps(MAP), encoding='utf-8')
 
     def test_view_hands_the_map_over_as_written(self):
-        self.assertEqual(storage.Storage(self.file).view(), {'map': MAP})
+        self.assertEqual(storage.Storage(self.file).view(), {'map': {**MAP, 'drifted': 0}})
 
     def test_labs_rows_name_free_space_and_biggest_kinds(self):
         out = storage.Storage(self.file).items()
@@ -43,6 +43,38 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(b['tone'], 'good')
         self.assertIn('2026-01-02', out['note'])
 
+    def live_map(self, machines):
+        doc = json.loads(json.dumps(MAP))
+        doc['disks'][0]['live'] = {'machine': 'box', 'mount': '/mnt/a'}
+        doc['disks'][1]['live'] = {'machine': 'box', 'mount': '/mnt/b'}
+        Path(self.file).write_text(json.dumps(doc), encoding='utf-8')
+        return storage.Storage(self.file, live=lambda: machines)
+
+    def test_a_live_disk_shows_its_free_space_now_and_says_when_the_map_drifted(self):
+        GB = 10 ** 9
+        s = self.live_map({'box': {'online': True, 'disks': [
+            {'mount': '/mnt/a', 'size': 2000 * GB, 'free': 115 * GB},   # within 20 GB of the map's 100: fine
+            {'mount': '/mnt/b', 'size': 1000 * GB, 'free': 105 * GB}]}})  # the map says 800 free: drifted
+        a, b = s.view()['map']['disks']
+        self.assertEqual(a['now'], {'free': 115, 'size': 2000})
+        self.assertNotIn('drift', a)
+        self.assertEqual(b['drift'], '105 GB free now; the map says 800 GB')
+        self.assertEqual(s.view()['map']['drifted'], 1)
+        row = s.items()['items'][1]
+        self.assertEqual(row['sub'], '1 TB · 105 GB free now')
+        self.assertEqual(row['tone'], 'warn')
+        self.assertTrue(row['note'].startswith('105 GB free now; the map says 800 GB'))
+
+    def test_a_live_disk_that_cant_be_read_says_why(self):
+        off = self.live_map({'box': {'online': False, 'disks': []}}).view()['map']['disks'][0]
+        self.assertEqual((off['now'], off['live_note']), (None, 'box is offline: free space not read now'))
+        gone = self.live_map({'box': {'online': True, 'disks': []}}).view()['map']['disks'][1]
+        self.assertEqual(gone['live_note'], 'not plugged into box now')
+        def broken():
+            raise RuntimeError('machines view down')
+        self.live_map({})
+        self.assertIsNone(storage.Storage(self.file, live=broken).view()['map']['disks'][0]['now'])
+
     def test_reads_again_only_when_the_file_changes(self):
         s = storage.Storage(self.file)
         s.view()
@@ -50,7 +82,7 @@ class StorageTest(unittest.TestCase):
             s.view()
         Path(self.file).write_text(json.dumps({'measured': 'later'}), encoding='utf-8')
         os.utime(self.file, (1, 1))
-        self.assertEqual(s.view()['map'], {'measured': 'later'})
+        self.assertEqual(s.view()['map']['measured'], 'later')
 
     def test_missing_or_broken_file_says_why(self):
         self.assertIn('missing', storage.Storage(os.path.join(self.dir, 'nope.json')).view()['error'])

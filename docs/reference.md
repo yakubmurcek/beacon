@@ -1204,7 +1204,10 @@ for each kind with how many copies it gets, how much of a photo pile is already 
 per year, every memory card and what fills the Mac, plus the next steps (a step tied to a decision card shows that
 card's state live). `hub/storage.py` reads one JSON file, settings `storage.file` (relative to `paths.brain` unless
 absolute), again only when it changes; the file is the one copy of the numbers, its shape is in the module's docstring.
-`web/storage-view.js` draws it. No setting or no file = the tab says so. What is backed up right now is the Backups tab.
+A disk that names `live: {machine, mount}` gets its free space read now from that machine's collector (USB disks on
+exFAT/NTFS are reported too, marked `external`, and never raise a full alarm) and a red line when the map is more than
+20 GB off, so a map left behind by a big copy says so (2026-12-15). `web/storage-view.js` draws it. No setting or no
+file = the tab says so. What is backed up right now is the Backups tab.
 
 ## Steam hits: new Steam games with no Roblox copy yet (Labs `steam_hits`, task 2071)
 
