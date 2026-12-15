@@ -27,7 +27,6 @@
 .facts { display: flex; flex-wrap: wrap; gap: 4px; }
 .tag { padding: 3px 8px; border-radius: var(--r-pill); font: 700 12px/1.2 var(--sans); white-space: nowrap;
   color: var(--muted); background: var(--panel-2); }
-.tag.wait { color: color-mix(in srgb, var(--warn) 70%, var(--text)); background: color-mix(in srgb, var(--warn) 15%, transparent); }
 /* the five words: what the team is doing, the biggest line on the card */
 .doing { margin: 0; font: 700 22px/1.2 var(--display); color: var(--text); letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .node.quiet { border-color: var(--line); background: color-mix(in srgb, var(--panel) 60%, var(--bg)); }

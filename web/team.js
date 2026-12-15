@@ -148,8 +148,8 @@ function facts(p) {
   const j = p.jobs?.[0];
   const left = j?.left && j.left !== 'waiting for you' ? `⏱️ ${j.left} left` : null;
   const quiet = p.state === 'quiet' ? ago(p.last_day) : null;
-  const bits = [p.asks_n ? h('span', { class: 'tag wait' }, '🙋 Your call') : null,
-    STAGE[p.stage] ? h('span', { class: 'tag' }, STAGE[p.stage]) : null,
+  // no "Your call" chip: the question button under the title already says it (his note 2026-12-15: "useless")
+  const bits = [STAGE[p.stage] ? h('span', { class: 'tag' }, STAGE[p.stage]) : null,
     p.state === 'working' && left ? h('span', { class: 'tag' }, left) : null,
     p.state === 'quiet' ? h('span', { class: 'tag' }, quiet ? `💤 Last worked ${quiet}` : '💤 Quiet') : null].filter(Boolean);
   return bits.length ? h('div', { class: 'facts' }, bits) : null;

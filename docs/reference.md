@@ -437,8 +437,8 @@ as dots (green working, amber waiting); a tap lists them, each title opening its
 (`/usage#/session/<id>`). No task labels on the face of a card. Results lead the
 page, Working now follows, Your asks (5 rows, then "Show all") comes last. A card shows for each project with a
 helper on it, an open Decisions card for him, or work in the last 7 days (his pick 2026-12-15, of ~30 projects);
-the rest show nowhere on Team (no Resting line: "useless"). A card is working (a helper works now), his call (an open card: "Your call", the
-oldest question as a button straight to it on Decisions, "+N more") or quiet ("Last worked 3 days ago"); an idle
+the rest show nowhere on Team (no Resting line: "useless"). A card is working (a helper works now), his call (an open card: the
+oldest question as a button straight to it on Decisions, "+N more"; no "Your call" chip, the button says it: "useless", 2026-12-15) or quiet ("Last worked 3 days ago"); an idle
 session alone never reads as waiting on him. A card's face is the project's own app
 icon or logo (`paths.project_icons`, default `~/.config/beacon/icons/<key>.png|svg|jpg|webp`, served by
 `/api/team/icon?k=<key>`), else its emoji in the settings' `project_icons`, else its initial.
