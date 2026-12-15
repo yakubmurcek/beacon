@@ -985,6 +985,13 @@ send link and a Copy text button.
 Sort: next move first, newest ad, recently active, best chance, most AI. The filters and sort live in the URL hash,
 so a filtered view is a link.
 
+**List or Board.** A switch next to the search shows the same leads as columns by status (`web/outreach-board.js`):
+Not contacted, Draft, Sent, Replied, Meeting, Client, any status of a list's own, then one Closed column (rejected and
+dropped, folded to a strip until tapped). The board is read only: a status comes from the lead's files and mail, so a
+card moves on by its move buttons, never by a drag. A tap on the legend outlines and scrolls to a column; each column
+shows 15 cards, most recently active first unless a sort is picked. The choice is kept (`b=1` in the hash, and the
+next visit).
+
 **Moves: a button hands the next step to an agent.** `moves` is `[{id, label, icon, primary?, task, brief}]`
 ("Write the draft", "Rewrite the draft", "Drop it", "Draft a follow-up"). A tap (`POST /api/outreach/move`) files
 the move's brief, written by the reader and never by the page, as a task in Beacon's task list; the task agent

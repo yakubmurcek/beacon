@@ -909,6 +909,22 @@
    "when": "#leads"
   },
   {
+   "id": "outreach.view-switch",
+   "page": "outreach",
+   "label": "List or Board switch",
+   "kind": "control",
+   "selector": ".vswitch",
+   "when": "#leads"
+  },
+  {
+   "id": "outreach.board",
+   "page": "outreach",
+   "label": "Lead board by status",
+   "kind": "view",
+   "selector": "#list.leads-board",
+   "when": "#leads, with Board picked"
+  },
+  {
    "id": "outreach.lead-moves",
    "page": "outreach",
    "label": "Agent moves on a lead",
