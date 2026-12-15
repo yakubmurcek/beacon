@@ -201,7 +201,9 @@ function node(p) {
   const state = p.state || (p.working ? 'working' : 'quiet');
   const c = state === 'you' ? AMBER : k.c;
   const ss = p.sessions || [];
-  const line = p.doing || (state === 'working' ? 'On the next step' : null);
+  // no line until the team's words are in: a filler like "On the next step" said nothing (his "???" 2026-12-15);
+  // the glowing icon and green dot already say it works
+  const line = p.doing || null;
   return h('article', { class: `node ${{ working: 'busy', you: 'waiting', quiet: 'quiet' }[state]}`, style: `--c:${c}` },
     h('div', { class: 'node-top' },
       face(p, k),
