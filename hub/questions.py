@@ -34,6 +34,8 @@ except ImportError:  # run as a script from hub/
 log = logging.getLogger('beacon.questions')
 
 STATUSES = ('open', 'answered', 'withdrawn')
+# What Claude Code puts in a dialog's result when he sends a message instead of tapping: never his answer.
+SKIPPED = re.compile(r'\s*\[User did not answer this question')
 VIA = ('page', 'chat', 'task', 'cli', 'rule', 'desk')  # rule: a standing rule he approved answered it (hub/rules.py);
 # desk: the button box on his desk (hub/desk.py), which writes with the agents' token, so never his approval
 KIND_RE = re.compile(r'[^a-z0-9]+')
@@ -761,6 +763,8 @@ class Questions:
         if q['status'] != 'open':
             raise ValueError(f'status: this question is already {q["status"]}')
         answer = text(fields.get('answer'), 'answer', TEXT_MAX, required=True)
+        if SKIPPED.match(answer or ''):  # Claude Code's text for a dialog he skipped by writing instead (task 2537)
+            raise ValueError('answer: he skipped this dialog and wrote a message instead; that is no answer')
         via = answered_via(fields.get('via'), via, hands)
         now = time.time()
         # Taken at once only when he answered in the asking session's own chat (it carries on); every other

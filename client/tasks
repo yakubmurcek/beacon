@@ -1783,6 +1783,12 @@ def hook_ask_shown(ev):
     sid = ev.get('session_id')
     if not sid or hooks_off() or os.environ.get('BEACON_AGENT') == '1':  # a Beacon agent's own hook filed it
         return
+    news = _news_quietly(sid)
+    if news:  # task 2537: he may have settled it in another session; the dialog waits until this one has read that
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                                                 'permissionDecisionReason': news + '\n\nNot shown to him. If your '
+                                                 'question still stands after this, ask it again.'}}))
+        return
     for i, (q, labels) in enumerate(chat_questions(ev)):
         if open_question_for_box(sid, q['question'], labels):
             continue
@@ -1936,6 +1942,10 @@ def tap_after_web(q, sid, tapped):
             f"him in a line or two, and end your turn.{differs}")
 
 
+# Claude Code's tool result when he sends a message instead of tapping a dialog's button: not his answer.
+SKIPPED = re.compile(r'\s*\[User did not answer this question')
+
+
 def hook_ask_answered(ev):
     """PostToolUse on AskUserQuestion: each answer settles the card its buttons were mirrored to, or is logged
     as a new answered card when none was filed. A question he already answered on the page is not answered again:
@@ -1951,6 +1961,12 @@ def hook_ask_answered(ev):
     for i, (q, labels) in enumerate(chat_questions(ev)):
         text = q['question']
         if not answers.get(text):
+            continue
+        if SKIPPED.match(answers[text]):  # he typed a message instead of tapping: no answer (task 2537)
+            card = open_question_for_box(sid, text, labels) if sid else None
+            if card:
+                quick(f"/api/questions/{card['id']}/withdraw", {'note': 'he skipped the dialog and wrote instead'},
+                      timeout=5)
             continue
         note = _answer_note(notes, text)
         card = open_question_for_box(sid, text, labels) if sid else None
@@ -3057,7 +3073,7 @@ def hook_prompt(stdin):
             if _first_time(sid, 'manual'):
                 _prompt_context(MANUAL_NOTE)
             return
-        seen = _answers_news(sid, prompt)
+        seen = '\n\n'.join(x for x in (_answers_news(sid, prompt), _news_quietly(sid)) if x)
         if seen:
             _prompt_context(seen)
             return
@@ -3110,6 +3126,13 @@ def _answers_news(sid, prompt):
     return '\n\n'.join(x for x in (seen, own) if x)
 
 
+def _news_quietly(sid):
+    try:
+        return task_news(sid)
+    except Exception:  # the hub away: the session just goes on
+        return ''
+
+
 def _counted_prompt(sid):
     """Count this prompt; False from the 4th on (the task hint is for a session's first 3 prompts only)."""
     mark = os.path.join(os.path.expanduser('~/.cache/tasks-hook'), f'{sid}.prompts')
@@ -3131,6 +3154,86 @@ def _has_task(sid):
     q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'all', 'limit': 50})
     with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=2) as r:
         return any(t['status'] in ('doing', 'done') for t in json.load(r)['tasks'])
+
+
+# Two sessions on one task, each blind to the other (2026-12-15, task 2244): he dropped a portfolio card in one
+# session's card and that session closed the PR, while the other kept writing "left: he merges it" and asked him to
+# merge it. So what others wrote on a session's tasks, and the questions they have open with him, reach it before it
+# acts on an older plan or asks him anything (task 2537).
+LIVE_STATES = ('working', 'waiting')
+
+
+def bare_sid(sid):
+    """A session's own id, whether given bare (hooks) or as session_id() names it ('Claude Code:<id>')."""
+    return sid.split(':', 1)[1] if sid and sid.startswith('Claude Code:') else sid
+
+
+def live_others(t, sid):
+    """The other sessions linked to task `t` that are live now (working or waiting for him)."""
+    sid = bare_sid(sid)
+    me = f'Claude Code:{sid}' if sid else None
+    return [s for s in t.get('sessions') or [] if s.get('state') in LIVE_STATES and s.get('session_id') != me]
+
+
+def _seen_path(sid):
+    return os.path.join(os.path.expanduser('~/.cache/tasks-hook'), f'{sid}.seen.json')
+
+
+def _seen(sid):
+    try:
+        with open(_seen_path(sid)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _mark_seen(sid, seen):
+    os.makedirs(os.path.dirname(_seen_path(sid)), exist_ok=True)
+    with open(_seen_path(sid), 'w') as f:
+        json.dump(seen, f)
+
+
+def task_news(sid, extra=None, mark=True, get=None):
+    """What others did on the tasks this session holds that it has not been shown yet: their notes since it last
+    looked (since it took the task, the first time) and the questions other sessions have open with him on them.
+    '' when there is nothing new. `extra`: a task id this session is about to ask on. Shown once: `mark` records it.
+    `get`: how to read the hub (hooks: one quick try; a command: call())."""
+    get = get or quick
+    sid = bare_sid(sid)
+    if not sid or ':' in sid:  # a session outside Claude Code (an hc terminal) links no tasks this way
+        return ''
+    q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'doing', 'limit': 50})
+    ids = [t['id'] for t in get(f'/api/tasks?{q}').get('tasks') or []]
+    if extra and int(extra) not in ids:
+        ids.append(int(extra))
+    me, seen, out = sid[:8], _seen(sid), []
+    for tid in ids[:10]:
+        t = get(f'/api/tasks/{tid}')
+        if t.get('status') in ('done', 'dropped') and tid != extra:
+            continue
+        mine = next((s for s in t.get('sessions') or [] if s.get('session_id') == f'Claude Code:{sid}'), {})
+        key = str(tid)
+        # a task it never took (asking on it with --task): only the questions others have open with him count
+        since = seen.get(key, {}).get('at', mine.get('linked_at') or time.time())
+        told = set(seen.get(key, {}).get('q', []))
+        notes = [c for c in t.get('comments') or [] if (c.get('at') or 0) > since and me not in (c.get('author') or '')]
+        asks = [x for x in get(f'/api/questions?status=open&task={tid}&limit=50').get('questions') or []
+                if me not in (x.get('session_id') or '') and x['id'] not in told]
+        if notes or asks:
+            lines = [f"- {time.strftime('%d.%m %H:%M', time.localtime(c['at']))} {c.get('author')}: {c['text'][:400]}"
+                     for c in notes[-6:]]
+            if len(notes) > 6:
+                lines.insert(0, f'- (and {len(notes) - 6} older notes: `tasks show {tid}`)')
+            lines += [f"- ❓ ?{x['id']} open with him, asked by {x.get('asked_by')}: „{x['question'][:200]}“. Don't ask "
+                      f"him the same; his answer goes to that session and lands here as a note." for x in asks]
+            out.append(f"📣 Task #{tid} „{t.get('title', '')}“ changed since you last looked (other sessions, his "
+                       f"answers). Read it before you act on an earlier plan or ask him anything:\n" + '\n'.join(lines))
+        if mark:
+            stamp = max([since] + [c.get('at') or 0 for c in t.get('comments') or []])
+            seen[key] = {'at': stamp, 'q': sorted(told | {x['id'] for x in asks})}
+    if mark and ids:
+        _mark_seen(sid, seen)
+    return '\n\n'.join(out)
 
 
 def _task_hint(ev, prompt):
@@ -3481,6 +3584,22 @@ def cmd_doing(a):
         t = call(f'/api/tasks/{a.id}', {'step': 1})
     print(line(t))
     print(plan_lines(t))
+    others = others_line(call(f'/api/tasks/{a.id}', auth=False), sid)
+    if others:
+        print(others)
+
+
+def others_line(t, sid):
+    """A second session taking a task someone else is live on is told who, and what that one is doing (task 2537)."""
+    others = live_others(t, sid)
+    if not others:
+        return ''
+    def one(s):
+        on = f" on {s['machine']}" if s.get('machine') else ''
+        return f"{s['session_id'].split(':')[-1][:8]} ({s['state']}{on}): {(s.get('doing') or '')[:120]}"
+    who = '; '.join(one(s) for s in others)
+    return (f"⚠️ Another live session holds #{t['id']} too: {who}. Read its latest notes (`tasks show {t['id']}`) and "
+            f"agree by a note who does what; his answers to its cards reach you as task news, never in your chat.")
 
 
 def cmd_step(a):
@@ -3777,6 +3896,14 @@ def explain_asked(q, a):
 def cmd_ask(a):
     opts = [option(o) for o in a.option]
     refuse_unfit_ask(a, opts)
+    try:
+        news = task_news(session_id(), getattr(a, 'task', None), get=lambda p: call(p, auth=False))
+    except (SystemExit, Exception):  # the hub away: the ask below says so itself
+        news = ''
+    if news:  # task 2537: read what changed first; asking again files it
+        print(news, file=sys.stderr)
+        sys.exit('tasks: not asked: the task changed since this session last looked (above). If the question still '
+                 'stands, run the same ask again.')
     try:
         q = call('/api/questions', ask_body(a, opts))
     except SystemExit:
