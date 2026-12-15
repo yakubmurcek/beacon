@@ -541,9 +541,8 @@ def mail_card(c, mails, told=None):
                 c['next'] = 'Wait for their answer'
         else:
             c['status'] = 'replied' if c['status'] != 'meeting' else c['status']
-            # read it; not every reply needs an answer, the story says when one does
-            ask = (told or {}).get('answer')
-            c['next'] = ask if ask else 'They replied: ' + (last['subject'] or 'their mail')
+            # read it; not every reply needs an answer: the story says what to answer, else what their last mail said
+            c['next'] = told_next(told, len(mails[-story.MAILS:])) or 'They replied: ' + (last['subject'] or 'their mail')
     c['touched'] = max(c['touched'] or '', day)
     for row in (x for sec in c['app'] or [] for x in sec.get('rows') or [] if x.get('label') == 'Status'):
         row['text'] = STATUS_WORD.get(c['status'], row['text'])  # the application box says what the card says
@@ -557,6 +556,16 @@ def mail_card(c, mails, told=None):
         ]
     c['mail'] = {'title': 'Mail so far' if told else 'Mail', 'rows': rows}
     c['found'].append({'label': _short(day), 'text': 'Your mail: ' + ('you wrote last' if last['mine'] else 'they wrote last')})
+
+
+def told_next(told, n):
+    """The story's answer to give, else its last step when that step tells the last mail; '' without either."""
+    if not told:
+        return ''
+    if told.get('answer'):
+        return told['answer']
+    i, text = told['steps'][-1]
+    return text if i == n - 1 else ''
 
 
 def role_card(c, r):

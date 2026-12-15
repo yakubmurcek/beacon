@@ -563,6 +563,12 @@ class MailStory(unittest.TestCase):
             self.teller.run_once()
             self.assertEqual(self.mail(self.card(self.THREAD))['title'], 'Mail')
 
+    def test_no_question_puts_their_last_mail_in_plain_words_on_top(self):
+        self.answer['1']['answer'] = ''
+        self.card(self.THREAD)
+        self.teller.run_once()
+        self.assertEqual(self.card(self.THREAD)['next'], 'They asked where you would work from')
+
     def test_his_mail_last_waits_whatever_the_model_says(self):
         self.answer['1']['answer'] = 'Answer them'
         mails = self.THREAD[:2]

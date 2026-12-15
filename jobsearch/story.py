@@ -37,7 +37,8 @@ recruiter ("THEM"). For each thread, tell the story in 2 to 6 short steps, oldes
 glance: who did what, in plain English, 3 to 9 words each, starting with "They" or "You", naming the real thing
 (the CV, a call, the salary, days in the office), never the subject line. Merge mails that say the same thing.
 Good: "They asked you to update your CV", "You sent the updated CV", "They asked how often you could be in the
-office". Each step names the number of the mail it comes from.
+office", "They thanked you, nothing to answer". Each step names the number of the mail it comes from, and the
+last step always tells the last mail.
 Then "answer": only when the LAST mail is THEM and asks him something, say what to answer in 3 to 10 words
 starting with a verb ("Tell them which office days work for you"); otherwise "".
 Czech mails: still answer in English.
@@ -68,7 +69,8 @@ def default_path() -> str:
 
 
 def key_of(firm: str, mails: list[Mail]) -> str:
-    raw = firm + '\0' + ','.join(str(m.get('id')) for m in mails)
+    """Per firm, its mails and the prompt: a new mail or a reworded prompt asks the model again."""
+    raw = PROMPT + '\0' + firm + '\0' + ','.join(str(m.get('id')) for m in mails)
     return hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()[:20]
 
 
