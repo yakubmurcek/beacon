@@ -20,6 +20,7 @@ import re
 import urllib.parse
 
 from . import data
+from . import mail as mailbox
 
 GROUP = 'job-search'
 LABEL = 'Job search'
@@ -174,6 +175,8 @@ class Cards:
                     'app': None,
                     'role': '',
                     'know': '',
+                    'emails': set(),
+                    'applied': False,
                 },
             )
 
@@ -186,6 +189,14 @@ class Cards:
             self.app_card(card(re.sub(r'\s*\(.*$', '', a['company']).split(', ')[0]), a)
         sites = {_key(k): v for k, v in (self.json('companies.json', 'sites') or {}).items()}
         ai, live = self.json('ai-levels.json', 'levels'), self.json('ads-live.json', 'ads')
+        mails = mailbox.read()  # the mailbox, read live (ai-corpus); [] where there is none
+        for k, c in firms.items():
+            web = sites.get(k) or c['web']
+            # a firm's web domain counts only once he has applied: a big one (a city hall, a university) also
+            # writes to him about other things; before that only the addresses the files name, or its own name
+            firm = mailbox.firm_of(c['emails'], [web] if c['applied'] else [], k)
+            c['mail'] = mailbox.state(mails, firm, c['applied']) if mails else None
+            mail_card(c)
         return [self.lead(o, c, sites.get(k) or c['web'], ai, live) for k, c in firms.items()]
 
     def app_card(self, c, a):
@@ -198,6 +209,9 @@ class Cards:
         m = re.match(r'.+?\(([^)]*)\)', a['company'])
         c['town'] = c['town'] or (m.group(1) if m else ([*a['company'].split(', ', 1), ''])[1])
         c['app'] = self.app_sections(a)
+        c['applied'] = c['applied'] or c['status'] != 'drafted'  # sent: a reply from their domain counts as an answer
+        c['emails'] |= {x.lower() for x in EMAIL.findall(a['note'])}
+        c['emails'] |= {x.lower() for s in c['app'] if s.get('mail') for x in EMAIL.findall(s['mail'].get('to') or '')}
         c['found'].append(
             {'label': _short(a['date']), 'text': 'Applications log: ' + c['status'].replace('drafted', 'draft written')}
         )
@@ -260,6 +274,8 @@ class Cards:
             detail.append({'title': 'Open roles', 'rows': [role_row(x) for x in c['roles']]})
         detail += c['sections']
         detail.append({'title': 'Found by', 'rows': sorted(c['found'], key=lambda x: x['label'])})
+        if c.get('mail'):
+            detail.insert(0, mail_section(c['mail']))
         return o.lead(
             name=c['name'],
             project=GROUP,
@@ -288,6 +304,7 @@ class Cards:
                 default='unknown' if c['roles'] else '',
             ),
             moves=self.moves(c, ad_closed),
+            mail={k: v for k, v in c['mail'].items() if k != 'mails'} if c.get('mail') else None,
             source={'label': '', 'url': '', 'path': ''},
         )
 
@@ -451,6 +468,7 @@ def firm_card(c, f, lst):
     """A firm from a researched list (profile [[cards.firm_lists]]: path, town, label, since, role_source: how its roles
     say where they came from, default the label)."""
     c['status'], c['next'] = FIRM_STATUS.get(f.get('status'), ('not contacted', ''))
+    c['applied'] = c['status'] not in ('not contacted', 'dropped')
     c.update(
         chance=f.get('chance', ''),
         why=f.get('chance_why', ''),
@@ -460,6 +478,7 @@ def firm_card(c, f, lst):
         since=lst.get('since', ''),
         know=f.get('what', ''),
     )
+    c['emails'] |= {x.lower() for x in EMAIL.findall(f.get('email') or '')}
     person = re.split(r';| - |,|\(', f.get('person') or '')[0].strip()
     c['person'] = person if person and 'neuveden' not in person else ''
     c['found'].append(
@@ -510,6 +529,41 @@ def firm_card(c, f, lst):
     )
     if f.get('sources'):
         c['sections'].append({'title': 'Sources', 'rows': [{'text': u, 'url': u} for u in f['sources'] if u.startswith('http')]})
+
+
+EMAIL = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]*\w')
+MAIL_LIVE = ('not contacted', 'drafted', 'sent', 'contacted', 'replied')  # the states a mail moves; meeting, offer, no stay
+
+
+def mail_card(c):
+    """The mailbox wins over the files for where a conversation stands: who wrote last, and when."""
+    m = c.get('mail')
+    if not m:
+        return
+    if c['status'] in MAIL_LIVE:
+        c['status'] = 'replied' if m['who'] == 'them' else 'sent'
+    if c['status'] not in ('rejected', 'dropped', 'client'):
+        c['next'] = 'Answer them' if m['who'] == 'them' else 'Wait for their answer'
+    c['touched'] = max(c['touched'], m['at'])
+
+
+def mail_section(m):
+    rows = [
+        {'label': _when(x['at']), 'text': ('You' if x['who'] == 'me' else x['address']) + ': ' + (x['subject'] or '(no subject)')}
+        for x in m['mails']
+    ]
+    more = m['count'] - len(m['mails'])
+    if more > 0:
+        rows.append({'text': f'and {more} earlier' if more > 1 else 'and 1 earlier'})
+    return {'title': 'Mail', 'rows': rows}
+
+
+def _when(at):
+    try:
+        t = dt.datetime.fromisoformat(at)
+        return f'{t.day} {t.strftime("%b")} {t.strftime("%H:%M")}'
+    except ValueError:
+        return at
 
 
 def role_card(c, r):

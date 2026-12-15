@@ -37,6 +37,7 @@ from apps import NET_ERRORS
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root: jobsearch/
 jobcards = importlib.import_module('jobsearch.cards')
+jobmail = importlib.import_module('jobsearch.mail')
 jobdata = importlib.import_module('jobsearch.data')
 
 log = logging.getLogger('beacon.outreach')
@@ -155,6 +156,8 @@ class Outreach:
                 sig.append((rel, st.st_mtime_ns, st.st_size))
             except OSError:
                 sig.append((rel, 0, 0))
+        if self.job_search:  # a new mail moves a job-search card: rebuild when the mailbox grows
+            sig.append(('mail', jobmail.stamp()))
         return tuple(sig)
 
     def sources(self):

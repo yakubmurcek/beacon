@@ -141,6 +141,16 @@ const fmtDate = (d) => {  // a YYYY-MM-DD day (or the start of an ISO time) as t
   if (days < 7) return days + ' days ago';
   return dayMonth(day);
 };
+// the last mail with this firm, read live from his mailbox: who wrote last, when, and whose turn it is
+const mailWhen = (at) => `${fmtDate(at)} ${String(at).slice(11, 16)}`.trim();
+function mailLine(r) {
+  const m = r.mail;
+  if (!m) return null;
+  const mine = m.who === 'me';
+  return h('div', { class: 'mailst' + (mine ? '' : ' theirs'), title: m.subject || '' },
+    ic('mail'), h('b', null, `${mine ? 'You wrote' : 'They wrote'} ${mailWhen(m.at)}`), h('span', null, mine ? 'waiting on them' : 'your turn'),
+    m.subject ? h('small', null, m.subject) : null);
+}
 const pname = (id) => (data.projects.find((p) => p.id === id) || {}).name || id;
 const pcolor = (id) => {  // a fixed colour per project: the first ten from the palette, then spread round the wheel
   const i = Math.max(0, data.projects.findIndex((p) => p.id === id));
@@ -373,6 +383,7 @@ function leadCard(r) {
       roles ? h('span', { class: 'bdg' }, ic('briefcase'), (roles === 1 ? '1 open role' : roles + ' open roles') + (filtered ? ' that match' : '')) : null,
       r.person && !/^not found$/i.test(r.person) ? h('span', { class: 'bdg' }, ic('user'), r.person) : null,
       r.posted && r.posted !== 'unknown' ? h('span', { class: 'bdg' + (postedAge(r.posted) === POSTED[0] ? ' fresh' : ''), title: r.posted }, ic('clock'), 'Posted ' + fmtDate(r.posted)) : null) : null,
+    mailLine(r),
     r.know ? h('p', { class: 'know' }, r.know) : null,
     movesFor(r, 'card'),
     // the move buttons are the answer to 'Next', so a card with them drops the line (the detail keeps it)
@@ -439,6 +450,7 @@ function openLead(r, quiet) {
         r.ai ? aiChip(r.ai) : null,
         h('span', { class: 'grp' }, h('i', { class: 'dot', style: `background:${pcolor(r.project)}` }), r.group || pname(r.project)),
         r.touched ? h('span', { class: 'when' }, fmtDate(r.touched)) : null)),
+    mailLine(r),
     tiles.length ? h('div', { class: 'tiles' }, tiles.map(([icn, k, v, url]) => h('a', { class: 'tile', href: url, ...ext(url) }, ic(icn), h('b', null, k), h('small', null, v)))) : null,
     h('div', { class: 'ld-act' },
       h('div', { class: 'ld-moves' }, movesFor(r, 'detail')),

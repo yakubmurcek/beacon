@@ -4,6 +4,7 @@ that every write lands in the data folder, never in this repo. Runs on config.ex
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ import scout  # noqa: E402
 from outreach import Outreach  # noqa: E402
 
 from jobsearch import cards  # noqa: E402
+from jobsearch import mail as mailbox  # noqa: E402
 
 EXAMPLE = os.path.join(ROOT, 'examples', 'job-search')
 os.environ.pop('JOB_SEARCH_DATA')  # set only while this module's tests run: the env reaches other tests' hubs
@@ -31,10 +33,12 @@ os.environ.pop('JOB_SEARCH_DATA')  # set only while this module's tests run: the
 
 def setUpModule():
     os.environ['JOB_SEARCH_DATA'] = EXAMPLE
+    os.environ['CORPUS_DB'] = os.path.join(ROOT, 'no-such-corpus.db')  # never the box's own mailbox; MailState sets its own
 
 
 def tearDownModule():
     os.environ.pop('JOB_SEARCH_DATA', None)
+    os.environ.pop('CORPUS_DB', None)
 
 PAGE = '<div class="show-more-less-html__markup relative">\n<p>React &amp; <b>TypeScript</b>, remote.</p>\n</div><div>x</div>'
 
@@ -387,3 +391,87 @@ class Cards(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MailState(unittest.TestCase):
+    """Who wrote last, read live from a mailbox in the ai-corpus shape (jobsearch/mail.py): drafts, junk and
+    newsletters never count, a reply shows without a file edit, and the times are the owner's local ones."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = os.path.join(self.tmp.name, 'corpus.db')
+        con = sqlite3.connect(self.db)
+        con.execute('CREATE TABLE items (id TEXT PRIMARY KEY, source TEXT NOT NULL, kind TEXT NOT NULL, thread_id TEXT, '
+                    'sender TEXT, recipients TEXT, ts TEXT NOT NULL, text TEXT NOT NULL, meta_json TEXT, original_path TEXT)')
+        con.commit()
+        con.close()
+        self.n = 0
+        me = 'alex@example.com'
+        # Northwind: his mail to the draft's To: address, its autosaves (Drafts) after it, a copy in a second folder
+        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T11:49:51Z', 'Sent Messages', 'Re: Senior React Native Engineer', 't1', 'm1')
+        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T12:30:00Z', 'Drafts', 'Re: an autosave', 't1', 'd1')
+        self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T11:49:51Z', 'Archive', 'Re: Senior React Native Engineer', 't1', 'm1')
+        # Bluebird (applied, sent): a recruiter writes from the firm's own domain, never written to before
+        self.add('hr@bluebird.example', [me], '2026-12-09T08:00:00Z', 'INBOX', 'Your application', 't2', 'm2')
+        # Pinecrest (never applied): its newsletter and a junk mail are not a reply
+        self.add('news@pinecrest.example', [me], '2026-12-11T08:00:00Z', 'INBOX', 'Our December update', 't3', 'm3')
+        self.add('ceo@pinecrest.example', [me], '2026-12-11T09:00:00Z', 'Junk', 'Hello', 't4', 'm4')
+        self.add('ceo@pinecrest.example', [me], '2026-12-11T09:00:00Z', 'INBOX', 'Webinar invite', 't5', 'm5')
+        env = mock.patch.dict(os.environ, {'CORPUS_DB': self.db})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def add(self, sender, to, ts, folder, subject, thread, mid):
+        self.n += 1
+        con = sqlite3.connect(self.db)
+        con.execute('INSERT INTO items VALUES (?,?,?,?,?,?,?,?,?,?)',
+                    (f'r{self.n}', 'icloud-mail', 'email', thread, sender, json.dumps(to), ts, subject + '\n\nHi,',
+                     json.dumps({'message_id': mid, 'folder': folder, 'folders': [folder]}), None))
+        con.commit()
+        con.close()
+
+    def view(self, o=None):
+        o = o or Outreach(os.path.join(self.tmp.name, 'brain'), self.tmp.name).use_job_search(EXAMPLE)
+        return o, {x['name']: x for x in o.view()['leads']}
+
+    def test_his_sent_mail_makes_the_draft_sent_waiting_on_them(self):
+        _, c = self.view()
+        north = c['Northwind Labs']
+        self.assertEqual((north['status'], north['next']), ('sent', 'Wait for their answer'))
+        self.assertEqual((north['mail']['who'], north['mail']['at'], north['mail']['count']), ('me', '2026-12-10T12:49', 1))
+        self.assertEqual(north['touched'], '2026-12-10T12:49')
+        self.assertEqual(north['detail'][0]['title'], 'Mail')
+        self.assertEqual(north['detail'][0]['rows'][0], {'label': '10 Dec 12:49', 'text': 'You: Re: Senior React Native Engineer'})
+
+    def test_a_reply_shows_on_the_next_load_with_no_file_edit(self):
+        o, c = self.view()
+        self.assertEqual(c['Northwind Labs']['mail']['who'], 'me')
+        self.add('ann@northwind-labs.example', ['alex@example.com'], '2026-12-11T07:05:00Z', 'INBOX', 'Re: Senior React Native Engineer', 't1', 'm6')
+        _, c = self.view(o)  # the same hub: the mailbox grew, so it rebuilds
+        north = c['Northwind Labs']
+        self.assertEqual((north['status'], north['next'], north['mail']['who']), ('replied', 'Answer them', 'them'))
+        self.assertEqual((north['mail']['at'], north['mail']['address']), ('2026-12-11T08:05', 'ann@northwind-labs.example'))
+
+    def test_a_firm_he_applied_to_can_write_first(self):
+        _, c = self.view()
+        blue = c['Bluebird Studio']
+        self.assertEqual((blue['status'], blue['mail']['who'], blue['mail']['address']), ('replied', 'them', 'hr@bluebird.example'))
+
+    def test_newsletters_junk_and_firms_he_never_wrote_to_stay_quiet(self):
+        _, c = self.view()
+        self.assertIsNone(c['Pinecrest AI'].get('mail'))
+        self.assertIsNone(c['Harbor Analytics'].get('mail'))
+        self.assertEqual(c['Harbor Analytics']['status'], 'rejected')
+
+    def test_no_mailbox_means_the_files_alone(self):
+        with mock.patch.dict(os.environ, {'CORPUS_DB': os.path.join(self.tmp.name, 'none.db')}):
+            _, c = self.view()
+        self.assertEqual(c['Northwind Labs']['status'], 'drafted')
+        self.assertIsNone(c['Northwind Labs'].get('mail'))
+
+    def test_free_mail_domains_match_only_a_full_address(self):
+        firm = mailbox.firm_of({'boss@gmail.com'}, ['https://www.seznam.cz'], 'seznam')
+        self.assertTrue(mailbox.matches('boss@gmail.com', firm))
+        self.assertFalse(mailbox.matches('friend@gmail.com', firm))
+        self.assertFalse(mailbox.matches('friend@seznam.cz', firm))
