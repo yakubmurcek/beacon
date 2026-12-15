@@ -279,6 +279,30 @@ class ClaudeLiveTest(unittest.TestCase):
         self.assertEqual((got['bg-helper']['state'], got['bg-helper']['doing']), ('working', '1 helper agent working'))
         self.assertEqual(got['bg-none']['state'], 'waiting')
 
+    def test_a_dev_server_or_watcher_left_running_is_not_work(self):
+        # 2026-12-15: a session waiting on his OK read "working" for hours because its Expo dev server ran on
+        snap = ("/bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true"
+                " && eval '{}' < /dev/null && pwd -P")
+
+        def turn_over(*cmds):
+            procs = [{'pid': 300 + i, 'ppid': 200, 'args': snap.format(c)} for i, c in enumerate(cmds)]
+            return live.after_turn('waiting', {'pid': 200}, 0, procs)
+
+        servers = ("EXPO_PUBLIC_DEV_OPEN_ROUTE='\"'\"'/dev'\"'\"' pnpm expo start --port 8081 --clear > /tmp/x.log",
+                   'cd ~/Projects/site && npm run dev > dev.log 2>&1', 'npx vite', 'npx next dev -p 3000',
+                   'python3 -m http.server 8000', 'tsc --watch', 'tail -f server.log', 'yarn start', 'npm start')
+        for cmd in servers:
+            self.assertIsNone(turn_over(cmd), cmd)  # the turn's own state (waiting) stands
+        for cmd in ('npm run build', 'npx vite build', 'pnpm test', 'xcodebuild -scheme App', 'npm run deploy',
+                    'tail -n 50 server.log', 'npm run dev:build', 'npm run build > /tmp/metro.log',
+                    'npm test -- --watch=false', 'npx vite --mode production build', 'cd ~/p/nodemon && make'):
+            self.assertEqual(turn_over(cmd), ('working', f'Background: $ {cmd}'), cmd)
+        # a server next to real work: the work is what it is doing
+        self.assertEqual(turn_over('npm run dev', 'npm run build'), ('working', 'Background: $ npm run build'))
+        # a server next to a `tasks wait`: it waits for his answer
+        self.assertEqual(turn_over('npm run dev', 'tasks wait 148'),
+                         ('waiting', 'Waiting for your answer on http://beacon/decisions'))
+
     def test_jobs_are_read_from_state_files(self):
         jobs = os.path.join(self.tmp.name, 'jobs')
         for name, state, source in (('a', 'blocked', 'user'), ('b', 'done', 'user'), ('c', 'blocked', 'derived')):
