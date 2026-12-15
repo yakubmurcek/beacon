@@ -11,13 +11,14 @@
 .map-hero h1 { font-family: var(--display); font-size: clamp(32px, 6vw, 56px); line-height: .98; letter-spacing: -.02em; margin: 10px 0 8px; }
 .map-hero h1 em { font-style: normal; color: var(--accent); text-shadow: 0 0 24px color-mix(in srgb, var(--accent) 55%, transparent); }
 .map-lede { color: var(--muted); max-width: 620px; margin: 0; }
-.map-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 18px 0 14px; }
+.map-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 18px 0 14px; }
 .map-stat { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; background: color-mix(in srgb, var(--panel) 70%, transparent); }
 .map-stat b { display: block; font: 800 30px/1 var(--display); }
 .map-stat span { color: var(--muted); font-size: 13px; }
 .map-stat.bad b { color: var(--bad); } .map-stat.ok b { color: var(--good); } .map-stat.warn b { color: var(--warn); }
 .map-stat.accent b { color: var(--accent); }
-@media (max-width: 700px) { .map-stats { grid-template-columns: 1fr 1fr; } }
+a.map-stat { color: inherit; text-decoration: none; }
+@media (max-width: 700px) { .map-stats { grid-template-columns: 1fr 1fr; } .map-stats > :last-child:nth-child(odd) { grid-column: span 2; } }
 
 /* sky */
 .map-sky { position: relative; overflow: hidden; transition: transform .45s cubic-bezier(.7, 0, .3, 1), opacity .45s, filter .45s; }
@@ -128,3 +129,38 @@
 .map-where-l { color: var(--faint); font-size: 12.5px; margin-right: 4px; }
 .map-where a, .map-where span:not(.map-where-l) { padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line); font-size: 13px;
   color: var(--text); text-decoration: none; }
+
+/* data feeds (task 2543): maker → the data → the pages that show it; unplugged in red, in words */
+.map-feeds { display: flex; flex-direction: column; gap: 8px; }
+.map-feeds-lede { margin: -4px 2px 10px; }
+.map-feed { display: grid; grid-template-columns: 190px minmax(0, 1fr) 24px minmax(0, 1.1fr); gap: 12px; align-items: center;
+  padding: 12px 16px; border-radius: 16px; }
+.map-feed.bad { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.map-feed.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.map-detail .map-feed { grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1.1fr); }
+.map-feed-from { display: inline-flex; gap: 8px; align-items: center; background: none; border: 0; padding: 0; cursor: pointer;
+  font: 600 13px var(--sans); color: var(--muted); text-align: left; }
+.map-feed-from:hover { color: var(--text); }
+.map-feed-from .map-dot { flex: none; }
+.map-dot.ok { --c: var(--good); } .map-dot.bad { --c: var(--bad); } .map-dot.warn { --c: var(--warn); } .map-dot.dim { --c: var(--dim); }
+.map-feed-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.map-feed-t b { font-size: 14.5px; }
+.map-feed-t small { color: var(--muted); font-size: 12px; line-height: 1.3; }
+.map-feed-kept { font: 600 10.5px var(--mono); letter-spacing: .06em; color: var(--faint); margin-top: 2px; }
+.map-feed-arrow { color: var(--cyan); font-size: 18px; text-align: center; }
+.map-feed.bad .map-feed-arrow { color: var(--bad); } .map-feed.warn .map-feed-arrow { color: var(--warn); }
+.map-feed-to { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.map-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 99px; border: 1px solid var(--line);
+  font-size: 12.5px; color: var(--text); text-decoration: none; background: color-mix(in srgb, var(--bg) 60%, transparent); }
+.map-chip svg { width: 14px; height: 14px; color: var(--cyan); }
+a.map-chip:hover { border-color: var(--cyan); }
+.map-plug { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 12px; font: 700 13px var(--sans);
+  border: 1.5px dashed var(--c); color: var(--c); }
+.map-plug.bad { --c: var(--bad); } .map-plug.warn { --c: var(--warn); }
+.map-plug i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--c); }
+.map-plug.bad i { animation: map-alarm 1.8s infinite; }
+.map-feed-who { color: var(--faint); font-size: 11.5px; width: 100%; }
+@media (max-width: 700px) {
+  .map-feed, .map-detail .map-feed { grid-template-columns: 1fr; gap: 8px; }
+  .map-feed-arrow { display: none; }
+}
