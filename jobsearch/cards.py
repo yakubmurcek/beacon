@@ -10,6 +10,7 @@ Read by hub/outreach.py on every change of the files below (WATCHED). The files,
   ads-live.json         is each ad still open, when it went up (jobsearch/adcheck.py)
   ai-levels.json        how much AI each ad asks for, with its quote (native / daily / mentioned / none)
   companies.json        websites of firms outside the firm lists ({sites: {name: url}})
+And the owner's own mail (jobsearch/mailbox.py, live from the corpus): who wrote last sets sent / they replied.
 Each card offers the next moves as buttons (moves); a tap files the move's brief as a task for the task agent.
 """
 
@@ -19,7 +20,7 @@ import os
 import re
 import urllib.parse
 
-from . import data
+from . import data, mailbox
 
 GROUP = 'job-search'
 LABEL = 'Job search'
@@ -72,8 +73,9 @@ LEGAL = r',? (s\.r\.o\.|a\.s\.|spol\. s r\.o\.)$'
 class Cards:
     """One data folder's cards; `o` is the hub's Outreach (o.lead, o.clip)."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, mail_db=None):
         self.folder = folder
+        self.mail_db = mailbox.db_path() if mail_db is None else mail_db
         self.profile = data.profile(folder)
         self.cfg = self.profile.get('cards') or {}
 
@@ -97,7 +99,7 @@ class Cards:
         """Absolute paths whose change rebuilds the cards."""
         lists = [x['path'] for x in self.cfg.get('firm_lists') or []]
         scans = [n for n in _listdir(self.folder) if re.match(r'roles-.*\.md$', n)]
-        return [self.p(x) for x in FILES + lists + scans]
+        return [self.p(x) for x in FILES + lists + scans] + mailbox.watched(self.mail_db)
 
     def ref(self, rel):
         """A file of the data folder as the page's viewer names it ('<folder>/<path>' under the projects folder)."""
@@ -174,6 +176,7 @@ class Cards:
                     'app': None,
                     'role': '',
                     'know': '',
+                    'emails': set(),
                 },
             )
 
@@ -186,7 +189,16 @@ class Cards:
             self.app_card(card(re.sub(r'\s*\(.*$', '', a['company']).split(', ')[0]), a)
         sites = {_key(k): v for k, v in (self.json('companies.json', 'sites') or {}).items()}
         ai, live = self.json('ai-levels.json', 'levels'), self.json('ads-live.json', 'ads')
-        return [self.lead(o, c, sites.get(k) or c['web'], ai, live) for k, c in firms.items()]
+        box = mailbox.Mailbox(self.mail_db)
+        out = []
+        for k, c in firms.items():
+            web = sites.get(k) or c['web']
+            # anyone on the firm's domain counts only once he is in touch: a big org's domain (a university, a city
+            # hall) also sends him mail that has nothing to do with the search
+            talking = c['status'] not in ('not contacted', 'dropped', 'drafted')
+            mail_card(c, box.find(c['emails'], [mailbox.domain_of(web)] if web and talking else []))
+            out.append(self.lead(o, c, web, ai, live))
+        return out
 
     def app_card(self, c, a):
         c['status'] = app_status(a['note'])
@@ -198,6 +210,9 @@ class Cards:
         m = re.match(r'.+?\(([^)]*)\)', a['company'])
         c['town'] = c['town'] or (m.group(1) if m else ([*a['company'].split(', ', 1), ''])[1])
         c['app'] = self.app_sections(a)
+        c['emails'] |= mailbox.emails(a['note']) | {
+            e for s in c['app'] for e in mailbox.emails((s.get('mail') or {}).get('to', ''))
+        }
         c['found'].append(
             {'label': _short(a['date']), 'text': 'Applications log: ' + c['status'].replace('drafted', 'draft written')}
         )
@@ -234,7 +249,7 @@ class Cards:
         return secs
 
     def lead(self, o, c, web, ai, live):
-        detail = list(c['app'] or [])
+        detail = ([c['mail']] if c.get('mail') else []) + list(c['app'] or [])
         for x in c['roles']:
             got, seen = ai.get(x.get('url') or '') or {}, live.get(x.get('url') or '') or {}
             x['ai'], x['ai_quote'] = got.get('level', ''), got.get('quote', '')
@@ -462,6 +477,7 @@ def firm_card(c, f, lst):
     )
     person = re.split(r';| - |,|\(', f.get('person') or '')[0].strip()
     c['person'] = person if person and 'neuveden' not in person else ''
+    c['emails'] |= mailbox.emails(f.get('email'))
     c['found'].append(
         {'label': _short(lst.get('since', '')), 'text': lst.get('label', 'Firm list'), 'note': THERE.get(f.get('there'), '')}
     )
@@ -510,6 +526,29 @@ def firm_card(c, f, lst):
     )
     if f.get('sources'):
         c['sections'].append({'title': 'Sources', 'rows': [{'text': u, 'url': u} for u in f['sources'] if u.startswith('http')]})
+
+
+def mail_card(c, mails):
+    """The firm's real mail wins over what the files say: their mail last -> they replied, answer them; his mail
+    last -> sent, wait. A rejection or an offer in the files stays (a mail cannot tell those apart), so does a meeting."""
+    if not mails:
+        return
+    last = mails[-1]
+    day = last['when'][:10]
+    if c['status'] not in ('rejected', 'client'):
+        if last['mine']:
+            c['status'] = 'sent' if c['status'] in ('not contacted', 'drafted', 'replied') else c['status']
+            c['next'] = 'Wait for their answer'
+        else:
+            c['status'] = 'replied' if c['status'] != 'meeting' else c['status']
+            c['next'] = 'Answer them: ' + (last['subject'] or 'their mail')
+    c['touched'] = max(c['touched'] or '', day)
+    rows = [
+        {'label': _short(m['when'][:10]), 'text': ('You: ' if m['mine'] else 'They: ') + (m['subject'] or '(no subject)')}
+        for m in reversed(mails[-6:])
+    ]
+    c['mail'] = {'title': 'Mail', 'rows': rows}
+    c['found'].append({'label': _short(day), 'text': 'Your mail: ' + ('you wrote last' if last['mine'] else 'they wrote last')})
 
 
 def role_card(c, r):

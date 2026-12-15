@@ -31,10 +31,12 @@ os.environ.pop('JOB_SEARCH_DATA')  # set only while this module's tests run: the
 
 def setUpModule():
     os.environ['JOB_SEARCH_DATA'] = EXAMPLE
+    os.environ['JOB_SEARCH_MAIL_DB'] = ''  # no mail unless a test brings its own: never the box's corpus
 
 
 def tearDownModule():
     os.environ.pop('JOB_SEARCH_DATA', None)
+    os.environ.pop('JOB_SEARCH_MAIL_DB', None)
 
 PAGE = '<div class="show-more-less-html__markup relative">\n<p>React &amp; <b>TypeScript</b>, remote.</p>\n</div><div>x</div>'
 
@@ -387,3 +389,76 @@ class Cards(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def mail_db(folder, mails):
+    """A corpus-shaped SQLite: (sender, [recipients], ts, subject, folder, thread)."""
+    import sqlite3
+
+    path = os.path.join(folder, 'corpus.db')
+    con = sqlite3.connect(path)
+    con.execute('CREATE TABLE items (id, source, kind, thread_id, sender, recipients, ts, text, meta_json)')
+    for i, (sender, to, ts, subject, box, thread) in enumerate(mails):
+        con.execute(
+            'INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (i, 'icloud-mail', 'email', thread, sender, json.dumps(to), ts, subject + '\n\nbody', json.dumps({'folder': box})),
+        )
+    con.commit()
+    con.close()
+    return path
+
+
+class MailCards(unittest.TestCase):
+    """The owner's real mail sets where a firm stands: who wrote last, shown on the card, newest first."""
+
+    ME = 'sam@mail.example'
+
+    def view(self, mails):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = mail_db(tmp.name, mails)
+        with mock.patch.dict(os.environ, {'JOB_SEARCH_MAIL_DB': db}):
+            view = Outreach(os.path.join(tmp.name, 'brain'), tmp.name).use_job_search(EXAMPLE).view()
+        return {x['name']: x for x in view['leads']}
+
+    def test_their_reply_turns_a_sent_firm_into_answer_them(self):
+        got = self.view([
+            (self.ME, ['hello@bluebird.example'], '2026-11-25T09:00:00Z', 'Unsolicited: React developer', 'Sent Messages', 't1'),
+            ('dana@bluebird.example', [self.ME], '2026-11-27T10:00:00Z', 'Re: Unsolicited: React developer', 'INBOX', 't1'),
+        ])['Bluebird Studio']
+        self.assertEqual((got['status'], got['next']), ('replied', 'Answer them: Re: Unsolicited: React developer'))
+        self.assertEqual(got['touched'], '2026-11-27')
+        self.assertEqual(got['detail'][0]['title'], 'Mail')
+        self.assertEqual([r['text'] for r in got['detail'][0]['rows']],
+                         ['They: Re: Unsolicited: React developer', 'You: Unsolicited: React developer'])
+
+    def test_his_mail_to_the_drafts_address_marks_it_sent(self):
+        got = self.view([
+            (self.ME, ['jobs@northwind-labs.example'], '2026-12-03T08:00:00Z', 'Senior React Native Engineer', 'Sent Messages', 't2'),
+        ])['Northwind Labs']
+        self.assertEqual((got['status'], got['next']), ('sent', 'Wait for their answer'))
+
+    def test_drafts_robots_and_unrelated_threads_do_not_count(self):
+        got = self.view([
+            (self.ME, ['hello@bluebird.example'], '2026-11-25T09:00:00Z', 'Hi', 'Sent Messages', 't1'),
+            (self.ME, ['hello@bluebird.example'], '2026-11-28T09:00:00Z', 'Unsent', 'Drafts', 't1'),
+            ('noreply@bluebird.example', [self.ME], '2026-11-29T09:00:00Z', 'Your password', 'INBOX', 't9'),
+            ('news@riverside.example', [self.ME], '2026-11-29T09:00:00Z', 'Newsletter', 'INBOX', 't8'),
+            ('dana@bluebird.example', [self.ME], '2026-11-30T09:00:00Z', 'Party invite', 'INBOX', 't7'),
+        ])
+        self.assertEqual(got['Bluebird Studio']['status'], 'sent')
+        self.assertEqual([r['text'] for r in got['Bluebird Studio']['detail'][0]['rows']], ['You: Hi'])
+        self.assertEqual(got['Riverside Finance']['status'], 'not contacted')
+
+    def test_a_rejection_in_the_files_stays_and_no_mail_changes_nothing(self):
+        got = self.view([('hr@harbor.example', [self.ME], '2026-11-29T09:00:00Z', 'Re: Frontend Engineer', 'INBOX', 't3')])
+        self.assertEqual(got['Harbor Analytics']['status'], 'rejected')
+        self.assertNotEqual(got['Pinecrest AI']['detail'][0]['title'], 'Mail')
+
+    def test_a_new_mail_rebuilds_the_cards(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = mail_db(tmp.name, [])
+        self.assertIn(db, cards.Cards(EXAMPLE, mail_db=db).watched())
+        self.assertFalse([p for p in cards.Cards(EXAMPLE, mail_db='').watched() if 'corpus' in p])
+
