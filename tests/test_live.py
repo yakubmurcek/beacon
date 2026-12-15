@@ -281,7 +281,8 @@ class ClaudeLiveTest(unittest.TestCase):
 
     def test_a_dev_server_or_watcher_left_running_is_not_work(self):
         # 2026-12-15: a session waiting on his OK read "working" for hours because its Expo dev server ran on
-        snap = "/bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && eval '{}' < /dev/null && pwd -P"
+        snap = ("/bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true"
+                " && eval '{}' < /dev/null && pwd -P")
 
         def turn_over(*cmds):
             procs = [{'pid': 300 + i, 'ppid': 200, 'args': snap.format(c)} for i, c in enumerate(cmds)]
