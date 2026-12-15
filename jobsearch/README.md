@@ -7,7 +7,7 @@ Let agents run your job hunt. You only read, decide and hit send.
 - ☀️ **Every morning** a checker opens every ad you track and marks the ones that closed.
 - 🗂️ **One card per company** in Beacon: the role, how well it fits, how much AI the ad wants, whether the ad is still
   up, the drafted mail and the next step as a button.
-- 📬 **Your real mail on the card.** Who wrote last sets the status: their reply turns a card into *Answer them*,
+- 📬 **Your real mail on the card.** Who wrote last sets the status: their reply turns a card into *They replied*,
   your mail into *Wait for their answer*, with the newest mails listed on top. It reads a read-only SQLite of your
   mail (`JOB_SEARCH_MAIL_DB`, default the hub's corpus; the shape is in `jobsearch/mailbox.py`), matched by the firm's
   addresses and, once you are in touch, by its web domain in threads you wrote in. Nothing is typed by hand.

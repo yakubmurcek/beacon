@@ -532,11 +532,11 @@ def mail_card(c, mails):
         if last['mine']:
             if c['status'] in ('not contacted', 'drafted', 'replied', 'sent', 'contacted'):
                 c['status'], c['next'] = 'sent', 'Wait for their answer'
-            elif not c['next'] or c['next'].startswith('Answer them'):  # a meeting's own step stays
+            elif not c['next'] or c['next'].startswith(('Answer them', 'They replied')):  # a meeting's own step stays
                 c['next'] = 'Wait for their answer'
         else:
             c['status'] = 'replied' if c['status'] != 'meeting' else c['status']
-            c['next'] = 'Answer them: ' + (last['subject'] or 'their mail')
+            c['next'] = 'They replied: ' + (last['subject'] or 'their mail')  # read it; not every reply needs an answer
     c['touched'] = max(c['touched'] or '', day)
     for row in (x for sec in c['app'] or [] for x in sec.get('rows') or [] if x.get('label') == 'Status'):
         row['text'] = STATUS_WORD.get(c['status'], row['text'])  # the application box says what the card says

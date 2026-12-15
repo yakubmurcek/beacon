@@ -434,7 +434,7 @@ class MailCards(unittest.TestCase):
             (self.ME, ['hello@bluebird.example'], days_ago(9), 'Unsolicited: React developer', 'Sent Messages', 't1'),
             ('dana@bluebird.example', [self.ME], days_ago(7), 'Re: Unsolicited: React developer', 'INBOX', 't1'),
         ])['Bluebird Studio']
-        self.assertEqual((got['status'], got['next']), ('replied', 'Answer them: Re: Unsolicited: React developer'))
+        self.assertEqual((got['status'], got['next']), ('replied', 'They replied: Re: Unsolicited: React developer'))
         self.assertEqual(got['touched'], days_ago(7)[:10])
         self.assertEqual(self.rows(got), ['They: Re: Unsolicited: React developer', 'You: Unsolicited: React developer'])
         app = next(x for x in got['detail'] if x['title'] == 'Application')
