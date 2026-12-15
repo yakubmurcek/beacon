@@ -2077,23 +2077,37 @@ def offers_work(reply):
 # such promises in 3 weeks of transcripts, and on 2026-12-13 one plus a made-up "set for after 06:00" (task 2455).
 # One sentence holds both a first-person future and a time; matched without diacritics, quotes and code removed.
 LATER_SELF = re.compile(r"\b(i'll|i will|i'll be|i'm going to|i am going to|i'll be (checking|back)|zkontroluj[iu]|overim|"
-                        r"podivam se|mrknu|dam (ti )?vedet|ukazu|poslu|spocitam|projdu|ozvu se)\b", re.I)
+                        r"podivam se|mrknu|dam (ti )?vedet|ukazu|poslu|spocitam|projdu|ozvu se|"
+                        # Czech first-person future (perfective present), without diacritics (2026-12-13:
+                        # "Když se to stane podruhé, postavím tu kontrolu" and "Až doběhne research, … pošlu" passed)
+                        r"ulozim|postavim|spustim|udelam|dodelam|opravim|pridam|doplnim|zapisu|napisu|prepisu|nasadim|"
+                        r"pripomenu|zjistim|zkusim|otestuj[iu]|pohlidam|ohlidam|zaridim|vratim se|pustim|nahraju|"
+                        r"odeslu|navrhnu|predam|vratim|ozvu|rozjedu|"
+                        r"budu (kontrolovat|sledovat|hlidat|testovat|zkouset))\b", re.I)
 LATER_WHEN = re.compile(
     r"\b(tomorrow|tonight|this evening|overnight|later(?=( today| tonight| on)?\W*$| today| tonight)|"
     r"in the morning|first thing|next (run|week|time it runs)|"
     r"(on )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (an?|one|two|three|\d+) (hours?|days?|weeks?)|"
     r"at \d{1,2}[:.]\d{2}|after (tonight|the (first|next|night|nightly|morning)\b[\w' -]{0,30}?\brun)|"
     r"zitra|rano|vecer|v noci|pozdeji|pristi tyden|za (hodinu|den|tyden|\d+ (hodin|dni))|"
-    r"po (dnesnim|prvnim|nocnim|rannim) behu)\b", re.I)
+    r"po (dnesnim|prvnim|nocnim|rannim) behu|v (dalsi|pristi) session|za par (minut|hodin|dni)|"
+    # an event nobody watches: "když se to stane podruhé", "až se to zopakuje", "při další chybě"
+    r"(kdyz|az|jakmile|jestli) se to (stane|zopakuje|objevi) (znovu|podruhe)|"
+    r"(pri|po) (dalsi\w*|pristi\w*|druhe\w*) (chybe|padu|behu|chybou|padem|behem)|"
+    r"v (pondeli|utery|stredu|ctvrtek|patek|sobotu|nedeli)|pozitri|na konci tydne)\b", re.I)
 # "once it finishes" is true when this session has background work that wakes it (the Stop hook's background_tasks
 # or session_crons), else the same empty promise.
 LATER_DONE = re.compile(r"\b((once|when|after) (it|that|the [\w-]+( [\w-]+)?) (run )?(has )?(run|runs|ran|finished|finishes|"
-                        r"is done|completes|has completed)|az (to|se) (probehne|dobehne|dokonci))\b", re.I)
+                        r"is done|completes|has completed)|"
+                        r"(az|jakmile|kdyz) ([\w-]+ ){0,3}"
+                        r"(probehne|dobehne|dokonci|skonci|dojede|bude hotov\w*))\b", re.I)
 # He triggers it ("when you write 'check' here tomorrow, I'll read the log"): a session he wakes is fine.
-LATER_HIS = re.compile(r"\b(napises|posles|reknes|otevres|odpovis|klepnes|you (write|send|tell|ask|reply|tap|open|say|type))\b|"
+LATER_HIS = re.compile(r"\b(napises|posles|reknes|otevres|odpovis|klepnes|zopakujes|zkusis|otestujes|"
+                       r"you (write|send|tell|ask|reply|tap|open|say|type))\b|"
                        r"(^|[,:;])\W*(or )?(tell me|say( yes| so| go| the word)?|reply|answer|write|send|ask|type)\b"
                        r"[^.]{0,40}\band i'll\b|"
-                       r"(^|[,:;])\W*(rekni|napis|posli|odpovez)\b[^.]{0,40}\ba\b", re.I)
+                       r"(^|[,:;])\W*(rekni|napis|posli|odpovez)\b[^.]{0,40}\ba\b|"
+                       r"\b(kdyz|jestli|pokud) (chces|budes chtit|reknes|napises)\b", re.I)
 # Not a promise to come back: work done now, or a thing that happens to him ("I'll get an alarm if it fails tonight").
 LATER_NOT = re.compile(r"\b(now|right away|ted|hned)\b|\bif\b[^.]{0,30}\bfails?\b|\bi'll (get|leave|keep)\b", re.I)
 
