@@ -17,7 +17,7 @@
   "B905": 8,
   "C901": 38,
   "E401": 6,
-  "E501": 280,
+  "E501": 279,
   "E731": 27,
   "E741": 4,
   "I001": 47,
@@ -67,7 +67,7 @@
   "lint/correctness/noUnusedFunctionParameters": 4,
   "lint/correctness/noUnusedVariables": 13,
   "lint/style/useConst": 1,
-  "lint/style/useTemplate": 271,
+  "lint/style/useTemplate": 270,
   "lint/suspicious/noAssignInExpressions": 21,
   "lint/suspicious/noRedundantUseStrict": 2,
   "lint/suspicious/useIterableCallbackReturn": 11

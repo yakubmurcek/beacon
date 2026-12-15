@@ -1501,7 +1501,8 @@ def main():
     Handler.titles = Titles(Handler.store, background=loops)
     Handler.narrator = Narrator(Handler.store, background=loops)
     Handler.progress = Progress(Handler.store, background=loops)
-    Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops)
+    Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops,
+                            questions=Handler.questions)
     Handler.machines = Machines(Handler.store)
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)

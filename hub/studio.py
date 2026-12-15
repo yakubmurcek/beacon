@@ -18,6 +18,7 @@ busy, stage,
 since, sessions: [{id, title, task, working, last}], jobs}], "resting": [...]}; "warming" until the first sample after
 a start, so the page keeps its last picture instead of showing an empty team.
 """
+import datetime
 import logging
 import os
 import re
@@ -33,6 +34,8 @@ log = logging.getLogger('beacon.studio')
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE_SEC = 30
 MIN_GAP_SEC = 300           # a project's line is asked again at most this often (sessions flip working/idle a lot)
+WEEK_DAYS = 7               # a project worked on in these days keeps its card while quiet (his pick 2026-12-15)
+WEEK_EVERY = 600            # the week's projects are reread this often
 ACTIVE_SEC = 6 * 3600       # a project whose helpers waited on him longer than this is resting
 DAILY_CALLS = int(os.environ.get('STUDIO_DAILY_CALLS', '240'))
 LOOSE = re.compile(r'^\(|^(scratch|r|tmp|review|grade|\d+)$')  # folders that say nothing about the project
@@ -108,8 +111,10 @@ def tidy(text):
 
 
 class Studio:
-    def __init__(self, store, narrator=None, model=ask_haiku, background=True, progress=None):
+    def __init__(self, store, narrator=None, model=ask_haiku, background=True, progress=None, questions=None):
         self.store = store
+        self.questions = questions  # questions.Questions: a card with an open one says "Your call" and opens it
+        self.week = ({}, 0)         # (project key -> last day it was worked on, read at)
         self.narrator = narrator
         self.progress = progress  # progress.Progress: a running task's own steps and time left
         self.model = model
@@ -226,6 +231,45 @@ class Studio:
             return None
         return (self.said.get(key) or {}).get('line')  # none yet: the page says so plainly, never a job label
 
+    def worked_this_week(self):
+        """Project key -> the last day (YYYY-MM-DD) someone worked on it, over WEEK_DAYS; reread every WEEK_EVERY."""
+        got, at = self.week
+        if time.time() - at < WEEK_EVERY:
+            return got
+        out = {}
+        try:
+            today = datetime.date.fromisoformat(self.store.today())
+            for i in range(WEEK_DAYS):
+                day = (today - datetime.timedelta(days=i)).isoformat()
+                for x in self.store.range(day, day).get('by_project') or ():
+                    key = self.key_of(x.get('name'))
+                    if key and x.get('prompts') and key not in out and self.known(key):
+                        out[key] = day
+        except Exception:  # a failed read keeps the last list, never blanks the page
+            log.exception('worked_this_week failed')
+            return got
+        self.week = (out, time.time())
+        return out
+
+    def known(self, key):
+        return key in self.projects or key in PROJECT_NAMES
+
+    def asks(self):
+        """Project key -> its open Decisions cards (oldest first), the ones he sees now."""
+        out = {}
+        if not self.questions:
+            return out
+        try:
+            rows = self.questions.awake()
+        except Exception:
+            log.exception('asks failed')
+            return out
+        for q in sorted(rows, key=lambda q: q.get('created_at') or 0):
+            key = self.key_of(q.get('project'))
+            if key and self.known(key):
+                out.setdefault(key, []).append({'id': q['id'], 'question': q['question']})
+        return out
+
     # ------------------------------------------------------------ the view
 
     def card_of(self, key):
@@ -234,23 +278,35 @@ class Studio:
         name = PROJECT_NAMES.get(key) or key.replace('-', ' ').capitalize()
         return {'name': name, 'what': self.projects['hq']['what'] if key in self.hq_folders else '', 'stage': None}
 
-    def build(self, groups):
+    def build(self, groups, week=None, asks=None):
+        """One card per project with live work, an open question for him, or work in the last WEEK_DAYS.
+        state: working (a helper works now), you (his call: an open Decisions card), quiet (nothing live, nothing asked)."""
+        week, asks = week or {}, asks or {}
         out = []
-        for key, rs in groups.items():
+        for key in {*groups, *week, *asks}:
+            rs = groups.get(key) or []
             busy = sum(r['working'] for r in rs)
-            newest = max(rs, key=lambda r: r['last'])
             p = self.card_of(key)
             hq = key == 'hq' or key in self.hq_folders
+            mine = asks.get(key) or []
+            state = 'working' if busy else 'you' if mine else 'quiet'
             sessions = [{'id': r['id'], 'title': tidy(r['task']) or tidy(r['title']) or 'Untitled session', 'task': r['task_id'],
-                         'working': r['working'], 'last': r['last']} for r in sorted(rs, key=lambda r: (not r['working'], -r['last']))]
-            out.append({'key': key, 'name': p['name'], 'what': p.get('what', ''), 'doing': self.doing_of(key, rs),
-                        'icon': icon_of(key), 'kind': 'hq' if hq else 'update',
-                        'working': bool(busy), 'waiting': not busy, 'helpers': len(rs), 'busy': busy, 'stage': p.get('stage'),
-                        'since': newest['last'], 'sessions': sessions, 'jobs': self.jobs_of([r for r in rs if r['working']])})
-        out.sort(key=lambda p: (p['waiting'], p['kind'] == 'hq', -p['since']))
-        busy = {p['key'] for p in out}
+                         'working': r['working'], 'last': r['last']}
+                        for r in sorted(rs, key=lambda r: (not r['working'], -r['last']))]
+            since = max((r['last'] for r in rs), default=0)
+            out.append({'key': key, 'name': p['name'], 'what': p.get('what', ''),
+                        'doing': self.doing_of(key, rs) if rs else (self.said.get(key) or {}).get('line'),
+                        'icon': icon_of(key), 'kind': 'hq' if hq else 'update', 'state': state,
+                        'working': bool(busy), 'waiting': state == 'you', 'helpers': len(rs), 'busy': busy,
+                        'stage': p.get('stage'),
+                        'since': since, 'last_day': week.get(key), 'asks': mine[:3], 'asks_n': len(mine),
+                        'sessions': sessions, 'jobs': self.jobs_of([r for r in rs if r['working']])})
+        rank = {'working': 0, 'you': 1, 'quiet': 2}
+        out.sort(key=lambda p: (rank[p['state']], p['kind'] == 'hq', -p['since'], -len(p['asks']),
+                                p['last_day'] or '', p['name']))
+        shown = {p['key'] for p in out}
         resting = [{'key': k, 'name': v['name'], 'what': v['what'], 'stage': v.get('stage'), 'icon': icon_of(k)}
-                   for k, v in self.projects.items() if k not in busy and k != 'hq']
+                   for k, v in self.projects.items() if k not in shown and k != 'hq']
         return {'now': time.time(), 'projects': out, 'resting': resting,
                 'guesses': self.progress.accuracy() if self.progress else None}
 
@@ -284,7 +340,7 @@ class Studio:
             if r['key'] and r['key'] != 'other':
                 groups.setdefault(r['key'], []).append(r)
         self.caption(groups)
-        view = self.build(groups)
+        view = self.build(groups, self.worked_this_week(), self.asks())
         with self.lock:
             self.state = view
         return view

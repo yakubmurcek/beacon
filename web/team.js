@@ -2,7 +2,7 @@
 // at the coffee machine ("Animating the paywall"; his spec 2026-11-22 and 2026-12-14). Its sessions sit folded under
 // the line as dots, one per helper (his note 2026-12-14: "much less detailed, just dots"); a tap lists them.
 // Results and Working now lead; Your asks sits under them, short.
-// Projects nobody is on sit in one "Resting" line.
+// Projects untouched this week have no card and no line (his note 2026-12-15: the Resting line was useless).
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
 // equal weight, for today / this week / this month. Reads GET /api/outcomes (hub/outcomes.py); fills itself.
@@ -137,13 +137,30 @@ function session(x) {
 // Where the project stands on the road to money (settings `stage`) and how long the current job has left; the dots
 // already say how many work, so no "1 working" (his note 2026-12-14: "completely redundant").
 const STAGE = { build: '🛠️ Building v1', out: '🚀 Live', players: '👥 Has players', money: '💰 Earning' };
+function ago(day) {
+  if (!day) return null;
+  const d = Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(day)) / 864e5);
+  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
+}
+
 function facts(p) {
   const j = p.jobs?.[0];
   const left = j?.left && j.left !== 'waiting for you' ? `⏱️ ${j.left} left` : null;
-  const bits = [p.waiting ? h('span', { class: 'tag wait' }, 'Waiting for you') : null,
+  const quiet = p.state === 'quiet' ? ago(p.last_day) : null;
+  const bits = [p.asks_n ? h('span', { class: 'tag wait' }, '🙋 Your call') : null,
     STAGE[p.stage] ? h('span', { class: 'tag' }, STAGE[p.stage]) : null,
-    !p.waiting && left ? h('span', { class: 'tag' }, left) : null].filter(Boolean);
+    p.state === 'working' && left ? h('span', { class: 'tag' }, left) : null,
+    p.state === 'quiet' ? h('span', { class: 'tag' }, quiet ? `💤 Last worked ${quiet}` : '💤 Quiet') : null].filter(Boolean);
   return bits.length ? h('div', { class: 'facts' }, bits) : null;
+}
+
+// His call, one tap away: the oldest open question of this project opens on Decisions; more go to the list.
+function askLink(p) {
+  if (!p.asks_n) return null;
+  const q = p.asks[0];
+  return h('div', { class: 'ask-row' },
+    h('a', { class: 'ask-btn', href: `/decisions#/q/${q.id}` }, h('span', null, q.question), h('b', { 'aria-hidden': 'true' }, '→')),
+    p.asks_n > 1 ? h('a', { class: 'ask-rest', href: '/decisions' }, `+${p.asks_n - 1} more`) : null);
 }
 
 // The card's face: the project's own app icon or logo, else its emoji, else its initial; the tools card keeps 🧑‍💻.
@@ -155,14 +172,16 @@ function face(p, k) {
 
 function node(p) {
   const k = KIND[p.kind] || KIND.update;
-  const c = p.waiting ? AMBER : k.c;
+  const state = p.state || (p.working ? 'working' : 'quiet');
+  const c = state === 'you' ? AMBER : k.c;
   const ss = p.sessions || [];
-  const line = p.doing || (p.waiting ? 'Waiting for your word' : 'On the next step');
-  return h('article', { class: 'node' + (p.waiting ? ' waiting' : ' busy'), style: `--c:${c}` },
+  const line = p.doing || (state === 'working' ? 'On the next step' : null);
+  return h('article', { class: `node ${{ working: 'busy', you: 'waiting', quiet: 'quiet' }[state]}`, style: `--c:${c}` },
     h('div', { class: 'node-top' },
       face(p, k),
       h('div', { class: 'id' }, h('h2', null, p.name), facts(p))),
-    h('p', { class: 'doing' }, line),
+    line ? h('p', { class: 'doing' }, line) : null,
+    askLink(p),
     // the sessions as dots, one per helper (green working, amber waiting); a tap opens who they are
     ss.length ? h('details', { class: 'who' },
       h('summary', { 'aria-label': `${ss.length} ${ss.length === 1 ? 'helper' : 'helpers'}: ${p.busy} working` },
@@ -173,11 +192,10 @@ function node(p) {
 
 function render() {
   if (!data) { if (out && !$('results')) $('view').replaceChildren(h('section', { class: 'results', id: 'results' })); renderResults(); return; }
-  const key = JSON.stringify([data.projects || [], (data.resting || []).map((r) => r.name), data.guesses]);
+  const key = JSON.stringify([data.projects || [], data.guesses]);
   if (key === shown && $('results')) { renderResults(); return; }
   shown = key;
   const real = data.projects || [];
-  const resting = (data.resting || []).map((r) => r.name);
 
   $('view').replaceChildren(
     h('section', { class: 'results', id: 'results', 'aria-label': 'Results' }),
@@ -186,7 +204,6 @@ function render() {
         real.some((p) => p.busy) ? h('span', { class: 'on-air' }, h('i'), 'Live') : null),
       h('div', { class: 'crew' }, real.map(node)),
       real.length ? null : h('p', { class: 'quiet' }, '☕ Quiet right now: no helper at work'),
-      resting.length ? h('p', { class: 'resting' }, h('b', null, 'Resting'), resting.join(' · ')) : null,
       guessLine(data.guesses)));
   renderResults();
 }

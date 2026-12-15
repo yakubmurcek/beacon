@@ -10,8 +10,15 @@ from studio import Studio  # noqa: E402
 
 
 class FakeStore:
-    def __init__(self, sessions):
+    def __init__(self, sessions, worked=None):
         self.sessions = sessions
+        self.worked = worked or {}  # day -> project folders worked on
+
+    def today(self):
+        return '2026-12-15'
+
+    def range(self, frm, to):
+        return {'by_project': [{'name': n, 'prompts': 3} for n in self.worked.get(frm, ())]}
 
     def live_now(self):
         return {'machines': [{'machine': 'devbox', 'sessions': self.sessions}]}
@@ -81,12 +88,31 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(st.run_once()['projects'][0]['doing'], 'Building the feature map')
         self.assertEqual(sum(p.startswith('Your manager') for p in self.asked), 1)
 
-    def test_a_project_only_waiting_on_him_says_so_and_old_waits_rest(self):
+    def test_an_idle_session_is_quiet_not_waiting_on_him(self):
         st = self.studio([s('a', 'habit-app', state='waiting', idle=600), s('b', 'weddings', state='waiting', idle=7 * 3600)],
                          lambda p: None)
         view = st.run_once()
-        self.assertEqual([(p['key'], p['waiting']) for p in view['projects']], [('habit-app', True)])
+        self.assertEqual([(p['key'], p['state'], p['waiting']) for p in view['projects']], [('habit-app', 'quiet', False)])
         self.assertIn('Wedding sites', [r['name'] for r in view['resting']])
+
+    def test_the_weeks_projects_keep_a_card_while_quiet(self):
+        st = Studio(FakeStore([s('a', 'habit-app')], worked={'2026-12-13': ['snow-game'], '2026-12-01': ['weddings']}),
+                    model=lambda p: None, background=False)
+        view = st.run_once()
+        self.assertEqual([(p['key'], p['state'], p['last_day']) for p in view['projects']],
+                         [('habit-app', 'working', None), ('snow-game', 'quiet', '2026-12-13')])
+        self.assertIn('Wedding sites', [r['name'] for r in view['resting']])  # last worked before the week
+
+    def test_an_open_question_makes_it_his_call_with_a_way_straight_to_it(self):
+        class Qs:
+            def awake(self):
+                return [{'id': 9, 'project': 'weddings', 'question': 'Which photo?', 'created_at': 2},
+                        {'id': 7, 'project': 'weddings', 'question': 'Which font?', 'created_at': 1},
+                        {'id': 5, 'project': '3f9a-uuid-ish', 'question': 'Lost?', 'created_at': 1}]
+        st = Studio(FakeStore([]), model=lambda p: None, background=False, questions=Qs())
+        card, = st.run_once()['projects']
+        self.assertEqual((card['key'], card['state'], card['waiting'], card['asks_n']), ('weddings', 'you', True, 2))
+        self.assertEqual(card['asks'][0], {'id': 7, 'question': 'Which font?'})  # oldest first
 
     def test_warming_until_the_first_sample(self):
         st = self.studio([s('a', 'habit-app')], lambda p: None)
