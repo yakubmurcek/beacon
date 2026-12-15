@@ -56,6 +56,7 @@ jobs:
             - Nothing personal or machine-specific is added to code, tests or docs (names, hosts, accounts, paths).
             Fail it otherwise, with one finding per problem: file:line, what goes wrong, and when.
           claude_args: |
+            --model sonnet
             --permission-mode dontAsk
             --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*)"
             --json-schema '{"type":"object","properties":{"pass":{"type":"boolean"},"findings":{"type":"array","items":{"type":"string"}}},"required":["pass","findings"]}'
