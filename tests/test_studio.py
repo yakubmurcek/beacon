@@ -114,6 +114,12 @@ class StudioTest(unittest.TestCase):
         self.assertEqual((card['key'], card['state'], card['waiting'], card['asks_n']), ('weddings', 'you', True, 2))
         self.assertEqual(card['asks'][0], {'id': 7, 'question': 'Which font?'})  # oldest first
 
+    def test_a_project_known_by_its_tasks_counts(self):
+        store = FakeStore([], worked={'2026-12-14': ['side-shop', 'scan-2026-12-11']})
+        st = Studio(store, model=lambda p: None, background=False)
+        st.read_task_projects = lambda: {'side-shop'}
+        self.assertEqual([p['key'] for p in st.run_once()['projects']], ['side-shop'])
+
     def test_warming_until_the_first_sample(self):
         st = self.studio([s('a', 'habit-app')], lambda p: None)
         self.assertTrue(st.view().get('warming'))

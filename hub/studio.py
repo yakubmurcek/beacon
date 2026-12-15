@@ -115,6 +115,7 @@ class Studio:
         self.store = store
         self.questions = questions  # questions.Questions: a card with an open one says "Your call" and opens it
         self.week = ({}, 0)         # (project key -> last day it was worked on, read at)
+        self.task_projects = set()  # projects with a few tasks: real ones, not one-off folders (reread with the week)
         self.narrator = narrator
         self.progress = progress  # progress.Progress: a running task's own steps and time left
         self.model = model
@@ -237,6 +238,7 @@ class Studio:
         if time.time() - at < WEEK_EVERY:
             return got
         out = {}
+        self.task_projects = self.read_task_projects()
         try:
             today = datetime.date.fromisoformat(self.store.today())
             for i in range(WEEK_DAYS):
@@ -251,8 +253,17 @@ class Studio:
         self.week = (out, time.time())
         return out
 
+    def read_task_projects(self):
+        try:
+            with self.store.connect() as con:
+                rows = con.execute('SELECT project FROM tasks GROUP BY project HAVING COUNT(*) >= 3')
+                return {r[0] for r in rows}
+        except sqlite3.OperationalError:  # no tasks table
+            return set()
+
     def known(self, key):
-        return key in self.projects or key in PROJECT_NAMES
+        """A real project: in the settings, or with a few tasks of its own (never a one-off folder or a session id)."""
+        return key in self.projects or key in PROJECT_NAMES or key in self.task_projects
 
     def asks(self):
         """Project key -> its open Decisions cards (oldest first), the ones he sees now."""
