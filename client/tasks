@@ -3244,9 +3244,9 @@ def _task_news_one(tid, extra, sid, seen, read, own):
     since = seen.get(key, {}).get('at', mine.get('linked_at') or time.time())
     told = set(seen.get(key, {}).get('q', []))
     notes = [c for c in t.get('comments') or [] if (c.get('at') or 0) > since and me not in (c.get('author') or '')]
-    if any(_answer_note(c) for c in notes):  # his answers to this session's own cards are no news to it
+    if any(_is_answer_note(c) for c in notes):  # his answers to this session's own cards are no news to it
         own = own if own is not None else _own_questions(sid, read)
-        notes = [c for c in notes if not (_answer_note(c) and _names_question(c['text'], own))]
+        notes = [c for c in notes if not (_is_answer_note(c) and _names_question(c['text'], own))]
     asks = [x for x in read(f'/api/questions?status=open&task={tid}&limit=50').get('questions') or []
             if me not in (x.get('session_id') or '') and x['id'] not in told]
     text = ''
@@ -3274,7 +3274,7 @@ def _own_questions(sid, read):
     return {x['id'] for x in read(f'/api/questions?{q}').get('questions') or []}
 
 
-def _answer_note(c):
+def _is_answer_note(c):
     """The hub's note of his answer to a card (not its 👎 flag or 🧹 cleanup of one: those are news to the asker)."""
     return c.get('author') == ANSWER_NOTE_AUTHOR and (c.get('text') or '').startswith(ANSWER_NOTE_STARTS)
 
