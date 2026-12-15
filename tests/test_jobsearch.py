@@ -434,7 +434,7 @@ class MailCards(unittest.TestCase):
 
     def test_his_mail_to_the_drafts_address_marks_it_sent(self):
         got = self.view([
-            (self.ME, ['jobs@northwind-labs.example'], '2026-12-03T08:00:00Z', 'Senior React Native Engineer', 'Sent Messages', 't2'),
+            (self.ME, ['jobs@northwind-labs.example'], '2026-12-03T08:00:00Z', 'Senior React Native', 'Sent Messages', 't2'),
         ])['Northwind Labs']
         self.assertEqual((got['status'], got['next']), ('sent', 'Wait for their answer'))
 
