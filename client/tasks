@@ -1004,7 +1004,9 @@ def hub_pages_opened(tool, ti):
         if not isinstance(url, str) or url in ('back', 'forward'):
             continue
         host = urllib.parse.urlsplit(url if '//' in url else 'http://' + url).hostname or ''
-        if host.split('.')[0] in {h.split('.')[0] for h in hub if h}:  # beacon == beacon.<tailnet>.ts.net
+        # beacon == beacon.<tailnet>.ts.net; an address or localhost must match whole (100.x is any tailnet box)
+        names = {h.split('.')[0] for h in hub if h and not h[0].isdigit() and h != 'localhost'}
+        if host in hub or host.split('.')[0] in names:
             out.append(url)
     return out
 

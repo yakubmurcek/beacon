@@ -72,19 +72,29 @@ SCHEMA = (
         machine TEXT               -- where the session that drove the browser runs
     )''',
     'CREATE INDEX IF NOT EXISTS ux_agent_opens_at ON ux_agent_opens(at)',
-    # a tab's first view, found at once for the few views that open near an agent's note
+    '''CREATE TABLE IF NOT EXISTS ux_agent_tabs (
+        tab TEXT PRIMARY KEY,      -- a tab an agent drove (web/ux.js's tab id): its events are kept, never counted
+        at REAL NOT NULL,          -- its first view (page clock, epoch s)
+        page TEXT NOT NULL         -- the page it opened on
+    )''',
+    # a tab's earlier views, found at once when a new view arrives
     "CREATE INDEX IF NOT EXISTS ux_events_tab ON ux_events(json_extract(data, '$.tab'), at) WHERE kind = 'view'",
 )
-# a tab is the agent's when its first view opened the page an agent was sent to, close to the note; one SQL pass
-# that starts from the notes (few), so it stays cheap over all time
-AGENT_TABS = '''SELECT DISTINCT json_extract(e.data, '$.tab') AS tab FROM ux_agent_opens o
-    JOIN ux_events e ON e.kind = 'view' AND e.at BETWEEN o.at - ? AND o.at + ?
-     AND json_extract(e.data, '$.tab') IS NOT NULL
+# A tab is the agent's when its first view opened the page an agent was sent to, close to the note. Flagged once,
+# when the view or the note arrives (whichever comes second), so a read only looks the tab up in ux_agent_tabs.
+# Only a tab's first view: his own tab that reloads or moves to the same page meanwhile stays his.
+FLAG_TABS = '''INSERT OR IGNORE INTO ux_agent_tabs (tab, at, page)
+    SELECT json_extract(e.data, '$.tab'), e.at, e.page FROM ux_events e JOIN ux_agent_opens o
+      ON e.at BETWEEN o.at - ? AND o.at + ?
      AND (e.page = o.page OR substr(e.page, 1, length(o.page) + 1) = o.page || '#')
-    WHERE o.at > ? AND NOT EXISTS (SELECT 1 FROM ux_events f WHERE f.kind = 'view'
-     AND json_extract(f.data, '$.tab') = json_extract(e.data, '$.tab') AND f.at < e.at)'''
+    WHERE e.kind = 'view' AND e.got BETWEEN ? AND ? AND o.at BETWEEN ? AND ?
+      AND json_extract(e.data, '$.tab') IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM ux_events f WHERE f.kind = 'view'
+                      AND json_extract(f.data, '$.tab') = json_extract(e.data, '$.tab') AND f.at < e.at)'''
+FLAG_LATE = 3600  # s: a batch reaches the hub this long after its view at most (a phone back online)
 # events of the tabs an agent drove are kept but never counted: every read below leaves those tabs out (written out
 # in each query, since a query built from parts is what SQL injection looks like to the lint)
+
 
 Event = dict[str, Any]
 
@@ -296,6 +306,9 @@ class Ux:
                 con.executemany('INSERT OR IGNORE INTO ux_events (at, got, device, page, part, kind, ms, data, build, '
                                 'vw, vh, uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', rows)
                 stored = con.total_changes - before
+                now = rows[0][1]  # this batch's arrival (got), the same for every row
+                con.execute(FLAG_TABS, (AGENT_BEFORE, AGENT_AFTER, now, now,
+                                        now - FLAG_LATE - AGENT_AFTER, now + AGENT_BEFORE))
         else:
             stored = 0
         return {'ok': True, 'stored': stored, 'repeated': len(rows) - stored}
@@ -306,22 +319,23 @@ class Ux:
         """Notes that an agent is about to open Beacon pages in his Chrome (see the module's doc): {"urls": [...]}
         (or one "url")."""
         b = cast('dict[str, Any]', body) if isinstance(body, dict) else {}
-        urls = b.get('urls') if 'urls' in b else [b.get('url')]
-        if not isinstance(urls, list) or not 0 < len(urls) <= 20 or \
-                not all(isinstance(u, str) and u.strip() for u in urls):
+        raw = b['urls'] if 'urls' in b else [b.get('url')]
+        urls = [u for u in cast('list[object]', raw) if isinstance(u, str) and u.strip()] if isinstance(raw, list) else []
+        if not 0 < len(urls) == len(cast('list[object]', raw)) or len(urls) > 20:
             raise ValueError('urls: expected 1 to 20 strings')
         pages = [page_path(u, self.moved) for u in urls]
         now, machine = self.clock(), _text(b.get('machine'), 40)
         with self.store.connect() as con:
             con.executemany('INSERT INTO ux_agent_opens (at, page, machine) VALUES (?, ?, ?)',
                             [(now, p, machine) for p in pages])
+            # the tab's view already arrived (a batch sent before the note landed)
+            con.execute(FLAG_TABS, (AGENT_BEFORE, AGENT_AFTER, now - AGENT_BEFORE, now + FLAG_LATE, now, now))
         return {'ok': True, 'pages': pages}
 
     @staticmethod
     def agent_tabs(con: Any, since: float) -> list[str]:
-        """The tabs an agent drove since then: a tab whose first view opened the page an agent was sent to, close
-        to the note. Only the first view, so his own tab that reloads or lands on the same page meanwhile stays his."""
-        return sorted(str(r['tab']) for r in con.execute(AGENT_TABS, (AGENT_BEFORE, AGENT_AFTER, since - AGENT_AFTER)).fetchall())
+        """The tabs an agent drove whose first view came after `since` (see FLAG_TABS)."""
+        return [r['tab'] for r in con.execute('SELECT tab FROM ux_agent_tabs WHERE at > ? ORDER BY tab', (since,))]
 
     # ------------------------------------------------------------ the counted view
 
@@ -329,16 +343,15 @@ class Ux:
         """Is collecting alive: his events in the last day per device, and how many views agents made meanwhile."""
         now = self.clock()
         with self.store.connect() as con:
-            agents = json.dumps(self.agent_tabs(con, 0.0))  # all time: the first day must not be an agent's
             last = con.execute("SELECT max(got) AS got, min(at) AS first FROM ux_events "
-                               "WHERE coalesce(json_extract(data, '$.tab'), '') NOT IN (SELECT value FROM json_each(?))",
-                               (agents,)).fetchone()
+                               "WHERE coalesce(json_extract(data, '$.tab'), '') NOT IN (SELECT tab FROM ux_agent_tabs)",
+                               ).fetchone()
             day = con.execute("SELECT device, count(*) AS n FROM ux_events WHERE got > ? "
-                              "AND coalesce(json_extract(data, '$.tab'), '') NOT IN (SELECT value FROM json_each(?)) "
-                              'GROUP BY device', (now - DAY_SEC, agents)).fetchall()
+                              "AND coalesce(json_extract(data, '$.tab'), '') NOT IN (SELECT tab FROM ux_agent_tabs) "
+                              'GROUP BY device', (now - DAY_SEC,)).fetchall()
             left = con.execute("SELECT count(*) AS n FROM ux_events WHERE kind = 'view' AND got > ? "
-                               "AND coalesce(json_extract(data, '$.tab'), '') IN (SELECT value FROM json_each(?))",
-                               (now - DAY_SEC, agents)).fetchone()['n']
+                               "AND coalesce(json_extract(data, '$.tab'), '') IN (SELECT tab FROM ux_agent_tabs)",
+                               (now - DAY_SEC,)).fetchone()['n']
         per = {r['device']: r['n'] for r in day}
         return {'last_at': last['got'], 'since': last['first'], 'events_24h': sum(per.values()),
                 'devices_24h': per, 'agent_views_24h': left, 'state': 'off' if not last['got'] else
@@ -348,13 +361,12 @@ class Ux:
         days = max(1, min(int(days), 365))
         since = self.clock() - days * DAY_SEC
         sql = ("SELECT at, device, page, part, kind, ms, data FROM ux_events WHERE at > ? "
-               "AND coalesce(json_extract(data, '$.tab'), '') NOT IN (SELECT value FROM json_each(?))")
+               "AND coalesce(json_extract(data, '$.tab'), '') NOT IN (SELECT tab FROM ux_agent_tabs)")
         with self.store.connect() as con:
-            agents = json.dumps(self.agent_tabs(con, since))
             if device in DEVICES:
-                rows = con.execute(sql + ' AND device = ? ORDER BY at', (since, agents, device)).fetchall()
+                rows = con.execute(sql + ' AND device = ? ORDER BY at', (since, device)).fetchall()
             else:
-                rows = con.execute(sql + ' ORDER BY at', (since, agents)).fetchall()
+                rows = con.execute(sql + ' ORDER BY at', (since,)).fetchall()
             last = self.last_used(con)
         tally = Tally()
         for r in rows:
@@ -367,12 +379,11 @@ class Ux:
     def last_used(con: Any) -> dict[str, dict[str, float | None]]:
         """Each part's last tap and last time on his screen, over all time: {part: {"last_tap", "last_seen"}}.
         Read by the Usage map and the feature map (task 2497), which shows "last used" per feature."""
-        agents = json.dumps(Ux.agent_tabs(con, 0.0))
         rows = con.execute("SELECT part, max(CASE WHEN kind = 'tap' THEN at END) AS tap, "
                            "max(CASE WHEN kind = 'seen' THEN at END) AS seen FROM ux_events "
                            "WHERE part IS NOT NULL "
-                           "AND coalesce(json_extract(data, '$.tab'), '') NOT IN (SELECT value FROM json_each(?)) "
-                           "GROUP BY part", (agents,)).fetchall()
+                           "AND coalesce(json_extract(data, '$.tab'), '') NOT IN (SELECT tab FROM ux_agent_tabs) "
+                           "GROUP BY part").fetchall()
         return {r['part']: {'last_tap': r['tap'], 'last_seen': r['seen']} for r in rows}
 
     def last(self) -> dict[str, dict[str, float | None]]:

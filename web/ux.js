@@ -138,6 +138,7 @@
     startAll();
   }
   function restHere(now = Date.now()) {  // the pointer's rest on a part so far, before he moves on or the stretch ends
+    if (!view.since) { hover.since = now; return; }  // between stretches (blurred, idle, hidden) no rest counts
     if (hover.over && now - hover.since >= HOVER_MIN) {
       const h = hovers.get(hover.over) || { n: 0, ms: 0 };
       h.n += 1; h.ms += now - hover.since; hovers.set(hover.over, h);
@@ -150,10 +151,10 @@
       return;
     }
     view.closed = true;
+    if (fine) restHere(at);  // before the stretch closes; an idle cut ends the rest at his last input + IDLE_MS
     if (view.since) { view.shown += Math.max(0, at - view.since); view.since = 0; }
     view.total += view.shown;
     stopAll(at);
-    if (fine) restHere(at);  // an idle cut ends the rest at his last input + IDLE_MS, not now
     for (const [part, s] of seen) {
       if (s.ms < SEEN_MIN) continue;
       log('seen', { part, ms: s.ms, share: s.share, top: s.top, again: told.has(part) || undefined });

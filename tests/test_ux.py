@@ -154,6 +154,25 @@ class View(unittest.TestCase):
             self.assertEqual(Ux.agent_tabs(con, 0.0), ['A', 'B'])
         self.assertEqual(self.ux.health()['agent_views_24h'], 2)
 
+    def test_a_note_that_lands_after_the_view_still_flags_the_tab(self):
+        # the page's batch reached the hub before the hook's note (both within the window); and an agent tab that
+        # first opened 20 days ago stays out of a 14-day view though its later views fall inside it
+        self.ux.clock = lambda: NOW
+        self.ux.save({'device': 'desktop', 'events': [ev('view', page='/team', at=NOW - 5, tab='L'),
+                                                      ev('view', page='/team', at=NOW - 4, tab='M')]})
+        self.ux.clock = lambda: NOW - 20 * 86400
+        self.ux.agent_open({'urls': ['http://beacon/usage']})
+        self.ux.save({'device': 'desktop', 'events': [ev('view', page='/usage', at=NOW - 20 * 86400 + 1, tab='O')]})
+        self.ux.clock = lambda: NOW
+        self.ux.save({'device': 'desktop', 'events': [ev('view', page='/usage', at=NOW - 60, tab='O'),
+                                                      ev('tap', page='/usage', at=NOW - 50, tab='O')]})
+        with self.ux.store.connect() as con:
+            self.assertEqual(Ux.agent_tabs(con, 0.0), ['O'])
+        self.ux.agent_open({'urls': ['http://beacon/team']})
+        with self.ux.store.connect() as con:
+            self.assertEqual(Ux.agent_tabs(con, 0.0), ['L', 'M', 'O'])  # both opened /team as their first view
+        self.assertNotIn('/usage', {p['page'] for p in self.ux.view(14)['pages']})
+
     def test_labs_lists_least_used_first(self):
         self.ux.save({'device': 'phone', 'events': [ev('seen', part='tasks.add', ms=900)] * 21
                       + [ev('tap', part='tasks.list')]})
