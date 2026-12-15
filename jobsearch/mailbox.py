@@ -81,7 +81,8 @@ class Mailbox:
         for sender, recipients, ts, text, folder, thread in rows:
             subject = str(text or '').split('\n', 1)[0].strip()
             mine = folder in OUT
-            if not mine and (not folder or folder in SKIP or ROBOT.match(str(sender or '').lower()) or AUTO.match(subject)):
+            robot = ROBOT.match(str(sender or '').lower()) or AUTO.match(subject)
+            if not mine and (not folder or folder in SKIP or robot):
                 continue
             try:
                 to = json.loads(recipients or '[]')

@@ -532,6 +532,8 @@ def mail_card(c, mails):
         if last['mine']:
             if c['status'] in ('not contacted', 'drafted', 'replied', 'sent', 'contacted'):
                 c['status'], c['next'] = 'sent', 'Wait for their answer'
+            elif not c['next'] or c['next'].startswith('Answer them'):  # a meeting's own step stays
+                c['next'] = 'Wait for their answer'
         else:
             c['status'] = 'replied' if c['status'] != 'meeting' else c['status']
             c['next'] = 'Answer them: ' + (last['subject'] or 'their mail')
