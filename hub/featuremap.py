@@ -281,7 +281,8 @@ def reads(text: str, api: str) -> bool:
     if not re.search(re.escape(route) + ('' if route.endswith('/') else r'(?![\w-]|/[\w-])'), text):
         return False
     # the field on its answer; `Date.now()` is the clock, not the narrator's `now`
-    return not field or bool(re.search(rf"""(?<!Date)(?<!performance)\.{field}\b(?!\()|\[['"]{field}['"]\]|get\(['"]{field}['"]""", text))
+    prop = rf'(?<!Date)(?<!performance)\.{field}\b(?!\()'
+    return not field or bool(re.search(rf"""{prop}|\[['"]{field}['"]\]|get\(['"]{field}['"]""", text))
 
 
 def feeds_view(doc: Obj, pages: list[Obj], agents: list[Obj], sources: set[str]) -> list[Obj]:
