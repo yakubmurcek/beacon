@@ -140,7 +140,7 @@ def windows_stats():
 
 # the filesystems a Linux box writes on by itself, and those of plugged-in USB disks (exFAT, NTFS): those are
 # reported too, marked `external`, so the Storage tab can read their free space live (2026-12-15: its hand map of
-# atlas's USB disks went stale and nothing said so); `ro` marks a disk mounted read-only
+# a box's USB disks went stale and nothing said so); `ro` marks a disk mounted read-only
 LINUX_FS = ('ext4', 'xfs', 'btrfs', 'zfs', 'ext3', 'f2fs')
 EXTERNAL_FS = ('exfat', 'ntfs3', 'ntfs', 'fuseblk')
 
