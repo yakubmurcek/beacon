@@ -256,9 +256,10 @@ a.tpill { text-decoration: none; }
 .glance .md p { margin: 0; }
 .tpill.work.is-done { color: var(--good); border-color: currentColor; } .tpill.work.is-dropped { color: var(--muted); }
 .glance.is-done { border-color: var(--good); } .glance.is-asks { border-color: var(--accent); }
-.fold > summary { cursor: pointer; list-style: none; }
-.fold > summary::-webkit-details-marker { display: none; }
-.fold > summary h2::before { content: '▸ '; } .fold[open] > summary h2::before { content: '▾ '; }
+.sessions .session-link { display: flex; align-items: flex-start; gap: 10px; flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.sessions .session-link:hover .title { text-decoration: underline; text-decoration-color: var(--dim); }
+.sessions .open { flex: none; align-self: center; font-size: 13px; font-weight: 600; color: var(--s1); white-space: nowrap; }
+.state.idle { background: transparent; border: 1.5px solid var(--dim); }
 /* Clean up: the untouched pile by project, one Drop all each */
 .stale-projects li { display: flex; align-items: center; gap: var(--sp-2); padding-right: var(--sp-3); }
 .stale-projects a { flex: 1; }
