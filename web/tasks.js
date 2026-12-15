@@ -670,7 +670,8 @@ async function viewSearch(q) {
 async function viewTask(id) {
   let t;
   try {
-    t = await api(`/api/tasks/${id}`);
+    // the open cards come fresh with it: a session row reads 'waiting on your answer' from them, never from a stale snapshot
+    [t] = await Promise.all([api(`/api/tasks/${id}`), freshQuestions()]);
   } catch (e) {
     return h('p', { class: 'muted' }, e.message === 'not found' ? 'No such task.' : e.message);
   }
@@ -724,13 +725,19 @@ async function viewTask(id) {
   } }, 'Add note');
 
   let agent = agentBar(t), sessions = sessionsSection(t) || h('span', { hidden: true }), live = liveCard(t), top = glance(t);
+  // answering a card on this page turns its session's row from waiting to its own state at once
+  afterAnswer = async () => {
+    await freshQuestions();
+    const s = sessionsSection(t) || h('span', { hidden: true });
+    sessions.replaceWith(s); sessions = s;
+  };
   // While the agent has it, its state, sessions and notes follow along (the rest of the page
   // is left alone, so a half-typed edit survives).
   clearInterval(taskPoll);
   // a run working it without the agent tag (an answer carried out on its own) is followed live too
   if (withAgent(t) || t.sessions.some((s) => s.state)) taskPoll = setInterval(async () => {
     if (document.hidden || current().view !== 'task' || current().arg !== String(t.id)) return;
-    const fresh = await api(`/api/tasks/${t.id}`).catch(() => null);
+    const [fresh] = await Promise.all([api(`/api/tasks/${t.id}`).catch(() => null), freshQuestions()]);
     if (!fresh) return;
     const a = agentBar(fresh), s = sessionsSection(fresh) || h('span', { hidden: true });
     const l = liveCard(fresh), g = glance(fresh);
@@ -867,7 +874,7 @@ function taskDecisions(id) {
     if (!questions.length) return;
     const open = questions.filter((q) => q.status === 'open'), done = questions.filter((q) => q.status !== 'open');
     box.replaceChildren(h('h2', {}, 'Decisions ', h('span', { class: 'n' }, questions.length)),
-      ...open.map((q) => qCard(q, { onChange: fill, href: `/decisions#/q/${q.id}` })),
+      ...open.map((q) => qCard(q, { onChange: () => { void fill(); void afterAnswer(); }, href: `/decisions#/q/${q.id}` })),
       // replaceChildren prints a bare `false` as text: no answered ones adds nothing
       ...(done.length ? [h('ul', { class: 'linked-list' }, done.map((q) => h('li', {},
         h('a', { href: `/decisions#/q/${q.id}` }, q.question),
@@ -879,6 +886,13 @@ function taskDecisions(id) {
 }
 
 let taskPoll;
+/** Rebuilds the open task's session rows after he answers one of its cards. @type {() => Promise<void>} */
+let afterAnswer = async () => {};
+/** The open decision cards, fetched now (a failed fetch keeps what is there). */
+async function freshQuestions() {
+  const q = await api('/api/questions?status=open&limit=200').catch(() => null);
+  if (q) state.questions = q.questions;
+}
 
 const noteItem = (c) => h('li', {}, h('span', { class: 'meta' }, `${c.author} · ${ago(c.at)}`), h('div', { class: 'md', html: markdown(c.text) }));
 
