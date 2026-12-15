@@ -136,7 +136,7 @@ class Period:
             # the source's data stops before this period starts: unknown, not 0
             late = (self.end - datetime.date.fromisoformat(through)).days
             if late <= 7:
-                return None, 'late', f'{SOURCES[src_name][0]} reports {late} days late'
+                return None, 'late', f'{SOURCES[src_name][0]} reports {late} day{"s" if late > 1 else ""} late'
             return None, 'down', age  # weeks old: something stopped (or waits for his statements), say it loudly
         return None
 

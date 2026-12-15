@@ -47,10 +47,10 @@ function ageLine(c) {
   return { warn: false, text: text.length ? text.join(' · ') : 'up to date' };
 }
 
-// A period the platforms haven't reported yet still says something: their newest day (or 7 days), dated.
+// A period the platforms haven't reported yet (nothing known above 0) still says something: their newest day (or 7 days), dated.
 function stand(c) {
   const lp = c.parts.filter((p) => p.last);
-  if (c.value != null || !lp.length) return null;
+  if (c.value || !lp.length) return null;  // a known 0 beside a platform not in yet is no answer either
   const span = (l) => (l.from === l.to ? dayShort(l.to) : `${dayShort(l.from)}–${dayShort(l.to)}`);
   return { value: lp.reduce((a, p) => a + p.last.value, 0), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
     when: [...new Set(lp.map((p) => span(p.last)))].join(' · ') };
