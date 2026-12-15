@@ -3544,8 +3544,8 @@ def cmd_note(a):
 
 
 def decision_note_refusal(t, who):
-    """A session may not note on a task the hub filed only to hold his question while that question waits on him (2026-12-15: his two
-    task-page asks were parked there as a note, read only if he said yes to an unrelated card, and the note satisfied
+    """A session may not note on a task the hub filed only to hold his question while it waits on him; once he
+    answered, the resumed run reports there (2026-12-15: his two task-page asks were parked there as a note, read only if he said yes to an unrelated card, and the note satisfied
     the Stop hook). His new ask is its own task; more about the question goes on the card. '' = allowed."""
     if 'decision' not in (t.get('tags') or []) or not t.get('waiting_on_him') or not (who or '').startswith('Claude Code'):
         return ''

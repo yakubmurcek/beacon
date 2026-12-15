@@ -321,7 +321,7 @@ class DecisionNoteTest(unittest.TestCase):
         cli = load_cli()
         held = {'id': 9, 'tags': ['decision'], 'status': 'todo', 'waiting_on_him': True}
         self.assertIn('only holds his open question', cli.decision_note_refusal(held, 'Claude Code abc12345'))
-        self.assertEqual(cli.decision_note_refusal({**held, 'waiting_on_him': False}, 'Claude Code abc12345'), '')  # answered: the resumed run reports
+        self.assertEqual(cli.decision_note_refusal({**held, 'waiting_on_him': False}, 'Claude Code abc12345'), '')
         self.assertEqual(cli.decision_note_refusal({**held, 'tags': ['claude']}, 'Claude Code abc12345'), '')
         self.assertEqual(cli.decision_note_refusal(held, None), '')
 
