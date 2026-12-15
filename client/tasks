@@ -2353,8 +2353,8 @@ WAITS_REASON = ('Your reply says the work now waits on him (his OK, his look, hi
 def waits_on_him(reply, path):
     """The reply, or a `tasks note`/`handoff` it ran this turn, says the work waits on him."""
     texts = [QUOTED.sub(' ', reply or '')] + [c for c in (turn_commands(path) or []) if NOTE_CMD.search(c)]
-    for t in texts:  # a note's words are quoted, so its command is read whole
-        t = fold(t).replace('\u2019', "'")
+    for raw in texts:  # a note's words are quoted, so its command is read whole
+        t = fold(raw).replace('\u2019', "'")
         if any(not NOT_WAITING.search(t[max(0, m.start() - 30):m.start()]) for m in WAITS_ON_HIM.finditer(t)):
             return True
     return False
