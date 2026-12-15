@@ -1,9 +1,11 @@
 """The job search (jobsearch/): the scout's parts that need no network, the ad check's list, the cards, and the rule
 that every write lands in the data folder, never in this repo. Runs on config.example.json: examples/job-search."""
 
+import datetime as dt
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -387,21 +389,24 @@ class Cards(unittest.TestCase):
         self.assertEqual(cards.app_status('sent 2026-11-24; replied 2026-11-25'), 'replied')
 
 
-if __name__ == '__main__':
-    unittest.main()
+
+
+def days_ago(n, hour=9):
+    """A timestamp n days back: mail older than a year drops out, so the tests never age."""
+    return (dt.datetime.now(dt.UTC) - dt.timedelta(days=n)).replace(hour=hour, minute=0, second=0).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def mail_db(folder, mails):
-    """A corpus-shaped SQLite: (sender, [recipients], ts, subject, folder, thread)."""
-    import sqlite3
-
+    """A corpus-shaped SQLite: (sender, [recipients], ts, subject, folder, thread); a str meta is stored as is."""
     path = os.path.join(folder, 'corpus.db')
     con = sqlite3.connect(path)
     con.execute('CREATE TABLE items (id, source, kind, thread_id, sender, recipients, ts, text, meta_json)')
     for i, (sender, to, ts, subject, box, thread) in enumerate(mails):
+        meta = box if box.startswith('{') or box == 'broken' else json.dumps({'folder': box})
         con.execute(
             'INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            (i, 'icloud-mail', 'email', thread, sender, json.dumps(to), ts, subject + '\n\nbody', json.dumps({'folder': box})),
+            (i, 'icloud-mail', 'email', thread, sender, to if isinstance(to, str) else json.dumps(to), ts,
+             subject + '\n\nbody', meta),
         )
     con.commit()
     con.close()
@@ -421,41 +426,59 @@ class MailCards(unittest.TestCase):
             view = Outreach(os.path.join(tmp.name, 'brain'), tmp.name).use_job_search(EXAMPLE).view()
         return {x['name']: x for x in view['leads']}
 
+    def rows(self, card):
+        return [r['text'] for r in card['detail'][0]['rows']] if card['detail'][0]['title'] == 'Mail' else []
+
     def test_their_reply_turns_a_sent_firm_into_answer_them(self):
         got = self.view([
-            (self.ME, ['hello@bluebird.example'], '2026-11-25T09:00:00Z', 'Unsolicited: React developer', 'Sent Messages', 't1'),
-            ('dana@bluebird.example', [self.ME], '2026-11-27T10:00:00Z', 'Re: Unsolicited: React developer', 'INBOX', 't1'),
+            (self.ME, ['hello@bluebird.example'], days_ago(9), 'Unsolicited: React developer', 'Sent Messages', 't1'),
+            ('dana@bluebird.example', [self.ME], days_ago(7), 'Re: Unsolicited: React developer', 'INBOX', 't1'),
         ])['Bluebird Studio']
         self.assertEqual((got['status'], got['next']), ('replied', 'Answer them: Re: Unsolicited: React developer'))
-        self.assertEqual(got['touched'], '2026-11-27')
+        self.assertEqual(got['touched'], days_ago(7)[:10])
+        self.assertEqual(self.rows(got), ['They: Re: Unsolicited: React developer', 'You: Unsolicited: React developer'])
         app = next(x for x in got['detail'] if x['title'] == 'Application')
         self.assertEqual(next(x['text'] for x in app['rows'] if x['label'] == 'Status'), 'They replied')
-        self.assertEqual(got['detail'][0]['title'], 'Mail')
-        self.assertEqual([r['text'] for r in got['detail'][0]['rows']],
-                         ['They: Re: Unsolicited: React developer', 'You: Unsolicited: React developer'])
+
+    def test_a_colleague_or_recruiter_answering_his_thread_counts_even_before_the_files_know(self):
+        got = self.view([
+            (self.ME, ['jobs@northwind-labs.example'], days_ago(5), 'Senior React Native', 'Sent Messages', 't2'),
+            ('hana.recruits@gmail.com', [self.ME], days_ago(3), 'Re: Senior React Native', 'Jobs', 't2'),
+        ])['Northwind Labs']
+        self.assertEqual(got['status'], 'replied')
 
     def test_his_mail_to_the_drafts_address_marks_it_sent(self):
         got = self.view([
-            (self.ME, ['jobs@northwind-labs.example'], '2026-12-03T08:00:00Z', 'Senior React Native', 'Sent Messages', 't2'),
+            (self.ME, ['jobs@northwind-labs.example'], days_ago(5), 'Senior React Native', 'Sent Messages', 't2'),
         ])['Northwind Labs']
         self.assertEqual((got['status'], got['next']), ('sent', 'Wait for their answer'))
 
-    def test_drafts_robots_and_unrelated_threads_do_not_count(self):
+    def test_drafts_robots_auto_replies_and_unrelated_mail_do_not_count(self):
         got = self.view([
-            (self.ME, ['hello@bluebird.example'], '2026-11-25T09:00:00Z', 'Hi', 'Sent Messages', 't1'),
-            (self.ME, ['hello@bluebird.example'], '2026-11-28T09:00:00Z', 'Unsent', 'Drafts', 't1'),
-            ('noreply@bluebird.example', [self.ME], '2026-11-29T09:00:00Z', 'Your password', 'INBOX', 't9'),
-            ('news@riverside.example', [self.ME], '2026-11-29T09:00:00Z', 'Newsletter', 'INBOX', 't8'),
-            ('dana@bluebird.example', [self.ME], '2026-11-30T09:00:00Z', 'Party invite', 'INBOX', 't7'),
+            (self.ME, ['hello@bluebird.example'], days_ago(9), 'Hi', 'Sent Messages', 't1'),
+            (self.ME, ['hello@bluebird.example'], days_ago(8), 'Unsent', 'Drafts', 't1'),
+            ('hello@bluebird.example', [self.ME], days_ago(8, 10), 'Automatic reply: Hi', 'INBOX', 't1'),
+            ('noreply@bluebird.example', [self.ME], days_ago(7), 'Your password', 'INBOX', 't9'),
+            ('dana@bluebird.example', [self.ME], days_ago(6), 'Party invite', 'INBOX', 't7'),
+            ('office@riverside.example', [self.ME], days_ago(6), 'Our newsletter', 'INBOX', 't8'),
         ])
         self.assertEqual(got['Bluebird Studio']['status'], 'sent')
-        self.assertEqual([r['text'] for r in got['Bluebird Studio']['detail'][0]['rows']], ['You: Hi'])
-        self.assertEqual(got['Riverside Finance']['status'], 'not contacted')
+        self.assertEqual(self.rows(got['Bluebird Studio']), ['You: Hi'])
+        self.assertEqual((got['Riverside Finance']['status'], self.rows(got['Riverside Finance'])), ('not contacted', []))
 
     def test_a_rejection_in_the_files_stays_and_no_mail_changes_nothing(self):
-        got = self.view([('hr@harbor.example', [self.ME], '2026-11-29T09:00:00Z', 'Re: Frontend Engineer', 'INBOX', 't3')])
+        got = self.view([('hr@harbor.example', [self.ME], days_ago(4), 'Re: Frontend Engineer', 'INBOX', 't3')])
         self.assertEqual(got['Harbor Analytics']['status'], 'rejected')
-        self.assertNotEqual(got['Pinecrest AI']['detail'][0]['title'], 'Mail')
+        self.assertEqual(self.rows(got['Pinecrest AI']), [])
+
+    def test_odd_rows_are_skipped_not_fatal(self):
+        got = self.view([
+            (self.ME, '5', days_ago(9), 'odd recipients', 'Sent Messages', 'x'),
+            (self.ME, '"hello@bluebird.example"', days_ago(9), 'a string', 'Sent Messages', 'y'),
+            ('a@b.example', [self.ME], days_ago(9), 'broken meta', 'broken', 'z'),
+            (self.ME, ['hello@bluebird.example'], days_ago(2), 'Hi', 'Sent Messages', 't1'),
+        ])
+        self.assertEqual(self.rows(got['Bluebird Studio']), ['You: Hi'])
 
     def test_a_new_mail_rebuilds_the_cards(self):
         tmp = tempfile.TemporaryDirectory()
@@ -464,3 +487,6 @@ class MailCards(unittest.TestCase):
         self.assertIn(db, cards.Cards(EXAMPLE, mail_db=db).watched())
         self.assertFalse([p for p in cards.Cards(EXAMPLE, mail_db='').watched() if 'corpus' in p])
 
+
+if __name__ == '__main__':
+    unittest.main()

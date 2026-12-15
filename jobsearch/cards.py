@@ -193,10 +193,10 @@ class Cards:
         out = []
         for k, c in firms.items():
             web = sites.get(k) or c['web']
-            # anyone on the firm's domain counts only once he is in touch: a big org's domain (a university, a city
-            # hall) also sends him mail that has nothing to do with the search
+            # the domain counts only once he is in touch: a big org's domain (a university, a city hall) also sends
+            # him mail that has nothing to do with the search
             talking = c['status'] not in ('not contacted', 'dropped', 'drafted')
-            mail_card(c, box.find(c['emails'], [mailbox.domain_of(web)] if web and talking else []))
+            mail_card(c, box.find(c['emails'], [mailbox.domain_of(web)] if web else [], talking))
             out.append(self.lead(o, c, web, ai, live))
         return out
 
@@ -470,7 +470,7 @@ def firm_card(c, f, lst):
     )
     person = re.split(r';| - |,|\(', f.get('person') or '')[0].strip()
     c['person'] = person if person and 'neuveden' not in person else ''
-    c['emails'] |= mailbox.emails(f.get('email'))
+    c['emails'] |= mailbox.emails(str(f.get('email') or ''))
     c['found'].append(
         {'label': _short(lst.get('since', '')), 'text': lst.get('label', 'Firm list'), 'note': THERE.get(f.get('there'), '')}
     )
@@ -530,8 +530,8 @@ def mail_card(c, mails):
     day = last['when'][:10]
     if c['status'] not in ('rejected', 'client'):
         if last['mine']:
-            c['status'] = 'sent' if c['status'] in ('not contacted', 'drafted', 'replied') else c['status']
-            c['next'] = 'Wait for their answer'
+            if c['status'] in ('not contacted', 'drafted', 'replied', 'sent', 'contacted'):
+                c['status'], c['next'] = 'sent', 'Wait for their answer'
         else:
             c['status'] = 'replied' if c['status'] != 'meeting' else c['status']
             c['next'] = 'Answer them: ' + (last['subject'] or 'their mail')
