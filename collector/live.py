@@ -540,14 +540,14 @@ def background_jobs(pid, procs):
 # on Team for hours because its Expo dev server ran on. Builds, tests and installs stay work.
 SERVER_JOB = re.compile(
     r'\b(?:expo|react-native)\s+start\b'
-    r'|\bmetro\b'
     r'|\bnext\s+(?:dev|start)\b'
-    r'|\bvite\b(?![.\-/]|\s+build\b)'
-    r'|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview|watch)\b'
+    r'|(?<![\w./-])vite(?![\w./-])(?![^;&|]*\bbuild\b)'
+    r'|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview|watch)(?![\w:-])'
     r'|\bnpx\s+(?:serve|http-server|live-server)\b'
-    r'|\bhttp\.server\b|\bmanage\.py\s+runserver\b|\b(?:uvicorn|gunicorn|nodemon|watchexec)\b'
+    r'|\bhttp\.server\b|\bmanage\.py\s+runserver\b'
+    r'|(?<![\w./-])(?:uvicorn|gunicorn|nodemon|watchexec)(?![\w./-])'
     r'|\bflask\s+run\b|\bhugo\s+server\b|\bjekyll\s+serve\b|\brails\s+s(?:erver)?\b'
-    r'|\s--watch\b|\btail\s+(?:-\w*\s+)*-[a-zA-Z]*[fF]\b')
+    r'|\s--watch(?![=\w-])|\btail\s+(?:-\w*\s+)*-[a-zA-Z]*[fF]\b')
 
 
 def after_turn(state, reg, helpers_busy, procs):

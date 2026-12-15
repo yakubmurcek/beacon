@@ -294,7 +294,8 @@ class ClaudeLiveTest(unittest.TestCase):
         for cmd in servers:
             self.assertIsNone(turn_over(cmd), cmd)  # the turn's own state (waiting) stands
         for cmd in ('npm run build', 'npx vite build', 'pnpm test', 'xcodebuild -scheme App', 'npm run deploy',
-                    'tail -n 50 server.log'):
+                    'tail -n 50 server.log', 'npm run dev:build', 'npm run build > /tmp/metro.log',
+                    'npm test -- --watch=false', 'npx vite --mode production build', 'cd ~/p/nodemon && make'):
             self.assertEqual(turn_over(cmd), ('working', f'Background: $ {cmd}'), cmd)
         # a server next to real work: the work is what it is doing
         self.assertEqual(turn_over('npm run dev', 'npm run build'), ('working', 'Background: $ npm run build'))
