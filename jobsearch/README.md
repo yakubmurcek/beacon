@@ -76,6 +76,7 @@ that's where the cards live. The scout and the checker run without it.
 | **Scout**: fetch new openings, have Claude rate them 1-5, send the 4s and 5s to the phone, append them to `scout/found.md` | nightly timer (it asks LinkedIn slowly, so a run takes hours) | `scout.py`, `langfuse_log.py` |
 | **Ad check**: open every tracked ad, record open / closed / can't tell and the day it went up, in `ads-live.json` | morning timer | `adcheck.py` |
 | **Cards**: join every file into one card per company, with filters and the next-step buttons | on every page load, rebuilt when a file changes | `cards.py`, drawn by `hub/outreach.py` + `web/outreach.js` |
+| **Mail**: who wrote last per company (you: waiting on them; they: your turn) and the last few mails, read live from the mailbox [ai-corpus](https://github.com/yakubmurcek/ai-corpus) keeps in its SQLite (settings `corpus_db`); only Sent and inbox mail of real conversations counts (no drafts, junk or newsletters), and it wins over `applications.md` for sent / replied | rebuilt when a mail arrives; no mailbox on the box = no mail line | `mail.py` |
 | **Buttons**: a tap files the card's brief as a task; the task agent writes the draft into `drafts/` | on tap | `cards.py` `Brief`, `client/task-agent` |
 | **Where the data lives** | | `data.py` |
 

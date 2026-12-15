@@ -10,6 +10,8 @@ Read by hub/outreach.py on every change of the files below (WATCHED). The files,
   ads-live.json         is each ad still open, when it went up (jobsearch/adcheck.py)
   ai-levels.json        how much AI each ad asks for, with its quote (native / daily / mentioned / none)
   companies.json        websites of firms outside the firm lists ({sites: {name: url}})
+Beside the files, the mailbox (jobsearch/mail.py, read live from ai-corpus): who wrote last, which moves a card to
+sent or replied and fills its Mail section.
 Each card offers the next moves as buttons (moves); a tap files the move's brief as a task for the task agent.
 """
 
