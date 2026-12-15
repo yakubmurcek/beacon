@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import sqlite3
 from typing import Any, cast
 
@@ -36,9 +37,11 @@ DAYS_MAX = 31
 
 CAP_MIN = 15      # a longer gap after a reply: he was away
 FIRST_MIN = 2     # what a message after a break (or a session's first) counts: he wrote it
-# Messages Claude Code or a script types into a session he drove: resume notices after an error or a cut-off reply.
+# Messages Claude Code, the desktop app or a script types into a session he drove: resume notices after an error or a
+# cut-off reply, the brief a session hands the side session it starts, and the app's event notices.
 NOT_HIS = ('Your response above was cut off', 'Continue from where you left off',
-           'Something went wrong while you were working')
+           'Something went wrong while you were working', 'Background (from the session that started this one)')
+EVENT = re.compile(r'<[a-z-]+-event[ >]')  # <side-sessions-event>, <ci-monitor-event> …
 
 
 def rules() -> dict[str, Any]:
@@ -58,7 +61,8 @@ def spans(items: list[tuple[float, str, str]], cap: float, first: float, not_his
         if sender == 'assistant':
             reply = ts
             continue
-        if not week.is_typed(text) or week.clean(text).startswith(not_his):
+        said = week.clean(text)
+        if not week.is_typed(text) or said.startswith(not_his) or EVENT.match(said):
             continue
         gap = ts - reply if reply is not None else None
         out.append((ts - gap, ts) if gap is not None and gap <= cap else (ts - first, ts))
@@ -99,9 +103,11 @@ def per_day(slices: list[tuple[float, float, dict[str, float]]], dates: list[str
                 for p, share in shares.items():
                     day[p] = day.get(p, 0) + (end - a) / 60 * share
             a = end
-    return [{'date': d, 'minutes': round(sum(ps.values())),
-             'projects': {p: round(m) for p, m in sorted(ps.items(), key=lambda kv: -kv[1]) if round(m) > 0}}
-            for d, ps in days.items()]
+    out: list[dict[str, Any]] = []
+    for d, ps in days.items():  # whole minutes per project; the day is their sum, so the page always adds up
+        shown = {p: round(m) for p, m in sorted(ps.items(), key=lambda kv: -kv[1]) if round(m) > 0}
+        out.append({'date': d, 'minutes': sum(shown.values()), 'projects': shown})
+    return out
 
 
 # ------------------------------------------------------------ the corpus

@@ -9,11 +9,12 @@ import tempfile
 import unittest
 from zoneinfo import ZoneInfo
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_tasks import ROOT  # sets the example settings, never the box's own
+
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-import hours  # noqa: E402
-from store import Store  # noqa: E402
+import hours
+from store import Store
 
 TZ = ZoneInfo('Europe/Prague')
 MIN = 60
@@ -40,6 +41,11 @@ def corpus(path, rows):
     con.close()
 
 
+class OnDay(Store):
+    def today(self):
+        return '2026-12-14'
+
+
 class Spans(unittest.TestCase):
     RULE = (15 * MIN, 2 * MIN, hours.rules()['not_his'])
 
@@ -53,7 +59,9 @@ class Spans(unittest.TestCase):
 
     def test_scripts_and_harness_notices_are_not_him(self):
         items = [(0, 'assistant', 'x'), (MIN, 'user', 'Your response above was cut off mid-stream. Resume'),
-                 (2 * MIN, 'user', '<task-notification> agent done'), (3 * MIN, 'user', '<channel source="beacon">')]
+                 (2 * MIN, 'user', '<task-notification> agent done'), (3 * MIN, 'user', '<channel source="beacon">'),
+                 (4 * MIN, 'user', '<system-reminder>x</system-reminder>\n<side-sessions-event>None is working'),
+                 (5 * MIN, 'user', '<ci-monitor-event>"Auto-fix" is watching')]
         self.assertEqual(hours.spans(items, *self.RULE), [])
 
 
@@ -76,6 +84,12 @@ class Split(unittest.TestCase):
                              ['2026-12-01', '2026-12-02'], TZ)
         self.assertEqual([d['projects'] for d in days], [{'beacon': 10}, {'beacon': 10}])
 
+    def test_a_day_is_the_sum_of_its_projects(self):
+        thirds = {'a': 1 / 3, 'b': 1 / 3, 'c': 1 / 3}
+        day = hours.per_day([(0, 4.5 * MIN, thirds), (10 * MIN, 10.5 * MIN, {'d': 1.0})], ['1970-01-01'], TZ)[0]
+        self.assertEqual(day['minutes'], sum(day['projects'].values()))
+        self.assertEqual(day['projects'], {'a': 2, 'b': 2, 'c': 2})
+
 
 class View(unittest.TestCase):
     def test_his_hours_per_project_per_day_from_the_corpus(self):
@@ -94,8 +108,7 @@ class View(unittest.TestCase):
                 (C, 'user', at(day, 10), 'You clean the task list.', '/root/projects/beacon'),
                 (C, 'assistant', at(day, 10, 30), 'Cleaned.', '/root/projects/beacon'),
             ])
-            store = Store(os.path.join(tmp, 'usage.db'))
-            store.today = lambda: day  # type: ignore[method-assign]
+            store = OnDay(os.path.join(tmp, 'usage.db'))
             v = hours.Hours(store, corpus_db=os.path.join(tmp, 'corpus.db')).view(2)
         self.assertTrue(v['corpus']['ok'])
         self.assertEqual([d['date'] for d in v['days']], ['2026-12-13', day])
