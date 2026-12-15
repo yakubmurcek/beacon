@@ -1942,10 +1942,6 @@ def tap_after_web(q, sid, tapped):
             f"him in a line or two, and end your turn.{differs}")
 
 
-# Claude Code's tool result when he sends a message instead of tapping a dialog's button: not his answer.
-SKIPPED = re.compile(r'\s*\[User did not answer this question')
-
-
 def hook_ask_answered(ev):
     """PostToolUse on AskUserQuestion: each answer settles the card its buttons were mirrored to, or is logged
     as a new answered card when none was filed. A question he already answered on the page is not answered again:
@@ -1961,12 +1957,6 @@ def hook_ask_answered(ev):
     for i, (q, labels) in enumerate(chat_questions(ev)):
         text = q['question']
         if not answers.get(text):
-            continue
-        if SKIPPED.match(answers[text]):  # he typed a message instead of tapping: no answer (task 2537)
-            card = open_question_for_box(sid, text, labels) if sid else None
-            if card:
-                quick(f"/api/questions/{card['id']}/withdraw", {'note': 'he skipped the dialog and wrote instead'},
-                      timeout=5)
             continue
         note = _answer_note(notes, text)
         card = open_question_for_box(sid, text, labels) if sid else None

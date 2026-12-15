@@ -18,7 +18,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')
 
 A, B = 'aaaaaaaa-1111', 'bbbbbbbb-2222'
-SKIP = '[User did not answer this question — they sent a message instead. Treat that message as their response; do not re-ask.]'
 
 
 def load_cli():
@@ -149,26 +148,6 @@ class TaskNews(unittest.TestCase):
         self.assertEqual(self.cli.others_line(self.hub.task, B), '')
         self.hub.task['sessions'][1].update(session_id='hc:term1', state='working')  # an hc terminal is itself
         self.assertEqual(self.cli.others_line(self.hub.task, 'hc:term1'), '')
-
-    def test_a_skipped_dialog_is_withdrawn_never_logged_as_his_answer(self):
-        ev = {'session_id': B, 'tool_use_id': 't1', 'cwd': '/nonexistent', 'hook_event_name': 'PostToolUse',
-              'tool_input': {'questions': [{'question': 'Merge it?', 'options': [{'label': 'Yes'}]}]},
-              'tool_response': {'answers': {'Merge it?': SKIP}}}
-        posts = []
-        with mock.patch.object(self.cli, 'open_question_for_box', return_value={'id': 1259}), \
-                mock.patch.object(self.cli, 'quick', side_effect=lambda p, b=None, **k: posts.append((p, b))), \
-                mock.patch.object(self.cli, 'call', side_effect=AssertionError('logged as an answer')):
-            self.cli.hook_ask_answered(ev)
-        self.assertEqual([p for p, _ in posts], ['/api/questions/1259/withdraw'])
-
-
-class HubRefusesTheSkip(unittest.TestCase):
-    def test_the_placeholder_is_no_answer(self):
-        import sys
-        sys.path.insert(0, os.path.join(ROOT, 'hub'))
-        import questions
-        self.assertTrue(questions.SKIPPED.match(SKIP))
-        self.assertFalse(questions.SKIPPED.match('Merge it now'))
 
 
 if __name__ == '__main__':
