@@ -851,6 +851,11 @@ class Questions:
                                   ('withdrawn', text(note, 'note', TEXT_MAX), time.time(), qid, 'open'))
             if cur.rowcount and drop and q['task_id'] and self.tasks is not None:
                 self.drop_emptied(q['task_id'])
+        elif q['status'] == 'answered' and chat_placeholder(q['answer']):  # no words of his to keep (task 2537)
+            with self.store.connect() as con:
+                con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = ?, updated_at = ? '
+                            'WHERE id = ? AND status = ? AND answer = ?',
+                            ('withdrawn', text(note, 'note', TEXT_MAX), time.time(), qid, 'answered', q['answer']))
         return self.get(qid)
 
     def drop_emptied(self, task_id, status='dropped', why=''):

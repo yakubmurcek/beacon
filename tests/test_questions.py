@@ -953,6 +953,31 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual((fixed['status'], fixed['answer'], fixed['applied_at']), ('answered', 'only after Monday', 1))
         with self.assertRaises(ValueError):  # a real answer is never overwritten
             qs.answer(q['id'], {'answer': 'something else', 'via': 'chat'})
+        self.assertEqual(qs.withdraw(q['id'])['status'], 'answered')  # nor withdrawn
+
+    def test_a_placeholder_with_no_words_of_his_is_withdrawn_by_the_backfill(self):
+        script = os.path.join(ROOT, 'scripts', 'backfill_typed_answers.py')
+        spec = importlib.util.spec_from_file_location('backfill', script)
+        backfill = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(backfill)
+        log, _done = self.typed_dialog('Merge it now?')
+        qs = self.server.Handler.questions
+        card = qs.list('open')[0]
+        with qs.store.connect() as con:  # stored before the fix (the 2026-12-15 incident's card)
+            con.execute("UPDATE questions SET status = 'answered', answer = ?, answered_via = 'chat' WHERE id = ?",
+                        (self.PLACEHOLDER, card['id']))
+        with open(log, 'a') as f:  # the dialog's result, then the model went on: no message of his followed it
+            f.write(json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'tu-t'}]}})
+                    + '\n')
+        self.next_turn(log)
+        with mock.patch.object(backfill, 'load_cli', return_value=self.cli), \
+                mock.patch.object(self.cli, 'session_log', return_value=log), contextlib.redirect_stdout(io.StringIO()):
+            backfill.main([])
+            self.assertEqual(qs.get(card['id'])['status'], 'answered')  # a dry run changes nothing
+            backfill.main(['--apply'])
+        q = qs.get(card['id'])
+        self.assertEqual((q['status'], q['answer']), ('withdrawn', None))
+        self.assertEqual(qs.list('answered'), [])
 
     def test_chat_buttons_reuse_the_card_a_tasks_ask_filed(self):
         os.environ['CLAUDE_CODE_SESSION_ID'] = 'sess-3'
