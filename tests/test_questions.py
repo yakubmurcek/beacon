@@ -812,7 +812,8 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
             f.write(json.dumps(row) + '\n')
         self.next_turn(log)  # the model went on with no message of his
         self.stop(log)
-        self.assertEqual([q['answer'] for q in self.server.Handler.questions.list('answered')], [self.cli.TYPED_NONE])
+        self.assertEqual(self.server.Handler.questions.list('answered'), [])  # never "He decided" with no words of his
+        self.assertEqual([q['status'] for q in self.server.Handler.questions.list('withdrawn')], ['withdrawn'])
 
     def test_a_page_answer_given_while_the_typed_reply_waited_is_told_to_the_chat(self):
         log, done = self.typed_dialog('Ship the redesign?')
@@ -922,7 +923,21 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         with open(path, 'w') as f:
             json.dump(kept, f)
         self.cli.settle_typed('sess-t')
-        self.assertEqual([q['answer'] for q in self.server.Handler.questions.list('answered')], [self.cli.TYPED_UNREAD])
+        self.assertEqual(self.server.Handler.questions.list('answered'), [])
+        self.assertEqual(len(self.server.Handler.questions.list('withdrawn')), 1)
+
+    def test_a_dialog_its_own_killed_hook_claimed_is_settled_by_the_next_hook(self):
+        log, done = self.typed_dialog('Ship the redesign?')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        path = self.cli.typed_files('sess-t')[0]
+        busy = path + '.busy4242'  # a hook killed while settling it
+        os.replace(path, busy)
+        old = time.time() - self.cli.TYPED_STUCK_S - 1
+        os.utime(busy, (old, old))
+        self.typed(log, 'yes, ship it')
+        self.cli.settle_typed('sess-t')
+        self.assertEqual([q['answer'] for q in self.server.Handler.questions.list('answered')], ['yes, ship it'])
+        self.assertFalse(os.path.exists(busy))
 
     def test_the_hub_refuses_the_placeholder_and_corrects_an_old_one(self):
         qs = self.server.Handler.questions

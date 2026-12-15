@@ -1902,15 +1902,19 @@ def _dialog_shown_at(ev):
     return None
 
 
-def tap_after_web(q, sid, tapped):
+def tap_after_web(q, sid, tapped, answer_if_undone=True):
     """What the chat must know when he taps a dialog whose question he already answered on the page: the first
-    answer wins, so nothing is carried out twice. None when there is nothing to say."""
+    answer wins, so nothing is carried out twice. None when there is nothing to say. `answer_if_undone` False: no
+    tap of his here (a typed dialog with no message), so a web answer he undid is not answered again for him."""
     mine = q.get('taken_by') == chat_claimer(sid)
     if not q.get('applied_at'):  # nobody carried the web answer out yet: this chat takes it, so no copy starts
         try:
             mine = quick(f"/api/questions/{q['id']}/claim", {'by': chat_claimer(sid)}, timeout=2).get('won')
             if not mine:
                 q = quick(f"/api/questions/{q['id']}", timeout=2)
+                if q['status'] == 'open' and not answer_if_undone:  # he undid it, and gave no answer here
+                    return (f"?{q['id']} ({q['question'][:80]}): he took back his answer on "
+                            f"http://beacon/decisions; the question is open again there.")
                 if q['status'] == 'open':  # he undid the web answer this second: his tap here is the answer
                     quick(f"/api/questions/{q['id']}/answer", {'answer': tapped, 'via': 'chat'}, timeout=5)
                     return None
@@ -1944,6 +1948,7 @@ TYPED_GIVE_UP_S = 2 * 86400  # a kept dialog the hub would not take for this lon
 TYPED_UNREAD = '(he answered with a message in the chat; it was not in the session log)'
 TYPED_NONE = '(the dialog closed without his answer; no message from him followed it)'
 TYPED_SWEEP_S = 900  # another session's kept dialog, its transcript quiet this long (it ended): any hook settles it
+TYPED_STUCK_S = 60  # a dialog its own session's hook claimed and never finished (killed): settled again after this
 
 
 def typed_dir():
@@ -2058,9 +2063,11 @@ def settle_typed(sid):
     Returns what this chat must be told (an answer he gave on the page meanwhile). Never fails the hook, never
     waits on the hub."""
     news = []
-    for path in typed_files(sid) if sid else []:
-        news += _settle_typed_file(path)
     now = time.time()
+    stuck = glob.glob(os.path.join(glob.escape(typed_dir()), f'{glob.escape(sid)}.*.typed.busy*')) if sid else []
+    stuck = [p for p in stuck if now - _mtime(p) > TYPED_STUCK_S]  # its own hook killed while settling (10 s limit)
+    for path in (typed_files(sid) if sid else []) + stuck:
+        news += _settle_typed_file(path)
     left = glob.glob(os.path.join(glob.escape(typed_dir()), '*.typed.busy*'))  # a hook killed while settling
     for tmp in glob.glob(os.path.join(glob.escape(typed_dir()), '*.typed.tmp*')):  # killed while keeping one
         with contextlib.suppress(OSError):
@@ -2078,6 +2085,13 @@ def settle_typed(sid):
         if quiet > TYPED_SWEEP_S:
             _settle_typed_file(path, chat=False)  # its chat is gone: nobody to tell, nothing claimed for it
     return news
+
+
+def _mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return time.time()
 
 
 def _settle_typed_file(path, chat=True):
@@ -2160,7 +2174,11 @@ def settle_answers(ev, only=None, done=None, post=None, sending=None, chat=True)
         card = open_question_for_box(sid, text, labels) if sid else None
         if card:  # the card the buttons were mirrored to: the chat answer settles it
             sending.append(text)
-            quick(f"/api/questions/{card['id']}/answer", {'answer': answers[text], 'note': note, 'via': 'chat'}, timeout=5)
+            if _typed_sentinel(answers[text]):  # no words of his to store: the card leaves his deck, never "He decided"
+                quick(f"/api/questions/{card['id']}/withdraw", {'note': answers[text]}, timeout=5)
+            else:
+                quick(f"/api/questions/{card['id']}/answer", {'answer': answers[text], 'note': note, 'via': 'chat'},
+                      timeout=5)
             done.append(text)
             continue
         web = web_answered(sid, ev, i, text) if sid else None
@@ -2168,11 +2186,14 @@ def settle_answers(ev, only=None, done=None, post=None, sending=None, chat=True)
             if not chat:
                 pass  # its chat is gone: the dispatcher carries the page answer out
             elif _typed_sentinel(answers[text]):  # no words of his here: his page answer stands, claimed as a tap of it
-                news.append(tap_after_web(web, sid, web['answer']) or
+                news.append(tap_after_web(web, sid, web['answer'], answer_if_undone=False) or
                             f"?{web['id']} ({text[:80]}): he answered it on http://beacon/decisions: "
                             f"{web['answer']!r}. Go by that answer.")
             else:
                 news.append(tap_after_web(web, sid, answers[text]))
+            done.append(text)
+            continue
+        if _typed_sentinel(answers[text]):  # no card and no words of his: nothing to log as his answer
             done.append(text)
             continue
         sending.append(text)
