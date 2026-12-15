@@ -43,12 +43,27 @@ class Window(unittest.TestCase):
         with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'o/r'}):
             self.assertEqual(pr_gates.open_heads(lambda a: json.dumps(pages)), ['a', 'c'])
 
-    def test_the_workflow_runs_at_both_edges_in_summer_and_winter(self):
+    def test_the_workflow_re_posts_the_window_every_hour(self):
+        """Hourly, at an odd minute: GitHub delays or drops scheduled runs at the top of the hour, and one missed run
+        at an edge must not keep a PR waiting a day or let it merge at night."""
         with open(os.path.join(ROOT, '.github', 'workflows', 'pr-gates.yml'), encoding='utf-8') as f:
             text = f.read()
-        lo, hi = self.r['merge_window']['hours']
-        for h in (lo - 1, lo - 2, hi - 1, hi - 2):  # UTC hours of lo:00 and hi:00 Prague in winter and in summer
-            self.assertRegex(text, rf"cron: '\d+ [\d,]*\b{h}\b")
+        self.assertIn("cron: '17 * * * *'", text)
+
+    def test_one_failed_post_never_stops_the_rest(self):
+        import subprocess
+        posted = []
+
+        def gh(args):
+            if args[-1].startswith('repos/o/r/pulls?'):
+                return json.dumps([[{'head': {'sha': 'a'}}, {'head': {'sha': 'b'}}]])
+            if args[3].endswith('/a'):
+                raise subprocess.CalledProcessError(1, args, stderr='HTTP 502')
+            posted.append(args[3])
+            return ''
+        with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'o/r'}):
+            self.assertEqual(pr_gates.window_all(datetime(2026, 1, 14, 12, 0, tzinfo=UTC), self.r, gh), 1)
+        self.assertEqual(posted, ['repos/o/r/statuses/b'])
 
 
 class Owner(unittest.TestCase):
@@ -102,7 +117,7 @@ class Owner(unittest.TestCase):
         for line in ['keep = [x for x in xs]', 'updated = row["updated_at"]', '# delete the old line']:
             self.assertEqual(pr_gates.owner_reasons([self.f('hub/x.py', f'+{line}')], [], self.r), [], line)
 
-    def run_check(self, files, labels, pushed=False):
+    def run_check(self, files, labels, labelled_at='2026-12-15T10:00:00Z', committed_at='2026-12-15T09:00:00Z'):
         calls = []
 
         def gh(args):
@@ -112,11 +127,14 @@ class Owner(unittest.TestCase):
                 return json.dumps([[{'filename': f, 'patch': '+x'} for f in files]])
             if '/commits' in url:
                 return json.dumps([[{'commit': {'message': 'x'}}]])
+            if '/timeline' in url:
+                return json.dumps([[{'event': 'committed', 'sha': 'h1', 'committer': {'date': committed_at}},
+                                    {'event': 'labeled', 'label': {'name': 'owner-ok'}, 'created_at': labelled_at}]])
             if args[1] == '-X':
                 return ''
-            return json.dumps({'labels': [{'name': x} for x in labels]})
+            return json.dumps({'labels': [{'name': x} for x in labels], 'head': {'sha': 'h1'}})
         with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'o/r'}):
-            return pr_gates.owner_check(4, pushed, self.r, gh), calls
+            return pr_gates.owner_check(4, self.r, gh), calls
 
     def test_a_pr_on_an_owner_path_waits_for_his_label(self):
         (ok, why), _ = self.run_check(['.github/workflows/ci.yml'], [])
@@ -127,11 +145,13 @@ class Owner(unittest.TestCase):
         (ok, _why), _ = self.run_check(['web/team.js'], [])
         self.assertTrue(ok)
 
-    def test_a_push_takes_his_label_off_so_his_ok_covers_the_head_he_saw(self):
-        (ok, _why), calls = self.run_check(['.github/workflows/ci.yml'], ['owner-ok'], pushed=True)
+    def test_a_label_older_than_the_head_comes_off_whatever_event_started_the_run(self):
+        """A push and a hand-off seconds apart start runs in any order: event times decide, not the event."""
+        (ok, _why), calls = self.run_check(['.github/workflows/ci.yml'], ['owner-ok'],
+                                           labelled_at='2026-12-15T10:00:00Z', committed_at='2026-12-15T10:05:00Z')
         self.assertFalse(ok)
         self.assertIn(['api', '-X', 'DELETE', 'repos/o/r/issues/4/labels/owner-ok'], calls)
-        (ok, _why), calls = self.run_check(['web/team.js'], ['owner-ok'], pushed=True)
+        (ok, _why), calls = self.run_check(['web/team.js'], ['owner-ok'], committed_at='2026-12-15T11:00:00Z')
         self.assertTrue(ok)  # no owner path: a label left on it is never touched
         self.assertFalse([c for c in calls if '-X' in c])
 

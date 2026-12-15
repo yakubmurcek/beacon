@@ -93,11 +93,12 @@ these required checks, each pinned to GitHub Actions:
   or empty run fails. Dependabot's bumps skip it (the supply chain check covers them).
 - `merge-window` and `owner-ok` (`.github/workflows/pr-gates.yml`, `scripts/pr_gates.py`, rules in
   `.github/merge-rules.json`): `merge-window` is a commit status, green only 9:00 to 21:00 Prague time and re-posted on
-  every open PR at both edges by the workflow's schedule, so a PR finished at night merges in the morning (the owner
+  every open PR every hour by the workflow's schedule, so a PR finished at night merges in the morning (the owner
   kept the window, 2026-12-15; the Jobs tab shows it). `owner-ok` fails while a PR touches an owner path (auth and
   secrets, CI and the merge rules, the checks, the database shape), adds or removes a line the rules name outside
   tests (a schema change, a data delete, a key, a lint silencer), or carries a `Quality-exception:` /
-  `Fail-first-exception:` line, until the owner puts the `owner-ok` label on it; a new push takes the label off. Since
+  `Fail-first-exception:` line, until the owner puts the `owner-ok` label on it; a label older than the PR's head (by
+  the timeline's times, whichever event started the run) is taken off again. Since
   01-12 that would have held 9 of 141 changes. Every other check config merges on green checks alone because
   `scripts/check` fails a change to one without a `Quality-exception:` line.
 
@@ -106,9 +107,13 @@ change can't loosen the rules that gate it, and nothing from the PR is checked o
 nothing would bring a PR up to date by itself (GitHub's merge queue needs an organization), and main's own CI after
 each merge is the net. A session works on a branch, opens the PR, and `tasks ready` turns on GitHub's auto-merge
 (pinned to the head it checked) when the repo's ruleset requires `ai-review`; an unattended task-agent run's PR gets
-the same when it is labelled. The task closes when the PR merges (`task-agent sync-prs`). The `owner-ok` label is a
-convention, not a lock: the agents share the owner's login, so only their rules keep them from adding it (the
-standard fix is a separate account for the agents).
+the same when it is labelled. The task closes when the PR merges (`task-agent sync-prs`). Auto-merge stays on across
+later pushes (GitHub keeps it for a pusher with write access), so a new head merges too once `ai-review` and the rest
+pass on it: every head is reviewed, but the hand-off no longer names one. The repo setting "Allow auto-merge" must be
+on. These checks stop mistakes, not a hostile agent: the agents share the owner's admin login, so they could add the
+`owner-ok` label, add a workflow whose job takes a required check's name, or edit the ruleset; only their rules keep
+them from it. The standard fix is a separate account (or GitHub App) for the agents, with the gate results posted by
+an App of their own.
 
 ### AI UI review: the bugs no rule names yet (task 1998)
 
