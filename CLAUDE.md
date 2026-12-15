@@ -14,15 +14,17 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   Tests run on `config.example.json` only.
 - The nav lives only in `scripts/nav.py`: edit it there and run it; it rewrites every page's header (and the
   header copies in the sibling budget and Lighthouse checkouts, when present).
-- Several sessions edit this repo at once: work in a worktree (`git worktree add ../beacon-<topic>`), rebase on
-  `origin/main` right before pushing, never touch another session's uncommitted files, pick a free port for a local server.
-- Deploy: the server's checkout is the live app. `git pull --rebase` there; `web/` shows on reload, `hub/` changes
-  need a restart of the hub's service.
+- Several sessions edit this repo at once: work in a worktree on a branch (`git worktree add ../beacon-<topic> -b <topic>
+  origin/main`), never touch another session's uncommitted files, pick a free port for a local server.
+- Deploy: the server's checkout is the live app. After the merge, `git pull --rebase` there; `web/` shows on reload,
+  `hub/` changes need a restart of the hub's service.
 - Check: `scripts/check` is the one check (lint, types, ratchets, tests, layout); the pre-push hook runs `--fast`.
-  For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push. Screenshot web changes
+  For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push the branch. Screenshot web changes
   at 390 px and desktop and look at them before calling them done.
-- Merge: small changes go straight to `main`. A PR is handed over with `tasks ready` and never merged by its author;
-  one touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
+- Merge: every change is a PR; GitHub merges it. `main` takes no direct pushes: a ruleset requires CI, the
+  `ai-review` check (the one review: no extra reviewer subagent), the 9-21 `merge-window` and, for owner paths,
+  `owner-ok` (`.github/merge-rules.json`; docs/reference.md "Every change is a PR"). Open the PR, then `tasks ready`
+  turns on auto-merge; its author never merges it. Never add the `owner-ok` label: that is the owner's.
 - Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
   `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,

@@ -1,0 +1,77 @@
+{
+  "why": "How a PR into main merges (the owner's call 2026-12-15: standard GitHub flow, every change a PR). GitHub merges a PR by itself (auto-merge) once the ruleset's required checks are green: the CI jobs, ai-review, merge-window and owner-ok. scripts/pr_gates.py reads this file from main, never from the PR. Outside tests, an added line matching owner_added_lines (a schema change, a data delete, a key, a lint silencer) or a removed line matching owner_removed_lines (a key check taken out) also waits for the owner, as Beacon's merge gate held them before (2026-12-01).",
+  "merge_window": {
+    "hours": [
+      9,
+      21
+    ],
+    "timezone": "Europe/Prague"
+  },
+  "owner_label": "owner-ok",
+  "owner_paths": [
+    "^\\.github/",
+    "^\\.agent/",
+    "^\\.githooks/",
+    "^\\.claude/settings",
+    "^scripts/check",
+    "^scripts/ratchet",
+    "^scripts/scores\\.py$",
+    "^scripts/fail_first\\.py$",
+    "^scripts/supply-chain",
+    "^scripts/exceptions\\.py$",
+    "^scripts/pr_gates\\.py$",
+    "auth",
+    "secret",
+    "^hub/whois\\.py$",
+    "^hub/logins\\.py$",
+    "^hub/gate\\.py$",
+    "^client/tasks-jail$",
+    "\\.sql$",
+    "drizzle",
+    "^ts/packages/db/",
+    "^scripts/sqlite_ddl\\.py$",
+    "^tests/test_sqlite_ddl\\.py$"
+  ],
+  "owner_commit_lines": [
+    "^Quality-exception:",
+    "^Fail-first-exception:"
+  ],
+  "owner_added_lines": [
+    "ALTER\\s+TABLE",
+    "(CREATE|DROP)\\s+(TABLE|VIEW|TRIGGER|(UNIQUE\\s+)?INDEX)",
+    "DROP\\s+COLUMN",
+    "DELETE\\s+FROM",
+    "\\bUPDATE\\s+\\w+\\s+SET\\b",
+    "\\bTRUNCATE\\b",
+    "\\bos\\.(remove|unlink|rmdir)\\(",
+    "shutil\\.rmtree",
+    "\\.unlink\\(",
+    "^\\+\\s*(?-i:[A-Z_]*(KEEP|RETENTION|RETAIN|PRUNE|PURGE|_DAYS)[A-Z_]*)\\s*=",
+    "TASKS_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "AGENT_USAGE_TOKEN",
+    "PLAYTESTS_TOKEN",
+    "USAGE_TOKEN",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "secrets\\s+(get|set)",
+    "\\bvault\\(",
+    "Authorization",
+    "\\bBearer\\b",
+    "compare_digest",
+    "(?-i:\\b[A-Z0-9_]*(TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY|_KEY)[A-Z0-9_]*\\b)",
+    "(?-i:\\bMCP_KEY\\b)",
+    "@ts-(ignore|nocheck|expect-error)|eslint-disable|#\\s*noqa|type:\\s*ignore|pyright:\\s*(ignore|basic|standard)|biome-ignore"
+  ],
+  "owner_removed_lines": [
+    "compare_digest",
+    "Authorization",
+    "\\bBearer\\b",
+    "_TOKEN\\b",
+    "secrets\\s+(get|set)",
+    "\\bvault\\(",
+    "\\bwhois\\b",
+    "pyright:\\s*strict"
+  ]
+}

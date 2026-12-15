@@ -3606,7 +3606,8 @@ def cmd_ready(a):
     """Hand a finished PR to Beacon's merge gate (`task-agent sync-prs`): the label it looks for and a note naming the
     exact head this session checked. Sessions never merge their own PRs (his call 2026-12-12): the gate merges when
     every check is green on that head, nothing denied is touched and a fresh reviewer passes it; a later push needs
-    `tasks ready` again. Repos without an automerge.json on GitHub, or without CI, stay his."""
+    `tasks ready` again. A repo whose ruleset requires `ai-review` (Beacon) merges on GitHub instead: this turns on
+    GitHub's auto-merge. Repos with neither, or without CI, stay his."""
     m = READY_PR.match(a.url.strip())
     if not m:
         sys.exit('tasks ready: give the PR as https://github.com/<owner>/<repo>/pull/<n>')
@@ -3627,11 +3628,44 @@ def cmd_ready(a):
                          capture_output=True, text=True, timeout=60, check=False)
     if lab.returncode:
         sys.exit(f"tasks ready: can't label {pr['url']}: {(lab.stderr or lab.stdout).strip()[:200]}")
+    if github_merges(slug):
+        auto_merge(a, pr)
+        return
     call(f'/api/tasks/{a.id}/comments', {'text': f"🟢 Ready for the merge gate: {pr['url']} at {pr['headRefOid']}",
                                          'author': author()})
     when = 'checks it now' if wake_gate() else 'picks it up within 10 minutes'
     print(f"#{a.id}: {pr['url']} handed to the merge gate at {pr['headRefOid'][:12]}; the gate {when}. Leave #{a.id} "
           'doing: the merge closes it; a hold shows in `task-agent sync-prs --dry-run`.')
+
+
+REVIEW_CHECK = 'ai-review'  # the required check that marks a repo GitHub merges by itself (Beacon, 2026-12-15)
+
+
+def github_merges(slug):
+    """True when the repo's default branch rules require the `ai-review` check: GitHub's own auto-merge lands its PRs
+    once every required check is green (the standard flow), not Beacon's merge gate."""
+    r = subprocess.run(['gh', 'api', f'repos/{slug}/rules/branches/main'], capture_output=True, text=True, timeout=60,
+                       check=False)
+    try:
+        rules = json.loads(r.stdout) if r.returncode == 0 else []
+    except ValueError:
+        return False
+    return any(c.get('context') == REVIEW_CHECK for x in rules if x.get('type') == 'required_status_checks'
+               for c in (x.get('parameters') or {}).get('required_status_checks') or [])
+
+
+def auto_merge(a, pr):
+    """Turn on GitHub's auto-merge (squash, pinned to the head the session checked): GitHub merges once the ruleset's
+    checks are green. Run as the owner's login, so the merge starts main's own CI (a merge by the Actions token would
+    not)."""
+    r = subprocess.run(['gh', 'pr', 'merge', pr['url'], '--auto', '--squash', '--match-head-commit', pr['headRefOid']],
+                       capture_output=True, text=True, timeout=60, check=False)
+    if r.returncode:
+        sys.exit(f"tasks ready: can't turn on auto-merge for {pr['url']}: {(r.stderr or r.stdout).strip()[:200]}")
+    call(f'/api/tasks/{a.id}/comments', {'text': f"🟢 Auto-merge on: {pr['url']} at {pr['headRefOid']}",
+                                         'author': author()})
+    print(f"#{a.id}: {pr['url']} merges by itself once its required checks are green (CI, ai-review, merge-window, "
+          f"owner-ok); see them with `gh pr checks {pr['url']}`. Leave #{a.id} doing: the merge closes it.")
 
 
 def wake_gate():

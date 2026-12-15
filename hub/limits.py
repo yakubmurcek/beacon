@@ -30,6 +30,7 @@ from settings import TIMEZONE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
+MERGE_RULES = os.path.join(ROOT, '.github', 'merge-rules.json')  # GitHub's merge window (scripts/pr_gates.py)
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
@@ -169,6 +170,23 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 
 
+def github_merges(_hour: int, ctx: Ctx) -> list[Limit]:
+    """The merge window GitHub keeps for this repo's PRs: the `merge-window` check (scripts/pr_gates.py) is green only
+    inside the hours of .github/merge-rules.json, in that file's time zone, and auto-merge waits for it."""
+    if not os.path.exists(MERGE_RULES):  # a deployment whose repo has no such rules
+        return []
+    with open(MERGE_RULES, encoding='utf-8') as f:
+        rules: Any = json.load(f)
+    w: Any = need(rules.get('merge_window'), 'merge window')
+    lo, hi = need(w.get('hours'), 'merge hours')
+    hour = datetime.fromtimestamp(ctx['now'], ZoneInfo(str(need(w.get('timezone'), 'time zone')))).hour
+    state, now = now_words(lo <= hour < hi, 'Merging', 'Not merging now', hi, lo)
+    return [{'id': 'merge-window', 'icon': '🔀', 'title': 'PRs merge by themselves',
+             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · once CI and the AI review pass; '
+                     f"a change to an owner path also waits for your {rules.get('owner_label') or 'owner'} label",
+             'state': state, 'now': now, 'source': os.path.relpath(MERGE_RULES, ROOT)}]
+
+
 def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
     text = source_text(TASK_AGENT)
     c = constants(TASK_AGENT)
@@ -238,7 +256,8 @@ def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
 
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
-    ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
+    ('merge-window', 'Merge window', github_merges), ('merge-gate', 'Merge gate', merge_gate),
+    ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout))
 
