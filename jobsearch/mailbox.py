@@ -62,7 +62,7 @@ class Mailbox:
     """Every mail of the last DAYS, indexed by the other side's address and domain and by thread."""
 
     def __init__(self, db=None, today=None):
-        self.by_addr, self.by_domain, self.by_thread = {}, {}, {}
+        self.by_addr, self.by_domain, self.by_thread, self.db = {}, {}, {}, None
         db = db_path() if db is None else db
         if not db or not os.path.exists(db):
             return
@@ -71,7 +71,7 @@ class Mailbox:
             con = sqlite3.connect(f'file:{urllib.parse.quote(db)}?mode=ro', uri=True, timeout=5)
             try:
                 rows = con.execute(
-                    'SELECT sender, recipients, ts, substr(text, 1, 200),'
+                    'SELECT rowid, sender, recipients, ts, substr(text, 1, 200),'
                     " CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.folder') END, thread_id"
                     ' FROM items WHERE source = ? AND ts >= ?',
                     (SOURCE, since),
@@ -81,7 +81,8 @@ class Mailbox:
         except sqlite3.Error as e:  # the cards then show what the files say; the log says why the mail is missing
             log.warning('job search mail: %s unreadable: %s', db, e)
             return
-        for sender, recipients, ts, text, folder, thread in rows:
+        self.db = db
+        for rowid, sender, recipients, ts, text, folder, thread in rows:
             subject = str(text or '').split('\n', 1)[0].strip()
             mine = folder in OUT
             robot = ROBOT.match(str(sender or '').lower()) or AUTO.match(subject)
@@ -92,7 +93,7 @@ class Mailbox:
             except (TypeError, ValueError):
                 to = []
             others = [a for a in ((to if isinstance(to, list) else []) if mine else [sender]) if isinstance(a, str)]
-            m = {'when': str(ts or ''), 'mine': mine, 'subject': subject, 'thread': str(thread or '')}
+            m = {'id': rowid, 'when': str(ts or ''), 'mine': mine, 'subject': subject, 'thread': str(thread or '')}
             if m['thread']:
                 self.by_thread.setdefault(m['thread'], []).append(m)
             for a in {x.lower().strip() for x in others}:
@@ -101,6 +102,25 @@ class Mailbox:
                 d = domain_of(a)
                 if d:
                     self.by_domain.setdefault(d, []).append(m)
+
+    def bodies(self, ids):
+        """{rowid: the mail's text without its subject line, the quoted older mails and the signature}."""
+        ids = [i for i in ids if isinstance(i, int)]
+        if not ids or not self.db:
+            return {}
+        try:
+            con = sqlite3.connect(f'file:{urllib.parse.quote(self.db)}?mode=ro', uri=True, timeout=5)
+            try:
+                rows = con.execute(
+                    'SELECT rowid, substr(text, 1, 6000) FROM items WHERE rowid IN (SELECT value FROM json_each(?))',
+                    (json.dumps(ids),),
+                ).fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error as e:
+            log.warning('job search mail: %s unreadable: %s', self.db, e)
+            return {}
+        return {i: own_words(t) for i, t in rows}
 
     def on_domain(self, d):
         return [m for host, ms in self.by_domain.items() if host == d or host.endswith('.' + d) for m in ms]
@@ -124,6 +144,19 @@ class Mailbox:
                 seen.add(id(m))
                 out.append(m)
         return sorted(out, key=lambda m: m['when'])
+
+
+QUOTE = re.compile(r'^(On .{5,200} wrote:|Dne .{5,200} napsal.*:|-{2,} ?(Original|Forwarded|Původní).*|From: .*|Od: .*|>.*)$',
+                   re.M | re.I)
+
+
+def own_words(text, limit=900):
+    """A mail's own new words: no subject line, nothing from the first quote header on, whitespace folded."""
+    body = str(text or '').split('\n', 1)[1] if '\n' in str(text or '') else ''
+    m = QUOTE.search(body)
+    body = body[:m.start()] if m else body
+    body = re.sub(r'\s+', ' ', body).strip()
+    return body if len(body) <= limit else body[:limit].rsplit(' ', 1)[0] + ' …'
 
 
 def emails(text):

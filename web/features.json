@@ -129,7 +129,7 @@
 
   {"id": "outreach", "area": "business", "title": "Every lead and research report",
    "what": "Leads we researched or scraped, the job search, and every research report in one place.",
-   "parts": ["outreach.leads", "outreach.research"], "code": ["hub/outreach.py"], "jobs": []},
+   "parts": ["outreach.leads", "outreach.research"], "code": ["hub/outreach.py", "jobsearch/story.py"], "jobs": []},
   {"id": "money", "area": "business", "title": "Money and other apps inside Beacon",
    "what": "Budget, Lighthouse and the build log run on other boxes and open under Beacon's name.",
    "parts": [], "code": ["hub/apps.py", "hub/routes.py"], "jobs": []},

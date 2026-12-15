@@ -11,6 +11,10 @@ Let agents run your job hunt. You only read, decide and hit send.
   your mail into *Wait for their answer*, with the newest mails listed on top. It reads a read-only SQLite of your
   mail (`JOB_SEARCH_MAIL_DB`, default the hub's corpus; the shape is in `jobsearch/mailbox.py`), matched by the firm's
   addresses and, once you are in touch, by its web domain in threads you wrote in. Nothing is typed by hand.
+- 🧵 **The thread as a short story.** A cheap model (Haiku through `claude -p`, `jobsearch/story.py`) turns the mails
+  into a few steps ("They asked you to update your CV", "You sent the updated CV", ...) and, when they asked you
+  something, the next step says what to answer. Kept per thread, asked again only on a new mail, capped per day
+  (`MAIL_STORY_DAILY_CALLS`); until it answers, the card lists the subject lines.
 - ✋ **Agents never send anything.** The card shows the drafted mail with a send link and a Copy text button. You send it.
 
 <p align="center">

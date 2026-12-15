@@ -14,6 +14,7 @@ so only tailnet devices can reach it. Writes need the bearer token; reads don't.
 """
 import gzip
 import hmac
+import importlib
 import json
 import logging
 import mimetypes
@@ -56,7 +57,7 @@ from questions import Questions
 from rank import Rank
 from routes import ROUTES
 from rules import Rules
-from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
+from settings import CONFIG, HUB, OWNER_ID, OWNER_NAME, TIMEZONE
 from settings import browser as browser_settings
 from settings import path as settings_path
 from steamhits import SteamHits
@@ -1465,11 +1466,13 @@ def outreach_link(body):
 
 
 def start_background():
-    """The hub's own start-up jobs (HUB_LOOPS=0 skips them): the alarm watch, old cards' pictures, open PRs, the warm-up."""
+    """The hub's own start-up jobs (HUB_LOOPS=0 skips them): the alarm watch, old cards' pictures, open PRs, mail stories,
+    the warm-up."""
     Handler.machines.watch()  # alarms only where HUB_ALARMS=1 (the live hub)
     Handler.logins.watch()  # the Claude sign-ins' end dates; the notice only where HUB_ALARMS=1
     threading.Thread(target=Handler.questions.harvest_open, daemon=True).start()
     Handler.loose.kick()  # the open PRs from GitHub, so Team's loose ends are there on the first load
+    importlib.import_module('jobsearch.story').start(ask_haiku, OWNER_NAME)  # job-search cards: each mail thread as a story
 
     def warm():
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.

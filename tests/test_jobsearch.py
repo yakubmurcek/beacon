@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 from unittest import mock
@@ -26,6 +27,8 @@ import scout  # noqa: E402
 from outreach import Outreach  # noqa: E402
 
 from jobsearch import cards  # noqa: E402
+
+story = cards.story  # the mail story module, as the cards use it
 
 EXAMPLE = os.path.join(ROOT, 'examples', 'job-search')
 os.environ.pop('JOB_SEARCH_DATA')  # set only while this module's tests run: the env reaches other tests' hubs
@@ -401,12 +404,14 @@ def mail_db(folder, mails):
     path = os.path.join(folder, 'corpus.db')
     con = sqlite3.connect(path)
     con.execute('CREATE TABLE items (id, source, kind, thread_id, sender, recipients, ts, text, meta_json)')
-    for i, (sender, to, ts, subject, box, thread) in enumerate(mails):
+    for i, row in enumerate(mails):
+        sender, to, ts, subject, box, thread = row[:6]
+        body = row[6] if len(row) > 6 else 'body'
         meta = box if box.startswith('{') or box == 'broken' else json.dumps({'folder': box})
         con.execute(
             'INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (i, 'icloud-mail', 'email', thread, sender, to if isinstance(to, str) else json.dumps(to), ts,
-             subject + '\n\nbody', meta),
+             subject + '\n\n' + body, meta),
         )
     con.commit()
     con.close()
@@ -486,6 +491,90 @@ class MailCards(unittest.TestCase):
         db = mail_db(tmp.name, [])
         self.assertIn(db, cards.Cards(EXAMPLE, mail_db=db).watched())
         self.assertFalse([p for p in cards.Cards(EXAMPLE, mail_db='').watched() if 'corpus' in p])
+
+
+class MailStory(unittest.TestCase):
+    """A cheap model tells each mail thread as a few steps; until it answers, the card lists the subject lines."""
+
+    ME = 'sam@mail.example'
+    THREAD = (
+        ('dana@bluebird.example', [ME], days_ago(5), 'React role', 'INBOX', 't1', 'Hi Sam, could you update your CV?'),
+        (ME, ['dana@bluebird.example'], days_ago(4), 'Re: React role', 'Sent Messages', 't1',
+         'Here it is.\n\nOn Mon, Dana wrote:\n> Hi Sam, could you update your CV?'),
+        ('dana@bluebird.example', [ME], days_ago(3), 'Re: React role', 'INBOX', 't1', 'Thanks! Where would you work from?'),
+    )
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp, self.asked = tmp.name, []
+        self.answer = {'1': {'steps': [{'mail': 1, 'text': 'They asked you to update your CV'},
+                                       {'mail': 2, 'text': 'You sent the updated CV.'},
+                                       {'mail': 3, 'text': 'They asked where you would work from'},
+                                       {'mail': 9, 'text': 'A step from no mail'}],
+                             'answer': 'Tell them where you would work from'}}
+        self.teller = story.Story(os.path.join(tmp.name, 'stories.json'), self.model, 'Sam', background=False)
+        story.RUNNING[:] = [self.teller]
+        self.addCleanup(story.RUNNING.clear)
+
+    def model(self, prompt):
+        self.asked.append(prompt)
+        return self.answer
+
+    def card(self, mails):
+        db = mail_db(self.tmp, mails) if not os.path.exists(os.path.join(self.tmp, 'corpus.db')) else self.db
+        self.db = db
+        with mock.patch.dict(os.environ, {'JOB_SEARCH_MAIL_DB': db}):
+            view = Outreach(os.path.join(self.tmp, 'brain'), self.tmp).use_job_search(EXAMPLE).view()
+        return {x['name']: x for x in view['leads']}['Bluebird Studio']
+
+    def mail(self, card):
+        return next(x for x in card['detail'] if x['title'].startswith('Mail'))
+
+    def test_the_card_tells_the_story_once_the_model_answered(self):
+        first = self.card(self.THREAD)
+        self.assertEqual(self.mail(first)['title'], 'Mail')  # not told yet: the subject lines
+        self.assertEqual(first['next'], 'They replied: Re: React role')
+        self.assertEqual(self.teller.run_once(), 1)
+        prompt = self.asked[0]
+        self.assertIn('mail 1, ', prompt)
+        self.assertIn('THEM: React role | Hi Sam, could you update your CV?', prompt)
+        self.assertIn('YOU: Re: React role | Here it is.', prompt)
+        self.assertNotIn('> Hi Sam', prompt)  # the quoted older mail stays out
+        told = self.card(self.THREAD)
+        self.assertEqual(self.mail(told)['title'], 'Mail so far')
+        self.assertEqual([r['text'] for r in self.mail(told)['rows']],
+                         ['They asked you to update your CV', 'You sent the updated CV', 'They asked where you would work from'])
+        self.assertEqual(told['next'], 'Tell them where you would work from')
+        self.assertEqual(self.teller.run_once(), 0)  # kept: no second call for the same mails
+        self.assertIn(self.teller.path, Outreach(os.path.join(self.tmp, 'brain'), self.tmp).use_job_search(EXAMPLE).watched())
+
+    def test_a_kept_story_survives_a_restart(self):
+        self.card(self.THREAD)
+        self.teller.run_once()
+        again = story.Story(self.teller.path, lambda _p: self.fail('asked again'), background=False)
+        story.RUNNING[:] = [again]
+        self.assertEqual(self.mail(self.card(self.THREAD))['title'], 'Mail so far')
+
+    def test_nonsense_from_the_model_keeps_the_subject_lines(self):
+        for junk in (None, 'no json', {'1': 'text'}, {'1': {'steps': [{'mail': 'x', 'text': 'y'}]}}):
+            self.answer = junk
+            self.card(self.THREAD)
+            self.teller.run_once()
+            self.assertEqual(self.mail(self.card(self.THREAD))['title'], 'Mail')
+
+    def test_his_mail_last_waits_whatever_the_model_says(self):
+        self.answer['1']['answer'] = 'Answer them'
+        mails = self.THREAD[:2]
+        self.card(mails)
+        self.teller.run_once()
+        self.assertEqual(self.card(mails)['next'], 'Wait for their answer')
+
+    def test_the_cap_stops_the_calls(self):
+        self.teller.calls = [time.time()] * story.DAILY_CALLS
+        self.card(self.THREAD)
+        self.assertEqual(self.teller.run_once(), 0)
+        self.assertEqual(self.asked, [])
 
 
 if __name__ == '__main__':

@@ -34,6 +34,7 @@ TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
+STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
 
 Limit = dict[str, str]
 Ctx = dict[str, Any]
@@ -46,7 +47,7 @@ COVERS: dict[str, set[str]] = {
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
     'notify.py': {'awake', 'WAKE', 'DAY_CAP'},
-    'labs.py': {'DAY_CAP'},
+    'labs.py': {'DAY_CAP'}, 'story.py': {'DAILY_CALLS'},
     'scout.py': {'MAX_BATCHES', 'BATCH', 'BUDGET', 'LINKEDIN_ADS', 'LINKEDIN_GAP'},
 }
 
@@ -213,10 +214,11 @@ def model_calls(_hour: int, _ctx: Ctx) -> list[Limit]:
              f'team view {hub_cap(os.path.join(hub, "studio.py"), "DAILY_CALLS")}',
              f'session names {hub_cap(os.path.join(hub, "titles.py"), "DAILY_CALLS")}',
              f'decision cards from replies {hub_cap(os.path.join(hub, "endings.py"), "REWORD_DAILY")}',
-             f'lessons from 👎 {hub_cap(os.path.join(hub, "cardrules.py"), "DAILY")}']
+             f'lessons from 👎 {hub_cap(os.path.join(hub, "cardrules.py"), "DAILY")}',
+             f'job-search mail stories {hub_cap(STORY, "DAILY_CALLS")}']
     return [{'id': 'model-calls', 'icon': '🤖', 'title': 'Model calls a day',
             'rule': ' · '.join(parts) + ' · past a cap the plain version stays', 'state': 'info', 'now': '',
-            'source': 'hub/narrate.py, studio.py, titles.py, endings.py, cardrules.py'}]
+            'source': 'hub/narrate.py, studio.py, titles.py, endings.py, cardrules.py, jobsearch/story.py'}]
 
 
 def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:

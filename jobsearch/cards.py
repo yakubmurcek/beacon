@@ -20,7 +20,7 @@ import os
 import re
 import urllib.parse
 
-from . import data, mailbox
+from . import data, mailbox, story
 
 GROUP = 'job-search'
 LABEL = 'Job search'
@@ -99,7 +99,9 @@ class Cards:
         """Absolute paths whose change rebuilds the cards."""
         lists = [x['path'] for x in self.cfg.get('firm_lists') or []]
         scans = [n for n in _listdir(self.folder) if re.match(r'roles-.*\.md$', n)]
-        return [self.p(x) for x in FILES + lists + scans] + mailbox.watched(self.mail_db)
+        teller = story.shared()
+        told = teller.watched() if teller else []
+        return [self.p(x) for x in FILES + lists + scans] + mailbox.watched(self.mail_db) + told
 
     def ref(self, rel):
         """A file of the data folder as the page's viewer names it ('<folder>/<path>' under the projects folder)."""
@@ -196,7 +198,9 @@ class Cards:
             # the domain counts only once he is in touch: a big org's domain (a university, a city hall) also sends
             # him mail that has nothing to do with the search
             talking = c['status'] not in ('not contacted', 'dropped', 'drafted')
-            mail_card(c, box.find(c['emails'], [mailbox.domain_of(web)] if web else [], talking))
+            mails = box.find(c['emails'], [mailbox.domain_of(web)] if web else [], talking)
+            teller = story.shared()
+            mail_card(c, mails, teller.get(c['name'], mails, box) if teller and mails else None)
             out.append(self.lead(o, c, web, ai, live))
         return out
 
@@ -521,9 +525,10 @@ def firm_card(c, f, lst):
         c['sections'].append({'title': 'Sources', 'rows': [{'text': u, 'url': u} for u in f['sources'] if u.startswith('http')]})
 
 
-def mail_card(c, mails):
+def mail_card(c, mails, told=None):
     """The firm's real mail wins over what the files say: their mail last -> they replied, answer them; his mail
-    last -> sent, wait. A rejection or an offer in the files stays (a mail cannot tell those apart), so does a meeting."""
+    last -> sent, wait. A rejection or an offer in the files stays (a mail cannot tell those apart), so does a meeting.
+    `told` (jobsearch/story.py) is the thread as a short story; without it the card lists the subject lines."""
     if not mails:
         return
     last = mails[-1]
@@ -532,19 +537,25 @@ def mail_card(c, mails):
         if last['mine']:
             if c['status'] in ('not contacted', 'drafted', 'replied', 'sent', 'contacted'):
                 c['status'], c['next'] = 'sent', 'Wait for their answer'
-            elif not c['next'] or c['next'].startswith(('Answer them', 'They replied')):  # a meeting's own step stays
+            elif not c['next'] or c['next'].startswith(('Answer them', 'They replied', 'Answer:')):  # a meeting's own step stays
                 c['next'] = 'Wait for their answer'
         else:
             c['status'] = 'replied' if c['status'] != 'meeting' else c['status']
-            c['next'] = 'They replied: ' + (last['subject'] or 'their mail')  # read it; not every reply needs an answer
+            # read it; not every reply needs an answer, the story says when one does
+            ask = (told or {}).get('answer')
+            c['next'] = ask if ask else 'They replied: ' + (last['subject'] or 'their mail')
     c['touched'] = max(c['touched'] or '', day)
     for row in (x for sec in c['app'] or [] for x in sec.get('rows') or [] if x.get('label') == 'Status'):
         row['text'] = STATUS_WORD.get(c['status'], row['text'])  # the application box says what the card says
-    rows = [
-        {'label': _short(m['when'][:10]), 'text': ('You: ' if m['mine'] else 'They: ') + (m['subject'] or '(no subject)')}
-        for m in reversed(mails[-6:])
-    ]
-    c['mail'] = {'title': 'Mail', 'rows': rows}
+    shown = mails[-story.MAILS:]
+    if told:
+        rows = [{'label': _short(shown[i]['when'][:10]), 'text': text} for i, text in told['steps'] if i < len(shown)]
+    else:
+        rows = [
+            {'label': _short(m['when'][:10]), 'text': ('You: ' if m['mine'] else 'They: ') + (m['subject'] or '(no subject)')}
+            for m in reversed(mails[-6:])
+        ]
+    c['mail'] = {'title': 'Mail so far' if told else 'Mail', 'rows': rows}
     c['found'].append({'label': _short(day), 'text': 'Your mail: ' + ('you wrote last' if last['mine'] else 'they wrote last')})
 
 
