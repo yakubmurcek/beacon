@@ -3650,7 +3650,7 @@ def github_merges(slug):
         rules = json.loads(r.stdout) if r.returncode == 0 else []
     except ValueError:
         return False
-    return any(REVIEW_CHECK == c.get('context') for x in rules if x.get('type') == 'required_status_checks'
+    return any(c.get('context') == REVIEW_CHECK for x in rules if x.get('type') == 'required_status_checks'
                for c in (x.get('parameters') or {}).get('required_status_checks') or [])
 
 

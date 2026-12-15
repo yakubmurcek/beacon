@@ -1,14 +1,16 @@
 """The PR gates GitHub runs from main (scripts/pr_gates.py): the merge window and the owner's OK. No GitHub calls."""
+import importlib.machinery
+import importlib.util
 import json
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest import mock
 
-from test_tasks import ROOT
-import pr_gates
-
-UTC = timezone.utc
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_loader = importlib.machinery.SourceFileLoader('pr_gates', os.path.join(ROOT, 'scripts', 'pr_gates.py'))
+pr_gates = importlib.util.module_from_spec(importlib.util.spec_from_loader('pr_gates', _loader))
+_loader.exec_module(pr_gates)
 
 
 class Window(unittest.TestCase):
