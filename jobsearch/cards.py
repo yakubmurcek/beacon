@@ -191,14 +191,28 @@ class Cards:
             self.app_card(card(re.sub(r'\s*\(.*$', '', a['company']).split(', ')[0]), a)
         sites = {_key(k): v for k, v in (self.json('companies.json', 'sites') or {}).items()}
         ai, live = self.json('ai-levels.json', 'levels'), self.json('ads-live.json', 'ads')
-        mails = mailbox.read()  # the mailbox, read live (ai-corpus); [] where there is none
-        for k, c in firms.items():
-            web = sites.get(k) or c['web']
-            # a firm's web domain counts only once he has applied: a big one (a city hall, a university) also
-            # writes to him about other things; before that only the addresses the files name, or its own name
-            firm = mailbox.firm_of(c['emails'], [web] if c['applied'] else [], k)
-            c['mail'] = mailbox.state(mails, firm, c['applied']) if mails else None
-            mail_card(c)
+        box = mailbox.Mailbox(mailbox.read())  # the mailbox, read live (ai-corpus); empty where there is none
+        if box:
+            # a firm's web and address domains count only once he has applied: a big one (a city hall, a university)
+            # also writes to him about other things; before that only the addresses the files name, or its own name
+            for c in firms.values():  # a mail he sent to an address the files name is an application too
+                c['applied'] = c['applied'] or bool(c['emails'] & box.wrote)
+            firms_mail = {
+                k: mailbox.firm_of(
+                    c['emails'],
+                    [sites.get(k) or c['web'], *('@' + e for e in c['emails'])] if c['applied'] else [],
+                    k,
+                )
+                for k, c in firms.items()
+            }
+            claims = {}
+            for f in firms_mail.values():
+                for d in box.domains(f):
+                    claims[d] = claims.get(d, 0) + 1
+            shared = {d for d, n in claims.items() if n > 1}  # two firms on one domain: neither gets its mail by domain
+            for k, c in firms.items():
+                c['mail'] = box.state(firms_mail[k], c['applied'], shared)
+                mail_card(c)
         return [self.lead(o, c, sites.get(k) or c['web'], ai, live) for k, c in firms.items()]
 
     def app_card(self, c, a):

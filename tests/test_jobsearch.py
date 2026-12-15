@@ -388,10 +388,6 @@ class Cards(unittest.TestCase):
         self.assertEqual(cards.app_status('sent 2026-11-24; replied 2026-11-25'), 'replied')
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class MailState(unittest.TestCase):
     """Who wrote last, read live from a mailbox in the ai-corpus shape (jobsearch/mail.py): drafts, junk and
     newsletters never count, a reply shows without a file edit, and the times are the owner's local ones."""
@@ -415,8 +411,10 @@ class MailState(unittest.TestCase):
         self.add(me, ['jobs@northwind-labs.example'], '2026-12-10T11:49:51Z',
                  ('Archive', 'Re: Senior React Native Engineer'), ('t1', 'm1'))
         # Bluebird (applied, sent): a recruiter writes from the firm's own domain, never written to before
-        self.add('hr@bluebird.example', [me], '2026-12-09T08:00:00Z',
+        self.add('jana@bluebird.example', [me], '2026-12-09T08:00:00Z',
                  ('INBOX', 'Your application'), ('t2', 'm2'))
+        self.add('careers@bluebird.example', [me], '2026-12-09T09:00:00Z',  # a form's autoreply: not an answer
+                 ('INBOX', 'We got your application'), ('t6', 'm7'))
         # Pinecrest (never applied): its newsletter and a junk mail are not a reply
         self.add('news@pinecrest.example', [me], '2026-12-11T08:00:00Z',
                  ('INBOX', 'Our December update'), ('t3', 'm3'))
@@ -424,9 +422,9 @@ class MailState(unittest.TestCase):
                  ('Junk', 'Hello'), ('t4', 'm4'))
         self.add('ceo@pinecrest.example', [me], '2026-12-11T09:00:00Z',
                  ('INBOX', 'Webinar invite'), ('t5', 'm5'))
-        env = mock.patch.dict(os.environ, {'CORPUS_DB': self.db})
-        env.start()
-        self.addCleanup(env.stop)
+        for patch in (mock.patch.dict(os.environ, {'CORPUS_DB': self.db}), mock.patch.object(cards.mailbox, 'STAMP_TTL', 0)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def add(self, sender, to, ts, place, ids):
         (folder, subject), (thread, mid) = place, ids
@@ -467,7 +465,7 @@ class MailState(unittest.TestCase):
         _, c = self.view()
         blue = c['Bluebird Studio']
         got = (blue['status'], blue['mail']['who'], blue['mail']['address'])
-        self.assertEqual(got, ('replied', 'them', 'hr@bluebird.example'))
+        self.assertEqual(got, ('replied', 'them', 'jana@bluebird.example'))
 
     def test_newsletters_junk_and_firms_he_never_wrote_to_stay_quiet(self):
         _, c = self.view()
@@ -481,9 +479,26 @@ class MailState(unittest.TestCase):
         self.assertEqual(c['Northwind Labs']['status'], 'drafted')
         self.assertIsNone(c['Northwind Labs'].get('mail'))
 
-    def test_free_mail_domains_match_only_a_full_address(self):
+    def test_free_mail_and_hiring_platforms_match_only_a_full_address(self):
         mailbox = cards.mailbox  # jobsearch/mail.py
-        firm = mailbox.firm_of({'boss@gmail.com'}, ['https://www.seznam.cz'], 'seznam')
-        self.assertTrue(mailbox.matches('boss@gmail.com', firm))
-        self.assertFalse(mailbox.matches('friend@gmail.com', firm))
-        self.assertFalse(mailbox.matches('friend@seznam.cz', firm))
+        mails = [{'id': f'x{i}', 'ts': '2026-12-01T10:00:00Z', 'mine': True, 'other': [a], 'subject': 's', 'thread': f't{i}'}
+                 for i, a in enumerate(['boss@gmail.com', 'friend@gmail.com', 'friend@seznam.cz', 'x@teamio.eu'])]
+        box = mailbox.Mailbox(mails)
+        firm = mailbox.firm_of({'boss@gmail.com'}, ['https://www.seznam.cz', '@x@teamio.eu'], 'seznam')
+        self.assertEqual(box.state(firm, applied=True)['count'], 1)
+        self.assertEqual(box.state(firm, applied=True)['address'], 'boss@gmail.com')
+        self.assertTrue(mailbox.named('coolpeople.cz', 'coolpeopletechnology'))
+        self.assertFalse(mailbox.named('smart.cz', 'smarturbido'))
+
+    def test_a_domain_two_firms_claim_goes_to_neither(self):
+        mailbox = cards.mailbox
+        box = mailbox.Mailbox([{'id': 'x', 'ts': '2026-12-01T10:00:00Z', 'mine': True, 'other': ['a@group.example'],
+                                'subject': 's', 'thread': 't'}])
+        firm = mailbox.firm_of(set(), ['https://group.example'], 'one')
+        self.assertIsNotNone(box.state(firm, True))
+        self.assertIsNone(box.state(firm, True, shared={'group.example'}))
+
+
+
+if __name__ == '__main__':
+    unittest.main()

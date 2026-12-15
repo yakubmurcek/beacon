@@ -147,8 +147,10 @@ function mailLine(r) {
   const m = r.mail;
   if (!m) return null;
   const mine = m.who === 'me';
-  return h('div', { class: mine ? 'mailst' : 'mailst theirs', title: m.subject || '' },
-    ic('mail'), h('b', null, `${mine ? 'You wrote' : 'They wrote'} ${mailWhen(m.at)}`), h('span', null, mine ? 'waiting on them' : 'your turn'),
+  const over = ['rejected', 'dropped', 'client'].includes(r.status);  // a closed lead has no turn to take
+  return h('div', { class: mine || over ? 'mailst' : 'mailst theirs', title: m.subject || '' },
+    ic('mail'), h('b', null, `${mine ? 'You wrote' : 'They wrote'} ${mailWhen(m.at)}`),
+    over ? null : h('span', null, mine ? 'waiting on them' : 'your turn'),
     m.subject ? h('small', null, m.subject) : null);
 }
 const pname = (id) => (data.projects.find((p) => p.id === id) || {}).name || id;
