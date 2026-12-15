@@ -3171,7 +3171,7 @@ def bare_sid(sid):
 def live_others(t, sid):
     """The other sessions linked to task `t` that are live now (working or waiting for him)."""
     sid = bare_sid(sid)
-    me = f'Claude Code:{sid}' if sid else None
+    me = sid if sid and ':' in sid else f'Claude Code:{sid}' if sid else None  # an hc terminal: 'hc:<name>'
     return [s for s in t.get('sessions') or [] if s.get('state') in LIVE_STATES and s.get('session_id') != me]
 
 
@@ -3193,30 +3193,38 @@ def _mark_seen(sid, seen):
         json.dump(seen, f)
 
 
-def task_news(sid, extra=None, mark=True, get=None):
+def task_news(sid, extra=None, mark=True, get=None, budget=4.0):
     """What others did on the tasks this session holds that it has not been shown yet: their notes since it last
     looked (since it took the task, the first time) and the questions other sessions have open with him on them.
     '' when there is nothing new. `extra`: a task id this session is about to ask on. Shown once: `mark` records it.
-    `get`: how to read the hub (hooks: one quick try; a command: call())."""
+    `get`: how to read the hub (hooks: one quick try; a command: call()). `budget`: seconds; the hooks around it
+    are killed at 10 s, so tasks not reached in time are left for the next look (and stay unmarked)."""
     get = get or quick
     sid = bare_sid(sid)
     if not sid or ':' in sid:  # a session outside Claude Code (an hc terminal) links no tasks this way
         return ''
+    deadline = time.monotonic() + budget
     q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'doing', 'limit': 50})
-    ids = [t['id'] for t in get(f'/api/tasks?{q}').get('tasks') or []]
-    if extra and int(extra) not in ids:
-        ids.append(int(extra))
-    me, seen, out = sid[:8], _seen(sid), []
-    for tid in ids[:10]:
+    ids = [t['id'] for t in get(f'/api/tasks?{q}').get('tasks') or []][:10]
+    if extra:  # the task it is asking on is looked at first
+        ids = [int(extra)] + [i for i in ids if i != int(extra)]
+    me, seen, out, done, own = sid[:8], _seen(sid), [], [], None
+    for tid in ids:
+        if time.monotonic() > deadline:
+            break
         t = get(f'/api/tasks/{tid}')
+        key = str(tid)
+        done.append(key)
         if t.get('status') in ('done', 'dropped') and tid != extra:
             continue
         mine = next((s for s in t.get('sessions') or [] if s.get('session_id') == f'Claude Code:{sid}'), {})
-        key = str(tid)
         # a task it never took (asking on it with --task): only the questions others have open with him count
         since = seen.get(key, {}).get('at', mine.get('linked_at') or time.time())
         told = set(seen.get(key, {}).get('q', []))
         notes = [c for c in t.get('comments') or [] if (c.get('at') or 0) > since and me not in (c.get('author') or '')]
+        if any(c.get('author') == ANSWER_NOTE_AUTHOR for c in notes):  # his answers to this session's own cards
+            own = own if own is not None else _own_questions(sid, get)  # are no news to it
+            notes = [c for c in notes if not (c.get('author') == ANSWER_NOTE_AUTHOR and _names_question(c['text'], own))]
         asks = [x for x in get(f'/api/questions?status=open&task={tid}&limit=50').get('questions') or []
                 if me not in (x.get('session_id') or '') and x['id'] not in told]
         if notes or asks:
@@ -3231,10 +3239,24 @@ def task_news(sid, extra=None, mark=True, get=None):
         if mark:
             stamp = max([since] + [c.get('at') or 0 for c in t.get('comments') or []])
             seen[key] = {'at': stamp, 'q': sorted(told | {x['id'] for x in asks})}
-    if mark and ids:
+    if mark and done:
         _mark_seen(sid, seen)
     return '\n\n'.join(out)
 
+
+ANSWER_NOTE_AUTHOR = 'decisions'  # hub/questions.py ANSWER_AUTHOR: "✅ He decided ?N …", "📨 His answer …"
+QUESTION_REF = re.compile(r'\?(\d+)')
+
+
+def _own_questions(sid, get):
+    q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'all', 'limit': 500})
+    return {x['id'] for x in get(f'/api/questions?{q}').get('questions') or []}
+
+
+def _names_question(text, ids):
+    """The note is about one of `ids` (an answer note names its card as ?N); one naming none counts as news."""
+    refs = {int(n) for n in QUESTION_REF.findall(text or '')}
+    return bool(refs) and refs <= ids
 
 def _task_hint(ev, prompt):
     """The nudge to take a task, with the open tasks whose words the prompt shares."""
@@ -3584,7 +3606,10 @@ def cmd_doing(a):
         t = call(f'/api/tasks/{a.id}', {'step': 1})
     print(line(t))
     print(plan_lines(t))
-    others = others_line(call(f'/api/tasks/{a.id}', auth=False), sid)
+    try:  # the task is taken already: a hub blip here must not make it look failed
+        others = others_line(call(f'/api/tasks/{a.id}', auth=False), sid)
+    except (SystemExit, Exception):
+        others = ''
     if others:
         print(others)
 
@@ -3896,8 +3921,9 @@ def explain_asked(q, a):
 def cmd_ask(a):
     opts = [option(o) for o in a.option]
     refuse_unfit_ask(a, opts)
-    try:
-        news = task_news(session_id(), getattr(a, 'task', None), get=lambda p: call(p, auth=False))
+    try:  # a Beacon agent hears the news on its prompts; its dialog hook reads a refusal here as a failed filing
+        news = '' if os.environ.get('BEACON_AGENT') == '1' else task_news(
+            session_id(), getattr(a, 'task', None), get=lambda p: call(p, auth=False))
     except (SystemExit, Exception):  # the hub away: the ask below says so itself
         news = ''
     if news:  # task 2537: read what changed first; asking again files it

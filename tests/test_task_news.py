@@ -42,6 +42,7 @@ class Hub:
                          {'session_id': f'Claude Code:{B}', 'linked_at': 50, 'state': 'working', 'machine': 'atlas'}]}
         self.open = [{'id': 1251, 'question': 'Which Czech line should the card use?', 'asked_by': 'Claude Code aaaaaaaa',
                       'session_id': f'Claude Code:{A}', 'task_id': 7}]
+        self.asked = [*self.open, {'id': 1259, 'question': 'Merge it?', 'session_id': f'Claude Code:{B}', 'task_id': 7}]
         self.posts = []
 
     def __call__(self, path, body=None, **k):
@@ -52,6 +53,8 @@ class Hub:
             return {'tasks': [self.task]}
         if path == '/api/tasks/7':
             return self.task
+        if path.startswith('/api/questions?') and 'session=' in path:  # a session's own cards, any status
+            return {'questions': [x for x in self.asked if x['session_id'] in path.replace('%3A', ':').replace('+', ' ')]}
         if path.startswith('/api/questions?'):
             return {'questions': self.open}
         raise AssertionError(path)
@@ -83,6 +86,28 @@ class TaskNews(unittest.TestCase):
         self.assertIn('too niche', later)
         self.assertIn('Card PR closed', later)
         self.assertEqual(self.news(), '')
+
+    def test_his_answer_to_its_own_card_is_no_news_to_it(self):
+        self.news()
+        self.hub.task['comments'].append({'id': 4, 'at': 300, 'author': 'decisions', 'text': '✅ He decided ?1259: Yes'})
+        self.assertEqual(self.news(), '')
+        self.hub.task['comments'].append({'id': 5, 'at': 301, 'author': 'decisions', 'text': '✅ He decided ?1251: no'})
+        self.assertIn('?1251: no', self.news())  # his answer to the other session's card is
+
+    def test_a_beacon_agent_asks_on_its_dialog_hook_does_not_read_a_refusal(self):
+        a = self.cli.build_parser().parse_args(['ask', 'Merge it?', '-o', 'Yes', '-o', 'No', '--task', '7'])
+        with mock.patch.dict(os.environ, {'BEACON_AGENT': '1'}), \
+                mock.patch.object(self.cli, 'session_id', return_value=f'Claude Code:{B}'), \
+                mock.patch.object(self.cli, 'refuse_unfit_ask'), mock.patch.object(self.cli, 'task_news') as news, \
+                mock.patch.object(self.cli, 'call', side_effect=SystemExit('hub down')), self.assertRaises(SystemExit) as stop:
+            self.cli.cmd_ask(a)
+        news.assert_not_called()
+        self.assertEqual(str(stop.exception), 'hub down')  # it went on to file the card
+
+    def test_a_slow_hub_stops_the_look_in_time_and_leaves_the_rest_unmarked(self):
+        with mock.patch.object(self.cli, 'quick', side_effect=self.hub):
+            self.assertEqual(self.cli.task_news(B, budget=-1), '')
+        self.assertIn('?1251', self.news())  # not marked seen: shown on the next look
 
     def test_a_dialog_waits_until_the_news_was_read(self):
         ev = {'session_id': B, 'cwd': ROOT, 'tool_use_id': 't1', 'hook_event_name': 'PreToolUse',
@@ -122,6 +147,8 @@ class TaskNews(unittest.TestCase):
         self.assertIn('card line', said)
         self.hub.task['sessions'][0]['state'] = None  # that one ended: nothing to say
         self.assertEqual(self.cli.others_line(self.hub.task, B), '')
+        self.hub.task['sessions'][1].update(session_id='hc:term1', state='working')  # an hc terminal is itself
+        self.assertEqual(self.cli.others_line(self.hub.task, 'hc:term1'), '')
 
     def test_a_skipped_dialog_is_withdrawn_never_logged_as_his_answer(self):
         ev = {'session_id': B, 'tool_use_id': 't1', 'cwd': '/nonexistent', 'hook_event_name': 'PostToolUse',
