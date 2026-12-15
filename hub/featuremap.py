@@ -277,9 +277,11 @@ def labs_sources(text: str) -> set[str]:
 def reads(text: str, api: str) -> bool:
     """Does this code read the route (and, for `route#field`, that field of its answer)?"""
     route, _, field = api.partition('#')
-    if not re.search(re.escape(route) + ('' if route.endswith('/') else r'(?![\w-])'), text):  # a prefix route reads on
+    # a prefix route reads on into its path; `/api/tasks` is read by `/api/tasks/${id}` but not by `/api/tasks/auth`
+    if not re.search(re.escape(route) + ('' if route.endswith('/') else r'(?![\w-]|/[\w-])'), text):
         return False
-    return not field or bool(re.search(rf"""\.{field}\b|\[['"]{field}['"]\]|get\(['"]{field}['"]""", text))
+    # the field on its answer; `Date.now()` is the clock, not the narrator's `now`
+    return not field or bool(re.search(rf"""(?<!Date)(?<!performance)\.{field}\b(?!\()|\[['"]{field}['"]\]|get\(['"]{field}['"]""", text))
 
 
 def feeds_view(doc: Obj, pages: list[Obj], agents: list[Obj], sources: set[str]) -> list[Obj]:

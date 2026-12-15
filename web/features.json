@@ -39,6 +39,7 @@
   {"id": "machine-health", "from": "machines", "title": "Machine health and jobs", "what": "Each machine's disk, uptime, jobs and alarms, and its Claude sign-ins.", "tables": ["hosts", "jobs_seen", "alarms"], "api": ["/api/machines", "/api/logins"], "labs": ["machines"]},
   {"id": "outdated", "from": "freshness", "title": "Outdated copies", "what": "Which checkouts, files and tools are behind on each machine.", "tables": [], "api": ["/api/machines#problems", "/api/freshness"]},
   {"id": "backups", "from": "backups", "title": "Backups and disks", "what": "What is backed up, and where your data lives disk by disk.", "tables": [], "api": ["/api/backups", "/api/storage"], "labs": ["backups", "backups_verdict", "storage"]},
+  {"id": "power", "from": "money", "title": "Power use at home", "what": "What the home's power meter reads now, passed through from the box it runs on.", "tables": [], "api": ["/api/power"]},
   {"id": "app-names", "from": "names", "title": "App names", "what": "The short name and icon for every app and repo.", "tables": ["names_snapshot"], "api": ["/api/names"]},
   {"id": "ai-runs", "from": "ai-jobs", "title": "Model jobs and their cost", "what": "Each job that runs a model by itself, its runs, model and cost.", "tables": ["job_runs"], "api": ["/api/ai"], "labs": ["ai_jobs", "ai_jobs_spend"]},
   {"id": "leads", "from": "outreach", "title": "Leads and research", "what": "Every lead and research report.", "tables": [], "api": ["/api/outreach"]},

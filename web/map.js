@@ -25,6 +25,7 @@ async function load() {
     const r = await fetch('/api/map', { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status === 401 ? 'Open this from your own phone or computer: the map shows your own use of Beacon.' : `The map did not load (${r.status}).`);
     data = await r.json();
+    data.feeds ??= [];  // a hub not restarted since web/ was pulled serves the map without its feeds
     const want = location.hash.slice(1);
     render(data.features.some((f) => f.id === want) ? want : null, false);
   } catch (e) {
@@ -67,7 +68,7 @@ function hero() {
       tile(bad, bad === 1 ? 'needs a look' : 'need a look', bad ? 'bad' : 'ok'),
       tile(blind, 'with no live check', blind ? 'warn' : 'ok'),
       tile(data.mapped, 'drawn as a flow', 'accent'),
-      h('a', { class: `map-stat ${data.no_view ? 'bad' : 'ok'}`, href: '#feeds', onclick: (e) => { e.preventDefault(); $('feeds')?.scrollIntoView({ behavior: 'smooth' }); } },
+      h('a', { class: `map-stat ${data.unplugged ? 'bad' : data.no_view ? 'warn' : 'ok'}`, href: '#feeds', onclick: (e) => { e.preventDefault(); $('feeds')?.scrollIntoView({ behavior: 'smooth' }); } },
         h('b', {}, num(data.no_view)), h('span', {}, `of ${num(data.feeds.length)} data feeds on no page`))));
 }
 
@@ -147,7 +148,7 @@ function detail(f) {
       f.flow ? h('p', { class: 'map-hint' }, 'Moving dots: work flowing now. A grey dashed line: nothing flowing. Red: where work piles up.') : null),
     live ? knobs(live) : null,
     watched(f),
-    f.feeds?.length ? feedsSec(data.feeds.filter((x) => f.feeds.includes(x.id)), 'one') : null,
+    f.feeds?.length && data.feeds.length ? feedsSec(data.feeds.filter((x) => f.feeds.includes(x.id)), 'one') : null,
     under(f));
 }
 

@@ -211,7 +211,9 @@ def api_routes():
     text = read('hub/server.py')
     exact = re.search(r'^GET_ROUTES = \{(.*?)^\}', text, re.M | re.S).group(1)
     prefixes = re.search(r'^GET_PREFIXES = \((.*?)^\)', text, re.M | re.S).group(1)
-    return set(re.findall(r"^    '(/api/[^']*)':", exact, re.M)) | set(re.findall(r"\('(/api/[^']*)',", prefixes))
+    special = re.findall(r"url\.path == '(/api/[^']*)'", text)  # served before the route tables (the power meter)
+    return (set(re.findall(r"^    '(/api/[^']*)':", exact, re.M)) | set(re.findall(r"\('(/api/[^']*)',", prefixes))
+            | set(special))
 
 
 class Feeds(unittest.TestCase):
@@ -230,7 +232,10 @@ class Feeds(unittest.TestCase):
 
     def test_every_api_route_is_a_feed(self):
         routes = api_routes()
-        self.assertIn('/api/live', routes, 'the route reader no longer reads hub/server.py: fix it')
+        for r in ('/api/live', '/api/buildlog', '/api/power'):
+            self.assertIn(r, routes, 'the route reader no longer reads hub/server.py: fix it')
+        block = read('hub/server.py').split('GET_ROUTES = {')[1].split('\n}')[0]
+        self.assertNotIn('"/api/', block, 'a double-quoted route the reader would miss: use single quotes')
         claimed = {a.partition('#')[0] for f in self.FEEDS for a in f['api']} | set(self.PLUMBING['api'])
         for r in sorted(routes):
             with self.subTest(r):
@@ -265,7 +270,7 @@ class Feeds(unittest.TestCase):
                 'b.html': '<script type="module" src="b.js"></script>',
                 'hub.js': "api('/api/questions?x=1')",
                 'a.js': "import { x } from './part.js';\n// fetch('/api/role') in a comment reads nothing\n",
-                'part.js': "api('/api/live').then((r) => r.now); api(`/api/know/${k}`)",
+                'part.js': "api('/api/live').then((r) => r.now); api(`/api/know/${k}`); api('/api/gate/x'); Date.now()",
                 'b.js': "api('/api/lively')",
                 'server.py': "PAGE_FILES = {'/a': 'a.html', '/b': 'b.html'}\n",
                 'ux.json': json.dumps({'pages': {'a': {'label': 'A', 'href': '/a'}, 'b': {'label': 'B', 'href': '/b'}}}),
@@ -280,6 +285,7 @@ class Feeds(unittest.TestCase):
             {'id': 'cards', 'from': 'team', 'api': ['/api/questions']},
             {'id': 'notes', 'from': 'team', 'api': ['/api/know/'], 'tables': ['notes']},
             {'id': 'gate', 'from': 'team', 'api': ['/api/gate'], 'labs': ['gone']},
+            {'id': 'clock', 'from': 'team', 'api': ['/api/live#when'], 'tables': []},
             {'id': 'wall', 'from': 'team', 'api': ['/api/wall'], 'elsewhere': ['wall']},
         ]}
         agents = [{'label': 'tasks', 'text': "get('/api/gate')"}]
@@ -290,7 +296,12 @@ class Feeds(unittest.TestCase):
         self.assertEqual([v['id'] for v in by['cards']['views']], ['shell'], 'the header every page has')
         self.assertEqual(by['notes']['state'], 'ok', 'a prefix route reads on into its path')
         self.assertEqual(by['notes']['stored'], 'tables')
-        self.assertEqual((by['gate']['state'], by['gate']['agents']), ('agents', ['tasks']), 'a dead Labs name is no reader')
+        self.assertEqual((by['gate']['state'], by['gate']['agents']), ('agents', ['tasks']),
+                         'a dead Labs name is no reader, nor is the page that reads only /api/gate/x')
+        self.assertEqual(by['clock']['state'], 'unplugged', 'a field no page reads')
+        self.assertFalse(featuremap.reads("api('/api/live'); Date.now()", '/api/live#now'), 'the clock is not the narrator')
+        self.assertFalse(featuremap.reads("post('/api/rank/ingest')", '/api/rank'), 'a sub-route is another answer')
+        self.assertTrue(featuremap.reads("api(`/api/tasks/${id}`)", '/api/tasks'))
         self.assertEqual([v['label'] for v in by['wall']['views']], ['TV wall'])
 
 
