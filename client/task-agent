@@ -1161,7 +1161,9 @@ def github_merges(slug, env):
     """The repo's default branch rules require the `ai-review` check: GitHub's auto-merge lands its PRs (the standard
     flow, Beacon since 2026-12-15), not `automerge` below. Same test as `tasks ready`."""
     rules = gh_json(['api', f'repos/{slug}/rules/branches/main'], env)
-    return isinstance(rules, list) and any(c.get('context') == 'ai-review' for x in rules if x.get('type') == 'required_status_checks'
+    if not isinstance(rules, list):
+        return False
+    return any(c.get('context') == 'ai-review' for x in rules if x.get('type') == 'required_status_checks'
                for c in (x.get('parameters') or {}).get('required_status_checks') or [])
 
 

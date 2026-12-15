@@ -2591,7 +2591,8 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(posted, ['repos/o/app/issues/1/labels'])
 
     def test_a_run_pr_in_a_repo_github_merges_gets_auto_merge_on_its_head(self):
-        rules = [{'type': 'required_status_checks', 'parameters': {'required_status_checks': [{'context': 'ai-review'}]}}]
+        checks = {'required_status_checks': [{'context': 'ai-review'}]}
+        rules = [{'type': 'required_status_checks', 'parameters': checks}]
         def gh_json(args, env):
             if args[1].endswith('/rules/branches/main'):
                 return rules
