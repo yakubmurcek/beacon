@@ -263,8 +263,13 @@ they really run, what watches it, the files and jobs underneath and the pages it
 - `hub/featuremap.py` joins them live (`GET /api/map`, his login or the token; Labs source `beacon_map`). The task
   agent's knobs are read from `client/task-agent` and from the worker units in the owner's setup repo (next to the
   workflow registry), so a unit that lifts the code's daily cap shows as "No cap", not as the code's 15.
-- `tests/test_featuremap.py` fails when a part, file or flow node a feature names does not exist, and when a file in
-  `hub/` or `client/` belongs to no feature: a new module lands on the map in the same commit.
+- `tests/test_featuremap.py` fails when a part, file or flow node a feature names does not exist, when a file in
+  `hub/`, `client/`, `collector/` or `jobsearch/` belongs to no feature, and when a new top-level code folder is in
+  neither list: a new module lands on the map in the same commit.
+- Everything that runs by itself is on the map with no entry here (owner's ask 2026-12-15): `registry_stars` reads the
+  workflow registry live (hub/flows.py) and adds, in the "Runs by itself" area, one star per pipeline and one per
+  registry area for every workflow no pipeline or feature already shows, each job with its live state. A job listed
+  under a feature's `jobs` shows there instead.
 - Read-only: changing a knob spends his weekly limit, so it comes as a decision card.
 
 ## Beacon inside Claude and ChatGPT (MCP Apps)

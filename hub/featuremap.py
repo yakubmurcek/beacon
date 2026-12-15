@@ -13,14 +13,25 @@ Everything a card shows is read when the page asks:
   `client/task-agent` or not), the run caps the worker units really run with (the owner's setup repo,
   `apps/task-agent/*.service`, next to the workflow registry; a unit's Environment beats the code's default), the queue,
   the tasks stuck in doing, and the open PRs with and without a merge path (hub/loose.py).
+
+Everything that runs by itself is on the map too, read live from the owner's workflow registry (hub/flows.py), never
+listed here by hand (his ask 2026-12-15, said many times: a background job built in one session was missing from the
+map): each registry pipeline is a star, and every registry workflow that no pipeline step and no feature's `jobs`
+already shows joins one star per registry area ("Backup jobs"). A new job in the registry is on the map the
+moment the registry has it.
 """
+import fnmatch
 import json
 import os
 import re
+import sys
 import time
+import urllib.parse
 from collections.abc import Callable
 from typing import Any, cast
 
+from flows import Registry, as_dict, as_list, step_state, unit_of
+from flows import build as build_flows
 from flows import settings as workflow_settings
 from tasks import HOLD_TAG
 
@@ -91,25 +102,115 @@ def units_dir() -> str:
     return os.path.join(repo, 'apps', 'task-agent')
 
 
+AUTO_AREA = 'runs'  # web/features.json area for the stars read from the workflow registry
+CALM_STATES = {'asleep': 'ok', 'moved': 'ok'}  # a sleeping laptop or a job that moved is no alarm (hub/flows.py)
+# what a machine reports for one job -> the star's word; 'never' = not due yet, 'unknown' = the box can't tell
+REPORTED = {'ok': 'ok', 'running': 'ok', 'never': 'ok', 'moved': 'ok', 'unknown': 'unwatched'}
+
+
+def short_title(title: str) -> str:
+    """A pipeline title as a star label: the part before the colon, or cut to 40 characters."""
+    head = title.split(':')[0].strip()
+    return head if len(head) <= 40 else head[:39].rstrip() + '…'
+
+
+def job_row(name: str, st: Obj) -> Obj:
+    return {'name': name, 'machine': st.get('machine'), 'status': CALM_STATES.get(str(st['state']), st['state']),
+            'last_run': st.get('last_run'), 'next_run': st.get('next_run'), 'why': st.get('why')}
+
+
+def listed_rows(wf: Obj, boxes: dict[str, Obj], names: dict[str, str]) -> list[Obj]:
+    """Rows for a workflow's `jobs = [...]`: names as machines report them, a `machine:` prefix, globs allowed."""
+    rows: list[Obj] = []
+    for entry in map(str, as_list(wf.get('jobs'))):
+        machine, _, pattern = entry.rpartition(':') if ':' in entry else ('', '', entry)
+        machine = names.get(machine, machine) or names.get(str(wf.get('machine') or ''), str(wf.get('machine') or ''))
+        on = [boxes[machine]] if machine in boxes else ([] if machine else list(boxes.values()))
+        hits = [(str(b.get('machine')), as_dict(j)) for b in on for j in as_list(b.get('jobs'))
+                if fnmatch.fnmatchcase(str(as_dict(j).get('name')), pattern)]
+        if not hits:
+            rows.append({'name': pattern, 'machine': machine or None, 'status': 'missing', 'last_run': None,
+                         'next_run': None, 'why': 'no machine reports it'})
+        for box, j in hits:
+            status = 'bad' if j.get('status') not in REPORTED else REPORTED[str(j.get('status'))]
+            rows.append({'name': str(j.get('name')), 'machine': box, 'status': status, 'last_run': j.get('last_run'),
+                         'next_run': j.get('next_run'), 'why': j.get('why')})
+    return rows
+
+
+def settled(row: Obj, boxes: dict[str, Obj]) -> Obj:
+    """A job the box reports as 'never' (not due yet) or 'unknown' is no alarm; flows.step_state says 'missing'."""
+    if row['status'] != 'missing':
+        return row
+    box = boxes.get(str(row['machine'] or ''), {})
+    got = next((as_dict(j) for j in as_list(box.get('jobs')) if as_dict(j).get('name') == row['name']), None)
+    status = str(got.get('status')) if got else ''
+    return dict(row, status=REPORTED[status]) if status in ('never', 'unknown') else row
+
+
+def worst(rows: list[Obj]) -> str:
+    states = {str(r['status']) for r in rows}
+    return ('bad' if 'bad' in states else 'missing' if 'missing' in states
+            else 'ok' if states & {'ok', 'running'} else 'unwatched')
+
+
+def registry_stars(doc: Obj, machines: list[Obj], claimed: set[str], alias: dict[str, str] | None = None) -> list[Obj]:
+    """Stars for everything the workflow registry runs: one per pipeline, then one per area for the rest."""
+    names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
+    out: list[Obj] = []
+    drawn: set[str] = set()
+    boxes = {str(m.get('machine')): m for m in machines}
+    for p in build_flows(doc, machines, names):
+        rows = [settled(job_row(str(s['job'] or s['workflow'] or s['id']), s), boxes)
+                for s in p['steps'] if s.get('workflow') or s.get('job')]
+        drawn |= {str(s['workflow']) for s in p['steps'] if s.get('workflow')}
+        out.append({'id': f"flow-{p['name']}", 'area': AUTO_AREA, 'title': short_title(str(p['title'])),
+                    'what': str(p.get('why') or p['title']), 'auto': 'pipeline',
+                    'link': f"/machines#/flow/{urllib.parse.quote(str(p['name']), safe='')}",
+                    'parts': [], 'code': [], 'jobs': [r['name'] for r in rows], 'state': worst(rows), 'jobs_live': rows,
+                    'jobs_missing': []})
+    areas: dict[str, list[Obj]] = {}
+    for wf in map(as_dict, as_list(doc.get('workflow'))):
+        name = str(wf.get('name') or '')
+        unit = unit_of({}, wf)
+        listed = {str(j).rpartition(':')[2] for j in as_list(wf.get('jobs'))}
+        if not name or name in drawn or ({name, unit} | listed) & claimed:  # a feature already shows it
+            continue
+        area = areas.setdefault(str(wf.get('area') or 'other'), [])
+        if listed and not unit:  # the job names live in its `jobs` list, not in a check
+            area += listed_rows(wf, boxes, names)
+            continue
+        area.append(settled(job_row(unit or name, step_state({'workflow': name}, wf, boxes, names)), boxes))
+    for area, rows in sorted(areas.items()):
+        out.append({'id': f'jobs-{area}', 'area': AUTO_AREA, 'title': f'{area.capitalize()} jobs',
+                    'what': f'{len(rows)} background jobs from the machine registry in "{area}", each with its live state.',
+                    'auto': 'area', 'link': '/machines#/flows', 'parts': [], 'code': [], 'jobs': [r['name'] for r in rows],
+                    'state': worst(rows), 'jobs_live': rows, 'jobs_missing': []})
+    return out
+
+
 class FeatureMap:
     def __init__(self, store: Any, machines: Any = None, loose: Any = None, ux: Any = None,
                  units: Callable[[], str] = units_dir, path: str = FEATURES):
         self.store, self.machines, self.loose, self.ux = store, machines, loose, ux
         self.units, self.path = units, path
+        self.registry: Any = Registry()  # the owner's workflow registry (hub/flows.py); tests swap it
 
     # ------------------------------------------------------------ reads
 
-    def jobs(self) -> dict[str, list[Obj]]:
+    def machine_list(self) -> list[Obj]:
+        """Every machine's last report, read once per view."""
+        if not self.machines:
+            return []
+        try:
+            return cast(list[Obj], self.machines.view().get('machines') or [])
+        except Exception:  # a machines read failing must not take the map down
+            return []
+
+    def jobs(self, machines: list[Obj] | None = None) -> dict[str, list[Obj]]:
         """job name -> [{machine, status, last_run, next_run}] for every job a machine reports."""
         out: dict[str, list[Obj]] = {}
-        if not self.machines:
-            return out
-        try:
-            view: Obj = self.machines.view()
-        except Exception:  # a machines read failing must not take the map down
-            return out
-        machines = cast(list[Obj], view.get('machines') or [])
-        for m in machines:
+        for m in self.machine_list() if machines is None else machines:
             for j in cast(list[Obj], m.get('jobs') or []):
                 out.setdefault(str(j.get('name')), []).append(
                     {'machine': m.get('machine'), 'status': j.get('status'), 'last_run': j.get('last_run'),
@@ -178,7 +279,8 @@ class FeatureMap:
     def view(self, now: float | None = None) -> Obj:
         now = time.time() if now is None else now
         doc = load(self.path)
-        jobs = self.jobs()
+        machines = self.machine_list()
+        jobs = self.jobs(machines)
         last: dict[str, dict[str, float | None]] = {}
         if self.ux:
             try:
@@ -205,8 +307,24 @@ class FeatureMap:
                 if item['stuck']['stuck_all'] and state == 'ok':
                     item['state'] = 'warn'
             out.append(item)
+        out += self.auto_stars({n for f in cast(list[Obj], doc['features']) for n in cast(list[str], f.get('jobs') or [])},
+                               machines)
         return {'read_at': now, 'areas': doc['areas'], 'features': out,
                 'mapped': sum(bool(f.get('flow')) for f in doc['features']), 'total': len(doc['features'])}
+
+    def auto_stars(self, claimed: set[str], machines: list[Obj] | None = None) -> list[Obj]:
+        """The registry's stars; a registry read failing leaves them out and says why, never takes the map down."""
+        try:
+            stars = registry_stars(self.registry.read(), machines or [], claimed)
+        except Exception as e:  # a hand edit in the registry must not take the map down (hub/flows.py says why there)
+            print(f'featuremap: the workflow registry gave no stars: {type(e).__name__}: {e}', file=sys.stderr)
+            return [{'id': 'jobs-registry', 'area': AUTO_AREA, 'title': 'Machine registry', 'auto': 'area',
+                     'what': f'The workflow registry did not read ({type(e).__name__}), so its jobs are not drawn.',
+                     'link': '/machines#/flows', 'parts': [], 'code': [], 'jobs': [], 'state': 'bad', 'jobs_live': [],
+                     'jobs_missing': [], 'used': {'measured': False, 'last_seen': None, 'last_tap': None}}]
+        for s in stars:
+            s['used'] = {'measured': False, 'last_seen': None, 'last_tap': None}
+        return stars
 
     def labs(self) -> Obj:
         """Labs source `beacon_map`: every feature, its state and when he last had it on screen."""

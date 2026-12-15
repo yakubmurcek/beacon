@@ -149,6 +149,12 @@ function detail(f) {
 const used = (u) => !u.measured ? 'use not measured here yet' : u.last_tap ? `you tapped it ${ago(u.last_tap)}` : u.last_seen ? `on your screen ${ago(u.last_seen)}` : 'not used yet';
 
 function noFlow(f) {
+  // a star read from the workflow registry: its drawn flow lives on the machines page
+  if (f.auto) {
+    return h('div', { class: 'map-noflow' }, h('span', { 'aria-hidden': 'true' }, '⚙️'),
+      h('p', {}, h('b', {}, 'Runs by itself. '), 'Read live from the machine registry. ',
+        h('a', { href: f.link }, f.auto === 'pipeline' ? 'Open its flow' : 'See every flow')));
+  }
   return h('div', { class: 'map-noflow' }, h('span', { 'aria-hidden': 'true' }, '🌑'),
     h('p', {}, h('b', {}, 'No flow drawn yet. '), `This star still needs its diagram: ${f.jobs.length ? 'its jobs are below' : 'it runs inside the hub when a page asks'}.`));
 }
@@ -183,17 +189,27 @@ function watched(f) {
     byName[key] = byName[key] || [];
     byName[key].push(j);
   }
-  for (const [name, js] of Object.entries(byName)) {
-    const bad = js.filter((j) => !['ok', 'running'].includes(j.status)).length;
-    const last = Math.max(...js.map((j) => j.last_run || 0));
-    rows.push(card(bad ? '🚨' : '🩺', js.length > 1 ? `${name} × ${js.length}` : name,
-      `${bad ? `${bad} failing` : 'all fine'} · ran ${last ? ago(last) : 'never'} · on ${[...new Set(js.map((j) => j.machine))].join(', ')}`, bad ? 'bad' : ''));
-  }
+  for (const [name, js] of Object.entries(byName)) rows.push(jobRow(name, js));
   for (const n of f.jobs_missing || []) rows.push(card('👻', n, 'no machine reports this job any more', 'warn'));
   if (f.stuck?.stuck_all) rows.push(card('⚠️', 'Work still piles up', `${f.stuck.stuck_all} tasks untouched ${f.stuck.stuck_hours} h+ although the sweep runs`, 'warn'));
   if (f.live?.tasks.stuck) rows.push(card('⚠️', 'Nothing alarms on stuck tasks', `${f.live.tasks.stuck} agent tasks untouched ${f.live.tasks.stuck_hours} h+, ${f.live.tasks.stuck_all} across all work`, 'warn'));
   if (!rows.length) rows.push(card('🫥', 'Nothing watches it yet', 'it runs inside the hub when a page asks; no job reports on it', 'warn'));
   return h('section', { class: 'map-sec' }, h('h3', {}, '🛡️ Watched by'), h('div', { class: 'map-watch' }, ...rows));
+}
+function jobRow(name, js) {
+  const quiet = quietRow(name, js);
+  if (quiet) return quiet;
+  const bad = js.filter((j) => !['ok', 'running', 'unwatched', 'missing'].includes(j.status)).length;
+  const last = Math.max(...js.map((j) => j.last_run || 0));
+  return card(bad ? '🚨' : '🩺', js.length > 1 ? `${name} × ${js.length}` : name,
+    `${bad ? `${bad} failing` : 'all fine'} · ran ${last ? ago(last) : 'never'} · on ${[...new Set(js.map((j) => j.machine))].join(', ')}`, bad ? 'bad' : '');
+}
+
+// A registry job with no live check, or one no machine reports: said as such, never drawn as failing.
+function quietRow(name, js) {
+  if (js.every((j) => j.status === 'unwatched')) return card('🫥', name, `no live check · ${js[0].machine || 'by hand'}`, '');
+  if (js.every((j) => j.status === 'missing')) return card('👻', name, `${js[0].machine || 'its machine'} does not report this job`, 'warn');
+  return null;
 }
 const card = (icon, title, sub, tone) => h('div', { class: `map-w glass ${tone}` }, h('span', { class: 'map-w-ic', 'aria-hidden': 'true' }, icon),
   h('div', {}, h('b', {}, title), h('small', {}, sub)));

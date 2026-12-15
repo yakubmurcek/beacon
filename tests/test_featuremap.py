@@ -22,6 +22,10 @@ with open(os.path.join(ROOT, 'web', 'ux-map.json'), encoding='utf-8') as f:
     PARTS = {p['id'] for p in json.load(f)['parts']}
 
 
+CODE_DIRS = ('hub', 'client', 'collector', 'jobsearch')
+NOT_FEATURES = {'scripts', 'tests', 'docs', 'examples'}  # dev tools, checks and samples: not something Beacon does
+
+
 class Features(unittest.TestCase):
     def test_ids_unique_and_areas_known(self):
         ids = [f['id'] for f in DOC['features']]
@@ -44,15 +48,141 @@ class Features(unittest.TestCase):
         for c in DOC['core']:
             self.assertTrue(os.path.exists(os.path.join(ROOT, c)), c)
 
-    def test_every_hub_and_client_file_is_on_the_map(self):
-        # the point of the map: nothing in Beacon exists that the map (and so he and the agents) does not know about
+    def test_every_code_file_is_on_the_map(self):
+        # the point of the map: nothing in Beacon exists that the map (and so he and the agents) does not know about.
+        # Every folder that runs (hub, client, collector, jobsearch), not only two: the job-search mail sync in
+        # jobsearch/ was missing from the map for a day (2026-12-15)
         claimed = set(DOC['core']) | {c for f in DOC['features'] for c in f.get('code') or []}
-        files = [os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, 'hub', '*.py'))]
-        files += [os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, 'client', '*'))
-                  if os.path.isfile(p) and not p.endswith('.pyc')]
-        for path in sorted(files):
+        files = [os.path.relpath(p, ROOT).replace(os.sep, '/')  # subfolders too
+                 for d in CODE_DIRS for p in glob.glob(os.path.join(ROOT, d, '**', '*.py'), recursive=True)]
+        files += [os.path.relpath(p, ROOT).replace(os.sep, '/') for p in glob.glob(os.path.join(ROOT, 'client', '*'))
+                  if os.path.isfile(p) and not p.endswith('.pyc') and not p.endswith('.py')]
+        for path in sorted(set(files)):
             with self.subTest(path):
                 self.assertIn(path, claimed, 'a file no feature names: add it to a feature in web/features.json')
+
+    def test_no_new_code_folder_slips_past(self):
+        # a new top-level folder with Python in it must join CODE_DIRS (or be a known non-feature one)
+        dirs = {d for d in os.listdir(ROOT) if os.path.isdir(os.path.join(ROOT, d)) and not d.startswith('.')
+                and glob.glob(os.path.join(ROOT, d, '*.py'))}
+        self.assertEqual(dirs - set(CODE_DIRS) - NOT_FEATURES, set(),
+                         'a new code folder: add it to CODE_DIRS here (its files join the map) or NOT_FEATURES with why')
+
+
+class RegistryStars(unittest.TestCase):
+    """Everything the workflow registry runs is on the map without a hand entry (his ask, 2026-12-15)."""
+    REG = '''
+[[workflow]]
+name = "push-a"
+area = "backup"
+machine = "laptop"
+check = { type = "launchd", label = "com.x.push-a" }
+
+[[workflow]]
+name = "push-b"
+area = "backup"
+machine = "pc"
+check = { type = "schtask", task = "Push B" }
+
+[[workflow]]
+name = "nightly"
+area = "brain"
+machine = "server"
+check = { type = "systemd", unit = "nightly.service" }
+
+[[workflow]]
+name = "by-hand"
+area = "brain"
+check = { type = "manual" }
+
+[[workflow]]
+name = "remote"
+area = "home"
+machine = "pc"
+check = { type = "manual" }
+jobs = ["pc:Remote control*", "Night sweep"]
+
+[[workflow]]
+name = "card-upkeep"
+area = "brain"
+check = { type = "manual" }
+jobs = ["endings-backstop"]
+
+[[workflow]]
+name = "first-run"
+area = "home"
+machine = "server"
+check = { type = "systemd", unit = "first-run.service" }
+
+[[workflow]]
+name = "claimed"
+area = "brain"
+machine = "server"
+check = { type = "systemd", unit = "task-agent.service" }
+
+[[pipeline]]
+name = "files"
+title = "Files for you: every file lands in one place"
+why = "So nothing is lost"
+
+[[pipeline.step]]
+id = "a"
+workflow = "push-a"
+next = ["store"]
+
+[[pipeline.step]]
+id = "store"
+kind = "store"
+'''
+
+    def stars(self, jobs=None):
+        import tomllib
+        boxes = [{'machine': 'mac', 'online': True, 'state': 'ok', 'jobs': jobs if jobs is not None else [
+            {'name': 'com.x.push-a', 'status': 'ok', 'last_run': 1}, {'name': 'Push B', 'status': 'failed'}]},
+                 {'machine': 'pc', 'online': True, 'state': 'ok', 'jobs': [
+                     {'name': 'Push B', 'status': 'failed'}, {'name': 'Remote control a', 'status': 'ok'},
+                     {'name': 'Remote control b', 'status': 'failed'}]},
+                 {'machine': 'server', 'online': True, 'state': 'ok', 'jobs': [
+                     {'name': 'nightly', 'status': 'ok'}, {'name': 'first-run', 'status': 'never'}]}]
+        return {s['id']: s for s in featuremap.registry_stars(tomllib.loads(self.REG), boxes, {'task-agent', 'endings-backstop'},
+                                                              {'laptop': 'mac'})}
+
+    def test_every_workflow_is_on_a_star(self):
+        stars = self.stars()
+        shown = {j for s in stars.values() for j in s['jobs']}
+        self.assertEqual(set(stars), {'flow-files', 'jobs-backup', 'jobs-brain', 'jobs-home'})
+        self.assertIn('com.x.push-a', stars['flow-files']['jobs'])   # in a pipeline: drawn there, not twice
+        self.assertEqual(stars['jobs-backup']['jobs'], ['Push B'])    # a Windows task by its name
+        self.assertEqual(set(stars['jobs-brain']['jobs']), {'nightly', 'by-hand'})
+        self.assertNotIn('task-agent', shown)                         # a feature already shows it
+        self.assertNotIn('endings-backstop', shown)                   # ... also when named only in `jobs`
+        home = {(r['name'], r['status']) for r in stars['jobs-home']['jobs_live']}
+        self.assertEqual(home, {('Remote control a', 'ok'), ('Remote control b', 'bad'),  # a glob, on its own box
+                                ('Night sweep', 'missing'), ('first-run', 'ok')})        # 'never' = not due yet
+        self.assertEqual(stars['flow-files']['title'], 'Files for you')
+        for s in stars.values():
+            self.assertEqual(s['area'], featuremap.AUTO_AREA)
+            self.assertLessEqual(len(s['title']), 40)
+        self.assertIn(featuremap.AUTO_AREA, {a['id'] for a in DOC['areas']})
+
+    def test_states(self):
+        stars = self.stars()
+        self.assertEqual(stars['flow-files']['state'], 'ok')
+        self.assertEqual(stars['jobs-backup']['state'], 'bad')        # a failing job colours its star
+        self.assertEqual(stars['jobs-brain']['state'], 'ok')          # a manual one alone never makes it bad
+        gone = self.stars(jobs=[])
+        self.assertEqual(gone['flow-files']['state'], 'missing')      # the registry has it, no machine reports it
+
+    def test_a_broken_registry_never_takes_the_map_down(self):
+        class Boom:
+            path = 'x'
+
+            def read(self):
+                raise ValueError('bad toml')
+        fm = featuremap.FeatureMap(None)
+        fm.registry = Boom()
+        stars = fm.auto_stars(set())
+        self.assertEqual([(x['id'], x['state']) for x in stars], [('jobs-registry', 'bad')])  # said, not silent
 
     def test_flow_edges_join_nodes(self):
         for f in DOC['features']:

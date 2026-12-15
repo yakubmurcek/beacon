@@ -1,12 +1,13 @@
 {
- "_about": "What Beacon does, one entry per outcome for its owner (task 2497). The Beacon map page (/map, a Labs experiment) draws it with live state; agents read it to know what exists before they build. Layer 1 only: `parts` point at web/ux-map.json ids (where it shows, and his use), `code` at files in this repo, `jobs` at background job names as the machines report them. tests/test_featuremap.py fails when a reference does not resolve or a hub/client file belongs to no feature. `flow` (optional) is the drawn diagram: node `live` keys are filled by hub/featuremap.py.",
+ "_about": "What Beacon does, one entry per outcome for its owner (task 2497). The Beacon map page (/map, a Labs experiment) draws it with live state; agents read it to know what exists before they build. Layer 1 only: `parts` point at web/ux-map.json ids (where it shows, and his use), `code` at files in this repo, `jobs` at background job names as the machines report them. tests/test_featuremap.py fails when a reference does not resolve or a code file (hub/, client/, collector/, jobsearch/) belongs to no feature. Background jobs need no entry here: every pipeline and workflow in the owner's workflow registry is drawn on its own under \"Runs by itself\" (hub/featuremap.py registry_stars); list a job under a feature only to show it there instead. `flow` (optional) is the drawn diagram: node `live` keys are filled by hub/featuremap.py.",
  "areas": [
   {"id": "work", "label": "Work gets done"},
   {"id": "decide", "label": "You decide"},
   {"id": "see", "label": "You see it all"},
   {"id": "machines", "label": "Machines stay healthy"},
   {"id": "business", "label": "Money and outreach"},
-  {"id": "wall", "label": "TV wall"}
+  {"id": "wall", "label": "TV wall"},
+  {"id": "runs", "label": "Runs by itself"}
  ],
  "core": ["hub/server.py", "hub/settings.py", "hub/store.py", "hub/swr.py", "hub/pricing.py", "hub/whois.py"],
  "features": [
@@ -93,7 +94,7 @@
    "parts": ["shell.search-button", "shell.search-box"], "code": ["hub/find.py"], "jobs": []},
   {"id": "usage", "area": "see", "title": "Agent usage and work value",
    "what": "Hours, messages and work value of all agent work, per day, project, machine and model.",
-   "parts": ["usage.numbers", "usage.timeline"], "code": ["collector/collect.py"], "jobs": []},
+   "parts": ["usage.numbers", "usage.timeline"], "code": ["collector/collect.py", "collector/live.py"], "jobs": []},
   {"id": "usage-map", "area": "see", "title": "How you use Beacon",
    "what": "Your visits, taps and screen time per page part, phone and desktop apart.",
    "parts": ["usage-map.tiles", "usage.usemap-link"], "code": ["hub/ux.py"], "jobs": []},
@@ -107,7 +108,7 @@
   {"id": "machines", "area": "machines", "title": "Every machine healthy",
    "what": "Each machine's health, uptime, sign-ins and background jobs, with an alarm when one breaks.",
    "parts": ["machines.map", "machines.machine", "machines.sign-ins"],
-   "code": ["hub/machines.py", "hub/uptime.py", "hub/logins.py"], "jobs": []},
+   "code": ["hub/machines.py", "hub/uptime.py", "hub/logins.py", "collector/host.py"], "jobs": []},
   {"id": "workflows", "area": "machines", "title": "Every workflow drawn end to end",
    "what": "Each outcome's pipeline from the machine registry, with each step's live state.",
    "parts": ["machines.workflows", "machines.workflow"], "code": ["hub/flows.py"], "jobs": []},
@@ -125,11 +126,16 @@
    "parts": ["machines.name-groups", "machines.names-to-decide"], "code": ["hub/names.py"], "jobs": []},
   {"id": "ai-jobs", "area": "machines", "title": "What runs a model by itself",
    "what": "Every job that calls a model on its own: its model, effort and what it costs.",
-   "parts": ["ai.summary", "ai.job"], "code": ["hub/aijobs.py"], "jobs": []},
+   "parts": ["ai.summary", "ai.job"], "code": ["hub/aijobs.py", "collector/llm.py"], "jobs": []},
 
   {"id": "outreach", "area": "business", "title": "Every lead and research report",
    "what": "Leads we researched or scraped, the job search, and every research report in one place.",
-   "parts": ["outreach.leads", "outreach.research"], "code": ["hub/outreach.py", "jobsearch/story.py"], "jobs": []},
+   "parts": ["outreach.leads", "outreach.research"], "code": ["hub/outreach.py"], "jobs": []},
+  {"id": "job-search", "area": "business", "title": "Job search from your real mail",
+   "what": "Every night new openings are found and rated; each application's card follows your real mail (who wrote last), and dead ads are dropped.",
+   "parts": ["outreach.leads", "outreach.lead"],
+   "code": ["jobsearch/__init__.py", "jobsearch/scout.py", "jobsearch/adcheck.py", "jobsearch/cards.py", "jobsearch/data.py", "jobsearch/mailbox.py", "jobsearch/langfuse_log.py", "jobsearch/story.py"],
+   "jobs": ["job-scout", "job-ad-check"]},
   {"id": "money", "area": "business", "title": "Money and other apps inside Beacon",
    "what": "Budget, Lighthouse and the build log run on other boxes and open under Beacon's name.",
    "parts": [], "code": ["hub/apps.py", "hub/routes.py"], "jobs": []},
@@ -138,7 +144,7 @@
    "parts": ["knowledge.graph", "knowledge.search"], "code": ["hub/knowledge.py"], "jobs": []},
   {"id": "rank", "area": "business", "title": "AI Rank",
    "what": "A league-style rank of build, ship, users and money, from live numbers.",
-   "parts": ["rank.summary", "team.rank-chip"], "code": ["hub/rank.py"], "jobs": []},
+   "parts": ["rank.summary", "team.rank-chip"], "code": ["hub/rank.py", "collector/rank.py"], "jobs": []},
 
   {"id": "wall", "area": "wall", "title": "The TV wall",
    "what": "Live agents, friends' agents and an X feed on the TV.",
