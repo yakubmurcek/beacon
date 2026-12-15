@@ -83,6 +83,9 @@ the layout he actually saw.
 ### Only his use counts
 
 - The browser sends events only when `navigator.webdriver` is false (agents' Playwright screenshots set it).
+- Agents driving his own Chrome (Claude in Chrome) pass both checks; the first day's data held such visits
+  (2026-12-15). `tasks hook-gate` notes each Beacon page such a call opens (`POST /api/ux/agent`) and the hub leaves
+  out the tab that opened it (every event carries its tab id).
 - The hub stores an event only when the caller's tailnet identity is his own login (the whois path in
   `hub/whois.py`), **not** the agent token that `task_writer()` also accepts.
 - The TV wall (`/lighthouse/dashboard`) and the Lighthouse kiosk are tagged `ambient` and kept apart: a screen that

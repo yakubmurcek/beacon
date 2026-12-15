@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'hub'))
 
 from store import Store
-from ux import Ux, clean
+from ux import Ux, clean, page_path
 
 NOW = 1_800_000_000.0
 MAP = {'pages': {'tasks': {'label': 'Tasks', 'href': '/tasks'}},
@@ -100,6 +100,41 @@ class View(unittest.TestCase):
         self.assertEqual(self.ux.save(batch)['stored'], 3)
         self.assertEqual(self.ux.save(batch), {'ok': True, 'stored': 1, 'repeated': 2})  # no id: no way to know
 
+    def test_an_agents_tab_in_his_chrome_is_left_out(self):
+        # an agent drove his Chrome to /machines (the hook noted it 2 s before), then tapped around in that tab;
+        # he had /machines open in his own tab an hour earlier and /team at the same time
+        clock = [NOW - 62]
+        self.ux.clock = lambda: clock[0]
+        self.assertEqual(self.ux.agent_open({'url': 'http://beacon/machines/#jobs', 'machine': 'atlas'})['page'],
+                         '/machines')
+        clock[0] = NOW
+        self.ux.save({'device': 'desktop', 'events': [
+            ev('view', page='/machines#/jobs', tab='A'), ev('tap', page='/machines#/jobs', tab='A', part='tasks.add'),
+            ev('leave', page='/machines#/jobs', tab='A', ms=30000, total=30000, gone=True),
+            ev('view', page='/tasks', at=NOW - 30, tab='A'),                     # still the agent's tab
+            ev('view', page='/machines', at=NOW - 3600, tab='H'),                # his own, long before
+            ev('leave', page='/machines', at=NOW - 3500, tab='H', ms=5000, total=5000, gone=True),
+            ev('view', page='/team', tab='T'), ev('tap', page='/team', tab='T'),  # his, another page meanwhile
+            ev('view', page='/team')]})                                           # an old page without tab ids
+        v = self.ux.view(14)
+        pages = {p['page']: p for p in v['pages']}
+        self.assertNotIn('/machines#/jobs', pages)
+        self.assertEqual(pages['/machines']['views'], 1)
+        self.assertEqual((pages['/team']['views'], pages['/team']['taps']), (2, 1))
+        self.assertNotIn('/tasks', pages)
+        self.assertNotIn('tasks.add', self.ux.last())                              # the agent's tap is no use of it
+        h = self.ux.health()
+        self.assertEqual((h['agent_views_24h'], h['events_24h']), (2, 5))
+        with self.ux.store.connect() as con:                                       # kept raw all the same
+            self.assertEqual(con.execute('SELECT count(*) FROM ux_events').fetchone()[0], 9)
+
+    def test_page_path_names_pages_like_the_collector(self):
+        self.assertEqual([page_path(u) for u in ('http://beacon/machines/#x', 'http://beacon', 'beacon/team?v=2',
+                                                  'http://beacon/map#agent-tasks')],
+                         ['/machines', '/', '/team', '/map'])
+        with self.assertRaises(ValueError):
+            self.ux.agent_open({'url': ''})
+
     def test_labs_lists_least_used_first(self):
         self.ux.save({'device': 'phone', 'events': [ev('seen', part='tasks.add', ms=900)] * 21
                       + [ev('tap', part='tasks.list')]})
@@ -165,6 +200,15 @@ class Endpoint(unittest.TestCase):
         self.assertEqual(self.stored(), 0)
         self.assertEqual(self.post(ip=self.OWNER_IP), 200)
         self.assertEqual(self.stored(), 1)
+
+    def test_agent_notes_come_from_a_writer_or_his_servers(self):
+        body, json_h = {'url': 'http://beacon/team'}, {'Content-Type': 'application/json'}
+        self.assertEqual(self.request('POST', '/api/ux/agent', body, {**json_h, 'X-Forwarded-For': self.OTHER_IP})[0], 401)
+        self.assertEqual(self.request('POST', '/api/ux/agent', body, {**json_h, 'X-Forwarded-For': self.OWNER_IP,
+                                                                      'Sec-Fetch-Site': 'cross-site'})[0], 401)
+        self.assertEqual(self.request('POST', '/api/ux/agent', body, {**json_h, 'X-Forwarded-For': self.SERVER_IP})[0], 201)
+        self.assertEqual(self.request('POST', '/api/ux/agent', body, {**json_h, 'Authorization': 'Bearer tok'})[0], 201)
+        self.assertEqual(self.request('POST', '/api/ux/agent', {'url': 3}, {**json_h, 'Authorization': 'Bearer tok'})[0], 400)
 
     def test_view_needs_him_or_the_token(self):
         self.assertEqual(self.request('GET', '/api/ux')[0], 401)

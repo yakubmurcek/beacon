@@ -195,6 +195,39 @@ class HisYesTest(unittest.TestCase):
         self.assertIsNone(T.chat_yes(None, 'send'))
 
 
+class AgentPagesTest(unittest.TestCase):
+    """The hook tells the hub which Beacon pages an agent opens in his Chrome (task 2496): those tabs carry his login."""
+
+    def test_finds_hub_pages_in_navigate_and_batches(self):
+        nav = 'mcp__claude-in-chrome__navigate'
+        self.assertEqual(T.hub_pages_opened(nav, {'url': 'http://beacon/team'}), ['http://beacon/team'])
+        self.assertEqual(T.hub_pages_opened(nav, {'url': 'beacon.example.ts.net/map#x'}), ['beacon.example.ts.net/map#x'])
+        self.assertEqual(T.hub_pages_opened(nav, {'url': 'https://openrouter.ai/keys'}), [])
+        self.assertEqual(T.hub_pages_opened(nav, {'url': 'back', 'tabId': 1}), [])
+        self.assertEqual(T.hub_pages_opened('mcp__claude-in-chrome__browser_batch', {'actions': [
+            {'name': 'resize_window', 'input': {'width': 390}},
+            {'name': 'navigate', 'input': {'tabId': 1, 'url': 'http://beacon/machines?v=5'}},
+            {'name': 'navigate', 'input': {'tabId': 1, 'url': 'https://example.com'}}]}), ['http://beacon/machines?v=5'])
+        self.assertEqual(T.hub_pages_opened('Bash', {'command': 'curl http://beacon/team'}), [])
+
+    def test_the_hook_posts_them_and_never_fails_the_call(self):
+        sent = []
+
+        class Resp:
+            def close(self):
+                pass
+
+        def urlopen(req, timeout):
+            sent.append((req.full_url, json.loads(req.data)['url'], timeout))
+            return Resp()
+        ev = {'tool_name': 'mcp__claude-in-chrome__navigate', 'tool_input': {'url': 'http://beacon/team'}}
+        with mock.patch('urllib.request.urlopen', urlopen):
+            T.note_agent_pages(ev)
+        self.assertEqual(sent, [(T.URL + '/api/ux/agent', 'http://beacon/team', 1)])
+        with mock.patch('urllib.request.urlopen', side_effect=OSError('hub down')):
+            T.note_agent_pages(ev)  # no raise: the browser call goes on
+
+
 class HookTest(unittest.TestCase):
     def run_hook(self, ev, mode='shadow', hub=None, env=None):
         with tempfile.TemporaryDirectory() as home:

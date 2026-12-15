@@ -55,7 +55,9 @@ function health(d) {
     h('p', { class: 'muted' }, 'Kept fresh by: your own taps and scrolling on Beacon pages (no job, nothing scheduled). ',
       x.last_at ? `Last event ${ago(x.last_at)}` : '', devs ? ` · ${devs}` : '',
       x.since ? ` · collecting since ${dayMonth(x.since)}` : ''),
-    h('p', { class: 'muted small' }, 'Counts only your own device (an agent\'s screenshots and the TV wall are left out). ',
+    h('p', { class: 'muted small' }, 'Counts only you: an agent\'s screenshots, the TV wall and the tabs agents open in your Chrome are left out',
+      x.agent_views_24h ? ` (${plural(x.agent_views_24h, 'agent view')} in the last 24 h). ` : '. ',
+      'On a computer, time counts only while the window is in front and you moved, typed or scrolled in the last minute. ',
       'Money and Lighthouse pages are not covered yet. “On screen” means at least half of the part was visible, not that you read it.'));
 }
 

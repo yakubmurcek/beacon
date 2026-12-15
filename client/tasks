@@ -986,6 +986,45 @@ MANUAL_NOTE = ("This session runs on a machine that is outside Beacon: he explor
                "the next-step card do not apply in this session.")
 
 
+CHROME_OPEN = ('mcp__claude-in-chrome__navigate', 'mcp__claude-in-chrome__browser_batch')
+
+
+def hub_pages_opened(tool, ti):
+    """The Beacon pages an agent's Claude in Chrome call is about to open in his own Chrome: those tabs carry his
+    login, so the hub leaves their usage events out of his numbers (hub/ux.py, task 2496)."""
+    if tool not in CHROME_OPEN or not isinstance(ti, dict):
+        return []
+    steps = [ti] if tool.endswith('__navigate') else [
+        a.get('input') or {} for a in (ti.get('actions') or []) if isinstance(a, dict) and a.get('name') == 'navigate']
+    import urllib.parse
+    hub = {urllib.parse.urlsplit(u).hostname for u in (URL, SITE)}
+    out = []
+    for st in steps:
+        url = st.get('url') if isinstance(st, dict) else None
+        if not isinstance(url, str) or url in ('back', 'forward'):
+            continue
+        host = urllib.parse.urlsplit(url if '//' in url else 'http://' + url).hostname or ''
+        if host.split('.')[0] in {h.split('.')[0] for h in hub if h}:  # beacon == beacon.<tailnet>.ts.net
+            out.append(url)
+    return out
+
+
+def note_agent_pages(ev):
+    """Tells the hub before the page opens; never stops or slows the call more than a second."""
+    try:
+        urls = hub_pages_opened(ev.get('tool_name'), ev.get('tool_input'))
+        if not urls:
+            return
+        import urllib.request
+        for url in urls:
+            body = json.dumps({'url': url, 'machine': socket_host()}).encode()
+            req = urllib.request.Request(URL + '/api/ux/agent', data=body, method='POST',
+                                         headers={'Content-Type': 'application/json', **_auth_header()})
+            urllib.request.urlopen(req, timeout=1).close()
+    except Exception:  # noqa: BLE001 - a missed note only lets one agent visit count; the call goes on
+        pass
+
+
 def hook_gate(stdin):
     """The PreToolUse hook. Prints nothing (the call goes on, normal permissions apply) or a deny.
     Never an allow: that would raise permissions everywhere. On its own crash: a call the cheap
@@ -993,6 +1032,7 @@ def hook_gate(stdin):
     ev, hit = {}, None
     try:
         ev = json.load(stdin)
+        note_agent_pages(ev)
         if gate_mode() == 'off':
             return 0
         decision, rec = gate(ev)
