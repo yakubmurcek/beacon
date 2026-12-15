@@ -835,8 +835,15 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         out = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))
         self.assertIn('tasks ask', out['reason'])
         self.assertNotIn('tasks handoff ID', out['reason'])
+        self.server.Handler.questions.create({'question': '⚠️ Video sent', 'kind': 'ending', 'task_id': t['id'],
+                                              'session_id': 'Claude Code:sok'}, 'agent')  # its ending card: no question
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason'])
         cz = {**ev, 'last_assistant_message': '⚠️ Video je venku, čeká na tvé schválení.'}
         self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(cz)))['reason'])
+        for said in ('⚠️ Tests are not done; waiting on your OK to merge.', '⚠️ Not merged: needs your sign-off.',
+                     '⚠️ Awaiting your approval.', '⚠️ Waiting on you.', '⚠️ Čekám na tvoje OK.'):
+            self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
+                {**ev, 'last_assistant_message': said})))['reason'], said)
         # the reply hides it, the note says it
         in_note = {**ev, 'last_assistant_message': '⚠️ Not finished.', 'transcript_path': self._turn(
             ('Bash', {'command': f'tasks note {t["id"]} "Left: waiting on his look OK"'}))}

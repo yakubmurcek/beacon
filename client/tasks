@@ -2336,11 +2336,14 @@ def stale_reason(q, sid):
 # hands. 2026-12-15: "⚠️ … waiting on your OK" ended with only a `tasks note`, so the OK was never on Decisions
 # and the session read as working on Team for hours. Matched folded (no diacritics, any case), quotes left out.
 WAITS_ON_HIM = re.compile(
-    r"\b(?:wait(?:s|ing)?\s+(?:on|for)|needs?|pending)\s+(?:your|his)\s+(?:(?:look|final|explicit)\s+)?"
-    r"(?:ok|okay|approval|go[- ]ahead|decision|answer|verdict|sign[- ]?off|yes|call|pick|choice|hands?)\b"
-    r"|\b(?:wait(?:s|ing)?\s+(?:on|for)|needs?)\s+(?:you|him)\s+to\b|\bstill\s+wait(?:s|ing)?\s+(?:on|for)\s+(?:you|him)\b"
-    r"|\bceka\s+na\s+(?:tve|tvoje|tvuj|tvou|tebe|jeho)\b")
-NOT_WAITING = re.compile(r"\b(?:nothing|none of (?:this|it|that)|no longer|not|isn'?t|doesn'?t|nic|uz ne)\W+(?:\w+\W+)?$")
+    r"\b(?:a?wait(?:s|ing)?\s+(?:on|for)|awaiting|needs?|pending)\s+(?:your|his)\s+(?:(?:look|final|explicit)\s+)?"
+    r"(?:ok|okay|approval|go[- ]ahead|decision|answer|verdict|sign[- ]?off|yes|call|pick|choice|hands?|review|input|"
+    r"feedback|confirmation)\b"
+    r"|\b(?:wait(?:s|ing)?\s+(?:on|for)|needs?)\s+(?:you|him)\s+to\b|\b(?:still\s+)?wait(?:s|ing)?\s+on\s+(?:you|him)\s*[.!]"
+    r"|\bstill\s+wait(?:s|ing)?\s+(?:on|for)\s+(?:you|him)\b"
+    r"|\bcek(?:a|am|ame)\s+na\s+(?:tve|tvoje|tvuj|tvou|tebe|jeho)\b")
+# Negated right at the verb ("nothing needs you", "none of this waits on you"), not across a clause.
+NOT_WAITING = re.compile(r"\b(?:nothing|none of (?:this|it|that)|no longer|not|isn'?t|doesn'?t|nic|uz ne)\s+(?:\w+\s+)?$")
 NOTE_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(note|handoff)\b')
 WAITS_REASON = ('Your reply says the work now waits on him (his OK, his look, his answer or his hands), but that is not '
                 'on http://beacon/decisions, where he decides; a task note is not a card, and the session reads as '
@@ -2379,11 +2382,19 @@ def card_filed(path, sid, linked):
     one of this session's open tasks. A hub that does not answer counts as filed (never block on a guess)."""
     if task_touched_this_turn(path, ASK_CMD, unknown=False) or box_filed(sid):
         return True
+    try:  # asked in an earlier turn, on a task this session is not linked to
+        mine = quick('/api/questions?' + urllib.parse.urlencode(
+            {'status': 'open', 'session': f'Claude Code:{sid}', 'limit': 50})).get('questions') if sid else []
+        if any(q.get('kind') != 'ending' for q in mine or []):  # its own ending card is no question to him
+            return True
+    except (OSError, ValueError, http.client.HTTPException):  # the hub down: never block on a guess
+        return True
     for t in linked:
         if t.get('status') not in ('doing', 'todo'):
             continue
         try:
-            if quick(f"/api/questions?status=open&task={t['id']}&limit=1").get('questions'):
+            if any(q.get('kind') != 'ending' for q in quick(f"/api/questions?status=open&task={t['id']}&limit=50")
+                   .get('questions') or []):
                 return True
         except (OSError, ValueError, http.client.HTTPException):  # the hub down: never block on a guess
             return True
