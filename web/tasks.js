@@ -756,11 +756,12 @@ async function viewTask(id) {
       h('div', { class: 'body-head' }, h('h2', {}, 'Details'), editBtn),
       rendered, editor),
     taskDecisions(t.id),
-    // the agents' running notes and their sessions sit below a fold: the header above already says where it stands
-    h('details', { class: 'group fold' }, h('summary', {}, h('h2', {}, 'Notes and agent runs', notesCount)),
+    // the sessions on it and the notes show open, no fold to tap (2026-12-15, task 2547: "I don't like it at all that
+    // I need to open some drop down"); each session row opens that session
+    sessions,
+    h('section', { class: 'group' }, h('h2', {}, 'Notes ', notesCount),
       h('p', { class: 'meta' }, `created ${ago(t.created_at)} · updated ${ago(t.updated_at)}`,
         t.source ? ' · ' : '', sourceLink(t.source)),
-      sessions,
       comments,
       h('div', { class: 'add-note' }, comment, addComment)),
   ];
@@ -867,9 +868,10 @@ function taskDecisions(id) {
     const open = questions.filter((q) => q.status === 'open'), done = questions.filter((q) => q.status !== 'open');
     box.replaceChildren(h('h2', {}, 'Decisions ', h('span', { class: 'n' }, questions.length)),
       ...open.map((q) => qCard(q, { onChange: fill, href: `/decisions#/q/${q.id}` })),
-      done.length > 0 && h('ul', { class: 'linked-list' }, done.map((q) => h('li', {},
+      // replaceChildren prints a bare `false` as text: no answered ones adds nothing
+      ...(done.length ? [h('ul', { class: 'linked-list' }, done.map((q) => h('li', {},
         h('a', { href: `/decisions#/q/${q.id}` }, q.question),
-        h('span', { class: 'muted' }, q.status === 'answered' ? ` · ✓ ${q.answer}` : ' · no longer needed')))));
+        h('span', { class: 'muted' }, q.status === 'answered' ? ` · ✓ ${q.answer}` : ' · no longer needed'))))] : []));
     box.hidden = false;
   }).catch(() => {});
   void fill();
@@ -896,13 +898,28 @@ function agentBar(t) {
     !closed && flip);
 }
 
+// A session's row on its task: what it is doing in plain words. A card it asked him on Decisions wins over the
+// collector's state, so a session waiting on his OK never reads green (2026-12-15, task 2547).
+const SESSION_ORDER = { asks: 0, working: 1, waiting: 2 };
+/** @param {any} s a linked session as /api/tasks/ID gives it */
+function sessionState(s) {
+  const q = state.questions.find((x) => x.session_id === s.session_id);
+  if (q) return { key: 'asks', cls: 'waiting', text: `Waiting on your answer: ${clip(q.question || '', 90)}` };
+  if (s.state === 'working') return { key: 'working', cls: 'working', text: `Working now on ${s.machine}` };
+  if (s.state) return { key: 'waiting', cls: 'idle', text: `Paused on ${s.machine}` };
+  return { key: 'closed', cls: 'closed', text: 'Closed' };
+}
 function sessionsSection(t) {
   if (!t.sessions.length) return null;
-  return h('section', { class: 'group' }, h('h2', {}, 'Agent sessions'),
-    h('ul', { class: 'tasks' }, t.sessions.map((s) => h('li', { class: 'agent' },
-      h('span', { class: `state ${s.state || 'closed'}` }),
-      h('a', { class: 'body', href: `/usage#/session/${encodeURIComponent(s.session_id)}` }, h('span', { class: 'title' }, s.title || 'Agent run'),
-        h('span', { class: 'meta' }, h('span', {}, s.state ? `${s.state} on ${s.machine}` : 'closed'), s.doing && h('span', {}, plainStep(s.doing).label)))))));
+  const rows = t.sessions.map((s) => ({ s, st: sessionState(s) }))
+    .sort((a, b) => (SESSION_ORDER[a.st.key] ?? 3) - (SESSION_ORDER[b.st.key] ?? 3));
+  return h('section', { class: 'group' }, h('h2', {}, 'Sessions on it'),
+    h('ul', { class: 'tasks sessions' }, rows.map(({ s, st }) => h('li', { class: 'agent' },
+      h('a', { class: 'session-link', href: `/usage#/session/${encodeURIComponent(s.session_id)}` },
+        h('span', { class: `state ${st.cls}` }),
+        h('span', { class: 'body' }, h('span', { class: 'title' }, s.title || 'Agent run'),
+          h('span', { class: 'meta' }, h('span', {}, st.text), st.key === 'working' && s.doing && h('span', {}, plainStep(s.doing).label))),
+        h('span', { class: 'open', 'aria-hidden': 'true' }, 'Open ›'))))));
 }
 
 // A step the collector sent, in plain words with an icon: never a raw command, path or link.
