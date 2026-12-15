@@ -267,7 +267,7 @@ class View(unittest.TestCase):
         self.assertEqual(by['endings']['state'], 'missing', 'a job no machine reports reads as gone, not fine')
         self.assertEqual(by['search']['state'], 'unwatched')
         self.assertFalse(by['money']['used']['measured'], 'no parts: "not measured", never "unused"')
-        self.assertEqual(v['mapped'], 1)
+        self.assertEqual(v['mapped'], 2)  # agent tasks and results draw their flow
 
     def test_labs_rows(self):
         rows = featuremap.FeatureMap(Store(), units=lambda: '').labs()

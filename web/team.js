@@ -47,9 +47,33 @@ function ageLine(c) {
   return { warn: false, text: text.length ? text.join(' · ') : 'up to date' };
 }
 
+// A period the platforms haven't reported yet still says something: their newest day (or 7 days), dated.
+function stand(c) {
+  const lp = c.parts.filter((p) => p.last);
+  if (c.value != null || !lp.length) return null;
+  const span = (l) => (l.from === l.to ? dayShort(l.to) : `${dayShort(l.from)}–${dayShort(l.to)}`);
+  return { value: lp.reduce((a, p) => a + p.last.value, 0), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
+    when: [...new Set(lp.map((p) => span(p.last)))].join(' · ') };
+}
+
+// under the number: the dates of the stand-in numbers, else the last ship before an empty period, else ageLine
+function cardAge(c, st) {
+  if (st) return { warn: false, text: `newest: ${st.when}` };
+  if (c.last) return { warn: false, text: `last: ${c.last.what}, ${dayShort(c.last.day)}` };
+  return ageLine(c);
+}
+
+function partsLine(c, st, parts) {
+  if (st) return st.parts.join(' · ');
+  if (parts.length) return parts.join(' · ');
+  if (c.value != null) return 'none yet';
+  return c.parts.some((p) => p.state === 'down') ? 'not read' : 'not reported yet';
+}
+
 function card(c) {
   const parts = c.parts.filter((p) => p.ok && p.value && p.counted !== false).map((p) => `${p.short || p.label} ${num(p.value, p.unit)}`);
-  const age = ageLine(c);
+  const st = stand(c);
+  const age = cardAge(c, st);
   const isOpen = open === c.key;
   let bar = null;
   if (c.key === 'money' && c.burn && c.value != null) {  // no amount read: no bar, or the line would start with "of"
@@ -61,10 +85,9 @@ function card(c) {
   return h('button', { class: 'res' + (c.value ? ' has' : '') + (isOpen ? ' open' : ''), type: 'button', 'aria-expanded': String(isOpen),
     onclick: () => { open = isOpen ? null : c.key; renderResults(); } },
     h('span', { class: 'res-label' }, h('i', { 'aria-hidden': 'true' }, c.icon), c.label),
-    h('span', { class: 'res-num' + (c.value == null ? ' none' : '') }, num(c.value, c.unit)),
+    h('span', { class: 'res-num' + (c.value == null ? ' none' : '') + (st ? ' old' : '') }, num(st ? st.value : c.value, c.unit)),
     bar,
-    h('span', { class: 'res-parts' }, parts.length ? parts.join(' · ')
-      : c.value != null ? 'none yet' : c.parts.some((p) => p.state === 'down') ? 'not read' : 'not reported yet'),
+    h('span', { class: 'res-parts' }, partsLine(c, st, parts)),
     h('span', { class: 'res-age' + (age.warn ? ' warn' : '') }, age.text));
 }
 
@@ -78,7 +101,8 @@ function detail(c) {
   const note = { money: 'App Store proceeds after Apple\'s cut, bank inflows except his own transfers, and his half of the Robux at Roblox\'s cash-out rate once 30,000 R$ can be cashed out.',
     paying: 'People who paid: App Store purchases and subscriptions, Roblox buyers (counted per day: someone who buys on two days counts twice).',
     reach: `Views of his own TikTok videos, ${window.BEACON.game} visits, App Store listing impressions.`,
-    shipped: 'What went live: App Store versions, Roblox updates, sites deployed to production.' }[c.key];
+    shipped: 'What went live: App Store versions, Roblox updates, sites deployed to production (Vercel, Cloudflare; not a timer\'s daily refresh), his TikTok videos.',
+    users: 'New people: Roblox first-time players, App Store first downloads. Roblox reports about 2 days late, Apple 1; until a day is in, the card shows their newest days.' }[c.key];
   return h('div', { class: 'res-detail' },
     h('div', { class: 'd-head' }, h('b', null, `${c.icon} ${c.label}`), note ? h('span', null, note) : null),
     h('ul', { class: 'd-parts' }, rows),
