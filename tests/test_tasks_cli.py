@@ -319,9 +319,9 @@ class DecisionNoteTest(unittest.TestCase):
 
     def test_refused_only_on_an_open_decision_task_from_a_session(self):
         cli = load_cli()
-        held = {'id': 9, 'tags': ['decision'], 'status': 'todo'}
+        held = {'id': 9, 'tags': ['decision'], 'status': 'todo', 'waiting_on_him': True}
         self.assertIn('only holds his open question', cli.decision_note_refusal(held, 'Claude Code abc12345'))
-        self.assertEqual(cli.decision_note_refusal({**held, 'status': 'doing'}, 'Claude Code abc12345'), '')
+        self.assertEqual(cli.decision_note_refusal({**held, 'waiting_on_him': False}, 'Claude Code abc12345'), '')  # answered: the resumed run reports
         self.assertEqual(cli.decision_note_refusal({**held, 'tags': ['claude']}, 'Claude Code abc12345'), '')
         self.assertEqual(cli.decision_note_refusal(held, None), '')
 
@@ -331,7 +331,7 @@ class DecisionNoteTest(unittest.TestCase):
 
         def hub(path, body=None, **_):
             sent.append((path, body))
-            return {'id': 9, 'tags': ['decision'], 'status': 'todo'}
+            return {'id': 9, 'tags': ['decision'], 'status': 'todo', 'waiting_on_him': True}
         with mock.patch.object(cli, 'call', hub), mock.patch.object(cli, 'author', lambda: 'Claude Code abc12345'), \
                 self.assertRaises(SystemExit):
             cli.cmd_note(mock.Mock(id=9, text='his other ask'))

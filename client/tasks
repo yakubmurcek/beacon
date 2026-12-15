@@ -3544,10 +3544,10 @@ def cmd_note(a):
 
 
 def decision_note_refusal(t, who):
-    """A session may not note on a still-open task the hub filed only to hold his question (2026-12-15: his two
+    """A session may not note on a task the hub filed only to hold his question while that question waits on him (2026-12-15: his two
     task-page asks were parked there as a note, read only if he said yes to an unrelated card, and the note satisfied
     the Stop hook). His new ask is its own task; more about the question goes on the card. '' = allowed."""
-    if 'decision' not in (t.get('tags') or []) or t.get('status') != 'todo' or not (who or '').startswith('Claude Code'):
+    if 'decision' not in (t.get('tags') or []) or not t.get('waiting_on_him') or not (who or '').startswith('Claude Code'):
         return ''
     return (f"tasks: refused: #{t['id']} only holds his open question; a note there is read only if he answers it. "
             'Something he asked for: `tasks add "<outcome>" -b -` (then `tasks handoff` or work it). More about the '
