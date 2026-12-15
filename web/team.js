@@ -50,7 +50,8 @@ function ageLine(c) {
 // A period the platforms haven't reported yet (nothing known above 0) still says something: their newest day (or 7 days), dated.
 function stand(c) {
   const lp = c.parts.filter((p) => p.last);
-  if (c.value || !lp.length) return null;  // a known 0 beside a platform not in yet is no answer either
+  // a known 0 beside a platform not in yet is no answer either; a 0 from a live platform is (nothing today yet)
+  if (c.value || !lp.length || c.parts.some((p) => p.ok && /^read/.test(p.age))) return null;
   const span = (l) => (l.from === l.to ? dayShort(l.to) : `${dayShort(l.from)}–${dayShort(l.to)}`);
   return { value: lp.reduce((a, p) => a + p.last.value, 0), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
     when: [...new Set(lp.map((p) => span(p.last)))].join(' · ') };
