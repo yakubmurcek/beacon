@@ -19,7 +19,7 @@ export const colOf = (status) => (CLOSED.includes(status) ? 'closed' : status);
  *   onMore: (k: string) => void, onClosed: (open: boolean) => void }} o
  */
 export function board(rows, o) {
-  const extra = [...new Set(rows.map((r) => r.status))].filter((k) => k && !PIPE.includes(k) && !CLOSED.includes(k)).sort();
+  const extra = [...new Set(rows.map((r) => r.status))].filter((k) => k && !PIPE.includes(k) && !CLOSED.includes(k)).sort((a, b) => a.localeCompare(b));
   /** @type {Col[]} */
   const cols = [...PIPE, ...extra, 'closed'].map((key) => ({
     key, word: key === 'closed' ? 'Closed' : o.word(key), color: key === 'closed' ? 'var(--bad)' : o.color(key),
