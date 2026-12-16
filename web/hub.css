@@ -86,7 +86,7 @@
 .top .top-row { flex-wrap: wrap; row-gap: var(--sp-2); }
 .top .tools { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto;
   min-width: min-content; flex: 1 1 0; }
-.top .tools #search { flex: 1 1 0; width: auto; max-width: 240px; min-width: 140px; margin: 0; height: 36px; }
+.top .tools #search { flex: 1 1 0; width: 0; max-width: 240px; min-width: 140px; margin: 0; height: 36px; }
 .top .tools .datenav { flex: none; }
 .top .top-row > .theme-toggle { margin-left: auto; }
 .top .tools + .theme-toggle { margin-left: 0; }

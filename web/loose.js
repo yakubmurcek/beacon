@@ -61,8 +61,8 @@ function render() {
         onclick: () => { filter = k; all = false; render(); } }, `${label} ${count(k)}`))),
     rows.length ? h('ul', { class: 'asks' }, (all ? rows : rows.slice(0, SHOWN)).map(row))
       : h('p', { class: 'quiet' }, 'Nothing here'),
-    rows.length > SHOWN && !all ? h('button', { type: 'button', class: 'ask-more', onclick: () => { all = true; render(); } },
-      `Show all ${rows.length}`) : null);
+    ...(rows.length > SHOWN && !all ? [h('button', { type: 'button', class: 'ask-more', onclick: () => { all = true; render(); } },
+      `Show all ${rows.length}`)] : []));  // replaceChildren prints a null as the word "null"
 }
 
 async function load() {
