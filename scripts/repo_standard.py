@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# pyright: strict
 """The one repo workflow standard (engineering-standards skill, "Repo workflow standard"), applied and checked.
 
   repo-standard apply OWNER/REPO --type web|ios|tool|roblox [--check-cmd CMD] [--deny REGEX ...] [--dry-run]
@@ -19,6 +20,8 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable, Iterable
+from typing import Any, cast
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -79,7 +82,7 @@ class GhError(RuntimeError):
     pass
 
 
-def run(args, stdin=None):
+def run(args: list[str], stdin: str | None = None) -> str:
     """`gh` with these args; stdout, or GhError with GitHub's message. Swapped in tests."""
     r = subprocess.run(['gh', *args], input=stdin, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
@@ -87,7 +90,7 @@ def run(args, stdin=None):
     return r.stdout
 
 
-def api(path, method='GET', body=None, raw=False):
+def api(path: str, method: str = 'GET', body: Any = None, raw: bool = False) -> Any:
     """One REST call (gh 2.46 on the boxes: `gh api` only, no newer subcommands)."""
     args = ['api', '-X', method, path]
     if raw:
@@ -98,7 +101,16 @@ def api(path, method='GET', body=None, raw=False):
     return out if raw else (json.loads(out) if out.strip() else None)
 
 
-def maybe(path, raw=False):
+def dig(x: Any, *keys: str) -> Any:
+    """x[k1][k2]... through JSON objects, None where a key or object is missing."""
+    for k in keys:
+        if not isinstance(x, dict):
+            return None
+        x = cast(dict[str, Any], x).get(k)
+    return x
+
+
+def maybe(path: str, raw: bool = False) -> Any:
     """GET, None when absent (404)."""
     try:
         return api(path, raw=raw)
@@ -108,13 +120,13 @@ def maybe(path, raw=False):
         raise
 
 
-def jobs(workflow):
+def jobs(workflow: str) -> set[str]:
     """Check names a workflow file reports: each job's `name:`, else its id (a job with a matrix or an expression in
     its name reports other names and is left out)."""
     m = re.search(r'^jobs:\s*\n(.*)', workflow, re.S | re.M)
     if not m:
         return set()
-    out = set()
+    out: set[str] = set()
     for block in re.split(r'(?m)^(?=  [\w-]+:\s*$)', m.group(1)):
         head = re.match(r'  ([\w-]+):\s*$', block.split('\n', 1)[0])
         if not head or re.search(r'(?m)^    strategy:', block):
@@ -126,38 +138,43 @@ def jobs(workflow):
     return out
 
 
-def workflows(repo, ref='main'):
+def workflows(repo: str, ref: str = 'main') -> dict[str, str]:
     """{path: text} of the workflow files on `ref`."""
-    listing = maybe(f'repos/{repo}/contents/.github/workflows?ref={ref}') or []
+    listing: list[Any] = maybe(f'repos/{repo}/contents/.github/workflows?ref={ref}') or []
     return {f['path']: api(f"repos/{repo}/contents/{f['path']}?ref={ref}", raw=True)
             for f in listing if f['name'].endswith(('.yml', '.yaml'))}
 
 
-def produced(flows):
-    return set().union(*(jobs(t) for t in flows.values())) if flows else set()
+def produced(flows: dict[str, str]) -> set[str]:
+    out: set[str] = set()
+    for text in flows.values():
+        out |= jobs(text)
+    return out
 
 
-def main_ruleset(repo):
+def main_ruleset(repo: str) -> Any:
     """The active ruleset on the default branch (full body), else None."""
-    for r in api(f'repos/{repo}/rulesets') or []:
+    found: list[Any] = api(f'repos/{repo}/rulesets') or []
+    for r in found:
         full = api(f"repos/{repo}/rulesets/{r['id']}")
-        inc = ((full.get('conditions') or {}).get('ref_name') or {}).get('include') or []
+        inc: list[str] = dig(full, 'conditions', 'ref_name', 'include') or []
         if full.get('target') == 'branch' and full.get('enforcement') == 'active' and \
                 ('~DEFAULT_BRANCH' in inc or 'refs/heads/main' in inc):
             return full
     return None
 
 
-def rule(ruleset, kind):
-    return next((r for r in (ruleset or {}).get('rules', []) if r['type'] == kind), None)
+def rule(ruleset: Any, kind: str) -> Any:
+    rules: list[Any] = dig(ruleset, 'rules') or []
+    return next((r for r in rules if r['type'] == kind), None)
 
 
-def contexts(ruleset):
-    got = rule(ruleset, 'required_status_checks') or {}
-    return [c['context'] for c in (got.get('parameters') or {}).get('required_status_checks', [])]
+def contexts(ruleset: Any) -> list[str]:
+    got: list[Any] = dig(rule(ruleset, 'required_status_checks'), 'parameters', 'required_status_checks') or []
+    return [c['context'] for c in got]
 
 
-def ruleset_body(required, codeql):
+def ruleset_body(required: list[str], codeql: bool) -> dict[str, Any]:
     rules = [{'type': 'deletion'}, {'type': 'non_fast_forward'}, {'type': 'required_linear_history'},
              {'type': 'pull_request', 'parameters': {
                  'required_approving_review_count': 0, 'dismiss_stale_reviews_on_push': False,
@@ -175,7 +192,7 @@ def ruleset_body(required, codeql):
             'conditions': {'ref_name': {'include': ['~DEFAULT_BRANCH'], 'exclude': []}}, 'rules': rules}
 
 
-def wanted_checks(repo, flows, current):
+def wanted_checks(flows: dict[str, str], current: Any) -> list[str]:
     """Required checks: what the ruleset already requires plus the standard four, each only when a workflow on main
     runs it (a required check nothing reports holds every PR forever)."""
     have = produced(flows)
@@ -184,11 +201,11 @@ def wanted_checks(repo, flows, current):
 
 # ------------------------------------------------------------------ files the PR adds
 
-def check_setup(tree, pkg, kind, check_cmd):
+def check_setup(tree: set[str], pkg: Any, kind: str, check_cmd: str | None) -> tuple[str, str]:
     if check_cmd:
         kit = 'pnpm' if 'pnpm-lock.yaml' in tree else 'npm' if 'package.json' in tree else 'script'
         return SETUP[kit][0], check_cmd
-    if pkg and 'check' in (pkg.get('scripts') or {}):
+    if 'check' in (dig(pkg, 'scripts') or {}):
         return SETUP['pnpm' if 'pnpm-lock.yaml' in tree else 'npm']
     if 'scripts/check' in tree:
         return SETUP['script']
@@ -196,7 +213,7 @@ def check_setup(tree, pkg, kind, check_cmd):
                      '(engineering-standards "the one check command")')
 
 
-def dependabot(tree):
+def dependabot(tree: set[str]) -> str:
     """Weekly, grouped, a 7-day cooldown; patch updates in their own group (the gate merges those), minors and
     majors apart (they wait for the owner)."""
     eco = [e for e, marks in (('npm', ('package.json',)), ('pip', ('requirements.txt', 'pyproject.toml',
@@ -218,7 +235,7 @@ def dependabot(tree):
     return '\n'.join(out) + '\n'
 
 
-def automerge(repo, kind, login, required, deny):
+def automerge(repo: str, kind: str, login: str, required: list[str], deny: list[str]) -> str:
     return json.dumps({
         'why': 'Repo workflow standard (engineering-standards skill): fix and refactor PRs, and Dependabot patch '
                'updates, merge without the owner when every required check is green on current main and a fresh '
@@ -229,7 +246,7 @@ def automerge(repo, kind, login, required, deny):
         'rollback': SHIP[kind][1], 'deny_paths': [*DEFAULT_DENY, *deny]}, indent=2) + '\n'
 
 
-def how_we_ship(kind):
+def how_we_ship(kind: str) -> str:
     ship, back = SHIP[kind]
     return ('\n## How we ship\n\n'
             'Every change is a short branch and one pull request into `main` (squash merge, branch deleted). '
@@ -239,11 +256,11 @@ def how_we_ship(kind):
             f'{ship}\n\n{back}\n')
 
 
-def planned_files(repo, kind, main, gate):
+def planned_files(repo: str, kind: str, main: dict[str, Any], gate: dict[str, Any]) -> dict[str, str]:
     """{path: text} the PR adds or changes; a file main already has stays its own (check reports its drift).
     `main`: tree (paths), pkg (package.json or None), readme; `gate`: login, required, deny, check_cmd."""
     tree, pkg, readme = main['tree'], main['pkg'], main['readme']
-    out = {}
+    out: dict[str, str] = {}
     names = {os.path.basename(p) for p in tree if p.startswith('.github/workflows/')}
     if 'check.yml' not in names:
         setup, cmd = check_setup(tree, pkg, kind, gate['check_cmd'])
@@ -266,12 +283,12 @@ def planned_files(repo, kind, main, gate):
     return out
 
 
-def read(name):
+def read(name: str) -> str:
     with open(os.path.join(TEMPLATES, name), encoding='utf-8') as f:
         return f.read()
 
 
-def open_pr(repo, files, base_sha):
+def open_pr(repo: str, files: dict[str, str], base_sha: str) -> str:
     """One branch off main with every file, then a PR (REST only: no clone needed)."""
     try:
         api(f'repos/{repo}/git/refs', 'POST', {'ref': f'refs/heads/{BRANCH}', 'sha': base_sha})
@@ -292,7 +309,8 @@ def open_pr(repo, files, base_sha):
                   'Rollback: revert this squash commit; the repo then has its old CI and no gate rules.'})['html_url']
 
 
-def apply(repo, kind, check_cmd=None, deny=(), dry=False, say=print):
+def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str] = (), dry: bool = False,
+          say: Callable[[str], None] = print) -> int:
     info = api(f'repos/{repo}')
     public = info['visibility'] == 'public'
     if info['default_branch'] != 'main':
@@ -325,8 +343,8 @@ def apply(repo, kind, check_cmd=None, deny=(), dry=False, say=print):
     readme = maybe(f'repos/{repo}/contents/README.md?ref=main', raw=True)
     flows = workflows(repo)
     current = main_ruleset(repo) if public else None
-    required = wanted_checks(repo, flows, current)
-    login = (settings.CONFIG.get('repo_standard') or {}).get('agent_login') or api('user')['login']
+    required = wanted_checks(flows, current)
+    login: str = dig(settings.CONFIG, 'repo_standard', 'agent_login') or api('user')['login']
     files = planned_files(repo, kind, {'tree': tree, 'pkg': pkg, 'readme': readme},
                           {'login': login, 'required': required or STANDARD_CHECKS, 'deny': list(deny),
                            'check_cmd': check_cmd})
@@ -344,9 +362,9 @@ def apply(repo, kind, check_cmd=None, deny=(), dry=False, say=print):
     else:
         api(f'repos/{repo}/rulesets', 'POST', body)
     got = main_ruleset(repo)
-    strict = ((rule(got, 'required_status_checks') or {}).get('parameters') or {}).get('strict_required_status_checks_policy')
+    strict = dig(rule(got, 'required_status_checks'), 'parameters', 'strict_required_status_checks_policy')
     say(f"ruleset {got['name']} on main, read back: requires {', '.join(contexts(got)) or 'nothing yet'}, "
-        f"up to date with main: {bool(strict)}, bypass: {len(got.get('bypass_actors') or [])}")
+        f"up to date with main: {bool(strict)}, bypass: {len(dig(got, 'bypass_actors') or [])}")
     missing = [c for c in STANDARD_CHECKS if c not in required]
     if missing:
         say(f"not required yet (no workflow on main runs them): {', '.join(missing)}; run apply again after the PR merges")
@@ -355,7 +373,7 @@ def apply(repo, kind, check_cmd=None, deny=(), dry=False, say=print):
 
 # ------------------------------------------------------------------ drift
 
-def drift(repo):
+def drift(repo: str) -> list[str]:
     """What differs from the standard, one plain line each."""
     info = api(f'repos/{repo}')
     flows = workflows(repo)
@@ -368,25 +386,26 @@ def drift(repo):
     return [*out, *drift_public(repo, info), *drift_ruleset(main_ruleset(repo), have, rules)]
 
 
-def drift_settings(repo, info):
-    out = [] if info['default_branch'] == 'main' else [f"default branch is {info['default_branch']}, not main"]
+def drift_settings(repo: str, info: Any) -> list[str]:
+    out: list[str] = [] if info['default_branch'] == 'main' else [f"default branch is {info['default_branch']}, not main"]
     out += [f'setting {key} is {info.get(key)}, should be {want}'
             for key, want in (('allow_squash_merge', True), ('allow_merge_commit', False),
                               ('allow_rebase_merge', False), ('delete_branch_on_merge', True))
             if info.get(key) is not want]
-    branches = {b['name'] for b in api(f'repos/{repo}/branches?per_page=100') or []}
+    listed: list[Any] = api(f'repos/{repo}/branches?per_page=100') or []
+    branches: set[str] = {b['name'] for b in listed}
     return out + [f'long-lived branch {b} (trunk-based: one main)'
                   for b in sorted(branches & {'dev', 'develop', 'staging'})]
 
 
-def drift_files(repo, flows, have, rules):
+def drift_files(repo: str, flows: dict[str, str], have: set[str], rules: Any) -> list[str]:
     out = [f'no workflow on main runs the "{c}" check' for c in (TITLE, SIZE, LEAKS) if c not in have]
     if CHECK not in have and not (have - {TITLE, SIZE, LEAKS}):
         out.append('no workflow on main runs the repo\'s check')
     out += [f'{p} still triggers on a dev branch' for p, t in flows.items() if re.search(r'branches:.*\bdev\b', t)]
+    listed: list[Any] = dig(maybe(f'repos/{repo}/actions/workflows'), 'workflows') or []
     out += [f"{wf['path']} is {wf['state']} (GitHub turns off scheduled runs after 60 quiet days)"
-            for wf in (maybe(f'repos/{repo}/actions/workflows') or {}).get('workflows', [])
-            if wf.get('state', 'active') != 'active' and wf['path'] in flows]
+            for wf in listed if wf['state'] != 'active' and wf['path'] in flows]
     if not rules:
         out.append('no .agent/automerge.json on main: nothing merges by itself')
     elif str(rules.get('repo', '')).lower() != repo.lower() or rules.get('base', 'main') != 'main':
@@ -398,31 +417,30 @@ def drift_files(repo, flows, have, rules):
     return out
 
 
-def drift_public(repo, info):
-    out = []
-    if (((info.get('security_and_analysis') or {}).get('secret_scanning_push_protection') or {})
-            .get('status') != 'enabled'):
+def drift_public(repo: str, info: Any) -> list[str]:
+    out: list[str] = []
+    if dig(info, 'security_and_analysis', 'secret_scanning_push_protection', 'status') != 'enabled':
         out.append('secret push protection is off')
-    fork = maybe(f'repos/{repo}/actions/permissions/fork-pr-contributor-approval') or {}
-    if fork.get('approval_policy') != 'all_external_contributors':
-        out.append(f"outside contributors' workflow runs: {fork.get('approval_policy')}, should need approval")
-    if (maybe(f'repos/{repo}/actions/runners') or {}).get('total_count'):
+    policy = dig(maybe(f'repos/{repo}/actions/permissions/fork-pr-contributor-approval'), 'approval_policy')
+    if policy != 'all_external_contributors':
+        out.append(f"outside contributors' workflow runs: {policy}, should need approval")
+    if dig(maybe(f'repos/{repo}/actions/runners'), 'total_count'):
         out.append('self-hosted runners on a public repo')
     return out
 
 
-def drift_ruleset(rs, have, rules):
+def drift_ruleset(rs: Any, have: set[str], rules: Any) -> list[str]:
     if not rs:
         return ['no active ruleset on main']
     inc = rs['conditions']['ref_name']['include']
-    out = [] if inc in (['~DEFAULT_BRANCH'], ['refs/heads/main']) else [
+    out: list[str] = [] if inc in (['~DEFAULT_BRANCH'], ['refs/heads/main']) else [
         f"ruleset {rs['name']} covers {', '.join(inc)}, not main alone"]
     out += [f"ruleset {rs['name']} has bypass actors"] if rs.get('bypass_actors') else []
     out += [f'ruleset lacks {kind}' for kind in ('deletion', 'non_fast_forward', 'pull_request',
                                                  'required_status_checks') if not rule(rs, kind)]
-    methods = ((rule(rs, 'pull_request') or {}).get('parameters') or {}).get('allowed_merge_methods', ['squash'])
+    methods = dig(rule(rs, 'pull_request'), 'parameters', 'allowed_merge_methods') or ['squash']
     out += [] if methods == ['squash'] else [f'ruleset allows merge methods {methods}, should be squash only']
-    rsc = (rule(rs, 'required_status_checks') or {}).get('parameters') or {}
+    rsc: dict[str, Any] = dig(rule(rs, 'required_status_checks'), 'parameters') or {}
     out += ['required checks need not be up to date with main (strict is off)'] if rsc and not rsc.get(
         'strict_required_status_checks_policy') else []
     req = contexts(rs)
@@ -434,9 +452,9 @@ def drift_ruleset(rs, have, rules):
     return out
 
 
-def own_repos():
+def own_repos() -> list[str]:
     """The owner's own repos pushed in the last 60 days, minus the exempt ones."""
-    cfg = settings.CONFIG.get('repo_standard') or {}
+    cfg: dict[str, Any] = dig(settings.CONFIG, 'repo_standard') or {}
     owner = cfg.get('owner') or api('user')['login']
     since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=60)).strftime('%Y-%m-%dT%H:%M:%SZ')
     out = json.loads(run(['repo', 'list', owner, '--source', '--no-archived', '--limit', '300', '--json',
@@ -446,8 +464,8 @@ def own_repos():
                   and r['nameWithOwner'].split('/')[1].lower() not in exempt)
 
 
-def check(repos, as_json=False, say=print):
-    report = {}
+def check(repos: list[str], as_json: bool = False, say: Callable[[str], None] = print) -> int:
+    report: dict[str, list[str]] = {}
     for repo in repos:
         try:
             report[repo] = drift(repo)
@@ -463,8 +481,8 @@ def check(repos, as_json=False, say=print):
     return 1 if any(report.values()) else 0
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog='repo-standard', description=__doc__.split('\n')[0])
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog='repo-standard', description=(__doc__ or '').split('\n')[0])
     sub = p.add_subparsers(dest='cmd', required=True)
     a = sub.add_parser('apply')
     a.add_argument('repo')
