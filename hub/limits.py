@@ -164,10 +164,14 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
     lo, hi = need(rules.get('hours') or default_hours, 'merge hours')
     cap = need(rules.get('per_day', default_cap), 'merges a day')
     state, now = gate_now(merge_open(lo, hi, hour), lo, hi, cap, str(rules.get('repo') or ''), ctx)
+    deps = rules.get('dependabot')
+    deps = ('Dependabot patch updates merge too, minors and majors wait for you'
+            if isinstance(deps, dict) and cast(dict[str, Any], deps).get('merge') == 'patch'
+            else 'Dependabot updates wait for you')
     return [{'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
-                    'one reverted merge stops it for good · nothing merges while main is red · Dependabot '
-                    'patch updates merge too, minors and majors wait for you · a green PR left open over '
+                    f'one reverted merge stops it for good · nothing merges while main is red · {deps} · '
+                    'a green PR left open over '
                     f"{need(constants(TASK_AGENT).get('STUCK_DAYS'), 'stuck days')} working day shows as stuck",
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 

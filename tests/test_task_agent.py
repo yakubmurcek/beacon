@@ -2384,12 +2384,16 @@ class AutoMergeTest(unittest.TestCase):
                  '- dependency-name: a\n  update-type: version-update:semver-patch\n'
                  '- dependency-name: b\n  update-type: version-update:semver-patch\n')
 
-    def bot_commit(self, msg=None, login='dependabot[bot]', verified=True):
-        return {'sha': 'c1', 'author': {'login': login}, 'parents': [{'sha': 'p'}],
+    def bot_commit(self, msg=None, login='dependabot[bot]', verified=True, parents=1):
+        return {'sha': 'c1', 'author': {'login': login}, 'parents': [{'sha': 'p'}] * parents,
                 'commit': {'message': msg or self.PATCH_MSG, 'verification': {'verified': verified}}}
 
     def deps_pr(self, n, title='build(deps): bump the patch group with 2 updates', **kw):
-        return self.pr(n, title, author={'login': 'app/dependabot'}, labels=[], **kw)
+        return self.pr(n, title, **dict({'author': {'login': 'app/dependabot'}, 'labels': [],
+                                         'headRefName': f'dependabot/npm_and_yarn/patch-{n}'}, **kw))
+
+    DEPS_RULES: ClassVar[dict] = {**RULES, 'deny_paths': [*RULES['deny_paths'], r'(^|/)package(-lock)?\.json$'],
+                                  'dependabot': {'merge': 'patch'}}
 
     def green(self, args, env):
         if args[:2] == ['pr', 'view']:
@@ -2397,29 +2401,44 @@ class AutoMergeTest(unittest.TestCase):
                                           {'name': 'gitleaks', 'conclusion': 'SKIPPED'}]}
         if args[:2] == ['pr', 'list']:
             return self.prs
+        if args[0] == 'api' and '/status' in args[1]:
+            return {'statuses': []}
         return self.commits
 
     def test_a_dependabot_patch_is_only_manifests_lockfiles_and_its_own_signed_commits(self):
         A, f = self.agent, self.file
-        def problem(files=(), commits=None, pr=None, merge=lambda c: False):
+        def problem(files=(), commits=None, pr=None, rules=None):
             return A.dependabot_problem(pr or self.deps_pr(1), list(files) or [f('package.json'), f('package-lock.json')],
-                                        [self.bot_commit()] if commits is None else commits, merge)
-        self.assertEqual(problem(), '')
+                                        [self.bot_commit()] if commits is None else commits, rules or self.DEPS_RULES)
+        self.assertEqual(problem(), '')  # the deny list's package.json line gives way, and only here
+        self.assertIn('off in this repo', problem(rules=self.RULES))
         self.assertEqual(problem(files=[f('web/requirements.txt'), f('uv.lock')]), '')
         self.assertIn('minor', problem(commits=[self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-minor', 1))]))
         self.assertIn('major', problem(commits=[self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-major'))]))
-        self.assertIn('unknown', problem(commits=[self.bot_commit('build(deps): bump a')]))
+        self.assertIn('kind of every update', problem(commits=[self.bot_commit('build(deps): bump a')]))
+        # a second package with no update-type line is never read as a patch
+        unsaid = self.PATCH_MSG + '- dependency-name: c\n'
+        self.assertIn('kind of every update', problem(commits=[self.bot_commit(unsaid)]))
+        self.assertIn('kind of every update', problem(commits=[self.bot_commit(), self.bot_commit('build(deps): bump c')]))
         self.assertIn('src/app.ts', problem(files=[f('package.json'), f('src/app.ts')]))
         self.assertIn('.github/workflows/ci.yml', problem(files=[f('.github/workflows/ci.yml')]))
+        self.assertIn('readable diff', problem(files=[f('package-lock.json', patch=None)]))
+        self.assertIn('too big', problem(files=[f('package-lock.json', 900, 800)]))
+        self.assertEqual(problem(files=[f('package-lock.json', 900, 800)],
+                                 rules={**self.DEPS_RULES, 'dependabot': {'merge': 'patch', 'max_lines': 4000}}), '')
         self.assertIn('not Dependabot', problem(commits=[self.bot_commit(), self.bot_commit(login='someone')]))
         self.assertIn('not Dependabot', problem(commits=[self.bot_commit(verified=False)]))
-        self.assertEqual(problem(commits=[self.bot_commit(), self.bot_commit(login='web-flow')], merge=lambda c: True), '')
+        # a merge, even GitHub-signed (its conflict editor commits as web-flow too), could carry any edit
+        self.assertIn('is a merge', problem(commits=[self.bot_commit(), self.bot_commit(login='web-flow', parents=2)]))
         self.assertIn('kind', problem(pr=self.deps_pr(1, 'ci(deps): bump actions/checkout')))
         self.assertIn('fork', problem(pr=self.deps_pr(1, isCrossRepository=True)))
+        self.assertIn('dependabot/ branch', problem(pr=self.deps_pr(1, headRefName='fix/x')))
+        self.assertIn('its base is dev', problem(pr=self.deps_pr(1, baseRefName='dev')))
 
     def test_a_dependabot_patch_merges_with_no_task_and_no_review_a_minor_waits(self):
+        self.gh_rules['o/app'] = self.DEPS_RULES
         self.agent.gh_json = self.green
-        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json'), self.file('package-lock.json', 900, 800)]
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json'), self.file('package-lock.json')]
         self.agent.task_of = lambda url: self.fail('a Dependabot patch needs no task')
         commits = {1: [self.bot_commit()], 2: [self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-minor'))]}
         self.agent.pr_commits = lambda pr, rules, env: commits[int(pr['url'].rsplit('/', 1)[1])]
@@ -2427,41 +2446,123 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual((self.merged, self.gates), (['https://github.com/o/app/pull/1'], []))
 
+    def test_a_dependabot_patch_waits_while_the_repo_has_not_turned_it_on(self):
+        self.agent.gh_json = self.green
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json')]
+        self.pr_commits[:] = [self.bot_commit()]
+        self.prs = [self.deps_pr(1)]
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+
+    def test_a_dependabot_patch_behind_main_asks_dependabot_to_rebase_once(self):
+        self.gh_rules['o/app'] = self.DEPS_RULES
+        def behind(args, env):
+            return {'behind_by': 2} if args[0] == 'api' and '/compare/' in args[1] else self.green(args, env)
+        self.agent.gh_json = behind
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json')]
+        self.pr_commits[:] = [self.bot_commit()]
+        self.prs = [self.deps_pr(1)]
+        comments = []
+        run = self.agent.subprocess.run
+        def record(cmd, *a, **k):
+            if cmd[1:3] == ['pr', 'comment']:
+                comments.append(cmd[-1])
+            return run(cmd, *a, **k)
+        self.agent.subprocess.run = record
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual((self.merged, comments), ([], ['@dependabot rebase']))
+
     def test_a_dependabot_patch_waits_for_every_check_to_pass(self):
+        self.gh_rules['o/app'] = self.DEPS_RULES
         self.agent.pr_files = lambda pr, rules, env: [self.file('package.json')]
         self.pr_commits[:] = [self.bot_commit()]
         self.prs = [self.deps_pr(1)]
         self.agent.automerge()  # setUp's checks carry no conclusion: still running
         self.assertEqual(self.merged, [])
 
-    def test_a_red_main_pauses_merges_and_alarms_once_per_head(self):
-        self.prs = [self.pr(1, 'fix: a')]
-        def red(args, env):
-            if args[0] == 'api' and args[1].endswith('/check-runs?per_page=100'):
-                return {'check_runs': [{'id': 1, 'name': 'check', 'status': 'completed', 'conclusion': 'success'},
-                                       {'id': 2, 'name': 'check', 'status': 'completed', 'conclusion': 'failure'},
-                                       {'id': 3, 'name': 'e2e', 'status': 'completed', 'conclusion': 'cancelled'}]}
+    def test_skipped_checks_never_count_toward_the_checks_a_merge_needs(self):
+        green = {'conclusion': 'SUCCESS'}
+        skipped = {'conclusion': 'SKIPPED'}
+        self.assertTrue(self.agent.all_green([green, skipped], 1))
+        self.assertFalse(self.agent.all_green([green, skipped, skipped], 2))
+        self.assertFalse(self.agent.all_green([green, {'conclusion': 'FAILURE'}], 1))
+
+    def red_main(self, runs, statuses=()):
+        def gh_json(args, env):
+            if args[0] == 'api' and args[1].endswith('/status?per_page=100'):
+                return {'statuses': list(statuses)}
             if args[0] == 'api' and args[1].endswith('/commits/main'):
                 return {'sha': 'head1'}
             return self.green(args, env)
-        self.agent.gh_json = red
+        self.agent.gh_json = gh_json
+        run = self.agent.subprocess.run
+        def check_runs(cmd, *a, **k):
+            if cmd[0] == self.agent.GH and cmd[-1].endswith('/check-runs?per_page=100'):
+                return self.agent.subprocess.CompletedProcess(cmd, 0, ''.join(json.dumps(r) + '\n' for r in runs), '')
+            return run(cmd, *a, **k)
+        self.agent.subprocess.run = check_runs
+
+    def test_a_red_main_pauses_merges_and_alarms_once_per_head(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        suite = {'check_suite': {'id': 1}, 'app': {'id': 15368}}
+        self.red_main([{'id': 1, 'name': 'check', 'status': 'completed', 'conclusion': 'success', **suite},
+                       {'id': 2, 'name': 'check', 'status': 'completed', 'conclusion': 'failure', **suite},
+                       {'id': 3, 'name': 'e2e', 'status': 'completed', 'conclusion': 'cancelled', **suite},
+                       # the same name in another workflow passing later hides nothing
+                       {'id': 4, 'name': 'check', 'status': 'completed', 'conclusion': 'success',
+                        'check_suite': {'id': 2}, 'app': {'id': 15368}}])
         self.agent.automerge()
         self.agent.automerge()
         self.assertEqual(self.merged, [])
         self.assertEqual(len(self.sent), 1)
         self.assertIn('main is red (check)', self.sent[0][-1])
-        self.agent.gh_json = self.green  # green again: merges go on
+        self.red_main([])  # green again: merges go on
         self.agent.automerge()
         self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
 
+    def test_a_failed_deploy_status_reads_as_a_red_main(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.red_main([], statuses=[{'context': 'Vercel', 'state': 'failure'}, {'context': 'x', 'state': 'pending'}])
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertIn('main is red (Vercel)', self.sent[0][-1])
+
+    def test_an_unreadable_main_pauses_merges_and_says_so(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.main_red = lambda rules, env: (_ for _ in ()).throw(RuntimeError('HTTP 403'))
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertIn('could not be read: HTTP 403', self.sent[0][-1])
+
+    def test_a_red_main_at_night_waits_for_the_morning(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.red_main([{'id': 2, 'name': 'check', 'status': 'completed', 'conclusion': 'failure'}])
+        log = {}
+        now = self.agent.NOW()
+        self.agent.NOW = lambda: now + 13 * 3600  # 23:00
+        self.agent.red_alarm(self.RULES, log, 'check', {})
+        self.assertEqual(self.sent, [])
+        self.agent.NOW = lambda: now  # 10:00: the held notice goes out
+        self.agent.flush_held()
+        self.assertIn('main is red (check)', self.sent[0][-1])
+
     def test_green_prs_waiting_over_a_working_day_show_as_stuck_in_one_notice(self):
         self.agent.gh_json = self.green
-        self.prs = [self.pr(1, 'fix: a', labels=[]), self.pr(2, 'fix: b', labels=[])]  # never handed to the gate
+        rollup = [{'name': 'check', 'conclusion': 'SUCCESS'}]
+        a, b = (self.pr(n, f'fix: {x}', labels=[], statusCheckRollup=rollup) for n, x in ((1, 'a'), (2, 'b')))
+        self.prs = [a, b]  # never handed to the gate
         self.agent.automerge()
         self.agent.automerge()
         self.assertEqual(len(self.sent), 1)  # one notice for the repo, not one per PR
         self.assertIn('app: 2 green PRs', self.sent[0][-1])
         self.assertIn('fix: a: no agent-run label', self.sent[0][-1])
+        self.prs = [a, dict(b, statusCheckRollup=[{'name': 'check', 'status': 'IN_PROGRESS'}])]  # b's checks re-run
+        self.agent.automerge()
+        self.prs = [a, b]  # and pass again
+        self.agent.automerge()
+        self.assertEqual(len(self.sent), 1)  # no second notice for the same PRs
+        self.prs = [a]  # b closed: it leaves the record
 
     def test_working_days_skip_the_weekend(self):
         now = self.agent.NOW()  # a Wednesday

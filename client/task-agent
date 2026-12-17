@@ -2590,58 +2590,105 @@ def files_problem(files, rules):
     return ''
 
 
-# Dependabot patch updates merge through the gate with no task and no review (repo workflow standard 2026-12-17:
-# patch updates are below the autonomy line, minors and majors wait for him). Read from a real Dependabot PR
-# (flashletter #139): author `app/dependabot`, commits by `dependabot[bot]` with GitHub's verified signature, and a
-# `update-type: version-update:semver-<kind>` line per bumped package in the commit message.
+# Dependabot patch updates merge through the gate with no task and no review, in a repo whose rules turn it on
+# (`"dependabot": {"merge": "patch"}`, off by default: its deny list keeps manifests and lockfiles his until he merges
+# that line). Repo workflow standard 2026-12-17: patches below the autonomy line, minors and majors his. Read from a
+# real Dependabot PR (flashletter #139): author `app/dependabot`, a `dependabot/` branch, single-parent commits by
+# `dependabot[bot]` with GitHub's verified signature, and per bumped package a `- dependency-name:` line with its
+# `update-type: version-update:semver-<kind>` line. GitHub's documented auto-merge (dependabot/fetch-metadata) trusts
+# the same commit metadata. To build: the patch level read from the diff's own versions, not the message.
 DEPENDABOT = 'app/dependabot'
 DEPS_TITLE = re.compile(r'^build\(deps(-dev)?\): ')
 DEPS_FILES = re.compile(r'(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|uv\.lock|'
                         r'poetry\.lock|pyproject\.toml|requirements[\w.-]*\.(txt|in)|Gemfile(\.lock)?|go\.(mod|sum)|'
                         r'Cargo\.(toml|lock)|Package\.(swift|resolved))$')
-UPDATE_TYPE = re.compile(r'^\s*update-type:\s*version-update:semver-(\w+)', re.M)
+UPDATE_TYPE = re.compile(r'^\s*update-type:\s*version-update:semver-(\S+)', re.M)
+DEP_NAME = re.compile(r'^\s*- dependency-name:', re.M)
 
 
 def is_dependabot(pr):
     return (pr.get('author') or {}).get('login') == DEPENDABOT
 
 
-def dependabot_problem(pr, files, commits, update_merge):
-    """Why this Dependabot PR waits for him ('' = it merges alone): its own non-fork PR with a `build(deps)` title,
-    only manifests and lockfiles, every commit Dependabot's own and signed (or GitHub's own update-branch merge,
-    `update_merge(commit)`), and every update a semver patch."""
-    if pr.get('isCrossRepository') or pr.get('isDraft'):
-        return 'a fork or a draft'
-    if not DEPS_TITLE.match(pr.get('title') or ''):
-        return f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"
-    other = [f['filename'] for f in files for name in paths_of(f) if not DEPS_FILES.search(name)]
-    if other:
-        return f'it touches {other[0]}: only manifests and lockfiles merge alone'
-    kinds = set()
-    for c in commits:
-        signed = ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
-        if (c.get('author') or {}).get('login') == 'dependabot[bot]' and signed:
-            kinds |= set(UPDATE_TYPE.findall((c.get('commit') or {}).get('message') or ''))
-        elif not update_merge(c):
-            return f"commit {str(c.get('sha'))[:7]} is not Dependabot's own"
-    if kinds != {'patch'}:
-        return f"a {'/'.join(sorted(kinds - {'patch'})) or 'unknown'} update: minors and majors are his"
-    return ''
+def dependabot_on(rules):
+    d = rules.get('dependabot')
+    return isinstance(d, dict) and d.get('merge') == 'patch'
 
 
-def all_green(pr, env, need):
-    """At least `need` checks, every one finished and passed (skipped and neutral count as passed)."""
-    got = (gh_json(['pr', 'view', pr['url'], '--json', 'statusCheckRollup'], env) or {}).get('statusCheckRollup') or []
+def dependabot_problem(pr, files, commits, rules):
+    """Why this Dependabot PR waits for him ('' = it merges alone): the repo turned it on; its own non-fork PR on a
+    `dependabot/` branch into the base with a `build(deps)` title; only manifests and lockfiles (the deny list's
+    manifest entries give way, every other file rule holds: size, a readable diff, added and removed lines); every
+    commit Dependabot's own, signed and not a merge (a merge could carry any edit: GitHub's conflict editor also
+    commits as web-flow, so a PR behind its base is rebased by Dependabot instead); every update a semver patch."""
+    if not dependabot_on(rules):
+        return 'Dependabot merges are off in this repo (no "dependabot" line in its rules)'
+    other = [name for f in files for name in paths_of(f) if not DEPS_FILES.search(name)]
+    own = rules['dependabot']
+    return (dependabot_pr_problem(pr, rules)
+            or (f'it touches {other[0]}: only manifests and lockfiles merge alone' if other else '')
+            or files_problem(files, {**rules, 'deny_paths': [],
+                                     **{k: own[k] for k in ('max_lines', 'max_files') if k in own}})
+            or commits_problem(commits)
+            or next((x for x in map(dependabot_commit_problem, commits) if x), ''))
+
+
+def dependabot_pr_problem(pr, rules):
+    checks = [
+        (pr.get('isCrossRepository') or pr.get('isDraft'), 'a fork or a draft'),
+        (not str(pr.get('headRefName') or '').startswith('dependabot/'), 'not on a dependabot/ branch'),
+        (pr.get('baseRefName') != rules.get('base', 'main'),
+         f"its base is {pr.get('baseRefName')}, not {rules.get('base', 'main')}"),
+        (not DEPS_TITLE.match(pr.get('title') or ''), f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"),
+    ]
+    return next((why for bad, why in checks if bad), '')
+
+
+def dependabot_commit_problem(c):
+    sha, msg = str(c.get('sha'))[:7], (c.get('commit') or {}).get('message') or ''
+    kinds = UPDATE_TYPE.findall(msg)
+    checks = [
+        (len(c.get('parents') or []) != 1, f'commit {sha} is a merge: Dependabot rebases instead'),
+        ((c.get('author') or {}).get('login') != 'dependabot[bot]'
+         or ((c.get('commit') or {}).get('verification') or {}).get('verified') is not True,
+         f"commit {sha} is not Dependabot's own"),
+        (not kinds or len(kinds) != len(DEP_NAME.findall(msg)), f'commit {sha} does not say the kind of every update'),
+        (set(kinds) != {'patch'}, f"a {'/'.join(sorted(set(kinds) - {'patch'}))} update: minors and majors are his"),
+    ]
+    return next((why for bad, why in checks if bad), '')
+
+
+def all_green(checks, need):
+    """At least `need` passed checks and none other than passed, skipped or neutral: a skipped one never counts
+    toward `need` (a job skipped for Dependabot, `if: github.actor != ...`, ran no test)."""
     ok = ('SUCCESS', 'SKIPPED', 'NEUTRAL')
-    return len(got) >= need and all((c.get('conclusion') or c.get('state')) in ok for c in got)
+    passed = [c for c in checks if (c.get('conclusion') or c.get('state')) == 'SUCCESS']
+    return len(passed) >= need and all((c.get('conclusion') or c.get('state')) in ok for c in checks)
+
+
+def rollup(pr, env):
+    return (gh_json(['pr', 'view', pr['url'], '--json', 'statusCheckRollup'], env) or {}).get('statusCheckRollup') or []
+
+
+def dependabot_current(pr, rules, env, tried):
+    """True when the branch has every commit of its base. Else, once per head, `@dependabot rebase` (Dependabot's
+    documented command): its rebased commits stay its own, where GitHub's update-branch would add a merge."""
+    cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{pr['baseRefName']}...{pr['headRefOid']}"], env) or {}
+    if not cmp.get('behind_by'):
+        return True
+    if tried.get(pr['url'] + '#rebase') != pr['headRefOid']:
+        tried[pr['url'] + '#rebase'] = pr['headRefOid']
+        subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', '@dependabot rebase'], env=env,
+                       capture_output=True, timeout=60, check=False)
+    return False
 
 
 def merge_dependabot(pr, rules, env, tried):
     """A Dependabot patch: up to date, every check green, then the squash merge of exactly that head. No review:
     the checks are the test (his rule: patches only)."""
-    if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
+    if tried.get(pr['url']) == pr['headRefOid'] or not dependabot_current(pr, rules, env, tried):
         return False
-    if not all_green(pr, env, rules.get('min_checks', 1)):
+    if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
         return False
     tried[pr['url']] = pr['headRefOid']
     subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env,
@@ -2654,41 +2701,48 @@ def merge_dependabot(pr, rules, env, tried):
     return {}
 
 
-def update_merge(c, rules, env):
-    """GitHub's own update-branch merge: two parents, committed and signed by GitHub, the base merged in."""
-    return (len(c.get('parents') or []) == 2 and (c.get('committer') or {}).get('login') == 'web-flow'
-            and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
-            and on_base(c['parents'][1].get('sha'), rules, env))
-
-
 # A main whose checks failed with nothing merged (a clock, an outside service, an expired key: the nightly run
 # catches those) pauses every merge into it and alarms once per head: that cause is fixed first (the standard).
 RED = ('failure', 'timed_out', 'startup_failure')
 
 
 def main_red(rules, env):
-    """The failed checks on the newest commit of the base ('' = none failed): the latest run of each check counts,
-    a cancelled or running one never reads as red."""
-    got = gh_json(['api', f"repos/{rules['repo']}/commits/{rules.get('base', 'main')}/check-runs?per_page=100"], env)
+    """The failed checks on the newest commit of the base ('' = none failed): check runs (all pages, GitHub's
+    `filter=latest` drops re-runs; the newest per app, suite and name) and commit statuses (a Vercel deploy). A
+    cancelled or running one never reads as red."""
+    ref = f"repos/{rules['repo']}/commits/{rules.get('base', 'main')}"
+    r = subprocess.run([GH, 'api', '--paginate', '--jq', '.check_runs[] | tojson', f'{ref}/check-runs?per_page=100'],
+                       env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:  # gh 2.46 has no --slurp: one run per line
+        raise RuntimeError((r.stderr or r.stdout).strip()[:200])
     latest = {}
-    for r in (got.get('check_runs') if isinstance(got, dict) else None) or []:
-        if r.get('status') == 'completed' and r.get('id', 0) >= latest.get(r.get('name'), {}).get('id', 0):
-            latest[r.get('name')] = r
-    return ', '.join(sorted(n for n, r in latest.items() if r.get('conclusion') in RED))
+    for run in (json.loads(line) for line in r.stdout.splitlines() if line.strip()):
+        key = ((run.get('app') or {}).get('id'), (run.get('check_suite') or {}).get('id'), run.get('name'))
+        if run.get('status') == 'completed' and run.get('id', 0) >= latest.get(key, {}).get('id', 0):
+            latest[key] = run
+    red = {run.get('name') for run in latest.values() if run.get('conclusion') in RED}
+    status = gh_json(['api', f'{ref}/status?per_page=100'], env) or {}
+    red |= {s.get('context') for s in status.get('statuses') or [] if s.get('state') in ('failure', 'error')}
+    return ', '.join(sorted(str(n) for n in red))
 
 
 def red_alarm(rules, log, red, env):
-    """Once per red head: one urgent notice. A green main clears the record, so the next red one alarms again."""
+    """Once per red head: one notice, held through the quiet hours. A green main clears the record, so the next red
+    one alarms again."""
     seen = log.setdefault('_red', {})
     if not red:
         seen.pop(rules['repo'], None)
         return
-    head = (gh_json(['api', f"repos/{rules['repo']}/commits/{rules.get('base', 'main')}"], env) or {}).get('sha', '')
-    if seen.get(rules['repo']) == head:
+    try:
+        head = (gh_json(['api', f"repos/{rules['repo']}/commits/{rules.get('base', 'main')}"], env) or {}).get('sha', '')
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        head = ''
+    key = head or red
+    if seen.get(rules['repo']) == key:
         return
-    seen[rules['repo']] = head
-    send(['--key', f"main-red-{rules['repo']}", f"🔴 {rules['repo'].rsplit('/', 1)[-1]}: main is red ({red}). "
-          'Merges into it are paused until it is green again; fix that cause first.'])
+    seen[rules['repo']] = key
+    deliver([['--key', f"main-red-{rules['repo']}", f"🔴 {rules['repo'].rsplit('/', 1)[-1]}: main is red ({red}). "
+              'Merges into it are paused until it is green again; fix that cause first.']], hold=True)
 
 
 def pr_files(pr, rules, env):
@@ -2872,15 +2926,21 @@ def automerge_repo(slug, env):
     if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
         save_log(path, log)
         return
-    red = main_red(rules, env)
+    if not merge_hours(rules):
+        return  # nothing merges: no reads either (a night's red main alarms at the first merge hour)
+    try:
+        red = main_red(rules, env)
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+        red = f'its checks could not be read: {str(e)[:80]}'  # unknown is not green: merges stay paused
     red_alarm(rules, log, red, env)
     save_log(path, log)
-    if red or len(today) >= rules.get('per_day', 3) or not merge_hours(rules):
+    if red:
         return
-    merge_round(rules, env, path, log, today)
+    merge_round(rules, env, path, log, today)  # past the day cap it still names what waits (stuck PRs)
 
 
-PR_FIELDS = 'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository,labels'
+PR_FIELDS = ('url,title,body,isDraft,headRefOid,headRefName,baseRefName,createdAt,author,isCrossRepository,'
+             'labels,statusCheckRollup')
 
 
 def ready_head(url):
@@ -2979,13 +3039,15 @@ def merge_round(rules, env, path, log, today):
     tried = log.setdefault('_reviewed', {})
     held, waiting = [], {}
     for pr in sorted(prs, key=lambda p: p['createdAt']):
-        if len(today) >= rules.get('per_day', 3) or stopped():
+        if stopped():
             break
+        if len(today) >= rules.get('per_day', 3):
+            waiting[pr['url']] = "the day's merge cap is used"
+            continue
         try:
             if is_dependabot(pr):
-                why = dependabot_problem(pr, pr_files(pr, rules, env), pr_commits(pr, rules, env),
-                                         lambda c: update_merge(c, rules, env))
-                waiting[pr['url']] = why or 'its checks have not all passed'
+                why = dependabot_problem(pr, pr_files(pr, rules, env), pr_commits(pr, rules, env), rules)
+                waiting[pr['url']] = why or 'behind main or its checks have not all passed'
                 task = False if why else merge_dependabot(pr, rules, env, tried)
             else:
                 why = below_line(pr, rules) or head_problem(pr, rules, env)
@@ -3017,7 +3079,7 @@ def merge_round(rules, env, path, log, today):
     if held:
         say_his_merges(held, log)
         save_log(path, log)
-    say_stuck(rules, [p for p in prs if waiting.get(p['url'])], waiting, log, env)
+    say_stuck(rules, prs, waiting, log)
     save_log(path, log)
 
 
@@ -3036,25 +3098,17 @@ def working_days_since(iso):
     return days
 
 
-def say_stuck(rules, prs, waiting, log, env):
+def say_stuck(rules, prs, waiting, log):
     """Green PRs open over one working day show on Beacon as stuck, each with the reason it waits (nothing closes
-    by itself): one notice per repo listing them, again only when that list or a reason changes."""
-    stuck = []
-    for pr in prs:
-        if working_days_since(pr['createdAt']) <= STUCK_DAYS:
-            continue
-        try:
-            if all_green(pr, env, 1):
-                stuck.append((pr, waiting[pr['url']]))
-        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
-            continue
-    told = log.setdefault('_stuck', {})
-    key = sorted(f"{pr['url']} {why}" for pr, why in stuck)
-    if not stuck or told.get(rules['repo']) == key:
-        if not stuck:
-            told.pop(rules['repo'], None)
+    by itself): one notice per repo listing them, again only when a PR not told before joins (a PR whose checks
+    re-run after an update drops out and back without a second notice); a closed PR leaves the record."""
+    stuck = [(pr, waiting[pr['url']]) for pr in prs if waiting.get(pr['url'])
+             and working_days_since(pr['createdAt']) > STUCK_DAYS and all_green(pr.get('statusCheckRollup') or [], 1)]
+    told = set(log.setdefault('_stuck', {}).get(rules['repo']) or []) & {pr['url'] for pr in prs}
+    new = [pr for pr, _ in stuck if pr['url'] not in told]
+    log['_stuck'][rules['repo']] = sorted(told | {pr['url'] for pr, _ in stuck})
+    if not new:
         return
-    told[rules['repo']] = key
     lines = '\n'.join(f"• {pr['title'][:70]}: {why} {pr['url']}" for pr, why in stuck[:10])
     more = f'\n… and {len(stuck) - 10} more' if len(stuck) > 10 else ''
     send(['--key', f"stuck-prs-{rules['repo']}", f"⏸️ {rules['repo'].rsplit('/', 1)[-1]}: {len(stuck)} green PRs "
@@ -3087,8 +3141,7 @@ def automerge_dry(rules_file=None):
         for pr in sorted(gh_json(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '50', '--json', PR_FIELDS],
                                  env) or [], key=lambda p: p['createdAt']):
             if is_dependabot(pr):
-                why = dependabot_problem(pr, pr_files(pr, rules, env), pr_commits(pr, rules, env),
-                                         lambda c, rules=rules: update_merge(c, rules, env))
+                why = dependabot_problem(pr, pr_files(pr, rules, env), pr_commits(pr, rules, env), rules)
                 print(f"{pr['url']}  {'held: ' + why if why else 'eligible (Dependabot patch)'}  ({pr['title'][:60]})")
                 continue
             why = [x for x in (below_line(dict(pr, labels=[{'name': AGENT_LABEL}]), rules),
