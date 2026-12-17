@@ -34,6 +34,8 @@ ACTIONS_APP = 15368  # GitHub Actions: a required check only this app may report
 CHECK, TITLE, SIZE, LEAKS = 'check', 'PR title', 'PR size', 'gitleaks'
 STANDARD_CHECKS = [CHECK, TITLE, SIZE, LEAKS]
 RULESET = 'main: standard'
+SLUG = re.compile(r'[A-Za-z0-9][\w.-]*/[\w.-]+')  # owner/repo, nothing a shell or a URL could read as more
+STATE = os.path.expanduser('~/.local/state/repo-standard/drift.json')  # the nightly report's last run
 ACTIVE_DAYS = 14  # --all: repos pushed in the last two weeks (the repos in use)
 BRANCH = 'repo-standard'
 KINDS = ('web', 'ios', 'tool', 'roblox')
@@ -81,12 +83,17 @@ SHIP = {
 }
 
 
+GH_FLAGS = {'-X', '-H', '--input', '-', '--source', '--no-archived', '--limit', '--json'}
+
+
 class GhError(RuntimeError):
     pass
 
 
 def run(args: list[str], stdin: str | None = None) -> str:
     """`gh` with these args; stdout, or GhError with GitHub's message. Swapped in tests."""
+    if any(a.startswith('-') and a not in GH_FLAGS for a in args) or any('\n' in a for a in args):
+        raise GhError(f'refused gh arguments: {args}')
     r = subprocess.run(['gh', *args], input=stdin, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
         raise GhError((r.stderr or r.stdout).strip()[:300])
@@ -328,8 +335,16 @@ def open_pr(repo: str, files: dict[str, str]) -> str:
                   'Rollback: revert this squash commit; the repo then has its old CI and no gate rules.'})['html_url']
 
 
+def checked(repo: str) -> str:
+    """`repo` when it is a plain owner/name, else a refusal (it ends up in API paths and a clone URL)."""
+    if not SLUG.fullmatch(repo):
+        raise SystemExit(f'not an OWNER/REPO: {repo!r}')
+    return repo
+
+
 def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str] = (), dry: bool = False,
           say: Callable[[str], None] = print) -> int:
+    repo = checked(repo)
     info = api(f'repos/{repo}')
     public = info['visibility'] == 'public'
     if info['default_branch'] != 'main':
@@ -396,6 +411,7 @@ def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str
 
 def drift(repo: str) -> list[str]:
     """What differs from the standard, one plain line each."""
+    repo = checked(repo)
     info = api(f'repos/{repo}')
     flows = workflows(repo)
     have = produced(flows)
@@ -481,7 +497,7 @@ def own_repos() -> list[str]:
     out = json.loads(run(['repo', 'list', owner, '--source', '--no-archived', '--limit', '300', '--json',
                           'nameWithOwner,pushedAt']))
     exempt = {x.lower() for x in cfg.get('exempt', [])}
-    return sorted(r['nameWithOwner'] for r in out if r['pushedAt'] >= since
+    return sorted(checked(r['nameWithOwner']) for r in out if r['pushedAt'] >= since
                   and r['nameWithOwner'].split('/')[1].lower() not in exempt)
 
 
@@ -502,10 +518,13 @@ def check(repos: list[str], as_json: bool = False, say: Callable[[str], None] = 
     return 1 if any(report.values()) else 0
 
 
-def report(repos: list[str], state: str, task: str, say: Callable[[str], None] = print) -> int:
+def report(repos: list[str], task: str, say: Callable[[str], None] = print) -> int:
     """The nightly drift job: one note on the drift task with a line per new difference and per one that went away
     since the last run (state: the last run's report). Drift is the job's finding, not its failure: exit 1 only
     when a repo could not be read."""
+    if not task.isdigit():
+        raise SystemExit(f'not a task number: {task!r}')
+    state = STATE
     now: dict[str, list[str]] = {}
     failed = False
     for repo in repos:
@@ -553,14 +572,13 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument('--all', action='store_true')
     c.add_argument('--json', action='store_true')
     c.add_argument('--report', metavar='TASK', help='nightly: note new and fixed drift on this task')
-    c.add_argument('--state', default=os.path.expanduser('~/.local/state/repo-standard/drift.json'))
     args = p.parse_args(argv)
     if args.cmd == 'apply':
         return apply(args.repo, args.type, args.check_cmd, args.deny, args.dry_run)
     if not args.repo and not args.all:
         p.error('check: give OWNER/REPO or --all')
     repos = own_repos() if args.all else [args.repo]
-    return report(repos, args.state, args.report) if args.report else check(repos, args.json)
+    return report(repos, args.report) if args.report else check(repos, args.json)
 
 
 if __name__ == '__main__':

@@ -200,6 +200,11 @@ class Drift(unittest.TestCase):
         self.gh.repo['visibility'] = 'private'
         self.assertEqual(rs.drift(REPO)[0], 'unprotected: private repo, rulesets need GitHub Pro')
 
+    def test_only_plain_repo_names(self):
+        for bad in ('owner/app;rm', '../x', '-X/y', 'owner/app/extra'):
+            with self.assertRaises(SystemExit):
+                rs.drift(bad)
+
     def test_check_exit_code(self):
         out = []
         self.assertEqual(rs.check([REPO], say=out.append), 1)
@@ -216,14 +221,16 @@ class Report(unittest.TestCase):
         real = rs.run_tasks
         rs.run_tasks = notes.append
         self.addCleanup(setattr, rs, 'run_tasks', real)
-        state = os.path.join(tempfile.mkdtemp(), 'drift.json')
-        self.assertEqual(rs.report([REPO], state, '9', say=lambda _: None), 0)
+        real_state = rs.STATE
+        rs.STATE = os.path.join(tempfile.mkdtemp(), 'drift.json')
+        self.addCleanup(setattr, rs, 'STATE', real_state)
+        self.assertEqual(rs.report([REPO], '9', say=lambda _: None), 0)
         self.assertIn('no active ruleset on main', notes[0][2].splitlines()[1])
         self.assertEqual(len(notes[0][2].splitlines()), 2)  # one line per repo
-        rs.report([REPO], state, '9', say=lambda _: None)
+        rs.report([REPO], '9', say=lambda _: None)
         self.assertEqual(len(notes), 1)  # nothing changed: no second note
         gh.repo['allow_merge_commit'] = False
-        rs.report([REPO], state, '9', say=lambda _: None)
+        rs.report([REPO], '9', say=lambda _: None)
         self.assertEqual(notes[1][2].splitlines()[1], '✅ owner/app: fixed: setting allow_merge_commit is True, should be False')
 
 
