@@ -202,11 +202,11 @@ def ruleset_body(required: list[str], codeql: bool) -> dict[str, Any]:
             'conditions': {'ref_name': {'include': ['~DEFAULT_BRANCH'], 'exclude': []}}, 'rules': rules}
 
 
-def wanted_checks(flows: dict[str, str], current: Any) -> list[str]:
+def wanted_checks(flows: dict[str, str], current: Any, extra: Iterable[str] = ()) -> list[str]:
     """Required checks: what the ruleset already requires plus the standard four, each only when a workflow on main
     runs it (a required check nothing reports holds every PR forever)."""
     have = produced(flows)
-    return [c for c in dict.fromkeys([*contexts(current), *STANDARD_CHECKS]) if c in have]
+    return [c for c in dict.fromkeys([*contexts(current), *STANDARD_CHECKS, *extra]) if c in have]
 
 
 # ------------------------------------------------------------------ files the PR adds
@@ -342,16 +342,21 @@ def checked(repo: str) -> str:
     return repo
 
 
-def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str] = (), dry: bool = False,
+def apply(repo: str, kind: str, opts: dict[str, Any] | None = None, dry: bool = False,
           say: Callable[[str], None] = print) -> int:
+    """opts: check_cmd (the repo's check, else found), deny (extra gate regexes), require (extra required checks)."""
+    opts = opts or {}
+    check_cmd: str | None = opts.get('check_cmd')
+    deny: list[str] = list(opts.get('deny') or [])
+    require: list[str] = list(opts.get('require') or [])
     repo = checked(repo)
     info = api(f'repos/{repo}')
     public = info['visibility'] == 'public'
     if info['default_branch'] != 'main':
         raise SystemExit(f"{repo}: default branch is {info['default_branch']}; the standard's one branch is main")
-    plan = [('repo settings: squash only, branch deleted after merge, auto-merge allowed', f'repos/{repo}', 'PATCH', {
+    plan = [('repo settings: squash only, branch deleted after merge', f'repos/{repo}', 'PATCH', {
         'allow_squash_merge': True, 'allow_merge_commit': False, 'allow_rebase_merge': False,
-        'delete_branch_on_merge': True, 'allow_auto_merge': True,
+        'delete_branch_on_merge': True,
         'squash_merge_commit_title': 'PR_TITLE', 'squash_merge_commit_message': 'PR_BODY'})]
     if public:
         plan += [('secret scanning and push protection', f'repos/{repo}', 'PATCH', {'security_and_analysis': {
@@ -377,7 +382,7 @@ def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str
     readme = maybe(f'repos/{repo}/contents/README.md?ref=main', raw=True)
     flows = workflows(repo)
     current = main_ruleset(repo) if public else None
-    required = wanted_checks(flows, current)
+    required = wanted_checks(flows, current, require)
     login: str = dig(settings.CONFIG, 'repo_standard', 'agent_login') or api('user')['login']
     has_check = bool(produced(flows) - {TITLE, SIZE, LEAKS})
     files = planned_files(repo, kind, {'tree': tree, 'pkg': pkg, 'readme': readme, 'has_check': has_check},
@@ -388,6 +393,12 @@ def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str
     if not public:
         say('unprotected: private repo, rulesets need GitHub Pro (owner\'s money call); the gate and pre-push guard it')
         return 0
+    code = [c for c in required if c not in (TITLE, SIZE, LEAKS)]
+    if required and not code:  # a lock with no code check passes broken code: name the repo's own job
+        names = sorted(produced(flows) - {TITLE, SIZE, LEAKS})
+        say(f"ruleset NOT written: no code check would be required; give --require with the repo's check job "
+            f"(its workflows on main run: {', '.join(names) or 'none'})")
+        return 1
     body = ruleset_body(required, codeql)
     if dry:
         say(f"would {'update' if current else 'create'} ruleset {RULESET}: requires {', '.join(required) or 'nothing yet'}")
@@ -443,6 +454,8 @@ def drift_files(repo: str, flows: dict[str, str], have: set[str], rules: Any) ->
     listed: list[Any] = dig(maybe(f'repos/{repo}/actions/workflows'), 'workflows') or []
     out += [f"{wf['path']} is {wf['state']} (GitHub turns off scheduled runs after 60 quiet days)"
             for wf in listed if wf['state'] != 'active' and wf['path'] in flows]
+    if not any(re.search(r'(?m)^\s*schedule:', t) for t in flows.values()):
+        out.append('no workflow runs nightly on main (a red main with nothing merged goes unseen)')
     if not rules:
         out.append('no .agent/automerge.json on main: nothing merges by itself')
     elif str(rules.get('repo', '')).lower() != repo.lower() or rules.get('base', 'main') != 'main':
@@ -566,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument('--type', choices=KINDS, required=True)
     a.add_argument('--check-cmd')
     a.add_argument('--deny', action='append', default=[], help='an extra deny_paths regex for the merge gate')
+    a.add_argument('--require', action='append', default=[], help="a check the ruleset requires (the repo's own CI job)")
     a.add_argument('--dry-run', action='store_true')
     c = sub.add_parser('check')
     c.add_argument('repo', nargs='?')
@@ -574,7 +588,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument('--report', metavar='TASK', help='nightly: note new and fixed drift on this task')
     args = p.parse_args(argv)
     if args.cmd == 'apply':
-        return apply(args.repo, args.type, args.check_cmd, args.deny, args.dry_run)
+        return apply(args.repo, args.type, {'check_cmd': args.check_cmd, 'deny': args.deny, 'require': args.require},
+                     args.dry_run)
     if not args.repo and not args.all:
         p.error('check: give OWNER/REPO or --all')
     repos = own_repos() if args.all else [args.repo]

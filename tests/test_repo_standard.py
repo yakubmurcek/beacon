@@ -151,6 +151,17 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.gh.wrote('.github/workflows/check.yml'), [])
         self.assertTrue(self.gh.wrote('.github/workflows/gitleaks.yml'))
 
+    def test_no_lock_without_a_code_check(self):
+        self.gh.files[f'repos/{REPO}/contents/.github/workflows/pr-rules.yml'] = read('pr-rules.yml')
+        self.gh.files[f'repos/{REPO}/contents/.github/workflows/ci.yml'] = CI.replace('test:', 'build:')
+        self.assertEqual(self.apply(), 1)
+        self.assertEqual(self.gh.rulesets, {})
+        self.assertIn('--require', self.out[-1])
+        self.out.clear()
+        self.assertEqual(self.apply(opts={'require': ['build']}), 0)
+        req = next(r for r in self.gh.rulesets[1]['rules'] if r['type'] == 'required_status_checks')['parameters']
+        self.assertEqual([c['context'] for c in req['required_status_checks']], ['PR title', 'PR size', 'build'])
+
     def test_private_repo_gets_no_ruleset(self):
         self.gh.repo['visibility'] = 'private'
         self.apply()
