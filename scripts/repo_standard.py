@@ -160,7 +160,7 @@ def reported(repo: str) -> set[str]:
             seen.append({str(r['name']) for r in runs})
         if len(seen) == RECENT_PRS:
             break
-    return seen[0].intersection(*seen[1:]) if seen else set()
+    return seen[0].intersection(*seen[1:]) if len(seen) == RECENT_PRS else set()  # too few to tell
 
 
 def stems(flows: dict[str, str]) -> set[str]:
@@ -205,7 +205,9 @@ def ruleset_body(required: list[str], codeql: bool, current: Any = None) -> dict
                         {'type': 'pull_request', 'parameters': {
                             'required_approving_review_count': 0, 'dismiss_stale_reviews_on_push': False,
                             'require_code_owner_review': False, 'require_last_push_approval': False,
-                            'required_review_thread_resolution': False, 'allowed_merge_methods': ['squash']}}]
+                            'required_review_thread_resolution': False,
+                            **(dig(rule(current, 'pull_request'), 'parameters') or {}),
+                            'allowed_merge_methods': ['squash']}}]
     if checks:  # GitHub refuses an empty list: until a PR reports one, PR + no force push only
         rules.append({'type': 'required_status_checks', 'parameters': {
             'strict_required_status_checks_policy': True, 'do_not_enforce_on_create': False,
@@ -223,9 +225,11 @@ def ruleset_body(required: list[str], codeql: bool, current: Any = None) -> dict
 
 
 def wanted_checks(have: set[str], current: Any, extra: Iterable[str] = ()) -> list[str]:
-    """Required Actions checks: what the ruleset already requires plus the standard four, each only when recent PRs
-    reported it (a required check that never reports holds every PR forever)."""
-    return [c for c in dict.fromkeys([*contexts(current, ACTIONS_APP), *STANDARD_CHECKS, *extra]) if c in have]
+    """Required Actions checks: what the ruleset already requires (kept: apply never loosens a lock; drift names one
+    that does not report), plus the standard four and `extra`, each only when recent PRs reported it (a newly
+    required check that never reports holds every PR forever)."""
+    kept = contexts(current, ACTIONS_APP)
+    return list(dict.fromkeys([*kept, *(c for c in [*STANDARD_CHECKS, *extra] if c in have)]))
 
 
 # ------------------------------------------------------------------ files the PR adds
@@ -430,8 +434,17 @@ def apply(repo: str, kind: str, opts: dict[str, Any] | None = None, dry: bool = 
         say(f"ruleset NOT written: no code check would be required; give --require with the repo's check job "
             f"(recent PRs reported: {', '.join(sorted(have - {TITLE, SIZE, LEAKS})) or 'none'})")
         return 1
-    if files and not dry and maybe(f'repos/{repo}/branches/{BRANCH}'):
-        raise SystemExit(f'branch {BRANCH} already exists on {repo}: finish or close its PR first')
+    covers: list[str] = dig(current, 'conditions', 'ref_name', 'include') or []
+    if current and covers not in (['~DEFAULT_BRANCH'], ['refs/heads/main']):
+        raise SystemExit(f"ruleset {current['name']} covers {', '.join(covers)}: apply would take the others' "
+                         'protection away. Retire those branches or move them to a ruleset of their own first')
+    for c in contexts(current, ACTIONS_APP):
+        if c not in have:
+            say(f'kept required "{c}", though recent PRs did not all report it (check lists it)')
+    if files and not dry:
+        if maybe(f'repos/{repo}/branches/{BRANCH}'):
+            raise SystemExit(f'branch {BRANCH} already exists on {repo}: finish or close its PR first')
+        can_push(repo)
     codeql = set_repo(repo, public, dry, say)
     if files:
         say(('would open' if dry else 'opened') + ' PR: ' + (', '.join(files) if dry else open_pr(repo, files)))
@@ -450,6 +463,15 @@ def read_main(repo: str) -> dict[str, Any]:
             'pkg': json.loads(maybe(f'repos/{repo}/contents/package.json?ref=main', raw=True) or 'null'),
             'readme': maybe(f'repos/{repo}/contents/{readme_path}?ref=main', raw=True) if readme_path in tree else None,
             'rules': json.loads(gate) if gate else None}
+
+
+def can_push(repo: str) -> None:
+    """The PR goes up over SSH: a box without a key for GitHub refuses here, before any setting changes."""
+    r = subprocess.run(['git', 'ls-remote', '--exit-code', f'git@github.com:{repo}.git', 'HEAD'], capture_output=True,
+                       text=True, timeout=60, check=False, stdin=subprocess.DEVNULL,
+                       env={**os.environ, 'GIT_SSH_COMMAND': 'ssh -o BatchMode=yes'})
+    if r.returncode:
+        raise SystemExit(f'no SSH access to {repo} from here: {(r.stderr or r.stdout).strip()[:200]}')
 
 
 def set_repo(repo: str, public: bool, dry: bool, say: Callable[[str], None]) -> bool:
@@ -505,6 +527,9 @@ def write_ruleset(repo: str, body: dict[str, Any], current: Any, dry: bool, say:
     else:
         api(f'repos/{repo}/rulesets', 'POST', body)
     got = main_ruleset(repo)
+    if not got:
+        say('ruleset written but not read back as active on main: look at Settings > Rules')
+        return 1
     strict = dig(rule(got, 'required_status_checks'), 'parameters', 'strict_required_status_checks_policy')
     say(f"ruleset {got['name']} on main, read back: requires {', '.join(contexts(got)) or 'nothing yet'}, "
         f"up to date with main: {bool(strict)}, bypass: {len(dig(got, 'bypass_actors') or [])}, "

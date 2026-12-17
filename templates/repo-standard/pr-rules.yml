@@ -23,7 +23,8 @@ jobs:
         run: |
           pattern='^(feat|fix|perf|refactor|test|docs|chore|ci|build|revert)(\([a-z0-9-]+\))?!?: .{3,72}$'
           revert='^Revert ".+"$'  # GitHub's Revert button: the rollback path stays open
-          if [[ ! "$TITLE" =~ $pattern && ! "$TITLE" =~ $revert ]]; then
+          deps='^(build|ci)\(deps(-dev)?\): .+$'  # Dependabot's titles run past 72 characters
+          if [[ ! "$TITLE" =~ $pattern && ! "$TITLE" =~ $revert && ! "$TITLE" =~ $deps ]]; then
             echo "::error::PR title \"$TITLE\" must look like \"feat: add yearly plan\" or \"fix(billing): ...\" (types: feat fix perf refactor test docs chore ci build revert; summary 3-72 chars)."
             exit 1
           fi

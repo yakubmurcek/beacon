@@ -123,6 +123,9 @@ class Apply(unittest.TestCase):
         real_push = rs.push_branch
         rs.push_branch = lambda repo, files: self.gh.pushed.update(files)
         self.addCleanup(setattr, rs, 'push_branch', real_push)
+        real_probe = rs.can_push
+        rs.can_push = lambda repo: None
+        self.addCleanup(setattr, rs, 'can_push', real_probe)
         real_sleep = rs.SLEEP
         rs.SLEEP = lambda _: None
         self.addCleanup(setattr, rs, 'SLEEP', real_sleep)
@@ -191,7 +194,8 @@ class Apply(unittest.TestCase):
         self.apply()
         got = self.gh.rulesets[5]
         self.assertEqual(got['name'], 'protect main')
-        self.assertEqual(required(got), ['check', 'Vercel'])  # Actions' "gone" never reports: dropped
+        self.assertEqual(required(got), ['gone', 'check', 'Vercel'])  # apply never loosens a lock
+        self.assertTrue(any('kept required "gone"' in line for line in self.out))
         self.assertIn({'type': 'required_signatures'}, got['rules'])
         self.assertEqual(got['bypass_actors'], [])
 
@@ -248,6 +252,19 @@ class Apply(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     self.apply()
                 self.assertEqual(self.gh.writes(), [])
+
+    def test_a_ruleset_covering_other_branches_is_refused_before_any_change(self):
+        self.gh.rulesets[5] = dict(rs.ruleset_body([], False), id=5, name='main + dev',
+                                   conditions={'ref_name': {'include': ['refs/heads/main', 'refs/heads/dev'],
+                                                            'exclude': []}})
+        with self.assertRaises(SystemExit):
+            self.apply()
+        self.assertEqual(self.gh.writes(), [])
+
+    def test_too_few_prs_to_tell_means_nothing_newly_required(self):
+        self.gh.report('check', prs=2)
+        self.apply()
+        self.assertEqual(required(self.gh.rulesets[1]), [])
 
     def test_ios_spends_no_macos_minutes_on_main_or_at_night(self):
         self.apply(kind='ios')
@@ -312,6 +329,10 @@ class Drift(unittest.TestCase):
         self.gh.files[f'repos/{REPO}/actions/permissions/fork-pr-contributor-approval'] = json.dumps(
             {'approval_policy': 'all_external_contributors'})
         self.gh.report(*rs.STANDARD_CHECKS)
+        real_probe, real_push = rs.can_push, rs.push_branch
+        rs.can_push, rs.push_branch = (lambda repo: None), (lambda repo, files: None)
+        self.addCleanup(setattr, rs, 'can_push', real_probe)
+        self.addCleanup(setattr, rs, 'push_branch', real_push)
         rs.apply(REPO, kind, say=lambda _: None)
 
     def test_applied_repo_matches(self):
