@@ -79,6 +79,9 @@ run="{\"__typename\": \"CheckRun\", \"name\": \"ci\", \"status\": \"${STUB_GH_RU
 [ "$1 $2 $5" = "pr view statusCheckRollup" ] && {
   echo "{\"statusCheckRollup\": [$run, \"conclusion\": \"${STUB_GH_CHECK:-SUCCESS}\"}]}"; exit 0; }
 [ "$1 $2" = "pr diff" ] && echo "+the fix"
+[ "$1 $2" = "pr view" ] && case "$*" in *headRefName*) [ "${STUB_GH_HEAD-fix/x}" = none ] && exit 1
+  printf '{"url": "%s", "title": "the fix", "headRefName": "%s", "baseRefName": "main"}\n' "$3" "${STUB_GH_HEAD:-fix/x}"
+  exit 0;; esac
 [ "$1 $2" = "pr view" ] && [ -f "$STUB_GH_LOG.merged" ] && { cat "$STUB_GH_LOG.merged"; exit 0; }
 [ "$1 $2" = "pr view" ] && [ -n "$STUB_GH_STATE" ] && echo "$STUB_GH_STATE"
 exit "${STUB_GH_EXIT:-0}"
@@ -110,6 +113,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN', 'STUB_RESULT',
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
             'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
+            'STUB_GH_HEAD',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
             'STUB_LESSON', 'TASK_AGENT_USAGE', 'TASK_AGENT_BRAKE_STATE')}
         # A run's own TASK_AGENT_* settings (the suite is run from inside a task-agent session, which sets SHARD,
@@ -137,6 +141,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         for k in [k for k in os.environ if k.startswith('TASK_AGENT_') and k not in self.env]:
             self.env[k] = os.environ.pop(k)  # a worker's settings (a run inside a live worker) never reach the tests
         for k in ('CLAUDE_CODE_SESSION_ID', 'STUB_ROUTE', 'STUB_GH_EXIT', 'STUB_GH_CHECK', 'STUB_GH_RUN', 'STUB_REVIEW',
+                  'STUB_GH_HEAD',
                   'TASK_AGENT_MAX_RUNS', 'STUB_PHONE', 'STUB_GH_STATE',
                   'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'STUB_LESSON'):
             os.environ.pop(k, None)
@@ -800,16 +805,51 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 0)
         with open(self.gh_log) as f:
             log = f.read()
-        self.assertIn('pr merge https://github.com/o/r/pull/7 --merge\n', log)  # no squash, `dev` stays
+        self.assertIn('pr merge https://github.com/o/r/pull/7 --merge --subject the fix (#7)\n', log)  # kept
         self.assertNotIn('--delete-branch', log)
         self.assertEqual(asked, ['https://github.com/o/r/pull/7'])
         self.assertEqual(self.tasks.get(tid)['status'], 'done')
+
+    def test_his_merge_on_a_release_never_squashes_or_deletes_dev_even_with_no_rules_read(self):
+        tid = self.with_pr()
+        os.environ['STUB_GH_HEAD'] = 'dev'
+        self.agent.pr_rules = lambda url, env: None  # none on main yet, or GitHub unreadable
+        self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 0)
+        with open(self.gh_log) as f:
+            log = f.read()
+        self.assertIn('pr merge https://github.com/o/r/pull/7 --merge --subject the fix (#7)\n', log)
+        self.assertNotIn('--delete-branch', log)
+
+    def test_his_merge_waits_when_the_prs_branches_cant_be_read(self):
+        tid = self.with_pr()
+        os.environ['STUB_GH_HEAD'] = 'none'
+        self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 1)
+        with open(self.gh_log) as f:
+            self.assertNotIn('pr merge', f.read())
+        self.assertIn("couldn't read the PR's branches", self.tasks.get(tid)['comments'][-1]['text'])
+
+    def test_his_merge_of_a_feature_pr_into_dev_squashes_as_before(self):
+        tid = self.with_pr()
+        self.agent.pr_rules = lambda url, env: {'base': 'prod', 'merge_method': 'merge', 'keep_branch': True}
+        self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 0)  # its base is main, not the rules' prod
+        with open(self.gh_log) as f:
+            self.assertIn('pr merge https://github.com/o/r/pull/7 --squash --delete-branch\n', f.read())
+
+    def test_dropping_a_pr_whose_branches_cant_be_read_leaves_its_branch(self):
+        tid = self.with_pr()
+        os.environ['STUB_GH_HEAD'] = 'none'
+        self.agent.main(['reply', str(tid), 'drop'])
+        with open(self.gh_log) as f:
+            log = f.read()
+        self.assertIn('pr close https://github.com/o/r/pull/7\n', log)
+        self.assertNotIn('--delete-branch', log)
 
     def test_his_merge_never_falls_back_to_squash_on_an_unknown_method(self):
         tid = self.with_pr()
         self.agent.pr_rules = lambda url, env: {'merge_method': 'fast-forward'}
         self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 1)
-        self.assertFalse(os.path.exists(self.gh_log))  # not a single gh call: no merge, no comment
+        with open(self.gh_log) as f:
+            self.assertNotIn('pr merge', f.read())
         self.assertFalse(os.path.exists(self.seen + '.review'))  # no review spent on a merge that can't happen
         self.assertIn('merge_method', self.tasks.get(tid)['comments'][-1]['text'])
 
@@ -2464,6 +2504,12 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(self.agent.merge_args({'merge_method': 'rebase'}, pr), ['--rebase', '--delete-branch'])
         self.assertEqual(self.agent.merge_args({'keep_branch': 'yes'}, pr), ['--squash', '--delete-branch'])
         self.assertIsNone(self.agent.merge_args({'merge_method': 'fast-forward'}, pr))
+        into_dev = dict(pr, baseRefName='dev')  # the keys are for PRs into the rules' base only
+        self.assertEqual(self.agent.merge_args({'merge_method': 'merge', 'keep_branch': True}, into_dev),
+                         ['--squash', '--delete-branch'])
+        release = dict(pr, headRefName='dev')  # a long-lived head: never squashed or deleted, rules or not
+        self.assertEqual(self.agent.merge_args(None, release), ['--merge', '--subject', 'Release: newest to production (#4)'])
+        self.assertEqual(self.agent.merge_args({'merge_method': 'squash'}, release)[0], '--merge')
 
     def test_a_release_merges_with_a_merge_commit_and_keeps_its_branch(self):
         self.gh_rules['o/app'] = dict(self.RULES, types=['*'], merge_method='merge', keep_branch=True)

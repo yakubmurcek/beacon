@@ -2413,29 +2413,55 @@ MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not pass
 
 
 MERGE_METHODS = ('squash', 'merge', 'rebase')
+# Branches that outlive any one PR (Tuxie's `dev` is released into `main` by a PR): never deleted, never squashed,
+# whatever a repo's rules say or whether they could be read at all (no branch protection on a free private repo).
+LONG_LIVED = ('main', 'master', 'dev', 'develop')
 
 
-def merge_args(rules, pr=None):
-    """`gh pr merge` flags for a repo, from its rules (None or {} = no rules: squash and delete the branch, as every
-    repo did before). `merge_method` (squash, merge, rebase) and `keep_branch` let a long-lived branch be merged and
-    kept: Tuxie releases `dev` into production `main` with a merge commit, and a squash-and-delete would remove `dev`
-    and split the two histories (2026-12-17). None for a method not named here: nothing merges, rather than the
-    default by surprise. A merge commit carries the PR's title as its subject (GitHub's own reads "Merge pull request
-    #N from ..."), so a revert of it reads `Revert "<title>` and still trips the breaker (`reverted`)."""
+def merge_args(rules, pr):
+    """`gh pr merge` flags for one PR. A repo's `merge_method` (squash, merge, rebase) and `keep_branch` apply to its
+    PRs into the rules' `base` (its releases); every other PR, and every repo without them, merges as before: squash,
+    delete the branch. A PR whose head is a long-lived branch is always a merge commit that keeps it, so a squash or
+    delete can't remove `dev` even when the rules are missing or unreadable (2026-12-17). None for a method not named
+    here: nothing merges, rather than the default by surprise. A merge commit carries the PR's title as its subject
+    (GitHub's own reads "Merge pull request #N from ..."), so its revert reads `Revert "<title>` and still trips the
+    breaker (`reverted`)."""
     rules = rules or {}
-    method = rules.get('merge_method', 'squash')
+    if pr.get('baseRefName') != rules.get('base', 'main'):
+        rules = {}
+    method = 'merge' if pr.get('headRefName') in LONG_LIVED else rules.get('merge_method', 'squash')
     if method not in MERGE_METHODS:
         return None
     args = [f'--{method}']
-    if method == 'merge' and pr and pr.get('title'):
+    if method == 'merge' and pr.get('title') and pr.get('url'):
         args += ['--subject', f"{pr['title']} (#{pr['url'].rstrip('/').rsplit('/', 1)[-1]})"]
-    return args if rules.get('keep_branch') is True else [*args, '--delete-branch']
+    return args if keeps_branch(rules, pr) else [*args, '--delete-branch']
+
+
+def keeps_branch(rules, pr):
+    """True when merging or closing this PR must leave its head branch (see `merge_args`)."""
+    rules = rules or {}
+    return pr.get('headRefName') in LONG_LIVED or (
+        pr.get('baseRefName') == rules.get('base', 'main') and rules.get('keep_branch') is True)
 
 
 def pr_rules(url, env):
-    """The rules of the repo a PR URL belongs to, read from GitHub as the gate reads them; None when it has none."""
+    """The rules of the repo a PR URL belongs to, read from GitHub as the gate reads them; None when it has none or
+    GitHub can't be read (the long-lived-branch guard in `merge_args` still holds then)."""
     m = re.match(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+', url or '')
-    return github_rules(m.group(1), env) if m else None
+    try:
+        return github_rules(m.group(1), env) if m else None
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def pr_head(url, env):
+    """The PR's url, title, head and base branch from GitHub, or None when it can't be read."""
+    try:
+        got = gh_json(['pr', 'view', url, '--json', 'url,title,headRefName,baseRefName'], env)
+    except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
+        return None
+    return got if isinstance(got, dict) and got.get('headRefName') else None
 
 
 def automerge_rules(repo_dir):
@@ -2803,7 +2829,7 @@ def automerge_repo(slug, env):
     merge_round(rules, env, path, log, today)
 
 
-PR_FIELDS = 'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository,labels'
+PR_FIELDS = 'url,title,body,isDraft,headRefOid,headRefName,baseRefName,createdAt,author,isCrossRepository,labels'
 
 
 def ready_head(url):
@@ -2908,7 +2934,7 @@ def merge_round(rules, env, path, log, today):
             if below_line(pr, rules) or head_problem(pr, rules, env):
                 continue  # not handed over, or pushed since: the session's to redo, not his
             why = (files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
-                   or ('' if merge_args(rules) is not None else
+                   or ('' if merge_args(rules, pr) is not None else
                        f"its repo's merge_method {rules.get('merge_method')!r} is not one of {', '.join(MERGE_METHODS)}"))
             if why:
                 held.append((pr, why))
@@ -3105,9 +3131,11 @@ def reply(tid, text, noted=False):
             print(f"There's nothing to merge on #{tid} yet.")
             return 1
         env = gh_env()
-        how = merge_args(pr_rules(pr, env))  # a release PR (Tuxie dev → main) keeps its branch on his word too
+        head = pr_head(pr, env)  # a release PR (Tuxie dev → main) keeps its branch on his word too
+        how = merge_args(pr_rules(pr, env), head) if head else None
         ok, why = (agentrun.merge_gate(pr, task, GH, CLAUDE, env) if how is not None else
-                   (False, f"the repo's merge_method is not one of {', '.join(MERGE_METHODS)}"))
+                   (False, "couldn't read the PR's branches on GitHub" if not head else
+                    f"the repo's merge_method is not one of {', '.join(MERGE_METHODS)}"))
         if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
             note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again once they finish.' if ok is None else ''}")
             print(f"Not merged #{tid}: {why}"[:300])
@@ -3133,7 +3161,8 @@ def reply(tid, text, noted=False):
     elif word in DROP:
         if pr:
             env = gh_env()
-            keep = (pr_rules(pr, env) or {}).get('keep_branch') is True  # never `dev` with its release PR
+            head = pr_head(pr, env)  # unreadable: closed, its branch left (never `dev` with its release PR)
+            keep = not head or keeps_branch(pr_rules(pr, env), head)
             subprocess.run([GH, 'pr', 'close', pr, *([] if keep else ['--delete-branch'])], env=env,
                            capture_output=True, timeout=60)
         note(tid, '🗑️ Dropped (his answer on Beacon).' + (f' Closed {pr}.' if pr else ''), RELAY)
