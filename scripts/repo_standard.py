@@ -10,7 +10,7 @@
       The ruleset requires only checks a workflow on main already runs: run it again once that PR is merged.
   repo-standard check OWNER/REPO | --all [--json] [--report TASK]
       Drift from the standard, one line each; exit 1 when any. A private repo is "unprotected" (rulesets need
-      GitHub Pro). --all: the owner's own repos pushed in the last 60 days, minus `repo_standard.exempt`.
+      GitHub Pro). --all: the owner's own repos pushed in the last 14 days, minus `repo_standard.exempt`.
 """
 import argparse
 import base64
@@ -33,6 +33,7 @@ ACTIONS_APP = 15368  # GitHub Actions: a required check only this app may report
 CHECK, TITLE, SIZE, LEAKS = 'check', 'PR title', 'PR size', 'gitleaks'
 STANDARD_CHECKS = [CHECK, TITLE, SIZE, LEAKS]
 RULESET = 'main: standard'
+ACTIVE_DAYS = 14  # --all: repos pushed in the last two weeks (the repos in use)
 BRANCH = 'repo-standard'
 KINDS = ('web', 'ios', 'tool', 'roblox')
 # Lockfiles and generated files: left out of the PR size (pr-rules.yml) and the only files a Dependabot patch touches.
@@ -454,10 +455,10 @@ def drift_ruleset(rs: Any, have: set[str], rules: Any) -> list[str]:
 
 
 def own_repos() -> list[str]:
-    """The owner's own repos pushed in the last 60 days, minus the exempt ones."""
+    """The owner's own repos pushed in the last ACTIVE_DAYS days, minus the exempt ones."""
     cfg: dict[str, Any] = dig(settings.CONFIG, 'repo_standard') or {}
     owner = cfg.get('owner') or api('user')['login']
-    since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=60)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=ACTIVE_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ')
     out = json.loads(run(['repo', 'list', owner, '--source', '--no-archived', '--limit', '300', '--json',
                           'nameWithOwner,pushedAt']))
     exempt = {x.lower() for x in cfg.get('exempt', [])}
@@ -499,8 +500,12 @@ def report(repos: list[str], state: str, task: str, say: Callable[[str], None] =
             before: dict[str, list[str]] = json.load(f)
     except (OSError, ValueError):
         before = {}
-    lines = [f'🔧 {r}: {x}' for r, xs in now.items() for x in xs if x not in before.get(r, [])]
-    lines += [f'✅ {r}: fixed: {x}' for r, xs in before.items() if r in now for x in xs if x not in now[r]]
+    lines: list[str] = []
+    for r, xs in now.items():  # one line per repo that changed: new differences, then fixed ones
+        new = [x for x in xs if x not in before.get(r, [])]
+        fixed = [x for x in before.get(r, []) if x not in xs]
+        lines += [f'🔧 {r}: ' + '; '.join(new)] if new else []
+        lines += [f'✅ {r}: fixed: ' + '; '.join(fixed)] if fixed else []
     if lines:
         run_tasks(['note', task, f"Repo standard drift, {sum(map(len, now.values()))} open in {len(now)} repos:\n"
                    + '\n'.join(lines)])

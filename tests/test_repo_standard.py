@@ -209,7 +209,8 @@ class Report(unittest.TestCase):
         self.addCleanup(setattr, rs, 'run_tasks', real)
         state = os.path.join(tempfile.mkdtemp(), 'drift.json')
         self.assertEqual(rs.report([REPO], state, '9', say=lambda _: None), 0)
-        self.assertIn('🔧 owner/app: no active ruleset on main', notes[0][2])
+        self.assertIn('no active ruleset on main', notes[0][2].splitlines()[1])
+        self.assertEqual(len(notes[0][2].splitlines()), 2)  # one line per repo
         rs.report([REPO], state, '9', say=lambda _: None)
         self.assertEqual(len(notes), 1)  # nothing changed: no second note
         gh.repo['allow_merge_commit'] = False

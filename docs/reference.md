@@ -1119,10 +1119,10 @@ The engineering-standards skill's "Repo workflow standard" as one command, so a 
   (the default deny list plus `--deny` extras) and a README "How we ship" with the rollback. The ruleset requires only checks a
   workflow on main already runs (a required check nothing reports holds every PR forever): run `apply` again once that PR is in.
 - `scripts/repo-standard check OWNER/REPO | --all [--json]`: one line per difference, exit 1 when any. A private repo is
-  "unprotected" (rulesets need GitHub Pro). `--all` = the owner's own repos pushed in the last 60 days, minus
+  "unprotected" (rulesets need GitHub Pro). `--all` = the owner's own repos pushed in the last 14 days, minus
   `repo_standard.exempt` in the settings (`repo_standard.owner`, `repo_standard.agent_login` default to the gh login).
 - Nightly on atlas (`repo-standard-drift` timer, linux-setup): `check --all --report TASK` notes on that Beacon task one
-  line per new difference and per fixed one since the last run (state `~/.local/state/repo-standard/drift.json`).
+  line per repo with new or fixed differences since the last run (state `~/.local/state/repo-standard/drift.json`).
 
 ## Run
 
