@@ -576,8 +576,8 @@ def kind_of(rules: Any) -> str:
     return str(cast(dict[str, Any], rules).get('kind') or '') if isinstance(rules, dict) else ''
 
 
-DEV_TRIGGER = re.compile(r'branches:[^\n]*\bdev\b|branches:\s*\n(?:[ \t]+-[^\n]*\n)*?[ \t]+-[ \t]*[\'"]?dev[\'"]?[ \t]*$',
-                         re.M)
+DEV_TRIGGER = re.compile(r'branches:(?:[^\n]*\bdev\b|\s*\n(?:[ \t]+-[^\n]*\n)*?[ \t]+-[ \t]*[\'"]?dev[\'"]?[ \t]*$)',
+                         re.M)  # inline `[main, dev]`, or a `- dev` item in the list under it
 
 
 def drift_files(repo: str, flows: dict[str, str], have: set[str], rules: Any) -> list[str]:
