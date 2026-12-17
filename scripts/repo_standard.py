@@ -13,14 +13,15 @@
       GitHub Pro). --all: the owner's own repos pushed in the last 14 days, minus `repo_standard.exempt`.
 """
 import argparse
-import base64
 import datetime
 import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterable
 from typing import Any, cast
 
@@ -290,19 +291,35 @@ def read(name: str) -> str:
         return f.read()
 
 
-def open_pr(repo: str, files: dict[str, str], base_sha: str) -> str:
-    """One branch off main with every file, then a PR (REST only: no clone needed)."""
+def push_branch(repo: str, files: dict[str, str]) -> None:
+    """One commit with every file on a new branch off main, pushed over SSH: GitHub refuses workflow files from an
+    OAuth token without the `workflow` scope (gh's default login), and a deploy over SSH needs none."""
+    work = tempfile.mkdtemp(prefix='repo-standard-')
     try:
-        api(f'repos/{repo}/git/refs', 'POST', {'ref': f'refs/heads/{BRANCH}', 'sha': base_sha})
-    except GhError as e:
-        raise SystemExit(f'branch {BRANCH} already exists on {repo}: finish or close its PR first ({e})') from e
-    for path, text in files.items():
-        old = maybe(f'repos/{repo}/contents/{path}?ref={BRANCH}')
-        body = {'message': f'ci: {path} from the repo workflow standard', 'branch': BRANCH,
-                'content': base64.b64encode(text.encode()).decode()}
-        if old:
-            body['sha'] = old['sha']
-        api(f'repos/{repo}/contents/{path}', 'PUT', body)
+        def git(*args: str) -> None:
+            r = subprocess.run(['git', '-C', work, *args], capture_output=True, text=True, timeout=300, check=False,
+                               stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_SSH_COMMAND': 'ssh -o BatchMode=yes'})
+            if r.returncode:
+                raise GhError(f"git {args[0]}: {(r.stderr or r.stdout).strip()[:300]}")
+        git('clone', '-q', '--depth', '1', '--branch', 'main', f'git@github.com:{repo}.git', '.')
+        if subprocess.run(['git', '-C', work, 'ls-remote', '--exit-code', 'origin', BRANCH],
+                          capture_output=True, timeout=60, check=False).returncode == 0:
+            raise SystemExit(f'branch {BRANCH} already exists on {repo}: finish or close its PR first')
+        git('checkout', '-q', '-b', BRANCH)
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(work, path)) or work, exist_ok=True)
+            with open(os.path.join(work, path), 'w', encoding='utf-8') as f:
+                f.write(text)
+        git('add', '--', *files)
+        git('commit', '-q', '-m', 'ci: repo workflow standard\n\nWritten by Beacon\'s `repo-standard apply`.')
+        git('push', '-q', 'origin', BRANCH)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def open_pr(repo: str, files: dict[str, str]) -> str:
+    """The branch with every file, then a PR."""
+    push_branch(repo, files)
     return api(f'repos/{repo}/pulls', 'POST', {
         'title': 'ci: repo workflow standard', 'head': BRANCH, 'base': 'main',
         'body': 'Adds what `main` lacks from the repo workflow standard (Beacon `repo-standard apply`):\n\n'
@@ -352,7 +369,7 @@ def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str
                           {'login': login, 'required': required or STANDARD_CHECKS, 'deny': list(deny),
                            'check_cmd': check_cmd})
     if files:
-        say(('would open' if dry else 'opened') + ' PR: ' + (', '.join(files) if dry else open_pr(repo, files, main)))
+        say(('would open' if dry else 'opened') + ' PR: ' + (', '.join(files) if dry else open_pr(repo, files)))
     if not public:
         say('unprotected: private repo, rulesets need GitHub Pro (owner\'s money call); the gate and pre-push guard it')
         return 0
@@ -368,7 +385,8 @@ def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str
     strict = dig(rule(got, 'required_status_checks'), 'parameters', 'strict_required_status_checks_policy')
     say(f"ruleset {got['name']} on main, read back: requires {', '.join(contexts(got)) or 'nothing yet'}, "
         f"up to date with main: {bool(strict)}, bypass: {len(dig(got, 'bypass_actors') or [])}")
-    missing = [c for c in STANDARD_CHECKS if c not in required]
+    missing = [c for c in (TITLE, SIZE, LEAKS) if c not in required]
+    missing += [] if set(required) - {TITLE, SIZE, LEAKS} else [CHECK]
     if missing:
         say(f"not required yet (no workflow on main runs them): {', '.join(missing)}; run apply again after the PR merges")
     return 0

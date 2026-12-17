@@ -1,5 +1,4 @@
 """scripts/repo_standard.py: the repo workflow standard applied to a repo and its drift reported, against a fake GitHub."""
-import base64
 import importlib.util
 import json
 import os
@@ -21,7 +20,7 @@ class FakeGitHub:
     """Answers `gh api -X METHOD PATH` from a dict; every write is recorded."""
 
     def __init__(self, visibility='public'):
-        self.calls, self.files, self.rulesets = [], {}, {}
+        self.calls, self.files, self.rulesets, self.pushed = [], {}, {}, {}
         self.repo = {'visibility': visibility, 'default_branch': 'main', 'allow_squash_merge': True,
                      'allow_merge_commit': True, 'allow_rebase_merge': True, 'delete_branch_on_merge': False}
 
@@ -72,7 +71,7 @@ class FakeGitHub:
         return json.dumps(self.rulesets[rid])
 
     def wrote(self, path):
-        return [b for m, p, b in self.calls if m == 'PUT' and p == f'repos/{REPO}/contents/{path}']
+        return [self.pushed[path]] if path in self.pushed else []
 
 
 class Jobs(unittest.TestCase):
@@ -95,6 +94,9 @@ class Apply(unittest.TestCase):
         self.gh.files[f'repos/{REPO}/contents/README.md'] = '# app\n'
         rs.run = self.gh
         self.addCleanup(setattr, rs, 'run', REAL_RUN)
+        real_push = rs.push_branch
+        rs.push_branch = lambda repo, files: self.gh.pushed.update(files)
+        self.addCleanup(setattr, rs, 'push_branch', real_push)
         self.out = []
 
     def apply(self, **kw):
@@ -107,16 +109,16 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.gh.repo['security_and_analysis']['secret_scanning_push_protection'], {'status': 'enabled'})
         self.assertIn(('PUT', f'repos/{REPO}/actions/permissions/fork-pr-contributor-approval',
                        {'approval_policy': 'all_external_contributors'}), self.gh.calls)
-        check = base64.b64decode(self.gh.wrote('.github/workflows/check.yml')[0]['content']).decode()
+        check = self.gh.wrote('.github/workflows/check.yml')[0]
         self.assertIn('run: npm run check', check)
         self.assertIn('schedule:', check)  # the nightly run on main
-        gate = json.loads(base64.b64decode(self.gh.wrote('.agent/automerge.json')[0]['content']))
+        gate = json.loads(self.gh.wrote('.agent/automerge.json')[0])
         self.assertEqual((gate['repo'], gate['authors'], gate['min_checks']), (REPO, ['agent'], 4))
         self.assertIn(r'^\.github/', gate['deny_paths'])
-        readme = base64.b64decode(self.gh.wrote('README.md')[0]['content']).decode()
+        readme = self.gh.wrote('README.md')[0]
         self.assertIn('## How we ship', readme)
         self.assertIn('Roll back', readme)
-        deps = base64.b64decode(self.gh.wrote('.github/dependabot.yml')[0]['content']).decode()
+        deps = self.gh.wrote('.github/dependabot.yml')[0]
         self.assertIn('cooldown', deps)
         self.assertIn('update-types: [patch]', deps)  # patches apart from minors: only those merge alone
 
