@@ -230,19 +230,20 @@ class Report(unittest.TestCase):
         self.addCleanup(setattr, rs, 'run', REAL_RUN)
         notes = []
         real = rs.run_tasks
-        rs.run_tasks = notes.append
+        rs.run_tasks = lambda args, text: notes.append((args, text))
         self.addCleanup(setattr, rs, 'run_tasks', real)
         real_state = rs.STATE
         rs.STATE = os.path.join(tempfile.mkdtemp(), 'drift.json')
         self.addCleanup(setattr, rs, 'STATE', real_state)
         self.assertEqual(rs.report([REPO], '9', say=lambda _: None), 0)
-        self.assertIn('no active ruleset on main', notes[0][2].splitlines()[1])
-        self.assertEqual(len(notes[0][2].splitlines()), 2)  # one line per repo
+        self.assertIn('no active ruleset on main', notes[0][1].splitlines()[1])
+        self.assertEqual(len(notes[0][1].splitlines()), 2)  # one line per repo
+        self.assertEqual(notes[0][0], ['note', '9', '-'])  # the text goes in on stdin
         rs.report([REPO], '9', say=lambda _: None)
         self.assertEqual(len(notes), 1)  # nothing changed: no second note
         gh.repo['allow_merge_commit'] = False
         rs.report([REPO], '9', say=lambda _: None)
-        self.assertEqual(notes[1][2].splitlines()[1], '✅ owner/app: fixed: setting allow_merge_commit is True, should be False')
+        self.assertEqual(notes[1][1].splitlines()[1], '✅ owner/app: fixed: setting allow_merge_commit is True, should be False')
 
 
 def read(name):

@@ -141,8 +141,8 @@ def jobs(workflow: str) -> set[str]:
         head = re.match(r'  ([\w-]+):\s*$', block.split('\n', 1)[0])
         if not head or re.search(r'(?m)^    strategy:', block):
             continue
-        name = re.search(r'(?m)^    name:\s*(.+?)\s*$', block)
-        label = name.group(1).strip('\'"') if name else head.group(1)
+        name = re.search(r'(?m)^    name:[ \t]*(\S.*)$', block)
+        label = name.group(1).strip().strip('\'"') if name else head.group(1)
         if '${{' not in label:
             out.add(label)
     return out
@@ -558,8 +558,8 @@ def report(repos: list[str], task: str, say: Callable[[str], None] = print) -> i
         lines += [f'🔧 {r}: ' + '; '.join(new)] if new else []
         lines += [f'✅ {r}: fixed: ' + '; '.join(fixed)] if fixed else []
     if lines:
-        run_tasks(['note', task, f"Repo standard drift, {sum(map(len, now.values()))} open in {len(now)} repos:\n"
-                   + '\n'.join(lines)])
+        run_tasks(['note', task, '-'], f"Repo standard drift, {sum(map(len, now.values()))} open in {len(now)} repos:\n"
+                  + '\n'.join(lines))
     os.makedirs(os.path.dirname(state) or '.', exist_ok=True)
     with open(state, 'w', encoding='utf-8') as f:
         json.dump({**before, **now}, f, indent=1)
@@ -567,8 +567,9 @@ def report(repos: list[str], task: str, say: Callable[[str], None] = print) -> i
     return 1 if failed else 0
 
 
-def run_tasks(args: list[str]) -> None:
-    subprocess.run(['tasks', *args], check=True, capture_output=True, text=True, timeout=60)
+def run_tasks(args: list[str], text: str) -> None:
+    """The note goes in on stdin (`tasks note ID -`): no file content ever lands on a command line."""
+    subprocess.run(['tasks', *args], input=text, check=True, capture_output=True, text=True, timeout=60)
 
 
 def main(argv: list[str] | None = None) -> int:
