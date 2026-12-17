@@ -57,6 +57,11 @@ DEFAULT_DENY = [
     r'(^|/)migrations?/', r'\.sql$', r'(^|/)supabase/', r'drizzle',
     r'auth', r'session', r'middleware\.', r'billing', r'stripe', r'payment', r'webhook',
     r'secret', r'\.env', r'prompt',
+    # build, deploy and app-signing config, and every other ecosystem's manifest (site-score pilot review)
+    r'(^|/)\.gitleaks', r'(^|/)\.pre-commit-config\.yaml$', r'(^|/)requirements[^/]*\.(txt|in)$',
+    r'(^|/)(Package\.swift|Podfile|Gemfile|Cargo\.toml|go\.mod)$', r'\.pbxproj$', r'\.entitlements$',
+    r'(^|/)Info\.plist$', r'(^|/)(vercel\.json|wrangler\.(toml|jsonc?)|Dockerfile|\.nvmrc|\.node-version)$',
+    r'(^|/)next\.config\.',
 ]
 SETUP = {
     'npm': ('      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0\n'
@@ -261,8 +266,9 @@ def node_version(setup: str, pkg: Any) -> str:
 def dependabot(tree: set[str]) -> str:
     """Weekly, grouped, a 7-day cooldown; patch updates in their own group (the gate merges those), minors and
     majors apart (they wait for the owner)."""
-    eco = [e for e, marks in (('npm', ('package.json',)), ('pip', ('requirements.txt', 'pyproject.toml',
-                                                                  'requirements-dev.txt')),
+    python = 'uv' if 'uv.lock' in tree else 'pip'  # Dependabot reads uv.lock only as its own ecosystem
+    eco = [e for e, marks in (('npm', ('package.json',)), (python, ('requirements.txt', 'pyproject.toml',
+                                                                    'requirements-dev.txt')),
                               ('swift', ('Package.swift',)), ('bundler', ('Gemfile',)))
            if any(m in tree for m in marks)]
     out = ['# Written by Beacon\'s `repo-standard apply`. Patch updates merge through the merge gate; minors and',
@@ -293,11 +299,14 @@ def automerge(repo: str, kind: str, login: str, required: list[str], deny: list[
         'rollback': SHIP[kind][1], 'deny_paths': [*DEFAULT_DENY, *deny]}, indent=2) + '\n'
 
 
-def how_we_ship(kind: str) -> str:
+def how_we_ship(kind: str, public: bool = True) -> str:
     ship, back = SHIP[kind]
+    who = ('The ruleset on `main` requires the checks to pass on an up-to-date branch' if public else
+           'A private repo has no ruleset (that needs GitHub Pro): the merge gate and the pre-push hook hold to the '
+           'checks')
     return ('\n## How we ship\n\n'
             'Every change is a short branch and one pull request into `main` (squash merge, branch deleted). '
-            'The ruleset on `main` requires the checks to pass on an up-to-date branch: the one `check`, '
+            f'{who}: the one `check`, '
             '`PR title` (`type(scope): summary`), `PR size` (400 changed lines, lockfiles and generated files '
             'left out; the `big-ok` label for an exception) and `gitleaks`. '
             f'{ship}\n\n{back}\n')
@@ -331,17 +340,20 @@ def planned_files(repo: str, kind: str, main: dict[str, Any], gate: dict[str, An
         out['.github/workflows/pr-rules.yml'] = read('pr-rules.yml').replace('__SKIP__', LOCKFILES.replace('\\', '\\\\'))
     if 'gitleaks' not in names:
         out['.github/workflows/gitleaks.yml'] = read('gitleaks.yml')
+    added = {'.github/workflows/check.yml': [CHECK], '.github/workflows/pr-rules.yml': [TITLE, SIZE],
+             '.github/workflows/gitleaks.yml': [LEAKS]}
+    need = list(dict.fromkeys([*gate['required'], *(c for p in out for c in added.get(p, []))]))
     if not tree & {'.github/dependabot.yml', '.github/dependabot.yaml'}:
         out['.github/dependabot.yml'] = dependabot(tree)
     rules = main.get('rules')
     if not rules:
-        out['.agent/automerge.json'] = automerge(repo, kind, gate['login'], gate['required'], gate['deny'])
-    elif gate['required'] and rules.get('min_checks') != len(gate['required']):
-        out['.agent/automerge.json'] = json.dumps({**rules, 'min_checks': len(gate['required'])}, indent=2,
+        out['.agent/automerge.json'] = automerge(repo, kind, gate['login'], need, gate['deny'])
+    elif need and rules.get('min_checks') != len(need):
+        out['.agent/automerge.json'] = json.dumps({**rules, 'min_checks': len(need)}, indent=2,
                                                   ensure_ascii=False) + '\n'
     if '## How we ship' not in (readme or ''):
         out[main.get('readme_path') or 'README.md'] = ((readme or f'# {repo.split("/")[1]}\n').rstrip('\n') + '\n'
-                                                       + how_we_ship(kind))
+                                                       + how_we_ship(kind, main.get('public', True)))
     return out
 
 
@@ -410,7 +422,8 @@ def apply(repo: str, kind: str, opts: dict[str, Any] | None = None, dry: bool = 
     required = wanted_checks(have, current, require)
     main['has_check'] = bool(({CHECK, *contexts(current, ACTIONS_APP), *require} & have) - {TITLE, SIZE, LEAKS})
     login: str = dig(settings.CONFIG, 'repo_standard', 'agent_login') or api('user')['login']
-    files = planned_files(repo, kind, main, {'login': login, 'required': required or STANDARD_CHECKS,
+    main['public'] = public
+    files = planned_files(repo, kind, main, {'login': login, 'required': required,
                                              'deny': list(opts.get('deny') or []), 'check_cmd': opts.get('check_cmd')})
     code = [c for c in required if c not in (TITLE, SIZE, LEAKS)]
     if public and required and not code:  # a lock with no code check passes broken code: name the repo's own job

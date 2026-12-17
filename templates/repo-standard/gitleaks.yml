@@ -1,5 +1,5 @@
 # Secret scan of every pull request and push to main (the pre-push hook runs gitleaks too). Required by the ruleset
-# on main. Written by Beacon's `repo-standard apply`; usage from gitleaks/gitleaks-action's README.
+# on main where the repo has one (public, or private with GitHub Pro). Written by Beacon's `repo-standard apply`; usage from gitleaks/gitleaks-action's README.
 name: gitleaks
 on:
   pull_request:

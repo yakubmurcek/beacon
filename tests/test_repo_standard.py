@@ -262,6 +262,25 @@ class Apply(unittest.TestCase):
         self.apply()
         self.assertEqual(self.gh.rulesets, {})
         self.assertTrue(any(line.startswith('unprotected') for line in self.out))
+        self.assertIn('no ruleset (that needs GitHub Pro)', self.gh.wrote('README.md')[0])
+
+    def test_min_checks_counts_the_checks_the_pr_adds(self):
+        self.gh.files[f'repos/{REPO}/contents/.github/workflows/check.yml'] = read('check.yml')
+        self.gh.report('check')  # only the check ran before the standard's PR
+        self.apply()
+        self.assertEqual(json.loads(self.gh.wrote('.agent/automerge.json')[0])['min_checks'], 4)
+
+    def test_uv_repos_get_dependabots_uv_ecosystem(self):
+        self.assertIn('package-ecosystem: uv', rs.dependabot({'pyproject.toml', 'uv.lock'}))
+        self.assertIn('package-ecosystem: pip', rs.dependabot({'requirements.txt'}))
+
+    def test_the_deny_list_holds_build_deploy_and_signing_config(self):
+        import re
+        for path in ('.gitleaksignore', '.pre-commit-config.yaml', 'api/requirements-dev.txt', 'Package.swift',
+                     'ios/Podfile', 'Cargo.toml', 'go.mod', 'App.xcodeproj/project.pbxproj', 'App/App.entitlements',
+                     'App/Info.plist', 'vercel.json', 'wrangler.toml', 'Dockerfile', '.nvmrc', 'next.config.mjs'):
+            self.assertTrue(any(re.search(d, path) for d in rs.DEFAULT_DENY), path)
+        self.assertFalse(any(re.search(d, 'src/components/Button.tsx') for d in rs.DEFAULT_DENY))
 
     def test_dry_run_writes_nothing(self):
         self.apply(dry=True)
