@@ -15,6 +15,7 @@
 import argparse
 import base64
 import datetime
+import importlib
 import json
 import os
 import re
@@ -24,8 +25,8 @@ from collections.abc import Callable, Iterable
 from typing import Any, cast
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
-from hub import settings  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, 'hub'))
+settings = importlib.import_module('settings')  # the deployment's settings (hub/settings.py)
 
 TEMPLATES = os.path.join(ROOT, 'templates', 'repo-standard')
 ACTIONS_APP = 15368  # GitHub Actions: a required check only this app may report (a fork can't fake it)

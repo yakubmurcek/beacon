@@ -1,13 +1,16 @@
 """scripts/repo_standard.py: the repo workflow standard applied to a repo and its drift reported, against a fake GitHub."""
 import base64
+import importlib.util
 import json
 import os
-import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, 'scripts'))
-import repo_standard as rs  # noqa: E402
+_spec = importlib.util.spec_from_file_location('repo_standard', os.path.join(ROOT, 'scripts', 'repo_standard.py'))
+if _spec is None or _spec.loader is None:
+    raise ImportError('scripts/repo_standard.py did not load')
+rs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rs)
 
 REPO = 'owner/app'
 REAL_RUN = rs.run
