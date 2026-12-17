@@ -3017,7 +3017,7 @@ def merge_round(rules, env, path, log, today):
     if held:
         say_his_merges(held, log)
         save_log(path, log)
-    say_stuck([p for p in prs if waiting.get(p['url'])], waiting, log, env)
+    say_stuck(rules, [p for p in prs if waiting.get(p['url'])], waiting, log, env)
     save_log(path, log)
 
 
@@ -3036,22 +3036,29 @@ def working_days_since(iso):
     return days
 
 
-def say_stuck(prs, waiting, log, env):
-    """A green PR open over one working day shows on Beacon as stuck, with the reason it waits (nothing closes by
-    itself): one notice per PR and reason, again only when the reason changes."""
-    told = log.setdefault('_stuck', {})
+def say_stuck(rules, prs, waiting, log, env):
+    """Green PRs open over one working day show on Beacon as stuck, each with the reason it waits (nothing closes
+    by itself): one notice per repo listing them, again only when that list or a reason changes."""
+    stuck = []
     for pr in prs:
-        why = waiting[pr['url']]
-        if told.get(pr['url']) == why or working_days_since(pr['createdAt']) <= STUCK_DAYS:
+        if working_days_since(pr['createdAt']) <= STUCK_DAYS:
             continue
         try:
-            if not all_green(pr, env, 1):
-                continue
+            if all_green(pr, env, 1):
+                stuck.append((pr, waiting[pr['url']]))
         except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
             continue
-        told[pr['url']] = why
-        send(['--key', f"stuck-pr-{pr['url']}", f"⏸️ Stuck PR: {pr['title'][:80]} is green and open "
-              f"{working_days_since(pr['createdAt'])} working days; it waits because {why}. {pr['url']}"])
+    told = log.setdefault('_stuck', {})
+    key = sorted(f"{pr['url']} {why}" for pr, why in stuck)
+    if not stuck or told.get(rules['repo']) == key:
+        if not stuck:
+            told.pop(rules['repo'], None)
+        return
+    told[rules['repo']] = key
+    lines = '\n'.join(f"• {pr['title'][:70]}: {why} {pr['url']}" for pr, why in stuck[:10])
+    more = f'\n… and {len(stuck) - 10} more' if len(stuck) > 10 else ''
+    send(['--key', f"stuck-prs-{rules['repo']}", f"⏸️ {rules['repo'].rsplit('/', 1)[-1]}: {len(stuck)} green PRs "
+          f"open over {STUCK_DAYS} working day\n{lines}{more}"])
 
 
 def merge_and_sync():

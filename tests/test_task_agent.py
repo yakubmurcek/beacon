@@ -2454,14 +2454,14 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
 
-    def test_a_green_pr_waiting_over_a_working_day_shows_as_stuck_once(self):
+    def test_green_prs_waiting_over_a_working_day_show_as_stuck_in_one_notice(self):
         self.agent.gh_json = self.green
-        self.prs = [self.pr(1, 'fix: a', labels=[])]  # never handed to the gate
+        self.prs = [self.pr(1, 'fix: a', labels=[]), self.pr(2, 'fix: b', labels=[])]  # never handed to the gate
         self.agent.automerge()
         self.agent.automerge()
-        self.assertEqual(len(self.sent), 1)
-        self.assertIn('Stuck PR: fix: a', self.sent[0][-1])
-        self.assertIn('agent-run label', self.sent[0][-1])
+        self.assertEqual(len(self.sent), 1)  # one notice for the repo, not one per PR
+        self.assertIn('app: 2 green PRs', self.sent[0][-1])
+        self.assertIn('fix: a: no agent-run label', self.sent[0][-1])
 
     def test_working_days_skip_the_weekend(self):
         now = self.agent.NOW()  # a Wednesday
