@@ -793,6 +793,35 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.tasks.get(tid)
         self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'decisions-reply'))
 
+    def test_his_merge_on_a_release_pr_keeps_its_branch_as_the_repo_says(self):
+        tid = self.with_pr()
+        asked = []
+        self.agent.pr_rules = lambda url, env: asked.append(url) or {'merge_method': 'merge', 'keep_branch': True}
+        self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 0)
+        with open(self.gh_log) as f:
+            log = f.read()
+        self.assertIn('pr merge https://github.com/o/r/pull/7 --merge\n', log)  # no squash, `dev` stays
+        self.assertNotIn('--delete-branch', log)
+        self.assertEqual(asked, ['https://github.com/o/r/pull/7'])
+        self.assertEqual(self.tasks.get(tid)['status'], 'done')
+
+    def test_his_merge_never_falls_back_to_squash_on_an_unknown_method(self):
+        tid = self.with_pr()
+        self.agent.pr_rules = lambda url, env: {'merge_method': 'fast-forward'}
+        self.assertEqual(self.agent.main(['reply', str(tid), 'merge']), 1)
+        self.assertFalse(os.path.exists(self.gh_log))  # not a single gh call: no merge, no comment
+        self.assertFalse(os.path.exists(self.seen + '.review'))  # no review spent on a merge that can't happen
+        self.assertIn('merge_method', self.tasks.get(tid)['comments'][-1]['text'])
+
+    def test_dropping_a_release_pr_closes_it_but_keeps_its_branch(self):
+        tid = self.with_pr()
+        self.agent.pr_rules = lambda url, env: {'keep_branch': True}
+        self.agent.main(['reply', str(tid), 'drop'])
+        with open(self.gh_log) as f:
+            log = f.read()
+        self.assertIn('pr close https://github.com/o/r/pull/7\n', log)
+        self.assertNotIn('--delete-branch', log)
+
     def test_merge_waits_for_green_checks(self):
         tid = self.with_pr()
         os.environ['STUB_GH_CHECK'] = 'FAILURE'
@@ -2425,6 +2454,54 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.gh_json = none_yet
         self.agent.automerge()
         self.assertEqual((self.merged, self.gates), ([], []))
+
+    def test_the_repo_picks_how_its_prs_merge_and_whether_the_branch_stays(self):
+        pr = self.pr(4, 'Release: newest to production')
+        self.assertEqual(self.agent.merge_args(None, pr), ['--squash', '--delete-branch'])  # every repo before
+        self.assertEqual(self.agent.merge_args(self.RULES, pr), ['--squash', '--delete-branch'])
+        self.assertEqual(self.agent.merge_args({'merge_method': 'merge', 'keep_branch': True}, pr),
+                         ['--merge', '--subject', 'Release: newest to production (#4)'])
+        self.assertEqual(self.agent.merge_args({'merge_method': 'rebase'}, pr), ['--rebase', '--delete-branch'])
+        self.assertEqual(self.agent.merge_args({'keep_branch': 'yes'}, pr), ['--squash', '--delete-branch'])
+        self.assertIsNone(self.agent.merge_args({'merge_method': 'fast-forward'}, pr))
+
+    def test_a_release_merges_with_a_merge_commit_and_keeps_its_branch(self):
+        self.gh_rules['o/app'] = dict(self.RULES, types=['*'], merge_method='merge', keep_branch=True)
+        ran = []
+        real = self.agent.subprocess.run
+        def run(cmd, *a, **k):
+            ran.append(cmd)
+            return real(cmd, *a, **k)
+        self.agent.subprocess.run = run
+        self.prs = [self.pr(4, 'Release: a', headRefName='dev')]
+        self.agent.automerge()
+        merge = next(c for c in ran if c[1:3] == ['pr', 'merge'])
+        self.assertEqual(merge[3:], ['https://github.com/o/app/pull/4', '--merge', '--subject', 'Release: a (#4)',
+                                     '--match-head-commit', 'sha4'])
+
+    def test_an_unknown_merge_method_holds_the_pr_instead_of_squashing(self):
+        self.gh_rules['o/app'] = dict(self.RULES, merge_method='fast-forward')
+        self.prs = [self.pr(1, 'fix: a')]
+        said = []
+        self.agent.note = lambda tid, text, *a: said.append(text)
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), ([], []))  # no review spent either
+        self.assertIn("merge_method 'fast-forward'", said[0])  # his to fix, said on the task
+
+    def test_a_reverted_merge_commit_release_still_trips_the_breaker(self):
+        self.gh_rules['o/app'] = dict(self.RULES, types=['*'], merge_method='merge', keep_branch=True)
+        self.prs = [self.pr(4, 'Release: a')]
+        self.agent.automerge()
+        self.commits = [{'commit': {'message': 'Revert "Release: a (#4)"\n\nThis reverts commit m4.'}}]
+        self.prs = [self.pr(5, 'Release: b')]
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/4'])
+        self.assertIn('zastaven', self.sent[0][-1])
+
+    def test_a_pr_url_reads_its_own_repos_rules(self):
+        self.assertEqual(self.agent.pr_rules('https://github.com/o/app/pull/4', {}), self.RULES)
+        self.assertIsNone(self.agent.pr_rules('https://github.com/o/other/pull/4', {}))
+        self.assertIsNone(self.agent.pr_rules('not a pr', {}))
 
     def test_a_reverted_merge_stops_every_later_one_and_tells_him_once(self):
         self.prs = [self.pr(1, 'fix: a')]

@@ -2412,6 +2412,32 @@ MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not pass
                 'existing test), or it adds far more tests than the change needs.')
 
 
+MERGE_METHODS = ('squash', 'merge', 'rebase')
+
+
+def merge_args(rules, pr=None):
+    """`gh pr merge` flags for a repo, from its rules (None or {} = no rules: squash and delete the branch, as every
+    repo did before). `merge_method` (squash, merge, rebase) and `keep_branch` let a long-lived branch be merged and
+    kept: Tuxie releases `dev` into production `main` with a merge commit, and a squash-and-delete would remove `dev`
+    and split the two histories (2026-12-17). None for a method not named here: nothing merges, rather than the
+    default by surprise. A merge commit carries the PR's title as its subject (GitHub's own reads "Merge pull request
+    #N from ..."), so a revert of it reads `Revert "<title>` and still trips the breaker (`reverted`)."""
+    rules = rules or {}
+    method = rules.get('merge_method', 'squash')
+    if method not in MERGE_METHODS:
+        return None
+    args = [f'--{method}']
+    if method == 'merge' and pr and pr.get('title'):
+        args += ['--subject', f"{pr['title']} (#{pr['url'].rstrip('/').rsplit('/', 1)[-1]})"]
+    return args if rules.get('keep_branch') is True else [*args, '--delete-branch']
+
+
+def pr_rules(url, env):
+    """The rules of the repo a PR URL belongs to, read from GitHub as the gate reads them; None when it has none."""
+    m = re.match(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+', url or '')
+    return github_rules(m.group(1), env) if m else None
+
+
 def automerge_rules(repo_dir):
     """The rules file in a local checkout, read only to learn which repo has one (`repo_slug`); the rules that
     apply are always the base branch's copy on GitHub (`github_rules`)."""
@@ -2674,8 +2700,8 @@ def up_to_date(pr, repo, env):
 
 
 def automerge_one(pr, rules, env, tried):
-    """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
-    exactly the head that was checked and reviewed."""
+    """One candidate: up to date, checks there and green, a fresh review (once per head), then the merge (the repo's
+    `merge_method`, squash by default) of exactly the head that was checked and reviewed."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
     if check_count(pr, env) < rules.get('min_checks', 1):
@@ -2693,10 +2719,11 @@ def automerge_one(pr, rules, env, tried):
     if not ok:
         print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
         return False
-    if stopped():
+    how = merge_args(rules, pr)  # an unknown method is held before the review (merge_round); never squash instead
+    if stopped() or how is None:
         return False  # the kill switch came while it reviewed
     subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
-    r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
+    r = subprocess.run([GH, 'pr', 'merge', pr['url'], *how, '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
         print(f"task-agent: auto-merge {pr['url']} failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
@@ -2880,7 +2907,9 @@ def merge_round(rules, env, path, log, today):
         try:
             if below_line(pr, rules) or head_problem(pr, rules, env):
                 continue  # not handed over, or pushed since: the session's to redo, not his
-            why = files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
+            why = (files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
+                   or ('' if merge_args(rules) is not None else
+                       f"its repo's merge_method {rules.get('merge_method')!r} is not one of {', '.join(MERGE_METHODS)}"))
             if why:
                 held.append((pr, why))
                 continue
@@ -3076,13 +3105,15 @@ def reply(tid, text, noted=False):
             print(f"There's nothing to merge on #{tid} yet.")
             return 1
         env = gh_env()
-        ok, why = agentrun.merge_gate(pr, task, GH, CLAUDE, env)
+        how = merge_args(pr_rules(pr, env))  # a release PR (Tuxie dev → main) keeps its branch on his word too
+        ok, why = (agentrun.merge_gate(pr, task, GH, CLAUDE, env) if how is not None else
+                   (False, f"the repo's merge_method is not one of {', '.join(MERGE_METHODS)}"))
         if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
             note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again once they finish.' if ok is None else ''}")
             print(f"Not merged #{tid}: {why}"[:300])
             return 1
         subprocess.run([GH, 'pr', 'ready', pr], env=env, capture_output=True, text=True, timeout=60)
-        r = subprocess.run([GH, 'pr', 'merge', pr, '--squash', '--delete-branch'], env=env,
+        r = subprocess.run([GH, 'pr', 'merge', pr, *(how or ())], env=env,
                            capture_output=True, text=True, timeout=120)
         if r.returncode != 0:
             print(f"Couldn't merge #{tid}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['no reason given']}"[:300])
@@ -3101,7 +3132,10 @@ def reply(tid, text, noted=False):
         print(f'Understood. The agent reverts its change on #{tid}, then closes it.')
     elif word in DROP:
         if pr:
-            subprocess.run([GH, 'pr', 'close', pr, '--delete-branch'], env=gh_env(), capture_output=True, timeout=60)
+            env = gh_env()
+            keep = (pr_rules(pr, env) or {}).get('keep_branch') is True  # never `dev` with its release PR
+            subprocess.run([GH, 'pr', 'close', pr, *([] if keep else ['--delete-branch'])], env=env,
+                           capture_output=True, timeout=60)
         note(tid, '🗑️ Dropped (his answer on Beacon).' + (f' Closed {pr}.' if pr else ''), RELAY)
         take_answers(tid)
         cli.call(f'/api/tasks/{tid}', {'status': 'dropped', 'tags': [t for t in task['tags'] if t != TAG]})
