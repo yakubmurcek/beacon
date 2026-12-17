@@ -197,6 +197,26 @@ class Drift(unittest.TestCase):
         self.assertTrue(out[0].startswith(REPO))
 
 
+class Report(unittest.TestCase):
+    def test_notes_only_new_and_fixed_drift(self):
+        import tempfile
+        gh = FakeGitHub()
+        rs.run = gh
+        self.addCleanup(setattr, rs, 'run', REAL_RUN)
+        notes = []
+        real = rs.run_tasks
+        rs.run_tasks = notes.append
+        self.addCleanup(setattr, rs, 'run_tasks', real)
+        state = os.path.join(tempfile.mkdtemp(), 'drift.json')
+        self.assertEqual(rs.report([REPO], state, '9', say=lambda _: None), 0)
+        self.assertIn('🔧 owner/app: no active ruleset on main', notes[0][2])
+        rs.report([REPO], state, '9', say=lambda _: None)
+        self.assertEqual(len(notes), 1)  # nothing changed: no second note
+        gh.repo['allow_merge_commit'] = False
+        rs.report([REPO], state, '9', say=lambda _: None)
+        self.assertEqual(notes[1][2].splitlines()[1], '✅ owner/app: fixed: setting allow_merge_commit is True, should be False')
+
+
 def read(name):
     with open(os.path.join(rs.TEMPLATES, name), encoding='utf-8') as f:
         return f.read()

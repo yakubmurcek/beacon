@@ -8,7 +8,7 @@
       main (no bypass, PR, required checks up to date, no deletion or force push). Repo side: a PR adding what main
       lacks (check, PR rules, gitleaks, Dependabot, `.agent/automerge.json`, README "How we ship").
       The ruleset requires only checks a workflow on main already runs: run it again once that PR is merged.
-  repo-standard check OWNER/REPO | --all [--json]
+  repo-standard check OWNER/REPO | --all [--json] [--report TASK]
       Drift from the standard, one line each; exit 1 when any. A private repo is "unprotected" (rulesets need
       GitHub Pro). --all: the owner's own repos pushed in the last 60 days, minus `repo_standard.exempt`.
 """
@@ -482,6 +482,39 @@ def check(repos: list[str], as_json: bool = False, say: Callable[[str], None] = 
     return 1 if any(report.values()) else 0
 
 
+def report(repos: list[str], state: str, task: str, say: Callable[[str], None] = print) -> int:
+    """The nightly drift job: one note on the drift task with a line per new difference and per one that went away
+    since the last run (state: the last run's report). Drift is the job's finding, not its failure: exit 1 only
+    when a repo could not be read."""
+    now: dict[str, list[str]] = {}
+    failed = False
+    for repo in repos:
+        try:
+            now[repo] = drift(repo)
+        except GhError as e:
+            failed = True
+            say(f'{repo}: not checked: {e}')
+    try:
+        with open(state, encoding='utf-8') as f:
+            before: dict[str, list[str]] = json.load(f)
+    except (OSError, ValueError):
+        before = {}
+    lines = [f'🔧 {r}: {x}' for r, xs in now.items() for x in xs if x not in before.get(r, [])]
+    lines += [f'✅ {r}: fixed: {x}' for r, xs in before.items() if r in now for x in xs if x not in now[r]]
+    if lines:
+        run_tasks(['note', task, f"Repo standard drift, {sum(map(len, now.values()))} open in {len(now)} repos:\n"
+                   + '\n'.join(lines)])
+    os.makedirs(os.path.dirname(state) or '.', exist_ok=True)
+    with open(state, 'w', encoding='utf-8') as f:
+        json.dump({**before, **now}, f, indent=1)
+    say(f'{len(now)} repos checked, {len(lines)} changes noted')
+    return 1 if failed else 0
+
+
+def run_tasks(args: list[str]) -> None:
+    subprocess.run(['tasks', *args], check=True, capture_output=True, text=True, timeout=60)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog='repo-standard', description=(__doc__ or '').split('\n')[0])
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -495,12 +528,15 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument('repo', nargs='?')
     c.add_argument('--all', action='store_true')
     c.add_argument('--json', action='store_true')
+    c.add_argument('--report', metavar='TASK', help='nightly: note new and fixed drift on this task')
+    c.add_argument('--state', default=os.path.expanduser('~/.local/state/repo-standard/drift.json'))
     args = p.parse_args(argv)
     if args.cmd == 'apply':
         return apply(args.repo, args.type, args.check_cmd, args.deny, args.dry_run)
     if not args.repo and not args.all:
         p.error('check: give OWNER/REPO or --all')
-    return check(own_repos() if args.all else [args.repo], args.json)
+    repos = own_repos() if args.all else [args.repo]
+    return report(repos, args.state, args.report) if args.report else check(repos, args.json)
 
 
 if __name__ == '__main__':
