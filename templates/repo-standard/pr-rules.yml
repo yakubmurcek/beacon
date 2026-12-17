@@ -22,7 +22,8 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           pattern='^(feat|fix|perf|refactor|test|docs|chore|ci|build|revert)(\([a-z0-9-]+\))?!?: .{3,72}$'
-          if [[ ! "$TITLE" =~ $pattern ]]; then
+          revert='^Revert ".+"$'  # GitHub's Revert button: the rollback path stays open
+          if [[ ! "$TITLE" =~ $pattern && ! "$TITLE" =~ $revert ]]; then
             echo "::error::PR title \"$TITLE\" must look like \"feat: add yearly plan\" or \"fix(billing): ...\" (types: feat fix perf refactor test docs chore ci build revert; summary 3-72 chars)."
             exit 1
           fi

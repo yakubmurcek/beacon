@@ -20,9 +20,14 @@ class FakeGitHub:
     """Answers `gh api -X METHOD PATH` from a dict; every write is recorded."""
 
     def __init__(self, visibility='public'):
-        self.calls, self.files, self.rulesets, self.pushed = [], {}, {}, {}
+        self.calls, self.files, self.rulesets, self.pushed, self.prs = [], {}, {}, {}, []
+        self.codeql = 'not-configured'
         self.repo = {'visibility': visibility, 'default_branch': 'main', 'allow_squash_merge': True,
                      'allow_merge_commit': True, 'allow_rebase_merge': True, 'delete_branch_on_merge': False}
+
+    def report(self, *names, prs=3):
+        """The last `prs` pull requests each had these checks reported by GitHub Actions."""
+        self.prs = [{'user': {'login': 'agent'}, 'head': {'sha': f'h{i}'}, 'checks': list(names)} for i in range(prs)]
 
     def __call__(self, args, stdin=None):
         if args[0] == 'repo':
@@ -44,6 +49,17 @@ class FakeGitHub:
             return self.ruleset(method, path, body)
         if path == base and method == 'PATCH':
             self.repo.update(body)
+        if path == f'{base}/code-scanning/default-setup':
+            self.codeql = body['state'] if method == 'PATCH' and self.codeql != 'stuck' else self.codeql
+            return json.dumps({'state': self.codeql})
+        if path == f'{base}/readme':
+            got = [t for p, t in self.files.items() if p.lower().endswith('/contents/readme.md')]
+            if got:
+                return got[0]
+        if path.startswith(f'{base}/commits/') and path.endswith('/check-runs'):
+            sha = path.split('/')[-2]
+            pr = next(p for p in self.prs if p['head']['sha'] == sha)
+            return json.dumps({'check_runs': [{'name': n} for n in pr['checks']]})
         fixed = {
             'user': {'login': 'agent'}, base: self.repo,
             f'{base}/git/ref/heads/main': {'object': {'sha': 'abc'}},
@@ -51,6 +67,7 @@ class FakeGitHub:
             f'{base}/contents/.github/workflows': [{'path': p.split('/contents/')[1], 'name': p.rsplit('/', 1)[1]}
                                                    for p in self.files if '/contents/.github/workflows/' in p],
             f'{base}/branches': [{'name': 'main'}],
+            f'{base}/pulls': self.prs,
         }
         if path == f'{base}/pulls' and method == 'POST':
             return json.dumps({'html_url': f'https://github.com/{REPO}/pull/1'})
@@ -73,34 +90,46 @@ class FakeGitHub:
     def wrote(self, path):
         return [self.pushed[path]] if path in self.pushed else []
 
+    def writes(self):
+        return [c for c in self.calls if c[0] != 'GET']
 
-class Jobs(unittest.TestCase):
-    def test_names_and_ids(self):
-        flow = ('on: push\njobs:\n  check:\n    name: check\n    runs-on: x\n  lint:\n    runs-on: x\n'
-                '  title:\n    name: "PR title"\n  m:\n    strategy:\n      matrix: {}\n')
-        self.assertEqual(rs.jobs(flow), {'check', 'lint', 'PR title'})
 
+def required(ruleset):
+    got = next((r for r in ruleset['rules'] if r['type'] == 'required_status_checks'), None)
+    return [c['context'] for c in got['parameters']['required_status_checks']] if got else []
+
+
+class Patterns(unittest.TestCase):
     def test_lockfiles_never_count_and_code_does(self):
         import re
         for path in ('package-lock.json', 'web/pnpm-lock.yaml', 'uv.lock', 'src/api.generated.ts'):
             self.assertTrue(re.search(rs.LOCKFILES, path), path)
         self.assertFalse(re.search(rs.LOCKFILES, 'src/lock.ts'))
 
+    def test_a_dev_trigger_in_either_yaml_form(self):
+        self.assertTrue(rs.DEV_TRIGGER.search('on:\n  push:\n    branches: [main, dev]\n'))
+        self.assertTrue(rs.DEV_TRIGGER.search('on:\n  push:\n    branches:\n      - main\n      - dev\n'))
+        self.assertFalse(rs.DEV_TRIGGER.search('on:\n  push:\n    branches:\n      - main\n      - devtools\n'))
+
 
 class Apply(unittest.TestCase):
     def setUp(self):
         self.gh = FakeGitHub()
         self.gh.files[f'repos/{REPO}/contents/package.json'] = json.dumps({'scripts': {'check': 'vitest'}})
+        self.gh.files[f'repos/{REPO}/contents/package-lock.json'] = '{}'
         self.gh.files[f'repos/{REPO}/contents/README.md'] = '# app\n'
         rs.run = self.gh
         self.addCleanup(setattr, rs, 'run', REAL_RUN)
         real_push = rs.push_branch
         rs.push_branch = lambda repo, files: self.gh.pushed.update(files)
         self.addCleanup(setattr, rs, 'push_branch', real_push)
+        real_sleep = rs.SLEEP
+        rs.SLEEP = lambda _: None
+        self.addCleanup(setattr, rs, 'SLEEP', real_sleep)
         self.out = []
 
-    def apply(self, **kw):
-        return rs.apply(REPO, 'web', say=self.out.append, **kw)
+    def apply(self, kind='web', **kw):
+        return rs.apply(REPO, kind, say=self.out.append, **kw)
 
     def test_settings_lock_and_pr(self):
         self.apply()
@@ -112,8 +141,10 @@ class Apply(unittest.TestCase):
         check = self.gh.wrote('.github/workflows/check.yml')[0]
         self.assertIn('run: npm run check', check)
         self.assertIn('schedule:', check)  # the nightly run on main
+        self.assertIn('node-version: lts/*', check)  # package.json names no Node version
         gate = json.loads(self.gh.wrote('.agent/automerge.json')[0])
-        self.assertEqual((gate['repo'], gate['authors'], gate['min_checks']), (REPO, ['agent'], 4))
+        self.assertEqual((gate['repo'], gate['kind'], gate['authors'], gate['min_checks']), (REPO, 'web', ['agent'], 4))
+        self.assertEqual(gate['dependabot'], {'merge': 'patch', 'max_lines': 5000})
         self.assertIn(r'^\.github/', gate['deny_paths'])
         readme = self.gh.wrote('README.md')[0]
         self.assertIn('## How we ship', readme)
@@ -122,12 +153,14 @@ class Apply(unittest.TestCase):
         self.assertIn('cooldown', deps)
         self.assertIn('update-types: [patch]', deps)  # patches apart from minors: only those merge alone
 
-    def test_ruleset_requires_only_checks_main_runs(self):
-        self.gh.files[f'repos/{REPO}/contents/.github/workflows/check.yml'] = read('check.yml').replace('__SETUP__\n', '')
+    def test_ruleset_requires_only_checks_recent_prs_reported(self):
+        self.gh.files[f'repos/{REPO}/contents/.github/workflows/check.yml'] = read('check.yml')
+        self.gh.report('check', 'deploy')
+        self.gh.prs[0]['checks'].append('PR title')  # on one PR only (a paths filter): never required
         self.apply()
         ruleset = self.gh.rulesets[1]
+        self.assertEqual(required(ruleset), ['check'])
         req = next(r for r in ruleset['rules'] if r['type'] == 'required_status_checks')['parameters']
-        self.assertEqual([c['context'] for c in req['required_status_checks']], ['check'])
         self.assertTrue(req['strict_required_status_checks_policy'])
         self.assertEqual(ruleset['bypass_actors'], [])
         self.assertEqual(ruleset['conditions']['ref_name']['include'], ['~DEFAULT_BRANCH'])
@@ -135,32 +168,94 @@ class Apply(unittest.TestCase):
 
     def test_no_check_yet_means_no_empty_required_list(self):
         self.apply()
-        self.assertFalse([r for r in self.gh.rulesets[1]['rules'] if r['type'] == 'required_status_checks'])
+        self.assertEqual(required(self.gh.rulesets[1]), [])
+
+    def test_codeql_rule_only_once_default_setup_is_configured(self):
+        self.apply()
+        self.assertTrue(any(r['type'] == 'code_scanning' for r in self.gh.rulesets[1]['rules']))
+        self.gh.rulesets.clear()
+        self.gh.codeql = 'stuck'
+        self.apply()
+        self.assertFalse(any(r['type'] == 'code_scanning' for r in self.gh.rulesets[1]['rules']))
+        self.assertTrue(any('CodeQL not configured yet' in line for line in self.out))
+
+    def test_an_existing_ruleset_keeps_what_the_standard_does_not_manage(self):
+        self.gh.report('check')
+        self.gh.rulesets[5] = dict(rs.ruleset_body([], False), id=5, name='protect main', bypass_actors=[{'x': 1}],
+                                   rules=[{'type': 'required_signatures'},
+                                          {'type': 'required_status_checks', 'parameters': {
+                                              'strict_required_status_checks_policy': False,
+                                              'required_status_checks': [{'context': 'Vercel', 'integration_id': 8329},
+                                                                         {'context': 'gone', 'integration_id': 15368}]}}])
+        self.gh.codeql = 'stuck'
+        self.apply()
+        got = self.gh.rulesets[5]
+        self.assertEqual(got['name'], 'protect main')
+        self.assertEqual(required(got), ['check', 'Vercel'])  # Actions' "gone" never reports: dropped
+        self.assertIn({'type': 'required_signatures'}, got['rules'])
+        self.assertEqual(got['bypass_actors'], [])
 
     def test_existing_files_are_kept(self):
-        self.gh.files[f'repos/{REPO}/contents/.github/dependabot.yml'] = 'version: 2\n'
+        self.gh.files[f'repos/{REPO}/contents/.github/dependabot.yaml'] = 'version: 2\n'
+        self.gh.files[f'repos/{REPO}/contents/.github/workflows/gitleaks.yaml'] = 'x'
         self.gh.files[f'repos/{REPO}/contents/README.md'] = '# app\n\n## How we ship\nours\n'
         self.apply()
-        self.assertEqual(self.gh.wrote('.github/dependabot.yml'), [])
+        self.assertEqual([p for p in self.gh.pushed if 'dependabot' in p or 'gitleaks' in p or 'README' in p], [])
+
+    def test_a_lowercase_readme_is_extended_in_place(self):
+        del self.gh.files[f'repos/{REPO}/contents/README.md']
+        self.gh.files[f'repos/{REPO}/contents/readme.md'] = '# app\n\nOur own text.\n'
+        self.apply()
         self.assertEqual(self.gh.wrote('README.md'), [])
+        self.assertIn('Our own text.', self.gh.wrote('readme.md')[0])
+
+    def test_a_stale_min_checks_is_corrected(self):
+        self.gh.report('check', 'PR title', 'PR size', 'gitleaks')
+        self.gh.files[f'repos/{REPO}/contents/.agent/automerge.json'] = json.dumps({'repo': REPO, 'min_checks': 2})
+        self.apply()
+        self.assertEqual(json.loads(self.gh.wrote('.agent/automerge.json')[0]), {'repo': REPO, 'min_checks': 4})
 
     def test_a_repos_own_ci_job_is_its_check(self):
         del self.gh.files[f'repos/{REPO}/contents/package.json']  # no `check` script: it would refuse otherwise
-        self.gh.files[f'repos/{REPO}/contents/.github/workflows/ci.yml'] = CI
-        self.apply()
+        self.gh.report('test')
+        self.apply(opts={'require': ['test']})
         self.assertEqual(self.gh.wrote('.github/workflows/check.yml'), [])
         self.assertTrue(self.gh.wrote('.github/workflows/gitleaks.yml'))
+        self.assertEqual(required(self.gh.rulesets[1]), ['test'])
 
-    def test_no_lock_without_a_code_check(self):
-        self.gh.files[f'repos/{REPO}/contents/.github/workflows/pr-rules.yml'] = read('pr-rules.yml')
-        self.gh.files[f'repos/{REPO}/contents/.github/workflows/ci.yml'] = CI.replace('test:', 'build:')
+    def test_no_lock_without_a_code_check_and_nothing_changed(self):
+        self.gh.report('PR title', 'PR size', 'build')
         self.assertEqual(self.apply(), 1)
-        self.assertEqual(self.gh.rulesets, {})
+        self.assertEqual(self.gh.writes(), [])  # refused before any setting
         self.assertIn('--require', self.out[-1])
         self.out.clear()
         self.assertEqual(self.apply(opts={'require': ['build']}), 0)
-        req = next(r for r in self.gh.rulesets[1]['rules'] if r['type'] == 'required_status_checks')['parameters']
-        self.assertEqual([c['context'] for c in req['required_status_checks']], ['PR title', 'PR size', 'build'])
+        self.assertEqual(required(self.gh.rulesets[1]), ['PR title', 'PR size', 'build'])
+
+    def test_refusals_change_nothing(self):
+        cases = [
+            ('a leftover branch', lambda: self.gh.files.__setitem__(f'repos/{REPO}/branches/repo-standard',
+                                                                    '{"name": "repo-standard"}')),
+            ('no check', lambda: self.gh.files.pop(f'repos/{REPO}/contents/package.json')),
+            ('npm without a lockfile', lambda: self.gh.files.pop(f'repos/{REPO}/contents/package-lock.json')),
+            ('pnpm without packageManager', lambda: self.gh.files.update({
+                f'repos/{REPO}/contents/pnpm-lock.yaml': 'x'})),
+        ]
+        for what, setup in cases:
+            with self.subTest(what):
+                self.setUp()
+                setup()
+                with self.assertRaises(SystemExit):
+                    self.apply()
+                self.assertEqual(self.gh.writes(), [])
+
+    def test_ios_spends_no_macos_minutes_on_main_or_at_night(self):
+        self.apply(kind='ios')
+        check = self.gh.wrote('.github/workflows/check.yml')[0]
+        self.assertNotIn('schedule:', check)
+        self.assertNotIn('push:', check)
+        self.assertIn("labels.*.name, 'release')", check)
+        self.assertIn('runs-on: macos-latest', check)
 
     def test_private_repo_gets_no_ruleset(self):
         self.gh.repo['visibility'] = 'private'
@@ -170,12 +265,7 @@ class Apply(unittest.TestCase):
 
     def test_dry_run_writes_nothing(self):
         self.apply(dry=True)
-        self.assertEqual([c for c in self.gh.calls if c[0] != 'GET'], [])
-
-    def test_no_check_command_refuses(self):
-        del self.gh.files[f'repos/{REPO}/contents/package.json']
-        with self.assertRaises(SystemExit):
-            self.apply()
+        self.assertEqual(self.gh.writes(), [])
 
 
 class Drift(unittest.TestCase):
@@ -183,29 +273,41 @@ class Drift(unittest.TestCase):
         self.gh = FakeGitHub()
         rs.run = self.gh
         self.addCleanup(setattr, rs, 'run', REAL_RUN)
+        real_sleep = rs.SLEEP
+        rs.SLEEP = lambda _: None
+        self.addCleanup(setattr, rs, 'SLEEP', real_sleep)
 
     def test_fresh_repo_lists_every_gap(self):
         lines = rs.drift(REPO)
         self.assertIn('setting allow_merge_commit is True, should be False', lines)
         self.assertIn('no active ruleset on main', lines)
         self.assertIn('no .agent/automerge.json on main: nothing merges by itself', lines)
+        self.assertIn('CodeQL default setup is not-configured', lines)
 
-    def test_applied_repo_matches(self):
+    def applied(self, kind='tool'):
         for name in ('check.yml', 'pr-rules.yml', 'gitleaks.yml'):
             self.gh.files[f'repos/{REPO}/contents/.github/workflows/{name}'] = read(name)
-        self.gh.files[f'repos/{REPO}/contents/.github/dependabot.yml'] = rs.dependabot({'package.json'})
-        self.gh.files[f'repos/{REPO}/contents/README.md'] = rs.how_we_ship('web')
-        self.gh.files[f'repos/{REPO}/contents/.agent/automerge.json'] = rs.automerge(REPO, 'web', 'a', rs.STANDARD_CHECKS, [])
+        self.gh.files[f'repos/{REPO}/contents/.github/dependabot.yaml'] = rs.dependabot({'package.json'})
+        self.gh.files[f'repos/{REPO}/contents/README.md'] = rs.how_we_ship(kind)
+        self.gh.files[f'repos/{REPO}/contents/.agent/automerge.json'] = rs.automerge(REPO, kind, 'a', rs.STANDARD_CHECKS, [])
         self.gh.files[f'repos/{REPO}/actions/permissions/fork-pr-contributor-approval'] = json.dumps(
             {'approval_policy': 'all_external_contributors'})
-        rs.apply(REPO, 'web', say=lambda _: None)
+        self.gh.report(*rs.STANDARD_CHECKS)
+        rs.apply(REPO, kind, say=lambda _: None)
+
+    def test_applied_repo_matches(self):
+        self.applied()
         self.assertEqual(rs.drift(REPO), [])
 
-    def test_required_check_nothing_runs(self):
+    def test_a_web_app_needs_its_e2e_check(self):
+        self.applied('web')
+        self.assertEqual(rs.drift(REPO), ['web app: no main-flows e2e check is required'])
+
+    def test_required_check_never_reported(self):
         self.gh.rulesets[1] = dict(rs.ruleset_body(['check', 'e2e'], False), id=1)
-        self.gh.files[f'repos/{REPO}/contents/.github/workflows/ci.yml'] = CI
+        self.gh.report('check')
         lines = rs.drift(REPO)
-        self.assertIn('ruleset requires "e2e" but no workflow on main runs it: every PR waits forever', lines)
+        self.assertIn('ruleset requires "e2e" but recent PRs did not all report it: such PRs wait forever', lines)
 
     def test_private_is_unprotected(self):
         self.gh.repo['visibility'] = 'private'
@@ -220,6 +322,12 @@ class Drift(unittest.TestCase):
         out = []
         self.assertEqual(rs.check([REPO], say=out.append), 1)
         self.assertTrue(out[0].startswith(REPO))
+
+    def test_a_broken_gate_file_never_stops_the_run(self):
+        self.gh.files[f'repos/{REPO}/contents/.agent/automerge.json'] = '{not json'
+        out = []
+        rs.check([REPO, REPO], as_json=True, say=out.append)
+        self.assertIn('not checked: JSONDecodeError', out[0])
 
 
 class Report(unittest.TestCase):

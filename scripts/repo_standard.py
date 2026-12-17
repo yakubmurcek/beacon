@@ -3,7 +3,7 @@
 """The one repo workflow standard (engineering-standards skill, "Repo workflow standard"), applied and checked.
 
   repo-standard apply OWNER/REPO --type web|ios|tool|roblox [--check-cmd CMD] [--deny REGEX ...] [--dry-run]
-      GitHub side: squash only, head branch deleted, auto-merge allowed; public repos also get secret push
+      GitHub side: squash only (PR title and body), head branch deleted; public repos also get secret push
       protection, approval for every outside contributor's workflow run, CodeQL default setup and the ruleset on
       main (no bypass, PR, required checks up to date, no deletion or force push). Repo side: a PR adding what main
       lacks (check, PR rules, gitleaks, Dependabot, `.agent/automerge.json`, README "How we ship").
@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterable
 from typing import Any, cast
 
@@ -37,6 +38,8 @@ RULESET = 'main: standard'
 SLUG = re.compile(r'[A-Za-z0-9][\w.-]*/[\w.-]+')  # owner/repo, nothing a shell or a URL could read as more
 STATE = os.path.expanduser('~/.local/state/repo-standard/drift.json')  # the nightly report's last run
 ACTIVE_DAYS = 14  # --all: repos pushed in the last two weeks (the repos in use)
+RECENT_PRS = 3  # a check counts as reported when GitHub Actions reported it on each of the last 3 PRs that ran any
+CODEQL_WAIT = 180  # seconds apply waits for CodeQL default setup before its ruleset rule
 BRANCH = 'repo-standard'
 KINDS = ('web', 'ios', 'tool', 'roblox')
 # Lockfiles and generated files: left out of the PR size (pr-rules.yml) and the only files a Dependabot patch touches.
@@ -130,24 +133,6 @@ def maybe(path: str, raw: bool = False) -> Any:
         raise
 
 
-def jobs(workflow: str) -> set[str]:
-    """Check names a workflow file reports: each job's `name:`, else its id (a job with a matrix or an expression in
-    its name reports other names and is left out)."""
-    m = re.search(r'^jobs:\s*\n(.*)', workflow, re.S | re.M)
-    if not m:
-        return set()
-    out: set[str] = set()
-    for block in re.split(r'(?m)^(?=  [\w-]+:\s*$)', m.group(1)):
-        head = re.match(r'  ([\w-]+):\s*$', block.split('\n', 1)[0])
-        if not head or re.search(r'(?m)^    strategy:', block):
-            continue
-        name = re.search(r'(?m)^    name:[ \t]*(\S.*)$', block)
-        label = name.group(1).strip().strip('\'"') if name else head.group(1)
-        if '${{' not in label:
-            out.add(label)
-    return out
-
-
 def workflows(repo: str, ref: str = 'main') -> dict[str, str]:
     """{path: text} of the workflow files on `ref`."""
     listing: list[Any] = maybe(f'repos/{repo}/contents/.github/workflows?ref={ref}') or []
@@ -155,11 +140,26 @@ def workflows(repo: str, ref: str = 'main') -> dict[str, str]:
             for f in listing if f['name'].endswith(('.yml', '.yaml'))}
 
 
-def produced(flows: dict[str, str]) -> set[str]:
-    out: set[str] = set()
-    for text in flows.values():
-        out |= jobs(text)
-    return out
+def reported(repo: str) -> set[str]:
+    """Check names GitHub Actions reported on each of the last RECENT_PRS pull requests that ran any (Dependabot's
+    left out): what a ruleset may require. Read from GitHub, not the workflow files, which can't say whether a job
+    reports on every PR (a paths filter, a push-only trigger, a reusable workflow's `caller / job` names)."""
+    prs: list[Any] = api(f'repos/{repo}/pulls?state=all&sort=created&direction=desc&per_page=20') or []
+    seen: list[set[str]] = []
+    for pr in prs:
+        if dig(pr, 'user', 'login') == 'dependabot[bot]':
+            continue
+        runs: list[Any] = dig(api(f"repos/{repo}/commits/{dig(pr, 'head', 'sha')}/check-runs?app_id={ACTIONS_APP}"
+                                  '&per_page=100'), 'check_runs') or []
+        if runs:
+            seen.append({str(r['name']) for r in runs})
+        if len(seen) == RECENT_PRS:
+            break
+    return seen[0].intersection(*seen[1:]) if seen else set()
+
+
+def stems(flows: dict[str, str]) -> set[str]:
+    return {os.path.basename(p).rsplit('.', 1)[0] for p in flows}
 
 
 def main_ruleset(repo: str) -> Any:
@@ -179,48 +179,83 @@ def rule(ruleset: Any, kind: str) -> Any:
     return next((r for r in rules if r['type'] == kind), None)
 
 
-def contexts(ruleset: Any) -> list[str]:
+def contexts(ruleset: Any, app: int | None = None) -> list[str]:
+    """Required check names; with `app`, only those bound to that app (a Vercel status is not Actions')."""
     got: list[Any] = dig(rule(ruleset, 'required_status_checks'), 'parameters', 'required_status_checks') or []
-    return [c['context'] for c in got]
+    return [c['context'] for c in got if app is None or c.get('integration_id') == app]
 
 
-def ruleset_body(required: list[str], codeql: bool) -> dict[str, Any]:
-    rules = [{'type': 'deletion'}, {'type': 'non_fast_forward'}, {'type': 'required_linear_history'},
-             {'type': 'pull_request', 'parameters': {
-                 'required_approving_review_count': 0, 'dismiss_stale_reviews_on_push': False,
-                 'require_code_owner_review': False, 'require_last_push_approval': False,
-                 'required_review_thread_resolution': False, 'allowed_merge_methods': ['squash']}},
-             {'type': 'required_status_checks', 'parameters': {
-                 'strict_required_status_checks_policy': True, 'do_not_enforce_on_create': False,
-                 'required_status_checks': [{'context': c, 'integration_id': ACTIONS_APP} for c in required]}}]
-    if not required:  # GitHub refuses an empty list: until a workflow on main runs one, PR + no force push only
-        rules.pop(4)
-    if codeql:
+MANAGED = ('deletion', 'non_fast_forward', 'required_linear_history', 'pull_request', 'required_status_checks',
+           'code_scanning')
+
+
+def ruleset_body(required: list[str], codeql: bool, current: Any = None) -> dict[str, Any]:
+    """The standard's ruleset. Over an existing one: its name, its other rules, its checks from other apps and its
+    CodeQL rule stay; bypass actors go (the standard has none)."""
+    had = cast(list[dict[str, Any]], dig(rule(current, 'required_status_checks'), 'parameters',
+                                         'required_status_checks') or [])
+    other = [c for c in had if c.get('integration_id') != ACTIONS_APP and c['context'] not in required]
+    checks = [{'context': c, 'integration_id': ACTIONS_APP} for c in required] + other
+    rules: list[Any] = [{'type': 'deletion'}, {'type': 'non_fast_forward'}, {'type': 'required_linear_history'},
+                        {'type': 'pull_request', 'parameters': {
+                            'required_approving_review_count': 0, 'dismiss_stale_reviews_on_push': False,
+                            'require_code_owner_review': False, 'require_last_push_approval': False,
+                            'required_review_thread_resolution': False, 'allowed_merge_methods': ['squash']}}]
+    if checks:  # GitHub refuses an empty list: until a PR reports one, PR + no force push only
+        rules.append({'type': 'required_status_checks', 'parameters': {
+            'strict_required_status_checks_policy': True, 'do_not_enforce_on_create': False,
+            'required_status_checks': checks}})
+    scanning = rule(current, 'code_scanning')
+    if scanning:
+        rules.append(scanning)
+    elif codeql:
         rules.append({'type': 'code_scanning', 'parameters': {'code_scanning_tools': [
             {'tool': 'CodeQL', 'security_alerts_threshold': 'high_or_higher', 'alerts_threshold': 'errors'}]}})
-    return {'name': RULESET, 'target': 'branch', 'enforcement': 'active', 'bypass_actors': [],
-            'conditions': {'ref_name': {'include': ['~DEFAULT_BRANCH'], 'exclude': []}}, 'rules': rules}
+    kept = [r for r in cast(list[dict[str, Any]], dig(current, 'rules') or []) if r['type'] not in MANAGED]
+    return {'name': dig(current, 'name') or RULESET, 'target': 'branch', 'enforcement': 'active',
+            'bypass_actors': [], 'conditions': {'ref_name': {'include': ['~DEFAULT_BRANCH'], 'exclude': []}},
+            'rules': rules + kept}
 
 
-def wanted_checks(flows: dict[str, str], current: Any, extra: Iterable[str] = ()) -> list[str]:
-    """Required checks: what the ruleset already requires plus the standard four, each only when a workflow on main
-    runs it (a required check nothing reports holds every PR forever)."""
-    have = produced(flows)
-    return [c for c in dict.fromkeys([*contexts(current), *STANDARD_CHECKS, *extra]) if c in have]
+def wanted_checks(have: set[str], current: Any, extra: Iterable[str] = ()) -> list[str]:
+    """Required Actions checks: what the ruleset already requires plus the standard four, each only when recent PRs
+    reported it (a required check that never reports holds every PR forever)."""
+    return [c for c in dict.fromkeys([*contexts(current, ACTIONS_APP), *STANDARD_CHECKS, *extra]) if c in have]
 
 
 # ------------------------------------------------------------------ files the PR adds
 
+def node_kit(tree: set[str], pkg: Any) -> str:
+    """How the template installs a Node repo: pnpm (its version from `packageManager`, which pnpm/action-setup reads)
+    or npm (`npm ci` needs package-lock.json). Anything else is refused: add the check workflow by hand."""
+    if 'pnpm-lock.yaml' in tree:
+        if not str(dig(pkg, 'packageManager') or '').startswith('pnpm@'):
+            raise SystemExit('pnpm repo with no "packageManager": "pnpm@<version>" in package.json: '
+                             'pnpm/action-setup needs it; add it first')
+        return 'pnpm'
+    if 'package-lock.json' in tree:
+        return 'npm'
+    raise SystemExit('a Node repo without pnpm-lock.yaml or package-lock.json (yarn, bun, none): the template '
+                     'installs with pnpm or npm ci only; add the check workflow by hand')
+
+
 def check_setup(tree: set[str], pkg: Any, kind: str, check_cmd: str | None) -> tuple[str, str]:
+    node = 'package.json' in tree
     if check_cmd:
-        kit = 'pnpm' if 'pnpm-lock.yaml' in tree else 'npm' if 'package.json' in tree else 'script'
-        return SETUP[kit][0], check_cmd
+        return SETUP[node_kit(tree, pkg) if node else 'script'][0], check_cmd
     if 'check' in (dig(pkg, 'scripts') or {}):
-        return SETUP['pnpm' if 'pnpm-lock.yaml' in tree else 'npm']
+        return SETUP[node_kit(tree, pkg)]
     if 'scripts/check' in tree:
         return SETUP['script']
     raise SystemExit(f'no `check` found ({kind}): give --check-cmd, or add the repo\'s one check first '
                      '(engineering-standards "the one check command")')
+
+
+def node_version(setup: str, pkg: Any) -> str:
+    """setup-node reads the version from package.json's engines or volta; without one, the current LTS."""
+    if dig(pkg, 'engines', 'node') or dig(pkg, 'volta', 'node'):
+        return setup
+    return setup.replace('node-version-file: package.json', 'node-version: lts/*')
 
 
 def dependabot(tree: set[str]) -> str:
@@ -247,12 +282,14 @@ def dependabot(tree: set[str]) -> str:
 
 def automerge(repo: str, kind: str, login: str, required: list[str], deny: list[str]) -> str:
     return json.dumps({
-        'why': 'Repo workflow standard (engineering-standards skill): fix and refactor PRs, and Dependabot patch '
-               'updates, merge without the owner when every required check is green on current main and a fresh '
-               'reviewer passes them against their task; never one that touches the paths below. Read by Beacon\'s '
-               'merge gate from main on GitHub; changing this file always needs the owner\'s merge.',
-        'repo': repo, 'base': 'main', 'types': ['fix', 'refactor'], 'authors': [login],
+        'why': 'Repo workflow standard (engineering-standards skill): fix and refactor PRs merge without the owner '
+               'when every required check is green on current main and a fresh reviewer passes them against their '
+               'task; never one that touches the paths below. Dependabot patch updates merge once every check '
+               'passes; minors and majors wait for the owner. Read by Beacon\'s merge gate from main on GitHub; '
+               'changing this file always needs the owner\'s merge.',
+        'repo': repo, 'kind': kind, 'base': 'main', 'types': ['fix', 'refactor'], 'authors': [login],
         'min_checks': len(required), 'hours': [9, 21], 'per_day': 3, 'max_lines': 400, 'max_files': 30,
+        'dependabot': {'merge': 'patch', 'max_lines': 5000},
         'rollback': SHIP[kind][1], 'deny_paths': [*DEFAULT_DENY, *deny]}, indent=2) + '\n'
 
 
@@ -266,30 +303,45 @@ def how_we_ship(kind: str) -> str:
             f'{ship}\n\n{back}\n')
 
 
+IOS_TRIGGERS = 'on:\n  pull_request:\n    types: [opened, synchronize, reopened, labeled]\n  workflow_dispatch:\n'
+
+
+def check_workflow(tree: set[str], pkg: Any, kind: str, check_cmd: str | None) -> str:
+    setup, cmd = check_setup(tree, pkg, kind, check_cmd)
+    text = read('check.yml').replace('__SETUP__\n', node_version(setup, pkg)).replace('__CHECK__', cmd)
+    if kind != 'ios':
+        return text.replace('__RUNNER__', 'ubuntu-latest')
+    # macOS minutes count 10x on a private repo: only release PRs (label `release`) and by hand; no push or nightly run
+    text = re.sub(r'(?ms)^on:\n.*?^permissions:', IOS_TRIGGERS + 'permissions:', text)
+    return text.replace('__RUNNER__', 'macos-latest').replace(
+        '    runs-on:', "    if: contains(github.event.pull_request.labels.*.name, 'release') || "
+        "github.event_name == 'workflow_dispatch'\n    runs-on:", 1)
+
+
 def planned_files(repo: str, kind: str, main: dict[str, Any], gate: dict[str, Any]) -> dict[str, str]:
-    """{path: text} the PR adds or changes; a file main already has stays its own (check reports its drift).
-    `main`: tree (paths), pkg (package.json or None), readme; `gate`: login, required, deny, check_cmd."""
+    """{path: text} the PR adds or changes; a file main already has stays its own (check reports its drift), but
+    for the gate's min_checks. `main`: tree (paths), pkg (package.json or None), readme and readme_path, has_check,
+    rules (automerge.json or None); `gate`: login, required, deny, check_cmd."""
     tree, pkg, readme = main['tree'], main['pkg'], main['readme']
     out: dict[str, str] = {}
-    names = {os.path.basename(p) for p in tree if p.startswith('.github/workflows/')}
-    if 'check.yml' not in names and not main.get('has_check'):  # a repo's own CI job counts (flashletter's ci.yml)
-        setup, cmd = check_setup(tree, pkg, kind, gate['check_cmd'])
-        runner = 'macos-latest' if kind == 'ios' else 'ubuntu-latest'
-        text = read('check.yml').replace('__RUNNER__', runner).replace('__SETUP__\n', setup).replace('__CHECK__', cmd)
-        if kind == 'ios':  # macOS minutes count 10x: on release PRs (label `release`), main and nightly only
-            text = text.replace('    runs-on:', "    if: github.event_name != 'pull_request' || "
-                                "contains(github.event.pull_request.labels.*.name, 'release')\n    runs-on:", 1)
-        out['.github/workflows/check.yml'] = text
-    if 'pr-rules.yml' not in names:
+    names = {os.path.basename(p).rsplit('.', 1)[0] for p in tree if p.startswith('.github/workflows/')}
+    if 'check' not in names and not main.get('has_check'):  # a repo's own CI job counts (flashletter's ci.yml)
+        out['.github/workflows/check.yml'] = check_workflow(tree, pkg, kind, gate['check_cmd'])
+    if 'pr-rules' not in names:
         out['.github/workflows/pr-rules.yml'] = read('pr-rules.yml').replace('__SKIP__', LOCKFILES.replace('\\', '\\\\'))
-    if 'gitleaks.yml' not in names:
+    if 'gitleaks' not in names:
         out['.github/workflows/gitleaks.yml'] = read('gitleaks.yml')
-    if '.github/dependabot.yml' not in tree:
+    if not tree & {'.github/dependabot.yml', '.github/dependabot.yaml'}:
         out['.github/dependabot.yml'] = dependabot(tree)
-    if '.agent/automerge.json' not in tree:
+    rules = main.get('rules')
+    if not rules:
         out['.agent/automerge.json'] = automerge(repo, kind, gate['login'], gate['required'], gate['deny'])
+    elif gate['required'] and rules.get('min_checks') != len(gate['required']):
+        out['.agent/automerge.json'] = json.dumps({**rules, 'min_checks': len(gate['required'])}, indent=2,
+                                                  ensure_ascii=False) + '\n'
     if '## How we ship' not in (readme or ''):
-        out['README.md'] = (readme or f'# {repo.split("/")[1]}\n').rstrip('\n') + '\n' + how_we_ship(kind)
+        out[main.get('readme_path') or 'README.md'] = ((readme or f'# {repo.split("/")[1]}\n').rstrip('\n') + '\n'
+                                                       + how_we_ship(kind))
     return out
 
 
@@ -344,17 +396,52 @@ def checked(repo: str) -> str:
 
 def apply(repo: str, kind: str, opts: dict[str, Any] | None = None, dry: bool = False,
           say: Callable[[str], None] = print) -> int:
-    """opts: check_cmd (the repo's check, else found), deny (extra gate regexes), require (extra required checks)."""
+    """opts: check_cmd (the repo's check, else found), deny (extra gate regexes), require (extra required checks).
+    Everything is read and planned first: a refusal (no check, a branch left over) changes nothing."""
     opts = opts or {}
-    check_cmd: str | None = opts.get('check_cmd')
-    deny: list[str] = list(opts.get('deny') or [])
     require: list[str] = list(opts.get('require') or [])
     repo = checked(repo)
     info = api(f'repos/{repo}')
     public = info['visibility'] == 'public'
     if info['default_branch'] != 'main':
         raise SystemExit(f"{repo}: default branch is {info['default_branch']}; the standard's one branch is main")
-    plan = [('repo settings: squash only, branch deleted after merge', f'repos/{repo}', 'PATCH', {
+    main, have = read_main(repo), reported(repo)
+    current = main_ruleset(repo) if public else None
+    required = wanted_checks(have, current, require)
+    main['has_check'] = bool(({CHECK, *contexts(current, ACTIONS_APP), *require} & have) - {TITLE, SIZE, LEAKS})
+    login: str = dig(settings.CONFIG, 'repo_standard', 'agent_login') or api('user')['login']
+    files = planned_files(repo, kind, main, {'login': login, 'required': required or STANDARD_CHECKS,
+                                             'deny': list(opts.get('deny') or []), 'check_cmd': opts.get('check_cmd')})
+    code = [c for c in required if c not in (TITLE, SIZE, LEAKS)]
+    if public and required and not code:  # a lock with no code check passes broken code: name the repo's own job
+        say(f"ruleset NOT written: no code check would be required; give --require with the repo's check job "
+            f"(recent PRs reported: {', '.join(sorted(have - {TITLE, SIZE, LEAKS})) or 'none'})")
+        return 1
+    if files and not dry and maybe(f'repos/{repo}/branches/{BRANCH}'):
+        raise SystemExit(f'branch {BRANCH} already exists on {repo}: finish or close its PR first')
+    codeql = set_repo(repo, public, dry, say)
+    if files:
+        say(('would open' if dry else 'opened') + ' PR: ' + (', '.join(files) if dry else open_pr(repo, files)))
+    if not public:
+        say('unprotected: private repo, rulesets need GitHub Pro (owner\'s money call); the gate and pre-push guard it')
+        return 0
+    return write_ruleset(repo, ruleset_body(required, codeql, current), current, dry, say)
+
+
+def read_main(repo: str) -> dict[str, Any]:
+    sha = api(f'repos/{repo}/git/ref/heads/main')['object']['sha']
+    tree = {t['path'] for t in api(f'repos/{repo}/git/trees/{sha}?recursive=1')['tree']}
+    readme_path = next((p for p in sorted(tree) if p.lower() == 'readme.md'), 'README.md')  # case as the repo has it
+    gate = maybe(f'repos/{repo}/contents/.agent/automerge.json?ref=main', raw=True)
+    return {'tree': tree, 'readme_path': readme_path,
+            'pkg': json.loads(maybe(f'repos/{repo}/contents/package.json?ref=main', raw=True) or 'null'),
+            'readme': maybe(f'repos/{repo}/contents/{readme_path}?ref=main', raw=True) if readme_path in tree else None,
+            'rules': json.loads(gate) if gate else None}
+
+
+def set_repo(repo: str, public: bool, dry: bool, say: Callable[[str], None]) -> bool:
+    """The repo's settings; True when CodeQL default setup is configured (its ruleset rule may then be added)."""
+    plan = [('repo settings: squash only (PR title and body), branch deleted after merge', f'repos/{repo}', 'PATCH', {
         'allow_squash_merge': True, 'allow_merge_commit': False, 'allow_rebase_merge': False,
         'delete_branch_on_merge': True,
         'squash_merge_commit_title': 'PR_TITLE', 'squash_merge_commit_message': 'PR_BODY'})]
@@ -372,36 +459,33 @@ def apply(repo: str, kind: str, opts: dict[str, Any] | None = None, dry: bool = 
             continue
         try:
             api(path, method, body)
-            codeql = codeql or what.startswith('CodeQL')
             say(f'set {what}')
         except GhError as e:
             say(f'NOT set {what}: {e}')
-    main = api(f'repos/{repo}/git/ref/heads/main')['object']['sha']
-    tree = {t['path'] for t in api(f'repos/{repo}/git/trees/{main}?recursive=1')['tree']}
-    pkg = json.loads(maybe(f'repos/{repo}/contents/package.json?ref=main', raw=True) or 'null')
-    readme = maybe(f'repos/{repo}/contents/README.md?ref=main', raw=True)
-    flows = workflows(repo)
-    current = main_ruleset(repo) if public else None
-    required = wanted_checks(flows, current, require)
-    login: str = dig(settings.CONFIG, 'repo_standard', 'agent_login') or api('user')['login']
-    has_check = bool(produced(flows) - {TITLE, SIZE, LEAKS})
-    files = planned_files(repo, kind, {'tree': tree, 'pkg': pkg, 'readme': readme, 'has_check': has_check},
-                          {'login': login, 'required': required or STANDARD_CHECKS, 'deny': list(deny),
-                           'check_cmd': check_cmd})
-    if files:
-        say(('would open' if dry else 'opened') + ' PR: ' + (', '.join(files) if dry else open_pr(repo, files)))
-    if not public:
-        say('unprotected: private repo, rulesets need GitHub Pro (owner\'s money call); the gate and pre-push guard it')
-        return 0
-    code = [c for c in required if c not in (TITLE, SIZE, LEAKS)]
-    if required and not code:  # a lock with no code check passes broken code: name the repo's own job
-        names = sorted(produced(flows) - {TITLE, SIZE, LEAKS})
-        say(f"ruleset NOT written: no code check would be required; give --require with the repo's check job "
-            f"(its workflows on main run: {', '.join(names) or 'none'})")
-        return 1
-    body = ruleset_body(required, codeql)
+            continue
+        if what.startswith('CodeQL'):
+            codeql = codeql_ready(repo)
+            say('CodeQL configured' if codeql else 'CodeQL not configured yet: its ruleset rule waits for the next apply')
+    return codeql
+
+
+def codeql_ready(repo: str) -> bool:
+    """Waits up to CODEQL_WAIT for default setup to finish: a code_scanning rule before that holds PRs."""
+    for _ in range(CODEQL_WAIT // 10 + 1):
+        if dig(maybe(f'repos/{repo}/code-scanning/default-setup'), 'state') == 'configured':
+            return True
+        SLEEP(10)
+    return False
+
+
+SLEEP = time.sleep  # swapped in tests
+
+
+def write_ruleset(repo: str, body: dict[str, Any], current: Any, dry: bool, say: Callable[[str], None]) -> int:
+    required = contexts(body, ACTIONS_APP)
     if dry:
-        say(f"would {'update' if current else 'create'} ruleset {RULESET}: requires {', '.join(required) or 'nothing yet'}")
+        say(f"would {'update' if current else 'create'} ruleset {body['name']}: requires "
+            f"{', '.join(contexts(body)) or 'nothing yet'}")
         return 0
     if current:
         api(f"repos/{repo}/rulesets/{current['id']}", 'PUT', body)
@@ -410,11 +494,13 @@ def apply(repo: str, kind: str, opts: dict[str, Any] | None = None, dry: bool = 
     got = main_ruleset(repo)
     strict = dig(rule(got, 'required_status_checks'), 'parameters', 'strict_required_status_checks_policy')
     say(f"ruleset {got['name']} on main, read back: requires {', '.join(contexts(got)) or 'nothing yet'}, "
-        f"up to date with main: {bool(strict)}, bypass: {len(dig(got, 'bypass_actors') or [])}")
+        f"up to date with main: {bool(strict)}, bypass: {len(dig(got, 'bypass_actors') or [])}, "
+        f"CodeQL: {bool(rule(got, 'code_scanning'))}")
     missing = [c for c in (TITLE, SIZE, LEAKS) if c not in required]
     missing += [] if set(required) - {TITLE, SIZE, LEAKS} else [CHECK]
     if missing:
-        say(f"not required yet (no workflow on main runs them): {', '.join(missing)}; run apply again after the PR merges")
+        say(f"not required yet (recent PRs did not report them): {', '.join(missing)}; run apply again once a PR "
+            'after the standard PR has run them')
     return 0
 
 
@@ -425,7 +511,7 @@ def drift(repo: str) -> list[str]:
     repo = checked(repo)
     info = api(f'repos/{repo}')
     flows = workflows(repo)
-    have = produced(flows)
+    have = reported(repo)
     gate = maybe(f'repos/{repo}/contents/.agent/automerge.json?ref=main', raw=True)
     rules = json.loads(gate) if gate else None
     out = [*drift_settings(repo, info), *drift_files(repo, flows, have, rules)]
@@ -438,31 +524,44 @@ def drift_settings(repo: str, info: Any) -> list[str]:
     out: list[str] = [] if info['default_branch'] == 'main' else [f"default branch is {info['default_branch']}, not main"]
     out += [f'setting {key} is {info.get(key)}, should be {want}'
             for key, want in (('allow_squash_merge', True), ('allow_merge_commit', False),
-                              ('allow_rebase_merge', False), ('delete_branch_on_merge', True))
-            if info.get(key) is not want]
+                              ('allow_rebase_merge', False), ('delete_branch_on_merge', True),
+                              ('squash_merge_commit_title', 'PR_TITLE'), ('squash_merge_commit_message', 'PR_BODY'))
+            if info.get(key) != want]
     listed: list[Any] = api(f'repos/{repo}/branches?per_page=100') or []
     branches: set[str] = {b['name'] for b in listed}
     return out + [f'long-lived branch {b} (trunk-based: one main)'
                   for b in sorted(branches & {'dev', 'develop', 'staging'})]
 
 
+def kind_of(rules: Any) -> str:
+    """The repo's type as apply wrote it into automerge.json ('' when absent or the file is not an object)."""
+    return str(cast(dict[str, Any], rules).get('kind') or '') if isinstance(rules, dict) else ''
+
+
+DEV_TRIGGER = re.compile(r'branches:[^\n]*\bdev\b|branches:\s*\n(?:[ \t]+-[^\n]*\n)*?[ \t]+-[ \t]*[\'"]?dev[\'"]?[ \t]*$',
+                         re.M)
+
+
 def drift_files(repo: str, flows: dict[str, str], have: set[str], rules: Any) -> list[str]:
-    out = [f'no workflow on main runs the "{c}" check' for c in (TITLE, SIZE, LEAKS) if c not in have]
+    out = [f'recent PRs did not report the "{c}" check' for c in (TITLE, SIZE, LEAKS) if c not in have]
     if CHECK not in have and not (have - {TITLE, SIZE, LEAKS}):
-        out.append('no workflow on main runs the repo\'s check')
-    out += [f'{p} still triggers on a dev branch' for p, t in flows.items() if re.search(r'branches:.*\bdev\b', t)]
+        out.append('recent PRs reported no check of the repo\'s own')
+    out += [f'{p} still triggers on a dev branch' for p, t in flows.items() if DEV_TRIGGER.search(t)]
     listed: list[Any] = dig(maybe(f'repos/{repo}/actions/workflows'), 'workflows') or []
     out += [f"{wf['path']} is {wf['state']} (GitHub turns off scheduled runs after 60 quiet days)"
             for wf in listed if wf['state'] != 'active' and wf['path'] in flows]
-    if not any(re.search(r'(?m)^\s*schedule:', t) for t in flows.values()):
+    ios = kind_of(rules) == 'ios'  # macOS minutes: no nightly run (the spec)
+    if not ios and not any(re.search(r'(?m)^\s*schedule:', t) for t in flows.values()):
         out.append('no workflow runs nightly on main (a red main with nothing merged goes unseen)')
     if not rules:
         out.append('no .agent/automerge.json on main: nothing merges by itself')
     elif str(rules.get('repo', '')).lower() != repo.lower() or rules.get('base', 'main') != 'main':
         out.append('.agent/automerge.json names another repo or base')
-    if 'cooldown' not in (maybe(f'repos/{repo}/contents/.github/dependabot.yml?ref=main', raw=True) or ''):
+    deps = next((t for t in (maybe(f'repos/{repo}/contents/.github/dependabot.{x}?ref=main', raw=True)
+                             for x in ('yml', 'yaml')) if t), '')
+    if 'cooldown' not in deps:
         out.append('no Dependabot config with a cooldown')
-    if '## How we ship' not in (maybe(f'repos/{repo}/contents/README.md?ref=main', raw=True) or ''):
+    if '## How we ship' not in (maybe(f'repos/{repo}/readme', raw=True) or ''):
         out.append('README has no "How we ship" (rollback) section')
     return out
 
@@ -476,6 +575,9 @@ def drift_public(repo: str, info: Any) -> list[str]:
         out.append(f"outside contributors' workflow runs: {policy}, should need approval")
     if dig(maybe(f'repos/{repo}/actions/runners'), 'total_count'):
         out.append('self-hosted runners on a public repo')
+    state = dig(maybe(f'repos/{repo}/code-scanning/default-setup'), 'state')
+    if state != 'configured':
+        out.append(f'CodeQL default setup is {state or "off"}')
     return out
 
 
@@ -487,16 +589,19 @@ def drift_ruleset(rs: Any, have: set[str], rules: Any) -> list[str]:
         f"ruleset {rs['name']} covers {', '.join(inc)}, not main alone"]
     out += [f"ruleset {rs['name']} has bypass actors"] if rs.get('bypass_actors') else []
     out += [f'ruleset lacks {kind}' for kind in ('deletion', 'non_fast_forward', 'pull_request',
-                                                 'required_status_checks') if not rule(rs, kind)]
+                                                 'required_status_checks', 'code_scanning') if not rule(rs, kind)]
     methods = dig(rule(rs, 'pull_request'), 'parameters', 'allowed_merge_methods') or ['squash']
     out += [] if methods == ['squash'] else [f'ruleset allows merge methods {methods}, should be squash only']
     rsc: dict[str, Any] = dig(rule(rs, 'required_status_checks'), 'parameters') or {}
     out += ['required checks need not be up to date with main (strict is off)'] if rsc and not rsc.get(
         'strict_required_status_checks_policy') else []
-    req = contexts(rs)
-    out += [f'ruleset requires "{c}" but no workflow on main runs it: every PR waits forever' for c in req if c not in have]
+    req, ours = contexts(rs), contexts(rs, ACTIONS_APP)
+    out += [f'ruleset requires "{c}" but recent PRs did not all report it: such PRs wait forever'
+            for c in ours if c not in have]
     out += [f'"{c}" runs but the ruleset does not require it' for c in STANDARD_CHECKS if c in have and c not in req]
     out += [] if set(req) - {TITLE, SIZE, LEAKS} else ['the ruleset requires no code check (the repo\'s one check)']
+    if kind_of(rules) == 'web' and not any('e2e' in c.lower() for c in req):
+        out.append('web app: no main-flows e2e check is required')
     if rules and req and rules.get('min_checks') != len(req):
         out.append(f"automerge.json min_checks is {rules.get('min_checks')}, the ruleset requires {len(req)}")
     return out
@@ -519,8 +624,8 @@ def check(repos: list[str], as_json: bool = False, say: Callable[[str], None] = 
     for repo in repos:
         try:
             report[repo] = drift(repo)
-        except GhError as e:
-            report[repo] = [f'not checked: {e}']
+        except (GhError, ValueError, KeyError, TypeError) as e:  # one odd file never stops the nightly run
+            report[repo] = [f'not checked: {type(e).__name__}: {e}']
     if as_json:
         say(json.dumps(report, indent=2))
     else:
@@ -543,7 +648,7 @@ def report(repos: list[str], task: str, say: Callable[[str], None] = print) -> i
     for repo in repos:
         try:
             now[repo] = drift(repo)
-        except GhError as e:
+        except (GhError, ValueError, KeyError, TypeError) as e:
             failed = True
             say(f'{repo}: not checked: {e}')
     try:
