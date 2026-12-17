@@ -24,6 +24,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 - Merge: every change is a short branch and one PR into `main`, titled `type(scope): summary` (feat, fix, refactor, docs,
   test, ci, build, chore, perf, revert); squash merge. Handed over with `tasks ready`, never merged by its author; one
   touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
+  The gate merges 9-21 with no daily cap (his call 2026-12-15); a fix the hub needs at night waits for his own merge.
 - Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
   `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,
