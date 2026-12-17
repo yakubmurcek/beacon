@@ -1,4 +1,5 @@
 """The task agent (client/task-agent) against a real hub, with a stub in place of Claude Code."""
+import datetime
 import importlib.machinery
 import json
 import importlib.util
@@ -2377,6 +2378,95 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(len(notes), 2)
         self.assertIn('pull/1', notes[1])
+
+    # ---- repo workflow standard (task 2618): Dependabot patches, a red main, stuck PRs
+    PATCH_MSG = ('build(deps): bump the patch group with 2 updates\n\n---\nupdated-dependencies:\n'
+                 '- dependency-name: a\n  update-type: version-update:semver-patch\n'
+                 '- dependency-name: b\n  update-type: version-update:semver-patch\n')
+
+    def bot_commit(self, msg=None, login='dependabot[bot]', verified=True):
+        return {'sha': 'c1', 'author': {'login': login}, 'parents': [{'sha': 'p'}],
+                'commit': {'message': msg or self.PATCH_MSG, 'verification': {'verified': verified}}}
+
+    def deps_pr(self, n, title='build(deps): bump the patch group with 2 updates', **kw):
+        return self.pr(n, title, author={'login': 'app/dependabot'}, labels=[], **kw)
+
+    def green(self, args, env):
+        if args[:2] == ['pr', 'view']:
+            return {'statusCheckRollup': [{'name': 'check', 'conclusion': 'SUCCESS'},
+                                          {'name': 'gitleaks', 'conclusion': 'SKIPPED'}]}
+        if args[:2] == ['pr', 'list']:
+            return self.prs
+        return self.commits
+
+    def test_a_dependabot_patch_is_only_manifests_lockfiles_and_its_own_signed_commits(self):
+        A, f = self.agent, self.file
+        def problem(files=(), commits=None, pr=None, merge=lambda c: False):
+            return A.dependabot_problem(pr or self.deps_pr(1), list(files) or [f('package.json'), f('package-lock.json')],
+                                        [self.bot_commit()] if commits is None else commits, merge)
+        self.assertEqual(problem(), '')
+        self.assertEqual(problem(files=[f('web/requirements.txt'), f('uv.lock')]), '')
+        self.assertIn('minor', problem(commits=[self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-minor', 1))]))
+        self.assertIn('major', problem(commits=[self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-major'))]))
+        self.assertIn('unknown', problem(commits=[self.bot_commit('build(deps): bump a')]))
+        self.assertIn('src/app.ts', problem(files=[f('package.json'), f('src/app.ts')]))
+        self.assertIn('.github/workflows/ci.yml', problem(files=[f('.github/workflows/ci.yml')]))
+        self.assertIn('not Dependabot', problem(commits=[self.bot_commit(), self.bot_commit(login='someone')]))
+        self.assertIn('not Dependabot', problem(commits=[self.bot_commit(verified=False)]))
+        self.assertEqual(problem(commits=[self.bot_commit(), self.bot_commit(login='web-flow')], merge=lambda c: True), '')
+        self.assertIn('kind', problem(pr=self.deps_pr(1, 'ci(deps): bump actions/checkout')))
+        self.assertIn('fork', problem(pr=self.deps_pr(1, isCrossRepository=True)))
+
+    def test_a_dependabot_patch_merges_with_no_task_and_no_review_a_minor_waits(self):
+        self.agent.gh_json = self.green
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json'), self.file('package-lock.json', 900, 800)]
+        self.agent.task_of = lambda url: self.fail('a Dependabot patch needs no task')
+        commits = {1: [self.bot_commit()], 2: [self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-minor'))]}
+        self.agent.pr_commits = lambda pr, rules, env: commits[int(pr['url'].rsplit('/', 1)[1])]
+        self.prs = [self.deps_pr(1), self.deps_pr(2)]
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), (['https://github.com/o/app/pull/1'], []))
+
+    def test_a_dependabot_patch_waits_for_every_check_to_pass(self):
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json')]
+        self.pr_commits[:] = [self.bot_commit()]
+        self.prs = [self.deps_pr(1)]
+        self.agent.automerge()  # setUp's checks carry no conclusion: still running
+        self.assertEqual(self.merged, [])
+
+    def test_a_red_main_pauses_merges_and_alarms_once_per_head(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        def red(args, env):
+            if args[0] == 'api' and args[1].endswith('/check-runs?per_page=100'):
+                return {'check_runs': [{'id': 1, 'name': 'check', 'status': 'completed', 'conclusion': 'success'},
+                                       {'id': 2, 'name': 'check', 'status': 'completed', 'conclusion': 'failure'},
+                                       {'id': 3, 'name': 'e2e', 'status': 'completed', 'conclusion': 'cancelled'}]}
+            if args[0] == 'api' and args[1].endswith('/commits/main'):
+                return {'sha': 'head1'}
+            return self.green(args, env)
+        self.agent.gh_json = red
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('main is red (check)', self.sent[0][-1])
+        self.agent.gh_json = self.green  # green again: merges go on
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
+
+    def test_a_green_pr_waiting_over_a_working_day_shows_as_stuck_once(self):
+        self.agent.gh_json = self.green
+        self.prs = [self.pr(1, 'fix: a', labels=[])]  # never handed to the gate
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('Stuck PR: fix: a', self.sent[0][-1])
+        self.assertIn('agent-run label', self.sent[0][-1])
+
+    def test_working_days_skip_the_weekend(self):
+        now = self.agent.NOW()  # a Wednesday
+        friday = datetime.datetime.fromtimestamp(now - 5 * 86400, datetime.UTC).isoformat()
+        self.assertEqual(self.agent.working_days_since(friday), 3)  # Mon, Tue, Wed
 
     def test_merges_oldest_first_up_to_the_day_cap(self):
         self.prs = [self.pr(3, 'fix: c'), self.pr(1, 'fix: a'), self.pr(2, 'feat: b'), self.pr(4, 'fix: d')]
