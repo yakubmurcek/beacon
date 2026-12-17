@@ -142,6 +142,13 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.gh.wrote('.github/dependabot.yml'), [])
         self.assertEqual(self.gh.wrote('README.md'), [])
 
+    def test_a_repos_own_ci_job_is_its_check(self):
+        del self.gh.files[f'repos/{REPO}/contents/package.json']  # no `check` script: it would refuse otherwise
+        self.gh.files[f'repos/{REPO}/contents/.github/workflows/ci.yml'] = CI
+        self.apply()
+        self.assertEqual(self.gh.wrote('.github/workflows/check.yml'), [])
+        self.assertTrue(self.gh.wrote('.github/workflows/gitleaks.yml'))
+
     def test_private_repo_gets_no_ruleset(self):
         self.gh.repo['visibility'] = 'private'
         self.apply()

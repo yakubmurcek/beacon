@@ -264,7 +264,7 @@ def planned_files(repo: str, kind: str, main: dict[str, Any], gate: dict[str, An
     tree, pkg, readme = main['tree'], main['pkg'], main['readme']
     out: dict[str, str] = {}
     names = {os.path.basename(p) for p in tree if p.startswith('.github/workflows/')}
-    if 'check.yml' not in names:
+    if 'check.yml' not in names and not main.get('has_check'):  # a repo's own CI job counts (flashletter's ci.yml)
         setup, cmd = check_setup(tree, pkg, kind, gate['check_cmd'])
         runner = 'macos-latest' if kind == 'ios' else 'ubuntu-latest'
         text = read('check.yml').replace('__RUNNER__', runner).replace('__SETUP__\n', setup).replace('__CHECK__', cmd)
@@ -347,7 +347,8 @@ def apply(repo: str, kind: str, check_cmd: str | None = None, deny: Iterable[str
     current = main_ruleset(repo) if public else None
     required = wanted_checks(flows, current)
     login: str = dig(settings.CONFIG, 'repo_standard', 'agent_login') or api('user')['login']
-    files = planned_files(repo, kind, {'tree': tree, 'pkg': pkg, 'readme': readme},
+    has_check = bool(produced(flows) - {TITLE, SIZE, LEAKS})
+    files = planned_files(repo, kind, {'tree': tree, 'pkg': pkg, 'readme': readme, 'has_check': has_check},
                           {'login': login, 'required': required or STANDARD_CHECKS, 'deny': list(deny),
                            'check_cmd': check_cmd})
     if files:
