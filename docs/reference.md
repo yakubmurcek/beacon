@@ -1107,6 +1107,21 @@ Everything the agents know, for him to read (task 1825, 2026-11-22). Under Busin
   or the tasks token**, unlike every other hub read: they carry his mail and messages. A widget or another box
   that needs them sends the token; never drop the gate.
 
+## Repo workflow standard: `scripts/repo-standard` (task 2618)
+
+The engineering-standards skill's "Repo workflow standard" as one command, so a new repo never needs the discussion again.
+- `scripts/repo-standard apply OWNER/REPO --type web|ios|tool|roblox [--check-cmd CMD] [--deny REGEX] [--dry-run]`: squash
+  only, branch deleted after merge; on a public repo also secret push protection, approval for every outside contributor's
+  workflow run, CodeQL default setup and the ruleset `main: standard` on the default branch (no bypass, PR, required checks
+  up to date with main, no deletion or force push). Then one PR adding what main lacks, from `templates/repo-standard/`:
+  `check.yml` (the repo's one check on PRs, pushes to main and nightly), `pr-rules.yml` (PR title, PR size 400 without
+  lockfiles), `gitleaks.yml`, a Dependabot config (weekly, patch and minor groups, 7-day cooldown), `.agent/automerge.json`
+  (the default deny list plus `--deny` extras) and a README "How we ship" with the rollback. The ruleset requires only checks a
+  workflow on main already runs (a required check nothing reports holds every PR forever): run `apply` again once that PR is in.
+- `scripts/repo-standard check OWNER/REPO | --all [--json]`: one line per difference, exit 1 when any. A private repo is
+  "unprotected" (rulesets need GitHub Pro). `--all` = the owner's own repos pushed in the last 60 days, minus
+  `repo_standard.exempt` in the settings (`repo_standard.owner`, `repo_standard.agent_login` default to the gh login).
+
 ## Run
 
 ```sh
