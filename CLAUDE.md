@@ -23,9 +23,9 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   at 390 px and desktop and look at them before calling them done.
 - Merge: small changes go straight to `main`. A PR is handed over with `tasks ready` and never merged by its author;
   one touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
-- Repo rules (ruleset, required checks, gate file): `scripts/repo-standard apply|check` (docs/reference.md).
 - Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
   `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
+- Repo rules (ruleset, required checks, gate file): `scripts/repo-standard apply|check` (docs/reference.md).
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,
   no second skin or `:not(#x)` override (`tests/test_design.py` fails on both).
 - English only: add no Czech UI lines (docs/reference.md "Czech").
