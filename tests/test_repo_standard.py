@@ -38,34 +38,35 @@ class FakeGitHub:
         base = f'repos/{REPO}'
         if method == 'GET' and path in self.files:
             return self.files[path]
-        if path == 'user':
-            return json.dumps({'login': 'agent'})
-        if path == base:
-            if method == 'PATCH':
-                self.repo.update(body)
-            return json.dumps(self.repo)
-        if path == f'{base}/rulesets':
+        if path.startswith(f'{base}/rulesets'):
+            return self.ruleset(method, path, body)
+        if path == base and method == 'PATCH':
+            self.repo.update(body)
+        fixed = {
+            'user': {'login': 'agent'}, base: self.repo,
+            f'{base}/git/ref/heads/main': {'object': {'sha': 'abc'}},
+            f'{base}/git/trees/abc': {'tree': [{'path': p.split('/contents/')[1]} for p in self.files if '/contents/' in p]},
+            f'{base}/contents/.github/workflows': [{'path': p.split('/contents/')[1], 'name': p.rsplit('/', 1)[1]}
+                                                   for p in self.files if '/contents/.github/workflows/' in p],
+            f'{base}/branches': [{'name': 'main'}],
+        }
+        if path == f'{base}/pulls' and method == 'POST':
+            return json.dumps({'html_url': f'https://github.com/{REPO}/pull/1'})
+        if path in fixed:
+            return json.dumps(fixed[path])
+        if method != 'GET':
+            return '{}'
+        raise rs.GhError('HTTP 404: Not Found')
+
+    def ruleset(self, method, path, body):
+        if path.endswith('/rulesets'):
             if method == 'POST':
                 self.rulesets[1] = dict(body, id=1)
             return json.dumps([{'id': i} for i in self.rulesets])
-        if path.startswith(f'{base}/rulesets/'):
-            if method == 'PUT':
-                self.rulesets[int(path.rsplit('/', 1)[1])] = dict(body, id=int(path.rsplit('/', 1)[1]))
-            return json.dumps(self.rulesets[int(path.rsplit('/', 1)[1])])
-        if path == f'{base}/git/ref/heads/main':
-            return json.dumps({'object': {'sha': 'abc'}})
-        if path == f'{base}/git/trees/abc':
-            return json.dumps({'tree': [{'path': p.split('/contents/')[1]} for p in self.files if '/contents/' in p]})
-        if path == f'{base}/contents/.github/workflows':
-            return json.dumps([{'path': p.split('/contents/')[1], 'name': p.rsplit('/', 1)[1]}
-                               for p in self.files if '/contents/.github/workflows/' in p])
-        if path == f'{base}/pulls' and method == 'POST':
-            return json.dumps({'html_url': f'https://github.com/{REPO}/pull/1'})
-        if path == f'{base}/branches':
-            return json.dumps([{'name': 'main'}])
-        if method in ('PATCH', 'PUT', 'POST'):
-            return '{}'
-        raise rs.GhError('HTTP 404: Not Found')
+        rid = int(path.rsplit('/', 1)[1])
+        if method == 'PUT':
+            self.rulesets[rid] = dict(body, id=rid)
+        return json.dumps(self.rulesets[rid])
 
     def wrote(self, path):
         return [b for m, p, b in self.calls if m == 'PUT' and p == f'repos/{REPO}/contents/{path}']
@@ -120,7 +121,7 @@ class Apply(unittest.TestCase):
         self.gh.files[f'repos/{REPO}/contents/.github/workflows/check.yml'] = read('check.yml').replace('__SETUP__\n', '')
         self.apply()
         ruleset = self.gh.rulesets[1]
-        req = [r for r in ruleset['rules'] if r['type'] == 'required_status_checks'][0]['parameters']
+        req = next(r for r in ruleset['rules'] if r['type'] == 'required_status_checks')['parameters']
         self.assertEqual([c['context'] for c in req['required_status_checks']], ['check'])
         self.assertTrue(req['strict_required_status_checks_policy'])
         self.assertEqual(ruleset['bypass_actors'], [])

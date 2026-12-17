@@ -239,12 +239,14 @@ def how_we_ship(kind):
             f'{ship}\n\n{back}\n')
 
 
-def planned_files(repo, kind, tree, pkg, readme, login, required, deny, check_cmd):
-    """{path: text} the PR adds or changes; a file main already has stays its own (check reports its drift)."""
+def planned_files(repo, kind, main, gate):
+    """{path: text} the PR adds or changes; a file main already has stays its own (check reports its drift).
+    `main`: tree (paths), pkg (package.json or None), readme; `gate`: login, required, deny, check_cmd."""
+    tree, pkg, readme = main['tree'], main['pkg'], main['readme']
     out = {}
     names = {os.path.basename(p) for p in tree if p.startswith('.github/workflows/')}
     if 'check.yml' not in names:
-        setup, cmd = check_setup(tree, pkg, kind, check_cmd)
+        setup, cmd = check_setup(tree, pkg, kind, gate['check_cmd'])
         runner = 'macos-latest' if kind == 'ios' else 'ubuntu-latest'
         text = read('check.yml').replace('__RUNNER__', runner).replace('__SETUP__\n', setup).replace('__CHECK__', cmd)
         if kind == 'ios':  # macOS minutes count 10x: on release PRs (label `release`), main and nightly only
@@ -258,7 +260,7 @@ def planned_files(repo, kind, tree, pkg, readme, login, required, deny, check_cm
     if '.github/dependabot.yml' not in tree:
         out['.github/dependabot.yml'] = dependabot(tree)
     if '.agent/automerge.json' not in tree:
-        out['.agent/automerge.json'] = automerge(repo, kind, login, required, deny)
+        out['.agent/automerge.json'] = automerge(repo, kind, gate['login'], gate['required'], gate['deny'])
     if '## How we ship' not in (readme or ''):
         out['README.md'] = (readme or f'# {repo.split("/")[1]}\n').rstrip('\n') + '\n' + how_we_ship(kind)
     return out
@@ -325,8 +327,9 @@ def apply(repo, kind, check_cmd=None, deny=(), dry=False, say=print):
     current = main_ruleset(repo) if public else None
     required = wanted_checks(repo, flows, current)
     login = (settings.CONFIG.get('repo_standard') or {}).get('agent_login') or api('user')['login']
-    files = planned_files(repo, kind, tree, pkg, readme, login,
-                          required or [c for c in STANDARD_CHECKS], list(deny), check_cmd)
+    files = planned_files(repo, kind, {'tree': tree, 'pkg': pkg, 'readme': readme},
+                          {'login': login, 'required': required or STANDARD_CHECKS, 'deny': list(deny),
+                           'check_cmd': check_cmd})
     if files:
         say(('would open' if dry else 'opened') + ' PR: ' + (', '.join(files) if dry else open_pr(repo, files, main)))
     if not public:
@@ -354,69 +357,78 @@ def apply(repo, kind, check_cmd=None, deny=(), dry=False, say=print):
 
 def drift(repo):
     """What differs from the standard, one plain line each."""
-    out = []
     info = api(f'repos/{repo}')
-    public = info['visibility'] == 'public'
-    if info['default_branch'] != 'main':
-        out.append(f"default branch is {info['default_branch']}, not main")
-    for key, want in (('allow_squash_merge', True), ('allow_merge_commit', False), ('allow_rebase_merge', False),
-                      ('delete_branch_on_merge', True)):
-        if info.get(key) is not want:
-            out.append(f'setting {key} is {info.get(key)}, should be {want}')
-    branches = {b['name'] for b in api(f'repos/{repo}/branches?per_page=100') or []}
-    out += [f'long-lived branch {b} (trunk-based: one main)' for b in sorted(branches & {'dev', 'develop', 'staging'})]
     flows = workflows(repo)
     have = produced(flows)
-    out += [f'no workflow on main runs the "{c}" check' for c in (TITLE, SIZE, LEAKS) if c not in have]
+    gate = maybe(f'repos/{repo}/contents/.agent/automerge.json?ref=main', raw=True)
+    rules = json.loads(gate) if gate else None
+    out = [*drift_settings(repo, info), *drift_files(repo, flows, have, rules)]
+    if info['visibility'] != 'public':
+        return ['unprotected: private repo, rulesets need GitHub Pro', *out]
+    return [*out, *drift_public(repo, info), *drift_ruleset(main_ruleset(repo), have, rules)]
+
+
+def drift_settings(repo, info):
+    out = [] if info['default_branch'] == 'main' else [f"default branch is {info['default_branch']}, not main"]
+    out += [f'setting {key} is {info.get(key)}, should be {want}'
+            for key, want in (('allow_squash_merge', True), ('allow_merge_commit', False),
+                              ('allow_rebase_merge', False), ('delete_branch_on_merge', True))
+            if info.get(key) is not want]
+    branches = {b['name'] for b in api(f'repos/{repo}/branches?per_page=100') or []}
+    return out + [f'long-lived branch {b} (trunk-based: one main)'
+                  for b in sorted(branches & {'dev', 'develop', 'staging'})]
+
+
+def drift_files(repo, flows, have, rules):
+    out = [f'no workflow on main runs the "{c}" check' for c in (TITLE, SIZE, LEAKS) if c not in have]
     if CHECK not in have and not (have - {TITLE, SIZE, LEAKS}):
         out.append('no workflow on main runs the repo\'s check')
     out += [f'{p} still triggers on a dev branch' for p, t in flows.items() if re.search(r'branches:.*\bdev\b', t)]
-    for wf in (maybe(f'repos/{repo}/actions/workflows') or {}).get('workflows', []):
-        if wf.get('state', 'active') != 'active' and wf['path'] in flows:
-            out.append(f"{wf['path']} is {wf['state']} (GitHub turns off scheduled runs after 60 quiet days)")
-    gate = maybe(f'repos/{repo}/contents/.agent/automerge.json?ref=main', raw=True)
-    rules = json.loads(gate) if gate else None
+    out += [f"{wf['path']} is {wf['state']} (GitHub turns off scheduled runs after 60 quiet days)"
+            for wf in (maybe(f'repos/{repo}/actions/workflows') or {}).get('workflows', [])
+            if wf.get('state', 'active') != 'active' and wf['path'] in flows]
     if not rules:
         out.append('no .agent/automerge.json on main: nothing merges by itself')
     elif str(rules.get('repo', '')).lower() != repo.lower() or rules.get('base', 'main') != 'main':
         out.append('.agent/automerge.json names another repo or base')
-    deps = maybe(f'repos/{repo}/contents/.github/dependabot.yml?ref=main', raw=True)
-    if not deps or 'cooldown' not in deps:
+    if 'cooldown' not in (maybe(f'repos/{repo}/contents/.github/dependabot.yml?ref=main', raw=True) or ''):
         out.append('no Dependabot config with a cooldown')
     if '## How we ship' not in (maybe(f'repos/{repo}/contents/README.md?ref=main', raw=True) or ''):
         out.append('README has no "How we ship" (rollback) section')
-    if not public:
-        return ['unprotected: private repo, rulesets need GitHub Pro', *out]
-    ss = info.get('security_and_analysis') or {}
-    if (ss.get('secret_scanning_push_protection') or {}).get('status') != 'enabled':
+    return out
+
+
+def drift_public(repo, info):
+    out = []
+    if (((info.get('security_and_analysis') or {}).get('secret_scanning_push_protection') or {})
+            .get('status') != 'enabled'):
         out.append('secret push protection is off')
     fork = maybe(f'repos/{repo}/actions/permissions/fork-pr-contributor-approval') or {}
     if fork.get('approval_policy') != 'all_external_contributors':
         out.append(f"outside contributors' workflow runs: {fork.get('approval_policy')}, should need approval")
     if (maybe(f'repos/{repo}/actions/runners') or {}).get('total_count'):
         out.append('self-hosted runners on a public repo')
-    rs = main_ruleset(repo)
+    return out
+
+
+def drift_ruleset(rs, have, rules):
     if not rs:
-        return [*out, 'no active ruleset on main']
+        return ['no active ruleset on main']
     inc = rs['conditions']['ref_name']['include']
-    if inc != ['~DEFAULT_BRANCH'] and inc != ['refs/heads/main']:
-        out.append(f"ruleset {rs['name']} covers {', '.join(inc)}, not main alone")
-    if rs.get('bypass_actors'):
-        out.append(f"ruleset {rs['name']} has bypass actors")
-    for kind in ('deletion', 'non_fast_forward', 'pull_request', 'required_status_checks'):
-        if not rule(rs, kind):
-            out.append(f'ruleset lacks {kind}')
-    pr = (rule(rs, 'pull_request') or {}).get('parameters') or {}
-    if pr and pr.get('allowed_merge_methods') != ['squash']:
-        out.append(f"ruleset allows merge methods {pr.get('allowed_merge_methods')}, should be squash only")
+    out = [] if inc in (['~DEFAULT_BRANCH'], ['refs/heads/main']) else [
+        f"ruleset {rs['name']} covers {', '.join(inc)}, not main alone"]
+    out += [f"ruleset {rs['name']} has bypass actors"] if rs.get('bypass_actors') else []
+    out += [f'ruleset lacks {kind}' for kind in ('deletion', 'non_fast_forward', 'pull_request',
+                                                 'required_status_checks') if not rule(rs, kind)]
+    methods = ((rule(rs, 'pull_request') or {}).get('parameters') or {}).get('allowed_merge_methods', ['squash'])
+    out += [] if methods == ['squash'] else [f'ruleset allows merge methods {methods}, should be squash only']
     rsc = (rule(rs, 'required_status_checks') or {}).get('parameters') or {}
-    if rsc and not rsc.get('strict_required_status_checks_policy'):
-        out.append('required checks need not be up to date with main (strict is off)')
+    out += ['required checks need not be up to date with main (strict is off)'] if rsc and not rsc.get(
+        'strict_required_status_checks_policy') else []
     req = contexts(rs)
     out += [f'ruleset requires "{c}" but no workflow on main runs it: every PR waits forever' for c in req if c not in have]
     out += [f'"{c}" runs but the ruleset does not require it' for c in STANDARD_CHECKS if c in have and c not in req]
-    if not set(req) - {TITLE, SIZE, LEAKS}:
-        out.append('the ruleset requires no code check (the repo\'s one check)')
+    out += [] if set(req) - {TITLE, SIZE, LEAKS} else ['the ruleset requires no code check (the repo\'s one check)']
     if rules and req and rules.get('min_checks') != len(req):
         out.append(f"automerge.json min_checks is {rules.get('min_checks')}, the ruleset requires {len(req)}")
     return out
@@ -426,7 +438,7 @@ def own_repos():
     """The owner's own repos pushed in the last 60 days, minus the exempt ones."""
     cfg = settings.CONFIG.get('repo_standard') or {}
     owner = cfg.get('owner') or api('user')['login']
-    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=60)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=60)).strftime('%Y-%m-%dT%H:%M:%SZ')
     out = json.loads(run(['repo', 'list', owner, '--source', '--no-archived', '--limit', '300', '--json',
                           'nameWithOwner,pushedAt']))
     exempt = {x.lower() for x in cfg.get('exempt', [])}
