@@ -107,9 +107,9 @@ class Patterns(unittest.TestCase):
         self.assertFalse(re.search(rs.LOCKFILES, 'src/lock.ts'))
 
     def test_a_dev_trigger_in_either_yaml_form(self):
-        self.assertTrue(rs.DEV_TRIGGER.search('on:\n  push:\n    branches: [main, dev]\n'))
-        self.assertTrue(rs.DEV_TRIGGER.search('on:\n  push:\n    branches:\n      - main\n      - dev\n'))
-        self.assertFalse(rs.DEV_TRIGGER.search('on:\n  push:\n    branches:\n      - main\n      - devtools\n'))
+        self.assertTrue(rs.dev_trigger('on:\n  push:\n    branches: [main, dev]\n'))
+        self.assertTrue(rs.dev_trigger('on:\n  push:\n    branches:\n      - main\n      - dev\n'))
+        self.assertFalse(rs.dev_trigger('on:\n  push:\n    branches:\n      - main\n      - devtools\n'))
 
 
 class Apply(unittest.TestCase):

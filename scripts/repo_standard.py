@@ -576,15 +576,19 @@ def kind_of(rules: Any) -> str:
     return str(cast(dict[str, Any], rules).get('kind') or '') if isinstance(rules, dict) else ''
 
 
-DEV_TRIGGER = re.compile(r'branches:(?:[^\n]*\bdev\b|\s*\n(?:[ \t]+-[^\n]*\n)*?[ \t]+-[ \t]*[\'"]?dev[\'"]?[ \t]*$)',
-                         re.M)  # inline `[main, dev]`, or a `- dev` item in the list under it
+DEV_INLINE = re.compile(r'branches:[^\n]*\bdev\b')  # branches: [main, dev]
+DEV_ITEM = re.compile(r'branches:\s*\n(?:[ \t]+-[^\n]*\n)*?[ \t]+-[ \t]*[\'"]?dev[\'"]?[ \t]*$', re.M)  # - dev
+
+
+def dev_trigger(workflow: str) -> bool:
+    return bool(DEV_INLINE.search(workflow) or DEV_ITEM.search(workflow))
 
 
 def drift_files(repo: str, flows: dict[str, str], have: set[str], rules: Any) -> list[str]:
     out = [f'recent PRs did not report the "{c}" check' for c in (TITLE, SIZE, LEAKS) if c not in have]
     if CHECK not in have and not (have - {TITLE, SIZE, LEAKS}):
         out.append('recent PRs reported no check of the repo\'s own')
-    out += [f'{p} still triggers on a dev branch' for p, t in flows.items() if DEV_TRIGGER.search(t)]
+    out += [f'{p} still triggers on a dev branch' for p, t in flows.items() if dev_trigger(t)]
     listed: list[Any] = dig(maybe(f'repos/{repo}/actions/workflows'), 'workflows') or []
     out += [f"{wf['path']} is {wf['state']} (GitHub turns off scheduled runs after 60 quiet days)"
             for wf in listed if wf['state'] != 'active' and wf['path'] in flows]
