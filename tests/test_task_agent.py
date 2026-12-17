@@ -753,6 +753,20 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertNotIn('/app/pull/7', log)  # not a notes repo: the PR waits for review
         self.assertEqual(self.tasks.get(other['id'])['status'], 'doing')
 
+    def test_a_tapped_move_never_squashes_or_deletes_a_long_lived_branch(self):
+        self.agent.TAPPED_ONLY = True
+        self.agent.AGENT['self_merge'] = ['notes']
+        mine = self.tasks.create({'title': 'Write the draft', 'tags': ['claude'], 'status': 'doing', 'project': 'notes',
+                                  'body': '## Goal\nA draft\n\nBeacon move: draft'})
+        self.tasks.comment(mine['id'], '👉 PR https://github.com/o/notes/pull/7 (dev → main): the draft',
+                           'Claude Code 1234abcd')
+        os.environ.update(STUB_GH_STATE='OPEN', STUB_GH_HEAD='dev')
+        self.assertEqual(self.agent.main([]), 0)
+        with open(self.gh_log) as f:
+            log = f.read()
+        self.assertIn('pr merge https://github.com/o/notes/pull/7 --merge --subject the fix (#7)\n', log)
+        self.assertNotIn('--delete-branch', log)
+
     def test_a_tapped_move_whose_review_fails_goes_back_to_his_list_unmerged(self):
         self.agent.TAPPED_ONLY = True
         self.agent.AGENT['self_merge'] = ['notes']
@@ -2501,7 +2515,7 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(self.agent.merge_args(self.RULES, pr), ['--squash', '--delete-branch'])
         self.assertEqual(self.agent.merge_args({'merge_method': 'merge', 'keep_branch': True}, pr),
                          ['--merge', '--subject', 'Release: newest to production (#4)'])
-        self.assertEqual(self.agent.merge_args({'merge_method': 'rebase'}, pr), ['--rebase', '--delete-branch'])
+        self.assertIsNone(self.agent.merge_args({'merge_method': 'rebase'}, pr))  # the breaker can't see a rebase
         self.assertEqual(self.agent.merge_args({'keep_branch': 'yes'}, pr), ['--squash', '--delete-branch'])
         self.assertIsNone(self.agent.merge_args({'merge_method': 'fast-forward'}, pr))
         into_dev = dict(pr, baseRefName='dev')  # the keys are for PRs into the rules' base only

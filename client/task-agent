@@ -2412,14 +2412,14 @@ MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not pass
                 'existing test), or it adds far more tests than the change needs.')
 
 
-MERGE_METHODS = ('squash', 'merge', 'rebase')
+MERGE_METHODS = ('squash', 'merge')  # no rebase: its commits keep their own subjects, so `reverted` can't see one
 # Branches that outlive any one PR (Tuxie's `dev` is released into `main` by a PR): never deleted, never squashed,
 # whatever a repo's rules say or whether they could be read at all (no branch protection on a free private repo).
 LONG_LIVED = ('main', 'master', 'dev', 'develop')
 
 
 def merge_args(rules, pr):
-    """`gh pr merge` flags for one PR. A repo's `merge_method` (squash, merge, rebase) and `keep_branch` apply to its
+    """`gh pr merge` flags for one PR. A repo's `merge_method` (squash, merge) and `keep_branch` apply to its
     PRs into the rules' `base` (its releases); every other PR, and every repo without them, merges as before: squash,
     delete the branch. A PR whose head is a long-lived branch is always a merge commit that keeps it, so a squash or
     delete can't remove `dev` even when the rules are missing or unreadable (2026-12-17). None for a method not named
@@ -3075,7 +3075,12 @@ def land_moves():
                     cli.call(f"/api/tasks/{t['id']}", {'status': 'todo', 'tags': [x for x in full['tags'] if x != TAG]})
                     note(t['id'], f"⚠️ #{pr.rsplit('/', 1)[-1]} not merged: {why}. Back on his list.")
                     break
-                r = subprocess.run([GH, 'pr', 'merge', pr, '--squash', '--delete-branch'], env=env,
+                head = pr_head(pr, env)  # a long-lived head (dev) is never squashed or deleted here either
+                how = merge_args(pr_rules(pr, env), head) if head else None
+                if how is None:
+                    print(f"task-agent: didn't merge {pr}: its branches or merge method can't be used", file=sys.stderr)
+                    break
+                r = subprocess.run([GH, 'pr', 'merge', pr, *how], env=env,
                                    capture_output=True, text=True, timeout=120, check=False)
                 if r.returncode:
                     print(f"task-agent: couldn't merge {pr}: {(r.stderr or r.stdout).strip()[-200:]}", file=sys.stderr)
