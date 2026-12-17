@@ -2604,6 +2604,18 @@ DEPS_FILES = re.compile(r'(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml
                         r'Cargo\.(toml|lock)|Package\.(swift|resolved))$')
 UPDATE_TYPE = re.compile(r'^\s*update-type:\s*version-update:semver-(\S+)', re.M)
 DEP_NAME = re.compile(r'^\s*- dependency-name:', re.M)
+DEP_NAMES = re.compile(r'^\s*- dependency-name:\s*(\S+)', re.M)
+# A manifest line a version bump may change, per manifest: `"name": "^1.2.3",` (package.json), `name==1.2.3` or
+# `"name>=1.2.3",` (requirements, pyproject). Other manifests (Gemfile, Cargo.toml, go.mod, Package.swift) wait for him.
+VERSION_LINE = {
+    'package.json': re.compile(r'^\s*"(?P<name>[^"]+)":\s*"[~^]?[\w.+-]+",?\s*$'),
+    'requirements': re.compile(r'^\s*"?(?P<name>[A-Za-z0-9][\w.-]*)(\[[\w,.-]+\])?\s*(==|>=|~=|<=|>|<)\s*[\w.*+-]+'
+                               r'(\s*,\s*(==|>=|~=|<=|>|<|!=)\s*[\w.*+-]+)*"?,?\s*$'),
+}
+LOCKFILE = re.compile(r'(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.lock|poetry\.lock)$')
+REGISTRY_URL = re.compile(r'https?://[^\s"\']+')
+REGISTRIES = ('https://registry.npmjs.org/', 'https://registry.yarnpkg.com/', 'https://files.pythonhosted.org/',
+              'https://pypi.org/')
 
 
 def is_dependabot(pr):
@@ -2630,7 +2642,32 @@ def dependabot_problem(pr, files, commits, rules):
             or files_problem(files, {**rules, 'deny_paths': [],
                                      **{k: own[k] for k in ('max_lines', 'max_files') if k in own}})
             or commits_problem(commits)
-            or next((x for x in map(dependabot_commit_problem, commits) if x), ''))
+            or next((x for x in map(dependabot_commit_problem, commits) if x), '')
+            or dependabot_diff_problem(files, commits))
+
+
+def dependabot_diff_problem(files, commits):
+    """What the diff itself does beyond bumping the named packages ('' = nothing): the commit metadata can be
+    written by anyone with push access, the diff can't lie. A manifest may change only the version of a package its
+    commits name; a lockfile may point only at the public registries."""
+    names = {n.strip('\'"') for c in commits for n in DEP_NAMES.findall((c.get('commit') or {}).get('message') or '')}
+    for f in files:
+        base = f['filename'].rsplit('/', 1)[-1]
+        changed = [x[1:] for x in (f.get('patch') or '').splitlines() if x[:1] in '+-' and not x.startswith(('+++', '---'))]
+        if LOCKFILE.search(f['filename']):
+            bad = [u for x in changed for u in REGISTRY_URL.findall(x) if not u.startswith(REGISTRIES)]
+            if bad:
+                return f"{f['filename']} resolves from {bad[0][:60]}: only the public registries merge alone"
+            continue
+        kind = 'package.json' if base == 'package.json' else 'requirements' \
+            if re.match(r'requirements[\w.-]*\.(txt|in)$|pyproject\.toml$', base) else None
+        if kind is None:
+            return f"{f['filename']}: only package.json, requirements, pyproject and lockfiles merge alone"
+        for x in changed:
+            m = VERSION_LINE[kind].match(x)
+            if x.strip() and (not m or m.group('name').lower() not in {n.lower() for n in names}):
+                return f"{f['filename']} changes more than a named package's version: {x.strip()[:60]!r}"
+    return ''
 
 
 def dependabot_pr_problem(pr, rules):
@@ -2690,14 +2727,19 @@ def merge_dependabot(pr, rules, env, tried):
         return False
     if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
         return False
-    tried[pr['url']] = pr['headRefOid']
-    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env,
-                   capture_output=True, timeout=60, check=False)
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
         print(f"task-agent: auto-merge {pr['url']} failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
+        fails = tried.get(pr['url'] + '#fails') or {}
+        fails = {pr['headRefOid']: fails.get(pr['headRefOid'], 0) + 1}
+        tried[pr['url'] + '#fails'] = fails
+        if fails[pr['headRefOid']] >= 3:  # a merge GitHub keeps refusing: the stuck notice names it
+            tried[pr['url']] = pr['headRefOid']
         return False
+    tried[pr['url']] = pr['headRefOid']
+    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env,
+                   capture_output=True, timeout=60, check=False)
     return {}
 
 
@@ -2724,6 +2766,9 @@ def main_red(rules, env):
     status = gh_json(['api', f'{ref}/status?per_page=100'], env) or {}
     red |= {s.get('context') for s in status.get('statuses') or [] if s.get('state') in ('failure', 'error')}
     return ', '.join(sorted(str(n) for n in red))
+
+
+UNREAD_ALARM = 3  # passes in a row main's checks could not be read before it alarms
 
 
 def red_alarm(rules, log, red, env):
@@ -2765,11 +2810,6 @@ def pr_commits(pr, rules, env):
     if r.returncode:
         raise RuntimeError((r.stderr or r.stdout).strip()[:200])
     return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
-
-
-def check_count(pr, env):
-    got = gh_json(['pr', 'view', pr['url'], '--json', 'statusCheckRollup'], env) or {}
-    return len(got.get('statusCheckRollup') or [])
 
 
 def merged_today(rules):
@@ -2833,8 +2873,8 @@ def automerge_one(pr, rules, env, tried):
     exactly the head that was checked and reviewed."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
-    if check_count(pr, env) < rules.get('min_checks', 1):
-        return False  # none yet (just pushed) or none at all: never read as green
+    if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
+        return False  # running, failed, or too few passed (a skipped one never counts): never read as green
     task = task_of(pr['url'])
     if not task:  # never reviewed against the PR's own (agent-written) body
         tried[pr['url']] = pr['headRefOid']
@@ -2928,10 +2968,17 @@ def automerge_repo(slug, env):
         return
     if not merge_hours(rules):
         return  # nothing merges: no reads either (a night's red main alarms at the first merge hour)
+    unread = log.setdefault('_unread', {})
     try:
         red = main_red(rules, env)
+        unread.pop(rules['repo'], None)
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
-        red = f'its checks could not be read: {str(e)[:80]}'  # unknown is not green: merges stay paused
+        unread[rules['repo']] = unread.get(rules['repo'], 0) + 1  # unknown is not green: merges pause at once,
+        if unread[rules['repo']] < UNREAD_ALARM:  # a blip alarms nobody
+            save_log(path, log)
+            return
+        red = 'its checks could not be read'  # one alarm per run of failures, whatever the error says
+        print(f"task-agent: {rules['repo']} main unreadable: {str(e)[:200]}", file=sys.stderr)
     red_alarm(rules, log, red, env)
     save_log(path, log)
     if red:
