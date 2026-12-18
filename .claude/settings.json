@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git checkout -- *)",
+      "Bash(git checkout HEAD -- *)",
+      "Bash(git checkout .)",
+      "Bash(git restore *)",
+      "Bash(git switch -f *)",
+      "Bash(git switch --discard-changes *)",
+      "Bash(git clean -*f*)",
+      "Bash(git reset --hard *)",
+      "Bash(git reset --hard)",
+      "Bash(git -C * reset --hard*)",
+      "Bash(git stash drop *)",
+      "Bash(git stash drop)",
+      "Bash(git stash clear)",
+      "Bash(git stash pop *)",
+      "Bash(git stash pop)",
+      "Bash(git worktree remove --force *)",
+      "Bash(git worktree remove -f *)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-check.sh\"",
+            "timeout": 590
+          }
+        ]
+      }
+    ]
+  }
+}
