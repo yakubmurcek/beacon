@@ -26,6 +26,12 @@ class FakeGitHub:
         self.repo = {'visibility': visibility, 'default_branch': 'main', 'allow_squash_merge': True,
                      'allow_merge_commit': True, 'allow_rebase_merge': True, 'delete_branch_on_merge': False}
 
+    def code_scanning(self, method, path, body):
+        if path == 'default-setup':
+            self.codeql = body['state'] if method == 'PATCH' and self.codeql != 'stuck' else self.codeql
+            return json.dumps({'state': self.codeql})
+        return json.dumps([{'tool': {'name': 'CodeQL'}}] if self.codeql == 'configured' and self.scanned else [])
+
     def report(self, *names, prs=3):
         """The last `prs` pull requests each had these checks reported by GitHub Actions."""
         self.prs = [{'user': {'login': 'agent'}, 'head': {'sha': f'h{i}'}, 'checks': list(names)} for i in range(prs)]
@@ -50,11 +56,8 @@ class FakeGitHub:
             return self.ruleset(method, path, body)
         if path == base and method == 'PATCH':
             self.repo.update(body)
-        if path == f'{base}/code-scanning/default-setup':
-            self.codeql = body['state'] if method == 'PATCH' and self.codeql != 'stuck' else self.codeql
-            return json.dumps({'state': self.codeql})
-        if path.startswith(f'{base}/code-scanning/analyses'):
-            return json.dumps([{'tool': {'name': 'CodeQL'}}] if self.codeql == 'configured' and self.scanned else [])
+        if path.startswith(f'{base}/code-scanning/'):
+            return self.code_scanning(method, path.removeprefix(f'{base}/code-scanning/'), body)
         if path == f'{base}/readme':
             got = [t for p, t in self.files.items() if p.lower().endswith('/contents/readme.md')]
             if got:
