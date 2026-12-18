@@ -2,7 +2,7 @@
 
 What a review of a Beacon change flags. `/code-review` reads this file from main.
 
-## Important (blocks the merge)
+## Blocks the merge
 
 - A correctness bug you can name: the input or state that goes wrong, with file:line.
 - The change does something its description doesn't say, or doesn't do what it says.
