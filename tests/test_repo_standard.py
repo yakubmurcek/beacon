@@ -22,6 +22,7 @@ class FakeGitHub:
     def __init__(self, visibility='public'):
         self.calls, self.files, self.rulesets, self.pushed, self.prs = [], {}, {}, {}, []
         self.codeql = 'not-configured'
+        self.scanned = True  # default setup's first analysis lands as soon as it is configured
         self.repo = {'visibility': visibility, 'default_branch': 'main', 'allow_squash_merge': True,
                      'allow_merge_commit': True, 'allow_rebase_merge': True, 'delete_branch_on_merge': False}
 
@@ -52,6 +53,8 @@ class FakeGitHub:
         if path == f'{base}/code-scanning/default-setup':
             self.codeql = body['state'] if method == 'PATCH' and self.codeql != 'stuck' else self.codeql
             return json.dumps({'state': self.codeql})
+        if path.startswith(f'{base}/code-scanning/analyses'):
+            return json.dumps([{'tool': {'name': 'CodeQL'}}] if self.codeql == 'configured' and self.scanned else [])
         if path == f'{base}/readme':
             got = [t for p, t in self.files.items() if p.lower().endswith('/contents/readme.md')]
             if got:
@@ -178,6 +181,13 @@ class Apply(unittest.TestCase):
         self.assertTrue(any(r['type'] == 'code_scanning' for r in self.gh.rulesets[1]['rules']))
         self.gh.rulesets.clear()
         self.gh.codeql = 'stuck'
+        self.apply()
+        self.assertFalse(any(r['type'] == 'code_scanning' for r in self.gh.rulesets[1]['rules']))
+        self.assertTrue(any('CodeQL not configured yet' in line for line in self.out))
+
+    def test_codeql_rule_waits_for_the_first_scan_not_just_the_setting(self):
+        # tuxie 2026-12-18: 'configured' came back 12 s before the first scan; a PR opened then got no CodeQL run
+        self.gh.scanned = False
         self.apply()
         self.assertFalse(any(r['type'] == 'code_scanning' for r in self.gh.rulesets[1]['rules']))
         self.assertTrue(any('CodeQL not configured yet' in line for line in self.out))

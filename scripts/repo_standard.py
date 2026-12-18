@@ -505,9 +505,11 @@ def set_repo(repo: str, public: bool, dry: bool, say: Callable[[str], None]) -> 
 
 
 def codeql_ready(repo: str) -> bool:
-    """Waits up to CODEQL_WAIT for default setup to finish: a code_scanning rule before that holds PRs."""
+    """Waits up to CODEQL_WAIT for default setup's first analysis: 'configured' comes back before it, and a PR
+    opened in between gets no CodeQL run, so the code_scanning rule would hold it (tuxie#7, 2026-12-18)."""
     for _ in range(CODEQL_WAIT // 10 + 1):
-        if dig(maybe(f'repos/{repo}/code-scanning/default-setup'), 'state') == 'configured':
+        if (dig(maybe(f'repos/{repo}/code-scanning/default-setup'), 'state') == 'configured'
+                and maybe(f'repos/{repo}/code-scanning/analyses?tool_name=CodeQL&per_page=1')):
             return True
         SLEEP(10)
     return False
