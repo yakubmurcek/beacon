@@ -1115,7 +1115,7 @@ The engineering-standards skill's "Repo workflow standard" as one command, so a 
   before anything changes), then squash only (PR title and body), branch deleted after merge; on a public repo also secret push protection, approval for every outside contributor's
   workflow run, CodeQL default setup and the ruleset `main: standard` on the default branch (no bypass, PR, required checks
   up to date with main, no deletion or force push). Then one PR adding what main lacks, from `templates/repo-standard/`:
-  `check.yml` (the repo's one check on PRs, pushes to main and nightly; iOS only on `release`-labelled PRs: macOS minutes), `pr-rules.yml` (PR title, PR size 400 without
+  `check.yml` (the repo's one check on PRs, pushes to main and nightly; a Swift app runs on macOS, and only on `release`-labelled PRs while the repo is private: macOS minutes count 10x there; an Expo app runs on Linux), `pr-rules.yml` (PR title, PR size 400 without
   lockfiles), `gitleaks.yml`, a Dependabot config (weekly, patch and minor groups, 7-day cooldown), `.agent/automerge.json`
   (the default deny list plus `--deny` extras, `kind`, Dependabot patches on) and a README "How we ship" with the rollback.
   The ruleset requires only checks GitHub Actions reported on each of the last 3 PRs (a required check that never reports

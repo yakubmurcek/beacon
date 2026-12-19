@@ -279,13 +279,35 @@ class Apply(unittest.TestCase):
         self.apply()
         self.assertEqual(required(self.gh.rulesets[1]), [])
 
-    def test_ios_spends_no_macos_minutes_on_main_or_at_night(self):
+    def swift(self):
+        self.gh.files[f'repos/{REPO}/contents/App/App.swift'] = 'import SwiftUI\n'
+
+    def test_private_swift_app_spends_no_macos_minutes_on_main_or_at_night(self):
+        self.swift()
+        self.gh.repo['visibility'] = 'private'
         self.apply(kind='ios')
         check = self.gh.wrote('.github/workflows/check.yml')[0]
         self.assertNotIn('schedule:', check)
         self.assertNotIn('push:', check)
         self.assertIn("labels.*.name, 'release')", check)
         self.assertIn('runs-on: macos-latest', check)
+
+    def test_public_swift_app_checks_every_pr(self):
+        # public repos get macOS minutes free, and a release-only `if:` lets every other PR merge with its
+        # required check skipped (GitHub counts skipped as passing)
+        self.swift()
+        self.apply(kind='ios')
+        check = self.gh.wrote('.github/workflows/check.yml')[0]
+        self.assertNotIn("'release'", check)
+        self.assertIn('push:', check)
+        self.assertIn('runs-on: macos-latest', check)
+
+    def test_expo_app_checks_on_linux(self):
+        # I Don't Vape: an Expo app's lint, types and tests need no Mac
+        self.apply(kind='ios')
+        check = self.gh.wrote('.github/workflows/check.yml')[0]
+        self.assertIn('runs-on: ubuntu-latest', check)
+        self.assertNotIn("'release'", check)
 
     def test_private_repo_gets_no_ruleset(self):
         self.gh.repo['visibility'] = 'private'

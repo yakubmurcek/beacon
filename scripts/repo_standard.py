@@ -319,14 +319,18 @@ def how_we_ship(kind: str, public: bool = True) -> str:
 IOS_TRIGGERS = 'on:\n  pull_request:\n    types: [opened, synchronize, reopened, labeled]\n  workflow_dispatch:\n'
 
 
-def check_workflow(tree: set[str], pkg: Any, kind: str, check_cmd: str | None) -> str:
+def check_workflow(tree: set[str], pkg: Any, kind: str, check_cmd: str | None, public: bool = True) -> str:
     setup, cmd = check_setup(tree, pkg, kind, check_cmd)
     text = read('check.yml').replace('__SETUP__\n', node_version(setup, pkg)).replace('__CHECK__', cmd)
-    if kind != 'ios':
+    if kind != 'ios' or not any(p.endswith('.swift') for p in tree):  # an Expo app's checks need no Mac
         return text.replace('__RUNNER__', 'ubuntu-latest')
-    # macOS minutes count 10x on a private repo: only release PRs (label `release`) and by hand; no push or nightly run
+    text = text.replace('__RUNNER__', 'macos-latest')
+    if public:  # Actions minutes are free on a public repo: every PR is checked
+        return text
+    # macOS minutes count 10x on a private repo: only release PRs (label `release`) and by hand; no push or nightly
+    # run. Not on a public repo: a skipped required check counts as passing, so other PRs would merge unchecked.
     text = re.sub(r'(?ms)^on:\n.*?^permissions:', IOS_TRIGGERS + 'permissions:', text)
-    return text.replace('__RUNNER__', 'macos-latest').replace(
+    return text.replace(
         '    runs-on:', "    if: contains(github.event.pull_request.labels.*.name, 'release') || "
         "github.event_name == 'workflow_dispatch'\n    runs-on:", 1)
 
@@ -339,7 +343,7 @@ def planned_files(repo: str, kind: str, main: dict[str, Any], gate: dict[str, An
     out: dict[str, str] = {}
     names = {os.path.basename(p).rsplit('.', 1)[0] for p in tree if p.startswith('.github/workflows/')}
     if 'check' not in names and not main.get('has_check'):  # a repo's own CI job counts (flashletter's ci.yml)
-        out['.github/workflows/check.yml'] = check_workflow(tree, pkg, kind, gate['check_cmd'])
+        out['.github/workflows/check.yml'] = check_workflow(tree, pkg, kind, gate['check_cmd'], main.get('public', True))
     if 'pr-rules' not in names:
         out['.github/workflows/pr-rules.yml'] = read('pr-rules.yml').replace('__SKIP__', LOCKFILES.replace('\\', '\\\\'))
     if 'gitleaks' not in names:
