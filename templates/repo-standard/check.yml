@@ -1,0 +1,28 @@
+# The repo's one check on every pull request, on every push to main, and nightly on main, so a main that turned red
+# with nothing merged (a clock, an outside service, an expired key) is caught the next morning. Written by
+# Beacon's `repo-standard apply`; the ruleset on main requires the job named "check".
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: check
+    runs-on: __RUNNER__
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+__SETUP__
+      - name: The repo's one check
+        run: __CHECK__

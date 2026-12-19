@@ -25,6 +25,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   one touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
 - Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
   `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
+- Repo rules (ruleset, required checks, gate file): `scripts/repo-standard apply|check` (docs/reference.md).
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,
   no second skin or `:not(#x)` override (`tests/test_design.py` fails on both).
 - English only: add no Czech UI lines (docs/reference.md "Czech").
