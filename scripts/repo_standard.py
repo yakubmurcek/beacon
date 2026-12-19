@@ -350,7 +350,8 @@ def planned_files(repo: str, kind: str, main: dict[str, Any], gate: dict[str, An
         out['.github/workflows/gitleaks.yml'] = read('gitleaks.yml')
     added = {'.github/workflows/check.yml': [CHECK], '.github/workflows/pr-rules.yml': [TITLE, SIZE],
              '.github/workflows/gitleaks.yml': [LEAKS]}
-    need = list(dict.fromkeys([*gate['required'], *(c for p in out for c in added.get(p, []))]))
+    ran = [c for p, cs in added.items() if p in out or os.path.basename(p).rsplit('.', 1)[0] in names for c in cs]
+    need = list(dict.fromkeys([*gate['required'], *ran]))  # what the PR adds and the standard's checks main runs
     if not tree & {'.github/dependabot.yml', '.github/dependabot.yaml'}:
         out['.github/dependabot.yml'] = dependabot(tree)
     rules = main.get('rules')

@@ -328,6 +328,16 @@ class Apply(unittest.TestCase):
         self.apply()
         self.assertEqual(json.loads(self.gh.wrote('.agent/automerge.json')[0])['min_checks'], 4)
 
+    def test_a_rerun_never_lowers_min_checks_to_what_is_required_so_far(self):
+        # tuxie 2026-12-19: after the standard PR merged, the rerun planned a PR setting min_checks 4 -> 1, because
+        # only `check` was required yet; the standard's own workflows on main count too
+        for name in ('check', 'pr-rules', 'gitleaks'):
+            self.gh.files[f'repos/{REPO}/contents/.github/workflows/{name}.yml'] = read(f'{name}.yml')
+        self.gh.files[f'repos/{REPO}/contents/.agent/automerge.json'] = json.dumps({'min_checks': 4})
+        self.gh.report('check')
+        self.apply()
+        self.assertEqual(self.gh.wrote('.agent/automerge.json'), [])
+
     def test_uv_repos_get_dependabots_uv_ecosystem(self):
         self.assertIn('package-ecosystem: uv', rs.dependabot({'pyproject.toml', 'uv.lock'}))
         self.assertIn('package-ecosystem: pip', rs.dependabot({'requirements.txt'}))
