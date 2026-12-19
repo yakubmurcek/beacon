@@ -27,10 +27,15 @@ class FakeGitHub:
                      'allow_merge_commit': True, 'allow_rebase_merge': True, 'delete_branch_on_merge': False}
 
     def code_scanning(self, method, path, body):
-        if path == 'default-setup':
+        """CodeQL default setup: its state, its own setup run (ends only when `scanned`), its analyses."""
+        if path == 'code-scanning/default-setup':
             self.codeql = body['state'] if method == 'PATCH' and self.codeql != 'stuck' else self.codeql
             return json.dumps({'state': self.codeql})
-        return json.dumps([{'tool': {'name': 'CodeQL'}}] if self.codeql == 'configured' and self.scanned else [])
+        if path.startswith('actions/runs'):
+            done = self.codeql == 'configured' and self.scanned
+            return json.dumps({'workflow_runs': [{'path': 'dynamic/github-code-scanning/codeql',
+                                                  'status': 'completed' if done else 'in_progress'}]})
+        return json.dumps([{'tool': {'name': 'CodeQL'}}] if self.codeql == 'configured' else [])
 
     def report(self, *names, prs=3):
         """The last `prs` pull requests each had these checks reported by GitHub Actions."""
@@ -56,8 +61,8 @@ class FakeGitHub:
             return self.ruleset(method, path, body)
         if path == base and method == 'PATCH':
             self.repo.update(body)
-        if path.startswith(f'{base}/code-scanning/'):
-            return self.code_scanning(method, path.removeprefix(f'{base}/code-scanning/'), body)
+        if path.startswith((f'{base}/code-scanning/', f'{base}/actions/runs')):
+            return self.code_scanning(method, path.removeprefix(f'{base}/'), body)
         if path == f'{base}/readme':
             got = [t for p, t in self.files.items() if p.lower().endswith('/contents/readme.md')]
             if got:
@@ -188,8 +193,9 @@ class Apply(unittest.TestCase):
         self.assertFalse(any(r['type'] == 'code_scanning' for r in self.gh.rulesets[1]['rules']))
         self.assertTrue(any('CodeQL not configured yet' in line for line in self.out))
 
-    def test_codeql_rule_waits_for_the_first_scan_not_just_the_setting(self):
-        # tuxie 2026-12-18: 'configured' came back 12 s before the first scan; a PR opened then got no CodeQL run
+    def test_codeql_rule_waits_for_the_setup_run_not_just_a_scan(self):
+        # PRs opened before default setup's own run ends get no CodeQL scan, though 'configured' and a first
+        # analysis are already there (tuxie#7 2026-12-18, iDontVapeApp#83 2026-12-19)
         self.gh.scanned = False
         self.apply()
         self.assertFalse(any(r['type'] == 'code_scanning' for r in self.gh.rulesets[1]['rules']))

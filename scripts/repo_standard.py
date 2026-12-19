@@ -508,12 +508,20 @@ def set_repo(repo: str, public: bool, dry: bool, say: Callable[[str], None]) -> 
     return codeql
 
 
+def codeql_setup_done(repo: str) -> bool:
+    """Default setup's own 'CodeQL Setup' run has ended: GitHub scans only PRs opened after it."""
+    runs = cast(list[Any], dig(maybe(f'repos/{repo}/actions/runs?event=dynamic&per_page=100'), 'workflow_runs') or [])
+    setup: list[Any] = [r for r in runs if dig(r, 'path') == 'dynamic/github-code-scanning/codeql']
+    return bool(setup) and dig(setup[0], 'status') == 'completed'
+
+
 def codeql_ready(repo: str) -> bool:
-    """Waits up to CODEQL_WAIT for default setup's first analysis: 'configured' comes back before it, and a PR
-    opened in between gets no CodeQL run, so the code_scanning rule would hold it (tuxie#7, 2026-12-18)."""
+    """Waits up to CODEQL_WAIT for default setup to finish. 'configured' and even a first analysis come back
+    before its setup run ends, and a PR opened in between gets no CodeQL scan, so the code_scanning rule would
+    hold it (tuxie#7 2026-12-18, iDontVapeApp#83 2026-12-19)."""
     for _ in range(CODEQL_WAIT // 10 + 1):
         if (dig(maybe(f'repos/{repo}/code-scanning/default-setup'), 'state') == 'configured'
-                and maybe(f'repos/{repo}/code-scanning/analyses?tool_name=CodeQL&per_page=1')):
+                and codeql_setup_done(repo)):
             return True
         SLEEP(10)
     return False
