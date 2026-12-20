@@ -124,3 +124,9 @@ team. Issues and ideas are welcome.
 ## License
 
 [MIT](LICENSE)
+
+## How we ship
+
+Every change is a short branch and one pull request into `main` (squash merge, branch deleted). The ruleset on `main` requires the checks to pass on an up-to-date branch: the one `check`, `PR title` (`type(scope): summary`), `PR size` (400 changed lines, lockfiles and generated files left out; the `big-ok` label for an exception) and `gitleaks`. Merging to `main` is the release; the machines that run it pull `main`.
+
+Roll back: a PR reverting the squash commit, then pull on the machines that run it.
