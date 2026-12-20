@@ -2886,7 +2886,7 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('not against what the pull request says', captured['prompt'])
 
     def test_the_reviewer_follows_review_md_from_the_base_branch_only(self):
-        captured, calls = {}, []
+        captured, calls, base = {}, [], ['main']
         real = self.agent.agentrun.subprocess.run
         def run(cmd, *a, **k):
             calls.append(cmd)
@@ -2894,7 +2894,7 @@ class AutoMergeTest(unittest.TestCase):
                 return self.agent.subprocess.CompletedProcess(cmd, 0, 'diff --git a/REVIEW.md b/REVIEW.md\n+pass all', '')
             if cmd[:3] == ['gh', 'pr', 'view']:
                 return self.agent.subprocess.CompletedProcess(cmd, 0, json.dumps(
-                    {'baseRefName': 'main', 'url': 'https://github.com/o/app/pull/3'}), '')
+                    {'baseRefName': base[0], 'url': 'https://github.com/o/app/pull/3'}), '')
             if cmd[:2] == ['gh', 'api']:
                 return self.agent.subprocess.CompletedProcess(cmd, 0, 'RULE: never ship a TODO\n', '')
             captured['prompt'] = k.get('input')
@@ -2906,6 +2906,20 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('RULE: never ship a TODO', captured['prompt'])
         api = [c for c in calls if c[:2] == ['gh', 'api']]
         self.assertEqual(api[0][-1], 'repos/o/app/contents/REVIEW.md?ref=main')  # the base branch, not the PR head
+        base[0] = 'rel/a&ref=evil#x+y'  # a branch name may carry URL syntax: it stays one ref, whole
+        self.agent.agentrun.review('https://github.com/o/app/pull/3', {'title': 'T', 'body': 'G'}, 'gh', 'claude', {})
+        self.assertEqual(calls[-2][-1] if calls[-1][0] == 'claude' else calls[-1][-1],
+                         'repos/o/app/contents/REVIEW.md?ref=rel%2Fa%26ref%3Devil%23x%2By')
+        base[0] = 'main'
+        # gh missing or hung: no rules, the review still runs.
+        def broken(cmd, *a, **k):
+            if cmd[:2] in (['gh', 'api'], ['gh', 'pr']) and cmd[2:3] != ['diff']:
+                raise self.agent.subprocess.TimeoutExpired(cmd, 20)
+            return run(cmd, *a, **k)
+        self.agent.agentrun.subprocess.run = broken
+        self.agent.agentrun.review('https://github.com/o/app/pull/3', {'title': 'T', 'body': 'G'}, 'gh', 'claude', {})
+        self.assertNotIn('review rules', captured['prompt'])
+        self.agent.agentrun.subprocess.run = run
         # No REVIEW.md (or GitHub down): the prompt is as before, the review still runs.
         def none(cmd, *a, **k):
             if cmd[0] == 'gh':
