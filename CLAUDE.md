@@ -18,7 +18,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   `origin/main` right before pushing, never touch another session's uncommitted files, pick a free port for a local server.
 - Deploy: the server's checkout is the live app. `git pull --rebase` there; `web/` shows on reload, `hub/` changes
   need a restart of the hub's service.
-- Check: `scripts/check` is the one check (lint, types, ratchets, tests, layout); the pre-push hook runs `--fast`.
+- Check: `scripts/check` is the one check (lint, types, ratchets, tests, layout); the pre-push hook runs `--fast`, and so does the end of every turn that changed files (`.claude/settings.json` Stop hook).
   For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push its branch. Screenshot web changes
   at 390 px and desktop and look at them before calling them done.
 - Merge: every change is a short branch and one PR into `main`, titled `type(scope): summary` (feat, fix, refactor, docs,
