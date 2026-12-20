@@ -291,10 +291,74 @@ def os_name():
 
 SHOW = ('Id', 'Description', 'ActiveState', 'SubState', 'Result', 'ExecMainStatus',
         'ExecMainStartTimestamp', 'ExecMainExitTimestamp', 'OnFailure', 'NRestarts',
-        'Transient', 'TriggeredBy', 'FragmentPath', 'UnitFileState', 'Type', 'ExecStart')
+        'Transient', 'TriggeredBy', 'FragmentPath', 'UnitFileState', 'Type', 'ExecStart', 'DropInPaths')
 # His own units live in /etc/systemd/system (linux-setup installs them); packages own /usr/lib.
 OWN_UNIT = '/etc/systemd/system/'
 LIVE_AGENT = 'beacon-agent-'  # Beacon's live agents (client/beacon-agent): transient, yet his work, so listed
+
+
+# ---------------------------------------------------------------- jobs: Beacon labels
+# Each job says, in its own definition, what part of the system it is: the workflow it serves, a short title a
+# friend can read, and the jobs it hands its output to. The hub draws the Machines and Workflows maps from these
+# labels as the schedulers report them, so no list kept anywhere else can drift from what really runs.
+#   systemd   a [X-Beacon] section in the unit file or a drop-in (systemd ignores X- sections: systemd.unit(5))
+#   launchd   an XBeacon dict in the plist
+#   Windows   a line "X-Beacon: workflow=…; title=…; next=…" at the end of the task's description
+LABEL_KEYS = ('workflow', 'title', 'next')
+
+
+def labels(pairs):
+    """{'workflow', 'title', 'next': [job, …]} from raw key/value pairs, or None when nothing is labelled."""
+    out = {}
+    for key, value in pairs:
+        k, v = str(key).strip().lower(), str(value or '').strip()
+        if k in LABEL_KEYS and v:
+            out[k] = v
+    if not out.get('workflow'):
+        return None
+    out['next'] = out.get('next', '').replace(',', ' ').split()
+    return out
+
+
+def unit_label_pairs(text):
+    """key=value lines of the [X-Beacon] section of one unit file's text."""
+    pairs, inside = [], False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith('['):
+            inside = line == '[X-Beacon]'
+        elif inside and '=' in line and not line.startswith(('#', ';')):
+            pairs.append(line.split('=', 1))
+    return pairs
+
+
+def unit_labels(p):
+    """A unit's labels from its file and drop-ins, a later file overriding an earlier one."""
+    pairs = []
+    for path in [p.get('FragmentPath') or '', *(p.get('DropInPaths') or '').split()]:
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                pairs += unit_label_pairs(f.read())
+        except OSError:
+            continue
+    return labels(pairs)
+
+
+def plist_labels(p):
+    v = p.get('XBeacon')
+    return labels(v.items()) if isinstance(v, dict) else None
+
+
+TASK_LABEL = re.compile(r'^\s*X-Beacon:\s*(.+?)\s*$', re.M)
+
+
+def task_labels(desc):
+    """(description without the label line, labels) for a Windows task."""
+    m = TASK_LABEL.search(desc or '')
+    if not m:
+        return desc, None
+    pairs = [x.split('=', 1) for x in m.group(1).split(';') if '=' in x]
+    return (TASK_LABEL.sub('', desc).strip() or None), labels(pairs)
 
 
 def show(units):
@@ -396,7 +460,7 @@ def linux_jobs():
                 'started': ts(p.get('ExecMainStartTimestamp')) if state == 'running' else None,
                 'last_start': ts(p.get('ExecMainStartTimestamp')),
                 'why': why or (why_failed(unit) if state == 'failed' else None),
-                'ai': ai_of(exec_words(p.get('ExecStart')))}
+                'ai': ai_of(exec_words(p.get('ExecStart'))), 'beacon': unit_labels(p)}
 
     for t in timers:
         unit = t.get('activates')
@@ -511,7 +575,8 @@ def mac_jobs():
                 why = (hit or why)[:200]
         jobs.append({'id': 'launchd:' + label, 'name': label, 'kind': 'launchd', 'desc': sched, 'state': state,
                      'last_run': last, 'next_run': None, 'code': code, 'alarm': False, 'alarm_failed': False,
-                     'own': own, 'why': why, 'ai': ai_of(p.get('ProgramArguments') or [p.get('Program')])})
+                     'own': own, 'why': why, 'ai': ai_of(p.get('ProgramArguments') or [p.get('Program')]),
+                     'beacon': plist_labels(p)})
     return jobs + cron_jobs()
 
 
@@ -564,6 +629,7 @@ def windows_jobs():
         if r.get('state') == 'Disabled':
             continue
         own = bool(OWN_TASK.search(r.get('run') or ''))
+        desc, beacon = task_labels(r.get('desc'))
         state = ('running' if code == RUNNING or r.get('state') == 'Running' else 'never' if code == NEVER
                  else 'ok' if code in (0, None) else 'failed')
         if state == 'failed' and (code or 0) & 0xffffffff in ENDED:
@@ -574,7 +640,7 @@ def windows_jobs():
         if state == 'failed' and not own:
             state = 'unknown'  # an app's own updater (OneDrive, drivers): shown, not his to fix
         jobs.append({'id': 'schtask:' + r['name'], 'name': r['name'].lstrip('\\'), 'kind': 'schtask',
-                     'desc': (r.get('desc') or r.get('run') or '')[:120] or None, 'state': state,
+                     'desc': (desc or r.get('run') or '')[:120] or None, 'state': state, 'beacon': beacon,
                      'last_run': r.get('last'), 'next_run': r.get('next'), 'code': code,
                      'alarm': False, 'alarm_failed': False, 'own': own,
                      'why': (('stopped before it finished' if (code or 0) & 0xffffffff in ENDED else

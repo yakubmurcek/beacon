@@ -1194,6 +1194,29 @@ list prices. Under System. Built so he can see which jobs run on Opus vs Sonnet 
   calls, cost, $ per run, models with cost share, efforts, 7 daily costs. Cached a minute.
 - The page flags "Opus on a frequent job" (Opus over 60% of its cost and 10+ runs a week).
 
+## System graph: jobs label themselves (`/api/graph`, task 2655)
+
+Every background job says what it is where it is defined, and the collectors report that with each job, so the
+Machines and Workflows maps are read from what really runs. Nothing lists jobs by hand; a new job shows up the
+minute it runs, and one without a label is listed as `unlabelled` instead of hiding.
+
+- systemd: a section in the unit file or a drop-in. systemd ignores any section whose name starts with `X-`
+  (systemd.unit(5)), so it changes nothing about how the unit runs.
+  ```ini
+  [X-Beacon]
+  Workflow=backups            # the workflow it serves (its name in the workflow registry)
+  Title=GitHub to the vault   # 2-5 words a friend can read
+  Next=vault-snapshot         # jobs it hands its output to: name, or box:name on another box
+  ```
+- launchd: an `XBeacon` dict with the same keys in the plist.
+- Windows: a last line `X-Beacon: workflow=…; title=…; next=…` in the task's description (dropped from the shown text).
+
+`hub/graph.py` joins the labels into machines, jobs, workflows, `edges` (from `Next`), `dangling` (a `Next` that
+names no job) and `problems`: one per workflow with failing jobs, since the jobs of one cause fail together. The
+workflow registry adds only a workflow's title and purpose. Labels are the model of Kubernetes' recommended labels
+(`app.kubernetes.io/part-of`, `component`) and OpenTelemetry's `service.namespace`/`service.name`: mark the thing
+itself, and let every tool read the same mark.
+
 ## Workflows: every outcome end to end (`/api/machines` `flows`, task 2445)
 
 A job row says one unit is fine; the owner judges outcomes (a meeting recorded → saved → digested → tasks →

@@ -1269,6 +1269,7 @@ GET_ROUTES = {
     # 0.2 s to build: served from the last build, rebuilt behind it
     '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
     '/api/machines': ('machines', _view('machines', 'api')),
+    '/api/graph': ('machines', _view('machines', 'graph')),  # machines, jobs, workflows as one live graph (hub/graph.py)
     '/api/backups': ('backups', _view('backups', 'view')),  # is everything backed up (the Backups tab on Machines)
     '/api/storage': ('storage', _view('storage', 'view')),  # where his data lives, disk by disk (the Storage tab on Machines)
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again

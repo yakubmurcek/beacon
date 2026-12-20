@@ -126,7 +126,7 @@
    "code": ["hub/machines.py", "hub/uptime.py", "hub/logins.py", "collector/host.py"], "jobs": []},
   {"id": "workflows", "area": "machines", "title": "Every workflow drawn end to end",
    "what": "Each outcome's pipeline from the machine registry, with each step's live state.",
-   "parts": ["machines.workflows", "machines.workflow"], "code": ["hub/flows.py"], "jobs": []},
+   "parts": ["machines.workflows", "machines.workflow"], "code": ["hub/flows.py", "hub/graph.py"], "jobs": []},
   {"id": "job-limits", "area": "machines", "title": "When jobs may act",
    "what": "Each background job's hours and daily caps, read live from the job's own files.",
    "parts": ["machines.job-limits"], "code": ["hub/limits.py"], "jobs": []},

@@ -58,6 +58,7 @@ import urllib.request
 from datetime import datetime
 
 import freshness
+import graph
 import limits
 from apps import NET_ERRORS
 from flows import Flows
@@ -568,6 +569,10 @@ class Machines:
         out = public(self.view())
         gate, seen = self._gate()
         return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
+
+    def graph(self):
+        """GET /api/graph: machines, jobs and workflows as one graph, from the labels each job carries (hub/graph.py)."""
+        return dict(graph.build(self.view()['machines'], self.flows.registry.read()), error=self.flows.registry.error)
 
     def _gate(self):
         """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""
