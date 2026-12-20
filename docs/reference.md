@@ -1204,16 +1204,24 @@ minute it runs, and one without a label is listed as `unlabelled` instead of hid
   (systemd.unit(5)), so it changes nothing about how the unit runs.
   ```ini
   [X-Beacon]
-  Workflow=backups            # the workflow it serves (its name in the workflow registry)
-  Title=GitHub to the vault   # 2-5 words a friend can read
-  Next=vault-snapshot         # jobs it hands its output to: name, or box:name on another box
+  Workflow=backups
+  Title=GitHub to the vault
+  Next=vault-snapshot
+  Uses=vault
   ```
-- launchd: an `XBeacon` dict with the same keys in the plist.
+  `Workflow`: its entry in the workflow registry. `Title`: 2-5 words a friend can read. `Next`: jobs it hands its
+  output to (`name`, or `box:name` on another box). `Uses`: what it depends on that other jobs share (a disk, an
+  outside service); jobs that share one and fail together are one problem. As everywhere in systemd: no comments
+  after a value, a line ending in `\` goes on, repeated `Next`/`Uses` add up and an empty one resets the list.
+  The label can sit in the `.timer`, the `.service` or a drop-in; the service's wins.
+- launchd: an `XBeacon` dict with the same keys in the plist (`Next` and `Uses` may be arrays).
 - Windows: a last line `X-Beacon: workflow=…; title=…; next=…` in the task's description (dropped from the shown text).
 
-`hub/graph.py` joins the labels into machines, jobs, workflows, `edges` (from `Next`), `dangling` (a `Next` that
-names no job) and `problems`: one per workflow with failing jobs, since the jobs of one cause fail together. The
-workflow registry adds only a workflow's title and purpose. Labels are the model of Kubernetes' recommended labels
+`hub/graph.py` joins the labels into machines, jobs, workflows, `resources` (from `Uses`), `edges` (from `Next`)
+and `workflow_edges`, `dangling` (a `Next` that names no job) and `problems`: failing jobs that share a resource or a
+workflow or hand work to each other are one problem, since one cause fails them together. A labelled job that
+vanished keeps its last labels (`jobs_seen.beacon`) and counts as failing. The workflow registry adds only a
+workflow's title, purpose and area. Labels are the model of Kubernetes' recommended labels
 (`app.kubernetes.io/part-of`, `component`) and OpenTelemetry's `service.namespace`/`service.name`: mark the thing
 itself, and let every tool read the same mark.
 

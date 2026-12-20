@@ -304,27 +304,35 @@ LIVE_AGENT = 'beacon-agent-'  # Beacon's live agents (client/beacon-agent): tran
 #   systemd   a [X-Beacon] section in the unit file or a drop-in (systemd ignores X- sections: systemd.unit(5))
 #   launchd   an XBeacon dict in the plist
 #   Windows   a line "X-Beacon: workflow=…; title=…; next=…" at the end of the task's description
-LABEL_KEYS = ('workflow', 'title', 'next')
+LABEL_KEYS = ('workflow', 'title', 'next', 'uses')
+LIST_KEYS = ('next', 'uses')  # as in systemd: repeated lines add up, an empty value resets the list
 
 
 def labels(pairs):
-    """{'workflow', 'title', 'next': [job, …]} from raw key/value pairs, or None when nothing is labelled."""
-    out = {}
+    """{'workflow', 'title', 'next': [job, …], 'uses': [resource, …]} from raw key/value pairs in file order,
+    or None when no workflow is named. A value may be a list (a plist array)."""
+    lists = {k: [] for k in LIST_KEYS}
+    words = {}
     for key, value in pairs:
-        k, v = str(key).strip().lower(), str(value or '').strip()
-        if k in LABEL_KEYS and v:
-            out[k] = v
-    if not out.get('workflow'):
-        return None
-    out['next'] = out.get('next', '').replace(',', ' ').split()
-    return out
+        k = str(key).strip().lower()
+        v = ' '.join(map(str, value)) if isinstance(value, (list, tuple)) else str(value or '')
+        v = v.strip()
+        if k in LIST_KEYS:
+            lists[k] = lists[k] + v.replace(',', ' ').split() if v else []
+        elif k in LABEL_KEYS and v:
+            words[k] = v
+    return {**words, **lists} if words.get('workflow') else None
 
 
 def unit_label_pairs(text):
-    """key=value lines of the [X-Beacon] section of one unit file's text."""
-    pairs, inside = [], False
+    """key=value lines of the [X-Beacon] section of one unit file's text (a line ending in \\ goes on)."""
+    pairs, inside, held = [], False, ''
     for raw in text.splitlines():
-        line = raw.strip()
+        line = held + raw.strip()
+        held = ''
+        if line.endswith('\\'):
+            held = line[:-1] + ' '
+            continue
         if line.startswith('['):
             inside = line == '[X-Beacon]'
         elif inside and '=' in line and not line.startswith(('#', ';')):
@@ -332,15 +340,18 @@ def unit_label_pairs(text):
     return pairs
 
 
-def unit_labels(p):
-    """A unit's labels from its file and drop-ins, a later file overriding an earlier one."""
+def unit_labels(p, timer=None):
+    """A job's labels from its timer's file, then its service's file and drop-ins: a later file overrides."""
     pairs = []
-    for path in [p.get('FragmentPath') or '', *(p.get('DropInPaths') or '').split()]:
-        try:
-            with open(path, encoding='utf-8', errors='replace') as f:
-                pairs += unit_label_pairs(f.read())
-        except OSError:
-            continue
+    for props in (timer or {}, p):
+        for path in [props.get('FragmentPath') or '', *(props.get('DropInPaths') or '').split()]:
+            if not path:
+                continue
+            try:
+                with open(path, encoding='utf-8', errors='replace') as f:
+                    pairs += unit_label_pairs(f.read())
+            except OSError:
+                continue
     return labels(pairs)
 
 
@@ -460,7 +471,7 @@ def linux_jobs():
                 'started': ts(p.get('ExecMainStartTimestamp')) if state == 'running' else None,
                 'last_start': ts(p.get('ExecMainStartTimestamp')),
                 'why': why or (why_failed(unit) if state == 'failed' else None),
-                'ai': ai_of(exec_words(p.get('ExecStart'))), 'beacon': unit_labels(p)}
+                'ai': ai_of(exec_words(p.get('ExecStart'))), 'beacon': unit_labels(p, tp)}
 
     for t in timers:
         unit = t.get('activates')

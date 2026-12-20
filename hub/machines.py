@@ -129,7 +129,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS hosts (machine TEXT PRIMARY KEY, seen_at REAL NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs_seen (
   machine TEXT NOT NULL, job_id TEXT NOT NULL, name TEXT, kind TEXT,
-  first_seen REAL, last_seen REAL, bad_since REAL, own INTEGER, PRIMARY KEY (machine, job_id));
+  first_seen REAL, last_seen REAL, bad_since REAL, own INTEGER, beacon TEXT, PRIMARY KEY (machine, job_id));
 CREATE TABLE IF NOT EXISTS alarms (key TEXT PRIMARY KEY, text TEXT, first_bad REAL, sent_at REAL);
 """
 
@@ -152,8 +152,17 @@ def is_gone(r, newest):
     return r['last_seen'] < newest - 60 and r['kind'] in ('timer', 'daemon', 'launchd', 'schtask') and r['own'] != 0
 
 
+def last_labels(r):
+    """The labels a job carried when last seen (jobs_seen.beacon), or None."""
+    try:
+        v = json.loads(r['beacon'] or 'null')
+    except (IndexError, KeyError, TypeError, ValueError):  # an older row without the column, or a bad value
+        return None
+    return v if isinstance(v, dict) else None
+
+
 def gone_job(jid, r):
-    return {'id': jid, 'name': r['name'], 'kind': r['kind'], 'desc': None, 'state': None,
+    return {'id': jid, 'name': r['name'], 'kind': r['kind'], 'desc': None, 'state': None, 'beacon': last_labels(r),
             'status': 'gone', 'last_run': None, 'next_run': None, 'code': None,
             'alarm': False, 'alarm_failed': False, 'own': True, 'bad_since': r['last_seen'],
             'why': 'no longer running on this machine' if r['kind'] == 'daemon'
@@ -462,8 +471,11 @@ class Machines:
         self.health = {'alarms': self.alarms, 'tick_at': None, 'sent_at': None, 'send_failing_since': None}
         with store.connect() as con:
             con.executescript(SCHEMA)
-            if 'own' not in [r[1] for r in con.execute('PRAGMA table_info(jobs_seen)')]:
+            cols = [r[1] for r in con.execute('PRAGMA table_info(jobs_seen)')]
+            if 'own' not in cols:
                 con.execute('ALTER TABLE jobs_seen ADD COLUMN own INTEGER')
+            if 'beacon' not in cols:  # a job's last labels, so a labelled job that vanished stays on the map
+                con.execute('ALTER TABLE jobs_seen ADD COLUMN beacon TEXT')
 
     # ------------------------------------------------------------ ingest
 
@@ -491,16 +503,18 @@ class Machines:
                 # that fails every run must not read as fixed whenever a scan catches it running).
                 st = j.get('state')
                 con.execute(
-                    'INSERT INTO jobs_seen(machine, job_id, name, kind, first_seen, last_seen, bad_since, own) '
-                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(machine, job_id) DO UPDATE SET '
+                    'INSERT INTO jobs_seen(machine, job_id, name, kind, first_seen, last_seen, bad_since, own, beacon) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(machine, job_id) DO UPDATE SET '
                     'name=excluded.name, kind=excluded.kind, last_seen=excluded.last_seen, own=excluded.own, '
+                    'beacon=excluded.beacon, '
                     # back after a gap (moved away and back again): it starts again here, so a move reads as one
                     'first_seen=CASE WHEN jobs_seen.last_seen < excluded.last_seen - ? '
                     'THEN excluded.first_seen ELSE jobs_seen.first_seen END, '
                     "bad_since=CASE WHEN ? = 'failed' THEN COALESCE(jobs_seen.bad_since, excluded.last_seen) "
                     "WHEN ? = 'running' THEN jobs_seen.bad_since ELSE NULL END",
                     (machine, j['id'], j.get('name'), j.get('kind'), now, now, now if st == 'failed' else None,
-                     int(j.get('own', True)), RETURN_GAP_SEC, st, st))
+                     int(j.get('own', True)), json.dumps(j['beacon']) if j.get('beacon') else None,
+                     RETURN_GAP_SEC, st, st))
 
     # ------------------------------------------------------------ sources
 
