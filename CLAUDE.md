@@ -19,10 +19,12 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 - Deploy: the server's checkout is the live app. `git pull --rebase` there; `web/` shows on reload, `hub/` changes
   need a restart of the hub's service.
 - Check: `scripts/check` is the one check (lint, types, ratchets, tests, layout); the pre-push hook runs `--fast`.
-  For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push. Screenshot web changes
+  For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push its branch. Screenshot web changes
   at 390 px and desktop and look at them before calling them done.
-- Merge: small changes go straight to `main`. A PR is handed over with `tasks ready` and never merged by its author;
-  one touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
+- Merge: every change is a short branch and one PR into `main`, titled `type(scope): summary` (feat, fix, refactor, docs,
+  test, ci, build, chore, perf, revert); squash merge. Handed over with `tasks ready`, never merged by its author; one
+  touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
+  The gate merges 9-21 with no daily cap (his call 2026-12-15); a fix the hub needs at night waits for his own merge.
 - Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
   `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
 - Repo rules (ruleset, required checks, gate file): `scripts/repo-standard apply|check` (docs/reference.md).
