@@ -151,6 +151,29 @@ def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     return 'green', 'checks green' if items else 'no checks on this repo'
 
 
+RULES_MAX = 20000  # REVIEW.md text the reviewer gets; Anthropic caps the file and its includes at 150 KB
+
+
+def review_rules(pr: str, gh: str, env: dict[str, str]) -> str:
+    """The repo's REVIEW.md as it stands on the PR's base branch, never the PR's own copy, so a pull request cannot
+    rewrite the rules it is judged by (Anthropic's Code Review reads it the same way:
+    code.claude.com/docs/en/code-review-customize). '' when the repo has none or GitHub can't be read."""
+    v = subprocess.run([gh, 'pr', 'view', pr, '--json', 'baseRefName,url'], env=env, capture_output=True, text=True,
+                       timeout=60, check=False)
+    try:
+        info: J = json.loads(v.stdout or '{}')
+    except ValueError:
+        return ''
+    m = re.search(r'github\.com/([^/]+/[^/]+)/pull/', str(info.get('url') or ''))
+    base = str(info.get('baseRefName') or '')
+    if v.returncode or not m or not base:
+        return ''
+    r = subprocess.run([gh, 'api', '-H', 'Accept: application/vnd.github.raw',
+                        f'repos/{m.group(1)}/contents/REVIEW.md?ref={base}'], env=env, capture_output=True, text=True,
+                       timeout=60, check=False)
+    return r.stdout.strip()[:RULES_MAX] if r.returncode == 0 else ''
+
+
 def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> tuple[bool, list[str]]:
     """(passed, findings): a fresh reviewer that never saw the run, only the diff, the task's goal and (for a merge
     without him) the repo's merge policy."""
@@ -163,6 +186,9 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: 
               f"What the task asks (its goal and done-test):\n{goal or '(no body)'}\n\nThe diff:\n{diff}\n\n"
               "Pass it only if the change does what the task asks, breaks nothing you can see, and holds no "
               "secret or personal data that should not be in the repo. List each real problem as one finding.")
+    rules = review_rules(pr, gh, env)
+    if rules:
+        prompt += f"\n\nThe repo's own review rules (its REVIEW.md on the base branch; follow them):\n{rules}"
     if policy:
         prompt += ("\n\nNobody else looks at it before it merges, so judge it against the task above, not against what "
                    f"the pull request says about itself. The merge policy: {policy}")

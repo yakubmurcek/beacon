@@ -757,7 +757,9 @@ Loose ends, every run, quietly (a task note, no push):
   away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
-  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. Merged with
+  without it, tests that assert nothing real, or far more tests than the change needs); the reviewer also follows the repo's `REVIEW.md` as it stands on the PR's base
+  branch, never the PR's own copy (`review_rules` in `client/agentrun.py`; Anthropic's Code Review reads it the same way);
+  no doing task names it = held. Merged with
   `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
   weekends), at most `per_day`; a later
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
