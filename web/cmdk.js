@@ -163,7 +163,7 @@ let asks = /** @type {string[] | null} */ (null);
 
 function loadBrain() {
   if (brain && Date.now() - brain.at < 60000) return Promise.resolve();
-  if (brainLoad) return brainLoad;
+  if (brainLoad !== null) return brainLoad;
   brainLoad = (async () => {
     try {
       const r = await fetch('/api/brain', { cache: 'no-store' });
