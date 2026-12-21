@@ -87,6 +87,22 @@ class DesignSystem(unittest.TestCase):
         with open(os.path.join(WEB, 'hub.js'), encoding='utf-8') as f:
             self.assertIn("canvas.id = 'cyber-bg'", f.read(), 'Night backdrop lost its node network')
 
+    def test_one_theme(self):
+        # the redesign is Night only: a second theme block or a theme switch would bring back two looks to keep apart
+        for name, css in sheets():
+            self.assertNotIn('[data-theme', css, f'{name} styles a second theme')
+        with open(os.path.join(WEB, 'hub.js'), encoding='utf-8') as f:
+            self.assertNotIn('theme-toggle', f.read(), 'the header grew a theme switch again')
+
+    def test_picked_project_colours_reach_pages(self):
+        # a colour the owner picks for a project (config project_colors) is what every page draws it in
+        import sys
+        sys.path.insert(0, ROOT)
+        from hub import settings
+        colours = settings.browser()['project_colors']
+        self.assertTrue(colours, 'config.example.json lost its project_colors example')
+        self.assertFalse([k for k in colours if k.startswith('_')], 'notes in project_colors leak to the pages')
+
 
 if __name__ == '__main__':
     unittest.main()
