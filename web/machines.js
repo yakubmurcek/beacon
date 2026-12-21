@@ -3,11 +3,11 @@
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
 import { backupList } from './backups-rows.js';
 import { storageView } from './storage-view.js';
-import { $, api, DAY, date, dateTime, dayName, emptyState, h, showError, snap } from './shared.js';
+import { $, api, DAY, date, dateTime, dayMonth, dayName, emptyState, h, showError, snap } from './shared.js';
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
 import { keyWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
-import { Network } from './network.js';
+import { dayState, Network } from './network.js';
 
 mountMoves('machines');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -61,8 +61,9 @@ let net = null;  // the Network map, built once and updated in place
 
 function network(list) {
   if (!net) {
-    net = new Network({ hub: HUB, home: window.BEACON.hub.agent_home || null, now, title, more,
+    net = new Network({ hub: HUB, home: window.BEACON.hub.agent_home || null, now, title, more, refresh: () => load(),
       onSelect: (name) => {
+        if (route().view !== 'map') return;  // closed because another tab opened: its hash stays
         const want = name ? `#/m/${encodeURIComponent(name)}` : '#/';
         if (location.hash !== want && !(want === '#/' && !location.hash)) history.replaceState(null, '', want);
       } });
@@ -466,7 +467,33 @@ function deskView() {
 // ------------------------------------------------------------------ views
 
 function overview(list) {
-  return [network(list)];
+  return [network(list), uptimeStrip(list)];
+}
+
+/** Every always-on box's last 30 days in one glance under the map, so an outage shows without opening each machine
+ * (hub/uptime.py, read live from the box that probes it). Its outages list sits in the machine's detail. */
+function uptimeStrip(list) {
+  const rows = list.filter((m) => m.uptime && !m.uptime.error && (m.uptime.days || []).length && matches(m.machine));
+  if (!rows.length) return null;
+  return h('section', { class: 'panel up-strip' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Uptime · 30 days'),
+      h('span', { class: 'np-key' }, [['good', 'Up'], ['warn', 'Down < 1 h'], ['bad', 'Down 1 h+'], ['planned', 'Planned'], ['none', 'Not watched']]
+        .map(([c, w]) => h('span', {}, h('i', { class: `st-${c}` }), w)))),
+    rows.map((m) => {
+      const u = m.uptime;
+      const low = Number(u.uptime['30d']) < 99;
+      return h('a', { class: 'up-row', href: `#/m/${encodeURIComponent(m.machine)}` },
+        h('strong', { class: 'up-name', translate: 'no' }, m.machine),
+        h('span', { class: 'up-bar', role: 'img', 'aria-label': `${m.machine}: ${u.uptime['30d']}% up` },
+          u.days.map((d) => h('i', { class: `st-${dayState(d)}`, title: dayTitle(d) }))),
+        h('span', { class: `up-pct${u.down_now ? ' bad-t' : low ? ' warn-t' : ''}` }, u.down_now ? 'Down now' : `${u.uptime['30d']}%`));
+    }));
+}
+
+function dayTitle(d) {
+  if (!d.known) return `${dayMonth(d.day)}: not watched yet`;
+  const parts = [d.down ? `down ${span(d.down * 60)}` : 'up all day', d.planned ? `planned ${span(d.planned * 60)}` : ''];
+  return `${dayMonth(d.day)}: ${parts.filter(Boolean).join(', ')}`;
 }
 
 // When each job may act and how much (merge hours, daily caps, quiet hours), read live from the job's own files
@@ -626,6 +653,7 @@ function render(scroll) {
   }
   showLogins(r.view, r.login);
   document.body.classList.toggle('net-view', r.view === 'map');
+  if (r.view !== 'map' && net?.sel) net.select(null);  // a phone's sheet hangs off the body: it must not stay over another tab
   if (!data) return;
   const list = data.machines || [];
   const bad = list.reduce((sum, m) => sum + badJobs(m).length, 0);

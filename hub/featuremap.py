@@ -1,5 +1,5 @@
 # pyright: strict
-"""The Beacon map (task 2497, a Labs experiment at http://beacon/map): everything Beacon does, whether it works, what
+"""The Beacon map (task 2497, a Labs experiment at http://beacon/beacon-map): everything Beacon does, whether it works, what
 watches it and whether its owner uses it.
 
 His ask (2026-12-14): "Beacon displays what Beacon does" - a feature is built, then forgotten, and found stuck or

@@ -47,7 +47,7 @@ export const isDevice = (m) => !m.stats && !m.seen_at && !m.always_on;
 
 export class Network {
   /** @param {{hub: string, home: string|null, now: () => number, more: (m: any) => any[], title: (j: any) => string,
-   *   onSelect: (name: string|null) => void}} ctx */
+   *   onSelect: (name: string|null) => void, refresh: () => Promise<void>}} ctx */
   constructor(ctx) {
     this.ctx = ctx;
     this.sel = null;
@@ -59,17 +59,27 @@ export class Network {
     this.first = true;
     this.stage = h('div', { class: 'net-stage', onclick: (e) => { if (!e.target.closest('button, a, .net-panel')) this.select(null); } });
     this.panel = h('aside', { class: 'net-panel', hidden: true, 'aria-live': 'polite' });
+    this.refreshBtn = h('button', { type: 'button', class: 'net-refresh', title: 'Ask every box again', 'aria-label': 'Ask every box again',
+      onclick: () => this.refresh() }, h('span', { class: 'beat' }), h('span', { class: 'when' }, 'Ask again'));
     this.el = h('section', { class: 'net', id: 'network' },
       h('div', { class: 'net-head' },
         h('div', { class: 'net-title' }, h('h2', {}, 'Network'), h('span', {}, 'Tap a machine for details')),
         h('div', { class: 'net-legend' },
           h('span', {}, h('i', { class: 'lg-dot' }), 'Data moving'),
           h('span', {}, h('i', { class: 'lg-bar' }), 'RAM · disk'),
-          h('span', {}, h('i', { class: 'lg-off' }), 'Offline'))),
+          h('span', {}, h('i', { class: 'lg-off' }), 'Offline'),
+          this.refreshBtn)),
       this.stage);
     this.stage.append(this.panel);
     new ResizeObserver(() => this.fit()).observe(this.stage);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.sel) this.select(null); });
+  }
+
+  /** Ask every box again now, the button spinning until the answers are in. */
+  refresh() {
+    if (this.refreshBtn.classList.contains('busy')) return;
+    this.refreshBtn.classList.add('busy');
+    void this.ctx.refresh().finally(() => setTimeout(() => this.refreshBtn.classList.remove('busy'), 400));
   }
 
   /** New data: rebuild the drawing only when the set of boxes or the width class changed. */
@@ -463,12 +473,14 @@ function uptime(m) {
   return h('div', { class: 'np-sec' },
     h('div', { class: 'np-cap' }, h('span', {}, 'Uptime · 30 days'), u ? h('b', { class: `np-big ${low ? 'bad-t' : ''}` }, `${u.uptime['30d']}%`) : null),
     u ? [h('div', { class: 'np-days' }, u.days.map((d, i) => h('i', { class: `dt-bar st-${dayState(d)}`, style: `--i:${i}`, title: d.day || '' }))),
-      h('div', { class: 'np-key' }, [['good', 'Up'], ['bad', 'Down'], ['planned', 'Planned'], ['none', 'No data']].map(([c, w]) => h('span', {}, h('i', { class: `st-${c}` }), w)))]
+      h('div', { class: 'np-key' }, [['good', 'Up'], ['warn', 'Down < 1 h'], ['bad', 'Down 1 h+'], ['planned', 'Planned'], ['none', 'No data']].map(([c, w]) => h('span', {}, h('i', { class: `st-${c}` }), w)))]
       : h('div', { class: 'np-empty' }, 'No uptime probe on this machine yet'));
 }
 
-function dayState(d) {
+/** One day's block: green = up all day, yellow = down under an hour, red = longer, grey = only planned or not watched. */
+export function dayState(d) {
   if (!d.known) return 'none';
-  if (d.down > 0) return 'bad';
+  if (d.down >= 60) return 'bad';
+  if (d.down > 0) return 'warn';
   return d.planned > 0 ? 'planned' : 'good';
 }

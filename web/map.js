@@ -149,6 +149,13 @@ async function load() {
     const [d, m] = await Promise.all([api('/api/automations'), api('/api/machines').catch(() => ({ machines: [] }))]);
     if (d.error && !(d.jobs || []).length) throw new Error(d.error);
     boxes = new Map((m.machines || []).map((x) => [x.machine, x]));
+    if (!(d.jobs || []).length) {  // no registry set: say so, not an empty sky
+      data = d;
+      sky = null;
+      $('view').replaceChildren(emptyState('🛰️', 'No workflow registry is set, so there is nothing to draw.',
+        'Point the setting ', h('code', {}, 'workflows.registry'), ' at the registry file and the sky fills in.'));
+      return;
+    }
     const same = data && JSON.stringify(data.jobs) === JSON.stringify(d.jobs) && JSON.stringify(data.handoffs) === JSON.stringify(d.handoffs);
     data = d;
     if (same) return;

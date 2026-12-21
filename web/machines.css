@@ -28,6 +28,30 @@ body.net-view #view { padding-bottom: 0; }
 .lg-bar { width: 18px; height: 4px; border-radius: var(--r-xs); background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent), var(--accent));
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent); }
 .lg-off { width: 16px; border-top: 2px dashed var(--dim); }
+.net-refresh { display: inline-flex; align-items: center; gap: var(--sp-2); height: 32px; padding: 0 var(--sp-3); border-radius: var(--r-pill);
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.net-refresh:hover { border-color: var(--good); color: var(--text); }
+.net-refresh .beat { width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: pulse 2s infinite; }
+.net-refresh.busy .beat { animation: net-spin .7s linear infinite; background: none; border: 2px solid var(--good); border-right-color: transparent; }
+@keyframes net-spin { to { transform: rotate(360deg); } }
+
+/* every always-on box's 30 days under the map: name, a block a day, its % */
+.up-strip .panel-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.up-strip .np-key { flex-wrap: wrap; }
+.up-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) 76px; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0;
+  border-top: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: var(--fs-sm); }
+.up-row:first-of-type { border-top: 0; }
+.up-row:hover .up-name { color: var(--accent); }
+.up-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.up-bar { display: grid; grid-template-columns: repeat(30, 1fr); gap: 2px; height: 18px; }
+.up-bar i { border-radius: var(--r-xs); background: var(--raise); }
+.up-bar i.st-good { background: var(--good); }
+.up-bar i.st-warn { background: var(--warn); }
+.up-bar i.st-bad { background: var(--bad); }
+.up-bar i.st-planned { background: var(--dim); }
+.up-pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.up-pct.bad-t { color: var(--bad); font-weight: 600; }
+.up-pct.warn-t { color: var(--warn); }
 
 .net-stage { position: relative; flex: 1 1 auto; min-height: 520px; overflow: hidden; user-select: none; -webkit-tap-highlight-color: transparent; }
 .net-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform .95s var(--ease-in-out); }
@@ -203,6 +227,7 @@ body.net-view #view { padding-bottom: 0; }
 @keyframes net-day { from { transform: scaleY(.15); opacity: 0; } }
 .np-days i.st-good, .np-key i.st-good { background: var(--good); }
 .np-days i.st-bad, .np-key i.st-bad { background: var(--bad); }
+.np-days i.st-warn, .np-key i.st-warn { background: var(--warn); }
 .np-days i.st-planned, .np-key i.st-planned { background: var(--dim); }
 .np-key { display: flex; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--faint); white-space: nowrap; }
 .np-key span { display: flex; align-items: center; gap: var(--sp-1); }
@@ -243,7 +268,8 @@ body.net-view #view { padding-bottom: 0; }
 /* a phone: the cards in one column on a spine, the detail a sheet from below */
 @media (max-width: 760px) {
   .net { min-height: 0; }
-  .net-legend { display: none; }
+  .net-legend > span { display: none; }
+  .up-row { grid-template-columns: 76px minmax(0, 1fr) 64px; gap: var(--sp-2); }
   .net-stage { min-height: 0; overflow: visible; overflow-x: clip; }
   .net-plane.phone { position: relative; transition: none; }
   .net-plane.phone .net-node { left: 0 !important; }
@@ -259,7 +285,7 @@ body.net-view #view { padding-bottom: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   .net-plane, .net-node, .net-node::before, .net-chip, .net-lbl, .net-disk, .net-badge, .burst, .net-dots .mv, .nb-track i, .net-panel,
-  .np-seg i, .np-days i, .dt .dt-in, .dt .dt-row, .dt .dt-chip, .dt .dt-num, .net-ln { animation: none !important; transition: none !important; }
+  .np-seg i, .np-days i, .net-refresh .beat, .dt .dt-in, .dt .dt-row, .dt .dt-chip, .dt .dt-num, .net-ln { animation: none !important; transition: none !important; }
   .net-scan, .net-rip, .burst { display: none; }
 }
 
