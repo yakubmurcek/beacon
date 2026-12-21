@@ -1501,4 +1501,4 @@ if (last) { try { take(last); renderProjects(); } catch { /* an old shape: wait 
 route();
 listLoad = load();
 // the projects' colours: the slots seen last paint at once; when Usage moved one, paint again
-void loadProjectColors().then((changed) => { if (changed && !editing()) render(); });
+void loadProjectColors().then((changed) => { if (changed && !editing()) render(); }).catch(() => { /* the slots seen last stay */ });
