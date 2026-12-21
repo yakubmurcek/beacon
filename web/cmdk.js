@@ -8,7 +8,7 @@
 // is never a dead end. A question (ending in "?") is offered to Labs first. ↑↓ move, ↵ opens, ⌘/Ctrl+↵ opens a new
 // tab, Tab steps through the kinds (on an empty box it lists a kind's newest), Esc clears and then closes. The sky
 // stops drawing when the box closes and stands still for reduced motion.
-import { ASK_STARTERS, h, s } from './shared.js';
+import { ASK_STARTERS, h, num, s } from './shared.js';
 import { GROUPS, PAGES } from './nav-pages.js';
 import { dropProject, pname, projectHue } from './names.js';
 
@@ -437,7 +437,7 @@ function lobes() {
     const n = hasQ ? counts[k] || 0 : brain?.kinds[k] || 0;
     return h('button', { type: 'button', class: `cmdk-lobe k-${k}${tab === k ? ' on' : ''}${hasQ && !n ? ' off' : ''}`, 'aria-pressed': String(tab === k),
       onclick: () => { tab = tab === k ? 'all' : k; active = 0; picked = false; fresh = true; draw(); sky.query(); input.focus(); } },
-    h('i', {}), KIND[k][0], h('b', {}, n.toLocaleString('en')));
+    h('i', {}), KIND[k][0], h('b', {}, num(n)));
   }));
   if (!kinds.length && brainFailed) el.lobes.replaceChildren(h('span', { class: 'cmdk-wait' }, 'The brain didn’t load; pages and search still work.'));
 }
@@ -459,7 +459,7 @@ function draw() {
   const groups = listing() ? results(raw) : [];
   if (!listing()) { matched = new Map(); counts = {}; shownKinds = []; drawChips(); }
   lobes();
-  el.total.textContent = brain ? `${brain.things.length.toLocaleString('en')} things in your second brain` : '';
+  el.total.textContent = brain ? `${num(brain.things.length)} things in your second brain` : '';
   const key = (/** @type {Item | undefined} */ x) => x && `${x.kind}|${x.href || x.title}`;
   const was = picked ? key(items[active]) : null;
   items = groups.flatMap(([, xs]) => xs);
@@ -468,7 +468,7 @@ function draw() {
   let i = 0;
   const kids = groups.map(([k, xs]) => h('div', { class: `cmdk-group k-${k}`, role: 'group', 'aria-label': KIND[k][0] },
     h('div', { class: 'cmdk-head', 'aria-hidden': 'true' }, h('i', {}), KIND[k][0],
-      KINDS.includes(k) ? h('b', {}, (counts[k] || xs.length).toLocaleString('en')) : null),
+      KINDS.includes(k) ? h('b', {}, num(counts[k] || xs.length)) : null),
     ...xs.map((x) => row(x, i++, raw))));
   if (raw) note(kids, raw);
   list.classList.toggle('anim', fresh);
@@ -746,12 +746,12 @@ const sky = (() => {
     for (const k of KINDS.filter((kk) => stars[kk]?.length && (!q || counts[kk]))) {
       const L = lobe(k), P = at[k], sn = Math.sin(L.a);
       x.fillStyle = col[k];
-      x.fillText(KIND[k][0] + (q ? ` · ${(counts[k] || 0).toLocaleString('en')}` : ''),
+      x.fillText(KIND[k][0] + (q ? ` · ${num(counts[k] || 0)}` : ''),
         P.x + Math.cos(L.a) * L.r * S * 1.12, P.y + sn * L.r * S * 1.08 + (sn > 0.3 ? 12 : sn < -0.3 ? -4 : 4));
     }
     if (q) return;
     x.globalAlpha = ease((el0 - 900) / 700) * 0.8; x.fillStyle = col.faint;
-    x.fillText(brain ? `${brain.things.length.toLocaleString('en')} things, linked` : brainFailed ? '' : 'Reading your second brain…', cx, cy + 30);
+    x.fillText(brain ? `${num(brain.things.length)} things, linked` : brainFailed ? '' : 'Reading your second brain…', cx, cy + 30);
   }
 
   /** A tag's box, or null when it would leave the room or touch a tag already drawn. */
