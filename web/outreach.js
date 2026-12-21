@@ -393,7 +393,7 @@ function neverTile() {  // how much of the list nobody has written to yet, the s
     h('div', { class: 'sbar2', role: 'img', 'aria-label': segs.map((x) => `${x.n} ${x.word}`).join(', ') },
       segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
         title: `${x.word}: ${x.n}`, 'aria-label': `${x.word}: ${x.n}`, onclick: () => pick({ stage: x.k }) }))),
-    h('div', { class: 'slg' }, segs.map((x) => h('button', { type: 'button', class: `slb${g === x.k ? ' on' : ''}`, style: `--sc:${x.col}`,
+    h('div', { class: 'slg', 'data-total': String(segs.reduce((a, x) => a + x.n, 0)) }, segs.map((x) => h('button', { type: 'button', class: `slb${g === x.k ? ' on' : ''}`, style: `--sc:${x.col}`,
       onclick: () => pick({ stage: x.k }) }, h('i'), x.word, h('b', null, String(x.n))))));
 }
 

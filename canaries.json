@@ -171,8 +171,8 @@
    "expect": "a missing value is shown as a word",
    "file": "web/outreach.js",
    "replace": [
-    "    h('div', { id: 'list' })].filter(Boolean));",
-    "    h('div', { id: 'list' })]);"
+    "`${Math.round(100 * n.new / all)}%`",
+    "`${Math.round(100 * n.fresh / all)}%`"
    ]
   },
   {
@@ -266,8 +266,8 @@
    "expect": "count chips do not add up",
    "file": "web/outreach.js",
    "replace": [
-    "x.w, h('b', null, String(x.n)))));",
-    "x.w, h('b', null, String(x.n + 1)))));"
+    "x.word, h('b', null, String(x.n))))));",
+    "x.word, h('b', null, String(x.n + 1))))));"
    ],
    "pages": "/outreach"
   },
