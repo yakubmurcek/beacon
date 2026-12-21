@@ -29,9 +29,16 @@ export const PALETTE = ['cyan', 'violet', 'pink', 'yellow', 'blue', 'green', 'or
 const SPARE = ['orange', 'teal', 'sky', 'lime', 'rose'];
 const PROJECT_COLORS = window.BEACON?.project_colors || {};
 const SLOTS_KEY = 'hub.palette';
+/**
+ * Only project name -> palette slot 1..8 passes, whether it comes from the hub or from storage.
+ * @param {unknown} raw
+ * @returns {Record<string, number>}
+ */
+const cleanSlots = (raw) => Object.fromEntries(Object.entries(raw && typeof raw === 'object' ? raw : {})
+  .filter(([k, v]) => /^[\p{L}\p{N} _.-]{1,80}$/u.test(k) && Number.isInteger(v) && v >= 1 && v <= 8));
 /** @type {Record<string, number>} */
 let slots = {};
-try { slots = JSON.parse(localStorage.getItem(SLOTS_KEY) || '{}') || {}; } catch { /* private mode: the spare colours */ }
+try { slots = cleanSlots(JSON.parse(localStorage.getItem(SLOTS_KEY) || '{}')); } catch { /* private mode: the spare colours */ }
 // the palette slots' colours (tokens.css --s1..--s8), so a slot whose colour he gave another project steps aside
 const SLOT_COLOR = ['', 'cyan', 'violet', 'green', 'yellow', 'pink', 'lime', 'blue', 'rose'];
 const PICKED = new Set(Object.values(PROJECT_COLORS).filter((c) => PALETTE.includes(c)));
@@ -56,7 +63,7 @@ export function projectColor(p, slotOf = slots) {
 export async function loadProjectColors() {
   try {
     const meta = await api('/api/meta');
-    const next = meta?.palette || {};
+    const next = cleanSlots(meta?.palette);
     const changed = JSON.stringify(next) !== JSON.stringify(slots);
     slots = next;
     try { localStorage.setItem(SLOTS_KEY, JSON.stringify(slots)); } catch { /* blocked: fine for this visit */ }
