@@ -10,7 +10,7 @@
 // stops drawing when the box closes and stands still for reduced motion.
 import { ASK_STARTERS, h, num, s } from './shared.js';
 import { GROUPS, PAGES } from './nav-pages.js';
-import { dropProject, pname, projectHue } from './names.js';
+import { dropProject, pname, projectColor } from './names.js';
 
 const RECENT = 'hub.recent';
 const RECENT_MAX = 6;
@@ -197,7 +197,7 @@ async function loadAsks() {
     const mine = views.slice().sort((a, b) => (b.asks || 0) - (a.asks || 0)).map((v) => v.questions?.[0]).filter(Boolean);
     asks = [...new Set([...mine, ...ASK_STARTERS])].slice(0, 3);
   } catch { /* offline: the starters */ }
-  if (dlg?.open && !listing()) drawChips();
+  if (dlg?.open && !listing()) draw();
 }
 
 // ------------------------------------------------------------ the box
@@ -263,20 +263,26 @@ function clear() {
   input.focus();
 }
 
-/** Tab: the next kind (with matches, when he searches); Shift+Tab the one before. @param {KeyboardEvent} e */
+/** Tab: the next kind (with matches, when he searches); Shift+Tab the one before. Past the last kind (or Shift+Tab
+ *  from all of them) it goes back to all and lets the key through, so focus can leave the box. @param {KeyboardEvent} e */
 function nextKind(e) {
   const kinds = input.value.trim() ? shownKinds : KINDS.filter((k) => (brain?.kinds[k] || 0) > 0);
-  if (!kinds.length) return;
-  e.preventDefault();
+  if (!kinds.length || (tab === 'all' && e.shiftKey)) return;  // nothing to step through: the browser moves focus
   const tabs = ['all', ...kinds];
-  tab = tabs[(tabs.indexOf(tab) + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length];
+  const at = tabs.indexOf(tab) + (e.shiftKey ? -1 : 1);
+  if (at >= tabs.length) { tab = 'all'; active = 0; picked = false; fresh = true; draw(); sky.query(); return; }  // back to all; focus moves on
+  e.preventDefault();
+  tab = tabs[Math.max(0, at)];
   active = 0; picked = false; fresh = true; draw(); sky.query();
 }
 
 /** @param {KeyboardEvent} e */
 function onKey(e) {
   if (e.isComposing) return;
-  const move = (d) => { e.preventDefault(); picked = true; if (items.length) setActive((active + d + items.length) % items.length, true); };
+  const move = (d) => {
+    e.preventDefault(); picked = true;
+    if (items.length) setActive(active < 0 ? (d > 0 ? 0 : items.length - 1) : (active + d + items.length) % items.length, true);
+  };
   const down = e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n'), up = e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p');
   if (down || up) move(down ? 1 : -1);
   else if (e.key === 'Escape') { e.preventDefault(); if (listing()) clear(); else dlg?.close(); }  // a search field would only clear itself
@@ -285,10 +291,10 @@ function onKey(e) {
 }
 
 function setActive(i, scroll) {
-  const old = list.querySelector('[aria-selected="true"]');
+  const old = dlg?.querySelector('[role=option][aria-selected="true"]');
   if (old) old.setAttribute('aria-selected', 'false');
   active = i;
-  const row = document.getElementById(`cmdk-${i}`);
+  const row = i >= 0 ? document.getElementById(`cmdk-${i}`) : null;
   if (row) {
     row.setAttribute('aria-selected', 'true');
     input.setAttribute('aria-activedescendant', row.id);
@@ -384,7 +390,8 @@ function results(raw) {
   matched = new Map(); counts = {};
   /** @type {[string, Item[]][]} */
   const groups = ask ? [['ask', [{ kind: 'ask', title: raw, sub: 'Labs answers from your live data, with a chart', href: `/labs?q=${encodeURIComponent(raw)}` }]]]
-    : q ? jumps(q) : [];
+    : [];
+  if (q) groups.push(...jumps(q));
   const byKind = brainHits(words, ask, raw);
   deepHits(byKind, raw);
   shownKinds = KINDS.filter((k) => byKind[k]?.length);
@@ -418,7 +425,7 @@ function rowIcon(/** @type {Item} */ it) {
   return ICON[it.kind] || ICON.search;
 }
 
-const proj = (p) => h('span', { class: 'cmdk-proj', style: `--ph:${projectHue(p)}` }, pname(p));
+const proj = (p) => h('span', { class: 'cmdk-proj', style: `--pc:${projectColor(p)}` }, pname(p));
 
 function row(/** @type {Item} */ it, i, raw) {
   return h('a', { class: `cmdk-item k-${it.kind}`, id: `cmdk-${i}`, role: 'option', 'aria-selected': String(i === active), 'data-i': i,
@@ -442,29 +449,49 @@ function lobes() {
   if (!kinds.length && brainFailed) el.lobes.replaceChildren(h('span', { class: 'cmdk-wait' }, 'The brain didn’t load; pages and search still work.'));
 }
 
-function drawChips() {
-  const chip = (label, onclick, cls, svg) => h('button', { type: 'button', class: `cmdk-chip ${cls}`, onclick }, icon(svg), h('span', {}, label));
-  const rowOf = (label, kids) => kids.length ? h('div', { class: 'cmdk-crow' }, h('span', { class: 'cmdk-clab' }, label), ...kids) : null;
-  const rec = recents().slice(0, 4).map((r) => chip(r.title, () => go(r, false), `k-${r.kind}`, rowIcon(r)));
-  const jump = PAGES.filter((p) => p.hidden).map((p) => chip(p.label, () => go({ kind: 'page', title: p.label, href: p.href, sub: 'Page' }, false), 'k-page',
-    GROUPS.find((g) => g.key === p.group)?.icon || ICON.page));
-  const ask = (asks || ASK_STARTERS.slice(0, 3)).map((q) => chip(q, () => go({ kind: 'ask', title: q, href: `/labs?q=${encodeURIComponent(q)}` }, false), 'k-ask', ICON.ask));
-  el.chips.replaceChildren(...[rowOf('Recent', rec), rowOf('Go to', jump), rowOf('Ask', ask)].filter((x) => x !== null));
+/** The empty box's suggestions, in the arrow/Enter order: recent things, the pages that live only here (and
+ *  feedback on this page), questions to ask. @returns {[string, Item[]][]} */
+function suggestions() {
+  const rec = recents().slice(0, 4).map((r) => ({ ...r, b: brain?.byHref.get(r.href || '') }));
+  /** @type {Item[]} */
+  const jump = PAGES.filter((p) => p.hidden).map((p) => ({ kind: 'page', title: p.label, href: p.href, group: p.group, sub: 'Page' }));
+  const fb = actions().map((a) => ({ ...a, title: 'Feedback' }));
+  const ask = (asks || ASK_STARTERS.slice(0, 3)).map((q) => ({ kind: 'ask', title: q, href: `/labs?q=${encodeURIComponent(q)}` }));
+  return [['Recent', rec], ['Go to', [...jump, ...fb]], ['Ask', ask]];
+}
+
+/** The empty box: the suggestions as chips that ↑↓ highlight and ↵ opens, like the rows of a search. */
+function drawChips(/** @type {[string, Item[]][]} */ groups) {
+  let i = 0;
+  const chip = (/** @type {Item} */ it) => {
+    const n = i++;
+    return h('button', { type: 'button', class: `cmdk-chip k-${it.kind}`, id: `cmdk-${n}`, role: 'option', 'aria-selected': String(n === active),
+      tabindex: '-1', onclick: () => go(it, false) }, icon(it.kind === 'ask' ? ICON.ask : rowIcon(it)), h('span', {}, it.title));
+  };
+  el.chips.replaceChildren(...groups.filter(([, xs]) => xs.length).map(([label, xs]) =>
+    h('div', { class: 'cmdk-crow', role: 'group', 'aria-label': label }, h('span', { class: 'cmdk-clab', 'aria-hidden': 'true' }, label), ...xs.map(chip))));
 }
 
 function draw() {
   const raw = input.value.trim();
   dlg?.classList.toggle('listing', listing());
   el.hint.textContent = raw ? 'esc' : mac ? '⌘K' : 'Ctrl K';
-  const groups = listing() ? results(raw) : [];
-  if (!listing()) { matched = new Map(); counts = {}; shownKinds = []; drawChips(); }
+  const groups = listing() ? results(raw) : suggestions();
+  if (!listing()) { matched = new Map(); counts = {}; shownKinds = []; }
   lobes();
   el.total.textContent = brain ? `${num(brain.things.length)} things in your second brain` : '';
   const key = (/** @type {Item | undefined} */ x) => x && `${x.kind}|${x.href || x.title}`;
   const was = picked ? key(items[active]) : null;
   items = groups.flatMap(([, xs]) => xs);
   const same = was ? items.findIndex((x) => key(x) === was) : -1;  // results landing above keep his pick where it is
-  active = same >= 0 ? same : picked ? Math.min(active, Math.max(0, items.length - 1)) : 0;
+  // an empty box highlights nothing until he moves: ⌘K then ↓↵ reopens the last thing
+  active = same >= 0 ? same : picked ? Math.min(active, items.length - 1) : listing() ? 0 : -1;
+  if (!listing()) {
+    drawChips(groups);
+    list.replaceChildren();
+    setActive(active, false);
+    return;
+  }
   let i = 0;
   const kids = groups.map(([k, xs]) => h('div', { class: `cmdk-group k-${k}`, role: 'group', 'aria-label': KIND[k][0] },
     h('div', { class: 'cmdk-head', 'aria-hidden': 'true' }, h('i', {}), KIND[k][0],

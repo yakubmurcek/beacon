@@ -162,5 +162,13 @@ class BrainTest(LiveHub, unittest.TestCase):
         self.assertGreater(him['kinds']['workflow'], 0, 'the workflows come from web/features.json')
 
 
+
+class LeadIdTest(unittest.TestCase):
+    def test_lead_ids_match_web_outreach_leadid(self):
+        # the slugs web/outreach.js leadId makes for these (computed with node): accents drop, ß and ligatures don't
+        # fold to letters there, so they turn into dashes here too, or the lead's link opens nothing
+        self.assertEqual(find.lead_id('Šťastný', 'Straße Café & Co.'), 'stastny-stra-e-cafe-co-')
+        self.assertEqual(find.lead_id('İstanbul', 'ﬁ Ångström'), 'istanbul-angstrom')
+
 if __name__ == '__main__':
     unittest.main()

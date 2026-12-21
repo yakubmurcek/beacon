@@ -9,6 +9,7 @@ import contextlib
 import logging
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from typing import Any, Protocol, cast
 from urllib.parse import quote
@@ -165,8 +166,10 @@ def _rows(v: Any) -> list[Row]:
 
 
 def lead_id(project: str, name: str) -> str:
-    """The lead's key in /outreach#leads?l=… (web/outreach.js leadId)."""
-    return re.sub(r'[^a-z0-9]+', '-', fold(f'{project}-{name}'))
+    """The lead's key in /outreach#leads?l=…, folded exactly as web/outreach.js leadId does (lower case, NFD, the
+    combining accents U+0300-U+036F dropped, every other non-alphanumeric run a dash), so the link finds the lead."""
+    text = unicodedata.normalize('NFD', f'{project}-{name}'.lower())
+    return re.sub(r'[^a-z0-9]+', '-', re.sub('[\u0300-\u036f]', '', text))
 
 
 def _tasks(store: TaskStore) -> list[list[str]]:

@@ -205,7 +205,7 @@
   btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>'
     + `<span class="cmdk-label">Search or ask</span><kbd>${mac ? '⌘K' : 'Ctrl K'}</kbd>`;
   btn.addEventListener('click', open);
-  row.appendChild(btn);
+  row.insertBefore(btn, row.querySelector('.row-break'));  // last on the first row, also above page tabs and tools
   const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.altKey) return;

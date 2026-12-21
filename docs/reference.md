@@ -553,17 +553,20 @@ stars round a glowing core (a bigger kind shares its stars), linked to its neigh
 Notes and calls come only to his own devices (the Knowledge rule); a source that is down or not on this box leaves
 only its kind out (`missing`). The answer is cached 30 s fresh, 5 min stale (`hub/swr.py`). Under the box: the
 kinds with their counts, then recent things (localStorage `hub.recent`), the pages that live only here (`hidden` in
-`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Usage map) and three questions for Labs (his own
-most-asked saved views first, else `ASK_STARTERS` in `web/shared.js`, which Labs offers too).
+`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Usage map) with Feedback on this page, and three
+questions for Labs (his own most-asked saved views first, else `ASK_STARTERS` in `web/shared.js`, which Labs offers too).
+These chips are the empty box's list: ↓ highlights the first (the last thing he opened), so ⌘K ↓ ↵ reopens it.
 
 Typing lights the matching stars (they grow, glow and lean to the core; beams and a ripple run out to them; the best
 six get name tags) and lists the matches in a panel on the left: pages and actions first (prefix, word start, then
 letters in order: "bdl" finds Build log; each page also answers to `ALIASES` in `web/cmdk.js`), then each kind by its
 best match (every word must be in the title, its line or its project; title hits rank first), with `/api/find?q=`
 adding tasks, decisions and notes that match deeper in their text (a bare number opens that task). The highlighted
-row is ringed in the sky and previewed bottom right. A question (ending in `?`) is offered to Labs first. The last
+row is ringed in the sky and previewed bottom right. A question (ending in `?`) is offered to Labs first, then the pages
+and actions it names. The last
 rows always offer the deeper searches (Tasks, Knowledge, ask Labs), so a miss is never a dead end. ↑↓ move, ↵ opens,
-⌘/Ctrl+↵ opens a new tab, Tab steps through the kinds (on an empty box it lists a kind's newest), Esc clears and then
+⌘/Ctrl+↵ opens a new tab, Tab steps through the kinds (on an empty box it lists a kind's newest; past the last
+kind, or Shift+Tab from all, focus leaves the box), Esc clears and then
 closes and gives focus back; a tap on a star opens its thing. The sky draws only while open and stands still for
 reduced motion; on the phone it is a full sheet with the matches over a dimmed sky. `web/hub.js` adds the button and
 keys on every page and loads `web/cmdk.js` when the page is idle. Budget and Lighthouse don't load `hub.js`, so they
@@ -621,10 +624,9 @@ that name, it serves [web/tasks.html](../web/tasks.html) at `/`. The tailnet nam
   a time come out of the title and show as chips while typing. Enter adds.
 - A task page (markdown body, notes, linked sessions with their live state) and search (`/`).
 - The question card is shared with `/decisions` ([web/qcards.js](../web/qcards.js)).
-- **Night theme** (the ⚡ button at the end of every page's first header row): pastel neon on violet black
-  over an animated backdrop (drifting glows, a rolling grid floor, a node network with data packets; still under
-  reduced motion), same layout. It is a second set of the same tokens in [web/tokens.css](../web/tokens.css);
-  remembered per browser and per hub name (the switch in [web/hub.js](../web/hub.js)).
+- **One look, Night**: neon accents on violet black over an animated backdrop (drifting glows, a rolling grid floor,
+  a node network with data packets; still under reduced motion). Its tokens are the only set in
+  [web/tokens.css](../web/tokens.css); there is no theme switch.
 
 API (JSON): `GET /api/tasks?status=open|all|todo,doing&project=&q=&due=today&stale=1`,
 `GET /api/tasks/<id>`, `GET /api/tasks/projects`, `POST /api/tasks` (create),
