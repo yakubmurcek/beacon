@@ -426,7 +426,7 @@ input.cmdk-input::-webkit-search-cancel-button { display: none; }
 .cmdk-sub { font-size: var(--fs-sm); color: var(--muted); }
 .cmdk-meta { display: flex; align-items: center; gap: 6px; flex: none; max-width: 40%; }
 .cmdk-proj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px var(--sp-2); border-radius: var(--r-pill);
-  font: 600 var(--fs-xs)/1.3 var(--sans); background: hsl(var(--ph) 70% 50% / .14); border: 1px solid hsl(var(--ph) 65% 50% / .4); }
+  font: 600 var(--fs-xs)/1.3 var(--sans); background: color-mix(in srgb, var(--pc) 14%, transparent); border: 1px solid color-mix(in srgb, var(--pc) 40%, transparent); }
 .cmdk-status { padding: 2px var(--sp-2); border-radius: var(--r-pill); font: 600 var(--fs-xs)/1.3 var(--sans);
   color: var(--muted); background: var(--panel-2); white-space: nowrap; }
 .cmdk-status.st-doing, .cmdk-status.st-open { color: var(--accent-ink); background: var(--accent-soft); }
