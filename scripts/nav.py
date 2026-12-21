@@ -67,13 +67,14 @@ NAV = [
 # The 2026-12-21 redesign keeps four tabs and three System pages; the rest stay one ⌘K away
 # (Knowledge is the second brain behind "Search or ask").
 HIDDEN = {'rank': 'team', 'usage-map': 'usage', 'inbox': 'decisions', 'knowledge': 'research',
-          'ai': 'usage', 'power': 'machines', 'labs': 'usage'}
+          'ai': 'usage', 'power': 'machines', 'labs': 'usage', 'beacon-map': 'usage'}
 
 # hub pages: file -> page id
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
-         'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map', 'map.html': 'map'}
+         'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map', 'map.html': 'map',
+         'beacon-map.html': 'beacon-map'}
 
 
 def header_nav(page):
@@ -131,7 +132,7 @@ def write_pages(check):
 # The page list ⌘K offers (web/cmdk.js imports it): every nav page and every hidden one, with its tab's icon.
 HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'usage-map': ('Usage map', '/usage-map'), 'inbox': ('Inbox', '/inbox'),
                  'knowledge': ('Knowledge', '/knowledge'), 'ai': ('AI jobs', '/ai'), 'power': ('Power', '/power'),
-                 'labs': ('Labs', '/labs')}
+                 'labs': ('Labs', '/labs'), 'beacon-map': ('Beacon map', '/beacon-map')}
 PAGES_JS = WEB / 'nav-pages.js'
 
 

@@ -1,5 +1,5 @@
 {
- "_about": "What Beacon does, one entry per outcome for its owner (task 2497). The Beacon map page (/map, a Labs experiment) draws it with live state; agents read it to know what exists before they build. Layer 1 only: `parts` point at web/ux-map.json ids (where it shows, and his use), `code` at files in this repo, `jobs` at background job names as the machines report them. tests/test_featuremap.py fails when a reference does not resolve or a code file (hub/, client/, collector/, jobsearch/) belongs to no feature. Background jobs need no entry here: every pipeline and workflow in the owner's workflow registry is drawn on its own under \"Runs by itself\" (hub/featuremap.py registry_stars); list a job under a feature only to show it there instead. `flow` (optional) is the drawn diagram: node `live` keys are filled by hub/featuremap.py.",
+ "_about": "What Beacon does, one entry per outcome for its owner (task 2497). The Beacon map page (/beacon-map, a Labs experiment) draws it with live state; agents read it to know what exists before they build. Layer 1 only: `parts` point at web/ux-map.json ids (where it shows, and his use), `code` at files in this repo, `jobs` at background job names as the machines report them. tests/test_featuremap.py fails when a reference does not resolve or a code file (hub/, client/, collector/, jobsearch/) belongs to no feature. Background jobs need no entry here: every pipeline and workflow in the owner's workflow registry is drawn on its own under \"Runs by itself\" (hub/featuremap.py registry_stars); list a job under a feature only to show it there instead. `flow` (optional) is the drawn diagram: node `live` keys are filled by hub/featuremap.py.",
  "areas": [
   {"id": "work", "label": "Work gets done"},
   {"id": "decide", "label": "You decide"},
@@ -118,7 +118,7 @@
    "parts": ["labs.composer", "labs.answer"], "code": ["hub/labs.py"], "jobs": []},
   {"id": "beacon-map", "area": "see", "title": "This map",
    "what": "A Labs experiment: everything Beacon does, whether it works, what watches it and whether you use it.",
-   "parts": ["map.sky"], "code": ["hub/featuremap.py"], "jobs": []},
+   "parts": ["beacon-map.sky"], "code": ["hub/featuremap.py"], "jobs": []},
 
   {"id": "machines", "area": "machines", "title": "Every machine healthy",
    "what": "Each machine's health, uptime, sign-ins and background jobs, with an alarm when one breaks.",

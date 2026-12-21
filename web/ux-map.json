@@ -78,8 +78,12 @@
    "href": "/rank"
   },
   "map": {
-   "label": "Beacon map",
+   "label": "Workflows",
    "href": "/map"
+  },
+  "beacon-map": {
+   "label": "Beacon map",
+   "href": "/beacon-map"
   }
  },
  "parts": [
@@ -1241,9 +1245,9 @@
   {
    "id": "machines.map",
    "page": "machines",
-   "label": "Tailnet map",
+   "label": "Network map",
    "kind": "card",
-   "selector": ".map-panel",
+   "selector": "#network",
    "when": "#/"
   },
   {
@@ -1251,7 +1255,7 @@
    "page": "machines",
    "label": "Machine details on the map",
    "kind": "card",
-   "selector": ".map-sheet",
+   "selector": ".net-panel",
    "when": "#/ after tapping a machine on the map"
   },
   {
@@ -1259,24 +1263,24 @@
    "page": "machines",
    "label": "Uptime",
    "kind": "card",
-   "selector": ".uptime-panel",
-   "when": "#/"
+   "selector": ".net-panel .np-days",
+   "when": "#/ after tapping a machine that has an uptime probe"
   },
   {
    "id": "machines.machine",
    "page": "machines",
-   "label": "Machine card",
+   "label": "Machine card on the map",
    "kind": "card",
-   "selector": "article.mcard",
+   "selector": ".net-node",
    "when": "#/"
   },
   {
    "id": "machines.devices",
    "page": "machines",
-   "label": "Phones and other devices",
+   "label": "Other devices",
    "kind": "list",
-   "selector": ".panel.devices",
-   "when": "#/"
+   "selector": ".net-more",
+   "when": "#/ when the tailnet has devices that run nothing"
   },
   {
    "id": "machines.workflows",
@@ -1593,58 +1597,106 @@
    "selector": "a.usemap-badge"
   },
   {
-   "id": "map.sky",
-   "page": "map",
+   "id": "beacon-map.sky",
+   "page": "beacon-map",
    "label": "The sky of everything Beacon does",
    "kind": "card",
    "selector": ".map-page .map-sky"
   },
   {
-   "id": "map.star",
-   "page": "map",
+   "id": "beacon-map.star",
+   "page": "beacon-map",
    "label": "A star (one thing Beacon does)",
    "kind": "control",
    "selector": ".map-page .map-star"
   },
   {
-   "id": "map.flow",
-   "page": "map",
+   "id": "beacon-map.flow",
+   "page": "beacon-map",
    "label": "A feature's flow diagram",
    "kind": "card",
    "selector": ".map-page .map-space",
    "when": "open after tapping a star"
   },
   {
-   "id": "map.knobs",
-   "page": "map",
+   "id": "beacon-map.knobs",
+   "page": "beacon-map",
    "label": "Knobs as they really run",
    "kind": "card",
    "selector": ".map-page .map-knobs",
    "when": "open after tapping a star"
   },
   {
-   "id": "map.watched",
-   "page": "map",
+   "id": "beacon-map.watched",
+   "page": "beacon-map",
    "label": "Watched by",
    "kind": "list",
    "selector": ".map-page .map-watch",
    "when": "open after tapping a star"
   },
   {
-   "id": "map.underneath",
-   "page": "map",
+   "id": "beacon-map.underneath",
+   "page": "beacon-map",
    "label": "Code and jobs underneath",
    "kind": "card",
    "selector": ".map-page .map-under",
    "when": "open after tapping a star"
   },
   {
-   "id": "map.back",
-   "page": "map",
+   "id": "beacon-map.back",
+   "page": "beacon-map",
    "label": "Back to all of Beacon",
    "kind": "control",
    "selector": ".map-page .map-back",
    "when": "open after tapping a star"
+  },
+  {
+   "id": "map.sky",
+   "page": "map",
+   "label": "Automations by group",
+   "kind": "card",
+   "selector": ".auto-page .au-sky",
+   "when": "on a computer"
+  },
+  {
+   "id": "map.group",
+   "page": "map",
+   "label": "A group of automations",
+   "kind": "control",
+   "selector": ".auto-page .au-group",
+   "when": "on a computer (a phone gets a tile per group)"
+  },
+  {
+   "id": "map.list",
+   "page": "map",
+   "label": "The jobs of a group",
+   "kind": "list",
+   "selector": ".auto-page .au-side",
+   "when": "#/<group>"
+  },
+  {
+   "id": "map.switch",
+   "page": "map",
+   "label": "Stars / Cards switch",
+   "kind": "control",
+   "selector": ".auto-page .au-switch",
+   "when": "#/<group>"
+  },
+  {
+   "id": "map.cards",
+   "page": "map",
+   "label": "A group as cards by what they do",
+   "kind": "card",
+   "selector": ".auto-page .au-cards",
+   "when": "#/<group> on Cards"
+  },
+  {
+   "id": "map.job",
+   "page": "map",
+   "label": "One automation",
+   "kind": "card",
+   "selector": ".auto-page .au-job",
+   "when": "#/<group>/<job>"
   }
  ]
 }

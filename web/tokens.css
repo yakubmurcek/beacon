@@ -42,6 +42,9 @@
   --shadow-1: 0 1px 0 rgba(255, 255, 255, .03) inset;
   --shadow-2: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 12px 28px -14px rgba(0, 0, 0, .8);
   --shadow-3: 0 18px 50px -10px rgba(0, 0, 0, .7);
+  --shadow-card: 0 24px 48px -32px rgba(0, 0, 0, .85);   /* a card floating on a map */
+  --shadow-side: -20px 0 60px -20px rgba(0, 0, 0, .6);   /* a panel over the map's right edge */
+  --shadow-sheet: 0 -20px 60px -10px rgba(0, 0, 0, .7);  /* a sheet from below on a phone */
   --glow: 0 0 0 1px rgba(34, 211, 238, .35), 0 12px 40px -12px rgba(34, 211, 238, .35);   /* the one lit card on a page */
   --ring: 0 0 0 3px rgba(34, 211, 238, .4);
   --pop: none; --pop-lg: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 14px 32px -18px rgba(34, 211, 238, .3);
