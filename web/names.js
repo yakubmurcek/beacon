@@ -1,5 +1,5 @@
 // Project names and initials, the same on every hub page (usage, team). Loaded before the page's script.
-import { h } from './shared.js';
+import { api, h } from './shared.js';
 
 // Folder names read badly ("ai-agents-usage-dashboard"): the page shows a project's own name.
 // Filters, URLs and CSV keep the folder name.
@@ -19,7 +19,39 @@ export const initials = (p) => { const w = pname(p).replace(/[^\p{L}\p{N} ]/gu, 
 // "weddings tomorrow started" read as plain text, and "Weddings:" in front of every title took the space). The
 // color comes from the name, so a project keeps it on every page and every day.
 export function projectHue(p) { let x = 7; for (const c of String(p || '')) x = (x * 31 + c.codePointAt(0)) >>> 0; return x % 360; }
-export const projChip = (p, extra) => h('span', { class: 'proj-chip', style: `--ph:${projectHue(p)}`, title: pname(p) || 'Personal' },
+
+// A project's ONE colour, a token from tokens.css, the same on every chip, bar and dot of every page (2026-12-21: "the
+// colors don't match at all. Like Clean the Snow is yellow, but it's pink"). In order: the deployment's own pick
+// (settings `project_colors`, a token name like "yellow"); else the palette slot Usage draws it in (/api/meta, held by
+// the top projects of the last 30 days); else a spare colour picked by its name. Pages call loadProjectColors() once;
+// until it answers, the slots this browser saw last paint.
+export const PALETTE = ['cyan', 'violet', 'pink', 'yellow', 'blue', 'green', 'orange', 'lime', 'teal', 'sky', 'rose'];
+const SPARE = ['orange', 'teal', 'sky', 'lime', 'rose'];
+const PROJECT_COLORS = window.BEACON?.project_colors || {};
+const SLOTS_KEY = 'hub.palette';
+/** @type {Record<string, number>} */
+let slots = {};
+try { slots = JSON.parse(localStorage.getItem(SLOTS_KEY) || '{}') || {}; } catch { /* private mode: the spare colours */ }
+/** @param {string | null | undefined} p @returns {string} a CSS colour, e.g. `var(--yellow)` */
+export function projectColor(p) {
+  const key = p || 'personal';
+  const named = PROJECT_COLORS[key];
+  if (PALETTE.includes(named)) return `var(--${named})`;
+  if (slots[key]) return `var(--s${slots[key]})`;
+  return `var(--${SPARE[projectHue(key) % SPARE.length]})`;
+}
+/** Reads the palette slots once; true when they changed since the last visit (the page repaints). */
+export async function loadProjectColors() {
+  try {
+    const meta = await api('/api/meta');
+    const next = meta?.palette || {};
+    const changed = JSON.stringify(next) !== JSON.stringify(slots);
+    slots = next;
+    try { localStorage.setItem(SLOTS_KEY, JSON.stringify(slots)); } catch { /* blocked: fine for this visit */ }
+    return changed;
+  } catch { return false; }
+}
+export const projChip = (p, extra) => h('span', { class: 'proj-chip', style: `--ph:${projectHue(p)};--pc:${projectColor(p)}`, title: pname(p) || 'Personal' },
   h('span', { class: 'proj-av', 'aria-hidden': 'true' }, p && p !== 'personal' ? initials(p) : '★'),
   h('span', { class: 'proj-name' }, (p && p !== 'personal' ? pname(p) : 'Personal') + (extra ? ` ${extra}` : '')));
 // A title that starts with its project ("Weddings: the mail …", "Sleep Like CEO 1.1: try …") drops it, the

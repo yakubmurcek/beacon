@@ -1,13 +1,15 @@
 // Usage page helpers: DOM and SVG building, colours, number and time formats.
 import { h, num, s } from './shared.js';
-import { pname } from './names.js';
+import { PALETTE, pname } from './names.js';
 import { state } from './usage-state.js';
 
 export const svgText = (attrs, text) => s('text', attrs, text);
 
 // Color follows the entity: fixed slots, never assigned by rank.
 export const slotColor = (n) => (n ? `var(--s${n})` : 'var(--other)');
-export const projectColor = (p) => slotColor(state.colors[p]);
+// his own pick (settings project_colors) wins, as on every other page (names.js projectColor)
+const PICKED = window.BEACON?.project_colors || {};
+export const projectColor = (p) => (PALETTE.includes(PICKED[p]) ? `var(--${PICKED[p]})` : slotColor(state.colors[p]));
 
 // The recent top projects (from the hub) own a color in every view, so a color always
 // means the same project; everything else stays gray rather than borrowing one.
