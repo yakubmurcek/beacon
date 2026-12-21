@@ -1324,6 +1324,15 @@ function subHead(view, arg) {
     view === 'search' && h('div', { class: 'tk-search' }, icon('search'), taskSearch(arg))];
 }
 
+/** One of the views off the board, as the nodes that fill the column. */
+async function subView(view, arg) {
+  if (view === 'triage') return viewTriage(arg);
+  if (view === 'task') return viewTask(Number(arg.split('/')[0]));
+  if (view === 'search') return viewSearch(arg);
+  if (view === 'later') return section('', piles().later, { always: true, step: 30, limit: 30, noCount: true, empty: 'Nothing waiting after what is on the board.' });
+  return viewBacklog(view === 'backlog' ? arg : '');
+}
+
 let renderSeq = 0;
 async function render() {
   const { view, arg } = current();
@@ -1345,12 +1354,7 @@ async function render() {
   closePanel();
   if (!state.loaded && !['task', 'search'].includes(view)) return;
   const seq = ++renderSeq;
-  let nodes;
-  if (view === 'triage') nodes = viewTriage(arg);
-  else if (view === 'task') nodes = await viewTask(Number(arg.split('/')[0]));
-  else if (view === 'search') nodes = await viewSearch(arg);
-  else if (view === 'later') nodes = section('', piles().later, { always: true, step: 30, limit: 30, noCount: true, empty: 'Nothing waiting after what is on the board.' });
-  else nodes = viewBacklog(view === 'backlog' ? arg : '');
+  const nodes = await subView(view, arg);
   if (seq !== renderSeq) return;  // a newer render started while this one waited
   if (!(view === 'search' && $('tk-head').contains(searchBox))) $('tk-head').replaceChildren(...subHead(view, arg).filter(Boolean));
   $('view').replaceChildren(...[nodes].flat(3).filter(Boolean));
