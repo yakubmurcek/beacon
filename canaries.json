@@ -171,8 +171,8 @@
    "expect": "a missing value is shown as a word",
    "file": "web/outreach.js",
    "replace": [
-    "`${Math.round(100 * n.new / all)}%`",
-    "`${Math.round(100 * n.fresh / all)}%`"
+    "`${Math.round(100 * (n.new + n.ready) / all)}%`",
+    "`${Math.round(100 * (n.fresh + n.ready) / all)}%`"
    ]
   },
   {

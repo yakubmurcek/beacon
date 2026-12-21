@@ -226,7 +226,7 @@ function facetList(rows) {  // [name, [[value, count]...]] for filters that spli
 const facetOk = (r, skip) => Object.entries(st.facets).every(([k, v]) => k === skip || !v || [].concat(facetsOf(r)[k] || []).includes(v));
 function baseRows() {
   const q = norm(st.q).trim(), g = stageNow();
-  return data.leads.filter((r) => inProject(r) && stageOf(r) === g &&
+  return data.leads.filter((r) => inProject(r) && (!!q || stageOf(r) === g) &&  // a search looks in every stage
     (!q || norm([r.name, r.town, r.segment, r.know, r.next, r.person].join(' ')).includes(q)));
 }
 const STATUS_RANK = ['client', 'meeting', 'replied', 'sent', 'drafted', 'in progress', 'not contacted', 'rejected', 'dropped'];
@@ -291,7 +291,9 @@ function facetBar() {
       onclick: () => { st.facets = {}; st.sort = ''; st.openFacet = ''; st.shown = STEP; renderList(); refreshFacets(); } }, ic('x'), 'Clear') : null);
 }
 document.addEventListener('click', () => { if (st.openFacet) { st.openFacet = ''; refreshFacets(); } });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.openFacet) { st.openFacet = ''; refreshFacets(); } });
+document.addEventListener('keydown', (e) => {  // one Escape closes the dropdown only, the open lead stays
+  if (e.key === 'Escape' && st.openFacet) { e.stopPropagation(); st.openFacet = ''; refreshFacets(); }
+});
 function filterToggle() {
   const n = activeFilters();
   return h('button', { type: 'button', class: `ftog${st.filters || n ? ' on' : ''}`, 'aria-expanded': String(st.filters || !!n),
@@ -388,7 +390,7 @@ function neverTile() {  // how much of the list nobody has written to yet, the s
   const n = counts(), all = Object.values(n).reduce((a, b) => a + b, 0) || 1, g = stageNow();
   const segs = ['won', 'talk', 'sent', 'ready', 'new', 'out'].map((k) => ({ k, word: SWORD[k], col: SCOL[k], n: n[k] }));
   return h('div', { class: 'tile wide' },
-    h('div', { class: 'tline' }, h('span', { class: 'big bad' }, `${Math.round(100 * n.new / all)}%`),
+    h('div', { class: 'tline' }, h('span', { class: 'big bad' }, `${Math.round(100 * (n.new + n.ready) / all)}%`),
       h('span', { class: 'tsub' }, `of ${all} firms never contacted`)),
     h('div', { class: 'sbar2', role: 'img', 'aria-label': segs.map((x) => `${x.n} ${x.word}`).join(', ') },
       segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
@@ -800,7 +802,7 @@ function renderShelves() {
   const byK = ofKind();
   const q = norm(st.q).trim();
   if (q) {
-    const hits = byK.filter((r) => norm([r.title, pname(r.project), r.kind].join(' ')).includes(q));
+    const hits = byK.filter((r) => (!st.project || r.project === st.project) && norm([r.title, pname(r.project), r.kind].join(' ')).includes(q));
     box.replaceChildren(h('div', { class: 'hitn' }, h('b', null, String(hits.length)), hits.length === 1 ? ' match' : ' matches'),
       hits.length ? h('div', { class: 'row6' }, hits.map((r, i) => docCard(r, i))) : h('p', { class: 'none' }, 'Nothing matches.'));
     return;
