@@ -595,7 +595,7 @@ for (const view of VIEWS) {
           else problems.push(`${label}: ${SAYS[k]}: ${x}`);
         }
       }
-      if (view.name === 'desktop' && mode.theme === 'paper') {
+      if (view.name === 'desktop') {
         // a second load, as he sees the page all day: fonts cached, nothing held back by font-display: optional
         await page.reload({ waitUntil: 'networkidle', timeout: 20000 }).catch(() => page.waitForLoadState('load'));
         await page.evaluate(() => document.fonts.ready);

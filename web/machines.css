@@ -139,10 +139,10 @@
 .sheet-more { justify-self: start; font: 600 13px var(--sans); color: var(--accent-ink); text-decoration: none; }
 
 /* night theme: the network glows */
-:root[data-theme="cyber"] .node .dot { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--st) 70%, transparent)); }
-:root[data-theme="cyber"] .node.st-asleep .dot, :root[data-theme="cyber"] .node.st-offline .dot { filter: none; }
-:root[data-theme="cyber"] .flow.on, :root[data-theme="cyber"] .pkt { filter: drop-shadow(0 0 4px var(--good)); }
-:root[data-theme="cyber"] .tmap .core-a { stop-opacity: .12; }
+.node .dot { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--st) 70%, transparent)); }
+.node.st-asleep .dot, .node.st-offline .dot { filter: none; }
+.flow.on, .pkt { filter: drop-shadow(0 0 4px var(--good)); }
+.tmap .core-a { stop-opacity: .12; }
 
 @media (prefers-reduced-motion: reduce) {
   .node .ping, .node .halo, .node .spin, .flow.on, .map-refresh .beat { animation: none !important; }

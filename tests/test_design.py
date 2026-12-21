@@ -11,7 +11,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, 'web')
 COLOUR = re.compile(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(\s*\d')
-# tokens.css defines the colours; hub-shell.css carries a copy of the Paper ones for the budget and Lighthouse apps
+# tokens.css defines the colours; hub-shell.css carries a copy of the Night ones for the budget and Lighthouse apps
 COLOUR_HOMES = {'tokens.css', 'hub-shell.css'}
 
 

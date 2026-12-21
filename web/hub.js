@@ -54,26 +54,12 @@
   window.hubRefreshBadge = () => { void refresh(); };  // pages call it after he answers
 })();
 
-// Night theme (data-theme="cyber" in tokens.css): the head script on each page sets it before first paint;
-// this adds the switch at the end of the header's first row, remembers the choice and draws the background
-// network. The network moves on the wall clock, so a page switch picks it up where the last page left it.
+// The backdrop's node network (the one theme since 2026-12-21, no switch). It moves on the wall clock, so a page
+// switch picks it up where the last page left it.
 (function () {
-  const KEY = 'hub.theme';
   const root = document.documentElement;
-  const META = /** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name="theme-color"]'));
-  const plainColor = META ? (META.dataset.plain || META.content) : '';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   let canvas = null, ctx = null, raf = 0, last = 0, w = 0, h = 0, dpr = 1, nodes = [], colors = [];
-  const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-    + '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
-  const row = document.querySelector('.top .top-row');
-  const btn = document.createElement('button');
-  btn.type = 'button'; btn.className = 'theme-toggle'; btn.innerHTML = ICON;
-  btn.setAttribute('aria-label', 'Night theme');
-  // first row: before the line break that starts the page's own views, else at the end of the row
-  const brk = row && row.querySelector('.row-break');
-  if (brk) row.insertBefore(btn, brk); else if (row) row.appendChild(btn);
-
   function rgb(hex) {
     const v = hex.replace('#', ''), f = v.length === 3 ? v.split('').map((c) => c + c).join('') : v;
     return [0, 2, 4].map((i) => Number.parseInt(f.slice(i, i + 2), 16)).join(',');
@@ -143,35 +129,20 @@
       canvas = document.createElement('canvas'); canvas.id = 'cyber-bg'; canvas.setAttribute('aria-hidden', 'true');
       ctx = canvas.getContext('2d');
       document.body.prepend(canvas);
-      addEventListener('resize', () => { if (root.dataset.theme === 'cyber') { size(); draw(); } });
+      addEventListener('resize', () => { size(); draw(); });
     }
     size(); draw();
     requestAnimationFrame(() => canvas.classList.add('on'));
     cancelAnimationFrame(raf);
     if (!reduce.matches && !document.hidden) raf = requestAnimationFrame(loop);
   }
-  function stop() { cancelAnimationFrame(raf); raf = 0; if (canvas) canvas.classList.remove('on'); }
   document.addEventListener('visibilitychange', () => {
-    if (root.dataset.theme !== 'cyber' || !canvas) return;
+    if (!canvas) return;
     cancelAnimationFrame(raf);
     if (!document.hidden && !reduce.matches) raf = requestAnimationFrame(loop);
   });
 
-  function apply(on) {
-    if (on) { root.dataset.theme = 'cyber'; root.style.setProperty('--cy-t', -(Date.now() % 60000) / 1000 + 's'); }
-    else delete root.dataset.theme;
-    if (META) META.content = on ? getComputedStyle(root).getPropertyValue('--theme-color').trim() || plainColor : plainColor;
-    btn.setAttribute('aria-pressed', String(on));
-    btn.title = on ? 'Night theme: on' : 'Night theme: off';
-    if (on) start(); else stop();
-  }
-  btn.addEventListener('click', () => {
-    const on = root.dataset.theme !== 'cyber';
-    try { localStorage.setItem(KEY, on ? 'cyber' : 'plain'); } catch { /* storage blocked: this page only */ }
-    const go = () => apply(on);
-    if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(go); else go();
-  });
-  apply(root.dataset.theme === 'cyber');
+  start();
 })();
 
 // The tab icon is the Beacon tower: its windows glow. Browsers show only a still
@@ -230,10 +201,10 @@
   btn.setAttribute('aria-label', 'Search');
   btn.setAttribute('aria-keyshortcuts', mac ? 'Meta+K' : 'Control+K');
   btn.title = `Search (${mac ? '⌘' : 'Ctrl+'}K)`;
-  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>'
+    + `<span class="cmdk-label">Search or ask</span><kbd>${mac ? '⌘K' : 'Ctrl K'}</kbd>`;
   btn.addEventListener('click', open);
-  const theme = row.querySelector(':scope > .theme-toggle');
-  if (theme) row.insertBefore(btn, theme); else row.appendChild(btn);
+  row.appendChild(btn);
   const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.altKey) return;

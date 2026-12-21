@@ -203,9 +203,8 @@ tbody tr.click:hover { background: var(--hover); }
 .tooltip .tip-detail { padding-left: 18px; font-size: var(--fs-xs); }
 .menu { background: var(--overlay); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-3);
   animation: pop-in var(--t) var(--ease); transform-origin: top right; }
-.toast { border-radius: var(--r-pill); background: var(--text); color: var(--bg); box-shadow: var(--shadow-3);
+.toast { border-radius: var(--r-pill); background: var(--overlay); color: var(--text); border: 1px solid var(--line-strong); box-shadow: var(--shadow-3);
   animation: rise-in var(--t-slow) var(--ease); }
-:root[data-theme="cyber"] .toast { background: var(--overlay); color: var(--text); border: 1px solid var(--line-strong); }
 .toast button { color: inherit; border-color: color-mix(in srgb, currentColor 30%, transparent); background: transparent; }
 
 /* ---------- motion ---------- */
@@ -221,19 +220,19 @@ tbody tr.click:hover { background: var(--hover); }
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
 
-/* ---------- Night theme backdrop: drifting glows, a neon grid floor rolling toward you, the node network
+/* ---------- the backdrop: drifting glows, a neon grid floor rolling toward you, the node network
    (#cyber-bg, drawn by hub.js). Only transform/opacity animate; --cy-t (head script) is a negative delay so the
    motion carries on across page switches instead of restarting. Reduced motion stills all of it. ---------- */
-:root[data-theme="cyber"] body { background:
+body { background:
   radial-gradient(70vmax 50vmax at 15% -10%, var(--glow-a), transparent 60%),
   radial-gradient(60vmax 50vmax at 100% 30%, var(--glow-b), transparent 60%), var(--bg); background-attachment: fixed; }
-:root[data-theme="cyber"] body::before {
+body::before {
   content: ''; position: fixed; inset: -25%; z-index: -1; pointer-events: none; background:
     radial-gradient(40vmax 40vmax at 25% 20%, var(--drift-a), transparent 62%),
     radial-gradient(38vmax 38vmax at 78% 42%, var(--drift-b), transparent 62%),
     radial-gradient(44vmax 44vmax at 50% 95%, var(--drift-c), transparent 62%);
   animation: cy-drift 60s ease-in-out infinite; animation-delay: var(--cy-t, 0s); }
-:root[data-theme="cyber"] body::after {
+body::after {
   content: ''; position: fixed; z-index: -1; pointer-events: none; left: -50%; right: -50%; bottom: -40vh; height: 110vh;
   background:
     repeating-linear-gradient(to right, var(--grid-a) 0 1px, transparent 1px 64px),
@@ -250,18 +249,10 @@ tbody tr.click:hover { background: var(--hover); }
   from { transform: perspective(420px) rotateX(72deg) translate3d(0, 0, 0); }
   to { transform: perspective(420px) rotateX(72deg) translate3d(0, 64px, 0); } }
 #cyber-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .6s; }
-:root[data-theme="cyber"] #cyber-bg.on { opacity: 1; }
+#cyber-bg.on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-  :root[data-theme="cyber"] body::before, :root[data-theme="cyber"] body::after { animation: none; } }
-:root[data-theme="cyber"] body { isolation: isolate; }
-
-/* the theme switch (hub.js puts it in the header) */
-.theme-toggle { flex: none; display: inline-grid; place-items: center; width: var(--tb, 36px); height: var(--tb, 36px); padding: 0;
-  border-radius: var(--r-pill); color: var(--muted); }
-.theme-toggle svg { width: 18px; height: 18px; transition: transform var(--t-slow) var(--ease); }
-.theme-toggle:hover { color: var(--text); }
-.theme-toggle:hover svg { transform: rotate(-12deg) scale(1.08); }
-:root[data-theme="cyber"] .theme-toggle { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+  body::before, body::after { animation: none; } }
+body { isolation: isolate; }
 
 /* ---------- feedback: draw on a screenshot of the page, say what to change (feedback.js) ---------- */
 /* the bubble: round, bottom right, like a website's chat button; above the phone's tab bar and the Labs composer */
@@ -285,7 +276,7 @@ html.fb-open, html.fb-open body { overflow: hidden; }
 .fb-stage { position: absolute; inset: 0; }
 .fb-ink { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 .fb-hint { position: absolute; top: var(--sp-4); left: 50%; transform: translateX(-50%); margin: 0; pointer-events: none;
-  padding: var(--sp-2) var(--sp-4); border-radius: var(--r-pill); background: var(--text); color: var(--bg);
+  padding: var(--sp-2) var(--sp-4); border-radius: var(--r-pill); background: var(--overlay); color: var(--text); border: 1px solid var(--line-strong);
   font-size: var(--fs-md); font-weight: 600; white-space: nowrap; box-shadow: var(--shadow-3); }
 .fb-bar { position: absolute; left: var(--sp-3); right: var(--sp-3); bottom: calc(var(--sp-3) + env(safe-area-inset-bottom));
   display: flex; align-items: flex-end; gap: var(--sp-1); max-width: var(--page-narrow); margin: 0 auto;
@@ -305,7 +296,7 @@ html.fb-open, html.fb-open body { overflow: hidden; }
   font-size: var(--fs-md); }
 .fb-toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2000;
   display: flex; gap: var(--sp-3); align-items: center; max-width: calc(100vw - 2 * var(--sp-4)); padding: var(--sp-3) var(--sp-4);
-  border-radius: var(--r-pill); background: var(--text); color: var(--bg); box-shadow: var(--shadow-3); font-size: var(--fs-md);
+  border-radius: var(--r-pill); background: var(--overlay); color: var(--text); border: 1px solid var(--line-strong); box-shadow: var(--shadow-3); font-size: var(--fs-md);
   animation: rise-in var(--t-slow) var(--ease); }
 .fb-toast a { color: inherit; font-weight: 700; white-space: nowrap; }
 @media (max-width: 600px) {  /* a phone: the note gets the whole width, the buttons sit under it */
@@ -313,7 +304,6 @@ html.fb-open, html.fb-open body { overflow: hidden; }
   .fb-bar textarea { order: -1; flex-basis: 100%; }
   .fb-send { margin-left: auto; }
   .fb-error { bottom: calc(124px + env(safe-area-inset-bottom)); } }
-:root[data-theme="cyber"] .fb-toast, :root[data-theme="cyber"] .fb-hint { background: var(--overlay); color: var(--text); border: 1px solid var(--line-strong); }
 
 /* A decision that came in since he last looked (hub.js on every page, questions.js over the deck). */
 /* bottom left, clear of the header's nav and the feedback bubble on the right (2026-11-24: "covers the toolbar") */
