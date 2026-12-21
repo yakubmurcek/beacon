@@ -78,6 +78,12 @@
     "_about": "Team card faces: a project without its own picture (paths.project_icons/<key>.png, .svg, .jpg or .webp) shows this emoji, else its initial.",
     "snow-game": "❄️"
   },
+  "project_colors": {
+    "_about": "A project's one colour on every page (chips, bars, dots): a palette name from web/tokens.css (cyan, violet, pink, yellow, blue, green, orange, lime, teal, sky, rose). A project not listed gets one from its name.",
+    "beacon": "cyan",
+    "personal": "violet",
+    "snow-game": "yellow"
+  },
   "project_names": {
     "beacon": "Beacon",
     "ai-brain": "AI brain",

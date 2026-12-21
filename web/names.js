@@ -19,7 +19,17 @@ export const initials = (p) => { const w = pname(p).replace(/[^\p{L}\p{N} ]/gu, 
 // "weddings tomorrow started" read as plain text, and "Weddings:" in front of every title took the space). The
 // color comes from the name, so a project keeps it on every page and every day.
 export function projectHue(p) { let x = 7; for (const c of String(p || '')) x = (x * 31 + c.codePointAt(0)) >>> 0; return x % 360; }
-export const projChip = (p, extra) => h('span', { class: 'proj-chip', style: `--ph:${projectHue(p)}`, title: pname(p) || 'Personal' },
+// A project's one colour from the palette in tokens.css, the same on every chip, bar and dot (2026-12-21: "Clean the
+// Snow is yellow, but it's pink"): the deployment names it (settings `project_colors`), else its name picks one.
+export const PALETTE = ['cyan', 'violet', 'pink', 'yellow', 'blue', 'green', 'orange', 'lime', 'teal', 'sky', 'rose'];
+const PROJECT_COLORS = window.BEACON?.project_colors || {};
+/** @param {string} p @returns {string} a CSS colour, `var(--yellow)` */
+export function projectColor(p) {
+  const key = p || 'personal';
+  const named = PROJECT_COLORS[key];
+  return `var(--${PALETTE.includes(named) ? named : PALETTE[projectHue(key) % PALETTE.length]})`;
+}
+export const projChip = (p, extra) => h('span', { class: 'proj-chip', style: `--ph:${projectHue(p)};--pc:${projectColor(p)}`, title: pname(p) || 'Personal' },
   h('span', { class: 'proj-av', 'aria-hidden': 'true' }, p && p !== 'personal' ? initials(p) : '★'),
   h('span', { class: 'proj-name' }, (p && p !== 'personal' ? pname(p) : 'Personal') + (extra ? ` ${extra}` : '')));
 // A title that starts with its project ("Weddings: the mail …", "Sleep Like CEO 1.1: try …") drops it, the

@@ -6,7 +6,7 @@
 // deeper searches (tasks, Knowledge, ask Labs), so a miss is never a dead end.
 import { h, s } from './shared.js';
 import { GROUPS, PAGES } from './nav-pages.js';
-import { dropProject, pname, projectHue } from './names.js';
+import { dropProject, pname, projectColor } from './names.js';
 
 const RECENT = 'hub.recent';
 const RECENT_MAX = 6;
@@ -209,7 +209,7 @@ function row(/** @type {Item} */ it, i, q) {
   const g = it.kind === 'page' ? GROUPS.find((x) => x.key === it.group) : null;
   const svg = g ? g.icon : ICON[it.kind] || ICON.search;
   const meta = [];
-  if (it.project) meta.push(h('span', { class: 'cmdk-proj', style: `--ph:${projectHue(it.project)}` }, pname(it.project)));
+  if (it.project) meta.push(h('span', { class: 'cmdk-proj', style: `--pc:${projectColor(it.project)}` }, pname(it.project)));
   if (it.status) meta.push(h('span', { class: `cmdk-status st-${it.status}` }, STATUS[it.status] || it.status));
   return h('a', { class: `cmdk-item k-${it.kind}`, id: `cmdk-${i}`, role: 'option', 'aria-selected': String(i === active), 'data-i': i,
     href: it.href || '#', tabindex: '-1' },

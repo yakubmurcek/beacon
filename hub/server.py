@@ -1301,6 +1301,8 @@ GET_ROUTES = {
     '/api/gate/log': (None, Handler.get_gate_log),
     '/api/tasks': (None, Handler.get_task_list),
     '/api/tasks/projects': (None, lambda h, path, q: h.send_json(200, {'projects': h.tasks.projects()})),
+    '/api/tasks/flow': (None, lambda h, path, q: h.send_json(
+        200, {'days': h.tasks.flow(int(q.get('days') or 14))})),
     '/api/tasks/auth': (None, Handler.get_task_auth),
     '/api/questions': (None, Handler.get_question_list),
     # his rules about cards, today's 👎 lessons against the cap, what was held back

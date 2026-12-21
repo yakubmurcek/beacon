@@ -614,7 +614,8 @@ that name, it serves [web/tasks.html](../web/tasks.html) at `/`. The tailnet nam
   remembered per browser and per hub name (the switch in [web/hub.js](../web/hub.js)).
 
 API (JSON): `GET /api/tasks?status=open|all|todo,doing&project=&q=&due=today&stale=1`,
-`GET /api/tasks/<id>`, `GET /api/tasks/projects`, `POST /api/tasks` (create),
+`GET /api/tasks/<id>`, `GET /api/tasks/projects`,
+`GET /api/tasks/flow?days=14` (tasks filed and done per day, the page's "Done vs new" and "Your week"), `POST /api/tasks` (create),
 `POST /api/tasks/<id>` (update fields; `"touch": false` leaves `updated_at` alone, for an undo),
 `POST /api/tasks/<id>/comments`,
 `POST /api/tasks/<id>/sessions` (link a session id). Reads are open on the tailnet like the rest
