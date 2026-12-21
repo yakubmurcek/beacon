@@ -474,18 +474,21 @@ class Questions:
 
     # ------------------------------------------------------------ card quality
 
-    def lint(self, question, context, options, default, steps, see):
-        """Why a new card would leave him guessing (plain words, for the asker), or [] when it reads on its own."""
+    def lint(self, question, context, options, default, steps, see, strict=False):
+        """Why a new card would leave him guessing (plain words, for the asker), or [] when it reads on its own.
+        The card's shape is checked only on a strict ask (`tasks ask`): endings, note asks and box cards write
+        their own long contexts, and logging those would flood the bad-card log and the lint rate."""
         why = []
         if not (context or '').strip() or TASK_HEAD.match((context or '').strip()):
-            why.append('no context: say what it is about and what each answer does (-c, 2-4 bullets)')
+            why.append('no context: say what it is about and what each answer does (-c: one line why it matters, then at most 3 short bullets)')
         if not options and not default and not steps:
             why.append('nothing to tap: give 2-4 options or a default he can accept in one tap')
         with self.store.connect() as con:
             twins = con.execute("SELECT COUNT(*) FROM questions WHERE status = 'open' AND question = ?", (question,)).fetchone()[0]
         if twins:
             why.append(f'the same words as {twins} open card(s): name the thing it is about in the question itself')
-        why += shape_lint(context)
+        if strict:
+            why += shape_lint(context)
         long = long_hub_link(' '.join([question or '', context or '', json.dumps(steps or []), json.dumps(see or [])]))
         if long:
             why.append(f'a long hub link ({long}): use the short one, http://{long.split(".")[0]}/<page>')
@@ -559,7 +562,7 @@ class Questions:
             if ask['task_id'] is not None and not ask['project_asked']:
                 ask['project'] = self.tasks.get(ask['task_id'])['project']
         lint = [] if ask['answer'] else self.lint(ask['question'], ask['context'], ask['options'], ask['default'],
-                                                  ask['steps'], ask['see'])
+                                                  ask['steps'], ask['see'], strict=bool(fields.get('strict')))
         if fields.get('strict') and not ask['answer']:
             self.refuse_if_unfit(ask, lint, author)
         if ask['task_id'] is None and self.tasks is not None and not ask['answer']:

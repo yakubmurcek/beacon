@@ -1320,12 +1320,11 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         code, q = self.call('/api/questions', {**ask, 'context': fits}, self.AGENT)
         self.assertEqual((code, q['lint']), (201, []))
 
-    def test_an_old_long_card_is_kept_and_only_logged(self):
+    def test_a_non_strict_long_card_logs_no_shape_lint(self):
+        """Endings, note asks and box cards write long contexts on purpose: kept, and not in the bad-card log."""
         code, q = self.call('/api/questions', {'question': 'Which plan?', 'options': ['Monthly', 'Yearly'],
                                                'context': 'A long recap. ' * 80}, self.AGENT)
-        self.assertEqual(code, 201)
-        self.assertTrue(any(w.startswith('a long first line') for w in q['lint']), q['lint'])
-        self.assertTrue(any(w.startswith('too much context') for w in q['lint']), q['lint'])
+        self.assertEqual((code, q['lint']), (201, []))
 
     def test_a_refused_ask_outside_any_task_files_no_task(self):
         before = len(self.call('/api/tasks')[1]['tasks'])
