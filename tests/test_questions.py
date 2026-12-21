@@ -1305,6 +1305,28 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn('the same words as 1 open card', out['error'])
 
+    def test_a_strict_ask_must_fit_the_cards_shape(self):
+        """The card shows one line of why under the title and folds the rest (2026-12-21: "we should constrain it")."""
+        ask = {'question': 'Put the page live?', 'options': ['Yes', 'No'], 'strict': True}
+        code, out = self.call('/api/questions', {**ask, 'context': '- 🎙️ ' + 'a very long reason ' * 12}, self.AGENT)
+        self.assertEqual(code, 400)
+        self.assertIn('a long first line', out['error'])
+        many = '\n'.join(f'- 🧩 point {i}' for i in range(6))
+        code, out = self.call('/api/questions', {**ask, 'context': many}, self.AGENT)
+        self.assertEqual(code, 400)
+        self.assertIn('too much context (6 lines)', out['error'])
+        # The agent's own notes below a --- line are not his to read: they do not count.
+        fits = '- 🎙️ Built and checked; it waits for you because it adds a table\n- ↩️ One revert takes it out\n---\n' + many
+        code, q = self.call('/api/questions', {**ask, 'context': fits}, self.AGENT)
+        self.assertEqual((code, q['lint']), (201, []))
+
+    def test_an_old_long_card_is_kept_and_only_logged(self):
+        code, q = self.call('/api/questions', {'question': 'Which plan?', 'options': ['Monthly', 'Yearly'],
+                                               'context': 'A long recap. ' * 80}, self.AGENT)
+        self.assertEqual(code, 201)
+        self.assertTrue(any(w.startswith('a long first line') for w in q['lint']), q['lint'])
+        self.assertTrue(any(w.startswith('too much context') for w in q['lint']), q['lint'])
+
     def test_a_refused_ask_outside_any_task_files_no_task(self):
         before = len(self.call('/api/tasks')[1]['tasks'])
         code, _ = self.call('/api/questions', {'question': 'Ship it?', 'options': ['Yes', 'No'], 'strict': True,

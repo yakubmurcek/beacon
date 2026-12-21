@@ -1,5 +1,5 @@
 // Project names and initials, the same on every hub page (usage, team). Loaded before the page's script.
-import { h } from './shared.js';
+import { api, h } from './shared.js';
 
 // Folder names read badly ("ai-agents-usage-dashboard"): the page shows a project's own name.
 // Filters, URLs and CSV keep the folder name.
@@ -35,3 +35,24 @@ export function dropProject(title, slug) {
   return [rest, rest.includes(left) ? '' : left];
 }
 export const shortTitle = (t) => dropProject(t.title, t.project)[0];
+
+// A project's colour (a token from tokens.css), the same on every page and every day: the hub's palette slot, which the
+// top projects of the last 30 days hold for as long as they stay on top (/api/meta, the colours Usage draws them in),
+// else one of the project colours no slot uses, picked by its name. Pages call loadProjColors() once; until it answers,
+// the last palette this browser saw paints.
+const SPARE = ['--orange', '--teal', '--sky'];
+const PALETTE_KEY = 'hub.palette';
+/** @type {Record<string, number>} */
+let slots = {};
+try { slots = JSON.parse(localStorage.getItem(PALETTE_KEY) || '{}') || {}; } catch { /* private mode: the spare colours */ }
+export const projColor = (p) => (slots[p || 'personal'] ? `var(--s${slots[p || 'personal']})` : `var(${SPARE[projectHue(p || 'personal') % SPARE.length]})`);
+export async function loadProjColors() {
+  try {
+    const meta = await api('/api/meta');
+    const next = meta.palette || {};
+    const changed = JSON.stringify(next) !== JSON.stringify(slots);
+    slots = next;
+    try { localStorage.setItem(PALETTE_KEY, JSON.stringify(slots)); } catch { /* blocked: fine for this visit */ }
+    return changed;
+  } catch { return false; }
+}

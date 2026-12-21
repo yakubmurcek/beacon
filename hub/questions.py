@@ -94,6 +94,15 @@ COLUMNS = (('blocking_reason', 'TEXT'), ('asked_blocking', 'INTEGER NOT NULL DEF
 # ask by these words, logged with his own 👎 flags in one place (`bad()`, Labs "bad_questions"); `tasks ask` is
 # refused on them so the asking agent fixes the card before he ever sees it.
 TASK_HEAD = re.compile(r'^Task #\d+: [^\n]*$')
+# The card's one shape (2026-12-21, his words: "the agent can put so much different stuff there, different formats … I
+# don't know what to expect"): the question as the title, the context's first line as the one line why it matters,
+# the picture, the answers, and the pick's reason (its option's detail) as "Why:". The card folds the rest of the
+# context under Details, so a new card keeps it short; below a `---` line is the agent's own and is not counted.
+WHY_LINE_MAX = 160
+CONTEXT_LINES_MAX = 4  # the why line and at most three short bullets
+CONTEXT_SHOWN_MAX = 600
+FOR_AGENT = re.compile(r'\n-{3,}\n|\n?\*\*How to remove\*\*')
+LIST_MARK = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s+')
 # What he needs to see or try to decide (2026-11-22: "I can't decide without seeing it", and opening
 # Claude to look is what Beacon exists to avoid): links shown as a big "Open it" button, pictures shown on the card.
 STEPS_MAX, STEP_MAX = 12, 160  # a card he does by hand: a short checklist, each step one tap or one field
@@ -115,6 +124,26 @@ DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the 
 ANSWER_AUTHOR = 'decisions'  # his page answer, copied onto the task as a note: not the owner's id, which would answer again
 APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note. An agent logs cli and chat.
 APPROVAL_SECONDS = 24 * 3600
+
+
+def shape_lint(context):
+    """Why a context does not fit the card's shape (plain words for the asker), or []."""
+    shown = FOR_AGENT.split('\n' + (context or '').strip(), maxsplit=1)[0]
+    lines = [x.strip() for x in shown.splitlines() if x.strip()]
+    if lines and TASK_HEAD.match(lines[0]):  # a task note's own head: the why comes after it
+        lines = lines[1:]
+    if not lines:
+        return []
+    out = []
+    first = LIST_MARK.sub('', lines[0])
+    if len(first) > WHY_LINE_MAX:
+        out.append(f'a long first line ({len(first)} characters): the first line of -c is the one line under the '
+                   f'title that says why it matters, keep it under {WHY_LINE_MAX}')
+    if len(lines) > CONTEXT_LINES_MAX or len('\n'.join(lines)) > CONTEXT_SHOWN_MAX:
+        out.append(f'too much context ({len(lines)} lines): the card shows one line of why and folds the rest away; '
+                   f'keep -c to that line and at most {CONTEXT_LINES_MAX - 1} short bullets (under {CONTEXT_SHOWN_MAX} '
+                   'characters), notes for the agent under a --- line')
+    return out
 
 
 def answered_via(requested, default, hands):
@@ -456,6 +485,7 @@ class Questions:
             twins = con.execute("SELECT COUNT(*) FROM questions WHERE status = 'open' AND question = ?", (question,)).fetchone()[0]
         if twins:
             why.append(f'the same words as {twins} open card(s): name the thing it is about in the question itself')
+        why += shape_lint(context)
         long = long_hub_link(' '.join([question or '', context or '', json.dumps(steps or []), json.dumps(see or [])]))
         if long:
             why.append(f'a long hub link ({long}): use the short one, http://{long.split(".")[0]}/<page>')
