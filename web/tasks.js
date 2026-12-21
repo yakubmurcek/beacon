@@ -2,7 +2,7 @@
 // Views by hash: #/now (home), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
 import { $, ago, api, closeMenu, date, DAY, dayLong, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
-import { pname, projChip, projectColor, shortTitle } from './names.js';
+import { loadProjectColors, pname, projChip, projectColor, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
@@ -1500,3 +1500,5 @@ const last = snap.get('tasks');
 if (last) { try { take(last); renderProjects(); } catch { /* an old shape: wait for fresh data */ } }
 route();
 listLoad = load();
+// the projects' colours: the slots seen last paint at once; when Usage moved one, paint again
+void loadProjectColors().then((changed) => { if (changed && !editing()) render(); });

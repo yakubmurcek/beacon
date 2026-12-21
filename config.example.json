@@ -79,9 +79,7 @@
     "snow-game": "❄️"
   },
   "project_colors": {
-    "_about": "A project's one colour on every page (chips, bars, dots): a palette name from web/tokens.css (cyan, violet, pink, yellow, blue, green, orange, lime, teal, sky, rose). A project not listed gets one from its name.",
-    "beacon": "cyan",
-    "personal": "violet",
+    "_about": "A project's one colour on every page (a token name: cyan violet pink yellow blue green orange lime teal sky rose); unnamed projects use their Usage palette slot, else a colour from the name.",
     "snow-game": "yellow"
   },
   "project_names": {

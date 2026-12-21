@@ -103,14 +103,7 @@
    "label": "Second row of page links in a section",
    "kind": "nav",
    "selector": "nav.sys",
-   "when": "only on pages whose section has more than one page (not tasks, knowledge)"
-  },
-  {
-   "id": "shell.theme-toggle",
-   "page": "shell",
-   "label": "Night theme switch",
-   "kind": "control",
-   "selector": ".theme-toggle"
+   "when": "only on pages whose section has more than one page (not tasks, decisions)"
   },
   {
    "id": "shell.search-button",
