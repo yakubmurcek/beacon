@@ -1,7 +1,7 @@
 // Decisions (http://beacon/decisions): everything the agents need him to decide, on one page, and every decision he made
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
 import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
-import { pname, projChip, projColor, loadProjColors } from './names.js';
+import { pname, projChip, projectColor, loadProjectColors } from './names.js';
 import { cardShape, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico } from './qdeck.js';
 import './viewer.js';
@@ -299,8 +299,8 @@ function projTile() {
     e.stopPropagation();
     openMenu(/** @type {HTMLElement} */ (e.currentTarget), rest.map(([p, n]) => [`${pname(p) || 'Personal'} · ${n}`, () => pick(p)]));
   };
-  const seg = (p, n, label) => h('span', { class: cls(p), style: `--pc:${projColor(p)};flex:${n}`, title: `${label}: ${n}`, onclick: () => pick(p) });
-  const chip = (p, n, label) => h('button', { class: `lgb ${cls(p)}`, style: `--pc:${projColor(p)}`, 'aria-pressed': String(deck.proj === p),
+  const seg = (p, n, label) => h('span', { class: cls(p), style: `--pc:${projectColor(p)};flex:${n}`, title: `${label}: ${n}`, onclick: () => pick(p) });
+  const chip = (p, n, label) => h('button', { class: `lgb ${cls(p)}`, style: `--pc:${projectColor(p)}`, 'aria-pressed': String(deck.proj === p),
     onclick: () => pick(p) }, h('i', { 'aria-hidden': 'true' }), label, h('b', {}, String(n)));
   const shown = deck.proj ? counts.get(deck.proj) || 0 : all.length;
   const paused = all.filter((q) => q.blocking && (!deck.proj || projKey(q) === deck.proj)).length;
@@ -556,7 +556,7 @@ function nextList(p, i) {
   const rows = p.length > 1 ? [...p.slice(i + 1), ...p.slice(0, i)] : [];
   const sortBtn = (key, label) => h('button', { class: deck.sort === key ? 'on' : '', 'aria-pressed': String(deck.sort === key),
     onclick: () => { deck.sort = key; void render(); } }, label);
-  const filterChip = deck.proj && h('button', { class: 'fchip', style: `--pc:${projColor(deck.proj)}`, title: 'Show every project',
+  const filterChip = deck.proj && h('button', { class: 'fchip', style: `--pc:${projectColor(deck.proj)}`, title: 'Show every project',
     onclick: () => { deck.proj = null; deck.cur = null; void render(); } }, h('i', { 'aria-hidden': 'true' }),
   deck.proj === 'personal' ? 'Personal' : pname(deck.proj), h('span', { 'aria-hidden': 'true' }, '✕'));
   return [
@@ -564,7 +564,7 @@ function nextList(p, i) {
       h('div', { class: 'seg', role: 'group', 'aria-label': 'Order' }, sortBtn('new', 'Newest'), sortBtn('old', 'Waiting longest'))),
     h('div', { class: 'queue' }, rows.length ? rows.slice(0, nextShown()).map((r, k) => {
       const pic = (r.see || []).find((x) => x.picture);
-      return h('button', { class: 'qi', style: `--pc:${projColor(projKey(r))};--i:${Math.min(k, 12)}`,
+      return h('button', { class: 'qi', style: `--pc:${projectColor(projKey(r))};--i:${Math.min(k, 12)}`,
         onclick: () => { deck.cur = r.id; void render(); } },
       h('span', { class: 'bar3', 'aria-hidden': 'true' }),
       h('span', { class: 'qib' }, h('span', { class: 'qt2' }, cardShape(r).title),
@@ -951,7 +951,7 @@ const lastEnds = snap.get('endings');
 if (Array.isArray(lastEnds)) state.endings = lastEnds;
 if (Array.isArray(last)) { state.open = last; state.loaded = true; state.sig = fullSig(); const n = awake().length; $('open-count').textContent = n ? String(n) : ''; void render(); }
 void load();
-void loadProjColors().then((changed) => { if (changed && current().view === 'open') void render(); });
+void loadProjectColors().then((changed) => { if (changed && current().view === 'open') void render(); });
 // the log loads its own rows; one card's own page fetches its card (blank on a phone with no snapshot yet, 2026-11-23)
 if (current().view !== 'open' && !(current().view === 'q' && Array.isArray(last))) void render();
 // Fresh questions arrive on their own; not while he types an answer.

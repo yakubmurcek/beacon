@@ -291,7 +291,7 @@ details.more-info .qcontext { margin-top: 8px; max-height: 18em; overflow: auto;
 .opt-key { display: none; }
 
 /* ------------------------------------------------------------------ Your call (the 2026-12-21 redesign)
-   The deck: one big card glowing in its project's colour (--pc, names.js projColor), a short pile behind it; the side
+   The deck: one big card glowing in its project's colour (--pc, names.js projectColor), a short pile behind it; the side
    column says how many wait and from where, what comes next, and how the week went. On a computer the page fits the
    screen (the card and the Next list scroll inside); on a phone it reads top to bottom. */
 .decisions-page:has(.dl) { --page-w: var(--shell-w); }

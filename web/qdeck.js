@@ -4,7 +4,7 @@
 // agent's pick marked; one "Why:" line for that pick; his own answer, Details, Later, Not needed. The rest of what the
 // agent wrote waits behind Details (cardShape in qcards.js), so an old card with a long body still shows all of it.
 import { ago, h, markdown, s } from './shared.js';
-import { initials, pname, projColor } from './names.js';
+import { initials, pname, projectColor } from './names.js';
 import { cardShape, dropEnd, dropShown, flagButton, moreButton, optionLabel, quoteCopy, seeBlock, shortLinks, slideshow, stepsBlock } from './qcards.js';
 
 // Line icons, 24 px grid, drawn in currentColor.
@@ -22,7 +22,7 @@ export const ico = (name, cls = 'ti') => s('svg', { class: cls, viewBox: '0 0 24
 /** The project as the redesign draws it: its colour, its initials in a dot, its name. */
 export function projPill(p, extra = '') {
   const slug = p || 'personal';
-  return h('span', { class: 'ppill', style: `--pc:${projColor(slug)}`, title: pname(slug) || 'Personal' },
+  return h('span', { class: 'ppill', style: `--pc:${projectColor(slug)}`, title: pname(slug) || 'Personal' },
     h('span', { class: 'av', 'aria-hidden': 'true' }, slug !== 'personal' ? initials(slug) : '★'),
     h('span', { class: 'pn' }, (slug !== 'personal' ? pname(slug) : 'Personal') + (extra ? ` ${extra}` : '')));
 }
@@ -101,7 +101,7 @@ function topLine(q, shape, todo, o) {
 export function deckCard(q, o) {
   const shape = cardShape(q);
   const todo = q.steps?.length > 0;
-  const el = h('article', { class: `dcard deck-card${todo ? ' todo' : ''}${o.open ? ' more' : ''}`, id: `q${q.id}`, style: `--pc:${projColor(q.project)}` });
+  const el = h('article', { class: `dcard deck-card${todo ? ' todo' : ''}${o.open ? ' more' : ''}`, id: `q${q.id}`, style: `--pc:${projectColor(q.project)}` });
   const opts = answers(q, todo, o.onAnswer);
   const hasMore = !!(shape.details || shape.task || shape.forAgent);
   const why = shape.why && h('div', { class: 'why', title: shape.why.length > 120 ? shape.why : null },
