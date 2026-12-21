@@ -32,13 +32,25 @@ const SLOTS_KEY = 'hub.palette';
 /** @type {Record<string, number>} */
 let slots = {};
 try { slots = JSON.parse(localStorage.getItem(SLOTS_KEY) || '{}') || {}; } catch { /* private mode: the spare colours */ }
-/** @param {string | null | undefined} p @returns {string} a CSS colour, e.g. `var(--yellow)` */
-export function projectColor(p) {
+// the palette slots' colours (tokens.css --s1..--s8), so a slot whose colour he gave another project steps aside
+const SLOT_COLOR = ['', 'cyan', 'violet', 'green', 'yellow', 'pink', 'lime', 'blue', 'rose'];
+const PICKED = new Set(Object.values(PROJECT_COLORS).filter((c) => PALETTE.includes(c)));
+/**
+ * @param {string | null | undefined} p
+ * @param {Record<string, number>} [slotOf] the palette slots to use (Usage passes its own); else the ones read here
+ * @returns {string} a CSS colour, e.g. `var(--yellow)`
+ */
+export function projectColor(p, slotOf = slots) {
   const key = p || 'personal';
   const named = PROJECT_COLORS[key];
   if (PALETTE.includes(named)) return `var(--${named})`;
-  if (slots[key]) return `var(--s${slots[key]})`;
-  return `var(--${SPARE[projectHue(key) % SPARE.length]})`;
+  const slot = slotOf[key];
+  if (slot && !PICKED.has(SLOT_COLOR[slot])) return `var(--s${slot})`;
+  // a spare colour nobody picked and no slot holds, chosen by the name so it stays put
+  const used = new Set([...PICKED, ...Object.values(slotOf).map((n) => SLOT_COLOR[n])]);
+  const free = SPARE.filter((c) => !used.has(c));
+  const pool = free.length ? free : SPARE;
+  return `var(--${pool[projectHue(key) % pool.length]})`;
 }
 /** Reads the palette slots once; true when they changed since the last visit (the page repaints). */
 export async function loadProjectColors() {
