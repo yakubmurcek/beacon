@@ -131,7 +131,7 @@ export class Network {
     for (const n of nodes.filter((x) => x.kind === 'side')) {
       const left = n.x < main.x;
       const x1 = left ? n.x + n.w : main.x + main.w, x2 = left ? main.x : n.x;
-      edges.push({ a: n.m.machine, b: home.machine, d: left ? `M${x1} ${cy} L${x2} ${cy}` : `M${x1} ${cy} L${x2} ${cy}`, lx: (x1 + x2) / 2, ly: cy - 14, anchor: 'middle', dots: 2 });
+      edges.push({ a: n.m.machine, b: home.machine, d: `M${x1} ${cy} L${x2} ${cy}`, lx: (x1 + x2) / 2, ly: cy - 14, anchor: 'middle', dots: 2 });
     }
     const lows = nodes.filter((x) => x.kind === 'low');
     if (lows.length) {

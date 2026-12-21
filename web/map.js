@@ -99,7 +99,7 @@ function layout(d) {
 /** A group's dots: a first guess around its centre by machine, then a few hundred nudges apart and along hand-offs. */
 function placeGroup(g, list, handoffs, deg) {
   const jobs = list.slice().sort((a, b) => a.name.localeCompare(b.name));
-  const machines = [...new Set(jobs.map((j) => j.machine || ''))].sort();
+  const machines = [...new Set(jobs.map((j) => j.machine || ''))].sort((a, b) => a.localeCompare(b));
   const turn = hash(g.id) * Math.PI * 2;
   const ns = jobs.map((j) => {
     const mi = machines.indexOf(j.machine || '');
@@ -528,5 +528,5 @@ addEventListener('resize', () => {
 });
 addEventListener('hashchange', () => { if (sky) { readHash(); show(); } });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && sky) back(); });
-load();
-setInterval(() => { if (!document.hidden) load(); }, 60000);
+void load();
+setInterval(() => { if (!document.hidden) void load(); }, 60000);
