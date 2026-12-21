@@ -49,7 +49,7 @@ export function projectColor(p, slotOf = slots) {
   // a spare colour nobody picked and no slot holds, chosen by the name so it stays put
   const used = new Set([...PICKED, ...Object.values(slotOf).map((n) => SLOT_COLOR[n])]);
   const free = SPARE.filter((c) => !used.has(c));
-  const pool = free.length ? free : SPARE;
+  const pool = free.length ? free : PALETTE.filter((c) => !PICKED.has(c));  // never a colour he gave another project
   return `var(--${pool[projectHue(key) % pool.length]})`;
 }
 /** Reads the palette slots once; true when they changed since the last visit (the page repaints). */
@@ -63,7 +63,9 @@ export async function loadProjectColors() {
     return changed;
   } catch { return false; }
 }
-export const projChip = (p, extra) => h('span', { class: 'proj-chip', style: `--ph:${projectHue(p)};--pc:${projectColor(p)}`, title: pname(p) || 'Personal' },
+// every page that imports this file refreshes the slots once; a page that draws chips repaints on `hub:colors`
+void loadProjectColors().then((changed) => { if (changed) dispatchEvent(new Event('hub:colors')); });
+export const projChip = (p, extra) => h('span', { class: 'proj-chip', style: `--pc:${projectColor(p)}`, title: pname(p) || 'Personal' },
   h('span', { class: 'proj-av', 'aria-hidden': 'true' }, p && p !== 'personal' ? initials(p) : '★'),
   h('span', { class: 'proj-name' }, (p && p !== 'personal' ? pname(p) : 'Personal') + (extra ? ` ${extra}` : '')));
 // A title that starts with its project ("Weddings: the mail …", "Sleep Like CEO 1.1: try …") drops it, the
