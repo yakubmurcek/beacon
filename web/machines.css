@@ -270,6 +270,7 @@ body.net-view #view { padding-bottom: 0; }
   .net { min-height: 0; }
   .net-legend > span { display: none; }
   .up-row { grid-template-columns: 76px minmax(0, 1fr) 64px; gap: var(--sp-2); }
+  .net-refresh { height: var(--sp-10); }  /* a finger needs 40 px */
   .net-stage { min-height: 0; overflow: visible; overflow-x: clip; }
   .net-plane.phone { position: relative; transition: none; }
   .net-plane.phone .net-node { left: 0 !important; }
