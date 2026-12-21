@@ -31,6 +31,7 @@
      as the one accent, colour only where it means something (2026-12-20: "we use too much color everywhere"). */
   --bg: #0B0916; --panel: #15112A; --panel-2: #1E1838; --line: #2C2550; --line-strong: #3A3263;
   --text: #EFEBFF; --muted: #B0A9D8; --faint: #9A92C6; --dim: #5B5389; --quiet: #7A72A6;
+  --body: #DCD7F5;             /* long reading text on a card: a step softer than --text */
   --deep: #120F24; --raise: #221C40;   /* a well under a card, a raised chip */
   --bad: #FB7185; --good: #34D399; --warn: #FBBF24;
   --accent: #22D3EE; --accent-ink: #67E8F9; --accent-soft: rgba(34, 211, 238, .12);
