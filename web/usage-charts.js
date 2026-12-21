@@ -46,11 +46,13 @@ function foldSeries(buckets) {
     return { series: agents.map((a) => ({ label: a, color: agentColor(a), values: buckets.map((x) => x[key][a] || 0) })), ...fmts };
   }
   const key = cost ? 'cost_by_project' : 'active_by_project';
-  const colored = Object.keys(state.colors).sort((a, b) => state.colors[a] - state.colors[b])
+  // Usage's slots, then the projects he gave a colour himself (config project_colors), so a chart never greys one out
+  const picked = Object.keys(window.BEACON?.project_colors || {}).filter((p) => !p.startsWith('_') && !state.colors[p]);
+  const colored = [...Object.keys(state.colors).sort((a, b) => state.colors[a] - state.colors[b]), ...picked]
     .filter((p) => buckets.some((x) => x[key][p]));
   /** @type {{label: string, color: string, values: number[], detail?: (i: number) => string}[]} */
   const series = colored.map((p) => ({ label: pname(p), color: projectColor(p), values: buckets.map((x) => x[key][p] || 0) }));
-  const rest = buckets.map((x) => Object.entries(x[key]).filter(([p]) => !state.colors[p] && x[key][p] > 0).sort((a, b) => b[1] - a[1]));
+  const rest = buckets.map((x) => Object.entries(x[key]).filter(([p]) => !colored.includes(p) && x[key][p] > 0).sort((a, b) => b[1] - a[1]));
   const other = rest.map((r) => sum(r.map(([, v]) => v)));
   // The tooltip names what is inside the gray, which in a long view is often most of it.
   const detail = (i) => (rest[i].length ? rest[i].slice(0, 3).map(([p]) => p).join(', ') + (rest[i].length > 3 ? ` +${rest[i].length - 3}` : '') : '');
