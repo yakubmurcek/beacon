@@ -550,10 +550,10 @@ a.tk-results { color: inherit; text-decoration: none; }
 .tk-pfoot .grow { flex: 1; }
 
 /* a desktop: the body is exactly the window, so the page holds still; only the list and the panel scroll */
-@media (min-width: 901px) {
+@media (min-width: 901px) and (min-height: 860px) {  /* a short laptop window scrolls as one page instead */
   body.tk-on-board { height: 100dvh; display: flex; flex-direction: column; }
   body.tk-on-board > * { flex: none; }
-  body.tk-on-board > main.tk-main { flex: 1 1 0; min-height: 0; padding-bottom: var(--sp-5); }
+  body.tk-on-board > main.tk-main { flex: 1 1 0; min-height: 0; padding-bottom: calc(var(--sp-12) + var(--sp-6)); }  /* clears the feedback button (16 + 52 px) */
   body.tk-on-board .tk { flex: 1; }
 }
 
