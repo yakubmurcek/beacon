@@ -1,8 +1,8 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
-// Views by hash: #/now (home), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
+// Views by hash: #/now (home), #/later (Up next), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
 import { $, ago, api, closeMenu, date, DAY, dayLong, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
-import { loadProjectColors, pname, projChip, projectColor, shortTitle } from './names.js';
+import { pname, projChip, projectColor, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
@@ -380,6 +380,7 @@ const ICONS = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   bot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
 };
 /** @param {keyof typeof ICONS} name */
 const icon = (name) => h('svg', { svg: true, class: 'tk-ic', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2',
@@ -451,6 +452,7 @@ function boardJumps(pile) {
   const stale = state.tasks.filter((t) => isStale(t) && !isIdea(t) && !withAgent(t) && !agentAsks(t)).length;
   const link = (href, ic, label, n) => h('a', { class: 'tk-jump', href }, icon(ic), h('span', {}, label), n != null && h('b', {}, String(n)));
   return h('nav', { class: 'tk-jumps', 'aria-label': 'More views' },
+    pile.later.length > 0 && link('#/later', 'list', 'Up next', pile.later.length),
     link('#/backlog', 'folder', 'All by project', open),
     pile.late.length > 0 && link('#/triage/late', 'clock', 'Day passed', pile.late.length),
     stale > 0 && link('#/triage', 'broom', 'Clean up', stale),
@@ -580,9 +582,25 @@ function flowTile() {
       h('span', { class: 'bl' }, WEEKDAY(d.day).charAt(0))))));
 }
 
+// The owner's outcome numbers for this week (GET /api/outcomes, the same cards as Team > Results); calls stay on Team.
+const WEEK_KEYS = [['users', 'new users'], ['paying', 'paying'], ['money', 'Kč in'], ['shipped', 'shipped'], ['emails', 'emails']];
+const kc = (v) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(v));
+function resultsTile() {
+  const week = state.outcomes?.periods?.week;
+  const cards = new Map((week?.cards || []).map((c) => [c.key, c]));
+  const shown = WEEK_KEYS.filter(([k]) => cards.has(k));
+  if (!shown.length) return null;
+  return h('a', { class: 'tk-tile wide tk-results', href: '/team', 'aria-label': 'This week in results, open Team' },
+    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Results ', h('em', {}, 'this week')), h('span', { class: 'tk-pk' }, 'Team →')),
+    h('div', { class: 'tk-res' }, shown.map(([k, label]) => {
+      const v = cards.get(k).value;
+      return h('span', { class: `tk-re${v ? ' hot' : ''}` }, h('b', {}, v == null ? '—' : k === 'money' ? kc(v) : String(v)), h('span', {}, label));
+    })));
+}
+
 function drawSide() {
   const pile = piles();
-  $('tk-side').replaceChildren(...[goalTile(pragueToday()), waitingTile(pile), agentsTile(pile),
+  $('tk-side').replaceChildren(...[goalTile(pragueToday()), waitingTile(pile), resultsTile(), agentsTile(pile),
     state.flow.length > 0 && weekTile(), state.flow.length > 0 && flowTile()].filter(Boolean));
 }
 
@@ -958,6 +976,7 @@ let triageKeys = {};
 const liveIn = (project) => state.live.filter((s) => s.project === project && s.state !== 'done');
 
 async function viewSearch(q) {
+  if (!q.trim()) return h('p', { class: 'muted empty' }, 'Type to search every task, open and closed.');
   const res = await api(`/api/tasks?status=all&q=${encodeURIComponent(q)}&limit=200`).catch((e) => { showError(e); return { tasks: [] }; });
   const open = res.tasks.filter((t) => t.status === 'todo' || t.status === 'doing');
   const closed = res.tasks.filter((t) => !open.includes(t));
@@ -1282,7 +1301,7 @@ function current() {
 // place in one narrow scrolling column: by project, clean up, search and the task editor (#/task/<id>/edit).
 const onBoard = ({ view, arg } = current()) => view === 'now' || (view === 'task' && /^\d+$/.test(arg));
 const editing = () => current().view === 'task' && !onBoard();
-const SUB_TITLES = { backlog: 'All by project', triage: 'Clean up', search: 'Search', task: 'Edit the task' };
+const SUB_TITLES = { later: 'Up next', backlog: 'All by project', triage: 'Clean up', search: 'Search', task: 'Edit the task' };
 
 /** The search box lives in the head and survives every render, so typing never loses focus. */
 let searchBox = null;
@@ -1311,6 +1330,7 @@ async function render() {
   const boardView = onBoard();
   document.body.classList.toggle('tk-on-board', boardView);
   document.body.classList.toggle('tk-sub', !boardView);
+  document.body.classList.toggle('tk-add-here', captureOnProject());
   document.body.classList.toggle('on-task', view === 'task' && !boardView || view === 'triage');
   document.title = 'Beacon · Tasks';
   if (view !== 'triage') triageKeys = {};
@@ -1329,10 +1349,12 @@ async function render() {
   if (view === 'triage') nodes = viewTriage(arg);
   else if (view === 'task') nodes = await viewTask(Number(arg.split('/')[0]));
   else if (view === 'search') nodes = await viewSearch(arg);
+  else if (view === 'later') nodes = section('', piles().later, { always: true, step: 30, limit: 30, noCount: true, empty: 'Nothing waiting after what is on the board.' });
   else nodes = viewBacklog(view === 'backlog' ? arg : '');
   if (seq !== renderSeq) return;  // a newer render started while this one waited
   if (!(view === 'search' && $('tk-head').contains(searchBox))) $('tk-head').replaceChildren(...subHead(view, arg).filter(Boolean));
   $('view').replaceChildren(...[nodes].flat(3).filter(Boolean));
+  if (view === 'search' && !arg && document.activeElement !== searchBox) /** @type {HTMLInputElement} */ (searchBox).focus();
 }
 
 const OLD_LINKS = { projects: '#/backlog', project: '#/backlog/', stale: '#/triage', now: null };
@@ -1463,6 +1485,10 @@ async function capture(e) {
 
 // ------------------------------------------------------------------ boot
 
+/** Add a task shows on the board and on one project's list (it pre-fills that project), nowhere else. */
+const captureOnProject = () => current().view === 'backlog' && Boolean(current().arg);
+const captureShown = () => getComputedStyle($('capture')).display !== 'none';
+
 $('capture').addEventListener('submit', capture);
 $('capture-text').addEventListener('input', (e) => { autoGrow(e.target); renderParsed(); });
 $('capture-text').addEventListener('keydown', (e) => {
@@ -1479,7 +1505,8 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'n' && current().view !== 'triage') { e.preventDefault(); $('capture-text').focus(); return; }
+  if (e.key === 'n' && captureShown()) { e.preventDefault(); $('capture-text').focus(); return; }
+  if (e.key === '/') { e.preventDefault(); if (current().view === 'search') /** @type {HTMLInputElement} */ (searchBox)?.focus(); else location.hash = '#/search/'; return; }
   if (triageKeys[e.key]) { e.preventDefault(); triageKeys[e.key](); }
 });
 // A tap anywhere off the panel closes it (2026-12-21: "make it closeable by clicking elsewhere"), not a tap on a
@@ -1500,5 +1527,5 @@ const last = snap.get('tasks');
 if (last) { try { take(last); renderProjects(); } catch { /* an old shape: wait for fresh data */ } }
 route();
 listLoad = load();
-// the projects' colours: the slots seen last paint at once; when Usage moved one, paint again
-void loadProjectColors().then((changed) => { if (changed && !editing()) render(); }).catch(() => { /* the slots seen last stay */ });
+// the projects' colours: the slots seen last paint at once; names.js fires hub:colors when Usage moved one
+addEventListener('hub:colors', () => { if (!editing()) void render(); });

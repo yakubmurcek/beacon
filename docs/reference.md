@@ -546,7 +546,7 @@ Lighthouse `hub-header.tsx`; `--check` reports a page that drifted. Pages keep t
 
 ⌘K / Ctrl+K anywhere, `/` on a page without its own search box, or the magnifier in the header (on the phone, on the
 logo's line) opens one search box over the whole hub, the way Linear, GitHub and Raycast do it. Empty, it lists what
-he opened last (localStorage `hub.recent`), every page and a few actions (night theme, feedback). Typing
+he opened last (localStorage `hub.recent`), every page and a few actions (feedback). Typing
 ranks pages and actions at once in the browser (prefix, word start, then letters in order: "bdl" finds Build log;
 each page also answers to a few extra words, `ALIASES` in `web/cmdk.js`), then `/api/find?q=` (`hub/find.py`) adds
 the best six tasks, decisions and, for his own devices only (the Knowledge rule), ai-brain notes: a title match beats
@@ -608,10 +608,9 @@ that name, it serves [web/tasks.html](../web/tasks.html) at `/`. The tailnet nam
   a time come out of the title and show as chips while typing. Enter adds.
 - A task page (markdown body, notes, linked sessions with their live state) and search (`/`).
 - The question card is shared with `/decisions` ([web/qcards.js](../web/qcards.js)).
-- **Night theme** (the ⚡ button at the end of every page's first header row): pastel neon on violet black
-  over an animated backdrop (drifting glows, a rolling grid floor, a node network with data packets; still under
-  reduced motion), same layout. It is a second set of the same tokens in [web/tokens.css](../web/tokens.css);
-  remembered per browser and per hub name (the switch in [web/hub.js](../web/hub.js)).
+- **One look, Night**: neon accents on violet black over an animated backdrop (drifting glows, a rolling grid floor,
+  a node network with data packets; still under reduced motion). Its tokens are the only set in
+  [web/tokens.css](../web/tokens.css); there is no theme switch.
 
 API (JSON): `GET /api/tasks?status=open|all|todo,doing&project=&q=&due=today&stale=1`,
 `GET /api/tasks/<id>`, `GET /api/tasks/projects`,
