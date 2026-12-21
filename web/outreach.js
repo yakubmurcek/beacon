@@ -512,7 +512,7 @@ function kindOf(sec) {
   const t = sec.title || '', rows = sec.rows || [];
   if (sec.mail) return 'mail';
   if (/open roles/i.test(t) || rows.some((x) => x.fit || x.field || x.ai)) return 'roles';
-  if (/^sources|comes from/i.test(t) || (rows.length && rows.every((x) => x.url && !x.label))) return 'links';
+  if (/(?:^sources)|(?:comes from)/i.test(t) || (rows.length && rows.every((x) => x.url && !x.label))) return 'links';
   if (/loses? them/i.test(t)) return 'loss';
   if (/walk-in check/i.test(t) || (rows.length && rows.every((x) => /^G\d$/.test(x.label || '')))) return 'gates';
   if (/not to offer|don.t offer/i.test(t)) return 'cross';
