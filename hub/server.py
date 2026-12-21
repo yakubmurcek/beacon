@@ -30,6 +30,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
+import featuremap
 import voicedesk
 from aijobs import AIJobs
 from backups import Backups
@@ -40,7 +41,7 @@ from desk import Desk
 from endings import Endings
 from featuremap import FeatureMap
 from feedback import Feedback
-from find import find
+from find import brain, find
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
@@ -1215,6 +1216,15 @@ def _view(service, method):
     return lambda h, path, q: h.send_json(200, getattr(getattr(h, service), method)())
 
 
+def get_brain(h, path, q):
+    """Everything ⌘K draws and searches (hub/find.py brain): notes and calls only for him, as on /knowledge.
+    Built at most every 30 s per audience; a source that is down leaves its kind out."""
+    him = bool(h.knowledge and h.task_writer())
+    return h.send_json(200, CACHE.get(('brain', him), lambda: brain(
+        h.tasks, h.questions, knowledge=h.knowledge if him else None, outreach=getattr(h, 'outreach', None),
+        machines=getattr(h, 'machines', None), features=featuremap.load), fresh=30, stale=300))
+
+
 def post_desk(h, path):
     """The desk (hub/desk.py): his switch flips from the page, and answers from the box, which writes with the
     agents' token. Both are logged under their own channel; a desk answer is never his approval at the gate."""
@@ -1292,6 +1302,7 @@ GET_ROUTES = {
     '/api/session': (None, Handler.get_session),
     '/api/find': (None, lambda h, path, q: h.send_json(200, find(  # ⌘K: tasks, decisions and, for him, notes
         q.get('q') or '', h.tasks, h.questions, h.knowledge if h.knowledge and h.task_writer() else None))),
+    '/api/brain': (None, get_brain),  # ⌘K's constellation: everything it searches, one light list
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
     '/api/labs/views': (None, Handler.get_labs_views),

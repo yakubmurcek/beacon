@@ -144,11 +144,12 @@ def pages_js():
     groups = [{'key': k, 'label': lab, 'icon': ICONS[k]} for k, lab, _ in NAV]
     pages = [{'id': pid, 'label': t, 'href': h, 'group': k} for k, _, ps in NAV for pid, t, h in ps]
     group_of = {pid: k for k, _, ps in NAV for pid, _, _ in ps}
-    pages += [{'id': pid, 'label': t, 'href': h, 'group': group_of[HIDDEN[pid]]} for pid, (t, h) in HIDDEN_LABELS.items()]
+    pages += [{'id': pid, 'label': t, 'href': h, 'group': group_of[HIDDEN[pid]], 'hidden': True}
+              for pid, (t, h) in HIDDEN_LABELS.items()]
     return ('// Written by scripts/nav.py from its NAV: do not edit here (`python3 scripts/nav.py` rewrites it).\n'
             '/** @type {{key: string, label: string, icon: string}[]} */\n'
             f'export const GROUPS = {_dump(groups)};\n'
-            '/** @type {{id: string, label: string, href: string, group: string}[]} */\n'
+            '/** @type {{id: string, label: string, href: string, group: string, hidden?: boolean}[]} */\n'
             f'export const PAGES = {_dump(pages)};\n')
 
 
