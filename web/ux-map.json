@@ -636,25 +636,25 @@
   {
    "id": "decisions.filter-chips",
    "page": "decisions",
-   "label": "All / Agent waiting filter",
+   "label": "Paused filter",
    "kind": "filters",
-   "selector": ".deck-bar",
-   "when": "#/"
+   "selector": ".qpaused",
+   "when": "#/ when an agent paused its work for a card"
   },
   {
    "id": "decisions.projects",
    "page": "decisions",
-   "label": "Project filter",
+   "label": "Project bar and chips",
    "kind": "filters",
-   "selector": ".proj-row",
-   "when": "#/"
+   "selector": ".qtile .lgx",
+   "when": "#/ when cards come from two projects or more"
   },
   {
    "id": "decisions.deck",
    "page": "decisions",
-   "label": "Decisions card deck",
+   "label": "Decision card with its pile",
    "kind": "card",
-   "selector": ".deck",
+   "selector": ".deck3",
    "when": "#/"
   },
   {
@@ -662,14 +662,14 @@
    "page": "decisions",
    "label": "Answer options",
    "kind": "control",
-   "selector": ".qcard .opts"
+   "selector": ".dcard .dopts"
   },
   {
    "id": "decisions.own-answer",
    "page": "decisions",
    "label": "Own answer box",
    "kind": "form",
-   "selector": ".qcard .answer-own"
+   "selector": ".dcard .own"
   },
   {
    "id": "decisions.steps",
@@ -689,10 +689,26 @@
   {
    "id": "decisions.deck-actions",
    "page": "decisions",
-   "label": "Previous / Not needed / Later / Next",
+   "label": "Details / Later / Not needed",
    "kind": "control",
-   "selector": ".deck-actions",
+   "selector": ".dcard .dbtns",
    "when": "#/"
+  },
+  {
+   "id": "decisions.next",
+   "page": "decisions",
+   "label": "Next list (Newest / Waiting longest)",
+   "kind": "list",
+   "selector": ".qside2 .queue",
+   "when": "#/"
+  },
+  {
+   "id": "decisions.week",
+   "page": "decisions",
+   "label": "This week and my-pick share",
+   "kind": "card",
+   "selector": ".foot2",
+   "when": "#/ once this week's answers loaded"
   },
   {
    "id": "decisions.links",
