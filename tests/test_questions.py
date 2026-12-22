@@ -1123,7 +1123,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=ev))['reason'])
 
     def test_a_step_that_is_only_his_merge(self):
-        for step in ('Merge the change', 'Owner merges the PR', 'Jakub: merge', 'Press the green Merge button'):
+        for step in ('Merge the change', 'Owner merges the PR', 'Owner: merge', 'Press the green Merge button'):
             self.assertTrue(self.cli.merge_step(step), step)
         for step in ('Decide the price, then merge', 'Test it and merge', 'Look at the new page', 'Approve the merge'):
             self.assertFalse(self.cli.merge_step(step), step)
