@@ -109,8 +109,8 @@ class Listing(unittest.TestCase):
 
 class Output(unittest.TestCase):
     def test_out_names_a_file_beside_the_live_registry_and_nothing_outside(self):
-        with tempfile.TemporaryDirectory() as d:
-            d = os.path.realpath(d)
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.realpath(tmp)
             cfg = {'path': os.path.join(d, 'registry.json')}
             self.assertEqual(registry.out_path(cfg, None), os.path.join(d, 'registry.json'))
             self.assertEqual(registry.out_path(cfg, 'test-set.json'), os.path.join(d, 'test-set.json'))
