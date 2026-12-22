@@ -5,7 +5,7 @@
 // the owner's login or the token: without it the page says the runs are locked and draws no agent line.
 import { ago, api, clock, dateTime, h, isoDay } from './shared.js';
 import { icon, STATE, STEP, UI } from './map-icons.js';
-import { failedStep, lower, stepResult } from './job-steps.js';
+import { failedStep, lower, rules, stepResult } from './job-steps.js';
 
 /** @type {Map<string, any>} */
 const cache = new Map();          // job name -> what /api/job-runs said, or {off: why there is nothing}
@@ -61,6 +61,7 @@ export function heroPart(j, waiting) {
     broken || j.state === 'down' || j.state === 'missing' ? h('p', { class: 'au-plain' }, plainWhy(j)) : null,
     broken ? h('p', {}, hurts(j, waiting)) : null,
     repairPart(j),
+    limitsPart(j),
     broken && raw ? h('details', { class: 'au-raw' }, h('summary', {}, 'What the machine wrote'), h('pre', { translate: 'no' }, raw.trim())) : null);
 }
 
@@ -98,12 +99,21 @@ function repairPart(j) {
   const history = r.history || [];
   return h('div', { class: `au-fix ${cls}` },
     h('div', { class: 'au-fh' }, h('span', { class: 'au-fi' }, icon(pic, 16)), h('b', {}, r.words)),
+    rulesRow(rules(r)),
     r.shadow ? h('p', {}, 'It only looks for now and changes nothing.') : null,
     told.length || history.length ? h('details', { class: 'au-raw' }, h('summary', {}, 'What the agent found'),
       told.map(([k, v]) => h('p', {}, h('b', {}, `${k}: `), v)),
       history.length ? h('ol', {}, history.map((/** @type {any} */ x) => h('li', {}, h('time', {}, stamp(x.at)), x.what))) : null) : null,
     links.length || r.again ? h('div', { class: 'au-fl' }, r.again ? againButton(j) : null, links) : null);
 }
+
+const RULE = { queue: UI.steps, again: STEP.sync, limit: UI.clock, aside: STEP.bell };
+/** @param {[string, string][]} list */
+const rulesRow = (list) => (list.length ? h('ul', { class: 'au-rules' }, list.map(([k, t]) => h('li', {}, icon(RULE[k], 13), t))) : null);
+
+/** The hard limits the job reads from its own files (hub/limits.py): a chip that opens them. @param {any} j */
+const limitsPart = (j) => (j.limits?.length ? h('details', { class: 'au-raw' }, h('summary', { class: 'au-lim' }, icon(UI.clock, 13), 'Hard limits'),
+  j.limits.map((/** @type {string} */ t) => h('p', {}, t))) : null);
 
 /** @param {any} j */
 function againButton(j) {

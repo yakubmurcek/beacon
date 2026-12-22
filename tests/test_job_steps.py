@@ -77,5 +77,25 @@ class OnlyWhatBrokeIsRed(unittest.TestCase):
         self.assertEqual(self.broke('last exit code 1', ['tar over ssh', '⇄ notify: Telegram']), 'Copies files')
 
 
+RULES_JS = """globalThis.localStorage = { getItem: () => null, setItem() {} };
+globalThis.document = { documentElement: {} };
+const { rules } = await import(process.argv[1]);
+const cases = JSON.parse((await import('node:fs')).readFileSync(0, 'utf8'));
+console.log(JSON.stringify(cases.map((r) => rules(r).map((x) => x[1]))));"""
+
+
+class RuleChips(unittest.TestCase):
+    """A chip only for a rule the hub's data shows: none is ever drawn from a guess."""
+
+    def test_each_rule_needs_its_data(self):
+        cases = [None, {'phase': 'fixed', 'queued': False},
+                 {'phase': 'looking', 'queued': True, 'limit': {'min': 20, 'usd': 2}},
+                 {'phase': 'retrying', 'attempt': {'n': 2, 'of': 3}}, {'phase': 'needs_you', 'attempt': {'n': 3}}]
+        got = subprocess.run(['node', '--input-type=module', '-e', RULES_JS, os.path.join(ROOT, 'web', 'job-steps.js')],
+                             input=json.dumps(cases), capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(got.stdout), [[], [], ['In the queue', 'Stops after 20 min or $2'],
+                                                  ['Attempt 2 of 3'], ['Set aside for you']])
+
+
 if __name__ == '__main__':
     unittest.main()

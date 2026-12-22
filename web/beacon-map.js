@@ -82,7 +82,7 @@ function drawSky() {
   const areas = data.areas;
   const ph = phone();
   const cols = ph ? 1 : 3;
-  const rowH = ph ? 170 : 290;
+  const rowH = ph ? 170 : 320;
   el.style.height = `${Math.ceil(areas.length / cols) * rowH + (ph ? 10 : 30)}px`;
   areas.forEach((a, ai) => {
     const fs = data.features.filter((f) => f.area === a.id);
@@ -98,8 +98,9 @@ function drawSky() {
         y = cy - rowH / 2 + (i % 2 ? 118 : 62);
       } else {
         const ang = i / fs.length * Math.PI * 2 + ai * 0.9;
-        x = cx + Math.cos(ang) * Math.min(W / cols * 0.34, 125);
-        y = cy + Math.sin(ang) * 92;
+        const crowd = fs.length > 7;  // a big group: a wider ring, every other star lower, so no two names touch
+        x = cx + Math.cos(ang) * Math.min(W / cols * (crowd ? 0.37 : 0.34), crowd ? 150 : 125);
+        y = cy + Math.sin(ang) * (crowd ? 104 : 92) + (crowd && i % 2 ? 30 : 0);
       }
       if (prev) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
       prev = [x, y];

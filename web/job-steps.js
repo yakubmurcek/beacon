@@ -84,3 +84,17 @@ export function stepResult(j, seq, i, broke) {
   if (!j.last_run) return ['wait', 'Its machine says it is fine. No run seen yet.'];
   return ['ok', x.phase === 'start' ? `Last started ${when(j)}.` : `The last run ended well, ${when(j)}.`];
 }
+
+/** The rules this job is held to right now, each only when the hub's own data says so.
+ * @param {any} r its entry in /api/repairs, or null @returns {[string, string][]} [picture, words] */
+export function rules(r) {
+  if (!r) return [];
+  /** @type {[string, string][]} */
+  const out = [];
+  if (r.queued) out.push(['queue', 'In the queue']);
+  if (r.attempt?.n && r.attempt.of) out.push(['again', `Attempt ${r.attempt.n} of ${r.attempt.of}`]);
+  const ends = [r.limit?.min ? `${r.limit.min} min` : '', r.limit?.usd ? `$${r.limit.usd}` : ''].filter(Boolean);
+  if (ends.length) out.push(['limit', `Stops after ${ends.join(' or ')}`]);
+  if (r.phase === 'needs_you') out.push(['aside', 'Set aside for you']);
+  return out;
+}
