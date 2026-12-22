@@ -2746,6 +2746,9 @@ def merge_dependabot(pr, rules, env, tried):
 # A main whose checks failed with nothing merged (a clock, an outside service, an expired key: the nightly run
 # catches those) pauses every merge into it and alarms once per head: that cause is fixed first (the standard).
 RED = ('failure', 'timed_out', 'startup_failure')
+# GitHub's own Dependabot updater job lands on main's newest commit too. It opens PRs and tests nothing on main, so its
+# failure says nothing about main's code (flashletter stood still for days on one, 2026-12-19).
+NOT_A_CHECK = ('github-actions', 'Dependabot')  # (app slug, run name)
 
 
 def main_red(rules, env):
@@ -2762,7 +2765,8 @@ def main_red(rules, env):
         key = ((run.get('app') or {}).get('id'), (run.get('check_suite') or {}).get('id'), run.get('name'))
         if run.get('status') == 'completed' and run.get('id', 0) >= latest.get(key, {}).get('id', 0):
             latest[key] = run
-    red = {run.get('name') for run in latest.values() if run.get('conclusion') in RED}
+    red = {run.get('name') for run in latest.values() if run.get('conclusion') in RED
+           and ((run.get('app') or {}).get('slug'), run.get('name')) != NOT_A_CHECK}
     status = gh_json(['api', f'{ref}/status?per_page=100'], env) or {}
     red |= {s.get('context') for s in status.get('statuses') or [] if s.get('state') in ('failure', 'error')}
     return ', '.join(sorted(str(n) for n in red))

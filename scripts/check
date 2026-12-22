@@ -58,7 +58,9 @@ fi
 step "the checks themselves were not loosened"
 # What an agent stuck on a red check is tempted to do instead of fixing the code. Each needs a commit
 # line `Quality-exception: <why>` in this change, so the reason is on record for the owner.
-if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
+# Not at the end of a turn (STOP_CHECK, set by the Stop hook): its reason goes in a commit that may not exist yet; the
+# pre-push hook and CI always run it.
+if [ -z "${STOP_CHECK:-}" ] && git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   # Compare with where this branch left the base, not the base's tip: origin/main moves under every worktree when
   # another session fetches, and a test file added there would read as deleted here.
   BASE="$(git merge-base "$BASE" HEAD)"
@@ -84,6 +86,15 @@ if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   if [ ${#problems[@]} -gt 0 ] && ! grep -q '^Quality-exception: .\+' <<<"$messages"; then
     printf 'This change %s.\nFix the code instead, or add a commit line "Quality-exception: <why>".\n' "$(IFS=,; echo "${problems[*]}")"
     exit 1
+  fi
+  # The squash commit keeps the PR's description and drops the commit messages, so a reason that is only in a commit
+  # turns main red after the merge (#140, 2026-12-19) and pauses every later one. Read live: a re-run sees an edit.
+  if [ ${#problems[@]} -gt 0 ] && [ -n "${CHECK_PR:-}" ]; then
+    body="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$CHECK_PR" --jq '.body // ""')"
+    if ! grep -q '^Quality-exception: .\+' <<<"$body"; then
+      echo 'Copy the "Quality-exception: <why>" line into the PR description too (the squash merge keeps only that), then re-run.'
+      exit 1
+    fi
   fi
 fi
 

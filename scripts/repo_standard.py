@@ -48,7 +48,7 @@ LOCKFILES = (r'(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|u
 # The spec's default deny list: CI, the gate, agent instructions, check configs, dependencies, data shape, auth,
 # billing, secrets, AI prompts. A repo adds its own with --deny.
 DEFAULT_DENY = [
-    r'^\.github/', r'^\.agent/', r'^\.claude/', r'(^|/)CLAUDE\.md$', r'(^|/)AGENTS\.md$',
+    r'^\.github/', r'^\.agent/', r'^\.claude/', r'(^|/)CLAUDE\.md$', r'(^|/)AGENTS\.md$', r'(^|/)REVIEW\.md$',
     r'^\.husky/', r'^\.githooks/', r'^\.lintstagedrc', r'(^|/)\.?eslint', r'(^|/)biome\.jsonc?$', r'oxlintrc',
     r'(^|/)\.prettier', r'(^|/)\.?ruff(\.strict)?\.toml$', r'(^|/)tsconfig[^/]*\.json$',
     r'(^|/)(vitest|jest|playwright)\.config', r'(^|/)(pytest\.ini|conftest\.py|setup\.cfg|tox\.ini|pyproject\.toml)$',
