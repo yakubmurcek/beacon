@@ -584,7 +584,7 @@ const nextShown = () => (narrow.matches && !deck.allNext ? NEXT_PHONE : NEXT_MAX
 // How this week went: his answers per day (a 7-day spark) and how often he took the agent's pick.
 function weekFoot() {
   const w = state.week;
-  const links = [h('a', { class: 'flink first', href: '#/log' }, ico('history'), 'History'), h('a', { class: 'flink', href: '#/learned' }, ico('learned'), 'Learned')];
+  const links = h('span', { class: 'flinks' }, h('a', { class: 'flink', href: '#/log' }, ico('history'), 'History'), h('a', { class: 'flink', href: '#/learned' }, ico('learned'), 'Learned'));
   if (!w) return h('div', { class: 'foot2' }, links);
   const max = Math.max(1, ...w.days);
   return h('div', { class: 'foot2' },

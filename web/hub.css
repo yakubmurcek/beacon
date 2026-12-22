@@ -55,6 +55,7 @@
   font-variant-numeric: tabular-nums; text-align: center; background: var(--line); color: var(--muted); }
 .apps .badge:empty { display: none; }
 .apps::after { content: ""; width: 1px; height: 22px; margin: 0 var(--sp-1) 0 var(--sp-2); background: var(--line); }
+.top-row:not(:has(.sys, .tabs)) .apps::after { display: none; }  /* nothing follows the main tabs: nothing to divide */
 
 /* the main tab's pages, one segmented row; the page's views (Day / 7 days, Overview / Jobs) on the line below */
 .top .top-row:has(.sys) { flex-wrap: wrap; row-gap: var(--sp-2); }

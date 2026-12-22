@@ -517,10 +517,10 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .qi .th img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .qmore { align-self: flex-start; margin: var(--sp-1) var(--sp-3); padding: 0; border: 0; background: none; color: var(--accent-ink); font: 600 var(--fs-sm) var(--sans); cursor: pointer; }
 .qnone { margin: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--quiet); }
-.foot2 { flex: none; display: flex; gap: var(--sp-4); align-items: center; padding: 2px var(--sp-1); font-size: var(--fs-sm); color: var(--faint); }
+.foot2 { flex: none; display: flex; flex-wrap: wrap; white-space: nowrap; gap: var(--sp-1) var(--sp-4); align-items: center; padding: 2px var(--sp-1); font-size: var(--fs-sm); color: var(--faint); }
 .foot2 b { color: var(--text); }
 .flink { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 32px; color: var(--muted); text-decoration: none; }
-.flink.first { margin-left: auto; }
+.flinks { display: inline-flex; gap: var(--sp-4); margin-left: auto; }  /* the two links wrap together */
 .flink:hover { color: var(--text); }
 .flink svg { width: 14px; height: 14px; }
 @media (max-width: 1450px) { .foot2 { padding-right: 72px; } }  /* clear of the feedback button in the corner */
@@ -534,7 +534,6 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .dviews #search { flex: 1 1 160px; min-width: 0; width: auto; max-width: 320px; margin-left: auto; box-sizing: border-box; height: 36px; }
 @media (max-width: 720px) {
   .dviews #search { flex-basis: 100%; max-width: none; }
-  .foot2 { flex-wrap: wrap; white-space: nowrap; }
 }
 .fst { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; }
