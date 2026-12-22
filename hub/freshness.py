@@ -253,9 +253,9 @@ def deaf_hooks(con, now):
     Sessions a background job ran (`job_runs`) don't count: those run without hooks on purpose."""
     jobs = con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_runs'").fetchone()
     # by session, or (a run too short to be seen live) by the title it shares with a linked run on that machine
-    skip = (' AND NOT EXISTS (SELECT 1 FROM job_runs j WHERE j.session = endings.session_id)'
-            ' AND NOT EXISTS (SELECT 1 FROM job_runs j JOIN endings k ON k.session_id = j.session'
-            ' WHERE k.machine = endings.machine AND k.title = endings.title)') if jobs else ''
+    skip = (' AND session_id NOT IN (SELECT session FROM job_runs WHERE session IS NOT NULL)'
+            " AND machine || '|' || coalesce(title, '') NOT IN (SELECT k.machine || '|' || k.title FROM job_runs j"
+            ' JOIN endings k ON k.session_id = j.session WHERE k.machine IS NOT NULL AND k.title IS NOT NULL)') if jobs else ''
     try:
         rows = con.execute('SELECT machine, source, COUNT(*) n FROM endings WHERE created_at > ?' + skip
                            + ' GROUP BY machine, source', (now - HOOK_WINDOW,)).fetchall()
