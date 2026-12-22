@@ -249,7 +249,7 @@ and in each bundle's task; the hub only holds the switches, the queue and the an
   answered card on the waiting session, so answer-dispatcher carries it in like a tap on the page. Stored with
   `answered_via` `desk`, which is never his approval at the gate: the box writes with the agents' token.
 
-## Beacon map: http://beacon/map (a Labs experiment, task 2497)
+## Beacon map: http://beacon/beacon-map (a Labs experiment, task 2497)
 
 Labs holds every experiment, not only the ask-in-words chat: a row of tiles on top of `/labs` opens each one.
 The Beacon map is everything Beacon does, drawn live, so a feature built in one session is never forgotten: each star

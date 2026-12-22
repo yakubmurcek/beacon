@@ -101,7 +101,8 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
               '/usage-map': 'usage-map.html',  # how he uses Beacon itself (hub/ux.py, task 2496)
-              '/map': 'map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
+              '/map': 'map.html',  # Workflows: every automation by group, its hand-offs and state (hub/featuremap.py)
+              '/beacon-map': 'beacon-map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
@@ -1315,6 +1316,7 @@ GET_ROUTES = {
     '/api/names': ('names', _view('names', 'view')),
     '/api/ux': ('ux', Handler.get_ux),  # how he uses Beacon (hub/ux.py)
     '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
+    '/api/automations': ('featuremap', _view('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
