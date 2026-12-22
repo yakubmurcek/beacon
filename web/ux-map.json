@@ -421,18 +421,12 @@
    "when": "open after tapping a screenshot"
   },
   {
-   "id": "tasks.views-tabs",
-   "page": "tasks",
-   "label": "Today / Projects / Clean up tabs",
-   "kind": "nav",
-   "selector": "#tabs"
-  },
-  {
    "id": "tasks.search",
    "page": "tasks",
    "label": "Task search",
    "kind": "control",
-   "selector": "#search"
+   "selector": "#task-search",
+   "when": "#/search/<words>"
   },
   {
    "id": "tasks.add",
@@ -446,55 +440,55 @@
    "page": "tasks",
    "label": "Today's goal",
    "kind": "card",
-   "selector": ".hero.goal",
-   "when": "#/now; a form when no goal is set"
+   "selector": ".tk-goal",
+   "when": "#/now; a line to type in when no goal is set"
   },
   {
-   "id": "tasks.week-results",
+   "id": "tasks.your-week",
    "page": "tasks",
-   "label": "This week results",
+   "label": "Your week",
    "kind": "card",
-   "selector": ".week-results",
-   "when": "#/now"
+   "selector": ".tk-week",
+   "when": "#/now, on a hub that counts the days"
   },
   {
-   "id": "tasks.today-numbers",
+   "id": "tasks.waiting",
    "page": "tasks",
-   "label": "Today in numbers",
-   "kind": "card",
-   "selector": "nav.day-stats:not(.week)",
+   "label": "Waiting on you, by project",
+   "kind": "filters",
+   "selector": ".tk-legend",
    "when": "#/now"
   },
   {
    "id": "tasks.your-move",
    "page": "tasks",
-   "label": "Your move card",
+   "label": "Up next card",
    "kind": "card",
-   "selector": ".hero.now:not(.goal)",
+   "selector": ".tk-hero",
    "when": "#/now, when something is on him"
   },
   {
    "id": "tasks.agents-on-it",
    "page": "tasks",
-   "label": "Agents are on it",
-   "kind": "list",
-   "selector": ".agents-by",
-   "when": "#/now"
+   "label": "Agents on it",
+   "kind": "card",
+   "selector": ".tk-dots",
+   "when": "#/now, when agents hold tasks"
   },
   {
    "id": "tasks.jump-links",
    "page": "tasks",
    "label": "Shortcut links",
    "kind": "nav",
-   "selector": "nav.jump",
-   "when": "#/now (late tasks link and the links at the bottom)"
+   "selector": "nav.tk-jumps",
+   "when": "#/now"
   },
   {
    "id": "tasks.task-row",
    "page": "tasks",
    "label": "A task in a list",
    "kind": "list",
-   "selector": "li.task",
+   "selector": ".tk-row, li.task",
    "when": "only on a view that lists tasks"
   },
   {
@@ -548,10 +542,10 @@
   {
    "id": "tasks.task-page",
    "page": "tasks",
-   "label": "Task page",
+   "label": "Task editor",
    "kind": "card",
    "selector": "article.detail",
-   "when": "#/task/<id>"
+   "when": "#/task/<id>/edit"
   },
   {
    "id": "tasks.working-now",
@@ -559,7 +553,7 @@
    "label": "Working on it now",
    "kind": "card",
    "selector": ".live-run",
-   "when": "#/task/<id>, while an agent works it"
+   "when": "a task's panel or editor, while an agent works it"
   },
   {
    "id": "tasks.hand-to-agent",
@@ -567,7 +561,7 @@
    "label": "Hand to agent bar",
    "kind": "control",
    "selector": ".agent-bar",
-   "when": "#/task/<id>"
+   "when": "#/task/<id>/edit"
   },
   {
    "id": "tasks.notes-runs",
@@ -575,7 +569,7 @@
    "label": "Notes and agent runs",
    "kind": "list",
    "selector": "details.fold",
-   "when": "#/task/<id>, folded"
+   "when": "#/task/<id>/edit, folded"
   },
   {
    "id": "tasks.closed",
@@ -600,6 +594,22 @@
    "kind": "control",
    "selector": "#toast",
    "when": "for a few seconds after a change"
+  },
+  {
+   "id": "tasks.panel",
+   "page": "tasks",
+   "label": "Task panel",
+   "kind": "card",
+   "selector": "#tk-panel",
+   "when": "#/task/<id>, after tapping a task"
+  },
+  {
+   "id": "tasks.flow",
+   "page": "tasks",
+   "label": "Done vs new",
+   "kind": "card",
+   "selector": ".tk-bars",
+   "when": "#/now, on a hub that counts the days"
   },
   {
    "id": "decisions.views-tabs",
