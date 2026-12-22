@@ -3086,7 +3086,7 @@ def on_base(sha, rules, env):
 
 
 MERGE_ASK = re.compile(r'(?:merge https://github\.com/|press Merge on )')  # both wordings: old cards still wait
-REMIND_DAYS = 2  # a merge only he can do that waited this many working days comes back on top of Decisions
+MERGE_REMIND_DAYS = 2  # a merge only he can do that waited this many working days comes back on top of Decisions
 
 
 def say_his_merges(held, log):
@@ -3094,7 +3094,7 @@ def say_his_merges(held, log):
     task as one question naming every such PR of that task (a second `⏳` note on a task withdraws the first card),
     instead of only in `sync-prs --dry-run` (task 2478: two finished PRs sat a day marked ready while the gate could
     never land them). Asked once while its card waits: a new push alone never asks again (task 2629 got 5 cards in 3
-    days), nor does it push out a card a session wrote for the same PR. Asked again when it waited REMIND_DAYS (task
+    days), nor does it push out a card a session wrote for the same PR. Asked again when it waited MERGE_REMIND_DAYS (task
     2475's sat 8 days unseen) or when the card is gone and the PR changed or a working day passed. A hub blip or a PR
     with no doing task is tried again next round."""
     told = log.setdefault('_told', {})
@@ -3133,7 +3133,7 @@ def ask_to_merge_since(cards, key, before):
     waiting = [q for q in cards if urls <= set(PR_URL.findall(json.dumps(q, ensure_ascii=False)))]
     if waiting:  # his to answer already, whoever asked
         asked = max(q['created_at'] for q in waiting)
-        if days_waited(asked) < REMIND_DAYS or any(q.get('asked_by') != ME for q in waiting):
+        if days_waited(asked) < MERGE_REMIND_DAYS or any(q.get('asked_by') != ME for q in waiting):
             return None
         return min(since or asked, asked)
     if known and before['key'] == key and (days_waited(before.get('at') or 0) < 1):
