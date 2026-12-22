@@ -2872,18 +2872,23 @@ def up_to_date(pr, repo, env):
     return False
 
 
+def rule_blocks(pr, env):
+    """A green PR a branch rule still holds (an open review conversation): no review is spent on it and its head stays
+    untried, so the pass after the conversation is resolved merges it."""
+    got = gh_json(['pr', 'view', pr['url'], '--json', 'mergeStateStatus'], env) or {}
+    if got.get('mergeStateStatus') != 'BLOCKED':
+        return False
+    print(f"task-agent: auto-merge {pr['url']} waits: a branch rule blocks it (an open review comment?)", file=sys.stderr)
+    return True
+
+
 def automerge_one(pr, rules, env, tried):
     """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
     exactly the head that was checked and reviewed."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
-    if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
+    if not all_green(rollup(pr, env), rules.get('min_checks', 1)) or rule_blocks(pr, env):
         return False  # running, failed, or too few passed (a skipped one never counts): never read as green
-    if (gh_json(['pr', 'view', pr['url'], '--json', 'mergeStateStatus'], env) or {}).get('mergeStateStatus') == 'BLOCKED':
-        # Green, yet a branch rule holds it (an open review conversation): no review is spent and the head stays
-        # untried, so the pass after it is resolved merges it.
-        print(f"task-agent: auto-merge {pr['url']} waits: a branch rule blocks it (an open review comment?)", file=sys.stderr)
-        return False
     task = task_of(pr['url'])
     if not task:  # never reviewed against the PR's own (agent-written) body
         tried[pr['url']] = pr['headRefOid']
