@@ -152,6 +152,35 @@ class TasksStoreTest(unittest.TestCase):
         self.tasks.update(d['id'], {'status': 'done'})
         self.assertEqual(self.tasks.projects(), [{'project': 'clean-the-snow', 'open': 2}, {'project': 'weddings', 'open': 0}])
 
+    def test_flow_counts_new_and_done_per_local_day(self):
+        def noon(days):
+            return datetime.datetime.combine(datetime.date.fromisoformat(self.today(days)), datetime.time(12),
+                                             tzinfo=self.store.tz).timestamp()
+        old = self.tasks.create({'title': 'filed long ago', 'created_at': noon(-30)})
+        self.tasks.create({'title': 'filed three days ago', 'created_at': noon(-3)})
+        gone = self.tasks.create({'title': 'filed and dropped today'})
+        self.tasks.update(gone['id'], {'status': 'dropped'})  # filed today, but a drop is not work done
+        self.tasks.update(old['id'], {'status': 'done'})        # done today, filed outside the window
+        days = self.tasks.flow(14)
+        self.assertEqual(len(days), 14)
+        self.assertEqual(days[-1], {'day': self.today(), 'new': 1, 'done': 1})
+        self.assertEqual(days[-4], {'day': self.today(-3), 'new': 1, 'done': 0})
+        self.assertEqual(sum(d['new'] for d in days), 2)
+        self.assertEqual(len(self.tasks.flow(500)), 90)  # capped
+
+
+class ProjectColorsTest(unittest.TestCase):
+    def test_pages_get_each_projects_one_colour_without_the_note(self):
+        import settings
+        colors = settings.browser()['project_colors']
+        self.assertNotIn('_about', colors)
+        palette = {'cyan', 'violet', 'pink', 'yellow', 'blue', 'green', 'orange', 'lime', 'teal', 'sky', 'rose'}
+        self.assertTrue(colors and set(colors.values()) <= palette, colors)
+        with open(os.path.join(ROOT, 'web', 'tokens.css'), encoding='utf-8') as f:
+            tokens = f.read()
+        for name in palette:  # names.js PALETTE: each name is a colour token
+            self.assertIn(f'--{name}:', tokens)
+
 
 class LiveHub:
     """A real hub server on a free port, with a temporary database. tailscaled is faked: OWNER_IP is the

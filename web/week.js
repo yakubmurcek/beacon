@@ -2,7 +2,7 @@
 // week before. Built from the sessions themselves (their last reply's ✅ / ⚠️ / ❓ line), Beacon's tasks, the usage
 // numbers and the machine checks. Reads GET /api/week?back=0|1 (hub/week.py); his login or the token only.
 import { $, api, dayName, dayShort, emptyState, h, num, pragueToday, showError, snap, usd } from './shared.js';
-import { pname, projectHue } from './names.js';
+import { pname, projectColor } from './names.js';
 
 const SHOWN = 2;        // done and open lines a project card shows; the rest fold under More
 const CARDS = 9;        // project cards before "Show all"
@@ -19,7 +19,7 @@ let shown = '';
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 const icon = (m) => window.BEACON.machine_icons?.[m] || '🖥️';
 const proj = (p) => pname(p) || 'No project';
-const hue = (p) => `--ph:${projectHue(p)}`;
+const hue = (p) => `--pc:${projectColor(p)}`;
 const taskLink = (id) => (id ? `/tasks#/task/${id}` : null);
 // a row's text as a link to its task when it has one, else plain
 const LINE = 70;        // a project line's characters before "…"; the whole sentence is one tap away

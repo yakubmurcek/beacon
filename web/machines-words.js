@@ -21,12 +21,12 @@ export function detail(m, now) {
   const n = (m.problems || []).length;
   if (n && m.online) return n === 1 ? '1 problem' : `${n} problems`;
   if (!m.online) {
-    const seen = lastSeen(m.tailscale && m.tailscale.last_seen) || m.seen_at;
-    return (m.state === 'asleep' ? 'asleep' : 'offline') + (seen ? ' · ' + span(now - seen) : '');
+    const seen = lastSeen(m.tailscale?.last_seen) || m.seen_at;
+    return (m.state === 'asleep' ? 'asleep' : 'offline') + (seen ? ` · ${span(now - seen)}` : '');
   }
   const s = m.stats;
-  if (!s) return m.tailscale && m.tailscale.os ? m.tailscale.os : 'online';
-  return `RAM ${pct(s.mem_total - s.mem_avail, s.mem_total)}%` + (s.temp_c != null ? ` · ${s.temp_c}°` : '');
+  if (!s) return m.tailscale?.os ? m.tailscale.os : 'online';
+  return `RAM ${pct(s.mem_total - s.mem_avail, s.mem_total)}%${s.temp_c != null ? ` · ${s.temp_c}°` : ''}`;
 }
 
 /** "1 needs a look", "3 need a look": the map's count, its own phrase per number (Czech has its own forms). */
@@ -47,7 +47,7 @@ export function keyWords(ts, now, warn) {
 
 /** "last seen 3 d ago", or "never seen" when tailscale has no time for it. */
 export function seenWords(ts, now) {
-  const at = lastSeen(ts && ts.last_seen);
+  const at = lastSeen(ts?.last_seen);
   return at ? `last seen ${span(now - at)} ago` : 'never seen';
 }
 
@@ -61,7 +61,7 @@ export function deviceWords(m, now, warn) {
 /** The words of a version table: OS, Claude, Codex, Tailscale, Python, and the day its collector last updated. */
 export function versionRows(v) {
   v = v || {};
-  return [['OS', v.os], ['Claude', v.claude && v.claude.replace(' (Claude Code)', '')], ['Codex', v.codex && v.codex.replace('codex-cli ', '')],
+  return [['OS', v.os], ['Claude', v.claude?.replace(' (Claude Code)', '')], ['Codex', v.codex?.replace('codex-cli ', '')],
     ['Tailscale', v.tailscale], ['Python', v.python], ['Collector', v.collector]].filter(([, x]) => x);
 }
 
@@ -78,3 +78,31 @@ export const PURPOSE = [  // first match wins; checked against the live job list
 ];
 /** The group a job of /api/machines goes in. @param {any} j */
 export const purpose = (j) => PURPOSE.find(([, , test]) => test(j, `${j.name} ${j.desc || ''}`))[0];
+
+// ---- the Network map's card: an OS logo and a short role, from what the box reports and its settings role
+
+/** The logo a box gets on the map: 'raspberrypi' | 'apple' | 'windows' | 'android' | 'ubuntu' (any other Linux).
+ * Read from its role, its OS version and tailscale's OS, in that order; a box with none of them is 'ubuntu'.
+ * @param {any} m a machine of the view */
+export function osOf(m) {
+  const role = String(m.role || '');
+  const os = `${(m.versions?.os) || ''} ${(m.tailscale?.os) || ''}`;
+  if (/\b(pi|raspberry)\b/i.test(role) || /raspbian|raspberry/i.test(os)) return 'raspberrypi';
+  if (/\b(mac\w*|laptop|iphone|ipad|phone|tablet)\b/i.test(role) && !/android/i.test(os)) return 'apple';
+  if (/mac ?os|darwin|\bios\b|ipados/i.test(os)) return 'apple';
+  if (/windows/i.test(role) || /windows/i.test(os)) return 'windows';
+  if (/android/i.test(role) || /android/i.test(os)) return 'android';
+  return 'ubuntu';
+}
+
+/** The role in two or three words for the map card: "home server: dev, previews" -> "Home server",
+ * "VPS: the hub" -> "The hub", "Pi: wall TV (beacon-tv)" -> "Wall TV". @param {any} m */
+export function shortRole(m) {
+  const role = String(m.role || '').replace(/\s*\([^)]*\)/g, '').trim();
+  if (!role) return '';
+  const [head, rest] = role.includes(':') ? [role.slice(0, role.indexOf(':')), role.slice(role.indexOf(':') + 1)] : [role, ''];
+  const first = (rest.split(',')[0] || '').trim();
+  const pick = head.trim().length > 3 && !/^(pi|box|vps|server|pc)$/i.test(head.trim()) ? head.trim() : first || head.trim();
+  const words = pick.split(/\s+/).slice(0, 3).join(' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

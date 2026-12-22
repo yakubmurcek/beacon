@@ -1,7 +1,6 @@
 /* Beacon design tokens: the only place a colour, size or timing is written down.
    Every other stylesheet uses these variables (tests/test_design.py fails on a raw colour anywhere else).
-   Two themes, same tokens: Paper (default, the owner's website look) and Night (data-theme="cyber",
-   set before first paint by each page's head script, switched by the header button in hub.js). */
+   One theme, Night (the 2026-12-21 redesign); there is no switch. */
 
 :root {
   /* spacing: a 4 px grid */
@@ -9,8 +8,8 @@
   --gap: var(--sp-3);          /* between cards in a grid */
   --section: var(--sp-6);      /* between sections of a page */
   --pad: var(--sp-4);          /* inside a card */
-  --shell-w: 1200px;           /* the header row, the same on every page */
-  --page-w: 1200px;            /* every page's content column */
+  --shell-w: 1312px;           /* the header row, the same on every page */
+  --page-w: 1312px;            /* every page's content column */
   --page-narrow: 760px;        /* reading pages: tasks, decisions, labs */
   --gutter: var(--sp-6);
 
@@ -28,61 +27,44 @@
   --ease-in-out: cubic-bezier(.65, 0, .35, 1);
   --t-fast: 120ms; --t: 180ms; --t-slow: 320ms;
 
-  /* Paper */
-  --bg: #F3EFE6; --panel: #FBF9F4; --panel-2: #EDE7DA; --line: #DDD6C8; --line-strong: #C9C0AE;
-  --text: #17150F; --muted: #5E584C; --faint: #6F685B; --dim: #C9C0AE;
-  --bad: #C62828; --good: #1F9D55; --warn: #B8560B;
-  --accent: #FF5A1F; --accent-ink: #B83A0E; --accent-soft: rgba(255, 90, 31, .12);
-  --on-accent: #17150F;        /* text on an accent fill */
-  --on-series: #FFFFFF;        /* text on a chart colour */
-  --sel-bg: var(--text); --sel-fg: var(--bg);   /* a chosen tab, chip or filter */
-  --hover: rgba(23, 21, 15, .06);
-  --overlay: #FFFFFF; --scrim: rgba(23, 21, 15, .45);
-  --shadow-1: 0 1px 2px rgba(23, 21, 15, .06);
-  --shadow-2: 0 2px 4px rgba(23, 21, 15, .05), 0 10px 24px -12px rgba(23, 21, 15, .22);
-  --shadow-3: 0 16px 48px -12px rgba(23, 21, 15, .35);
-  --ring: 0 0 0 3px rgba(255, 90, 31, .35);
-  --pop: 2px 2px 0 var(--text); --pop-lg: 3px 3px 0 var(--text);   /* the website's hard ink shadow on a chosen thing */
-  --pop-line: var(--text);     /* the outline that goes with it */
-  --glass: rgba(243, 239, 230, .82);
-  --cyan: #0E7C86; --violet: #5B3FB8; --pink: #C2337A; --yellow: #B88A00;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
-  --s5: #e87ba4; --s6: #008300; --s7: #4a3aa7; --s8: #e34948; --other: #a1a1aa;
-  --q0: #EDE7DA; --q1: #cde2fb; --q2: #9ec5f4; --q3: #5598e7; --q4: #2a78d6; --q5: #1c5cab;
-  --mark: rgba(237, 161, 0, .35);
-  --theme-color: #F3EFE6;
-  --img-scrim: rgba(0, 0, 0, .55); --on-img: #FFFFFF; --knob: #FFFFFF;   /* labels over photos, a switch's knob */
-  color-scheme: light;
-}
-
-/* Night: violet black, one pastel pink accent, cyan as the second voice. Solid fills, no gradients. */
-:root[data-theme="cyber"] {
-  --bg: #0B0916; --panel: #15112A; --panel-2: #1E1838; --line: #2C2550; --line-strong: #463C78;
-  --text: #EFEBFF; --muted: #B0A9D8; --faint: #9A92C6; --dim: #4D4579;
-  --bad: #FF8BA7; --good: #7DFFC4; --warn: #FFD27A;
-  --accent: #FF8AE2; --accent-ink: #FFA8EB; --accent-soft: rgba(255, 138, 226, .14);
-  --on-accent: #140A24;
-  --on-series: #140A24;
-  --sel-bg: #FF8AE2; --sel-fg: #140A24;
-  --hover: rgba(239, 235, 255, .07);
+  /* Night, the one theme (his call 2026-12-21: "this is the only theme we're gonna use"): violet black, calm cyan
+     as the one accent, colour only where it means something (2026-12-20: "we use too much color everywhere"). */
+  --bg: #0B0916; --panel: #15112A; --panel-2: #1E1838; --line: #2C2550; --line-strong: #3A3263;
+  --text: #EFEBFF; --muted: #B0A9D8; --faint: #9A92C6; --dim: #5B5389; --quiet: #7A72A6;
+  --body: #DCD7F5;             /* long reading text on a card: a step softer than --text */
+  --deep: #120F24; --raise: #221C40;   /* a well under a card, a raised chip */
+  --bad: #FB7185; --good: #34D399; --warn: #FBBF24;
+  --accent: #22D3EE; --accent-ink: #67E8F9; --accent-soft: rgba(34, 211, 238, .12);
+  --on-accent: #06222A;        /* text on an accent fill */
+  --on-series: #140A24;        /* text on a chart colour */
+  --sel-bg: var(--raise); --sel-fg: var(--text);   /* a chosen tab, chip or filter */
+  --hover: rgba(239, 235, 255, .06);
   --overlay: #18132F; --scrim: rgba(5, 3, 12, .7);
   --shadow-1: 0 1px 0 rgba(255, 255, 255, .03) inset;
   --shadow-2: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 12px 28px -14px rgba(0, 0, 0, .8);
   --shadow-3: 0 18px 50px -10px rgba(0, 0, 0, .7);
-  --ring: 0 0 0 3px rgba(255, 138, 226, .4);
-  --pop: none; --pop-lg: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 14px 32px -18px rgba(255, 138, 226, .35);
-  --pop-line: rgba(255, 138, 226, .55);
-  --glass: rgba(11, 9, 22, .78);
-  --cyan: #7DF3FF; --violet: #B89CFF; --pink: #FF8AE2; --yellow: #FFD66E;
-  --s1: #79c7ff; --s2: #ff9f7a; --s3: #6ef5c1; --s4: #ffd66e;
-  --s5: #ff8ae2; --s6: #b3f57a; --s7: #b89cff; --s8: #ff7f9f; --other: #5d5590;
-  --q0: #1a1530; --q1: #2b2a66; --q2: #3b4ba3; --q3: #5b7fdc; --q4: #7dc3ff; --q5: #bff4ff;
-  --mark: rgba(255, 214, 110, .3);
+  --shadow-card: 0 24px 48px -32px rgba(0, 0, 0, .85);   /* a card floating on a map */
+  --shadow-side: -20px 0 60px -20px rgba(0, 0, 0, .6);   /* a panel over the map's right edge */
+  --shadow-sheet: 0 -20px 60px -10px rgba(0, 0, 0, .7);  /* a sheet from below on a phone */
+  --glow: 0 0 0 1px rgba(34, 211, 238, .35), 0 12px 40px -12px rgba(34, 211, 238, .35);   /* the one lit card on a page */
+  --ring: 0 0 0 3px rgba(34, 211, 238, .4);
+  --pop: none; --pop-lg: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 14px 32px -18px rgba(34, 211, 238, .3);
+  --pop-line: rgba(34, 211, 238, .55);
+  --glass: rgba(11, 9, 22, .82);
+  /* the project colours (one per project, everywhere the project shows) and chart series */
+  --cyan: #22D3EE; --violet: #A78BFA; --pink: #E879F9; --yellow: #FBBF24;
+  --blue: #60A5FA; --green: #34D399; --orange: #FB923C; --lime: #A3E635; --teal: #2DD4BF; --sky: #38BDF8; --rose: #FB7185;
+  --magenta: #F472B6;   /* "Your words" in the second brain (⌘K) */
+  --s1: #22D3EE; --s2: #A78BFA; --s3: #34D399; --s4: #FBBF24;
+  --s5: #E879F9; --s6: #A3E635; --s7: #60A5FA; --s8: #FB7185; --other: #5B5389;
+  --q0: #1a1530; --q1: #23305a; --q2: #1f4f6e; --q3: #1b7d93; --q4: #22b4cc; --q5: #9cf0fb;
+  --mark: rgba(251, 191, 36, .3);
   --theme-color: #0B0916;
-  --grid-a: rgba(184, 156, 255, .22); --grid-b: rgba(255, 138, 226, .2);
-  --glow-a: rgba(255, 138, 226, .13); --glow-b: rgba(125, 243, 255, .08);
-  --drift-a: rgba(255, 138, 226, .20); --drift-b: rgba(125, 243, 255, .14); --drift-c: rgba(184, 156, 255, .18);
-  --net: #FF8AE2 #7DF3FF #B89CFF;   /* the background network's node colours (hub.js reads them) */
+  --img-scrim: rgba(0, 0, 0, .55); --on-img: #FFFFFF; --knob: #EFEBFF;   /* labels over photos, a switch's knob */
+  --grid-a: rgba(167, 139, 250, .07); --grid-b: rgba(167, 139, 250, .07);
+  --glow-a: rgba(34, 211, 238, .07); --glow-b: rgba(167, 139, 250, .07);
+  --net: #22D3EE #A78BFA #67E8F9;   /* the backdrop network's node colours (hub.js reads them) */
+  --drift-a: rgba(34, 211, 238, .10); --drift-b: rgba(167, 139, 250, .10); --drift-c: rgba(232, 121, 249, .06);
   color-scheme: dark;
 }
 
