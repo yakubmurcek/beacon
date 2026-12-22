@@ -290,7 +290,8 @@ prompt snippets) answer only his tailnet login or `Authorization: Bearer $TASKS_
 tailnet device, one of the tailnet's tagged servers included, gets a 401, so a script reading them sends the token.
 `/api/day` and `/api/range` stay open for the numbers, but for such a caller every session's `first_prompt` is
 `null` and a name written from it is left out (a linked task's title stays). Still open to the whole tailnet:
-`/api/live` (the wall reads it), with each running session's name, step and the first 300 characters of its last prompt.
+`/api/live` (the wall reads it), with each running session's name, step and the first 300 characters of its last prompt, and
+`/api/team`, whose rows can carry the first 160 characters of a prompt when a session has no other text.
 
 ## What gets read
 

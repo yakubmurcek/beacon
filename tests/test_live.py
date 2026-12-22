@@ -290,12 +290,15 @@ class ClaudeLiveTest(unittest.TestCase):
 
         servers = ("EXPO_PUBLIC_DEV_OPEN_ROUTE='\"'\"'/dev'\"'\"' pnpm expo start --port 8081 --clear > /tmp/x.log",
                    'cd ~/Projects/site && npm run dev > dev.log 2>&1', 'npx vite', 'npx next dev -p 3000',
-                   'python3 -m http.server 8000', 'tsc --watch', 'tail -f server.log', 'yarn start', 'npm start')
+                   'python3 -m http.server 8000', 'tsc --watch', 'tail -f server.log', 'yarn start', 'npm start',
+                   'npm run start:dev', 'vercel dev', 'docker compose up', 'npm run dev & wait')
         for cmd in servers:
             self.assertIsNone(turn_over(cmd), cmd)  # the turn's own state (waiting) stands
         for cmd in ('npm run build', 'npx vite build', 'pnpm test', 'xcodebuild -scheme App', 'npm run deploy',
                     'tail -n 50 server.log', 'npm run dev:build', 'npm run build > /tmp/metro.log',
-                    'npm test -- --watch=false', 'npx vite --mode production build', 'cd ~/p/nodemon && make'):
+                    'npm test -- --watch=false', 'npx vite --mode production build', 'cd ~/p/nodemon && make',
+                    'gh pr checks 12 --watch', 'npm run dev & sleep 5; npx playwright test',
+                    'tail -f log | grep -m1 done', 'docker compose up -d'):
             self.assertEqual(turn_over(cmd), ('working', f'Background: $ {cmd}'), cmd)
         # a server next to real work: the work is what it is doing
         self.assertEqual(turn_over('npm run dev', 'npm run build'), ('working', 'Background: $ npm run build'))

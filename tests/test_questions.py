@@ -7,6 +7,8 @@ import io
 import json
 import os
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1106,6 +1108,50 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(chat)), '')  # a chat, not work
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'stop_hook_active': True})), '')  # never twice
 
+    def test_his_merge_step_takes_a_note(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        tasks = self.server.Handler.tasks
+        t = tasks.create({'title': 'Login fix', 'status': 'doing',
+                          'body': '## Steps\n1. 🤖 Fix it\n2. 👤 Merge the change\n3. 👤 Decide the price, then merge'})
+        tasks.link(t['id'], 'Claude Code:smerge')
+        note = ('Bash', {'command': f'tasks note {t["id"]} "Ready"'})
+        ev = json.dumps({'session_id': 'smerge', 'last_assistant_message': '⚠️ Ready, waiting on your OK to merge.',
+                         'transcript_path': self._turn(note)})
+        tasks.update(t['id'], {'step': 2})
+        self.assertEqual(self.run_cli('hook-stop', stdin=ev), '')
+        tasks.update(t['id'], {'step': 3})
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=ev))['reason'])
+
+    def test_left_over_dialogs_never_eat_the_hooks_time(self):
+        # A hook killed at 10 s prints nothing. Five dialogs left by ended sessions, and a hub that hangs.
+        home = tempfile.mkdtemp()
+        kept = os.path.join(home, '.cache', 'tasks-hook')
+        os.makedirs(kept)
+        old = time.time() - 7200
+        for i in range(5):
+            path = os.path.join(kept, f'gone{i}.call.typed')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'session_id': f'gone{i}', 'tool_use_id': 'call', 'typed_only': ['Q?'], 'typed_since': old,
+                           'tool_input': {'questions': [{'question': 'Q?'}]},
+                           'tool_response': {'answers': {'Q?': self.cli.CHAT_PLACEHOLDER}}}, f)
+            os.utime(path, (old, old))
+        with socket.socket() as hub:  # takes the connection, never answers
+            hub.bind(('127.0.0.1', 0))
+            hub.listen(50)
+            env = {**os.environ, 'HOME': home, 'TASKS_URL': f'http://127.0.0.1:{hub.getsockname()[1]}', 'TASKS_NAMES': '0'}
+            ev = json.dumps({'session_id': 'mine', 'prompt': 'hello', 'last_assistant_message': '⚠️ Not finished.'})
+            start = time.monotonic()
+            cli = os.path.join(ROOT, 'client', 'tasks')
+            hooks = [subprocess.Popen([sys.executable, cli, h], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, env=env, text=True) for h in ('hook-prompt', 'hook-stop')]
+            for p in hooks:
+                p.stdin.write(ev)
+                p.stdin.close()
+            for p in hooks:
+                self.assertEqual(p.wait(timeout=20), 0)
+            self.assertLess(time.monotonic() - start, 9.5)
+        self.assertEqual(len([n for n in os.listdir(kept) if '.typed' in n]), 5)  # kept for the next hook
+
     def test_a_warning_that_waits_on_his_ok_needs_a_card(self):
         # 2026-12-15: "⚠️ … waiting on your OK" ended with only a note, so the OK never reached Decisions
         os.environ['HOME'] = tempfile.mkdtemp()
@@ -1140,6 +1186,17 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'last_assistant_message': ready})), '')
         no_note = {**ev, 'last_assistant_message': ready, 'transcript_path': self._turn(('Bash', {'command': 'ls'}))}
         self.assertIn('tasks note ID', json.loads(self.run_cli('hook-stop', stdin=json.dumps(no_note)))['reason'])
+        for said in ('⚠️ Still waiting on you: https://github.com/a/b/pull/3, press the Merge button.',
+                     '⚠️ It still waits on you.\nPress Merge: https://github.com/a/b/pull/3'):
+            self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'last_assistant_message': said})), '', said)
+        # a decision that only mentions the merge is a decision
+        for said in ('⚠️ I need your decision on the price before I merge it.',
+                     '⚠️ Waiting on your approval of the 500 Kč spend, then I merge.',
+                     '⚠️ Needs your OK on the new look; the merge waits for it.',
+                     '⚠️ Waiting on your answer about the merged customer list.',
+                     '❓ Is the 500 Kč spend OK before you press Merge?'):
+            self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
+                {**ev, 'last_assistant_message': said})))['reason'], said)
         both = ready + ' Is 290 Kč a year fine?'
         self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
             {**ev, 'last_assistant_message': both})))['reason'])
@@ -1505,7 +1562,8 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
                      'Až doběhne research, uložím ho do stejné složky a pošlu ti plán.',
                      'Za pár hodin spustím import.', 'Zítra ráno na čísla pustím analytika.',
                      'Po dalším běhu to ověřím.', 'V pondělí ti pošlu fakturu.', 'Zítra budu kontrolovat logy.',
-                     'Když se to stane znovu, opravím to.'):
+                     'Když se to stane znovu, opravím to.', 'Po víkendu to dodělám.',
+                     'Zítra ti to připravím.'):
             self.assertTrue(cli.later_promise(text), text)
         for text in ("I'll fix it now.", "Tomorrow's picks will show whether it worked.",
                      "When the reminder comes tomorrow, write it here and I'll read the log.",
