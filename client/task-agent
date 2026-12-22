@@ -2872,9 +2872,21 @@ def up_to_date(pr, repo, env):
     return False
 
 
+GATE_TRIES = 3  # passes (10 min apart) a head gets when GitHub or the reviewer did not answer; then it is his
+
+
+def tries_used(pr, tried):
+    """Counts one try that an outage may have spoiled, on this head; True once it was the last one."""
+    fails = tried.get(pr['url'] + '#fails') or {}
+    n = fails.get(pr['headRefOid'], 0) + 1
+    tried[pr['url'] + '#fails'] = {pr['headRefOid']: n}
+    return n >= GATE_TRIES
+
+
 def automerge_one(pr, rules, env, tried):
     """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
-    exactly the head that was checked and reviewed."""
+    exactly the head that was checked and reviewed. An outage (GitHub, or a review that did not run) gets GATE_TRIES
+    passes; a review that ran and said no is final for that head."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
     if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
@@ -2885,16 +2897,22 @@ def automerge_one(pr, rules, env, tried):
         print(f"task-agent: auto-merge {pr['url']} held: no doing task names it", file=sys.stderr)
         return False
     policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
-    ok, why = agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
+    passed = tried.get(pr['url'] + '#passed') == pr['headRefOid']  # reviewed before, only GitHub refused the merge
+    ok, why = (True, '') if passed else agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
     if ok is None:
         return False  # checks still run
-    tried[pr['url']] = pr['headRefOid']
     if not ok:
+        if not agentrun.unfinished(why) or tries_used(pr, tried):
+            tried[pr['url']] = pr['headRefOid']
         print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
         return False
+    tried[pr['url'] + '#passed'] = pr['headRefOid']
     if stopped():
         return False  # the kill switch came while it reviewed
-    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
+    if tries_used(pr, tried):  # counted before the call, so a merge that hangs counts too
+        tried[pr['url']] = pr['headRefOid']
+    if not passed:
+        subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:

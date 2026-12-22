@@ -2324,6 +2324,43 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('own', line(author={'login': 'stranger'}))
         self.assertIn('own', line(isCrossRepository=True))
 
+    def round(self, tried):
+        return self.agent.automerge_one(self.prs[0], self.RULES, {}, tried)
+
+    def test_an_outage_is_tried_three_times_and_reviewed_once(self):
+        self.prs, tried, answers = [self.pr(1, 'fix: x')], {}, []
+        run = self.agent.subprocess.run
+        def down(cmd, *a, **k):
+            r = run(cmd, *a, **k)
+            if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
+                r.returncode, r.stderr = 1, 'gh: No server is currently available to service your request.'
+            return r
+        self.agent.subprocess.run = down
+        for _ in range(5):
+            answers.append(self.round(tried))
+        self.assertEqual((answers, len(self.merged), len(self.gates)), ([False] * 5, 3, 1))
+        self.assertEqual(tried[self.prs[0]['url']], 'sha1')  # set aside: the stuck notice names it
+        self.prs[0]['headRefOid'] = 'sha1b'  # a new head starts over, and is reviewed again
+        self.agent.subprocess.run = run
+        self.assertTrue(self.round(tried))
+        self.assertEqual(len(self.gates), 2)
+
+    def test_a_review_that_did_not_run_is_tried_again_but_a_no_is_final(self):
+        self.prs, tried, says = [self.pr(1, 'fix: x')], {}, []
+        def gate(*a):
+            self.gates.append(1)
+            return False, says[0]
+        self.agent.agentrun.merge_gate = gate
+        says[:] = ['the independent review found: the review did not run (timed out)']
+        for _ in range(5):
+            self.round(tried)
+        self.assertEqual((len(self.gates), self.merged), (3, []))
+        self.gates, tried = [], {}
+        says[:] = ['the independent review found: it drops a check']
+        for _ in range(3):
+            self.round(tried)
+        self.assertEqual((len(self.gates), self.merged), (1, []))
+
     def test_files_that_keep_it_his(self):
         f, rules = self.file, self.RULES
         def problem(*files):
