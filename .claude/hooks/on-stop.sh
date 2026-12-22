@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The Stop check for a session without the owner's ~/.claude (a cloud session): settings.json runs the
-# shared ~/.claude/hooks/check-on-stop.sh when it is there and this otherwise. From claude.dev, "Rethinking Claude Code
-# best practices": exit 2 sends Claude back with the output, and it gives up after three tries on the same change so a check
-# that can never pass does not hold a session. Cloud only: a hook runs outside the sandbox.
+# The Stop check for a session without the owner's ~/.claude (a cloud session): settings.json runs the shared
+# ~/.claude/hooks/check-on-stop.sh when it is there and this otherwise. From claude.dev, "Rethinking Claude Code best
+# practices": exit 2 sends Claude back with the output. It gives up after three tries on the same change; while the
+# change keeps moving, Claude Code itself lets go after eight blocks in a row (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).
+# Cloud only: a hook runs outside the sandbox.
 set -uo pipefail
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 2

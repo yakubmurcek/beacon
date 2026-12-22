@@ -2752,8 +2752,14 @@ class AutoMergeTest(unittest.TestCase):
         state, real = {'mergeStateStatus': 'BLOCKED'}, self.agent.gh_json
         self.agent.gh_json = lambda args, env: state if args[-1] == 'mergeStateStatus' else real(args, env)
         self.prs = [self.pr(1, 'fix: a')]
-        self.agent.automerge()
-        self.assertEqual((self.gates, self.merged), ([], []))
+        told = []
+        self.agent.say_stuck = lambda rules, prs, waiting, log: told.append(next(iter(waiting.values()), ''))
+        for status in ('BLOCKED', 'UNKNOWN'):
+            state['mergeStateStatus'] = status
+            self.agent.automerge()
+            self.assertEqual((self.gates, self.merged), ([], []))
+        self.assertIn('open review comment', told[0])  # the stuck notice names the real reason
+        self.assertIn('GitHub has not worked out', told[1])
         state['mergeStateStatus'] = 'CLEAN'
         self.agent.automerge()
         self.assertEqual(len(self.merged), 1)

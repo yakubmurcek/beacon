@@ -2872,22 +2872,25 @@ def up_to_date(pr, repo, env):
     return False
 
 
-def rule_blocks(pr, env):
-    """A green PR a branch rule still holds (an open review conversation): no review is spent on it and its head stays
-    untried, so the pass after the conversation is resolved merges it."""
+RULE_WAITS = {'BLOCKED': 'an open review comment or another branch rule blocks it',
+              'UNKNOWN': 'GitHub has not worked out yet whether it can merge'}
+
+
+def rule_waits(pr, env):
+    """Why a green PR can't merge yet by GitHub's own account ('' = it can): no review is spent on it and its head
+    stays untried, so the pass after the comment is resolved merges it."""
     got = gh_json(['pr', 'view', pr['url'], '--json', 'mergeStateStatus'], env) or {}
-    if got.get('mergeStateStatus') != 'BLOCKED':
-        return False
-    print(f"task-agent: auto-merge {pr['url']} waits: a branch rule blocks it (an open review comment?)", file=sys.stderr)
-    return True
+    return RULE_WAITS.get(got.get('mergeStateStatus'), '')
 
 
-def automerge_one(pr, rules, env, tried):
+def automerge_one(pr, rules, env, tried, waiting=None):
     """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
-    exactly the head that was checked and reviewed."""
+    exactly the head that was checked and reviewed. `waiting` gets the reason when a branch rule holds it."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
-    if not all_green(rollup(pr, env), rules.get('min_checks', 1)) or rule_blocks(pr, env):
+    green = all_green(rollup(pr, env), rules.get('min_checks', 1))
+    if why := rule_waits(pr, env) if green else 'its checks have not all passed':
+        (waiting if waiting is not None else {})[pr['url']] = why
         return False  # running, failed, or too few passed (a skipped one never counts): never read as green
     task = task_of(pr['url'])
     if not task:  # never reviewed against the PR's own (agent-written) body
@@ -3121,7 +3124,7 @@ def merge_round(rules, env, path, log, today):
                     held.append((pr, why))
                     continue
                 waiting[pr['url']] = 'the fresh review held it, or its checks have not all passed'
-                task = automerge_one(pr, rules, env, tried)
+                task = automerge_one(pr, rules, env, tried, waiting)
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
             print(f"task-agent: auto-merge {pr['url']} skipped: {str(e)[:200]}", file=sys.stderr)  # the next PR goes on
             continue
