@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The hub's navigation, defined once and written into every page's header.
 
-Six main tabs, each page in exactly one of them; a main tab with more than one page gets one group row.
+Four main tabs (the 2026-12-21 redesign: Tasks, Decisions, Business, System), the logo opens Team; a main tab with more
+than one page gets one group row; the other pages are a ⌘K search away (HIDDEN).
 Grouped by what he does there (2026-11-22, "home under System doesn't make sense"):
   Team       what the agents did: results, the week, the build log, Lighthouse's Today and the wall TV. Team is the
              home: no tab of its own (his call 2026-12-14), the Beacon logo opens it and its row shows on its pages.
@@ -16,8 +17,8 @@ Run after changing the nav: `python3 scripts/nav.py` (add --check to only report
 It rewrites the header of web/*.html in place and the HEADER strings of the budget and Lighthouse copies
 (../budget, ../lighthouse: src/components/hub-header.tsx) when those checkouts sit next to this one.
 The header stays static HTML on purpose: rendering it from JS would bring back the blink on page switch.
-It also writes the two inline scripts that must run before first paint (night theme and the Decisions
-badge), so they are defined once here; each keeps its names in a block, so no page script declares a global.
+It also writes the inline script that must run before first paint (the Decisions badge), so it is defined
+once here; it keeps its names in a block, so no page script declares a global. One theme, no theme script (2026-12-21).
 """
 import pathlib
 import re
@@ -40,16 +41,12 @@ ICONS = {
 BRAND = ('<a class="brand" href="/team" aria-label="Beacon home">'
          '<img src="/favicon.svg?v=tower2" width="28" height="28" alt=""><span>Beacon</span></a>')
 
-# Before first paint, in <head>: the night theme (tokens.css [data-theme="cyber"]).
-THEME = ('<script>try{if(localStorage.getItem("hub.theme")==="cyber"){const r=document.documentElement,'
-         'm=document.querySelector(\'meta[name="theme-color"]\');r.dataset.theme="cyber";'
-         'r.style.setProperty("--cy-t",-(Date.now()%60000)/1000+"s");if(m){m.dataset.plain=m.content;m.content="#0B0916"}}}'
-         'catch(e){}</script>')
 # Right under the header: the last Decisions count, so the badge never pops in (hub.js keeps it fresh).
-BADGE = ('try{const n=Number(localStorage.getItem("hub.decisionsOpen"));'
+# It also starts the backdrop's motion where the last page left it (--cy-t, a negative delay on the wall clock).
+BADGE = ('try{document.documentElement.style.setProperty("--cy-t",-(Date.now()%60000)/1000+"s");'
+         'const n=Number(localStorage.getItem("hub.decisionsOpen"));'
          'if(n>0)document.getElementById("hub-decisions-badge").textContent=String(n)}catch(e){}')
 BOOT = [  # (what finds the script on a page, what replaces it)
-    (re.compile(r'<script>try\{if\(localStorage\.getItem\("hub\.theme"\).*?</script>'), THEME),
     (re.compile(r'<script>try\{(?:(?!hub\.decisionsOpen)[^<])*hub\.decisionsOpen.*?</script>'), f'<script>{BADGE}</script>'),
 ]
 
@@ -60,23 +57,24 @@ NAV = [
     ('team', 'Team', [('team', 'Results', '/team'), ('week', 'Week', '/week'), ('buildlog', 'Build log', '/buildlog'),
                       ('today', 'Today', '/lighthouse/today'), ('wall', 'Wall', '/lighthouse/dashboard')]),
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
-    ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions'), ('inbox', 'Inbox', '/inbox')]),
+    ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions')]),
     ('business', 'Business', [('outreach', 'Leads', '/outreach#leads'), ('research', 'Research', '/outreach#research'),
-                              ('money', 'Money', '/budget')]),
-    ('knowledge', 'Knowledge', [('knowledge', 'Knowledge', '/knowledge'), ('meetings', 'Meetings', '/meetings')]),
-    ('system', 'System', [('usage', 'Usage', '/usage'), ('ai', 'AI jobs', '/ai'), ('machines', 'Machines', '/machines'),
-                          ('power', 'Power', '/power'), ('labs', 'Labs', '/labs')]),
+                              ('money', 'Money', '/budget'), ('meetings', 'Meetings', '/meetings')]),
+    ('system', 'System', [('usage', 'Usage', '/usage'), ('machines', 'Machines', '/machines'), ('map', 'Workflows', '/map')]),
 ]
 
-# pages reached from another page, not from the nav: page id -> the page whose tab and row they show
-HIDDEN = {'rank': 'team', 'usage-map': 'usage', 'map': 'labs'}  # usage-map: the System row is full at 1280 px (2026-12-14)
+# pages reached from another page or ⌘K, not from the nav: page id -> the page whose tab and row they show.
+# The 2026-12-21 redesign keeps four tabs and three System pages; the rest stay one ⌘K away
+# (Knowledge is the second brain behind "Search or ask").
+HIDDEN = {'rank': 'team', 'usage-map': 'usage', 'inbox': 'decisions', 'knowledge': 'research',
+          'ai': 'usage', 'power': 'machines', 'labs': 'usage', 'beacon-map': 'usage'}
 
 # hub pages: file -> page id
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
          'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map', 'map.html': 'map',
-         'meetings.html': 'meetings'}
+         'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map'}
 
 
 def header_nav(page):
@@ -132,7 +130,9 @@ def write_pages(check):
 
 
 # The page list ⌘K offers (web/cmdk.js imports it): every nav page and every hidden one, with its tab's icon.
-HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'usage-map': ('Usage map', '/usage-map'), 'map': ('Beacon map', '/map')}
+HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'usage-map': ('Usage map', '/usage-map'), 'inbox': ('Inbox', '/inbox'),
+                 'knowledge': ('Knowledge', '/knowledge'), 'ai': ('AI jobs', '/ai'), 'power': ('Power', '/power'),
+                 'labs': ('Labs', '/labs'), 'beacon-map': ('Beacon map', '/beacon-map')}
 PAGES_JS = WEB / 'nav-pages.js'
 
 
@@ -145,11 +145,12 @@ def pages_js():
     groups = [{'key': k, 'label': lab, 'icon': ICONS[k]} for k, lab, _ in NAV]
     pages = [{'id': pid, 'label': t, 'href': h, 'group': k} for k, _, ps in NAV for pid, t, h in ps]
     group_of = {pid: k for k, _, ps in NAV for pid, _, _ in ps}
-    pages += [{'id': pid, 'label': t, 'href': h, 'group': group_of[HIDDEN[pid]]} for pid, (t, h) in HIDDEN_LABELS.items()]
+    pages += [{'id': pid, 'label': t, 'href': h, 'group': group_of[HIDDEN[pid]], 'hidden': True}
+              for pid, (t, h) in HIDDEN_LABELS.items()]
     return ('// Written by scripts/nav.py from its NAV: do not edit here (`python3 scripts/nav.py` rewrites it).\n'
             '/** @type {{key: string, label: string, icon: string}[]} */\n'
             f'export const GROUPS = {_dump(groups)};\n'
-            '/** @type {{id: string, label: string, href: string, group: string}[]} */\n'
+            '/** @type {{id: string, label: string, href: string, group: string, hidden?: boolean}[]} */\n'
             f'export const PAGES = {_dump(pages)};\n')
 
 

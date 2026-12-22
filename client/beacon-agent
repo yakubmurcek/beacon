@@ -569,6 +569,9 @@ def channel() -> None:
 
 # ---------- the question-dialog hook ----------
 
+ASK_NAME_MAX = 80  # the agent's name in the card's why line
+
+
 def hook_ask(stdin: TextIO = sys.stdin, out: TextIO = sys.stdout) -> int:
     """His pick "Text" (2026-11-24): a dialog would lock the agent until clicked in the chat, where no Beacon answer
     reaches it. Each question becomes a Beacon card; the agent writes it as plain text and ends its turn."""
@@ -584,9 +587,17 @@ def hook_ask(stdin: TextIO = sys.stdin, out: TextIO = sys.stdout) -> int:
     for qn in questions:
         opts: list[J] = qn.get('options') or []
         meta: J = read(sid, 'meta.json', {}) if sid and '/' not in sid else {}
-        ctx: list[str] = [f"- 🤖 The agent working on „{meta.get('name') or 'its task'}“ asks this before it goes on"]
-        ctx += [f"- 🔘 {o.get('label', '')}: {o.get('description')}" for o in opts[:3]
+        name: str = str(meta.get('name') or 'its task')
+        if len(name) > ASK_NAME_MAX:
+            name = name[:ASK_NAME_MAX - 1].rstrip() + '…'
+        # The card's one why line stays short (hub/questions.py shape_lint refuses one over 160 characters);
+        # each option's description already rides on its -o, so the 🔘 recap goes below the --- line,
+        # folded on the card and not counted against its shape.
+        ctx: list[str] = [f"- 🤖 The agent working on „{name}“ asks this before it goes on"]
+        more = [f"- 🔘 {o.get('label', '')}: {o.get('description')}" for o in opts[:3]
                 if o.get('description') and o.get('description') != o.get('label')]
+        if more:
+            ctx += ['---'] + more
         args: list[str] = [os.path.join(HERE, 'tasks'), 'ask', qn.get('question', '')[:119], '-k', 'agent', '-c', '\n'.join(ctx)]
         for o in opts:
             args += ['-o', f"{o.get('label', '')} :: {o.get('description', '')}".strip(' :')]

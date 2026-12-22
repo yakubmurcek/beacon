@@ -425,6 +425,26 @@ class Tasks:
                             (PICKUP_AUTHOR, PICKUP + '%')).fetchone()
         return r['at'] if r else None
 
+    def flow(self, days=14):
+        """Tasks opened and finished on each of the last `days` local days, oldest first, today last:
+        [{'day', 'new', 'done'}]. New counts every task filed that day (dropped ones too); done counts the ones
+        closed as done (a drop is not work finished). The Tasks page's "Done vs new" and "Your week" read it."""
+        days = max(1, min(int(days), 90))
+        today = datetime.datetime.now(self.store.tz).date()
+        first = today - datetime.timedelta(days=days - 1)
+        start = datetime.datetime.combine(first, datetime.time(), tzinfo=self.store.tz).timestamp()
+        out = {(first + datetime.timedelta(days=i)).isoformat(): {'new': 0, 'done': 0} for i in range(days)}
+        with self.store.connect() as con:
+            rows = con.execute("SELECT created_at, CASE WHEN status = 'done' THEN closed_at END AS done_at FROM tasks "
+                               'WHERE created_at >= ? OR (status = ? AND closed_at >= ?)',
+                               (start, 'done', start)).fetchall()
+        for r in rows:
+            for key, at in (('new', r['created_at']), ('done', r['done_at'])):
+                day = at and datetime.datetime.fromtimestamp(at, self.store.tz).date().isoformat()
+                if day in out:
+                    out[day][key] += 1
+        return [{'day': d, **v} for d, v in out.items()]
+
     def projects(self):
         with self.store.connect() as con:
             rows = con.execute("SELECT project, sum(status IN ('todo', 'doing')) AS open FROM tasks "

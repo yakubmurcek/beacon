@@ -789,6 +789,60 @@ class MapWords(unittest.TestCase):
         for d in details:
             self.assertLessEqual(len(d), 16, d)
 
+    def test_the_network_card_gets_a_logo_and_a_short_role(self):
+        """The Network map's card: an OS logo per box and its role in a few words (web/machines-words.js)."""
+        view = [
+            {'machine': 'devbox', 'role': 'home server: dev, previews, agents', 'versions': {'os': 'Ubuntu 24.04'}},
+            {'machine': 'cloud', 'role': 'VPS: the hub', 'versions': {}},
+            {'machine': 'pi', 'role': 'Pi: wall TV (beacon-tv)'},
+            {'machine': 'laptop', 'role': 'laptop: iOS builds, the browser'},
+            {'machine': 'gamer', 'role': 'Windows PC: heavy compute'},
+            {'machine': 'phone', 'role': None, 'tailscale': {'os': 'iOS'}},
+            {'machine': 'tab', 'role': None, 'tailscale': {'os': 'android'}},
+        ]
+        js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(JSON.parse(input).map((m) => [w.osOf(m), w.shortRole(m)])));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(view)],
+                                      capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [['ubuntu', 'Home server'], ['ubuntu', 'The hub'], ['raspberrypi', 'Wall TV'],
+                                           ['apple', 'Laptop'], ['windows', 'Windows PC'], ['apple', ''], ['android', '']])
+
+
+class Links(unittest.TestCase):
+    """What flows between two machines, read from the workflow registry (hub/flows.py links): the Network map's labels."""
+    REG = '''
+[[workflow]]
+name = "corpus-push"
+title = "Chats to corpus"
+machine = "mac"
+purpose = "Copies chats from the Mac to the corpus on cloud."
+[[workflow]]
+name = "corpus-sessions"
+title = "Sessions to corpus"
+machine = "devbox"
+outputs = "corpus intake on cloud"
+[[workflow]]
+name = "files"
+title = "Files: Mac to devbox"
+machine = "mac"
+parts = ["rsync to devbox"]
+[[workflow]]
+name = "alone"
+title = "Alone"
+machine = "cloud"
+purpose = "Talks to nobody."
+'''
+
+    def test_pairs_and_their_word(self):
+        import tomllib
+
+        import flows
+        got = flows.links(tomllib.loads(self.REG), {'mac': 'laptop'})
+        self.assertEqual([(x['a'], x['b'], x['label']) for x in got],
+                         [('cloud', 'devbox', 'Sessions'), ('cloud', 'laptop', 'Chats'), ('devbox', 'laptop', 'Files')])
+        self.assertEqual(got[1]['workflows'], ['Chats to corpus'])
+
 
 if __name__ == '__main__':
     unittest.main()

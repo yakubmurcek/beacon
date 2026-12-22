@@ -3817,9 +3817,12 @@ def ask_parser(sub):
     ak = sub.add_parser('ask', aliases=['decide'], help='ask him to decide something at http://beacon/decisions and keep working')
     ak.add_argument('question', help=f'only the question, under {ASK_MAX} chars; details go in -c. The card shows the '
                     'project on top: don\'t start with its name')
-    ak.add_argument('-o', '--option', action='append', default=[], help='an answer he can pick ("Label :: detail"); your pick first')
+    ak.add_argument('-o', '--option', action='append', default=[], help='an answer he can pick ("Label :: detail"); your pick first, '
+                    'its detail the reason you pick it (the card shows it as "Why:")')
     ak.add_argument('-d', '--default', help='what you go on with meanwhile (default: the first option)')
-    ak.add_argument('-c', '--context', help='markdown, 2-4 bullets each starting with an emoji: why it matters, what it costs or blocks; - reads stdin')
+    ak.add_argument('-c', '--context', help='markdown bullets, each starting with an emoji. The first is the one line under the '
+                    'title: why it matters, under 160 chars. Then at most 3 short ones (what it costs or blocks), shown under '
+                    'Details; notes for the agent go under a --- line. - reads stdin')
     ak.add_argument('-k', '--kind', default='other', help='a short slug grouping like questions: merge, scope, design, naming, approach, copy...')
     ak.add_argument('--blocking', action='store_true', help='no safe default: you stop the work that depends on it. '
                     'The hub may make it blocking anyway (its kind or a risk word): read what it prints')
@@ -4258,8 +4261,9 @@ def refuse_unfit_ask(a, opts):
                  'Ask him in this chat instead.')
     if len(a.question.strip()) > ASK_MAX:  # the card's title: a wall of bold text is unreadable
         sys.exit(f'tasks: refused: the question is {len(a.question.strip())} chars, keep it under {ASK_MAX}: only the '
-                 'question itself. Put the rest in -c as 2-4 short markdown bullets, each starting with an emoji '
-                 '("- 💰 costs 0 Kč", "- ⏱️ 10 min of your time"), and option details in -o "Label :: detail".')
+                 'question itself. Put the rest in -c: one line why it matters, then at most 3 short markdown '
+                 'bullets, each starting with an emoji ("- 💰 costs 0 Kč", "- ⏱️ 10 min of your time"), and option '
+                 'details in -o "Label :: detail".')
     refuse_dev_words(a, opts)
     refuse_unseen(a, opts)
 

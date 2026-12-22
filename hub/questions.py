@@ -94,6 +94,15 @@ COLUMNS = (('blocking_reason', 'TEXT'), ('asked_blocking', 'INTEGER NOT NULL DEF
 # ask by these words, logged with his own 👎 flags in one place (`bad()`, Labs "bad_questions"); `tasks ask` is
 # refused on them so the asking agent fixes the card before he ever sees it.
 TASK_HEAD = re.compile(r'^Task #\d+: [^\n]*$')
+# The card's one shape (2026-12-21, his words: "the agent can put so much different stuff there, different formats … I
+# don't know what to expect"): the question as the title, the context's first line as the one line why it matters,
+# the picture, the answers, and the pick's reason (its option's detail) as "Why:". The card folds the rest of the
+# context under Details, so a new card keeps it short; below a `---` line is the agent's own and is not counted.
+WHY_LINE_MAX = 160
+CONTEXT_LINES_MAX = 4  # the why line and at most three short bullets
+CONTEXT_SHOWN_MAX = 600
+FOR_AGENT = re.compile(r'\n-{3,}\n|\n?\*\*How to remove\*\*')
+LIST_MARK = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s+')
 # What he needs to see or try to decide (2026-11-22: "I can't decide without seeing it", and opening
 # Claude to look is what Beacon exists to avoid): links shown as a big "Open it" button, pictures shown on the card.
 STEPS_MAX, STEP_MAX = 12, 160  # a card he does by hand: a short checklist, each step one tap or one field
@@ -122,6 +131,26 @@ CHAT_PLACEHOLDER = '[User did not answer this question'
 
 def chat_placeholder(v):
     return isinstance(v, str) and v.lstrip().startswith(CHAT_PLACEHOLDER)
+
+
+def shape_lint(context):
+    """Why a context does not fit the card's shape (plain words for the asker), or []."""
+    shown = FOR_AGENT.split('\n' + (context or '').strip(), maxsplit=1)[0]
+    lines = [x.strip() for x in shown.splitlines() if x.strip()]
+    if lines and TASK_HEAD.match(lines[0]):  # a task note's own head: the why comes after it
+        lines = lines[1:]
+    if not lines:
+        return []
+    out = []
+    first = LIST_MARK.sub('', lines[0])
+    if len(first) > WHY_LINE_MAX:
+        out.append(f'a long first line ({len(first)} characters): the first line of -c is the one line under the '
+                   f'title that says why it matters, keep it under {WHY_LINE_MAX}')
+    if len(lines) > CONTEXT_LINES_MAX or len('\n'.join(lines)) > CONTEXT_SHOWN_MAX:
+        out.append(f'too much context ({len(lines)} lines): the card shows one line of why and folds the rest away; '
+                   f'keep -c to that line and at most {CONTEXT_LINES_MAX - 1} short bullets (under {CONTEXT_SHOWN_MAX} '
+                   'characters), notes for the agent under a --- line')
+    return out
 
 
 def answered_via(requested, default, hands):
@@ -460,10 +489,12 @@ class Questions:
     # ------------------------------------------------------------ card quality
 
     def lint(self, question, context, options, default, steps, see):
-        """Why a new card would leave him guessing (plain words, for the asker), or [] when it reads on its own."""
+        """Why a new card would leave him guessing (plain words, for the asker), or [] when it reads on its own.
+        The card's shape (shape_lint) is checked in create, on a strict ask only."""
         why = []
         if not (context or '').strip() or TASK_HEAD.match((context or '').strip()):
-            why.append('no context: say what it is about and what each answer does (-c, 2-4 bullets)')
+            why.append('no context: say what it is about and what each answer does '
+                       '(-c: one line why it matters, then at most 3 short bullets)')
         if not options and not default and not steps:
             why.append('nothing to tap: give 2-4 options or a default he can accept in one tap')
         with self.store.connect() as con:
@@ -544,7 +575,8 @@ class Questions:
                 ask['project'] = self.tasks.get(ask['task_id'])['project']
         lint = [] if ask['answer'] else self.lint(ask['question'], ask['context'], ask['options'], ask['default'],
                                                   ask['steps'], ask['see'])
-        if fields.get('strict') and not ask['answer']:
+        if fields.get('strict') and not ask['answer']:  # endings, note asks and box cards write long contexts
+            lint += shape_lint(ask['context'])  # on purpose: logging them would flood the bad-card log
             self.refuse_if_unfit(ask, lint, author)
         if ask['task_id'] is None and self.tasks is not None and not ask['answer']:
             ask['task_id'] = self.file_task(ask['question'], fields.get('context'), ask['project'], ask['session_id'])

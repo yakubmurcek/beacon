@@ -72,11 +72,16 @@
     "scoreboard": "/var/lib/lighthouse/scoreboard.jsonl",
     "watch": "/var/lib/rival-watch",
     "card_rules": "~/.config/beacon/card-rules.md",
-    "project_icons": "~/.config/beacon/icons"
+    "project_icons": "~/.config/beacon/icons",
+    "brain_embed": "~/.gbrain/embed.py"
   },
   "project_icons": {
     "_about": "Team card faces: a project without its own picture (paths.project_icons/<key>.png, .svg, .jpg or .webp) shows this emoji, else its initial.",
     "snow-game": "❄️"
+  },
+  "project_colors": {
+    "_about": "A project's one colour on every page (a token name: cyan violet pink yellow blue green orange lime teal sky rose); unnamed projects use their Usage palette slot, else a colour from the name.",
+    "snow-game": "yellow"
   },
   "project_names": {
     "beacon": "Beacon",

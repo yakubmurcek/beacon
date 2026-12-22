@@ -47,10 +47,10 @@ STATE_DIR = Path(os.environ.get('QUALITY_STATE', os.path.expanduser('~/.local/st
 # (only the pages that read them); full: many items and the longest text agents write.
 STALE_PAGES = '/team,/inbox,/usage,/machines,/ai,/buildlog,/rank'
 STATES: list[tuple[str, list[str] | None, list[str]]] = [
-    ('empty', None, ['--looks', 'paper-en,cyber-en']),
-    ('normal', ['--usage'], ['--looks', 'paper-en']),
-    ('stale', ['--usage', '--stale'], ['--looks', 'paper-en', '--pages', STALE_PAGES]),
-    ('full', ['--many', '--long', '--usage'], ['--looks', 'paper-en,cyber-en', '--moments', '--probe']),
+    ('empty', None, ['--looks', 'night-en']),
+    ('normal', ['--usage'], ['--looks', 'night-en']),
+    ('stale', ['--usage', '--stale'], ['--looks', 'night-en', '--pages', STALE_PAGES]),
+    ('full', ['--many', '--long', '--usage'], ['--looks', 'night-en', '--moments', '--probe']),
 ]
 Finding = dict[str, Any]
 

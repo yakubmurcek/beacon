@@ -356,9 +356,9 @@ class Labs:
                        'screen and how often he tapped it in the last 14 days, least used first (warn = on screen 20+ '
                        'times, never tapped). Bind a list card with "limit":12',
                        lambda s, d: s.ux.labs_parts() if getattr(s, 'ux', None) else {'kind': 'items', 'count': 0, 'items': []}),
-        'beacon_map': ('everything Beacon does (the Beacon map, /map): one row per feature with its state (good = its jobs '
-                       'run, bad = failing or tasks stuck, warn = no live check yet) and when he last had it on screen. '
-                       'Bind a list card with "limit":12',
+        'beacon_map': ('everything Beacon does (the Beacon map, /beacon-map): one row per feature with its state '
+                       '(good = its jobs run, bad = failing or tasks stuck, warn = no live check yet) and when he last had it '
+                       'on screen. Bind a list card with "limit":12',
                        lambda s, d: (s.featuremap.labs() if getattr(s, 'featuremap', None)
                                      else {'kind': 'items', 'count': 0, 'items': []})),
         'decisions_open': ('decisions agents are waiting on him for', lambda s, d: s.decisions()),

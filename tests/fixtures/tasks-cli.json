@@ -745,7 +745,7 @@
  "ask too long": {
   "requests": [],
   "stdout": "",
-  "exit": "tasks: refused: the question is 130 chars, keep it under 120: only the question itself. Put the rest in -c as 2-4 short markdown bullets, each starting with an emoji (\"- 💰 costs 0 Kč\", \"- ⏱️ 10 min of your time\"), and option details in -o \"Label :: detail\"."
+  "exit": "tasks: refused: the question is 130 chars, keep it under 120: only the question itself. Put the rest in -c: one line why it matters, then at most 3 short markdown bullets, each starting with an emoji (\"- 💰 costs 0 Kč\", \"- ⏱️ 10 min of your time\"), and option details in -o \"Label :: detail\"."
  },
  "ask dev words refused": {
   "requests": [],
