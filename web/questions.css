@@ -523,6 +523,7 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .flink.first { margin-left: auto; }
 .flink:hover { color: var(--text); }
 .flink svg { width: 14px; height: 14px; }
+@media (max-width: 1450px) { .foot2 { padding-right: 72px; } }  /* clear of the feedback button in the corner */
 /* History and Learned: their own bar over the list, with the way back to the deck */
 .dviews { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); flex-wrap: wrap; }
 .dviews[hidden] { display: none; }

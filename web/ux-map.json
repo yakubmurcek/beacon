@@ -1092,21 +1092,21 @@
    "page": "meetings",
    "label": "Not dealt with yet, with counts",
    "kind": "card",
-   "selector": "section.mt-hero"
+   "selector": "section.mt-hero", "when": "the recordings open for the owner's login only"
   },
   {
    "id": "meetings.filters",
    "page": "meetings",
    "label": "State and who chips",
    "kind": "filters",
-   "selector": ".mt-chips"
+   "selector": ".mt-chips", "when": "the recordings open for the owner's login only"
   },
   {
    "id": "meetings.list",
    "page": "meetings",
    "label": "Recordings list",
    "kind": "list",
-   "selector": ".mt-list"
+   "selector": ".mt-list", "when": "the recordings open for the owner's login only"
   },
   {
    "id": "meetings.suggested",
@@ -1121,14 +1121,14 @@
    "page": "meetings",
    "label": "Done, Skip and Talk it through buttons",
    "kind": "control",
-   "selector": ".mt-actions"
+   "selector": ".mt-actions", "when": "the recordings open for the owner's login only"
   },
   {
    "id": "meetings.fresh",
    "page": "meetings",
    "label": "Kept fresh by the Wispr sync",
    "kind": "card",
-   "selector": ".mt-fresh"
+   "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
   },
   {
    "id": "usage.period-tabs",
