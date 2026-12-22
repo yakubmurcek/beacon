@@ -259,7 +259,7 @@ export class Network {
   /** Scale the map to the room it has: all of it in view, beside the panel when one is open. */
   fit() {
     if (!this.L || !this.plane) return;
-    const sw = this.stage.clientWidth, sh = this.stage.clientHeight;
+    const sw = this.stage.clientWidth, sh = this.stage.clientHeight - 44;  // the bottom strip is the other devices' button
     if (!sw) return;
     const { W, H } = this.L;
     if (this.L.phone) { this.plane.style.transform = ''; return; }
