@@ -24,7 +24,21 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .wrap { width: 100%; max-width: calc(var(--page-w) + 2 * var(--gutter)); margin: 0 auto; padding: 0 var(--gutter); }
 main.wrap { padding-top: var(--sp-5); padding-bottom: var(--sp-12); display: grid; grid-template-columns: minmax(0, 1fr);
   gap: var(--section); transition: opacity var(--t) var(--ease); }
-main.booting { visibility: hidden; }  /* painted once with data, instead of empty then shifting */
+/* a first visit: the page's grey shape stands in its HTML until the data takes its place (web/load.js) */
+.sk { display: grid; gap: var(--sp-3); width: 100%; animation: sk-breathe 1.6s var(--ease-in-out) infinite alternate; }
+.sk i { display: block; min-height: 64px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); }
+.sk-rows.tall i { min-height: 120px; }
+.sk-head { align-self: stretch; }
+.sk-head i { min-height: 49px; }
+.sk-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sk-tiles i { min-height: 128px; }
+.sk-tiles i:nth-child(n+5) { grid-column: 1 / -1; min-height: 180px; }
+.sk-split { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); grid-auto-rows: 88px; }
+.sk-split i:first-child { grid-row: span 5; }
+.sk-full i { min-height: calc(100dvh - 200px); }
+@media (max-width: 700px) { .sk-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sk-split { grid-template-columns: minmax(0, 1fr); } }
+main:has(> .sk) > :not(.sk, .error) { display: none; }  /* a page that fills its boxes in place shows them filled */
+@keyframes sk-breathe { from { opacity: .75; } to { opacity: .4; } }
 main.loading > :not(.live):not(.filters) { opacity: .55; }
 /* minmax(0, 1fr): no card's longest word or wide picture can stretch the page past the screen (Safari did, on the deck) */
 #view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section); min-width: 0; }
@@ -248,8 +262,7 @@ body::after {
 @keyframes cy-floor {
   from { transform: perspective(420px) rotateX(72deg) translate3d(0, 0, 0); }
   to { transform: perspective(420px) rotateX(72deg) translate3d(0, 64px, 0); } }
-#cyber-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .6s; }
-#cyber-bg.on { opacity: 1; }
+#cyber-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   body::before, body::after { animation: none; } }
 body { isolation: isolate; }

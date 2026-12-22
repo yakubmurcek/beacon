@@ -317,7 +317,7 @@ a.tpill { text-decoration: none; }
 .tk-hero-title:hover { color: var(--text); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--pc) 50%, transparent); }
 .tk-hero-step { margin: 0; font-size: var(--fs-md); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tk-hero-actions { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
-.tk-first .tk-hero, .tk-hero.enter { animation: tk-hero-in .6s cubic-bezier(.16, 1, .3, 1) both; }
+.tk-hero.enter { animation: tk-hero-in .6s cubic-bezier(.16, 1, .3, 1) both; }
 .tk-hero.going { animation: tk-hero-out .38s cubic-bezier(.7, 0, .84, 0) forwards; }
 @keyframes tk-hero-in { from { opacity: 0; transform: translateY(14px) scale(.98); } }
 @keyframes tk-hero-out { to { opacity: 0; transform: translateX(60px) rotate(2deg); } }
@@ -357,8 +357,6 @@ a.tpill { text-decoration: none; }
 .tk-row.on { background: color-mix(in srgb, var(--pc) 9%, var(--panel)); border-color: color-mix(in srgb, var(--pc) 40%, var(--line)); }
 .tk-row.going { opacity: .35; transform: translateX(8px); }
 .tk-row.going .tk-rt { text-decoration: line-through; }
-.tk-first .tk-row { animation: tk-row-in .5s cubic-bezier(.16, 1, .3, 1) backwards; animation-delay: calc(var(--i) * 45ms + 150ms); }
-@keyframes tk-row-in { from { opacity: 0; transform: translateY(8px); } }
 .tk-tick { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; margin-top: 1px; border-radius: 50%; cursor: pointer;
   border: 2px solid color-mix(in srgb, var(--pc) 70%, var(--line-strong)); background: transparent; color: var(--bg);
   transition: background-color var(--t) var(--ease), transform var(--t) var(--ease); }
@@ -419,9 +417,7 @@ p.tk-pk { margin: 0; text-align: left; }
 .tk-stack { display: flex; height: 14px; gap: 2px; border-radius: var(--r-pill); overflow: hidden; background: var(--panel); }
 .tk-stack span { height: 100%; border-radius: var(--r-xs); background: var(--pc); box-shadow: 0 0 12px -2px var(--pc); cursor: pointer;
   transition: opacity .25s var(--ease), filter .25s var(--ease); }
-.tk-first .tk-stack span { animation: tk-grow-x .9s cubic-bezier(.16, 1, .3, 1) backwards; transform-origin: left; }
 .tk-stack span.dim { opacity: .25; } .tk-stack span:hover { filter: brightness(1.25); }
-@keyframes tk-grow-x { from { transform: scaleX(0); } }
 .tk-legend { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .tk-lg { --pc: var(--other); display: inline-flex; align-items: center; gap: var(--sp-2); height: 28px; padding: 0 var(--sp-3); border-radius: var(--r-pill);
   border: 1px solid var(--raise); background: color-mix(in srgb, var(--text) 2%, transparent); color: var(--muted); font: 500 var(--fs-sm) var(--sans); }
@@ -437,9 +433,6 @@ p.tk-pk { margin: 0; text-align: left; }
 .tk-dots i:hover { transform: scale(1.7); }
 .tk-dots i.live { background: var(--pc); box-shadow: 0 0 8px var(--pc); animation: tk-breathe 2.2s ease-in-out infinite; }
 .tk-dots i.dim { opacity: .18; }
-.tk-first .tk-dots i { animation: tk-dot-in .4s var(--ease) backwards; animation-delay: calc(var(--i) * 6ms + 300ms); }
-.tk-first .tk-dots i.live { animation: tk-dot-in .4s var(--ease) backwards, tk-breathe 2.2s ease-in-out infinite; }
-@keyframes tk-dot-in { from { opacity: 0; transform: scale(0); } }
 @keyframes tk-breathe { 50% { opacity: .6; } }
 .tk-dv { display: flex; align-items: baseline; gap: var(--sp-2); font: 600 var(--fs-md) var(--sans); color: var(--quiet); flex-wrap: wrap; }
 .tk-dv b { font: 800 var(--fs-2xl)/1 var(--display); }
@@ -467,8 +460,6 @@ a.tk-results { color: inherit; text-decoration: none; }
 .tk-bar:hover:not(:disabled), .tk-bar.pk { background: color-mix(in srgb, var(--text) 4%, transparent); border: 0; }
 .tk-bar .pair { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
 .tk-bar .pair i { width: 38%; min-height: 2px; border-radius: 4px 4px 0 0; }
-.tk-first .tk-bar .pair i { animation: tk-grow-y .7s cubic-bezier(.16, 1, .3, 1) backwards; animation-delay: calc(var(--i) * 16ms + 400ms); transform-origin: bottom; }
-@keyframes tk-grow-y { from { transform: scaleY(0); } }
 .tk-bar .nb { background: var(--line-strong); }
 .tk-bar .db { background: var(--good); box-shadow: 0 0 8px color-mix(in srgb, var(--good) 35%, transparent); }
 .tk-bar.pk .db { box-shadow: 0 0 8px var(--good); }
@@ -572,6 +563,7 @@ body.tk-sub #view.tk-scroll { overflow: visible; display: grid; grid-template-co
   .tk-side > .tk-goal { order: 2; }
   #capture { order: 3; }
   #view.tk-scroll { order: 4; flex: none; min-height: 0; overflow: visible; margin: 0; padding: 0; gap: var(--sp-4); -webkit-mask-image: none; mask-image: none; }
+  .tk-side > .sk { order: 5; }
   .tk-tile { order: 5; padding: var(--sp-4); }
   .tk-tile:hover { transform: none; }
   .tk-kbd { display: none; }
@@ -597,6 +589,6 @@ body.tk-sub #view.tk-scroll { overflow: visible; display: grid; grid-template-co
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tk-hero, .tk-row, .tk-stack span, .tk-dots i, .tk-bar .pair i, .tk-panel, .tk-add .cchip { animation: none !important; }
+  .tk-hero, .tk-dots i, .tk-panel, .tk-add .cchip { animation: none !important; }
   .tk-row, .tk-tile, .tk-tick, .tk-btn, .tk-wd .sq { transition: none; }
 }

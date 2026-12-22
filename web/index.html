@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="hub.css">
   <script src="hub.js" defer></script>
   <script src="/config.js"></script>
+  <script type="module" blocking="render" src="app.js"></script>
 </head>
 <body class="usage-page">
   <header class="top">
@@ -44,6 +45,7 @@
   <script>try{document.documentElement.style.setProperty("--cy-t",-(Date.now()%60000)/1000+"s");const n=Number(localStorage.getItem("hub.decisionsOpen"));if(n>0)document.getElementById("hub-decisions-badge").textContent=String(n)}catch(e){}</script>
 
   <main class="wrap" id="main">
+    <div class="sk sk-tiles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <a class="usemap-badge" href="/usage-map"><span aria-hidden="true">👆</span> How you use Beacon itself <span aria-hidden="true">→</span></a>
     <div class="machines" id="machines"></div>
     <p class="error" id="error" hidden></p>
@@ -164,6 +166,5 @@
   </aside>
   <div class="tooltip" id="tooltip" hidden></div>
 
-  <script type="module" src="app.js"></script>
 </body>
 </html>

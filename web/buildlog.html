@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="hub.css">
   <script src="hub.js" defer></script>
   <script src="/config.js"></script>
+  <script type="module" blocking="render" src="buildlog.js"></script>
 </head>
 <body class="buildlog-page">
   <header class="top">
@@ -32,10 +33,9 @@
 
   <main class="wrap" id="main">
     <p class="error" id="error" hidden></p>
-    <section id="view" aria-live="polite"></section>
+    <section id="view" aria-live="polite"><div class="sk sk-tiles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
   </main>
   <div class="lightbox" id="lightbox" hidden></div>
 
-  <script type="module" src="buildlog.js"></script>
 </body>
 </html>
