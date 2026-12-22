@@ -270,8 +270,8 @@ def self_repair(_hour: int, ctx: Ctx) -> list[Limit]:
     if now and now['on'] and ctx['now'] < float(now['today'].get('paused_until') or 0):
         state, words = 'closed', f'Paused itself: {misses} repairs in a row did not hold'
     return [{'id': 'self-repair', 'icon': '🔧', 'title': 'Self-repair',
-             'rule': f'One agent per failure, one at a time · at most {minutes} min and {usd:g} USD at API prices each, {runs} a day · '
-                     f'{misses} repairs in a row that do not hold pause it for {hours} hours',
+             'rule': f'One agent per failure, one at a time · at most {minutes} min and {usd:g} USD at API prices each, '
+                     f'{runs} a day · {misses} repairs in a row that do not hold pause it for {hours} hours',
              'state': state, 'now': words, 'source': 'hub/repair.py'}]
 
 

@@ -112,7 +112,9 @@ def machines_moves(machines: Any, now: float) -> list[Move]:
     """The machine problems that are ready to tell (past their grace), longest broken first."""
     view = machines.view()
     repairs = getattr(machines, 'repairs', None)  # what self-repair has, a second fixer would only get in the way of
-    probs = sorted(((k, v) for k, v in machines.problems(view).items() if v[2] and not (repairs and repairs.silences(k))), key=lambda kv: kv[1][1] or now)
+    known = machines.problems(view).items()
+    probs = sorted(((k, v) for k, v in known if v[2] and not (repairs and repairs.silences(k))),
+                   key=lambda kv: kv[1][1] or now)
     out: list[Move] = []
     for key, (text, _since, _ready) in probs[:MAX]:
         label, why = machine_problem(key, text)
