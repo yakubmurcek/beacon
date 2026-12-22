@@ -1,11 +1,13 @@
 """Pages, files and short links: what serve_static answers for each kind of path, pinned before it was split up."""
 import gzip
 import http.client
+import itertools
 import json
 import os
 import re
 import time
 import unittest
+from unittest import mock
 
 from test_tasks import ROOT, LiveHub
 
@@ -94,19 +96,14 @@ class StaticTest(LiveHub, unittest.TestCase):
     def test_a_read_that_brings_nothing_new_is_a_304(self):
         res, _ = self.get('/api/tasks/projects', {})
         self.assertEqual((res.status, res.getheader('Cache-Control')), (200, 'private, no-cache'))
-        again, nothing = self.get('/api/tasks/projects', {'If-None-Match': res.getheader('ETag')})
-        self.assertEqual((again.status, nothing), (304, b''))
+        again = self.get('/api/tasks/projects', {'If-None-Match': res.getheader('ETag')})
+        self.assertEqual((again[0].status, again[1]), (304, b''))
         self.assertIsNone(self.get('/api/nothing-here', {})[0].getheader('ETag'))
 
     def test_only_a_page_gets_an_old_answer_and_it_says_so(self):
-        class Slow:
-            n = 0
-
-            def api(self):
-                self.n += 1
-                return {'n': self.n}
+        builds = itertools.count(1)
         handler = self.server.Handler
-        was, handler.machines = handler.machines, Slow()
+        was, handler.machines = handler.machines, mock.Mock(api=lambda: {'n': next(builds)})
         self.addCleanup(setattr, handler, 'machines', was)
 
         def ask(headers):
@@ -115,8 +112,7 @@ class StaticTest(LiveHub, unittest.TestCase):
         self.assertEqual((ask({}), ask({})), ((1, None), (2, None)))  # an agent: built now, every time
         page = {'X-Stale-Ok': '1'}
         self.assertEqual((ask(page), ask(page)), ((3, None), (3, None)))
-        key = ('/api/machines', handler.machines)
-        self.server.CACHE._vals[key] = (0.0 + time.time() - 300, {'n': 3})
+        self.server.CACHE._vals['/api/machines', handler.machines] = (time.time() - 300, {'n': 3})
         self.assertEqual(ask(page), (3, '1'))
 
     def test_head_sends_the_headers_without_the_body(self):
