@@ -555,6 +555,8 @@ body.tk-sub .tk-col { gap: var(--sp-6); }
 body.tk-sub #view.tk-scroll { overflow: visible; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section); margin: 0; padding: 0;
   -webkit-mask-image: none; mask-image: none; }
 
+.tk-side > .sk { grid-column: 1 / -1; }
+
 /* phones: one column in reading order, the page scrolls; the panel is a sheet over everything */
 @media (max-width: 900px) {
   .tk { display: flex; flex-direction: column; gap: var(--sp-4); }
