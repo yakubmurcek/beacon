@@ -409,7 +409,7 @@ function render() {
 async function load() {
   const asked = chosen;
   try {
-    const x = await api('/api/eventscout' + (asked ? `?run=${encodeURIComponent(asked)}` : ''));
+    const x = await api(asked ? `/api/eventscout?run=${encodeURIComponent(asked)}` : '/api/eventscout');
     if (asked !== chosen) return;  // he tapped another run meanwhile: its own answer comes
     showError(null);
     if (!chosen) snap.set('events', x);
@@ -436,7 +436,7 @@ function markTab() {
   let on = 0;
   tabs.forEach((a, i) => { const top = document.querySelector(a.getAttribute('href'))?.getBoundingClientRect().top; if (top != null && top <= 180) on = i; });
   if (window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) on = tabs.length - 1;
-  tabs.forEach((a, i) => a.classList.toggle('on', i === on));
+  tabs.forEach((a, i) => { a.classList.toggle('on', i === on); });
 }
 window.addEventListener('scroll', markTab, { passive: true });
 

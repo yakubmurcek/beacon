@@ -16,19 +16,20 @@ EventScout = importlib.import_module('eventscout').EventScout
 
 
 def ev(n=1, **more):
-    return {'title': f'Meetup {n}', 'url': f'https://example.com/{n}', 'start': f'2030-01-{n:02d}T18:00:00', 'city': 'Brno', 'price': 'free',
-            'why': 'Owners in the room', 'clients': 7, 'job': 3, 'access': 'open', 'access_note': '', 'link': 'ok', 'found_by': ['a'],
-            'remembered': False, 'series': None, **more}
+    return {'title': f'Meetup {n}', 'url': f'https://example.com/{n}', 'start': f'2030-01-{n:02d}T18:00:00', 'city': 'Brno',
+            'price': 'free', 'why': 'Owners', 'clients': 7, 'job': 3, 'access': 'open', 'access_note': '', 'link': 'ok',
+            'found_by': ['a'], 'remembered': False, 'series': None, **more}
 
 
 def agent(name, start, end, steps=()):
     clock = '2029-12-31T06:{:02d}:00Z'.format
-    return {'name': name, 'model': 'claude-sonnet-5', 'start': clock(start), 'end': clock(end), 'tokens_out': 100, 'sites': ['example.com'],
-            'steps': [{'t': clock(t), 'kind': kind, 'what': what} for t, kind, what in steps]}
+    return {'name': name, 'model': 'claude-sonnet-5', 'start': clock(start), 'end': clock(end), 'tokens_out': 100,
+            'sites': ['example.com'], 'steps': [{'t': clock(t), 'kind': kind, 'what': what} for t, kind, what in steps]}
 
 
 RUN = {'at': '2029-12-31T07:20:00', 'pinged': True, 'found': {'a': 2, 'b': 2}, 'missing': [],
-       'events': [ev(1), ev(2, found_by=['a', 'b'], access='closed', access_note='Members only'), ev(3, found_by=['b'], link='dead'),
+       'events': [ev(1), ev(2, found_by=['a', 'b'], access='closed', access_note='Members only'),
+                  ev(3, found_by=['b'], link='dead'),
                   ev(4, found_by=[], remembered=True, series=0)],
        'picks': [], 'sent': ['https://example.com/1|2030-01-01T18:00:00'],
        'trace': {'agents': [agent('a', 0, 8, [(1, 'search', 'meetups'), (2, 'open', 'example.com')]),
@@ -110,7 +111,8 @@ class Runs(unittest.TestCase):
 
     def test_an_unknown_word_never_breaks_the_page(self):
         broken = {**agent('b', 5, 9), 'start': 'yesterday'}
-        self.es.save(run(events=[ev(1, access='maybe', link='?', series=5, city='')], trace={'agents': [broken, {'name': 'x'}, 3]}))
+        self.es.save(run(events=[ev(1, access='maybe', link='?', series=5, city='')],
+                         trace={'agents': [broken, {'name': 'x'}, 3]}))
         r = self.es.view()['run']
         e = r['events_list'][0]
         self.assertEqual((e['access'], e['link'], e['series'], e['city'], r['agents']), ('unknown', 'unknown', None, '?', []))
@@ -122,7 +124,8 @@ class Runs(unittest.TestCase):
         self.assertIsNone(EventScout(self.folder, Boxes([])).job())
 
     def test_labs_lists_what_is_still_to_come_best_first(self):
-        self.es.save(run(events=[ev(1, clients=9), ev(3, clients=4, access='closed'), ev(5, clients=8), ev(6, clients=8, series=2)]))
+        self.es.save(run(events=[ev(1, clients=9), ev(3, clients=4, access='closed'), ev(5, clients=8),
+                                  ev(6, clients=8, series=2)]))
         got = self.es.items(datetime.date(2030, 1, 2))
         self.assertEqual([i['title'] for i in got['items']], ['Meetup 5', 'Meetup 3'])
         self.assertEqual((got['worth'], got['items'][0]['tone'], got['items'][1]['tone']), (1, 'good', ''))

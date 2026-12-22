@@ -1597,8 +1597,8 @@ def main():
     Handler.labs.ux = Handler.ux  # its beacon_use source
     Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
     Handler.eventscout = Handler.labs.eventscout = EventScout(os.path.join(os.path.dirname(db), 'eventscout'), Handler.machines)
-    Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
-    Handler.storage = Handler.labs.storage
+    # one reader, one cache: Labs and the Machines tab show the same rows
+    Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
     Handler.week, Handler.meetings = (Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines),
                                       Meetings(Handler.store, Handler.tasks))
     # every page's next moves (task 1960): each page's own service is its data source

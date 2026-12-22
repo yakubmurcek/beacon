@@ -76,10 +76,12 @@ def event(raw: object, i: int) -> Obj:
         raise ValueError(f'event {i} has no title or link')
     datetime.datetime.fromisoformat(start)
     series = e.get('series')
-    return {'title': title, 'url': url, 'start': start, 'city': line(e.get('city'), 80) or '?', 'price': line(e.get('price'), 120),
+    return {'title': title, 'url': url, 'start': start, 'city': line(e.get('city'), 80) or '?',
+            'price': line(e.get('price'), 120),
             'why': line(e.get('why')), 'clients': score(e.get('clients')), 'job': score(e.get('job')),
             'access': e['access'] if e.get('access') in ACCESS else 'unknown', 'note': line(e.get('access_note')),
-            'link': e['link'] if e.get('link') in LINKS else 'unknown', 'found_by': [k for k in ('a', 'b') if k in rows(e.get('found_by'))],
+            'link': e['link'] if e.get('link') in LINKS else 'unknown',
+            'found_by': [k for k in ('a', 'b') if k in rows(e.get('found_by'))],
             'remembered': e.get('remembered') is True,
             'series': series if isinstance(series, int) and not isinstance(series, bool) and 0 <= series < i else None}
 
@@ -89,7 +91,8 @@ def agent(raw: object) -> Obj | None:
     a = obj(raw)
     try:
         start, end = stamp(a.get('start')), stamp(a.get('end'))
-        steps = [[stamp(s.get('t')), s['kind'], line(s.get('what'), 160)] for s in map(obj, rows(a.get('steps'))) if s.get('kind') in KINDS]
+        steps = [[stamp(s.get('t')), s['kind'], line(s.get('what'), 160)]
+                 for s in map(obj, rows(a.get('steps'))) if s.get('kind') in KINDS]
     except ValueError:
         return None
     if a.get('name') not in AGENTS or end < start:
@@ -125,7 +128,8 @@ def numbers(run: Obj) -> Obj:
             'events': len(events), 'new': len(new), 'remembered': len(events) - len(new),
             'found': sum(run['found'].values()) or sum(len(e['found_by']) for e in new), 'found_by': run['found'],
             'only_a': by['a'], 'only_b': by['b'], 'both': by['both'], 'links': {k: links[k] for k in LINKS},
-            'shut': sum(e['access'] in ('closed', 'waitlist') for e in events), 'picked': len(run['picks']), 'sent': len(run['sent']),
+            'shut': sum(e['access'] in ('closed', 'waitlist') for e in events),
+            'picked': len(run['picks']), 'sent': len(run['sent']),
             'sites': len({s for a in scouts for s in a['sites']}), 'steps': sum(len(a['steps']) for a in scouts),
             'seconds': round(span), 'tokens': sum(a['tokens'] for a in run['agents'])}
 
@@ -133,7 +137,8 @@ def numbers(run: Obj) -> Obj:
 def shown(run: Obj) -> Obj:
     """The run for the page: its numbers, each event with its marks, and the trace in seconds from the start."""
     picks, sent = set(run['picks']), set(run['sent'])
-    events = [{**e, 'picked': f"{e['url']}|{e['start']}" in picks, 'sent': f"{e['url']}|{e['start']}" in sent} for e in run['events']]
+    keyed = [(e, f"{e['url']}|{e['start']}") for e in run['events']]
+    events = [{**e, 'picked': key in picks, 'sent': key in sent} for e, key in keyed]
     zero = min((a['start'] for a in run['agents']), default=run['at'])
     end = max([a['end'] for a in run['agents']], default=zero)
     lanes = [{**a, 'start': round(a['start'] - zero, 1), 'end': round(a['end'] - zero, 1),
@@ -189,7 +194,8 @@ class EventScout:
         for m in map(obj, boxes):
             for j in map(obj, rows(m.get('jobs'))):
                 if j.get('name') == JOB:
-                    return {'machine': m.get('machine'), 'status': j.get('status'), 'last_run': j.get('last_run'), 'next_run': j.get('next_run')}
+                    return {'machine': m.get('machine'), 'status': j.get('status'),
+                            'last_run': j.get('last_run'), 'next_run': j.get('next_run')}
         return None
 
     def view(self, run_id: str | None = None) -> Obj:
@@ -212,9 +218,10 @@ class EventScout:
         for e in events:
             start, best = datetime.datetime.fromisoformat(e['start']), max(e['clients'], e['job'])
             clock = f' {start:%H:%M}' if start.hour or start.minute else ''
+            when = f'{DAYS[start.weekday()]} {start.day}.{start.month}.{clock}'
             door = {'closed': ' · write to the organizer first', 'waitlist': ' · full, waitlist'}.get(e['access'], '')
             items.append({'title': e['title'], 'tone': 'good' if best >= GOOD else '',
-                          'sub': f"{best}/10 {'clients' if e['clients'] >= e['job'] else 'job'} · {DAYS[start.weekday()]} {start.day}.{start.month}.{clock} "
+                          'sub': f"{best}/10 {'clients' if e['clients'] >= e['job'] else 'job'} · {when} "
                                  f"{e['city']}{door}" + (f" · {e['why']}" if e['why'] else '')})
         return {'kind': 'items', 'items': items, 'count': len(items), 'worth': sum(x['tone'] == 'good' for x in items),
                 'at': run['at'] if run else None}

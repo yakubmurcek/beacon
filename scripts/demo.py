@@ -433,8 +433,10 @@ def utc(t: float) -> str:
 def scout_run():
     """One made-up run of the networking scout (/events), finished yesterday."""
     dice, end = Dice('scout'), time.time() - 86400
-    events = [{'title': f'{what} {i + 1}', 'url': f'https://example.com/event/{i + 1}', 'city': ('Praha', 'Brno', 'Olomouc')[i % 3],
-               'start': time.strftime('%Y-%m-%dT18:00:00', time.localtime(end + (i + 3) * 86400)), 'price': ('free', '300 CZK')[i % 2],
+    events = [{'title': f'{what} {i + 1}', 'url': f'https://example.com/event/{i + 1}',
+               'city': ('Praha', 'Brno', 'Olomouc')[i % 3],
+               'start': time.strftime('%Y-%m-%dT18:00:00', time.localtime(end + (i + 3) * 86400)),
+               'price': ('free', '300 CZK')[i % 2],
                'why': 'Owners of small companies, with time to talk after the program', 'clients': dice.randint(3, 9),
                'job': dice.randint(2, 8), 'access': ('open', 'open', 'closed', 'waitlist')[i % 4],
                'access_note': 'Members only' if i % 4 == 2 else '', 'link': 'ok', 'found_by': (['a'], ['b'], ['a', 'b'])[i % 3],
