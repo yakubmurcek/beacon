@@ -148,7 +148,7 @@ function thread(steps) {
 function lanes() {
   const st = trip.steps;
   const days = st.map((x, i) => (i === 0 || isoDay(x.at) !== isoDay(st[i - 1].at) ? dayShort(x.at) : ''));
-  return h('div', { class: 'jr-lanes', style: `--n:${st.length}` },
+  return h('div', { class: `jr-lanes${st.length > 15 ? ' long' : ''}`, style: `--n:${st.length}` },
     LANES.map(([w, label], r) => h('div', { class: `jr-lane ${w}`, style: `grid-row:${r + 1}` }, h('span', {}, label))),
     h('div', { class: 'jr-wire' }, thread(st)),
     st.map(node),
@@ -166,7 +166,7 @@ function detail(/** @type {Step} */ x) {
 const chips = (/** @type {Step} */ x) => (x.chips.length ? h('div', { class: 'jr-chips' }, x.chips.map(([e, t]) => h('span', {}, `${e} ${t}`))) : null);
 
 function stepWhen(/** @type {Step} */ x) {
-  if (x.kind === 'wait') return `${dayShort(x.at)} to ${dayShort(x.until)}`;
+  if (x.kind === 'wait' && isoDay(x.at) !== isoDay(x.until)) return `${dayShort(x.at)} to ${dayShort(x.until)}`;
   return x.until && mins(x) >= 1 ? `${clock(x.at)} to ${clock(x.until)}` : clock(x.at);
 }
 
@@ -182,7 +182,7 @@ function card() {
   }
   return h('div', { class: `jr-card ${x.who}` },
     h('span', { class: 'jr-disc big' }, icon(x.kind)),
-    h('div', { class: 'jr-text' }, h('div', { class: 'jr-by' }, h('b', {}, WHO[x.who]), h('span', {}, x.kind === 'wait' ? stepWhen(x) : `${dayShort(x.at)} · ${stepWhen(x)}`)),
+    h('div', { class: 'jr-text' }, h('div', { class: 'jr-by' }, h('b', {}, WHO[x.who]), h('span', {}, x.kind === 'wait' && isoDay(x.at) !== isoDay(x.until) ? stepWhen(x) : `${dayShort(x.at)} · ${stepWhen(x)}`)),
       h('h3', {}, x.title), detail(x) && h('p', {}, detail(x)), chips(x), note(x)),
     mins(x) >= 1 ? h('div', { class: 'jr-took' }, h('b', {}, span(mins(x))), h('span', {}, x.kind === 'wait' ? 'waiting' : 'of work')) : null);
 }
@@ -217,6 +217,10 @@ function place() {
     const i = Number(/** @type {HTMLElement} */ (el).dataset.i);
     el.classList.toggle('now', i === at);
     el.classList.toggle('later', at >= 0 && i > at);
+  }
+  const way = root.querySelector('.jr-lanes'), front = way?.querySelector('.jr-node.now');
+  if (way && front instanceof HTMLElement && way.scrollWidth > way.clientWidth) {
+    way.scrollTo({ left: front.offsetLeft - way.clientWidth / 2, behavior: 'smooth' });
   }
   $('jr-card').replaceChildren(card());
   const b = $('jr-play');
