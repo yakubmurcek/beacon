@@ -23,6 +23,7 @@ except ImportError:  # run as a script from hub/
 STATUSES = ('todo', 'doing', 'done', 'dropped')
 OPEN = ('todo', 'doing')
 CLOSED = ('done', 'dropped')
+HOLD_TAG = 'awaiting-merge'  # a task kept doing while its PR is open (hub/loose.py)
 STALE_AFTER = 14 * 86400   # open and untouched this long: ask keep or drop
 SETTLE_SLACK = 30 * 60     # a task linked this long before a session's last reply belongs to that reply
 TITLE_MAX = 120
@@ -165,6 +166,7 @@ class Tasks:
         store.on_live = self.settle
         self.on_note = None  # set by questions.Questions: a ⏳ note asks, his note answers
         self.on_close = None  # set by questions.Questions: a closed task's open questions are withdrawn
+        self.hold = None  # set by loose.Loose: the open PRs of a task; a task with one stays doing (done = merged)
 
     def settle(self, machines):
         """A waiting session whose last reply filed tasks for him, all of them now closed, is
@@ -272,7 +274,7 @@ class Tasks:
         if not isinstance(fields, dict):
             raise ValueError('body: expected a JSON object')
         with self.store.connect() as con:
-            cur = con.execute('SELECT status, closed_at, body FROM tasks WHERE id = ?', (tid,)).fetchone()
+            cur = con.execute('SELECT status, closed_at, body, tags FROM tasks WHERE id = ?', (tid,)).fetchone()
         if not cur:
             return None
         if 'title' in fields and 'body' not in fields:
@@ -281,6 +283,12 @@ class Tasks:
             if not isinstance(fields.get('title'), str) or not split_paste(fields['title'])[1]:
                 del fields['body']
         cols = self.clean(fields, new=False)
+        held = self.hold(tid) if self.hold and cols.get('status') == 'done' and cur['status'] not in CLOSED else []
+        tags = json.loads(cols.get('tags') or cur['tags'] or '[]')
+        if held:  # done means merged (task 2480): its own PR still open keeps it doing until GitHub shows the merge
+            cols['status'], cols['tags'] = 'doing', json.dumps(tags + [HOLD_TAG] * (HOLD_TAG not in tags))
+        elif 'status' in cols and HOLD_TAG in tags:  # any other move ends the hold
+            cols['tags'] = json.dumps([t for t in tags if t != HOLD_TAG])
         now = time.time()
         with self.store.connect() as con:
             if 'status' in cols:
@@ -293,6 +301,11 @@ class Tasks:
             if cols:
                 con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ?',
                             [*cols.values(), tid])
+        if held:  # never ⏳: that note would be a question for him (questions.task_note)
+            wait = '🔒 Waiting for merge: ' + ', '.join(held) + '. The task closes by itself once it merges on GitHub.'
+            notes = (self.get(tid) or {}).get('comments') or []
+            if not notes or notes[-1]['text'] != wait:  # a retried done adds no second note
+                self.comment(tid, wait, author='beacon')
         if self.on_close and cols.get('status') in CLOSED:  # after the commit, like on_note
             self.on_close(tid)
         return self.get(tid)

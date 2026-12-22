@@ -213,10 +213,10 @@
    "check": "layout check (Chrome)",
    "run": "layout",
    "expect": "a placeholder is longer than its field",
-   "file": "web/i18n-cs.js",
+   "file": "web/labs.html",
    "replace": [
-    "'Zeptej se na studio'",
-    "'Zeptej se na cokoli o svém studiu a o všem kolem'"
+    "placeholder=\"Ask about your studio\"",
+    "placeholder=\"Ask anything about your studio and everything around it, at any length\""
    ],
    "pages": "/labs"
   },
@@ -270,18 +270,6 @@
     "x.w, h('b', null, String(x.n + 1)))));"
    ],
    "pages": "/outreach"
-  },
-  {
-   "name": "English line left in Czech",
-   "check": "layout check (Chrome)",
-   "run": "layout",
-   "expect": "English left in the Czech look",
-   "file": "web/i18n-cs.js",
-   "replace": [
-    "    'The agents have it.': 'Agenti to mají.',\n",
-    ""
-   ],
-   "pages": "/tasks"
   },
   {
    "name": "picture mostly empty",

@@ -35,9 +35,11 @@ LINKS = OUT['links']
 TZ = zoneinfo.ZoneInfo(TIMEZONE)  # the server runs on UTC; the owner reads local time
 STALE_SEC = 3 * 3600   # the hourly collector missing three runs: every number on the strip says so
 
+PUBLIC = {'cloudflare': 'https://dash.cloudflare.com/', 'tiktok': 'https://www.tiktok.com/'}  # when settings name none
 SOURCES = {  # name in rank_meta -> label, link (the links are the deployment's own accounts: settings `outcomes.links`)
-    name: (label, LINKS.get(name, '')) for name, label in (
+    name: (label, LINKS.get(name) or PUBLIC.get(name, '')) for name, label in (
         ('appstore', 'App Store'), ('roblox', 'Roblox'), ('reach', 'TikTok + Roblox visits'), ('vercel', 'Vercel'),
+        ('cloudflare', 'Cloudflare'), ('tiktok', 'TikTok'),
         ('bank', 'Bank statements'), ('mail', 'Mail'), ('calls', 'Call recordings'))
 }
 
@@ -57,6 +59,7 @@ PARTS = [
     ('calls', 'Recorded', 'calls', 'calls', 'count'),
 ]
 LINK_OF = {'roblox_visits': 'roblox'}  # a part whose source reads several platforms names and links its own platform
+TIMER_DAYS = 6  # a site deployed on this many of the last 7 days is refreshed by a timer: its deploys are not ships
 SHORT = {'TikTok views': 'TikTok', 'Roblox visits': 'Roblox', 'App Store views': 'App Store', 'Roblox new players': 'Roblox',
          'App downloads': 'App Store', 'Roblox buyers': 'Roblox', 'App purchases': 'App Store', 'Robux, his half': 'Robux'}  # on the card, the card says what
 CARDS = [  # key, label, emoji, unit
@@ -118,6 +121,7 @@ class Period:
     def __init__(self, data, key, start, end, now):
         self.series, self.releases, self.sources, self.robux_ever = data
         self.key, self.start, self.end, self.now = key, start, end, now
+        self.now_day = end
         self.days = day_list(start, end)
         self.lo, self.hi = start.isoformat(), end.isoformat()
 
@@ -132,7 +136,7 @@ class Period:
             # the source's data stops before this period starts: unknown, not 0
             late = (self.end - datetime.date.fromisoformat(through)).days
             if late <= 7:
-                return None, 'late', f'{SOURCES[src_name][0]} reports {late} days late'
+                return None, 'late', f'{SOURCES[src_name][0]} reports {late} day{"s" if late > 1 else ""} late'
             return None, 'down', age  # weeks old: something stopped (or waits for his statements), say it loudly
         return None
 
@@ -148,6 +152,19 @@ class Period:
             age = f'counted since {datetime.date.fromisoformat(since).strftime("%-d %b")}'
         return val, 'ok', age
 
+    def latest(self, key, through):
+        """What the source has when this period isn't in yet: its newest day (today) or its newest 7 days."""
+        if not isinstance(through, str):
+            return None
+        end = datetime.date.fromisoformat(through)
+        n = 1 if self.key == 'today' else 7
+        days = day_list(end - datetime.timedelta(days=n - 1), end)
+        val = sum((self.series.get(d) or {}).get(key, 0) for d in days)
+        val = round(val * ROBUX_SHARE if key == 'robux_kc' else val)
+        if key == 'robux_kc' and self.robux_ever < DEVEX_MIN:
+            return None  # not his money yet: nothing to stand in for the period
+        return {'value': val, 'from': days[0], 'to': days[-1]}
+
     def part(self, spec):
         """One part of a number card (a row of PARTS)."""
         _card, label, key, src_name, unit = spec
@@ -155,46 +172,71 @@ class Period:
         through = (src.get('through_by') or {}).get(key) or src.get('through')
         age = age_note(src_name, src, self.start, self.end, self.now, through)
         val, state, age = self.value(src, src_name, key, age, through)
+        last = self.latest(key, through) if state == 'late' else None
         home = SOURCES[LINK_OF.get(key) or src_name]  # the platform this part names and links
         part = {'label': label, 'short': SHORT.get(label, label),
                 'value': val, 'unit': unit, 'source': home[0],
                 'link': home[1], 'ok': val is not None, 'state': state, 'age': age}
+        if last:
+            part['last'] = last
         if key == 'robux_kc' and part['ok'] and self.robux_ever < DEVEX_MIN:
             # shown, but not money yet: Roblox pays out only from 30,000 earned Robux (DevEx)
             part['counted'] = False
             part['age'] = f'not cashable yet: {round(self.robux_ever):,} of {DEVEX_MIN:,} R$ earned'
         return part
 
-    def shipped_items(self):
-        """What went live: App Store versions and Roblox updates from the releases, sites from Vercel's days."""
+    def sites(self):
+        """Every site deployed to production per day (Vercel and Cloudflare), minus sites a timer redeploys daily."""
+        days = {}
+        for name in ('vercel', 'cloudflare'):
+            v = self.sources.get(name) or {}
+            if v.get('ok') and isinstance(v.get('sites'), list):
+                for x in v['sites']:
+                    days.setdefault(str(x.get('name')), set()).add(str(x.get('day')))
+        week = set(day_list(self.now_day - datetime.timedelta(days=6), self.now_day))
+        return {n: ds for n, ds in days.items() if len(ds & week) < TIMER_DAYS}
+
+    def shipped_items(self, lo=None, hi=None):
+        """What went live: App Store versions and Roblox updates, sites deployed, his own videos posted."""
+        lo, hi = lo or self.lo, hi or self.hi
         items = {}
         for r in self.releases:
-            if self.lo <= r['day'] <= self.hi and r.get('kind') in ('appstore', 'roblox'):
+            if lo <= r['day'] <= hi and r.get('kind') in ('appstore', 'roblox'):
                 items[r['key']] = {'what': r['what'], 'day': r['day'], 'kind': r['kind']}
-        v = self.sources.get('vercel') or {}
-        if v.get('ok') and isinstance(v.get('sites'), list):
-            per = {}
-            for s in v['sites']:
-                if self.lo <= str(s.get('day')) <= self.hi:
-                    per.setdefault(s.get('name'), []).append(s['day'])
-            for name, ds in per.items():
-                items['web:' + str(name)] = {'what': site_name(name) + (f' ×{len(ds)}' if len(ds) > 1 else ''),
-                                             'day': max(ds), 'kind': 'web'}
+        for name, ds in self.sites().items():
+            inside = sorted(d for d in ds if lo <= d <= hi)
+            if inside:
+                items['web:' + name] = {'what': site_name(name) + (f' ×{len(inside)}' if len(inside) > 1 else ''),
+                                        'day': inside[-1], 'kind': 'web'}
+        reach = self.sources.get('reach') or {}
+        for i, v in enumerate(reach.get('posted') or []):
+            if lo <= str(v.get('day')) <= hi:
+                items[f'video:{i}'] = {'what': 'TikTok: ' + (v.get('what') or 'a video'), 'day': v['day'], 'kind': 'video'}
         return items
 
     def fill_shipped(self, sh):
         items = self.shipped_items()
         sh['items'] = sorted(items.values(), key=lambda x: x['day'], reverse=True)
         sh['value'] = len(items)
-        for name, label in (('appstore', 'App Store'), ('roblox', 'Roblox'), ('vercel', 'Sites')):
-            src = self.sources.get(name) or {}
-            n = sum(1 for x in items.values() if x['kind'] == {'vercel': 'web'}.get(name, name))
+        web_ok = any((self.sources.get(n) or {}).get('ok') for n in ('vercel', 'cloudflare'))
+        for name, label, kind, known in (('appstore', 'App Store', 'appstore', None), ('roblox', 'Roblox', 'roblox', None),
+                                      ('vercel', 'Sites', 'web', web_ok), ('tiktok', 'Videos', 'video', None)):
+            src = self.sources.get('reach' if kind == 'video' else name) or {}
+            ok = bool(src.get('ok')) if known is None else known
+            n = sum(1 for x in items.values() if x['kind'] == kind)
             age = age_note(name, {k: v for k, v in src.items() if k != 'through'}, self.end, self.end, self.now)
-            sh['parts'].append({'label': label, 'value': n if src.get('ok') else None, 'unit': 'count',
-                                'source': SOURCES[name][0], 'link': SOURCES[name][1], 'ok': bool(src.get('ok')),
-                                'state': 'ok' if src.get('ok') else 'down', 'age': age})
-            if not src.get('ok'):
+            source = 'Vercel + Cloudflare' if kind == 'web' else SOURCES[name][0]
+            sh['parts'].append({'label': label, 'short': label, 'value': n if ok else None, 'unit': 'count',
+                                'source': source, 'link': SOURCES[name][1], 'ok': ok,
+                                'state': 'ok' if ok else 'down', 'age': age})
+            if not ok:
                 sh['down'] += 1
+        if not items:  # nothing yet in this period: the newest ship before it, so the card still says something
+            before = self.shipped_items((self.start - datetime.timedelta(days=35)).isoformat(),
+                                        (self.start - datetime.timedelta(days=1)).isoformat())
+            if before:
+                last = max(before.values(), key=lambda x: x['day'])
+                sh['last'] = {'what': last['what'], 'day': last['day']}
 
     def recent_calls(self):
         calls = self.sources.get('calls') or {}

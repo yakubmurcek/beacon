@@ -4,7 +4,7 @@
 // for, and saves per page and look: viewport-sized tiles (a tall full-page shot gets shrunk and clipped text vanishes)
 // and what the page says (its visible text, its buttons and links). It also plays the moments that only happen on a
 // tap (a decision mid-answer, a task opened) and probes every button for one that does nothing.
-// Usage: node scripts/ui_states.mjs <hub url> <out dir> <state> [--looks paper-en,cyber-cs] [--pages /a,/b] [--moments]
+// Usage: node scripts/ui_states.mjs <hub url> <out dir> <state> [--looks paper-en,cyber-en] [--pages /a,/b] [--moments]
 //        [--probe]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';

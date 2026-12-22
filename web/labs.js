@@ -1,6 +1,7 @@
 // Labs: ask Beacon in words or by voice; the answer streams in as cards (hub/labs.py writes the catalog).
 // Everything the model wrote goes in through textContent, never as markup.
 import { mountMoves } from './moves.js';
+import { backupRow } from './backups-rows.js';
 import { num } from './shared.js';
 
 mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
@@ -76,7 +77,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       if (d && d.kind === 'series') { value = d.total; unit = d.unit; dl = delta(d.total, d.prev, d.span); if (!dl) note = note || d.span; }
       else if (d && d.kind === 'items') { value = d.count; note = note || null; }
       else if (d && d.kind === 'breakdown') { value = d.total != null ? d.total : d.items.reduce((a, x) => a + x.value, 0); unit = d.unit; }
-      else if (d && d.kind === 'metric') { value = d.value; note = note || d.next; }
+      else if (d && d.kind === 'metric') { value = d.value; note = note || d.next; if (d.tone) card.classList.add(`tone-${d.tone}`); }
       // money and hours carry their unit; a count reads from its title ("New users 3,786")
       card.appendChild(el('div', 'lc-big', fmt(value, ['$', 'Kč', 'h'].includes(unit) ? unit : '')));
       if (dl) card.appendChild(el('div', 'lc-delta ' + dl.tone, dl.text));
@@ -107,6 +108,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       if (!items.length) { card.appendChild(el('p', 'lc-empty', 'Nothing here right now.')); return card; }
       const ul = el('ul', 'lc-rows');
       for (const x of items.slice(0, lim)) {
+        if (x.places) { ul.appendChild(backupRow(x)); continue; }  // a backup row (hub/backups.py)
         const li = el('li', 'tone-' + (x.tone || 'none'));
         li.appendChild(el('span', 'lc-dot'));
         const t = el('div', 'lc-row-t');

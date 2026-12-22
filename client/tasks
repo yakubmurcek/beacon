@@ -218,7 +218,7 @@ CLIENT_UNITS = tuple(settings.CONFIG['agent'].get('client_units') or ())
 INTERNAL_REPOS = tuple(settings.CONFIG['agent']['internal_repos'])
 
 BASH_RULES = [
-    # send: mail, chat or SMS to someone. Drafts (IMAP APPEND) and his own Telegram bot are not sends.
+    # send: mail, chat or SMS to someone. Drafts (IMAP APPEND) and his own Beacon inbox (`notify`) are not sends.
     ('send', 'mail CLI', r'(^|\s)(sendmail|msmtp|mutt|mailx|swaks)\b|(^|\s)mail\s+-s\b'),
     ('send', 'SMTP', r'smtplib|smtps?://|\.sendmail\(|\bsend_message\(|nodemailer|\bsmtp\.(gmail|mail|office365|seznam)'),
     ('send', 'Mail/Messages app', r'osascript\b.*\b(mail|messages)\b.*\bsend\b|osascript\b.*\bsend\b.*\b(mail|messages)\b'),
@@ -776,7 +776,7 @@ def _risky_mcp(name, ti):
 
 def _mcp_reaches_nobody(name):
     if 'claude-in-chrome' in name or 'claude_browser' in name:
-        return True  # clicks carry no meaning here; see the gap in the README
+        return True  # clicks carry no meaning here; see the gap in the reference
     return name.split('__')[1] in INTERNAL_MCP or 'draft' in name  # his own agent sessions, notes and drafts
 
 
@@ -2072,6 +2072,55 @@ def offers_work(reply):
     return bool(PROMISE.search(plain))
 
 
+# A promise that this session itself acts later ("Tomorrow morning I'll check the run log", "zítra ráno to
+# zkontroluju"): a session does nothing until someone writes to it, so the check silently never happens. About 9
+# such promises in 3 weeks of transcripts, and on 2026-12-13 one plus a made-up "set for after 06:00" (task 2455).
+# One sentence holds both a first-person future and a time; matched without diacritics, quotes and code removed.
+LATER_SELF = re.compile(r"\b(i'll|i will|i'll be|i'm going to|i am going to|i'll be (checking|back)|zkontroluj[iu]|overim|"
+                        r"podivam se|mrknu|dam (ti )?vedet|ukazu|poslu|spocitam|projdu|ozvu se)\b", re.I)
+LATER_WHEN = re.compile(
+    r"\b(tomorrow|tonight|this evening|overnight|later(?=( today| tonight| on)?\W*$| today| tonight)|"
+    r"in the morning|first thing|next (run|week|time it runs)|"
+    r"(on )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (an?|one|two|three|\d+) (hours?|days?|weeks?)|"
+    r"at \d{1,2}[:.]\d{2}|after (tonight|the (first|next|night|nightly|morning)\b[\w' -]{0,30}?\brun)|"
+    r"zitra|rano|vecer|v noci|pozdeji|pristi tyden|za (hodinu|den|tyden|\d+ (hodin|dni))|"
+    r"po (dnesnim|prvnim|nocnim|rannim) behu)\b", re.I)
+# "once it finishes" is true when this session has background work that wakes it (the Stop hook's background_tasks
+# or session_crons), else the same empty promise.
+LATER_DONE = re.compile(r"\b((once|when|after) (it|that|the [\w-]+( [\w-]+)?) (run )?(has )?(run|runs|ran|finished|finishes|"
+                        r"is done|completes|has completed)|az (to|se) (probehne|dobehne|dokonci))\b", re.I)
+# He triggers it ("when you write 'check' here tomorrow, I'll read the log"): a session he wakes is fine.
+LATER_HIS = re.compile(r"\b(napises|posles|reknes|otevres|odpovis|klepnes|you (write|send|tell|ask|reply|tap|open|say|type))\b|"
+                       r"(^|[,:;])\W*(or )?(tell me|say( yes| so| go| the word)?|reply|answer|write|send|ask|type)\b"
+                       r"[^.]{0,40}\band i'll\b|"
+                       r"(^|[,:;])\W*(rekni|napis|posli|odpovez)\b[^.]{0,40}\ba\b", re.I)
+# Not a promise to come back: work done now, or a thing that happens to him ("I'll get an alarm if it fails tonight").
+LATER_NOT = re.compile(r"\b(now|right away|ted|hned)\b|\bif\b[^.]{0,30}\bfails?\b|\bi'll (get|leave|keep)\b", re.I)
+
+
+def later_promise(reply, woken=False):
+    """The first sentence in which this session promises to act itself at a later time, else None. `woken`: this
+    session has background work or a session cron that brings it back, so "once it finishes" can be true."""
+    text = QUOTED.sub(' ', reply or '')
+    for sent in re.split(r'(?<=[.!?])\s+|\n+', text):
+        flat = ''.join(c for c in unicodedata.normalize('NFKD', sent) if not unicodedata.combining(c)).replace('\u2019', "'")
+        flat = re.sub(r'^[\W_]+', '', plain(flat))  # emoji, bullets and bold off, so "Tell me and…" starts the line
+        when = LATER_WHEN.search(flat) or (not woken and LATER_DONE.search(flat))
+        if LATER_SELF.search(flat) and when and not LATER_HIS.search(flat) and not LATER_NOT.search(flat):
+            return plain(sent)[:200]
+    return None
+
+
+def later_reason(sent):
+    return (f'Your reply promises that this session acts later by itself: "{sent}". A session does nothing until '
+            'someone writes to it, so as written nobody will do it, and he will think it is done. Make it true or '
+            'take it back, in this turn: (1) the task agent can do it at that time: `tasks handoff ID "<the step, '
+            'concrete>" --at YYYY-MM-DDTHH:MM` (it waits till then; check what the command prints); or (2) say who '
+            'does it and what starts it: he writes to this chat after a reminder, a job\'s own alarm, a step he '
+            'does. Then add ONE short line to him that corrects the promise in plain words (say what really '
+            'happens), in the language of your reply. Never claim a schedule you did not see in a command\'s output.')
+
+
 # A plan he carries out himself, left only in a chat (task 1891): "I want to make an anonymous Pinterest account"
 # got a 5-step how-to and a ✅, and the idea died with the session (2026-11-23: "my ideas always get stuck in the
 # first phase"). A list item that starts with an order (EN, or a Czech imperative stem), after its emoji and bold.
@@ -2295,7 +2344,8 @@ def left_open_reason(reply, linked, path, sid=None):
     out = ["Your reply starts with ⚠️, so work is left, but nothing was written to a task this turn. Sessions are "
            "disposable and he does not read them: what is left must live in a task, or nobody does it. Run ONE:",
            '- agent work that nobody is running now: `tasks handoff ID "<the next step, concrete>"` (the task '
-           'agent continues it; a task tagged auto still waits for his OK)',
+           'agent starts it within about a minute; work that must wait, e.g. for tonight\'s run: add `--at '
+           'YYYY-MM-DDTHH:MM`; a task tagged auto still waits for his OK)',
            '- already running somewhere (a queued build, another session) or waiting on his hands: '
            '`tasks note ID "<what is left, who does it, when>"`',
            '- his decision: `tasks ask "<question>" -o "<your pick> :: why" -o "<other>" --task ID`',
@@ -2308,6 +2358,40 @@ def left_open_reason(reply, linked, path, sid=None):
     out.append('Run the command only, then end with no text: he already read your reply. If nothing is in fact '
                'left for anyone, end with one line that starts with ✅ instead.')
     return '\n'.join(out)
+
+
+# A task the agent must not start yet says so in its body: `Not before 2026-12-14` (that day) or
+# `Not before 2026-12-14T06:00` (that minute, the task agent's local time). `tasks handoff --at` writes it, the task
+# agent skips the task until then, and the Stop hook counts it as the thing behind a "tomorrow I'll check" (task 2455).
+NOT_BEFORE = re.compile(r'not before:?\**\s*(\d{4}-\d{2}-\d{2})(?:[T ](\d{1,2}:\d{2}))?', re.I)
+HANDOFF_LINE = re.compile(r'^\*\*Not before [^*\n]+\*\* \(hand-off:[^\n]*\n?', re.M)  # only the line handoff writes
+
+
+def hub_now(ts=None):
+    """`YYYY-MM-DDTHH:MM` in the hub's timezone (settings), the clock every `Not before` is read on, whichever
+    machine reads it (a VPS on UTC would otherwise start a 06:00 hand-off an hour or two off)."""
+    import datetime
+    from zoneinfo import ZoneInfo
+    at = datetime.datetime.fromtimestamp(time.time() if ts is None else ts, ZoneInfo(settings.TIMEZONE))
+    return at.strftime('%Y-%m-%dT%H:%M')
+
+
+def not_yet(body, now=None):
+    """The body names a `Not before` day or minute still in the future (hub time)."""
+    now = now or hub_now()
+    return any((f'{d}T{t.zfill(5)}' > now) if t else (d > now[:10]) for d, t in NOT_BEFORE.findall(body or ''))
+
+
+def check_at(v, now=None):
+    """`--at` as `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, in the future; the canonical text."""
+    import datetime
+    v = (v or '').strip().replace(' ', 'T')
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?', v):
+        raise ValueError('--at: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM (hub time: ' + settings.TIMEZONE + ')')
+    datetime.datetime.fromisoformat(v)  # a real date
+    if not not_yet(f'Not before {v}', now):
+        raise ValueError(f'--at: {v} is not in the future')
+    return v
 
 
 def handed_off(t):
@@ -2517,6 +2601,7 @@ class _StopCheck:
 
     def __init__(self, ev, sid, reply):
         self.sid, self.reply, self.path = sid, reply, ev.get('transcript_path')
+        self.woken = bool(ev.get('background_tasks') or ev.get('session_crons'))  # official Stop input fields
         self.wait_note = ''
 
     def linked_tasks(self):
@@ -2545,6 +2630,8 @@ class _StopCheck:
         # No waiter reminder any more (task 1884): a session with an open question just ends its turn, and
         # answer-dispatcher resumes it when he answers.
         self.wait_note = self.unshown_note()
+        if self.later_block():  # before the ⚠️/❓ checks: a task note does not make "tomorrow I'll check" true
+            return None
         head = self.reply.lstrip()
         if head.startswith(('⚠', '❓')):
             why = left_open_reason(self.reply, self.linked_tasks(), self.path, self.sid)
@@ -2556,6 +2643,25 @@ class _StopCheck:
         if head.startswith('✅'):
             self.open_tasks_block()
         return self.done()
+
+    def later_block(self):
+        """A "tomorrow I'll check" with no timed hand-off behind it (a linked task the agent waits on) goes back."""
+        sent = later_promise(self.reply, self.woken)
+        if not sent:
+            return False
+        try:
+            linked = self.linked_tasks()
+        except Exception as e:  # the hub down: say nothing rather than block on a guess
+            print(f'tasks hook-stop: promise check skipped: {e}', file=sys.stderr)
+            return False
+        if any(handed_off(t) and not_yet(t.get('body')) for t in linked):
+            return False
+        why = later_reason(sent)
+        if self.reply.lstrip().startswith(('⚠', '❓')):  # this block ends the hook's checks for the turn: fold theirs in
+            why += (' Your reply also says work is left (⚠️) or he must decide (❓): that must live in a task or on '
+                    'http://beacon/decisions too (`tasks note`/`handoff`/`ask`), in the same turn.')
+        self.emit(why)
+        return True
 
     def unshown_note(self):
         try:
@@ -3110,6 +3216,8 @@ def task_parsers(sub):
     ho = sub.add_parser('handoff', help='what is left goes to the task agent (todo + claude, unless auto)')
     ho.add_argument('id', type=int)
     ho.add_argument('text', help='the next step, concrete; - reads stdin')
+    ho.add_argument('--at', help='not before this hub time (YYYY-MM-DD or YYYY-MM-DDTHH:MM, settings timezone): '
+                                 'the agent waits till then')
     ho.set_defaults(run=cmd_handoff)
     nt = sub.add_parser('note')
     nt.add_argument('id', type=int)
@@ -3398,19 +3506,52 @@ def cmd_handoff(a):
         sys.exit(f"tasks: #{a.id} is {t['status']}; file the rest as a new task")
     if t['status'] == 'doing' and 'claude' in t['tags']:
         sys.exit(f"tasks: the task agent is running #{a.id} now; `tasks note {a.id} \"…\"` instead")
+    try:
+        at = check_at(a.at) if getattr(a, 'at', None) else None
+    except ValueError as e:
+        sys.exit(f'tasks: {e}')
     wait = [g for g in HELD if g in t['tags']]  # no go-ahead to inherit
     tags = list(t['tags']) if wait else list(dict.fromkeys([*t['tags'], 'claude']))
-    call(f'/api/tasks/{a.id}/comments', {'text': '↪ Left for the task agent: ' + read_text(a.text), 'author': author()})
-    print(line(call(f'/api/tasks/{a.id}', {'status': 'todo', 'tags': tags})))
-    print(HELD[wait[0]] if wait else 'the task agent picks it up (claude)')
+    when = f' (not before {at.replace("T", " ")})' if at else ''
+    call(f'/api/tasks/{a.id}/comments', {'text': f'↪ Left for the task agent{when}: ' + read_text(a.text), 'author': author()})
+    fields = {'status': 'todo', 'tags': tags}
+    old = t.get('body') or ''
+    body = HANDOFF_LINE.sub('', old).rstrip()  # an older hand-off's wait gives way; a `Not before` he wrote stays
+    if at:  # the body is what the task agent reads
+        body = f'{body}\n\n**Not before {at}** (hand-off: the task agent waits till then)'.lstrip()
+    if body != old.rstrip():
+        fields['body'] = body
+    print(line(call(f'/api/tasks/{a.id}', fields)))
+    marks = [f'{d}T{x.zfill(5)}' if x else d for d, x in NOT_BEFORE.findall(body)]
+    held = [m for m in marks if not_yet(f'Not before {m}')]
+    if wait:
+        print(HELD[wait[0]])
+    elif held:  # what really happens, so the reply can say it (task 2455: "set for after 06:00" was a guess, and wrong)
+        print(f'the task agent picks it up after {max(held).replace("T", " ")} ({settings.TIMEZONE}), not before')
+    else:
+        print('the task agent picks it up within about a minute (claude); to wait for a time, hand off with --at')
 
 
 def cmd_note(a):
+    refused = decision_note_refusal(call(f'/api/tasks/{a.id}'), author())
+    if refused:
+        sys.exit(refused)
     call(f'/api/tasks/{a.id}/comments', {'text': read_text(a.text), 'author': author()})
     print(f'noted on #{a.id}')
     nudge = his_step_left(call(f'/api/tasks/{a.id}'))
     if nudge:
         print(nudge)
+
+
+def decision_note_refusal(t, who):
+    """A session may not note on a task the hub filed only to hold his question while it waits on him; once he
+    answered, the resumed run reports there. 2026-12-15: his two task-page asks were parked there as a note, read
+    only if he said yes to an unrelated card, and the note satisfied the Stop hook. '' = allowed."""
+    if 'decision' not in (t.get('tags') or []) or not t.get('waiting_on_him') or not (who or '').startswith('Claude Code'):
+        return ''
+    return (f"tasks: refused: #{t['id']} only holds his open question; a note there is read only if he answers it. "
+            'Something he asked for: `tasks add "<outcome>" -b -` (then `tasks handoff` or work it). More about the '
+            'question itself: `tasks ask` the same question again with the new line in -c.')
 
 
 def his_step_left(t):
@@ -3748,7 +3889,7 @@ class AnswerWait:
         # carried out already: in this chat (a button), or by the answer dispatcher while this machine slept.
         # Say so, so the session never does it a second time.
         print(f"?{qid} answered: {q['answer']}\nAlready carried out "
-              + ('in this chat' if q.get('answered_via') == 'chat' else 'elsewhere (answer-dispatcher; he got a Telegram and a note on the task)')
+              + ('in this chat' if q.get('answered_via') == 'chat' else 'elsewhere (answer-dispatcher; he got a Beacon inbox line and a note on the task)')
               + ': check its result, do not repeat it.', flush=True)
         still_open(self.rest(qid))
         return self.DONE

@@ -88,6 +88,30 @@ class OutcomesTest(unittest.TestCase):
         self.assertEqual(week["value"], 3)
         self.assertIn("alex.example ×2", [x["what"] for x in week["items"]])
 
+    def test_shipped_adds_cloudflare_and_videos_but_not_a_timer(self):
+        timer = [{"name": "bench", "day": f"2026-11-{d}"} for d in range(16, 23)]  # every day: a timer, not a ship
+        cf = dict(OK, sites=[*timer, {"name": "rwby-lab", "day": "2026-11-22"}])
+        reach = dict(OK, through="2026-11-22", posted=[{"day": "2026-11-20", "what": "snow town glow up"}])
+        v = outcomes.build({}, [], self.sources(cloudflare=cf, reach=reach), "2026-11-22", NOW, NOW - 60)
+        week = card(v, "week", "shipped")
+        whats = [x["what"] for x in week["items"]]
+        self.assertIn("Rwby lab", whats)
+        self.assertIn("TikTok: snow town glow up", whats)
+        self.assertFalse(any("ench" in w for w in whats))
+        self.assertEqual(part(week, "Videos")["value"], 1)
+
+    def test_empty_shipped_names_the_last_ship(self):
+        vercel = dict(OK, sites=[{"name": "alex-site", "day": "2026-11-12"}])
+        v = outcomes.build({}, [], self.sources(vercel=vercel), "2026-11-22", NOW, NOW - 60)
+        self.assertEqual(card(v, "week", "shipped")["last"]["day"], "2026-11-12")
+
+    def test_late_part_carries_the_newest_days_it_has(self):
+        series = {f"2026-11-{d}": {"roblox_new": 1} for d in range(10, 21)}
+        v = outcomes.build(series, [], self.sources(), "2026-11-23", NOW + 86400, NOW)  # Monday: nothing in yet
+        self.assertEqual(part(card(v, "today", "users"), "Roblox new players")["last"],
+                         {"value": 1, "from": "2026-11-20", "to": "2026-11-20"})
+        self.assertEqual(part(card(v, "week", "users"), "Roblox new players")["last"]["value"], 7)
+
     def test_partial_coverage_says_since_when(self):
         src = dict(OK, since={"roblox_visits": "2026-11-16"})
         v = outcomes.build({"2026-11-17": {"roblox_visits": 100}}, [], self.sources(reach=src), "2026-11-22", NOW, NOW - 60)

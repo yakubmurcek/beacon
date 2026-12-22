@@ -1,0 +1,267 @@
+# pyright: strict
+"""The rules the background jobs obey: when each may act and how much, read live from the files the jobs read.
+
+His rule (2026-12-13, "nothing should be hidden in background … this applies to anything, any script job like this"):
+a job that only acts in some hours, or stops after a daily cap, must say so on Beacon, so a quiet night or a held merge
+reads as the rule working, not as something broken. Nothing here is a copy: every number comes from the job's own
+file at the moment the page asks (the repo's `.agent/automerge.json`, `client/task-agent`'s constants, `hub/notify.py`),
+so changing the job changes the page.
+
+GET /api/machines carries them as `limits`: [{"id", "icon", "title", "rule", "state": "open"|"closed"|"info"|"broken", "now",
+"source"}]; the Jobs tab draws them on top. The merge gate's switches (the kill switch, a reverted merge, the merges
+of the last 24 h) live in its state on its own box: that box's collector sends them with every push
+(collector/host.py `gate`), and only a report under 15 minutes old lets the card say "Merging" or "Switched off";
+without one it says "inside merge hours" and that the switches are not reported. Only
+this checkout's rules file (main, as deployed); a repo of another checkout with its own automerge.json is not shown.
+`tests/test_limits.py` fails when a new hour comparison or daily cap appears in the hub or the task agent inside a
+function or constant not listed here (COVERS); a new one inside a listed function is for the review to catch.
+"""
+import ast
+import json
+import os
+import re
+import time
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any, cast
+from zoneinfo import ZoneInfo
+
+from settings import TIMEZONE
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
+TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
+NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
+LABS = os.path.join(ROOT, 'hub', 'labs.py')
+SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
+STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
+
+Limit = dict[str, str]
+Ctx = dict[str, Any]
+GATE_FRESH = 15 * 60  # the gate's box reports every minute: older than this, its switches are not known now
+
+# The names (functions or constants) whose hour windows and daily caps this module shows; the test reads it.
+COVERS: dict[str, set[str]] = {
+    'task-agent': {'merge_hours', 'automerge_repo', 'merge_round', 'quiet_now', 'QUIET', 'MAX_RUNS_A_DAY',
+                   'working_days_since',
+                   'RETRIES_A_DAY', 'DAILY_USD', 'weekly'},
+    'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
+    'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
+    'notify.py': {'awake', 'WAKE', 'DAY_CAP'},
+    'labs.py': {'DAY_CAP'}, 'story.py': {'DAILY_CALLS'},
+    'scout.py': {'MAX_BATCHES', 'BATCH', 'BUDGET', 'LINKEDIN_ADS', 'LINKEDIN_GAP'},
+}
+
+
+def constants(path: str) -> dict[str, Any]:
+    """{NAME: value} for the plain literal assignments at the top of a Python file (no import, so no side effects)."""
+    with open(path, encoding='utf-8') as f:
+        tree = ast.parse(f.read(), path)
+    out: dict[str, Any] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            try:
+                out[node.targets[0].id] = ast.literal_eval(node.value)
+            except ValueError:
+                continue
+    return out
+
+
+def source_text(path: str) -> str:
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def env_default(text: str, name: str) -> tuple[int | float | None, str | None]:
+    """The default of `NAME = int(os.environ.get('VAR', 'N'))` (or float): (N, VAR), or (None, None)."""
+    m = re.search(rf"^{name}\s*=\s*(?:int|float)\(os\.environ\.get\('(\w+)',\s*'([\d.]+)'\)\)", text, re.M)
+    return (float(m.group(2)) if '.' in m.group(2) else int(m.group(2)), m.group(1)) if m else (None, None)
+
+
+def hub_cap(path: str, name: str) -> int:
+    """A daily cap of a module the hub itself runs: its env is this process's env, so the value is the live one."""
+    text = source_text(path)
+    cap, var = env_default(text, name)
+    if var:
+        return int(os.environ.get(var, str(cap)))
+    return int(need(constants(path).get(name), name))
+
+
+def gate_defaults(text: str) -> tuple[list[int] | None, int | None]:
+    """What the merge gate assumes when a rules file leaves `hours` or `per_day` out (client/task-agent)."""
+    h = re.search(r"rules\.get\('hours',\s*\[(\d+),\s*(\d+)\]\)", text)
+    p = re.search(r"rules\.get\('per_day',\s*(\d+)\)", text)
+    return ([int(h.group(1)), int(h.group(2))] if h else None), (int(p.group(1)) if p else None)
+
+
+def need(value: Any, what: str) -> Any:
+    """A number the page must show: one the file no longer gives is a broken line, never 'at most None'."""
+    if value is None:
+        raise ValueError(f'{what} not found')
+    return value
+
+
+def hhmm(hour: int | str) -> str:
+    return f'{hour}:00'
+
+
+# Each window is tested exactly as its job tests it, so the card can't disagree with the job:
+def merge_open(lo: int, hi: int, hour: int) -> bool:
+    """client/task-agent merge_hours: `lo <= hour < hi` (no wrap past midnight)."""
+    return lo <= hour < hi
+
+
+def agent_quiet(q: tuple[int, int], hour: int) -> bool:
+    """client/task-agent quiet_now: `hour >= QUIET[0] or hour < QUIET[1]`."""
+    return hour >= q[0] or hour < q[1]
+
+
+def notify_awake(w: tuple[int, int], hour: int) -> bool:
+    """hub/notify.py awake: `WAKE[0] <= hour < WAKE[1]`."""
+    return w[0] <= hour < w[1]
+
+
+def now_words(is_open: bool, open_word: str, closed_word: str, until: int, again: int) -> tuple[str, str]:
+    if is_open:
+        return 'open', f'{open_word} · until {hhmm(until)}'
+    return 'closed', f'{closed_word} · again at {hhmm(again)}'
+
+
+def gate_now(inside: bool, lo: int, hi: int, cap: int, repo: str, ctx: Ctx) -> tuple[str, str]:
+    """('open'|'closed'|'broken', words for right now): the hours, and the switches its box reported (the kill switch,
+    a reverted merge, the day's cap). Without a fresh report only the hours are known: "inside merge hours", never
+    "merging"."""
+    gate = ctx.get('gate')
+    fresh = isinstance(gate, dict) and ctx.get('gate_seen') and ctx['now'] - ctx['gate_seen'] < GATE_FRESH
+    if not fresh:
+        state, words = now_words(inside, 'Inside merge hours', 'Outside merge hours', hi, lo)
+        return state, words + ' · its switches not reported'
+    g = cast(dict[str, Any], gate)
+    repos = cast(dict[str, Any], g.get('repos') or {})
+    mine = cast(dict[str, Any], repos.get(repo) or {})
+    breaker = str(mine.get('breaker') or g.get('every') or '')
+    if g.get('stopped'):
+        return 'broken', 'Switched off · nothing merges until it is started again'
+    if breaker:
+        return 'broken', 'Stopped for good: one of its merges was reverted'
+    done = int(mine.get('merged_24h') or 0)
+    if done >= cap:
+        return 'closed', f'Done for now: {done} of {cap} in 24 h'
+    if not inside:
+        return 'closed', f'Outside merge hours · again at {hhmm(lo)}'
+    return 'open', f'Merging · until {hhmm(hi)} · {done} of {cap} in 24 h'
+
+
+def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
+    if not os.path.exists(AUTOMERGE):  # a deployment whose repo merges nothing by itself
+        return []
+    default_hours, default_cap = gate_defaults(source_text(TASK_AGENT))
+    with open(AUTOMERGE, encoding='utf-8') as f:
+        rules = json.load(f)
+    if not isinstance(rules, dict):
+        raise ValueError('the rules file is not an object')
+    rules = cast(dict[str, Any], rules)
+    lo, hi = need(rules.get('hours') or default_hours, 'merge hours')
+    cap = need(rules.get('per_day', default_cap), 'merges a day')
+    state, now = gate_now(merge_open(lo, hi, hour), lo, hi, cap, str(rules.get('repo') or ''), ctx)
+    deps = rules.get('dependabot')
+    deps = ('Dependabot patch updates merge too, minors and majors wait for you'
+            if isinstance(deps, dict) and cast(dict[str, Any], deps).get('merge') == 'patch'
+            else 'Dependabot updates wait for you')
+    return [{'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
+            'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
+                    f'one reverted merge stops it for good · nothing merges while main is red · {deps} · '
+                    'a green PR left open over '
+                    f"{need(constants(TASK_AGENT).get('STUCK_DAYS'), 'stuck days')} working day shows as stuck",
+            'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
+
+
+def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
+    text = source_text(TASK_AGENT)
+    c = constants(TASK_AGENT)
+    cap, _var = env_default(text, 'MAX_RUNS_A_DAY')
+    usd, _var = env_default(text, 'DAILY_USD')
+    quiet = need(c.get('QUIET'), 'quiet hours')
+    retries = need(c.get('RETRIES_A_DAY'), 'retries a day')
+    week = re.search(r'weekday\(\) != (\d) or now\.hour < (\d+)', text)
+    state, now = now_words(not agent_quiet(quiet, hour), 'Messages go out', 'Messages wait', quiet[0], quiet[1])
+    days = ('Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays')
+    return [{'id': 'agent-quiet', 'icon': '🌙', 'title': 'Task agent messages',
+             'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
+             'state': state, 'now': now, 'source': 'client/task-agent'},
+            {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
+             'rule': f'At most {need(cap, "runs a day")} runs in 24 h · stops for the day past '
+                     f'{need(usd, "work a day"):g} USD of work at API prices · a run that could not start is tried again at most '
+                     f'{retries} times in 24 h · its machine may set its own caps',
+             'state': 'info', 'now': (f'Weekly scorecard: {days[int(week.group(1))]} from {hhmm(week.group(2))}'
+                                      if week else ''), 'source': 'client/task-agent'}]
+
+
+def phone_pings(hour: int, _ctx: Ctx) -> list[Limit]:
+    c = constants(NOTIFY)
+    lo, hi = need(c.get('WAKE'), 'digest hours')
+    state, now = now_words(notify_awake((lo, hi), hour), 'Digests go out', 'Digests wait', hi, lo)
+    return [{'id': 'phone', 'icon': '📱', 'title': 'Phone pings',
+            'rule': f'Quiet digests only {hhmm(lo)} to {hhmm(hi)}, at most {need(c.get("DAY_CAP"), "pushes a day")} '
+                    'a day · urgent any time',
+            'state': state, 'now': now, 'source': 'hub/notify.py'}]
+
+
+def labs(_hour: int, _ctx: Ctx) -> list[Limit]:
+    cap = hub_cap(LABS, 'DAY_CAP')  # Labs runs in this process: its env is this env
+    return [{'id': 'labs', 'icon': '🧪', 'title': 'Labs answers',
+            'rule': f'At most {need(cap, "answers a day")} answers a day, then it waits for tomorrow', 'state': 'info',
+            'now': '', 'source': 'hub/labs.py'}]
+
+
+def model_calls(_hour: int, _ctx: Ctx) -> list[Limit]:
+    """The hub's own model helpers, each with a daily cap; past it the plain version stays (no model words)."""
+    hub = os.path.join(ROOT, 'hub')
+    parts = [f'Live narration {hub_cap(os.path.join(hub, "narrate.py"), "DAILY_CALLS")}',
+             f'team view {hub_cap(os.path.join(hub, "studio.py"), "DAILY_CALLS")}',
+             f'session names {hub_cap(os.path.join(hub, "titles.py"), "DAILY_CALLS")}',
+             f'decision cards from replies {hub_cap(os.path.join(hub, "endings.py"), "REWORD_DAILY")}',
+             f'lessons from 👎 {hub_cap(os.path.join(hub, "cardrules.py"), "DAILY")}',
+             f'job-search mail stories {hub_cap(STORY, "DAILY_CALLS")}']
+    return [{'id': 'model-calls', 'icon': '🤖', 'title': 'Model calls a day',
+            'rule': ' · '.join(parts) + ' · past a cap the plain version stays', 'state': 'info', 'now': '',
+            'source': 'hub/narrate.py, studio.py, titles.py, endings.py, cardrules.py, jobsearch/story.py'}]
+
+
+def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
+    """The nightly job scout (jobsearch/scout.py): how much it may rate and read in one night."""
+    text, c = source_text(SCOUT), constants(SCOUT)
+    ads, _var = env_default(text, 'LINKEDIN_ADS')
+    gap, _var = env_default(text, 'LINKEDIN_GAP')
+    runs, batch = need(c.get('MAX_BATCHES'), 'model runs a night'), need(c.get('BATCH'), 'openings a run')
+    hours = need(c.get('BUDGET'), 'hours a night') / 3600
+    return [{'id': 'job-scout', 'icon': '💼', 'title': 'Job scout',
+             'rule': f'At most {runs} model runs a night, {batch} openings each (the rest wait for the next night) · '
+                     f'reads at most {need(ads, "LinkedIn ads")} LinkedIn ads, '
+                     f'one call every {need(gap, "LinkedIn gap") // 60} min · '
+                     f'stops after {hours:g} h',
+             'state': 'info', 'now': '', 'source': 'jobsearch/scout.py'}]
+
+
+Builder = Callable[[int, Ctx], list[Limit]]
+BUILDERS: tuple[tuple[str, str, Builder], ...] = (
+    ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
+    ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
+    ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout))
+
+
+def view(now: float | None = None, gate: dict[str, Any] | None = None, gate_seen: float | None = None) -> list[Limit]:
+    """Every limit, worded for right now; a file that can't be read becomes a line that says so, never a gap.
+    gate: the merge gate's switches as its box last reported them (collector/host.py gate), at gate_seen."""
+    t = now or time.time()
+    hour = datetime.fromtimestamp(t, ZoneInfo(TIMEZONE)).hour
+    ctx: Ctx = {'now': t, 'gate': gate, 'gate_seen': gate_seen}
+    out: list[Limit] = []
+    for lid, title, build in BUILDERS:
+        try:
+            got = build(hour, ctx)
+        except Exception as e:  # any odd file is one broken line, never a broken Machines page
+            got = [{'id': lid, 'icon': '⚠️', 'title': title, 'rule': f'Its rules could not be read: {e}',
+                   'state': 'broken', 'now': '', 'source': ''}]
+        out.extend(got)
+    return out

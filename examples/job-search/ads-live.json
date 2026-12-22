@@ -1,0 +1,10 @@
+{
+ "about": "Written daily by jobsearch/adcheck.py: is each tracked job ad still open, and when was it posted.",
+ "checked": "2026-12-14",
+ "ads": {
+  "https://jobs.example/northwind/1": {"state": "open", "why": "", "posted": "2026-12-01", "checked": "2026-12-14", "closed_since": ""},
+  "https://jobs.example/harbor/3": {"state": "closed", "why": "the ad page is gone (404)", "posted": "2026-11-18", "checked": "2026-12-14", "closed_since": "2026-11-30"},
+  "https://jobs.example/riverside/7": {"state": "open", "why": "", "posted": "2026-11-20", "checked": "2026-12-14", "closed_since": ""},
+  "https://jobs.example/pinecrest/9": {"state": "open", "why": "", "posted": "2026-12-11", "checked": "2026-12-14", "closed_since": ""}
+ }
+}

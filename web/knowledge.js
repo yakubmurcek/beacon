@@ -48,7 +48,7 @@ const fold = (s) => Array.from(String(s || '')).map((c) => {
 }).join('');
 const words = (q) => (q || '').toLowerCase().replace(/\*/g, '').split(/[^\p{L}\p{N}@.+-]+/u).filter((w) => w && w !== 'or' && w !== 'and').map(fold);
 
-/** Text with the search words marked, as nodes (never HTML). Accents don't matter: plevak finds Plevák. */
+/** Text with the search words marked, as nodes (never HTML). Accents don't matter: novak finds Novák. */
 function marked(text, ws) {
   text = String(text || '');
   if (!ws || !ws.length) return [text];

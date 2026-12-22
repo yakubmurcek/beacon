@@ -103,7 +103,7 @@ function plugTable(j) {
 function render(j) {
   last = j;
   const t = j.tariff;
-  $('tariff').textContent = `Prices: day ${fmt(t.vt, 2)} Kč/kWh, night ${fmt(t.nt, 2)} Kč/kWh (${ranges(t.nt_hours)} h), plus about ${fmt(t.fixed_month, 0)} Kč a month in fixed fees whatever you use. Plugs are read every 2 min through the PC; while it sleeps, the gap is spread over the hours. Name a plug in its own web page (Settings → Device name).`;
+  $('tariff').textContent = `Prices: day ${fmt(t.vt, 2)} Kč/kWh, night ${fmt(t.nt, 2)} Kč/kWh (${ranges(t.nt_hours)} h), plus about ${fmt(t.fixed_month, 0)} Kč a month in fixed fees whatever you use. Plugs are read every 2 min by the always-on Pi at home, so they keep counting while the PC sleeps. Name a plug in its own web page (Settings → Device name).`;
   if (j.now) {
     const age = (Date.now() - new Date(j.now.t).getTime()) / 60e3;
     $('now').textContent = fmt(j.now.wall, 0) + ' W';

@@ -944,7 +944,8 @@ function plainStep(text, said = false) {
 // started by hand can be watched as it works.
 const liveRun = (t) => t.sessions.filter((x) => x.state === 'working').sort((a, b) => (b.last || 0) - (a.last || 0))[0];
 function liveCard(t) {
-  const s = liveRun(t);
+  // a closed task has no run on it: its linked session may be busy with other work (a "Decide:" task showed it)
+  const s = t.status === 'done' || t.status === 'dropped' ? undefined : liveRun(t);
   if (!s) return h('span', { hidden: true });
   const [now, ...before] = [...(s.steps || [])].reverse().map((x) => ({ ...plainStep(x.text, x.said), at: x.at }));
   const head = now || plainStep(s.doing || 'Working');
