@@ -36,7 +36,7 @@ def corpus(path, rows):
     for i, (tid, sender, ts, text, cwd) in enumerate(rows):
         con.execute('INSERT INTO items VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL)',
                     (str(i), 'claude-sessions', 'session', tid, sender, iso(ts), text,
-                     json.dumps({'cwd': cwd, 'host': 'atlas'})))
+                     json.dumps({'cwd': cwd, 'host': 'box-a'})))
     con.commit()
     con.close()
 
