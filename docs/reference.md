@@ -1289,7 +1289,8 @@ on the Mac no backup covers), each with where its copies live, size, the age of 
 outputs settings `backups.files` / `commands` name: the jobs' own epoch stamps, the Mac copy's coverage report, `zfs list`
 sizes, the photo library's count and newest item, the key check's journal. Nothing is copied into the hub (cached 5 min).
 Green = a job proved a fresh copy within 36 h; amber = older, partial or unproven (a report not written yet, a key check
-with missing keys, a photo copy behind iCloud); red = a job reported a failure, or something has no copy at all.
+with missing keys, a photo copy behind iCloud); red = a job reported a failure, or something has no copy at all. When `zfs list` answers without a dataset named in
+`backups.datasets`, its disk is not connected: the box stops counting as a place for that row, however fresh the stamps.
 
 ## Storage: where the data lives, disk by disk (http://beacon/machines#/storage, `/api/storage`; Labs `storage`)
 
@@ -1333,6 +1334,7 @@ The wall rotates on-niche X posts from the accounts the owner picked (settings `
   Every run passes `maxTotalChargeUsd`; the month's spend is kept in the state and `xfeed.monthly_usd_cap` stops
   fetching for the rest of the month. Apify refusing for money (the free plan's $5 a month, shared with other
   Apify jobs) is a status ("waiting for Apify credit"), not a failure, so the unit's alarm stays for real faults.
+  A failed scraper run keeps the wall's posts, puts what the run said into `status` and fails the unit.
 - Judge: posts not seen before go to Haiku in one call (`claude -p`). Kept: AI and model releases (big labs and
   niche: voice, TTS, small local models), cool things built with LLMs, building in public, SaaS and app business,
   sales, client outreach. Dropped: sports, politics, news, memes, even from those accounts. A failed call keeps
@@ -1355,7 +1357,9 @@ on `/machines` as a problem and one inbox line, instead of being found by luck. 
 - The hub compares on its own GitHub login. A copy lacking a change older than its grace is a problem (a file of the
   hub's own checkout is dated from the first change it lacks, so a source that keeps changing can't hide it); a clean
   checkout is pulled by its collector first (`pull` in that answer), so an alarm means the self-fix failed.
-- No list needed: a machine whose session cards all came from the nightly backstop (dead hooks), a collector that
+- A copy that matches no version main ever had is said to be that (edited there, or installed from a branch), not "old".
+- No list needed: a machine whose session cards all came from the nightly backstop (dead hooks; sessions a background
+  job ran don't count, those run without hooks), a collector that
   stopped updating, and a source the hub itself can't read are problems too.
 - The agents' CLI and its settings are served at `/cli/tasks`, `/cli/settings.py`, `/cli/config.example.json` and
   `/cli/config.json` for boxes without a checkout.

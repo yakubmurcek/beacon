@@ -161,7 +161,7 @@ GIVES: list[tuple[re.Pattern[str], str, int]] = [(re.compile(rx), label, rank) f
     (r'artifact', 'A shareable page', 8),
     (r'playbook', 'Your marketing playbook', 8),
     (r'on failure|when it fails|on a dead|\balarm\b|outage', 'An alarm if it breaks', 3),
-    (r'telegram|phone ping|phone message|app push', 'A ping on your phone', 7),
+    (r"telegram|phone ping|phone message|app push|beacon's inbox", 'A ping on your phone', 7),
     (r'^lighthouse$', 'Lighthouse in Beacon', 7),
     (r'/shots/', 'Game screenshots', 7),
     (r'herdr app', 'The Herdr app', 7),
