@@ -1560,8 +1560,8 @@ def main():
     Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
     Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.storage = Handler.labs.storage
-    Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
-    Handler.meetings = Meetings(Handler.store, Handler.tasks)
+    Handler.week, Handler.meetings = (Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines),
+                                      Meetings(Handler.store, Handler.tasks))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
