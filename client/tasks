@@ -2615,9 +2615,29 @@ def waits_on_him(reply, path):
     texts = [QUOTED.sub(' ', reply or '')] + [c for c in (turn_commands(path) or []) if NOTE_CMD.search(c)]
     for raw in texts:  # a note's words are quoted, so its command is read whole
         t = fold(raw).replace('\u2019', "'")
-        if any(not NOT_WAITING.search(t[max(0, m.start() - 30):m.start()]) for m in WAITS_ON_HIM.finditer(t)):
+        if any(not NOT_WAITING.search(t[max(0, m.start() - 30):m.start()]) and not MERGE_WORD.search(sentence(t, m))
+               for m in WAITS_ON_HIM.finditer(t)):
             return True
     return False
+
+
+# Waiting on his Merge click is no card: `refuse_dev_words` turns every such ask away. So the Stop hook takes a task
+# note for it; asking for a card here sent the session round in a loop (2026-12-22).
+MERGE_WORD = re.compile(r'\bmerg(?:e|ed|ing)\b', re.I)
+MERGE_STEP = re.compile(r'\b(?:press|click|tap|hit)\w*\b[^.!?\n]{0,60}\bmerge\b|\bmerge (?:click|button)\b', re.I)
+
+
+def sentence(text, m):
+    """The sentence of `text` that match `m` stands in."""
+    start = max(text.rfind(c, 0, m.start()) for c in '.!?\n') + 1
+    ends = [i for i in (text.find(c, m.end()) for c in '.!?\n') if i >= 0]
+    return text[start:min(ends, default=len(text))]
+
+
+def only_his_merge(reply):
+    """All the reply wants from him is the Merge click: it says so and asks nothing else."""
+    text = re.sub(r'\]\(\S+\)|https?://\S+', ' ', reply or '')  # a link's own ? asks nothing
+    return bool(MERGE_STEP.search(text)) and all(MERGE_WORD.search(q) for q in re.findall(r'[^.!?\n]+\?', text))
 
 
 def on_his_step(linked):
@@ -2666,19 +2686,21 @@ def left_open_reason(reply, linked, path, sid=None):
     if head.startswith('⚠') and (waits_on_him(reply, path) or on_his_step(linked)) and not card_filed(path, sid, linked):
         return WAITS_REASON
     linked = [t for t in linked if 'decision' not in (t.get('tags') or [])]  # the hub filed it to hold a question only
-    if head.startswith('❓'):  # with or without a task: a question left only in a chat became a bare card (2026-11-22)
+    merge = only_his_merge(reply)  # then a task note is enough, as for ⚠️
+    # With or without a task: a question left only in a chat became a bare card (2026-11-22).
+    if head.startswith('❓') and not merge:
         if task_touched_this_turn(path, ASK_CMD) or box_filed(sid):
             return None
         return ('Your reply starts with ❓, but the question is not on http://beacon/decisions, and he decides there, not '
                 'in sessions he may never open. File it: `tasks ask "<the question>" -o "<your pick> :: why" -o '
                 '"<other>" [--task ID]` (add --blocking only when there is no safe default). Run the command only, '
                 'then end with no text: he already read your reply.')
-    if not linked or not head.startswith('⚠'):  # a chat, not work: no task to land in ("not checked")
+    if not linked or not (head.startswith('⚠') or (merge and head.startswith('❓'))):  # a chat, not work: no task to land in
         return None
     if task_touched_this_turn(path, LEFT_CMD):
         return None
     mine = [t for t in linked if t['status'] in ('doing', 'todo') and not handed_off(t)]
-    out = ["Your reply starts with ⚠️, so work is left, but nothing was written to a task this turn. Sessions are "
+    out = [f"Your reply starts with {head[0]}, so work is left, but nothing was written to a task this turn. Sessions are "
            "disposable and he does not read them: what is left must live in a task, or nobody does it. Run ONE:",
            '- agent work that nobody is running now: `tasks handoff ID "<the next step, concrete>"` (the task '
            'agent starts it within about a minute; work that must wait, e.g. for tonight\'s run: add `--at '

@@ -1124,14 +1124,24 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason'])
         cz = {**ev, 'last_assistant_message': '⚠️ Video je venku, čeká na tvé schválení.'}
         self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(cz)))['reason'])
-        for said in ('⚠️ Tests are not done; waiting on your OK to merge.', '⚠️ Not merged: needs your sign-off.',
-                     '⚠️ Awaiting your approval.', '⚠️ Waiting on you.', '⚠️ Čekám na tvoje OK.'):
+        for said in ('⚠️ Tests are not done; waiting on your OK of the copy.', '⚠️ Not live: needs your sign-off.',
+                     '⚠️ Awaiting your approval.', '⚠️ All merged. Waiting on your approval of the look.', '⚠️ Waiting on you.', '⚠️ Čekám na tvoje OK.'):
             self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
                 {**ev, 'last_assistant_message': said})))['reason'], said)
         # the reply hides it, the note says it
         in_note = {**ev, 'last_assistant_message': '⚠️ Not finished.', 'transcript_path': self._turn(
             ('Bash', {'command': f'tasks note {t["id"]} "Left: waiting on his look OK"'}))}
         self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(in_note)))['reason'])
+        # his Merge click: `tasks ask` refuses it as a card, so a note is enough (2026-12-22: it went round in a loop)
+        merge = '⚠️ Green, waiting on your OK to merge.'
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'last_assistant_message': merge})), '')
+        ready = '❓ It is ready. Open [the change](https://x.example/pull/1?a=b), press the green Merge button.'
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'last_assistant_message': ready})), '')
+        no_note = {**ev, 'last_assistant_message': ready, 'transcript_path': self._turn(('Bash', {'command': 'ls'}))}
+        self.assertIn('tasks note ID', json.loads(self.run_cli('hook-stop', stdin=json.dumps(no_note)))['reason'])
+        both = ready + ' Is 290 Kč a year fine?'
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
+            {**ev, 'last_assistant_message': both})))['reason'])
         # work left that is not his: a note is enough, as before
         build = {**ev, 'last_assistant_message': '⚠️ The build still runs on devbox.'}
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(build)), '')
