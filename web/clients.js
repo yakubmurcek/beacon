@@ -419,12 +419,12 @@ async function load() {
 }
 
 draw();
-load();
+void load();
 /** Judge what is on screen first (an answer can take long, or never come), then ask again. */
 function tick() {
   if (document.hidden) return;
   draw();
-  load();
+  void load();
 }
 setInterval(tick, 30000);
 document.addEventListener('visibilitychange', tick);
