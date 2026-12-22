@@ -21,7 +21,7 @@ class DescriptionGuard(unittest.TestCase):
             gh = os.path.join(tmp, 'gh')
             with open(gh, 'w', encoding='utf-8') as f:
                 f.write(f'#!/bin/sh\nprintf "%s" "$BODY"\nexit {gh_exit}\n')
-            os.chmod(gh, 0o755)
+            os.chmod(gh, 0o700)
             env = {**os.environ, 'PATH': tmp + os.pathsep + os.environ['PATH'], 'BODY': body, 'CHECK_PR': pr,
                    'GITHUB_REPOSITORY': 'o/r'}
             script = f'set -euo pipefail\nproblems=({problems})\n{block()}\n'
