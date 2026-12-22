@@ -419,7 +419,7 @@ class Rules(unittest.TestCase):
 
     def test_causes_only_his_hands_fix_never_start_an_agent(self):
         for why in ("cannot open 'vault': no such pool", 'No space left on device', 'HTTP 401', 'Permission denied (publickey)',
-                    'insufficient scope', 'insufficient credit'):
+                    'insufficient scope', 'insufficient credit', 'permanently discontinued (410 Gone)'):
             with self.subTest(why):
                 self.r.switch(False)
                 self.r.switch(True)

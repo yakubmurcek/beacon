@@ -97,6 +97,7 @@ HANDS: dict[str, tuple[str, str]] = {
         'login',
         'Let {machine} sign in to the other machine again (its SSH key was refused).',
     ),
+    'The outside service it uses was shut down for good.': ('service', 'Pick another service for {title}, or switch it off.'),
     'It ran out of credit or quota at an outside service.': ('money', 'Top it up, or leave it off until the quota renews.'),
 }
 SHARED = ('disk', 'disk-full')   # one such cause on one machine is one trouble, however many jobs it breaks
