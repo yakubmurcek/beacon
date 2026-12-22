@@ -547,7 +547,7 @@ the keyboard, and messages typed while the agent was still working (Claude Code'
 
 ## Navigation: five main tabs, one group row
 
-Team (Results, Week, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge) · System
+Team (Results, Week, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events) · System
 (Usage, AI jobs, Machines, Power, Labs). Every page sits in exactly one group; a page shows the main tabs, its group's
 row (`nav.sys`) and its own views, never more (2026-11-22: the earlier fold put Home under System and Outreach under
 Home, four rows deep). `scripts/nav.py` holds the only copy and writes it into `web/*.html` and the budget and
@@ -1146,6 +1146,18 @@ path. Reads the transcribe repo's `output-scribe/` (settings `paths.calls_repo`,
 `MEETINGS_DIR`); kept fresh by the Wispr sync job. Code and API: `hub/meetings.py` (its docstring), `web/meetings.*`;
 his marks live in `meeting_marks` (Postgres mirror too). Reads need his login or the token; marks and tasks only his
 login.
+
+### Events: http://beacon/events
+
+The networking scout's weekly run, replayed. The scout is a job outside this repo: two model runs look for in-person
+events apart from each other, a third merges and scores them, plain code checks links, remembers and picks. When it is
+done it posts the run to `POST /api/eventscout` (the tasks token only); a failed run is posted too, with its reason.
+The page shows the replay (each mark is one action from the scouts' own transcripts), what the AI did and what plain
+code did, the scored events, past runs, and what happens when something breaks. An event that may not admit him keeps
+its place with a warning, never a block. Runs are JSON files in `eventscout/` next to the hub's database, no table; the
+same `at` again replaces its run. `GET /api/eventscout[?run=<id>]` needs his login or the token: it says where he plans
+to be. A newest run older than 8 days shows as a missed week. Labs reads the same list (`networking_events`).
+Code: `hub/eventscout.py`, `web/events.*`.
 
 ## Repo workflow standard: `scripts/repo-standard` (task 2618)
 
