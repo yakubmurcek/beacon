@@ -717,9 +717,6 @@ Loose ends, every run, quietly (a task note, no push):
   were built twice at once on 2026-12-15). It never asks him why a PR was closed: agents close them.
 - **The plan's usage limit** is not a failed run: the task keeps its place in the queue, and no worker starts or routes
   anything before the reset the limit's message names (`limit-until` in the first worker's state folder).
-- **Merges only he can do** are one card on the task (the change in words, why it is his, the link): asked once while the
-  card waits whatever is pushed, never over a session's own card for the same PR, again on top after 2 working days, and
-  gone by itself once the PR is merged or closed.
 - **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
   runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
   `task-agent --id N` keep working. A file (`~/.local/state/task-agent/paused`), so it survives
