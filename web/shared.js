@@ -187,7 +187,8 @@ function hubApiUrl(path) {
 
 export async function api(path, body) {
   /** @type {RequestInit} */
-  const opts = body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  // a read is asked again every time, but an answer the browser already holds costs a 304; X-Stale-Ok: hub/server.py send_cached
+  const opts = body === undefined ? { cache: 'no-cache', headers: { 'X-Stale-Ok': '1' } } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   // A deploy restarts the hub for a few seconds and the proxy answers 502 meanwhile: reads wait it out quietly.
   const url = hubApiUrl(path);
   let r;

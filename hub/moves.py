@@ -110,7 +110,7 @@ def machine_problem(key: str, text: str) -> tuple[str, str]:
 
 def machines_moves(machines: Any, now: float) -> list[Move]:
     """The machine problems that are ready to tell (past their grace), longest broken first."""
-    view = machines.view()
+    view = machines.recent()
     probs = sorted(((k, v) for k, v in machines.problems(view).items() if v[2]), key=lambda kv: kv[1][1] or now)
     out: list[Move] = []
     for key, (text, _since, _ready) in probs[:MAX]:
@@ -246,7 +246,7 @@ class Moves:
         """The agent task on each of a page's moves (open, or done in the last 2 days), keyed by move id."""
         now = now or time.time()
         try:
-            rows = self.tasks.list(status='todo,doing,done', q=f'{MARK} {page}/', limit=300)
+            rows = self.tasks.marked(f'{MARK} {page}/')
             sessions: dict[str, Any] = {}
             if self.live:
                 for m in items(self.live().get('machines')):

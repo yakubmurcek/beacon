@@ -21,7 +21,7 @@ class FakeMachines:
     def __init__(self, probs):
         self.probs = probs
 
-    def view(self):
+    def recent(self):
         return {'now': NOW, 'machines': []}
 
     def problems(self, view):

@@ -450,6 +450,7 @@ class Machines:
         self.alarms = os.environ.get('HUB_ALARMS') == '1' if alarms is None else alarms
         self._ts = (0, {})
         self._node = {}
+        self._last = (0, None)  # (when, what) view() last built
         self._lock = threading.Lock()
         self.sources = freshness.Sources()
         self.routes = Routes(store)
@@ -544,7 +545,14 @@ class Machines:
 
     # ------------------------------------------------------------ the view
 
+    def recent(self, age=90):
+        """view() for a page that only mentions a job's state: the last one built when it is under `age` seconds old
+        (the alarm watch builds one a minute), so such a page never waits for a fresh look at every machine."""
+        at, last = self._last
+        return last if last and time.time() - at < age else self.view()
+
     def view(self, now=None):
+        live = now is None
         now = now or time.time()
         hosts, seen, pushes, deaf = self._reports(now)
         ts = self.tailscale()
@@ -560,7 +568,10 @@ class Machines:
         pages = self.pages(now)
         for m in out:
             m['pages'] = [p['app'] for p in pages if p['machine'] == m['machine']]
-        return {'now': now, 'machines': out, 'pages': pages}
+        whole = {'now': now, 'machines': out, 'pages': pages}
+        if live:
+            self._last = (now, whole)
+        return whole
 
     def api(self):
         """GET /api/machines: the view as the page reads it (public()), plus every workflow drawn from the

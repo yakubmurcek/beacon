@@ -52,7 +52,7 @@ export function mountMoves(page) {
   async function load() {
     if (busy || asking || document.hidden) return;
     try {
-      const r = await fetch(`/api/moves?page=${encodeURIComponent(page)}`, { cache: 'no-store' });
+      const r = await fetch(`/api/moves?page=${encodeURIComponent(page)}`, { cache: 'no-cache' });
       if (!r.ok) return;  // not his login, or an older hub: the page simply has no row
       data = await r.json();
       draw();

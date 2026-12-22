@@ -1,7 +1,10 @@
 """Pages, files and short links: what serve_static answers for each kind of path, pinned before it was split up."""
 import gzip
 import http.client
+import json
 import os
+import re
+import time
 import unittest
 
 from test_tasks import ROOT, LiveHub
@@ -69,6 +72,52 @@ class StaticTest(LiveHub, unittest.TestCase):
         res, body = self.get('/cli/tasks', {})
         with open(os.path.join(ROOT, 'client', 'tasks'), 'rb') as f:
             self.assertEqual(body, f.read())
+
+    def test_a_page_names_every_script_it_runs_so_a_page_switch_asks_for_the_page_alone(self):
+        for name in ('/tasks', '/decisions', '/outreach', '/machines', '/usage'):
+            page = self.get(name, {})[1].decode()
+            names = json.loads(re.search(r'<script type="importmap">(.*?)</script>', page).group(1))['imports']
+            ahead = re.findall(r'<link rel="modulepreload" href="([^"]+)"', page)
+            self.assertIn(names['/shared.js'], ahead)
+            self.assertLess(page.index('importmap'), page.index('<script type="module"'))  # a map after a module is ignored
+            for link in {*names.values(), *ahead, *re.findall(r'src="(/config\.js[^"]*)"', page)}:
+                res, _ = self.get(link, {})
+                self.assertEqual((res.status, res.getheader('Cache-Control')), (200, 'public, max-age=31536000, immutable'), link)
+
+    def test_every_import_of_every_module_is_found(self):
+        web = os.path.join(ROOT, 'web')
+        for f in (f for f in os.listdir(web) if f.endswith('.js')):
+            with open(os.path.join(web, f), encoding='utf-8') as fh:
+                said = set(re.findall(r"(?:from|^import) '\./([\w-]+\.js)'", fh.read(), re.M)) - {f}
+            self.assertLessEqual(said, set(self.server.assets.modules(f)), f)
+
+    def test_a_read_that_brings_nothing_new_is_a_304(self):
+        res, _ = self.get('/api/tasks/projects', {})
+        self.assertEqual((res.status, res.getheader('Cache-Control')), (200, 'private, no-cache'))
+        again, nothing = self.get('/api/tasks/projects', {'If-None-Match': res.getheader('ETag')})
+        self.assertEqual((again.status, nothing), (304, b''))
+        self.assertIsNone(self.get('/api/nothing-here', {})[0].getheader('ETag'))
+
+    def test_only_a_page_gets_an_old_answer_and_it_says_so(self):
+        class Slow:
+            n = 0
+
+            def api(self):
+                self.n += 1
+                return {'n': self.n}
+        handler = self.server.Handler
+        was, handler.machines = handler.machines, Slow()
+        self.addCleanup(setattr, handler, 'machines', was)
+
+        def ask(headers):
+            res, body = self.get('/api/machines', headers)
+            return json.loads(body)['n'], res.getheader('X-Stale')
+        self.assertEqual((ask({}), ask({})), ((1, None), (2, None)))  # an agent: built now, every time
+        page = {'X-Stale-Ok': '1'}
+        self.assertEqual((ask(page), ask(page)), ((3, None), (3, None)))
+        key = ('/api/machines', handler.machines)
+        self.server.CACHE._vals[key] = (0.0 + time.time() - 300, {'n': 3})
+        self.assertEqual(ask(page), (3, '1'))
 
     def test_head_sends_the_headers_without_the_body(self):
         con = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)

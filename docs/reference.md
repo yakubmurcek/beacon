@@ -367,8 +367,11 @@ Every view is built from per-day aggregates that the hub caches until an ingest 
 that day (and warms for the last 800 days on start), so a year view takes milliseconds.
 
 Speed rules (2026-11-22): a read that takes more than ~0.1 s to build (`/api/ai`, `/api/day`, `/api/range`,
-`/api/meta`, `/api/power`) goes through [hub/swr.py](../hub/swr.py): the last build is served at once and rebuilt
-behind it. Every page paints its last data from localStorage (`snap` in `web/shared.js`) before the hub
+`/api/meta`, `/api/power`, `/api/machines`, `/api/automations`, `/api/rank`, `/api/week`, Backups, Storage) goes through
+[hub/swr.py](../hub/swr.py) with `send_cached`: a page (it sends `X-Stale-Ok`) gets the last build at once, marked
+`X-Stale` while a newer one is made; an agent or a script gets a live one. Every JSON read carries an ETag, so a poll
+that finds nothing new costs a 304. Outreach's list (`?part=list`) goes without the leads' details (`?part=detail`,
+loaded behind it). Every page paints its last data from localStorage (`snap` in `web/shared.js`) before the hub
 answers, and a refresh that brought nothing new does not repaint (no blink, open folds stay). After a hub
 restart the usage history takes ~2 min to warm; pages show their last data meanwhile.
 
@@ -1472,5 +1475,6 @@ timing, for both themes) → `web/app.css` (shared components: buttons, chips, c
 `tests/test_design.py` fails on a raw colour outside `tokens.css`, on `:not(#x)` specificity hacks and on a page
 that loads its sheets in another order. Pages ask for a width with `--page-w` on their `body` class (dashboards
 1200 px, reading pages `--page-narrow`). The hub serves each page with `?v=` versions on its CSS and JS, so
-those are cached for good and only the page itself is revalidated.
+those are cached for good and only the page itself is revalidated. The page also carries an import map and a preload
+for every module its script imports ([hub/assets.py](../hub/assets.py)), so imports cost no round trips either.
 
