@@ -1122,6 +1122,34 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         tasks.update(t['id'], {'step': 3})
         self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=ev))['reason'])
 
+    def test_a_step_that_is_only_his_merge(self):
+        for step in ('Merge the change', 'Owner merges the PR', 'Jakub: merge', 'Press the green Merge button'):
+            self.assertTrue(self.cli.merge_step(step), step)
+        for step in ('Decide the price, then merge', 'Test it and merge', 'Look at the new page', 'Approve the merge'):
+            self.assertFalse(self.cli.merge_step(step), step)
+
+    def test_an_answer_from_the_page_survives_a_later_failure(self):
+        # Two questions in one dialog: the first claimed from the page, the second's write times out.
+        os.environ['HOME'] = tempfile.mkdtemp()
+        path = os.path.join(self.cli.typed_dir(), 'two.call.typed')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'session_id': 'two', 'typed_only': ['A?', 'B?'], 'typed_since': time.time()}, f)
+
+        def half(ev, so_far, **kw):
+            so_far[2].append('He answered A on the page')
+            raise TimeoutError('slow hub')
+        with mock.patch.object(self.cli, 'settle_answers', half):
+            self.assertEqual(self.cli.settle_typed('two'), ['He answered A on the page'])
+
+    def test_a_slow_vault_stays_in_the_hooks_time(self):
+        with mock.patch.object(self.cli.subprocess, 'run') as run, mock.patch.dict(os.environ):
+            os.environ.pop('TASKS_TOKEN', None)
+            run.return_value.stdout = 'x'
+            with self.cli.hook_clock():
+                self.cli.token(fresh=True)
+        self.assertLessEqual(run.call_args.kwargs['timeout'], self.cli.HOOK_LIMIT_S)
+
     def test_left_over_dialogs_never_eat_the_hooks_time(self):
         # A hook killed at 10 s prints nothing. Five dialogs left by ended sessions, and a hub that hangs.
         home = tempfile.mkdtemp()
@@ -1187,13 +1215,20 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         no_note = {**ev, 'last_assistant_message': ready, 'transcript_path': self._turn(('Bash', {'command': 'ls'}))}
         self.assertIn('tasks note ID', json.loads(self.run_cli('hook-stop', stdin=json.dumps(no_note)))['reason'])
         for said in ('⚠️ Still waiting on you: https://github.com/a/b/pull/3, press the Merge button.',
-                     '⚠️ It still waits on you.\nPress Merge: https://github.com/a/b/pull/3'):
+                     '⚠️ It still waits on you.\nPress Merge: https://github.com/a/b/pull/3',
+                     '⚠️ Still waiting on you: [PR 12](https://github.com/a/b/pull/12), press Merge.',
+                     '⚠️ Still waiting on you: press the green **Merge** button.',
+                     '⚠️ Čeká na tebe: klikni na Merge.'):
             self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'last_assistant_message': said})), '', said)
         # a decision that only mentions the merge is a decision
         for said in ('⚠️ I need your decision on the price before I merge it.',
                      '⚠️ Waiting on your approval of the 500 Kč spend, then I merge.',
                      '⚠️ Needs your OK on the new look; the merge waits for it.',
                      '⚠️ Waiting on your answer about the merged customer list.',
+                     '⚠️ Waiting on your OK to merge and to spend 500 Kč on ads.',
+                     '⚠️ Waiting on your OK to merge, and on the price.',
+                     '❓ Tell me which price you want, 490 or 590. Then press Merge.',
+                     '❓ Say if the new look is fine, then press Merge.',
                      '❓ Is the 500 Kč spend OK before you press Merge?'):
             self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
                 {**ev, 'last_assistant_message': said})))['reason'], said)

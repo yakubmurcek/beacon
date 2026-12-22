@@ -1055,7 +1055,8 @@ def token(fresh=False):
         return t
     if _vault is None or fresh:  # one vault lookup per process, not one per request
         try:
-            _vault = subprocess.run(['secrets', 'get', 'TASKS_TOKEN'], capture_output=True, text=True, timeout=20).stdout.strip()
+            _vault = subprocess.run(['secrets', 'get', 'TASKS_TOKEN'], capture_output=True, text=True,
+                                    timeout=hub_wait(20)).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             _vault = ''
     return _vault
@@ -2107,6 +2108,7 @@ def settle_typed(sid):
         news += said
         if not hub_ok:
             return news
+    until -= TYPED_SETTLE_S - 0.5  # another session's only when this one's took no time: the hook has its own checks
     left = glob.glob(os.path.join(glob.escape(typed_dir()), '*.typed.busy*'))  # a hook killed while settling
     for tmp in glob.glob(os.path.join(glob.escape(typed_dir()), '*.typed.tmp*')):  # killed while keeping one
         with contextlib.suppress(OSError):
@@ -2151,7 +2153,7 @@ def _settle_typed_file(path, chat=True):
         return [], True
     done, sending, news = [], [], []
     try:
-        news = settle_answers(ev, only=ev.get('typed_only'), done=done, post=_quick_post, sending=sending, chat=chat)
+        settle_answers(ev, only=ev.get('typed_only'), post=_quick_post, chat=chat, so_far=(done, sending, news))
     except OSError as e:  # the hub away or slow (urllib's errors are OSErrors)
         refused = isinstance(e, urllib.error.HTTPError) and e.code < 500
         hub_ok = refused
@@ -2186,15 +2188,15 @@ def hook_ask_answered(ev):
                                                  'additionalContext': '\n\n'.join(x for x in news if x)}}))
 
 
-def settle_answers(ev, only=None, done=None, post=None, sending=None, chat=True):
+def settle_answers(ev, only=None, post=None, chat=True, so_far=None):
     """The cards of one dialog's answers (`only`: just these questions). A message he typed instead of tapping
     is his answer (task 2076); while it is not in the transcript yet, its questions wait (settle_typed).
-    `done` collects each question settled, `sending` each whose write was sent (it may have landed when the
-    write failed), `post` logs a new card (default call(), which retries). `chat` False: no chat to tell (a
-    swept dialog), so an answer he gave on the page is left to the dispatcher, never claimed.
+    `so_far` is three lists: each question settled, each whose write was sent (it may have landed when the write
+    failed), and what the chat must be told, so a later question's failure loses none of it. `post` logs a new card
+    (default call(), which retries). `chat` False: no chat to tell (a swept dialog), so an answer he gave on the
+    page is left to the dispatcher, never claimed.
     Returns what the chat must be told."""
-    done = [] if done is None else done
-    sending = [] if sending is None else sending
+    done, sending, news = so_far or ([], [], [])
     post = post or call
     res = ev.get('tool_response') or {}
     if isinstance(res, str):
@@ -2208,7 +2210,6 @@ def settle_answers(ev, only=None, done=None, post=None, sending=None, chat=True)
     notes = res.get('annotations') or {}
     project = project_of(ev.get('cwd'))
     sid = ev.get('session_id')
-    news = []
     for i, (q, labels) in enumerate(chat_questions(ev)):
         text = q['question']
         if not answers.get(text) or text in waiting:
@@ -2649,20 +2650,36 @@ WAITS_REASON = ('Your reply says the work now waits on him (his OK, his look, hi
 # Waiting on his Merge click is no card: `refuse_dev_words` turns every such ask away. So the Stop hook takes a task
 # note for it; asking for a card here sent the session round in a loop (2026-12-22). Only when the merge itself is
 # what it waits for: "your OK on the price before I merge" is a decision like any other.
-MERGE_NEXT = re.compile(r"\W{0,8}(?:(?:to|for|of|on)\s+)?(?:(?:the|it|you to)\s+)?"
-                        r"(?:(?:press|click|tap|hit)\s+(?:on\s+)?(?:the\s+)?(?:green\s+)?)?merg(?:e|ing)\b", re.I)
-MERGE_STEP = re.compile(r'\b(?:press|click|tap|hit)\w*\b[^.!?\n]{0,60}\bmerge\b|\bmerge (?:click|button)\b', re.I)
-MERGE_ASK = re.compile(r'\W*(?:(?:can|could|will|would) you |please )?(?:(?:press|click|tap|hit) (?:on )?(?:the )?'
-                       r'(?:green )?)?merge\b[^,;:]{0,30}', re.I)
-DECIDES = re.compile(r'\b(?:decide|choose|pick|approve|answer)\b', re.I)
+PRESS = r"(?:press|click|tap|hit|klikni|stiskni|zmackni)\w*"
+MERGE_NEXT = re.compile(r"\W{0,8}(?:(?:the )?pr\W{0,3}\d+\W{0,8})?(?:(?:to|for|of|on)\s+)?(?:(?:the|it|you to)\s+)?"
+                        rf"(?:{PRESS}\s+(?:(?:on|na)\s+)?(?:the\s+)?(?:green\s+)?)?\W{{0,3}}merg(?:e|ing)\b", re.I)
+MERGE_STEP = re.compile(rf'\b{PRESS}\b[^.!?\n]{{0,60}}\bmerge\b|\bmerge (?:click|button)\b', re.I)
+MERGE_ASK = re.compile(rf'\W*(?:(?:can|could|will|would) you |please )?(?:{PRESS} (?:on |na )?(?:the )?'
+                       r'(?:green )?)?\W{0,3}merge\b[^,;:]{0,30}', re.I)
+MERGE_OWNER = re.compile(r'\W*(?:\w+\W+){0,2}merges?\b', re.I)  # a step: "Owner merges the change"
+DECIDES = re.compile(r"\b(?:decide|choose|pick|approve|answer|tell me|say (?:if|which|whether)|let me know|which|whether|"
+                     r"rozhodni|vyber|schval|napis|rekni)\b", re.I)
+MORE = re.compile(r'\b(?:and|then|before|plus|a|pak)\b', re.I)  # a second thing he is asked for beside the merge
 LINK_URL = re.compile(r'\]\(\S+\)|https?://\S+')
 
 
 def waits_for_more(text):
-    """`text` says the work waits on him for something besides the Merge click."""
+    """`text` says the work waits on him for something besides the Merge click. In doubt yes: one card too many is
+    refused in words, a decision with no card is never seen."""
     t = LINK_URL.sub(' ', fold(text).replace('\u2019', "'"))
-    return any(not NOT_WAITING.search(t[max(0, m.start() - 30):m.start()]) and not MERGE_NEXT.match(t, m.end())
-               for m in WAITS_ON_HIM.finditer(t))
+    for m in WAITS_ON_HIM.finditer(t):
+        if NOT_WAITING.search(t[max(0, m.start() - 30):m.start()]):
+            continue
+        merge = MERGE_NEXT.match(t, m.end())
+        if not merge or MORE.search(re.split(r'[.!?\n]', t[merge.end():], maxsplit=1)[0]):
+            return True
+    return False
+
+
+def merge_step(label):
+    """A step of the plan that is his Merge click and nothing else."""
+    step = LINK_URL.sub(' ', fold(label))
+    return bool(MERGE_STEP.search(step) or MERGE_OWNER.match(step)) and not (DECIDES.search(step) or MORE.search(step))
 
 
 def waits_on_him(reply, path):
@@ -2673,7 +2690,7 @@ def waits_on_him(reply, path):
 
 def only_his_merge(reply):
     """All the reply wants from him is the Merge click: it says so, asks nothing else and leaves him no decision."""
-    text = LINK_URL.sub(' ', reply or '')
+    text = LINK_URL.sub(' ', fold(reply or ''))
     return bool(MERGE_STEP.search(text)) and not DECIDES.search(text) and not waits_for_more(text) and \
         all(MERGE_ASK.fullmatch(q) for q in re.findall(r'([^.!?\n]+)\?', text))
 
@@ -2687,10 +2704,9 @@ def on_his_step(linked):
             plan, at = quick(f"/api/tasks/{t['id']}").get('plan') or [], t['step']
         except (OSError, ValueError, http.client.HTTPException):  # the hub down: never block on a guess
             continue
-        if 0 < at <= len(plan) and plan[at - 1]['owner'] and not plan[at - 1]['done']:
-            step = LINK_URL.sub(' ', plan[at - 1]['label'])
-            if not (MERGE_ASK.match(step) or MERGE_STEP.search(step)) or DECIDES.search(step):
-                return True  # his Merge click alone takes a note, not a card
+        step = plan[at - 1] if 0 < at <= len(plan) else None
+        if step and step['owner'] and not step['done'] and not merge_step(step['label']):  # a Merge click takes a note
+            return True
     return False
 
 
