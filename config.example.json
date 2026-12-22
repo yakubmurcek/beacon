@@ -72,7 +72,8 @@
     "scoreboard": "/var/lib/lighthouse/scoreboard.jsonl",
     "watch": "/var/lib/rival-watch",
     "card_rules": "~/.config/beacon/card-rules.md",
-    "project_icons": "~/.config/beacon/icons"
+    "project_icons": "~/.config/beacon/icons",
+    "brain_embed": "~/.gbrain/embed.py"
   },
   "project_icons": {
     "_about": "Team card faces: a project without its own picture (paths.project_icons/<key>.png, .svg, .jpg or .webp) shows this emoji, else its initial.",
