@@ -259,18 +259,30 @@ function worksWith(m, c) {
 
 const fact = (label, value, st) => h('div', { class: `mp-fact${st ? ` st-${st}` : ''}` }, h('small', {}, label), h('b', {}, value));
 
+/** A job's state in a word and its tone. @returns {[string, string]} */
+function jobState(j) {
+  if (isBad(j)) return ['Stopped', 'bad'];
+  if (j.status === 'running') return ['Running', 'ok'];
+  return j.status === 'ok' ? ['Fine', 'ok'] : ['No report', ''];
+}
+
+/** When a job last ran and when it runs next, in three small tiles with its state. */
+function jobFacts(j, now) {
+  const [word, st] = jobState(j);
+  return h('div', { class: 'mp-facts dt-in', style: '--d:.06s' },
+    isBad(j) && j.bad_since ? fact('Failing for', span(now - j.bad_since), 'bad') : fact('State', word, st),
+    fact('Last run', j.last_run ? `${span(now - j.last_run)} ago` : 'not yet'),
+    j.next_run && j.next_run > now ? fact('Next run', `in ${span(j.next_run - now)}`) : fact('Runs', cadence(j) || 'once'));
+}
+
 /** One job: what it does, what broke, when, its last runs and the log's own line. */
 function jobView(j, m, now) {
-  const bad = isBad(j);
   const does = String(j.desc || '').replace(/^every \d+ s$|^calendar$|^on demand$|^always on$/, '');
   const runs = h('div', { class: 'np-sec', hidden: true });
   void loadRuns(j, m, runs, now);
   return [
-    bad ? h('div', { class: 'mp-broke dt-in' }, icon('info', 16), h('b', {}, reason(j))) : null,
-    h('div', { class: 'mp-facts dt-in', style: '--d:.06s' },
-      bad && j.bad_since ? fact('Failing for', span(now - j.bad_since), 'bad') : fact('State', bad ? 'Stopped' : j.status === 'running' ? 'Running' : j.status === 'ok' ? 'Fine' : 'No report', bad ? 'bad' : j.status === 'ok' || j.status === 'running' ? 'ok' : ''),
-      fact('Last run', j.last_run ? `${span(now - j.last_run)} ago` : 'not yet'),
-      fact(j.next_run && j.next_run > now ? 'Next run' : 'Runs', j.next_run && j.next_run > now ? `in ${span(j.next_run - now)}` : cadence(j) || 'once')),
+    isBad(j) ? h('div', { class: 'mp-broke dt-in' }, icon('info', 16), h('b', {}, reason(j))) : null,
+    jobFacts(j, now),
     runs,
     does ? h('div', { class: 'np-sec dt-in', style: '--d:.12s' }, cap('What it does'), h('p', { class: 'mp-say' }, does)) : null,
     j.why ? h('div', { class: 'np-sec dt-in', style: '--d:.16s' }, cap('Last line of its log'), h('p', { class: 'mp-log', translate: 'no' }, j.why)) : null,

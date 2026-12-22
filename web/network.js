@@ -232,7 +232,6 @@ export class Network {
     const m = n.m;
     const off = !m.online;
     const ram = ramPct(m), disk = diskPct(m);
-    const bad = badJobs(m).length, count = bad || otherProblems(m).length || (disk != null && disk >= 90 ? 1 : 0);
     const os = osOf(m);
     const hit = matches(m, this.query);
     b.className = `net-node k-${n.kind}${off ? ' off' : ''}${hit ? '' : ' miss'}${this.sel === m.machine ? ' on' : ''}`;
@@ -240,7 +239,7 @@ export class Network {
     const sub = off ? offWords(m, now) : shortRole(m) || osWords(m) || 'Online';
     b.replaceChildren(...[
       ...(this.sel === m.machine ? [h('span', { class: 'burst' }), h('span', { class: 'burst b2' })] : []),
-      !off && count ? h('span', { class: `net-badge ${m.state === 'bad' || bad ? 'bad' : 'warn'}`, title: [bad ? `${bad} failing jobs` : null, ...(m.problems || [])].filter(Boolean).join(' · ') }, String(count)) : null,
+      off ? null : badge(m, disk),
       h('span', { class: 'net-chip' }, logo(os, 17)),
       h('span', { class: 'net-txt' },
         h('b', { translate: 'no' }, m.machine),
@@ -324,6 +323,13 @@ export class Network {
     this.panel.scrollTop = at;
     if (held >= 0) /** @type {HTMLElement | undefined} */ (this.panel.querySelectorAll('button, a')[held])?.focus({ preventScroll: true });
   }
+}
+
+/** The count of what is broken, on a card's corner: its failing jobs, else what else needs a look. */
+function badge(m, disk) {
+  const bad = badJobs(m).length, count = bad || otherProblems(m).length || (disk != null && disk >= 90 ? 1 : 0);
+  if (!count) return null;
+  return h('span', { class: `net-badge ${m.state === 'bad' || bad ? 'bad' : 'warn'}`, title: [bad ? `${bad} failing jobs` : null, ...(m.problems || [])].filter(Boolean).join(' · ') }, String(count));
 }
 
 /** The unplugged backup disk's card, top right, and its dashed line from the box it belongs to. */
