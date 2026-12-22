@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Beacon · Knowledge</title>
-  <meta name="description" content="Everything the agents know: search mail, messages, Claude chats, calls and the brain notes; browse the notes; every recorded call by speaker.">
+  <meta name="description" content="The second brain: what it holds, how fresh it is, and one search over notes, mail, messages, chats and calls.">
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=tower2">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="hub.webmanifest">
@@ -32,13 +32,14 @@
   <main class="wrap" id="main">
     <div class="kn-bar">
       <nav class="kn-views" id="views" aria-label="Knowledge views">
-        <a href="#/" data-view="search">Graph</a>
+        <a href="#/" data-view="search">Home</a>
+        <a href="#/graph" data-view="graph">Graph</a>
         <a href="#/notes" data-view="notes">Notes <span class="count" id="notes-count"></span></a>
         <a href="#/calls" data-view="calls">Calls <span class="count" id="calls-count"></span></a>
       </nav>
       <form class="kn-search" id="form" role="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input type="search" id="q" placeholder="Search mail, messages, chats, calls, notes" aria-label="Search everything the agents know" autocomplete="off" enterkeyhint="search">
+        <input type="search" id="q" placeholder="Ask in plain words" aria-label="Search everything the agents know" autocomplete="off" enterkeyhint="search">
       </form>
     </div>
     <p class="error" id="error" hidden></p>

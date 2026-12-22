@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Second brain · notes only</title>
+  <meta name="description" content="A second brain anyone may look at: a picked set of notes, asked in plain words.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=tower2">
+  <meta name="theme-color" content="#0B0916">
+  <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="knowledge.css">
+  <link rel="stylesheet" href="hub.css">
+</head>
+<!-- No menu, no shared shell script, no settings script: a stranger may be watching this screen (hub/shownotes.py, docs/reference.md) -->
+<body class="knowledge-page notes-only">
+  <header class="top">
+    <div class="top-row">
+      <a class="brand" href="#/"><img src="/favicon.svg?v=tower2" width="28" height="28" alt=""><span>Second brain</span></a>
+      <span class="shown-tag"><i></i>Notes only</span>
+    </div>
+  </header>
+  <main class="wrap" id="main">
+    <form class="kn-search" id="form" role="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" id="q" placeholder="Ask in plain words" aria-label="Ask the notes" autocomplete="off" enterkeyhint="search">
+    </form>
+    <section id="view" aria-live="polite"></section>
+  </main>
+  <script type="module" src="notes-only.js"></script>
+</body>
+</html>

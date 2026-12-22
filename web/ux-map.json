@@ -980,7 +980,7 @@
   {
    "id": "knowledge.views",
    "page": "knowledge",
-   "label": "Graph / Notes / Calls tabs",
+   "label": "Home / Graph / Notes / Calls tabs",
    "kind": "nav",
    "selector": "#views"
   },
@@ -997,7 +997,7 @@
    "label": "Brain graph",
    "kind": "card",
    "selector": "section.kn-graph",
-   "when": "#/ with no search"
+   "when": "#/graph"
   },
   {
    "id": "knowledge.graph-legend",
@@ -1005,7 +1005,7 @@
    "label": "Graph groups and Fit",
    "kind": "filters",
    "selector": ".kn-legend",
-   "when": "#/ with no search"
+   "when": "#/graph"
   },
   {
    "id": "knowledge.graph-pick",
@@ -1014,6 +1014,22 @@
    "kind": "card",
    "selector": ".kn-pick",
    "when": "after tapping a dot in the graph"
+  },
+  {
+   "id": "knowledge.flow",
+   "page": "knowledge",
+   "label": "How a question travels",
+   "kind": "card",
+   "selector": "section.kn-flow",
+   "when": "#/ with no search"
+  },
+  {
+   "id": "knowledge.try",
+   "page": "knowledge",
+   "label": "Questions to try",
+   "kind": "nav",
+   "selector": ".kn-try",
+   "when": "#/ with no search"
   },
   {
    "id": "knowledge.sources",

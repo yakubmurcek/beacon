@@ -38,8 +38,9 @@ class FakeAI:
 
 class FakeKnowledge:
     def overview(self):
-        return {'sources': [{'source': 'mail', 'items': 9, 'newest': NOW - 60},
-                            {'source': 'whatsapp', 'items': 4, 'newest': NOW - 9 * 86400}]}
+        return {'sources': [{'source': 'mail', 'items': 9, 'newest': NOW - 60, 'state': 'fresh'},
+                            {'source': 'old-bot', 'items': 2, 'newest': NOW - 90 * 86400, 'state': 'retired'},
+                            {'source': 'whatsapp', 'items': 4, 'newest': NOW - 9 * 86400, 'state': 'quiet'}]}
 
 
 class FakeLabs:
