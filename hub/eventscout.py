@@ -6,7 +6,8 @@ each other, a third merges and scores them, and plain code checks the links, rem
 best new ones for the phone. When it is done it posts the run here; the page replays it.
 
 POST /api/eventscout (TASKS_TOKEN): one run, {"at": local ISO time, "events": [...], "trace": {"agents": [...]},
-     "found": {"a": 14, "b": 18}, "missing": [], "picks": [...], "sent": [...], "pinged": bool, "failed": reason | null}.
+     "found": {"a": 14, "b": 18}, "missing": [], "picks": [...], "sent": [...], "pinged": bool, "failed": reason | null,
+     "tries": [{"name": "a", "try": 1, "seconds": 600, "cost": 1.6 | null (list price, $), "result": "ok" | why not}]}.
      The same `at` again replaces that run, so a retry never makes a double.
 GET  /api/eventscout[?run=<id>]: {"runs": [numbers per run, newest first], "run": one whole run (the newest that brought
      a list, or the asked one), "job": the job's live state}. It says where he plans to be: his login or the token only.
@@ -101,6 +102,16 @@ def agent(raw: object) -> Obj | None:
             'sites': [line(s, 120) for s in rows(a.get('sites'))], 'tokens': int(a.get('tokens_out') or 0)}
 
 
+def attempt(raw: object) -> Obj | None:
+    """One try of one model run: how long, what it cost at list price (None: it was stopped and did not say), how it ended."""
+    t = obj(raw)
+    cost = t.get('cost')
+    if t.get('name') not in AGENTS:
+        return None
+    return {'name': t['name'], 'try': int(t.get('try') or 1), 'seconds': int(t.get('seconds') or 0),
+            'cost': float(cost) if isinstance(cost, (int, float)) else None, 'result': line(t.get('result'), 80)}
+
+
 def normal(body: object) -> Obj:
     b = obj(body)
     at = str(b.get('at') or '')
@@ -113,6 +124,7 @@ def normal(body: object) -> Obj:
             'missing': [k for k in ('a', 'b') if k in rows(b.get('missing'))],
             'trial': b.get('pinged') is False,
             'picks': [str(p) for p in rows(b.get('picks'))], 'sent': [str(p) for p in rows(b.get('sent'))],
+            'tries': [t for t in map(attempt, rows(b.get('tries'))) if t],
             'agents': [a for a in map(agent, rows(obj(b.get('trace')).get('agents'))) if a]}
 
 
@@ -131,7 +143,8 @@ def numbers(run: Obj) -> Obj:
             'shut': sum(e['access'] in ('closed', 'waitlist') for e in events),
             'picked': len(run['picks']), 'sent': len(run['sent']),
             'sites': len({s for a in scouts for s in a['sites']}), 'steps': sum(len(a['steps']) for a in scouts),
-            'seconds': round(span), 'tokens': sum(a['tokens'] for a in run['agents'])}
+            'seconds': round(span), 'tokens': sum(a['tokens'] for a in run['agents']),
+            'cost': round(sum(t['cost'] or 0 for t in run['tries']), 2) or None}
 
 
 def shown(run: Obj) -> Obj:
@@ -143,7 +156,7 @@ def shown(run: Obj) -> Obj:
     end = max([a['end'] for a in run['agents']], default=zero)
     lanes = [{**a, 'start': round(a['start'] - zero, 1), 'end': round(a['end'] - zero, 1),
               'steps': [[round(t - zero, 1), kind, what] for t, kind, what in a['steps']]} for a in run['agents']]
-    return {**numbers(run), 'events_list': events, 'agents': lanes,
+    return {**numbers(run), 'events_list': events, 'agents': lanes, 'tries': run['tries'],
             'code': [round(end - zero, 1), round(max(end, run['at']) - zero, 1)]}  # from the last model run to the finished list
 
 

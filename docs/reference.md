@@ -1152,6 +1152,7 @@ login.
 The networking scout's weekly run, replayed. The scout is a job outside this repo: two model runs look for in-person
 events apart from each other, a third merges and scores them, plain code checks links, remembers and picks. When it is
 done it posts the run to `POST /api/eventscout` (the tasks token only); a failed run is posted too, with its reason.
+Each model try comes with it: how long, its cost at list price, how it ended.
 The page shows the replay (each mark is one action from the scouts' own transcripts), what the AI did and what plain
 code did, the scored events, past runs, and what happens when something breaks. An event that may not admit him keeps
 its place with a warning, never a block. Runs are JSON files in `eventscout/` next to the hub's database, no table; the

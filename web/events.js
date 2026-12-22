@@ -67,13 +67,21 @@ function health(x) {
   h('span', { class: 'muted' }, job?.next_run ? `Next ${dayLong(job.next_run)}` : 'Runs every Monday'));
 }
 
+/** What followed a try that brought nothing. */
+function secondTry(run, t) {
+  const next = run.tries.find((o) => o.name === t.name && o.try === t.try + 1);
+  if (next) return next.result === 'ok' ? 'The second try worked.' : 'It got one more try.';
+  return t.try > 1 ? 'Two tries are the most it gets.' : 'Another try could not help.';
+}
+
 function warnings(x, run) {
   const last = x.runs[0], out = [];
   const say = (what, then) => out.push(h('p', { class: 'ev-warn' }, ic('alert'), h('span', null, h('b', null, what), ' ', then)));
   if (isLate(x)) say('A week is missing.', `The last run was ${ago(last.at)}.`);
   if (last?.failed && run?.id !== last.id) say('The last run failed.', `${last.failed} Below is the last one that worked.`);
   if (run?.failed) say('This run failed.', run.failed);
-  else if (run?.missing.length) say(`${WHO[run.missing[0]]} brought no list.`, 'The other list still went out.');
+  for (const t of run?.tries ?? []) if (t.result !== 'ok') say(`${WHO[t.name]}, try ${t.try}: ${t.result}.`, secondTry(run, t));
+  if (!run?.failed && run?.missing.length) say(`${WHO[run.missing[0]]} brought no list.`, 'The other list still went out.');
   if (chosen && run) {
     out.push(h('p', { class: 'ev-old' }, ic('calendar'), h('span', null, `This is the run of ${dayLong(run.at)}.`),
       h('button', { type: 'button', onclick: () => void pick('') }, 'Back to the last run')));
@@ -210,7 +218,7 @@ function replay(run) {
     box, ui.slider,
     h('div', { class: 'ev-feeds' }, feeds.map((f) => h('div', { class: `ev-feed w-${f.a.name}` },
       h('h3', null, badge(f.a.name), WHO[f.a.name], h('small', null, f.a.name === 'a' ? 'known sources, top down' : 'the same list, bottom up')), f.list))),
-    h('p', { class: 'note' }, `${dayLong(run.at, true)} · ${mmss(player.end)} min · ${models} · ${num(run.tokens)} tokens written`));
+    h('p', { class: 'note' }, `${dayLong(run.at, true)} · ${mmss(player.end)} min · ${models} · ${num(run.tokens)} tokens written${run.cost ? ` · $${run.cost.toFixed(2)} at list price, covered by my plan` : ''}`));
 }
 
 // ------------------------------------------------------------------ who did what: the AI, then plain code
@@ -371,15 +379,15 @@ function pastRuns(x, run) {
 // ------------------------------------------------------------------ what happens when something breaks
 
 const BREAKS = [
-  ['clock', 'A scout hangs', 'Each scout runs on its own, with a time limit. The other list still goes out.', '7 Dec'],
+  ['clock', 'A scout hangs', 'It is stopped after 35 minutes and gets one more try. The other list goes out either way.', '7 Dec'],
   ['door', 'The door may be closed', 'The event stays, with a warning to write to the organizer first.', '21 Dec'],
   ['memory', 'Both scouts miss an event', 'Events from the last run stay on the list until their day is over.', '22 Dec'],
-  ['file', 'The AI returns nonsense', 'Code checks every title, link, date and score. One bad record stops the run and nothing is sent.'],
-  ['link', 'An event page is gone', 'Code opens the links itself. A dead one is never sent.'],
-  ['ban', 'A site refuses robots', 'It is marked and left alone, never worked around.'],
-  ['phone', 'The message fails', 'Its events stay new, so the next run sends them again.'],
-  ['hub', 'Beacon is down', 'The message goes out first. The run shows up here later.'],
-  ['calendar', 'A week is missing', 'A daily check turns red, and this page says it on top.'],
+  ['file', 'The AI returns nonsense', 'Code checks every title, link, date and score. A broken list gets one more try, then nothing is sent.'],
+  ['link', 'A page does not open', 'A dead one is never sent. A busy site is asked once more later, a refusal is respected.'],
+  ['gear', 'The AI runs in circles', 'Each AI run has a time and a cost limit. At most two tries, and three full runs a day.'],
+  ['phone', 'The message fails', 'A second way to the phone is tried. Its events stay new, so the next run sends them again.'],
+  ['hub', 'Beacon is down', 'The message goes out first. The run is sent three times, with longer waits, then again next week.'],
+  ['calendar', 'A week is missing', 'A missed Monday runs as soon as the machine is back. If not, a daily check turns red.'],
 ];
 
 function breaks() {

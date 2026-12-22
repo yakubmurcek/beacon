@@ -448,7 +448,8 @@ def scout_run():
                           'what': 'example.com'} for n in range(20)]}
               for name, start, stop in (('a', 600, 260), ('b', 600, 220), ('lead', 220, 40))]
     return {'at': time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(end)), 'events': events, 'found': {'a': 7, 'b': 8},
-            'pinged': True, 'picks': [], 'sent': [f"{e['url']}|{e['start']}" for e in events[:3]], 'trace': {'agents': agents}}
+            'pinged': True, 'picks': [], 'sent': [f"{e['url']}|{e['start']}" for e in events[:3]], 'trace': {'agents': agents},
+            'tries': [{'name': a['name'], 'try': 1, 'seconds': 300, 'cost': 1.2, 'result': 'ok'} for a in agents]}
 
 
 def beat(opts):

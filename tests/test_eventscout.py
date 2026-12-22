@@ -78,6 +78,16 @@ class Runs(unittest.TestCase):
         self.assertEqual(r['code'][0], 900.0)
         self.assertGreaterEqual(r['code'][1], r['code'][0])
 
+    def test_every_try_is_kept_with_its_cost(self):
+        tries = [{'name': 'a', 'try': 1, 'seconds': 2100, 'cost': None, 'result': 'took too long'},
+                 {'name': 'a', 'try': 2, 'seconds': 600, 'cost': 1.5, 'result': 'ok'},
+                 {'name': 'lead', 'try': 1, 'seconds': 90, 'cost': 0.504, 'result': 'ok'}]
+        self.es.save(run(tries=[*tries, {'name': 'x'}, 3]))
+        r = self.es.view()['run']
+        self.assertEqual((r['tries'], r['cost']), (tries, 2.0))
+        self.es.save(run())  # a run from before tries were kept says nothing about its cost
+        self.assertEqual((self.es.view()['run']['tries'], self.es.view()['run']['cost']), ([], None))
+
     def test_the_same_run_again_replaces_it(self):
         self.es.save(run())
         self.es.save(run(events=[ev(1)]))
