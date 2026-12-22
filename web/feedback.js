@@ -282,7 +282,7 @@
       e.preventDefault();
       if (!note.value.trim() && !strokes.length) { note.focus(); return; }
       send.disabled = true; error.hidden = true;
-      const theme = document.documentElement.getAttribute('data-theme') || 'light';
+      const theme = 'night';  // the one theme since 2026-12-21
       const body = {
         note: note.value.trim(), picture: picture(), marks: marks(), taps: read(TAPS), errors: read(ERRORS),
         page: { url: location.href, title: words(document.title.replace(/^\(\d+\)\s*/, '').replace(/^Beacon\s*·\s*/, ''), 80), viewport: `${W}×${H}`, theme,

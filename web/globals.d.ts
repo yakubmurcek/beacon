@@ -8,6 +8,7 @@ interface BeaconConfig {
   machines: string[];
   machine_icons: Record<string, string>;
   project_names: Record<string, string>;
+  project_colors?: Record<string, string>;
   site_names: Record<string, string>;
   timezone: string;
   game: string;

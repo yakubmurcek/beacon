@@ -64,6 +64,7 @@ def browser():
         'machines': list(MACHINES),
         'machine_icons': {k: v['icon'] for k, v in MACHINES.items() if v.get('icon')},
         'project_names': PROJECT_NAMES,
+        'project_colors': {k: v for k, v in (CONFIG.get('project_colors') or {}).items() if not k.startswith('_')},
         'site_names': CONFIG.get('site_names', {}),
         'timezone': TIMEZONE,
         'game': (CONFIG.get('rank') or {}).get('game_name') or 'The game',

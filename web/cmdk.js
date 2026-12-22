@@ -6,7 +6,7 @@
 // deeper searches (tasks, Knowledge, ask Labs), so a miss is never a dead end.
 import { h, s } from './shared.js';
 import { GROUPS, PAGES } from './nav-pages.js';
-import { dropProject, pname, projectHue } from './names.js';
+import { dropProject, pname, projectColor } from './names.js';
 
 const RECENT = 'hub.recent';
 const RECENT_MAX = 6;
@@ -24,7 +24,6 @@ const ICON = {
   task: GROUPS.find((g) => g.key === 'tasks')?.icon || '',
   decision: GROUPS.find((g) => g.key === 'decisions')?.icon || '',
   note: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
-  theme: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
   pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   labs: '<path d="M9 3h6"/><path d="M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/>',
   recent: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -74,11 +73,9 @@ function pages() {
 
 /** @returns {Item[]} */
 function actions() {
-  const cyber = document.documentElement.dataset.theme === 'cyber';
   const click = (sel) => () => /** @type {HTMLElement | null} */ (document.querySelector(sel))?.click();
-  const out = [
-    { kind: 'theme', title: cyber ? 'Day theme' : 'Night theme', words: 'dark light mode theme tmavý', run: click('.top .theme-toggle') },
-  ];
+  /** @type {Item[]} */
+  const out = [];
   if (document.querySelector('.fb-toggle')) out.push({ kind: 'pen', title: 'Feedback on this page', words: 'draw bug change report', run: click('.fb-toggle') });
   return out;
 }
@@ -212,7 +209,7 @@ function row(/** @type {Item} */ it, i, q) {
   const g = it.kind === 'page' ? GROUPS.find((x) => x.key === it.group) : null;
   const svg = g ? g.icon : ICON[it.kind] || ICON.search;
   const meta = [];
-  if (it.project) meta.push(h('span', { class: 'cmdk-proj', style: `--ph:${projectHue(it.project)}` }, pname(it.project)));
+  if (it.project) meta.push(h('span', { class: 'cmdk-proj', style: `--pc:${projectColor(it.project)}` }, pname(it.project)));
   if (it.status) meta.push(h('span', { class: `cmdk-status st-${it.status}` }, STATUS[it.status] || it.status));
   return h('a', { class: `cmdk-item k-${it.kind}`, id: `cmdk-${i}`, role: 'option', 'aria-selected': String(i === active), 'data-i': i,
     href: it.href || '#', tabindex: '-1' },
