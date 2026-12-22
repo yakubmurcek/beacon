@@ -373,6 +373,8 @@ def look(o: Obj) -> Obj:
         if said is None:
             return dict(out, step=f'Tap Try again for one more agent: this one did not finish ({why}).')
         out.update({k: jobruns.hide(str(said.get(k) or '')) for k in ('verdict', 'cause', 'fix', 'step')})
+        if off := off_now(str(o['job'])):  # switched off after its last look at the switch: nothing goes out
+            raise Off(off)
         if out['verdict'] == 'fix' and o.get('act'):
             sent = deliver(o, out, copy, tree, branch) if tree else {'refused': 'the job has no repo written down'}
             if 'refused' in sent:

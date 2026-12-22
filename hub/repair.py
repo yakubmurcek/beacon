@@ -48,6 +48,7 @@ Obj = dict[str, Any]
 RETRY_WAITS = (5 * 60, 20 * 60)  # a plain retry this long after the failure, then once more; no third
 RUN_MIN = 20                     # one agent run's time
 RUN_USD = 3.0                    # ...and its cost at API prices
+LOST_SEC = (RUN_MIN + 40) * 60      # no answer this long after an agent started: its run and the repo's own checks fit in
 DAY_RUNS = 6                     # agent runs in 24 h, all jobs together, one at a time
 AGAIN_SEC = 7 * 86400            # broken again this soon after an agent's repair: to him, never a second repair
 FLAPS = 3                        # this many plain retries that helped in AGAIN_SEC: the retry hides something, an agent looks
@@ -132,6 +133,7 @@ class Repairs:
         self.runs = runs            # jobruns.JobRuns: the history and log an agent starts from
         self.sessions = sessions    # what the live sessions say they work on, one line each
         self.lock = threading.RLock()
+        self.covered: tuple[float, set[tuple[str, str]]] = (0.0, set())  # (read at, every job the registry switched on)
 
     # ------------------------------------------------------------ the file
 
@@ -182,6 +184,10 @@ class Repairs:
             if unit and unit.get('status') in BROKEN:
                 jobs[name] = self._open(doc, name, unit, obj(fact['policy']), now)
             return
+        if e.get('claimed') and now - e['claimed'] > LOST_SEC:  # whatever its machine says: a lost claim would hold every other job
+            self._missed(doc, now)
+            self._needs(e, now, ASK.format(title=e['policy']['title'], why='the agent on it never came back'), 'lost')
+            return
         if unit is None:
             return  # its machine reports nothing now: neither better nor worse
         e.update(policy=fact['policy'], next_run=unit.get('next_run'))
@@ -190,7 +196,7 @@ class Repairs:
         elif e['phase'] == 'retrying':
             self._retrying(doc, e, unit, now)
         elif e['phase'] == 'looking':
-            self._looking(doc, e, now)
+            self._looking(e, now)
         elif e['phase'] == 'proving':
             self._proving(doc, e, unit, now)
 
@@ -272,11 +278,8 @@ class Repairs:
         """Next: an agent. It waits here for its turn (one at a time, DAY_RUNS a day)."""
         e.update(phase='looking', since=now, due=None, acted_at=None, claimed=None)
 
-    def _looking(self, doc: Obj, e: Obj, now: float) -> None:
-        if e.get('claimed') and now - e['claimed'] > RUN_MIN * 60 + 600:
-            self._missed(doc, now)
-            self._needs(e, now, ASK.format(title=e['policy']['title'], why='the agent on it never came back'), 'lost')
-        elif not e.get('claimed') and now - e['since'] > WAIT_SEC:
+    def _looking(self, e: Obj, now: float) -> None:
+        if not e.get('claimed') and now - e['since'] > WAIT_SEC:
             self._needs(e, now, f"Look at {e['policy']['title']}: no agent got to it in a day.", 'unseen')
 
     def _proving(self, doc: Obj, e: Obj, unit: Obj, now: float) -> None:
@@ -446,8 +449,15 @@ class Repairs:
             return False
         if any(e.get('told') and e['unit'] == unit and e['machine'] == machine for e in obj(doc['jobs']).values()):
             return True
-        return now - float(doc.get('worker_at') or 0) < WORKER_SEC and any(
-            u.get('name') == unit and u.get('machine') == machine for f in self.facts().values() for u in objs(f['units']))
+        if now - float(doc.get('worker_at') or 0) >= WORKER_SEC:
+            return False
+        if not 0 <= now - self.covered[0] < 30:  # one alarm pass asks about every broken job
+            try:
+                self.covered = (now, {(str(u.get('machine')), str(u.get('name'))) for f in self.facts().values() for u in objs(f['units'])})
+            except Exception:  # never the reason an alarm is lost
+                log.exception('the jobs under self-repair were not read')
+                return False
+        return (machine, unit) in self.covered[1]
 
     # ------------------------------------------------------------ his hand on it
 

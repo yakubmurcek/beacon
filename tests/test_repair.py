@@ -396,8 +396,11 @@ class Rules(unittest.TestCase):
     def test_an_agent_that_never_comes_back_is_not_waited_for(self):
         self.job()
         self.assertEqual(self.next()['do'], 'look')
-        self.pass_(repair.RUN_MIN * MIN + 11 * MIN)
+        self.job('other', machine='box2')
+        self.jobs['nightly']['units'].clear()  # its machine went to sleep meanwhile
+        self.pass_(repair.LOST_SEC + MIN)
         self.assertEqual((self.phase(), len(self.told)), ('needs_you', 1))
+        self.assertEqual(self.next()['job'], 'other', 'a lost run holds nobody else up')
 
     def test_nobody_got_to_it_in_a_day_he_hears(self):
         self.job()
@@ -452,6 +455,9 @@ class Rules(unittest.TestCase):
             self.assertFalse(self.r.silences('failed-nightly.service', '🖥️ otherbox'))
             self.assertFalse(self.r.silences('job:devbox:systemd:someone-elses'))
             self.assertFalse(self.r.silences('machine:devbox:disk'))
+            self.now += MIN
+            with mock.patch.object(self.r, 'facts', side_effect=OSError), self.assertLogs('beacon.repair', 'ERROR'):
+                self.assertFalse(self.r.silences(keys[0]), 'when in doubt the alarm speaks')
             self.now += repair.WORKER_SEC + MIN
             self.assertFalse(self.r.silences(keys[0]), 'the worker died: the alarm speaks')
 
