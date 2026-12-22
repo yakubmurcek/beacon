@@ -115,6 +115,13 @@ button.jr-node:hover { background: none; }
 .jr-took b { font: 800 var(--fs-2xl)/1 var(--display); color: var(--who); white-space: nowrap; }
 .jr-card.rest .jr-chips { justify-content: center; }
 .jr-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
+.jr-meters { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: var(--sp-2) 0 0; }
+.jr-meters div { flex: 0 1 140px; display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 4px var(--sp-2); font-size: var(--fs-sm); }
+.jr-list .jr-meters div { flex: 1 1 100%; }
+.jr-meters dt { color: var(--muted); }
+.jr-meters dd { margin: 0; color: var(--muted); white-space: nowrap; }
+.jr-meters dd b { color: var(--text); }
+.jr-meters i { grid-column: 1 / -1; height: 5px; border-radius: var(--r-pill); background: linear-gradient(var(--who), var(--who)) 0 0 / var(--w) 100% no-repeat var(--raise); }
 .jr-chips span { padding: 4px var(--sp-2); border-radius: var(--r-pill); background: var(--raise); font: 600 var(--fs-sm)/1.2 var(--sans); }
 .jr-note summary { width: max-content; cursor: pointer; color: var(--accent-ink); font: 600 var(--fs-sm)/1.8 var(--sans); }
 .jr-note p { white-space: pre-line; overflow-wrap: anywhere; font-size: var(--fs-sm); color: var(--muted); max-height: 120px; overflow: auto; }

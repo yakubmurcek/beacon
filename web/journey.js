@@ -6,7 +6,7 @@
 import { $, ago, api, clock, dayShort, emptyState, h, isoDay, num, s, showError, snap } from './shared.js';
 
 /** @typedef {{id: number, who: string, kind: string, at: number, until: number | null, short: string, title: string, detail: string,
- *   chips: [string, string][], note: string, running?: boolean, minutes?: number}} Step */
+ *   chips: [string, string][], meters?: {label: string, used: number, of: number, unit: string}[], note: string, running?: boolean, minutes?: number}} Step */
 
 const STEP_MS = 1700;
 const BOARD_MS = 30000;
@@ -165,6 +165,14 @@ function detail(/** @type {Step} */ x) {
 
 const chips = (/** @type {Step} */ x) => (x.chips.length ? h('div', { class: 'jr-chips' }, x.chips.map(([e, t]) => h('span', {}, `${e} ${t}`))) : null);
 
+const money = (/** @type {{unit: string}} */ m) => (m.unit === '$' ? '$' : '');
+
+/** What a run used of what it may use, `53 of 80 min`, each with its bar. */
+const meters = (/** @type {Step} */ x) => (x.meters?.length ? h('dl', { class: 'jr-meters' }, x.meters.map((m) => h('div', {},
+  h('dt', {}, m.label),
+  h('dd', {}, h('b', {}, money(m) ? `$${m.used.toFixed(2)}` : num(m.used)), ` of ${money(m)}${m.of}${m.unit === 'min' ? ' min' : ''}`),
+  h('i', { 'aria-hidden': 'true', style: `--w:${100 * m.used / m.of}%` })))) : null);
+
 function stepWhen(/** @type {Step} */ x) {
   if (x.kind === 'wait' && isoDay(x.at) !== isoDay(x.until)) return `${dayShort(x.at)} to ${dayShort(x.until)}`;
   return x.until && mins(x) >= 1 ? `${clock(x.at)} to ${clock(x.until)}` : clock(x.at);
@@ -183,7 +191,7 @@ function card() {
   return h('div', { class: `jr-card ${x.who}` },
     h('span', { class: 'jr-disc big' }, icon(x.kind)),
     h('div', { class: 'jr-text' }, h('div', { class: 'jr-by' }, h('b', {}, WHO[x.who]), h('span', {}, x.kind === 'wait' && isoDay(x.at) !== isoDay(x.until) ? stepWhen(x) : `${dayShort(x.at)} · ${stepWhen(x)}`)),
-      h('h3', {}, x.title), detail(x) && h('p', {}, detail(x)), chips(x), note(x)),
+      h('h3', {}, x.title), detail(x) && h('p', {}, detail(x)), meters(x), chips(x), note(x)),
     mins(x) >= 1 ? h('div', { class: 'jr-took' }, h('b', {}, span(mins(x))), h('span', {}, x.kind === 'wait' ? 'waiting' : 'of work')) : null);
 }
 
@@ -197,7 +205,7 @@ function list() {
       h('span', { class: 'jr-disc' }, icon(x.kind)),
       h('div', { class: 'jr-text' }, h('div', { class: 'jr-by' }, h('b', {}, WHO[x.who]), h('span', {}, x.kind === 'wait' ? '' : clock(x.at)),
         mins(x) >= 1 && h('em', {}, span(mins(x)))),
-      h('h3', {}, x.title), detail(x) && h('p', {}, detail(x)), chips(x), note(x)));
+      h('h3', {}, x.title), detail(x) && h('p', {}, detail(x)), meters(x), chips(x), note(x)));
   }));
 }
 

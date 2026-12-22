@@ -182,21 +182,27 @@ class Journey:
         comments = cast(list[Obj], t['comments'])
         out: list[Obj] = []
         runs: set[str] = set()
+        allowed, tries = guards.run_limits(), 0
         for i, c in enumerate(comments):
             text, author = str(c['text']), str(c['author'])
             if is_pickup(c):
                 m = RUN_NOTE.search(text)
                 sid, worker = (m.group(1), worker_no(m.group(2))) if m else ('', 1)
                 runs.add(sid)
-                out += self.run_steps(c, ids.get(sid, ''), worker, comments[i + 1:], live)
+                tries += 1
+                pick, work = self.run_steps(c, ids.get(sid, ''), worker, comments[i + 1:], live)
+                work['meters'] = meters(work, tries, allowed, time.time())
+                out += [pick, work]
             elif s := read_note(c):
+                tries = 0 if s['who'] == YOU else tries  # his word starts the count anew
                 out.append(s)
             elif author.startswith(SESSION) and PR_URL.search(text) and not runs:
                 runs.add(short_id(author))  # the first version came from a chat of his, not from a worker
                 out.append(self.chat_step(c, ids.get(short_id(author), ''), comments[i:], t['created_at']))
         return out
 
-    def run_steps(self, c: Obj, session: str, worker: int, after: list[Obj], live: dict[str, Obj]) -> list[Obj]:
+    def run_steps(self, c: Obj, session: str, worker: int, after: list[Obj],
+                  live: dict[str, Obj]) -> tuple[Obj, Obj]:
         """A worker's pickup and the work after it."""
         of = worker_count(self.units())
         pick = step(CODE, 'pickup', c['at'], 'Picked up', 'A free worker takes it',
@@ -213,7 +219,7 @@ class Journey:
             work['chips'].append(['👀', 'read by a second AI'])
         plain = [x for x in said if not x.startswith(('🟢', '👉', '⏳'))]
         work['note'] = plain[-1][:1200] if plain else ''
-        return [pick, work]
+        return pick, work
 
     def chat_step(self, c: Obj, session: str, after: list[Obj], asked: float) -> Obj:
         work = step(AI, 'work', c['at'], 'First version', 'An AI builds a first version', note=str(c['text'])[:1200])
@@ -228,7 +234,7 @@ class Journey:
         got = cast(Obj, (self.store.session(None, session) if session else None) or {})
         running = (live.get(session) or {}).get('state') == 'working'
         work.update(running=running, began=got.get('start'), until=None if running else got.get('end'),
-                    minutes=got.get('active_min'), actions=got.get('tools'))
+                    minutes=got.get('active_min'), actions=got.get('tools'), usd=got.get('cost'))
         if running:
             work['title'] = 'An AI is on it now'
         if work['actions']:
@@ -455,6 +461,15 @@ def tidy(steps: list[Obj]) -> list[Obj]:
             continue  # said again: he has waited since the first
         out.append(s)
     return out
+
+
+def meters(work: Obj, tries: int, allowed: Obj, now: float) -> list[Obj]:
+    """What one run used of what it may use: which try, how long, how much. A limit that could not be read shows none;
+    time a run stood still does not count for the limit, so more than all of it is not shown."""
+    took = round(((work['until'] or now) - work['at']) / 60)
+    used = (('Try', tries, allowed.get('tries'), ''), ('Time', took, allowed.get('minutes'), 'min'),
+            ('Usage', round(float(work.get('usd') or 0), 2), allowed.get('usd'), '$'))
+    return [{'label': label, 'used': n, 'of': of, 'unit': unit} for label, n, of, unit in used if of and 0 < n <= of]
 
 
 def close_up(steps: list[Obj], t: Obj, now: float) -> None:

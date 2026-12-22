@@ -88,16 +88,31 @@ def checks() -> Obj:
             'file': RULES}
 
 
+def run_limits() -> Obj:
+    """What one run may use: minutes, dollars of work at list prices, and how many failed runs a task gets before it is
+    the owner's (one more than the pauses between them). What a file does not say is left out."""
+    agent, run = limits.source_text(limits.TASK_AGENT), limits.source_text(AGENTRUN)
+    minutes = re.search(r"'TASK_AGENT_TIMEOUT', str\((\d+) \* 60\)", agent)
+    usd = re.search(r"'TASK_AGENT_RUN_USD', '(\d+)'", run)
+    pauses = re.search(r'^AGAIN = \((.+)\)$', agent, re.M)
+    out: Obj = {'minutes': int(minutes.group(1))} if minutes else {}
+    if usd:
+        out['usd'] = int(usd.group(1))
+    if pauses:
+        out['tries'] = len(pauses.group(1).split(',')) + 1
+    return out
+
+
 def runs(folder: str) -> Obj:
-    text = limits.source_text(limits.TASK_AGENT)
-    minutes = int(found(r"'TASK_AGENT_TIMEOUT', str\((\d+) \* 60\)", text))
-    usd = int(found(r"'TASK_AGENT_RUN_USD', '(\d+)'", limits.source_text(AGENTRUN)))
+    text, may = limits.source_text(limits.TASK_AGENT), run_limits()
     default = int(limits.need(limits.env_default(text, 'MAX_RUNS_A_DAY')[0], 'runs a day'))
     cap = max((int(e.get('TASK_AGENT_MAX_RUNS') or default) for e in unit_env(folder).values() if 'TASK_AGENT_SHARD' in e),
               default=default)
-    return {'icon': '⏱️', 'value': str(minutes), 'unit': 'minutes a run',
+    return {'icon': '⏱️', 'value': str(may['minutes']), 'unit': 'minutes a run',
             'line': 'Then it is stopped. All stop when the paid plan is used up.',
-            'facts': [['💵', f'${usd} of work a run'], ['📆', 'no daily limit' if cap >= NO_CAP else f'{cap} runs a day']],
+            'facts': [['💵', f"${may['usd']} of work a run"],
+                      *([['🔁', f"{may['tries']} tries, then it is yours"]] if 'tries' in may else []),
+                      ['📆', 'no daily limit' if cap >= NO_CAP else f'{cap} runs a day']],
             'file': 'client/task-agent'}
 
 

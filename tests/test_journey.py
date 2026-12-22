@@ -99,10 +99,20 @@ class JourneyTest(unittest.TestCase):
         self.assertIn(['👀', 'read by a second AI'], by['work', 8]['chips'])
         self.assertIn(['✅', '13 checks green'], by['ready', 9]['chips'])
         self.assertEqual(by['end', 11]['short'], 'Live')
+        self.assertEqual([m for m in by['work', 8]['meters'] if m['label'] == 'Time'],
+                         [{'label': 'Time', 'used': 49, 'of': guards.run_limits()['minutes'], 'unit': 'min'}])
         # the clock starts at the ask after the long wait; every minute belongs to someone
         self.assertEqual(j['sum']['minutes'], 71)
         self.assertEqual(j['sum']['first'], 5)
         self.assertEqual({p['who']: p['minutes'] for p in j['sum']['parts']}, {'you': 0, 'ai': 49, 'code': 22, 'idle': 0})
+
+    def test_a_run_shows_its_try_and_what_it_used_of_its_limits(self):
+        may = {'tries': 3, 'minutes': 80, 'usd': 40}
+        work = {'at': 0, 'until': 53 * MIN, 'usd': 4.777}
+        self.assertEqual([(m['used'], m['of']) for m in journey.meters(work, 2, may, 0)], [(2, 3), (53, 80), (4.78, 40)])
+        self.assertEqual(journey.meters(work, 2, {}, 0), [])  # a limit nobody can read is not made up
+        held = dict(work, until=200 * MIN)  # it stood still at the usage limit: that time is not the run's
+        self.assertEqual([m['label'] for m in journey.meters(held, 1, may, 0)], ['Try', 'Usage'])
 
     def test_a_question_waits_on_him_and_his_answer_next_to_his_merge_is_one_step(self):
         tid = self.whole_story()
