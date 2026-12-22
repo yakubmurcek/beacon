@@ -454,6 +454,16 @@ else Haiku picks one of the settings' `projects`, at most 240 calls a day), the 
 instead of an empty team (a restart used to show 0 helpers for a moment).
 `/api/live` titles are the session's own name or task title (hub/titles.py), never a made-up "projects-e4".
 
+### Two sessions on one task hear each other (task 2537)
+
+Two live sessions once held one task blind to each other: he answered one's card, the other kept the old plan and
+asked him again. Now `tasks doing` names any other live session linked to the task, and what others did on a
+session's tasks since it last looked (their notes, his answers to their cards, the questions they have open with him)
+reaches it as "task news" in `client/tasks`: on its next prompt (`tasks hook-prompt`), and before a dialog or a
+`tasks ask`, which are held back once while that news is unread (run them again after reading). His answers to the
+session's own cards are no news to it. Each look keeps within the hook's time (a slow hub: the rest waits, unmarked,
+for the next look); what it has shown is remembered in `~/.cache/tasks-hook/<session>.seen.json`.
+
 ### Each running job's own plan and time left (task 1901)
 
 Inside the opened dots, the newest working task shows its own `## Steps` as one thin bar (a segment per step), the
@@ -859,6 +869,14 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
   AskUserQuestion he answered in a chat is logged by a PostToolUse hook (`tasks hook-ask`).
+  When he types a message instead of tapping (task 2076), the dialog returns a placeholder, never stored: the
+  hook reads the message he typed from the transcript, or, when it is not written there yet (the usual case: it
+  lands a few seconds after the dialog's result), keeps the dialog in `~/.cache/tasks-hook/<session>.<call>.typed`
+  and the Stop or next prompt hook stores it; a dialog of a session that ended first is settled by any hook on the
+  box once its transcript has been quiet 15 minutes. Only a message he typed counts; with none (or none found
+  in an hour) its card is withdrawn, never logged as his answer, and an answer he gave on the page meanwhile stands. The hub refuses the
+  placeholder as an answer and lets a chat answer stored as it be corrected once
+  (`scripts/backfill_typed_answers.py`).
   While its dialog shows, the same buttons are a card (PreToolUse). An answer he gives on that card instead
   (task 1990) can't reach the chat: a dialog holds its turn until he taps it there. answer-dispatcher reads the
   chat's transcript, sees the dialog still has no result and forks the chat with his answer at once (one fork for
@@ -872,6 +890,10 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   session is told it is still open (`tasks hook-prompt`).
   Land the plane (`tasks hook-stop`, 2026-11-22): a reply starting ⚠️ goes back once unless a task command ran that
   turn, and one starting ❓ unless the question went to http://beacon/decisions (`tasks ask` or the next-step box).
+  A ⚠️ reply that waits on him (his OK, look, answer or hands, in the reply or in the note it wrote: `WAITS_ON_HIM`),
+  or whose task stands on a 👤 step, needs a card too: a note is not enough, and only `tasks ask`, the next-step box
+  or a card already open on its task lets it end (2026-12-15: an OK left in a note never reached Decisions). Waiting
+  only on his Merge click is the exception: `tasks ask` refuses that as a card, so a task note is enough.
   A plan the owner carries out himself (3+ list items that start with an order, `hands_plan`) goes back once when no
   task holds it: the session files the task with 🤖/👤 steps and asks his next 1-3 steps as a `--step` card; each
   "Done" resumes it for the next ones (task 1891: ideas used to die as a ✅ how-to in a chat).

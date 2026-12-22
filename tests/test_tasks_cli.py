@@ -186,6 +186,7 @@ def run(cli, argv, script, qid=''):
                mock.patch.object(cli, 'manual_here', lambda: False), mock.patch.object(cli, 'session_log', lambda sid: None),
                mock.patch.object(cli, 'session_size', lambda sid=None: (None, None)),
                mock.patch.object(cli.time, 'time', lambda: next(clock)), mock.patch.object(cli.time, 'sleep', lambda s: None),
+               mock.patch.object(cli, 'task_news', lambda *a, **k: ''),  # its own tests: test_task_news.py
                mock.patch.object(cli.os, 'getppid', lambda: 1), mock.patch.object(cli.datetime, 'date', FixedDate),
                mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': 'abc12345-0000', 'BEACON_QID': qid}),
                mock.patch('sys.stdin', io.StringIO('from stdin'))]
