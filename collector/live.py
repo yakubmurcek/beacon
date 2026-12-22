@@ -560,8 +560,9 @@ IDLE_COMMAND = re.compile(r'(?:wait|sleep|echo|true|cd|pwd)\b')
 def runs_on(job):
     """A background job that never ends by itself: its last real command is a server or a watcher."""
     parts = [p.strip(' \'"()') for p in NEXT_COMMAND.split(job)]
+    waits = parts and parts[-1] == 'wait'  # then the shell lives as long as any of them
     parts = [p for p in parts if p and not IDLE_COMMAND.match(p)]
-    return bool(parts and SERVER_JOB.search(parts[-1]) and not ENDS_ITSELF.search(parts[-1]))
+    return any(SERVER_JOB.search(p) and not ENDS_ITSELF.search(p) for p in (parts if waits else parts[-1:]))
 
 
 def after_turn(state, reg, helpers_busy, procs):

@@ -291,7 +291,8 @@ class ClaudeLiveTest(unittest.TestCase):
         servers = ("EXPO_PUBLIC_DEV_OPEN_ROUTE='\"'\"'/dev'\"'\"' pnpm expo start --port 8081 --clear > /tmp/x.log",
                    'cd ~/Projects/site && npm run dev > dev.log 2>&1', 'npx vite', 'npx next dev -p 3000',
                    'python3 -m http.server 8000', 'tsc --watch', 'tail -f server.log', 'yarn start', 'npm start',
-                   'npm run start:dev', 'vercel dev', 'docker compose up', 'npm run dev & wait')
+                   'npm run start:dev', 'vercel dev', 'docker compose up', 'npm run dev & wait',
+                   'npm run dev & curl -s localhost:3000; wait')
         for cmd in servers:
             self.assertIsNone(turn_over(cmd), cmd)  # the turn's own state (waiting) stands
         for cmd in ('npm run build', 'npx vite build', 'pnpm test', 'xcodebuild -scheme App', 'npm run deploy',
