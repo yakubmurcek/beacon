@@ -49,6 +49,14 @@ export function renderHeader() {
 // one waiting on you (only the last hour; older ones fold away). Names on hover.
 const LIVE_RECENT_S = 3600;
 let liveAll = false;
+
+/** A machine's state under its name: a dot and a word. */
+function tileState(work, waiting, online) {
+  if (work) return h('span', { class: 'mt-n' }, h('i'), `${work} working`);
+  if (waiting) return h('span', { class: 'mt-n' }, h('i'), 'waiting');
+  return h('span', { class: 'mt-n', title: online ? 'Nothing running' : 'Not reporting' }, h('i'), online ? 'idle' : 'offline');
+}
+
 export function renderLive() {
   const live = state.meta.live || [];
   const now = Date.now() / 1000;
@@ -64,7 +72,7 @@ export function renderLive() {
     return h('div', { class: 'mtile' + (work ? ' busy' : mine.length ? ' wait' : '') + (online ? '' : ' off') },
       h('div', { class: 'mt-head' }, h('span', { class: 'mt-ic' }, machineIcon(name)),
         h('div', { class: 'mt-t' }, h('button', { class: 'flt mt-name', title: m ? `last sync ${dateTime(m.last_seen)} · click to filter` : null, onclick: () => setFilter('machine', name) }, name),
-        h('span', { class: 'mt-n', title: work || mine.length ? null : online ? 'Nothing running' : 'Not reporting' }, h('i'), work ? `${work} working` : mine.length ? 'waiting' : online ? 'idle' : 'offline'))),
+        tileState(work, mine.length, online))),
       h('div', { class: 'mt-bubs' }, mine.map((x) => h('button', {
         class: 'av bub ' + (x.state === 'working' ? 'work' : 'wait'), style: `--c:${projectColor(x.project)}`,
         onclick: () => openSession(x),

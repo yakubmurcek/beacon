@@ -6,7 +6,7 @@ import { openSession } from './usage-drawer.js';
 import { icon, machineIcon } from './usage-icons.js';
 import { isRange, setFilter, spanDays, state } from './usage-state.js';
 import { hideTip, moveTip, showTip } from './usage-timeline.js';
-import { CLICK, count, fmtMin, fmtShare, fmtTok, fold, projectColor, sessName, sum, svgText, swatch } from './usage-util.js';
+import { count, fmtMin, fmtShare, fmtTok, fold, projectColor, sessName, sum, svgText } from './usage-util.js';
 
 // Mostly unpriced: the dollar figure covers only part of the calls, so it is a floor.
 export const isFloor = (row) => row.unpriced_calls > 0 && row.unpriced_calls >= row.calls * 0.1;
@@ -19,11 +19,6 @@ function costCell(row) {
   }
   return usd(row.cost);
 }
-const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
-// On touch a name inside a session row is too easy to hit when opening the row, so it stays a label
-// there (the session drawer still filters by project).
-const agentLink = (a) => (CLICK === 'tap' ? h('span', { class: 'tag' }, marked(a))
-  : h('button', { class: 'flt tag', title: 'Filter to this agent', onclick: stop(() => setFilter('agent', a)) }, marked(a)));
 // Names the collector gives work that isn't inside one repo.
 const SPECIAL_PROJECTS = {
   '(projects root)': 'worked in ~/Projects itself; a session that moves into a repo for a quarter of its events counts there',
@@ -33,9 +28,6 @@ const SPECIAL_PROJECTS = {
   'agent config': "an agent's own config folder (~/.claude, ~/.codex…)",
 };
 export const projectTitle = (p) => (SPECIAL_PROJECTS[p] ? `${p}: ${SPECIAL_PROJECTS[p]}` : null);
-const projectLink = (p) => (CLICK === 'tap' ? h('span', { class: 'tag' }, swatch(projectColor(p)), marked(pname(p)))
-  : h('button', { class: 'flt tag', title: projectTitle(p) ? `${projectTitle(p)}. Click to filter.` : 'Filter to this project',
-    onclick: stop(() => setFilter('project', p)) }, swatch(projectColor(p)), marked(pname(p))));
 
 function sparkBuckets(values) {
   const per = Math.ceil(values.length / Math.min(values.length, 30));
