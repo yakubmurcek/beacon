@@ -370,12 +370,6 @@ class Handler(BaseHTTPRequestHandler):
             out.pop('title_from', None)
         return out
 
-    def get_search(self, path, q):
-        """Sessions whose prompts contain the words, with the matching snippet: his text, so gated like a session."""
-        if not self.task_writer():
-            return self.send_json(401, {'error': 'unauthorized'})
-        return self.send_json(200, self.store.search(q['q'][:200], q['from'], q['to']))
-
     def get_session(self, path, q):
         """One session with every prompt in full. Only he (his tailnet login) or an agent with the token reads it,
         like Knowledge; any other tailnet device gets a 401."""
@@ -1342,7 +1336,9 @@ GET_ROUTES = {
     '/outreach/logo': (None, Handler.get_outreach_logo),
     '/api/day': (None, Handler.get_day),
     '/api/range': (None, Handler.get_range),
-    '/api/search': (None, Handler.get_search),
+    # sessions whose prompts hold the words, with the snippet: his text, so gated like a session
+    '/api/search': (None, lambda h, path, q: h.send_json(200, h.store.search(q['q'][:200], q['from'], q['to']))
+                    if h.task_writer() else h.send_json(401, {'error': 'unauthorized'})),
     '/api/session': (None, Handler.get_session),
     '/api/find': (None, lambda h, path, q: h.send_json(200, find(  # ⌘K: tasks, decisions and, for him, notes
         q.get('q') or '', h.tasks, h.questions, h.knowledge if h.knowledge and h.task_writer() else None))),
