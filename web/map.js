@@ -1,8 +1,9 @@
 // Workflows (/map): every automation in the workflow registry as a sky of constellations, one per group (Agents, Brain,
 // Apps, ...), each in its own colour. A dot is one automation, a line a real hand-off (one names the other, or a
 // pipeline runs one after the other: hub/featuremap.py handoffs). Tap a group: the sky zooms into it and its jobs list
-// on the right, as stars or as cards in columns by what they do; tap a job: what it does in plain words, when, on which
-// machine, its last run and what it hands work to. Tap the empty sky or Escape to go back one level.
+// on the right, as stars or as cards in columns by what they do; tap a job: the sky gives way to its steps as one live
+// line (takes in, does, gives you: hub/plainwords.py) and the panel says how it is doing, what you get and how it
+// works, each step in plain words. Tap the empty stage or Escape to go back one level.
 // Data: GET /api/automations (the registry joined with what the machines report) and /api/machines for the logos.
 import { $, ago, api, emptyState, h, s } from './shared.js';
 import { LOGO } from './logos.js';
@@ -37,7 +38,26 @@ const UI = {
   chev: 'M9 18l6-6-6-6',
   clock: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18',
   steps: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  why: 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z',
+  gift: 'M21 16V8l-9-5-9 5v8l9 5zM3.3 7 12 12l8.7-5M12 22V12',
 };
+// a step's picture, by the name hub/plainwords.py gives it
+const STEP = {
+  ai: UI.stars,
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+  mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3',
+  git: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
+  sync: 'M21 12a9 9 0 0 1-15 6.7L3 16M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M3 21v-5h5',
+  web: 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20',
+  check: 'M20 6 9 17l-5-5',
+  disk: ICON.backup,
+  file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6',
+  clock: UI.clock,
+  gear: 'M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h11M19 18h1M17 16v4',
+};
+const PHASE = { in: 'Takes in', do: 'Does', out: 'Gives you' };
+// what a step says when the registry has no second line for it
+const PHASE_NOTE = { in: 'Where this job gets what it works with.', do: 'One of the things it does on every run.', out: 'What lands with you after a run.' };
 // the Cards view's columns: what a job is for (hub/featuremap.py ROLE_RULES)
 const ROLE = {
   collects: ['Collects', 'M12 3v12M7 10l5 5 5-5M5 21h14'],
@@ -62,6 +82,7 @@ let boxes = new Map();
 let sky = null;            // the laid-out sky: {groups, stars, byName}
 let mode = localStorage.getItem('workflows.mode') === 'cards' ? 'cards' : 'stars';
 let first = true;
+let pick = 0;              // the open job's step he tapped, on the line and in the panel
 /** @type {{area: string|null, job: string|null}} */
 let at = { area: null, job: null };
 /** @type {Record<string, HTMLElement>} */
@@ -174,6 +195,7 @@ function readHash() {
 }
 
 function go(area, job) {
+  if ((job || null) !== at.job) pick = 0;
   at = { area: area || null, job: job || null };
   const hash = at.area ? `#${at.area}${at.job ? `/${at.job}` : ''}` : '';
   history.replaceState(null, '', location.pathname + hash);
@@ -203,12 +225,13 @@ function build() {
   } else {
     el.sky = drawSky();
     el.cards = h('div', { class: 'au-cards', hidden: true });
+    el.rail = h('div', { class: 'au-rail', hidden: true });
     el.switch = h('div', { class: 'au-switch', role: 'group', 'aria-label': 'Show as' },
       h('button', { type: 'button', 'data-m': 'stars', onclick: (e) => { e.stopPropagation(); setMode('stars'); } }, icon(UI.stars, 14), 'Stars'),
       h('button', { type: 'button', 'data-m': 'cards', onclick: (e) => { e.stopPropagation(); setMode('cards'); } }, icon(UI.cards, 14), 'Cards'));
     el.side = h('aside', { class: 'au-side', hidden: true, 'aria-live': 'polite' });
     el.stage = h('div', { class: 'au-stage', onclick: (e) => { if (!e.target.closest('button, a, .au-side, .au-cards')) back(); } },
-      el.sky, el.cards, el.switch, el.side);
+      el.sky, el.cards, el.rail, el.switch, el.side);
     $('view').replaceChildren(h('section', { class: `au${intro ? ' intro' : ''}` }, el.head, el.stage));
     if (intro) setTimeout(() => document.querySelector('.au')?.classList.remove('intro'), 2400);
   }
@@ -273,10 +296,13 @@ function show(fresh = false) {
   crumbs();
   if (phone()) { showPhone(); return; }
   const lvl = at.job ? 3 : at.area ? 1 : 0;
-  const cards = lvl > 0 && mode === 'cards';
-  el.sky.className = `au-sky l${lvl}${at.area ? ' zoomed' : ''}${cards ? ' gone' : ''}`;
+  const rail = lvl === 3 && line(sky.byName.get(at.job).j).length > 1;  // a job with no steps keeps its place in the sky
+  const cards = lvl > 0 && mode === 'cards' && !rail;
+  el.sky.className = `au-sky l${lvl}${at.area ? ' zoomed' : ''}${cards || rail ? ' gone' : ''}`;
   paintSky();
-  el.switch.hidden = lvl === 0;
+  el.switch.hidden = lvl === 0 || rail;
+  el.rail.hidden = !rail;
+  if (rail) drawRail(sky.byName.get(at.job).j);
   for (const b of el.switch.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.getAttribute('data-m') === mode));
   el.cards.hidden = !cards;
   if (cards) drawCards();
@@ -371,48 +397,98 @@ function groupPanel(id) {
     h('ul', { class: 'au-list' }, jobs.map((j, i) => h('li', { class: 'rise', style: `--d:${Math.min(0.5, 0.1 + i * 0.025).toFixed(3)}s` },
       h('button', { type: 'button', class: 'au-row', onclick: () => go(id, j.name), onpointerenter: () => hot(j.name), onpointerleave: () => hot(null) },
         h('i', { class: `au-dot s-${(STATE[j.state] || STATE.missing)[0]}` }),
-        h('span', {}, h('b', {}, j.title), h('small', {}, rowWords(j))),
-        icon(UI.chev, 14, 'au-go'))))),
+        h('span', {}, h('b', {}, j.title), h('small', { class: j.state === 'bad' ? 'bad' : null }, rowWords(j))),
+        j.last_run ? h('time', {}, ago(j.last_run)) : null, icon(UI.chev, 14, 'au-go'))))),
   ];
 }
 
-/** The second line of a job's row: why it fails, or when it last ran, or when it runs. */
+/** The second line of a job's row: what it gives you, or why it does not right now. */
 function rowWords(j) {
-  if (j.state === 'bad') return j.fail ? `Failing: ${j.fail}` : 'Failing';
+  if (j.state === 'bad') return 'Last run failed';
   if (j.state === 'down') return 'Its machine is off';
   if (j.state === 'off') return 'Off on purpose';
   if (j.state === 'running') return 'Working now';
-  if (j.last_run) return `Ran ${ago(j.last_run)}`;
-  return j.when || (STATE[j.state] || STATE.missing)[1];
+  return j.gives[0] || roleWords(j);
 }
+
+/** A job as one line of steps: what it takes in, what it does, what it gives you. */
+function line(j) {
+  if (!j.steps.length) return [];
+  return [...j.steps, { t: j.gives[0] || 'Results on its machine', s: j.gives.slice(1).join(' · '), icon: 'gift', phase: 'out', ext: false }];
+}
+const stepIcon = (st, size) => icon(st.phase === 'out' ? UI.gift : STEP[st.icon] || STEP.gear, size);
+/** The phase's name on its first step only. */
+const phaseOf = (seq, i) => (i === 0 || seq[i - 1].phase !== seq[i].phase ? PHASE[seq[i].phase] : null);
+
+/** Tap a step: it lights on the line and opens in the panel, both ways, without moving the panel. */
+function pickStep(i) {
+  pick = i;
+  for (const b of document.querySelectorAll('.au-step, .au-node')) b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-i')) === i));
+}
+
+/** The middle of the stage: why the job exists, then its steps as one line with work moving along it. */
+function drawRail(j) {
+  const seq = line(j), st = STATE[j.state] || STATE.missing;
+  if (el.rail.dataset.job === j.name && el.rail.dataset.state === j.state) { pickStep(pick); return; }  // a refresh keeps it still
+  Object.assign(el.rail.dataset, { job: j.name, state: j.state });
+  el.rail.className = `au-rail s-${st[0]} t-${sky.byName.get(j.name).g.tone}`;
+  el.rail.replaceChildren(
+    h('p', { class: 'au-say' }, j.why || j.what || j.title),
+    h('div', { class: 'au-line', style: `--n:${seq.length}` }, h('span', { class: 'au-wire', 'aria-hidden': 'true' }, h('i'), h('i')),
+      seq.map((x, i) => h('button', { type: 'button', class: `au-node f-${x.phase}${x.ext ? ' ext' : ''}`, 'data-i': i, 'aria-pressed': String(i === pick),
+        style: `--d:${(0.1 + i * 0.08).toFixed(2)}s`, onclick: () => pickStep(i) },
+      phaseOf(seq, i) ? h('span', { class: 'au-ph' }, phaseOf(seq, i)) : null, h('span', { class: 'au-nc' }, stepIcon(x, 20)), h('b', {}, x.t)))));
+}
+
+/** The day as 24 hours: when it last ran, when it runs next, and now. */
+function dayStrip(j) {
+  const now = new Date(), hour = (t) => new Date(t * 1000).getHours();
+  const last = j.last_run && Date.now() / 1000 - j.last_run < 86400 ? hour(j.last_run) : -1;
+  const next = j.next_run && j.next_run > Date.now() / 1000 && j.next_run - Date.now() / 1000 < 86400 ? hour(j.next_run) : -1;
+  if (last < 0 && next < 0) return null;
+  const says = [last >= 0 ? `last ran at ${last}:00` : '', next >= 0 ? `runs next at ${next}:00` : ''].filter(Boolean).join(', ');
+  return h('div', { role: 'img', 'aria-label': `Its day: ${says}` },
+    h('div', { class: 'au-day' }, Array.from({ length: 24 }, (_, i) => h('i', { class: [i === last && 'last', i === next && 'next', i === now.getHours() && 'now'].filter(Boolean).join(' ') || null }))),
+    h('div', { class: 'au-hours' }, ['00', '06', '12', '18', '24'].map((x) => h('span', {}, x))));
+}
+
+const giveIcon = (t) => icon(/phone|alarm/i.test(t) ? STEP.bell : /Beacon|site|page|app|wall/i.test(t) ? ROLE.serves[1] : /copy|snapshot|GitHub/i.test(t) ? ROLE.keeps[1]
+  : /log|report|transcript/i.test(t) ? STEP.file : STEP.check, 16);
 
 function jobPanel(j) {
   const st = STATE[j.state] || STATE.missing;
   const box = j.machine ? boxes.get(j.machine) : null;
   const to = data.handoffs.filter(([a]) => a === j.name).map(([, b]) => sky.byName.get(b)).filter(Boolean);
   const from = data.handoffs.filter(([, b]) => b === j.name).map(([a]) => sky.byName.get(a)).filter(Boolean);
-  const next = j.next_run && j.next_run > Date.now() / 1000 ? `Next ${inWords(j.next_run)}` : null;
-  const line = (label, ns) => ns.length ? h('div', { class: 'au-sec rise', style: '--d:.3s' }, h('div', { class: 'au-cap' }, label),
+  const next = j.next_run && j.next_run > Date.now() / 1000 ? inWords(j.next_run) : null;
+  const seq = line(j);
+  const links = (label, ns) => ns.length ? h('div', { class: 'au-sec rise', style: '--d:.3s' }, h('div', { class: 'au-cap' }, label),
     h('div', { class: 'au-chips' }, ns.map((n) => h('button', { type: 'button', class: `au-chip t-${n.g.tone}`, onclick: () => go(n.g.id, n.j.name) },
       h('i', { class: `au-dot s-${(STATE[n.j.state] || STATE.missing)[0]}` }), n.j.title)))) : null;
   return [
     h('button', { type: 'button', class: 'au-back', onclick: () => go(at.area, null) }, icon(UI.back, 14), `All ${word(at.area || '')}`),
     h('div', { class: 'au-jh rise au-job', style: '--d:0s' }, h('h3', {}, j.title), h('p', {}, roleWords(j))),
     h('div', { class: `au-hero s-${st[0]} rise`, style: '--d:.06s' },
-      h('span', { class: 'au-pulse' }, h('i')),
-      h('div', {}, h('b', {}, st[1]),
-        h('small', {}, [j.last_run ? `Last run ${ago(j.last_run)}` : 'No run seen yet', next].filter(Boolean).join(' · ')))),
-    j.fail && ['bad', 'down', 'missing'].includes(j.state) ? h('p', { class: `au-fail s-${st[0]} rise`, style: '--d:.1s' }, j.fail) : null,
-    h('div', { class: 'au-sec rise', style: '--d:.12s' }, h('div', { class: 'au-cap' }, 'What it does'), h('p', { class: 'au-what' }, j.what || 'The registry has no words for it yet.')),
-    j.why ? h('div', { class: 'au-sec rise', style: '--d:.16s' }, h('div', { class: 'au-cap' }, 'Why'), h('p', { class: 'au-why' }, j.why)) : null,
-    h('div', { class: 'au-facts rise', style: '--d:.2s' },
-      h('div', {}, h('span', { class: 'au-cap' }, 'When'), h('p', {}, icon(UI.clock, 14), j.when || 'When asked')),
+      h('div', { class: 'au-ht' }, h('span', { class: 'au-pulse' }, h('i')), h('b', {}, st[1]), h('small', {}, j.last_run ? ago(j.last_run) : 'No run seen yet')),
+      j.fail && ['bad', 'down', 'missing'].includes(j.state) ? h('p', {}, j.fail) : null,
+      dayStrip(j)),
+    h('div', { class: 'au-facts rise', style: '--d:.12s' },
+      h('div', {}, h('span', { class: 'au-cap' }, 'Next run'), h('b', {}, next || '–'), h('small', {}, j.when || 'When asked')),
       h('div', {}, h('span', { class: 'au-cap' }, 'Runs on'), j.machine
-        ? h('a', { class: 'au-mach', href: `/machines#/m/${encodeURIComponent(j.machine)}`, translate: 'no' }, logo(box ? osOf(box) : 'ubuntu', 14), j.machine)
-        : h('p', {}, 'Not tied to one machine'))),
-    line('Hands work to', to),
-    line('Gets work from', from),
-    h('a', { class: 'au-more rise', style: '--d:.36s', href: `/machines#/flow/${encodeURIComponent(j.name)}` }, icon(UI.steps, 14), 'Its steps and checks', icon(UI.chev, 14)),
+        ? h('a', { class: 'au-mach', href: `/machines#/m/${encodeURIComponent(j.machine)}`, translate: 'no' }, logo(box ? osOf(box) : 'ubuntu', 16), j.machine)
+        : h('b', {}, 'Any machine'))),
+    j.gives.length ? h('div', { class: 'au-get rise', style: '--d:.16s' }, h('div', { class: 'au-cap' }, 'You get'),
+      j.gives.map((t) => h('span', {}, giveIcon(t), t))) : null,
+    seq.length ? h('div', { class: 'au-how rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'How it works'),
+      seq.map((x, i) => h('button', { type: 'button', class: `au-step f-${x.phase}`, 'data-i': i, 'aria-pressed': String(i === pick), onclick: () => pickStep(i) },
+        h('span', { class: 'au-sc' }, stepIcon(x, 16)),
+        h('span', { class: 'au-st' }, phaseOf(seq, i) ? h('small', {}, phaseOf(seq, i)) : null, h('b', {}, x.t), h('em', {}, x.s || PHASE_NOTE[x.phase])),
+        x.ext ? h('span', { class: 'au-online' }, 'online') : null)))
+      : h('div', { class: 'au-sec rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'What it does'), h('p', { class: 'au-what' }, j.what || 'The registry has no words for it yet.')),
+    links('Hands work to', to),
+    links('Gets work from', from),
+    j.why ? h('div', { class: 'au-why rise', style: '--d:.32s' }, icon(UI.why, 16), h('span', {}, j.why)) : null,
+    h('a', { class: 'au-more rise', style: '--d:.36s', href: `/machines#/flow/${encodeURIComponent(j.name)}` }, icon(UI.steps, 14), 'Technical details', icon(UI.chev, 14)),
   ];
 }
 

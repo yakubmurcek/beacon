@@ -125,7 +125,7 @@
   .top .top-row { position: relative; }
   .top .fb-toggle { position: absolute; top: 8px; right: var(--gutter); }  /* the feedback pen: on the logo's own line, not in the tabs */
   .top .sys { flex: 1 1 0; min-width: 0; }
-  .top .sys a { flex: 1; min-width: 0; padding: 0 var(--sp-1); }
+  .top .sys a { flex: 1 1 auto; min-width: 0; padding: 0 var(--sp-1); }
   .top .tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to left, transparent 0, black 24px); }
   .top .tabs::-webkit-scrollbar { display: none; }
   .top .tools { order: 10; flex: 1 1 100%; margin-left: 0; height: 36px; }

@@ -174,13 +174,9 @@ details.more-info .qcontext { margin-top: 8px; max-height: 18em; overflow: auto;
 .optlist .chosen { color: var(--text); font-weight: 600; border-color: var(--text); background: var(--accent-soft); }
 .crumb { margin: 0; } .crumb a { text-decoration: none; color: var(--muted); font-weight: 600; }
 
-/* search shrinks to fit the header row instead of dropping to its own line */
-@media (min-width: 561px) { .top-row #search { flex: 1 1 110px; min-width: 90px; } }
-
 @media (max-width: 560px) {
   .qcard { padding: 16px; border-radius: var(--r-xl); }
   .qtext { font-size: 19px; }
-  .top-row #search { order: 3; flex: 1 1 100%; }
 }
 
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -199,7 +195,7 @@ details.more-info .qcontext { margin-top: 8px; max-height: 18em; overflow: auto;
 .wlegend span { display: inline-flex; align-items: center; gap: 6px; }
 .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .sw.him, .wstack .him, .kbar .him { background: var(--s1); }
-.sw.auto, .wstack .auto { background: var(--accent); }
+.sw.auto, .wstack .auto { background: var(--orange); }
 .sw.took, .kbar .took { background: var(--s3); }
 .wbars { display: flex; align-items: stretch; gap: 6px; height: 170px; border-bottom: 1px solid var(--line); }
 .wcol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; position: relative; outline: none; }
@@ -523,6 +519,19 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .qnone { margin: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--quiet); }
 .foot2 { flex: none; display: flex; gap: var(--sp-4); align-items: center; padding: 2px var(--sp-1); font-size: var(--fs-sm); color: var(--faint); }
 .foot2 b { color: var(--text); }
+.flink { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 32px; color: var(--muted); text-decoration: none; }
+.flink.first { margin-left: auto; }
+.flink:hover { color: var(--text); }
+.flink svg { width: 14px; height: 14px; }
+/* History and Learned: their own bar over the list, with the way back to the deck */
+.dviews { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); flex-wrap: wrap; }
+.dviews[hidden] { display: none; }
+.dviews .tabs > a { display: inline-flex; align-items: center; gap: var(--sp-2); height: 34px; padding: 0 var(--sp-3); border-radius: var(--r-pill); color: var(--muted);
+  font-size: var(--fs-md); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.dviews .tabs > a:hover { color: var(--text); background: var(--hover); }
+.dviews .tabs > a.on { background: var(--sel-bg); color: var(--sel-fg); }
+.dviews #search { flex: 1 1 160px; min-width: 0; width: auto; max-width: 320px; margin-left: auto; box-sizing: border-box; height: 36px; }
+@media (max-width: 720px) { .dviews #search { flex-basis: 100%; max-width: none; } }
 .fst { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; }
 .spark i { display: block; width: 4px; height: calc(var(--h) * 1%); border-radius: var(--r-xs); background: var(--accent); }

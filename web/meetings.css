@@ -44,8 +44,7 @@
   background: hsl(var(--ph) 60% 50% / .12); font: 600 var(--fs-sm)/1.4 var(--sans); min-width: 0; }
 .mt-person.solo { background: var(--panel-2); color: var(--muted); }
 .mt-av { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%;
-  background: hsl(var(--ph, 30) 62% 45%); color: var(--on-series); font: 800 10px/1 var(--sans); }
-:root[data-theme="cyber"] .mt-av { background: hsl(var(--ph, 30) 80% 72%); }
+  background: hsl(var(--ph, 30) 80% 72%); color: var(--on-series); font: 800 10px/1 var(--sans); }
 .mt-person.solo .mt-av { background: transparent; font-size: 14px; }
 .mt-pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mt-title { margin: 0; font: 800 var(--fs-xl)/1.2 var(--display); letter-spacing: -0.01em; overflow-wrap: anywhere; }

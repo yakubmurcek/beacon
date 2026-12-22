@@ -584,14 +584,16 @@ const nextShown = () => (narrow.matches && !deck.allNext ? NEXT_PHONE : NEXT_MAX
 // How this week went: his answers per day (a 7-day spark) and how often he took the agent's pick.
 function weekFoot() {
   const w = state.week;
-  if (!w) return null;
+  const links = [h('a', { class: 'flink first', href: '#/log' }, ico('history'), 'History'), h('a', { class: 'flink', href: '#/learned' }, ico('learned'), 'Learned')];
+  if (!w) return h('div', { class: 'foot2' }, links);
   const max = Math.max(1, ...w.days);
   return h('div', { class: 'foot2' },
     h('span', { class: 'fst', title: 'Your answers each day, the last 7 days' },
       h('span', { class: 'spark', 'aria-hidden': 'true' }, w.days.map((n) => h('i', { style: `--h:${Math.max(8, Math.round((n / max) * 100))}` }))),
       h('b', {}, String(w.total)), 'this week'),
     w.picked !== null && h('span', { class: 'fst', title: 'How often you took the agent’s pick this week' },
-      h('span', { class: 'ring', style: `--p:${w.picked}`, 'aria-hidden': 'true' }), h('b', {}, `${w.picked}%`), 'my pick'));
+      h('span', { class: 'ring', style: `--p:${w.picked}`, 'aria-hidden': 'true' }), h('b', {}, `${w.picked}%`), 'my pick'),
+    links);
 }
 
 function sideColumn(p, i) {
@@ -855,6 +857,7 @@ let renderWasInLog = false;
 async function render() {
   const { view, arg } = current();
   for (const a of $('tabs').querySelectorAll('a')) a.classList.toggle('on', a.dataset.view === ({ q: 'open', search: 'log', rules: 'learned' }[view] || view));
+  $('dviews').hidden = ['open', 'q'].includes(view);  // the deck stands alone (the board); History and Learned link from its foot
   const seq = ++renderSeq;
   const inLog = ['log', 'search'].includes(view);
   if (inLog && !renderWasInLog) logCache = null;  // coming back to the log: fresh rows, then every key filters those
@@ -909,7 +912,7 @@ document.addEventListener('keydown', (e) => {
   // His own-answer box is focused on a computer (focusOwn): while it is empty, the deck keys still work there.
   const ownEmpty = /** @type {HTMLInputElement} */ (e.target).matches('.deck-card .own input') && !/** @type {HTMLInputElement} */ (e.target).value;
   if (/** @type {HTMLInputElement} */ (e.target).matches('input, textarea') && !ownEmpty) { if (e.key === 'Escape') /** @type {HTMLInputElement} */ (e.target).blur(); return; }
-  if (e.key === '/') { e.preventDefault(); $('search').focus(); }
+  if (e.key === '/') { e.preventDefault(); if ($('dviews').hidden) location.hash = '#/log'; $('dviews').hidden = false; $('search').focus(); }
   // The deck by keyboard: ← → move between cards, ↓ later, 1-9 picks that answer (2026-11-22: "number
   // shortcuts", to clear the deck fast). Arrows never answer; a number is as deliberate as a tap.
   if (current().view !== 'open' || !document.querySelector('.deck-card')) return;

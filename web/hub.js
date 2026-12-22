@@ -143,7 +143,7 @@
     if (!document.hidden && !reduce.matches) raf = requestAnimationFrame(loop);
   });
 
-  start();
+  if (!document.body.classList.contains('no-net')) start();  // Workflows draws its own stars: these would read as jobs
 })();
 
 // The tab icon is the Beacon tower: its windows glow. Browsers show only a still

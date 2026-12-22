@@ -30,6 +30,7 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any, cast
 
+import plainwords
 from flows import Registry, as_dict, as_list, step_state, unit_of
 from flows import build as build_flows
 from flows import settings as workflow_settings
@@ -203,7 +204,15 @@ ROLE_RULES = [  # first match wins: on the workflow's title first (what he reads
 WHEN_WORDS = [(re.compile(r'\bKeepAlive\b', re.I), 'always running'), (re.compile(r'\bRunAtLoad\b', re.I), 'at login'),
               (re.compile(r'\s*\((SYSTEM|user)\)', re.I), ''), (re.compile(r'\bScheduled tasks? ', re.I), ''),
               (re.compile(r'\blogon\b', re.I), 'login'),
-              (re.compile(r'\bWatchPaths on\b', re.I), 'when a file lands in')]
+              (re.compile(r'\bWatchPaths on\b', re.I), 'when a file lands in'),
+              (re.compile(r'\s*\([^)]*\)'), ''), (re.compile(r'`[^`]*`|,?\s*https?://\S+|,?\s*127\.0\.\S+.*'), ''),
+              (re.compile(r"^'[^']*',\s*"), ''), (re.compile(r'^com\.[\w.-]+,?\s*', re.I), ''),
+              (re.compile(r'[\w.-]+\.(timer|service|app)\b,?\s*(timer\b\s*)?', re.I), ''),
+              (re.compile(r'\bOnFailure\b', re.I), 'when a job fails'),
+              (re.compile(r'^agent, skill.*|^on demand.*', re.I), 'when you ask'),
+              (re.compile(r'^timers?$', re.I), 'on a schedule'),
+              (re.compile(r'^([\w-]+ )?(timers?|scheduled tasks?),\s*', re.I), ''), (re.compile(r'^agent, ', re.I), ''),
+              (re.compile(r'~?/[\w./-]*/'), ''), (re.compile(r'^(?=\d\d:\d\d)'), 'daily ')]
 WHEN_NOISE = re.compile(r'^(launchd|systemd(\s+(timer|service|unit))?|cron|schtask|windows (scheduled )?task|timer)[:,]?\s+',
                         re.I)
 
@@ -219,11 +228,10 @@ def role_of(wf: Obj) -> str:
 
 def plain_when(trigger: object) -> str:
     """'launchd every 5 min + at login' -> 'Every 5 min + at login': when it runs, without the scheduler's name."""
-    t = WHEN_NOISE.sub('', str(trigger or '').strip())
+    t = WHEN_NOISE.sub('', str(trigger or '').split(';')[0].strip())
     for words, plain in WHEN_WORDS:
-        t = words.sub(plain, t)
-    t = t.strip(' ,;+')
-    return t[:1].upper() + t[1:] if t else ''
+        t = words.sub(plain, t).strip(' ,;+—')
+    return plainwords.you(t)
 
 
 def pipeline_handoffs(p: Obj) -> list[tuple[str, str]]:
@@ -277,7 +285,8 @@ def handoffs(doc: Obj) -> list[list[str]]:
 
 def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> Obj:
     """GET /api/automations: {'areas': [{id, count, bad, running}], 'jobs': [...], 'handoffs': [[from, to]]}.
-    A job: name, title, area, machine (Beacon's name), role, what (purpose), why, when (its trigger in words), state
+    A job: name, title, area, machine (Beacon's name), role, what (purpose), why, steps and gives (hub/plainwords.py: how
+    it works and what the owner gets, never code), when (its trigger in words), state
     (ok | running | bad | down: its machine is off | missing | asleep | unwatched | off), last_run, next_run,
     fail (why it is failing)."""
     names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
@@ -306,7 +315,9 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
         jobs.append({'name': name, 'title': str(wf.get('title') or name), 'area': str(wf.get('area') or 'other'),
                      'machine': live.get('machine') or names.get(reg_machine, reg_machine) or None,
                      'kind': str(wf.get('kind') or 'job'), 'role': role_of(wf),
-                     'what': str(wf.get('purpose') or ''), 'why': str(wf.get('why') or ''),
+                     'what': plainwords.you(wf.get('purpose')), 'why': plainwords.you(wf.get('why')),
+                     'steps': plainwords.steps(as_list(wf.get('parts')), tuple(sorted({*boxes, *names}))),
+                     'gives': plainwords.gives(wf.get('outputs')),
                      'when': plain_when(wf.get('trigger')),
                      'state': 'off' if str(wf.get('state') or '') == 'off' else str(live['state']),
                      'last_run': live.get('last_run'), 'next_run': live.get('next_run'),

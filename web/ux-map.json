@@ -618,16 +618,18 @@
   {
    "id": "decisions.views-tabs",
    "page": "decisions",
-   "label": "To answer / History / Learned tabs",
+   "label": "Your call / History / Learned tabs",
    "kind": "nav",
-   "selector": "#tabs"
+   "selector": "#tabs",
+   "when": "#/log and #/learned"
   },
   {
    "id": "decisions.search",
    "page": "decisions",
    "label": "Decision search",
    "kind": "control",
-   "selector": "#search"
+   "selector": "#search",
+   "when": "#/log and #/learned"
   },
   {
    "id": "decisions.new-here",
@@ -1296,7 +1298,7 @@
   {
    "id": "machines.views-tabs",
    "page": "machines",
-   "label": "Overview / Workflows / Jobs / Backups / Names / Desk tabs",
+   "label": "Overview / Jobs / Backups / Storage / Names / Desk tabs",
    "kind": "nav",
    "selector": "#tabs"
   },
