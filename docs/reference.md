@@ -514,6 +514,25 @@ letters); `registry.extra` adds aliases or words, or pins a machine. `--until DA
 registry that has not seen a test set); `--prompt` prints the one line per active project a routing model reads. The
 output holds project names, so it lives outside the repo (`registry.path`). Tests: `tests/test_registry.py`.
 
+## Journeys: http://beacon/journey
+
+One agent task from the owner's ask to live, as three lanes (you, an AI, plain code) that play step by step, with real
+times and whose minutes they were. `/journey#<id>` opens any task an agent worked on; "Replay its journey" on the task
+itself leads there. Around it: workers busy now, the questions the team itself waits on, tasks finished per day, the last
+finished journeys, and the guardrails.
+
+- **Steps** (`hub/journey.py`): read from the task's notes (router, pickup, hand-off, the gate's no, a stopped run, the
+  closing note), its questions, the run's session (minutes, actions) and its pull request on GitHub (checks, size, merge;
+  read behind the page, kept for good once merged). Nothing is stored and no model is called. A note worded in a new way by
+  `client/task-agent` or `client/tasks` needs its line in `read_note` / `agent_step`, or it is left out.
+- **Minutes**: from the last ask to the end; an ask that follows a wait of over 12 hours starts the clock anew. A gap of
+  over 45 minutes is a step of its own: it waits for him, or nobody works on it.
+- **Guardrails** (`hub/guards.py`): read from `.agent/automerge.json`, `client/task-agent`, `client/agentrun.py` and the
+  worker units; the breaker's state is the one the merge gate's box reported.
+- **Safe to show**: names, quotes and notes of every task start hidden and show as "Task 123", but for the example the page
+  opens on (settings `journey.example_task`). The eye button shows them until the page is left. The API itself returns
+  them, like `/api/tasks`.
+
 ## Week: http://beacon/week
 
 One page for the week on every machine and project: what got done, what is still open and what waits on the owner.

@@ -380,6 +380,7 @@ const ICONS = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   bot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
+  play: '<path d="M8 5v14l11-7z"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
 };
 /** @param {keyof typeof ICONS} name */
@@ -693,6 +694,9 @@ function panelRuns(t) {
     } }, icon('bot'), handed ? 'Take back from the agent' : `Hand to the agent on ${AGENT_HOME}`));
 }
 
+/** From the ask to live, step by step, on the Journeys page: any task an agent worked on has one. */
+const journeyLink = (t) => t.sessions.length > 0 && h('a', { class: 'tk-btn soft tk-journey', href: `/journey#${t.id}` }, icon('play'), 'Replay its journey');
+
 /** The step he or an agent stands on, in a box under the title. */
 function stepBox(t) {
   const list = state.tasks.find((x) => x.id === t.id);
@@ -718,6 +722,7 @@ function panelBody(t) {
     h('div', { class: 'tk-tmeta' }, dueChip(t), prioChip(t), ...tagChips(t),
       h('span', { class: 'tk-age' }, `Opened ${ago(t.created_at)}${t.updated_at - t.created_at > 3600 ? ` · touched ${ago(t.updated_at)}` : ''}`)),
     stepBox(t),
+    journeyLink(t),
     liveCard(t),
     planSteps(t),
     panelDecisions(panel.qs),
@@ -1221,7 +1226,7 @@ function agentBar(t) {
 
 function sessionsSection(t) {
   if (!t.sessions.length) return null;
-  return h('section', { class: 'group' }, h('h2', {}, 'Agent sessions'),
+  return h('section', { class: 'group' }, h('h2', {}, 'Agent sessions'), journeyLink(t),
     h('ul', { class: 'tasks' }, t.sessions.map((s) => h('li', { class: 'agent' },
       h('span', { class: `state ${s.state || 'closed'}` }),
       h('a', { class: 'body', href: `/usage#/session/${encodeURIComponent(s.session_id)}` }, h('span', { class: 'title' }, s.title || 'Agent run'),

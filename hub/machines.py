@@ -566,10 +566,10 @@ class Machines:
         """GET /api/machines: the view as the page reads it (public()), plus every workflow drawn from the
         owner's registry with each step's live state (hub/flows.py)."""
         out = public(self.view())
-        gate, seen = self._gate()
+        gate, seen = self.gate()
         return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
 
-    def _gate(self):
+    def gate(self):
         """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""
         best, seen = None, None
         with self.store.connect() as con:
