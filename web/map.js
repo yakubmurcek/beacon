@@ -1,13 +1,18 @@
 // Workflows (/map): every automation in the workflow registry as a sky of constellations, one per group (Agents, Brain,
 // Apps, ...), each in its own colour. A dot is one automation, a line a real hand-off (one names the other, or a
-// pipeline runs one after the other: hub/featuremap.py handoffs). Tap a group: the sky zooms into it and its jobs list
-// on the right, as stars or as cards in columns by what they do; tap a job: the sky gives way to its steps as one live
-// line (takes in, does, gives you: hub/plainwords.py) and the panel says how it is doing, what you get and how it
-// works, each step in plain words. Tap the empty stage or Escape to go back one level.
+// pipeline runs one after the other: hub/featuremap.py handoffs). From afar a constellation is one thing: pointing
+// anywhere in it lights and names all of it, a tap zooms in; single stars answer only then.
+// Zoomed in, its jobs list on the right, as stars or as cards in columns by what they do; tap a job: the sky gives way
+// to its steps as one live line (starts, takes in, does, gives you), each step opens below the line, and the panel says
+// how it is doing, what broke and its last runs (web/map-job.js). Red is only what failed: the star, the step.
+// Tap the empty stage or Escape to go back one level.
 // Data: GET /api/automations (the registry joined with what the machines report) and /api/machines for the logos.
 import { $, ago, api, emptyState, h, s } from './shared.js';
+import { line } from './job-steps.js';
 import { LOGO } from './logos.js';
 import { osOf } from './machines-words.js';
+import { giveIcon, ICON, icon, ROLE, STATE, UI } from './map-icons.js';
+import { brokeAt, heroPart, loadRepairs, loadRuns, PHASE, plainWhy, repairOf, runsPart, stepCard, stepIcon } from './map-job.js';
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const PHONE = 760;
@@ -19,57 +24,10 @@ const SLOT = { agents: [150, 200], brain: [427, 112], apps: [691, 100], home: [1
 const SPARE = [[928, 392], [170, 392], [1150, 400], [691, 400]];
 const TONE = { agents: 'cyan', brain: 'violet', apps: 'pink', home: 'orange', backup: 'blue', work: 'yellow', watch: 'green', clean: 'lime' };
 const SPARE_TONE = ['teal', 'sky', 'rose'];
-const ICON = {
-  agents: 'M12 8V4H8M4 8h16v12H4zM2 14h2M20 14h2M9 13v2M15 13v2',
-  brain: 'M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18zM12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18zM12 5v13',
-  work: 'M3 7h18v13H3zM8 7V4h8v3M3 13h18',
-  apps: 'M7 2h10v20H7zM11 18h2',
-  backup: 'M2 12h20M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01',
-  watch: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6',
-  home: 'M3 10 12 3l9 7v11H3zM9 21v-6h6v6',
-  clean: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
-  other: 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20',
-};
-const UI = {
-  stars: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z',
-  cards: 'M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z',
-  close: 'M6 6l12 12M18 6L6 18',
-  back: 'M15 18l-6-6 6-6',
-  chev: 'M9 18l6-6-6-6',
-  clock: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18',
-  steps: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
-  why: 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z',
-  gift: 'M21 16V8l-9-5-9 5v8l9 5zM3.3 7 12 12l8.7-5M12 22V12',
-};
-// a step's picture, by the name hub/plainwords.py gives it
-const STEP = {
-  ai: UI.stars,
-  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
-  mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3',
-  git: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
-  sync: 'M21 12a9 9 0 0 1-15 6.7L3 16M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M3 21v-5h5',
-  web: 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20',
-  check: 'M20 6 9 17l-5-5',
-  disk: ICON.backup,
-  file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6',
-  clock: UI.clock,
-  gear: 'M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h11M19 18h1M17 16v4',
-};
-const PHASE = { in: 'Takes in', do: 'Does', out: 'Gives you' };
-// the Cards view's columns: what a job is for (hub/featuremap.py ROLE_RULES)
-const ROLE = {
-  collects: ['Collects', 'M12 3v12M7 10l5 5 5-5M5 21h14'],
-  works: ['Does work', 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z'],
-  serves: ['Serves you', 'M3 4h18v12H3zM8 20h8M12 16v4'],
-  keeps: ['Keeps safe', 'M12 2l9 4v6c0 5-4 9-9 10-5-1-9-5-9-10V6z'],
-  tells: ['Tells you', 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0'],
-};
-// a job's state in words: [class, headline]
-const STATE = {
-  ok: ['ok', 'Healthy'], running: ['run', 'Working now'], bad: ['bad', 'Failing'], down: ['down', 'Its machine is off'],
-  missing: ['quiet', 'Not seen running'], asleep: ['quiet', 'Its machine is asleep'], unwatched: ['quiet', 'No live check'],
-  off: ['off', 'Off on purpose'],
-};
+// what a group is for, said while he points at it
+const SAYS = { agents: 'AI agents, and what keeps them running', brain: 'Turns talks, notes and chats into searchable memory',
+  apps: 'Numbers and chores of the apps and games', home: 'Screens, lights, photos and power at home', backup: 'Safe copies of everything',
+  work: 'Looks for work, events and ideas', watch: 'Notices when something breaks', clean: 'Tidies up after everyone' };
 const RANK = { bad: 0, running: 1, down: 2, missing: 3, asleep: 4, unwatched: 5, ok: 6, off: 7 };
 
 /** @type {any} */
@@ -80,16 +38,15 @@ let boxes = new Map();
 let sky = null;            // the laid-out sky: {groups, stars, byName}
 let mode = localStorage.getItem('workflows.mode') === 'cards' ? 'cards' : 'stars';
 let first = true;
-let pick = 0;              // the open job's step he tapped, on the line and in the panel
+let pick = -1;             // the open job's step he tapped, on the line and in the panel
 let shape = '';            // what the sky is drawn from: the same shape again only repaints states
+let failing = false;       // the panel lists every failing job, from all groups
 /** @type {{area: string|null, job: string|null}} */
 let at = { area: null, job: null };
 /** @type {Record<string, HTMLElement>} */
 const el = {};
 
 const word = (id) => id.charAt(0).toUpperCase() + id.slice(1);
-const icon = (d, size = 16, cls = '') => s('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-  'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: cls || null }, s('path', { d }));
 const logo = (os, size) => s('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: LOGO[os] || LOGO.ubuntu, fill: 'currentColor' }));
 const hash = (t) => { let x = 2166136261; for (const c of t) x = Math.imul(x ^ c.charCodeAt(0), 16777619); return (x >>> 0) / 4294967296; };
 const phone = () => innerWidth < PHONE;
@@ -130,13 +87,20 @@ function placeGroup(g, list, handoffs, deg) {
   const index = new Map(ns.map((n) => [n.j.name, n]));
   const springs = handoffs.filter(([a, b]) => index.has(a) && index.has(b)).map(([a, b]) => [index.get(a), index.get(b)]);
   for (let it = 0; it < 220; it++) relax(g, ns, springs);
-  const seen = new Map();
-  for (const n of ns) seen.set(n.j.title, (seen.get(n.j.title) || 0) + 1);
-  for (const n of ns) if (seen.get(n.j.title) > 1 && n.j.machine) n.j.title = `${n.j.title} · ${n.j.machine}`;  // the same job on two boxes
+  tellApart(ns.map((n) => n.j), (j) => (j.machine ? `${j.title} · ${j.machine}` : j.title));  // the same job on two boxes
+  let nth = 0;
+  tellApart(ns.map((n) => n.j), (j) => `${j.title} · ${++nth}`);  // several workers of one job on one box
   g.stars = ns;
   const xs = ns.map((n) => n.x), ys = ns.map((n) => n.y);
   g.box = ns.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : [g.cx, g.cy, g.cx, g.cy];
   return ns;
+}
+
+/** Jobs that share a title get a longer one. */
+function tellApart(jobs, name) {
+  const seen = new Map();
+  for (const j of jobs) seen.set(j.title, (seen.get(j.title) || 0) + 1);
+  for (const j of jobs.filter((x) => seen.get(x.title) > 1)) j.title = name(j);
 }
 
 /** One nudge: dots closer than 30 push apart, hand-offs pull to 24, everything drifts in and stays in its oval. */
@@ -166,7 +130,7 @@ function push(a, b) {
 
 async function load() {
   try {
-    const [d, m] = await Promise.all([api('/api/automations'), api('/api/machines').catch(() => ({ machines: [] }))]);
+    const [d, m] = await Promise.all([api('/api/automations'), api('/api/machines').catch(() => ({ machines: [] })), loadRepairs()]);
     if (d.error && !(d.jobs || []).length) throw new Error(d.error);
     boxes = new Map((m.machines || []).map((x) => [x.machine, x]));
     if (!(d.jobs || []).length) {  // no registry set: say so, not an empty sky
@@ -180,10 +144,11 @@ async function load() {
     const redraw = !sky || now !== shape;
     data = d;
     shape = now;
-    if (!redraw) { repaint(d); return; }
+    if (!redraw) { repaint(d); if (at.job) void freshRuns(at.job); return; }
     sky = layout(d);
     readHash();
     build();
+    if (at.job) void freshRuns(at.job);
   } catch (e) {
     if (!data) $('view').replaceChildren(emptyState('🛰️', String(/** @type {any} */ (e).message || e)));
   }
@@ -206,38 +171,64 @@ function repaint(d) {
   const active = document.activeElement;
   const host = [...panels, el.body, el.crumbs].find((p) => p?.contains(active));
   const nth = host ? [...host.querySelectorAll(FOCUS)].indexOf(/** @type {Element} */ (active)) : -1;
-  const open = !!document.querySelector('.au-tech[open]');
+  const folds = () => /** @type {NodeListOf<HTMLDetailsElement>} */ (document.querySelectorAll('.au details, .au-sheet details'));
+  const open = new Set([...folds()].filter((x) => x.open).map((x) => x.textContent?.slice(0, 20)));
   document.body.classList.add('au-still');
   show(true);
-  if (open) document.querySelector('.au-tech')?.setAttribute('open', '');
+  for (const x of folds()) x.open = open.has(x.textContent?.slice(0, 20));
   panels.forEach((p, i) => { p.scrollTop = tops[i]; });
   if (host && nth >= 0) /** @type {HTMLElement|undefined} */ (host.querySelectorAll(FOCUS)[nth])?.focus({ preventScroll: true });
 }
-const FOCUS = 'button, a, summary';
-const countWords = (g) => [String(g.count), g.bad ? h('em', {}, ` · ${g.bad} broken`) : null].filter(Boolean);
+const FOCUS = 'button, a, summary, pre';
+const countWords = (g) => [String(g.count), g.bad ? h('em', {}, ` · ${g.bad} failing`) : null].filter(Boolean);
 
 function readHash() {
   const [area, job] = decodeURIComponent(location.hash.slice(1)).split('/');
+  failing = area === 'failing';
   const g = sky.groups.find((x) => x.id === area);
   const next = g && job && sky.byName.get(job) ? job : null;
-  if (next !== at.job) pick = 0;
+  if (next !== at.job) pick = -1;
   at = { area: g ? g.id : null, job: next };
 }
 
 function go(area, job) {
-  if ((job || null) !== at.job) pick = 0;
+  if ((job || null) !== at.job) pick = -1;
+  failing = false;
   at = { area: area || null, job: job || null };
   const hash = at.area ? `#${at.area}${at.job ? `/${at.job}` : ''}` : '';
   history.replaceState(null, '', location.pathname + hash);
-  document.body.classList.remove('au-still');
-  show();
+  moved();
   const lost = document.activeElement === document.body || (el.sky?.inert && el.sky.contains(document.activeElement));
   const panel = phone() ? (at.job ? el.sheet : el.body) : el.side;
   if (lost && at.area) /** @type {HTMLElement|null} */ (panel.querySelector('.au-back, .au-x, .au-row'))?.focus({ preventScroll: true });
 }
 
+/** Draw where `at` points now, with its entrance, and read the open job's runs. */
+function moved() {
+  document.body.classList.remove('au-still');
+  point(null);
+  show();
+  if (at.job) void freshRuns(at.job);
+}
+
+/** The panel with everything that fails now, from all groups; a second tap puts it away. */
+function listFailing() {
+  const open = !failing;
+  go(null, null);
+  if (!open) return;
+  failing = true;
+  history.replaceState(null, '', `${location.pathname}#failing`);
+  moved();
+}
+
+/** Read the open job's runs, then redraw the panel only if they say something new. */
+async function freshRuns(name) {
+  if (await loadRuns(name) && at.job === name) repaint(data);
+}
+
 /** Up one level: a job back to its group, a group back to the whole sky. */
 function back() {
+  if (failing) { listFailing(); return; }
   if (at.job) go(at.area, null);
   else if (at.area) go(null, null);
 }
@@ -246,10 +237,7 @@ function build() {
   const intro = first && !CALM.matches;
   first = false;
   el.crumbs = h('nav', { class: 'au-crumbs', 'aria-label': 'Where you are' });
-  el.legend = h('div', { class: 'au-legend' },
-    h('span', {}, h('i', { class: 'lg-run' }), 'Working now'),
-    h('span', {}, h('i', { class: 'lg-bad' }), 'Broken'),
-    h('span', {}, h('i', { class: 'lg-line' }), 'Hands work to'));
+  el.legend = h('div', { class: 'au-legend' });
   el.head = h('div', { class: 'au-head' }, el.crumbs, el.legend);
   if (phone()) {
     el.body = h('div', { class: 'au-phone' });
@@ -264,7 +252,8 @@ function build() {
       h('button', { type: 'button', 'data-m': 'stars', onclick: (e) => { e.stopPropagation(); setMode('stars'); } }, icon(UI.stars, 14), 'Stars'),
       h('button', { type: 'button', 'data-m': 'cards', onclick: (e) => { e.stopPropagation(); setMode('cards'); } }, icon(UI.cards, 14), 'Cards'));
     el.side = h('aside', { class: 'au-side', hidden: true, 'aria-live': 'polite' });
-    el.stage = h('div', { class: 'au-stage', onclick: (e) => { if (!e.target.closest('button, a, .au-side, .au-cards, .au-say')) back(); } },
+    el.stage = h('div', { class: 'au-stage', onclick: stageTap,
+      onpointermove: (e) => { if (e.pointerType === 'mouse') point(groupAt(e)); }, onpointerleave: () => point(null) },
       el.sky, el.cards, el.rail, el.switch, el.side);
     $('view').replaceChildren(h('section', { class: `au${intro ? ' intro' : ''}` }, el.head, el.stage));
     if (intro) setTimeout(() => document.querySelector('.au')?.classList.remove('intro'), 2400);
@@ -277,6 +266,32 @@ function setMode(m) {
   localStorage.setItem('workflows.mode', m);
   document.body.classList.remove('au-still');
   show();
+}
+
+/** A tap on the stage: from afar the whole patch of sky a constellation covers opens it, else it goes back one level. */
+function stageTap(e) {
+  if (e.target.closest('button, a, .au-side, .au-cards, .au-say, .au-stepcard')) return;
+  const id = groupAt(e);
+  if (id) go(id, null); else back();
+}
+
+/** The constellation under the pointer while the whole sky shows, or null. */
+function groupAt(e) {
+  if (at.area || e.target.closest('.au-side')) return null;
+  const label = e.target.closest('.au-group');
+  if (label) return label.getAttribute('data-g');
+  const r = el.sky.getBoundingClientRect(), k = r.width / SKY_W;
+  const x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;
+  const far = (g) => Math.hypot((x - g.cx) / (g.R * 1.3 + 16), (y - g.cy) / (g.R * 0.82 + 16));
+  const near = sky.groups.reduce((a, b) => (far(b) < far(a) ? b : a));
+  return far(near) <= 1 ? near.id : null;
+}
+
+/** Light one whole constellation: its stars, lines and name; the rest steps back. */
+function point(id) {
+  if (!el.sky || el.sky.getAttribute('data-hot') === id) return;
+  if (id) el.sky.setAttribute('data-hot', id); else el.sky.removeAttribute('data-hot');
+  for (const x of el.sky.querySelectorAll('[data-g]')) x.classList.toggle('hot', !!id && x.getAttribute('data-g') === id);
 }
 
 /** Draw the whole sky once: nebulae, the hand-off lines, the dots and each group's name. */
@@ -300,8 +315,8 @@ function drawSky() {
     n.el = h('button', { type: 'button', class: `au-star t-${n.g.tone}${n.deg >= 3 ? ' big' : ''}`, 'data-g': n.g.id, 'data-id': n.j.name,
       style: `left:${n.x.toFixed(1)}px;top:${n.y.toFixed(1)}px;--dl:${(0.2 + dist * 0.5 + hash(n.j.name) * 0.3).toFixed(2)}s`,
       'aria-label': n.j.title,
-      onclick: (e) => { e.stopPropagation(); if (!at.area || at.area !== n.g.id) go(n.g.id, null); else go(n.g.id, n.j.name); },
-      onpointerenter: () => hot(n.j.name), onpointerleave: () => hot(null) },
+      onclick: (e) => { e.stopPropagation(); go(n.g.id, at.area === n.g.id ? n.j.name : null); },
+      onpointerenter: () => { if (at.area === n.g.id) hot(n.j.name); }, onpointerleave: () => hot(null) },
     h('i'), h('span', { class: 'au-name' }, n.j.title));
     wrap.append(n.el);
   }
@@ -309,16 +324,16 @@ function drawSky() {
     const y = Math.max(g.box[3], g.cy + g.R * 0.5) + 16;
     g.label = h('button', { type: 'button', class: `au-group t-${g.tone}`, 'data-g': g.id, style: `left:${g.cx}px;top:${y.toFixed(0)}px;--dl:${(0.5 + hash(g.id) * 0.4).toFixed(2)}s`,
       onclick: (e) => { e.stopPropagation(); go(at.area === g.id && !at.job ? null : g.id, null); },
-      onpointerenter: () => wrap.setAttribute('data-hot', g.id), onpointerleave: () => wrap.removeAttribute('data-hot') },
+      onfocus: () => { if (!at.area) point(g.id); }, onblur: () => point(null) },
     h('span', { class: 'au-gic' }, icon(ICON[g.id] || ICON.other, 18)),
     h('b', {}, word(g.id)),
-    h('small', {}, countWords(g)));
+    h('small', {}, countWords(g)), SAYS[g.id] ? h('span', { class: 'au-gsay' }, SAYS[g.id]) : null);
     wrap.append(g.label);
   }
   return wrap;
 }
 
-/** Hovering a job lights it and its hand-offs. */
+/** Zoomed in, pointing at a job lights it and its hand-offs. */
 function hot(name) {
   if (!el.sky) return;
   el.sky.classList.toggle('hovering', !!name);
@@ -331,9 +346,9 @@ function show(fresh = false) {
   crumbs();
   if (phone()) { showPhone(); return; }
   const lvl = at.job ? 3 : at.area ? 1 : 0;
-  const rail = lvl === 3 && line(sky.byName.get(at.job).j).length > 1;  // a job with no steps keeps its place in the sky
+  const rail = lvl === 3;
   const cards = lvl > 0 && mode === 'cards' && !rail;
-  el.sky.className = `au-sky l${lvl}${at.area ? ' zoomed' : ''}${cards || rail ? ' gone' : ''}`;
+  el.sky.className = `au-sky l${lvl}${at.area ? ' zoomed' : ''}${failing ? ' failing' : ''}${cards || rail ? ' gone' : ''}`;
   el.sky.inert = !!(cards || rail);  // hidden dots are no tab stops
   paintSky();
   el.switch.hidden = lvl === 0 || rail;
@@ -350,6 +365,7 @@ function show(fresh = false) {
 function paintSky() {
   for (const n of sky.stars) {
     const st = STATE[n.j.state] || STATE.missing;
+    n.el.tabIndex = n.g.id === at.area ? 0 : -1;  // from afar the group's name is the one stop
     n.el.className = `au-star t-${n.g.tone} s-${st[0]}${n.deg >= 3 ? ' big' : ''}${n.g.id === at.area ? ' in' : ''}${n.j.name === at.job ? ' on' : ''}`;
   }
   for (const p of el.sky.querySelectorAll('.au-ln')) {
@@ -364,29 +380,44 @@ function paintSky() {
 function crumbs() {
   const g = at.area && sky.groups.find((x) => x.id === at.area);
   const j = at.job && sky.byName.get(at.job)?.j;
-  const parts = [h('button', { type: 'button', class: `au-crumb${g ? '' : ' cur'}`, onclick: () => go(null, null) }, h('h2', {}, 'Automations'))];
+  const parts = [h('button', { type: 'button', class: `au-crumb${g ? '' : ' cur'}`, onclick: () => go(null, null) }, h('h2', {}, 'Workflows'))];
   if (g) parts.push(h('span', { class: 'au-sep', 'aria-hidden': 'true' }, '›'),
     h('button', { type: 'button', class: `au-crumb t-${g.tone}${j ? '' : ' cur'}`, onclick: () => go(g.id, null) }, icon(ICON[g.id] || ICON.other, 18), word(g.id)));
   if (j) parts.push(h('span', { class: 'au-sep', 'aria-hidden': 'true' }, '›'), h('span', { class: 'au-crumb cur job' }, j.title));
   el.crumbs.replaceChildren(...parts);
-  el.legend.hidden = !!j;
+  el.legend.hidden = !!at.area;
+  if (!at.area) counts();
+}
+
+/** The whole sky in one line: how many run by themselves and how they do. It is also what the marks mean. */
+function counts() {
+  const n = (...st) => data.jobs.filter((j) => st.includes(j.state)).length;
+  const bad = n('bad'), quiet = n('down', 'missing', 'asleep', 'unwatched', 'off');
+  const on = new Set(data.jobs.map((j) => j.machine).filter(Boolean)).size;
+  el.legend.replaceChildren(...[
+    h('span', { class: 'au-total' }, h('b', {}, String(data.jobs.length)), ` jobs run by themselves on ${on} machine${on === 1 ? '' : 's'}`),
+    h('span', {}, h('i', { class: 'lg-ok' }), `${n('ok')} healthy`),
+    n('running') ? h('span', {}, h('i', { class: 'lg-run' }), `${n('running')} working now`) : null,
+    bad ? h('button', { type: 'button', class: 'au-badbtn', 'aria-pressed': String(failing), onclick: listFailing }, h('i', { class: 'lg-bad' }), `${bad} failing`, icon(UI.chev, 12)) : null,
+    quiet ? h('span', {}, h('i', { class: 'lg-quiet' }), `${quiet} off or not watched`) : null,
+    h('span', { class: 'lg-lines' }, h('i', { class: 'lg-line' }), 'hands work to')].filter(Boolean));
 }
 
 /** Move the sky so the whole sky, the group or the job sits in the room left of the side panel. */
 function fit(instant) {
   const sw = el.stage.clientWidth, sh = el.stage.clientHeight;
   if (!sw) return;
-  const room = at.area ? sw - SIDE_W - 24 : sw;
+  const room = at.area || failing ? sw - SIDE_W - 24 : sw;
   let k, fx, fy;
   if (!at.area) {
-    k = Math.min(sw / SKY_W, sh / SKY_H) * 0.97;
+    k = Math.min(room / SKY_W, sh / SKY_H) * 0.97;
     fx = SKY_W / 2; fy = SKY_H / 2;
   } else {
     const g = sky.groups.find((x) => x.id === at.area);
     const [x0, y0, x1, y1] = g.box;
-    const bw = x1 - x0 + 170, bh = y1 - y0 + 110;  // room for the names right of the dots and the group's name below
-    k = Math.min(4.2, (room * 0.86) / bw, (sh * 0.8) / bh);
-    fx = (x0 + x1) / 2 + 40; fy = (y0 + y1) / 2 + 16;
+    // names keep their size on screen, so their room is counted there: 150 px beside the dots, 130 px for the switch and the group's name
+    k = Math.min(5, (room - 300) / Math.max(1, x1 - x0), (sh - 130) / Math.max(1, y1 - y0));
+    fx = (x0 + x1) / 2 + 20 / k; fy = (y0 + y1) / 2 + 10 / k;
     const n = at.job && sky.byName.get(at.job);
     if (n) { k = Math.min(5, k * 1.35); fx = fx * 0.4 + n.x * 0.6; fy = fy * 0.4 + n.y * 0.6; }
   }
@@ -397,156 +428,155 @@ function fit(instant) {
   declutter(k);
 }
 
-/** Zoomed in, a job's name shows unless it would sit on a name already placed: the chosen, broken and linked go first. */
+/** Zoomed in, a job's name shows right or left of its dot, unless it would sit on another dot or name: the chosen,
+ * failing and linked go first. */
 function declutter(k) {
   if (!at.area) return;
   const g = sky.groups.find((x) => x.id === at.area);
   const order = g.stars.slice().sort((a, b) => Number(b.j.name === at.job) - Number(a.j.name === at.job) || (a.j.state === 'bad' ? -1 : 0) - (b.j.state === 'bad' ? -1 : 0) || b.deg - a.deg);
   const placed = [];
+  const dots = g.stars.map((n) => ({ n, x: n.x * k - 5, y: n.y * k - 5, w: 10, h: 10 }));
+  const clash = (p, q) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
   for (const n of order) {
-    const x = n.x * k + 9, y = n.y * k - 8, w = n.j.title.length * 6.4, hh = 16;
-    const free = !placed.some((p) => x < p.x + p.w && p.x < x + w && y < p.y + p.h && p.y < y + hh);
-    n.el.classList.toggle('mute', !free);
-    if (free) placed.push({ x, y, w, h: hh });
+    const w = n.j.title.length * 6.4, y = n.y * k - 8;
+    const spots = [n.x * k + 9, n.x * k - 9 - w].map((x) => ({ x, y, w, h: 16 }));
+    const side = spots.findIndex((p) => !placed.some((q) => clash(p, q)) && !dots.some((d) => d.n !== n && clash(p, d)));
+    n.el.classList.toggle('mute', side < 0);
+    n.el.classList.toggle('left', side === 1);
+    if (side >= 0) placed.push(spots[side]);
   }
 }
 
 // ------------------------------------------------------------ the side panel: a group's jobs, or one job
 
 function side(lvl) {
-  if (lvl === 0) { el.side.hidden = true; return; }
+  if (lvl === 0 && !failing) { el.side.hidden = true; return; }
   const flip = el.side.classList.contains('k-a') ? 'k-b' : 'k-a';
   el.side.hidden = false;
   el.side.className = `au-side ${flip}`;
-  el.side.replaceChildren(...(lvl === 3 ? jobPanel(sky.byName.get(at.job).j) : groupPanel(at.area)).filter(Boolean));
+  el.side.replaceChildren(...(lvl === 3 ? jobPanel(sky.byName.get(at.job).j) : failing ? failingPanel() : groupPanel(at.area)).filter(Boolean));
 }
 
 function groupPanel(id) {
   const g = sky.groups.find((x) => x.id === id);
   const jobs = g.stars.map((n) => n.j).sort((a, b) => (RANK[a.state] ?? 9) - (RANK[b.state] ?? 9) || a.title.localeCompare(b.title));
   const n = (st) => jobs.filter((j) => j.state === st).length;
-  const sum = [[n('bad'), 'broken', 'bad'], [n('running'), 'working now', 'run'], [n('ok'), 'healthy', 'ok'], [n('down'), 'machine off', 'down']].filter(([c]) => c);
+  const sum = [[n('bad'), 'failing', 'bad'], [n('running'), 'working now', 'run'], [n('ok'), 'healthy', 'ok'], [n('down'), 'machine off', 'down'],
+    [n('missing') + n('asleep') + n('unwatched') + n('off'), 'off or not watched', 'quiet']].filter(([c]) => c);
   return [
     h('div', { class: `au-sh t-${g.tone} rise`, style: '--d:0s' }, h('span', { class: 'au-gic big' }, icon(ICON[g.id] || ICON.other, 22)),
-      h('div', {}, h('h3', {}, word(g.id)), h('p', {}, `${g.count} automations`))),
+      h('div', {}, h('h3', {}, word(g.id)), h('p', {}, SAYS[g.id] || `${g.count} jobs`))),
     sum.length ? h('div', { class: 'au-sum rise', style: '--d:.06s' }, sum.map(([c, w, cls]) => h('span', { class: `s-${cls}` }, h('i'), `${c} ${w}`))) : null,
-    h('ul', { class: 'au-list' }, jobs.map((j, i) => h('li', { class: 'rise', style: `--d:${Math.min(0.5, 0.1 + i * 0.025).toFixed(3)}s` },
-      h('button', { type: 'button', class: 'au-row', onclick: () => go(id, j.name), onpointerenter: () => hot(j.name), onpointerleave: () => hot(null) },
-        h('i', { class: `au-dot s-${(STATE[j.state] || STATE.missing)[0]}` }),
-        h('span', {}, h('b', {}, j.title), h('small', { class: j.state === 'bad' ? 'bad' : null }, rowWords(j))),
-        j.last_run ? h('time', {}, ago(j.last_run)) : null, icon(UI.chev, 14, 'au-go'))))),
+    jobRows(jobs),
   ];
 }
 
+/** Everything that fails now, the newest failure first. */
+function failingPanel() {
+  const jobs = sky.stars.map((n) => n.j).filter((j) => j.state === 'bad').sort((a, b) => (b.last_run || 0) - (a.last_run || 0));
+  return [h('div', { class: 'au-sh rise', style: '--d:0s' }, h('div', {}, h('h3', {}, `${jobs.length} failing`), h('p', {}, 'Each one says why. Tap it for its runs.'))),
+    jobRows(jobs)];
+}
+
+const jobRows = (jobs) => h('ul', { class: 'au-list' }, jobs.map((j, i) => h('li', { class: 'rise', style: `--d:${Math.min(0.5, 0.1 + i * 0.025).toFixed(3)}s` },
+  h('button', { type: 'button', class: 'au-row', onclick: () => go(j.area, j.name), onpointerenter: () => hot(j.name), onpointerleave: () => hot(null) },
+    h('i', { class: `au-dot s-${(STATE[j.state] || STATE.missing)[0]}` }),
+    h('span', {}, h('b', {}, j.title), h('small', { class: j.state === 'bad' ? 'bad' : null }, rowWords(j))),
+    j.last_run ? h('time', {}, ago(j.last_run)) : null, icon(UI.chev, 14, 'au-go')))));
+
 /** The second line of a job's row: what it gives you, or why it does not right now. */
 function rowWords(j) {
-  if (j.state === 'bad') return 'Last run failed';
+  if (j.state === 'bad') return repairOf(j)?.words || plainWhy(j);
   if (j.state === 'down') return 'Its machine is off';
   if (j.state === 'off') return 'Off on purpose';
   if (j.state === 'running') return 'Working now';
   return j.gives[0] || roleWords(j);
 }
 
-/** A job as one line of steps: what it takes in, what it does, what it gives you. */
-function line(j) {
-  if (!j.steps.length || !j.gives.length) return j.steps;
-  return [...j.steps, { t: j.gives[0], s: j.gives.slice(1).join(' · '), icon: 'gift', phase: 'out', ext: false }];
-}
-const stepIcon = (st, size) => icon(st.phase === 'out' ? UI.gift : STEP[st.icon] || STEP.gear, size);
 /** The phase's name on its first step only. */
 const phaseOf = (seq, i) => (i === 0 || seq[i - 1].phase !== seq[i].phase ? PHASE[seq[i].phase] : null);
 
-/** Tap a step: it lights on the line and opens in the panel, both ways, without moving the panel. */
+/** Tap a step: it lights on the line and its card opens, without moving the panel. */
 function pickStep(i) {
   pick = i;
+  const j = sky.byName.get(at.job).j, seq = line(j);
   for (const b of document.querySelectorAll('.au-step, .au-node')) b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-i')) === i));
+  for (const old of document.querySelectorAll('.au-stepcard')) {
+    const card = stepCard(j, seq, i, pickStep), row = document.querySelector(`.au-step[data-i="${i}"]`);
+    if (row) { old.remove(); row.after(card); } else old.replaceWith(card);  // on a phone the card opens right under its step
+  }
 }
 
-/** The middle of the stage: why the job exists, then its steps as one line with work moving along it. */
+/** The step to open first: the one that broke, else the first. */
+const startStep = (j, seq) => (pick >= 0 && pick < seq.length ? pick : Math.max(0, brokeAt(j, seq)));
+
+/** The middle of the stage: why the job exists, its steps as one line with work moving along it, the tapped step below. */
 function drawRail(j) {
-  const seq = line(j), st = STATE[j.state] || STATE.missing;
-  if (el.rail.dataset.job === j.name && el.rail.dataset.state === j.state) { pickStep(pick); return; }  // a refresh keeps it still
-  Object.assign(el.rail.dataset, { job: j.name, state: j.state });
+  const seq = line(j), st = STATE[j.state] || STATE.missing, broke = brokeAt(j, seq);
+  pick = startStep(j, seq);
+  const key = `${j.name} ${j.state} ${broke}`;
+  if (el.rail.dataset.key === key) { pickStep(pick); return; }  // a refresh keeps it still
+  el.rail.dataset.key = key;
   el.rail.className = `au-rail s-${st[0]} t-${sky.byName.get(j.name).g.tone}`;
-  el.rail.replaceChildren(
+  el.rail.replaceChildren(...[
     h('p', { class: 'au-say' }, j.why || j.what || j.title),
     h('div', { class: 'au-line', style: `--n:${seq.length}` }, h('span', { class: 'au-wire', 'aria-hidden': 'true' }, h('i'), h('i')),
-      seq.map((x, i) => h('button', { type: 'button', class: `au-node f-${x.phase}${x.ext ? ' ext' : ''}`, 'data-i': i, 'aria-pressed': String(i === pick),
+      seq.map((x, i) => h('button', { type: 'button', class: `au-node f-${x.phase}${x.ext ? ' ext' : ''}${i === broke ? ' broke' : ''}`, 'data-i': i, 'aria-pressed': String(i === pick),
         style: `--d:${(0.1 + i * 0.08).toFixed(2)}s`, onclick: () => pickStep(i) },
-      phaseOf(seq, i) ? h('span', { class: 'au-ph' }, phaseOf(seq, i)) : null, h('span', { class: 'au-nc' }, stepIcon(x, 20)), h('b', {}, x.t)))));
-}
-
-/** The day as 24 hours: when it last ran, when it runs next, and now. */
-function dayStrip(j) {
-  const now = new Date(), hour = (t) => new Date(t * 1000).getHours();
-  const last = j.last_run && Date.now() / 1000 - j.last_run < 86400 ? hour(j.last_run) : -1;
-  const next = j.next_run && j.next_run > Date.now() / 1000 && j.next_run - Date.now() / 1000 < 86400 ? hour(j.next_run) : -1;
-  if (last < 0 && next < 0) return null;
-  const says = [last >= 0 ? `last ran at ${last}:00` : '', next >= 0 ? `runs next at ${next}:00` : ''].filter(Boolean).join(', ');
-  return h('div', { role: 'img', 'aria-label': `Its day: ${says}` },
-    h('div', { class: 'au-day' }, Array.from({ length: 24 }, (_, i) => h('i', { class: [i === last && 'last', i === next && 'next', i === now.getHours() && 'now'].filter(Boolean).join(' ') || null }))),
-    h('div', { class: 'au-hours' }, ['00', '06', '12', '18', '24'].map((x) => h('span', {}, x))));
-}
-
-const giveIcon = (t) => icon(/phone|alarm/i.test(t) ? STEP.bell : /Beacon|site|page|app|wall/i.test(t) ? ROLE.serves[1] : /copy|snapshot|GitHub/i.test(t) ? ROLE.keeps[1]
-  : /log|report|transcript/i.test(t) ? STEP.file : STEP.check, 16);
-
-/** How it is doing: the state in words, why it fails, its day. */
-function heroPart(j) {
-  const st = STATE[j.state] || STATE.missing;
-  return h('div', { class: `au-hero s-${st[0]} rise`, style: '--d:.06s' },
-    h('div', { class: 'au-ht' }, h('span', { class: 'au-pulse' }, h('i')), h('b', {}, st[1]), h('small', {}, j.last_run ? ago(j.last_run) : 'No run seen yet')),
-    j.fail && ['bad', 'down', 'missing'].includes(j.state) ? h('p', {}, j.fail) : null,
-    dayStrip(j));
+      phaseOf(seq, i) ? h('span', { class: 'au-ph' }, phaseOf(seq, i)) : null, h('span', { class: 'au-nc' }, stepIcon(x, 20)), h('b', {}, x.t),
+      i === broke ? h('em', {}, 'Stopped here') : null))),
+    j.state === 'bad' && broke < 0 ? h('p', { class: 'au-lost' }, h('i', { class: 'au-dot s-bad' }), 'The last run failed. Its error does not say at which step.') : null,
+    stepCard(j, seq, pick, pickStep)].filter(Boolean));
 }
 
 /** When it runs next and where. */
 function factsPart(j) {
   const box = j.machine ? boxes.get(j.machine) : null;
   const next = j.next_run && j.next_run > Date.now() / 1000 ? inWords(j.next_run) : null;
-  return h('div', { class: 'au-facts rise', style: '--d:.12s' },
-    h('div', {}, h('span', { class: 'au-cap' }, 'Next run'), h('b', {}, next || '–'), h('small', {}, j.state === 'off' ? 'Switched off' : j.when || 'When asked')),
+  return h('div', { class: 'au-facts rise', style: '--d:.14s' },
+    h('div', {}, h('span', { class: 'au-cap' }, next ? 'Next run' : 'Runs'), h('b', {}, j.state === 'off' ? 'Switched off' : next || j.when || 'When asked'),
+      next ? h('small', {}, j.when) : null),
     h('div', {}, h('span', { class: 'au-cap' }, 'Runs on'), j.machine
       ? h('a', { class: 'au-mach', href: `/machines#/m/${encodeURIComponent(j.machine)}`, translate: 'no' }, logo(box ? osOf(box) : 'ubuntu', 16), j.machine)
       : h('b', {}, 'Any machine')));
 }
 
-/** Its steps as a list, the same ones as on the line. */
-function stepsPart(seq) {
-  return seq.length ? h('div', { class: 'au-how rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'How it works'),
-    seq.map((x, i) => h('button', { type: 'button', class: `au-step f-${x.phase}`, 'data-i': i, 'aria-pressed': String(i === pick), onclick: () => pickStep(i) },
+/** On a phone: its steps as a list, the tapped one opens under itself. */
+function stepsPart(j) {
+  const seq = line(j), broke = brokeAt(j, seq);
+  pick = startStep(j, seq);
+  return h('div', { class: 'au-how rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'How it works'),
+    seq.flatMap((x, i) => [h('button', { type: 'button', class: `au-step f-${x.phase}${i === broke ? ' broke' : ''}`, 'data-i': i, 'aria-pressed': String(i === pick), onclick: () => pickStep(i) },
       h('span', { class: 'au-sc' }, stepIcon(x, 16)),
-      h('span', { class: 'au-st' }, phaseOf(seq, i) ? h('small', {}, phaseOf(seq, i)) : null, h('b', {}, x.t), x.s ? h('em', {}, x.s) : null),
-      x.ext ? h('span', { class: 'au-online' }, 'online') : null))) : null;
+      h('span', { class: 'au-st' }, phaseOf(seq, i) ? h('small', {}, phaseOf(seq, i)) : null, h('b', {}, x.t), i === broke ? h('em', {}, 'Stopped here') : null),
+      icon(UI.chev, 14, 'au-go')), i === pick ? stepCard(j, seq, i, pickStep) : null]));
 }
 
 /** The registry's own words, folded: what the plain ones above were made from. */
 function techPart(j) {
   return h('details', { class: 'au-tech rise', style: '--d:.36s' }, h('summary', {}, 'Technical details'),
-    h('dl', {}, [['Name', j.name], ['Trigger', j.raw.trigger], ['Parts', j.raw.parts.join('\n')], ['Outputs', j.raw.outputs]].filter(([, v]) => v)
+    h('dl', {}, [['Name', j.name], ['Trigger', j.raw.trigger], ['Parts', j.raw.parts.join('\n')], ['Outputs', j.raw.outputs], ['Set up in', j.code]].filter(([, v]) => v)
       .flatMap(([k, v]) => [h('dt', {}, k), h('dd', { translate: 'no' }, v)])));
 }
 
 function jobPanel(j) {
   const to = data.handoffs.filter(([a]) => a === j.name).map(([, b]) => sky.byName.get(b)).filter(Boolean);
   const from = data.handoffs.filter(([, b]) => b === j.name).map(([a]) => sky.byName.get(a)).filter(Boolean);
-  const seq = line(j);
   const links = (label, ns) => ns.length ? h('div', { class: 'au-sec rise', style: '--d:.3s' }, h('div', { class: 'au-cap' }, label),
     h('div', { class: 'au-chips' }, ns.map((n) => h('button', { type: 'button', class: `au-chip t-${n.g.tone}`, onclick: () => go(n.g.id, n.j.name) },
       h('i', { class: `au-dot s-${(STATE[n.j.state] || STATE.missing)[0]}` }), n.j.title)))) : null;
   return [
     h('button', { type: 'button', class: 'au-back', onclick: () => go(at.area, null) }, icon(UI.back, 14), `All ${word(at.area || '')}`),
-    h('div', { class: 'au-jh rise au-job', style: '--d:0s' }, h('h3', {}, j.title), h('p', {}, roleWords(j))),
-    heroPart(j),
+    h('div', { class: 'au-jh rise au-job', style: '--d:0s' }, h('h3', {}, j.title), h('p', {}, j.what || roleWords(j))),
+    heroPart(j, to.map((n) => n.j.title)),
+    runsPart(j),
     factsPart(j),
     j.gives.length ? h('div', { class: 'au-get rise', style: '--d:.16s' }, h('div', { class: 'au-cap' }, 'You get'),
       j.gives.map((t) => h('span', {}, giveIcon(t), t))) : null,
-    h('div', { class: 'au-sec rise', style: '--d:.18s' }, h('div', { class: 'au-cap' }, 'What it does'),
-      h('p', { class: 'au-what' }, j.what || 'The registry has no words for it yet.')),
-    stepsPart(seq),
+    phone() ? stepsPart(j) : null,
     links('Hands work to', to),
     links('Gets work from', from),
-    j.why && (phone() || seq.length < 2) ? h('div', { class: 'au-why rise', style: '--d:.32s' }, icon(UI.why, 16), h('span', {}, j.why)) : null,
+    j.why && phone() ? h('div', { class: 'au-why rise', style: '--d:.32s' }, icon(UI.why, 16), h('span', {}, j.why)) : null,
     j.flow ? h('a', { class: 'au-more rise', style: '--d:.34s', href: `/machines#/flow/${encodeURIComponent(j.flow)}` }, icon(UI.steps, 14), 'The whole flow', icon(UI.chev, 14)) : null,
     techPart(j),
   ];
@@ -606,7 +636,7 @@ const cardWhen = (j) => (j.state === 'bad' ? 'Failing' : j.state === 'down' ? 'M
 
 function showPhone() {
   const lvl = at.job ? 3 : at.area ? 1 : 0;
-  el.body.replaceChildren(...(lvl === 0 ? [h('div', { class: 'au-tiles' }, sky.groups.map((g, i) => tile(g, i)))] : phoneGroup()));
+  el.body.replaceChildren(...(failing ? [h('div', { class: 'au-side ph' }, failingPanel())] : lvl === 0 ? [h('div', { class: 'au-tiles' }, sky.groups.map((g, i) => tile(g, i)))] : phoneGroup()));
   phoneSheet(lvl === 3);
 }
 
@@ -644,7 +674,7 @@ function tile(g, i) {
   return h('button', { type: 'button', class: `au-tile t-${g.tone}`, style: `--d:${(i * 0.05).toFixed(2)}s`, onclick: () => go(g.id, null) },
     tileArt(g, 150, 84),
     h('span', { class: 'au-tl' }, h('span', { class: 'au-gic' }, icon(ICON[g.id] || ICON.other, 16)), h('b', {}, word(g.id)),
-      h('small', {}, String(g.count), g.bad ? h('em', {}, ` · ${g.bad} broken`) : null)));
+      h('small', {}, String(g.count), g.bad ? h('em', {}, ` · ${g.bad} failing`) : null)));
 }
 
 /** A group's own stars and lines, small. */
@@ -669,7 +699,7 @@ addEventListener('resize', () => {
   if (phone() !== wasPhone) { wasPhone = phone(); build(); return; }
   if (!phone()) fit(true);
 });
-addEventListener('hashchange', () => { if (sky) { readHash(); show(); } });
+addEventListener('hashchange', () => { if (sky) { readHash(); moved(); } });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && sky) back(); });
 void load();
 setInterval(() => { if (!document.hidden) void load(); }, 60000);
