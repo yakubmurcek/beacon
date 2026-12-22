@@ -535,19 +535,50 @@ def background_jobs(pid, procs):
     return out
 
 
+# A background job that never ends by itself (a dev server, a bundler, a file watcher, `tail -f`) is not work: it
+# runs for days after the turn that started it. 2026-12-15: a session waiting on his OK of a video read "working"
+# on Team for hours because its Expo dev server ran on. Builds, tests and installs stay work.
+SERVER_JOB = re.compile(
+    r'\b(?:expo|react-native)\s+start\b'
+    r'|\bnext\s+(?:dev|start)\b'
+    r'|(?<![\w./-])vite(?![\w./-])(?![^;&|]*\bbuild\b)'
+    r'|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:start:dev|dev|start|serve|preview|watch)(?![\w:-])'
+    r'|\bvercel\s+dev\b|\bdocker(?:\s+compose|-compose)\s+up\b(?![^;&|]*\s(?:-d|--detach|--wait)\b)'
+    r'|\bnpx\s+(?:serve|http-server|live-server)\b'
+    r'|\bhttp\.server\b|\bmanage\.py\s+runserver\b'
+    r'|(?<![\w./-])(?:uvicorn|gunicorn|nodemon|watchexec)(?![\w./-])'
+    r'|\bflask\s+run\b|\bhugo\s+server\b|\bjekyll\s+serve\b|\brails\s+s(?:erver)?\b'
+    r'|\s--watch(?![=\w-])|\btail\s+(?:-\w*\s+)*-[a-zA-Z]*[fF]\b')
+
+# What makes the same words end by themselves: waiting for CI (`gh … --watch`), or a pipe that stops at a match.
+ENDS_ITSELF = re.compile(r'\bgh\s+(?:pr|run)\b|\|\s*(?:grep\s[^|]*(?:-\w*[mq]\d*|--max-count|--quiet)|head)\b')
+# `a & b; c`: the shell lives as long as its last command, so that one says whether the job ends.
+NEXT_COMMAND = re.compile(r'&&|;|\n|(?<![&>])&(?![&>\d])')
+IDLE_COMMAND = re.compile(r'(?:wait|sleep|echo|true|cd|pwd)\b')
+
+
+def runs_on(job):
+    """A background job that never ends by itself: its last real command is a server or a watcher."""
+    parts = [p.strip(' \'"()') for p in NEXT_COMMAND.split(job)]
+    parts = [p for p in parts if p and not IDLE_COMMAND.match(p)]
+    return bool(parts and SERVER_JOB.search(parts[-1]) and not ENDS_ITSELF.search(parts[-1]))
+
+
 def after_turn(state, reg, helpers_busy, procs):
     """A session whose turn is over can still be at work (2026-11-22: the app looked stopped while its
     helper agent or background job ran): background helpers or jobs mean working; a background `tasks wait`
-    alone means it waits for his answer on http://beacon/decisions. Returns (state, doing) or None to keep it."""
+    alone means it waits for his answer on http://beacon/decisions; a dev server or watcher left running is
+    not work (runs_on). Returns (state, doing) or None to keep it."""
     if state not in ('waiting', 'done') or not reg.get('pid'):
         return None
     jobs = background_jobs(reg['pid'], procs)
-    work = [j for j in jobs if not DECISION_WAIT.search(j)]
+    waits = [j for j in jobs if DECISION_WAIT.search(j)]
+    work = [j for j in jobs if not DECISION_WAIT.search(j) and not runs_on(j)]
     if helpers_busy:
         return 'working', f"{helpers_busy} helper agent{'s' if helpers_busy > 1 else ''} working"
     if work:
         return 'working', f'Background: $ {short(work[0])}'
-    if len(jobs) > len(work):
+    if waits:
         return 'waiting', 'Waiting for your answer on http://beacon/decisions'
     return None
 
