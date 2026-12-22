@@ -58,6 +58,7 @@ from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
+from repair import Repairs, facts_from
 from routes import ROUTES
 from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, OWNER_NAME, TIMEZONE
@@ -210,6 +211,7 @@ class Handler(BaseHTTPRequestHandler):
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
+    repairs: Repairs  # set in start_repairs(): self-repair (hub/repair.py)
     loose: Loose  # set in main(), like logins
     knowledge = None
     rules = None
@@ -812,6 +814,9 @@ class Handler(BaseHTTPRequestHandler):
                                                'This is what a notice looks like. Tap it to open the inbox.',
                                                self.notify.base + '/inbox')
                 return self.send_json(200 if ok else 502, {'ok': ok, 'error': err})
+            repairs = getattr(self, 'repairs', None)
+            if repairs and repairs.silences(str(body.get('key') or ''), str(body.get('source') or '')):
+                return self.send_json(201, {'id': None, 'state': 'self-repair'})  # the sender counts it as told; it is handled
             return self.send_json(201, self.notify.post(body))
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
@@ -982,6 +987,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None)
         return self.send_json(200 if got else 404, got or {'error': 'no such job or run'})
+
+    def get_repairs(self, path, q):
+        """What self-repair is doing about each broken job (hub/repair.py)."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.repairs.view())
+
+    def post_repairs(self, path):
+        """The worker's questions and answers (the token), the kill switch, and his Try again: his login only, since on a
+        job that reaches people or costs money it is his yes."""
+        who, body = self.writer_body(64 * 1024)
+        if not who:
+            return None
+        act = path.rsplit('/', 1)[1]
+        if act == 'again' and who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he asks for another try'})
+        try:
+            if act == 'switch':
+                return self.send_json(200, self.repairs.switch(body.get('on') is True))
+            if act == 'again':
+                return self.send_json(200, {'job': self.repairs.again(str(body.get('job') or ''))})
+            return self.send_json(200, self.repairs.next(str(body.get('held') or '')) if act == 'next' else self.repairs.done(body))
+        except ValueError as e:
+            return self.send_json(409, {'error': str(e)})
 
     def get_ux(self, path, q):
         """The Usage map page: his own use of Beacon, counted (his login or the agents' token)."""
@@ -1328,6 +1357,7 @@ GET_ROUTES = {
     '/api/automations': ('featuremap', _view('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
     '/api/job-runs': ('featuremap', Handler.get_job_runs),
     '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
+    '/api/repairs': ('repairs', Handler.get_repairs),  # self-repair (hub/repair.py)
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
@@ -1427,6 +1457,7 @@ POST_ROUTES = {
     '/api/meetings/mark': ('meetings', Handler.post_meetings),  # his Done / Skip on a recording
     '/api/meetings/task': ('meetings', Handler.post_meetings),  # one suggested task filed from a recording
     '/api/moves': ('moves', Handler.post_moves),
+    **{f'/api/repairs/{act}': ('repairs', Handler.post_repairs) for act in ('next', 'done', 'again', 'switch')},
     '/api/feedback': ('feedback', Handler.post_feedback),
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
@@ -1489,6 +1520,19 @@ def start_notify(live, loops=True):
             notices.watch()
 
 
+def start_repairs(path):
+    """Self-repair (hub/repair.py) over what the registry allows and the machines report. Off until it is switched on."""
+    def facts():
+        doc = Handler.featuremap.registry.read()
+        return facts_from(doc, Handler.machines.view()['machines'], featuremap.job_units)
+
+    def sessions():
+        rows = [x for m in Handler.store.live_now()['machines'] for x in m['sessions'] if (x.get('idle_s') or 0) < 1800]
+        return [str(x.get('title') or x.get('prompt') or '') for x in rows]
+    Handler.repairs = Handler.machines.repairs = Repairs(path, facts, Handler.tasks, lambda n: getattr(Handler, 'notify').post(n),  # noqa: B009
+                                                         Handler.machines.runs, sessions)
+
+
 def outreach_done(tasks, notices, then=None):
     """A task a tapped Outreach move filed, closed: one normal notice that opens the lead's card (task 1967).
     Chained after the slot's earlier owner (questions withdraws a closed task's cards)."""
@@ -1524,6 +1568,7 @@ def outreach_link(body):
 def start_background():
     """The hub's own start-up jobs (HUB_LOOPS=0 skips them): the alarm watch, old cards' pictures, open PRs, mail stories,
     the warm-up."""
+    Handler.repairs.watch()  # does nothing until it is switched on (repairs.json)
     Handler.machines.watch()  # alarms only where HUB_ALARMS=1 (the live hub)
     Handler.logins.watch()  # the Claude sign-ins' end dates; the notice only where HUB_ALARMS=1
     threading.Thread(target=Handler.questions.harvest_open, daemon=True).start()
@@ -1595,6 +1640,7 @@ def main():
     Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks, outreach=Handler.outreach)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
     start_notify(os.environ.get('HUB_ALARMS') == '1', loops)
+    start_repairs(os.path.join(os.path.dirname(os.path.abspath(db)), 'repairs.json'))
     live = os.environ.get('HUB_ALARMS') == '1'
     Handler.logins = Logins(notify=None, base=HUB.get('https') or HUB.get('url') or '')
     if live:  # the notice that a sign-in ends soon goes where every alarm goes

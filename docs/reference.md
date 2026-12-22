@@ -1272,6 +1272,37 @@ per job as files in its data folder (`job-runs/`), each with the last 12 KB of i
 - A machine silent for long (an always-on one: at once) has jobs `unknown`, never `ok`. A compose app whose container
   keeps restarting is `failed` though its unit is active. A timer systemd skipped by its own condition is `never`.
 
+## Self-repair: a failed job repairs itself, or hands him one step (`/api/repairs`)
+
+[hub/repair.py](../hub/repair.py) decides, [client/job_repair.py](../client/job_repair.py) acts (a timer on the agents'
+box, every minute). Which jobs and how far: the `repair` line of each workflow in the owner's registry; no line = only the
+alarm. The state is one file in the hub's data folder, `repairs.json`. Off until it is switched on.
+
+| Rule | How here | Why, from |
+|---|---|---|
+| A cheap retry first, only where repeating does no harm and the cause may pass | `retry = true`; after 5 and 20 min, never a third | [Azure: Retry](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry), [AWS REL11-BP03](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_withstand_component_failures_auto_healing_system.html) |
+| Then one agent per failure, never beside another | one at a time; it waits while a task or session names the job | [Google SRE: Automation](https://sre.google/sre-book/automation-at-google/) |
+| It looks first, and never holds the keys | jail, no shell, no web; it reads evidence and edits a copy of the repo | [Anthropic: sandboxing](https://www.anthropic.com/engineering/claude-code-sandboxing), [Google: AI in operations](https://sre.google/resources/practices-and-processes/ai-engineering-reliable-operations/) |
+| Code, not the model, decides what goes out | a small edit becomes a PR to the merge gate; the only live step is starting a job marked safe to repeat | [PagerDuty: autonomy levels](https://www.pagerduty.com/resources/ai/learn/sre-agent-autonomy-levels/) |
+| Fix the cause so it does not come back | a PR, not a hand edit on the machine | [SRE workbook: Eliminating toil](https://sre.google/workbook/eliminating-toil/) |
+| Never an agent's: logins, keys, money, disks, deleting, the gate and the checks, messages to people | known causes (`HANDS`) go to him at once; `NEVER_PATHS` / `NEVER_WORDS` stop an edit | same two, and [Anthropic: auto mode](https://www.anthropic.com/engineering/claude-code-auto-mode) |
+| Jobs that reach people, cost money or delete start in shadow | it says what it would do; his Try again lets it act once | [Azure SRE Agent: run modes](https://learn.microsoft.com/en-us/azure/sre-agent/run-modes) |
+| Proof is the job's own next good run, not the agent's word | no good run in 26 h, or a red one 2 h after the merge: not repaired | PagerDuty, as above |
+| Hard limits, then stop and tell | 20 min and 3 USD (API prices) a run, 6 a day; 3 that do not hold in a row pause it 12 h; broken again within 7 days: to him, no loop | [Azure: Circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker), SRE book |
+| He hears only what needs him, once, with the step | one normal notice (quiet at night); one for a shared cause; none when it fixed itself | [PagerDuty: alerting](https://response.pagerduty.com/oncall/alerting_principles/), [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) |
+
+- Phases: `retrying` → `looking` → `proving` → `fixed`, or `needs_you` from any of them. `GET /api/repairs` (his login or
+  the token) has one line per job (`words`) and its `history`; `POST /api/repairs/again {"job"}` is his alone, since on a
+  shadow job it is his yes.
+- Kill switch: `POST /api/repairs/switch {"on": false}` stops a running agent within 15 s and forgets what was under way.
+  `task-agent pause` / `stop` holds its agents too.
+- While it has a job, that job's ordinary alarms and page moves stay quiet (`silences`). Switched off, its file unreadable
+  or the worker silent for 15 minutes: they speak again.
+- `live = true` says a merge reaches the machine by itself; without it, he is told that the merged repair still has to be
+  installed. A repo with no merge gate: he is told to merge it.
+- What a person must still judge: an edit can be wrong and pass. The gate's review, the size limit and the next run are
+  what stands between. It can't repair what lives only on a machine, or a macOS or Windows job beyond a PR.
+
 ## Tailnet names (/machines → Names)
 
 Every Tailscale Service name, what serves it, whether it opens, when it was last used. Collectors add a
