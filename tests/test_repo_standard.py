@@ -201,6 +201,17 @@ class Apply(unittest.TestCase):
         self.assertFalse(any(r['type'] == 'code_scanning' for r in self.gh.rulesets[1]['rules']))
         self.assertTrue(any('CodeQL not configured yet' in line for line in self.out))
 
+    def test_an_open_review_comment_blocks_a_merge_even_where_the_old_ruleset_said_no(self):
+        old = {'rules': [{'type': 'pull_request', 'parameters': {'required_review_thread_resolution': False}}]}
+        for current in (None, old):
+            got = next(r for r in rs.ruleset_body([], False, current)['rules'] if r['type'] == 'pull_request')
+            self.assertIs(got['parameters']['required_review_thread_resolution'], True)
+        body = rs.ruleset_body(['check'], False)
+        said = 'an open review comment does not block a merge (run apply)'
+        self.assertNotIn(said, rs.drift_ruleset(body, {'check'}, None))
+        next(r for r in body['rules'] if r['type'] == 'pull_request')['parameters']['required_review_thread_resolution'] = False
+        self.assertIn(said, rs.drift_ruleset(body, {'check'}, None))
+
     def test_an_existing_ruleset_keeps_what_the_standard_does_not_manage(self):
         self.gh.report('check')
         self.gh.rulesets[5] = dict(rs.ruleset_body([], False), id=5, name='protect main', bypass_actors=[{'x': 1}],

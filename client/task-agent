@@ -2879,6 +2879,11 @@ def automerge_one(pr, rules, env, tried):
         return False
     if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
         return False  # running, failed, or too few passed (a skipped one never counts): never read as green
+    if (gh_json(['pr', 'view', pr['url'], '--json', 'mergeStateStatus'], env) or {}).get('mergeStateStatus') == 'BLOCKED':
+        # Green, yet a branch rule holds it (an open review conversation): no review is spent and the head stays
+        # untried, so the pass after it is resolved merges it.
+        print(f"task-agent: auto-merge {pr['url']} waits: a branch rule blocks it (an open review comment?)", file=sys.stderr)
+        return False
     task = task_of(pr['url'])
     if not task:  # never reviewed against the PR's own (agent-written) body
         tried[pr['url']] = pr['headRefOid']
