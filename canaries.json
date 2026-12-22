@@ -171,8 +171,8 @@
    "expect": "a missing value is shown as a word",
    "file": "web/outreach.js",
    "replace": [
-    "    h('div', { id: 'list' })].filter(Boolean));",
-    "    h('div', { id: 'list' })]);"
+    "`${Math.round(100 * (n.new + n.ready) / all)}%`",
+    "`${Math.round(100 * (n.fresh + n.ready) / all)}%`"
    ]
   },
   {
@@ -266,8 +266,8 @@
    "expect": "count chips do not add up",
    "file": "web/outreach.js",
    "replace": [
-    "x.w, h('b', null, String(x.n)))));",
-    "x.w, h('b', null, String(x.n + 1)))));"
+    "x.word, h('b', null, String(x.n))))));",
+    "x.word, h('b', null, String(x.n + 1))))));"
    ],
    "pages": "/outreach"
   },
@@ -276,12 +276,12 @@
    "check": "layout check (Chrome)",
    "run": "layout",
    "expect": "a picture leaves most of its height empty",
-   "file": "web/machines.js",
+   "file": "web/rank.js",
    "replace": [
-    "const flat = ring.length <= 2;",
-    "const flat = false;"
+    "<text x=\"${x(i)}\" y=\"${H - 6}\"",
+    "<text x=\"${x(i)}\" y=\"${T + 30}\""
    ],
-   "pages": "/machines"
+   "pages": "/rank"
   },
   {
    "name": "button too small to tap",
@@ -290,8 +290,8 @@
    "expect": "a button is too small to tap on a phone",
    "file": "web/machines.css",
    "replace": [
-    "  .map-refresh::after, .map-sheet .x::after {",
-    "  .map-sheet .x::after {"
+    "margin-top: var(--sp-4); height: 40px; }",
+    "margin-top: var(--sp-4); }"
    ],
    "pages": "/machines"
   },

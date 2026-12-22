@@ -26,7 +26,7 @@ from datetime import datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from settings import TIMEZONE
+from settings import CONFIG, TIMEZONE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
@@ -35,6 +35,8 @@ NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
+# The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
+BRAIN_EMBED = os.path.expanduser(CONFIG['paths'].get('brain_embed') or '~/.gbrain/embed.py')
 
 Limit = dict[str, str]
 Ctx = dict[str, Any]
@@ -243,11 +245,23 @@ def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
              'state': 'info', 'now': '', 'source': 'jobsearch/scout.py'}]
 
 
+def brain_embed(_hour: int, _ctx: Ctx) -> list[Limit]:
+    """The nightly job that pays for search by meaning: its cap a run, from the script the box runs."""
+    if not os.path.exists(BRAIN_EMBED):  # a deployment without that index
+        return []
+    cap = need(constants(BRAIN_EMBED).get('DAILY_TOKENS'), 'tokens a night')
+    return [{'id': 'brain-embed', 'icon': '🧠', 'title': 'Brain search by meaning',
+             'rule': f'Once a night, at most {cap / 1e6:g} million tokens of new text (the rest waits for the next night) · '
+                     'an empty OpenAI credit pauses it, search by words keeps working',
+             'state': 'info', 'now': '', 'source': os.path.basename(BRAIN_EMBED)}]
+
+
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
-    ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout))
+    ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
+    ('brain-embed', 'Brain search by meaning', brain_embed))
 
 
 def view(now: float | None = None, gate: dict[str, Any] | None = None, gate_seen: float | None = None) -> list[Limit]:

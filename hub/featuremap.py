@@ -1,5 +1,5 @@
 # pyright: strict
-"""The Beacon map (task 2497, a Labs experiment at http://beacon/map): everything Beacon does, whether it works, what
+"""The Beacon map (task 2497, a Labs experiment at http://beacon/beacon-map): everything Beacon does, whether it works, what
 watches it and whether its owner uses it.
 
 His ask (2026-12-14): "Beacon displays what Beacon does" - a feature is built, then forgotten, and found stuck or
@@ -30,6 +30,7 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any, cast
 
+import plainwords
 from flows import Registry, as_dict, as_list, step_state, unit_of
 from flows import build as build_flows
 from flows import settings as workflow_settings
@@ -189,6 +190,160 @@ def registry_stars(doc: Obj, machines: list[Obj], claimed: set[str], alias: dict
     return out
 
 
+# ------------------------------------------------------------ Automations (the Workflows page, /map)
+# One constellation per registry area, one star per workflow, a line per real hand-off. Every word comes from the
+# registry (title, purpose, why, trigger) and every state from what the machines report: nothing is written here.
+
+ROLE_ORDER = ['collects', 'works', 'serves', 'keeps', 'tells']  # the Cards view's columns, left to right
+ROLE_RULES = [  # first match wins: on the workflow's title first (what he reads), then on its purpose
+    ('keeps', re.compile(r'backup|snapshot|zaloha|vault|restore|mirror|archive', re.I)),
+    ('tells', re.compile(r'alarm|alert|notif|telegram|remind|check-in|watchdog|\bwatch|\bcheck\b|health|guard', re.I)),
+    ('collects', re.compile(r'collect|\bsync|ingest|import|fetch|scrap|poll|corpus|\blog\b|feed|transcri|record|usage', re.I)),
+]
+# scheduler words a person does not say: what they mean instead
+WHEN_WORDS = [(re.compile(r'\bKeepAlive\b', re.I), 'always running'), (re.compile(r'\bRunAtLoad\b', re.I), 'at login'),
+              (re.compile(r'\s*\((SYSTEM|user)\)', re.I), ''), (re.compile(r'\bScheduled tasks? ', re.I), ''),
+              (re.compile(r'\blogon\b', re.I), 'login'),
+              (re.compile(r'\bWatchPaths on\b', re.I), 'when a file lands in'),
+              (re.compile(r'\s*\([^)]*\)'), ''), (re.compile(r'`[^`]*`|,?\s*https?://\S+|,?\s*127\.0\.\S+.*'), ''),
+              (re.compile(r"^'[^']*',\s*"), ''), (re.compile(r'^com\.[\w.-]+,?\s*', re.I), ''),
+              (re.compile(r'[\w.-]+\.(timer|service|app)\b,?\s*(timer\b\s*)?', re.I), ''),
+              (re.compile(r'\bOnFailure\b', re.I), 'when a job fails'),
+              (re.compile(r'^agent, skill.*|^on demand.*', re.I), 'when you ask'),
+              (re.compile(r'^timers?$', re.I), 'on a schedule'),
+              (re.compile(r'^([\w-]+ ){0,3}(timers?|scheduled tasks?),\s*', re.I), ''), (re.compile(r'^agent, ', re.I), ''),
+              (re.compile(r'(?<!\S)~?/[\w./-]*/'), ''), (re.compile(r'\b\w+ cron (?=\w)', re.I), ''),
+              (re.compile(r'\bsystemd timer\s+(?:\w+-[\w-]+\s+)?', re.I), ''),
+              (re.compile(r'^a connection to .*', re.I), 'when something connects'),
+              (re.compile(r'^(?=\d\d:\d\d(?! on\b))'), 'daily ')]
+WHEN_NOISE = re.compile(r'^(launchd|systemd(\s+(timer|service|unit))?|cron|schtask|windows (scheduled )?task|timer)[:,]?\s+',
+                        re.I)
+
+
+def role_of(wf: Obj) -> str:
+    """What a workflow is for, in five words: collects, works (does work), serves (you), keeps (safe), tells (you)."""
+    for text in (str(wf.get('title') or wf.get('name') or ''), str(wf.get('purpose') or '')):
+        for role, rule in ROLE_RULES:
+            if rule.search(text):
+                return role
+    return 'serves' if str(wf.get('kind') or '') in ('service', 'app') else 'works'
+
+
+def plain_when(trigger: object) -> str:
+    """'launchd every 5 min + at login' -> 'Every 5 min + at login': when it runs, without the scheduler's name."""
+    if '(disabled)' in str(trigger or ''):
+        return 'Switched off'
+    t = WHEN_NOISE.sub('', str(trigger or '').split(';')[0].strip())
+    for words, plain in WHEN_WORDS:
+        t = words.sub(plain, t).strip(' ,;+—')
+    return plainwords.you(t)
+
+
+def pipeline_handoffs(p: Obj) -> list[tuple[str, str]]:
+    """A pipeline's (from, to) workflow pairs: each step's workflow to the next workflow, through steps that are no job."""
+    steps = {str(as_dict(st).get('id')): as_dict(st) for st in as_list(p.get('step'))}
+
+    def jobs_after(sid: str, path: frozenset[str] = frozenset()) -> list[str]:
+        st = steps.get(sid)
+        if not st or sid in path:
+            return []
+        if st.get('workflow'):
+            return [str(st['workflow'])]
+        return [w for n in as_list(st.get('next')) for w in jobs_after(str(n), path | {sid})]
+    return [(str(st['workflow']), w) for st in steps.values() if st.get('workflow')
+            for n in as_list(st.get('next')) for w in jobs_after(str(n))]
+
+
+def handoffs(doc: Obj) -> list[list[str]]:
+    """[[from, to]] between workflows: a pipeline step handing to the next workflow (through steps that are no job), a
+    workflow's purpose, parts or outputs naming another, or one's trigger naming the workflow it runs after. One
+    line per pair, the first direction found wins."""
+    flows = [as_dict(w) for w in as_list(doc.get('workflow'))]
+    names = [str(w.get('name')) for w in flows if len(str(w.get('name') or '')) >= 5]
+    found: list[list[str]] = []
+    seen: set[frozenset[str]] = set()
+
+    def add(a: str, b: str) -> None:
+        key = frozenset((a, b))
+        if a != b and key not in seen:
+            seen.add(key)
+            found.append([a, b])
+
+    def named(text: str) -> list[str]:
+        return [n for n in names if re.search(rf'(?<![\w-]){re.escape(n)}(?![\w./-])', text)]
+
+    for p in map(as_dict, as_list(doc.get('pipeline'))):
+        for a, b in pipeline_handoffs(p):
+            add(a, b)
+    for w in flows:
+        me = str(w.get('name') or '')
+        says = ' '.join([str(w.get('outputs') or ''), str(w.get('purpose') or ''), *map(str, as_list(w.get('parts')))])
+        for other in named(says):
+            add(me, other)
+        for other in named(str(w.get('trigger') or '')):
+            add(other, me)
+        for dep in map(str, as_list(w.get('depends_on'))):
+            if dep in names:
+                add(dep, me)
+    return found
+
+
+def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> Obj:
+    """GET /api/automations: {'areas': [{id, count, bad, running}], 'jobs': [...], 'handoffs': [[from, to]]}.
+    A job: name, title, area, machine (Beacon's name), role, what (purpose), why, steps and gives (hub/plainwords.py: how
+    it works and what the owner gets, never code), raw (the registry's own trigger, parts and outputs, for the folded
+    technical details), flow (the pipeline it is a step of, or None), when (its trigger in words), state
+    (ok | running | bad | down: its machine is off | missing | asleep | unwatched | off), last_run, next_run,
+    fail (why it is failing)."""
+    names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
+    boxes = {str(m.get('machine')): m for m in machines}
+    jobs: list[Obj] = []
+    flow_of = {str(st.get('workflow')): str(p.get('name') or '') for p in map(as_dict, as_list(doc.get('pipeline')))
+               for st in map(as_dict, as_list(p.get('step'))) if st.get('workflow')}
+    for wf in map(as_dict, as_list(doc.get('workflow'))):
+        name = str(wf.get('name') or '')
+        if not name:
+            continue
+        unit = unit_of({}, wf)
+        if wf.get('jobs') and not unit:  # its job names live in `jobs`: the worst of them, the newest run
+            rows = [settled(r, boxes) for r in listed_rows(wf, boxes, names)]
+            state = {'bad': 'bad', 'missing': 'missing', 'ok': 'ok', 'unwatched': 'unwatched'}[worst(rows)]
+            live: Obj = {'state': state, 'machine': next((r['machine'] for r in rows if r['machine']), None),
+                         'last_run': max((r['last_run'] or 0 for r in rows), default=0) or None,
+                         'next_run': min((r['next_run'] for r in rows if r['next_run']), default=None),
+                         'why': next((r['why'] for r in rows if r['status'] in ('bad', 'missing') and r['why']), None)}
+        else:
+            live = step_state({'workflow': name}, wf, boxes, names)
+            if live['state'] == 'missing':
+                live = dict(live, state=settled({'name': unit, 'machine': live['machine'], 'status': 'missing'}, boxes)['status'])
+        reg_machine = str(wf.get('machine') or '')
+        box = boxes.get(str(live.get('machine') or ''))
+        if live['state'] == 'bad' and box is not None and not box.get('online'):
+            live = dict(live, state='down')  # its machine is off: one cause, shown on the machine, not a job failure
+        jobs.append({'name': name, 'title': str(wf.get('title') or name), 'area': str(wf.get('area') or 'other'),
+                     'machine': live.get('machine') or names.get(reg_machine, reg_machine) or None,
+                     'kind': str(wf.get('kind') or 'job'), 'role': role_of(wf),
+                     'what': plainwords.you(wf.get('purpose')), 'why': plainwords.you(wf.get('why')),
+                     'steps': plainwords.steps(as_list(wf.get('parts')), tuple(sorted({*boxes, *names}))),
+                     'gives': plainwords.gives(wf.get('outputs')), 'flow': flow_of.get(name),
+                     'raw': {'trigger': str(wf.get('trigger') or ''), 'parts': [str(p) for p in as_list(wf.get('parts'))],
+                             'outputs': str(wf.get('outputs') or '')},
+                     'when': plain_when(wf.get('trigger')),
+                     'state': 'off' if str(wf.get('state') or '') == 'off' else str(live['state']),
+                     'last_run': live.get('last_run'), 'next_run': live.get('next_run'),
+                     'fail': live.get('why') if live['state'] in ('bad', 'missing', 'down') else None})
+    known = {j['name'] for j in jobs}
+    lines = [e for e in handoffs(doc) if e[0] in known and e[1] in known]
+    areas: dict[str, Obj] = {}
+    for j in jobs:
+        a = areas.setdefault(j['area'], {'id': j['area'], 'count': 0, 'bad': 0, 'running': 0})
+        a['count'] += 1
+        a['bad'] += j['state'] == 'bad'
+        a['running'] += j['state'] == 'running'
+    return {'areas': sorted(areas.values(), key=lambda a: (-a['count'], a['id'])), 'jobs': jobs, 'handoffs': lines,
+            'roles': ROLE_ORDER}
+
+
 class FeatureMap:
     def __init__(self, store: Any, machines: Any = None, loose: Any = None, ux: Any = None,
                  units: Callable[[], str] = units_dir, path: str = FEATURES):
@@ -325,6 +480,16 @@ class FeatureMap:
         for s in stars:
             s['used'] = {'measured': False, 'last_seen': None, 'last_tap': None}
         return stars
+
+    def automations(self) -> Obj:
+        """GET /api/automations (the Workflows page): read live, a registry that does not read says why."""
+        try:
+            out = automations(self.registry.read(), self.machine_list())
+        except Exception as e:  # a hand edit in the registry must not take the page down
+            print(f'featuremap: automations: {type(e).__name__}: {e}', file=sys.stderr)
+            return {'areas': [], 'jobs': [], 'handoffs': [], 'roles': ROLE_ORDER,
+                    'error': f'the workflow registry did not read ({type(e).__name__})'}
+        return dict(out, error=getattr(self.registry, 'error', None), read_at=time.time())
 
     def labs(self) -> Obj:
         """Labs source `beacon_map`: every feature, its state and when he last had it on screen."""

@@ -27,7 +27,9 @@ PATHS = [
     '/api/endings/bogus', '/api/meta', '/api/machines', '/api/freshness', '/api/names', '/api/outreach',
     '/api/day', '/api/range', '/api/range?from=2026-01-01&to=2026-01-02', '/api/search', '/api/session',
     '/api/session?session=x', '/api/knowledge/overview', '/mcp', '/mcp/x', '/api/labs/views', '/api/tasks',
-    '/api/tasks/projects', '/api/tasks/auth', '/api/tasks/999', '/api/questions/file/nope.png', '/api/questions',
+    '/api/tasks/projects', '/api/tasks/flow', '/api/tasks/flow?days=abc',
+    '/api/tasks/auth', '/api/tasks/999', '/api/questions/file/nope.png',
+    '/api/questions',
     '/api/rules', '/api/gate/approval', '/api/gate/log', '/api/buildlog', '/api/buildlog/game',
     '/api/buildlog/session', '/api/buildlog/zzz', '/api/week', '/buildlog/img/x.png', '/api/nothing', '/', '/outreach/doc?p=x.md',
 ]
@@ -59,6 +61,8 @@ STATUS = {
     '/api/labs/views': (401, 200, 401, 200),
     '/api/tasks': (200, 200, 200, 200),
     '/api/tasks/projects': (200, 200, 200, 200),
+    '/api/tasks/flow': (200, 200, 200, 200),
+    '/api/tasks/flow?days=abc': (400, 400, 400, 400),  # a bad number is the caller's 400, not a 500
     '/api/tasks/auth': (401, 200, 401, 200),
     '/api/tasks/999': (404, 404, 404, 404),
     '/api/questions/file/nope.png': (401, 404, 401, 404),

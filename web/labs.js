@@ -2,7 +2,7 @@
 // Everything the model wrote goes in through textContent, never as markup.
 import { mountMoves } from './moves.js';
 import { backupRow } from './backups-rows.js';
-import { num } from './shared.js';
+import { ASK_STARTERS, num } from './shared.js';
 
 mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 (function () {
@@ -402,8 +402,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 
   // ------------------------------------------------------------ saved views: his own app, grown from questions
 
-  const STARTERS = ['How much did my agents do this week?', 'What needs me right now?', 'Are my machines OK?',
-    'How are my users and money doing?'];
+  const STARTERS = ASK_STARTERS;
 
   async function loadViews() {
     let views = [];

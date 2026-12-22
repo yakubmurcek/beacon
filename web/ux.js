@@ -120,7 +120,7 @@
     view.page = pageKey(); view.shown = 0; view.total = 0; view.depth = 0; view.closed = false;
     view.since = visible() ? Date.now() : 0;
     seen = new Map(); told = new Set(); hovers = new Map();
-    log('view', { from: from && from !== view.page ? from : null, theme: document.documentElement.dataset.theme || 'paper' });
+    log('view', { from: from && from !== view.page ? from : null, theme: 'night' });
     tab.put('hub.ux.last', view.page);
     if (view.since) startAll();  // parts still on screen after a hash switch are seen in the new view too
   }

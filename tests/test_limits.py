@@ -60,6 +60,18 @@ class Limits(unittest.TestCase):
         self.assertIn('At most 3 model runs a night, 30 openings each', scout['rule'])
         self.assertIn('at most 30 LinkedIn ads, one call every 5 min', scout['rule'])
 
+    def test_the_brain_index_shows_the_cap_of_the_script_that_spends(self):
+        with tempfile.TemporaryDirectory() as d:
+            script = os.path.join(d, 'embed.py')
+            with mock.patch.object(limits, 'BRAIN_EMBED', script):
+                self.assertNotIn('brain-embed', by_id(at(12)))  # no such index on this box: no line
+                with open(script, 'w', encoding='utf-8') as f:
+                    f.write('DAILY_TOKENS = 5_000_000\n')
+                self.assertIn('at most 5 million tokens', by_id(at(12))['brain-embed']['rule'])
+                with open(script, 'w', encoding='utf-8') as f:
+                    f.write('OTHER = 1\n')
+                self.assertEqual(by_id(at(12))['brain-embed']['state'], 'broken')
+
     def test_phone_and_labs_read_their_modules(self):
         sys_notify = limits.constants(limits.NOTIFY)
         phone = by_id(at(12))['phone']

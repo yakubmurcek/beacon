@@ -30,6 +30,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
+import featuremap
 import voicedesk
 from aijobs import AIJobs
 from backups import Backups
@@ -40,7 +41,7 @@ from desk import Desk
 from endings import Endings
 from featuremap import FeatureMap
 from feedback import Feedback
-from find import find
+from find import brain, find
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
@@ -100,7 +101,8 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
               '/usage-map': 'usage-map.html',  # how he uses Beacon itself (hub/ux.py, task 2496)
-              '/map': 'map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
+              '/map': 'map.html',  # Workflows: every automation by group, its hand-offs and state (hub/featuremap.py)
+              '/beacon-map': 'beacon-map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
@@ -1262,6 +1264,15 @@ def _view(service, method):
     return lambda h, path, q: h.send_json(200, getattr(getattr(h, service), method)())
 
 
+def get_brain(h, path, q):
+    """Everything ⌘K draws and searches (hub/find.py brain): notes and calls only for him, as on /knowledge.
+    Built at most every 30 s per audience; a source that is down leaves its kind out."""
+    him = bool(h.knowledge and h.task_writer())
+    return h.send_json(200, CACHE.get(('brain', him), lambda: brain(
+        h.tasks, h.questions, knowledge=h.knowledge if him else None, outreach=getattr(h, 'outreach', None),
+        machines=getattr(h, 'machines', None), features=featuremap.load), fresh=30, stale=300))
+
+
 def post_desk(h, path):
     """The desk (hub/desk.py): his switch flips from the page, and answers from the box, which writes with the
     agents' token. Both are logged under their own channel; a desk answer is never his approval at the gate."""
@@ -1325,6 +1336,7 @@ GET_ROUTES = {
     '/api/names': ('names', _view('names', 'view')),
     '/api/ux': ('ux', Handler.get_ux),  # how he uses Beacon (hub/ux.py)
     '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
+    '/api/automations': ('featuremap', _view('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
@@ -1342,6 +1354,7 @@ GET_ROUTES = {
     '/api/session': (None, Handler.get_session),
     '/api/find': (None, lambda h, path, q: h.send_json(200, find(  # ⌘K: tasks, decisions and, for him, notes
         q.get('q') or '', h.tasks, h.questions, h.knowledge if h.knowledge and h.task_writer() else None))),
+    '/api/brain': (None, get_brain),  # ⌘K's constellation: everything it searches, one light list
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
     '/api/labs/views': (None, Handler.get_labs_views),
@@ -1351,6 +1364,8 @@ GET_ROUTES = {
     '/api/gate/log': (None, Handler.get_gate_log),
     '/api/tasks': (None, Handler.get_task_list),
     '/api/tasks/projects': (None, lambda h, path, q: h.send_json(200, {'projects': h.tasks.projects()})),
+    '/api/tasks/flow': (None, lambda h, path, q: h.send_json(
+        200, {'days': h.tasks.flow(int(q.get('days') or 14))})),
     '/api/tasks/auth': (None, Handler.get_task_auth),
     '/api/questions': (None, Handler.get_question_list),
     # his rules about cards, today's 👎 lessons against the cap, what was held back
