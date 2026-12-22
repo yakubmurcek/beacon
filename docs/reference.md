@@ -1249,6 +1249,29 @@ name>": "<machine here>"}}`; no setting = an empty list) and joins each step wit
 (no such job or workflow: the registry is wrong) and `unwatched` (nothing reports it). Only `bad` and `missing`
 colour a whole pipeline. A registry that does not parse keeps the last good copy and says why in `flows.error`.
 
+## Job runs: what each job did lately, and why it broke (`/api/job-runs`)
+
+[collector/runs.py](../collector/runs.py) reads each job's last runs from what its machine already keeps and sends
+them once with the normal push (`host.job_runs`); the hub ([hub/jobruns.py](../hub/jobruns.py)) keeps the newest 20
+per job as files in its data folder (`job-runs/`), each with the last 12 KB of its log. No database, no model.
+
+- **Linux**: systemd's journal, one run per invocation: start, length, result, output. A few jobs per scan, failed first.
+- **macOS**: launchd keeps a counter and the last exit code only, so a run is written down when the counter moves, with
+  what the job's log file gained; there is no length and nothing from before Beacon began to watch.
+- **Windows**: the start and result of each run; what a task printed is not kept anywhere.
+- `GET /api/job-runs?job=<registry name>`: `{"job", "runs": [{"id", "at", "seconds", "ok", "why", "machine", "unit",
+  "log"}], "failing_since", "plain", "note"}`, newest first; `ok` is null while a run is still going, `plain` one
+  sentence on what broke (null when the job is fine), `note` what this machine can't tell.
+  `GET /api/job-runs/log?job=…&id=…`: `{"lines", "cut", "at", "ok"}`. Both: his login or the token only.
+- Keys, tokens, passwords and mail addresses are hidden on the machine before anything is sent (`hide`), and again on
+  the hub. A log is still private text: never show one on an open route.
+- `plain` comes from the table `CAUSES`; an unknown cause is quoted as the job said it. A new kind of failure that
+  reads badly: add a line there and to `tests/test_jobruns.py`.
+- In `/api/machines` a broken job is in `jobs` only; `problems` is what is wrong with the machine itself, `failing` the
+  number of his broken jobs. The alarms and the Week page read `Machines.view()`, where `problems` has both.
+- A machine silent for long (an always-on one: at once) has jobs `unknown`, never `ok`. A compose app whose container
+  keeps restarting is `failed` though its unit is active. A timer systemd skipped by its own condition is `never`.
+
 ## Tailnet names (/machines → Names)
 
 Every Tailscale Service name, what serves it, whether it opens, when it was last used. Collectors add a

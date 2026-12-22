@@ -7,11 +7,13 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub')]
 
 import host  # noqa: E402
+import jobruns  # noqa: E402
 import machines  # noqa: E402
 from store import Store  # noqa: E402
 
@@ -457,6 +459,32 @@ class View(Box):
         pi = next(x for x in self.m.view()['machines'] if x['machine'] == 'pi')
         self.assertEqual((pi['state'], pi['problems']), ('bad', ['offline']))
 
+    def test_a_silent_machines_jobs_are_not_called_fine(self):
+        # a Pi 18 days gone still showed its jobs ok, with a next run in the past (2026-12-22)
+        self.push('devbox', [job('sync', next_run=time.time() + 60), job('watch', 'running', kind='daemon'),
+                             job('copy', 'failed')])
+        self.age('hosts', 3 * 86400)
+        self.age('live', 3 * 86400)
+        box = next(x for x in self.m.view()['machines'] if x['machine'] == 'devbox')
+        by = {j['name']: j for j in box['jobs']}
+        self.assertEqual([(by[n]['status'], by[n]['next_run']) for n in ('sync', 'watch')], [('unknown', None)] * 2)
+        self.assertEqual(by['sync']['why'], 'not known: the machine has not reported for 3 days')
+        self.assertEqual(by['copy']['status'], 'failed', 'what was broken stays broken')
+
+    def test_a_laptop_asleep_for_an_hour_keeps_its_last_states(self):
+        self.push('laptop', [job('sync')])
+        self.age('hosts', 3600)
+        self.age('live', 3600)
+        box = next(x for x in self.m.view()['machines'] if x['machine'] == 'laptop')
+        self.assertEqual(box['jobs'][0]['status'], 'ok')
+
+    def test_a_one_off_that_failed_weeks_ago_is_listed_not_a_problem(self):
+        for days, state in ((20, 'ok'), (2, 'bad')):
+            self.push('gamer', [job('train', 'failed', kind='schtask', last_run=time.time() - days * 86400)])
+            box = next(x for x in self.m.view()['machines'] if x['machine'] == 'gamer')
+            self.assertEqual((box['state'], box['jobs'][0]['status']), (state, 'failed'))
+            self.assertEqual(len(box['problems']), 0 if state == 'ok' else 1)
+
 
 class Collector(unittest.TestCase):
     def test_report_has_stats_and_caches_jobs(self):
@@ -464,7 +492,7 @@ class Collector(unittest.TestCase):
             path = os.path.join(d, 'c.json')
             calls = []
             real = host.scan_jobs
-            host.scan_jobs = lambda: calls.append(1) or [job('x')]
+            host.scan_jobs = lambda cache: calls.append(1) or [job('x')]
             try:
                 r = host.report(path, now=1000)
                 host.report(path, now=1010)
@@ -528,6 +556,49 @@ class Collector(unittest.TestCase):
             finally:
                 os.environ['PATH'], machines.ALARM_DIRS = path, dirs
         self.assertFalse(hasattr(machines, 'telegram'))
+
+    def test_a_timer_systemd_skipped_by_its_own_condition_is_not_broken(self):
+        # a package's timer for hardware this box has not (2026-12-22: ten of them read "failed: its timer is stopped")
+        def scan(condition):
+            info = {'x.service': {'Id': 'x.service', 'ActiveState': 'inactive', 'Result': 'success'},
+                    'x.timer': {'Id': 'x.timer', 'ActiveState': 'inactive', 'UnitFileState': 'enabled',
+                                'ConditionResult': condition}}
+            timers = json.dumps([{'unit': 'x.timer', 'activates': 'x.service', 'next': None, 'last': None}])
+            with mock.patch.object(host, 'run', lambda cmd, **k: timers if 'list-timers' in cmd else ''), \
+                    mock.patch.object(host, 'show', lambda units: {u: info[u] for u in units}):
+                return host.linux_jobs()[0]
+        self.assertEqual((scan('no')['state'], scan('no')['why']), ('never', 'not needed on this machine'))
+        self.assertEqual(scan('yes')['state'], 'failed', 'a timer someone stopped still is')
+
+    def test_a_compose_app_whose_container_restarts_forever_is_broken(self):
+        # `docker compose up` stays active over a crash loop: a photo app read "ok" through 7,500 restarts (2026-12-22)
+        self.assertEqual(host.crash_loop([('db', 0, 9e5, 'healthy'), ('web', 7511, 40, '')]),
+                         'its web container keeps restarting (7511 times)')
+        self.assertIn('web', host.crash_loop([('web', 5, None, '')]), 'caught between two starts')
+        self.assertIsNone(host.crash_loop([('web', 7511, 7200, '')]), 'up for two hours: it recovered')
+        self.assertIsNone(host.crash_loop([('web', 1, 40, 'starting')]))
+        self.assertIn('health check', host.crash_loop([('web', 0, 7200, 'unhealthy')]))
+
+    def test_a_launchd_job_ran_when_its_counter_moved(self):
+        # a job that writes no log read "last run 44 days ago" while it ran every minute (2026-12-22)
+        count, cache = [5], {}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'x.plist')
+            label = host.settings.OWNER['launchd_prefix'] + 'x'
+            with open(path, 'wb') as f:
+                host.plistlib.dump({'Label': label, 'ProgramArguments': ['true'], 'StartInterval': 60}, f)
+
+            def run(cmd, **k):
+                return (f'PID\tStatus\tLabel\n-\t0\t{label}\n' if cmd[:2] == ['launchctl', 'list']
+                        else f'\truns = {count[0]}\n' if cmd[0] == 'launchctl' else '')
+            with mock.patch.object(host, 'run', run), mock.patch.object(host.glob, 'glob', lambda p: [path]), \
+                    mock.patch.object(host.os, 'getuid', lambda: 501, create=True):
+                self.assertIsNone(host.mac_jobs(cache)[0]['last_run'], 'not known yet: said, not guessed')
+                count[0] = 6
+                first = host.mac_jobs(cache)[0]['last_run']
+                self.assertAlmostEqual(first, time.time(), delta=5)
+                self.assertEqual(host.mac_jobs(cache)[0]['last_run'], first, 'and it stays until the next run')
+        self.assertEqual([r['ok'] for r in cache['runs_out'][label]], [True])
 
     def test_service_state(self):
         self.assertEqual(host.service_state({'ActiveState': 'failed', 'Result': 'exit-code'}), 'failed')
@@ -681,7 +752,7 @@ class PlainWords(unittest.TestCase):
             self.assertEqual(machines.plain_why(raw), said, raw)
         long = machines.plain_why('tasks: refused: title: "(". Title = the outcome with a result anyone can check, '
                                   'readable on any day: "Snow Game: 5 players from 3 clips". No (…)')
-        self.assertLessEqual(len(long), machines.WHY_MAX + 1)
+        self.assertLessEqual(len(long), jobruns.WHY_MAX + 1)
         self.assertTrue(long.endswith('…'))
 
     def test_versions_in_words(self):

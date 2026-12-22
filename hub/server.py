@@ -42,6 +42,7 @@ from endings import Endings
 from featuremap import FeatureMap
 from feedback import Feedback
 from find import brain, find
+from jobruns import JobRuns
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
@@ -975,6 +976,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.featuremap.view())
 
+    def get_job_runs(self, path, q):
+        """A job's last runs, or one run's log (hub/jobruns.py): private text, so his login or the token."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None)
+        return self.send_json(200 if got else 404, got or {'error': 'no such job or run'})
+
     def get_ux(self, path, q):
         """The Usage map page: his own use of Beacon, counted (his login or the agents' token)."""
         if not self.task_writer():
@@ -1204,7 +1212,8 @@ class Handler(BaseHTTPRequestHandler):
             self.endings.saw(machine, self.store.clean_live(body['live'].get('sessions') or []))
         if body.get('names') and getattr(self, 'titles', None):
             self.titles.save(machine, body['names'])
-        return self.send_json(200, {'ok': True, 'stored': n})
+        kept = bool(getattr(self.machines, 'runs', None))  # the collector sends its job runs again until this says so
+        return self.send_json(200, {'ok': True, 'stored': n, **({'job_runs': True} if kept else {})})
 
     def post_gate_log(self, path):
         """The approval hook's log, append-only and capped: a writer, or one of his tagged servers (a hook there
@@ -1317,6 +1326,8 @@ GET_ROUTES = {
     '/api/ux': ('ux', Handler.get_ux),  # how he uses Beacon (hub/ux.py)
     '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
     '/api/automations': ('featuremap', _view('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
+    '/api/job-runs': ('featuremap', Handler.get_job_runs),
+    '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
@@ -1548,7 +1559,7 @@ def main():
     Handler.progress = Progress(Handler.store, background=loops)
     Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops,
                             questions=Handler.questions)
-    Handler.machines = Machines(Handler.store)
+    Handler.machines = Machines(Handler.store, runs=JobRuns(os.path.join(os.path.dirname(os.path.abspath(db)), 'job-runs')))
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
