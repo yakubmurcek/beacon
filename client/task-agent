@@ -260,7 +260,7 @@ def to_route():
 
 
 # Trying again: each pause longer than the one before, then the task is his with the reason (the same pauses as the
-# hub's own jobs). 34 failed runs in 30 days were handed out again within seconds or minutes, often into the same wall.
+# hub's own jobs). 13 of 81 failed runs in 30 days were worked again within 20 minutes, without a word from him.
 AGAIN = (5 * 60, 20 * 60)
 FAILED_RUN = ('⚠️ The agent stopped', "⚠️ The agent's run died")
 
