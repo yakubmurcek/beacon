@@ -79,16 +79,28 @@ HANDS: dict[str, tuple[str, str]] = {
     'The disk it writes to is not connected.': ('disk', 'Connect its disk to {machine} again.'),
     'The disk is full.': ('disk-full', 'Free some space on {machine}: nothing is deleted without you.'),
     'Its login expired or was refused: sign in again.': ('login', 'Sign in again for {title} on {machine}.'),
-    'Its login is not allowed to do this: the login needs one more permission.':
-        ('login', 'Give the login of {title} the permission it is missing.'),
-    'The other machine refused its SSH key.': ('login', 'Let {machine} sign in to the other machine again (its SSH key was refused).'),
+    'Its login is not allowed to do this: the login needs one more permission.': (
+        'login',
+        'Give the login of {title} the permission it is missing.',
+    ),
+    'The other machine refused its SSH key.': (
+        'login',
+        'Let {machine} sign in to the other machine again (its SSH key was refused).',
+    ),
     'It ran out of credit or quota at an outside service.': ('money', 'Top it up, or leave it off until the quota renews.'),
 }
 SHARED = ('disk', 'disk-full')   # one such cause on one machine is one trouble, however many jobs it breaks
 # Causes that pass by themselves: worth a plain retry. So is one nobody knows yet; any other known one is not.
-PASSING = {'It had no network connection.', 'The service it talks to did not answer.', 'It took too long and was stopped.',
-           'The outside service it uses had an error of its own.', 'The outside service had an error of its own.',
-           'The outside service said it was asked too often.', 'The machine ran out of memory.', 'What it asks for is not published yet.'}
+PASSING = {
+    'It had no network connection.',
+    'The service it talks to did not answer.',
+    'It took too long and was stopped.',
+    'The outside service it uses had an error of its own.',
+    'The outside service had an error of its own.',
+    'The outside service said it was asked too often.',
+    'The machine ran out of memory.',
+    'What it asks for is not published yet.',
+}
 
 
 def obj(v: object) -> Obj:
@@ -104,9 +116,17 @@ def policy(wf: Obj) -> Obj | None:
     p = obj(wf.get('repair'))
     if p.get('mode') not in ('on', 'shadow') or wf.get('state') == 'off' or wf.get('name') == SELF:
         return None
-    return {'shadow': p['mode'] == 'shadow' or p.get('risk') in ACTING, 'retry': p.get('retry') is True,
-            'repo': str(p.get('repo') or ''), 'step': str(p.get('step') or ''), 'risk': str(p.get('risk') or ''),
-            'live': p.get('live') is True, 'title': str(wf.get('title') or wf.get('name')), 'area': str(wf.get('area') or 'other'), 'why': str(wf.get('why') or '')}
+    return {
+        'shadow': p['mode'] == 'shadow' or p.get('risk') in ACTING,
+        'retry': p.get('retry') is True,
+        'repo': str(p.get('repo') or ''),
+        'step': str(p.get('step') or ''),
+        'risk': str(p.get('risk') or ''),
+        'live': p.get('live') is True,
+        'title': str(wf.get('title') or wf.get('name')),
+        'area': str(wf.get('area') or 'other'),
+        'why': str(wf.get('why') or ''),
+    }
 
 
 def clock(at: float) -> str:
@@ -184,7 +204,9 @@ class Repairs:
             if unit and unit.get('status') in BROKEN:
                 jobs[name] = self._open(doc, name, unit, obj(fact['policy']), now)
             return
-        if e.get('claimed') and now - e['claimed'] > LOST_SEC:  # whatever its machine says: a lost claim would hold every other job
+        if (
+            e.get('claimed') and now - e['claimed'] > LOST_SEC
+        ):  # whatever its machine says: a lost claim would hold every other job
             self._missed(doc, now)
             self._needs(e, now, ASK.format(title=e['policy']['title'], why='the agent on it never came back'), 'lost')
             return
@@ -225,9 +247,28 @@ class Repairs:
 
     def _open(self, doc: Obj, name: str, unit: Obj, pol: Obj, now: float) -> Obj:
         since = float(unit.get('bad_since') or now)
-        e: Obj = {'job': name, 'machine': unit.get('machine'), 'unit': unit.get('name'), 'id': unit.get('id'), 'kind': unit.get('kind'), 'policy': pol,
-                  'phase': 'retrying', 'since': now, 'failing_since': since, 'cause': jobruns.plain(unit.get('why')), 'tries': 0,
-                  'due': None, 'acted_at': None, 'next_run': unit.get('next_run'), 'did': None, 'step': None, 'task': None, 'pr': None, 'looked': 0, 'history': []}
+        e: Obj = {
+            'job': name,
+            'machine': unit.get('machine'),
+            'unit': unit.get('name'),
+            'id': unit.get('id'),
+            'kind': unit.get('kind'),
+            'policy': pol,
+            'phase': 'retrying',
+            'since': now,
+            'failing_since': since,
+            'cause': jobruns.plain(unit.get('why')),
+            'tries': 0,
+            'due': None,
+            'acted_at': None,
+            'next_run': unit.get('next_run'),
+            'did': None,
+            'step': None,
+            'task': None,
+            'pr': None,
+            'looked': 0,
+            'history': [],
+        }
         self._note(e, since, f"Broke: {e['cause']}")
         fixes = [f for f in objs(doc['fixes']) if f['job'] == name and now - f['at'] < AGAIN_SEC]
         last = next((f for f in reversed(fixes) if f['by'] == 'agent'), None)
@@ -235,7 +276,9 @@ class Repairs:
         if hands:
             self._needs(e, now, pol['step'] or hands[1].format(machine=e['machine'], title=pol['title']), hands[0])
         elif last:
-            self._note(e, last['at'], f"An agent repaired it at {clock(last['at'])}: {last.get('did') or 'it ran again and worked.'}")
+            self._note(
+                e, last['at'], f'An agent repaired it at {clock(last["at"])}: {last.get("did") or "it ran again and worked."}'
+            )
             self._needs(e, now, ASK.format(title=pol['title'], why='its last repair did not hold'), 'again')
         elif self._worth_retry(e, unit, pol) and sum(f['by'] == 'retry' for f in fixes) < FLAPS:
             e['due'] = now + RETRY_WAITS[0]
@@ -264,7 +307,9 @@ class Repairs:
         self._note(e, now, f"It failed again: {e['cause']}")
         hands = HANDS.get(e['cause'])
         if hands:
-            self._needs(e, now, e['policy']['step'] or hands[1].format(machine=e['machine'], title=e['policy']['title']), hands[0])
+            self._needs(
+                e, now, e['policy']['step'] or hands[1].format(machine=e['machine'], title=e['policy']['title']), hands[0]
+            )
         else:
             self._again_or_agent(e, now)
 
@@ -285,7 +330,12 @@ class Repairs:
     def _proving(self, doc: Obj, e: Obj, unit: Obj, now: float) -> None:
         if e['acted_at'] is None:  # a rerun the worker has not started, or a PR not merged yet
             if now - e['since'] > PROVE_SEC:
-                self._needs(e, now, 'Merge its repair, or close it.' if e['pr'] else 'Start it once by hand: the last try never ran.', 'merge')
+                self._needs(
+                    e,
+                    now,
+                    'Merge its repair, or close it.' if e['pr'] else 'Start it once by hand: the last try never ran.',
+                    'merge',
+                )
             return
         grace = DEPLOY_SEC if e['pr'] else -5
         if unit.get('status') == 'failed' and self._ran(unit) >= e['acted_at'] + grace:
@@ -293,7 +343,9 @@ class Repairs:
             self._note(e, now, 'It failed again after the repair.')
             self._needs(e, now, ASK.format(title=e['policy']['title'], why="the agent's repair did not help"), 'failed')
         elif now - e['acted_at'] > PROVE_SEC and unit.get('status') != 'running':
-            self._needs(e, now, f"Start {e['policy']['title']} once: it has not run since the repair, so nothing proves it.", 'unproven')
+            self._needs(
+                e, now, f'Start {e["policy"]["title"]} once: it has not run since the repair, so nothing proves it.', 'unproven'
+            )
 
     def _green(self, doc: Obj, e: Obj, unit: Obj, now: float) -> None:
         """A good run after it broke: the only thing that ends a repair well."""
@@ -304,7 +356,9 @@ class Repairs:
         if by == 'agent':
             doc['misses'] = 0
         did = e['did'] if by == 'agent' else 'it ran again and worked.' if by == 'retry' else 'its next run worked.'
-        doc['fixes'] = [f for f in objs(doc['fixes']) if now - f['at'] < 30 * 86400] + [{'job': e['job'], 'at': now, 'by': by, 'did': did}]
+        doc['fixes'] = [f for f in objs(doc['fixes']) if now - f['at'] < 30 * 86400] + [
+            {'job': e['job'], 'at': now, 'by': by, 'did': did}
+        ]
         self._note(e, now, f'Works again: {did}')
         told = e.pop('told', None)
         e.pop('heard', None)
@@ -364,9 +418,16 @@ class Repairs:
                     self._post({'title': f"🟢 {e['policy']['title']} works again", 'body': '', 'level': 'inbox', 'resolved': True,
                                 'key': f'repair:{group}', 'source': '🔧 Self-repair'})
         if doc.pop('tell_pause', None):
-            self._post({'title': f'⏸️ Self-repair paused itself for {PAUSE_SEC // 3600} hours', 'level': 'normal', 'source': '🔧 Self-repair',
-                        'key': 'repair:paused', 'link': '/machines#/jobs',
-                        'body': f'{MISSES} repairs in a row did not hold. Failing jobs wait; it starts again by itself.'})
+            self._post(
+                {
+                    'title': f'⏸️ Self-repair paused itself for {PAUSE_SEC // 3600} hours',
+                    'level': 'normal',
+                    'source': '🔧 Self-repair',
+                    'key': 'repair:paused',
+                    'link': '/machines#/jobs',
+                    'body': f'{MISSES} repairs in a row did not hold. Failing jobs wait; it starts again by itself.',
+                }
+            )
 
     @staticmethod
     def notice(rows: list[Obj]) -> Obj:
@@ -381,8 +442,14 @@ class Repairs:
         elif e['policy']['why']:
             body.append(f"What it is for: {sentence(e['policy']['why'])}")
         body.append('Tried: ' + (' '.join(tried[-4:]) if tried else 'nothing, only you can do this one.'))
-        return {'title': f'🙋 {head} need{"s" if len(titles) == 1 else ""} you', 'body': '\n'.join(body), 'level': 'normal',
-                'key': f"repair:{e['group']}", 'link': e['pr'] or f"/map#{e['policy']['area']}/{e['job']}", 'source': '🔧 Self-repair'}
+        return {
+            'title': f'🙋 {head} need{"s" if len(titles) == 1 else ""} you',
+            'body': '\n'.join(body),
+            'level': 'normal',
+            'key': f'repair:{e["group"]}',
+            'link': e['pr'] or f'/map#{e["policy"]["area"]}/{e["job"]}',
+            'source': '🔧 Self-repair',
+        }
 
     def _post(self, notice: Obj) -> bool:
         if not self.post:
@@ -433,8 +500,9 @@ class Repairs:
         doc = self.load()
         jobs: Obj = {}
         for name, e in obj(doc['jobs']).items():
-            jobs[name] = {k: e[k] for k in ('phase', 'since', 'failing_since', 'cause', 'did', 'step', 'task', 'pr', 'history')} | {
-                'words': self.words(doc, e, now), 'shadow': bool(e['policy']['shadow']), 'again': not self._no_again(e)}
+            jobs[name] = {
+                k: e[k] for k in ('phase', 'since', 'failing_since', 'cause', 'did', 'step', 'task', 'pr', 'history')
+            } | {'words': self.words(doc, e, now), 'shadow': bool(e['policy']['shadow']), 'again': not self._no_again(e)}
         return {'on': doc['on'], 'why_off': None if doc['on'] else 'Its own record does not read.' if doc.get('broken')
                 else 'Self-repair is switched off.', 'jobs': jobs if doc['on'] else {},
                 'today': {'runs': len(self.day(doc, now)), 'of': DAY_RUNS, 'paused_until': doc.get('paused_until')},
@@ -453,7 +521,10 @@ class Repairs:
             return False
         if not 0 <= now - self.covered[0] < 30:  # one alarm pass asks about every broken job
             try:
-                self.covered = (now, {(str(u.get('machine')), str(u.get('name'))) for f in self.facts().values() for u in objs(f['units'])})
+                self.covered = (
+                    now,
+                    {(str(u.get('machine')), str(u.get('name'))) for f in self.facts().values() for u in objs(f['units'])},
+                )
             except Exception:  # never the reason an alarm is lost
                 log.exception('the jobs under self-repair were not read')
                 return False
@@ -560,19 +631,33 @@ class Repairs:
                 self._note(e, now, 'Ran it again to check the repair.' if rerun else 'Ran it again.')
                 return self._run(e)
             proofs = int(e.get('proofs') or 0)  # after a merge: a job safe to repeat need not wait for its own next time
-            if (e['phase'] == 'proving' and e['pr'] and e['acted_at'] and e['policy']['retry'] and str(e['id']).startswith('systemd:')
-                    and proofs < len(PROVE_WAITS) and now >= e['acted_at'] + PROVE_WAITS[proofs]):
+            if (
+                e['phase'] == 'proving'
+                and e['pr']
+                and e['acted_at']
+                and e['policy']['retry']
+                and str(e['id']).startswith('systemd:')
+                and proofs < len(PROVE_WAITS)
+                and now >= e['acted_at'] + PROVE_WAITS[proofs]
+            ):
                 e['proofs'] = proofs + 1
                 self._note(e, now, 'Ran it again to check the repair.')
                 return self._run(e)
         for e in rows:
-            if e['pr'] and e['acted_at'] is None and e['phase'] in ('proving', 'needs_you') and now - float(e.get('asked') or 0) > 300:
+            if (
+                e['pr']
+                and e['acted_at'] is None
+                and e['phase'] in ('proving', 'needs_you')
+                and now - float(e.get('asked') or 0) > 300
+            ):
                 e['asked'] = now
                 return {'do': 'pr', 'job': e['job'], 'pr': e['pr']}
         if self.held(doc, now) or any(e.get('claimed') for e in rows):
             return None
         for e in rows:
-            if e['phase'] != 'looking' or (now - e['failing_since'] < BLIP_SEC and now < float(e.get('next_run') or 0) < now + BLIP_SEC):
+            if e['phase'] != 'looking' or (
+                now - e['failing_since'] < BLIP_SEC and now < float(e.get('next_run') or 0) < now + BLIP_SEC
+            ):
                 continue
             e['busy'] = self._busy(e, now)
             if not e['busy']:
@@ -589,7 +674,13 @@ class Repairs:
         seen: Obj = {'runs': []}
         lines: list[str] = []
         if self.runs:
-            unit = {'machine': e['machine'], 'name': e['unit'], 'kind': e['kind'], 'status': 'failed', 'bad_since': e['failing_since']}
+            unit = {
+                'machine': e['machine'],
+                'name': e['unit'],
+                'kind': e['kind'],
+                'status': 'failed',
+                'bad_since': e['failing_since'],
+            }
             seen = obj(self.runs.view(e['job'], [unit]))
             bad = next((r for r in objs(seen.get('runs')) if r.get('ok') is False and r.get('log')), None)
             lines = cast(list[str], obj(self.runs.log([unit], str(bad['id']))).get('lines') or []) if bad else []
@@ -612,15 +703,25 @@ class Repairs:
         past = '\n'.join(f"- {datetime.fromtimestamp(r['at'], ZoneInfo(TIMEZONE)):%d %b %H:%M} "
                          f"{'worked' if r['ok'] else 'failed: ' + str(r.get('why') or 'no reason written')}" for r in done)
         title = str(e['policy']['title'])
-        body = (f"## Goal\n{title} runs again.\n\nWhy it broke: {e['cause']}\n\n## Done-test\nThe job's own run after the repair ends "
-                f"well on its machine; nobody's word counts.\n\n## Steps\n1. 🤖 Find the cause from the evidence.\n2. 🤖 Repair it by a PR, "
-                f"or run it again.\n\n## Last runs\n{past or 'none recorded yet'}")
+        body = (
+            f"## Goal\n{title} runs again.\n\nWhy it broke: {e['cause']}\n\n## Done-test\nThe job's own run after the "
+            f"repair ends well on its machine; nobody's word counts.\n\n## Steps\n1. 🤖 Find the cause from the "
+            f'evidence.\n2. 🤖 Repair it by a PR, or run it again.\n\n## Last runs\n{past or "none recorded yet"}'
+        )
         try:
             if e['task']:
                 self.tasks.update(e['task'], {'status': 'doing', 'tags': [TAG]})
             else:
-                e['task'] = self.tasks.create({'title': f'{title} runs again', 'body': body, 'project': e['policy']['repo'] or 'beacon',
-                                               'status': 'doing', 'tags': [TAG]}, 'self-repair')['id']
+                e['task'] = self.tasks.create(
+                    {
+                        'title': f'{title} runs again',
+                        'body': body,
+                        'project': e['policy']['repo'] or 'beacon',
+                        'status': 'doing',
+                        'tags': [TAG],
+                    },
+                    'self-repair',
+                )['id']
         except Exception:  # the repair goes on without its task
             log.exception('no task for the repair of %s', e['job'])
 
@@ -653,7 +754,9 @@ class Repairs:
             e.update(phase='proving', since=now, acted_at=float(body.get('at') or now), step=None)
             self._note(e, now, 'The repair was merged.')
             if not e['policy']['live']:
-                self._needs(e, now, f"Ask an agent to install the merged repair of {e['policy']['title']} on {e['machine']}.", 'install')
+                self._needs(
+                    e, now, f'Ask an agent to install the merged repair of {e["policy"]["title"]} on {e["machine"]}.', 'install'
+                )
         elif body.get('state') == 'CLOSED':
             e['pr'] = None
             self._needs(e, now, ASK.format(title=e['policy']['title'], why='its repair was closed, not merged'), 'closed')
@@ -680,8 +783,8 @@ class Repairs:
             if verdict not in ('owner', 'rerun'):
                 self._missed(doc, now)
                 self._note(e, now, 'It found no repair it was sure of.')
-            step = e['policy']['step'] if verdict == 'owner' and not a.get('step') else a.get('step')
-            self._needs(e, now, step or ASK.format(title=title, why='this agent was not sure of a repair'), 'owner')
+            step = a.get('step') or (e['policy']['step'] if verdict == 'owner' else '')
+            self._needs(e, now, step or ASK.format(title=title, why='this agent was not sure of it'), 'owner')
 
     def silences(self, key: str, source: str = '') -> bool:
         """Whether a failure alarm stays out of the inbox because the job is handled here: the hub's own
@@ -716,5 +819,8 @@ def facts_from(doc: Obj, machines: list[Obj], units_of: Callable[[Obj, list[Obj]
         pol = policy(wf)
         if pol:
             names = units_of(doc, machines, str(wf.get('name'))) or []
-            out[str(wf['name'])] = {'policy': pol, 'units': [live[k] for u in names if (k := (str(u['machine']), str(u['name']))) in live]}
+            out[str(wf['name'])] = {
+                'policy': pol,
+                'units': [live[k] for u in names if (k := (str(u['machine']), str(u['name']))) in live],
+            }
     return out

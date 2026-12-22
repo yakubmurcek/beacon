@@ -816,7 +816,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200 if ok else 502, {'ok': ok, 'error': err})
             repairs = getattr(self, 'repairs', None)
             if repairs and repairs.silences(str(body.get('key') or ''), str(body.get('source') or '')):
-                return self.send_json(201, {'id': None, 'state': 'self-repair'})  # the sender counts it as told; it is handled
+                return self.send_json(201, {'id': None, 'state': 'self-repair'})  # the sender counts it as told
             return self.send_json(201, self.notify.post(body))
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
@@ -995,8 +995,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, self.repairs.view())
 
     def post_repairs(self, path):
-        """The worker's questions and answers (the token), the kill switch, and his Try again: his login only, since on a
-        job that reaches people or costs money it is his yes."""
+        """The worker's questions and answers (the token), the kill switch, and his Try again: his login only, since
+        on a job that reaches people or costs money it is his yes."""
         who, body = self.writer_body(64 * 1024)
         if not who:
             return None
@@ -1008,7 +1008,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, self.repairs.switch(body.get('on') is True))
             if act == 'again':
                 return self.send_json(200, {'job': self.repairs.again(str(body.get('job') or ''))})
-            return self.send_json(200, self.repairs.next(str(body.get('held') or '')) if act == 'next' else self.repairs.done(body))
+            out = self.repairs.next(str(body.get('held') or '')) if act == 'next' else self.repairs.done(body)
+            return self.send_json(200, out)
         except ValueError as e:
             return self.send_json(409, {'error': str(e)})
 
@@ -1529,8 +1530,10 @@ def start_repairs(path):
     def sessions():
         rows = [x for m in Handler.store.live_now()['machines'] for x in m['sessions'] if (x.get('idle_s') or 0) < 1800]
         return [str(x.get('title') or x.get('prompt') or '') for x in rows]
-    Handler.repairs = Handler.machines.repairs = Repairs(path, facts, Handler.tasks, lambda n: getattr(Handler, 'notify').post(n),  # noqa: B009
-                                                         Handler.machines.runs, sessions)
+
+    def post(notice):
+        return Handler.notify.post(notice)
+    Handler.repairs = Handler.machines.repairs = Repairs(path, facts, Handler.tasks, post, Handler.machines.runs, sessions)
 
 
 def outreach_done(tasks, notices, then=None):
@@ -1584,11 +1587,17 @@ def start_background():
     threading.Thread(target=warm, daemon=True).start()
 
 
+def database():
+    """The hub's database file; its folder is the data folder everything else the hub keeps lives in."""
+    db = os.environ.get('USAGE_DB') or os.path.join(ROOT, 'data', 'usage.db')
+    os.makedirs(os.path.dirname(db), exist_ok=True)
+    return db
+
+
 def main():
     # One line per record on stdout: journald keeps the time, so the format doesn't.
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format='%(levelname)s %(name)s: %(message)s')
-    db = os.environ.get('USAGE_DB') or os.path.join(ROOT, 'data', 'usage.db')
-    os.makedirs(os.path.dirname(db), exist_ok=True)
+    db = database()
     loops = loops_on()
     if not loops:
         log.info('HUB_LOOPS=0: no background jobs, only HTTP requests write')

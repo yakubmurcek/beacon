@@ -115,7 +115,9 @@ class Rules(unittest.TestCase):
         self.r.switch(False)
         self.assertEqual(self.r.view()['jobs'], {})
         self.assertIsNone(self.next(HOUR)['do'])
-        self.assertEqual(self.r.done({'did': 'look', 'job': 'nightly', 'verdict': 'rerun'}), {'ok': False}, 'a late answer changes nothing')
+        self.assertEqual(
+            self.r.done({'did': 'look', 'job': 'nightly', 'verdict': 'rerun'}), {'ok': False}, 'a late answer changes nothing'
+        )
         self.assertFalse(self.r.owns('devbox', 'nightly'), 'the ordinary alarms speak again')
 
     def test_a_record_that_does_not_read_is_off_and_kept(self):
@@ -216,7 +218,13 @@ class Rules(unittest.TestCase):
 
     def test_a_repair_is_proven_by_the_next_run_not_by_the_agent(self):
         self.job()
-        self.look(verdict='fix', cause='A renamed column', fix='It reads the new name.', pr='https://github.com/o/app/pull/1', gate=True)
+        self.look(
+            verdict='fix',
+            cause='A renamed column',
+            fix='It reads the new name.',
+            pr='https://github.com/o/app/pull/1',
+            gate=True,
+        )
         self.assertEqual(self.phase(), 'proving')
         self.assertEqual(self.next()['do'], 'pr')
         self.done(did='pr', state='MERGED', at=self.now)
@@ -503,7 +511,9 @@ class Routes(LiveHub, unittest.TestCase):
         self.jobs['nightly'] = {'policy': {}, 'units': [{'name': 'nightly', 'machine': 'devbox', 'status': 'failed'}]}
         note = {'key': 'failed-nightly.service', 'source': '🖥️ devbox', 'title': 'x'}
         self.assertEqual(self.call('/api/notify', note, {'Authorization': 'Bearer tok'})[1]['state'], 'self-repair')
-        self.assertEqual(self.call('/api/notify', dict(note, key='failed-other.service'), {'Authorization': 'Bearer tok'})[1]['id'], 1)
+        self.assertEqual(
+            self.call('/api/notify', dict(note, key='failed-other.service'), {'Authorization': 'Bearer tok'})[1]['id'], 1
+        )
         self.assertEqual(len(posted), 1)
 
 
@@ -538,9 +548,22 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.w.changes(self.copy, self.tree), (['job/pull.py'], ''))
 
     def test_what_no_agent_may_change(self):
-        for rel in ('secrets/list.txt', '.github/workflows/ci.yml', '.agent/automerge.json', 'scripts/check', 'CLAUDE.md', 'hub/repair.py',
-                    'client/task-agent', 'common/files/unit-alarm.sh', 'workflows/registry.toml', 'hosts/box/setup.sh', 'pyproject.toml',
-                    'hub/logins.py', 'config/.env', 'db/migrations/1.sql'):
+        for rel in (
+            'secrets/list.txt',
+            '.github/workflows/ci.yml',
+            '.agent/automerge.json',
+            'scripts/check',
+            'CLAUDE.md',
+            'hub/repair.py',
+            'client/task-agent',
+            'common/files/unit-alarm.sh',
+            'workflows/registry.toml',
+            'hosts/box/setup.sh',
+            'pyproject.toml',
+            'hub/logins.py',
+            'config/.env',
+            'db/migrations/1.sql',
+        ):
             with self.subTest(rel):
                 self.assertTrue(self.w.NEVER_PATHS.search(rel))
         self.assertIsNone(self.w.NEVER_PATHS.search('jobs/authors_report.py'))
@@ -582,8 +605,19 @@ class Worker(unittest.TestCase):
         def jailed(cmd, env, where, jail, timeout, unit):
             seen.update(env=env, cmd=cmd)
             return ['jail', *cmd]
-        done = subprocess.CompletedProcess([], 0, json.dumps({'structured_output': {'verdict': 'unknown'}, 'total_cost_usd': 0.1}), '')
-        o = {'job': 'j', 'unit': 'j', 'machine': 'm', 'minutes': 1, 'usd': 1, 'cause': 'c', 'policy': {'title': 't', 'why': '', 'retry': False}}
+
+        done = subprocess.CompletedProcess(
+            [], 0, json.dumps({'structured_output': {'verdict': 'unknown'}, 'total_cost_usd': 0.1}), ''
+        )
+        o = {
+            'job': 'j',
+            'unit': 'j',
+            'machine': 'm',
+            'minutes': 1,
+            'usd': 1,
+            'cause': 'c',
+            'policy': {'title': 't', 'why': '', 'retry': False},
+        }
         with mock.patch.dict(os.environ, {'GH_TOKEN': 'x', 'TASKS_TOKEN': 'y'}), mock.patch.multiple(
                 self.w.ta, jailed=jailed, login_lasts=lambda s: True, stop_unit=lambda u: None, log_run=lambda: None,
                 spend=lambda *a: None, run_timed=lambda run, *a, **k: seen.update(run=run) or done):

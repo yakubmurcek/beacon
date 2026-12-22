@@ -46,7 +46,8 @@ def _task_agent() -> Any:
     """client/task-agent as a module: its jail, run timer, ledger and GitHub helpers are used here, not copied."""
     spec = importlib.util.spec_from_loader('task_agent', importlib.machinery.SourceFileLoader(
         'task_agent', os.path.join(HERE, 'task-agent')))
-    assert spec and spec.loader
+    if not spec or not spec.loader:
+        raise ImportError('client/task-agent')
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -57,13 +58,29 @@ UNIT = 'job-repair-agent'                 # the jailed run's unit: one name, one
 SAFE = re.compile(r'[A-Za-z0-9@_][A-Za-z0-9@_.:-]*')  # a unit's, repo's or machine's name before it reaches a command line
 MAX_FILES, MAX_LINES = 8, 200             # a bigger change is not a repair
 LOG_LINES = 300
-SCHEMA = json.dumps({'type': 'object', 'required': ['cause', 'verdict', 'fix', 'step'], 'properties': {
-    'cause': {'type': 'string', 'description': 'why it fails, one plain sentence for someone who reads no code'},
-    'verdict': {'enum': ['fix', 'rerun', 'owner', 'unknown'], 'description':
-                'fix: you edited the repo copy and that removes the cause. rerun: the cause is gone, it only has to run again. '
-                'owner: only a person can do it. unknown: you are not sure'},
-    'fix': {'type': 'string', 'description': 'what the repair does, one plain sentence without file names; empty when there is none'},
-    'step': {'type': 'string', 'description': 'for owner: the one thing the person must do, one plain sentence; else empty'}}})
+SCHEMA = json.dumps(
+    {
+        'type': 'object',
+        'required': ['cause', 'verdict', 'fix', 'step'],
+        'properties': {
+            'cause': {'type': 'string', 'description': 'why it fails, one plain sentence for someone who reads no code'},
+            'verdict': {
+                'enum': ['fix', 'rerun', 'owner', 'unknown'],
+                'description': 'fix: you edited the repo copy and that removes the cause. '
+                'rerun: the cause is gone, it only has to run again. '
+                'owner: only a person can do it. unknown: you are not sure',
+            },
+            'fix': {
+                'type': 'string',
+                'description': 'what the repair does, one plain sentence without file names; empty when there is none',
+            },
+            'step': {
+                'type': 'string',
+                'description': 'for owner: the one thing the person must do, one plain sentence; else empty',
+            },
+        },
+    }
+)
 
 # What a repair may never touch, whatever the reason: paths, then words in the lines it adds.
 NEVER_PATHS = re.compile(
@@ -76,7 +93,9 @@ NEVER_WORDS = re.compile(
     r'\brm\s+-\w*[rf]|\brmtree\b|os\.(remove|unlink)|\bunlink\b|\bshred\b|\bmkfs|\bwipefs|\bdd\s+if=|zfs\s+(destroy|rollback)|zpool\s'
     r'|\bdrop\s+(table|database|schema)|\bdelete\s+from\b|\btruncate\b|--delete\b|git\s+(push|reset|clean)\b|--force\b|--no-verify'
     r'|\bsudo\b|\bchmod\b|\bchown\b|systemctl\s+(stop|disable|mask)|OnFailure|\|\s*(ba)?sh\b|sendmail|smtp|telegram|\bnotify\b'
-    r'|secrets\s+(get|set)|api[_-]?key|passw(or)?d|\|\|\s*(true|:)|exit\s+0\b|SuccessExitStatus|ExecStart=-|except[^\n]*:\s*pass', re.I)
+    r'|secrets\s+(get|set)|api[_-]?key|passw(or)?d|\|\|\s*(true|:)|exit\s+0\b|SuccessExitStatus|ExecStart=-|except[^\n]*:\s*pass',
+    re.I,
+)
 
 PROMPT = """A background job on one of the owner's machines fails. Find out why, and repair it if you can be sure.
 
@@ -113,13 +132,24 @@ def hub(path: str, body: Obj | None = None) -> Obj:
 
 def on(machine: str, *cmd: str) -> list[str]:
     """A command for this box or, over ssh, for another one. Names were checked against SAFE before."""
-    return list(cmd) if machine == ta.MACHINE else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', machine, shlex.join(cmd)]
+    return (
+        list(cmd)
+        if machine == ta.MACHINE
+        else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', machine, shlex.join(cmd)]
+    )
 
 
 def read(machine: str, *cmd: str) -> str:
     try:
-        r = subprocess.run(on(machine, *cmd), capture_output=True, text=True, timeout=60, errors='replace', stdin=subprocess.DEVNULL,
-                           check=False)
+        r = subprocess.run(
+            on(machine, *cmd),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            errors='replace',
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
     except (OSError, subprocess.SubprocessError) as e:
         return f'(not read: {type(e).__name__})'
     return r.stdout or r.stderr
@@ -141,8 +171,14 @@ def start(o: Obj) -> Obj:
 
 def pr_now(o: Obj) -> Obj:
     out: Obj = {'did': 'pr', 'job': o['job'], 'state': None}
-    r = subprocess.run([ta.GH, 'pr', 'view', str(o['pr']), '--json', 'state,mergedAt'], env=ta.gh_env(), capture_output=True, text=True,
-                       timeout=60, check=False)
+    r = subprocess.run(
+        [ta.GH, 'pr', 'view', str(o['pr']), '--json', 'state,mergedAt'],
+        env=ta.gh_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
     if r.returncode == 0:
         got = cast(Obj, json.loads(r.stdout))
         out['state'] = got.get('state')
@@ -161,7 +197,9 @@ def evidence(o: Obj, folder: str) -> None:
     if o.get('kind') in ('timer', 'service', 'daemon') and SAFE.fullmatch(machine) and SAFE.fullmatch(unit):
         files['unit.txt'] = read(machine, 'systemctl', 'cat', f'{unit}.service', '--no-pager')
         files['state.txt'] = read(machine, 'systemctl', 'status', f'{unit}.service', '--no-pager', '-n', '0')
-        files['journal.log'] = read(machine, 'journalctl', '-u', f'{unit}.service', '-n', str(LOG_LINES), '--no-pager', '-o', 'short-iso')
+        files['journal.log'] = read(
+            machine, 'journalctl', '-u', f'{unit}.service', '-n', str(LOG_LINES), '--no-pager', '-o', 'short-iso'
+        )
     os.makedirs(folder)
     for name, text in files.items():
         with open(os.path.join(folder, name), 'w', encoding='utf-8') as f:
@@ -214,18 +252,47 @@ def ask(o: Obj, where: str, repo: bool) -> tuple[Obj | None, str]:
     home = os.path.expanduser('~/.claude-repair')  # its own Claude folder: transcripts stay, and the collector counts them
     if not ta.login_lasts(minutes * 60 + 600):
         return None, "the Claude login on the agents' box runs out too soon"
-    text = PROMPT.format(title=pol['title'], unit=o['unit'], machine=o['machine'], why=pol['why'] or 'not written down', cause=o['cause'],
-                         files=MAX_FILES, lines=MAX_LINES,
-                         repo='- repo/: a copy of the repo the job runs from.\n' if repo else '- (its code is not here, so fix is not possible)\n',
-                         rerun='If the cause already passed (a service was down for a while), the verdict is rerun.' if pol['retry']
-                         else 'This job must not be run twice by an agent: rerun is not possible, say owner instead.')
+    text = PROMPT.format(
+        title=pol['title'],
+        unit=o['unit'],
+        machine=o['machine'],
+        why=pol['why'] or 'not written down',
+        cause=o['cause'],
+        files=MAX_FILES,
+        lines=MAX_LINES,
+        repo='- repo/: a copy of the repo the job runs from.\n'
+        if repo
+        else '- (its code is not here, so fix is not possible)\n',
+        rerun='If the cause already passed (a service was down for a while), the verdict is rerun.'
+        if pol['retry']
+        else 'This job must not be run twice by an agent: rerun is not possible, say owner instead.',
+    )
     sid = str(uuid.uuid4())
     env = {k: os.environ[k] for k in ('HOME', 'PATH', 'LANG') if k in os.environ}
     claude = os.path.realpath(ta.CLAUDE)
-    cmd = [claude, '-p', text, '--session-id', sid, *agentrun.flags('repair', budget=usd), '--output-format', 'json',
-           '--json-schema', SCHEMA, '--settings', json.dumps({'permissions': {
-               'allow': [f'{t}(/{where}/repo/**)' for t in ('Edit', 'Write')], 'deny': [f'Read(/{home}/**)', 'Read(//proc/**)']}}),
-           '--name', f'Repair: {pol["title"]}'[:60]]
+    cmd = [
+        claude,
+        '-p',
+        text,
+        '--session-id',
+        sid,
+        *agentrun.flags('repair', budget=usd),
+        '--output-format',
+        'json',
+        '--json-schema',
+        SCHEMA,
+        '--settings',
+        json.dumps(
+            {
+                'permissions': {
+                    'allow': [f'{t}(/{where}/repo/**)' for t in ('Edit', 'Write')],
+                    'deny': [f'Read(/{home}/**)', 'Read(//proc/**)'],
+                }
+            }
+        ),
+        '--name',
+        f'Repair: {pol["title"]}'[:60],
+    ]
     ta.stop_unit(UNIT)
     run = cast(list[str], ta.jailed(cmd, env, where, {'config_dir': home, 'ro': [claude]}, int(minutes * 60), UNIT))
     at = len(run) - len(cmd)
@@ -327,7 +394,9 @@ def deliver(o: Obj, said: Obj, copy: str, tree: str, branch: str) -> Obj:
     env = {k: v for k, v in os.environ.items() if not k.startswith('TASK_AGENT_') and k not in ('GH_TOKEN', 'TASKS_TOKEN')}
 
     def do(*cmd: str, env: dict[str, str] = env) -> str:
-        r = subprocess.run(cmd, cwd=tree, capture_output=True, text=True, timeout=1200, env=env, stdin=subprocess.DEVNULL, check=False)
+        r = subprocess.run(
+            cmd, cwd=tree, capture_output=True, text=True, timeout=1200, env=env, stdin=subprocess.DEVNULL, check=False
+        )
         if r.returncode:
             raise RuntimeError(jobruns.hide(r.stderr or r.stdout).strip()[-300:])
         return r.stdout.strip()
@@ -339,13 +408,17 @@ def deliver(o: Obj, said: Obj, copy: str, tree: str, branch: str) -> Obj:
         raise RuntimeError('the repo has no GitHub address')
     slug = where.group(1)
     task = f" #{o['task']}" if o.get('task') else ''
-    body = (f"**{pol['title']}** fails on {o['machine']}.\n\n**Why:** {said.get('cause')}\n\n**The repair:** {said.get('fix')}\n\n"
-            f"**Proof:** the job's next run after the merge; self-repair watches it and says so on its task{task}.\n\n"
-            "**To undo:** revert this PR; nothing else was changed.\n\n"
-            "Written by self-repair: an unattended agent that could read and edit, not run anything.\n\n"
-            "🤖 Generated with [Claude Code](https://claude.com/claude-code)")
+    body = (
+        f'**{pol["title"]}** fails on {o["machine"]}.\n\n**Why:** {said.get("cause")}\n\n**The repair:** {said.get("fix")}\n\n'
+        f"**Proof:** the job's next run after the merge; self-repair watches it and says so on its task{task}.\n\n"
+        '**To undo:** revert this PR; nothing else was changed.\n\n'
+        'Written by self-repair: an unattended agent that could read and edit, not run anything.\n\n'
+        '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+    )
     gh = cast('dict[str, str]', ta.gh_env())
-    url = do(ta.GH, 'pr', 'create', '--repo', slug, '--base', 'main', '--head', branch, '--title', title, '--body', body, env=gh).split()[-1]
+    url = do(
+        ta.GH, 'pr', 'create', '--repo', slug, '--base', 'main', '--head', branch, '--title', title, '--body', body, env=gh
+    ).split()[-1]
     rules = cast(Obj, ta.rules_at(slug, gh) or {})
     gate = bool(rules) and not any(re.search(str(p), f) for p in cast(list[Any], rules.get('deny_paths') or []) for f in changed)
     if gate:
@@ -378,7 +451,10 @@ def look(o: Obj) -> Obj:
         if out['verdict'] == 'fix' and o.get('act'):
             sent = deliver(o, out, copy, tree, branch) if tree else {'refused': 'the job has no repo written down'}
             if 'refused' in sent:
-                sent.update(verdict='unknown', step=f"Look at its repair with an agent ({out['fix']}): it was not sent, {sent['refused']}.")
+                sent.update(
+                    verdict='unknown',
+                    step=f'Look at its repair with an agent ({out["fix"]}): it was not sent, {sent["refused"]}.',
+                )
             out.update(sent)
         return out
     except Off as e:
