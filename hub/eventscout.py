@@ -212,7 +212,8 @@ class EventScout:
         """The Labs list: the last list's events from today on, best score first, a club's further days left out."""
         run = next((r for r in self.runs() if not r['failed']), None)
         day = (today or datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)).date()).isoformat()
-        events = [e for e in (run['events'] if run else []) if e['start'][:10] >= day and e['series'] is None]
+        kept: list[Obj] = run['events'] if run else []
+        events = [e for e in kept if e['start'][:10] >= day and e['series'] is None]
         events.sort(key=lambda e: (-max(e['clients'], e['job']), -e['clients'], e['start']))
         items: list[Obj] = []
         for e in events:
