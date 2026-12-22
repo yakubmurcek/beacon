@@ -54,7 +54,7 @@ git config core.hooksPath .githooks # once per clone: every push runs `scripts/c
 | Quality ratchet | `scripts/ratchet.py`: ruff with `ruff.strict.toml` (complexity 15, size limits, bugbear, security, imports, modern syntax) and Biome on `web/` (`biome.json`) | new code meets the strict rules; old code may not get worse. Findings are counted per rule in `quality-baseline.json`; a fix lowers the count with `scripts/ratchet.py --update` (the check fails until that is committed: a baseline above the real count hides the next finding), nothing ever raises it |
 | Type errors | `scripts/scores.py types`: pyright, basic mode (`pyrightconfig.json`) | errors counted per area (hub, collector, client, scripts) in `quality-baseline.json` `at_most`, may only go down; a count below its baseline fails too until `scripts/scores.py types --update` is committed (slack hides the next error); a new module starts with `# pyright: strict` |
 | Copy-paste | `jscpd` (`.jscpd.json`) | under 1% duplicated lines (0.27% on 2026-11-24) |
-| Checks not loosened | git diff against `origin/main` | a change may not delete or skip tests, add `noqa` / `biome-ignore` / `type: ignore` / `pyright: ignore`, edit a check's config or loosen the baseline (a count up, a score down), unless a commit line `Quality-exception: <why>` puts the reason on record |
+| Checks not loosened | git diff against `origin/main` | a change may not delete or skip tests, add `noqa` / `biome-ignore` / `type: ignore` / `pyright: ignore`, edit a check's config or loosen the baseline (a count up, a score down), unless a commit line `Quality-exception: <why>` puts the reason on record; on a PR the line must stand in the description too, the only text the squash commit keeps |
 | Tests and coverage | `coverage run -m unittest discover -s tests` (`.coveragerc`, pinned in `requirements-dev.txt`), then `scripts/scores.py coverage` | runs on `config.example.json` only; line and branch coverage per area (hub, collector, client) in `quality-baseline.json` `at_least`, may only go up; a floor more than half a point behind the measure fails until it is updated |
 | Layout | `scripts/layout_check.py`: a throwaway hub, once full of `scripts/demo.py` data (many items, the longest text agents write) and once empty, every page drawn in Chrome (`playwright-core`, pinned in `package.json`) at 390 px and 1280 px, in Paper and Night, with the shell's run-time states forced (a three-digit Decisions count, its pulse) and every fly-in finished. `node scripts/layout_check.mjs <hub> --pages /team` looks at one page | the shared header has the same boxes on every page; no header pill wider than its text; no sideways scroll; no text in a system font (it differs per device, so wrapping does too); no progress bar that disagrees with its "N of M"; no missing value drawn as a word (`null`, `undefined`, `NaN`). From the AI reviewer's findings (below): no header button on a row of its own; no control stuck under another pinned layer (wherever it is pinned, or at the end of the page); no broken sentence ("never ago", a doubled word, a line starting with "of" with no amount before it); no placeholder longer than its field; no text cut without "…" or running out of its picture; no text under 9 px; no table that is only a header; no button without a name; count chips (`data-total`) add up. The feedback pen's picture, on a page scrolled 500 px, holds every pinned part (the header, the phone's tab bar) where the window shows it. `tests/test_shell_isolation.py` adds the static half: a page's own sheet may not style the shared header's classes by accident |
 
@@ -768,7 +768,9 @@ Loose ends, every run, quietly (a task note, no push):
   away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
-  without it, tests that assert nothing real, or far more tests than the change needs); no doing task names it = held. Merged with
+  without it, tests that assert nothing real, or far more tests than the change needs); the reviewer also follows the repo's `REVIEW.md` as it stands on the PR's base
+  branch, never the PR's own copy (`review_rules` in `client/agentrun.py`; Anthropic's Code Review reads it the same way);
+  no doing task names it = held. Merged with
   `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
   weekends), at most `per_day`; a later
   `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
@@ -1117,6 +1119,38 @@ Everything the agents know, for him to read (task 1825, 2026-11-22). Under Busin
 - `/api/knowledge/{overview,search,graph,thread,calls,call,notes,note,gbrain}` answer **only his tailnet login
   or the tasks token**, unlike every other hub read: they carry his mail and messages. A widget or another box
   that needs them sends the token; never drop the gate.
+
+### Meetings: http://beacon/meetings (task 2475)
+
+Knowledge's second tab: every recorded meeting and dictated note (Wispr Flow first, older Voice Memo calls folded),
+who it was with, a one-line topic, and whether it was dealt with: 🔴 not talked through, 💬 talked through with
+Claude (a session he drove names it in ai-corpus), 🗂️ tasks made (a task body names its transcript), or his own
+✅ Done / Skip. Each card lists the digest's suggested tasks; **+ Make task** files one, linked back by the transcript
+path. Reads the transcribe repo's `output-scribe/` (settings `paths.calls_repo`, else the corpus mirror, or
+`MEETINGS_DIR`); kept fresh by the Wispr sync job. Code and API: `hub/meetings.py` (its docstring), `web/meetings.*`;
+his marks live in `meeting_marks` (Postgres mirror too). Reads need his login or the token; marks and tasks only his
+login.
+
+## Repo workflow standard: `scripts/repo-standard` (task 2618)
+
+The engineering-standards skill's "Repo workflow standard" as one command, so a new repo never needs the discussion again.
+- `scripts/repo-standard apply OWNER/REPO --type web|ios|tool|roblox [--check-cmd CMD] [--deny REGEX] [--require CHECK]
+  [--dry-run]`: reads and plans first (no check, a leftover `repo-standard` branch or no code check to require refuses
+  before anything changes), then squash only (PR title and body), branch deleted after merge; on a public repo also secret push protection, approval for every outside contributor's
+  workflow run, CodeQL default setup and the ruleset `main: standard` on the default branch (no bypass, PR, required checks
+  up to date with main, no deletion or force push). Then one PR adding what main lacks, from `templates/repo-standard/`:
+  `check.yml` (the repo's one check on PRs, pushes to main and nightly; a Swift app runs on macOS, and only on `release`-labelled PRs while the repo is private: macOS minutes count 10x there; an Expo app runs on Linux), `pr-rules.yml` (PR title, PR size 400 without
+  lockfiles), `gitleaks.yml`, a Dependabot config (weekly, patch and minor groups, 7-day cooldown), `.agent/automerge.json`
+  (the default deny list plus `--deny` extras, `kind`, Dependabot patches on) and a README "How we ship" with the rollback.
+  The ruleset requires only checks GitHub Actions reported on each of the last 3 PRs (a required check that never reports
+  holds every PR forever; read from GitHub, not the workflow files): run `apply` again once a PR after the standard's has run
+  them. An existing ruleset keeps its name, other rules, other apps' checks and CodeQL rule; the CodeQL rule is added only
+  once default setup reads configured.
+- `scripts/repo-standard check OWNER/REPO | --all [--json]`: one line per difference, exit 1 when any. A private repo is
+  "unprotected" (rulesets need GitHub Pro). `--all` = the owner's own repos pushed in the last 14 days, minus
+  `repo_standard.exempt` in the settings (`repo_standard.owner`, `repo_standard.agent_login` default to the gh login).
+- Nightly on atlas (`repo-standard-drift` timer, linux-setup): `check --all --report TASK` notes on that Beacon task one
+  line per repo with new or fixed differences since the last run (state `~/.local/state/repo-standard/drift.json`).
 
 ## Run
 

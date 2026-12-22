@@ -43,6 +43,7 @@ GATE_FRESH = 15 * 60  # the gate's box reports every minute: older than this, it
 # The names (functions or constants) whose hour windows and daily caps this module shows; the test reads it.
 COVERS: dict[str, set[str]] = {
     'task-agent': {'merge_hours', 'automerge_repo', 'merge_round', 'quiet_now', 'QUIET', 'MAX_RUNS_A_DAY',
+                   'working_days_since',
                    'RETRIES_A_DAY', 'DAILY_USD', 'weekly'},
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
@@ -163,9 +164,15 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
     lo, hi = need(rules.get('hours') or default_hours, 'merge hours')
     cap = need(rules.get('per_day', default_cap), 'merges a day')
     state, now = gate_now(merge_open(lo, hi, hour), lo, hi, cap, str(rules.get('repo') or ''), ctx)
+    deps = rules.get('dependabot')
+    deps = ('Dependabot patch updates merge too, minors and majors wait for you'
+            if isinstance(deps, dict) and cast(dict[str, Any], deps).get('merge') == 'patch'
+            else 'Dependabot updates wait for you')
     return [{'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
-                    'one reverted merge stops it for good',
+                    f'one reverted merge stops it for good · nothing merges while main is red · {deps} · '
+                    'a green PR left open over '
+                    f"{need(constants(TASK_AGENT).get('STUCK_DAYS'), 'stuck days')} working day shows as stuck",
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 
 

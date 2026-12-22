@@ -70,6 +70,6 @@
   "lint/style/useTemplate": 270,
   "lint/suspicious/noAssignInExpressions": 21,
   "lint/suspicious/noRedundantUseStrict": 2,
-  "lint/suspicious/useIterableCallbackReturn": 11
+  "lint/suspicious/useIterableCallbackReturn": 10
  }
 }

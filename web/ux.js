@@ -57,7 +57,9 @@
     return base() + (h.replace(/^#\/?/, '') ? h : '');
   }
   const pageId = () => base().replace(/^\/+/, '').split('/')[0] || 'team';
-  const mine = () => parts.filter((p) => p.page === 'shell' || p.page === pageId());
+  // a nav page that is a hash view of another (Research = /outreach#research, scripts/nav.py) owns its parts there
+  const hashId = () => location.hash.replace(/^#\/?/, '').split(/[?/]/)[0];
+  const mine = () => parts.filter((p) => p.page === 'shell' || p.page === pageId() || (!!hashId() && p.page === hashId()));
   /** The innermost named part an element sits in, or null. */
   function partOf(el) {
     const own = mine();

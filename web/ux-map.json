@@ -34,8 +34,12 @@
    "href": "/inbox"
   },
   "outreach": {
-   "label": "Outreach",
-   "href": "/outreach"
+   "label": "Leads",
+   "href": "/outreach#leads"
+  },
+  "research": {
+   "label": "Research",
+   "href": "/outreach#research"
   },
   "money": {
    "label": "Money",
@@ -44,6 +48,10 @@
   "knowledge": {
    "label": "Knowledge",
    "href": "/knowledge"
+  },
+  "meetings": {
+   "label": "Meetings",
+   "href": "/meetings"
   },
   "usage": {
    "label": "Usage",
@@ -833,13 +841,6 @@
    "when": "only when there are notices"
   },
   {
-   "id": "outreach.views",
-   "page": "outreach",
-   "label": "Leads / Research tabs",
-   "kind": "nav",
-   "selector": "nav.views"
-  },
-  {
    "id": "outreach.summary",
    "page": "outreach",
    "label": "Summary numbers",
@@ -858,9 +859,9 @@
   {
    "id": "outreach.waiting",
    "page": "outreach",
-   "label": "Waiting on you",
+   "label": "Needs you button",
    "kind": "list",
-   "selector": "section.waits",
+   "selector": "section.hero .needs",
    "when": "#leads, only when decisions wait"
   },
   {
@@ -882,7 +883,7 @@
   {
    "id": "outreach.filters",
    "page": "outreach",
-   "label": "Project chips and search",
+   "label": "Search",
    "kind": "filters",
    "selector": "#view > .filters",
    "when": "#leads and #research"
@@ -944,8 +945,8 @@
    "when": "after selecting text in a draft"
   },
   {
-   "id": "outreach.research",
-   "page": "outreach",
+   "id": "research.list",
+   "page": "research",
    "label": "Research list",
    "kind": "list",
    "selector": "#list.docs",
@@ -1060,6 +1061,49 @@
    "kind": "list",
    "selector": ".transcript",
    "when": "#/call/<id>"
+  },
+  {
+   "id": "meetings.summary",
+   "page": "meetings",
+   "label": "Not dealt with yet, with counts",
+   "kind": "card",
+   "selector": "section.mt-hero"
+  },
+  {
+   "id": "meetings.filters",
+   "page": "meetings",
+   "label": "State and who chips",
+   "kind": "filters",
+   "selector": ".mt-chips"
+  },
+  {
+   "id": "meetings.list",
+   "page": "meetings",
+   "label": "Recordings list",
+   "kind": "list",
+   "selector": ".mt-list"
+  },
+  {
+   "id": "meetings.suggested",
+   "page": "meetings",
+   "label": "Suggested tasks and Make task",
+   "kind": "control",
+   "selector": ".mt-sug",
+   "when": "a recording with a summary"
+  },
+  {
+   "id": "meetings.actions",
+   "page": "meetings",
+   "label": "Done, Skip and Talk it through buttons",
+   "kind": "control",
+   "selector": ".mt-actions"
+  },
+  {
+   "id": "meetings.fresh",
+   "page": "meetings",
+   "label": "Kept fresh by the Wispr sync",
+   "kind": "card",
+   "selector": ".mt-fresh"
   },
   {
    "id": "usage.period-tabs",

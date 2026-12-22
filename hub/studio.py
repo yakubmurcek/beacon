@@ -151,7 +151,9 @@ class Studio:
             return 'hq'  # every tool folder is the one tools card (his call 2026-12-14: one "Beacon" card, not one per repo)
         if folder in self.projects:
             return folder
-        return None if LOOSE.search(folder) else folder
+        # a folder no project knows (a one-off test such as "effort-bakeoff") is no card of its own: Haiku files its
+        # sessions under a real project or hides them (his "what's even effort bakeoff, wtf?" 2026-12-15)
+        return folder if self.known(folder) and not LOOSE.search(folder) else None
 
     def gather(self, machines):
         """Live sessions worth showing, each with its project key (None: not known yet)."""
@@ -344,6 +346,7 @@ class Studio:
         live = self.store.live_now()
         if self.narrator:
             self.narrator.annotate(live)  # each working session's plain sentence, the best words we have
+        week = self.worked_this_week()  # first: it reads the task projects that key_of needs to know a project
         rows = self.gather(live['machines'])
         self.classify(rows)
         groups = {}
@@ -351,7 +354,7 @@ class Studio:
             if r['key'] and r['key'] != 'other':
                 groups.setdefault(r['key'], []).append(r)
         self.caption(groups)
-        view = self.build(groups, self.worked_this_week(), self.asks())
+        view = self.build(groups, week, self.asks())
         with self.lock:
             self.state = view
         return view
