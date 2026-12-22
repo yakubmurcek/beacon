@@ -1125,7 +1125,8 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         cz = {**ev, 'last_assistant_message': '⚠️ Video je venku, čeká na tvé schválení.'}
         self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(cz)))['reason'])
         for said in ('⚠️ Tests are not done; waiting on your OK of the copy.', '⚠️ Not live: needs your sign-off.',
-                     '⚠️ Awaiting your approval.', '⚠️ All merged. Waiting on your approval of the look.', '⚠️ Waiting on you.', '⚠️ Čekám na tvoje OK.'):
+                     '⚠️ Awaiting your approval.', '⚠️ All merged. Waiting on your approval of the look.',
+                     '⚠️ Waiting on you.', '⚠️ Čekám na tvoje OK.'):
             self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
                 {**ev, 'last_assistant_message': said})))['reason'], said)
         # the reply hides it, the note says it
