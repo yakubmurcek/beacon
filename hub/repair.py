@@ -14,18 +14,24 @@ Which jobs, and how far, the workflow registry says, per workflow:
   repair = { mode = "on" | "shadow" | "never", retry = true, repo = "<repo its code is in>", step = "<his one step>",
              live = true, risk = "people" | "money" | "data" }
   no `repair` line: never touched. shadow: the agent looks and says what it would do, nothing is changed.
-  retry: running it twice does no harm. step: what he must do when its cause is one only his hands fix.
+  retry: running it twice does no harm (true, or its own pauses: hub/attempts.py).
+  step: what he must do when its cause is one only his hands fix.
   live: a merge in `repo` reaches the job's machine by itself. Without it a merged repair still has to be installed.
   risk: it reaches people, costs money or deletes data; such a job is never above shadow, whatever `mode` says.
 
 GET  /api/repairs         {"on", "why_off", "jobs": {<workflow>: {"phase", "words", "since", "failing_since", "shadow", "cause",
-                          "did", "step", "task", "pr", "again", "history": [{"at", "what"}]}}, "today", "limits"}
+                          "did", "step", "task", "pr", "again", "failure", "history": [{"at", "what"}], "attempts": [LOG],
+                          "queued": bool, "attempt"?: {"n", "of"}, "limit"?: {"min", "usd"}}},
+                          "today", "limits", "log": [LOG]}
+                          LOG: {"failure", "job", "what", "n", "at", "seconds", "result", "usd"}
 POST /api/repairs/again   {"job"}: his tap on a job that needs him: one more try. In shadow it is his yes to act this once
 POST /api/repairs/switch  {"on": bool}: the kill switch. Off stops a running agent too; the ordinary alarms take over
 POST /api/repairs/next    the worker: what to do now, or {"do": null}
 POST /api/repairs/done    the worker: what came of it
 
-State is one file in the hub's data folder (repairs.json), no database. Unreadable: self-repair is off and says so."""
+Every failure has one ID (`<workflow>@<when it broke>`) and every order to the worker its own; an answer counts once, for
+the order it belongs to. State is one file in the hub's data folder (repairs.json), no database.
+Unreadable: self-repair is off and says so."""
 import json
 import logging
 import os
@@ -37,6 +43,7 @@ from datetime import datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+import attempts
 import jobruns
 from settings import TIMEZONE
 
@@ -44,12 +51,15 @@ log = logging.getLogger('beacon.repair')
 
 Obj = dict[str, Any]
 
-# The limits. hub/limits.py shows them on the Jobs tab; client/job-repair gets the run's own two with each order.
-RETRY_WAITS = (5 * 60, 20 * 60)  # a plain retry this long after the failure, then once more; no third
+# The limits; the plain retries' own are in hub/attempts.py. hub/limits.py shows them on the Jobs tab;
+# client/job-repair gets the run's own two with each order.
 RUN_MIN = 20                     # one agent run's time
 RUN_USD = 3.0                    # ...and its cost at API prices
 LOST_SEC = (RUN_MIN + 40) * 60      # no answer this long after an agent started: its run and the repo's own checks fit in
 DAY_RUNS = 6                     # agent runs in 24 h, all jobs together, one at a time
+DAY_USD = 10.0                   # ...and their cost together; one starts only if its whole RUN_USD still fits
+ITEM_SEC = 3 * 86400             # one failure, from the day it is taken on: not over by then, it is set aside for him
+LOG_KEEP = 500                   # ended attempts kept, of all jobs
 AGAIN_SEC = 7 * 86400            # broken again this soon after an agent's repair: to him, never a second repair
 FLAPS = 3                        # this many plain retries that helped in AGAIN_SEC: the retry hides something, an agent looks
 MISSES = 3                       # repairs in a row that did not hold: no agent for PAUSE_SEC
@@ -90,17 +100,6 @@ HANDS: dict[str, tuple[str, str]] = {
     'It ran out of credit or quota at an outside service.': ('money', 'Top it up, or leave it off until the quota renews.'),
 }
 SHARED = ('disk', 'disk-full')   # one such cause on one machine is one trouble, however many jobs it breaks
-# Causes that pass by themselves: worth a plain retry. So is one nobody knows yet; any other known one is not.
-PASSING = {
-    'It had no network connection.',
-    'The service it talks to did not answer.',
-    'It took too long and was stopped.',
-    'The outside service it uses had an error of its own.',
-    'The outside service had an error of its own.',
-    'The outside service said it was asked too often.',
-    'The machine ran out of memory.',
-    'What it asks for is not published yet.',
-}
 
 
 def obj(v: object) -> Obj:
@@ -118,7 +117,8 @@ def policy(wf: Obj) -> Obj | None:
         return None
     return {
         'shadow': p['mode'] == 'shadow' or p.get('risk') in ACTING,
-        'retry': p.get('retry') is True,
+        'retry': bool(attempts.waits(p.get('retry'))),
+        'waits': list(attempts.waits(p.get('retry'))),
         'repo': str(p.get('repo') or ''),
         'step': str(p.get('step') or ''),
         'risk': str(p.get('risk') or ''),
@@ -165,8 +165,8 @@ class Repairs:
             doc = {}
         except (OSError, ValueError) as e:
             log.warning('repairs.json does not read (%s): self-repair is off', e)
-            return {'on': False, 'broken': True, 'jobs': {}, 'runs': [], 'fixes': []}
-        return {'on': False, 'jobs': {}, 'runs': [], 'fixes': [], 'misses': 0, **doc}
+            return {'on': False, 'broken': True, 'jobs': {}, 'runs': [], 'fixes': [], 'log': []}
+        return {'on': False, 'jobs': {}, 'runs': [], 'fixes': [], 'log': [], 'misses': 0, **doc}
 
     def save(self, doc: Obj) -> None:
         if doc.get('broken'):
@@ -204,9 +204,9 @@ class Repairs:
             if unit and unit.get('status') in BROKEN:
                 jobs[name] = self._open(doc, name, unit, obj(fact['policy']), now)
             return
-        if (
-            e.get('claimed') and now - e['claimed'] > LOST_SEC
-        ):  # whatever its machine says: a lost claim would hold every other job
+        if e.get('claimed') and now - e['claimed'] > LOST_SEC:
+            # whatever its machine says: a lost claim would hold every other job
+            self._ended(doc, e, now, 'never came back')
             self._missed(doc, now)
             self._needs(e, now, ASK.format(title=e['policy']['title'], why='the agent on it never came back'), 'lost')
             return
@@ -215,6 +215,8 @@ class Repairs:
         e.update(policy=fact['policy'], next_run=unit.get('next_run'))
         if self._well(e, unit, now):
             self._green(doc, e, unit, now)
+        elif not e.get('claimed') and e['phase'] in OPEN and now - e['opened'] > ITEM_SEC:
+            self._over(doc, e, now)
         elif e['phase'] == 'retrying':
             self._retrying(doc, e, unit, now)
         elif e['phase'] == 'looking':
@@ -249,6 +251,8 @@ class Repairs:
         since = float(unit.get('bad_since') or now)
         e: Obj = {
             'job': name,
+            'failure': f'{name}@{round(since)}',
+            'opened': now,
             'machine': unit.get('machine'),
             'unit': unit.get('name'),
             'id': unit.get('id'),
@@ -280,18 +284,25 @@ class Repairs:
                 e, last['at'], f'An agent repaired it at {clock(last["at"])}: {last.get("did") or "it ran again and worked."}'
             )
             self._needs(e, now, ASK.format(title=pol['title'], why='its last repair did not hold'), 'again')
-        elif self._worth_retry(e, unit, pol) and sum(f['by'] == 'retry' for f in fixes) < FLAPS:
-            e['due'] = now + RETRY_WAITS[0]
+        elif sum(f['by'] == 'retry' for f in fixes) < FLAPS:
+            self._again_or_agent(e, unit, now)
         else:
             self._queue(e, now)
         return e
 
     @staticmethod
-    def _worth_retry(e: Obj, unit: Obj, pol: Obj) -> bool:
-        """A plain retry: only a job marked safe to repeat, on a scheduler we can start, for a cause that may pass."""
-        if not pol['retry'] or pol['shadow'] or unit.get('status') != 'failed' or not str(unit.get('id')).startswith('systemd:'):
+    def _worth_retry(e: Obj, unit: Obj) -> bool:
+        """A plain retry: only a job marked safe to repeat, on a scheduler we can start, for a cause that may pass. A run
+        that was missed altogether is caught up the same way."""
+        if not e['policy']['retry'] or e['policy']['shadow'] or not str(unit.get('id')).startswith('systemd:'):
             return False
-        return e['cause'] in PASSING or jobruns.cause(unit.get('why')) is None
+        return unit.get('status') == 'overdue' or (unit.get('status') == 'failed' and e['cause'] in attempts.PASSING)
+
+    def _over(self, doc: Obj, e: Obj, now: float) -> None:
+        """The whole time one failure may take is used."""
+        self._ended(doc, e, now, 'no end seen')
+        step = ASK.format(title=e['policy']['title'], why=f'{ITEM_SEC // 86400} days of trying did not end it')
+        self._needs(e, now, 'Merge its repair, or close it.' if e['pr'] and e['acted_at'] is None else step, 'over')
 
     def _retrying(self, doc: Obj, e: Obj, unit: Obj, now: float) -> None:
         if e['acted_at'] is None:  # waiting for the worker to start it
@@ -305,19 +316,36 @@ class Repairs:
             return
         e['cause'] = jobruns.plain(unit.get('why'))
         self._note(e, now, f"It failed again: {e['cause']}")
+        self._ended(doc, e, now, f"failed: {e['cause']}")
         hands = HANDS.get(e['cause'])
         if hands:
             self._needs(
                 e, now, e['policy']['step'] or hands[1].format(machine=e['machine'], title=e['policy']['title']), hands[0]
             )
         else:
-            self._again_or_agent(e, now)
+            self._again_or_agent(e, unit, now)
 
-    def _again_or_agent(self, e: Obj, now: float) -> None:
-        if e['tries'] < len(RETRY_WAITS):
-            e.update(acted_at=None, due=now + RETRY_WAITS[e['tries']])
+    def _again_or_agent(self, e: Obj, unit: Obj | None, now: float) -> None:
+        """One more plain retry after a longer pause (never sooner than the service asked), else an agent. unit None: it
+        could not even be started, which says nothing new about its cause."""
+        if unit and not self._worth_retry(e, unit):
+            self._queue(e, now)
+            return
+        said = self._said(e, unit)
+        wait = attempts.pause(e['policy']['waits'], e['tries'], said, now)
+        if wait is not None:
+            e.update(acted_at=None, due=now + wait)
+        elif attempts.asked(said, now) > attempts.ASKED_MAX:
+            e['once'] = True  # his Try again then runs it, it needs no agent
+            hours = round(attempts.asked(said, now) / 3600)
+            self._needs(e, now, f'Wait {hours} hours, as the service it uses asks. Then tap Try again.', 'asked')
         else:
             self._queue(e, now)
+
+    def _said(self, e: Obj, unit: Obj | None) -> str:
+        """What the failed run printed: where a service that was asked too often says how long to wait."""
+        why = str((unit or {}).get('why') or '')
+        return '\n'.join([*self._evidence(e)[1], why]) if 'too often' in e['cause'] else why
 
     def _queue(self, e: Obj, now: float) -> None:
         """Next: an agent. It waits here for its turn (one at a time, DAY_RUNS a day)."""
@@ -341,8 +369,10 @@ class Repairs:
         if unit.get('status') == 'failed' and self._ran(unit) >= e['acted_at'] + grace:
             self._missed(doc, now)
             self._note(e, now, 'It failed again after the repair.')
+            self._ended(doc, e, now, f"failed: {jobruns.plain(unit.get('why'))}")
             self._needs(e, now, ASK.format(title=e['policy']['title'], why="the agent's repair did not help"), 'failed')
         elif now - e['acted_at'] > PROVE_SEC and unit.get('status') != 'running':
+            self._ended(doc, e, now, 'no end seen')
             self._needs(
                 e, now, f'Start {e["policy"]["title"]} once: it has not run since the repair, so nothing proves it.', 'unproven'
             )
@@ -360,6 +390,7 @@ class Repairs:
             {'job': e['job'], 'at': now, 'by': by, 'did': did}
         ]
         self._note(e, now, f'Works again: {did}')
+        self._ended(doc, e, now, 'worked')
         told = e.pop('told', None)
         e.pop('heard', None)
         e.update(phase='fixed', since=now, did=did, step=None, cleared=told)
@@ -398,6 +429,21 @@ class Repairs:
     @staticmethod
     def _note(e: Obj, at: float, what: str) -> None:
         e['history'] = [*objs(e['history']), {'at': round(at), 'what': what}][-20:]
+
+    def _began(self, doc: Obj, e: Obj, now: float, what: str) -> None:
+        """One attempt starts: a line for the log, closed by _ended."""
+        self._ended(doc, e, now, 'no end seen')
+        e['tried'] = int(e.get('tried') or 0) + 1
+        e['attempt'] = {'failure': e['failure'], 'job': e['job'], 'what': what, 'n': e['tried'], 'at': round(now)}
+
+    @staticmethod
+    def _ended(doc: Obj, e: Obj, now: float, result: str, usd: float | None = None) -> None:
+        """The attempt under way is over (seconds: until the hub knew). A later answer to its order counts for nothing."""
+        e['order'] = None
+        row = obj(e.pop('attempt', None))
+        if row:
+            row.update(seconds=round(now - row['at']), result=result, usd=usd)
+            doc['log'] = [*objs(doc['log']), row][-LOG_KEEP:]
 
     # ------------------------------------------------------------ what he sees
 
@@ -495,18 +541,32 @@ class Repairs:
             return f"Fixed at {clock(e['since'])}: {e['did']}"
         return f"Needs you: {e['step']}"
 
+    @staticmethod
+    def _chips(e: Obj) -> Obj:
+        """The rules this repair meets right now, for the page; a rule that does not apply is left out."""
+        out: Obj = {'queued': e['phase'] == 'looking' and not e.get('claimed')}
+        if e['phase'] == 'retrying':  # its plain retries, then the agent
+            out['attempt'] = {'n': e['tries'] + (e['acted_at'] is None), 'of': len(e['policy']['waits']) + 1}
+        elif e['phase'] == 'looking':
+            n = e['tries'] + e['looked'] + out['queued']
+            out.update(attempt={'n': n, 'of': n}, limit={'min': RUN_MIN, 'usd': RUN_USD})
+        return out
+
     def view(self, now: float | None = None) -> Obj:
         now = now or time.time()
         doc = self.load()
         jobs: Obj = {}
         for name, e in obj(doc['jobs']).items():
             jobs[name] = {
-                k: e[k] for k in ('phase', 'since', 'failing_since', 'cause', 'did', 'step', 'task', 'pr', 'history')
-            } | {'words': self.words(doc, e, now), 'shadow': bool(e['policy']['shadow']), 'again': not self._no_again(e)}
+                k: e[k] for k in ('phase', 'since', 'failing_since', 'cause', 'did', 'step', 'task', 'pr', 'history', 'failure')
+            } | {**self._chips(e), 'attempts': [a for a in objs(doc['log']) if a['failure'] == e['failure']],
+                 'words': self.words(doc, e, now), 'shadow': bool(e['policy']['shadow']), 'again': not self._no_again(e)}
         return {'on': doc['on'], 'why_off': None if doc['on'] else 'Its own record does not read.' if doc.get('broken')
                 else 'Self-repair is switched off.', 'jobs': jobs if doc['on'] else {},
-                'today': {'runs': len(self.day(doc, now)), 'of': DAY_RUNS, 'paused_until': doc.get('paused_until')},
-                'limits': {'run_min': RUN_MIN, 'run_usd': RUN_USD, 'day_runs': DAY_RUNS}}
+                'today': {'runs': len(self.day(doc, now)), 'of': DAY_RUNS, 'of_usd': DAY_USD,
+                          'usd': round(attempts.spent(self.day(doc, now), RUN_USD), 2), 'paused_until': doc.get('paused_until')},
+                'limits': {'run_min': RUN_MIN, 'run_usd': RUN_USD, 'day_runs': DAY_RUNS, 'day_usd': DAY_USD,
+                           'item_sec': ITEM_SEC}, 'log': objs(doc['log'])[-50:]}
 
     def owns(self, machine: str, unit: str, now: float | None = None) -> bool:
         """Whether this job's trouble is handled here, so its ordinary failure alarm stays quiet: it is switched on in the
@@ -541,6 +601,7 @@ class Repairs:
             doc['on'] = bool(on)
             if not on:
                 for e in obj(doc['jobs']).values():
+                    self._ended(doc, e, time.time(), 'switched off')
                     if e['phase'] in OPEN:
                         self._task(e, 'todo', '⏸️ Self-repair was switched off.')
                 doc.update(jobs={}, misses=0, paused_until=None)
@@ -559,15 +620,15 @@ class Repairs:
             why_not = 'Nothing to try again: this job does not wait for you.' if e is None else self._no_again(e)
             if e is None or why_not:
                 raise ValueError(why_not)
-            hands = e['cause'] in HANDS
+            hands = bool(e.pop('once', False)) or e['cause'] in HANDS
             held = '' if hands else self.held(doc, now)
             if held:
                 raise ValueError(held)
             self._note(e, now, 'You asked to try again.')
-            e.update(allowed=True, pr=None, did=None, step=None)
+            e.update(allowed=True, opened=now, pr=None, did=None, step=None)
             e.pop('heard', None)
             if hands:
-                e.update(phase='retrying', since=now, tries=len(RETRY_WAITS) - 1, due=now, acted_at=None)
+                e.update(phase='retrying', since=now, tries=len(e['policy']['waits']) - 1, due=now, acted_at=None)
             else:
                 self._queue(e, now)
             self.save(doc)
@@ -587,8 +648,8 @@ class Repairs:
     # ------------------------------------------------------------ the worker
 
     @staticmethod
-    def day(doc: Obj, now: float) -> list[float]:
-        return [t for t in cast(list[float], doc['runs']) if now - t < 86400]
+    def day(doc: Obj, now: float) -> list[Obj]:
+        return [r for r in objs(doc['runs']) if now - r['at'] < 86400]
 
     def held(self, doc: Obj, now: float) -> str:
         """Why no agent may start now, or ''."""
@@ -596,6 +657,8 @@ class Repairs:
             return f"Self-repair paused itself until {clock(doc['paused_until'])}: {MISSES} repairs in a row did not hold."
         if len(self.day(doc, now)) >= DAY_RUNS:
             return f'All {DAY_RUNS} agent runs of the last 24 hours are used.'
+        if attempts.spent(self.day(doc, now), RUN_USD) + RUN_USD > DAY_USD:
+            return f'The {DAY_USD:g} USD for agents in 24 hours are used.'
         return str(doc.get('worker_held') or '')
 
     def _busy(self, e: Obj, now: float) -> str:
@@ -619,6 +682,10 @@ class Repairs:
             doc = self.load()
             doc.update(worker_at=now, worker_held=sentence(held))
             order = self._order(doc, now) if doc['on'] else None
+            if order:
+                e = obj(obj(doc['jobs'])[order['job']])
+                e['orders'] = int(e.get('orders') or 0) + 1
+                order['order'] = e['order'] = f"{e['failure']}/{e['orders']}"
             self.save(doc)
             return order or {'do': None, 'on': doc['on']}
 
@@ -627,6 +694,7 @@ class Repairs:
         for e in rows:
             rerun = e['phase'] == 'proving' and not e['pr'] and e['acted_at'] is None
             if rerun or (e['phase'] == 'retrying' and e['acted_at'] is None and now >= e['due']):
+                self._began(doc, e, now, 'proof' if rerun else 'retry')
                 e.update(acted_at=now, tries=e['tries'] + (not rerun))
                 self._note(e, now, 'Ran it again to check the repair.' if rerun else 'Ran it again.')
                 return self._run(e)
@@ -640,6 +708,7 @@ class Repairs:
                 and proofs < len(PROVE_WAITS)
                 and now >= e['acted_at'] + PROVE_WAITS[proofs]
             ):
+                self._began(doc, e, now, 'proof')
                 e['proofs'] = proofs + 1
                 self._note(e, now, 'Ran it again to check the repair.')
                 return self._run(e)
@@ -669,27 +738,26 @@ class Repairs:
         return {'do': 'run', **{k: e[k] for k in ('job', 'machine', 'unit', 'id')}}
 
     def _claim(self, doc: Obj, e: Obj, now: float) -> Obj:
-        doc['runs'] = [*self.day(doc, now), now]
+        self._began(doc, e, now, 'agent')
+        doc['runs'] = [*self.day(doc, now), {'at': now, 'job': e['job'], 'usd': None}]
         e.update(claimed=now, looked=e['looked'] + 1)
-        seen: Obj = {'runs': []}
-        lines: list[str] = []
-        if self.runs:
-            unit = {
-                'machine': e['machine'],
-                'name': e['unit'],
-                'kind': e['kind'],
-                'status': 'failed',
-                'bad_since': e['failing_since'],
-            }
-            seen = obj(self.runs.view(e['job'], [unit]))
-            bad = next((r for r in objs(seen.get('runs')) if r.get('ok') is False and r.get('log')), None)
-            lines = cast(list[str], obj(self.runs.log([unit], str(bad['id']))).get('lines') or []) if bad else []
+        runs, lines = self._evidence(e)
         self._note(e, now, 'An agent began to look.')
-        self._file(e, objs(seen.get('runs')), now)
+        self._file(e, runs, now)
         return {'do': 'look', 'job': e['job'], 'machine': e['machine'], 'unit': e['unit'], 'kind': e['kind'], 'cause': e['cause'],
                 'task': e['task'],
-                'failing_since': e['failing_since'], 'history': e['history'], 'runs': objs(seen.get('runs')), 'log': lines,
+                'failing_since': e['failing_since'], 'history': e['history'], 'runs': runs, 'log': lines,
                 'policy': e['policy'], 'act': self._may_act(e), 'minutes': RUN_MIN, 'usd': RUN_USD}
+
+    def _evidence(self, e: Obj) -> tuple[list[Obj], list[str]]:
+        """(its last runs, the log of the newest failed one), as the hub keeps them (hub/jobruns.py)."""
+        if not self.runs:
+            return [], []
+        unit = {'machine': e['machine'], 'name': e['unit'], 'kind': e['kind'], 'status': 'failed',
+                'bad_since': e['failing_since']}
+        runs = objs(obj(self.runs.view(e['job'], [unit])).get('runs'))
+        bad = next((r for r in runs if r.get('ok') is False and r.get('log')), None)
+        return runs, cast(list[str], obj(self.runs.log([unit], str(bad['id']))).get('lines') or []) if bad else []
 
     @staticmethod
     def _may_act(e: Obj) -> bool:
@@ -734,10 +802,14 @@ class Repairs:
             e = cast('Obj | None', obj(doc['jobs']).get(str(body.get('job') or '')))
             if e is None or not doc['on']:
                 return {'ok': False}  # switched off, or gone from the registry meanwhile
+            if not e.get('order') or body.get('order') != e['order']:
+                return {'ok': False}  # said twice, or too late: that order is over
+            e['order'] = None
             if body.get('did') == 'run' and not body.get('ok'):
                 self._note(e, now, f"It could not be started: {sentence(body.get('error'))}")
+                self._ended(doc, e, now, 'could not be started')
                 if e['phase'] == 'retrying':
-                    self._again_or_agent(e, now)
+                    self._again_or_agent(e, None, now)
                 else:
                     self._missed(doc, now)
                     self._needs(e, now, f"Start {e['policy']['title']} once by hand.", 'start')
@@ -767,6 +839,11 @@ class Repairs:
         e['claimed'] = None
         e['cause'] = sentence(a.get('cause')) or e['cause']
         e['did'] = sentence(a.get('fix')) or None
+        usd = a.get('usd')
+        cost = float(usd) if isinstance(usd, int | float) and usd >= 0 else None
+        for run in self.day(doc, now)[-1:]:  # one agent at a time: the newest is this one
+            run['usd'] = cost
+        self._ended(doc, e, now, f'said {verdict}', cost)
         self._note(e, now, f"The agent found: {e['cause']}")
         if verdict in ('rerun', 'fix') and not act:
             self._note(e, now, f"It would: {e['did'] or 'run it again.'} Nothing was changed.")

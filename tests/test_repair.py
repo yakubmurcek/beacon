@@ -13,6 +13,7 @@ from test_tasks import ROOT, LiveHub
 
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 sys.path.insert(0, os.path.join(ROOT, 'client'))
+import attempts
 import repair
 
 T0 = 1_797_000_000.0  # any moment: every rule is about time passed
@@ -49,7 +50,7 @@ class Rules(unittest.TestCase):
         self.tasks = FakeTasks()
         self.r = repair.Repairs(self.path, lambda: self.jobs, self.tasks, self.told.append, None, lambda: self.talk)
         self.r.switch(True)
-        self.now = T0
+        self.now, self.order = T0, None
 
     def job(self, name='nightly', why='exit code 1', machine='devbox', **rule):
         wf = {'name': name, 'title': f'{name} copy', 'why': 'keeps the numbers fresh', 'area': 'work',
@@ -70,10 +71,12 @@ class Rules(unittest.TestCase):
 
     def next(self, after=0, held=''):
         self.pass_(after)
-        return self.r.next(held, self.now)
+        o = self.r.next(held, self.now)
+        self.order = o.get('order', self.order)
+        return o
 
     def done(self, **said):
-        self.r.done({'job': 'nightly', **said}, self.now)
+        self.r.done({'job': 'nightly', 'order': self.order, **said}, self.now)
         self.pass_()
 
     def look(self, **answer):
@@ -147,7 +150,7 @@ class Rules(unittest.TestCase):
     def test_two_retries_then_an_agent(self):
         self.job(why='connection refused', retry=True)
         self.pass_()
-        for wait in repair.RETRY_WAITS:
+        for wait in attempts.WAITS:
             self.assertEqual(self.next(wait)['do'], 'run')
             self.now += MIN
             self.unit(status='failed', last_start=self.now)
@@ -159,8 +162,51 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.next()['do'], 'look')
         self.r.switch(False)
         self.r.switch(True)
-        self.job(why='command not found', retry=True)
-        self.assertEqual(self.next()['do'], 'look')
+        for why in ('command not found', 'HTTP 400', 'HTTP 403', 'KeyError: total', None):
+            with self.subTest(why):
+                self.r.switch(False)
+                self.r.switch(True)
+                self.job(why=why, retry=True)
+                with mock.patch.object(repair, 'DAY_USD', 99):
+                    self.assertEqual(self.next()['do'], 'look')
+
+    def test_the_pauses_grow_and_a_job_may_have_its_own(self):
+        self.assertEqual(attempts.waits(True), attempts.WAITS)
+        self.assertLess(attempts.WAITS[0], attempts.WAITS[1])
+        self.assertEqual(attempts.waits([10, 60, 120]), (600, 3600, 7200))
+        for wrong in (False, None, [], [60, 10], [5, 5], [1, 2, 3, 4], [0], [9999], ['5'], [True], 5):
+            self.assertEqual(attempts.waits(wrong), (), f'{wrong}: a line nobody understands allows nothing')
+        self.job(why='connection refused', retry=[10])
+        self.assertIsNone(self.next(9 * MIN)['do'])
+        self.assertEqual(self.next(10 * MIN)['do'], 'run')
+        self.now += MIN
+        self.unit(status='failed', last_start=self.now)
+        self.assertEqual(self.next()['do'], 'look', 'its one retry is used')
+
+    def test_a_service_that_says_how_long_is_not_asked_sooner(self):
+        self.assertEqual(attempts.asked('HTTP 429 Retry-After: 120', T0), 120)
+        self.assertEqual(attempts.asked('"retry-after": "Thu, 01 Jan 1970 00:10:00 GMT"', 0), 600)
+        self.assertEqual(attempts.asked('no such words', T0), 0)
+        self.job(why='HTTP 429, retry-after: 3600', retry=True)
+        self.pass_()
+        self.assertIsNone(self.next(59 * MIN)['do'])
+        self.assertEqual(self.next(2 * MIN)['do'], 'run')
+
+    def test_a_service_that_asks_for_days_is_his_and_his_tap_runs_it_once(self):
+        self.job(why='HTTP 429, retry-after: 200000', retry=True)
+        self.assertIsNone(self.next()['do'])
+        self.assertEqual((self.phase(), len(self.told)), ('needs_you', 1))
+        self.r.again('nightly', self.now)
+        self.assertEqual(self.next()['do'], 'run')
+
+    def test_a_missed_run_is_caught_up(self):
+        self.job(why='its scheduled run did not happen', retry=True)
+        self.unit(status='overdue')
+        self.assertIsNone(self.next()['do'])
+        self.assertEqual(self.next(5 * MIN)['do'], 'run')
+        self.now += MIN
+        self.runs()
+        self.assertEqual((self.phase(), self.told), ('fixed', []))
 
     def test_a_retry_that_keeps_helping_hides_something(self):
         for _ in range(repair.FLAPS):
@@ -193,6 +239,51 @@ class Rules(unittest.TestCase):
         self.done(did='look', verdict='unknown', cause='A mystery')
         self.assertEqual(self.next()['job'], 'other')
         self.assertEqual(self.phase(), 'needs_you')
+
+    def test_an_answer_counts_once_and_only_for_its_own_order(self):
+        self.job()
+        o = self.next()
+        self.assertTrue(o['order'].startswith(f'nightly@{T0:.0f}/'))
+        self.pass_(repair.LOST_SEC + MIN)
+        self.assertEqual(self.phase(), 'needs_you')
+        self.r.again('nightly', self.now)
+        second = self.next()
+        self.assertEqual(second['do'], 'look')
+        late = {'did': 'look', 'job': 'nightly', 'verdict': 'rerun', 'order': o['order']}
+        self.assertEqual(self.r.done(late, self.now), {'ok': False}, 'the first agent comes back after it was given up')
+        self.assertEqual(self.phase(), 'looking')
+        answer = {'did': 'look', 'job': 'nightly', 'verdict': 'owner', 'step': 'x', 'order': second['order']}
+        self.assertEqual(self.r.done(answer, self.now), {'ok': True})
+        before = self.r.view(self.now)
+        self.assertEqual(self.r.done(answer, self.now), {'ok': False}, 'said twice')
+        self.assertEqual(self.r.view(self.now), before)
+
+    def test_the_page_can_say_which_rules_it_meets_now(self):
+        def chips():
+            j = self.r.view(self.now)['jobs']['nightly']
+            return j['queued'], j.get('attempt'), j.get('limit')
+        limit = {'min': repair.RUN_MIN, 'usd': repair.RUN_USD}
+        self.job(why='connection refused', retry=True)
+        self.pass_()
+        self.assertEqual(chips(), (False, {'n': 1, 'of': 3}, None))
+        for i, wait in enumerate(attempts.WAITS, 1):
+            self.next(wait)
+            self.assertEqual(chips()[1], {'n': i, 'of': 3})
+            self.now += MIN
+            self.unit(status='failed', last_start=self.now)
+            self.pass_()
+        self.assertEqual(chips(), (True, {'n': 3, 'of': 3}, limit))
+        self.next()
+        self.assertEqual(chips(), (False, {'n': 3, 'of': 3}, limit))
+        self.done(did='look', verdict='owner', step='x')
+        self.assertEqual(chips(), (False, None, None))
+
+    def test_a_restart_of_the_hub_forgets_nothing(self):
+        self.job()
+        o = self.next()
+        self.r = repair.Repairs(self.path, lambda: self.jobs, self.tasks, self.told.append)
+        self.assertIsNone(self.next()['do'], 'the queue is a file: the claim is still there')
+        self.assertTrue(self.r.done({'did': 'look', 'job': 'nightly', 'verdict': 'unknown', 'order': o['order']}, self.now)['ok'])
 
     def test_none_starts_while_somebody_is_on_it(self):
         self.job()
@@ -341,7 +432,7 @@ class Rules(unittest.TestCase):
     def test_every_hands_only_cause_is_one_the_history_can_say(self):
         said = {words for _rx, words in repair.jobruns.CAUSES}
         self.assertEqual(set(repair.HANDS) - said, set())
-        self.assertEqual({c for c in repair.PASSING if 'had an error of its own' not in c} - said, set())
+        self.assertEqual(attempts.PASSING - said, set())
 
     def test_one_missing_disk_is_one_notice_for_all_its_jobs(self):
         for name in ('backup', 'snapshots', 'health'):
@@ -376,18 +467,65 @@ class Rules(unittest.TestCase):
             self.job(f'job{i}', machine=f'box{i}')
         for _ in range(repair.DAY_RUNS):
             o = self.next()
-            self.r.done({'did': 'look', 'job': o['job'], 'verdict': 'owner', 'step': 'x'}, self.now)
+            said = {'verdict': 'owner', 'step': 'x', 'usd': 0.1}
+            self.r.done({'did': 'look', 'job': o['job'], 'order': o['order'], **said}, self.now)
         self.assertIsNone(self.next(HOUR)['do'])
         waiting = next(j for j in self.r.view(self.now)['jobs'].values() if j['phase'] == 'looking')
         self.assertIn('are used', waiting['words'])
         self.assertEqual(self.next(23 * HOUR)['do'], 'look')
+
+    def test_the_day_has_a_spending_limit(self):
+        for i in range(4):
+            self.job(f'job{i}', machine=f'box{i}')
+        for i in range(3):
+            o = self.next()
+            self.assertEqual(o['do'], 'look', i)
+            self.r.done({'did': 'look', 'job': o['job'], 'order': o['order'], 'verdict': 'owner', 'step': 'x',
+                         'usd': None if i else 2.5}, self.now)
+        self.assertEqual(self.r.view(self.now)['today']['usd'], 2.5 + 2 * repair.RUN_USD, 'no price said: the most it could be')
+        self.assertIsNone(self.next()['do'])
+        waiting = next(j for j in self.r.view(self.now)['jobs'].values() if j['phase'] == 'looking')
+        self.assertIn('USD', waiting['words'])
+
+    def test_one_failure_has_a_whole_time_then_it_is_his(self):
+        self.job()
+        self.look(verdict='fix', fix='x', pr='https://github.com/o/app/pull/1', gate=True)
+        self.next()
+        self.pass_(repair.PROVE_SEC - HOUR)
+        self.done(did='pr', state='MERGED', at=self.now)
+        self.now = T0 + repair.ITEM_SEC + MIN
+        self.unit(status='unknown')
+        self.pass_()
+        self.assertEqual((self.phase(), len(self.told)), ('needs_you', 1))
+        for _ in range(10):
+            self.assertIn(self.next(DAY)['do'], (None, 'pr'), 'set aside: nothing more is tried')
+        self.assertIn('nightly', self.r.view(self.now)['jobs'], 'and it does not vanish')
+
+    def test_every_attempt_is_logged_with_its_length_result_and_cost(self):
+        self.job(why='connection refused', retry=True)
+        self.pass_()
+        for wait in attempts.WAITS:
+            self.next(wait)
+            self.now += MIN
+            self.unit(status='failed', last_start=self.now)
+            self.pass_()
+        self.look(verdict='rerun', cause='A service was down', usd=0.05)
+        self.next()
+        self.now += 2 * MIN
+        self.runs()
+        rows = self.r.view(self.now)['jobs']['nightly']['attempts']
+        self.assertEqual([(a['n'], a['what'], a['seconds'], a['usd']) for a in rows],
+                         [(1, 'retry', 60, None), (2, 'retry', 60, None), (3, 'agent', 300, 0.05), (4, 'proof', 120, None)])
+        self.assertEqual([a['result'].split(':')[0] for a in rows], ['failed', 'failed', 'said rerun', 'worked'])
+        self.assertEqual({a['failure'] for a in rows}, {f'nightly@{T0:.0f}'})
+        self.assertEqual(self.r.view(self.now)['log'], rows, 'kept after the repair is off the page')
 
     def test_repairs_that_do_not_hold_pause_it_and_he_hears_once(self):
         for i in range(repair.MISSES + 1):
             self.job(f'job{i}', machine=f'box{i}')
         for _ in range(repair.MISSES):
             o = self.next()
-            self.r.done({'did': 'look', 'job': o['job'], 'verdict': 'unknown'}, self.now)
+            self.r.done({'did': 'look', 'job': o['job'], 'order': o['order'], 'verdict': 'unknown', 'usd': 0.1}, self.now)
         self.assertIsNone(self.next()['do'])
         self.pass_(HOUR)
         self.assertEqual(sum(n['key'] == 'repair:paused' for n in self.told), 1)
@@ -595,6 +733,41 @@ class Worker(unittest.TestCase):
                 self.assertFalse(self.w.start({'job': 'j', **o})['ok'])
             run.assert_not_called()
 
+    def test_an_answer_without_shape_or_proof_is_not_used(self):
+        ok = {'cause': 'It prints', 'verdict': 'fix', 'fix': 'It does not', 'step': '', 'proof': 'print(1)'}
+        self.assertEqual(self.w.wrong(ok, self.tree), '')
+        self.assertEqual(self.w.wrong({**ok, 'verdict': 'unknown', 'proof': ''}, self.tree), '')
+        for said, why in (({**ok, 'proof': 'print(7)'}, 'none of the files'), ({**ok, 'proof': 'pr'}, 'none of the files'),
+                          ({**ok, 'verdict': 'merge it'}, 'allowed'), ({**ok, 'fix': 3}, 'shape'), ({'verdict': 'fix'}, 'shape'),
+                          ({**ok, 'fix': ' '}, 'complete'), ({**ok, 'verdict': 'owner'}, 'complete')):
+            with self.subTest(said):
+                self.assertIn(why, self.w.wrong(said, self.tree))
+
+    def test_a_call_that_hangs_is_stopped(self):
+        slow = subprocess.TimeoutExpired('ssh', 60)
+        with mock.patch.object(self.w.subprocess, 'run', side_effect=slow) as run:
+            got = self.w.start({'job': 'j', 'id': 'systemd:j', 'unit': 'j', 'machine': 'm'})
+            self.assertEqual((got['ok'], got['error']), (False, 'TimeoutExpired'))
+            self.assertIn('not read', self.w.read('m', 'journalctl'))
+            self.assertTrue(all(c.kwargs['timeout'] <= 60 for c in run.call_args_list))
+
+    def test_the_worker_answers_with_its_order_and_what_it_cost(self):
+        said, orders = [], [{'do': 'look', 'job': 'j', 'order': 'j@1/1'}]
+
+        def hub(path, body=None):
+            if path.endswith('/next'):
+                return orders.pop() if orders else {'do': None}
+            said.append(body)
+            return {'ok': True}
+
+        def look(o):
+            o['cost'] = 0.05
+            raise RuntimeError('broke halfway')
+        with mock.patch.multiple(self.w, hub=hub, look=look, held=lambda: ''), \
+                mock.patch.object(self.w.ta, 'hold_lock', lambda: True):
+            self.w.main()
+        self.assertEqual((said[0]['order'], said[0]['usd'], said[0]['verdict']), ('j@1/1', 0.05, 'unknown'))
+
     def test_the_agent_has_no_shell_no_web_and_no_keys(self):
         flags = self.w.agentrun.flags('repair', budget=1.5)
         self.assertEqual(flags[flags.index('--tools') + 1], 'Read,Glob,Grep,Edit,Write')
@@ -620,7 +793,7 @@ class Worker(unittest.TestCase):
         }
         with mock.patch.dict(os.environ, {'GH_TOKEN': 'x', 'TASKS_TOKEN': 'y'}), mock.patch.multiple(
                 self.w.ta, jailed=jailed, login_lasts=lambda s: True, stop_unit=lambda u: None, log_run=lambda: None,
-                spend=lambda *a: None, run_timed=lambda run, *a, **k: seen.update(run=run) or done):
+                spend=lambda *a: None, run_timed=lambda run, *a, **k: seen.update(run=run) or done, run_cost=lambda *a: 0.1):
             self.assertEqual(self.w.ask(o, '/w', True), ({'verdict': 'unknown'}, ''))
         self.assertFalse({'GH_TOKEN', 'TASKS_TOKEN'} & set(seen['env']))
         self.assertIn('TemporaryFileSystem=/etc:ro', ' '.join(seen['run']))

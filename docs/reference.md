@@ -1280,17 +1280,25 @@ alarm. The state is one file in the hub's data folder, `repairs.json`. Off until
 
 | Rule | How here | Why, from |
 |---|---|---|
-| A cheap retry first, only where repeating does no harm and the cause may pass | `retry = true`; after 5 and 20 min, never a third | [Azure: Retry](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry), [AWS REL11-BP03](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_withstand_component_failures_auto_healing_system.html) |
+| A failure is saved first, then worked, once | one queue in the state file; one ID per failure (`<job>@<when it broke>`) and one per order, so an answer said twice or too late changes nothing | [AWS REL04-BP04](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_prevent_interaction_failure_idempotent.html) |
+| A plain retry only for an error that can pass (network, timeout, 429, 5xx), where repeating does no harm | `retry = true`: after 5 and 20 min, or its own pauses, `retry = [10, 60]`; never sooner than a Retry-After says; any other error, also an unknown one, goes straight to the agent (`hub/attempts.py`) | [Azure: Retry](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry), [AWS REL05-BP03](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_mitigate_interaction_failure_limit_retries.html), [SRE book: retries](https://sre.google/sre-book/addressing-cascading-failures/) |
 | Then one agent per failure, never beside another | one at a time; it waits while a task or session names the job | [Google SRE: Automation](https://sre.google/sre-book/automation-at-google/) |
-| It looks first, and never holds the keys | jail, no shell, no web; it reads evidence and edits a copy of the repo | [Anthropic: sandboxing](https://www.anthropic.com/engineering/claude-code-sandboxing), [Google: AI in operations](https://sre.google/resources/practices-and-processes/ai-engineering-reliable-operations/) |
+| It looks first, and never holds the keys | jail, no shell, no web; it reads evidence and edits a copy of the repo; the line it gives as proof must really be in the files | [Anthropic: sandboxing](https://www.anthropic.com/engineering/claude-code-sandboxing), [Google: AI in operations](https://sre.google/resources/practices-and-processes/ai-engineering-reliable-operations/) |
 | Code, not the model, decides what goes out | a small edit becomes a PR to the merge gate; the only live step is starting a job marked safe to repeat | [PagerDuty: autonomy levels](https://www.pagerduty.com/resources/ai/learn/sre-agent-autonomy-levels/) |
 | Fix the cause so it does not come back | a PR, not a hand edit on the machine | [SRE workbook: Eliminating toil](https://sre.google/workbook/eliminating-toil/) |
 | Never an agent's: logins, keys, money, disks, deleting, the gate and the checks, messages to people | known causes (`HANDS`) go to him at once; `NEVER_PATHS` / `NEVER_WORDS` stop an edit | same two, and [Anthropic: auto mode](https://www.anthropic.com/engineering/claude-code-auto-mode) |
 | Jobs that reach people, cost money or delete start in shadow | it says what it would do; his Try again lets it act once | [Azure SRE Agent: run modes](https://learn.microsoft.com/en-us/azure/sre-agent/run-modes) |
 | Proof is the job's own next good run, not the agent's word | no good run in 26 h, or a red one 2 h after the merge: not repaired | PagerDuty, as above |
-| Hard limits, then stop and tell | 20 min and 3 USD (API prices) a run, 6 a day; 3 that do not hold in a row pause it 12 h; broken again within 7 days: to him, no loop | [Azure: Circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker), SRE book |
+| Hard limits, then stop and tell | 20 min and 3 USD (API prices) a run, 6 runs and 10 USD a day, 3 days a failure; 3 that do not hold in a row pause it 12 h; broken again within 7 days: to him, no loop | [Azure: Circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker), SRE book |
 | He hears only what needs him, once, with the step | one normal notice (quiet at night); one for a shared cause; none when it fixed itself | [PagerDuty: alerting](https://response.pagerduty.com/oncall/alerting_principles/), [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) |
 
+- Set aside = `needs_you` (a [dead-letter queue](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html)):
+  it stays with its reason and every attempt (`attempts`: when, how long, result, cost) until the job works or he taps
+  Try again. A missed run is caught up like a failed one; a silent worker gives the alarms back.
+- Where the sources differ from what is here: AWS and the SRE book want a random part in each pause, against many clients
+  coming back at once; here one worker does one thing at a time, so the pauses are fixed. AWS warns of timestamps in an ID;
+  here one hub, one clock writes them, with the job's name, and each order adds a counter. Both say to retry in one layer only:
+  a job that already retries inside itself should have no `retry` line.
 - Phases: `retrying` → `looking` → `proving` → `fixed`, or `needs_you` from any of them. `GET /api/repairs` (his login or
   the token) has one line per job (`words`) and its `history`; `POST /api/repairs/again {"job"}` is his alone, since on a
   shadow job it is his yes.

@@ -37,6 +37,7 @@ SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
 # The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
 REPAIR = os.path.join(ROOT, 'hub', 'repair.py')
+ATTEMPTS = os.path.join(ROOT, 'hub', 'attempts.py')
 BRAIN_EMBED = os.path.expanduser(CONFIG['paths'].get('brain_embed') or '~/.gbrain/embed.py')
 
 Limit = dict[str, str]
@@ -262,16 +263,21 @@ def self_repair(_hour: int, ctx: Ctx) -> list[Limit]:
     """Self-repair (hub/repair.py): how much one repair and one day may take, and whether it is on."""
     c = constants(REPAIR)
     runs, minutes, usd = (need(c.get(k), k) for k in ('DAY_RUNS', 'RUN_MIN', 'RUN_USD'))
+    day_usd = need(c.get('DAY_USD'), 'DAY_USD')
+    days = need(re.search(r'^ITEM_SEC = (\d+) \* 86400', source_text(REPAIR), re.M), 'ITEM_SEC').group(1)
+    tries = need(re.search(r'^WAITS = \((.+?)\)', source_text(ATTEMPTS), re.M), 'WAITS').group(1).count(',') + 1
     misses = need(c.get('MISSES'), 'MISSES')
     hours = need(re.search(r'^PAUSE_SEC = (\d+) \* 3600', source_text(REPAIR), re.M), 'PAUSE_SEC').group(1)
     now = cast('dict[str, Any] | None', ctx.get('repairs'))  # hub/repair.py view(), when the hub passes it
-    used = f"{now['today']['runs']} of {runs} runs used in 24 h" if now else ''
+    used = f"{now['today']['runs']} of {runs} runs and {now['today']['usd']:g} of {day_usd:g} USD used in 24 h" if now else ''
     state, words = ('info', '') if now is None else ('open', used) if now['on'] else ('closed', str(now['why_off']))
     if now and now['on'] and ctx['now'] < float(now['today'].get('paused_until') or 0):
         state, words = 'closed', f'Paused itself: {misses} repairs in a row did not hold'
     return [{'id': 'self-repair', 'icon': '🔧', 'title': 'Self-repair',
-             'rule': f'One agent per failure, one at a time · at most {minutes} min and {usd:g} USD at API prices each, '
-                     f'{runs} a day · {misses} repairs in a row that do not hold pause it for {hours} hours',
+             'rule': f'{tries} plain retries for an error that can pass, then one agent per failure, '
+                     f'one at a time · at most {minutes} min and {usd:g} USD at API prices each, '
+                     f'{runs} runs and {day_usd:g} USD a day · yours after {days} days · '
+                     f'{misses} repairs in a row that do not hold pause it for {hours} hours',
              'state': state, 'now': words, 'source': 'hub/repair.py'}]
 
 
