@@ -599,6 +599,37 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(open(self.seen + '.route').read().count('---'), 1)
         self.assertIn(str(t['id']), open(os.path.join(os.environ['TASK_AGENT_STATE'], 'routed')).read().split())
 
+    def test_a_failed_run_waits_longer_each_time_and_the_third_one_is_his(self):
+        os.environ['STUB_ROUTE'] = json.dumps({'route': 'agent', 'why': 'code'})
+        tid, now = self.tasks.create({'title': 'Fix the export'})['id'], time.time()
+        failed = '⚠️ The agent stopped without finishing: stopped after 80 min.'
+        def routed():
+            return [t['id'] for t in self.agent.to_route()]
+        self.tasks.comment(tid, failed, 'task-agent', at=now - 60)
+        self.assertEqual(routed(), [])
+        self.tasks.comment(tid, failed, 'task-agent', at=now - 10 * 60)  # the notes are read in the order written
+        self.assertEqual(routed(), [])
+        self.tasks.comment(tid, failed, 'task-agent', at=now - 21 * 60)
+        self.agent.route(self.agent.to_route()[0])
+        t = self.tasks.get(tid)
+        self.assertNotIn('claude', t['tags'])
+        self.assertIn('3 runs in a row', t['comments'][-1]['text'])
+        self.assertFalse(os.path.exists(self.seen + '.route'))  # no model call for it
+
+    def test_a_router_without_an_answer_pauses_then_says_so(self):
+        os.environ['STUB_ROUTE'] = json.dumps({'route': 'nobody'})
+        tid = self.tasks.create({'title': 'Fix the export'})['id']
+        self.agent.main([])
+        self.agent.main([])
+        self.assertEqual(open(self.seen + '.route').read().count('---'), 1)  # not every minute
+        self.agent.AGAIN = (0, 0)
+        self.agent.main([])
+        self.agent.main([])
+        self.assertIn('no answer 3 times', self.tasks.get(tid)['comments'][-1]['text'])
+        self.assertIn('could not decide', self.messages()[-1])
+        self.agent.main([])
+        self.assertEqual(open(self.seen + '.route').read().count('---'), 3)
+
     def orphan(self, title, at=None):
         t = self.tasks.create({'title': title, 'tags': ['claude'], 'status': 'doing'})
         self.tasks.comment(t['id'], f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd).', 'task-agent', at=at)

@@ -240,7 +240,7 @@ def to_route():
     fresh = [t for t in tasks if ROUTE_SINCE <= t['created_at'] <= time.time() - ROUTE_GRACE
              and TAG not in t['tags'] and AUTO not in t['tags'] and not any(w in t['tags'] for w in WAITS)
              and t['id'] not in routed]
-    out, seen = [], set()
+    out, seen, tries = [], set(), route_tries()
     for t in sorted(fresh, key=lambda t: t['created_at']):
         if (t.get('last_note') or {}).get('author') == ROUTER:
             seen.add(t['id'])
@@ -249,7 +249,7 @@ def to_route():
         if any(c['author'] == ROUTER for c in full['comments']):
             seen.add(t['id'])
             continue
-        if taken_elsewhere(full):
+        if taken_elsewhere(full) or too_soon(full, tries):
             continue  # not remembered as routed: looked at again next minute
         out.append(dict(t, comments=full['comments']))
         if len(out) >= ROUTE_PER_RUN:
@@ -257,6 +257,45 @@ def to_route():
     if seen:
         write_ids('routed', routed | seen)
     return out
+
+
+# Trying again: each pause longer than the one before, then the task is his with the reason (the same pauses as the
+# hub's own jobs). 34 failed runs in 30 days were handed out again within seconds or minutes, often into the same wall.
+AGAIN = (5 * 60, 20 * 60)
+FAILED_RUN = ('⚠️ The agent stopped', "⚠️ The agent's run died")
+
+
+def failed_runs(comments):
+    """When the agent's runs on this task failed since the owner's last word on it."""
+    return [c['at'] for c in comments[phase_start(comments):] if c['author'] == ME and c['text'].startswith(FAILED_RUN)]
+
+
+def route_tries():
+    """{task id: [when the router's model gave no answer]}, kept on this box."""
+    try:
+        with open(os.path.join(STATE, 'route-tries.json')) as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def no_answer(tid):
+    """Notes one more routing call without an answer; how many there were."""
+    tries = {k: v for k, v in route_tries().items() if v and v[-1] > time.time() - 7 * 86400}
+    tries[str(tid)] = [*tries.get(str(tid), []), time.time()]
+    os.makedirs(STATE, exist_ok=True)
+    path = os.path.join(STATE, 'route-tries.json')
+    with open(path + '.tmp', 'w') as f:
+        json.dump(tries, f)
+    os.replace(path + '.tmp', path)
+    return len(tries[str(tid)])
+
+
+def too_soon(full, tries):
+    """A run or a routing call on this task just failed: its pause is not over yet."""
+    return any(at and time.time() - at[-1] < AGAIN[min(len(at), len(AGAIN)) - 1]
+               for at in (failed_runs(full['comments']), tries.get(str(full['id']))))
 
 
 def taken_elsewhere(full):
@@ -336,9 +375,17 @@ WHY_CLOSED = re.compile(r'\b(why|did you|you)\b.{0,60}\bclosed?\b|\bclosed (it )
 
 def route(task):
     tid = task['id']
-    d = decide(task, origin(task))
+    if len(failed_runs(task.get('comments') or [])) > len(AGAIN):
+        d = {'route': 'human', 'why': f'{len(AGAIN) + 1} runs in a row ended without a result, the notes say why. '
+                                      'A reply with more detail hands it back to the agent.'}
+    else:
+        d = decide(task, origin(task))
     if not d:
-        return None  # no answer this time: tried again next minute
+        if no_answer(tid) <= len(AGAIN):
+            return None  # tried again after a pause (too_soon)
+        d = {'route': 'human', 'why': f'the router got no answer {len(AGAIN) + 1} times, so nobody has it yet. '
+                                      'Hand it to the agent with the claude tag.'}
+        tell(task, f"I could not decide who does this: {d['why']}", icon='🧭')
     why = d.get('why', '').strip()
     if d['route'] == 'ask' and re.search(r'\bPRs?\b|pull request', d.get('question') or '', re.I) \
             and WHY_CLOSED.search(d['question']):
