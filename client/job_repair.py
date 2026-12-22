@@ -62,7 +62,7 @@ SCHEMA = json.dumps({'type': 'object', 'required': ['cause', 'verdict', 'fix', '
     'verdict': {'enum': ['fix', 'rerun', 'owner', 'unknown'], 'description':
                 'fix: you edited the repo copy and that removes the cause. rerun: the cause is gone, it only has to run again. '
                 'owner: only a person can do it. unknown: you are not sure'},
-    'fix': {'type': 'string', 'description': 'what the repair does, one plain sentence; empty when there is none'},
+    'fix': {'type': 'string', 'description': 'what the repair does, one plain sentence without file names; empty when there is none'},
     'step': {'type': 'string', 'description': 'for owner: the one thing the person must do, one plain sentence; else empty'}}})
 
 # What a repair may never touch, whatever the reason: paths, then words in the lines it adds.
@@ -304,7 +304,9 @@ def refusal(diff: str) -> str:
 
 
 def short(text: str, n: int) -> str:
-    text = ' '.join(text.split()).rstrip('.')
+    """A sentence as a title: whole when it fits, else its first clause, else cut at a word."""
+    text = ' '.join(text.split()).split('. ')[0].rstrip('.')
+    text = text if len(text) <= n else text.split(', ')[0]
     return text if len(text) <= n else text[:n].rsplit(' ', 1)[0]
 
 
@@ -369,7 +371,7 @@ def look(o: Obj) -> Obj:
             copy_of(tree, copy)
         said, why = ask(o, where, bool(repo))
         if said is None:
-            return dict(out, step=f'Look at it with an agent: the one that tried did not finish ({why}).')
+            return dict(out, step=f'Tap Try again for one more agent: this one did not finish ({why}).')
         out.update({k: jobruns.hide(str(said.get(k) or '')) for k in ('verdict', 'cause', 'fix', 'step')})
         if out['verdict'] == 'fix' and o.get('act'):
             sent = deliver(o, out, copy, tree, branch) if tree else {'refused': 'the job has no repo written down'}

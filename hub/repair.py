@@ -65,6 +65,8 @@ KEEP_SEC = 7 * 86400             # a finished repair stays on the page this long
 WORKER_SEC = 15 * 60             # the worker silent this long: the ordinary alarms speak again
 BUSY_SEC = 6 * 3600              # a task somebody works on counts as "on it" while it moved this recently
 
+ASK = 'Tap Try again for one more agent, or ask a session to look at {title} with you: {why}.'
+
 BROKEN = ('failed', 'overdue', 'gone')
 OPEN = ('retrying', 'looking', 'proving')
 ACTING = ('people', 'money', 'data')
@@ -112,7 +114,7 @@ def clock(at: float) -> str:
 
 def sentence(s: object) -> str:
     """One tidy line: whatever an agent wrote, without markdown, cut at a word."""
-    t = ' '.join(re.sub(r'[`*_#]+', '', str(s or '')).split())
+    t = ' '.join(re.sub(r'[`*#]+', '', str(s or '')).split())
     t = t if len(t) <= 220 else t[:220].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
     return t if not t or t[-1] in '.!?…' else t + '.'
 
@@ -227,7 +229,8 @@ class Repairs:
         if hands:
             self._needs(e, now, pol['step'] or hands[1].format(machine=e['machine'], title=pol['title']), hands[0])
         elif last:
-            self._needs(e, now, f"Decide what to do with {pol['title']}: the repair of {clock(last['at'])} did not last.", 'again')
+            self._note(e, last['at'], f"An agent repaired it at {clock(last['at'])}: {last.get('did') or 'it ran again and worked.'}")
+            self._needs(e, now, ASK.format(title=pol['title'], why='its last repair did not hold'), 'again')
         elif self._worth_retry(e, unit, pol) and sum(f['by'] == 'retry' for f in fixes) < FLAPS:
             e['due'] = now + RETRY_WAITS[0]
         else:
@@ -272,7 +275,7 @@ class Repairs:
     def _looking(self, doc: Obj, e: Obj, now: float) -> None:
         if e.get('claimed') and now - e['claimed'] > RUN_MIN * 60 + 600:
             self._missed(doc, now)
-            self._needs(e, now, f"Look at {e['policy']['title']} with an agent yourself: the one that tried never came back.", 'lost')
+            self._needs(e, now, ASK.format(title=e['policy']['title'], why='the agent on it never came back'), 'lost')
         elif not e.get('claimed') and now - e['since'] > WAIT_SEC:
             self._needs(e, now, f"Look at {e['policy']['title']}: no agent got to it in a day.", 'unseen')
 
@@ -285,7 +288,7 @@ class Repairs:
         if unit.get('status') == 'failed' and self._ran(unit) >= e['acted_at'] + grace:
             self._missed(doc, now)
             self._note(e, now, 'It failed again after the repair.')
-            self._needs(e, now, f"Decide what to do with {e['policy']['title']}: the agent's repair did not help.", 'failed')
+            self._needs(e, now, ASK.format(title=e['policy']['title'], why="the agent's repair did not help"), 'failed')
         elif now - e['acted_at'] > PROVE_SEC and unit.get('status') != 'running':
             self._needs(e, now, f"Start {e['policy']['title']} once: it has not run since the repair, so nothing proves it.", 'unproven')
 
@@ -298,7 +301,7 @@ class Repairs:
         if by == 'agent':
             doc['misses'] = 0
         did = e['did'] if by == 'agent' else 'it ran again and worked.' if by == 'retry' else 'its next run worked.'
-        doc['fixes'] = [f for f in objs(doc['fixes']) if now - f['at'] < 30 * 86400] + [{'job': e['job'], 'at': now, 'by': by}]
+        doc['fixes'] = [f for f in objs(doc['fixes']) if now - f['at'] < 30 * 86400] + [{'job': e['job'], 'at': now, 'by': by, 'did': did}]
         self._note(e, now, f'Works again: {did}')
         told = e.pop('told', None)
         e.pop('heard', None)
@@ -643,7 +646,7 @@ class Repairs:
                 self._needs(e, now, f"Ask an agent to install the merged repair of {e['policy']['title']} on {e['machine']}.", 'install')
         elif body.get('state') == 'CLOSED':
             e['pr'] = None
-            self._needs(e, now, f"Decide what to do with {e['policy']['title']}: its repair was closed, not merged.", 'closed')
+            self._needs(e, now, ASK.format(title=e['policy']['title'], why='its repair was closed, not merged'), 'closed')
 
     def _answer(self, doc: Obj, e: Obj, a: Obj, now: float) -> None:
         """verdict: rerun | fix | owner | unknown. An answer that did not come back whole counts as unknown."""
@@ -668,7 +671,7 @@ class Repairs:
                 self._missed(doc, now)
                 self._note(e, now, 'It found no repair it was sure of.')
             step = e['policy']['step'] if verdict == 'owner' and not a.get('step') else a.get('step')
-            self._needs(e, now, step or f'Ask an agent to look at {title} with you: this one could not repair it alone.', 'owner')
+            self._needs(e, now, step or ASK.format(title=title, why='this agent was not sure of a repair'), 'owner')
 
     def silences(self, key: str, source: str = '') -> bool:
         """Whether a failure alarm stays out of the inbox because the job is handled here: the hub's own
