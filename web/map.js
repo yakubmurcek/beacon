@@ -491,12 +491,45 @@ function dayStrip(j) {
 const giveIcon = (t) => icon(/phone|alarm/i.test(t) ? STEP.bell : /Beacon|site|page|app|wall/i.test(t) ? ROLE.serves[1] : /copy|snapshot|GitHub/i.test(t) ? ROLE.keeps[1]
   : /log|report|transcript/i.test(t) ? STEP.file : STEP.check, 16);
 
-function jobPanel(j) {
+/** How it is doing: the state in words, why it fails, its day. */
+function heroPart(j) {
   const st = STATE[j.state] || STATE.missing;
+  return h('div', { class: `au-hero s-${st[0]} rise`, style: '--d:.06s' },
+    h('div', { class: 'au-ht' }, h('span', { class: 'au-pulse' }, h('i')), h('b', {}, st[1]), h('small', {}, j.last_run ? ago(j.last_run) : 'No run seen yet')),
+    j.fail && ['bad', 'down', 'missing'].includes(j.state) ? h('p', {}, j.fail) : null,
+    dayStrip(j));
+}
+
+/** When it runs next and where. */
+function factsPart(j) {
   const box = j.machine ? boxes.get(j.machine) : null;
+  const next = j.next_run && j.next_run > Date.now() / 1000 ? inWords(j.next_run) : null;
+  return h('div', { class: 'au-facts rise', style: '--d:.12s' },
+    h('div', {}, h('span', { class: 'au-cap' }, 'Next run'), h('b', {}, next || '–'), h('small', {}, j.state === 'off' ? 'Switched off' : j.when || 'When asked')),
+    h('div', {}, h('span', { class: 'au-cap' }, 'Runs on'), j.machine
+      ? h('a', { class: 'au-mach', href: `/machines#/m/${encodeURIComponent(j.machine)}`, translate: 'no' }, logo(box ? osOf(box) : 'ubuntu', 16), j.machine)
+      : h('b', {}, 'Any machine')));
+}
+
+/** Its steps as a list, the same ones as on the line. */
+function stepsPart(seq) {
+  return seq.length ? h('div', { class: 'au-how rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'How it works'),
+    seq.map((x, i) => h('button', { type: 'button', class: `au-step f-${x.phase}`, 'data-i': i, 'aria-pressed': String(i === pick), onclick: () => pickStep(i) },
+      h('span', { class: 'au-sc' }, stepIcon(x, 16)),
+      h('span', { class: 'au-st' }, phaseOf(seq, i) ? h('small', {}, phaseOf(seq, i)) : null, h('b', {}, x.t), x.s ? h('em', {}, x.s) : null),
+      x.ext ? h('span', { class: 'au-online' }, 'online') : null))) : null;
+}
+
+/** The registry's own words, folded: what the plain ones above were made from. */
+function techPart(j) {
+  return h('details', { class: 'au-tech rise', style: '--d:.36s' }, h('summary', {}, 'Technical details'),
+    h('dl', {}, [['Name', j.name], ['Trigger', j.raw.trigger], ['Parts', j.raw.parts.join('\n')], ['Outputs', j.raw.outputs]].filter(([, v]) => v)
+      .flatMap(([k, v]) => [h('dt', {}, k), h('dd', { translate: 'no' }, v)])));
+}
+
+function jobPanel(j) {
   const to = data.handoffs.filter(([a]) => a === j.name).map(([, b]) => sky.byName.get(b)).filter(Boolean);
   const from = data.handoffs.filter(([, b]) => b === j.name).map(([a]) => sky.byName.get(a)).filter(Boolean);
-  const next = j.next_run && j.next_run > Date.now() / 1000 ? inWords(j.next_run) : null;
   const seq = line(j);
   const links = (label, ns) => ns.length ? h('div', { class: 'au-sec rise', style: '--d:.3s' }, h('div', { class: 'au-cap' }, label),
     h('div', { class: 'au-chips' }, ns.map((n) => h('button', { type: 'button', class: `au-chip t-${n.g.tone}`, onclick: () => go(n.g.id, n.j.name) },
@@ -504,31 +537,18 @@ function jobPanel(j) {
   return [
     h('button', { type: 'button', class: 'au-back', onclick: () => go(at.area, null) }, icon(UI.back, 14), `All ${word(at.area || '')}`),
     h('div', { class: 'au-jh rise au-job', style: '--d:0s' }, h('h3', {}, j.title), h('p', {}, roleWords(j))),
-    h('div', { class: `au-hero s-${st[0]} rise`, style: '--d:.06s' },
-      h('div', { class: 'au-ht' }, h('span', { class: 'au-pulse' }, h('i')), h('b', {}, st[1]), h('small', {}, j.last_run ? ago(j.last_run) : 'No run seen yet')),
-      j.fail && ['bad', 'down', 'missing'].includes(j.state) ? h('p', {}, j.fail) : null,
-      dayStrip(j)),
-    h('div', { class: 'au-facts rise', style: '--d:.12s' },
-      h('div', {}, h('span', { class: 'au-cap' }, 'Next run'), h('b', {}, next || '–'), h('small', {}, j.state === 'off' ? 'Switched off' : j.when || 'When asked')),
-      h('div', {}, h('span', { class: 'au-cap' }, 'Runs on'), j.machine
-        ? h('a', { class: 'au-mach', href: `/machines#/m/${encodeURIComponent(j.machine)}`, translate: 'no' }, logo(box ? osOf(box) : 'ubuntu', 16), j.machine)
-        : h('b', {}, 'Any machine'))),
+    heroPart(j),
+    factsPart(j),
     j.gives.length ? h('div', { class: 'au-get rise', style: '--d:.16s' }, h('div', { class: 'au-cap' }, 'You get'),
       j.gives.map((t) => h('span', {}, giveIcon(t), t))) : null,
     h('div', { class: 'au-sec rise', style: '--d:.18s' }, h('div', { class: 'au-cap' }, 'What it does'),
       h('p', { class: 'au-what' }, j.what || 'The registry has no words for it yet.')),
-    seq.length ? h('div', { class: 'au-how rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'How it works'),
-      seq.map((x, i) => h('button', { type: 'button', class: `au-step f-${x.phase}`, 'data-i': i, 'aria-pressed': String(i === pick), onclick: () => pickStep(i) },
-        h('span', { class: 'au-sc' }, stepIcon(x, 16)),
-        h('span', { class: 'au-st' }, phaseOf(seq, i) ? h('small', {}, phaseOf(seq, i)) : null, h('b', {}, x.t), x.s ? h('em', {}, x.s) : null),
-        x.ext ? h('span', { class: 'au-online' }, 'online') : null))) : null,
+    stepsPart(seq),
     links('Hands work to', to),
     links('Gets work from', from),
     j.why && (phone() || seq.length < 2) ? h('div', { class: 'au-why rise', style: '--d:.32s' }, icon(UI.why, 16), h('span', {}, j.why)) : null,
     j.flow ? h('a', { class: 'au-more rise', style: '--d:.34s', href: `/machines#/flow/${encodeURIComponent(j.flow)}` }, icon(UI.steps, 14), 'The whole flow', icon(UI.chev, 14)) : null,
-    h('details', { class: 'au-tech rise', style: '--d:.36s' }, h('summary', {}, 'Technical details'),
-      h('dl', {}, [['Name', j.name], ['Trigger', j.raw.trigger], ['Parts', j.raw.parts.join('\n')], ['Outputs', j.raw.outputs]].filter(([, v]) => v)
-        .flatMap(([k, v]) => [h('dt', {}, k), h('dd', { translate: 'no' }, v)]))),
+    techPart(j),
   ];
 }
 

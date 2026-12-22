@@ -12,7 +12,6 @@ sys.path.insert(0, os.path.join(ROOT, 'hub'))
 import plainwords  # noqa: E402
 
 
-
 def titles(*parts, machines=()):
     return [(s['phase'], s['t'], s['s']) for s in plainwords.steps(list(parts), machines)]
 
