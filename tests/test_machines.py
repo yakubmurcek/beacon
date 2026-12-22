@@ -13,7 +13,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub')]
 
 import host  # noqa: E402
-import jobruns  # noqa: E402
 import machines  # noqa: E402
 from store import Store  # noqa: E402
 
@@ -752,7 +751,7 @@ class PlainWords(unittest.TestCase):
             self.assertEqual(machines.plain_why(raw), said, raw)
         long = machines.plain_why('tasks: refused: title: "(". Title = the outcome with a result anyone can check, '
                                   'readable on any day: "Snow Game: 5 players from 3 clips". No (…)')
-        self.assertLessEqual(len(long), jobruns.WHY_MAX + 1)
+        self.assertLessEqual(len(long), machines.jobruns.WHY_MAX + 1)
         self.assertTrue(long.endswith('…'))
 
     def test_versions_in_words(self):
