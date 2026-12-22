@@ -2880,7 +2880,7 @@ def rule_waits(pr, env):
     """Why a green PR can't merge yet by GitHub's own account ('' = it can): no review is spent on it and its head
     stays untried, so the pass after the comment is resolved merges it."""
     got = gh_json(['pr', 'view', pr['url'], '--json', 'mergeStateStatus'], env) or {}
-    return RULE_WAITS.get(got.get('mergeStateStatus'), '')
+    return RULE_WAITS.get(str(got.get('mergeStateStatus')), '')
 
 
 def automerge_one(pr, rules, env, tried, waiting=None):
