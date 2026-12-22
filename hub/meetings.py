@@ -52,6 +52,7 @@ LISTING = 3             # a session naming this many recordings is a listing, no
 OPENING_SEC = 3 * 3600  # named this soon after the session began: the session is about it (later: a passing mention)
 GIST_MAX = 260
 SUGGEST_MAX = 6
+SUGGEST_LEN = 400     # a filed suggestion's longest text
 CACHE_SEC = 60
 SOURCE = 'claude-sessions'
 STAMP = re.compile(r'--> (\d+):(\d+):(\d+)')
@@ -390,8 +391,8 @@ class Meetings:
 
     def make_task(self, base: str, text: str, project: str | None = None) -> dict[str, Any]:
         """One suggestion as a task, its body naming the transcript, so the page links it back."""
-        text = ' '.join((text or '').split())
-        if not self.tasks or not text or len(text) > 400:
+        text = ' '.join((text or '').split())[:SUGGEST_LEN]  # a long digest follow-up still files, cut, not a 400
+        if not self.tasks or not text:
             raise ValueError('text')
         rec = next((r for r in self.recordings()[0] if r['base'] == base), None)
         if rec is None:

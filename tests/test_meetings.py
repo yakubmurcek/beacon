@@ -140,6 +140,10 @@ class Page(unittest.TestCase):
         self.assertFalse(made['book the venue'])
         with self.assertRaises(ValueError):
             self.m.make_task('no-such-recording', 'x')
+        long = self.m.make_task(TALK, 'word ' * 200)  # a long digest follow-up files, cut, never a 400
+        self.assertLessEqual(len(long['body'].split('## Goal\n')[1].split('\n')[0]), 402)
+        with self.assertRaises(ValueError):
+            self.m.make_task(TALK, '   ')
 
     def test_his_mark_wins_and_undoes(self):
         self.m.mark(NOTE, 'done')

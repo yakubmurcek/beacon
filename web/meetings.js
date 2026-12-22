@@ -83,7 +83,7 @@ async function mark(m, state) {
   try {
     await api('/api/meetings/mark', { base: m.base, state });
     toast(state === 'open' ? 'Back on the list' : state === 'done' ? 'Marked done' : 'Skipped',
-      state === 'open' ? null : () => void mark(m, 'open'));
+      state === 'open' ? null : () => void mark(m, m.mark || 'open'));  // undo puts back his earlier mark
     await load(true);
   } catch (e) { showError(e); }
 }
