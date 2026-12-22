@@ -1,0 +1,1 @@
+CREATE INDEX "ux_events_part" ON "ux_events" USING btree ("part","kind","at");

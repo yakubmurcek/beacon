@@ -71,7 +71,12 @@
     "budget_db": "~/projects/budget/data/budget.db",
     "scoreboard": "/var/lib/lighthouse/scoreboard.jsonl",
     "watch": "/var/lib/rival-watch",
-    "card_rules": "~/.config/beacon/card-rules.md"
+    "card_rules": "~/.config/beacon/card-rules.md",
+    "project_icons": "~/.config/beacon/icons"
+  },
+  "project_icons": {
+    "_about": "Team card faces: a project without its own picture (paths.project_icons/<key>.png, .svg, .jpg or .webp) shows this emoji, else its initial.",
+    "snow-game": "❄️"
   },
   "project_names": {
     "beacon": "Beacon",
@@ -215,6 +220,20 @@
       "opencode": 3
     }
   },
+  "registry": {
+    "_about": "Project registry for the front desk (hub/registry.py, README \"Project registry\"): where each machine keeps its projects (ssh target, shell, folder; no ssh = this box), the kind rules (a project with Unreal, Godot or iOS files runs on that machine), the machine everything else runs on, other host names the session corpus uses for the same machine, extra aliases or words per project (or a pinned machine), folders that are no project.",
+    "path": "~/.local/share/beacon/registry.json",
+    "default_machine": "devbox",
+    "hosts": {
+      "devbox": {"projects": "~/projects"},
+      "gamer": {"ssh": "gamer", "shell": "powershell", "projects": "~/Projects"},
+      "laptop": {"ssh": "laptop", "projects": "~/Projects"}
+    },
+    "machine_rules": [{"kind": "unreal", "machine": "gamer"}, {"kind": "godot", "machine": "gamer"}, {"kind": "ios", "machine": "laptop"}],
+    "host_aliases": {"laptop.local": "laptop"},
+    "skip": [],
+    "extra": {}
+  },
   "week": {
     "_about": "The Week page (hub/week.py, http://beacon/week): what got done, what is open and what waits on the owner, from the agents' own session transcripts. corpus_db: the ai-corpus SQLite on the hub's box, read-only (empty = corpus.db in paths.corpus; CORPUS_DB overrides). automation_markers: a session whose first typed message starts with one of these is an agent run, not one he drove (one he drove also has 2+ messages in the week).",
     "corpus_db": "",
@@ -246,7 +265,15 @@
     "setup_repos": [],
     "places": {"box": "the backup box", "offsite": "off-site"}
   },
+  "storage": {
+    "_about": "The Storage tab on Machines and Labs `storage` (hub/storage.py): `file` is the hand-measured disk map (JSON; its shape is in hub/storage.py), absolute or relative to `paths.brain`. Empty = the tab says no map is set up.",
+    "file": ""
+  },
   "uptime_commands": {
     "_about": "Machines page uptime line (hub/uptime.py): per machine, a command that prints its uptime and outages as JSON ({uptime: {7d, 30d}, uptime_unplanned: {7d, 30d}, outages: [{start, end, minutes, kind, note}], down_now}). Empty = no uptime line."
+  },
+  "job_search": {
+    "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. Empty = no job search on the page. examples/job-search is a worked example to copy; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",
+    "data": ""
   }
 }

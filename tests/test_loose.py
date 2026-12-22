@@ -1,0 +1,214 @@
+"""Loose ends (task 2480): open PRs read from GitHub, done means merged, the four counts on top of Team."""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'hub'))
+import loose
+from questions import Questions
+from store import Store
+from tasks import HOLD_TAG, Tasks
+
+GH = 'https://github.com/example-user'
+
+
+def node(repo, n, **kw):
+    """One PR as GitHub's search returns it; kw: body, branch, gate (repo has a merge path), checks, days (age)."""
+    days, gate, checks = kw.get('days', 1), kw.get('gate', True), kw.get('checks', 'SUCCESS')
+    created = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - days * 86400))
+    return {'number': n, 'title': f'{repo} change {n}', 'url': f'{GH}/{repo}/pull/{n}', 'createdAt': created,
+            'updatedAt': created, 'isDraft': False, 'headRefName': kw.get('branch', 'feature'), 'bodyText': kw.get('body', ''),
+            'repository': {'name': repo, 'automerge': {'id': 'x'} if gate else None, 'ci': {'id': 'y'} if gate else None},
+            'commits': {'nodes': [{'commit': {'statusCheckRollup': {'state': checks} if checks else None}}]}}
+
+
+class FakeGh:
+    """gh api graphql in pages, gh pr view for one PR's state."""
+
+    def __init__(self, nodes, states=None, fail=False):
+        self.nodes, self.states, self.fail, self.calls = nodes, states or {}, fail, []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        if self.fail:
+            raise OSError('gh down')
+        if cmd[1:3] == ['pr', 'view']:
+            return SimpleNamespace(returncode=0, stdout=self.states.get(cmd[3], 'OPEN') + '\n')
+        start = int(cmd[cmd.index('-F', 5) + 1].split('=', 1)[1]) if '-F' in cmd[5:] else 0
+        page = self.nodes[start:start + 2]
+        more = start + 2 < len(self.nodes)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({'data': {'search': {
+            'issueCount': len(self.nodes), 'nodes': page,
+            'pageInfo': {'hasNextPage': more, 'endCursor': str(start + 2)}}}}))
+
+
+class LooseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.tmp.name, 'u.db'))
+        self.tasks = Tasks(self.store)
+        self.questions = Questions(self.store, self.tasks)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, nodes, **kw):
+        gh = FakeGh(nodes, **kw)
+        lo = loose.Loose(self.store, self.tasks, self.questions, run=gh, owner='example-user')
+        self.tasks.hold = lo.held
+        return lo, gh
+
+    def test_reads_every_page_and_marks_path_task_and_red(self):
+        t = self.tasks.create({'title': 'Linked by a note', 'project': 'beacon'})
+        self.tasks.comment(t['id'], f'PR: {GH}/site/pull/3')
+        lo, gh = self.make([node('beacon', 1, body='Task #2480: strip'),
+                            node('beacon', 2, branch='task-2481-x', checks='FAILURE'),
+                            node('site', 3, gate=False, days=9), node('site', 4, gate=False, checks=None)])
+        lo.refresh()
+        self.assertEqual(len([c for c in gh.calls if 'graphql' in c]), 2)  # two pages of two
+        by = {p['number']: p for p in lo.prs}
+        self.assertEqual(by[1]['tasks'], [2480])
+        self.assertEqual(by[2]['tasks'], [2481])
+        self.assertEqual(by[3]['tasks'], [t['id']])
+        self.assertEqual(by[4]['tasks'], [])
+        self.assertTrue(by[2]['red'] and not by[1]['red'] and not by[4]['red'])
+        self.assertEqual((by[1]['path'], by[3]['path']), ('gate', 'none'))
+        v = lo.view()
+        self.assertEqual(v['counts'], {'unmerged': 4, 'no_path': 2, 'no_task': 1, 'old': 1, 'red': 1,
+                                       'stalled': 0, 'waiting': 0})
+        self.assertEqual(v['no_path_repos'], [('site', 2)])
+
+    def held_task(self, title='Ship the strip'):
+        t = self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing'})
+        url = f'{GH}/beacon/pull/7'
+        self.tasks.comment(t['id'], f'PR opened: {url}', author='agent')
+        lo, gh = self.make([node('beacon', 7)])
+        lo.refresh()
+        return t['id'], url, lo, gh
+
+    def test_a_task_with_its_own_pr_open_stays_doing_until_github_shows_the_merge(self):
+        tid, url, lo, gh = self.held_task()
+        got = self.tasks.update(tid, {'status': 'done'})
+        self.assertEqual(got['status'], 'doing')
+        self.assertIn(HOLD_TAG, got['tags'])
+        self.assertTrue(got['comments'][-1]['text'].startswith(loose.WAIT_NOTE))
+        self.tasks.update(tid, {'status': 'done'})  # a retried done: no second note
+        self.assertEqual(sum(c['text'].startswith(loose.WAIT_NOTE) for c in self.tasks.get(tid)['comments']), 1)
+        gh.nodes, gh.states = [], {url: 'MERGED'}
+        lo.refresh()
+        got = self.tasks.get(tid)
+        self.assertEqual(got['status'], 'done')
+        self.assertNotIn(HOLD_TAG, got['tags'])
+
+    def test_a_pr_closed_unmerged_puts_the_task_back_on_his_list_without_the_tag(self):
+        tid, url, lo, gh = self.held_task()
+        self.assertEqual(self.tasks.update(tid, {'status': 'done'})['status'], 'doing')
+        gh.nodes, gh.states = [], {url: 'CLOSED'}
+        lo.refresh()
+        got = self.tasks.get(tid)
+        self.assertEqual(got['status'], 'todo')
+        self.assertNotIn(HOLD_TAG, got['tags'])
+
+    def test_the_hold_asks_him_nothing_and_leaves_his_open_question_alone(self):
+        tid, _, _, _ = self.held_task()
+        self.tasks.comment(tid, '⏳ Blue or green?', author='agent')
+        self.tasks.comment(tid, f'Still on {GH}/beacon/pull/7', author='agent')
+        before = [q['id'] for q in self.questions.list()]
+        self.tasks.update(tid, {'status': 'done'})
+        self.assertEqual([q['id'] for q in self.questions.list()], before)
+        self.assertEqual(len(before), 1)
+
+    def test_a_pr_merged_a_second_ago_never_holds_the_close(self):
+        tid, url, _, gh = self.held_task()
+        gh.states = {url: 'MERGED'}  # the cached read still lists it open
+        self.assertEqual(self.tasks.update(tid, {'status': 'done'})['status'], 'done')
+
+    def test_only_its_own_pr_holds_a_task(self):
+        t = self.tasks.create({'title': 'Unrelated', 'project': 'beacon', 'status': 'doing'})
+        self.tasks.comment(t['id'], f'Blocked by {GH}/site/pull/9 for a while', author='agent')
+        self.tasks.comment(t['id'], 'Worked around it, no PR needed.', author='agent')
+        lo, _ = self.make([node('site', 9, body='Like task 1776 did'), node('beacon', 10, body=f'Task #{t["id"]}x')])
+        lo.refresh()
+        self.assertEqual(lo.held(t['id']), [])  # an old mention without its marker, a marker never named on the task
+        self.assertEqual(self.tasks.update(t['id'], {'status': 'done'})['status'], 'done')
+
+    def test_a_closed_task_is_never_reopened_by_the_hold(self):
+        tid, _, _, _ = self.held_task()
+        with self.store.connect() as con:
+            con.execute("UPDATE tasks SET status = 'done' WHERE id = ?", (tid,))
+        self.assertEqual(self.tasks.update(tid, {'status': 'done'})['status'], 'done')
+
+    def test_a_held_task_is_not_also_stalled(self):
+        tid, _, lo, _ = self.held_task()
+        self.tasks.update(tid, {'status': 'done'})
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 5 * 86400, tid))
+        self.assertEqual(lo.view()['counts']['stalled'], 0)
+
+    def test_a_read_cut_short_is_an_error_not_a_low_count(self):
+        lo, _ = self.make([node('beacon', n) for n in range(5)])
+        with mock.patch.object(loose, 'PAGES', 2):
+            lo.refresh()
+        self.assertEqual(lo.view()['error'], 'GitHub not read')
+        self.assertIsNone(lo.view()['counts']['unmerged'])
+
+    def test_github_unread_never_blocks_done_and_the_page_says_so(self):
+        t = self.tasks.create({'title': 'Anything', 'project': 'beacon', 'status': 'doing'})
+        lo, _ = self.make([], fail=True)
+        lo.refresh()
+        self.assertEqual(self.tasks.update(t['id'], {'status': 'done'})['status'], 'done')
+        v = lo.view()
+        self.assertIsNone(v['counts']['unmerged'])
+        self.assertEqual(v['error'], 'GitHub not read')
+
+    def test_stalled_is_doing_untouched_for_two_days_and_waiting_is_the_open_deck(self):
+        old = self.tasks.create({'title': 'Forgotten ask', 'project': 'beacon', 'status': 'doing'})
+        self.tasks.create({'title': 'Fresh ask', 'project': 'beacon', 'status': 'doing'})
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 3 * 86400, old['id']))
+        self.questions.create({'question': 'Pick one?', 'project': 'beacon', 'options': ['a', 'b'], 'kind': 'choice',
+                               'context': 'x'})
+        lo, _ = self.make([])
+        lo.refresh()
+        v = lo.view()
+        self.assertEqual([s['title'] for s in v['stalled']], ['Forgotten ask'])
+        self.assertEqual(v['stalled'][0]['idle_days'], 3)
+        self.assertEqual(v['counts']['waiting'], 1)
+
+
+    def test_your_asks_one_true_state_each_and_jobs_left_out(self):
+        def new(title, **kw):
+            return self.tasks.create({'title': title, 'project': 'beacon', **kw})['id']
+        ask = new('Needs a word', status='doing')
+        self.questions.create({'question': 'Pick one?', 'project': 'beacon', 'options': ['a', 'b'], 'kind': 'choice',
+                               'context': 'x', 'task_id': ask})
+        red, open_pr, live, stuck, fresh = (new(t, status='doing') for t in ('Red PR', 'Open PR', 'Live', 'Stuck', 'Fresh'))
+        queued, done = new('Not started'), new('Finished', status='done')
+        new('A job filed this', tags=['auto'])
+        new('Old ask', status='doing')
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ? WHERE id = ?', (time.time() - 8 * 3600, stuck))
+            con.execute("UPDATE tasks SET created_at = ? WHERE title = 'Old ask'", (time.time() - 5 * 86400,))
+            con.execute('INSERT INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, 1)', (live, 's-live'))
+        lo, _ = self.make([node('beacon', 7, body=f'http://beacon/#/task/{red}', checks='FAILURE'), node('beacon', 8, body=f'http://beacon/#/task/{open_pr}')])
+        lo.refresh()
+        sessions = [{'id': 's-live', 'state': 'working', 'idle_s': 5}]
+        with mock.patch.object(self.store, 'live_now', return_value={'machines': [{'sessions': sessions}]}):
+            asks = {a['id']: a for a in lo.view()['asks']}
+        self.assertEqual({k: a['state'] for k, a in asks.items()},
+                         {ask: 'needs_you', red: 'red', stuck: 'stuck', open_pr: 'unmerged', live: 'working',
+                          fresh: 'between', queued: 'queued', done: 'done'})  # no job's task, nothing older than 3 days
+        self.assertEqual(asks[red]['pr'], f'{GH}/beacon/pull/7')
+        self.assertEqual(asks[live]['session'], 's-live')
+        self.assertIsNotNone(asks[ask]['question'])
+        self.assertEqual(next(iter(asks)), ask)  # what needs him first
+
+
+if __name__ == '__main__':
+    unittest.main()

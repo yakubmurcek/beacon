@@ -1,0 +1,328 @@
+// Beacon map (task 2497, a Labs experiment): everything Beacon does as a sky of stars, one per outcome for its owner,
+// grouped by area. A star's colour is its live state; tapping one zooms into it: what it does, its flow (when it has
+// one), its knobs as they really run, what watches it, the code and jobs underneath and the pages it shows on.
+// The one source is web/features.json, joined with live state by hub/featuremap.py (GET /api/map). Read-only.
+import { $, ago, emptyState, h, num, s } from './shared.js';
+import { PAGES } from './nav-pages.js';
+
+/** @type {any} */
+let data = null;
+/** @type {string | null} */
+let open = null;
+const phone = () => innerWidth <= 700;
+const STATE = {
+  ok: ['ok', 'Running'], bad: ['bad', 'Needs a look'], warn: ['warn', 'Runs, but work piles up'], missing: ['warn', 'A job is gone'], unwatched: ['dim', 'No live check yet'],
+};
+const pageOf = (part) => {
+  const id = String(part).split('.')[0];
+  return PAGES.find((p) => p.id === id) || (id === 'shell' ? { id, label: 'Every page', href: '' } : { id, label: id, href: '' });
+};
+
+async function load() {
+  try {
+    const r = await fetch('/api/map', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 401 ? 'Open this from your own phone or computer: the map shows your own use of Beacon.' : `The map did not load (${r.status}).`);
+    data = await r.json();
+    const want = location.hash.slice(1);
+    render(data.features.some((f) => f.id === want) ? want : null, false);
+  } catch (e) {
+    $('view').replaceChildren(emptyState('🛰️', String(/** @type {any} */ (e).message || e), h('a', { href: '/labs' }, 'Back to Labs')));
+  }
+}
+
+function render(id, animate) {
+  open = id;
+  document.body.classList.toggle('map-zoomed', !!id);
+  const view = $('view');
+  if (!id) {
+    view.replaceChildren(hero(), sky());
+    requestAnimationFrame(() => drawSky());
+    history.replaceState(null, '', location.pathname);
+    return;
+  }
+  const f = data.features.find((x) => x.id === id);
+  const d = detail(f);
+  if (animate) d.classList.add('map-zoom-in');
+  view.replaceChildren(d);
+  history.replaceState(null, '', `#${id}`);
+  scrollTo({ top: 0 });
+  if (f.flow) requestAnimationFrame(() => drawFlow(f));
+}
+
+// ------------------------------------------------------------------ the sky
+
+function hero() {
+  const fs = data.features;
+  const bad = fs.filter((f) => ['bad', 'warn', 'missing'].includes(f.state)).length;
+  const blind = fs.filter((f) => f.state === 'unwatched').length;
+  const tile = (n, label, tone) => h('div', { class: `map-stat ${tone}` }, h('b', {}, num(n)), h('span', {}, label));
+  return h('header', { class: 'map-hero' },
+    h('p', { class: 'map-kicker' }, '🧪 Labs experiment'),
+    h('h1', {}, 'Everything Beacon does, ', h('em', {}, 'alive.')),
+    h('p', { class: 'map-lede' }, 'Every star is one thing Beacon does for you. Its colour is how it is doing right now. Tap a star to zoom in.'),
+    h('div', { class: 'map-stats' },
+      tile(fs.length, 'things it does', 'plain'),
+      tile(bad, bad === 1 ? 'needs a look' : 'need a look', bad ? 'bad' : 'ok'),
+      tile(blind, 'with no live check', blind ? 'warn' : 'ok'),
+      tile(data.mapped, 'drawn as a flow', 'accent')));
+}
+
+function sky() {
+  return h('section', { class: 'map-sky glass', id: 'sky', }, s('svg', { class: 'map-sky-lines', id: 'sky-lines' }));
+}
+
+function drawSky() {
+  const el = $('sky');
+  if (!el) return;
+  for (const n of el.querySelectorAll('.map-star,.map-area')) n.remove();
+  const svg = $('sky-lines');
+  svg.replaceChildren();
+  const W = el.clientWidth;
+  const areas = data.areas;
+  const ph = phone();
+  const cols = ph ? 1 : 3;
+  const rowH = ph ? 170 : 290;
+  el.style.height = `${Math.ceil(areas.length / cols) * rowH + (ph ? 10 : 30)}px`;
+  areas.forEach((a, ai) => {
+    const fs = data.features.filter((f) => f.area === a.id);
+    const cx = ph ? W / 2 : (ai % cols + 0.5) / cols * W;
+    const cy = Math.floor(ai / cols) * rowH + rowH / 2 + (ph ? 0 : 15);
+    el.append(h('div', { class: 'map-area', style: `left:${ph ? 16 : cx}px;top:${ph ? cy - rowH / 2 + 14 : cy}px${ph ? ';transform:none' : ''}` }, a.label));
+    let prev = null;
+    fs.forEach((f, i) => {
+      let x; let y;
+      if (ph) {
+        const per = Math.ceil(fs.length / 2);
+        x = 48 + (Math.floor(i / 2) + (i % 2) * 0.5) / Math.max(per - 0.5, 1) * (W - 96);
+        y = cy - rowH / 2 + (i % 2 ? 118 : 62);
+      } else {
+        const ang = i / fs.length * Math.PI * 2 + ai * 0.9;
+        x = cx + Math.cos(ang) * Math.min(W / cols * 0.34, 125);
+        y = cy + Math.sin(ang) * 92;
+      }
+      if (prev) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
+      prev = [x, y];
+      const [tone] = STATE[f.state] || STATE.unwatched;
+      const star = h('button', {
+        class: `map-star ${tone}${f.flow ? ' lit' : ''}`, style: `left:${x}px;top:${y}px`, type: 'button',
+        'aria-label': `${f.title}: ${(STATE[f.state] || STATE.unwatched)[1]}`,
+        onclick: () => zoom(star, f.id),
+      }, h('i', { 'aria-hidden': 'true' }), h('b', {}, f.title));
+      el.append(star);
+    });
+  });
+}
+
+function zoom(star, id) {
+  const el = $('sky');
+  const r = star.getBoundingClientRect();
+  const b = el.getBoundingClientRect();
+  el.style.transformOrigin = `${r.left + r.width / 2 - b.left}px ${r.top + 10 - b.top}px`;
+  el.classList.add('map-zooming');
+  setTimeout(() => render(id, true), 380);
+}
+
+// ------------------------------------------------------------------ one feature
+
+function detail(f) {
+  const [tone, word] = STATE[f.state] || STATE.unwatched;
+  const live = f.live;
+  const vitals = [h('span', { class: `map-vital ${tone}` }, h('i', { class: 'map-dot' }), word)];
+  if (live) {
+    vitals.push(h('span', { class: `map-vital ${live.tasks.stuck ? 'bad' : 'ok'}` }, h('b', {}, num(live.tasks.stuck)), 'stuck'));
+    vitals.push(h('span', { class: `map-vital ${live.tasks.queue ? 'ok' : 'warn'}` }, h('b', {}, num(live.tasks.queue)), 'in queue'));
+  }
+  vitals.push(h('span', { class: 'map-vital plain' }, '👆 ', used(f.used)));
+  return h('div', { class: 'map-detail' },
+    h('button', { class: 'map-back', type: 'button', onclick: () => render(null, false) }, '← All of Beacon'),
+    h('section', { class: 'map-card glass' },
+      h('div', { class: 'map-head' },
+        h('div', { class: 'map-head-t' }, h('h2', {}, f.title), h('p', {}, f.what)),
+        h('div', { class: 'map-vitals' }, ...vitals)),
+      f.flow ? h('div', { class: 'map-space', id: 'space' }, s('svg', { class: 'map-edges', id: 'edges' })) : noFlow(f),
+      f.flow ? h('p', { class: 'map-hint' }, 'Moving dots: work flowing now. A grey dashed line: nothing flowing. Red: where work piles up.') : null),
+    live ? knobs(live) : null,
+    watched(f),
+    under(f));
+}
+
+const used = (u) => !u.measured ? 'use not measured here yet' : u.last_tap ? `you tapped it ${ago(u.last_tap)}` : u.last_seen ? `on your screen ${ago(u.last_seen)}` : 'not used yet';
+
+function noFlow(f) {
+  // a star read from the workflow registry: its drawn flow lives on the machines page
+  if (f.auto) {
+    return h('div', { class: 'map-noflow' }, h('span', { 'aria-hidden': 'true' }, '⚙️'),
+      h('p', {}, h('b', {}, 'Runs by itself. '), 'Read live from the machine registry. ',
+        h('a', { href: f.link }, f.auto === 'pipeline' ? 'Open its flow' : 'See every flow')));
+  }
+  return h('div', { class: 'map-noflow' }, h('span', { 'aria-hidden': 'true' }, '🌑'),
+    h('p', {}, h('b', {}, 'No flow drawn yet. '), `This star still needs its diagram: ${f.jobs.length ? 'its jobs are below' : 'it runs inside the hub when a page asks'}.`));
+}
+
+function knobs(live) {
+  const c = live.caps;
+  const k = (label, value, note, tone) => h('div', { class: `map-knob glass ${tone || ''}` },
+    h('span', { class: 'map-knob-l' }, label), h('b', {}, value), h('small', {}, note));
+  const pips = h('div', { class: 'map-pips', 'aria-hidden': 'true' },
+    ...Array.from({ length: live.workers.count }, (_, i) => h('i', { class: i < live.workers.bad ? 'bad' : live.tasks.queue ? 'busy' : '' })));
+  const w = k('Workers', `${live.workers.count}`, live.tasks.queue ? `${live.workers.ok} running fine` : 'all asleep: the queue is empty', live.workers.bad ? 'bad' : '');
+  w.insertBefore(pips, w.querySelector('small'));
+  return h('section', { class: 'map-sec' },
+    h('h3', {}, '🎛️ Knobs, as they really run'),
+    h('div', { class: 'map-knobs' },
+      w,
+      k('Runs a day', c.runs_a_day ? `${c.runs_a_day}` : 'No cap', c.runs_a_day ? `set in ${c.runs_from === 'units' ? 'the worker units' : 'the code'}`
+        : `the code says ${c.runs_code_default}, the worker units lift it${c.week_pct ? `; only your week quota (up to ${c.week_pct} %) stops them` : ''}`, c.runs_a_day ? '' : 'warn'),
+      k('Worker model', live.model.pinned || 'Not pinned', live.model.pinned ? 'set in the code' : 'runs on Claude Code\'s default for the box', live.model.pinned ? '' : 'warn'),
+      k('Router model', cap(live.router.model || '?'), `${live.router.per_run || '?'} tasks a run, every ${live.router.every}`),
+      k('Gives up after', c.timeout_min ? `${c.timeout_min} min` : '?', 'then the task goes back with a note'),
+      k('Open PRs', live.prs.read ? num(live.prs.open) : '…', live.prs.read ? `${num(live.prs.no_path)} in repos where nothing can merge them` : 'still reading GitHub', live.prs.no_path ? 'warn' : '')),
+    h('p', { class: 'map-note' }, 'Read live from the agent\'s code and its worker units. Changing a knob spends your weekly limit, so it comes as a decision card, not a slider.'));
+}
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
+function watched(f) {
+  const rows = [];
+  const byName = {};
+  for (const j of f.jobs_live || []) {
+    const key = j.name.replace(/-\d+$/, '');
+    byName[key] = byName[key] || [];
+    byName[key].push(j);
+  }
+  for (const [name, js] of Object.entries(byName)) rows.push(jobRow(name, js));
+  for (const n of f.jobs_missing || []) rows.push(card('👻', n, 'no machine reports this job any more', 'warn'));
+  if (f.stuck?.stuck_all) rows.push(card('⚠️', 'Work still piles up', `${f.stuck.stuck_all} tasks untouched ${f.stuck.stuck_hours} h+ although the sweep runs`, 'warn'));
+  if (f.live?.tasks.stuck) rows.push(card('⚠️', 'Nothing alarms on stuck tasks', `${f.live.tasks.stuck} agent tasks untouched ${f.live.tasks.stuck_hours} h+, ${f.live.tasks.stuck_all} across all work`, 'warn'));
+  if (!rows.length) rows.push(card('🫥', 'Nothing watches it yet', 'it runs inside the hub when a page asks; no job reports on it', 'warn'));
+  return h('section', { class: 'map-sec' }, h('h3', {}, '🛡️ Watched by'), h('div', { class: 'map-watch' }, ...rows));
+}
+function jobRow(name, js) {
+  const quiet = quietRow(name, js);
+  if (quiet) return quiet;
+  const bad = js.filter((j) => !['ok', 'running', 'unwatched', 'missing'].includes(j.status)).length;
+  const last = Math.max(...js.map((j) => j.last_run || 0));
+  return card(bad ? '🚨' : '🩺', js.length > 1 ? `${name} × ${js.length}` : name,
+    `${bad ? `${bad} failing` : 'all fine'} · ran ${last ? ago(last) : 'never'} · on ${[...new Set(js.map((j) => j.machine))].join(', ')}`, bad ? 'bad' : '');
+}
+
+// A registry job with no live check, or one no machine reports: said as such, never drawn as failing.
+function quietRow(name, js) {
+  if (js.every((j) => j.status === 'unwatched')) return card('🫥', name, `no live check · ${js[0].machine || 'by hand'}`, '');
+  if (js.every((j) => j.status === 'missing')) return card('👻', name, `${js[0].machine || 'its machine'} does not report this job`, 'warn');
+  return null;
+}
+const card = (icon, title, sub, tone) => h('div', { class: `map-w glass ${tone}` }, h('span', { class: 'map-w-ic', 'aria-hidden': 'true' }, icon),
+  h('div', {}, h('b', {}, title), h('small', {}, sub)));
+
+function under(f) {
+  const pages = [...new Map((f.parts || []).map((p) => [pageOf(p).id, pageOf(p)])).values()];
+  return h('section', { class: 'map-sec' },
+    h('h3', {}, '🧩 Underneath'),
+    h('details', { class: 'map-under glass' }, h('summary', {}, `${f.code.length} file${f.code.length === 1 ? '' : 's'} · ${f.jobs.length} job${f.jobs.length === 1 ? '' : 's'} · ${pages.length} page${pages.length === 1 ? '' : 's'}`),
+      h('div', { class: 'map-code' }, ...f.code.map((c) => h('code', {}, c)), ...f.jobs.map((j) => h('code', { class: 'job' }, `⏱ ${j}`)))),
+    pages.length ? h('div', { class: 'map-where' }, h('span', { class: 'map-where-l' }, 'Shows on'),
+      ...pages.map((p) => p.href ? h('a', { href: p.href }, p.label) : h('span', {}, p.label))) : null);
+}
+
+// ------------------------------------------------------------------ the flow
+
+const LIVE = {
+  router: (n, L) => ({ label: n.label, sub: `${cap(L.router.model || '?')} · every ${L.router.every}`, badge: null, kind: 'violet' }),
+  queue: (n, L) => ({ label: n.label, sub: L.tasks.queue ? 'most urgent first' : 'empty right now', badge: L.tasks.queue, kind: L.tasks.queue ? '' : 'idle' }),
+  workers: (_n, L) => ({ label: `${L.workers.count} workers`, sub: L.workers.machines.length ? `on ${L.workers.machines.join(', ')}` : 'no machine reports them', badge: L.workers.count, kind: L.workers.bad ? 'bad' : '' }),
+  gate: (n, L) => ({ label: n.label, sub: L.prs.read ? `${num(L.prs.open)} open · ${num(L.prs.no_path)} can never merge` : 'reading GitHub…', badge: L.prs.read ? L.prs.open : null, kind: L.prs.no_path ? 'warn' : 'ok' }),
+  stuck: (n, L) => ({ label: n.label, sub: `untouched ${L.tasks.stuck_hours} h or more`, badge: L.tasks.stuck, kind: L.tasks.stuck ? 'bad' : 'idle' }),
+};
+function nodeText(f, n) {
+  const fill = f.live && LIVE[n.live];
+  return fill ? fill(n, f.live) : { label: n.label, sub: n.sub || '', badge: null, kind: n.kind || '' };
+}
+
+// node positions, in % of the space: wide screens flow left to right, phones top to bottom
+const POS = {
+  filed: [[7, 50], [50, 6]], router: [[22, 50], [50, 18]], agent: [[40, 18], [18, 32]], yours: [[40, 50], [50, 32]],
+  ask: [[40, 84], [79, 32]], queue: [[57, 18], [24, 48]], workers: [[73, 40], [50, 63]], gate: [[91, 18], [24, 86]], stuck: [[89, 76], [76, 86]],
+};
+
+// an edge's look from its declared kind and the live counts: [kind, the words on it]
+function edgeKind(e, texts) {
+  const declared = e[2];
+  if (declared === 'queue') return texts.queue?.badge ? ['flow', ''] : ['idle', 'queue empty'];
+  if (declared === 'stuck') return texts.stuck?.badge ? ['bad', 'never moves on'] : ['idle', ''];
+  if (declared === 'loop') return ['loop', e[3] || ''];
+  return ['flow', declared === 'PR' ? 'PR' : ''];
+}
+
+function curve(kind, ph, [x1, y1], [x2, y2]) {
+  if (kind === 'loop') return ph ? `M${x1},${y1} C${x1 + 30},${y1 + 140} ${x2 + 140},${y2 - 30} ${x2},${y2}` : `M${x1},${y1} C${x1 + 140},${y1 + 30} ${x2 - 40},${y2 + 200} ${x2},${y2}`;
+  if (ph) { const my = (y1 + y2) / 2; return `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`; }
+  const mx = (x1 + x2) / 2;
+  return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+}
+
+function drawEdge(el, svg, e, P, texts, ph) {
+  const [a, b] = e;
+  const [kind, text] = edgeKind(e, texts);
+  const id = `e-${a}-${b}`;
+  const path = /** @type {SVGPathElement} */ (s('path', { d: curve(kind, ph, P[a], P[b]), id, class: `map-edge ${kind}` }));
+  svg.append(path);
+  if (kind !== 'idle') {
+    const n = { bad: 5, loop: 2 }[kind] || 3;
+    const dur = { bad: 7, loop: 6 }[kind] || 3.2;
+    for (let k = 0; k < n; k++) {
+      svg.append(s('circle', { r: kind === 'bad' ? 4 : 3, class: `map-dot-flow ${kind}` },
+        s('animateMotion', { dur: `${dur}s`, repeatCount: 'indefinite', begin: `${-k * dur / n}s` }, s('mpath', { href: `#${id}` }))));
+    }
+  }
+  if (text) {
+    const pt = path.getPointAtLength(path.getTotalLength() / 2);
+    el.append(h('span', { class: `map-elabel ${kind}`, style: `left:${pt.x}px;top:${pt.y}px` }, text));
+  }
+}
+
+function ring(count) {
+  const r = s('svg', { class: 'map-ring', viewBox: '0 0 128 128', 'aria-hidden': 'true' });
+  const n = Math.min(count, 120);
+  for (let k = 0; k < n; k++) {
+    const a = k / n * Math.PI * 2;
+    r.append(s('rect', { x: 64 + Math.cos(a) * 58 - 2.5, y: 64 + Math.sin(a) * 58 - 2.5, width: 5, height: 5, rx: 1 }));
+  }
+  return r;
+}
+
+function drawFlow(f) {
+  const el = $('space');
+  const svg = $('edges');
+  if (!el || !svg) return;
+  for (const n of el.querySelectorAll('.map-node,.map-elabel')) n.remove();
+  svg.replaceChildren();
+  const ph = phone();
+  /** @type {Record<string, number[]>} */
+  const P = {};
+  const texts = {};
+  for (const n of f.flow.nodes) {
+    const [x, y] = (POS[n.id] || [[50, 50], [50, 50]])[ph ? 1 : 0];
+    P[n.id] = [x / 100 * el.clientWidth, y / 100 * el.clientHeight];
+    texts[n.id] = nodeText(f, n);
+  }
+  for (const e of f.flow.edges) drawEdge(el, svg, e, P, texts, ph);
+  f.flow.nodes.forEach((n, i) => {
+    const t = texts[n.id];
+    const orb = h('div', { class: 'map-orb' }, n.icon, t.badge == null ? null : h('span', { class: 'map-badge' }, num(t.badge)));
+    if (n.id === 'stuck' && t.badge) orb.append(ring(t.badge));
+    el.append(h('div', { class: `map-node ${t.kind}`, style: `left:${P[n.id][0]}px;top:${P[n.id][1]}px;animation-delay:${-i * 0.7}s` },
+      orb, h('b', {}, t.label), h('small', {}, t.sub)));
+  });
+}
+
+let resizing = 0;
+addEventListener('resize', () => {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => {
+    if (!data) return;
+    if (open) { const f = data.features.find((x) => x.id === open); if (f?.flow) drawFlow(f); } else drawSky();
+  }, 150);
+});
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) render(null, false); });
+
+load();

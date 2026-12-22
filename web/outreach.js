@@ -9,15 +9,14 @@ const STATUS = [  // order, colour and plain word for each lead status (the lege
   ['meeting', '#1c5cab', 'Meeting'],
   ['replied', 'var(--s1)', 'Replied'],
   ['sent', 'var(--s7)', 'Sent'],
-  ['contacted', 'var(--s4)', 'Contacted'],
-  ['drafted', 'var(--accent)', 'Draft, not sent'],
+  ['drafted', 'var(--accent)', 'Draft'],
   ['not contacted', 'var(--dim)', 'Not contacted'],
   ['rejected', 'var(--bad)', 'Rejected'],
   ['dropped', '#8f8676', 'Dropped'],
 ];
 // the band across the top of a card: where this lead stands, said as what it means for him
 const BAND = { client: ['star', 'Client'], meeting: ['user', 'Meeting set'], replied: ['mail', 'They replied'],
-  sent: ['check', 'Sent, waiting for a reply'], contacted: ['phone', 'Contacted'], drafted: ['send', 'Draft ready to send'],
+  sent: ['check', 'Sent, waiting for a reply'], drafted: ['send', 'Draft ready to send'],
   'not contacted': ['user', 'Not contacted yet'], rejected: ['x', 'Rejected'], dropped: ['x', 'Dropped'] };
 function bandOf(r) {  // [icon, word, colour]: the band and the State filter say the same
   const closed = r.ad === 'closed' && ['drafted', 'not contacted'].includes(r.status);
@@ -129,7 +128,7 @@ const KIND = { research: 'Research', plan: 'Plan', draft: 'Draft', notes: 'Notes
 const PCOL = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#4a3aa7', '#008300', '#e34948', '#0e8a96', '#9a6b2f'];
 
 let data = null;
-const st = { view: 'leads', project: '', q: '', status: '', lead: '', facets: {}, sort: '', shown: { ...STEP }, allChips: false };
+const st = { view: 'leads', project: '', q: '', status: '', lead: '', facets: {}, sort: '', shown: { ...STEP }, allChips: false, needsOpen: false };
 const CHIPS = 8;  // project chips shown before "+ N more"
 
 const fmtDate = (d) => {  // a YYYY-MM-DD day (or the start of an ISO time) as today / yesterday / 3 days ago / 1 Dec
@@ -487,13 +486,23 @@ function closeLead(keepHash) {
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLead(); });
 
-function projectCards() {
+const pickProject = (id) => { st.project = id; st.status = ''; st.facets = {}; st.shown = { ...STEP }; render(); };
+function projectCards() {  // the cards are the project filter (no second chip row): All first, then each group
   const ps = data.projects.filter((p) => p.leads);
-  return h('div', { class: 'pcards' }, ps.map((p) => {
+  const asks = {};
+  for (const q of data.waiting || []) asks[q.project] = (asks[q.project] || 0) + 1;
+  const all = data.leads, allMoving = all.filter((r) => !['not contacted', 'dropped', 'rejected'].includes(r.status)).length;
+  const allCard = h('button', { type: 'button', class: `pcard${st.project ? '' : ' on'}`, style: '--c:var(--accent)', onclick: () => pickProject('') },
+    h('span', { class: 'pn' }, 'All projects'),
+    h('span', { class: 'big' }, String(all.length)),
+    statusBar(all),
+    h('span', { class: 'ps' }, `${allMoving} moving`, h('em', null, `${ps.length} projects`)));
+  return h('div', { class: 'pcards' }, allCard, ps.map((p) => {
     const rows = data.leads.filter((r) => r.project === p.id);
     const moving = rows.filter((r) => !['not contacted', 'dropped', 'rejected'].includes(r.status)).length;
     return h('button', { type: 'button', class: 'pcard' + (st.project === p.id ? ' on' : ''), style: `--c:${pcolor(p.id)}`,
-      onclick: () => { st.project = st.project === p.id ? '' : p.id; st.status = ''; st.facets = {}; st.shown = { ...STEP }; render(); } },
+      onclick: () => pickProject(st.project === p.id ? '' : p.id) },
+      asks[p.id] ? h('span', { class: 'pask' }, `${asks[p.id]} need you`) : null,
       h('span', { class: 'pn' }, p.name),
       h('span', { class: 'big' }, String(p.leads)),
       statusBar(rows),
@@ -501,13 +510,16 @@ function projectCards() {
   }));
 }
 
-function waitingCards() {  // open decision cards a lead group waits on: the next move is his
+function needsYou() {  // open decision cards a lead group waits on: one button, the list opens under it
   const rows = (data.waiting || []).filter((q) => !st.project || q.project === st.project);
   if (!rows.length) return null;
-  return h('section', { class: 'waits' }, rows.map((q) => h('a', { class: 'wait', href: `/decisions#/q/${q.id}`, style: `--c:${pcolor(q.project)}` },
-    h('span', { class: 'wk' }, 'Waiting on you'),
-    h('span', { class: 'wq' }, q.question),
-    h('span', { class: 'wp' }, pname(q.project)))));
+  return h('details', { class: 'needs', open: st.needsOpen || null, ontoggle: (e) => { st.needsOpen = e.target.open; } },
+    h('summary', null, h('i', { class: 'dot' }), `${rows.length} need you`),
+    h('div', { class: 'needs-pop' },
+      rows.map((q) => h('a', { class: 'wait', href: `/decisions#/q/${q.id}`, style: `--c:${pcolor(q.project)}` },
+        h('span', { class: 'wq' }, q.question),
+        h('span', { class: 'wp' }, pname(q.project)))),
+      h('a', { class: 'needs-all', href: '/decisions' }, 'Open in Decisions', ic('arrow'))));
 }
 
 // the jobs that keep this list fresh, with when they last ran and run next: nothing here updates unseen
@@ -635,14 +647,11 @@ function renderLeads(v) {
         h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(all.length)), h('span', { class: 'k' }, 'businesses researched')),
         h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(moving)), h('span', { class: 'k' }, 'drafted or contacted')),
         h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(data.projects.filter((p) => p.leads).length)), h('span', { class: 'k' }, 'projects'))),
-      h('div', { class: 'stack' }, statusBar(pick, true), legend(pick))),
-    waitingCards(),
+      h('div', { class: 'stack' }, statusBar(pick, true), legend(pick)),
+      needsYou()),
     feedStrip(),
     projectCards(),
-    h('div', { class: 'filters' },
-      chips(data.projects.filter((p) => p.leads).map((p) => [p.id, p.leads]), st.project,
-        (id) => { st.project = id; st.status = ''; st.facets = {}; st.shown = { ...STEP }; render(); }, all.length),
-      search('Search a name, town, what we know…')),
+    h('div', { class: 'filters' }, search('Search a name, town, what we know…')),
     facetBar() || h('div', { class: 'facets', hidden: true }),
     h('div', { id: 'list' })].filter(Boolean));
   renderList();
@@ -707,12 +716,26 @@ function renderList() {
   }
 }
 
+// the header's Business row (scripts/nav.py) holds Leads and Research of this page next to Money: it is the view switch
+/** @returns {[HTMLAnchorElement, string][]} */
+function viewLinks() {
+  return [...document.querySelectorAll('nav.sys a[href^="/outreach#"]')].map((a) => [/** @type {HTMLAnchorElement} */ (a), a.getAttribute('href').split('#')[1]]);
+}
+function viewTabs() {
+  for (const [a, v] of viewLinks()) {
+    const on = v === st.view;
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    const n = String((v === 'research' ? data.research : data.leads).length);
+    const c = a.querySelector('.count') || a.appendChild(h('span', { class: 'count' }));
+    c.textContent = n;
+  }
+}
+
 function render() {
   if (!data) return;
   writeHash();
-  $('n-leads').textContent = data.leads.length;
-  $('n-research').textContent = data.research.length;
-  document.querySelectorAll('.views a').forEach((a) => a.classList.toggle('on', /** @type {HTMLElement} */ (a).dataset.v === st.view));
+  viewTabs();
   const v = $('view');
   const keepFocus = document.activeElement && document.activeElement.id === 'q';
   v.replaceChildren();
@@ -749,10 +772,10 @@ data = snap.get('outreach');
 if (!data) try { data = JSON.parse(localStorage.getItem('outreach.snap')); } catch { data = null; }
 try { render(); painted = data ? JSON.stringify(data) : ''; } catch { data = null; painted = ''; }  // a snapshot that no longer fits waits for fresh data
 void load();
-document.querySelectorAll('.views a').forEach((/** @type {HTMLElement} */ a) => a.addEventListener('click', (e) => {
+viewLinks().forEach(([a, v]) => a.addEventListener('click', (e) => {
   e.preventDefault();
-  if (st.view === a.dataset.v) return;
-  st.view = a.dataset.v; st.project = ''; st.status = ''; st.q = ''; st.shown = { ...STEP };
+  if (st.view === v) return;
+  st.view = v; st.project = ''; st.status = ''; st.q = ''; st.shown = { ...STEP };
   render(); scrollTo(0, 0);
 }));
 // phones: Outreach is the last Home tab, scrolled into sight once the header has its theme button

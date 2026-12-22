@@ -105,12 +105,83 @@ def plain(path: str) -> str:
     return words[:1].upper() + words[1:] if words else path
 
 
+def folder_word(name: str) -> str:
+    """A top-level home folder as a person says it: hidden folders are one group, loose files one line."""
+    if name.startswith('('):
+        return 'settings and keys'
+    if name.startswith('.'):
+        return "app settings and AI tools' data"
+    return 'app data' if name == 'Library' else plain(name)
+
+
 def folder_names(folders: list[dict[str, Any]], shown: int = 6) -> str:
     """The biggest folders in plain words, the rest counted."""
     big = sorted(folders, key=lambda f: -int(f.get('bytes') or 0))
-    names = list(dict.fromkeys(plain(str(f.get('name') or '')) for f in big))
+    names = list(dict.fromkeys(folder_word(str(f.get('name') or '')) for f in big if f.get('bytes')))
     more = len(names) - shown
     return ', '.join(names[:shown]) + (f' and {more} more' if more > 0 else '')
+
+
+APP_ICONS = {'Voice Memos': '🎙️', 'Notes': '📝', 'Messages': '💬', 'Mail': '✉️', 'Contacts': '👤', 'Reminders': '☑️',
+             'Calendar': '📅', 'Shortcuts': '⚡', 'Safari': '🧭', 'Call history': '📞', 'Wispr Flow': '🎤'}
+FOLDER_ICONS = {'Pictures': '🖼️', 'Downloads': '📥', 'Movies': '🎬', 'Documents': '📄', 'Music': '🎵',
+                'Desktop': '🖥️',
+                'Projects': '🧑‍💻', 'Library': '🧩', 'Applications': '📦'}
+DOTS = "app settings and AI tools' data"
+
+
+def folder_check(f: dict[str, Any], box: str) -> tuple[str, str]:
+    """One folder's proof, counted file by file right after the copy. Files new on the Mac and not on the box are amber;
+    files on both that differ are app or agent state written during the run, so they read as changing, not as a gap.
+    Lines that sum loose files (names in brackets) carry no counts."""
+    if f.get('files') is None:
+        return 'copied, not counted', 'live'
+    n, there = int(f.get('files') or 0), int(f.get('atlas_files') or 0)
+    new, changing = int(f.get('missing') or 0), int(f.get('changed') or 0)
+    if n and not there:
+        return f'✗ not on {box}', 'bad'
+    if new:
+        return f'{new:,} new, not on {box} yet', 'warn'
+    if changing:
+        return f'✓ on {box} · {changing:,} changing', 'live'
+    return f'✓ on {box}', 'good'
+
+
+def folder_line(f: dict[str, Any], name: str, icon: str, box: str) -> dict[str, Any]:
+    check, tone = folder_check(f, box)
+    n = f.get('files')
+    count = f'{int(n):,} file{"s" * (int(n) != 1)}' if n is not None else ''
+    return {'icon': icon, 'name': name, 'size': size(f.get('bytes')), 'count': count, 'check': check, 'tone': tone,
+            'bytes': f.get('bytes')}
+
+
+def biggest(x: dict[str, Any]) -> int:
+    """Sort key, biggest first; a folder counted but not sized (Projects, its own copy) goes first."""
+    b = x.get('bytes')
+    return -(int(b) if b is not None else 1 << 50)
+
+
+def folder_lines(folders: list[dict[str, Any]], box: str) -> list[dict[str, Any]]:
+    """Every folder in the copy, biggest first, as a line with its own count and check; hidden folders as one summed
+    line whose parts come along (drawn folded). Folders with no files are left out of both."""
+    lines: list[dict[str, Any]] = []
+    dots: list[dict[str, Any]] = []
+    for f in sorted(folders, key=biggest):
+        name = str(f.get('name') or '')
+        if not f.get('bytes') and not f.get('files'):
+            continue
+        if name.startswith('.'):
+            dots.append(f)
+            continue
+        icon = '🔑' if name.startswith('(') else FOLDER_ICONS.get(name, '📁')
+        lines.append(folder_line(f, folder_word(name) if name.startswith('(') or name == 'Library' else name, icon, box))
+    if dots:
+        keys = ('bytes', 'files', 'atlas_files', 'missing', 'changed')
+        total = {k: sum(int(d.get(k) or 0) for d in dots) for k in keys}
+        line = folder_line(total, DOTS, '⚙️', box)
+        line['parts'] = [folder_line(d, f'{plain(str(d["name"]))} ({d["name"]})', '•', box) for d in dots]
+        lines.append(line)
+    return sorted(lines, key=biggest)
 
 
 def day(at: float) -> str:
@@ -175,6 +246,9 @@ def worst(*tones: str) -> str:
 
 
 HOME, CLOUD = 'home', 'cloud'
+# Home folders the Mac copy leaves to a cloud drive (its report's `excluded`): one row each, its one copy in that cloud.
+CLOUD_ONLY = {'~/Library/Mobile Documents': ('☁️', 'iCloud Drive', 'iCloud'),
+              '~/Library/CloudStorage': ('🗂️', 'Cloud drives', 'Google Drive etc.')}
 
 
 def copies(places: list[tuple[str, str]]) -> tuple[str, str]:
@@ -188,7 +262,7 @@ def copies(places: list[tuple[str, str]]) -> tuple[str, str]:
     if not cloud:
         return 'only at home', 'warn'
     if len(sites) == 1:
-        return 'only one copy', 'warn'
+        return f'1 copy ({next(iter(sites))} only)', 'warn'
     return f'{len(sites)} places, {cloud} in the cloud', 'good'
 
 
@@ -196,23 +270,36 @@ def fresh(at: float | None, now: float) -> str:
     return 'good' if at and now - at < STALE_H * 3600 else 'warn'
 
 
-def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
-    places = cast(dict[str, str], cfg.get('places') or {})
-    box_name, offsite_name = places.get('box') or 'the backup box', places.get('offsite') or 'off-site'
-    box, offsite, github, icloud = (box_name, HOME), (offsite_name, CLOUD), ('GitHub', CLOUD), ('iCloud', CLOUD)
-    sets = cast(dict[str, str], cfg.get('datasets') or {})
-    sizes = dataset_sizes(p)
-    out: list[Row] = []
+class Ctx:
+    """What every row reads: the probe, the settings, the clock, and the places in plain words."""
 
-    # 1. The Mac's personal folders, from the report its nightly copy writes.
-    raw = text(p, 'mac_report')
-    report: dict[str, Any] = {}
-    if raw:
-        try:
-            report = cast(dict[str, Any], json.loads(raw))
-        except ValueError:
-            report = {'ok': False, 'error': 'the report is not readable'}
-    mac_at = stamp(p, 'mac_ok')
+    def __init__(self, p: Probe, cfg: dict[str, Any], now: float) -> None:
+        self.p, self.cfg, self.now = p, cfg, now
+        names = cast(dict[str, str], cfg.get('places') or {})
+        self.box_name = names.get('box') or 'the backup box'
+        self.offsite_name = names.get('offsite') or 'off-site'
+        self.box, self.offsite = (self.box_name, HOME), (self.offsite_name, CLOUD)
+        self.github, self.icloud = ('GitHub', CLOUD), ('iCloud', CLOUD)
+        self.sets = cast(dict[str, str], cfg.get('datasets') or {})
+        self.sizes = dataset_sizes(p)
+
+    def size_of(self, row: str) -> int | None:
+        return self.sizes.get(self.sets.get(row, ''))
+
+
+def mac_report(c: Ctx) -> tuple[dict[str, Any], str | None]:
+    raw = text(c.p, 'mac_report')
+    if not raw:
+        return {}, None
+    try:
+        return cast(dict[str, Any], json.loads(raw)), raw
+    except ValueError:
+        return {'ok': False, 'error': 'the report is not readable'}, raw
+
+
+def mac_row(c: Ctx, report: dict[str, Any], raw: str | None) -> Row:
+    """1. The Mac's home folder, from the report its nightly copy writes."""
+    mac_at = stamp(c.p, 'mac_ok')
     folders = cast(list[dict[str, Any]], report.get('folders') or [])
     if not raw:
         tone, why = 'warn', 'its folder report is not written yet'
@@ -220,75 +307,130 @@ def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
         tone, why = 'bad', 'last copy failed: ' + str(report.get('error') or 'no reason given')[:80]
     else:
         mac_at = float(report.get('at') or 0) or mac_at
-        tone, why = fresh(mac_at, now), ''
+        tone, why = fresh(mac_at, c.now), ''
+        unread = cast(list[Any], report.get('unreadable') or [])
+        if unread:
+            tone, why = 'warn', f'{len(unread)} file{"s" * (len(unread) != 1)} could not be read last night'
     names = folder_names(folders) or 'Desktop, Documents, Pictures, Projects and more'
-    out.append({'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [box],
-                'bytes': sum(int(f.get('bytes') or 0) for f in folders) or sizes.get(sets.get('mac', '')),
-                'at': mac_at, 'tone': worst(tone, fresh(mac_at, now)), 'why': why,
-                'how': 'the Mac copies them every night and says what it sent'})
+    if report.get('scope'):
+        names = f"{str(report['scope']).capitalize()}: {names}"
+    lines = folder_lines(folders, c.box_name)
+    apps = [folder_line(a, str(a.get('name') or plain(str(a.get('path') or ''))), APP_ICONS.get(str(a.get('name')), '📱'),
+                        c.box_name)
+            for a in cast(list[dict[str, Any]], report.get('apps') or [])]
+    checked = float(report.get('verified_at') or 0) or None
+    if lines and checked:
+        same = sum(x['tone'] in ('good', 'live') for x in lines)
+        names = f'{same} of {len(lines)} folders on {c.box_name} file for file'
+        if not why and same < len(lines):
+            why = 'the rest have new files made after the copy: the next copy takes them'
+        lost = [x['name'] for x in lines if x['tone'] == 'bad']
+        if lost:
+            tone, why = 'bad', f'not on {c.box_name}: ' + ', '.join(lost)
+    code = cast(dict[str, Any], report.get('code') or {})
+    stale = code_words(code)
+    if stale and tone != 'bad':
+        tone, why = 'warn', f'{why}; {stale}' if why else stale
+    return {'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [c.box], 'folders': lines, 'apps': apps,
+            'checked': checked, 'proof': f'Every folder, Mac against {c.box_name}',
+            'bytes': sum(int(f.get('bytes') or 0) for f in folders) or c.size_of('mac'),
+            'at': mac_at, 'tone': worst(tone, fresh(mac_at, c.now)), 'why': why,
+            'how': 'the Mac copies them every night and says what it sent'}
 
-    # 2. Code: every GitHub repo, mirrored nightly with an off-site copy.
-    ok, off, restore = stamp(p, 'code_ok'), stamp(p, 'code_offsite'), stamp(p, 'code_restore')
-    repos = [x for x in (text(p, 'code_repos') or '').split() if '/' in x]
-    oldest = min(ok or 0, off or 0) or None
+
+def code_rows(c: Ctx) -> list[Row]:
+    """2. Code: every GitHub repo, mirrored nightly with an off-site copy. 3. Machine setup, inside that mirror."""
+    now = c.now
+    ok, off, restore = stamp(c.p, 'code_ok'), stamp(c.p, 'code_offsite'), stamp(c.p, 'code_restore')
+    repos = [x for x in (text(c.p, 'code_repos') or '').split() if '/' in x]
     why = '' if fresh(ok, now) == 'good' else f'mirror last good {ago(ok, now)}'
     if fresh(ok, now) == 'good' and fresh(off, now) != 'good':
-        why = f'{offsite_name} copy last good {ago(off, now)}'
-    out.append({'icon': '🧑‍💻', 'name': 'Code', 'what': f'all {len(repos)} GitHub repos' if repos else 'every GitHub repo',
-                'where': [github, box, offsite], 'bytes': sizes.get(sets.get('code', '')), 'at': oldest,
-                'tone': worst(fresh(ok, now), fresh(off, now)), 'why': why,
-                'how': 'nightly mirror job' + (f', restore tested {ago(restore, now)}' if restore else '')})
+        why = f'{c.offsite_name} copy last good {ago(off, now)}'
+    lost = [r for r in cast(list[str], c.cfg.get('setup_repos') or []) if r not in repos]
+    where = [c.github, c.box, c.offsite]
+    return [{'icon': '🧑‍💻', 'name': 'Code', 'what': f'all {len(repos)} GitHub repos' if repos else 'every GitHub repo',
+             'where': where, 'bytes': c.size_of('code'), 'at': min(ok or 0, off or 0) or None,
+             'tone': worst(fresh(ok, now), fresh(off, now)), 'why': why,
+             'how': 'nightly mirror job' + (f', restore tested {ago(restore, now)}' if restore else '')},
+            {'icon': '🛠️', 'name': 'Machine setup', 'what': 'setup scripts, app list, Claude settings',
+             'where': where, 'bytes': None, 'at': ok, 'tone': 'bad' if lost else fresh(ok, now),
+             'why': ('not in the mirror: ' + ', '.join(r.split('/')[-1] for r in lost)) if lost else '',
+             'how': 'same nightly mirror job'}]
 
-    # 3. Machine setup: the repos that rebuild a machine, inside the same mirror.
-    want = cast(list[str], cfg.get('setup_repos') or [])
-    lost = [r for r in want if r not in repos]
-    out.append({'icon': '🛠️', 'name': 'Machine setup', 'what': 'setup scripts, app list, Claude settings',
-                'where': [github, box, offsite], 'bytes': None, 'at': ok,
-                'tone': 'bad' if lost else fresh(ok, now),
-                'why': ('not in the mirror: ' + ', '.join(r.split('/')[-1] for r in lost)) if lost else '',
-                'how': 'same nightly mirror job'})
 
-    # 4. Keys and passwords: the encrypted vault in git, checked hourly; the Apple keychain no job can see.
-    journal = output(p, 'keys')
+def keys_row(c: Ctx) -> Row:
+    """4. Keys and passwords: the encrypted vault in git, checked hourly; the Apple keychain no job can see."""
+    journal = output(c.p, 'keys')
     probs = key_problems(journal) if journal is not None else []
     runs = re.findall(r'^(\d{9,})(?:\.\d+)?\s', journal or '', flags=re.M)
     key_at = float(runs[-1]) if runs else None
-    out.append({'icon': '🔑', 'name': 'Keys and passwords',
-                'what': 'API keys and passwords',
-                'where': [github, box, offsite, ('iCloud Keychain', CLOUD)], 'bytes': None, 'at': key_at, 'verb': 'checked',
-                'tone': 'warn' if journal is None or probs else fresh(key_at, now),
-                'why': 'key check not readable' if journal is None else key_words(probs) if probs else '',
-                'how': 'vault is in git; hourly key check; iCloud Keychain is not checked by any job'})
+    return {'icon': '🔑', 'name': 'Keys and passwords', 'what': 'API keys and passwords',
+            'where': [c.github, c.box, c.offsite, ('iCloud Keychain', CLOUD)], 'bytes': None, 'at': key_at, 'verb': 'checked',
+            'tone': 'warn' if journal is None or probs else fresh(key_at, c.now),
+            'why': 'key check not readable' if journal is None else key_words(probs) if probs else '',
+            'how': 'vault is in git; hourly key check; iCloud Keychain is not checked by any job'}
 
-    # 5. Photos: originals in iCloud, a copy in the photo library on the box.
-    ph = (output(p, 'photos') or '').strip().split('|')
+
+def photos_row(c: Ctx) -> Row:
+    """5. Photos: originals in iCloud, a copy in the photo library on the box."""
+    ph = (output(c.p, 'photos') or '').strip().split('|')
     count = int(ph[0]) if ph[0].isdigit() else None
     newest = float(ph[1]) if len(ph) > 1 and re.fullmatch(r'\d+(\.\d+)?', ph[1]) else None
-    tone = fresh(newest, now) if count is not None else 'warn'
-    out.append({'icon': '📷', 'name': 'Photos', 'what': f'{count:,} photos and videos' if count else 'photos and videos',
-                'where': [icloud, box], 'bytes': sizes.get(sets.get('photos', '')), 'at': newest, 'tone': tone,
-                'why': ('photo library not readable' if count is None else
-                        f'{box_name} copy is from {day(newest)}: newer photos are only in iCloud'
-                        if tone != 'good' and newest else ''),
-                'how': f'photo library on {box_name}; not proven that new photos keep reaching it'})
+    tone = fresh(newest, c.now) if count is not None else 'warn'
+    behind = f'{c.box_name} copy is from {day(newest)}: newer photos are only in iCloud' if tone != 'good' and newest else ''
+    return {'icon': '📷', 'name': 'Photos', 'what': f'{count:,} photos and videos' if count else 'photos and videos',
+            'where': [c.icloud, c.box], 'bytes': c.size_of('photos'), 'at': newest, 'tone': tone,
+            'why': 'photo library not readable' if count is None else behind,
+            'how': f'photo library on {c.box_name}; not proven that new photos keep reaching it'}
 
-    # 6. Work on the Mac that GitHub doesn't have, and anything big no backup covers (the nightly scan learns these).
+
+def code_words(code: dict[str, Any]) -> str:
+    """The backup script the Mac ran: not main, or main behind GitHub, means a fix may not have reached it."""
+    if not code:
+        return ''
+    branch, behind = str(code.get('branch') or '?'), int(code.get('behind_main') or 0)
+    if branch != 'main':
+        return f'the copy ran from branch {branch}, not main'
+    return f'the copy ran code {behind} commit{"s" * (behind != 1)} behind GitHub' if behind else ''
+
+
+def repo_lines(rp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Only code that is on the Mac and nowhere else: commits GitHub doesn't have, or repos GitHub couldn't be asked about.
+    Everything else in ~/Projects is in the Mac copy on the box (the Projects folder line proves it)."""
+    def line(name: object, count: str, check: str) -> dict[str, Any]:
+        return {'icon': '🧑\u200d💻', 'name': str(name), 'size': '', 'count': count, 'check': check, 'tone': 'warn'}
+    return ([line(u.get('repo'), f"{int(u.get('commits') or 0):,} commits", 'only on the Mac')
+             for u in cast(list[dict[str, Any]], rp.get('unpushed') or [])] +
+            [line(n, '', 'not checked') for n in cast(list[Any], rp.get('unknown') or [])])
+
+
+def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
+    """6. Mac work GitHub doesn't have, folders left to a cloud drive (one copy there), and anything no backup covers."""
+    out: list[Row] = []
     rp = cast(dict[str, Any], report.get('repos') or {})
-    no_remote = cast(list[Any], rp.get('no_remote') or [])
-    unpushed = cast(list[Any], rp.get('unpushed') or [])
-    dirty = cast(list[Any], rp.get('uncommitted') or [])
-    if no_remote or unpushed or dirty:
-        bits = [f'{n} {what}' for n, what in ((len(no_remote), 'with no GitHub'), (len(unpushed), 'with unsent commits'),
-                                              (len(dirty), 'with unsaved changes')) if n]
-        total = rp.get('total') or '?'
-        out.append({'icon': '📤', 'name': 'Mac work not on GitHub', 'what': ', '.join(bits) + f' (of {total} repos)',
-                    'where': [box], 'bytes': None, 'at': mac_at, 'tone': 'warn',
-                    'why': '', 'how': 'the Mac checks every repo each night'})
-    for u in cast(list[dict[str, Any]], report.get('uncovered') or []):
-        out.append({'icon': '📁', 'name': str(u.get('path') or '?'), 'what': 'big and new on the Mac',
-                    'where': [],
-                    'bytes': u.get('bytes'), 'at': None, 'tone': 'bad', 'why': 'not covered by any backup',
-                    'how': 'found by the nightly scan of the home folder'})
+    lines = repo_lines(rp)
+    if lines:  # shown only when some code is on the Mac alone
+        n = len(lines)
+        out.append({'icon': '📤', 'name': 'Code only on the Mac', 'what': f'{n} repo{"s" * (n != 1)} GitHub does not have',
+                    'where': [c.box], 'bytes': None, 'at': report.get('at'), 'tone': 'warn', 'folders': lines,
+                    'checked': None, 'proof': 'Not on GitHub', 'why': '', 'how': 'the Mac checks every repo each night'})
+    for e in cast(list[dict[str, Any]], report.get('excluded') or []):
+        cloud = CLOUD_ONLY.get(str(e.get('path') or ''))
+        if cloud and e.get('kind') == 'elsewhere':
+            out.append({'icon': cloud[0], 'name': cloud[1], 'what': 'files kept in the cloud drive, not copied by the Mac',
+                        'where': [(cloud[2], CLOUD)], 'bytes': None, 'at': None, 'tone': 'good', 'why': '',
+                        'how': 'the Mac copy leaves it to the cloud'})
+    out.extend({'icon': '📁', 'name': str(u.get('path') or '?'), 'what': 'big and new on the Mac', 'where': [],
+                'bytes': u.get('bytes'), 'at': None, 'tone': 'bad', 'why': 'not covered by any backup',
+                'how': 'found by the nightly scan of the home folder'}
+               for u in cast(list[dict[str, Any]], report.get('uncovered') or []))
+    return out
+
+
+def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
+    c = Ctx(p, cfg, now)
+    report, raw = mac_report(c)
+    out = [mac_row(c, report, raw), *code_rows(c), keys_row(c), photos_row(c), *mac_extra_rows(c, report)]
     for r in out:  # a fresh copy in one place, or only at home, is still not safe
         words, tone = copies(r['where'])
         r['copies'] = words
@@ -315,7 +457,11 @@ def item(r: Row, now: float) -> dict[str, Any]:
     chips = [x for x in (size(r.get('bytes')), age) if x]
     places = [{'label': label, 'kind': kind} for label, kind in r['where']]
     return {'icon': r['icon'], 'title': r['name'], 'sub': r['what'], 'places': places, 'copies': r['copies'], 'chips': chips,
-            'note': r['why'] or r['how'], 'tone': r['tone']}
+            'note': r['why'] or r['how'], 'tone': r['tone'],
+            **({'folders': r['folders'], 'apps': r.get('apps') or [], 'proof': r.get('proof') or '',
+                'checked': (f"counted file by file {ago(r['checked'], now)}" if r.get('checked')
+                            else '' if r.get('proof') else 'not counted file by file yet')}
+               if r.get('folders') else {})}
 
 
 class Backups:

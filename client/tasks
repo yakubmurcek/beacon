@@ -218,7 +218,7 @@ CLIENT_UNITS = tuple(settings.CONFIG['agent'].get('client_units') or ())
 INTERNAL_REPOS = tuple(settings.CONFIG['agent']['internal_repos'])
 
 BASH_RULES = [
-    # send: mail, chat or SMS to someone. Drafts (IMAP APPEND) and his own Telegram bot are not sends.
+    # send: mail, chat or SMS to someone. Drafts (IMAP APPEND) and his own Beacon inbox (`notify`) are not sends.
     ('send', 'mail CLI', r'(^|\s)(sendmail|msmtp|mutt|mailx|swaks)\b|(^|\s)mail\s+-s\b'),
     ('send', 'SMTP', r'smtplib|smtps?://|\.sendmail\(|\bsend_message\(|nodemailer|\bsmtp\.(gmail|mail|office365|seznam)'),
     ('send', 'Mail/Messages app', r'osascript\b.*\b(mail|messages)\b.*\bsend\b|osascript\b.*\bsend\b.*\b(mail|messages)\b'),
@@ -776,7 +776,7 @@ def _risky_mcp(name, ti):
 
 def _mcp_reaches_nobody(name):
     if 'claude-in-chrome' in name or 'claude_browser' in name:
-        return True  # clicks carry no meaning here; see the gap in the README
+        return True  # clicks carry no meaning here; see the gap in the reference
     return name.split('__')[1] in INTERNAL_MCP or 'draft' in name  # his own agent sessions, notes and drafts
 
 
@@ -3533,11 +3533,25 @@ def cmd_handoff(a):
 
 
 def cmd_note(a):
+    refused = decision_note_refusal(call(f'/api/tasks/{a.id}'), author())
+    if refused:
+        sys.exit(refused)
     call(f'/api/tasks/{a.id}/comments', {'text': read_text(a.text), 'author': author()})
     print(f'noted on #{a.id}')
     nudge = his_step_left(call(f'/api/tasks/{a.id}'))
     if nudge:
         print(nudge)
+
+
+def decision_note_refusal(t, who):
+    """A session may not note on a task the hub filed only to hold his question while it waits on him; once he
+    answered, the resumed run reports there. 2026-12-15: his two task-page asks were parked there as a note, read
+    only if he said yes to an unrelated card, and the note satisfied the Stop hook. '' = allowed."""
+    if 'decision' not in (t.get('tags') or []) or not t.get('waiting_on_him') or not (who or '').startswith('Claude Code'):
+        return ''
+    return (f"tasks: refused: #{t['id']} only holds his open question; a note there is read only if he answers it. "
+            'Something he asked for: `tasks add "<outcome>" -b -` (then `tasks handoff` or work it). More about the '
+            'question itself: `tasks ask` the same question again with the new line in -c.')
 
 
 def his_step_left(t):
@@ -3875,7 +3889,7 @@ class AnswerWait:
         # carried out already: in this chat (a button), or by the answer dispatcher while this machine slept.
         # Say so, so the session never does it a second time.
         print(f"?{qid} answered: {q['answer']}\nAlready carried out "
-              + ('in this chat' if q.get('answered_via') == 'chat' else 'elsewhere (answer-dispatcher; he got a Telegram and a note on the task)')
+              + ('in this chat' if q.get('answered_via') == 'chat' else 'elsewhere (answer-dispatcher; he got a Beacon inbox line and a note on the task)')
               + ': check its result, do not repeat it.', flush=True)
         still_open(self.rest(qid))
         return self.DONE

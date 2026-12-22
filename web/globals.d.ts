@@ -19,6 +19,7 @@ interface Window {
   hubRefreshBadge?: () => void;
   /** The feedback pen (feedback.js); copy() is the page copy its picture is drawn from, for the layout check. */
   hubFeedback?: { copy: () => Promise<SVGElement> };
+  hubUx?: { log: (k: string, fields?: Record<string, unknown>) => void; page: () => string };
   /** Safari's prefix (older iPhones). */
   webkitAudioContext?: typeof AudioContext;
   modernScreenshot?: { domToPng: (node: Node, options?: object) => Promise<string> };

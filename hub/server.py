@@ -14,6 +14,7 @@ so only tailnet devices can reach it. Writes need the bearer token; reads don't.
 """
 import gzip
 import hmac
+import importlib
 import json
 import logging
 import mimetypes
@@ -37,13 +38,14 @@ from buildlog import BuildLog
 from cardrules import CardRules
 from desk import Desk
 from endings import Endings
+from featuremap import FeatureMap
 from feedback import Feedback
 from find import find
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
+from loose import Loose
 from machines import Machines
-from machines import telegram as machines_telegram
 from meetings import Meetings
 from moves import Moves
 from names import Names
@@ -56,16 +58,19 @@ from questions import Questions
 from rank import Rank
 from routes import ROUTES
 from rules import Rules
-from settings import CONFIG, HUB, OWNER_ID, TIMEZONE
+from settings import CONFIG, HUB, OWNER_ID, OWNER_NAME, TIMEZONE
 from settings import browser as browser_settings
 from settings import path as settings_path
 from steamhits import SteamHits
+from storage import Storage
 from store import Store, parse_filter
 from studio import Studio
+from studio import icon_file as studio_icon_file
 from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
+from ux import Ux
 from week import Week
 from whois import Whois, peer_address
 from xfeed import XFeed
@@ -94,6 +99,8 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/ai': 'ai.html',  # every job that runs a model by itself, its model, effort and cost
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
+              '/usage-map': 'usage-map.html',  # how he uses Beacon itself (hub/ux.py, task 2496)
+              '/map': 'map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
@@ -180,6 +187,7 @@ MOVED = {'/questions': ('/decisions', 301), '/outcomes': ('/team', 302),  # the 
          # an iPhone mic needs https: straight to the secure name
          '/talk': (lambda: (HUB.get('https') or '').rstrip('/') + '/labs?talk', 302)}
 ENDING_PATH = re.compile(r'^/api/endings/(\d+)/(clear|unclear|act)$')
+UX_BODY_MAX = 256 * 1024  # one batch of the pages' usage events (hub/ux.py)
 QUESTION_BODY_MAX = 24 * 1024 * 1024  # an ask may carry up to 4 screenshots (base64)
 
 class Handler(BaseHTTPRequestHandler):
@@ -194,8 +202,12 @@ class Handler(BaseHTTPRequestHandler):
     moves: Moves  # set in main(), like logins
     labs: Labs  # set in main(), like logins
     backups: Backups  # Handler.labs.backups, set in main()
+    storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
-    meetings: Meetings
+    meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
+    ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
+    featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
+    loose: Loose  # set in main(), like logins
     knowledge = None
     rules = None
     endings = None
@@ -304,6 +316,20 @@ class Handler(BaseHTTPRequestHandler):
         if self.machines:
             live['alarms'] = self.machines.health  # the home server's hub-watch checks the alarm path is alive
         return self.send_json(200, live)
+
+    def get_team_icon(self, path, q):
+        """A project's own picture for its Team card (hub/studio.py icon_file)."""
+        got = studio_icon_file(q.get('k', ''))
+        if not got:
+            return self.send_json(404, {'error': 'no icon'})
+        with open(got[0], 'rb') as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header('Content-Type', got[1])
+        self.send_header('Cache-Control', 'public, max-age=604800')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        return self.wfile.write(data)
 
     def get_outreach_logo(self, path, q):
         """A firm's icon by its website, cached."""
@@ -925,6 +951,34 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_ux(self, path):
+        """The pages' usage batches (web/ux.js): kept only from his own device's login, never from a token or a tagged
+        server, so an agent's headless check can't fill his numbers (204 either way: the page has nothing to fix)."""
+        if self.task_writer() != 'owner' or self.cross_site():
+            self.send_response(204)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return None
+        body = self.read_json(UX_BODY_MAX, required=True)
+        if body is None:
+            return None
+        try:
+            return self.send_json(200, self.ux.save(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def get_map(self, path, q):
+        """The Beacon map (a Labs experiment): it carries his own use of Beacon, so his login or the agents' token."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.featuremap.view())
+
+    def get_ux(self, path, q):
+        """The Usage map page: his own use of Beacon, counted (his login or the agents' token)."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.ux.view(int(q.get('days') or 14), q.get('device')))
+
     def post_names(self, path):
         who, body = self.writer_body()
         if not who:
@@ -1223,8 +1277,10 @@ KNOWLEDGE_LOOKUPS = ('thread', 'call', 'note', 'gbrain')
 GET_ROUTES = {
     '/ca.crt': (None, lambda h, path, q: h.send_ca()),  # the authority behind https://<hub>, for his devices
     '/api/outcomes': ('outcomes', _view('outcomes', 'view')),  # the results strip on top of Team
+    '/api/loose': ('loose', _view('loose', 'view')),  # loose ends on top of Team
     '/api/team': (None, lambda h, path, q: h.send_json(  # what each project's AI team does, in plain words
         200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
+    '/api/team/icon': (None, Handler.get_team_icon),
     '/api/live': (None, Handler.get_live),
     '/api/rank': ('rank', _view('rank', 'get')),  # AI Rank: http://beacon/rank and the Home tile
     '/api/ai': ('aijobs', _view('aijobs', 'view')),  # AI jobs: http://beacon/ai
@@ -1242,10 +1298,13 @@ GET_ROUTES = {
     '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
     '/api/machines': ('machines', _view('machines', 'api')),
     '/api/backups': ('backups', _view('backups', 'view')),  # is everything backed up (the Backups tab on Machines)
+    '/api/storage': ('storage', _view('storage', 'view')),  # where his data lives, disk by disk (the Storage tab on Machines)
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
+    '/api/ux': ('ux', Handler.get_ux),  # how he uses Beacon (hub/ux.py)
+    '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
@@ -1346,6 +1405,7 @@ POST_ROUTES = {
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
     '/api/names': ('names', Handler.post_names),
+    '/api/ux': ('ux', Handler.post_ux),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
@@ -1376,7 +1436,8 @@ def loops_on():
 
 def start_notify(live, loops=True):
     """Notices (hub/notify.py): every alarm and finished move lands in /inbox; only the live hub pushes to the phone,
-    through Beacon's own home-screen app (hub/webpush.py), Telegram while no phone has subscribed."""
+    through Beacon's own home-screen app (hub/webpush.py) only. A failed push stays held in the inbox and the minute
+    loop sends it again; there is no second channel (Telegram retired 2026-12-13)."""
     import machines as machines_mod  # after the sys.path line above, like every hub module
     import notify as notify_mod
     import webpush
@@ -1386,16 +1447,20 @@ def start_notify(live, loops=True):
     wp = Handler.webpush
 
     def name():
-        return 'webpush' if wp.ready() and wp.count() else 'telegram' if notify_mod.legacy_bin() else 'none'
-    send = notify_mod.first_of(*([wp.send] if wp.ready() else []), notify_mod.telegram) if live else None
-    Handler.notify = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name)
+        return 'webpush' if wp.ready() and wp.count() else 'none'
+    send = wp.send if live else None  # no key or no phone: it says so, and the notice waits in the inbox
+    def off():
+        return 'the hub has no push key' if not wp.ready() else '' if wp.count() else 'no phone turned them on in the Beacon app'
+    notices = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name, off)
+    Handler.notify = notices
+    machines_mod.PHONE = notices.health  # a dead push channel shows on the hub's own card (and the wall TV)
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
-        Handler.notify.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
-    Handler.tasks.on_close = outreach_done(Handler.tasks, Handler.notify, Handler.tasks.on_close)
+        notices.post(notify_mod.from_alarm(text, key, quiet, '🖥️ Machines')))
+    Handler.tasks.on_close = outreach_done(Handler.tasks, notices, Handler.tasks.on_close)
     if live:  # the live hub tells him when talk loses its own voice
-        Handler.talk.send = lambda text: machines_telegram(text, 'talk-voice')
+        Handler.talk.send = lambda text: bool(notices.post(notify_mod.from_alarm(text, 'talk-voice', False, '🗣️ Talk')))
         if loops:
-            Handler.notify.watch()
+            notices.watch()
 
 
 def outreach_done(tasks, notices, then=None):
@@ -1431,10 +1496,13 @@ def outreach_link(body):
 
 
 def start_background():
-    """The hub's own start-up jobs (HUB_LOOPS=0 skips them): the alarm watch, old cards' pictures, the warm-up."""
+    """The hub's own start-up jobs (HUB_LOOPS=0 skips them): the alarm watch, old cards' pictures, open PRs, mail stories,
+    the warm-up."""
     Handler.machines.watch()  # alarms only where HUB_ALARMS=1 (the live hub)
     Handler.logins.watch()  # the Claude sign-ins' end dates; the notice only where HUB_ALARMS=1
     threading.Thread(target=Handler.questions.harvest_open, daemon=True).start()
+    Handler.loose.kick()  # the open PRs from GitHub, so Team's loose ends are there on the first load
+    importlib.import_module('jobsearch.story').start(ask_haiku, OWNER_NAME)  # job-search cards: each mail thread as a story
 
     def warm():
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
@@ -1456,18 +1524,24 @@ def main():
     Handler.store = Store(db, TIMEZONE)
     Handler.tasks = Tasks(Handler.store)
     Handler.questions = Questions(Handler.store, Handler.tasks)
+    Handler.loose = Loose(Handler.store, Handler.tasks, Handler.questions)
+    Handler.loose.attach()  # done means merged (task 2480)
     Handler.feedback = Feedback(Handler.tasks, Handler.questions)
     Handler.rules = Rules(Handler.store, Handler.questions)
     Handler.titles = Titles(Handler.store, background=loops)
     Handler.narrator = Narrator(Handler.store, background=loops)
     Handler.progress = Progress(Handler.store, background=loops)
-    Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops)
+    Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops,
+                            questions=Handler.questions)
     Handler.machines = Machines(Handler.store)
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
+    Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
+    Handler.featuremap = FeatureMap(Handler.store, Handler.machines, Handler.loose, Handler.ux)  # the Beacon map (task 2497)
     Handler.steamhits = SteamHits(Handler.store)
     Handler.xfeed = XFeed(Handler.store)
-    Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks, live=Handler.store.live_now)
+    Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,
+                                live=Handler.store.live_now).use_job_search()
     Handler.knowledge = Knowledge()
     Handler.rank = Rank(Handler.store)
     Handler.outcomes = Outcomes(Handler.store)
@@ -1482,7 +1556,10 @@ def main():
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
+    Handler.labs.ux = Handler.ux  # its beacon_use source
+    Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
     Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
+    Handler.storage = Handler.labs.storage
     Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
     Handler.meetings = Meetings(Handler.store, Handler.tasks)
     # every page's next moves (task 1960): each page's own service is its data source

@@ -3,7 +3,8 @@
 
 Six main tabs, each page in exactly one of them; a main tab with more than one page gets one group row.
 Grouped by what he does there (2026-11-22, "home under System doesn't make sense"):
-  Team       what the agents did: results, the week, the build log, Lighthouse's Today and the wall TV
+  Team       what the agents did: results, the week, the build log, Lighthouse's Today and the wall TV. Team is the
+             home: no tab of its own (his call 2026-12-14), the Beacon logo opens it and its row shows on its pages.
   Tasks      the work
   Decisions  his say
   Business   users and money: leads, money
@@ -52,44 +53,57 @@ BOOT = [  # (what finds the script on a page, what replaces it)
     (re.compile(r'<script>try\{(?:(?!hub\.decisionsOpen)[^<])*hub\.decisionsOpen.*?</script>'), f'<script>{BADGE}</script>'),
 ]
 
+HOME = 'team'  # the group the logo opens; it gets no main tab (2026-12-14: "you still left the team card in the bar")
+
 # (key, label, [(page id, label, href)]); the first page is where the main tab goes
 NAV = [
     ('team', 'Team', [('team', 'Results', '/team'), ('week', 'Week', '/week'), ('buildlog', 'Build log', '/buildlog'),
                       ('today', 'Today', '/lighthouse/today'), ('wall', 'Wall', '/lighthouse/dashboard')]),
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
-    ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions'), ('inbox', 'Inbox', '/inbox'),
-                                ('meetings', 'Meetings', '/meetings')]),
-    ('business', 'Business', [('outreach', 'Outreach', '/outreach'), ('money', 'Money', '/budget')]),
-    ('knowledge', 'Knowledge', [('knowledge', 'Knowledge', '/knowledge')]),
+    ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions'), ('inbox', 'Inbox', '/inbox')]),
+    ('business', 'Business', [('outreach', 'Leads', '/outreach#leads'), ('research', 'Research', '/outreach#research'),
+                              ('money', 'Money', '/budget')]),
+    ('knowledge', 'Knowledge', [('knowledge', 'Knowledge', '/knowledge'), ('meetings', 'Meetings', '/meetings')]),
     ('system', 'System', [('usage', 'Usage', '/usage'), ('ai', 'AI jobs', '/ai'), ('machines', 'Machines', '/machines'),
                           ('power', 'Power', '/power'), ('labs', 'Labs', '/labs')]),
 ]
 
 # pages reached from another page, not from the nav: page id -> the page whose tab and row they show
-HIDDEN = {'rank': 'team'}
+HIDDEN = {'rank': 'team', 'usage-map': 'usage', 'map': 'labs'}  # usage-map: the System row is full at 1280 px (2026-12-14)
 
 # hub pages: file -> page id
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
-         'inbox.html': 'inbox', 'week.html': 'week', 'meetings.html': 'meetings'}
+         'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map', 'map.html': 'map',
+         'meetings.html': 'meetings'}
 
 
 def header_nav(page):
     """The main tabs, plus the group row when the page's group has more than one page."""
-    apps, group = [], ''
+    apps, group, home = [], '', ''
     hidden, page = page in HIDDEN, HIDDEN.get(page, page)
     for key, label, pages in NAV:
         ids = [p[0] for p in pages]
         cur = ' aria-current="page"' if page in ids else ''
+        if key == HOME:
+            home = cur
+            if cur and len(pages) > 1:
+                group = _group_row(label, pages, page, hidden)
+            continue
         badge = '<span class="badge" id="hub-decisions-badge"></span>' if key == 'decisions' else ''
         apps.append(f'<a class="app" href="{pages[0][2]}" data-app="{key}"{cur}>{_SVG}{ICONS[key]}</svg>'
                     f'<span>{label}</span>{badge}</a>')
         if cur and len(pages) > 1:
-            links = ''.join(f'<a href="{h}" class="on" aria-current="page">{t}</a>' if pid == page and not hidden else f'<a href="{h}">{t}</a>'
-                            for pid, t, h in pages)
-            group = f'<nav class="sys" aria-label="{label}">{links}</nav><span class="row-break" aria-hidden="true"></span>'
-    return f'{BRAND}<nav class="apps" aria-label="Hub">{"".join(apps)}</nav>{group}'
+            group = _group_row(label, pages, page, hidden)
+    brand = BRAND.replace('<a class="brand"', f'<a class="brand"{home}', 1) if home else BRAND
+    return f'{brand}<nav class="apps" aria-label="Hub">{"".join(apps)}</nav>{group}'
+
+
+def _group_row(label, pages, page, hidden):
+    links = ''.join(f'<a href="{h}" class="on" aria-current="page">{t}</a>' if pid == page and not hidden else f'<a href="{h}">{t}</a>'
+                    for pid, t, h in pages)
+    return f'<nav class="sys" aria-label="{label}">{links}</nav><span class="row-break" aria-hidden="true"></span>'
 
 
 # the old header: main tabs, an optional System row, and the old Home row of tools on some pages
@@ -118,7 +132,7 @@ def write_pages(check):
 
 
 # The page list ⌘K offers (web/cmdk.js imports it): every nav page and every hidden one, with its tab's icon.
-HIDDEN_LABELS = {'rank': ('AI Rank', '/rank')}
+HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'usage-map': ('Usage map', '/usage-map'), 'map': ('Beacon map', '/map')}
 PAGES_JS = WEB / 'nav-pages.js'
 
 
@@ -130,7 +144,8 @@ def _dump(v):
 def pages_js():
     groups = [{'key': k, 'label': lab, 'icon': ICONS[k]} for k, lab, _ in NAV]
     pages = [{'id': pid, 'label': t, 'href': h, 'group': k} for k, _, ps in NAV for pid, t, h in ps]
-    pages += [{'id': pid, 'label': t, 'href': h, 'group': HIDDEN[pid]} for pid, (t, h) in HIDDEN_LABELS.items()]
+    group_of = {pid: k for k, _, ps in NAV for pid, _, _ in ps}
+    pages += [{'id': pid, 'label': t, 'href': h, 'group': group_of[HIDDEN[pid]]} for pid, (t, h) in HIDDEN_LABELS.items()]
     return ('// Written by scripts/nav.py from its NAV: do not edit here (`python3 scripts/nav.py` rewrites it).\n'
             '/** @type {{key: string, label: string, icon: string}[]} */\n'
             f'export const GROUPS = {_dump(groups)};\n'

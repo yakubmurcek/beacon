@@ -87,12 +87,57 @@ class BackupsTest(unittest.TestCase):
         folders = [{'name': n, 'bytes': b} for n, b in (('Desktop', 1), ('.codex', 9), ('Pictures', 50), ('Music', 2),
                                                         ('Movies', 3), ('Documents', 4), ('.gemini', 5))]
         self.assertEqual(backups.folder_names(folders),
-                         'Pictures, Codex sessions, Gemini, Documents, Movies, Music and 1 more')
+                         "Pictures, app settings and AI tools' data, Documents, Movies, Music, Desktop")
+
+    def test_whole_home_report_folds_hidden_folders_and_shows_cloud_only_drives(self):
+        self.report.update(scope='whole home folder', unreadable=[], folders=[
+            {'name': 'Pictures', 'bytes': 9}, {'name': 'Library', 'bytes': 8}, {'name': '.claude', 'bytes': 7},
+            {'name': '.grok', 'bytes': 6}, {'name': '(files in the home folder: settings, shell history, keys)', 'bytes': 5},
+            {'name': 'Public', 'bytes': 0}])
+        self.report['excluded'] = [
+            {'path': '~/Library/Mobile Documents', 'why': 'iCloud Drive', 'kind': 'elsewhere'},
+            {'path': '~/Library/Caches', 'why': 'cache', 'kind': 'skip'}]
+        items = self.read()[0]
+        self.assertEqual(items[0]['sub'],
+                         "Whole home folder: Pictures, app data, app settings and AI tools' data, settings and keys")
+        drive = items[-1]
+        self.assertEqual((drive['title'], drive['tone'], drive['copies']), ('iCloud Drive', 'warn', '1 copy (iCloud only)'))
+        self.assertEqual(drive['note'], 'no second copy yet')
+
+    def test_every_folder_is_listed_with_its_own_count_against_the_box(self):
+        self.report.update(verified_at=NOW - 1800, folders=[
+            {'name': 'Pictures', 'bytes': 9_000, 'files': 13026, 'atlas_files': 13026, 'missing': 0, 'changed': 0},
+            {'name': 'Projects', 'bytes': None, 'files': 900, 'atlas_files': 890, 'missing': 10, 'changed': 2},
+            {'name': 'Movies', 'bytes': 5_000, 'files': 3, 'atlas_files': 0, 'missing': 3, 'changed': 0},
+            {'name': '.codex', 'bytes': 400, 'files': 1, 'atlas_files': 1, 'missing': 0, 'changed': 0},
+            {'name': '.grok', 'bytes': 300, 'files': 2, 'atlas_files': 2, 'missing': 0, 'changed': 1},
+            {'name': '(files in the home folder: settings, shell history, keys)', 'bytes': 200},
+            {'name': 'Drop', 'bytes': 0, 'files': 0, 'atlas_files': 0}])
+        self.report['apps'] = [{'name': 'Voice Memos', 'bytes': 100, 'files': 4, 'atlas_files': 4, 'missing': 0}]
+        mac = self.read()[0][0]
+        got = [(f['name'], f['count'], f['check'], f['tone']) for f in mac['folders']]
+        self.assertEqual(got, [
+            ('Projects', '900 files', '10 new, not on box yet', 'warn'),
+            ('Pictures', '13,026 files', '✓ on box', 'good'),
+            ('Movies', '3 files', '✗ not on box', 'bad'),
+            ("app settings and AI tools' data", '3 files', '✓ on box · 1 changing', 'live'),
+            ('settings and keys', '', 'copied, not counted', 'live')])
+        dots = mac['folders'][3]['parts']
+        self.assertEqual([d['name'] for d in dots], ['Codex sessions (.codex)', 'Grok (.grok)'])
+        self.assertEqual(mac['apps'][0]['check'], '✓ on box')
+        self.assertEqual(mac['checked'], 'counted file by file 30 min ago')
+        self.assertEqual((mac['tone'], mac['note']), ('bad', 'not on box: Movies'))
+        self.assertEqual(mac['sub'], '3 of 5 folders on box file for file')
+
+    def test_unreadable_files_turn_the_mac_row_amber(self):
+        self.report['unreadable'] = ['~/a', '~/b']
+        mac = self.read()[0][0]
+        self.assertEqual((mac['tone'], mac['note']), ('warn', '2 files could not be read last night'))
 
     def test_places_count_one_roof_as_one(self):
         home, cloud = backups.HOME, backups.CLOUD
         self.assertEqual(backups.copies([('box', home), ('nas', home)]), ('only at home', 'warn'))
-        self.assertEqual(backups.copies([('iCloud', cloud)]), ('only one copy', 'warn'))
+        self.assertEqual(backups.copies([('iCloud', cloud)]), ('1 copy (iCloud only)', 'warn'))
         self.assertEqual(backups.copies([('iCloud', cloud), ('box', home)]), ('2 places, 1 in the cloud', 'good'))
         self.assertEqual(backups.copies([]), ('no copy anywhere', 'bad'))
 
@@ -119,14 +164,28 @@ class BackupsTest(unittest.TestCase):
 
     def test_uncovered_and_unpushed_show_as_their_own_rows(self):
         self.report['uncovered'] = [{'path': '~/Games', 'bytes': 12_000_000_000}]
-        self.report['repos'].update(no_remote=['scratch'], unpushed=[{'repo': 'site', 'commits': 2}])
+        self.report['repos'].update(no_remote=['scratch'], unpushed=[{'repo': 'site', 'commits': 2}],
+                                    uncommitted=[{'repo': 'shop', 'files': 3}], plain_folders=['pdfs'])
         items, verdict = self.read()
         work, games = items[5], items[6]
-        self.assertEqual((work['title'], work['tone']), ('Mac work not on GitHub', 'warn'))
-        self.assertEqual(work['sub'], '1 with no GitHub, 1 with unsent commits (of 40 repos)')
+        self.assertEqual((work['title'], work['tone'], work['sub']),
+                         ('Code only on the Mac', 'warn', '1 repo GitHub does not have'))
+        self.assertEqual([(f['name'], f['count'], f['check']) for f in work['folders']],
+                         [('site', '2 commits', 'only on the Mac')])
+        self.report['repos'].update(unpushed=[], bundled=[{'repo': 'app', 'branches': ['dev']}])
+        self.assertNotIn('Code only on the Mac', [i['title'] for i in self.read()[0]])  # bundles, loose files: in the Mac copy
         self.assertEqual((games['title'], games['tone'], games['chips']), ('~/Games', 'bad', ['12 GB']))
         self.assertEqual((games['places'], games['copies']), ([], 'no copy anywhere'))
         self.assertEqual((verdict['value'], verdict['tone']), ('1 not covered', 'bad'))
+
+    def test_the_copy_running_old_code_turns_amber(self):
+        self.report['code'] = {'branch': 'main', 'behind_main': 0}
+        self.assertNotIn('ran', self.read()[0][0]['note'])
+        self.report['code'] = {'branch': 'langfuse-keys', 'behind_main': 0}
+        mac = self.read()[0][0]
+        self.assertEqual((mac['tone'], mac['note']), ('warn', 'the copy ran from branch langfuse-keys, not main'))
+        self.report['code'] = {'branch': 'main', 'behind_main': 3}
+        self.assertEqual(self.read()[0][0]['note'], 'the copy ran code 3 commits behind GitHub')
 
     def test_key_problems_come_from_the_last_run_only(self):
         self.assertEqual(self.read()[0][3]['tone'], 'good')

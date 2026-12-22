@@ -547,6 +547,11 @@ const SAYS = {
   empty: 'a picture leaves most of its height empty (fit it to what it draws)',
   taps: 'a button is too small to tap on a phone (give it a bigger tap area)',
 };
+// The feature map (web/ux-map.json, task 2496): every part it names must still exist on its page. A part that only
+// shows in some state (a drawer, a hash view, an empty list) says so in its "when" and is not required here.
+const UXMAP = JSON.parse(readFileSync(new URL('../web/ux-map.json', import.meta.url), 'utf8')).parts || [];
+const uxFound = new Set();
+const uxOn = (path) => UXMAP.filter((p) => p.page === 'shell' || '/' + p.page === path);
 const own = ownLines();
 if (!LIVE.length) throw new Error('no run-time badge class found in web/hub.js: update LIVE in this script');
 const browser = await launch();
@@ -576,6 +581,8 @@ for (const view of VIEWS) {
         }
       }
       seen.push([path, m.header]);
+      for (const id of await page.evaluate((ps) => ps.filter((p) => { try { return document.querySelector(p.selector); } catch { return false; } })
+        .map((p) => p.id), uxOn(path))) uxFound.add(id);
       for (const p of m.pills) problems.push(`${label}: a header pill is stretched: ${p}`);
       for (const l of m.leaks) problems.push(`${label}: a missing value is shown as a word: ${l}`);
       for (const b of m.bars) problems.push(`${label}: a progress bar disagrees with its counter: ${b}`);
@@ -625,6 +632,11 @@ for (const view of VIEWS) {
   }
 }
 await browser.close();
+if (STATE !== 'empty') {  // the full data draws every part a page has; the empty hub may rightly lack lists and cards
+  for (const p of UXMAP.filter((x) => !x.when && !uxFound.has(x.id) && (x.page === 'shell' || ONLY.includes('/' + x.page)))) {
+    problems.push(`web/ux-map.json: "${p.id}" (${p.label}) matches nothing on its page: its selector ${p.selector} is stale; fix it or say "when" it shows`);
+  }
+}
 if (problems.length) {
   console.log([...new Set(problems)].join('\n'));
   console.log(`\n${problems.length} layout problem(s). Fix the page; the header's own look lives in web/hub.css.`);

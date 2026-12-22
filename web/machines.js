@@ -2,6 +2,7 @@
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
 import { backupList } from './backups-rows.js';
+import { storageView } from './storage-view.js';
 import { $, api, DAY, date, dateTime, dayMonth, dayName, emptyState, h, showError, snap } from './shared.js';
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
@@ -22,6 +23,14 @@ const KEY_WARN_SEC = 30 * DAY;
 
 let data = snap.get('machines');
 let names = snap.get('names');
+let storage = null;  // GET /api/storage: the hand-measured disk map (hub/storage.py), read when its tab opens
+
+/** The Storage tab's map: read once a page load (it changes by hand, not every 30 s). */
+async function loadStorage() {
+  if (storage && !storage.error) return;
+  storage = await api('/api/storage').catch((e) => ({ map: null, error: String(e.message || e) }));
+}
+
 let backups = snap.get('backups');  // GET /api/backups: the verdict and one row per kind of data (hub/backups.py)  // GET /api/names: every tailnet name, from scripts/tailnet_check.py
 let query = '';
 
@@ -887,6 +896,7 @@ function route() {
   if (hash.startsWith('login/')) return { view: 'map', machine: null, login: decodeURIComponent(hash.slice(6)) };
   if (hash.startsWith('desk')) return { view: 'desk' };
   if (hash.startsWith('backups')) return { view: 'backups' };
+  if (hash.startsWith('storage')) return { view: 'storage' };
   if (hash.startsWith('flow/')) return { view: 'flows', flow: decodeURIComponent(hash.slice(5)) };
   if (hash.startsWith('flows')) return { view: 'flows' };
   return hash.startsWith('jobs') ? { view: 'jobs' } : hash.startsWith('names') ? { view: 'names' } : { view: 'map', machine: hash.startsWith('m/') ? decodeURIComponent(hash.slice(2)) : null };
@@ -903,7 +913,7 @@ function clearSearch() {
 
 /** The tab's content for a route. */
 function viewFor(r, list) {
-  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView, backups: backupsView,
+  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView, backups: backupsView, storage: () => storageView(storage),
     flows: () => (r.flow ? flowView(data.flows, r.flow, now()) : flowsList(data.flows)) };
   return (views[r.view] || (() => overview(list)))();
 }
@@ -913,6 +923,11 @@ const openMore = new Set();  // folds he opened (id) or closed (-id) stay so acr
 function render(scroll) {
   const r = route();
   for (const a of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#tabs a'))) a.classList.toggle('on', a.dataset.view === r.view);
+  const on = /** @type {HTMLElement | null} */ (document.querySelector('#tabs a.on'));  // a phone's tab row scrolls: keep the open tab in sight
+  const row = on?.parentElement;
+  if (on && row && (on.offsetLeft < row.scrollLeft || on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth)) {
+    row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+  }
   showLogins(r.view);
   if (!data) return;
   const list = data.machines || [];
@@ -941,7 +956,8 @@ let scrolled = false;
 async function load() {
   try {
     const [d, n, l, b] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
-      api('/api/backups').catch(() => backups), route().view === 'desk' ? loadDesk() : null]);
+      api('/api/backups').catch(() => backups), route().view === 'desk' ? loadDesk() : null,
+      route().view === 'storage' ? loadStorage() : null]);
     d.fetchedAt = Date.now() / 1000;
     names = n;
     logins = l;
@@ -965,7 +981,8 @@ render();  // last data first, no blank page
 void load();
 setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
-window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') void loadDesk().then(() => render()); });
+window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') void loadDesk().then(() => render());
+  if (route().view === 'storage') void loadStorage().then(() => render()); });
 let resizeTimer, lastWidth = innerWidth;  // phones fire resize on scroll (the address bar): redraw only on a new width
 window.addEventListener('resize', () => {
   if (innerWidth === lastWidth) return;

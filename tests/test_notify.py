@@ -146,6 +146,83 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         self.assertEqual(self.n.view(now=at(20, 11))['notices'][0]['state'], 'pushed')
 
+    def test_a_failed_web_push_stays_in_the_inbox_and_never_goes_to_telegram(self):
+        import subprocess
+
+        import server
+        import webpush
+        from tasks import Tasks
+        self.assertFalse(any(hasattr(notify, f) for f in ('telegram', 'legacy_bin', 'first_of')))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        saved = {k: getattr(server.Handler, k, None) for k in ('store', 'tasks', 'webpush', 'notify', 'talk')}
+        real_run, real_env = subprocess.run, os.environ.pop('VAPID_PRIVATE_KEY', None)
+        import machines
+        hooks = machines.NOTIFY, machines.PHONE  # start_notify sets both: other tests must not inherit them
+        server.Handler.store = Store(os.path.join(tmp.name, 'u.db'))
+        server.Handler.tasks = Tasks(server.Handler.store)
+        server.Handler.talk = type('Talk', (), {'send': None})()
+
+        def no_subprocess(*a, **k):
+            raise AssertionError(f'no command may carry a push: {a}')
+        subprocess.run = no_subprocess
+        try:
+            server.start_notify(live=True, loops=False)
+            n = server.Handler.notify
+            n.inline = True
+            self.assertIsInstance(server.Handler.webpush, webpush.WebPush)
+            n.post({'level': 'urgent', 'title': '🔴 the home server is offline'}, now=at(20, 10))
+            n.flush(at(20, 10, 20))
+            got = n.view(now=at(20, 11))
+            self.assertEqual(got['notices'][0]['state'], 'held')  # waits in the inbox, tried again next pass
+            self.assertEqual({p['channel'] for p in got['pushes']}, {'webpush'})
+            self.assertFalse(any(p['ok'] for p in got['pushes']))
+            self.assertEqual(got['channel'], 'none')
+            self.assertEqual(machines.PHONE(at(20, 11)), 'phone pings are off: the hub has no push key')  # on /machines
+            self.assertTrue(server.Handler.talk.send('🔇 Beacon talk lost its own voice'))  # talk's alarm: a notice too
+            self.assertEqual(n.view()['notices'][0]['source'], '🗣️ Talk')
+        finally:
+            subprocess.run = real_run
+            machines.NOTIFY, machines.PHONE = hooks
+            if real_env is not None:
+                os.environ['VAPID_PRIVATE_KEY'] = real_env
+            for k, v in saved.items():
+                setattr(server.Handler, k, v)
+
+    def test_a_dead_channel_backs_off_and_is_named(self):
+        self.ok = False
+        with self.assertLogs('beacon.notify', 'WARNING') as logs:
+            self.n.post({'level': 'urgent', 'title': '🔴 login dead'}, now=at(20, 10))  # failure 1
+            self.n.flush(at(20, 10, 0) + 30)  # inside RETRY: no try
+            self.n.flush(at(20, 10, 1))  # failure 2, then wait 2 min
+            self.n.flush(at(20, 10, 2))
+            self.n.flush(at(20, 10, 3))  # failure 3, then wait 4 min
+            self.assertEqual(self.n.health(at(20, 10, 3)),
+                             'phone pings fail: 3 tries in a row, nothing reached the phone for 1 h')
+            for minute in range(4, 60):
+                self.n.flush(at(20, 10, minute))
+        self.assertEqual(len(self.sent), 6)  # 10:00, :01, :03, :07, :15, :31: not one a minute
+        self.assertEqual(len(self.n.view(now=at(20, 11))['pushes']), 6)
+        self.assertEqual(sum('fail' in x for x in logs.output), 1)  # one warning when it went down
+        self.assertEqual(self.n.health(at(20, 11)), 'phone pings fail: 6 tries in a row, nothing reached the phone for 1 h')
+        self.n.flush(at(20, 11, 30))  # past RETRY_MAX: tried again even at its slowest
+        self.assertEqual(len(self.sent), 7)
+        self.ok = True
+        with self.assertLogs('beacon.notify', 'WARNING') as logs:
+            self.n.flush(at(20, 12, 1))
+        self.assertEqual(self.n.view(now=at(20, 13))['notices'][0]['state'], 'pushed')
+        self.assertIn('work again', logs.output[0])
+        self.assertIsNone(self.n.health(at(20, 13)))
+
+    def test_an_urgent_notice_stuck_in_the_inbox_is_named(self):
+        self.ok = False
+        self.n.post({'level': 'urgent', 'title': '🔴 login dead'}, now=at(20, 10))
+        self.assertIsNone(self.n.health(at(20, 10, 30)))  # one failure, half an hour: not yet
+        self.assertEqual(self.n.health(at(20, 12)),
+                         'urgent notices wait in the inbox (1): none reached the phone for 2 h')
+        self.n.off = lambda: 'no phone turned them on in the Beacon app'
+        self.assertEqual(self.n.health(at(20, 12)), 'phone pings are off: no phone turned them on in the Beacon app')
+
     def test_the_same_trouble_buzzes_once_a_day(self):
         self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on devbox'}, now=at(20, 9))
         again = self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on cloud, devbox'},

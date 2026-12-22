@@ -53,7 +53,7 @@ class Fixture:
                           'CREATE TABLE contacts (key TEXT PRIMARY KEY, name TEXT);')
         con.execute("INSERT INTO contacts VALUES ('420777111222', 'Patrik')")
         rows = [
-            item('m1', 'icloud-mail', 'email', 't-mail', 'patrik@plevak.cz', '2026-11-01T10:00:00Z',
+            item('m1', 'icloud-mail', 'email', 't-mail', 'jan@novak.example', '2026-11-01T10:00:00Z',
                  'Router quote\n\nCena za router je 2 000 K&#x10d;', recipients='["alex@example.com"]'),
             item('i1', 'imessage', 'message', 't-im', '+420777111222', '2026-11-02T10:00:00Z', 'ten router uz jede'),
             item('i2', 'imessage', 'message', 't-im', 'me', '2026-11-02T10:01:00Z', 'super'),

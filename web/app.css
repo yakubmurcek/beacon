@@ -486,3 +486,26 @@ input.cmdk-input::-webkit-search-cancel-button { display: none; }
 .bk-note { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .bk-row.tone-warn .bk-note { color: var(--warn); }
 .bk-row.tone-bad .bk-note { color: var(--bad); }
+/* The Mac copy, folder by folder: name, size · files, and its own check against the backup box. */
+.bk-proof { margin-top: var(--sp-3); border-top: 1px solid var(--line); padding-top: var(--sp-2); }
+.bk-proof-head { font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-2) 0 var(--sp-1); }
+/* Lines pack into as many columns as the width holds: one per line only on a phone */
+.bk-folders { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1) var(--sp-4);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); }
+.bk-f { border-bottom: 1px solid var(--line); min-width: 0; }
+.bk-f:has(details[open]) { grid-column: 1 / -1; }
+.bk-f, .bk-f summary { display: grid; grid-template-columns: 1.6em 1fr auto; column-gap: var(--sp-2); align-items: baseline; padding: var(--sp-1) 0; }
+.bk-f > details { grid-column: 1 / -1; }
+.bk-f summary { cursor: pointer; list-style: none; padding: 0; }
+.bk-f summary::-webkit-details-marker { display: none; }
+.bk-f summary .bk-f-name::after { content: " ▸"; color: var(--muted); }
+.bk-f details[open] summary .bk-f-name::after { content: " ▾"; }
+.bk-f-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.bk-f-meta { grid-column: 2; font-size: var(--fs-sm); color: var(--muted); }
+.bk-f-check { grid-column: 3; grid-row: 1 / span 2; align-self: center; font-size: var(--fs-sm); text-align: right; white-space: nowrap; }
+.bk-f-check.tone-good { color: var(--good); }
+.bk-f-check.tone-live { color: var(--muted); }
+.bk-f-check.tone-warn { color: var(--warn); }
+.bk-f-check.tone-bad { color: var(--bad); font-weight: 600; }
+.bk-parts { margin: var(--sp-1) 0 0 1.6em; }
+.bk-parts .bk-f-name { font-weight: 400; }

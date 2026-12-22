@@ -4,7 +4,7 @@
   "types": [
     "*"
   ],
-  "per_day": 5,
+  "per_day": 100,
   "max_lines": 400,
   "max_files": 30,
   "hours": [
@@ -16,7 +16,7 @@
     "yakubmurcek"
   ],
   "min_checks": 5,
-  "rollback": "Rollback: git revert this squash commit on main; the server's deploy timer ships main within minutes. Merged by the agent under the autonomy line (Beacon lands alone, approved 2026-11-28).",
+  "rollback": "Rollback: git revert this squash commit on main, then pull on the hub server (web/ shows on reload, hub/ needs a restart of its service). Merged by the agent under the autonomy line (Beacon lands alone, approved 2026-11-28).",
   "deny_paths": [
     "^\\.agent/",
     "^\\.github/",

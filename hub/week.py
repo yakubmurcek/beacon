@@ -42,7 +42,7 @@ DUE_AHEAD = 7      # days past the week's end a due date still counts as coming 
 LINE_MAX = 220
 PREFIX = 'Claude Code:'
 
-# The outcome mark that opens a last reply (README "Endings"); ⚠ with or without its emoji variation selector.
+# The outcome mark that opens a last reply (docs/reference.md "Endings"); ⚠ with or without its emoji variation selector.
 MARKS = (('done', ('✅', '🟢')), ('needs', ('❓', '❗')), ('stuck', ('⚠', '❌', '🔴', '🛑')))
 MD_LINK = re.compile(r'\[([^\]]+)\]\([^)]*\)')
 MD_NOISE = re.compile(r'\*\*|__|`|^#+\s*|^>\s*')
@@ -123,7 +123,7 @@ def outcome(reply: str) -> tuple[str, str]:
 
 
 def next_step(reply: str, tail: str) -> str | None:
-    """The reply's last line: its suggested next step (README "Endings"), when the reply has more than one line."""
+    """The reply's last line: its suggested next step (docs/reference.md "Endings"), when the reply has more than one line."""
     lines = [x for x in (first_line(raw) for raw in (tail or '').splitlines()) if x]
     if not lines or lines[-1] == first_line(reply):
         return None

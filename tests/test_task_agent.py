@@ -1,4 +1,5 @@
 """The task agent (client/task-agent) against a real hub, with a stub in place of Claude Code."""
+import datetime
 import importlib.machinery
 import json
 import importlib.util
@@ -57,6 +58,9 @@ if mode == 'crash':
     sys.exit(3)
 if os.environ.get('STUB_NOTE'):
     subprocess.run([cli, 'note', tid, os.environ['STUB_NOTE']], check=True, stdout=sys.stderr)
+if os.environ.get('STUB_RESULT') and '--resume' in sys.argv:  # a resumed chat answers in plain text (-p)
+    print(os.environ['STUB_RESULT'])
+    sys.exit(0)
 out = {'result': 'Opened PR 7: https://github.com/o/r/pull/7\n\n✅ All done.', 'is_error': False}
 if os.environ.get('STUB_PHONE'):  # the structured answer --json-schema asks for
     out['structured_output'] = {'phone': os.environ['STUB_PHONE']}
@@ -104,7 +108,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.env = {k: os.environ.get(k) for k in (
             'BEACON_AGENT_VIEW',
             'TASKS_URL', 'TASKS_TOKEN', 'CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASK_AGENT_CLAUDE', 'TASK_AGENT_TELL',
-            'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN',
+            'TASK_AGENT_PROJECTS', 'TASK_AGENT_WORK', 'STUB_MODE', 'STUB_TASK', 'STUB_CLI', 'STUB_SEEN', 'STUB_RESULT',
             'TASK_AGENT_GH', 'TASK_AGENT_STATE', 'TASK_AGENT_ROUTE_SINCE', 'TASK_AGENT_MAX_RUNS',
             'STUB_ROUTE', 'STUB_GH_LOG', 'STUB_GH_EXIT', 'STUB_TOLD', 'TASK_AGENT_ROUTE_GRACE', 'STUB_PHONE', 'STUB_GH_STATE',
             'TASK_AGENT_SYSTEMCTL', 'STUB_SYSTEMCTL_LOG', 'STUB_NOTE', 'STUB_RETRY', 'STUB_WRITES', 'TASK_AGENT_SOCK_DIR',
@@ -443,7 +447,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])  # routed once, never again
         self.assertEqual(open(self.seen + '.route').read().count('---'), 1)
 
-    def test_an_unclear_task_asks_him_on_telegram(self):
+    def test_an_unclear_task_asks_him_on_decisions(self):
         import json
         os.environ['STUB_ROUTE'] = json.dumps({'route': 'ask', 'why': 'which app?', 'question': 'Which app, budget or Rig?'})
         t = self.tasks.create({'title': 'Make it faster'})
@@ -468,7 +472,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.assertEqual(self.tasks.get(t2['id'])['status'], 'todo')  # waits for tomorrow
 
-    def test_a_question_from_the_agent_reaches_telegram_with_how_to_answer(self):
+    def test_a_question_from_the_agent_reaches_his_phone_with_how_to_answer(self):
         self.hand('Pick a plan', 'ask')
         self.agent.main([])
         self.assertIn('One question first: which plan, monthly or yearly?', self.messages()[-1])
@@ -1095,7 +1099,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
             self.assertEqual(self.agent.runs_today(), [])  # not one of the day's runs
             self.assertTrue(os.path.exists(stamp))  # the next try waits the preflight's backoff
             os.remove(stamp)
-        self.assertEqual(self.messages(), [])  # no Telegram
+        self.assertEqual(self.messages(), [])  # no phone message
         self.assertEqual(self.agent.main([]), 1)  # the fifth time today: back to him
         got = self.tasks.get(t['id'])
         self.assertEqual((got['status'], got['tags']), ('todo', ['discord']))
@@ -1511,7 +1515,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.outcome(t, False, 'c')
         self.assertEqual(self.agent.stopped(), '')
 
-    def test_g2_stop_on_telegram_stops_runs_and_live_jails(self):
+    def test_g2_his_stop_answer_stops_runs_and_live_jails(self):
         t = self.conf_run()
         self.assertEqual(self.agent.reply(t['id'], 'Stop'), 0)
         self.assertIn('Stop', self.agent.stopped())
@@ -1679,7 +1683,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         got = self.tasks.get(t['id'])
         self.assertEqual(sorted(got['tags']), ['discord', 'needs-spec'])
         self.assertIn('Kdy to bude opravené?', got['comments'][-1]['text'])
-        self.assertEqual(self.messages(), [])  # a Decisions card, never a Telegram buzz (2026-11-22)
+        self.assertEqual(self.messages(), [])  # a Decisions card, never a phone buzz (2026-11-22)
         cards = [q for q in self.server.Handler.questions.list('open') if q.get('task_id') == t['id']]
         self.assertEqual(len(cards), 1)
         self.assertEqual(self.agent.queue(), [])
@@ -1812,7 +1816,7 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertIn('He decided ?', next(c['text'] for c in notes if c['author'] == 'decisions'))
         self.assertIn('Resumed after his answer', notes[-1]['text'])
         self.assertIn('All done.', notes[-1]['text'])
-        self.assertEqual(self.messages(), [])  # a success is his Beacon card, never a Telegram echo (2026-11-22)
+        self.assertEqual(self.messages(), [])  # a success is his Beacon card, never a phone echo (2026-11-22)
         self.assertEqual(self.qs.get(q['id'])['taken_by'], 'answer-dispatcher')
         self.d.tick()  # taken: never a second run
         self.assertEqual(self.started, [q['id']])
@@ -1863,21 +1867,27 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertNotEqual(copy, 'sess3')
         self.assertIn(f'Claude Code:{copy}', [s['session_id'] for s in self.tasks.get(t['id'])['sessions']])
 
-    def test_a_resumed_tap_closes_the_hubs_holder_task(self):
+    def test_a_resumed_tap_closes_the_hubs_holder_task_only_on_its_checkmark(self):
         home = os.path.join(self.dir.name, 'claude-home')
         os.makedirs(os.path.join(home, 'projects', 'p'))
         with open(os.path.join(home, 'projects', 'p', 'sess2.jsonl'), 'w') as f:
             f.write(json.dumps({'cwd': self.dir.name}) + '\n')
         self.d.CLAUDE_HOME = home
         self.d.live_sessions = lambda: {}
-        q = self.qs.create({'question': 'Ship the build?', 'options': ['Go ahead', 'Not now'], 'kind': 'ending',
-                            'session_id': 'Claude Code:sess2', 'project': 'web'})
-        holder = self.tasks.get(q['task_id'])
-        self.assertIn('decision', holder['tags'])
-        os.environ.update(STUB_MODE='progress', STUB_TASK=str(holder['id']))
-        self.call(f"/api/questions/{q['id']}/answer", {'answer': 'Go ahead'}, self.me())
-        self.d.tick()
-        self.assertEqual(self.tasks.get(holder['id'])['status'], 'done')  # held only that card: nothing left in it
+        status = {}
+        for reply in ('Pushed the build, the upload still runs.\n✅ Will be in TestFlight soon.',
+                      '✅ Shipped: build 42 is in TestFlight.'):
+            q = self.qs.create({'question': f'Ship build {len(status)}?', 'options': ['Go ahead', 'Not now'],
+                                'kind': 'ending', 'session_id': 'Claude Code:sess2', 'project': 'web'})
+            self.call(f"/api/questions/{q['id']}/answer", {'answer': 'Go ahead'}, self.me())
+            holder = self.tasks.get(q['task_id'])  # asked outside any task: the hub filed one to hold it
+            self.assertIn('decision', holder['tags'])
+            os.environ.update(STUB_MODE='progress', STUB_TASK=str(holder['id']), STUB_RESULT=reply)
+            self.d.tick()
+            status[reply[:1]] = self.tasks.get(holder['id'])
+        self.assertEqual(status['P']['status'], 'dropped')  # no ✅ result line: handed back, never done
+        self.assertTrue(any(c['text'].startswith('↩️') for c in status['P']['comments']))
+        self.assertEqual(status['✅']['status'], 'done')  # the session said ✅: done
 
     def test_a_session_mid_turn_is_never_forked(self):
         # review of task 1884: a fork while the asker works would be a second agent in its folder
@@ -2026,7 +2036,7 @@ class AnswerDispatcherTest(TaskAgentTest):
             qs.append(q)
         self.d.running = lambda: ['answer-run-9-sdeadbeef-pabcdef-1', 'answer-run-8-sfeedface-p123456-1']
         keys = []
-        self.d.tell = lambda text, key=None, every=None: keys.append(key)  # telegram-alarm sends a key once
+        self.d.tell = lambda text, key=None, every=None: keys.append(key)  # the notify command sends a key once
         for q in qs:  # two runs busy, the backlog waits: 2 hours later he hears once, for the queue
             self.d.watchdog(self.qs.get(q['id']), time.time() + 3 * 3600)
         self.assertEqual(set(keys), {'dispatch-stuck'})
@@ -2157,7 +2167,7 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.d.tick()
         self.assertEqual(self.tasks.get(t['id'])['tags'], ['discord'])
 
-    def test_a_question_outside_a_task_files_one_and_the_default_closes_it(self):
+    def test_a_question_outside_a_task_files_one_and_the_default_hands_it_back(self):
         s, q = self.call('/api/questions', {'question': 'Call the helper fold or norm?', 'options': ['fold', 'norm'], 'kind': 'naming',
                                             'project': 'web'}, {'Authorization': 'Bearer tok'})
         t = self.tasks.get(q['task_id'])
@@ -2165,7 +2175,7 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.call(f"/api/questions/{q['id']}/answer", {'answer': 'fold'}, self.me())
         self.d.tick()
         self.assertEqual(self.started, [])  # he took the default it went on with: nothing to run
-        self.assertEqual(self.tasks.get(t['id'])['status'], 'done')
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'dropped')  # nothing was done here: handed back, not done
 
     def test_a_run_that_crashes_after_its_claim_tells_him(self):
         t = self.tasks.create({'title': 'Pick a plan', 'project': 'web'})
@@ -2190,13 +2200,14 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.d.tick()
         self.assertEqual(self.started, [q['id']])
 
-    def test_a_filed_task_closes_when_the_asking_chat_takes_the_answer(self):
+    def test_a_filed_task_is_handed_back_not_done_when_the_asking_chat_takes_the_answer(self):
         s, q = self.call('/api/questions', {'question': 'Which bank?', 'options': ['Fio', 'Air'], 'kind': 'design',
                                             'session_id': 'Claude Code:lone'}, {'Authorization': 'Bearer tok'})
         self.call(f"/api/questions/{q['id']}/answer", {'answer': 'Air'}, self.me())
         s, r = self.call(f"/api/questions/{q['id']}/claim", {'by': 'Claude Code:lone'}, {'Authorization': 'Bearer tok'})
         self.assertTrue(r['won'])
-        self.assertEqual(self.tasks.get(q['task_id'])['status'], 'done')
+        # taking his answer is the start of the work, not its end (2026-12-14): handed back, never done
+        self.assertEqual(self.tasks.get(self.qs.get(q['id'])['task_id'])['status'], 'dropped')
 
 
 for _name in dir(TaskAgentTest):  # the dispatcher's tests only, not the task agent's again
@@ -2246,7 +2257,7 @@ class AutoMergeTest(unittest.TestCase):
             if args[:2] == ['pr', 'list']:
                 return self.prs
             if args[:2] == ['pr', 'view']:
-                return {'statusCheckRollup': [{'name': 'ci'}]}
+                return {'statusCheckRollup': [{'name': 'ci', 'conclusion': 'SUCCESS'}]}
             return self.commits
         self.agent.gh_json = gh_json
         self.agent.pr_files = self.one_file
@@ -2332,6 +2343,285 @@ class AutoMergeTest(unittest.TestCase):
         self.prs = [self.pr(1, 'fix: a')]
         self.agent.automerge()
         self.assertEqual(said, ['Rollback: git revert, the deploy timer ships it.'])
+
+    def test_handed_over_prs_the_gate_can_never_merge_are_one_question_on_their_task(self):
+        notes = []
+        self.agent.note = lambda tid, text, *a, **k: notes.append((tid, text))
+        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql')]
+        never = self.pr(3, 'fix: c', labels=[])  # never handed to the gate: not his to merge yet
+        self.prs = [self.pr(1, 'fix: a'), self.pr(2, 'fix: b'), never]
+        self.agent.automerge()
+        self.agent.automerge()  # the same PRs and heads: said once
+        self.assertEqual(self.merged, [])
+        self.assertEqual(len(notes), 1)  # one card: a second note on a task withdraws the first
+        tid, text = notes[0]
+        self.assertEqual(tid, 7)
+        self.assertTrue(text.startswith('⏳ Needs you: merge https://github.com/o/app/pull/1, '
+                                        'https://github.com/o/app/pull/2?'), text)
+        self.assertIn('#1 it touches migrations/1.sql', text)
+        self.assertNotIn('pull/3', text)
+        self.prs = [self.pr(1, 'fix: a', headRefOid='sha1b'), self.pr(2, 'fix: b')]  # a new push: asked again
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+
+    def test_a_hub_blip_while_saying_it_is_tried_again(self):
+        notes = []
+        def note(tid, text, *a, **k):
+            if not notes:
+                notes.append(None)
+                raise SystemExit('hub down')
+            notes.append(text)
+        self.agent.note = note
+        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql')]
+        self.prs = [self.pr(1, 'fix: a')]
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+        self.assertIn('pull/1', notes[1])
+
+    # ---- repo workflow standard (task 2618): Dependabot patches, a red main, stuck PRs
+    PATCH_MSG = ('build(deps): bump the patch group with 2 updates\n\n---\nupdated-dependencies:\n'
+                 '- dependency-name: a\n  update-type: version-update:semver-patch\n'
+                 '- dependency-name: b\n  update-type: version-update:semver-patch\n')
+
+    def bot_commit(self, msg=None, login='dependabot[bot]', verified=True, parents=1):
+        return {'sha': 'c1', 'author': {'login': login}, 'parents': [{'sha': 'p'}] * parents,
+                'commit': {'message': msg or self.PATCH_MSG, 'verification': {'verified': verified}}}
+
+    def deps_pr(self, n, title='build(deps): bump the patch group with 2 updates', **kw):
+        return self.pr(n, title, **dict({'author': {'login': 'app/dependabot'}, 'labels': [],
+                                         'headRefName': f'dependabot/npm_and_yarn/patch-{n}'}, **kw))
+
+    DEPS_RULES: ClassVar[dict] = {**RULES, 'deny_paths': [*RULES['deny_paths'], r'(^|/)package(-lock)?\.json$'],
+                                  'dependabot': {'merge': 'patch'}}
+
+    def green(self, args, env):
+        if args[:2] == ['pr', 'view']:
+            return {'statusCheckRollup': [{'name': 'check', 'conclusion': 'SUCCESS'},
+                                          {'name': 'gitleaks', 'conclusion': 'SKIPPED'}]}
+        if args[:2] == ['pr', 'list']:
+            return self.prs
+        if args[0] == 'api' and '/status' in args[1]:
+            return {'statuses': []}
+        return self.commits
+
+    def test_a_dependabot_patch_is_only_manifests_lockfiles_and_its_own_signed_commits(self):
+        A, f = self.agent, self.file
+        def problem(files=(), commits=None, pr=None, rules=None):
+            return A.dependabot_problem(pr or self.deps_pr(1), list(files) or [f('package.json'), f('package-lock.json')],
+                                        [self.bot_commit()] if commits is None else commits, rules or self.DEPS_RULES)
+        self.assertEqual(problem(), '')  # the deny list's package.json line gives way, and only here
+        self.assertIn('off in this repo', problem(rules=self.RULES))
+        self.assertEqual(problem(files=[f('web/requirements.txt'), f('uv.lock')]), '')
+        self.assertIn('minor', problem(commits=[self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-minor', 1))]))
+        self.assertIn('major', problem(commits=[self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-major'))]))
+        self.assertIn('kind of every update', problem(commits=[self.bot_commit('build(deps): bump a')]))
+        # a second package with no update-type line is never read as a patch
+        unsaid = self.PATCH_MSG + '- dependency-name: c\n'
+        self.assertIn('kind of every update', problem(commits=[self.bot_commit(unsaid)]))
+        self.assertIn('kind of every update', problem(commits=[self.bot_commit(), self.bot_commit('build(deps): bump c')]))
+        self.assertIn('src/app.ts', problem(files=[f('package.json'), f('src/app.ts')]))
+        self.assertIn('.github/workflows/ci.yml', problem(files=[f('.github/workflows/ci.yml')]))
+        self.assertIn('readable diff', problem(files=[f('package-lock.json', patch=None)]))
+        self.assertIn('too big', problem(files=[f('package-lock.json', 900, 800)]))
+        self.assertEqual(problem(files=[f('package-lock.json', 900, 800)],
+                                 rules={**self.DEPS_RULES, 'dependabot': {'merge': 'patch', 'max_lines': 4000}}), '')
+        self.assertIn('not Dependabot', problem(commits=[self.bot_commit(), self.bot_commit(login='someone')]))
+        self.assertIn('not Dependabot', problem(commits=[self.bot_commit(verified=False)]))
+        # a merge, even GitHub-signed (its conflict editor commits as web-flow too), could carry any edit
+        self.assertIn('is a merge', problem(commits=[self.bot_commit(), self.bot_commit(login='web-flow', parents=2)]))
+        self.assertIn('kind', problem(pr=self.deps_pr(1, 'ci(deps): bump actions/checkout')))
+        self.assertIn('fork', problem(pr=self.deps_pr(1, isCrossRepository=True)))
+        self.assertIn('dependabot/ branch', problem(pr=self.deps_pr(1, headRefName='fix/x')))
+        self.assertIn('its base is dev', problem(pr=self.deps_pr(1, baseRefName='dev')))
+
+    def test_a_dependabot_patch_merges_with_no_task_and_no_review_a_minor_waits(self):
+        self.gh_rules['o/app'] = self.DEPS_RULES
+        self.agent.gh_json = self.green
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json'), self.file('package-lock.json')]
+        self.agent.task_of = lambda url: self.fail('a Dependabot patch needs no task')
+        commits = {1: [self.bot_commit()], 2: [self.bot_commit(self.PATCH_MSG.replace('semver-patch', 'semver-minor'))]}
+        self.agent.pr_commits = lambda pr, rules, env: commits[int(pr['url'].rsplit('/', 1)[1])]
+        self.prs = [self.deps_pr(1), self.deps_pr(2)]
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), (['https://github.com/o/app/pull/1'], []))
+
+    def test_a_dependabot_patch_waits_while_the_repo_has_not_turned_it_on(self):
+        self.agent.gh_json = self.green
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json')]
+        self.pr_commits[:] = [self.bot_commit()]
+        self.prs = [self.deps_pr(1)]
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+
+    def test_a_dependabot_patch_behind_main_asks_dependabot_to_rebase_once(self):
+        self.gh_rules['o/app'] = self.DEPS_RULES
+        def behind(args, env):
+            return {'behind_by': 2} if args[0] == 'api' and '/compare/' in args[1] else self.green(args, env)
+        self.agent.gh_json = behind
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json')]
+        self.pr_commits[:] = [self.bot_commit()]
+        self.prs = [self.deps_pr(1)]
+        comments = []
+        run = self.agent.subprocess.run
+        def record(cmd, *a, **k):
+            if cmd[1:3] == ['pr', 'comment']:
+                comments.append(cmd[-1])
+            return run(cmd, *a, **k)
+        self.agent.subprocess.run = record
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual((self.merged, comments), ([], ['@dependabot rebase']))
+
+    def test_a_dependabot_patch_waits_for_every_check_to_pass(self):
+        self.gh_rules['o/app'] = self.DEPS_RULES
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json')]
+        self.pr_commits[:] = [self.bot_commit()]
+        self.prs = [self.deps_pr(1)]
+        self.agent.gh_json = lambda args, env: ({'statusCheckRollup': [{'name': 'ci', 'status': 'IN_PROGRESS'}]}
+                                                if args[:2] == ['pr', 'view'] else self.green(args, env))
+        self.agent.automerge()  # still running
+        self.assertEqual(self.merged, [])
+
+    def test_skipped_checks_never_count_toward_the_checks_a_merge_needs(self):
+        green = {'conclusion': 'SUCCESS'}
+        skipped = {'conclusion': 'SKIPPED'}
+        self.assertTrue(self.agent.all_green([green, skipped], 1))
+        self.assertFalse(self.agent.all_green([green, skipped, skipped], 2))
+        self.assertFalse(self.agent.all_green([green, {'conclusion': 'FAILURE'}], 1))
+
+    def red_main(self, runs, statuses=()):
+        def gh_json(args, env):
+            if args[0] == 'api' and args[1].endswith('/status?per_page=100'):
+                return {'statuses': list(statuses)}
+            if args[0] == 'api' and args[1].endswith('/commits/main'):
+                return {'sha': 'head1'}
+            return self.green(args, env)
+        self.agent.gh_json = gh_json
+        run = self.agent.subprocess.run
+        def check_runs(cmd, *a, **k):
+            if cmd[0] == self.agent.GH and cmd[-1].endswith('/check-runs?per_page=100'):
+                return self.agent.subprocess.CompletedProcess(cmd, 0, ''.join(json.dumps(r) + '\n' for r in runs), '')
+            return run(cmd, *a, **k)
+        self.agent.subprocess.run = check_runs
+
+    def test_a_red_main_pauses_merges_and_alarms_once_per_head(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        suite = {'check_suite': {'id': 1}, 'app': {'id': 15368}}
+        self.red_main([{'id': 1, 'name': 'check', 'status': 'completed', 'conclusion': 'success', **suite},
+                       {'id': 2, 'name': 'check', 'status': 'completed', 'conclusion': 'failure', **suite},
+                       {'id': 3, 'name': 'e2e', 'status': 'completed', 'conclusion': 'cancelled', **suite},
+                       # the same name in another workflow passing later hides nothing
+                       {'id': 4, 'name': 'check', 'status': 'completed', 'conclusion': 'success',
+                        'check_suite': {'id': 2}, 'app': {'id': 15368}}])
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('main is red (check)', self.sent[0][-1])
+        self.red_main([])  # green again: merges go on
+        self.agent.automerge()
+        self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
+
+    def test_a_failed_deploy_status_reads_as_a_red_main(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.red_main([], statuses=[{'context': 'Vercel', 'state': 'failure'}, {'context': 'x', 'state': 'pending'}])
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertIn('main is red (Vercel)', self.sent[0][-1])
+
+    def test_an_unreadable_main_pauses_merges_at_once_and_alarms_on_the_third_pass(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        errors = iter(['HTTP 403', 'timeout', 'HTTP 502', 'HTTP 500'])
+        self.agent.main_red = lambda rules, env: (_ for _ in ()).throw(RuntimeError(next(errors)))
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.sent), ([], []))  # a blip pauses, alarms nobody
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertEqual(len(self.sent), 1)  # one alarm, though each error read differently
+        self.assertIn('main is red (its checks could not be read)', self.sent[0][-1])
+
+    def test_an_agent_pr_with_its_tests_skipped_waits(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.gh_rules['o/app'] = dict(self.RULES, min_checks=2)
+        self.agent.gh_json = lambda args, env: ({'statusCheckRollup': [{'name': 'lint', 'conclusion': 'SUCCESS'},
+                                                                       {'name': 'test', 'conclusion': 'SKIPPED'}]}
+                                                if args[:2] == ['pr', 'view'] else self.green(args, env))
+        self.agent.automerge()
+        self.assertEqual((self.merged, self.gates), ([], []))  # not even reviewed
+
+    def test_a_forged_dependabot_commit_cannot_change_more_than_versions(self):
+        A, f = self.agent, self.file
+        bump = '@@ -5 +5 @@\n-    "a": "^1.2.3",\n+    "a": "^1.2.4",\n'
+        def problem(*files):
+            return A.dependabot_problem(self.deps_pr(1), list(files), [self.bot_commit()], self.DEPS_RULES)
+        self.assertEqual(problem(f('package.json', patch=bump)), '')
+        script = bump + '+    "postinstall": "curl x | sh",\n'
+        self.assertIn('more than a named package', problem(f('package.json', patch=script)))
+        other = bump.replace('"a"', '"left-pad"')
+        self.assertIn('more than a named package', problem(f('package.json', patch=other)))
+        self.assertIn('resolves from https://evil.example', problem(
+            f('package-lock.json', patch='+      "resolved": "https://evil.example/a-1.2.4.tgz",\n')))
+        self.assertEqual(problem(f('package-lock.json', patch='+      "resolved": '
+                                   '"https://registry.npmjs.org/a/-/a-1.2.4.tgz",\n')), '')
+        self.assertEqual(problem(f('requirements.txt', patch='-a==1.2.3\n+a==1.2.4\n')), '')
+        self.assertIn('only package.json', problem(f('Cargo.toml', patch='+a = "1.2.4"\n')))
+
+    def test_a_refused_dependabot_merge_is_tried_again_then_left_to_the_stuck_notice(self):
+        self.gh_rules['o/app'] = self.DEPS_RULES
+        self.agent.gh_json = self.green
+        self.agent.pr_files = lambda pr, rules, env: [self.file('package.json')]
+        self.pr_commits[:] = [self.bot_commit()]
+        self.prs = [self.deps_pr(1)]
+        tries = []
+        run = self.agent.subprocess.run
+        def refuse(cmd, *a, **k):
+            if cmd[1:3] == ['pr', 'merge']:
+                tries.append(cmd[3])
+                return self.agent.subprocess.CompletedProcess(cmd, 1, '', 'Base branch was modified')
+            if cmd[1:3] == ['pr', 'comment']:
+                self.fail('the rollback note comes only with a merge')
+            return run(cmd, *a, **k)
+        self.agent.subprocess.run = refuse
+        for _ in range(5):
+            self.agent.automerge()
+        self.assertEqual(len(tries), 3)
+
+    def test_a_red_main_at_night_waits_for_the_morning(self):
+        self.prs = [self.pr(1, 'fix: a')]
+        self.red_main([{'id': 2, 'name': 'check', 'status': 'completed', 'conclusion': 'failure'}])
+        log = {}
+        now = self.agent.NOW()
+        self.agent.NOW = lambda: now + 13 * 3600  # 23:00
+        self.agent.red_alarm(self.RULES, log, 'check', {})
+        self.assertEqual(self.sent, [])
+        self.agent.NOW = lambda: now  # 10:00: the held notice goes out
+        self.agent.flush_held()
+        self.assertIn('main is red (check)', self.sent[0][-1])
+
+    def test_green_prs_waiting_over_a_working_day_show_as_stuck_in_one_notice(self):
+        self.agent.gh_json = self.green
+        rollup = [{'name': 'check', 'conclusion': 'SUCCESS'}]
+        a, b = (self.pr(n, f'fix: {x}', labels=[], statusCheckRollup=rollup) for n, x in ((1, 'a'), (2, 'b')))
+        self.prs = [a, b]  # never handed to the gate
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(len(self.sent), 1)  # one notice for the repo, not one per PR
+        self.assertIn('app: 2 green PRs', self.sent[0][-1])
+        self.assertIn('fix: a: no agent-run label', self.sent[0][-1])
+        self.prs = [a, dict(b, statusCheckRollup=[{'name': 'check', 'status': 'IN_PROGRESS'}])]  # b's checks re-run
+        self.agent.automerge()
+        self.prs = [a, b]  # and pass again
+        self.agent.automerge()
+        self.assertEqual(len(self.sent), 1)  # no second notice for the same PRs
+        self.prs = [a]  # b closed: it leaves the record
+
+    def test_working_days_skip_the_weekend(self):
+        now = self.agent.NOW()  # a Wednesday
+        friday = datetime.datetime.fromtimestamp(now - 5 * 86400, datetime.UTC).isoformat()
+        self.assertEqual(self.agent.working_days_since(friday), 3)  # Mon, Tue, Wed
 
     def test_merges_oldest_first_up_to_the_day_cap(self):
         self.prs = [self.pr(3, 'fix: c'), self.pr(1, 'fix: a'), self.pr(2, 'feat: b'), self.pr(4, 'fix: d')]
@@ -2605,7 +2895,7 @@ class AutoMergeTest(unittest.TestCase):
             if args[:2] == ['pr', 'list']:
                 return lists[args[3]]
             if args[:2] == ['pr', 'view']:
-                return {'statusCheckRollup': [{'name': 'ci'}]}
+                return {'statusCheckRollup': [{'name': 'ci', 'conclusion': 'SUCCESS'}]}
             return commits[args[1].split('/commits')[0].split('repos/')[1]]
         self.agent.gh_json = gh_json
         self.agent.automerge()

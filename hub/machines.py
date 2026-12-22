@@ -1,7 +1,8 @@
 """Every machine, its health and its background jobs, and the alarms when one breaks.
 
 The hub is the one core for this (2026-11-22, his ask: "everything running on its own must be
-visible, or tell me on Telegram when it breaks"). Two faces read it: the machines page at
+visible, or tell me on Telegram when it breaks"; the alarms reach his phone through Beacon's inbox since Telegram
+retired, 2026-12-13). Two faces read it: the machines page at
 http://beacon/machines and Lighthouse's wall TV. Neither scrapes machines itself.
 
 Where the data comes from:
@@ -16,7 +17,7 @@ GET /api/machines (the contract both faces build on):
       "online": bool, "seen_at": epoch | null,        # last collector push (null: no collector)
       "problems": ["khazix-bench-preview keeps failing", ...],
       "stats": {"cpus", "mem_total", "mem_avail", "load", "uptime_s", "cpu_pct", "temp_c",
-                "disks": [{"mount", "label", "size", "free", "pct", "state"}]} | null,   # plain_disks()
+                "disks": [{"mount", "label", "size", "free", "pct", "state", "external"?, "ro"?}]} | null,  # plain_disks()
       "versions": {"os", "python", "collector", "claude", "codex", "tailscale"} | {},
       "tailscale": {"online", "last_seen", "os", "ip", "relay" (a city: "Frankfurt"), "direct", "key_expiry"} | null,
       "jobs_at": epoch | null,
@@ -35,7 +36,7 @@ GET /api/machines (the contract both faces build on):
   Machines sort bad first. Jobs sort failed/overdue/gone first, then by name.
   The route sends public(view): jobs carry only the fields the page reads (PAGE_JOB_KEYS), versions in plain words.
 
-Alarms (only where HUB_ALARMS=1, i.e. the live hub), through telegram-alarm:
+Alarms (only where HUB_ALARMS=1, i.e. the live hub), as notices in the inbox (hub/notify.py):
   - one of HIS jobs (own: not a package's or an app's) failing for 20 min, whatever its own
     OnFailure alarm did (a lost or skipped unit-alarm, like the DNS-at-boot loss of 2026-11-21,
     still reaches him), overdue, hung (a timer's run going 6 h), or gone;
@@ -81,7 +82,7 @@ GONE_KEEP_SEC = 7 * 86400  # a job that vanished is shown (and alarmed once) for
 GONE_GRACE_SEC = 900      # a vanished job waits this long before an alarm: a move shows up on its new box first
 MOVE_WINDOW_SEC = 86400   # a job counts as moved only if it first showed up elsewhere this close to vanishing here
 RETURN_GAP_SEC = 6 * 3600  # a job back after this long away starts anew (moved back); a reboot is shorter
-EVERY_SEC = 86400         # one Telegram line per problem per day
+EVERY_SEC = 86400         # one alarm line per problem per day
 DISK_WATCH_JOB = 'disk-watch'  # a machine running this job cleans its own disk and tells him itself
 DISK_ROOMY = 0.12         # a told full disk is fixed with this share free, not at 10%: no 🔴🟢 flapping at the line
 JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6, 'moved': 7}
@@ -313,7 +314,8 @@ def plain_disks(disks):
     pools = {}
     for d in sorted(real, key=lambda d: (-under(d), len(str(d['mount'])), str(d['mount']))):
         pools.setdefault(('pool', d['pool']) if d.get('pool') else ('free', d['free']), []).append(d)
-    groups = sorted(pools.values(), key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', str(p[0]['mount'])))
+    groups = sorted(pools.values(), key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', bool(p[0].get('external')),
+                                                   str(p[0]['mount'])))  # USB disks after the box's own
     out = []
     for pool in groups:
         free = pool[0]['free']
@@ -321,14 +323,21 @@ def plain_disks(disks):
         pct = round(100 * (size - free) / size) if size else 0
         out.append({'mount': str(pool[0]['mount']), 'label': disk_label(str(pool[0]['mount'])),
                     'size': size, 'free': free, 'pct': pct,
-                    'state': 'bad' if pct >= DISK_FULL_PCT else 'warn' if pct >= DISK_WARN_PCT else 'ok'})
+                    'state': 'bad' if pct >= DISK_FULL_PCT else 'warn' if pct >= DISK_WARN_PCT else 'ok',
+                    **{k: True for k in ('external', 'ro') if pool[0].get(k)}})
     return out
+
+
+def watched(disks):
+    """The disks a full alarm is about: the ones the machine writes on by itself. A plugged-in USB disk (exFAT, NTFS)
+    is an archive or a shoot disk that is meant to fill up; it shows on the card and the Storage tab, never alarms."""
+    return [d for d in disks or [] if not d.get('external')]
 
 
 def has_room(stats, told=''):
     """Whether the disks a told alarm named ('🔴 box: disk C: 96% full') are clearly under the full line; every disk
     when it names none. No numbers: not known, so no. Another disk sitting at 89% does not keep C:'s alarm open."""
-    disks = [d for d in (stats or {}).get('disks') or [] if d.get('size')]
+    disks = [d for d in watched((stats or {}).get('disks')) if d.get('size')]
     named = [d for d in disks if f"{d['label'][:1].lower()}{d['label'][1:]} " in told]
     return bool(disks) and all(d['free'] / d['size'] >= DISK_ROOMY for d in named or disks)
 
@@ -336,7 +345,7 @@ def has_room(stats, told=''):
 def disk_problems(stats):
     """'main disk 94% full': the disks plain_disks() marked full, in the words their meters use."""
     return [f"{d['label'][:1].lower()}{d['label'][1:]} {d['pct']}% full"
-            for d in (stats or {}).get('disks') or [] if d.get('pct', 0) >= DISK_FULL_PCT]
+            for d in watched((stats or {}).get('disks')) if d.get('pct', 0) >= DISK_FULL_PCT]
 
 
 # a session id or a Windows GUID (any case, braces or not): four groups and at least the start of the fifth, as a table
@@ -602,6 +611,10 @@ class Machines:
             lag.setdefault(HUB_MACHINE, []).append({
                 'key': f'drift:{HUB_MACHINE}:sources', 'since': None, 'name': 'GitHub login',
                 'text': f"can't read the source of {', '.join(blind)} to spot outdated copies"})
+        phone = PHONE(now) if PHONE and HUB_MACHINE else None
+        if phone:  # with no second channel, a dead one would be silent: the hub's card says it, and so does the TV
+            lag.setdefault(HUB_MACHINE, []).append({'key': f'drift:{HUB_MACHINE}:phone', 'since': None,
+                                                     'name': 'phone pings', 'text': phone})
         return lag
 
     def machine(self, name, report, seen, ts, now, runs=None):
@@ -701,9 +714,9 @@ class Machines:
 
     def tick(self, now=None, send=None):
         """One alarm pass: new problems go out (one summary on the very first pass), fixed ones get a quiet 🟢.
-        Sends happen outside any DB transaction (telegram-alarm can take a minute), one short write each."""
+        Sends happen outside any DB transaction (the `notify` command can take a minute), one short write each."""
         if send is None:
-            send = self._tracked(telegram)
+            send = self._tracked(alarm)
         view = self.view(now)
         now = view['now']
         with self._lock:
@@ -799,22 +812,38 @@ def problem_text(j):
     return f"{j['name']} is no longer {'running' if j.get('kind') == 'daemon' else 'scheduled'}"
 
 
-NOTIFY = None  # f(text, key, quiet) -> bool: the live hub's notices (hub/notify.py); else telegram-alarm
+PHONE = None  # f(now) -> words or None: why phone pushes don't reach him (hub/notify.py Notify.health)
+NOTIFY = None  # f(text, key, quiet) -> bool: the live hub's notices (hub/notify.py); else the box's `notify` command
+ALARM_BINS = ('notify', 'telegram-alarm')  # the command, then its old name (a compat link while boxes move over)
+ALARM_DIRS = ('/usr/local/bin', '~/.local/bin')  # where it lives when PATH (a systemd unit's) misses it
 
 
-def telegram(text, key, quiet=False):
-    """True once the alarm is taken. A failed send (DNS down, no token) is tried again next minute."""
+def alarm_bin():
+    """The box's alarm command (it posts to the hub's inbox), or None."""
+    for name in ALARM_BINS:
+        exe = shutil.which(name) or next((p for p in (os.path.join(os.path.expanduser(d), name) for d in ALARM_DIRS)
+                                          if os.access(p, os.X_OK)), None)
+        if exe:
+            return exe
+    return None
+
+
+def alarm(text, key, quiet=False):
+    """True once the alarm is taken. A failed send (hub down, no command) is tried again next minute."""
     if NOTIFY:
         return NOTIFY(text, key, quiet)
-    exe = shutil.which('telegram-alarm') or '/usr/local/bin/telegram-alarm'
+    exe = alarm_bin()
+    if not exe:
+        log.warning('alarm: no notify command on this box')
+        return False
     cmd = [exe, '--from', '🖥️ Machines'] + (['--quiet'] if quiet else []) + [text]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
-        log.warning('telegram-alarm: %s', e)
+        log.warning('alarm: %s', e)
         return False
     if r.returncode:
-        log.warning('telegram-alarm exit %s: %s', r.returncode, (r.stderr or r.stdout).strip()[:200])
+        log.warning('alarm exit %s: %s', r.returncode, (r.stderr or r.stdout).strip()[:200])
     return r.returncode == 0
 
 

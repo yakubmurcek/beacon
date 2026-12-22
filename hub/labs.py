@@ -27,9 +27,12 @@ import time
 import unicodedata
 
 from backups import Backups
+from featuremap import FeatureMap
 from playtests import Playtests
 from settings import CONFIG, OWNER_NAME
 from steamhits import SteamHits
+from storage import Storage
+from ux import Ux
 from xfeed import XFeed
 
 log = logging.getLogger('beacon.labs')
@@ -102,6 +105,10 @@ class Labs:
         self.cardrules = None  # hub/cardrules.py, set by the server
         self.steamhits = SteamHits(store)  # its steam_hits source: the same database the checker posts into
         self.backups = Backups()  # its backups sources: the backup jobs' own stamps, read live
+        # its storage source: the hand-measured disk map (settings storage.file), free space read live where it can be
+        self.storage = Storage(live=self.disks_now)
+        self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
+        self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
         self.playtests = Playtests(pt.get('stats_url'), None, goal=int(pt.get('goal_players') or 10))
@@ -193,6 +200,13 @@ class Labs:
             if t and not re.match(r'^(\$ |Background: |\{|\[)', t):
                 return t
         return 'working' if x.get('state') == 'working' else 'waiting for you'
+
+    def disks_now(self):
+        """{machine: {online, disks}}: each machine's disks as its collector last reported them, for the storage map."""
+        if not self.machines:
+            return {}
+        return {m['machine']: {'online': m['online'], 'disks': (m.get('stats') or {}).get('disks') or []}
+                for m in self.machines.view()['machines']}
 
     def machine_list(self, days=None):
         if not self.machines:
@@ -334,6 +348,19 @@ class Labs:
                     lambda s, d: s.backups.items()),
         'backups_verdict': ('one-line verdict on backups ("All backed up" or how many are not covered); bind a number card',
                             lambda s, d: s.backups.summary()),
+        'storage': ('where his data lives, disk by disk: each disk (USB disks, the boxes, the Mac) with its size, free '
+                    'space and the three biggest kinds on it (photos, RAW, backups, games…), measured by hand, not live; '
+                    'warn = nearly full or wearing out. Bind a list card with "limit":8',
+                    lambda s, d: s.storage.items()),
+        'beacon_use': ('how he himself uses Beacon (the hub): every part of every page with how often it was on his '
+                       'screen and how often he tapped it in the last 14 days, least used first (warn = on screen 20+ '
+                       'times, never tapped). Bind a list card with "limit":12',
+                       lambda s, d: s.ux.labs_parts() if getattr(s, 'ux', None) else {'kind': 'items', 'count': 0, 'items': []}),
+        'beacon_map': ('everything Beacon does (the Beacon map, /map): one row per feature with its state (good = its jobs '
+                       'run, bad = failing or tasks stuck, warn = no live check yet) and when he last had it on screen. '
+                       'Bind a list card with "limit":12',
+                       lambda s, d: (s.featuremap.labs() if getattr(s, 'featuremap', None)
+                                     else {'kind': 'items', 'count': 0, 'items': []})),
         'decisions_open': ('decisions agents are waiting on him for', lambda s, d: s.decisions()),
         'bad_questions': ('decision cards he could not answer as asked: his 👎 flags (with his words) and the ones '
                           'the hub caught (no context, nothing to tap, the same words as another card), cards held back or reworded '

@@ -347,7 +347,7 @@ class Rank:
             ('users', 'New users', 'Roblox first-time players + App Store first downloads', keys(*USERS),
              ('roblox', 'appstore'), 'Gold', 'count'),
             ('releases', 'Releases', 'a site\'s first production deploy of a week, App Store versions, Roblox updates',
-             keys('releases'), ('vercel', 'appstore', 'roblox'), 'Silver', 'count'),
+             keys('releases'), ('vercel', 'cloudflare', 'appstore', 'roblox'), 'Silver', 'count'),
             ('players', 'Roblox daily players', f'{GAME}, average a day', keys('roblox_dau'), ('roblox',), None, 'avg'),
             ('tasks', 'Tasks done', 'closed in Beacon (mechanics: count only below Silver)', keys('tasks'), ('hub',), None, 'count'),
             ('prs', 'PRs merged', 'his merged pull requests on GitHub (mechanics)', keys('prs'), ('github',), None, 'count'),

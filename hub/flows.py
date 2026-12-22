@@ -30,7 +30,7 @@ log = logging.getLogger('beacon.flows')
 
 Obj = dict[str, Any]
 BAD = {'failed', 'overdue', 'gone'}
-WATCH = {'systemd': 'unit', 'launchd': 'label'}
+WATCH = {'systemd': 'unit', 'launchd': 'label', 'schtask': 'task'}  # Windows: the task's name is its job name
 
 
 def as_dict(v: object) -> Obj:
