@@ -123,9 +123,10 @@ class Flows(unittest.TestCase):
 
     def test_a_unit_the_collector_cannot_see_is_unwatched_not_missing(self):
         boxes = {'box': {'state': 'ok', 'online': True, 'jobs': []}}
-        for check in ({'type': 'schtask', 'task': 'Guard', 'system': True}, {'type': 'systemd', 'unit': 'led.service', 'user': True},
-                      {'type': 'systemd', 'unit': 'drop.path'}):
-            self.assertEqual(flows.step_state({}, {'name': 'w', 'machine': 'box', 'check': check}, boxes, {})['state'], 'unwatched')
+        for check in ({'type': 'schtask', 'task': 'Guard', 'system': True},
+                      {'type': 'systemd', 'unit': 'led.service', 'user': True}, {'type': 'systemd', 'unit': 'drop.path'}):
+            wf = {'name': 'w', 'machine': 'box', 'check': check}
+            self.assertEqual(flows.step_state({}, wf, boxes, {})['state'], 'unwatched')
         seen = {'name': 'w', 'machine': 'box', 'check': {'type': 'systemd', 'unit': 'gone.service'}}
         self.assertEqual(flows.step_state({}, seen, boxes, {})['state'], 'missing')
 

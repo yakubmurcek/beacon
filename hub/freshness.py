@@ -248,17 +248,23 @@ def version_lag(machines):
     return out
 
 
+CARDS = 'SELECT machine, source, COUNT(*) n FROM endings WHERE created_at > ? GROUP BY machine, source'
+# A job's session: known by its id, or (a run too short to be seen live) by the title it shares with a known one there.
+CARDS_WITHOUT_JOBS = '''
+SELECT machine, source, COUNT(*) n FROM endings WHERE created_at > ?
+  AND session_id NOT IN (SELECT session FROM job_runs WHERE session IS NOT NULL)
+  AND machine || '|' || coalesce(title, '') NOT IN (
+    SELECT k.machine || '|' || k.title FROM job_runs j JOIN endings k ON k.session_id = j.session
+    WHERE k.machine IS NOT NULL AND k.title IS NOT NULL)
+GROUP BY machine, source'''
+
+
 def deaf_hooks(con, now):
     """{machine: problem} for machines whose session cards all came from the backstop lately: their hooks are dead.
     Sessions a background job ran (`job_runs`) don't count: those run without hooks on purpose."""
     jobs = con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_runs'").fetchone()
-    # by session, or (a run too short to be seen live) by the title it shares with a linked run on that machine
-    skip = (' AND session_id NOT IN (SELECT session FROM job_runs WHERE session IS NOT NULL)'
-            " AND machine || '|' || coalesce(title, '') NOT IN (SELECT k.machine || '|' || k.title FROM job_runs j"
-            ' JOIN endings k ON k.session_id = j.session WHERE k.machine IS NOT NULL AND k.title IS NOT NULL)') if jobs else ''
     try:
-        rows = con.execute('SELECT machine, source, COUNT(*) n FROM endings WHERE created_at > ?' + skip
-                           + ' GROUP BY machine, source', (now - HOOK_WINDOW,)).fetchall()
+        rows = con.execute(CARDS_WITHOUT_JOBS if jobs else CARDS, (now - HOOK_WINDOW,)).fetchall()
     except sqlite3.OperationalError:  # no endings table (a hub without the feed)
         return {}
     seen = {}

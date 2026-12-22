@@ -1289,8 +1289,8 @@ on the Mac no backup covers), each with where its copies live, size, the age of 
 outputs settings `backups.files` / `commands` name: the jobs' own epoch stamps, the Mac copy's coverage report, `zfs list`
 sizes, the photo library's count and newest item, the key check's journal. Nothing is copied into the hub (cached 5 min).
 Green = a job proved a fresh copy within 36 h; amber = older, partial or unproven (a report not written yet, a key check
-with missing keys, a photo copy behind iCloud); red = a job reported a failure, or something has no copy at all. When `zfs list` answers without a dataset named in
-`backups.datasets`, its disk is not connected: the box stops counting as a place for that row, however fresh the stamps.
+with missing keys, a photo copy behind iCloud); red = a job reported a failure, or something has no copy at all.
+When `zfs list` answers without a dataset named in `backups.datasets`, its disk is not connected: the box stops counting as a place for that row, however fresh the stamps.
 
 ## Storage: where the data lives, disk by disk (http://beacon/machines#/storage, `/api/storage`; Labs `storage`)
 

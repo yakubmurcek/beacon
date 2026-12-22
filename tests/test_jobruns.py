@@ -1,6 +1,7 @@
 """Every job's last runs (hub/jobruns.py, collector/runs.py): read from what a machine keeps, secrets hidden before
 they leave it, kept small, readable only by the owner or the token, and one plain sentence on what broke."""
 import http.client
+import importlib
 import json
 import os
 import sys
@@ -15,13 +16,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
 sys.path[:0] = [os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'collector')]
 
-import collect
-import featuremap
-import host
-import jobruns
-import machines
-import runs
-import server
+collect = importlib.import_module('collect')
+featuremap = importlib.import_module('featuremap')
+host = importlib.import_module('host')
+jobruns = importlib.import_module('jobruns')
+machines = importlib.import_module('machines')
+runs = importlib.import_module('runs')
+server = importlib.import_module('server')
 
 # built from parts, so no scanner takes a test for a leaked key
 SECRETS = ['sk-' + 'ant-api03-' + 'aB3' * 12, 'gh' + 'p_' + 'aB3d' * 9, 'github_' + 'pat_' + 'aB3d_' * 9,
