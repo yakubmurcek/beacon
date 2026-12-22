@@ -3,60 +3,10 @@ import { $, clock, dateTime, h, num, s, usd } from './shared.js';
 import { initials, pname } from './names.js';
 import { months } from './usage-charts.js';
 import { openSession } from './usage-drawer.js';
-import { MACHINE_ICON } from './usage-header.js';
+import { icon, machineIcon } from './usage-icons.js';
 import { isRange, setFilter, spanDays, state } from './usage-state.js';
 import { hideTip, moveTip, showTip } from './usage-timeline.js';
 import { CLICK, count, fmtMin, fmtShare, fmtTok, fold, projectColor, sessName, sum, svgText, swatch } from './usage-util.js';
-
-// Click a header to sort by it (again to flip); `limit` shows the first rows and a "show all" row.
-const sorts = {};
-// `initial` names the order the rows already come in, so its header shows the arrow.
-function table(el, cols, rows, onClick, empty = 'Nothing here.', limit = 0, initial = null) {
-  const cls = (c, extra) => [c.r ? 'r' : null, c.hideSm ? 'hide-sm' : null, c.hide ? `hide-${c.hide}` : null,
-    c.sort ? 'sortable' : null, extra].filter(Boolean).join(' ') || null;
-  const redraw = () => table(el, cols, rows, onClick, empty, limit, initial);
-  const picked = sorts[el.id];
-  const st = picked && cols.some((c) => c.sort && c.label === picked.label) ? picked : initial;
-  const col = st && cols.find((c) => c.label === st.label && c.sort);
-  let list = rows;
-  if (col) {
-    list = rows.slice().sort((a, b) => {
-      const x = col.sort(a), y = col.sort(b);
-      return (typeof x === 'string' ? x.localeCompare(y) : x - y) * st.dir;
-    });
-  }
-  const period = `${state.view}|${state.date}`;
-  const shown = limit && el.dataset.all !== period && list.length > limit + 1 ? list.slice(0, limit) : list;
-  const head = h('thead', null, h('tr', null, cols.map((c) => h('th', {
-    class: cls(c), 'aria-sort': col === c ? (st.dir > 0 ? 'ascending' : 'descending') : null,
-    tabindex: c.sort ? 0 : null, title: c.title || (c.sort ? 'Sort' : null), 'data-label': c.label,
-    onclick: c.sort ? () => {
-      // Numbers start biggest first, names A to Z.
-      const first = typeof c.sort(rows[0] || {}) === 'string' ? 1 : -1;
-      sorts[el.id] = { label: c.label, dir: col === c ? -st.dir : first };
-      redraw();
-      // The header was rebuilt; keep keyboard focus where it was.
-      [...el.querySelectorAll('th')].find((th) => th.dataset.label === c.label)?.focus();
-    } : null,
-    onkeydown: c.sort ? (e) => { if (e.key === 'Enter') e.currentTarget.click(); } : null,
-  }, c.label, col === c ? (st.dir > 0 ? ' ↑' : ' ↓') : null))));
-  const body = h('tbody', null, shown.map((row) => h('tr', {
-    class: onClick ? 'click' : null, tabindex: onClick ? 0 : null, onclick: onClick ? () => onClick(row) : null,
-    onkeydown: onClick ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onClick(row); } : null,
-    title: row.title || null,
-  },
-    cols.map((c) => h('td', { class: cls(c, c.cls) }, c.get(row))))));
-  if (shown.length < list.length) {
-    body.append(h('tr', null, h('td', { colspan: cols.length, class: 'more' },
-      h('button', { class: 'linkish', onclick: () => {
-        el.dataset.all = period;
-        redraw();
-        if (onClick) el.tBodies[0].rows[shown.length]?.focus();  // the first row that was hidden
-      } }, `Show all ${list.length}`))));
-  }
-  if (!rows.length) body.append(h('tr', null, h('td', { colspan: cols.length, class: 'muted' }, empty)));
-  el.replaceChildren(head, body);
-}
 
 // Mostly unpriced: the dollar figure covers only part of the calls, so it is a floor.
 export const isFloor = (row) => row.unpriced_calls > 0 && row.unpriced_calls >= row.calls * 0.1;
@@ -267,14 +217,14 @@ export function renderSessions() {
         h('div', { style: 'margin-top:4px' }, (prompt || noPrompt(r)))]), onmousemove: moveTip, onmouseleave: hideTip },
     h('span', { class: 'av', style: `--c:${c}` }, initials(r.project), running.has(r.key) ? h('i', { class: 'av-live ' + (running.get(r.key) === 'working' ? 'work' : 'wait') }) : null),
     h('span', { class: 'fr-main' }, h('span', { class: 'fr-t' }, marked(sessName(r)), r.n > 1 ? h('span', { class: 'times' }, `×${r.n}`) : null),
-      h('span', { class: 'fr-s' }, h('i', { class: 'sw', style: `background:${c}` }), marked(pname(r.project)), ' · ', range ? dateTime(r.start) : clock(r.start), ' · ', MACHINE_ICON[r.machine] || '', ' ', marked(r.machine)),
+      h('span', { class: 'fr-s' }, h('i', { class: 'sw', style: `background:${c}` }), marked(pname(r.project)), ' · ', range ? dateTime(r.start) : clock(r.start), ' · ', h('span', { class: 'fr-m' }, machineIcon(r.machine, 12), marked(r.machine))),
       q && prompt ? h('span', { class: 'fr-q' }, prompt) : null),
     h('span', { class: 'fr-bar' }, h('i', { style: `width:${Math.max(4, ((r.active_min || 0) / maxAct) * 100)}%;background:${c}` }), h('b', null, fmtMin(r.active_min))),
-    h('span', { class: 'fr-cost', style: `--w:${Math.max(6, ((r.cost || 0) / maxCost) * 100)}%` }, costCell(r)));
+    h('span', { class: 'fr-cost', style: `--w:${Math.max(6, ((r.cost || 0) / maxCost) * 100)}%` }, h('b', null, costCell(r)), h('i')));
   };
-  const sortBtn = (k, label) => h('button', { class: (state.sessSort || (range ? 'cost' : 'latest')) === k ? 'on' : null, onclick: () => { state.sessSort = k; renderSessions(); } }, label);
+  const sortBtn = (k, ic, label) => h('button', { class: (state.sessSort || (range ? 'cost' : 'latest')) === k ? 'on' : null, onclick: () => { state.sessSort = k; renderSessions(); } }, icon(ic, 14), label);
   $('sessions').replaceChildren(
-    h('div', { class: 'seg feed-sort' }, sortBtn('latest', '🕐 Latest'), sortBtn('cost', '💰 Priciest'), sortBtn('time', '⏱️ Longest')),
+    h('div', { class: 'seg feed-sort' }, sortBtn('latest', 'clock', 'Latest'), sortBtn('cost', 'coin', 'Priciest'), sortBtn('time', 'timer', 'Longest')),
     ...sorted.slice(0, limit).map(item),
     !sorted.length ? h('p', { class: 'muted' }, q ? 'No session matches the search.' : 'No sessions.') : '',
     sorted.length > limit ? h('button', { class: 'more', onclick: () => { state.sessAll = true; renderSessions(); } }, 'Browse all') : '',

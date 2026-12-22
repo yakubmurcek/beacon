@@ -1,7 +1,7 @@
 // Usage page session drawer: one session's turns, tools and cost.
 import { $, api, clock, dateTime, dayLong, h, isoDay, num } from './shared.js';
 import { pname } from './names.js';
-import { MACHINE_ICON } from './usage-header.js';
+import { machineIcon } from './usage-icons.js';
 import { go, setFilter, state } from './usage-state.js';
 import { costText, highlight, projectTitle } from './usage-tables.js';
 import { hideTip } from './usage-timeline.js';
@@ -94,7 +94,7 @@ function renderDrawer() {
     h('div', { class: 'sd-eyebrow' },
       h('button', { class: 'linkish', title: projectTitle(full.project) || 'Filter to this project',
         onclick: () => { closeDrawer(); setFilter('project', full.project); } }, swatch(color), ' ', pname(full.project)),
-      h('span', null, `${full.agent} · ${MACHINE_ICON[full.machine] || ''} ${full.machine}`)),
+      h('span', { class: 'fr-m' }, `${full.agent} · `, machineIcon(full.machine, 13), full.machine)),
     h('h3', null, sessName({ ...full, title: full.title || drawerTitle, first_prompt: prompts[0]?.text })),
     h('div', { class: 'sd-when' },
       h('button', { class: 'linkish', title: 'Open this day', onclick: () => { closeDrawer(); go({ view: 'day', date: isoDay(full.start) }); } },

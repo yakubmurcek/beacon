@@ -2,6 +2,7 @@
 import { $, ago, dateTime, dayLong, dayShort, h } from './shared.js';
 import { initials, pname } from './names.js';
 import { openSession } from './usage-drawer.js';
+import { machineIcon } from './usage-icons.js';
 import { FILTER_KEYS, load, setFilter, spanDays, state } from './usage-state.js';
 import { costText, shownPrompt } from './usage-tables.js';
 import { hideTip, moveTip, showTip } from './usage-timeline.js';
@@ -47,7 +48,6 @@ export function renderHeader() {
 // Running now: one tile per machine. A filled bubble is an agent working (it pulses), a ring is
 // one waiting on you (only the last hour; older ones fold away). Names on hover.
 const LIVE_RECENT_S = 3600;
-export const MACHINE_ICON = window.BEACON.machine_icons;  // settings `machines`, through /config.js
 let liveAll = false;
 export function renderLive() {
   const live = state.meta.live || [];
@@ -61,18 +61,18 @@ export function renderLive() {
     const work = mine.filter((x) => x.state === 'working').length;
     const m = state.meta.machines.find((q) => q.name === name);
     const online = m && Date.now() / 1000 - m.last_seen < 1800;
-    return h('div', { class: 'mtile' + (work ? ' busy' : '') + (online ? '' : ' off') },
-      h('div', { class: 'mt-head' }, h('span', { class: 'mt-ic' }, MACHINE_ICON[name] || '🖥️'),
-        h('button', { class: 'flt mt-name', title: m ? `last sync ${dateTime(m.last_seen)} · click to filter` : null, onclick: () => setFilter('machine', name) }, name),
-        h('span', { class: 'mt-n' }, work ? `${work} working` : mine.length ? 'waiting' : online ? 'idle' : 'offline')),
-      h('div', { class: 'mt-bubs' }, mine.length ? mine.map((x) => h('button', {
+    return h('div', { class: 'mtile' + (work ? ' busy' : mine.length ? ' wait' : '') + (online ? '' : ' off') },
+      h('div', { class: 'mt-head' }, h('span', { class: 'mt-ic' }, machineIcon(name)),
+        h('div', { class: 'mt-t' }, h('button', { class: 'flt mt-name', title: m ? `last sync ${dateTime(m.last_seen)} · click to filter` : null, onclick: () => setFilter('machine', name) }, name),
+        h('span', { class: 'mt-n', title: work || mine.length ? null : online ? 'Nothing running' : 'Not reporting' }, h('i'), work ? `${work} working` : mine.length ? 'waiting' : online ? 'idle' : 'offline'))),
+      h('div', { class: 'mt-bubs' }, mine.map((x) => h('button', {
         class: 'av bub ' + (x.state === 'working' ? 'work' : 'wait'), style: `--c:${projectColor(x.project)}`,
         onclick: () => openSession(x),
         onmouseenter: (e) => showTip(e, [h('b', null, pname(x.project)),
-          h('div', { class: 'muted' }, `${x.state === 'working' ? '⚡ working' : '⏸ waiting on you'} · ${ago(x.last)}`),
+          h('div', { class: 'muted' }, `${x.state === 'working' ? 'working' : 'waiting on you'} · ${ago(x.last)}`),
           x.prompt ? h('div', { style: 'margin-top:4px' }, shownPrompt(x.prompt).slice(0, 140)) : null]),
         onmousemove: moveTip, onmouseleave: hideTip,
-      }, initials(x.project), h('i', { class: 'av-live ' + (x.state === 'working' ? 'work' : 'wait') }))) : h('span', { class: 'mt-empty' }, online ? '💤 nothing running' : '🔌 offline')));
+      }, initials(x.project), h('i', { class: 'av-live ' + (x.state === 'working' ? 'work' : 'wait') })))));
   });
   $('live').hidden = !names.length;
   $('live').replaceChildren(h('div', { class: 'mtiles' }, tiles),
@@ -93,9 +93,9 @@ export function renderFilters() {
       const sel = h('select', {
         'aria-label': labels[k],
         onchange: (e) => { state.filter = { ...state.filter, [k]: e.target.value || null }; void load({ push: true }); },
-      }, h('option', { value: '' }, 'all'), opts.map((o) => h('option', { value: o }, k === 'project' ? pname(o) : o)));
+      }, h('option', { value: '' }, `All ${labels[k].toLowerCase()}s`), opts.map((o) => h('option', { value: o }, k === 'project' ? pname(o) : o)));
       sel.value = state.filter[k] || '';
-      return h('label', { class: 'sel' + (state.filter[k] ? ' on' : '') }, h('span', null, labels[k]), sel);
+      return h('label', { class: 'sel' + (state.filter[k] ? ' on' : '') }, sel);
     }),
     any ? h('button', { class: 'clear', onclick: () => { state.filter = { agent: null, machine: null, project: null }; void load({ push: true }); } }, 'Clear filters')
       : '',

@@ -44,7 +44,6 @@
   <script>try{document.documentElement.style.setProperty("--cy-t",-(Date.now()%60000)/1000+"s");const n=Number(localStorage.getItem("hub.decisionsOpen"));if(n>0)document.getElementById("hub-decisions-badge").textContent=String(n)}catch(e){}</script>
 
   <main class="wrap booting" id="main">
-    <a class="usemap-badge" href="/usage-map"><span aria-hidden="true">👆</span> How you use Beacon itself <span aria-hidden="true">→</span></a>
     <div class="machines" id="machines"></div>
     <p class="error" id="error" hidden></p>
     <section class="panel welcome" id="welcome" hidden>
@@ -53,10 +52,13 @@
       <pre id="welcome-cmd"></pre>
       <p class="note">Numbers appear with the first push. Schedule the collector every few minutes to keep them current (see the README).</p>
     </section>
+    <div class="us-bar">
+      <h1>Usage</h1>
+      <section class="filters" id="filters"></section>
+      <a class="usemap-badge" href="/usage-map"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l6.5 17 2.3-7.2L21 10.5Z"/></svg>How you use Beacon <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></a>
+    </div>
     <section class="live" id="live" hidden></section>
-    <section class="filters" id="filters"></section>
     <section class="kpis" id="kpis"></section>
-
 
     <section class="panel" id="timeline-panel">
       <div class="panel-head">
