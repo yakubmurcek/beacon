@@ -104,9 +104,9 @@
    for its words (a small laptop, a main tab with a group row), it is the search icon alone. Task 2466. */
 @media (min-width: 901px) {
   .top .top-row > .cmdk-btn { flex: 1 0 40px; min-width: 40px; max-width: 220px; container-type: inline-size; }
-  .top .cmdk-btn .cmdk-label { min-width: 0; overflow: hidden; white-space: nowrap; }
+  .top .cmdk-btn .cmdk-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
-@container (max-width: 150px) {
+@container (max-width: 175px) {  /* the words, the gaps and the key need ~190px of button */
   .top .cmdk-btn .cmdk-label, .top .cmdk-btn kbd { display: none; }
   .top .cmdk-btn svg { margin-left: -2px; }  /* centred in the 40px round button */
 }
