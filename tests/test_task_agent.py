@@ -605,11 +605,12 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         failed = '⚠️ The agent stopped without finishing: stopped after 80 min.'
         def routed():
             return [t['id'] for t in self.agent.to_route()]
-        self.tasks.comment(tid, failed, 'task-agent', at=now - 60)
-        self.assertEqual(routed(), [])
-        self.tasks.comment(tid, failed, 'task-agent', at=now - 10 * 60)  # the notes are read in the order written
-        self.assertEqual(routed(), [])
-        self.tasks.comment(tid, failed, 'task-agent', at=now - 21 * 60)
+        self.tasks.comment(tid, failed, 'task-agent', at=now - 30 * 60)
+        self.assertEqual(routed(), [tid])  # the first pause is 5 minutes
+        self.tasks.comment(tid, failed, 'task-agent', at=now - 10 * 60)
+        self.assertEqual(routed(), [])  # the second is 20
+        self.tasks.comment(tid, failed, 'task-agent', at=now)
+        self.agent.AGAIN = (0, 0)
         self.agent.route(self.agent.to_route()[0])
         t = self.tasks.get(tid)
         self.assertNotIn('claude', t['tags'])
@@ -621,14 +622,17 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         tid = self.tasks.create({'title': 'Fix the export'})['id']
         self.agent.main([])
         self.agent.main([])
-        self.assertEqual(open(self.seen + '.route').read().count('---'), 1)  # not every minute
+        def asked():
+            with open(self.seen + '.route') as f:
+                return f.read().count('---')
+        self.assertEqual(asked(), 1)  # not every minute
         self.agent.AGAIN = (0, 0)
         self.agent.main([])
         self.agent.main([])
         self.assertIn('no answer 3 times', self.tasks.get(tid)['comments'][-1]['text'])
         self.assertIn('could not decide', self.messages()[-1])
         self.agent.main([])
-        self.assertEqual(open(self.seen + '.route').read().count('---'), 3)
+        self.assertEqual(asked(), 3)
 
     def orphan(self, title, at=None):
         t = self.tasks.create({'title': title, 'tags': ['claude'], 'status': 'doing'})
