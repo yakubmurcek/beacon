@@ -49,6 +49,10 @@
    "label": "Knowledge",
    "href": "/knowledge"
   },
+  "meetings": {
+   "label": "Meetings",
+   "href": "/meetings"
+  },
   "usage": {
    "label": "Usage",
    "href": "/usage"
@@ -1057,6 +1061,49 @@
    "kind": "list",
    "selector": ".transcript",
    "when": "#/call/<id>"
+  },
+  {
+   "id": "meetings.summary",
+   "page": "meetings",
+   "label": "Not dealt with yet, with counts",
+   "kind": "card",
+   "selector": "section.mt-hero"
+  },
+  {
+   "id": "meetings.filters",
+   "page": "meetings",
+   "label": "State and who chips",
+   "kind": "filters",
+   "selector": ".mt-chips"
+  },
+  {
+   "id": "meetings.list",
+   "page": "meetings",
+   "label": "Recordings list",
+   "kind": "list",
+   "selector": ".mt-list"
+  },
+  {
+   "id": "meetings.suggested",
+   "page": "meetings",
+   "label": "Suggested tasks and Make task",
+   "kind": "control",
+   "selector": ".mt-sug",
+   "when": "a recording with a summary"
+  },
+  {
+   "id": "meetings.actions",
+   "page": "meetings",
+   "label": "Done, Skip and Talk it through buttons",
+   "kind": "control",
+   "selector": ".mt-actions"
+  },
+  {
+   "id": "meetings.fresh",
+   "page": "meetings",
+   "label": "Kept fresh by the Wispr sync",
+   "kind": "card",
+   "selector": ".mt-fresh"
   },
   {
    "id": "usage.period-tabs",

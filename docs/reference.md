@@ -1109,6 +1109,17 @@ Everything the agents know, for him to read (task 1825, 2026-11-22). Under Busin
   or the tasks token**, unlike every other hub read: they carry his mail and messages. A widget or another box
   that needs them sends the token; never drop the gate.
 
+### Meetings: http://beacon/meetings (task 2475)
+
+Knowledge's second tab: every recorded meeting and dictated note (Wispr Flow first, older Voice Memo calls folded),
+who it was with, a one-line topic, and whether it was dealt with: 🔴 not talked through, 💬 talked through with
+Claude (a session he drove names it in ai-corpus), 🗂️ tasks made (a task body names its transcript), or his own
+✅ Done / Skip. Each card lists the digest's suggested tasks; **+ Make task** files one, linked back by the transcript
+path. Reads the transcribe repo's `output-scribe/` (settings `paths.calls_repo`, else the corpus mirror, or
+`MEETINGS_DIR`); kept fresh by the Wispr sync job. Code and API: `hub/meetings.py` (its docstring), `web/meetings.*`;
+his marks live in `meeting_marks` (Postgres mirror too). Reads need his login or the token; marks and tasks only his
+login.
+
 ## Repo workflow standard: `scripts/repo-standard` (task 2618)
 
 The engineering-standards skill's "Repo workflow standard" as one command, so a new repo never needs the discussion again.
