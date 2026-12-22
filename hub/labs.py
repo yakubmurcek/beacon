@@ -27,6 +27,7 @@ import time
 import unicodedata
 
 from backups import Backups
+from clients import Clients
 from featuremap import FeatureMap
 from playtests import Playtests
 from settings import CONFIG, OWNER_NAME
@@ -109,6 +110,7 @@ class Labs:
         self.storage = Storage(live=self.disks_now)
         self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
+        self.clients = Clients(lambda: machines.api()['flows'] if machines else {})  # shared with the Clients page
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
         self.playtests = Playtests(pt.get('stats_url'), None, goal=int(pt.get('goal_players') or 10))
@@ -361,6 +363,9 @@ class Labs:
                        'on screen. Bind a list card with "limit":12',
                        lambda s, d: (s.featuremap.labs() if getattr(s, 'featuremap', None)
                                      else {'kind': 'items', 'count': 0, 'items': []})),
+        'client_apps': ('the apps his clients pay for: up or down, uptime over 30 days, how often each was used and when last '
+                        '(good = up, warn = one part needs a look or not checked, bad = down)',
+                        lambda s, d: s.clients.labs()),
         'decisions_open': ('decisions agents are waiting on him for', lambda s, d: s.decisions()),
         'bad_questions': ('decision cards he could not answer as asked: his 👎 flags (with his words) and the ones '
                           'the hub caught (no context, nothing to tap, the same words as another card), cards held back or reworded '

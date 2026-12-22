@@ -8,7 +8,7 @@ Grouped by what he does there (2026-11-22, "home under System doesn't make sense
              home: no tab of its own (his call 2026-12-14), the Beacon logo opens it and its row shows on its pages.
   Tasks      the work
   Decisions  his say
-  Business   users and money: leads, money
+  Business   users and money: leads, money, the apps clients pay for
   Knowledge  what the agents know (its own tab with a brain icon, 2026-11-24)
 AI Rank is no tab (2026-11-22, "a little flex on top"): a slim badge on Team > Results opens /rank, which sits under Team.
   System     what it runs on and costs: usage, AI jobs, machines, their power, labs
@@ -59,7 +59,8 @@ NAV = [
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
     ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions')]),
     ('business', 'Business', [('outreach', 'Leads', '/outreach#leads'), ('research', 'Research', '/outreach#research'),
-                              ('money', 'Money', '/budget'), ('meetings', 'Meetings', '/meetings')]),
+                              ('money', 'Money', '/budget'), ('meetings', 'Meetings', '/meetings'),
+                              ('clients', 'Clients', '/clients')]),
     ('system', 'System', [('usage', 'Usage', '/usage'), ('machines', 'Machines', '/machines'), ('map', 'Workflows', '/map')]),
 ]
 
@@ -74,7 +75,8 @@ PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks'
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
          'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map', 'map.html': 'map',
-         'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map'}
+         'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map',
+         'clients.html': 'clients'}
 
 
 def header_nav(page):

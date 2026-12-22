@@ -49,6 +49,10 @@
    "label": "Knowledge",
    "href": "/knowledge"
   },
+  "clients": {
+   "label": "Clients",
+   "href": "/clients"
+  },
   "meetings": {
    "label": "Meetings",
    "href": "/meetings"
@@ -1086,6 +1090,54 @@
    "kind": "list",
    "selector": ".transcript",
    "when": "#/call/<id>"
+  },
+  {
+   "id": "clients.state",
+   "page": "clients",
+   "label": "Up or down, in one line",
+   "kind": "card",
+   "selector": ".cl-hero",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.numbers",
+   "page": "clients",
+   "label": "Up time, last use, checks and mistakes",
+   "kind": "card",
+   "selector": ".cl-tiles",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.flow",
+   "page": "clients",
+   "label": "Live diagram, tap a part",
+   "kind": "control",
+   "selector": ".cl-board",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.runs",
+   "page": "clients",
+   "label": "Past checks, tap to replay",
+   "kind": "list",
+   "selector": ".cl-history",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.upkeep",
+   "page": "clients",
+   "label": "Certificate, backup, disk and rules",
+   "kind": "card",
+   "selector": ".cl-upkeep",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.outages",
+   "page": "clients",
+   "label": "Outages",
+   "kind": "list",
+   "selector": ".cl-outages",
+   "when": "a client app in the settings"
   },
   {
    "id": "meetings.summary",
