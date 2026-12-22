@@ -184,8 +184,9 @@ def registry_stars(doc: Obj, machines: list[Obj], claimed: set[str], alias: dict
         area.append(settled(job_row(unit or name, step_state({'workflow': name}, wf, boxes, names)), boxes))
     for area, rows in sorted(areas.items()):
         out.append({'id': f'jobs-{area}', 'area': AUTO_AREA, 'title': f'{area.capitalize()} jobs',
-                    'what': f'{len(rows)} background jobs from the machine registry in "{area}", each with its live state.',
-                    'auto': 'area', 'link': '/machines#/flows', 'parts': [], 'code': [], 'jobs': [r['name'] for r in rows],
+                    'what': f'What runs by itself in "{area}": {len(rows)}, each with its live state.',
+                    'auto': 'area', 'link': f"/map#{urllib.parse.quote(area, safe='')}", 'parts': [], 'code': [],
+                    'jobs': [r['name'] for r in rows],
                     'state': worst(rows), 'jobs_live': rows, 'jobs_missing': []})
     return out
 
@@ -293,8 +294,8 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
     A job: name, title, area, machine (Beacon's name), role, what (purpose), why, steps and gives (hub/plainwords.py: how
     it works and what the owner gets, never code), raw (the registry's own trigger, parts and outputs, for the folded
     technical details), code (where the registry says it is set up), units (the machine jobs it is made of), flow (the
-    pipeline it is a step of, or None), when (its trigger in words), state (ok | running | bad | down: its machine is off | missing | asleep | unwatched | off), last_run, next_run,
-    fail (why it is failing)."""
+    pipeline it is a step of, or None), when (its trigger in words), state (ok | running | bad | down: its machine is off
+    | missing | asleep | unwatched | off), last_run, next_run, fail (why it is failing)."""
     names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
     boxes = {str(m.get('machine')): m for m in machines}
     jobs: list[Obj] = []

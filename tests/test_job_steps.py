@@ -1,6 +1,7 @@
 """Workflows (web/job-steps.js): every step of every job says something when it is tapped, and only a step that really
 broke is red. The owner on the page before: "clicking on the parts of the steps does nothing", and a failing job was
 "all just red". The jobs here go through the hub's own words (hub/plainwords.py), one for each step it can name."""
+import importlib
 import json
 import os
 import subprocess
@@ -9,7 +10,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-import plainwords  # noqa: E402
+plainwords = importlib.import_module('plainwords')
 
 JS = '''globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.document = { documentElement: {} };
@@ -48,7 +49,8 @@ class NoStepIsDead(unittest.TestCase):
                     self.assertIn(mark, ('ok', 'bad', 'run', 'wait'))
 
     def test_an_older_hub_without_the_sentences_still_opens_its_steps(self):
-        got = run([job([], steps=[{'t': 'Counts pears', 's': '', 'icon': 'gear', 'phase': 'do', 'ext': False}], what='Counts fruit.')])[0]
+        old = {'t': 'Counts pears', 's': '', 'icon': 'gear', 'phase': 'do', 'ext': False}
+        got = run([job([], steps=[old], what='Counts fruit.')])[0]
         self.assertEqual(got['seq'][1]['says'], 'Counts fruit.')
 
 

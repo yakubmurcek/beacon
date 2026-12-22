@@ -1,7 +1,8 @@
 // Inbox: every notice the agents and machines sent (hub/notify.py), whether it reached the phone, and the week's
 // pushes against the daily cap. Nothing is lost when a push is held back: it waits here.
-import { $, ago, clock, dateTime, dayName, h } from './shared.js';
-const st = { filter: 'all', data: null, open: null };
+import { $, ago, clock, dateTime, dayName, h, num } from './shared.js';
+const PAGE = 40;  // cards drawn at once: a week of notices is a page nobody can scroll
+const st = { filter: 'all', data: null, open: null, shown: PAGE };
 let painted = '';
 
 const STATE = {
@@ -13,7 +14,7 @@ const STATE = {
 const LEVEL = { urgent: ['🔴', 'Urgent'], normal: ['🔔', 'Normal'], inbox: ['🗂️', 'Inbox only'] };
 /** @type {[string, string, (notice: any) => boolean][]} */
 const FILTERS = [
-  ['all', 'All', () => true],
+  ['all', 'Newest', () => true],
   ['unread', 'Unread', (x) => !x.read_at],
   ['urgent', 'Urgent', (x) => x.level === 'urgent'],
   ['pushed', 'Reached the phone', (x) => x.state === 'pushed'],
@@ -53,7 +54,7 @@ function tiles(d) {
     h('div', { class: 'k' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, icon), k),
     h('div', { class: 'v' }, v), h('div', { class: 's' }, s));
   return h('section', { class: 'tiles' },
-    tile('✉️', 'Unread', d.unread, 'notices you have not opened', d.unread ? 'hot' : ''),
+    tile('✉️', 'Unread', num(d.unread), 'notices you have not opened', d.unread ? 'hot' : ''),
     tile('📱', 'Quiet pushes today', `${today.pushes - today.urgent}/${d.rules.day_cap}`,
       `${today.urgent} urgent · of ${today.notices} notices today`),
     tile('⏳', 'Waiting', held, 'go out in the next digest'),
@@ -176,15 +177,18 @@ function render() {
   if (!d) return;
   const view = $('view');
   const counts = Object.fromEntries(FILTERS.map(([k, , f]) => [k, d.notices.filter(f).length]));
+  // the hub sends the newest few hundred; its own count of unread ones is over all of them (the tile above says it too)
+  counts.unread = d.unread;
   const rows = d.notices.filter(FILTERS.find(([k]) => k === st.filter)[2]);
   const chips = h('div', { class: 'filters' },
     FILTERS.map(([k, label]) => h('button', { class: `chip${st.filter === k ? ' on' : ''}`, type: 'button',
-      onclick: () => { st.filter = k; render(); } }, label, h('b', null, counts[k]))),
+      onclick: () => { st.filter = k; st.shown = PAGE; render(); } }, label, h('b', null, num(counts[k])))),
     d.unread ? h('button', { class: 'linkish', type: 'button', onclick: async () => {
       await markRead({ all: true }).catch((e) => { $('error').textContent = e.message; $('error').hidden = false; });
       painted = ''; void load();
     } }, '✓ ', 'Mark all read') : null);
-  const list = rows.length ? h('section', { class: 'list' }, rows.map(card))
+  const list = rows.length ? h('section', { class: 'list' }, rows.slice(0, st.shown).map(card),
+    rows.length > st.shown ? h('button', { class: 'btn older', type: 'button', onclick: () => { st.shown += PAGE; render(); } }, 'Show older ones') : null)
     : h('p', { class: 'empty muted' }, st.filter === 'unread' ? 'All read.' : 'Nothing here.');
   const last = d.pushes.find((p) => p.ok);
   const lastLine = last ? h('p', { class: 'last muted' }, '📱 ', 'Last push', ` ${clock(last.at)}: ${last.title}`) : null;

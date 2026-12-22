@@ -41,7 +41,7 @@ const EMPTY = /^\s*(last (exit code|result)|exit code|ended with)\b|:(INFO|WARNI
  * and a tool that is in the job's own name says nothing (`photos: pause failed`).
  * @param {any} j @param {Step[]} seq @param {string|null|undefined} error */
 export function failedStep(j, seq, error) {
-  const work = seq.map((x, i) => i).filter((i) => ['in', 'do'].includes(seq[i].phase) && seq[i].icon !== 'bell');
+  const work = [...seq.keys()].filter((i) => ['in', 'do'].includes(seq[i].phase) && seq[i].icon !== 'bell');
   if (work.length === 1) return work[0];
   if (!error || EMPTY.test(error)) return -1;
   const said = new Set(error.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g) || []);

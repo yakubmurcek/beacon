@@ -59,7 +59,8 @@ function hero() {
   return h('header', { class: 'map-hero' },
     h('p', { class: 'map-kicker' }, '🧪 Labs experiment'),
     h('h1', {}, 'Everything Beacon does, ', h('em', {}, 'alive.')),
-    h('p', { class: 'map-lede' }, 'Every star is one thing Beacon does for you. Its colour is how it is doing right now. Tap a star to zoom in.'),
+    h('p', { class: 'map-lede' }, 'Every star is one thing Beacon does for you. Its colour is how it is doing right now. Tap a star to zoom in. Looking for the jobs that run by themselves? They are on ',
+      h('a', { href: '/map' }, 'Workflows'), '.'),
     h('div', { class: 'map-stats' },
       tile(fs.length, 'things it does', 'plain'),
       tile(bad, bad === 1 ? 'needs a look' : 'need a look', bad ? 'bad' : 'ok'),
@@ -152,8 +153,8 @@ function noFlow(f) {
   // a star read from the workflow registry: its drawn flow lives on the machines page
   if (f.auto) {
     return h('div', { class: 'map-noflow' }, h('span', { 'aria-hidden': 'true' }, '⚙️'),
-      h('p', {}, h('b', {}, 'Runs by itself. '), 'Read live from the machine registry. ',
-        h('a', { href: f.link }, f.auto === 'pipeline' ? 'Open its flow' : 'See every flow')));
+      h('p', {}, h('b', {}, 'Runs by itself. '), 'Read live from the list of everything that runs. ',
+        h('a', { href: f.link }, f.auto === 'pipeline' ? 'Open its flow' : 'See them on Workflows')));
   }
   return h('div', { class: 'map-noflow' }, h('span', { 'aria-hidden': 'true' }, '🌑'),
     h('p', {}, h('b', {}, 'No flow drawn yet. '), `This star still needs its diagram: ${f.jobs.length ? 'its jobs are below' : 'it runs inside the hub when a page asks'}.`));

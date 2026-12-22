@@ -1209,6 +1209,22 @@ collector reads them (same user and defaults as the gate; a test fails if the de
 and that the switches are not reported. It shows this checkout's rules file only (main, as
 deployed); a repo of another checkout with its own `automerge.json` is not drawn yet.
 
+## Workflows: http://beacon/map
+
+The one clear place for everything that runs by itself: one star per workflow of the owner's registry, one
+constellation per registry area, a line per real hand-off. `GET /api/automations` (hub/featuremap.py `automations`,
+words by hub/plainwords.py) joins the registry with what the machines report; Beacon map and AI jobs link here.
+
+- **Pointing**: zoomed out, a star or a label lights and names its whole constellation and a click opens it; one star at
+  a time only once zoomed in. A star keeps its constellation's colour, a failing one adds a red mark.
+- **One workflow** (`#area/name`): its line start → steps → result. Every step opens: what it does (`says`), whether AI or
+  plain code does it (`by`), what comes in and goes out, its last result and where its code is. `web/job-steps.js` holds
+  the rules, `tests/test_job_steps.py` fails when a step has nothing to say.
+- **A failure** marks one step only when the error names its tool or only one step works; else the job is marked and the
+  page says the error does not tell where. It reads as a sentence, the raw error stays folded.
+- **Last runs** come from `/api/job-runs` and `/api/job-runs/log`, the repair agent's state from `/api/repairs`
+  (`web/map-job.js`). A hub without them, or a reader without the login, sees the page with those parts left out.
+
 ## AI jobs: http://beacon/ai
 
 Every job that runs a model by itself (timers, daemons, launchd agents, cron, transient `answer-run-*` units,
@@ -1233,6 +1249,8 @@ list prices. Under System. Built so he can see which jobs run on Opus vs Sonnet 
   start ("no job linked yet"); prompts agents send each other get a plain name (hub/aijobs.py `KNOWN_PROMPTS`).
 - `GET /api/ai`: totals (job spend, its share of all spend), and per job: name, machine, kind, schedule, runs,
   calls, cost, $ per run, models with cost share, efforts, 7 daily costs. Cached a minute.
+- A job of the workflow registry shows the registry's name and words and links to it on Workflows; runs no job stands
+  behind (a prompt tried once) sit folded under "One-time runs".
 - The page flags "Opus on a frequent job" (Opus over 60% of its cost and 10+ runs a week).
 
 ## Workflows: every outcome end to end (`/api/machines` `flows`, task 2445)
