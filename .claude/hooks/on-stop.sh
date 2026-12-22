@@ -5,15 +5,15 @@
 # change keeps moving, Claude Code itself lets go after eight blocks in a row (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).
 # Cloud only: a hook runs outside the sandbox.
 set -uo pipefail
-[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
+[[ "${CLAUDE_CODE_REMOTE:-}" = "true" ]] || exit 0
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 2
-[ -n "$(git status --porcelain)" ] || exit 0  # nothing uncommitted: a question-only turn costs nothing
+[[ -n "$(git status --porcelain)" ]] || exit 0  # nothing uncommitted: a question-only turn costs nothing
 # Counted per change, so one that was given up on never spends the tries of the next.
-change="$({ git diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 -r sha1sum; } | sha1sum | cut -c1-16)"
+change="$({ git diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 -r sha256sum; } | sha256sum | cut -c1-16)"
 tries="$(git rev-parse --absolute-git-dir)/stop-check-tries"
 read -r seen n 2>/dev/null < "$tries" || true
-[ "${seen:-}" = "$change" ] || n=0
-if [ "$n" -ge 3 ]; then
+[[ "${seen:-}" = "$change" ]] || n=0
+if [[ "$n" -ge 3 ]]; then
   echo "The check still fails after 3 tries on this change: letting the session end." >&2
   exit 0
 fi
