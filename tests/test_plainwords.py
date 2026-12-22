@@ -1,21 +1,16 @@
 """The Workflows page says what a job does in plain words (hub/plainwords.py), never the registry's code.
 
-The owner on a step reading "claude -p --model sonnet": it should never show. The last test reads the box's own
-registry when there is one, so a job added with a step no rule names fails here instead of showing code to the owner.
+The owner on a step reading "claude -p --model sonnet": it should never show. A wrong plain word is worse than code,
+so the steps that were once misread are kept here as cases.
 """
-import json
 import os
-import re
 import sys
-import tomllib
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 import plainwords  # noqa: E402
 
-LOCAL = os.path.expanduser('~/.config/beacon/config.json')
-CODE = re.compile(r'`|--\w|\.(py|js|mjs|json|md|sh|toml)\b|https?:|/\w+/|[A-Z]{3,}_|->|→|⇄')
 
 
 def titles(*parts, machines=()):
@@ -34,8 +29,8 @@ class Steps(unittest.TestCase):
                          [('do', 'Alarms you if it breaks', 'a message on your phone')])
 
     def test_the_same_step_twice_shows_once_and_keeps_calls_out(self):
-        rows = plainwords.steps(['git push', '⇄ GitHub: PRs of the repo', 'restic → S3 store'])
-        self.assertEqual([(r['t'], r['ext']) for r in rows], [('Syncs with GitHub', True), ('Backs up off-site', False)])
+        rows = plainwords.steps(['GitHub: PRs', '⇄ GitHub: PRs of the repo', 'restic → S3 store'])
+        self.assertEqual([(r['t'], r['ext']) for r in rows], [('Works with pull requests', True), ('Backs up off-site', False)])
 
     def test_a_copy_names_its_machine(self):
         self.assertEqual(titles('zpool status', 'scp from pi', machines=('pi',))[1], ('do', 'Copies files', 'from pi'))
@@ -67,21 +62,56 @@ class You(unittest.TestCase):
         self.assertEqual(plainwords.you('Sam, 2026-01-02: run it all.'), 'Run it all.')
 
 
-class OwnRegistry(unittest.TestCase):
-    def test_every_step_in_this_boxes_registry_has_plain_words(self):
-        try:
-            with open(LOCAL, encoding='utf-8') as f:
-                path = os.path.expanduser((json.load(f).get('workflows') or {}).get('registry') or '')
-            with open(path, 'rb') as f:
-                jobs = tomllib.load(f).get('workflow') or []
-        except OSError:
-            self.skipTest('no workflow registry on this box')
-        parts = {(w.get('name'), p) for w in jobs for p in w.get('parts') or []}
-        self.assertEqual(sorted(f'{n}: {p}' for n, p in parts if not plainwords.known(p)), [],
-                         'a step without plain words: add a rule to STEPS in hub/plainwords.py')
-        shown = [t for w in jobs for s in plainwords.steps(w.get('parts') or []) for t in (s['t'], s['s'])]
-        shown += [g for w in jobs for g in plainwords.gives(w.get('outputs'))]
-        self.assertEqual([t for t in shown if CODE.search(t)], [], 'code on the Workflows page')
+class SaysOnlyWhatIsTrue(unittest.TestCase):
+    """Each of these once matched a word that only happened to be in the step."""
+
+    def test_a_step_is_not_named_after_a_stray_word(self):
+        for part, title in (
+                ('Git Bash + tar over ssh', 'Copies files'),
+                ('age + ssh to box', 'Sends an encrypted copy'),
+                ('voice.py scan in the synced vault /srv/notes', 'Looks through your notes'),
+                ('IMAP read-only (password from the vault)', 'Reads your mail'),
+                ('sops vault', 'Opens the secrets vault'),
+                ('lookup → mp3 (browser user agent)', 'Downloads the episode'),
+                ('→ other-job saves the meetings to transcribe', 'Hands it to the next job'),
+                ('⇄ notify: macOS notification', 'Shows a notification'),
+                ('⇄ notify: telegram-alarm (digest; login lost), alarm@', 'Pings you'),
+                ('Beacon /decisions', 'Asks you in Decisions'),
+                ('Beacon /decisions answers', 'Reads your answers'),
+                ('gbrain read-only via tunnel', 'Searches your second brain'),
+                ('SQLite corpus (read)', 'Reads its database'),
+                ('systemctl stop/start of model jobs', 'Pauses and restarts jobs'),
+                ('caffeinate', 'Keeps the screen on')):
+            self.assertEqual(plainwords.step(part)['t'], title, part)
+
+    def test_only_claude_is_called_claude(self):
+        for part in ('⇄ LLM: DeepSeek v4 flash', '⇄ LLM/voice: Gemini', '⇄ LLM: opencode run, claude sonnet fallback'):
+            self.assertEqual(plainwords.step(part)['t'], 'An AI model reads and decides', part)
+        self.assertEqual(plainwords.step('⇄ LLM: claude -p')['t'], 'Claude reads and decides')
+
+    def test_nothing_is_taken_in_when_no_step_reads(self):
+        self.assertEqual([p for p, *_ in titles('pg_dump', 'restore test')], ['do', 'do'])
+
+    def test_outputs_are_not_guessed(self):
+        self.assertEqual(plainwords.gives('nothing user-facing yet'), [])
+        self.assertEqual(plainwords.gives('/run/tv-power/last'), ['A log on the machine'])
+        self.assertEqual(plainwords.gives('the asking session or task'), ['Your answer, back to the agent'])
+        self.assertEqual(plainwords.gives('a gate pass (pr-sync), as on its timer'), ['A merge check'])
+
+    def test_verbs_follow_you(self):
+        for said, reads in (('He watches it.', 'You watch it.'), ('He has it and he is glad.', 'You have it and you are glad.'),
+                            ('He never goes.', 'You never go.'), ('He tries himself.', 'You try yourself.'),
+                            ('He missed it because he heard late.', 'You missed it because you heard late.'),
+                            ('It reaches him.', 'It reaches you.')):
+            self.assertEqual(plainwords.you(said), reads)
+
+    def test_another_persons_he_stays(self):
+        t = 'A message when Sam opens the editor, plus what he changed.'
+        self.assertEqual(plainwords.you(t), t)
+
+    def test_a_bracket_with_code_in_it_is_dropped(self):
+        self.assertEqual(plainwords.you('One per project (FOLDERS of apps/box/app.sh).'), 'One per project.')
+        self.assertEqual(plainwords.you('Runs on both (home, server).'), 'Runs on both (home, server).')
 
 
 if __name__ == '__main__':

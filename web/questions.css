@@ -531,7 +531,10 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .dviews .tabs > a:hover { color: var(--text); background: var(--hover); }
 .dviews .tabs > a.on { background: var(--sel-bg); color: var(--sel-fg); }
 .dviews #search { flex: 1 1 160px; min-width: 0; width: auto; max-width: 320px; margin-left: auto; box-sizing: border-box; height: 36px; }
-@media (max-width: 720px) { .dviews #search { flex-basis: 100%; max-width: none; } }
+@media (max-width: 720px) {
+  .dviews #search { flex-basis: 100%; max-width: none; }
+  .foot2 { flex-wrap: wrap; white-space: nowrap; }
+}
 .fst { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; }
 .spark i { display: block; width: 4px; height: calc(var(--h) * 1%); border-radius: var(--r-xs); background: var(--accent); }

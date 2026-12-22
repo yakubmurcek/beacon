@@ -211,8 +211,11 @@ WHEN_WORDS = [(re.compile(r'\bKeepAlive\b', re.I), 'always running'), (re.compil
               (re.compile(r'\bOnFailure\b', re.I), 'when a job fails'),
               (re.compile(r'^agent, skill.*|^on demand.*', re.I), 'when you ask'),
               (re.compile(r'^timers?$', re.I), 'on a schedule'),
-              (re.compile(r'^([\w-]+ )?(timers?|scheduled tasks?),\s*', re.I), ''), (re.compile(r'^agent, ', re.I), ''),
-              (re.compile(r'~?/[\w./-]*/'), ''), (re.compile(r'^(?=\d\d:\d\d)'), 'daily ')]
+              (re.compile(r'^([\w-]+ ){0,3}(timers?|scheduled tasks?),\s*', re.I), ''), (re.compile(r'^agent, ', re.I), ''),
+              (re.compile(r'(?<!\S)~?/[\w./-]*/'), ''), (re.compile(r'\b\w+ cron (?=\w)', re.I), ''),
+              (re.compile(r'\bsystemd timer\s+(?:\w+-[\w-]+\s+)?', re.I), ''),
+              (re.compile(r'^a connection to .*', re.I), 'when something connects'),
+              (re.compile(r'^(?=\d\d:\d\d(?! on\b))'), 'daily ')]
 WHEN_NOISE = re.compile(r'^(launchd|systemd(\s+(timer|service|unit))?|cron|schtask|windows (scheduled )?task|timer)[:,]?\s+',
                         re.I)
 
@@ -228,6 +231,8 @@ def role_of(wf: Obj) -> str:
 
 def plain_when(trigger: object) -> str:
     """'launchd every 5 min + at login' -> 'Every 5 min + at login': when it runs, without the scheduler's name."""
+    if '(disabled)' in str(trigger or ''):
+        return 'Switched off'
     t = WHEN_NOISE.sub('', str(trigger or '').split(';')[0].strip())
     for words, plain in WHEN_WORDS:
         t = words.sub(plain, t).strip(' ,;+—')
@@ -286,12 +291,15 @@ def handoffs(doc: Obj) -> list[list[str]]:
 def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> Obj:
     """GET /api/automations: {'areas': [{id, count, bad, running}], 'jobs': [...], 'handoffs': [[from, to]]}.
     A job: name, title, area, machine (Beacon's name), role, what (purpose), why, steps and gives (hub/plainwords.py: how
-    it works and what the owner gets, never code), when (its trigger in words), state
+    it works and what the owner gets, never code), raw (the registry's own trigger, parts and outputs, for the folded
+    technical details), flow (the pipeline it is a step of, or None), when (its trigger in words), state
     (ok | running | bad | down: its machine is off | missing | asleep | unwatched | off), last_run, next_run,
     fail (why it is failing)."""
     names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
     boxes = {str(m.get('machine')): m for m in machines}
     jobs: list[Obj] = []
+    flow_of = {str(st.get('workflow')): str(p.get('name') or '') for p in map(as_dict, as_list(doc.get('pipeline')))
+               for st in map(as_dict, as_list(p.get('step'))) if st.get('workflow')}
     for wf in map(as_dict, as_list(doc.get('workflow'))):
         name = str(wf.get('name') or '')
         if not name:
@@ -317,7 +325,9 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
                      'kind': str(wf.get('kind') or 'job'), 'role': role_of(wf),
                      'what': plainwords.you(wf.get('purpose')), 'why': plainwords.you(wf.get('why')),
                      'steps': plainwords.steps(as_list(wf.get('parts')), tuple(sorted({*boxes, *names}))),
-                     'gives': plainwords.gives(wf.get('outputs')),
+                     'gives': plainwords.gives(wf.get('outputs')), 'flow': flow_of.get(name),
+                     'raw': {'trigger': str(wf.get('trigger') or ''), 'parts': [str(p) for p in as_list(wf.get('parts'))],
+                             'outputs': str(wf.get('outputs') or '')},
                      'when': plain_when(wf.get('trigger')),
                      'state': 'off' if str(wf.get('state') or '') == 'off' else str(live['state']),
                      'last_run': live.get('last_run'), 'next_run': live.get('next_run'),

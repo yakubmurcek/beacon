@@ -4,7 +4,8 @@
 The registry (hub/flows.py) is written for agents: `claude -p --model x`, `restic -> S3`, a path, a unit name. On the
 Workflows page the owner reads "Claude reads and decides", "Backs up off-site", "A ping on your phone". The rules below
 are the only translation, so a step reads the same on every job. A step no rule knows is cleaned of code and still
-shown; tests/test_plainwords.py fails on one in the box's own registry, so a new job gets its words with it.
+shown. A rule may only say what the registry says: match the words that mean the step, not a word that happens to be
+in it ("vault" is a folder of notes as often as a store of secrets).
 """
 import re
 from typing import Any
@@ -19,10 +20,15 @@ def _rules(*rows: tuple[str, str, str, str]) -> list[Rule]:
 
 # (what the registry says, the step in plain words, one more line or '', icon name in web/map.js STEP); first match wins
 STEPS = _rules(
-    # one of a kind first: a wide rule below would call these something vaguer
+    # one of a kind first: a wider rule below would call these something vaguer or wrong
+    (r'^→ .*voice/edits', 'Saves the writing lesson', 'in your second brain', 'file'),
+    (r'^→', 'Hands it to the next job', '', 'sync'),
     (r'failure triage', 'Claude triages failures', '', 'ai'),
     (r'core audio', 'Pauses for other sound', 'when another app plays audio', 'mic'),
-    (r'lighthouse src', 'Updates the Lighthouse page', '', 'web'),
+    (r'mic held', 'Mutes the mic and speakers', 'and puts them back after', 'mic'),
+    (r'notetaker', 'Records it in Wispr', '', 'mic'),
+    (r'\bmp3\b', 'Downloads the episode', '', 'web'),
+    (r'src/lib/data', 'Keeps its data', '', 'file'),
     (r'^post http', 'Sends it to the hub', '', 'sync'),
     (r'^roblox search', 'Searches Roblox', '', 'web'),
     (r'^roblox stats', 'Reads Roblox stats', '', 'web'),
@@ -30,9 +36,9 @@ STEPS = _rules(
     (r'^tiktok$', 'Reads TikTok', '', 'web'),
     (r'^x accounts', 'Reads X accounts', '', 'web'),
     (r'tailscale services', 'Opens it on your tailnet', '', 'web'),
-    (r'tasks ready', 'Wakes the merge gate', '', 'git'),
-    (r'agent-usage hub', 'Reads agent usage', '', 'file'),
-    (r'marketing-playbook', 'Reads the marketing playbook', '', 'file'),
+    (r'tasks ready', 'Hears when a change is handed over', '', 'git'),
+    (r'^agent-usage hub$', 'Runs inside Beacon', '', 'gear'),
+    (r'marketing-playbook', 'Updates the marketing playbook', '', 'file'),
     (r'logs/days', 'Writes your day log', 'in your second brain', 'file'),
     (r'asc cli', 'Reads App Store numbers', '', 'web'),
     (r'browsing-2h', 'Reads your browsing', '', 'web'),
@@ -40,7 +46,7 @@ STEPS = _rules(
     (r'claude --resume', 'Resumes the agent', 'or starts a fresh run', 'ai'),
     (r'claude remote control', 'Keeps Claude reachable', 'from your phone', 'ai'),
     (r'\bharvest|-harvest', 'Collects your fixes', '', 'file'),
-    (r'event-scout skill', 'Uses the event sources', '', 'file'),
+    (r'event-scout skill', 'Reads the event sources', '', 'file'),
     (r'beacon-friend', "Reads friends' usage", '', 'web'),
     (r'roblox-analytics', 'Reads game analytics', '', 'web'),
     (r'game-buildlog capture', 'Takes game screenshots', '', 'file'),
@@ -48,68 +54,99 @@ STEPS = _rules(
     (r'herdr-core', 'Runs Herdr', '', 'gear'),
     (r'dns-watch|systemd-resolved', 'Watches the internet', 'addresses keep resolving', 'web'),
     (r'^immich', 'Runs the photo library', '', 'disk'),
-    (r'-preview\b', 'Shows the preview', '', 'web'),
-    (r'-refresh\b', 'Refreshes the data', '', 'sync'),
+    (r'-preview units', 'Runs the previews', '', 'web'),
+    (r'-preview$', 'Watches for the next preview', '', 'web'),
+    (r'-refresh$', 'Refreshes the data', '', 'sync'),
     (r'project signals', 'Reads project signals', '', 'file'),
     (r'quiet nights', 'Pauses at night', '', 'clock'),
     (r'releases in', 'Keeps old versions', 'to roll back', 'disk'),
-    (r'sent-mail-learner', 'Learns from your sent mails', '', 'ai'),
+    (r'sent-mail', 'Learns from your sent mails', '', 'ai'),
     (r'session discovery', 'Finds Claude sessions', '', 'file'),
     (r'ssh -l', 'Opens a tunnel', '', 'sync'),
-    (r'voice/edits', 'Saves the writing lesson', 'in your second brain', 'file'),
     (r'ads-live\.json', 'Marks closed ads', 'in Leads', 'check'),
-    # the kinds of step
+    (r'transcribe repo', 'Reads your call transcripts', '', 'file'),
+    (r'\bscan\b', 'Looks through your notes', '', 'file'),
+    (r'originals/sessions', 'Reads your past sessions', '', 'file'),
+    (r'\bslim\b.*copies|slim_sessions', 'Makes smaller copies', '', 'file'),
+    # models: Claude only where the registry says Claude
     (r'claude -p.*worktree|ship-task', 'Claude does the task', 'in its own copy of the code', 'ai'),
-    (r'judge', 'Claude picks the best', '', 'ai'),
-    (r'\bllm\b|claude -p|--model|\bsonnet\b|\bopus\b|\bhaiku\b|deepseek|gemini|opencode|model call|\bmodel:',
-     'Claude reads and decides', '', 'ai'),
+    (r'\bsonnet judge\b', 'Claude picks the best', '', 'ai'),
+    (r'deepseek|gemini|opencode|openrouter', 'An AI model reads and decides', '', 'ai'),
+    (r'claude -p|\bsonnet\b|\bopus\b|\bhaiku\b', 'Claude reads and decides', '', 'ai'),
+    (r'\bllm\b|--model|model call|\bmodel:', 'An AI model reads and decides', '', 'ai'),
+    # telling the owner
+    (r'telegram-alarm \(digest', 'Pings you', 'a message on your phone', 'bell'),
+    (r'^ssh login', 'Checks the machine answers', 'and alarms you if not', 'check'),
     (r'on failure|on errors|onfailure|when stale|alarm@|alarm after|unit-alarm', 'Alarms you if it breaks',
      'a message on your phone', 'bell'),
-    (r'notify|telegram|macos notification', 'Pings you', 'a message on your phone', 'bell'),
-    (r'tasks note|tasks: follow|tasks hub|files a task|task list', 'Updates your tasks', 'in Beacon', 'check'),
-    (r'beacon /decisions|decisions answers', 'Reads your answers', 'from Beacon Decisions', 'check'),
-    (r'hub api|beacon /api|/api/machines|beacon /rank|card on /outreach', 'Talks to Beacon', '', 'sync'),
+    (r'telegram|notify \(phone|--notify', 'Pings you', 'a message on your phone', 'bell'),
+    (r'macos notification', 'Shows a notification', 'on your Mac', 'bell'),
+    (r'card on /outreach', 'Shows progress in Leads', '', 'check'),
+    (r'tasks note|tasks: follow|tasks hub|files a task', 'Updates your tasks', 'in Beacon', 'check'),
+    (r'^task list', 'Reads your tasks', 'in Beacon', 'check'),
+    (r'decisions answers', 'Reads your answers', 'from Beacon Decisions', 'check'),
+    (r'beacon /decisions', 'Asks you in Decisions', '', 'check'),
+    (r'hub api|beacon /api|/api/machines|beacon /rank', 'Talks to Beacon', '', 'sync'),
+    # code and backups
     (r'gh pr|gh run|gh api|ls-remote|github rest|gh \(', 'Checks GitHub', '', 'git'),
-    (r'github actions', 'Runs on GitHub', '', 'git'),
+    (r'github actions', 'Runs the GitHub checks', '', 'git'),
+    (r'github: prs', 'Works with pull requests', '', 'git'),
     (r'restic restore|restore test|fsck', 'Test-restores the backup', 'proves it can be brought back', 'check'),
     (r'python-github-backup', 'Copies your GitHub', 'every repo, with its issues', 'git'),
-    (r'git ↔ github|\bgit\b|github: prs', 'Syncs with GitHub', '', 'git'),
+    (r'git ↔ github', 'Syncs with GitHub', '', 'git'),
+    (r'\bgit push\b', 'Saves it with git', '', 'git'),
+    (r'\bgit (pull|fetch|clone)\b', 'Gets the latest version', 'with git', 'git'),
+    (r'\bgit log\b', 'Reads the code history', '', 'git'),
+    (r'^git$', 'Works in the code folders', 'with git', 'git'),
     (r'restic', 'Backs up off-site', '', 'disk'),
     (r'zfs snapshot|\.backup snapshot', 'Takes a snapshot', '', 'disk'),
     (r'sqlite.*backup|sqlite3 backup|pg_dump', 'Backs up the database', '', 'disk'),
-    (r'sops|\bvault\b(?!/)|age \+ ssh', 'Unlocks its secrets', 'from the encrypted vault', 'gear'),
-    (r'transcri|scribe|soniox', 'Turns speech into text', '', 'mic'),
+    (r'\bage \+ ssh', 'Sends an encrypted copy', 'to another machine', 'disk'),
+    (r'\bimap\b|mbsync', 'Reads your mail', '', 'file'),
+    (r'\bsops\b', 'Opens the secrets vault', '', 'gear'),
+    # sound, pages, devices
     (r'wispr', 'Reads Wispr meetings', '', 'mic'),
+    (r'transcription:', 'Turns speech into text', '', 'mic'),
     (r'voice memos', 'Reads your voice memos', '', 'mic'),
-    (r'ffmpeg', 'Cuts the audio', '', 'mic'),
+    (r'split at silence', 'Cuts the audio', '', 'mic'),
+    (r'ffmpeg', 'Converts audio or video', '', 'mic'),
     (r'embeddings', 'Makes it searchable', '', 'ai'),
+    (r'gbrain read-only', 'Searches your second brain', '', 'ai'),
+    (r'gbrain cli', 'Runs your second brain', '', 'ai'),
     (r'gbrain', 'Updates your second brain', '', 'ai'),
-    (r'imap|mbsync', 'Reads your mail', '', 'file'),
     (r'chrome history', 'Reads your browsing', '', 'web'),
-    (r'chrome|xvfb|browser', 'Uses a browser', '', 'web'),
-    (r'ps \+ kill|systemctl stop', 'Stops stuck jobs', '', 'gear'),
+    (r'drives chrome|xvfb', 'Uses a browser', '', 'web'),
+    (r'ps \+ kill', 'Stops stuck programs', '', 'gear'),
+    (r'systemctl stop', 'Pauses and restarts jobs', '', 'gear'),
     (r'zpool|smartctl', 'Checks disk health', '', 'check'),
     (r'\bdf\b', 'Checks free space', '', 'check'),
-    (r'ssh to each|ssh to every|tailscale status|ssh login|collectors? on every|\bcollector\b', 'Checks every machine', '',
-     'check'),
+    (r'ssh to each|ssh to every|tailscale status|collectors on every', 'Checks every machine', '', 'check'),
+    (r'^collector$', 'Reports how the machine is doing', '', 'check'),
+    (r'^tar$', 'Packs it into one file', '', 'disk'),
     (r'rsync|\bscp\b|sftp|\btar\b|push-only|deliverables', 'Copies files', '', 'sync'),
     (r'piper|\btts\b', 'Speaks it out loud', '', 'mic'),
     (r'\bled\b|gpio', 'Lights the LED', '', 'gear'),
-    (r'oled', 'Shows it on the screen', '', 'web'),
+    (r'\boled\b', 'Shows it on the screen', '', 'web'),
     (r'\bcec', 'Controls the TV', '', 'gear'),
     (r'nginx|caddy|flask|beacon-tv|/wall', 'Shows it on a page', '', 'web'),
-    (r'coingecko|price', 'Reads the price', '', 'web'),
+    (r'coingecko|price:', 'Reads the price', '', 'web'),
     (r'shelly', 'Reads the power plugs', '', 'gear'),
     (r'\bfan|openrgb|\bddc\b', 'Controls the PC', 'fans, lights, screen', 'gear'),
-    (r'postgres|sqlite|corpus|database|metrics\.db', 'Saves to its database', '', 'disk'),
     (r'usage api|usage\.json|claude-usage', 'Reads Claude usage', '', 'file'),
+    (r'sqlite.*\(read\)', 'Reads its database', '', 'disk'),
+    (r'postgres|sqlite|metrics\.db', 'Uses its database', '', 'disk'),
     (r'plain-code check|check --|registry claims|cards-check|rules-review|quality|layout|ui-review', 'Checks the results', '',
      'check'),
-    (r'state |state\.json|seen\.json|queue in|undo log|\.tsv', 'Remembers what it did', '', 'file'),
-    (r'fetchers|plain http|curl|lookup|\bapi\b|presence', 'Fetches from the web', '', 'web'),
+    (r'^state |state\.json|seen\.json|queue in|undo log', 'Remembers what it did', '', 'file'),
+    (r'^curl', 'Checks the page answers', '', 'web'),
+    (r'fetchers|plain http|lookup|\bapi\b', 'Fetches from the web', '', 'web'),
     (r'langfuse', 'Logs every rating', 'so the ratings can be graded', 'file'),
-    (r'launchd|systemd|caffeinate|swiftbar|scheduled task|windows services|\bunits?\b|socket', 'Runs on a schedule', '',
-     'clock'),
+    (r'caffeinate', 'Keeps the screen on', '', 'gear'),
+    (r'windows services', 'Keeps services running', '', 'gear'),
+    (r'\.socket\b', 'Starts on a connection', '', 'sync'),
+    (r'swiftbar', 'Shows it in the menu bar', '', 'web'),
+    (r'scheduled task', 'Runs on a schedule', '', 'clock'),
+    (r'^launchd$|^systemd$', 'Runs in the background', '', 'gear'),
     (r': /\w+/', 'Copies files', '', 'sync'),  # a bare folder on another machine
 )
 
@@ -130,6 +167,8 @@ GIVES: list[tuple[re.Pattern[str], str, int]] = [(re.compile(rx), label, rank) f
     (r'herdr app', 'The Herdr app', 7),
     (r'http://<project>', 'A preview link per project', 7),
     (r'decisions cards', 'Decisions in Beacon', 8),
+    (r'gate pass', 'A merge check', 7),
+    (r'the asking session', 'Your answer, back to the agent', 7),
     (r'\bprs?\b|pull request', 'Pull requests', 8),
     (r'task notes|a note on the task|notes on http', 'Notes on its task', 6),
     (r'http://beacon/(\w+)', '', 8),
@@ -146,17 +185,15 @@ GIVES: list[tuple[re.Pattern[str], str, int]] = [(re.compile(rx), label, rank) f
     (r'snapshot', 'Daily snapshots', 6),
     (r'~/\.claude on (\w+)', 'Settings copied to {0}', 6),
     (r'checkouts? on|checkout$', 'Up-to-date code on each machine', 6),
-    (r'restic|off-?site|/backups?\b|\bbackups$|vault|tarball', 'A safe copy', 6),
+    (r'restic|off-?site|/backups?\b|\bbackups$|vault|tarball|\.last-ok', 'A safe copy', 6),
     (r'(-config|-memory|-brain|-backup)( repo)?$', 'Saved to GitHub', 5),
-    (r'\btv\b', 'The TV wall', 7),
-    (r'\boled\b', 'The small price display', 7),
-    (r'\bled\b', 'The desk light', 7),
-    (r'spoken audio', 'The price, spoken aloud', 7),
+    (r'^tv$|\btv wall', 'The TV wall', 7),
+    (r'\boled\b', 'A small screen', 7),
+    (r'\bled\b', 'A status light', 7),
+    (r'spoken audio', 'Spoken aloud', 7),
     (r'menu bar', 'Your Mac menu bar', 7),
     (r'paused jobs', 'Paused jobs when usage spikes', 7),
     (r'restarted servers', 'Servers back up', 7),
-    (r'gate pass', 'A merge check', 7),
-    (r'the asking session', 'Your answer, back to the agent', 7),
     (r'report|digest|summary|\blist in\b', 'A short report', 6),
     (r'ledger|power csvs', 'Energy data', 5),
     (r'log for game analytics', 'Data for game analytics', 6),
@@ -164,28 +201,48 @@ GIVES: list[tuple[re.Pattern[str], str, int]] = [(re.compile(rx), label, rank) f
     (r'localhost|tunnel', 'A private connection', 4),
     (r'https?://[\w-]+:\d+', 'A page on your network', 7),
     (r'https?://(?:www\.)?([\w-]+)', 'The {0} site', 7),
-    (r'journal|\blog\b|\.log\b|\.jsonl|\.json|\.txt|/run/|\.last-ok|state|logs/', LOG, 1),
+    (r'journal|\blog\b|\.log\b|\.jsonl|\.json|\.txt|/run/|state|logs/', LOG, 1),
 )]
 SPLIT = re.compile(r';|,(?![^()]*\))|\s\+\s|->')
 # code left in a step no rule knows: ticks, links, paths, flags, NAMES_LIKE_THIS, file names, brackets, arrows
 CODE = re.compile(r'`[^`]*`|https?://\S+|(?:~|/)[\w.\-/<>*{},]+|\s--?[\w-]+|\b[A-Z][A-Z0-9_]{3,}\b'
                   r'|\b[\w-]+\.(?:py|mjs|js|json|md|db|toml|yaml|sh|tsv|key|html)\b|\([^)]*\)?|[⇄→↔+=]')
-TAKES_IN = re.compile(r'^(reads|fetches|checks (?!the results)|searches|talks|finds|collects|uses|copies your'
-                      r'|syncs|watches|takes game)', re.I)
-HE = tuple((re.compile(rx), word) for rx, word in (
-    (r'\bHe (\w+?)s\b', r'You \1'), (r'\bHe\b', 'You'), (r'\bhe (\w+?)s\b', r'you \1'), (r'\bhe\b', 'you'),
-    (r'\bHis\b', 'Your'), (r'\bhis\b', 'your'), (r'\bhim\b', 'you')))
+TAKES_IN = re.compile(r'^(reads|fetches|checks (?!the results)|searches|talks|finds|collects|downloads|gets|hears|looks'
+                      r'|watches)', re.I)
 
-# notes for agents inside a sentence: "(task 12)", "Name, 2026-11-28: "
-NOTES = re.compile(r'\s*\([^)]*\btask \d+[^)]*\)|\s*\(\d{4}-\d\d-\d\d\)|^\w+, \d{4}-\d\d-\d\d:\s*')
+# notes for agents inside a sentence: "(task 12)", "Name, 2026-11-28: ", a bracket holding a path, a link or a file name
+NOTES = re.compile(r'\s*\([^)]*\btask \d+[^)]*\)|\s*\(\d{4}-\d\d-\d\d\)|^\w+,? \d{4}-\d\d-\d\d:\s*'
+                   r'|\s*\([^()]*(?:https?://|`|\w/[\w-]+[./]|\.(?:sh|py|js|mjs|json|toml|md)\b)[^()]*\)')
+HE = re.compile(r'\b(he)((?: (?:never|always|only|also|still|just))?) (\w+)', re.I)
+OWNER = tuple((re.compile(rx), word) for rx, word in (
+    (r'\bhimself\b', 'yourself'), (r'\bHis\b', 'Your'), (r'\bhis\b', 'your'), (r'\b(?:him|he)\b', 'you')))
+VERBS = {'is': 'are', 'was': 'were', 'has': 'have', 'does': 'do'}
+OTHER = re.compile(r'\b[Ww]hen (\w+) \w+s\b')  # "when Sam opens it, what he changed": this "he" is Sam
+
+
+def _verb(v: str) -> str:
+    """The verb after "he" as it reads after "you": watches -> watch, tries -> try, sees -> see, asked -> asked."""
+    if v in VERBS:
+        return VERBS[v]
+    if re.search(r'[^aeiou]ies$', v) and len(v) > 4:
+        return v[:-3] + 'y'
+    if re.search(r'(ch|sh|ss|x|zz|o)es$', v):
+        return v[:-2]
+    return v[:-1] if re.search(r'[^su]s$', v) else v
+
+
+def _he(m: re.Match[str]) -> str:
+    return ('You' if m[1][0] == 'H' else 'you') + m[2] + ' ' + _verb(m[3])
 
 
 def you(text: object) -> str:
     """The registry talks about the owner ("his chats"); the page talks to them ("your chats")."""
     t = NOTES.sub('', str(text or '')).strip()
-    for rx, word in HE:
-        t = rx.sub(word, t)
-    return t[:1].upper() + t[1:]
+    if not any(m[1][0].isupper() for m in OTHER.finditer(t)):
+        t = HE.sub(_he, t)
+        for rx, word in OWNER:
+            t = rx.sub(word, t)
+    return t if t.startswith('http') else t[:1].upper() + t[1:]
 
 
 def known(part: str) -> bool:
@@ -201,7 +258,7 @@ def step(part: str, machines: tuple[str, ...] = ()) -> Obj:
     """One registry part -> {t: title, s: a second line or '', icon, ext: it calls something outside}."""
     ext = '⇄' in part
     for rx, title, sub, icon in STEPS:
-        if not rx.search(part):
+        if not rx.search(part.strip()):
             continue
         if title == 'Copies files':
             box = next((m for m in machines if re.search(rf'\b{re.escape(m)}\b', part, re.I)), '')
@@ -213,7 +270,8 @@ def step(part: str, machines: tuple[str, ...] = ()) -> Obj:
 
 
 def steps(parts: list[Any], machines: tuple[str, ...] = ()) -> list[Obj]:
-    """A job's parts in reading order: what it takes in (phase 'in', at most three), then what it does ('do')."""
+    """A job's parts in reading order: what it takes in (phase 'in', at most three, or none when no part reads
+    anything), then what it does ('do')."""
     seen: dict[str, Obj] = {}
     for p in map(str, parts):
         if is_note(p):
@@ -221,9 +279,10 @@ def steps(parts: list[Any], machines: tuple[str, ...] = ()) -> list[Obj]:
         s = step(p, machines)
         old = seen.setdefault(str(s['t']), s)
         old['ext'] = old['ext'] or s['ext']
+        old['s'] = old['s'] or s['s']
     rows = list(seen.values())
-    into = [s for s in rows if TAKES_IN.match(str(s['t']))][:3] or [s for s in rows[:1] if s['icon'] != 'bell']
-    if len(into) == len(rows):  # everything reads as input: the last one is what it does with the rest
+    into = [s for s in rows if TAKES_IN.match(str(s['t']))][:3]
+    if into and len(into) == len(rows):  # everything reads as input: the last one is what it does with the rest
         into = into[:-1]
     return [dict(s, phase='in') for s in into] + [dict(s, phase='do') for s in rows if s not in into]
 

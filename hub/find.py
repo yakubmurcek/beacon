@@ -222,7 +222,7 @@ def _workflows(features: dict[str, Any]) -> list[list[str]]:
     out: list[list[str]] = []
     for f in _rows(features.get('features')):
         what = _cut(f.get('what') or areas.get(str(f.get('area')), ''))
-        out.append(['workflow', f['title'], what, '/map#' + quote(f['id'], safe=''), ''])
+        out.append(['workflow', f['title'], what, '/beacon-map#' + quote(f['id'], safe=''), ''])
     return out
 
 

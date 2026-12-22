@@ -56,8 +56,6 @@ const STEP = {
   gear: 'M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h11M19 18h1M17 16v4',
 };
 const PHASE = { in: 'Takes in', do: 'Does', out: 'Gives you' };
-// what a step says when the registry has no second line for it
-const PHASE_NOTE = { in: 'Where this job gets what it works with.', do: 'One of the things it does on every run.', out: 'What lands with you after a run.' };
 // the Cards view's columns: what a job is for (hub/featuremap.py ROLE_RULES)
 const ROLE = {
   collects: ['Collects', 'M12 3v12M7 10l5 5 5-5M5 21h14'],
@@ -83,6 +81,7 @@ let sky = null;            // the laid-out sky: {groups, stars, byName}
 let mode = localStorage.getItem('workflows.mode') === 'cards' ? 'cards' : 'stars';
 let first = true;
 let pick = 0;              // the open job's step he tapped, on the line and in the panel
+let shape = '';            // what the sky is drawn from: the same shape again only repaints states
 /** @type {{area: string|null, job: string|null}} */
 let at = { area: null, job: null };
 /** @type {Record<string, HTMLElement>} */
@@ -177,9 +176,11 @@ async function load() {
         'Point the setting ', h('code', {}, 'workflows.registry'), ' at the registry file and the sky fills in.'));
       return;
     }
-    const same = data && JSON.stringify(data.jobs) === JSON.stringify(d.jobs) && JSON.stringify(data.handoffs) === JSON.stringify(d.handoffs);
+    const now = JSON.stringify([d.jobs.map((j) => [j.name, j.title, j.area, j.machine]), d.handoffs]);
+    const redraw = !sky || now !== shape;
     data = d;
-    if (same) return;
+    shape = now;
+    if (!redraw) { repaint(d); return; }
     sky = layout(d);
     readHash();
     build();
@@ -188,10 +189,39 @@ async function load() {
   }
 }
 
+/** The minute's refresh: new states on the same sky, without moving what he is reading (scroll, focus, no entrance). */
+function repaint(d) {
+  for (const j of d.jobs) {
+    const old = sky.byName.get(j.name).j;
+    Object.assign(old, j, { title: old.title });  // the shown title may carry its machine
+  }
+  for (const a of d.areas) {
+    const g = sky.groups.find((x) => x.id === a.id);
+    if (!g) continue;
+    Object.assign(g, a);
+    g.label?.querySelector('small')?.replaceChildren(...countWords(g));
+  }
+  const panels = [el.side, el.sheet, el.cards].filter(Boolean);
+  const tops = panels.map((p) => p.scrollTop);
+  const active = document.activeElement;
+  const host = [...panels, el.body, el.crumbs].find((p) => p?.contains(active));
+  const nth = host ? [...host.querySelectorAll(FOCUS)].indexOf(/** @type {Element} */ (active)) : -1;
+  const open = !!document.querySelector('.au-tech[open]');
+  document.body.classList.add('au-still');
+  show(true);
+  if (open) document.querySelector('.au-tech')?.setAttribute('open', '');
+  panels.forEach((p, i) => { p.scrollTop = tops[i]; });
+  if (host && nth >= 0) /** @type {HTMLElement|undefined} */ (host.querySelectorAll(FOCUS)[nth])?.focus({ preventScroll: true });
+}
+const FOCUS = 'button, a, summary';
+const countWords = (g) => [String(g.count), g.bad ? h('em', {}, ` · ${g.bad} broken`) : null].filter(Boolean);
+
 function readHash() {
   const [area, job] = decodeURIComponent(location.hash.slice(1)).split('/');
   const g = sky.groups.find((x) => x.id === area);
-  at = { area: g ? g.id : null, job: g && job && sky.byName.get(job) ? job : null };
+  const next = g && job && sky.byName.get(job) ? job : null;
+  if (next !== at.job) pick = 0;
+  at = { area: g ? g.id : null, job: next };
 }
 
 function go(area, job) {
@@ -199,7 +229,11 @@ function go(area, job) {
   at = { area: area || null, job: job || null };
   const hash = at.area ? `#${at.area}${at.job ? `/${at.job}` : ''}` : '';
   history.replaceState(null, '', location.pathname + hash);
+  document.body.classList.remove('au-still');
   show();
+  const lost = document.activeElement === document.body || (el.sky?.inert && el.sky.contains(document.activeElement));
+  const panel = phone() ? (at.job ? el.sheet : el.body) : el.side;
+  if (lost && at.area) /** @type {HTMLElement|null} */ (panel.querySelector('.au-back, .au-x, .au-row'))?.focus({ preventScroll: true });
 }
 
 /** Up one level: a job back to its group, a group back to the whole sky. */
@@ -230,7 +264,7 @@ function build() {
       h('button', { type: 'button', 'data-m': 'stars', onclick: (e) => { e.stopPropagation(); setMode('stars'); } }, icon(UI.stars, 14), 'Stars'),
       h('button', { type: 'button', 'data-m': 'cards', onclick: (e) => { e.stopPropagation(); setMode('cards'); } }, icon(UI.cards, 14), 'Cards'));
     el.side = h('aside', { class: 'au-side', hidden: true, 'aria-live': 'polite' });
-    el.stage = h('div', { class: 'au-stage', onclick: (e) => { if (!e.target.closest('button, a, .au-side, .au-cards')) back(); } },
+    el.stage = h('div', { class: 'au-stage', onclick: (e) => { if (!e.target.closest('button, a, .au-side, .au-cards, .au-say')) back(); } },
       el.sky, el.cards, el.rail, el.switch, el.side);
     $('view').replaceChildren(h('section', { class: `au${intro ? ' intro' : ''}` }, el.head, el.stage));
     if (intro) setTimeout(() => document.querySelector('.au')?.classList.remove('intro'), 2400);
@@ -241,6 +275,7 @@ function build() {
 function setMode(m) {
   mode = m;
   localStorage.setItem('workflows.mode', m);
+  document.body.classList.remove('au-still');
   show();
 }
 
@@ -277,7 +312,7 @@ function drawSky() {
       onpointerenter: () => wrap.setAttribute('data-hot', g.id), onpointerleave: () => wrap.removeAttribute('data-hot') },
     h('span', { class: 'au-gic' }, icon(ICON[g.id] || ICON.other, 18)),
     h('b', {}, word(g.id)),
-    h('small', {}, String(g.count), g.bad ? h('em', {}, ` · ${g.bad} broken`) : null));
+    h('small', {}, countWords(g)));
     wrap.append(g.label);
   }
   return wrap;
@@ -299,6 +334,7 @@ function show(fresh = false) {
   const rail = lvl === 3 && line(sky.byName.get(at.job).j).length > 1;  // a job with no steps keeps its place in the sky
   const cards = lvl > 0 && mode === 'cards' && !rail;
   el.sky.className = `au-sky l${lvl}${at.area ? ' zoomed' : ''}${cards || rail ? ' gone' : ''}`;
+  el.sky.inert = !!(cards || rail);  // hidden dots are no tab stops
   paintSky();
   el.switch.hidden = lvl === 0 || rail;
   el.rail.hidden = !rail;
@@ -413,8 +449,8 @@ function rowWords(j) {
 
 /** A job as one line of steps: what it takes in, what it does, what it gives you. */
 function line(j) {
-  if (!j.steps.length) return [];
-  return [...j.steps, { t: j.gives[0] || 'Results on its machine', s: j.gives.slice(1).join(' · '), icon: 'gift', phase: 'out', ext: false }];
+  if (!j.steps.length || !j.gives.length) return j.steps;
+  return [...j.steps, { t: j.gives[0], s: j.gives.slice(1).join(' · '), icon: 'gift', phase: 'out', ext: false }];
 }
 const stepIcon = (st, size) => icon(st.phase === 'out' ? UI.gift : STEP[st.icon] || STEP.gear, size);
 /** The phase's name on its first step only. */
@@ -473,22 +509,26 @@ function jobPanel(j) {
       j.fail && ['bad', 'down', 'missing'].includes(j.state) ? h('p', {}, j.fail) : null,
       dayStrip(j)),
     h('div', { class: 'au-facts rise', style: '--d:.12s' },
-      h('div', {}, h('span', { class: 'au-cap' }, 'Next run'), h('b', {}, next || '–'), h('small', {}, j.when || 'When asked')),
+      h('div', {}, h('span', { class: 'au-cap' }, 'Next run'), h('b', {}, next || '–'), h('small', {}, j.state === 'off' ? 'Switched off' : j.when || 'When asked')),
       h('div', {}, h('span', { class: 'au-cap' }, 'Runs on'), j.machine
         ? h('a', { class: 'au-mach', href: `/machines#/m/${encodeURIComponent(j.machine)}`, translate: 'no' }, logo(box ? osOf(box) : 'ubuntu', 16), j.machine)
         : h('b', {}, 'Any machine'))),
     j.gives.length ? h('div', { class: 'au-get rise', style: '--d:.16s' }, h('div', { class: 'au-cap' }, 'You get'),
       j.gives.map((t) => h('span', {}, giveIcon(t), t))) : null,
+    h('div', { class: 'au-sec rise', style: '--d:.18s' }, h('div', { class: 'au-cap' }, 'What it does'),
+      h('p', { class: 'au-what' }, j.what || 'The registry has no words for it yet.')),
     seq.length ? h('div', { class: 'au-how rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'How it works'),
       seq.map((x, i) => h('button', { type: 'button', class: `au-step f-${x.phase}`, 'data-i': i, 'aria-pressed': String(i === pick), onclick: () => pickStep(i) },
         h('span', { class: 'au-sc' }, stepIcon(x, 16)),
-        h('span', { class: 'au-st' }, phaseOf(seq, i) ? h('small', {}, phaseOf(seq, i)) : null, h('b', {}, x.t), h('em', {}, x.s || PHASE_NOTE[x.phase])),
-        x.ext ? h('span', { class: 'au-online' }, 'online') : null)))
-      : h('div', { class: 'au-sec rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'What it does'), h('p', { class: 'au-what' }, j.what || 'The registry has no words for it yet.')),
+        h('span', { class: 'au-st' }, phaseOf(seq, i) ? h('small', {}, phaseOf(seq, i)) : null, h('b', {}, x.t), x.s ? h('em', {}, x.s) : null),
+        x.ext ? h('span', { class: 'au-online' }, 'online') : null))) : null,
     links('Hands work to', to),
     links('Gets work from', from),
-    j.why ? h('div', { class: 'au-why rise', style: '--d:.32s' }, icon(UI.why, 16), h('span', {}, j.why)) : null,
-    h('a', { class: 'au-more rise', style: '--d:.36s', href: `/machines#/flow/${encodeURIComponent(j.name)}` }, icon(UI.steps, 14), 'Technical details', icon(UI.chev, 14)),
+    j.why && (phone() || seq.length < 2) ? h('div', { class: 'au-why rise', style: '--d:.32s' }, icon(UI.why, 16), h('span', {}, j.why)) : null,
+    j.flow ? h('a', { class: 'au-more rise', style: '--d:.34s', href: `/machines#/flow/${encodeURIComponent(j.flow)}` }, icon(UI.steps, 14), 'The whole flow', icon(UI.chev, 14)) : null,
+    h('details', { class: 'au-tech rise', style: '--d:.36s' }, h('summary', {}, 'Technical details'),
+      h('dl', {}, [['Name', j.name], ['Trigger', j.raw.trigger], ['Parts', j.raw.parts.join('\n')], ['Outputs', j.raw.outputs]].filter(([, v]) => v)
+        .flatMap(([k, v]) => [h('dt', {}, k), h('dd', { translate: 'no' }, v)]))),
   ];
 }
 

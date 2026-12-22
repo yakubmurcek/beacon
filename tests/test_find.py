@@ -133,7 +133,7 @@ class BrainTest(LiveHub, unittest.TestCase):
         self.assertEqual(rows['lead'][2:], ['Brno · drafted', '/outreach#leads?l=weddings-cafe-zluty-s-r-o-', 'weddings'])
         self.assertEqual(rows['research'][3], '/outreach/doc?p=x')
         self.assertEqual(rows['machine'][2:4], ['home server · needs a look', '/machines#/m/box-one'])
-        self.assertEqual(rows['workflow'][3], '/map#agent-tasks')
+        self.assertEqual(rows['workflow'][3], '/beacon-map#agent-tasks')
         self.assertEqual(out['kinds'], {k: len(self.tasks.list('all')) if k == 'task' else 1 for k in find.BRAIN_KINDS})
         self.assertEqual(out['missing'], [])
 
