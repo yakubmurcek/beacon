@@ -5,7 +5,17 @@
 // the SQLite declarations; foreign keys are added where nothing ever deletes the parent row (tasks, questions,
 // rules), so a later snapshot cannot hold an orphan. notices.push_id has none: notices and pushes are pruned apart.
 // The SQLite file has no foreign keys at all; the 2026-11-24 probe found no orphans for any of these.
-import { bigint, check, doublePrecision, index, integer, pgTable, primaryKey, text } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  check,
+  doublePrecision,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 export const tasks = pgTable(
@@ -428,6 +438,12 @@ export const deskFeatures = pgTable("desk_features", {
   updatedAt: doublePrecision("updated_at").notNull(),
 });
 
+export const meetingMarks = pgTable("meeting_marks", {
+  base: text("base").primaryKey(),
+  state: text("state").notNull(),
+  at: doublePrecision("at").notNull(),
+});
+
 export const talkUsage = pgTable(
   "talk_usage",
   {
@@ -492,6 +508,32 @@ export const pushes = pgTable(
   (t) => [index("pushes_at").on(t.at)],
 );
 
+// How the owner uses Beacon itself (hub/ux.py, task 2496): raw events from his own device, kept forever.
+export const uxEvents = pgTable(
+  "ux_events",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+    at: doublePrecision("at").notNull(),
+    got: doublePrecision("got").notNull(),
+    device: text("device").notNull(),
+    page: text("page").notNull(),
+    part: text("part"),
+    kind: text("kind").notNull(),
+    ms: integer("ms"),
+    data: text("data"),
+    build: text("build"),
+    vw: integer("vw"),
+    vh: integer("vh"),
+    uid: text("uid"),
+  },
+  (t) => [
+    index("ux_events_at").on(t.at),
+    uniqueIndex("ux_events_uid").on(t.uid),
+    index("ux_events_got").on(t.got),
+    index("ux_events_part").on(t.part, t.kind, t.at),
+  ],
+);
+
 export const tables = [
   tasks,
   questions,
@@ -516,6 +558,7 @@ export const tables = [
   steamhitsSnapshot,
   xfeedSnapshot,
   deskFeatures,
+  meetingMarks,
   rankDays,
   rankReleases,
   rankMeta,
@@ -530,4 +573,5 @@ export const tables = [
   pushSubs,
   notices,
   pushes,
+  uxEvents,
 ] as const;

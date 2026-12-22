@@ -773,7 +773,7 @@ def hermes_project(cwd):
 
 
 def hermes_live(now, db_path):
-    """Hermes (the Telegram agent) keeps sessions open for days; only a recent message
+    """Hermes (the Telegram agent, retired 2026-12-13) keeps sessions open for days; only a recent message
     makes one live. A final assistant reply ends the turn, a tool call or a fresh user
     message means it is working."""
     if not os.path.exists(db_path):

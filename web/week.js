@@ -1,7 +1,6 @@
 // Week: what got done, what is still open and what waits on him, on every machine and project, for this week or the
 // week before. Built from the sessions themselves (their last reply's ✅ / ⚠️ / ❓ line), Beacon's tasks, the usage
 // numbers and the machine checks. Reads GET /api/week?back=0|1 (hub/week.py); his login or the token only.
-// Every line on the page is one whole phrase, so the Czech switch can swap it (web/i18n-cs.js).
 import { $, api, dayName, dayShort, emptyState, h, num, pragueToday, showError, snap, usd } from './shared.js';
 import { pname, projectHue } from './names.js';
 

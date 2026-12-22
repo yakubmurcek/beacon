@@ -1,7 +1,9 @@
 // Machines: every tailnet box, how it reaches the hub, its health and its background jobs.
 // Reads GET /api/machines (contract in hub/machines.py). Lighthouse's wall TV draws the same data.
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
-import { $, api, DAY, date, dayName, emptyState, h, showError, snap } from './shared.js';
+import { backupList } from './backups-rows.js';
+import { storageView } from './storage-view.js';
+import { $, api, DAY, date, dateTime, dayMonth, dayName, emptyState, h, showError, snap } from './shared.js';
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
 import { detail as detailWords, deviceWords, keyWords, needsWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
@@ -20,7 +22,16 @@ const PAGE_LABEL = { power: 'Power', budget: 'Budget', lighthouse: 'Lighthouse',
 const KEY_WARN_SEC = 30 * DAY;
 
 let data = snap.get('machines');
-let names = snap.get('names');  // GET /api/names: every tailnet name, from scripts/tailnet_check.py
+let names = snap.get('names');
+let storage = null;  // GET /api/storage: the hand-measured disk map (hub/storage.py), read when its tab opens
+
+/** The Storage tab's map: read once a page load (it changes by hand, not every 30 s). */
+async function loadStorage() {
+  if (storage && !storage.error) return;
+  storage = await api('/api/storage').catch((e) => ({ map: null, error: String(e.message || e) }));
+}
+
+let backups = snap.get('backups');  // GET /api/backups: the verdict and one row per kind of data (hub/backups.py)  // GET /api/names: every tailnet name, from scripts/tailnet_check.py
 let query = '';
 
 // ------------------------------------------------------------------ formatting
@@ -282,6 +293,52 @@ function select(name) {
     map.sheet.classList.add('open');
     if (side === 'below') map.sheet.scrollIntoView({ block: 'nearest', behavior: CALM.matches ? 'auto' : 'smooth' });
   });
+}
+
+/** Outage kinds in plain words (uptime-watch on the box that probes it). */
+const OUTAGE_KIND = { unreachable: 'not answering', reboot: 'rebooted', planned: 'planned', 'down now': 'still down' };
+
+/** One day's block: green = up all day, yellow = down under an hour, red = longer, cyan = only planned, grey = not watched. */
+function dayState(d) {
+  if (!d.known) return 'none';
+  if (d.down >= 60) return 'bad';
+  if (d.down > 0) return 'warn';
+  return d.planned > 0 ? 'planned' : 'good';
+}
+
+function dayTitle(d) {
+  const day = dayMonth(d.day);
+  if (!d.known) return `${day}: not watched yet`;
+  const parts = [d.down ? `down ${span(d.down * 60)}` : 'up all day', d.planned ? `planned ${span(d.planned * 60)}` : ''];
+  return `${day}: ${parts.filter(Boolean).join(', ')}`;
+}
+
+/** Status-page rows: each always-on machine's uptime % and a block per day of the last 30, read live from the box
+ * that probes it (hub/uptime.py). The outages themselves fold under each row. */
+function uptimePanel(list) {
+  const rows = list.filter((m) => m.uptime && !m.uptime.error && (m.uptime.days || []).length);
+  if (!rows.length) return null;
+  return h('section', { class: 'panel uptime-panel' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Uptime'), h('span', { class: 'sum' }, 'last 30 days')),
+    h('p', { class: 'up-legend' }, [['good', 'Up'], ['warn', 'Down < 1 h'], ['bad', 'Down 1 h+'], ['planned', 'Planned'], ['none', 'Not watched']]
+      .map(([st, label]) => h('span', {}, h('span', { class: `up-day st-${st}` }), label))),
+    rows.map((m) => {
+      const u = m.uptime;
+      return h('div', { class: 'up-row' },
+        h('div', { class: 'up-top' },
+          h('strong', { translate: 'no' }, m.machine), ' ', h('strong', { class: 'up-pct' }, `${u.uptime['30d']}%`),
+          u.down_now ? h('span', { class: 'up-now' }, 'Down now') : null,
+          u.uptime_unplanned['30d'] !== u.uptime['30d']
+            ? h('span', { class: 'up-sub' }, `${u.uptime_unplanned['30d']}%`, h('span', {}, ' without planned shutdowns')) : null),
+        h('div', { class: 'up-bar', role: 'img', 'aria-label': `${m.machine}: ${u.uptime['30d']}%` },
+          u.days.map((d) => h('span', { class: `up-day st-${dayState(d)}`, title: dayTitle(d) }))),
+        h('div', { class: 'up-scale' }, h('span', {}, '30 days ago'), h('span', {}, 'today')),
+        (u.outages || []).length ? h('details', { class: 'up-list' }, h('summary', {}, h('span', {}, 'Outages'), ` · ${u.outages_30d}`),
+          h('ul', { class: 'outages' }, u.outages.map((o) => h('li', { class: o.kind === 'planned' ? 'planned' : '' },
+            dateTime(o.start), ' · ', o.end ? span(o.minutes * 60) : h('span', {}, 'still down'), ' · ',
+            h('span', {}, OUTAGE_KIND[o.kind] || o.kind), o.note ? ` · ${o.note}` : ''))))
+          : null);
+    }));
 }
 
 /** "Hub pages from here: Power, Budget": what this box serves the hub now, from its own report, never typed in. */
@@ -709,17 +766,35 @@ function overview(list) {
   const shown = full.filter((m) => matches(m.machine, m.role, ...(m.problems || []), ...(m.jobs || []).flatMap((j) => [j.name, j.desc, j.why])));
   return [
     mapPanel(list),
+    uptimePanel(list),
     h('div', { class: 'cards' }, shown.map((m) => card(m, list.some((x) => x.tailscale)))),
     devices.length ? h('section', { class: 'panel devices' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Phones and other devices')),
       h('ul', {}, devices.filter((m) => matches(m.machine, m.role)).map(deviceRow))) : null,
   ];
 }
 
+// When each job may act and how much (merge hours, daily caps, quiet hours), read live from the job's own files
+// (hub/limits.py): a quiet night or a held merge then reads as a rule working, not as something broken.
+const LIMIT_ST = { open: 'ok', closed: 'asleep', info: 'quiet', broken: 'bad' };
+
+function limitsPanel(list) {
+  if (!list || !list.length) return null;
+  return h('section', { class: 'panel limits', id: 'limits' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'When the jobs may act'),
+      h('span', { class: 'sum' }, 'read live from each job\'s own files')),
+    h('ul', { class: 'limit-list' }, list.map((l) => h('li', { class: `limit st-${LIMIT_ST[l.state] || 'quiet'}`, title: l.source || null },
+      h('span', { class: 'limit-icon', 'aria-hidden': 'true' }, l.icon),
+      h('div', { class: 'limit-body' },
+        h('div', { class: 'limit-top' }, h('strong', {}, l.title),
+          l.now ? h('span', { class: 'limit-now' }, h('span', { class: 'dot' }), l.now) : null),
+        h('div', { class: 'limit-rule' }, l.rule))))));
+}
+
 function jobsView(list) {
   const pairs = list.flatMap((m) => (m.jobs || []).map((j) => ({ j, m: m.machine })));
-  if (!pairs.length) {
-    return h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
-      'A box lists its jobs a minute after its collector first reports. ', h('a', { href: '#/' }, 'See the boxes →')));
+  if (!pairs.length) {  // the rules still show: an idle page is exactly when "is it even running?" comes up
+    return [limitsPanel(data?.limits), h('section', { class: 'panel' }, emptyState('⏱️', 'No machine reported any jobs yet.',
+      'A box lists its jobs a minute after its collector first reports. ', h('a', { href: '#/' }, 'See the boxes →')))];
   }
   const own = merge(pairs.filter((p) => p.j.own));
   const count = (f) => own.filter((it) => f(it)).length;
@@ -728,11 +803,11 @@ function jobsView(list) {
     ['quiet', merge(pairs.filter((p) => !p.j.own)).length, 'built into the system']]
     .map(([st, nr, label]) => h('div', { class: `nm-tile st-${st}` }, h('span', { class: 'dot' }), h('strong', {}, String(nr)), h('span', {}, label)));
   const groups = jobGroups(pairs, 'all', true);
-  return h('section', { class: 'panel jobs' },
+  return [limitsPanel(data?.limits), h('section', { class: 'panel jobs' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Jobs that run by themselves'),
       h('span', { class: 'sum' }, h('strong', {}, String(own.length)), ` of yours on ${new Set(pairs.filter((p) => p.j.own).map((p) => p.m)).size} machines`)),
     h('div', { class: 'nm-tiles' }, tiles),
-    groups.length ? groups : emptyState('🔎', 'No job matches.', clearSearch()));
+    groups.length ? groups : emptyState('🔎', 'No job matches.', clearSearch()))];
 }
 
 // ------------------------------------------------------------------ names
@@ -795,10 +870,33 @@ function namesView() {
   ];
 }
 
+// ------------------------------------------------------------------ backups
+
+const VERDICT_ICON = { good: '✅', warn: '⚠️', bad: '⛔' };
+
+/** Is everything backed up: the verdict big, then one row per kind of data with where its copies live. */
+function backupsView() {
+  if (!backups) return emptyState('🛡️', 'Reading the backup jobs…');
+  const v = backups.verdict || {};
+  return [
+    h('section', { class: `panel bk-verdict tone-${v.tone || 'none'}` },
+      h('span', { class: 'bk-verdict-i' }, VERDICT_ICON[v.tone] || '•'),
+      h('div', {}, h('div', { class: 'bk-verdict-v' }, v.value || ''), h('div', { class: 'bk-verdict-n' }, v.next || ''))),
+    h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'What is backed up, and where')),
+      backupList(backups.items)),
+  ];
+}
+
+function backupsToCheck() {
+  return backups ? (backups.items || []).filter((x) => x.tone === 'warn' || x.tone === 'bad').length : 0;
+}
+
 function route() {
   const hash = location.hash.replace(/^#\/?/, '');
   if (hash.startsWith('login/')) return { view: 'map', machine: null, login: decodeURIComponent(hash.slice(6)) };
   if (hash.startsWith('desk')) return { view: 'desk' };
+  if (hash.startsWith('backups')) return { view: 'backups' };
+  if (hash.startsWith('storage')) return { view: 'storage' };
   if (hash.startsWith('flow/')) return { view: 'flows', flow: decodeURIComponent(hash.slice(5)) };
   if (hash.startsWith('flows')) return { view: 'flows' };
   return hash.startsWith('jobs') ? { view: 'jobs' } : hash.startsWith('names') ? { view: 'names' } : { view: 'map', machine: hash.startsWith('m/') ? decodeURIComponent(hash.slice(2)) : null };
@@ -815,7 +913,7 @@ function clearSearch() {
 
 /** The tab's content for a route. */
 function viewFor(r, list) {
-  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView,
+  const views = { jobs: () => jobsView(list), names: namesView, desk: deskView, backups: backupsView, storage: () => storageView(storage),
     flows: () => (r.flow ? flowView(data.flows, r.flow, now()) : flowsList(data.flows)) };
   return (views[r.view] || (() => overview(list)))();
 }
@@ -825,6 +923,11 @@ const openMore = new Set();  // folds he opened (id) or closed (-id) stay so acr
 function render(scroll) {
   const r = route();
   for (const a of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#tabs a'))) a.classList.toggle('on', a.dataset.view === r.view);
+  const on = /** @type {HTMLElement | null} */ (document.querySelector('#tabs a.on'));  // a phone's tab row scrolls: keep the open tab in sight
+  const row = on?.parentElement;
+  if (on && row && (on.offsetLeft < row.scrollLeft || on.offsetLeft + on.offsetWidth > row.scrollLeft + row.clientWidth)) {
+    row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+  }
   showLogins(r.view);
   if (!data) return;
   const list = data.machines || [];
@@ -832,6 +935,8 @@ function render(scroll) {
   $('bad-count').textContent = bad ? String(bad) : '';
   const flagged = names && names.flags ? names.flags.filter((f) => !f.decided).length : 0;
   $('names-count').textContent = flagged ? String(flagged) : '';
+  const toCheck = backupsToCheck();
+  $('backups-count').textContent = toCheck ? String(toCheck) : '';
   const parts = [viewFor(r, list)].flat().filter(Boolean);
   const view = $('view');
   if (r.view === 'map' && view.firstChild === parts[0]) {  // the live map stays put: only what follows it is redrawn
@@ -850,12 +955,15 @@ function jumpTo(r) {  // a link into the page: one machine's card, or one box's 
 let scrolled = false;
 async function load() {
   try {
-    const [d, n, l] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
-      route().view === 'desk' ? loadDesk() : null]);
+    const [d, n, l, b] = await Promise.all([api('/api/machines'), api('/api/names').catch(() => names), api('/api/logins').catch(() => logins),
+      api('/api/backups').catch(() => backups), route().view === 'desk' ? loadDesk() : null,
+      route().view === 'storage' ? loadStorage() : null]);
     d.fetchedAt = Date.now() / 1000;
     names = n;
     logins = l;
+    backups = b;
     snap.set('logins', l);
+    snap.set('backups', b);
     snap.set('names', n);
     data = d;
     snap.set('machines', d);
@@ -873,7 +981,8 @@ render();  // last data first, no blank page
 void load();
 setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
-window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') void loadDesk().then(() => render()); });
+window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') void loadDesk().then(() => render());
+  if (route().view === 'storage') void loadStorage().then(() => render()); });
 let resizeTimer, lastWidth = innerWidth;  // phones fire resize on scroll (the address bar): redraw only on a new width
 window.addEventListener('resize', () => {
   if (innerWidth === lastWidth) return;

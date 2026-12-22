@@ -71,7 +71,7 @@ def wait_up(port: int, proc: subprocess.Popen[bytes], seconds: float = 20) -> No
 # Programs the hub runs that reach outside this box (a box over ssh, the tailnet, GitHub, the phone, the key store,
 # the model): a throwaway hub finds stubs first on its PATH. Each logs its call to STUB_LOG and answers like a box
 # that is away; tailscale answers with the made-up tailnet in TAILNET (seed_tailnet), else "no devices".
-STUBS = ('ssh', 'tailscale', 'gh', 'telegram-alarm', 'secrets', 'claude')
+STUBS = ('ssh', 'tailscale', 'gh', 'notify', 'telegram-alarm', 'secrets', 'claude')
 STUB_LOG = 'stub-calls.log'
 TAILNET = 'tailnet.json'
 
@@ -95,7 +95,6 @@ def stubs(tmp: str) -> str:
 # the box the check runs on (a box with no tailnet drew another map than one with fourteen boxes): the example
 # settings' always-on machines and more, a long name, asleep, offline, relayed and expiring ones. An empty hub sees
 # no tailnet: its map is the hub and its two always-on boxes on one line.
-# (No box named like one of the page's own words, "phone" or "laptop": the Czech check would take its name for English.)
 TAILNET_EXTRA = ['gamer', 'nas', 'tv', 'tablet', 'printer', 'build-runner-01', 'living-room-media-server']
 
 
@@ -228,7 +227,7 @@ def main() -> int:
     # handed over in the environment, so the browser's command line holds only fixed words
     pages = [p.strip() for p in (args.pages or '').split(',') if p.strip()]
     for p in pages:
-        if not re.fullmatch(r'/[a-z]+', p):
+        if not re.fullmatch(r'/[a-z-]+', p):
             parser.error(f'not a page: {p!r} (write /team,/power)')
     chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '', 'LAYOUT_PAGES': ','.join(pages)}
     for name, seed in STATES:

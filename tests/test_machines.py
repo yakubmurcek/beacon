@@ -3,6 +3,7 @@ import datetime
 import importlib
 import json
 import os
+
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
 import sys
 import tempfile
@@ -66,6 +67,23 @@ class Box(unittest.TestCase):
 
     def keys(self):
         return [k for k, _ in self.sent]
+
+
+class PhoneDown(Box):
+    def test_a_dead_push_channel_shows_on_the_hubs_card(self):
+        hub = machines.HUB_MACHINE
+        self.push(hub, [])
+        old = machines.PHONE
+        machines.PHONE = lambda now: 'phone pings are off: the hub has no push key'
+        try:
+            card = next(m for m in self.m.view()['machines'] if m['machine'] == hub)
+            self.assertIn('phone pings are off: the hub has no push key', card['problems'])
+            self.assertEqual(card['state'], 'warn')
+            machines.PHONE = lambda now: None
+            card = next(m for m in self.m.view()['machines'] if m['machine'] == hub)
+            self.assertEqual(card['problems'], [])
+        finally:
+            machines.PHONE = old
 
 
 class StuckUpdate(Box):
@@ -147,6 +165,17 @@ class Alarms(Box):
         self.push('gamer', [job('sync')], disks=[dict(c, free=500), d])  # D: at 89%: not full, not roomy
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [('machine:gamer:disk:ok', '🟢 fixed: gamer: disk C: 96% full')])
+
+    def test_a_full_usb_disk_shows_but_never_alarms(self):
+        self.baseline()
+        usb = {'mount': '/mnt/red', 'size': 1000, 'free': 5, 'external': True, 'ro': True}
+        self.push('devbox', [job('sync')], disks=[{'mount': '/', 'size': 1000, 'free': 500}, usb])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        box = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')
+        self.assertEqual(box['problems'], [])
+        self.assertEqual([(d['label'], d.get('external'), d.get('ro')) for d in box['stats']['disks']],
+                         [('Main disk', None, None), ('Disk red', True, True)])
 
     def test_a_disk_watch_that_moved_away_watches_nothing_here(self):
         self.baseline()
@@ -539,6 +568,47 @@ class Collector(unittest.TestCase):
             host.run = real
         self.assertEqual(got, {'Train': 'failed', 'Killed': 'unknown', 'Cut': 'failed', 'Updater': 'unknown'})
 
+    def test_a_cron_line_calling_notify_is_alarmed(self):
+        tab = ('MAILTO=x\n'
+               '0 3 * * * backup.sh || notify --from Backup "failed"\n'
+               '5 3 * * * sync.sh || /usr/local/bin/telegram-alarm "sync failed"\n'
+               '9 3 * * * run.sh || systemctl start alarm@run.service\n'
+               '0 4 * * * notify-send hi\n'
+               '0 5 * * * fetch.sh --notify\n'
+               '1 5 * * * run.sh || $HOME/bin/telegram-alarm.sh "run failed"\n'
+               '2 5 * * * cp a.txt /srv/notify/ && ls notify\n')
+        real = host.run
+        host.run = lambda cmd, *a, **k: tab if cmd == ['crontab', '-l'] else ''
+        try:
+            got = [j['alarm'] for j in host.cron_jobs()]
+        finally:
+            host.run = real
+        self.assertEqual(got, [True, True, True, False, False, True, False])
+
+    def test_the_hub_alarm_falls_back_to_the_notify_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('notify', 'telegram-alarm'):
+                with open(os.path.join(d, name), 'w') as f:
+                    f.write('#!/bin/sh\n')
+                os.chmod(os.path.join(d, name), 0o700)
+            path, dirs = os.environ.get('PATH', ''), machines.ALARM_DIRS
+            os.environ['PATH'], machines.ALARM_DIRS = d, ()  # this box's own notify must not answer
+            try:
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'notify'))
+                os.remove(os.path.join(d, 'notify'))
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'telegram-alarm'))  # the old name still works
+                os.remove(os.path.join(d, 'telegram-alarm'))
+                self.assertIsNone(machines.alarm_bin())
+                machines.ALARM_DIRS = (d,)  # off PATH, found in a known folder
+                os.environ['PATH'] = ''
+                with open(os.path.join(d, 'notify'), 'w') as f:
+                    f.write('#!/bin/sh\n')
+                os.chmod(os.path.join(d, 'notify'), 0o700)
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'notify'))
+            finally:
+                os.environ['PATH'], machines.ALARM_DIRS = path, dirs
+        self.assertFalse(hasattr(machines, 'telegram'))
+
     def test_service_state(self):
         self.assertEqual(host.service_state({'ActiveState': 'failed', 'Result': 'exit-code'}), 'failed')
         self.assertEqual(host.service_state({'ActiveState': 'activating', 'SubState': 'auto-restart'}), 'failed')
@@ -600,6 +670,26 @@ class Disks(unittest.TestCase):
                          [('/', None), ('/srv/data', 'tank'), ('/srv/data/models', 'tank'),
                           ('/srv/data/.zfs/snapshot/snap', 'tank'), ('/mnt/root', 'rpool')])
         self.assertNotIn('pool', rows[0])
+
+    def test_the_collector_reports_usb_disks_marked_external(self):
+        """An exFAT or NTFS USB disk is reported, marked external, and read-only when mounted so; vfat (/boot/efi) is not."""
+        mounts = ('/dev/sda5 / ext4 rw,relatime 0 0\n'
+                  '/dev/sda1 /boot/efi vfat rw 0 0\n'
+                  '/dev/sdj1 /mnt/red exfat ro,relatime,fmask=0022 0 0\n'
+                  '/dev/sdk1 /mnt/t7 exfat rw,relatime 0 0\n'
+                  '/dev/sdm1 /mnt/win fuseblk rw,user_id=0 0 0\n')
+        usage = __import__('collections').namedtuple('usage', 'total used free')
+        old = host.WIN, host.MAC, host.shutil.disk_usage
+        host.WIN = host.MAC = False
+        host.shutil.disk_usage = lambda mnt: usage(100 * GB, 40 * GB, 60 * GB)
+        host.open = lambda path, *a, **k: __import__('io').StringIO(mounts)
+        try:
+            rows = host.disks()
+        finally:
+            host.WIN, host.MAC, host.shutil.disk_usage = old
+            del host.open
+        self.assertEqual([(d['mount'], d.get('external'), d.get('ro')) for d in rows],
+                         [('/', None, None), ('/mnt/red', True, True), ('/mnt/t7', True, None), ('/mnt/win', True, None)])
 
     def test_two_full_disks_stay_two(self):
         """Two nearly full drives free about the same few MB: each keeps its own meter, its own size (a free-space
@@ -750,6 +840,34 @@ class Api(Box):
         self.assertEqual((step['machine'], step['job'], step['state']), ('devbox', 'job-1', 'ok'))
         # flows reads `online` from the page's machine entries to spot a silent always-on box: it must stay there
         self.assertTrue(all('online' in m for m in api['machines']))
+
+
+class MapWords(unittest.TestCase):
+    """What the map writes under a box's name (web/machines-words.js detail), on a made-up view."""
+
+    def test_the_map_says_a_word_or_a_number_under_a_name(self):
+        """'nightly-check keeps fail…' under a box was a problem sentence cut short; the sheet has it whole."""
+        now = 1_800_000_000
+        ts = {'online': True, 'last_seen': None, 'os': 'linux', 'ip': '100.64.0.1', 'relay': 'Frankfurt',
+              'direct': False, 'key_expiry': None}
+        view = [
+            {'machine': 'cloud', 'online': True, 'state': 'ok', 'problems': [], 'tailscale': dict(ts, direct=True)},
+            {'machine': 'devbox', 'online': True, 'state': 'bad', 'problems': ['a', 'b'], 'tailscale': ts},
+            {'machine': 'gamer', 'online': True, 'state': 'warn', 'problems': ['a'], 'tailscale': dict(ts, relay=None)},
+            {'machine': 'laptop', 'online': False, 'state': 'asleep', 'problems': [], 'seen_at': now - 5 * 3600,
+             'tailscale': dict(ts, online=False, last_seen=now - 5 * 3600)},
+            {'machine': 'pi', 'online': False, 'state': 'offline', 'problems': [], 'tailscale': None},
+        ]
+        js = ("const [words, input, now] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(JSON.parse(input).map((m) => w.detail(m, Number(now)))));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(view), str(now)],
+                                      capture_output=True, text=True, check=True).stdout
+        details = json.loads(out)
+        self.assertIn('2 problems', details)
+        self.assertIn('asleep · 5 h', details)
+        for d in details:
+            self.assertLessEqual(len(d), 16, d)
 
 
 if __name__ == '__main__':

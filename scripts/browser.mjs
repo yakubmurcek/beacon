@@ -4,12 +4,12 @@ import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 export const PAGES = ['/team', '/week', '/tasks', '/decisions', '/inbox', '/outreach', '/knowledge', '/usage', '/machines', '/ai',
-  '/power', '/buildlog', '/labs', '/rank'];
+  '/power', '/buildlog', '/labs', '/rank', '/usage-map', '/map'];
 export const VIEWS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
   { name: 'desktop', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
 ];
-export const MODES = [{ theme: 'paper', lang: 'en' }, { theme: 'cyber', lang: 'cs' }];
+export const MODES = [{ theme: 'paper', lang: 'en' }, { theme: 'cyber', lang: 'en' }];
 
 function playwright() {
   // Sonar S4036 (NOSONAR below): local dev helper: finds the operator's own global npm on their PATH
@@ -31,11 +31,10 @@ export function launch() {
 
 /** A browser context in one size and look, with the hub's own settings already stored. */
 export async function context(browser, view, mode, extra = {}, options = {}) {
-  const ctx = await browser.newContext({ ...view, locale: mode.lang === 'cs' ? 'cs-CZ' : 'en-US', ...options });
+  const ctx = await browser.newContext({ ...view, locale: 'en-US', ...options });
   await ctx.addInitScript(([m, store]) => {
     try {
       localStorage.setItem('hub.theme', m.theme === 'cyber' ? 'cyber' : 'paper');
-      localStorage.setItem('hub.lang', m.lang);
       for (const [k, v] of Object.entries(store)) localStorage.setItem(k, v);
     } catch { /* blocked */ }
   }, [mode, extra]);

@@ -1,0 +1,8 @@
+{
+ "about": "How much AI each open role asks for, read from the ad (native / daily / mentioned / none), with its quote.",
+ "levels": {
+  "https://jobs.example/northwind/1": {"level": "native", "quote": "\"You ship with AI tools every day\""},
+  "https://jobs.example/riverside/7": {"level": "mentioned", "quote": "\"AI tools welcome\""},
+  "https://jobs.example/pinecrest/9": {"level": "native", "quote": "\"Build agents with us\""}
+ }
+}

@@ -7,7 +7,7 @@ cached in the collector's state dir and refreshed every JOBS_EVERY / VERSIONS_EV
 Jobs are read from the scheduler itself, never from a list someone keeps by hand, so a new job
 is watched the moment it is installed (2026-11-22: alarms were lost for jobs nobody listed):
   - Linux: every systemd timer and its service, plus any failed or crash-looping service.
-    alarm@X.service.service (the OnFailure Telegram hook) folds into X as alarm_failed.
+    alarm@X.service.service (the OnFailure alarm hook, posting to Beacon's inbox) folds into X as alarm_failed.
   - macOS: his launchd agents (~/Library/LaunchAgents, not com.apple.*) and their last exit code.
   - Windows: non-Microsoft scheduled tasks, read with a hidden PowerShell (no console window).
   - his crontab lines are listed as not watched: cron keeps no result.
@@ -37,6 +37,10 @@ JOBS_EVERY = 120        # seconds between job scans
 VERSIONS_EVERY = 3600   # seconds between version checks
 FRESH_EVERY = 600       # seconds between outdated-copy reports (hub/freshness.py)
 log = logging.getLogger('host')
+# The merge gate's state on the box that runs it (client/task-agent sync-prs, same user): the same defaults as there,
+# tests/test_limits.py fails if they drift apart.
+GATE_STATE = os.environ.get('TASK_AGENT_STATE', os.path.expanduser('~/.local/state/task-agent'))
+GATE_CONTROL = os.environ.get('TASK_AGENT_CONTROL', GATE_STATE)
 WIN = sys.platform == 'win32'
 MAC = sys.platform == 'darwin'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -134,31 +138,40 @@ def windows_stats():
             'uptime_s': round(ctypes.windll.kernel32.GetTickCount64() / 1000)}
 
 
+# the filesystems a Linux box writes on by itself, and those of plugged-in USB disks (exFAT, NTFS): those are
+# reported too, marked `external`, so the Storage tab can read their free space live (2026-12-15: its hand map of
+# a box's USB disks went stale and nothing said so); `ro` marks a disk mounted read-only
+LINUX_FS = ('ext4', 'xfs', 'btrfs', 'zfs', 'ext3', 'f2fs')
+EXTERNAL_FS = ('exfat', 'ntfs3', 'ntfs', 'fuseblk')
+
+
 def disks():
     """Real local filesystems: size and free bytes, one row per device; a ZFS dataset also names its pool (the hub
     shows a pool's datasets as one disk, as they share its free space)."""
     if WIN:
-        mounts = [(f'{d}:\\', None) for d in 'CDEFG' if os.path.exists(f'{d}:\\')]
+        mounts = [(f'{d}:\\', None, {}) for d in 'CDEFG' if os.path.exists(f'{d}:\\')]
     elif MAC:
-        mounts = [('/System/Volumes/Data' if os.path.isdir('/System/Volumes/Data') else '/', None)]
+        mounts = [('/System/Volumes/Data' if os.path.isdir('/System/Volumes/Data') else '/', None, {})]
     else:
         mounts, seen = [], set()
         try:
             with open('/proc/mounts') as f:
                 for line in f:
-                    dev, mnt, fs = line.split()[:3]
-                    if fs in ('ext4', 'xfs', 'btrfs', 'zfs', 'ext3', 'f2fs') and dev not in seen:
+                    dev, mnt, fs, opts = line.split()[:4]
+                    if fs in LINUX_FS + EXTERNAL_FS and dev not in seen:
                         seen.add(dev)
-                        mounts.append((mnt.replace('\\040', ' '), re.split(r'[/@]', dev)[0] if fs == 'zfs' else None))
+                        mounts.append((mnt.replace('\\040', ' '), re.split(r'[/@]', dev)[0] if fs == 'zfs' else None,
+                                       {**({'external': True} if fs in EXTERNAL_FS else {}),
+                                        **({'ro': True} if 'ro' in opts.split(',') else {})}))
         except OSError:
-            mounts = [('/', None)]
+            mounts = [('/', None, {})]
     out = []
-    for mnt, pool in mounts:
+    for mnt, pool, flags in mounts:
         try:
             u = shutil.disk_usage(mnt)
         except OSError:
             continue
-        out.append({'mount': mnt, 'size': u.total, 'free': u.free, **({'pool': pool} if pool else {})})
+        out.append({'mount': mnt, 'size': u.total, 'free': u.free, **({'pool': pool} if pool else {}), **flags})
     return out
 
 
@@ -411,6 +424,26 @@ def linux_jobs():
     return jobs + cron_jobs()
 
 
+# A cron line that calls the alarm command (its name or its old one, a path to it, .sh or not) as the command word
+# of one of its commands, or that starts an alarm@ unit. An argument named notify, a notify/ folder, sd_notify,
+# notify-send or a --notify flag never count.
+ALARM_NAMES = ('notify', 'telegram-alarm')
+WRAPPERS = ('sudo', 'env', 'nice', 'nohup', 'timeout', 'then', 'do', 'else', '!')
+
+
+def alarmed(cmd):
+    cmd = cmd or ''
+    if re.search(r'\balarm@', cmd):
+        return True
+    for part in re.split(r'[;&|()]+|\$\(|`', cmd):
+        words = part.split()
+        while words and (words[0] in WRAPPERS or re.match(r'^[A-Za-z_]\w*=', words[0]) or re.match(r'^-|^\d+[smhd]?$', words[0])):
+            words.pop(0)
+        if words and re.sub(r'\.sh$', '', words[0].strip('\'"').rsplit('/', 1)[-1]) in ALARM_NAMES:
+            return True
+    return False
+
+
 def cron_jobs():
     """His own crontab (the distro's /etc/cron.d is left out: packages own those)."""
     out = []
@@ -424,7 +457,7 @@ def cron_jobs():
         sched, cmd = (parts[0], line.split(None, 1)[1]) if line.startswith('@') else (' '.join(parts[:5]), parts[5])
         out.append({'id': 'cron:' + re.sub(r'\W+', '-', cmd)[:60], 'name': cmd[:80], 'kind': 'cron', 'desc': sched,
                     'state': 'unknown', 'last_run': None, 'next_run': None, 'code': None,
-                    'alarm': 'telegram-alarm' in cmd, 'alarm_failed': False, 'own': True, 'why': None,
+                    'alarm': alarmed(cmd), 'alarm_failed': False, 'own': True, 'why': None,
                     'ai': ai_of(cmd.split())})
     return out
 
@@ -764,6 +797,32 @@ def scan_jobs():
         return None
 
 
+def gate(now):
+    """The merge gate's switches, for Beacon's Jobs tab (hub/limits.py): None on a box where it never merged.
+    {'stopped': the kill switch's words or '', 'repos': {repo: {'merged_24h': n, 'breaker': why a revert stopped it}}}"""
+    path = os.path.join(GATE_STATE, 'automerged.json')
+    try:
+        # NOSONAR(S8707) on the next line: the gate's own state file on this box
+        with open(path) as f:  # NOSONAR
+            merged = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(os.path.join(GATE_CONTROL, 'stopped')) as f:
+            stopped = f.read().strip()[:200] or 'stopped'
+    except OSError:
+        stopped = ''
+    breakers = merged.get('_stopped')  # {repo: why}; an older file: one string that stops every repo
+    every = breakers if isinstance(breakers, str) else ''
+    per_repo = breakers if isinstance(breakers, dict) else {}
+    repos = {}
+    for repo in {k for k in merged if not k.startswith('_')} | set(per_repo):
+        runs = merged.get(repo) if isinstance(merged.get(repo), list) else []
+        repos[repo] = {'merged_24h': sum(1 for x in runs if isinstance(x, dict) and x.get('at', 0) > now - 86400),
+                       'breaker': str(per_repo.get(repo) or every)[:200]}
+    return {'stopped': stopped, 'repos': repos, 'every': every[:200], 'at': round(now)}
+
+
 def report(cache_path, now=None, hub=None, machine=None):
     """This machine for the hub: stats every call, jobs and versions from a cache refreshed on its own clock."""
     now = now or time.time()
@@ -797,6 +856,12 @@ def report(cache_path, now=None, hub=None, machine=None):
         out['listen'] = listen(cache, now)
     except Exception as e:  # never lose the rest of the report over what listens
         log.warning('listen: %s: %s', type(e).__name__, e)
+    try:
+        g = gate(now)
+        if g:
+            out['gate'] = g
+    except Exception as e:  # never lose the rest of the report over the gate
+        log.warning('gate: %s: %s', type(e).__name__, e)
     try:
         tmp = cache_path + '.tmp'
         # NOSONAR(S8707) on the next line: beside the operator's own --state file

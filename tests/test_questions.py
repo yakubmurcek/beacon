@@ -1096,6 +1096,83 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_cli('handoff', str(running['id']), 'x')
 
+    def test_a_timed_handoff_waits_and_says_so(self):
+        tasks = self.server.Handler.tasks
+        old = 'Goal.\n\n**Not before 2000-01-01** (hand-off: old)'
+        t = tasks.create({'title': 'Check the night run', 'status': 'doing', 'body': old})
+        out = self.run_cli('handoff', str(t['id']), 'read the log', '--at', '2999-01-02T06:00')
+        self.assertIn('after 2999-01-02 06:00 (Europe/Prague), not before', out)
+        t = tasks.get(t['id'])
+        self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
+        self.assertTrue(t['body'].endswith('**Not before 2999-01-02T06:00** (hand-off: the task agent waits till then)'))
+        self.assertNotIn('2000-01-01', t['body'])  # the old hand-off's line gave way
+        self.assertIn('(not before 2999-01-02 06:00)', t['comments'][-1]['text'])
+        now = tasks.create({'title': 'Now', 'status': 'doing'})
+        self.assertIn('within about a minute', self.run_cli('handoff', str(now['id']), 'go'))
+        for bad in ('2000-01-01T06:00', 'tomorrow', '2999-13-01'):
+            with self.assertRaises(SystemExit):
+                self.run_cli('handoff', str(t['id']), 'x', '--at', bad)
+
+    def test_a_promise_to_act_later_needs_a_timed_handoff(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        tasks = self.server.Handler.tasks
+        t = tasks.create({'title': 'LinkedIn ads', 'status': 'doing'})
+        tasks.link(t['id'], 'Claude Code:sp')
+        promise = '⚠️ First run tonight.\n\n🔍 **Tomorrow morning** I\'ll check the run log.'
+        ev = {'session_id': 'sp', 'stop_hook_active': False, 'last_assistant_message': promise}
+        out = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn("Tomorrow morning I'll check the run log.", out['reason'])
+        self.assertIn('--at', out['reason'])
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'stop_hook_active': True})), '')  # never twice
+        self.assertIn('must live in a task', out['reason'])  # the ⚠️ check this block ends is folded in
+        waiting = {**ev, 'last_assistant_message': "I'll report back once it finishes."}
+        self.assertIn('acts later', self.run_cli('hook-stop', stdin=json.dumps(waiting)))
+        woken = {**waiting, 'session_crons': [{'id': 'c1'}]}  # official Stop input: a session cron brings it back
+        self.assertNotIn('acts later', self.run_cli('hook-stop', stdin=json.dumps(woken)))
+        self.run_cli('handoff', str(t['id']), 'read the log', '--at', '2999-01-01T06:00')
+        out = self.run_cli('hook-stop', stdin=json.dumps(ev))
+        self.assertNotIn('promises that this session acts later', out)  # a timed hand-off stands behind it
+
+    def test_not_before_is_read_on_the_hub_clock(self):
+        cli = self.cli
+        now = '2026-12-14T06:00'
+        self.assertFalse(cli.not_yet('**Not before 2026-12-14T06:00**', now))  # that minute: it starts
+        self.assertTrue(cli.not_yet('**Not before 2026-12-14T06:01**', now))
+        self.assertFalse(cli.not_yet('Not before 2026-12-14', now))  # that day: it starts
+        self.assertTrue(cli.not_yet('Not before 2026-12-14 7:30', now))  # a space and a one-digit hour
+        self.assertEqual(len(cli.hub_now(0)), 16)
+
+    def test_a_handoff_keeps_his_own_not_before_and_says_when_it_starts(self):
+        tasks = self.server.Handler.tasks
+        his = '**Not before 2999-05-01** (client replies first)'
+        t = tasks.create({'title': 'Wait for the client', 'status': 'doing', 'body': his})
+        out = self.run_cli('handoff', str(t['id']), 'send the draft', '--at', '2999-01-01T06:00')
+        self.assertIn('after 2999-05-01', out)  # his later day wins, and the command says so
+        self.assertIn(his, tasks.get(t['id'])['body'])
+        self.assertIn('**Not before 2999-01-01T06:00** (hand-off', tasks.get(t['id'])['body'])
+        tasks.update(t['id'], {'status': 'doing', 'tags': []})  # back with the session
+        self.run_cli('handoff', str(t['id']), 'go on')  # a plain hand-off drops only its own old wait
+        self.assertEqual(tasks.get(t['id'])['body'], his)
+
+    def test_what_counts_as_a_promise_to_act_later(self):
+        cli = self.cli
+        for text in ("🔍 **Tomorrow morning** I'll check the run log.", "⏰ I'll check tomorrow at 8:40: photo counts.",
+                     'Zítra ráno to zkontroluju.', "In a week I'll check real chats.",
+                     "I'll confirm here once it finishes.", 'I\u2019ll check tomorrow morning.',
+                     "I'll send a summary tomorrow.", "After tonight's run I'll show you the numbers.",
+                     'I will look at it later.'):
+            self.assertTrue(cli.later_promise(text), text)
+        for text in ("I'll fix it now.", "Tomorrow's picks will show whether it worked.",
+                     "When the reminder comes tomorrow, write it here and I'll read the log.",
+                     "Tell me and I'll start the import tonight.", 'Run `tomorrow I\'ll check` in the shell.',
+                     'The scout runs every night at 01:00.', "If it fails tonight, I'll get a phone alarm.",
+                     "I'll fix the Monday bug now.", "Next step: reply and I'll make the change tonight.",
+                     'Napiš mi a zítra to zkontroluju.'):
+            self.assertFalse(cli.later_promise(text), text)
+        self.assertFalse(cli.later_promise("I'll confirm here once it finishes.", woken=True))  # background work wakes it
+        self.assertTrue(cli.later_promise("Tomorrow morning I'll check.", woken=True))  # but not tomorrow
+
     def test_a_done_reply_with_an_open_task_goes_back_once(self):
         os.environ['HOME'] = tempfile.mkdtemp()  # the hook remembers what it named under ~/.cache
         tasks = self.server.Handler.tasks

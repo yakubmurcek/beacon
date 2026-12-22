@@ -17,6 +17,7 @@ import concurrent.futures
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -228,7 +229,7 @@ def parkable(tasks, decided):
             and t['updated_at'] - t['created_at'] < DAY]
 
 
-HELPER_TIMEOUT = 60  # secrets and telegram-alarm answer in seconds; a hung one must not stall the night
+HELPER_TIMEOUT = 60  # secrets and the notify command answer in seconds; a hung one must not stall the night
 TASKS_TIMEOUT = 420  # `tasks` waits out a frozen hub for up to 5 min itself (client/tasks RETRY_BUDGET): never cut that
 
 
@@ -306,7 +307,7 @@ def main():
         n = apply(decisions, park)
         print(f'closed {n}, parked {len(park)}')
         if a.days and n:  # one line to him per night that closed something, so a wrong close gets seen
-            helper(['telegram-alarm', '--from', '🧹 Tasks',
+            helper([shutil.which('notify') or 'telegram-alarm', '--from', '🧹 Tasks',
                     f'{n} úkolů zavřeno jako hotové podle důkazů (poznámka auto-triage). Špatně? tasks todo ID.'],
                    capture_output=True)
     if FAILED and not decisions:
