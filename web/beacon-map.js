@@ -2,7 +2,7 @@
 // grouped by area. A star's colour is its live state; tapping one zooms into it: what it does, its flow (when it has
 // one), its knobs as they really run, what watches it, the code and jobs underneath and the pages it shows on.
 // The one source is web/features.json, joined with live state by hub/featuremap.py (GET /api/map). Read-only.
-import { $, ago, emptyState, h, num, s } from './shared.js';
+import { $, ago, emptyState, h, num, s, snap } from './shared.js';
 import { PAGES } from './nav-pages.js';
 
 /** @type {any} */
@@ -23,11 +23,16 @@ async function load() {
     const r = await fetch('/api/map', { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status === 401 ? 'Open this from your own phone or computer: the map shows your own use of Beacon.' : `The map did not load (${r.status}).`);
     data = await r.json();
-    const want = location.hash.slice(1);
-    render(data.features.some((f) => f.id === want) ? want : null, false);
+    snap.set('beacon-map', data);
+    paint();
   } catch (e) {
     $('view').replaceChildren(emptyState('🛰️', String(/** @type {any} */ (e).message || e), h('a', { href: '/labs' }, 'Back to Labs')));
   }
+}
+
+function paint() {
+  const want = location.hash.slice(1);
+  render(data.features.some((f) => f.id === want) ? want : null, false);
 }
 
 function render(id, animate) {
@@ -36,7 +41,7 @@ function render(id, animate) {
   const view = $('view');
   if (!id) {
     view.replaceChildren(hero(), sky());
-    requestAnimationFrame(() => drawSky());
+    drawSky();
     history.replaceState(null, '', location.pathname);
     return;
   }
@@ -46,7 +51,7 @@ function render(id, animate) {
   view.replaceChildren(d);
   history.replaceState(null, '', `#${id}`);
   scrollTo({ top: 0 });
-  if (f.flow) requestAnimationFrame(() => drawFlow(f));
+  if (f.flow) drawFlow(f);
 }
 
 // ------------------------------------------------------------------ the sky
@@ -325,4 +330,6 @@ addEventListener('resize', () => {
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) render(null, false); });
 
+data = snap.get('beacon-map');
+try { if (data) paint(); } catch { data = null; }  // an old shape: wait for the hub
 void load();

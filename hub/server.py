@@ -156,7 +156,7 @@ CA_CERT = os.environ.get('HUB_CA_CERT', '')
 MCP_KEY = os.environ.get('BEACON_MCP_KEY', '')
 TASK_BODY_MAX = 1024 * 1024
 CACHE = SWR()  # the slow reads (usage days, meta, power): see hub/swr.py
-PAGE_STALE = 600  # how old a build a page may show for the second or two until the new one is ready
+PAGE_STALE = 7 * 86400  # how old a build a page may show until the new one is ready (web/load.js asks again)
 # Today's numbers are served at most a minute old (older ones wait for a rebuild); a past day hardly changes.
 FRESH = lambda today: dict(fresh=15, stale=60) if today else dict(fresh=300, stale=3600)  # noqa: E731
 TASK_PATH = re.compile(r'^/api/tasks/(\d+)(?:/(comments|sessions))?$')

@@ -3,7 +3,7 @@
 // (up next, never contacted, waiting on you, where the leads are, kept fresh by) or one lead's detail.
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
-import { $, api, clock, copyText, dayMonth, h, isoDay, pragueToday, showError, snap } from './shared.js';
+import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
 const STEP = 40;   // lead rows drawn before "Show more"
 
@@ -903,6 +903,7 @@ async function load() {
 readHash();
 data = snap.get('outreach');
 try { render(); painted = data ? JSON.stringify(data) : ''; } catch { data = null; painted = ''; }  // a snapshot that no longer fits waits for fresh data
+keepFresh(load, 60000, () => !st.moving);
 void load();
 for (const [a, v] of viewLinks()) a.addEventListener('click', (e) => {
   e.preventDefault();
@@ -911,4 +912,3 @@ for (const [a, v] of viewLinks()) a.addEventListener('click', (e) => {
   render(); scrollTo(0, 0);
 });
 addEventListener('hashchange', () => { readHash(); render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });

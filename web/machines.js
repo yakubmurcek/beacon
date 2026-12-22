@@ -3,7 +3,7 @@
 // The map is Lighthouse's TailnetScene on paper: the hub in the middle, every box a spoke.
 import { backupList } from './backups-rows.js';
 import { storageView } from './storage-view.js';
-import { $, api, DAY, date, dateTime, dayMonth, dayName, emptyState, h, showError, snap } from './shared.js';
+import { $, api, DAY, date, dateTime, dayMonth, dayName, emptyState, h, shape, showError, snap, keepFresh } from './shared.js';
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
 import { keyWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
@@ -432,7 +432,7 @@ function queueRow(i) {
 }
 
 function deskView() {
-  if (!desk) return h('p', { class: 'muted empty' }, 'Loading…');
+  if (!desk) return shape('rows', 5);
   const items = deskQueue?.items || [];
   const feats = desk.features || [];
   const week = desk.answers?.days || [];
@@ -703,9 +703,8 @@ async function load() {
 
 if (data) data.fetchedAt = data.fetchedAt || Date.now() / 1000;
 render();  // last data first, no blank page
+keepFresh(load, REFRESH_MS);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
 window.addEventListener('hashchange', () => { render(true); if (route().view === 'desk') void loadDesk().then(() => render());
   if (route().view === 'storage') void loadStorage().then(() => render()); });
 let resizeTimer, lastWidth = innerWidth;  // phones fire resize on scroll (the address bar): redraw only on a new width

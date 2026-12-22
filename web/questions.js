@@ -1,6 +1,6 @@
 // Decisions (http://beacon/decisions): everything the agents need him to decide, on one page, and every decision he made
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
-import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, loadProjectColors } from './names.js';
 import { cardShape, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico } from './qdeck.js';
@@ -115,6 +115,7 @@ async function loadWeek() {
       picked: withPick.length ? Math.round((withPick.filter((q) => q.matched_default).length / withPick.length) * 100) : null };
     const changed = JSON.stringify(week) !== JSON.stringify(state.week);
     state.week = week;
+    snap.set('decisions.week', week);
     if (changed && current().view === 'open' && !deck.busy && !deck.dragging) void render();
   } catch { /* the foot just waits for the next try */ }
 }
@@ -512,7 +513,6 @@ function makeSwipeable(el, go) {
 // right how many wait and from which projects, what comes next, and how this week went.
 const today = () => date(Date.now() / 1000, { weekday: 'long', day: 'numeric', month: 'long' }).replace(/,? /, ' · ');
 function viewOpen() {
-  if (!state.loaded) return h('p', { class: 'muted' }, 'Loading…');
   const waiting = awake().filter((q) => q.blocking).length;
   if (deck.filter === 'waiting' && !waiting) deck.filter = 'all';
   let p = pile();
@@ -868,7 +868,8 @@ async function render() {
   else if (view === 'search') out = await viewLog(null, arg);
   else if (view === 'learned' || view === 'rules') out = await viewLearned(Number(arg) || null);
   else if (view === 'finished') out = viewFinished();
-  else out = viewOpen();
+  else if (state.loaded) out = viewOpen();
+  else return;  // the shape in the HTML stands until the cards are here
   if (seq !== renderSeq) return;  // a newer render started while this one waited on the hub
   $('view').replaceChildren(...[out].flat(2).filter(Boolean));
   focusOwn();
@@ -952,10 +953,11 @@ window.addEventListener('hashchange', render);
 const last = snap.get('decisions');
 const lastEnds = snap.get('endings');
 if (Array.isArray(lastEnds)) state.endings = lastEnds;
+state.week = snap.get('decisions.week');
 if (Array.isArray(last)) { state.open = last; state.loaded = true; state.sig = fullSig(); const n = awake().length; $('open-count').textContent = n ? String(n) : ''; void render(); }
+// Fresh questions arrive on their own; not while he types an answer.
+keepFresh(load, 15000, () => !/** @type {HTMLInputElement | null} */ (document.activeElement)?.value);
 void load();
 void loadProjectColors().then((changed) => { if (changed && current().view === 'open') void render(); });
 // the log loads its own rows; one card's own page fetches its card (blank on a phone with no snapshot yet, 2026-11-23)
 if (current().view !== 'open' && !(current().view === 'q' && Array.isArray(last))) void render();
-// Fresh questions arrive on their own; not while he types an answer.
-setInterval(() => { if (!document.hidden && !/** @type {HTMLInputElement | null} */ (document.activeElement)?.value) void load(); }, 15000);

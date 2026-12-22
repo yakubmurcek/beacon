@@ -2,7 +2,7 @@
 // how long it took and what it cost. Open one session for its full record: each thing he asked, the
 // screenshots of that turn and Claude's answer. Reads /api/buildlog* (hub/buildlog.py).
 // Routes: #/<game>   #/<game>/s/<machine>/<session id>
-import { $, api, clock, dayLong, h, markdown, pragueToday, showError, snap, usd } from './shared.js';
+import { $, api, clock, dayLong, h, markdown, pragueToday, shape, showError, snap, usd } from './shared.js';
 
 const DAYS_PAGE = 10;
 let games = snap.get('buildlog.games');
@@ -121,7 +121,7 @@ async function openGame(key) {
   const cached = snap.get('buildlog.game.' + key);
   const behind = !!route().session;  // loading the game under an open session: never paint over it
   if (cached && (!game || game.game.key !== key)) { game = cached; shownDays = DAYS_PAGE; if (!behind) renderGame(); }
-  else if (!behind && (!game || game.game.key !== key)) put($('view'), picker(), h('p', { class: 'loading' }, 'Loading…'));
+  else if (!behind && !$('view').querySelector('.sk') && (!game || game.game.key !== key)) put($('view'), picker(), shape('tiles', 7));
   const fresh = await api('/api/buildlog/game?project=' + encodeURIComponent(key));
   if (route().key !== key) return;
   if (!game || game.game.key !== key) shownDays = DAYS_PAGE;
@@ -147,7 +147,7 @@ function lightbox(paths, i) {
 
 async function openSession(key, machine, id) {
   const view = $('view');
-  put(view, h('a', { class: 'back', href: `#/${key}` }, '‹ ', (games || []).find((g) => g.key === key)?.name || 'Back'), h('p', { class: 'loading' }, 'Loading the session…'));
+  put(view, h('a', { class: 'back', href: `#/${key}` }, '‹ ', (games || []).find((g) => g.key === key)?.name || 'Back'), shape('rows', 6));
   window.scrollTo(0, 0);
   const r = await api(`/api/buildlog/session?machine=${encodeURIComponent(machine)}&session=${encodeURIComponent(id)}`);
   if (route().session?.id !== id) return;
@@ -187,8 +187,11 @@ async function openSession(key, machine, id) {
 
 async function load() {
   showError(null);
+  if (!route().key && games?.length) history.replaceState(null, '', `#/${games[0].key}`);  // the newest game, from the last visit
   const r = route();
+  const none = () => put($('view'), h('p', { class: 'loading' }, 'No game sessions yet.'));
   try {
+    if (games && !games.length && !r.key) none();
     if (!games || !r.key) {
       const fresh = await api('/api/buildlog');
       games = fresh.games;
@@ -198,7 +201,7 @@ async function load() {
     }
     if (!r.key) {
       if (games.length) { location.replace('#/' + games[0].key); return; }
-      put($('view'), h('p', { class: 'loading' }, 'No game sessions yet.'));
+      none();
       return;
     }
     if (r.session) {

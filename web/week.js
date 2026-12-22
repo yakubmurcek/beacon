@@ -1,7 +1,7 @@
 // Week: what got done, what is still open and what waits on him, on every machine and project, for this week or the
 // week before. Built from the sessions themselves (their last reply's ✅ / ⚠️ / ❓ line), Beacon's tasks, the usage
 // numbers and the machine checks. Reads GET /api/week?back=0|1 (hub/week.py); his login or the token only.
-import { $, api, dayName, dayShort, emptyState, h, num, pragueToday, showError, snap, usd } from './shared.js';
+import { $, api, dayName, dayShort, emptyState, h, keepFresh, num, pragueToday, showError, snap, usd } from './shared.js';
 import { pname, projectColor } from './names.js';
 
 const SHOWN = 2;        // done and open lines a project card shows; the rest fold under More
@@ -276,12 +276,7 @@ function page(x) {
 }
 
 function render() {
-  const view = $('view');
-  if (!data) {
-    view.replaceChildren(h('p', { class: 'wk-loading' }, 'Loading…'));
-    return;
-  }
-  view.replaceChildren(...page(data).filter(Boolean));
+  if (data) $('view').replaceChildren(...page(data).filter(Boolean));
 }
 
 async function load() {
@@ -297,11 +292,10 @@ async function load() {
     data = x;
     render();
   } catch (e) {
-    if (!data) $('view').replaceChildren();
     showError(e);
   }
 }
 
 render();
+keepFresh(load, 60000);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, 60000);

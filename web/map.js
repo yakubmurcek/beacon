@@ -5,7 +5,7 @@
 // line (takes in, does, gives you: hub/plainwords.py) and the panel says how it is doing, what you get and how it
 // works, each step in plain words. Tap the empty stage or Escape to go back one level.
 // Data: GET /api/automations (the registry joined with what the machines report) and /api/machines for the logos.
-import { $, ago, api, emptyState, h, s } from './shared.js';
+import { $, ago, api, emptyState, h, keepFresh, s, snap } from './shared.js';
 import { LOGO } from './logos.js';
 import { osOf } from './machines-words.js';
 
@@ -168,25 +168,31 @@ async function load() {
   try {
     const [d, m] = await Promise.all([api('/api/automations'), api('/api/machines').catch(() => ({ machines: [] }))]);
     if (d.error && !(d.jobs || []).length) throw new Error(d.error);
-    boxes = new Map((m.machines || []).map((x) => [x.machine, x]));
-    if (!(d.jobs || []).length) {  // no registry set: say so, not an empty sky
-      data = d;
-      sky = null;
-      $('view').replaceChildren(emptyState('🛰️', 'No workflow registry is set, so there is nothing to draw.',
-        'Point the setting ', h('code', {}, 'workflows.registry'), ' at the registry file and the sky fills in.'));
-      return;
-    }
-    const now = JSON.stringify([d.jobs.map((j) => [j.name, j.title, j.area, j.machine]), d.handoffs]);
-    const redraw = !sky || now !== shape;
-    data = d;
-    shape = now;
-    if (!redraw) { repaint(d); return; }
-    sky = layout(d);
-    readHash();
-    build();
+    take(d, m);
+    snap.set('workflows', [d, { machines: m.machines }]);
   } catch (e) {
     if (!data) $('view').replaceChildren(emptyState('🛰️', String(/** @type {any} */ (e).message || e)));
   }
+}
+
+/** Draw the jobs and boxes: the last visit's at once, then the hub's. */
+function take(d, m) {
+  boxes = new Map((m.machines || []).map((x) => [x.machine, x]));
+  if (!(d.jobs || []).length) {  // no registry set: say so, not an empty sky
+    data = d;
+    sky = null;
+    $('view').replaceChildren(emptyState('🛰️', 'No workflow registry is set, so there is nothing to draw.',
+      'Point the setting ', h('code', {}, 'workflows.registry'), ' at the registry file and the sky fills in.'));
+    return;
+  }
+  const now = JSON.stringify([d.jobs.map((j) => [j.name, j.title, j.area, j.machine]), d.handoffs]);
+  const redraw = !sky || now !== shape;
+  data = d;
+  shape = now;
+  if (!redraw) { repaint(d); return; }
+  sky = layout(d);
+  readHash();
+  build();
 }
 
 /** The minute's refresh: new states on the same sky, without moving what he is reading (scroll, focus, no entrance). */
@@ -671,5 +677,7 @@ addEventListener('resize', () => {
 });
 addEventListener('hashchange', () => { if (sky) { readHash(); show(); } });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && sky) back(); });
+const kept = snap.get('workflows');
+try { if (kept) take(kept[0], kept[1]); } catch { data = null; sky = null; }  // an old shape: wait for the hub
+keepFresh(load, 60000);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, 60000);

@@ -1,29 +1,42 @@
 // What the hub's pages share (tasks.js, questions.js): elements, time, markdown, the API, toast
 // and menu. Loaded first; each page's script builds on these globals. Plain JS, no build.
 
+import { watching } from './load.js';
+
+export { keepFresh, shape, shapeOff } from './load.js';
+
 export const $ = (id) => document.getElementById(id);
 
 // The last data a page showed, kept in this browser, so the next load paints at once and refreshes
 // behind it instead of showing an empty page first. Storage can be full or blocked: then no snapshot.
 export const snap = {
-  get(k) { try { return JSON.parse(localStorage.getItem('hub.snap.' + k)); } catch { return null; } },
-  set(k, v) { snapPut('hub.snap.' + k, JSON.stringify(v)); },
+  get(k) { try { return JSON.parse(localStorage.getItem(SNAP + k)); } catch { return null; } },
+  set(k, v) { snapPut(SNAP + k, JSON.stringify(v)); },
 };
-// iPhone Safari keeps ~5 MB a site and every page snapshots: when it is full, the biggest other
-// snapshots go (that page loads from the hub once) and the page in front keeps its instant paint.
+const SNAP = 'hub.snap.', SNAP_AT = 'hub.snapAt';  // SNAP_AT: when each snapshot was last written, by key
+// iPhone Safari keeps ~5 MB a site and every page snapshots: when it is full, the page he has not opened for longest
+// gives its place (that page loads from the hub once) and the page in front keeps its instant paint.
 function snapPut(key, text) {
-  for (let i = 0; i < 4; i++) {
+  /** @type {Record<string, number>} */
+  let at = {};
+  try {
+    if (localStorage.getItem(key) === text) return;  // nothing new: no write
+    at = JSON.parse(localStorage.getItem(SNAP_AT) || '{}');
+  } catch { /* blocked, or not ours: the write below says so */ }
+  for (let i = 0; i < 12; i++) {
     // Sonar S8475 (NOSONAR below): a fixed hub.snap.* key holding the page's own API JSON; read back only via JSON.parse and drawn with the same escaping as fresh data
-    try { localStorage.setItem(key, text); return; } catch { /* full, or blocked */ }  // NOSONAR
-    let big = null, size = 0;
     try {
-      for (let j = 0; j < localStorage.length; j++) {
-        const k = localStorage.key(j), n = k !== key && k.startsWith('hub.snap.') ? localStorage.getItem(k).length : 0;
-        if (n > size) { big = k; size = n; }
-      }
+      localStorage.setItem(key, text);  // NOSONAR
+      localStorage.setItem(SNAP_AT, JSON.stringify({ ...at, [key]: Date.now() }));
+      return;
+    } catch { /* full, or blocked */ }
+    try {
+      const old = Object.keys(localStorage).filter((k) => k !== key && k.startsWith(SNAP)).sort((x, y) => (at[x] || 0) - (at[y] || 0))[0];
+      localStorage.removeItem(key);
+      if (!old) return;
+      localStorage.removeItem(old);
+      delete at[old];
     } catch { return; }  // storage blocked: no snapshots at all
-    if (!big) return;
-    try { localStorage.removeItem(key); localStorage.removeItem(big); } catch { return; }
   }
 }
 export function setDecisionsBadge(n) {  // the shell's Decisions count (hub.js keeps it fresh between answers)
@@ -185,10 +198,18 @@ function hubApiUrl(path) {
   return u.href;
 }
 
-export async function api(path, body) {
+/** Reads under way, by path: two parts of a page that ask for the same thing at once share one answer. */
+const asking = new Map();
+export function api(path, body) {
+  if (body !== undefined) return ask(path, body);
+  if (!asking.has(path)) asking.set(path, ask(path).finally(() => asking.delete(path)));
+  return asking.get(path);
+}
+
+async function ask(path, body = undefined) {
   /** @type {RequestInit} */
   // a read is asked again every time, but an answer the browser already holds costs a 304; X-Stale-Ok: hub/server.py send_cached
-  const opts = body === undefined ? { cache: 'no-cache', headers: { 'X-Stale-Ok': '1' } } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const opts = body === undefined ? { cache: 'no-cache', headers: watching() ? { 'X-Stale-Ok': '1' } : {} } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   // A deploy restarts the hub for a few seconds and the proxy answers 502 meanwhile: reads wait it out quietly.
   const url = hubApiUrl(path);
   let r;
@@ -202,6 +223,7 @@ export async function api(path, body) {
     }
     await new Promise((ok) => setTimeout(ok, 1500));
   }
+  if (r.headers.get('X-Stale')) dispatchEvent(new Event('hub:stale'));  // keepFresh() asks again soon
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) throw new Error('Not allowed to write here: open this page through its tailnet name (http://beacon) on your own tailnet login.');
   if (r.status >= 502 && r.status <= 504) throw new Error('Hub is restarting. Back in a moment.');

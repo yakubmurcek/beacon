@@ -1,6 +1,6 @@
 // Inbox: every notice the agents and machines sent (hub/notify.py), whether it reached the phone, and the week's
 // pushes against the daily cap. Nothing is lost when a push is held back: it waits here.
-import { $, ago, clock, dateTime, dayName, h } from './shared.js';
+import { $, ago, api, clock, dateTime, dayName, h, keepFresh, snap } from './shared.js';
 const st = { filter: 'all', data: null, open: null };
 let painted = '';
 
@@ -27,9 +27,8 @@ const split = (title) => {  // the title's own emoji becomes the card's icon
 
 async function load() {
   try {
-    const r = await fetch('/api/notify', { cache: 'no-store' });
-    if (!r.ok) throw new Error(`The hub answered ${r.status}`);
-    const d = await r.json();
+    const d = await api('/api/notify');
+    snap.set('inbox', d);
     const json = JSON.stringify(d.notices) + JSON.stringify(d.days);
     st.data = d;
     $('error').hidden = true;
@@ -191,7 +190,8 @@ function render() {
   view.replaceChildren(...[pingPanel()].filter(Boolean), tiles(d), week(d), h('section', { class: 'panel' }, chips, lastLine, list));
 }
 
+st.data = snap.get('inbox');
+try { render(); } catch { st.data = null; }  // an old shape: wait for the hub
 pingState().then(render, () => {});
+keepFresh(load, 30000);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });

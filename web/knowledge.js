@@ -2,7 +2,7 @@
 // Claude chats, calls, Hermes), the ai-brain notes and gbrain at once; Notes shows the brain as cards;
 // Calls lists every recorded call, opened by speaker. Reads /api/knowledge/* (hub/knowledge.py).
 // Every text from the corpus goes in as text nodes, never as HTML: mail bodies carry raw markup.
-import { $, ago, api, clock, date, dayMonth, esc, h, isoDay, num, pragueToday, showError, snap, styled } from './shared.js';
+import { $, ago, api, clock, date, dayMonth, esc, h, isoDay, num, pragueToday, shape, showError, snap, styled } from './shared.js';
 import { mountMoves } from './moves.js';
 
 mountMoves('knowledge');  // the page's next moves, one tap away (hub/moves.py)
@@ -1009,7 +1009,7 @@ function render() {
   q.placeholder = tab === 'notes' ? 'Filter notes, Enter searches inside them' : tab === 'calls' ? 'Filter calls by name or topic' : r.q ? 'Search mail, messages, chats, calls, notes' : 'Find a note, Enter for all';
   showGraph(r.view === 'search' && !r.q && !r.source);  // the one graph: shown or hidden, never rebuilt
   if (['t', 'call', 'n', 'g'].includes(r.view)) {
-    if (!$('view').querySelector('.doc') || $('view').dataset.key !== location.hash) $('view').replaceChildren(h('p', { class: 'muted kn-wait' }, 'Opening…'));
+    if (!$('view').querySelector('.doc') || $('view').dataset.key !== location.hash) $('view').replaceChildren(shape('rows', 6));
     $('view').dataset.key = location.hash;
     void detail(r);
     return;
@@ -1026,7 +1026,7 @@ function render() {
     const items = d && d.corpus ? d.corpus.items : [];
     out = [h('div', { class: 'doc-head' }, back(), h('h1', {}, dot(r.source), ' ', srcLabel(r.source), h('span', { class: 'muted' }, ' · newest first'))),
       d && d.error ? h('p', { class: 'error' }, d.error) : null,
-      d ? h('section', { class: 'panel kn-lane' }, h('div', { class: 'hits' }, items.map((x) => hitRow(x, [])))) : h('p', { class: 'muted kn-wait' }, 'Loading…')];
+      d ? h('section', { class: 'panel kn-lane' }, h('div', { class: 'hits' }, items.map((x) => hitRow(x, [])))) : shape('rows', 6)];
   } else out = overviewView();
   $('view').replaceChildren(...out.flat().filter(Boolean));
 }

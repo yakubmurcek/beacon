@@ -1,6 +1,6 @@
 // AI jobs (http://beacon/ai): every job that runs a model by itself, on which model and effort, what it costs.
 // Data: GET /api/ai (hub/aijobs.py), the last 7 days at API list prices. Refreshes every 2 minutes.
-import { $, ago, api, clock, dayName, esc, num, showError, snap, usd } from './shared.js';
+import { $, ago, api, clock, dayName, esc, keepFresh, num, showError, snap, usd } from './shared.js';
 import { mountMoves } from './moves.js';
 
 mountMoves('ai');  // the page's next moves, one tap away (hub/moves.py)
@@ -170,5 +170,5 @@ async function load() {
 
 // paint the last snapshot at once; an old one that no longer fits the page just waits for the fresh data
 try { const kept = snap.get('ai'); if (kept) show(kept); } catch { painted = ''; }
+keepFresh(load, 120000);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, 120000);
