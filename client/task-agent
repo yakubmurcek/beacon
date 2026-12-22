@@ -2994,8 +2994,9 @@ PR_FIELDS = ('url,title,body,isDraft,headRefOid,headRefName,baseRefName,createdA
              'labels,statusCheckRollup')
 
 
-def ready_head(url):
-    """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task."""
+def ready_head(url, runs_too=False):
+    """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task.
+    A run's own hand-off counts only for `runs_too`, which decides who hears of the PR, never whether it merges."""
     try:
         task = task_of(url) or {}
     except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # a hub blip (cli.call exits): the run's record
@@ -3007,7 +3008,7 @@ def ready_head(url):
             for m in [re.search(r'session ([0-9a-f]{8})', str(c.get('text') or ''))] if m}
     for c in reversed(task.get('comments') or []):
         who = str(c.get('author') or '')
-        if not who.startswith('Claude Code') or who.removeprefix('Claude Code ')[:8] in runs:
+        if not who.startswith('Claude Code') or (not runs_too and who.removeprefix('Claude Code ')[:8] in runs):
             continue  # an agent run's PRs are labelled by label_prs (rework rules), never handed over by the run
         m = READY.search(c.get('text') or '')
         if m and m.group(1) == url:
@@ -3045,7 +3046,16 @@ def head_problem(pr, rules, env):
                 and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
                 and on_base(c['parents'][1].get('sha'), rules, env))
         sha = c['parents'][0].get('sha') if ours else sha
-    return '' if ours else 'pushed to since the agent run left it'
+    return '' if ours else PUSHED_SINCE
+
+
+PUSHED_SINCE = 'pushed to since the agent run left it'
+
+
+def finished_by_a_run(pr, why):
+    """A run reworked a PR some session had handed over first, and handed over this very head: the gate may not merge
+    it, and he heard nothing of it until he asked (task 2475, 2026-12-22). So it becomes a merge card for him."""
+    return why == PUSHED_SINCE and ready_head(pr['url'], runs_too=True) == pr['headRefOid']
 
 
 def on_base(sha, rules, env):
@@ -3057,12 +3067,18 @@ def on_base(sha, rules, env):
     return got.get('status') in ('behind', 'identical')
 
 
+MERGE_ASK = re.compile(r'(?:merge https://github\.com/|press Merge on )')  # both wordings: old cards still wait
+REMIND_DAYS = 2  # a merge only he can do that waited this many working days comes back on top of Decisions
+
+
 def say_his_merges(held, log):
     """PRs handed to the gate that it may never merge (a denied path, a loosened check) wait on him: say so on their
     task as one question naming every such PR of that task (a second `⏳` note on a task withdraws the first card),
-    again only when that set of PRs or heads changes, instead of only in `sync-prs --dry-run` (task 2478: two
-    finished PRs sat a day marked ready while the gate could never land them). A hub blip or a PR with no doing
-    task is tried again next round."""
+    instead of only in `sync-prs --dry-run` (task 2478: two finished PRs sat a day marked ready while the gate could
+    never land them). Asked once while its card waits: a new push alone never asks again (task 2629 got 5 cards in 3
+    days), nor does it push out a card a session wrote for the same PR. Asked again when it waited REMIND_DAYS (task
+    2475's sat 8 days unseen) or when the card is gone and the PR changed or a working day passed. A hub blip or a PR
+    with no doing task is tried again next round."""
     told = log.setdefault('_told', {})
     by_task = {}
     for pr, why in held:
@@ -3074,15 +3090,56 @@ def say_his_merges(held, log):
             by_task.setdefault(str(task['id']), (task, []))[1].append((pr, why))
     for tid, (task, prs) in by_task.items():
         key = sorted(f"{pr['url']}@{pr['headRefOid']}" for pr, _ in prs)
-        if told.get(tid) == key:
-            continue
-        urls = ', '.join(pr['url'] for pr, _ in prs)
-        whys = '; '.join(f"#{pr['url'].rsplit('/', 1)[-1]} {why}" for pr, why in prs)
         try:
-            note(task['id'], f"⏳ Needs you: merge {urls}? The merge gate can't: {whys}.")
+            since = ask_to_merge_since(cards_on(task['id']), key, told.get(tid))
+            if since is None:
+                continue
+            note(task['id'], merge_ask(prs, since))
         except (SystemExit, KeyError, RuntimeError, OSError, ValueError):
             continue
-        told[tid] = key
+        told[tid] = {'key': key, 'at': NOW(), 'since': since or NOW()}
+
+
+def cards_on(tid):
+    """The questions on this task that wait for him now, whoever asked."""
+    got = cli.call(f'/api/questions?status=open&task={tid}', auth=False).get('questions') or []
+    return [q for q in got if q.get('task_id') == tid]  # an older hub reads task=1 as "any task"
+
+
+def ask_to_merge_since(cards, key, before):
+    """None = don't ask now; else since when he has been asked (0 = never)."""
+    urls = {k.rsplit('@', 1)[0] for k in key}
+    before = before if isinstance(before, dict) else {'key': before or []}  # an older record: only the heads
+    known = {k.rsplit('@', 1)[0] for k in before['key']} == urls
+    since = before.get('since') or 0
+    waiting = [q for q in cards if urls <= set(PR_URL.findall(json.dumps(q, ensure_ascii=False)))]
+    if waiting:  # his to answer already, whoever asked
+        asked = max(q['created_at'] for q in waiting)
+        if days_waited(asked) < REMIND_DAYS or any(q.get('asked_by') != ME for q in waiting):
+            return None
+        return min(since or asked, asked)
+    if known and before['key'] == key and (days_waited(before.get('at') or 0) < 1):
+        return None  # the card was taken off today: not put straight back
+    return since if known else 0
+
+
+def days_waited(at):
+    return working_days_since(datetime.datetime.fromtimestamp(at, datetime.UTC).isoformat())
+
+
+def merge_ask(prs, since):
+    """The card: what the change is on its first line, then why it is his, how long it waits, and the links."""
+    names = ', '.join(f'“{plain_title(pr)}”' for pr, _ in prs)
+    whys = '; '.join(f"#{pr['url'].rsplit('/', 1)[-1]} {why}" for pr, why in prs)
+    days = days_waited(since) if since else 0
+    return (f"⏳ Needs you: press Merge on {short(names, 200, '…”')}?\n" + '\n'.join(pr['url'] for pr, _ in prs) + '\n'
+            + (f'It has waited {days} working days. ' if days else '') + f'The merge gate leaves it to you: {whys}.')
+
+
+def plain_title(pr):
+    """A PR's title without its `feat(meetings): ` prefix."""
+    title = TITLE.sub('', pr.get('title') or '').strip() or pr['url'].rsplit('/', 1)[-1]
+    return title[:1].upper() + title[1:]
 
 
 def merge_round(rules, env, path, log, today):
@@ -3104,7 +3161,9 @@ def merge_round(rules, env, path, log, today):
                 why = below_line(pr, rules) or head_problem(pr, rules, env)
                 if why:
                     waiting[pr['url']] = why
-                    continue  # not handed over, or pushed since: the session's to redo, not his
+                    if finished_by_a_run(pr, why):
+                        held.append((pr, 'an agent finished it after a session had handed it over'))
+                    continue  # else not handed over, or pushed since: the session's to redo, not his
                 why = files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
                 if why:
                     waiting[pr['url']] = why
@@ -3169,6 +3228,7 @@ def say_stuck(rules, prs, waiting, log):
 def merge_and_sync():
     if not stopped():  # the kill switch stops merges too; the PR check below still runs
         step('auto-merge', automerge)
+    step('merge cards', drop_dead_merge_cards)
     sync_prs(force=True)
     return 0
 
@@ -3260,6 +3320,33 @@ def sync_prs(force=False):
         else:
             cli.call(f"/api/tasks/{t['id']}", {'status': 'todo', 'tags': tags})
             note(t['id'], f'↩️ PR {names} was closed without merging. Back on his list.')
+
+
+def drop_dead_merge_cards():
+    """The gate's own "press Merge" cards whose PRs are all merged or closed leave Decisions: three asked him to merge
+    PRs an agent had closed hours before (2026-12-22). A closed one's note names the PR, so the next `sync_prs` moves
+    the task; a merged one only loses its card, for the task may hold more work."""
+    env = None
+    for q in cli.call('/api/questions?status=open&kind=task', auth=False).get('questions') or []:
+        prs = merge_card_prs(q)
+        if not prs:
+            continue
+        env = env or gh_env()
+        states = [pr_state(pr, env) for pr in prs]
+        if None in states or 'OPEN' in states:
+            continue
+        names = ', '.join('#' + pr.rsplit('/', 1)[-1] for pr in prs)
+        closed = 'CLOSED' in states
+        cli.call(f"/api/questions/{q['id']}/withdraw", {'note': f"PR {names} {'was closed' if closed else 'is merged'}"})
+        if closed and q.get('task_id'):
+            note(q['task_id'], f"🧹 The merge question left Decisions: {', '.join(prs)} was closed without merging.")
+
+
+def merge_card_prs(q):
+    """The PRs a merge card of the gate (`say_his_merges`) asks about; [] for any other question."""
+    if q.get('asked_by') != ME or not MERGE_ASK.match(q.get('question') or ''):
+        return []
+    return list(dict.fromkeys(PR_URL.findall(f"{q['question']}\n{q.get('context') or ''}")))
 
 
 def land_moves():

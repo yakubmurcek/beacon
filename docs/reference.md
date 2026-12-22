@@ -712,6 +712,9 @@ Loose ends, every run, quietly (a task note, no push):
   alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
 - Each housekeeping step (page answers, PR check, routing) fails on its own: a hub blip in one
   never stops the others or the queue. `task-agent --dry-run` shows the queue and the prompt.
+- **Merges only he can do** are one card on the task (the change in words, why it is his, the link): asked once while the
+  card waits whatever is pushed, never over a session's own card for the same PR, again on top after 2 working days, and
+  gone by itself once the PR is merged or closed.
 - **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
   runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
   `task-agent --id N` keep working. A file (`~/.local/state/task-agent/paused`), so it survives

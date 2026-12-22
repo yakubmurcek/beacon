@@ -457,6 +457,26 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertNotIn('claude', t['tags'])
         self.assertTrue(self.messages()[0].startswith(f"🧭 Make it faster (#{t['id']})\nBefore I hand this over, one question: Which app, budget or Rig?"))
 
+    def ask_card(self, tid, question, context='', by='task-agent'):
+        return self.server.Handler.questions.create({'question': question, 'context': context, 'kind': 'task',
+                                                     'task_id': tid, 'asked_by': by, 'blocking': True}, by)
+
+    def test_a_merge_card_of_a_closed_pr_leaves_decisions(self):
+        t = self.tasks.create({'title': 'Fix login', 'status': 'doing'})
+        pr = 'https://github.com/o/r/pull/7'
+        self.tasks.comment(t['id'], f"⏳ Needs you: merge {pr}? The merge gate can't: #7 it touches x.", author='task-agent')
+        other = self.ask_card(self.tasks.create({'title': 'Other'})['id'], 'Keep the big disk?')
+        self.agent.pr_state = lambda url, env: 'OPEN'
+        self.agent.drop_dead_merge_cards()
+        self.assertEqual(len(self.agent.cards_on(t['id'])), 1)
+        self.agent.pr_state = lambda url, env: 'CLOSED'
+        self.agent.drop_dead_merge_cards()
+        self.assertEqual(self.agent.cards_on(t['id']), [])
+        self.assertEqual(self.server.Handler.questions.get(other['id'])['status'], 'open')
+        self.agent.gh_json = lambda args, env: {}
+        self.agent.sync_prs(force=True)
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+
     def test_the_backlog_is_never_routed(self):
         os.environ['TASK_AGENT_ROUTE_SINCE'] = str(2e10)
         self.agent.ROUTE_SINCE = 2e10
@@ -2356,11 +2376,68 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(len(notes), 1)  # one card: a second note on a task withdraws the first
         tid, text = notes[0]
         self.assertEqual(tid, 7)
-        self.assertTrue(text.startswith('⏳ Needs you: merge https://github.com/o/app/pull/1, '
-                                        'https://github.com/o/app/pull/2?'), text)
+        self.assertTrue(text.startswith('⏳ Needs you: press Merge on “A”, “B”?\n'), text)  # in words, no address in it
+        self.assertIn('https://github.com/o/app/pull/2', text)
         self.assertIn('#1 it touches migrations/1.sql', text)
         self.assertNotIn('pull/3', text)
-        self.prs = [self.pr(1, 'fix: a', headRefOid='sha1b'), self.pr(2, 'fix: b')]  # a new push: asked again
+        self.prs = [self.pr(1, 'fix: a', headRefOid='sha1b'), self.pr(2, 'fix: b')]  # a new push, the card gone: asked again
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+
+    def his_merge(self, cards):
+        """The gate with one PR it leaves to him and these open cards on its task; returns the notes it writes."""
+        notes = []
+        self.agent.note = lambda tid, text, *a, **k: notes.append(text)
+        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql')]
+        self.agent.cards_on = lambda tid: cards
+        self.prs = [self.pr(1, 'fix(x): a')]
+        return notes
+
+    def test_a_merge_card_waits_once_whatever_is_pushed_and_comes_back_after_two_working_days(self):
+        url, cards = 'https://github.com/o/app/pull/1', []
+        notes = self.his_merge(cards)
+        self.agent.automerge()
+        now = self.agent.NOW()
+        cards.append({'task_id': 7, 'asked_by': 'task-agent', 'question': 'press Merge on “A”?', 'context': url,
+                      'created_at': now})
+        self.prs = [self.pr(1, 'fix(x): a', headRefOid='sha1b')]
+        self.agent.automerge()
+        self.assertEqual(len(notes), 1)  # its card still waits: a push asks nothing new
+        self.agent.NOW = lambda: now + 2 * 86400  # Wednesday to Friday
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+        self.assertIn('It has waited 2 working days.', notes[1])
+
+    def test_a_handed_over_pr_an_agent_finished_later_is_his_to_merge(self):
+        notes = self.his_merge([])
+        url, old, new = 'https://github.com/o/app/pull/1', 'a' * 40, 'b' * 40
+        said = [{'author': 'Claude Code 11111111', 'text': f'🟢 Ready for the merge gate: {url} at {old}'},
+                {'author': 'task-agent', 'text': '🤖 Picked up by the agent on box (session 22222222).'}]
+        self.agent.task_of = lambda u: {'id': 7, 'project': 'app', 'comments': said}
+        self.agent.head_problem = lambda pr, rules, env: self.agent.PUSHED_SINCE  # its own tests below
+        self.prs = [self.pr(1, 'fix(x): a', headRefOid=new)]
+        self.agent.automerge()
+        self.assertEqual(notes, [])  # pushed to and not handed over again: the run may still be at it
+        said.append({'author': 'Claude Code 22222222', 'text': f'🟢 Ready for the merge gate: {url} at {new}'})
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn('an agent finished it', notes[0])
+
+    def test_the_gate_never_pushes_out_a_sessions_own_card_for_the_same_pr(self):
+        notes = self.his_merge([{'task_id': 7, 'asked_by': 'Claude Code 1a2b3c4d', 'question': 'Is the page merged?',
+                                 'context': '', 'steps': [{'url': 'https://github.com/o/app/pull/1'}],
+                                 'created_at': self.agent.NOW() - 9 * 86400}])
+        self.agent.automerge()
+        self.assertEqual(notes, [])
+
+    def test_a_merge_card_taken_off_is_not_put_straight_back(self):
+        notes = self.his_merge([])
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(len(notes), 1)
+        now = self.agent.NOW()
+        self.agent.NOW = lambda: now + 86400  # a working day later the PR still waits, and no card says so
         self.agent.automerge()
         self.assertEqual(len(notes), 2)
 
