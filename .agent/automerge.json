@@ -24,6 +24,7 @@
     "^\\.githooks/",
     "(^|/)CLAUDE\\.md$",
     "(^|/)AGENTS\\.md$",
+    "(^|/)REVIEW\\.md$",
     "^scripts/check",
     "^scripts/ratchet",
     "^scripts/scores\\.py$",

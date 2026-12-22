@@ -325,4 +325,4 @@ addEventListener('resize', () => {
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) render(null, false); });
 
-load();
+void load();  // shows its own errors

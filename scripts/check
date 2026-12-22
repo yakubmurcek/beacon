@@ -85,6 +85,15 @@ if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
     printf 'This change %s.\nFix the code instead, or add a commit line "Quality-exception: <why>".\n' "$(IFS=,; echo "${problems[*]}")"
     exit 1
   fi
+  # The squash commit keeps the PR's description and drops the commit messages, so a reason that is only in a commit
+  # turns main red after the merge (#140, 2026-12-19) and pauses every later one. Read live: a re-run sees an edit.
+  if [ ${#problems[@]} -gt 0 ] && [ -n "${CHECK_PR:-}" ]; then
+    body="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$CHECK_PR" --jq '.body // ""')"
+    if ! grep -q '^Quality-exception: .\+' <<<"$body"; then
+      echo 'Copy the "Quality-exception: <why>" line into the PR description too (the squash merge keeps only that), then re-run.'
+      exit 1
+    fi
+  fi
 fi
 
 if [ "$FAST" = "--fast" ]; then printf '\n✓ fast check passed (CI runs the tests)\n'; exit 0; fi

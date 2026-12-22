@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -32,6 +33,8 @@ jobs:
       - run: scripts/check
         env:
           CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHECK_PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
 
   check-ts:
     name: check-ts (TypeScript workspace - types, lint, format, dead code, tests, coverage, build)

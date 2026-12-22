@@ -3,6 +3,7 @@ projects apart, what counts as an active project, and the lines a routing model 
 import importlib
 import os
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -104,6 +105,17 @@ class Listing(unittest.TestCase):
         self.assertEqual(rows[0], {'name': 'snow', 'remote': 'git@github.com:x/snow.git', 'kinds': ['unreal', 'godot'],
                                    'about': 'A game'})
         self.assertEqual(rows[1]['remote'], None)
+
+
+class Output(unittest.TestCase):
+    def test_out_names_a_file_beside_the_live_registry_and_nothing_outside(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            cfg = {'path': os.path.join(d, 'registry.json')}
+            self.assertEqual(registry.out_path(cfg, None), os.path.join(d, 'registry.json'))
+            self.assertEqual(registry.out_path(cfg, 'test-set.json'), os.path.join(d, 'test-set.json'))
+            for bad in ('../x.json', '/etc/x.json', '.', f'{d}-other/x.json'):
+                self.assertEqual(registry.out_path(cfg, bad), '', bad)
 
 
 if __name__ == '__main__':
