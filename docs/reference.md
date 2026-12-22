@@ -534,6 +534,17 @@ only, since it shows what agents wrote back). No model call.
 - **Numbers**: agent hours and work value per day (the usage store; work value is API list price, never "spent"),
   new users and money (AI Rank, about 2 days late, so each says the day it counts through), machines now.
 
+## His own hours
+
+The owner's own time per project per day (prompting, reading, thinking), never the agents' run time; the coming
+Shipped page divides shipped items by it. [hub/hours.py](../hub/hours.py), `python3 hub/hours.py [days]` on the hub's
+box prints the table. Same corpus, same "sessions he drove" and same project mapping as the Week page. Each message he
+typed counts back to the reply just before it in that session; a gap over 15 minutes (he was away), or no reply
+before it, counts only the 2 minutes before the message. Spans of all sessions are merged into wall-clock time and a
+slice shared by several projects is split evenly, so a day's projects add up to the day. Settings `hours` may tune
+`cap_min`, `first_min` and `not_his` (message openers that are scripts or resume notices). Not seen: time away from
+the keyboard, and messages typed while the agent was still working (Claude Code's queued prompts are not in ai-corpus).
+
 ## Navigation: five main tabs, one group row
 
 Team (Results, Week, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge) · System
