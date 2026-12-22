@@ -135,7 +135,7 @@ const REASON = [
   [/actor run did not succeed|\b(HTTP|status|error):? 50[0-4]\b|service unavailable/i, 'Outside service failed'],
   [/failed to download|expected results but/i, 'Download failed'],
   [/still reports|no answer|not answering|did not answer/i, 'No answer'],
-  [/\b(canaries|check|checks|tests?)\b.*\b(red|failed)\b|\bred$/i, 'Its checks are red'],
+  [/(?:\b(?:canaries|check|checks|tests?)\b.*\b(?:red|failed)\b)|(?:\bred$)/i, 'Its checks are red'],
   [/(exit code|ended with error|last result|status) \w+$/i, 'Stopped with an error'],
   [/^[^[\]{}]{0,60}\bfailed\.?$/i, 'One step failed'],
 ];
@@ -169,10 +169,10 @@ export function otherProblems(m) {
   const bad = (m.jobs || []).map((/** @type {any} */ j) => `${j.name} `);
   const aboutJob = (/** @type {string} */ p) => bad.some((/** @type {string} */ n) => p.startsWith(n))
     && /(keeps failing|failed on its one run|did not run when it should have|is no longer \w+)$/.test(p);
-  return (m.problems || []).filter((/** @type {string} */ p) => !aboutJob(p) && !/\d+% full$/.test(p) && !/^(offline|stopped reporting)$/.test(p))
+  return (m.problems || []).filter((/** @type {string} */ p) => !aboutJob(p) && !/\b\d{1,3}% full$/.test(p) && !/^(offline|stopped reporting)$/.test(p))
     .map((/** @type {string} */ text) => {
-      const old = text.match(/^(.+?) is (?:an old copy|outdated).*?(\d+) h\b/);
-      if (old) return { what: old[1], why: `${span(Number(old[2]) * 3600)} behind`, text };
+      const at = text.search(/ is (?:an old copy|outdated)/), hours = text.match(/\b(\d{1,6}) h\b/);
+      if (at > 0 && hours) return { what: text.slice(0, at), why: `${span(Number(hours[1]) * 3600)} behind`, text };
       const tool = text.match(/^(\S+) ([\d.]+) is outdated \(newest here ([\d.]+)\)/);
       if (tool) return { what: `${tool[1].charAt(0).toUpperCase()}${tool[1].slice(1)} ${tool[2]}`, why: `${tool[3]} is out`, text };
       if (/post no cards/.test(text)) return { what: 'Session cards', why: 'Not arriving', text };
