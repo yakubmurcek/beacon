@@ -122,6 +122,7 @@
   function loop(now) {
     raf = requestAnimationFrame(loop);
     if (now - last < 33) return;  // ~30 fps is plenty for a background
+    if (document.documentElement.classList.contains('cmdk-open')) return;  // ⌘K's own sky covers it: rest meanwhile
     last = now; draw();
   }
   function start() {

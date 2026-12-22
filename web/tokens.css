@@ -51,6 +51,7 @@
   /* the project colours (one per project, everywhere the project shows) and chart series */
   --cyan: #22D3EE; --violet: #A78BFA; --pink: #E879F9; --yellow: #FBBF24;
   --blue: #60A5FA; --green: #34D399; --orange: #FB923C; --lime: #A3E635; --teal: #2DD4BF; --sky: #38BDF8; --rose: #FB7185;
+  --magenta: #F472B6;   /* "Your words" in the second brain (⌘K) */
   --s1: #22D3EE; --s2: #A78BFA; --s3: #34D399; --s4: #FBBF24;
   --s5: #E879F9; --s6: #A3E635; --s7: #60A5FA; --s8: #FB7185; --other: #5B5389;
   --q0: #1a1530; --q1: #23305a; --q2: #1f4f6e; --q3: #1b7d93; --q4: #22b4cc; --q5: #9cf0fb;

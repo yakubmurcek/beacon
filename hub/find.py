@@ -6,14 +6,20 @@ knows. Each hit is {kind, id, title, sub, project, status, href}: a title match 
 open beats closed, newer beats older. Knowledge notes come only when the caller may read Knowledge at all.
 """
 import contextlib
+import logging
 import re
-from typing import Any, Protocol
+import time
+import unicodedata
+from collections.abc import Callable
+from typing import Any, Protocol, cast
 from urllib.parse import quote
 
 try:
     from .store import fold as _fold
 except ImportError:
     from store import fold as _fold
+
+log = logging.getLogger('beacon.find')
 
 PER_KIND = 6
 SCAN = 400  # rows a kind is read from before ranking: enough for any real query, cheap on SQLite
@@ -131,3 +137,122 @@ def find(q: str, task_store: TaskStore, questions: QuestionStore, knowledge: Not
             with contextlib.suppress(OSError):  # no ai-brain on this box: no notes, the rest still answers
                 groups.append({'kind': 'note', 'hits': notes(knowledge, needle)})
     return {'q': q, 'groups': [g for g in groups if g['hits']]}
+
+
+# ---------------------------------------------------------------- the second brain (⌘K's constellation)
+
+BRAIN_KINDS = ('note', 'research', 'voice', 'lead', 'decision', 'task', 'workflow', 'machine')
+CLOSED_TASKS = 150  # done and dropped tasks the brain keeps: the newest, beside every open one
+DECISIONS = 300
+SUB = 90  # a row's second line, cut: the brain is read whole by the browser
+
+
+def _cut(text: Any, width: int = SUB) -> str:
+    flat = ' '.join(str(text or '').split())
+    return flat if len(flat) <= width else flat[:width - 1].rstrip() + '…'
+
+
+def _day(ts: Any) -> str:
+    try:
+        t = time.localtime(float(ts))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ''
+    return f"{t.tm_mday} {time.strftime('%b', t)}"
+
+
+def _rows(v: Any) -> list[Row]:
+    """A list of rows from another service's view (its own shape is untyped JSON)."""
+    return cast('list[Row]', v or [])
+
+
+def lead_id(project: str, name: str) -> str:
+    """The lead's key in /outreach#leads?l=…, folded exactly as web/outreach.js leadId does (lower case, NFD, the
+    combining accents U+0300-U+036F dropped, every other non-alphanumeric run a dash), so the link finds the lead."""
+    text = unicodedata.normalize('NFD', f'{project}-{name}'.lower())
+    return re.sub(r'[^a-z0-9]+', '-', re.sub('[\u0300-\u036f]', '', text))
+
+
+def _tasks(store: TaskStore) -> list[list[str]]:
+    rows = store.list('todo,doing', limit=2000) + store.list('done,dropped', limit=CLOSED_TASKS)
+    return [['task', t['title'], t['status'], f"/tasks#/task/{t['id']}", t.get('project') or ''] for t in rows]
+
+
+def _decisions(questions: QuestionStore) -> list[list[str]]:
+    return [['decision', x['question'], 'waiting on you' if x['status'] == 'open' else _cut(x.get('answer') or x['status']),
+             f"/decisions#/q/{x['id']}", x.get('project') or ''] for x in questions.list('all', limit=DECISIONS)]
+
+
+def _notes(knowledge: Any) -> list[list[str]]:
+    return [['note', n.get('title') or n['path'], _cut(n.get('blurb') or n.get('section')),
+             '/knowledge#/n/' + quote(n['path'], safe=''), ''] for n in knowledge.notes()]
+
+
+def _calls(knowledge: Any) -> list[list[str]]:
+    out: list[list[str]] = []
+    for c in knowledge.calls():
+        sub = ' · '.join(x for x in (_day(c.get('start')), f"{c.get('minutes') or 1} min") if x)
+        out.append(['voice', c.get('title') or 'Call', sub, '/knowledge#/call/' + quote(str(c['id']), safe=''), ''])
+    return out
+
+
+def _outreach(outreach: Any) -> list[list[str]]:
+    view: Row = outreach.leads_view()
+    out: list[list[str]] = []
+    for r in _rows(view.get('research')):
+        sub = ' · '.join(x for x in (r.get('kind'), r.get('date')) if x)
+        href = r.get('link') or r.get('url') or '/outreach#research'
+        out.append(['research', r.get('title') or 'Research', sub, href, r.get('project') or ''])
+    for x in _rows(view.get('leads')):
+        sub = ' · '.join(y for y in (x.get('town'), x.get('status')) if y)
+        project = x.get('project') or ''
+        out.append(['lead', x.get('name') or 'Lead', sub, '/outreach#leads?l=' + lead_id(project, x.get('name') or ''), project])
+    return out
+
+
+def _machines(machines: Any) -> list[list[str]]:
+    out: list[list[str]] = []
+    for m in _rows(machines.view().get('machines')):
+        sub = ' · '.join(x for x in (m.get('role'), 'needs a look' if m.get('state') == 'bad' else '') if x)
+        out.append(['machine', m['machine'], _cut(sub), '/machines#/m/' + quote(m['machine'], safe=''), ''])
+    return out
+
+
+def _workflows(features: dict[str, Any]) -> list[list[str]]:
+    areas: dict[str, str] = {a['id']: a['label'] for a in _rows(features.get('areas'))}
+    out: list[list[str]] = []
+    for f in _rows(features.get('features')):
+        what = _cut(f.get('what') or areas.get(str(f.get('area')), ''))
+        out.append(['workflow', f['title'], what, '/map#' + quote(f['id'], safe=''), ''])
+    return out
+
+
+def brain(task_store: TaskStore, questions: QuestionStore, *, knowledge: Any = None, outreach: Any = None,
+          machines: Any = None, features: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Everything ⌘K draws as one constellation and searches as he types: {'kinds': {kind: count}, 'items':
+    [[kind, title, sub, href, project]], 'missing': [kinds whose source is not on this box or failed]}.
+    Notes and calls only when knowledge is given (the caller may read Knowledge). One failing source leaves only
+    its own kind out."""
+    sources: list[tuple[tuple[str, ...], Any]] = [
+        (('task',), lambda: _tasks(task_store)),
+        (('decision',), lambda: _decisions(questions)),
+        (('note',), (lambda: _notes(knowledge)) if knowledge is not None else None),
+        (('voice',), (lambda: _calls(knowledge)) if knowledge is not None else None),
+        (('research', 'lead'), (lambda: _outreach(outreach)) if outreach is not None else None),
+        (('machine',), (lambda: _machines(machines)) if machines is not None else None),
+        (('workflow',), (lambda: _workflows(features())) if features is not None else None),
+    ]
+    items: list[list[str]] = []
+    missing: list[str] = []
+    for kinds, read in sources:
+        if read is None:
+            missing += kinds
+            continue
+        try:
+            items += read()
+        except Exception as e:  # a source that is down leaves its kind out, never the whole brain
+            log.warning('brain %s: %s: %s', '/'.join(kinds), type(e).__name__, e)
+            missing += kinds
+    counts = {k: 0 for k in BRAIN_KINDS}
+    for x in items:
+        counts[x[0]] += 1
+    return {'kinds': counts, 'items': items, 'missing': [k for k in BRAIN_KINDS if k in missing]}

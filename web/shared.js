@@ -33,6 +33,10 @@ export function setDecisionsBadge(n) {  // the shell's Decisions count (hub.js k
 }
 export const DAY = 86400;
 
+/** Questions Labs answers well, offered where he can ask (Labs, ⌘K) before he has saved views of his own. */
+export const ASK_STARTERS = ['What needs me right now?', 'Are my machines OK?', 'How much did my agents do this week?',
+  'How are my users and money doing?'];
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // Build DOM without innerHTML, so text from agents and prompts can never become markup. `svg: true` makes an SVG

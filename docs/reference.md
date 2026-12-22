@@ -553,19 +553,35 @@ row (`nav.sys`) and its own views, never more (2026-11-22: the earlier fold put 
 Home, four rows deep). `scripts/nav.py` holds the only copy and writes it into `web/*.html` and the budget and
 Lighthouse `hub-header.tsx`; `--check` reports a page that drifted. Pages keep their URLs; `/system` redirects to `/usage`.
 
-## Search: ⌘K from any page (task 2464)
+## Search: ⌘K, the second brain, from any page (task 2464)
 
-⌘K / Ctrl+K anywhere, `/` on a page without its own search box, or the magnifier in the header (on the phone, on the
-logo's line) opens one search box over the whole hub, the way Linear, GitHub and Raycast do it. Empty, it lists what
-he opened last (localStorage `hub.recent`), every page and a few actions (feedback). Typing
-ranks pages and actions at once in the browser (prefix, word start, then letters in order: "bdl" finds Build log;
-each page also answers to a few extra words, `ALIASES` in `web/cmdk.js`), then `/api/find?q=` (`hub/find.py`) adds
-the best six tasks, decisions and, for his own devices only (the Knowledge rule), ai-brain notes: a title match beats
-a body match, open beats closed, newer breaks ties; a bare number opens that task. The last rows always offer the
-deeper searches (Tasks, Knowledge, ask Labs), so a miss is never a dead end. ↑↓ move, ↵ opens, ⌘/Ctrl+↵ opens a new
-tab, Esc closes and gives focus back. `web/hub.js` adds the button and keys on every page and loads `web/cmdk.js` only
-when the page is idle; the page list comes from `scripts/nav.py`, which writes `web/nav-pages.js` (`--check` reports
-drift). Budget and Lighthouse don't load `hub.js`, so they have no ⌘K yet.
+⌘K / Ctrl+K anywhere, `/` on a page without its own search box, or "Search or ask" in the header opens the second
+brain: a full-screen sky under the header (the 2026-12-21 redesign). Empty, it draws everything Beacon knows as one
+constellation, read from `/api/brain` (`hub/find.py` `brain`): ai-brain notes, research reports, his recorded calls
+("Your words"), leads, decisions, tasks (every open one and the newest 150 closed), workflows (`web/features.json`)
+and machines, one light row each (`[kind, title, sub, href, project]`), each kind a coloured cluster of at most 90
+stars round a glowing core (a bigger kind shares its stars), linked to its neighbours and across kinds by project.
+Notes and calls come only to his own devices (the Knowledge rule); a source that is down or not on this box leaves
+only its kind out (`missing`). The answer is cached 30 s fresh, 5 min stale (`hub/swr.py`). Under the box: the
+kinds with their counts, then recent things (localStorage `hub.recent`), the pages that live only here (`hidden` in
+`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Usage map) with Feedback on this page, and three
+questions for Labs (his own most-asked saved views first, else `ASK_STARTERS` in `web/shared.js`, which Labs offers too).
+These chips are the empty box's list: ↓ highlights the first (the last thing he opened), so ⌘K ↓ ↵ reopens it.
+
+Typing lights the matching stars (they grow, glow and lean to the core; beams and a ripple run out to them; the best
+six get name tags) and lists the matches in a panel on the left: pages and actions first (prefix, word start, then
+letters in order: "bdl" finds Build log; each page also answers to `ALIASES` in `web/cmdk.js`), then each kind by its
+best match (every word must be in the title, its line or its project; title hits rank first), with `/api/find?q=`
+adding tasks, decisions and notes that match deeper in their text (a bare number opens that task). The highlighted
+row is ringed in the sky and previewed bottom right. A question (ending in `?`) is offered to Labs first, then the pages
+and actions it names. The last
+rows always offer the deeper searches (Tasks, Knowledge, ask Labs), so a miss is never a dead end. ↑↓ move, ↵ opens,
+⌘/Ctrl+↵ opens a new tab, Tab steps through the kinds (on an empty box it lists a kind's newest; past the last
+kind, or Shift+Tab from all, focus leaves the box), Esc clears and then
+closes and gives focus back; a tap on a star opens its thing. The sky draws only while open and stands still for
+reduced motion; on the phone it is a full sheet with the matches over a dimmed sky. `web/hub.js` adds the button and
+keys on every page and loads `web/cmdk.js` when the page is idle. Budget and Lighthouse don't load `hub.js`, so they
+have no ⌘K yet.
 
 ## Czech: removed for now
 
