@@ -414,6 +414,11 @@ latest snapshot per machine:
 - **doing**: the last tool call as a short line ("Editing store.py", "$ npm test") or the
   first line of its last reply. **prompt**: the last thing a human typed to it. Both redacted.
 - **helpers**: subagents that wrote in the last 90 seconds.
+- **After its turn**: a session whose turn ended still reads `working` while a helper agent or a background
+  shell job it started runs (`doing` is `Background: $ <cmd>`), and `waiting` ("Waiting for your answer") when the
+  only job is a `tasks wait`. A dev server, bundler or watcher it left running (`expo start`, `npm run dev`,
+  `vite`, `--watch`, `tail -f`: `SERVER_JOB` in `collector/live.py`) is not work: it never ends by itself, so the
+  session keeps the state its turn ended in.
 - **id** is the same session id the events carry, so a live session joins its history.
 - A machine with no snapshot for 150 s is `online: false` with no sessions (asleep or off).
 
