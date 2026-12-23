@@ -27,6 +27,7 @@ import time
 import unicodedata
 
 from backups import Backups
+from clients import Clients
 from eventscout import EventScout
 from featuremap import FeatureMap
 from journey import Journey
@@ -111,6 +112,7 @@ class Labs:
         self.storage = Storage(live=self.disks_now)
         self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
+        self.clients = Clients(lambda: machines.api()['flows'] if machines else {})  # shared with the Clients page
         self.eventscout: EventScout | None = None  # hub/eventscout.py, set by the server: its networking_events source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
@@ -367,6 +369,9 @@ class Labs:
                        'on screen. Bind a list card with "limit":12',
                        lambda s, d: (s.featuremap.labs() if getattr(s, 'featuremap', None)
                                      else {'kind': 'items', 'count': 0, 'items': []})),
+        'client_apps': ('the apps his clients pay for: up or down, uptime over 30 days, how often each was used and when last '
+                        '(good = up, warn = one part needs a look or not checked, bad = down)',
+                        lambda s, d: s.clients.labs()),
         'agent_journeys': ('the last tasks his agents finished, each from his ask to live: minutes the AI worked, minutes it '
                            'waited for him, and in all. Bind a list card with "limit":8',
                            lambda s, d: Journey(s.store, s.tasks, s.questions).labs()),

@@ -4,7 +4,7 @@
 import { emptyState, h } from './shared.js';
 import { span } from './machines-words.js';
 
-const KIND = { you: ['👤', 'You'], service: ['☁️', 'Outside service'], job: ['⏱️', 'Job'], ai: ['✨', 'AI'],
+const KIND = { you: ['👤', 'You'], client: ['🤝', 'Your client'], service: ['☁️', 'Outside service'], job: ['⏱️', 'Job'], ai: ['✨', 'AI'],
   store: ['🗄️', 'Saved'], notify: ['📣', 'Reaches you'] };
 const STATE = { ok: ['ok', 'Working'], running: ['ok', 'Running now'], bad: ['bad', 'Failing'], missing: ['warn', 'Not found on its machine'], moved: ['warn', 'Moved to another machine'],
   asleep: ['asleep', 'Machine asleep'], unwatched: ['quiet', 'Not watched live'] };

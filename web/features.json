@@ -149,6 +149,24 @@
   {"id": "outreach", "area": "business", "title": "Every lead and research report",
    "what": "Leads we researched or scraped, the job search, and every research report in one place.",
    "parts": ["outreach.leads", "research.list"], "code": ["hub/outreach.py"], "jobs": []},
+  {
+   "id": "client-apps",
+   "area": "business",
+   "title": "Every client app: up, down, what ran",
+   "what": "Each app a client pays for: a live diagram of how the data flows, its past checks, upkeep and outages. A broken part pings the phone.",
+   "parts": [
+    "clients.state",
+    "clients.numbers",
+    "clients.flow",
+    "clients.runs",
+    "clients.upkeep",
+    "clients.outages"
+   ],
+   "code": [
+    "hub/clients.py"
+   ],
+   "jobs": []
+  },
   {"id": "events", "area": "business", "title": "Networking events, scouted every week",
    "what": "Two AI scouts look for events where he can meet clients; plain code checks them. Every run can be replayed.",
    "parts": ["events.replay", "events.list", "events.past"], "code": ["hub/eventscout.py"], "jobs": ["event-scout"]},

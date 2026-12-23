@@ -594,7 +594,7 @@ the keyboard, and messages typed while the agent was still working (Claude Code'
 
 ## Navigation: five main tabs, one group row
 
-Team (Results, Week, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events) · System
+Team (Results, Week, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
 (Usage, AI jobs, Machines, Power, Labs). Every page sits in exactly one group; a page shows the main tabs, its group's
 row (`nav.sys`) and its own views, never more (2026-11-22: the earlier fold put Home under System and Outreach under
 Home, four rows deep). `scripts/nav.py` holds the only copy and writes it into `web/*.html` and the budget and
@@ -1242,6 +1242,22 @@ its place with a warning, never a block. Runs are JSON files in `eventscout/` ne
 same `at` again replaces its run. `GET /api/eventscout[?run=<id>]` needs his login or the token: it says where he plans
 to be. A newest run older than 8 days shows as a missed week. Labs reads the same list (`networking_events`).
 Code: `hub/eventscout.py`, `web/events.*`.
+
+## Clients: http://beacon/clients (task 2713)
+
+Every app a client pays for, under Business: is it up, a live diagram of how the data flows with each part's own state,
+the past runs (tap one and the diagram replays it), upkeep (certificate, backup, disk) and outages. Code and JSON shapes:
+`hub/clients.py` (its docstring), `web/clients.*`; one block per app in settings `clients`. Beacon measures nothing and
+never opens a client's database; it joins three things owned elsewhere:
+
+- **the diagram**: the `[[pipeline]]` of that name in the workflow registry, so the same one also shows on Workflows and
+  the machines page. A step's `part` names the check of the app's watch it stands for.
+- **the watch**: a job beside the app (on the Machines page like any other) that checks each part, keeps the outages and
+  sends the phone alarm itself; `status` prints what it last saw. Silent for 20 minutes = "not checked", never green.
+- **the runs**: the app's own read-only command (`runs`) that prints its run log.
+
+Reads need the owner's login or the tasks token, since file names say what a client works on. The Labs source
+`client_apps` carries counts only. A new client app = a watch that prints that JSON, a pipeline, a settings block.
 
 ## Repo workflow standard: `scripts/repo-standard` (task 2618)
 
