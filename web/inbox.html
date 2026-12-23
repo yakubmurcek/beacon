@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Beacon · Inbox</title>
-  <meta name="description" content="Every notice the agents and machines sent, and which of them reached the phone.">
+  <meta name="description" content="What needs you now, what is broken, and the news from your agents and machines.">
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=tower2">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="hub.webmanifest">
@@ -33,6 +33,9 @@
     <p class="error" id="error" hidden></p>
     <section id="view" aria-live="polite"></section>
   </main>
+
+  <div id="drawer" class="drawer" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
 
   <script type="module" src="inbox.js"></script>
 </body>

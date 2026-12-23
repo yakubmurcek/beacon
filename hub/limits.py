@@ -202,10 +202,10 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
 def phone_pings(hour: int, _ctx: Ctx) -> list[Limit]:
     c = constants(NOTIFY)
     lo, hi = need(c.get('WAKE'), 'digest hours')
-    state, now = now_words(notify_awake((lo, hi), hour), 'Digests go out', 'Digests wait', hi, lo)
+    state, now = now_words(notify_awake((lo, hi), hour), 'Pings go out', 'Pings wait', hi, lo)
     return [{'id': 'phone', 'icon': '📱', 'title': 'Phone pings',
-            'rule': f'Quiet digests only {hhmm(lo)} to {hhmm(hi)}, at most {need(c.get("DAY_CAP"), "pushes a day")} '
-                    'a day · urgent any time',
+            'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, urgent ones too · digests at most {need(c.get("DAY_CAP"), "pushes a day")} '
+                    'a day',
             'state': state, 'now': now, 'source': 'hub/notify.py'}]
 
 

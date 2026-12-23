@@ -1339,25 +1339,48 @@ on `/machines` as a problem and one inbox line, instead of being found by luck. 
 
 ## Inbox and phone pings: http://beacon/inbox (task 1967)
 
-One way anything reaches the owner's phone. Senders post a notice; the hub decides what buzzes (`hub/notify.py`):
+One way anything reaches the owner's phone. Senders post a notice; the hub decides what buzzes (`hub/notify.py`) and how
+it reads (`hub/inbox.py`). The rules follow Google's SRE book ("every page should be actionable"; a page that needs only
+a robotic response should not be a page), PagerDuty on alert fatigue (bundle related alerts, silence non-critical ones
+off-hours) and Linear's and GitHub's inboxes (what needs you apart from the rest, Done, old items leave by themselves).
 
-- **urgent** (his hands needed now: a box offline, a login dead, keys to enter): pushed at once with sound, day or night, with no daily limit (a limit of 4 held back an offline box and an awaited result, 2026-12-11): 15 min apart (a burst goes as one), the same trouble buzzes as urgent once a day, and 20 a day is only a brake for a looping sender.
+What may ping, and when:
+
+- **urgent** (his hands needed now: a box offline, a login dead, keys to enter): pushed at once with sound, 8:00 to 22:00,
+  with no daily limit (a limit of 4 held back an offline box and an awaited result, 2026-12-11): 15 min apart (a burst
+  goes as one), and 20 a day is only a brake for a looping sender.
+- **At night (22:00 to 8:00) Beacon rings for one thing only: an urgent notice whose key starts with `wake:`**, for a
+  loss that cannot wait until morning. No sender uses it today. Every other urgent notice goes out at 8:00, unless its 🟢
+  came first. (16 of 58 pushes in one week rang between 23:00 and 7:00, none his to act on in bed.) Outside Beacon's
+  rules: while the hub itself is down, a box's `notify` command pushes urgent ones straight to the phone at any hour.
 - A failure an agent fixes itself is never urgent, whatever its sender asked: keys `drift:` (an outdated copy, a
-  stale collector), `job:` and `failed-` (a job that keeps failing), `disk-` (a disk filling up), and red CI ("fails its
-  checks") go as normal. A keyed 🔴 failure also waits 1 h before a digest may carry it, so its 🟢 can withdraw it;
-  numbered copies of agent work (`task-agent-5`, `task-agent-9`) count as one trouble; `drift:<hub>:sources` (the hub's GitHub login) stays urgent.
-- **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window.
-- **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws the held alarm with its key.
-- At most 8 quiet pushes a day (urgent ones never count against it); normal ones never 22:00 to 8:00. The same key within
-  its `every`, or the same first five words within 6 h, counts as a repeat of the first notice.
+  stale collector), `job:` and `failed-` (a job that keeps failing), `disk-` (a disk filling up), `workflow-drift-`, red CI
+  and a collection run with errors go as normal. A keyed 🔴 failure also waits 1 h before a digest may carry it, so its 🟢
+  can withdraw it; numbered copies of agent work (`task-agent-5`, `task-agent-9`) count as one trouble;
+  `drift:<hub>:sources` (the hub's GitHub login) stays urgent.
+- **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window, titled by what is inside ("1 needs you, 4 news").
+- **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws every held alarm of its trouble.
+- At most 8 quiet pushes a day (urgent ones never count against it). **The same trouble pings once a day**, whoever reports
+  it: the box's `failed-<unit>`, the hub's `job:<box>:…:<unit>` and the job's own key are one trouble (`inbox.trouble`,
+  `inbox.same_job`). The same key within its `every`, or the same first five words within 6 h, counts as a repeat.
 
-Every notice lands in the inbox page (read/unread, filters, the week's notices vs pushes against the cap).
+What the page shows: one entry per trouble or piece of news from the last 14 days, in four tabs. Nothing is deleted or
+rewritten for it: the entries are worked out from the stored notices at every read.
+
+- **Needs you**: only his hands or his word end it. It stays until it ends or he taps Done (a new notice about it brings it
+  back). All waiting merges are one entry, all open questions another. It counts as unread.
+- **Broken**: agents' and machines' work, by machine, never counted as unread.
+- **News**: counts as unread for 24 h; leaves for Earlier after 3 days, or after 1 when its sender has newer news.
+- **Earlier**: fixed, done, closed, gone quiet, old news.
+
+A trouble closes by its 🟢, when the hub's alarm list no longer names it, when its task is closed, its question has no open
+card or its pull request is no longer open, or when nobody reported it for 3 days (a one-off ask: 7).
 
 | API | |
 |---|---|
 | `POST /api/notify` | `{text}` or `{title, body}`, `level` (urgent/normal/inbox), `link`, `source`, `key`, `every`; task token |
-| `GET /api/notify` | the inbox: notices, unread, pushes, 7-day log, the rules, the channel |
-| `POST /api/notify/read` | `{ids}` or `{all: true}` |
+| `GET /api/notify` | the inbox: `threads` (the page's entries), `unread` (what needs him and today's news), the newest raw notices, pushes, 7-day log, the rules, the channel |
+| `POST /api/notify/read` | `{ids}` or `{all: true}`; `{ids, back: true}` takes a Done back |
 | `GET /api/notify/vapid`, `POST /api/notify/subscribe`, `POST /api/notify/test` | Web Push: the key, a phone subscribing (owner only), a test push |
 
 Senders: the `notify` command on every box posts here (`telegram-alarm`, its old name, stays as a link while boxes

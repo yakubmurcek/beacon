@@ -1,0 +1,225 @@
+"""What the inbox shows (hub/inbox.py): one entry per trouble in plain words, what needs him apart from the rest, one action."""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hub'))
+import inbox
+from inbox import DAY, Known, sentence, threads, trouble
+from notify import Notify
+from store import Store
+
+NOW = 1_800_000_000.0
+HOUR = 3600
+
+
+class Rows:
+    """Notices as the table keeps them, oldest first."""
+
+    def __init__(self):
+        self.rows = []
+
+    def add(self, title, ago, body='', key='', level='normal', source='🖥️ devbox', link='', state='pushed', read_at=None, repeats=0):
+        self.rows.append({'id': len(self.rows) + 1, 'created_at': NOW - ago, 'title': title, 'body': body, 'key': key, 'level': level,
+                          'source': source, 'link': link, 'state': state, 'read_at': read_at, 'repeats': repeats})
+        return self
+
+    def show(self, known=None):
+        return threads(self.rows, known or Known(), NOW)
+
+
+class OneTroubleTest(unittest.TestCase):
+    def test_every_senders_alarm_about_one_job_is_one_entry(self):
+        got = Rows().add('⚠️ Background job sync on devbox keeps failing', 5 * HOUR, key='failed-sync.service') \
+            .add('🔴 devbox: sync keeps failing', 4 * HOUR, key='job:devbox:systemd:sync', level='inbox', source='🖥️ Machines') \
+            .add('⚠️ Photo copy stopped: rsync exit 11. Log: ~/x.log', 3 * HOUR, key='sync-stale').show()
+        self.assertEqual([(t['group'], t['title'], t['times'], t['from']) for t in got], [('broken', 'Photo copy stopped', 3, 'devbox')])
+
+    def test_the_same_job_on_two_machines_is_two(self):
+        got = Rows().add('🔴 devbox: sync keeps failing', HOUR, key='job:devbox:systemd:sync') \
+            .add('🔴 laptop: com.example.sync keeps failing', HOUR, key='job:laptop:launchd:com.example.sync') \
+            .add('⚠️ Sync says no', HOUR, key='sync').show()
+        self.assertEqual(len(got), 3)  # whose 'sync' it is can't be told: it stays on its own
+
+    def test_names_behind_the_senders_words(self):
+        same = [({'key': 'machine:devbox'}, {'title': '🔴 devbox not answering for 10 min.'}),
+                ({'key': 'claude-login:devbox'}, {'title': '🔴 Claude login needs a refresh on devbox'}),
+                ({'key': 'main-red-me/app'}, {'title': '✅ App: main passes its checks again'}),
+                ({'title': '🔑 9 keys not saved'}, {'title': '🔑 2 keys not saved'})]
+        for a, b in same:
+            blank = {'key': '', 'title': '', 'source': ''}
+            self.assertEqual(trouble({**blank, **a}), trouble({**blank, **b}), b)
+        one, two = ({'key': '', 'source': '', 'title': f'🔴 pi-{n} is away'} for n in (1, 2))
+        self.assertNotEqual(trouble(one), trouble(two))
+
+    def test_a_malformed_key_never_breaks_the_page(self):
+        for key in ('job:', 'job:x', 'failed-', 'machine:', 'drift:', ':ok'):
+            self.assertEqual(len(Rows().add('🔴 odd', 10, key=key).show()), 1, key)
+
+
+class EndsTest(unittest.TestCase):
+    def test_a_green_notice_closes_it_and_a_new_failure_opens_a_new_one(self):
+        rows = Rows().add('🔴 devbox: sync keeps failing', 9 * HOUR, key='job:devbox:systemd:sync') \
+            .add('🟢 fixed: devbox: sync keeps failing', 8 * HOUR, key='job:devbox:systemd:sync:ok', level='inbox')
+        t = rows.show()[0]
+        self.assertEqual((t['group'], t['over'], t['title'], t['action']), ('earlier', 'fixed', 'Sync works again on devbox', None))
+        t = rows.add('🔴 devbox: sync keeps failing', HOUR, key='job:devbox:systemd:sync').show()[0]
+        self.assertEqual((t['group'], t['since'], t['times']), ('broken', NOW - HOUR, 1))
+
+    def test_the_hubs_alarm_list_closes_what_it_no_longer_names(self):
+        rows = Rows().add('⚠️ Background job sync on devbox keeps failing', 5 * HOUR, key='failed-sync.service')
+        self.assertEqual(rows.show(Known(alarms={'job:devbox:systemd:sync'}))[0]['group'], 'broken')
+        self.assertEqual(rows.show(Known(alarms=set()))[0]['over'], 'fixed')
+        self.assertEqual(rows.show(Known(alarms=None))[0]['group'], 'broken')  # not known: nothing is claimed fixed
+        fresh = Rows().add('⚠️ Background job sync on devbox keeps failing', 600, key='failed-sync.service')
+        self.assertEqual(fresh.show(Known(alarms=set()))[0]['group'], 'broken')  # the list has not caught up yet
+
+    def test_what_nobody_reports_any_more_leaves(self):
+        self.assertEqual(Rows().add('🔴 odd smell', 2 * DAY, level='urgent').show()[0]['group'], 'needs')
+        self.assertEqual(Rows().add('🔴 odd smell', 4 * DAY, level='urgent').show()[0]['over'], 'quiet')
+
+    def test_a_tasks_ask_ends_with_its_card_or_its_pull_request(self):
+        ask = Rows().add('🧭 Shop page (#7)', HOUR, body='Before I hand this over, one question: which photo?')
+        merge = Rows().add('🤖 Shop page (#7)', HOUR, body='It is ready.\nMerge it, or tell me what to change.')
+        self.assertEqual(ask.show()[0]['title'], 'Question about: Shop page')
+        self.assertEqual(merge.show()[0]['title'], 'Ready to merge: Shop page')
+        for rows, still, gone in ((ask, Known(asked={7}), Known(asked=set())), (merge, Known(merging={7}), Known(merging={8}))):
+            self.assertEqual(rows.show(still)[0]['group'], 'needs')
+            self.assertEqual(rows.show(gone)[0]['over'], 'closed')
+            self.assertEqual(rows.show(Known(tasks={7: ('done', 'Shop page')}))[0]['over'], 'closed')
+
+
+class GroupsTest(unittest.TestCase):
+    def test_his_hands_are_apart_from_agents_work_and_news(self):
+        cases = [('needs', '🔴 devbox stopped reporting (20 min)', 'machine:devbox', 'urgent'),
+                 ('needs', '🔑 Claude on devbox is signed out', 'claude-login:devbox', 'normal'),
+                 ('needs', '🙋 Nightly backup needs you', 'repair:nightly', 'normal'),
+                 ('broken', '⏸️ Self-repair paused itself for 6 hours', 'repair:paused', 'normal'),
+                 ('broken', '🔴 devbox: main disk 97% full', 'machine:devbox:disk', 'normal'),
+                 ('broken', '🔴 app: main is red (tests)', 'main-red-me/app', 'urgent'),
+                 ('news', '🎟 3 new events', '', 'normal'),
+                 ('earlier', 'just a record', '', 'inbox')]
+        for group, title, key, level in cases:
+            self.assertEqual(Rows().add(title, HOUR, key=key, level=level).show()[0]['group'], group, title)
+
+    def test_done_leaves_and_a_new_report_brings_it_back(self):
+        rows = Rows().add('🔴 devbox is offline (2 h)', 30 * HOUR, key='machine:devbox', level='urgent', read_at=NOW - DAY)
+        self.assertEqual((rows.show()[0]['group'], rows.show()[0]['over']), ('earlier', 'done'))
+        self.assertEqual(rows.add('🔴 devbox is offline (26 h)', HOUR, key='machine:devbox', level='urgent').show()[0]['group'], 'needs')
+
+    def test_old_news_leaves_the_unread_count_by_itself(self):
+        def news(ago, **more):
+            t = Rows().add('📈 Numbers are in', ago, **more).show()[0]
+            return t['group'], t['unread']
+        self.assertEqual(news(HOUR), ('news', True))
+        self.assertEqual(news(HOUR, read_at=NOW), ('news', False))
+        self.assertEqual(news(30 * HOUR), ('news', False))
+        self.assertEqual(news(4 * DAY), ('earlier', False))
+        brief = Rows().add('☀️ Monday', 30 * HOUR, source='Brief').add('☀️ Tuesday', 6 * HOUR, source='Brief').show()
+        self.assertEqual([t['group'] for t in brief], ['news', 'earlier'])
+
+    def test_many_asks_of_one_kind_are_one_entry(self):
+        rows = Rows()
+        for n in range(3):
+            rows.add(f'🧭 Page {n} (#{n + 1})', HOUR, body='Before I hand this over, one question: which?')
+        rows.add('🤖 Shop (#9)', HOUR, body='Merge it, or tell me what to change.') \
+            .add('⏸️ app: 4 green PRs open over 1 working day', HOUR, body='• a https://github.com/me/app/pull/1\n• b https://github.com/me/app/pull/2')
+        got = {t['title']: t for t in rows.show()}
+        self.assertEqual(set(got), {'3 agents have a question for you', 'Finished work waits for your Merge'})
+        self.assertEqual(got['3 agents have a question for you']['ids'], [1, 2, 3])  # one Done covers all of them
+        self.assertEqual(got['Finished work waits for your Merge']['items'],
+                         [{'title': 'Shop', 'href': '/tasks#/task/9'},
+                          {'title': '4 pull requests in app wait for your Merge', 'href': 'https://github.com/me/app/pulls'}])
+
+
+class WordsTest(unittest.TestCase):
+    def test_alarm_lines_become_sentences(self):
+        jobs = {'tv-on': ('TV at five', '')}
+        for want, title, key in [
+                ('TV at five keeps failing on pi', '🔴 pi: tv-on keeps failing', 'job:pi:systemd:tv-on'),
+                ('Photo snapshots keep failing on pi', '🔴 pi: photo-snapshots keeps failing', 'job:pi:systemd:photo-snapshots'),
+                ('UI review did not run when it should have on pi', '🔴 pi: ui-review did not run when it should have', 'job:pi:systemd:ui-review'),
+                ('Task agent 5 keeps failing', '🔴 task-agent-5 keeps failing (no good run)', 'failed-task-agent-5.service'),
+                ('pi has been silent for 18 days', '🔴 pi stopped reporting (432 h)', 'machine:pi'),
+                ('pi stopped sending its numbers', '🔴 pi: its collector stopped updating 6 h ago', 'drift:pi:collector'),
+                ('claude on pi is an old version', '🔴 pi: claude 2.1.3 is outdated (newest here 2.2.0)', 'drift:pi:claude'),
+                ('Mac backup stopped', '⚠️ Mac backup stopped: rsync exit 11. Log: ~/x/y.log on the Mac', 'mac-backup'),
+                ('Daily collection had errors on pi', '🔴 Daily collection had errors on pi: sales 2026: tool --vendor: Error: no', 'x'),
+                ('Not live yet: the text is ready', '⚠️ Not live yet: the text is ready', '')]:
+            self.assertEqual(sentence(title, key, jobs), want)
+
+    def test_a_title_that_says_nothing_takes_the_next_line(self):
+        self.assertEqual(inbox.headline('🔴 Needs a look:', '• disk 2 is failing\nrest'), ('🔴 Needs a look: disk 2 is failing', 'rest'))
+        self.assertEqual(inbox.headline('🔴 Disk 2 is failing', 'rest'), ('🔴 Disk 2 is failing', 'rest'))
+
+    def test_the_give_up_notice_reads_as_step_why_and_tried(self):
+        """Self-repair's one alert when it gives up: what broke, what was tried, his next step."""
+        t = Rows().add('🙋 Nightly backup needs you', 60, key='repair:nightly', link='/map#backup/nightly', source='🔧 Self-repair',
+                       body='👉 Sign in again on devbox.\nWhy: Its login expired.\nWhat it is for: Copies photos.\nTried: Ran it again.').show()[0]
+        self.assertEqual([t[k] for k in ('title', 'step', 'why', 'what', 'tried', 'detail')],
+                         ['Nightly backup needs you', 'Sign in again on devbox.', 'Its login expired.', 'Copies photos.', 'Ran it again.', ''])
+        self.assertEqual(t['action'], {'label': 'See the job', 'href': '/map#backup/nightly', 'icon': 'job'})
+
+    def test_one_action_or_none(self):
+        def act(title, **more):
+            return Rows().add(title, 60, **more).show()[0]['action']
+        self.assertEqual(act('🎁 Signed out', body='👉 ssh devbox sudo claim login')['copy'], 'ssh devbox sudo claim login')
+        self.assertEqual(act('🔑 Claude signs out', link='https://hub/machines#/login/devbox')['label'], 'Sign in')
+        self.assertEqual(act('🔴 pi is offline (2 h)', key='machine:pi')['href'], '/machines#/m/pi')
+        self.assertIsNone(act('📥 45 files filed'))
+        self.assertNotIn('reply here', str(Rows().add('🔴 pi: sync keeps failing', 60, key='job:pi:systemd:sync',
+                                                      body='👉 reply here: fix sync on pi').show()))
+
+
+class HubTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.sent = []
+        self.n = Notify(Store(os.path.join(self.tmp.name, 'u.db')), lambda *a: (self.sent.append(a), (True, 'test', None))[1], 'UTC')
+        self.n.inline = True
+        self.noon = NOW - NOW % DAY + 12 * HOUR
+
+    def test_a_flapping_job_pings_once_a_day_whoever_reports_it(self):
+        for i in range(5):
+            at = self.noon - 3 * HOUR + i * 2 * HOUR
+            self.n.post({'title': '⚠️ Background job sync on devbox keeps failing', 'key': 'failed-sync.service', 'source': '🖥️ devbox'}, now=at)
+            self.n.flush(at + HOUR + 60)
+            self.n.post({'text': '🔴 devbox: sync keeps failing', 'key': 'job:devbox:systemd:sync', 'source': '🖥️ Machines'}, now=at + HOUR + 90)
+        self.assertEqual([a[1] for a in self.sent], ['⚠️ Sync keeps failing on devbox'])
+        self.assertEqual(len(self.n.view(now=self.noon + 9 * HOUR)['threads']), 1)
+
+    def test_a_trouble_that_turns_urgent_still_goes_out(self):
+        self.n.post({'title': '⚠️ Disks look odd', 'key': 'disks'}, now=self.noon)
+        self.n.flush(self.noon + 700)
+        self.n.post({'title': '🔴 Disks: one is gone', 'key': 'disks', 'level': 'urgent'}, now=self.noon + 800)
+        self.assertEqual([a[0] for a in self.sent], ['digest', 'urgent'])
+
+    def test_a_push_opens_its_entry_and_done_can_be_taken_back(self):
+        x = self.n.post({'title': '🔴 devbox is offline (1 h)', 'key': 'machine:devbox', 'level': 'urgent', 'body': '👉 reply here: check it'},
+                        now=self.noon)
+        self.assertEqual(self.sent[0][1:], ('🔴 devbox has been silent for 1 hour', '', f'/inbox#/n/{x["id"]}'))
+        self.assertEqual(self.n.view(now=self.noon)['unread'], 1)
+        self.n.read([x['id']])
+        self.assertEqual(self.n.view(now=self.noon)['unread'], 0)
+        self.n.read([x['id']], back=True)
+        self.assertEqual(self.n.view(now=self.noon)['unread'], 1)
+
+    def test_the_hub_reads_its_own_alarms_tasks_cards_and_pull_requests(self):
+        with self.n.store.connect() as con:
+            con.executescript("CREATE TABLE alarms (key TEXT); CREATE TABLE tasks (id INTEGER, status TEXT, title TEXT);"
+                              "CREATE TABLE questions (task_id INTEGER, status TEXT);"
+                              "INSERT INTO tasks VALUES (7, 'doing', 'Shop'); INSERT INTO questions VALUES (7, 'open'), (8, 'answered');")
+            prs = [{'tasks': [7], 'draft': False}, {'tasks': [8], 'draft': True}]
+            flows = {'workflow': [{'name': 'sync-box', 'title': 'Photo copy', 'area': 'backup', 'check': {'unit': 'sync.timer'}}]}
+            known = inbox.look(con, prs, flows)
+            self.assertIsNone(known.alarms)  # the watch has not made its first pass
+            self.assertEqual((known.tasks, known.asked, known.merging), ({7: ('doing', 'Shop')}, {7}, {7}))
+            self.assertEqual(known.jobs['sync'], ('Photo copy', '/map#backup/sync-box'))
+            con.execute("INSERT INTO alarms VALUES ('_baseline'), ('job:devbox:systemd:sync')")
+            self.assertIn('job:devbox:sync', inbox.look(con, None, {}).wrong)
+
+
+if __name__ == '__main__':
+    unittest.main()
