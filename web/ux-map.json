@@ -5,6 +5,10 @@
    "label": "Results",
    "href": "/team"
   },
+  "journey": {
+   "label": "Journeys",
+   "href": "/journey"
+  },
   "week": {
    "label": "Week",
    "href": "/week"
@@ -1086,6 +1090,58 @@
    "kind": "list",
    "selector": ".transcript",
    "when": "#/call/<id>"
+  },
+  {
+   "id": "tasks.journey",
+   "page": "tasks",
+   "label": "Replay its journey",
+   "kind": "control",
+   "selector": ".tk-journey",
+   "when": "a task an agent worked on"
+  },
+  {
+   "id": "journey.now",
+   "page": "journey",
+   "label": "Right now: workers, waiting, finished",
+   "kind": "card",
+   "selector": ".jr-stats"
+  },
+  {
+   "id": "journey.timeline",
+   "page": "journey",
+   "label": "One task from ask to live",
+   "kind": "card",
+   "selector": ".jr-hero"
+  },
+  {
+   "id": "journey.play",
+   "page": "journey",
+   "label": "Play, step back and forward",
+   "kind": "control",
+   "selector": ".jr-ctl",
+   "when": "a task an agent worked on"
+  },
+  {
+   "id": "journey.recent",
+   "page": "journey",
+   "label": "Finished lately",
+   "kind": "list",
+   "selector": ".jr-items",
+   "when": "an agent finished a task lately"
+  },
+  {
+   "id": "journey.guards",
+   "page": "journey",
+   "label": "Guardrails",
+   "kind": "card",
+   "selector": ".jr-ggrid"
+  },
+  {
+   "id": "journey.names",
+   "page": "journey",
+   "label": "Names hidden or shown",
+   "kind": "control",
+   "selector": "#jr-eye"
   },
   {
    "id": "meetings.summary",

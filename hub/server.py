@@ -44,6 +44,7 @@ from endings import Endings
 from featuremap import FeatureMap
 from feedback import Feedback
 from find import brain, find
+from journey import Journey
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
@@ -96,6 +97,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/map': 'map.html',  # Workflows: every automation by group, its hand-offs and state (hub/featuremap.py)
               '/beacon-map': 'beacon-map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
+              '/journey': 'journey.html',  # one agent task from his ask to live, and the guardrails (hub/journey.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
 
@@ -192,6 +194,7 @@ class Handler(BaseHTTPRequestHandler):
     backups: Backups  # Handler.labs.backups, set in main()
     storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
+    journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
@@ -778,6 +781,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {'error': f'bad request: {e}'})
         return self.send_json(201, {'task': t['id'], 'title': t['title']})
 
+    def get_journey(self, path, q):
+        """The Journey page: the board, or one task's timeline (hub/journey.py)."""
+        tid = path.removeprefix('/api/journey').strip('/')
+        if not tid:
+            return self.send_json(200, CACHE.get('journey', self.journey.board, fresh=10, stale=3600))
+        got = self.journey.one(int(tid)) if tid.isdigit() else None
+        return self.send_json(404, {'error': 'not found'}) if got is None else self.send_json(200, got)
+
     def get_meetings(self, path, q):
         """The Meetings page (hub/meetings.py): what was said in his meetings, so his login or the token only."""
         if not self.task_writer():
@@ -1315,6 +1326,7 @@ GET_ROUTES = {
     '/api/rank': ('rank', _slow('rank', 'get', 300)),  # AI Rank: http://beacon/rank and the Home tile
     '/api/ai': ('aijobs', _slow('aijobs', 'view', 60)),  # AI jobs: http://beacon/ai
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
+    '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
     '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
@@ -1378,6 +1390,7 @@ GET_PREFIXES = (
     ('/api/buildlog', ('buildlog', Handler.get_buildlog)),
     ('/api/knowledge/', (None, Handler.get_knowledge)),
     ('/mcp/', GET_ROUTES['/mcp']),
+    ('/api/journey/', GET_ROUTES['/api/journey']),
     ('/api/tasks', (None, Handler.get_task)),
     ('/api/questions/file/', (None, Handler.get_question_file)),
     ('/api/questions', (None, Handler.get_question)),
@@ -1599,8 +1612,9 @@ def main():
     Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
     Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.storage = Handler.labs.storage
-    Handler.week, Handler.meetings = (Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines),
-                                      Meetings(Handler.store, Handler.tasks))
+    Handler.week, Handler.meetings, Handler.journey = (
+        Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines), Meetings(Handler.store, Handler.tasks),
+        Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)

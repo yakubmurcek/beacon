@@ -331,6 +331,7 @@ a.tpill { text-decoration: none; }
 .tk-btn.pri:hover { background: var(--accent-ink); border-color: var(--accent-ink); color: var(--on-accent); }
 .tk-btn.soft { background: color-mix(in srgb, var(--text) 3%, transparent); color: var(--muted); }
 .tk-btn.soft:hover { color: var(--text); }
+.tk-btn.tk-journey { align-self: flex-start; width: max-content; margin-top: var(--sp-3); text-decoration: none; }
 .tk-btn.sm { height: 30px; padding: 0 var(--sp-3); font-size: var(--fs-sm); }
 
 /* chips on a task */

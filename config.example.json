@@ -251,6 +251,10 @@
       "Reply with exactly"
     ]
   },
+  "journey": {
+    "_about": "The Journeys page (hub/journey.py, http://beacon/journey): the id of the finished agent task it opens on. That one shows its name and words; every other task's name stays hidden until the eye button is tapped, so the page can be shown to a visitor. null = the latest one, name hidden.",
+    "example_task": null
+  },
   "playtests": {
     "_about": "Playtest numbers for Labs (hub/playtests.py): the game server answers GET stats_url?days=N with counts only; the token is the PLAYTESTS_TOKEN env secret. Empty = no playtest cards.",
     "stats_url": "",
