@@ -466,7 +466,7 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
   const todo = q.steps?.length > 0;
   // No options (a "test this" card): one button, since a swipe never answers (2026-11-22). A session's own reply
   // with no buttons gets none made up: he answers it in words (2026-11-23).
-  const choices = q.options.length ? q.options : q.kind === 'ending' ? [] : [{ label: 'Done, it works' }];
+  const choices = q.options.length ? q.options : q.kind === 'ending' ? [] : [{ label: lastAnswer(q) }];
   // On a computer each answer shows its number key (questions.js: 1-9 answers the deck's card).
   const opts = choices.map((o, i) => h('button', {
     class: `opt${o.label === q.default_answer ? ' pick' : ''}`, onclick: () => answer(o.label),
@@ -528,6 +528,11 @@ const WHY_SHOWN = 180;  // past this the why line is cut on the card, so Details
 // "↩️ One revert takes it back out", "undo": the card says the answer can be taken back.
 const UNDOABLE = /↩️|\brevert(?:s|ed|ing)?\b|\bundo(?:able)?\b|\btakes? it (?:back )?out\b/i;
 /** @param {any} q */
+/** The one button of a card the agent gave no answers. @param {any} q */
+export const lastAnswer = (q) => (/\bpress merge\b/i.test(q.question) ? 'Merged' : 'Done, it works');
+/** A question starts with a capital, whoever wrote it; a name like iPhone keeps its own. @param {string} t */
+const capital = (t) => (/^\p{Ll}+\s/u.test(t) ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+
 export function cardShape(q) {
   const { title, details: all, task, long, sub } = splitQuestion(q);
   const cut = all.search(/\n-{3,}\n|\n\*\*How to remove\*\*/);
@@ -544,6 +549,6 @@ export function cardShape(q) {
     if (why.length > WHY_SHOWN) details = [`- ${why}`, details].filter(Boolean).join('\n');
   }
   const pick = (q.options || []).find((o) => o.label === q.default_answer);
-  return { title, sub, task, long, why, details, forAgent, pickWhy: pick?.detail || '',
+  return { title: capital(title), sub, task, long, why, details, forAgent, pickWhy: pick?.detail || '',
     undoable: UNDOABLE.test(String(q.context || '')) };
 }

@@ -5,7 +5,7 @@
 // agent wrote waits behind Details (cardShape in qcards.js), so an old card with a long body still shows all of it.
 import { ago, h, markdown, s } from './shared.js';
 import { initials, pname, projectColor } from './names.js';
-import { cardShape, dropEnd, dropShown, flagButton, moreButton, optionLabel, quoteCopy, seeBlock, shortLinks, slideshow, stepsBlock } from './qcards.js';
+import { cardShape, dropEnd, dropShown, flagButton, lastAnswer, moreButton, optionLabel, quoteCopy, seeBlock, shortLinks, slideshow, stepsBlock } from './qcards.js';
 
 // Line icons, 24 px grid, drawn in currentColor.
 const ICONS = {
@@ -43,7 +43,7 @@ function lightbox(src, label) {
 // card): one button, since a swipe never answers. A session's own reply with no buttons gets none made up: he
 // answers it in words (2026-11-23).
 function answers(q, todo, onAnswer) {
-  const choices = q.options.length ? q.options : q.kind === 'ending' ? [] : [{ label: 'Done, it works' }];
+  const choices = q.options.length ? q.options : q.kind === 'ending' ? [] : [{ label: lastAnswer(q) }];
   return choices.map((c, i) => {
     const mine = c.label === q.default_answer;
     return h('button', { class: `dopt${mine ? ' sug' : ''}`, style: `--i:${i}`, onclick: () => onAnswer(c.label) },

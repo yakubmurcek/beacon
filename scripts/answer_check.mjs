@@ -23,6 +23,7 @@ await page.locator('.deck-card .own input').fill(WORDS);
 await page.keyboard.press('Enter');
 await page.waitForFunction((id) => document.querySelector('#toast')?.textContent.startsWith('Not sent') && document.querySelector('.deck-card')?.id === id,
   card, { timeout: 15000 }).catch(() => {});
+await page.waitForTimeout(3000);  // the leaving animation and the page's own refresh are over: neither may put another card here
 check((await toast()).startsWith('Not sent'), `offline: the page says "${await toast()}"`);
 check(await top() === card, 'offline: the card he answered did not come back');
 check(await page.locator('.deck-card .own input').inputValue() === WORDS, 'offline: the words he typed are gone');

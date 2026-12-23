@@ -12,9 +12,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 plainwords = importlib.import_module('plainwords')
 
-JS = '''globalThis.localStorage = { getItem: () => null, setItem() {} };
-globalThis.document = { documentElement: {} };
-const { line, failedStep, stepResult } = await import(process.argv[1]);
+# what the page's shared modules touch while they load
+DOM = '''globalThis.localStorage = { getItem: () => null, setItem() {} };
+globalThis.document = { documentElement: {}, querySelector: () => null, getElementById: () => null };
+globalThis.addEventListener = globalThis.requestAnimationFrame = () => 0;
+'''
+JS = DOM + '''const { line, failedStep, stepResult } = await import(process.argv[1]);
 const jobs = JSON.parse((await import('node:fs')).readFileSync(0, 'utf8'));
 console.log(JSON.stringify(jobs.map((j) => { const seq = line(j), broke = failedStep(j, seq, j.fail);
   return { seq, broke, went: seq.map((x, i) => stepResult(j, seq, i, broke)) }; })));'''
@@ -77,9 +80,7 @@ class OnlyWhatBrokeIsRed(unittest.TestCase):
         self.assertEqual(self.broke('last exit code 1', ['tar over ssh', '⇄ notify: Telegram']), 'Copies files')
 
 
-RULES_JS = """globalThis.localStorage = { getItem: () => null, setItem() {} };
-globalThis.document = { documentElement: {} };
-const { rules } = await import(process.argv[1]);
+RULES_JS = DOM + """const { rules } = await import(process.argv[1]);
 const cases = JSON.parse((await import('node:fs')).readFileSync(0, 'utf8'));
 console.log(JSON.stringify(cases.map((r) => rules(r).map((x) => x[1]))));"""
 

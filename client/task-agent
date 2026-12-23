@@ -1195,6 +1195,7 @@ def start_run(task, sid, claimed, where, repo, conf):
         score(tid, title=task['title'])
     cli.call(f'/api/tasks/{tid}/sessions', {'session_id': f'Claude Code:{sid}'})
     context = origin(task, own={f'Claude Code:{sid}'})
+    write_ids(ON, {tid})
     note(tid, f'{PICKUP} on {MACHINE} (session {sid[:8]}, {WORKER})'
               + (', with what he said in the session it came from.' if context else '.'))
     proof = proof_dir(tid, claimed) if conf else None
@@ -1209,10 +1210,15 @@ def task_outcome(tid, claimed, sid, conf):
     after = cli.call(f'/api/tasks/{tid}', auth=False)
     said = [c for c in after['comments'] if c['at'] >= claimed and c['author'] != ME]
     mine = [c for c in said if c['author'] == f'Claude Code {sid[:8]}'] if conf else said
+    opened = after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)
+    if after['status'] == 'doing' and not opened and not (mine and mine[-1]['text'].startswith(('⏳', WAITING))):
+        # Asked with a card (`tasks ask`) instead of a ⏳ note: the same question, never "stopped short" beside it.
+        cards = [q for q in open_questions(tid) if q['created_at'] >= claimed]
+        mine = mine + [{'text': f"⏳ {q['question']}", 'at': q['created_at'], 'author': f'Claude Code {sid[:8]}'} for q in cards[:1]]
     return {'after': after, 'said': said, 'mine': mine,
             'asked': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith('⏳'),
             'waiting': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith(WAITING),
-            'opened': after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)}
+            'opened': opened}
 
 
 LABELLED = 'agent-labelled.json'  # in CONTROL: {pr url: {head: the head an unattended run left, task: its task}}
@@ -2537,19 +2543,41 @@ def sweep_orphans():
         sweep_dead_pickups(own=False)
 
 
+ON = 'on'  # the task this worker's run holds, written at the pickup and emptied when the run ends by itself
+
+
+def cut_off(full):
+    """The task a run left in ON stands where the run stopped: since the pickup nobody handed in a PR, asked him
+    something or wrote how the run ended. A run that had noted its progress counts too: the pickup is not the last
+    word then, so the task stayed "in progress" for good (2026-12-23)."""
+    pickups = [i for i, c in enumerate(full['comments']) if c['author'] == ME and c['text'].startswith(PICKUP)]
+    since = full['comments'][pickups[-1] + 1:] if pickups else []
+    return bool(pickups) and not any(c['author'] == ME or c['text'].startswith(('⏳', WAITING)) or PR_URL.search(c['text'])
+                                     for c in since)
+
+
+def pickup_is_last(t, own):
+    """The pickup (or a fix's check) is the task's last word, and it is this worker's to sweep."""
+    n = t.get('last_note') or {}
+    text = n.get('text', '')
+    mid_check = text.startswith(('🔎', '🔁'))  # it died while its fix was being checked
+    if n.get('author') != ME or not (text.startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
+        return False
+    named = OWN_PICKUP.search(text.split('\n', 1)[0]) if not mid_check else None
+    return bool(named and named.group(1) == WORKER) if own else not named
+
+
 def sweep_dead_pickups(own=False):
     """`own`: only pickups this worker named itself in (2026-11-28, parallel workers: waiting for every sibling to be
     idle starved the sweep); else the unnamed ones (older pickups, a check's notes), only while all siblings are idle."""
+    held = read_ids(ON) if own else set()
     for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
         n = t.get('last_note') or {}
-        text = n.get('text', '')
-        mid_check = text.startswith(('🔎', '🔁'))  # it died while its fix was being checked
-        if not allowed(t) or n.get('author') != ME or not (text.startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
-            continue
-        named = OWN_PICKUP.search(text.split('\n', 1)[0]) if not mid_check else None
-        if (not named or named.group(1) != WORKER) if own else bool(named):
+        if not allowed(t) or not (t['id'] in held or pickup_is_last(t, own)):
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
+        if t['id'] in held and not cut_off(full):
+            continue
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
         again = (died == 0 and time.time() - n['at'] < 86400 and TAG in full['tags']
                  and not any(w in full['tags'] for w in WAITS))
@@ -2559,6 +2587,8 @@ def sweep_dead_pickups(own=False):
              + ('It goes back in the queue for one more try.' if again
                 else 'Back with you: a reply with more detail hands it back to the agent.'))
         print(f"task-agent: #{t['id']} was left mid-run; {'queued again' if again else 'given back'}", file=sys.stderr)
+    if held:
+        write_ids(ON, set())
 
 
 # ------------------------------------------------------------------ merges below the autonomy line
@@ -3845,7 +3875,10 @@ def run(a):
         if a.dry_run:
             print('queue empty')
         return 0
-    return work(ready[0], dry=a.dry_run)
+    code = work(ready[0], dry=a.dry_run)
+    if not a.dry_run:
+        write_ids(ON, set())  # it ended by itself: nothing for sweep_orphans() to pick up
+    return code
 
 
 def preflight_waits(project):

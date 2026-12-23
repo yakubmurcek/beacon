@@ -41,6 +41,7 @@ from buildlog import BuildLog
 from cardrules import CardRules
 from desk import Desk
 from endings import Endings
+from eventscout import EventScout
 from featuremap import FeatureMap
 from feedback import Feedback
 from find import brain, find
@@ -109,6 +110,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/journey': 'journey.html',  # one agent task from his ask to live, and the guardrails (hub/journey.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
+              '/events': 'events.html',  # the networking scout's weekly runs, replayed (hub/eventscout.py)
               '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
 
 BRIEF_BODY, BRIEF_NOTE = 320, 240
@@ -214,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
     week: Week  # set in main(), like logins
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
+    eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
     loose: Loose  # set in main(), like logins
@@ -1067,6 +1070,24 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def get_eventscout(self, path, q):
+        """The networking scout's runs: they say where he plans to be, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.eventscout.view(q.get('run')))
+
+    def post_eventscout(self, path):
+        """One finished run from the scout's job: the token only, no page writes here."""
+        who, body = self.writer_body()
+        if not who:
+            return None
+        if who != 'agent':
+            return self.send_json(403, {'error': 'forbidden: only the scout job posts its runs'})
+        try:
+            return self.send_json(200, self.eventscout.save(body))
+        except (ValueError, TypeError) as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
     def post_xfeed(self, path):
         who, body = self.writer_body()
         if not who:
@@ -1402,6 +1423,7 @@ GET_ROUTES = {
     '/api/repairs': (None, lambda h, path, q: h.send_json(200, {'on': False, 'jobs': {}})),
     '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
+    '/api/eventscout': ('eventscout', Handler.get_eventscout),  # the networking scout's runs (hub/eventscout.py)
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
@@ -1509,6 +1531,7 @@ POST_ROUTES = {
     '/api/names': ('names', Handler.post_names),
     '/api/ux': ('ux', Handler.post_ux),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
+    '/api/eventscout': ('eventscout', Handler.post_eventscout),
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
@@ -1664,8 +1687,9 @@ def main():
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
     Handler.labs.ux = Handler.ux  # its beacon_use source
     Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
-    Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
-    Handler.storage = Handler.labs.storage
+    Handler.eventscout = Handler.labs.eventscout = EventScout(os.path.join(os.path.dirname(db), 'eventscout'), Handler.machines)
+    # one reader, one cache: Labs and the Machines tab show the same rows
+    Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
     Handler.week, Handler.meetings, Handler.journey = (
         Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines), Meetings(Handler.store, Handler.tasks),
         Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines))

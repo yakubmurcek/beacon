@@ -395,15 +395,16 @@ const refreshSoon = () => { clearTimeout(loadSoon); loadSoon = setTimeout(load, 
 function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) {
   sendWith(q, () => api(path, body).then(() => () => api(undoPath, undoBody)), label, back);
 }
-/** The hub's refusal in words he can read: it says which field was wrong first ("status: …"). @param {any} e */
-const refusal = (e) => { const m = String(e?.message || e).replace(/^\w+: /, ''); return m.charAt(0).toUpperCase() + m.slice(1); };
+/** The hub's refusal in words he can read: it says which field was wrong first ("bad request: status: …"). @param {any} e */
+const refusal = (e) => { const m = String(e?.message || e).replace(/^(bad request: )?\w+: /, ''); return m.charAt(0).toUpperCase() + m.slice(1); };
 /** The hub no longer takes an answer to this card: he answered it on another device, or the asker took it back. */
-const settledElsewhere = (e) => /^status: /.test(String(e?.message || ''));
+const settledElsewhere = (e) => /^(bad request: )?status: /.test(String(e?.message || ''));
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
   sent.set(q.id, s);
   const comeBack = () => {
+    settle();  // offline the send fails before the card has flown off: land it first, or the next card takes its place
     sent.delete(q.id);
     state.open = [{ ...q, later_until: null }, ...state.open.filter((x) => x.id !== q.id)];
     back();
