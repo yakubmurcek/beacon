@@ -55,6 +55,10 @@ POLICY: dict[str, J] = {
     # answer runs in his notes repos need; moving them to auto waits for a trial of one answer flow under it.
     'answer': {'mode': 'bypassPermissions', 'settings': 'user', 'budget': USD, 'turns': 80},
     'live': {'mode': 'bypassPermissions', 'settings': 'user'},
+    # job_repair: finds out why a background job failed. No shell, no web: it reads what the worker collected and edits a
+    # copy of the repo; the worker, not the model, decides what becomes of that (client/job_repair.py)
+    'repair': {'mode': 'default', 'settings': 'none', 'budget': 3.0, 'model': 'sonnet', 'tools': 'Read,Glob,Grep,Edit',
+               'chrome': False},
     'review': {'mode': 'default', 'settings': 'none', 'budget': 2.0, 'model': 'sonnet', 'tools': '', 'chrome': False},
 }
 
@@ -87,7 +91,8 @@ def model_for(wanted: str | None) -> str:
     return 'opus' if 'fable' in m.lower() else m
 
 
-def flags(trigger: str, printed: bool = True, effort: str | None = None, model: str | None = None) -> list[str]:
+def flags(trigger: str, printed: bool = True, effort: str | None = None, model: str | None = None,
+          budget: float | None = None) -> list[str]:
     """The `claude` flags the policy gives this trigger (permission mode, settings, model, effort, rules, caps).
     `printed`: the run is `claude -p` (a live chat is not, and takes no budget). `effort` / `model`: a repo conf's
     own pin, else the trigger's model, else EFFORT / MODEL."""
@@ -102,8 +107,8 @@ def flags(trigger: str, printed: bool = True, effort: str | None = None, model: 
         out += ['--tools', p['tools']]
     if p.get('rules') == 'core' and core_rules():
         out += ['--append-system-prompt', core_rules()]
-    if printed and p.get('budget'):
-        out += ['--max-budget-usd', f"{p['budget']:g}"]
+    if printed and (budget or p.get('budget')):  # a caller may only lower the policy's cap
+        out += ['--max-budget-usd', f"{min(budget or p['budget'], p['budget']):g}"]
     if printed and p.get('turns'):
         out += ['--max-turns', str(p['turns'])]
     return out

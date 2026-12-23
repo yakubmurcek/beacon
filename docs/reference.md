@@ -1388,6 +1388,52 @@ per job as files in its data folder (`job-runs/`), each with the last 12 KB of i
 - A machine silent for long (an always-on one: at once) has jobs `unknown`, never `ok`. A compose app whose container
   keeps restarting is `failed` though its unit is active. A timer systemd skipped by its own condition is `never`.
 
+## Self-repair: a failed job repairs itself, or hands him one step (`/api/repairs`)
+
+[hub/repair.py](../hub/repair.py) decides, [client/job_repair.py](../client/job_repair.py) acts (a timer on the agents'
+box, every minute). Which jobs and how far: the `repair` line of each workflow in the owner's registry; no line = only the
+alarm. The state is one file in the hub's data folder, `repairs.json`. Off until it is switched on.
+
+| Rule | How here | Why, from |
+|---|---|---|
+| A failure is saved first, then worked, once | one queue in the state file; one ID per failure (`<job>@<when it broke>`) and one per order, so an answer said twice or too late changes nothing | [AWS REL04-BP04](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_prevent_interaction_failure_idempotent.html) |
+| A plain retry only for an error that can pass (network, timeout, 429, 5xx), where repeating does no harm | `retry = true`: after 5 and 20 min, or its own pauses, `retry = [10, 60]`; never sooner than a Retry-After says; any other error, also an unknown one, goes straight to the agent (`hub/attempts.py`) | [Azure: Retry](https://learn.microsoft.com/en-us/azure/architecture/patterns/retry), [AWS REL05-BP03](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_mitigate_interaction_failure_limit_retries.html), [SRE book: retries](https://sre.google/sre-book/addressing-cascading-failures/) |
+| Then one agent per failure, never beside another | one at a time; it waits while a task or session names the job | [Google SRE: Automation](https://sre.google/sre-book/automation-at-google/) |
+| It looks first, and never holds the keys | jail, no shell, no web; it reads evidence and edits a copy of the repo; the line it gives as proof must really be in the files | [Anthropic: sandboxing](https://www.anthropic.com/engineering/claude-code-sandboxing), [Google: AI in operations](https://sre.google/resources/practices-and-processes/ai-engineering-reliable-operations/) |
+| Code, not the model, decides what goes out | a small edit of files the registry lists for the job (`paths`; none listed = it may only look) becomes a PR to the merge gate; the only live step is starting a job marked safe to repeat | [PagerDuty: autonomy levels](https://www.pagerduty.com/resources/ai/learn/sre-agent-autonomy-levels/) |
+| Fix the cause so it does not come back | a PR, not a hand edit on the machine | [SRE workbook: Eliminating toil](https://sre.google/workbook/eliminating-toil/) |
+| Never an agent's: logins, keys, money, disks, deleting, the gate and the checks, messages to people | known causes (`HANDS`) go to him at once; `allowed` lets an edit through only in a listed, already existing source file; `NEVER_PATHS` / `NEVER_WORDS` stand behind it | same two, and [Anthropic: auto mode](https://www.anthropic.com/engineering/claude-code-auto-mode) |
+| Jobs that reach people, cost money or delete start in shadow | it says what it would do; his Try again lets it act once | [Azure SRE Agent: run modes](https://learn.microsoft.com/en-us/azure/sre-agent/run-modes) |
+| Proof is the job's own next good run, not the agent's word | no good run in 26 h, or a red one 2 h after the merge: not repaired | PagerDuty, as above |
+| Hard limits, then stop and tell | 20 min and 3 USD (API prices) a run, 6 runs and 10 USD a day, 3 days a failure; 3 that do not hold in a row pause it 12 h; broken again within 7 days: to him, no loop | [Azure: Circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker), SRE book |
+| He hears only what needs him, once, with the step | one normal notice (quiet at night); one for a shared cause; none when it fixed itself | [PagerDuty: alerting](https://response.pagerduty.com/oncall/alerting_principles/), [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) |
+
+- Set aside = `needs_you` (a [dead-letter queue](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html)):
+  it stays with its reason and every attempt (`attempts`: when, how long, result, cost) until the job works or he taps
+  Try again. A missed run is caught up like a failed one; a silent worker gives the alarms back.
+- Where the sources differ from what is here: AWS and the SRE book want a random part in each pause, against many clients
+  coming back at once; here one worker does one thing at a time, so the pauses are fixed. AWS warns of timestamps in an ID;
+  here one hub, one clock writes them, with the job's name, and each order adds a counter. Both say to retry in one layer only:
+  a job that already retries inside itself should have no `retry` line.
+- Phases: `retrying` → `looking` → `proving` → `fixed`, or `needs_you` from any of them. `GET /api/repairs` (his login or
+  the token) has one line per job (`words`) and its `history`; `POST /api/repairs/again {"job"}` is his alone, since on a
+  shadow job it is his yes.
+- The switch is under its card on Machines, Jobs tab ([web/repair-switch.js](../web/repair-switch.js)). Only his login
+  turns it on; the token may turn it off: `POST /api/repairs/switch {"on": false}` stops a running agent within 15 s and forgets what was under way.
+  `task-agent pause` / `stop` holds its agents too.
+- While it has a job, that job's ordinary alarms and page moves stay quiet (`silences`). Switched off, its file unreadable
+  or the worker silent for 15 minutes: they speak again.
+- `live = true` says a merge reaches the machine by itself; without it, he is told that the merged repair still has to be
+  installed. A repo with no merge gate: he is told to merge it.
+- No edit runs on the agents' box. It is committed from git's index, so the files on disk stay main's: the repo's pre-commit
+  and pre-push hooks run as on every push, but main's code in them, never the agent's. They can't judge the edit for the same
+  reason; the same checks do, in the PR's CI on a throwaway machine, and then the gate's fresh reviewer.
+- One repair per workflow at a time. A second broken job of the same workflow keeps its ordinary alarm.
+- A step an agent wrote is shown as text, marked "not checked", with links and markdown taken out and no button to copy it.
+  An ask stays in the inbox until the job works, he taps Done, or self-repair lets the job go; each new ask is a new notice.
+- What a person must still judge: an edit can be wrong and pass. The gate's review, the size limit and the next run are
+  what stands between. It can't repair what lives only on a machine, or a macOS or Windows job beyond a PR.
+
 ## Tailnet names (/machines → Names)
 
 Every Tailscale Service name, what serves it, whether it opens, when it was last used. Collectors add a

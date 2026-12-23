@@ -29,6 +29,7 @@ import unicodedata
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 import apps
 import assets
@@ -62,6 +63,7 @@ from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
+from repair import Repairs, facts_from
 from routes import ROUTES
 from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, OWNER_NAME, TIMEZONE
@@ -221,6 +223,7 @@ class Handler(BaseHTTPRequestHandler):
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
+    repairs: Repairs  # set in start_repairs(): self-repair (hub/repair.py)
     loose: Loose  # set in main(), like logins
     knowledge: Knowledge | None = None
     shown: ShowNotes | None = None  # the notes a stranger may see (hub/shownotes.py)
@@ -873,6 +876,8 @@ class Handler(BaseHTTPRequestHandler):
                                                'This is what a notice looks like. Tap it to open the inbox.',
                                                self.notify.base + '/inbox')
                 return self.send_json(200 if ok else 502, {'ok': ok, 'error': err})
+            if self.under_repair(body):
+                return self.send_json(201, {'id': None, 'state': 'self-repair'})  # the sender counts it as told
             return self.send_json(201, self.notify.post(body))
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
@@ -1045,6 +1050,36 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None)
         return self.send_json(200 if got else 404, got or {'error': 'no such job or run'})
+
+    def under_repair(self, notice: Any) -> bool:
+        """Whether this failure alarm is about a job self-repair has: then he hears from that, once, or not at all."""
+        repairs: Repairs | None = getattr(self, 'repairs', None)
+        return repairs is not None and repairs.silences(str(notice.get('key') or ''), str(notice.get('source') or ''))
+
+    def get_repairs(self, path, q):
+        """What self-repair is doing about each broken job (hub/repair.py)."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.repairs.view())
+
+    def post_repairs(self, path):
+        """The worker's questions and answers (the token) and the switch. Anybody may switch it off; on, and Try again,
+        are his login only: on a job that reaches people or costs money that is his yes."""
+        who, body = self.writer_body(64 * 1024)
+        if not who or body is None:
+            return None
+        act = path.rsplit('/', 1)[1]
+        if who != 'owner' and (act == 'again' or (act == 'switch' and body.get('on') is True)):
+            return self.send_json(403, {'error': 'forbidden: only he switches it on or asks for another try'})
+        try:
+            if act == 'switch':
+                return self.send_json(200, self.repairs.switch(body.get('on') is True))
+            if act == 'again':
+                return self.send_json(200, {'job': self.repairs.again(str(body.get('job') or ''))})
+            out = self.repairs.next(str(body.get('held') or '')) if act == 'next' else self.repairs.done(body)
+            return self.send_json(200, out)
+        except ValueError as e:
+            return self.send_json(409, {'error': str(e)})
 
     def get_ux(self, path, q):
         """The Usage map page: his own use of Beacon, counted (his login or the agents' token)."""
@@ -1423,9 +1458,8 @@ GET_ROUTES = {
     '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
     '/api/automations': ('featuremap', _slow('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
     '/api/job-runs': ('featuremap', Handler.get_job_runs),
-    # no repair agent in this hub: the Workflows page asks all the same
-    '/api/repairs': (None, lambda h, path, q: h.send_json(200, {'on': False, 'jobs': {}})),
     '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
+    '/api/repairs': ('repairs', Handler.get_repairs),  # self-repair (hub/repair.py)
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/eventscout': ('eventscout', Handler.get_eventscout),  # the networking scout's runs (hub/eventscout.py)
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
@@ -1529,6 +1563,7 @@ POST_ROUTES = {
     '/api/meetings/mark': ('meetings', Handler.post_meetings),  # his Done / Skip on a recording
     '/api/meetings/task': ('meetings', Handler.post_meetings),  # one suggested task filed from a recording
     '/api/moves': ('moves', Handler.post_moves),
+    **{f'/api/repairs/{act}': ('repairs', Handler.post_repairs) for act in ('next', 'done', 'again', 'switch')},
     '/api/feedback': ('feedback', Handler.post_feedback),
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
@@ -1609,6 +1644,23 @@ def inbox_knows(store):
         return inbox.Known()
 
 
+def start_repairs(path):
+    """Self-repair (hub/repair.py) over what the registry allows and the machines report. Off until it is switched on."""
+    hub: Any = Handler  # its parts are set in main(), as the comments on the class say
+
+    def facts():
+        doc = hub.featuremap.registry.read()
+        return facts_from(doc, hub.machines.view()['machines'], featuremap.job_units)
+
+    def sessions():
+        rows = [x for m in hub.store.live_now()['machines'] for x in m['sessions'] if (x.get('idle_s') or 0) < 1800]
+        return [str(x.get('title') or x.get('prompt') or '') for x in rows]
+
+    def post(notice):
+        return hub.notify.post(notice)
+    hub.repairs = hub.machines.repairs = Repairs(path, facts, hub.tasks, post, hub.machines.runs, sessions)
+
+
 def outreach_done(tasks, notices, then=None):
     """A task a tapped Outreach move filed, closed: one normal notice that opens the lead's card (task 1967).
     Chained after the slot's earlier owner (questions withdraws a closed task's cards)."""
@@ -1644,6 +1696,7 @@ def outreach_link(body):
 def start_background():
     """The hub's own start-up jobs (HUB_LOOPS=0 skips them): the alarm watch, old cards' pictures, open PRs, mail stories,
     the warm-up."""
+    Handler.repairs.watch()  # does nothing until it is switched on (repairs.json)
     Handler.machines.watch()  # alarms only where HUB_ALARMS=1 (the live hub)
     Handler.logins.watch()  # the Claude sign-ins' end dates; the notice only where HUB_ALARMS=1
     threading.Thread(target=Handler.questions.harvest_open, daemon=True).start()
@@ -1663,11 +1716,17 @@ def start_background():
     threading.Thread(target=warm, daemon=True).start()
 
 
+def database():
+    """The hub's database file; its folder is the data folder everything else the hub keeps lives in."""
+    db = os.environ.get('USAGE_DB') or os.path.join(ROOT, 'data', 'usage.db')
+    os.makedirs(os.path.dirname(db), exist_ok=True)
+    return db
+
+
 def main():
     # One line per record on stdout: journald keeps the time, so the format doesn't.
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format='%(levelname)s %(name)s: %(message)s')
-    db = os.environ.get('USAGE_DB') or os.path.join(ROOT, 'data', 'usage.db')
-    os.makedirs(os.path.dirname(db), exist_ok=True)
+    db = database()
     loops = loops_on()
     if not loops:
         log.info('HUB_LOOPS=0: no background jobs, only HTTP requests write')
@@ -1721,6 +1780,7 @@ def main():
     Handler.talk = Talk(Handler.store, Handler.labs, Handler.questions, Handler.tasks, outreach=Handler.outreach)
     Handler.aijobs.extra.append(Handler.talk.aijob)  # the voice's own cost on /ai
     start_notify(os.environ.get('HUB_ALARMS') == '1', loops)
+    start_repairs(os.path.join(os.path.dirname(os.path.abspath(db)), 'repairs.json'))
     live = os.environ.get('HUB_ALARMS') == '1'
     Handler.logins = Logins(notify=None, base=HUB.get('https') or HUB.get('url') or '')
     if live:  # the notice that a sign-in ends soon goes where every alarm goes
