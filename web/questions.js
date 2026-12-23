@@ -3,7 +3,7 @@
 import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, loadProjectColors } from './names.js';
 import { cardShape, dropTaskOf, projectName } from './qcards.js';
-import { deckCard, ico } from './qdeck.js';
+import { deckCard, ico, typed } from './qdeck.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
 
@@ -71,8 +71,12 @@ function oneCard(q) {
   const act = async (path, body, label, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) => {
     try {
       await api(path, body);
-      toast(label, async () => { try { await api(undoPath, undoBody); } catch (e) { showError(e); } again(); });
-    } catch (e) { showError(e); }
+      typed.delete(q.id);
+      toast(label, async () => { try { await api(undoPath, undoBody); } catch (e) { toast(`Too late to undo. ${refusal(e)}.`); } again(); });
+    } catch (e) {
+      if (!settledElsewhere(e)) { showError(e); return void toast('Not sent. Try again.'); }  // the card stays, with his words
+      toast(`Nothing sent. ${refusal(e)}.`);  // the page then shows what was decided
+    }
     again();
   };
   const paint = () => {
@@ -391,6 +395,10 @@ const refreshSoon = () => { clearTimeout(loadSoon); loadSoon = setTimeout(load, 
 function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) {
   sendWith(q, () => api(path, body).then(() => () => api(undoPath, undoBody)), label, back);
 }
+/** The hub's refusal in words he can read: it says which field was wrong first ("status: …"). @param {any} e */
+const refusal = (e) => { const m = String(e?.message || e).replace(/^\w+: /, ''); return m.charAt(0).toUpperCase() + m.slice(1); };
+/** The hub no longer takes an answer to this card: he answered it on another device, or the asker took it back. */
+const settledElsewhere = (e) => /^status: /.test(String(e?.message || ''));
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
@@ -405,11 +413,21 @@ function sendWith(q, act, label, back) {
     refreshSoon();
   };
   const req = act().then((undo) => { s.done = Date.now(); return undo; },
-    (e) => { showError(e); comeBack(); return null; });  // not sent: the card comes back instead of vanishing
+    (e) => {
+      if (settledElsewhere(e)) {  // the card stays gone: the next load says where it stands
+        s.done = Date.now();
+        toast(`Nothing sent. ${refusal(e)}.`);
+        return null;
+      }
+      comeBack();  // not sent: the card comes back, with his words, instead of vanishing
+      showError(e);
+      toast('Not sent. The card is back, try again.');
+      return null;
+    });
   toast(label, async () => {
     const undo = await req;
     if (!undo) return;
-    try { await undo(); } catch (e) { return showError(e); }
+    try { await undo(); } catch (e) { return toast(`Too late to undo. ${refusal(e)}.`); }
     comeBack();
   });
   void req.then(refreshSoon);
@@ -422,8 +440,9 @@ function deckAnswer(q, text, el) {
   const note = own && own !== text ? own : null;
   const next = nextAfter(q);
   deck.done += 1;
+  typed.delete(q.id);
   send(q, `/api/questions/${q.id}/answer`, { answer: text, note }, `Sent: ${text}`,
-    () => { deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
+    () => { if (own) typed.set(q.id, own); deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
   dropOpen(q.id);
   fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
 }

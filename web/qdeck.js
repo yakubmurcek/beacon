@@ -54,11 +54,17 @@ function answers(q, todo, onAnswer) {
   });
 }
 
+/** What he typed on each card and the hub has not taken yet: a repaint, Details, the next card or a failed send keep it.
+ * @type {Map<number, string>} */
+export const typed = new Map();
+
 // His own words: typed with an option clicked they go along as a note; alone, Enter or the arrow sends them.
-function ownAnswer(any, onAnswer) {
+function ownAnswer(id, any, onAnswer) {
   const own = h('input', { placeholder: any ? 'Or write your own answer' : 'Write your answer', 'aria-label': 'Your own answer', enterkeyhint: 'send' });
   const send = h('button', { class: 'go', 'aria-label': 'Send', title: 'Send (Enter)', disabled: true, onclick: () => own.value.trim() && onAnswer(own.value.trim()) }, ico('send'));
-  own.addEventListener('input', () => { send.disabled = !own.value.trim(); });
+  own.value = typed.get(id) || '';
+  send.disabled = !own.value.trim();
+  own.addEventListener('input', () => { typed.set(id, own.value); send.disabled = !own.value.trim(); });
   own.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && own.value.trim()) { e.preventDefault(); onAnswer(own.value.trim()); } });
   return h('label', { class: 'own' }, own, send);
 }
@@ -120,7 +126,7 @@ export function deckCard(q, o) {
     shape.pickWhy && h('p', { class: 'bc' }, h('b', {}, 'Why: '), shape.pickWhy),
     q.gate_blocking && !q.blocking && h('p', { class: 'gate-note', title: `Approval gate, not on yet: ${q.blocking_reason}` }, '🛡️ Once the approval gate is on, the agent waits for this one'),
     h('div', { class: 'dfoot' },
-      ownAnswer(opts.length > 0, o.onAnswer),
+      ownAnswer(q.id, opts.length > 0, o.onAnswer),
       h('div', { class: 'dbtns' },
         hasMore && h('button', { class: 'hb', 'aria-expanded': String(!!o.open), onclick: () => o.onDetails(!o.open) }, o.open ? 'Hide details' : 'Details'),
         h('button', { class: 'hb', title: 'Later: back in 5 hours (↓)', onclick: o.onLater }, 'Later'),
