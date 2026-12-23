@@ -54,8 +54,8 @@ function back() {
 // ------------------------------------------------------------ the page's frame
 
 function draw() {
-  const held = document.activeElement?.getAttribute('data-k');
-  const crumb = (label, on, to) => h('button', { type: 'button', class: `au-crumb${on ? ' cur' : ''}`, onclick: hand(to) }, on ? h('h2', {}, label) : label);
+  const held = document.activeElement?.getAttribute('data-k'), was = el.side?.dataset.of, top = el.side?.scrollTop || 0;
+  const crumb = (label, on, to) => h('button', { type: 'button', class: `au-crumb${on ? ' cur' : ''}`, 'data-k': `crumb-${label}`, onclick: hand(to) }, on ? h('h2', {}, label) : label);
   const st = at.stage ? stageOf(at.stage) : null;
   const seg = (v, d, label) => h('button', { type: 'button', 'data-k': `view-${v}`, 'aria-pressed': String(at.view === v), onclick: hand(() => go(v)) }, icon(d, 14), label);
   const head = h('div', { class: 'au-head' },
@@ -67,8 +67,10 @@ function draw() {
   $('view').replaceChildren(h('section', { class: 'fa' }, head, h('div', { class: 'fa-body' }, el.map, el.side)));
   if (at.view === 'pages') drawPages(); else if (phone()) drawList(); else if (st) drawFlow(st); else drawRing();
   el.side.classList.toggle('sheet', phone() && !!at.pick);
-  el.side.replaceChildren(...[phone() && at.pick ? h('button', { type: 'button', class: 'au-x', 'aria-label': 'Close', onclick: hand(back) }, icon(UI.close, 16)) : null,
+  el.side.replaceChildren(...[phone() && at.pick ? h('button', { type: 'button', class: 'au-x', 'data-k': 'close', 'aria-label': 'Close', onclick: hand(back) }, icon(UI.close, 16)) : null,
     ...(at.view === 'pages' ? pagesSide() : at.pick ? partSide(at.pick) : st ? stageSide(st) : loopSide())].filter(Boolean));
+  el.side.dataset.of = location.hash;
+  if (was === location.hash) el.side.scrollTop = top;
   if (held) /** @type {HTMLElement|null} */ (document.querySelector(`[data-k="${CSS.escape(held)}"]`))?.focus({ preventScroll: true });
 }
 
@@ -242,8 +244,8 @@ function broken(stages) {
   const seen = new Set();
   return stages.flatMap((st) => st.cols.flat().map((id) => [st.id, id])).filter(([, id]) => {
     const p = data.parts[id];
-    if (p.lamp !== 'bad' || seen.has(p.now)) return false;
-    seen.add(p.now);
+    if (p.lamp !== 'bad' || seen.has(p.reads)) return false;
+    seen.add(p.reads);
     return true;
   });
 }
@@ -272,7 +274,7 @@ function partSide(id) {
   const p = data.parts[id], [cls, word] = STATE[p.lamp], where = p.place;
   const at2 = where.kind === 'machine' ? PART.server : where.kind === 'github' ? PART.merge : where.kind === 'you' ? PART.you : PART.server;
   return [
-    h('button', { type: 'button', class: 'au-back', onclick: hand(back) }, icon(UI.back, 14), stageOf(at.stage).title),
+    h('button', { type: 'button', class: 'au-back', 'data-k': 'back', onclick: hand(back) }, icon(UI.back, 14), stageOf(at.stage).title),
     h('div', { class: 'au-sh' }, h('div', {}, h('h3', {}, p.title))),
     h('div', { class: `au-hero s-${cls}` }, h('div', { class: 'au-ht' }, p.lamp === 'you' ? icon(PART.you, 16) : dot(p.lamp), h('b', {}, word)), h('p', {}, p.now)),
     h('div', { class: 'fa-facts' },
@@ -352,11 +354,11 @@ function pagesSide() {
 }
 
 function pageSide(all, p) {
-  const chip = (path) => { const x = all.find((y) => y.path === path); return x && h('button', { type: 'button', class: 'au-chip', onclick: hand(() => go('pages', null, x.id)) }, dot(x.lamp), x.label); };
+  const chip = (path) => { const x = all.find((y) => y.path === path); return x && h('button', { type: 'button', class: 'au-chip', 'data-k': `chip-${x.id}`, onclick: hand(() => go('pages', null, x.id)) }, dot(x.lamp), x.label); };
   const list = (label, paths) => (paths.length ? h('div', { class: 'au-sec' }, cap(label), h('div', { class: 'au-chips' }, paths.map(chip))) : null);
   const from = all.filter((x) => x.code?.to.includes(p.path)).map((x) => x.path);
   return [
-    h('button', { type: 'button', class: 'au-back', onclick: hand(back) }, icon(UI.back, 14), 'All pages'),
+    h('button', { type: 'button', class: 'au-back', 'data-k': 'back', onclick: hand(back) }, icon(UI.back, 14), 'All pages'),
     h('div', { class: 'au-sh' }, h('div', {}, h('h3', {}, p.label))),
     p.dead.length ? h('div', { class: 'au-sec' }, cap('Did nothing when tapped'), p.dead.slice(0, 8).map((x) => h('p', { class: 'fa-say brk' }, icon(PART.stop, 16), h('span', {}, x.label || x.what || 'Somewhere on the page', h('b', {}, ` ${x.n}×`))))) : null,
     p.code ? list('Its taps lead to', p.code.to) : h('p', { class: 'fa-calm' }, dot('unknown'), 'Another app, so its links are not known here'),
@@ -377,12 +379,15 @@ function take(d) {
   draw();
 }
 
+/** The same answer again: nothing to draw, so what he reads stays where it is. */
+const same = (d) => !!data && JSON.stringify({ ...d, read_at: 0 }) === JSON.stringify({ ...data, read_at: 0 });
+
 async function load() {
   try {
     const d = await api('/api/factory');
     snap.set('factory', { ...d, taps: null });  // his own taps stay out of the browser's copy
     document.body.classList.toggle('au-still', !!data);
-    take(d);
+    if (!same(d)) take(d);
     showError(null);
   } catch (e) {
     if (data) showError(e);
@@ -393,7 +398,7 @@ async function load() {
 let width = innerWidth;
 addEventListener('resize', () => { if (data && innerWidth !== width) { width = innerWidth; document.body.classList.add('au-still'); draw(); } });
 addEventListener('hashchange', () => { if (data) { readHash(); draw(); } });
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && data) back(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && data) back(); });
 const kept = snap.get('factory');
 try { if (kept) take(kept); } catch { data = null; }  // an old shape: wait for the hub
 keepFresh(load, 60000);

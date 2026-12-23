@@ -900,7 +900,8 @@ def scan_jobs(cache=None):
 
 def gate(now):
     """The merge gate's switches, for Beacon's Jobs tab (hub/limits.py): None on a box where it never merged.
-    {'stopped': the kill switch's words or '', 'repos': {repo: {'merged_24h': n, 'breaker': why a revert stopped it}}}"""
+    {'stopped': the kill switch's words or '', 'paused': he paused the agents,
+    'repos': {repo: {'merged_24h': n, 'breaker': why a revert stopped it}}}"""
     path = os.path.join(GATE_STATE, 'automerged.json')
     try:
         # NOSONAR(S8707) on the next line: the gate's own state file on this box
@@ -921,7 +922,8 @@ def gate(now):
         runs = merged.get(repo) if isinstance(merged.get(repo), list) else []
         repos[repo] = {'merged_24h': sum(1 for x in runs if isinstance(x, dict) and x.get('at', 0) > now - 86400),
                        'breaker': str(per_repo.get(repo) or every)[:200]}
-    return {'stopped': stopped, 'repos': repos, 'every': every[:200], 'at': round(now)}
+    paused = os.path.exists(os.path.join(GATE_CONTROL, 'paused'))
+    return {'stopped': stopped, 'paused': paused, 'repos': repos, 'every': every[:200], 'at': round(now)}
 
 
 def report(cache_path, now=None, hub=None, machine=None):

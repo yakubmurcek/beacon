@@ -548,8 +548,9 @@ written on its line. **Pages**, the second view, shows which page leads to which
 - **Lamps** (`hub/factory.py`, `GET /api/factory`): read when asked, from the readers the other pages use. Green needs a fresh
   sign, red says what is wrong, hollow means nothing says either way (also when a source is down); a step he does has none. A
   stage is red when any part is, else it follows the part it lives on (`HEART`). A new part needs its `p_<part>` method.
-- **Not known, and shown so**: whether an answer woke the chat or its copy, and how many went to a worker's own task.
-- **Page links** are read from each page's own scripts; `every` lists all pages, `data` has links only its data knows. His dead
+- **Who asked**: a worker signs its notes and questions as its chat (`Claude Code <id>`), so they are told apart by the run ids in
+  the pickup notes. **Not known, and shown so**: whether an answer woke the chat or its copy.
+- **Page links** are read from each page's own HTML and scripts; `every` lists all pages, `data` has links only its data knows. His dead
   taps (14 days, from the usage events) are in the answer only for his login or the agents' token.
 - **Labs**: source `factory`, broken parts first.
 

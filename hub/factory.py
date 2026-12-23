@@ -15,6 +15,7 @@ The second view, how the pages connect, is read from the pages' own code (`page_
 link to which page. What he tapped that did nothing (`dead_taps`, from hub/ux.py's events) is his use of Beacon, so
 the server adds it only for his login or the agents' token.
 """
+import datetime
 import json
 import logging
 import os
@@ -23,13 +24,14 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import guards
 import limits
 from featuremap import REPORTED, unit_env
-from journey import AGENT, ROUTER
+from journey import AGENT, ROUTER, RUN_NOTE, short_id
 from loose import STALL_HOURS
-from settings import CONFIG
+from settings import CONFIG, TIMEZONE
 from tasks import PICKUP
 
 log = logging.getLogger('beacon.factory')
@@ -40,17 +42,20 @@ WEB = os.path.join(limits.ROOT, 'web')
 WORDS = os.path.join(WEB, 'factory.json')
 CLIENT = os.path.join(limits.ROOT, 'client')
 DISPATCHER, CARDS_CHECK = 'answer-dispatcher', 'cards-check'
+RELAY = 'decisions-reply'  # client/task-agent `reply` signs his answer to a worker so
 WORKER = re.compile(rf'{AGENT}(-\d+)?')
 DAY, WEEK = 86400, 7 * 86400
 NOT_PICKED = 15 * 60  # web/tasks.js QUEUE_GRACE: queued this long with nothing started since is "not picked up"
-UNTAKEN = 15 * 60  # client/answer-dispatcher WATCHDOG: an answer nobody took for this long is an alarm
+UNTAKEN = 2 * 3600  # client/answer-dispatcher QUEUED_ALARM: longer than any hold it makes on purpose
+NOT_BEFORE = re.compile(r'not before:?\**\s*(\d{4}-\d{2}-\d{2})(?:[T ](\d{1,2}:\d{2}))?', re.I)  # as in client/tasks
+DID_NOT_RUN = {'overdue': 'It did not run when it should', 'gone': 'It is gone from its machine'}
 MISSED_MAX = 1000
 # the part a stage can't work without: a stage is green only when this one is
 HEART = {'chats': 'your-chats', 'tasks': 'for-agent', 'agents': 'workers', 'merging': 'gate',
          'decisions': 'deck', 'answers': 'dispatcher'}
 DEAD_DAYS = 14
 RUN_MODEL = r"^MODEL = .*'([\w-]+)'\)"  # client/agentrun.py: what every run starts with unless its unit says otherwise
-QUEUED = """SELECT updated_at FROM tasks WHERE status = 'todo' AND tags LIKE '%"claude"%'
+QUEUED = """SELECT body, updated_at FROM tasks WHERE status = 'todo' AND tags LIKE '%"claude"%'
              AND tags NOT LIKE '%"parked"%' AND tags NOT LIKE '%"needs-spec"%'"""
 
 
@@ -65,6 +70,12 @@ def count(n: int, one: str, many: str | None = None) -> str:
 def used(n: int, words: str, none: str) -> Obj:
     """A way or an outcome: green when it happened lately, grey when nothing says whether it works."""
     return lamp('ok', words, n) if n else lamp('unknown', none, 0)
+
+
+def not_yet(body: str, now: float) -> bool:
+    """The task names a day or minute still ahead (hub time): the agents skip it until then."""
+    at = datetime.datetime.fromtimestamp(now, ZoneInfo(TIMEZONE)).strftime('%Y-%m-%dT%H:%M')
+    return any((f'{d}T{t.zfill(5)}' > at) if t else d > at[:10] for d, t in NOT_BEFORE.findall(body))
 
 
 def model_name(raw: str) -> str:
@@ -124,9 +135,13 @@ class Factory:
     def labs(self) -> Obj:
         """Labs source `factory`: every part that is broken now, then the stages with how they do."""
         v = self.view()
-        items: list[Obj] = [{'icon': '🔴', 'title': f"{st['title']}: {p['title']}", 'sub': p['now'], 'tone': 'bad'}
-                            for st in v['stages'] for col in st['cols'] for p in (v['parts'][i] for i in col)
-                            if p['lamp'] == 'bad']
+        bad: dict[str, Obj] = {}  # one row per problem: a part drawn in two flows is one
+        for st in v['stages']:
+            for p in (v['parts'][i] for col in st['cols'] for i in col):
+                if p['lamp'] == 'bad':
+                    row: Obj = {'icon': '🔴', 'title': f"{st['title']}: {p['title']}", 'sub': p['now'], 'tone': 'bad'}
+                    bad.setdefault(str(p['reads']), row)
+        items = list(bad.values())
         look = {'ok': ('🟢', 'good'), 'bad': ('🔴', 'bad'), 'unknown': ('⚪', 'warn')}
         items += [{'icon': look[st['lamp']][0], 'title': st['title'], 'sub': st['head'], 'tone': look[st['lamp']][1]}
                   for st in v['stages']]
@@ -142,13 +157,14 @@ class Reads:
         self.jobs: dict[str, list[Obj]] = self.safe('jobs', lambda: fm.jobs(fm.machine_list())) or {}
         self.agent: Obj | None = self.safe('agent', lambda: fm.task_agent(self.jobs, now))
         self.units: dict[str, dict[str, str]] = self.safe('units', lambda: unit_env(fm.units())) or {}
-        self.loose: Obj | None = self.safe('loose', lambda: on.loose.view()['counts'])
+        self.loose: Obj | None = self.safe('loose', lambda: dict(on.loose.view()))
         self.gate: Obj | None = self.safe('gate', lambda: dict(on.journey.gate_state()))
         self.running: list[Obj] | None = self.safe('running', lambda: list(on.journey.running()))
         self.missed: int | None = self.safe('missed', lambda: len(on.endings.missed(24, MISSED_MAX)))
-        self.switches: Obj = self.safe('switches', lambda: on.machines.gate()[0]) or {}
+        self.switches: Obj = self.safe('switches', self.fresh_switches) or {}
         self.awake: list[Obj] | None = self.safe('awake', lambda: list(f.questions.awake()))
-        self.cards: list[Obj] = self.safe('cards', self.week_cards) or []
+        self.cards: list[Obj] | None = self.safe('cards', self.week_cards)
+        self.runs: set[str] | None = self.safe('runs', self.run_ids)
         self.live: list[Obj] | None = self.safe('live', lambda: f.store.live_now()['machines'])
 
     @staticmethod
@@ -164,10 +180,26 @@ class Reads:
             return int(con.execute(sql, args).fetchone()[0] or 0)
 
     def part(self, pid: str) -> Obj:
-        got = self.safe(pid, getattr(self, 'p_' + pid.replace('-', '_')))
-        return got or lamp('unknown', 'Beacon could not read this now')
+        """A part's lamp. `reads`: the reading behind it, the same for a part that is drawn in two flows."""
+        read = getattr(self, 'p_' + pid.replace('-', '_'))
+        return {**(self.safe(pid, read) or lamp('unknown', 'Beacon could not read this now')), 'reads': read.__name__}
 
     # ------------------------------------------------------------ shared readings
+
+    def fresh_switches(self) -> Obj:
+        """What the agents' box says of its switches; nothing once that report is old."""
+        gate, seen = self.f.on.machines.gate()
+        return dict(gate) if gate and seen and self.now - seen < limits.GATE_FRESH else {}
+
+    def run_ids(self) -> set[str]:
+        """The short ids of the workers' own chats: they sign notes and questions as a chat, not as the agent."""
+        with self.f.store.connect() as con:
+            rows = con.execute('SELECT text FROM task_comments WHERE author = ? AND text LIKE ?',
+                               (AGENT, PICKUP + '%')).fetchall()
+        return {m.group(1) for r in rows if (m := RUN_NOTE.search(r['text']))}
+
+    def by_worker(self, author: object) -> bool:
+        return short_id(author) in (self.runs or ())
 
     def rows(self, job: str) -> list[Obj]:
         """A job's rows as its machines report it; `task-agent` stands for all the workers."""
@@ -178,34 +210,52 @@ class Reads:
     def job(self, name: str, ok: str, n: int | None = None) -> Obj:
         """A background job's lamp: `ok` are the words when it runs."""
         rows = self.rows(name)
-        fresh = [REPORTED.get(str(r.get('status')), 'bad') for r in rows if r.get('online')]
+        said = [str(r.get('status')) for r in rows if r.get('online')]
+        fresh = [REPORTED.get(s, 'bad') for s in said]
         if not fresh:
             return lamp('unknown', 'Its machine has not reported lately' if rows else 'No machine reports it', n)
         bad = fresh.count('bad')
         if bad:
-            return lamp('bad', 'Its last run failed' if len(fresh) == 1 else f'{bad} of {len(fresh)} failed their last run', n)
+            why = next((DID_NOT_RUN[s] for s in said if s in DID_NOT_RUN), 'Its last run failed')
+            return lamp('bad', why if len(fresh) == 1 else f'{bad} of {len(fresh)} did not run well', n)
+        if set(said) == {'never'}:
+            return lamp('unknown', 'Has not run yet', n)
         return lamp('ok', ok, n) if 'ok' in fresh else lamp('unknown', "Its machine can't tell if it runs", n)
 
     def agents(self, ok: str, n: int | None = None) -> Obj:
-        """The workers' lamp: their jobs, unless the box that runs them says they are switched off (by hand, or by the
-        circuit breaker after a few failed runs)."""
-        return lamp('bad', 'All agents are stopped', n) if self.switches.get('stopped') else self.job(AGENT, ok, n)
+        """A part the workers' jobs carry out."""
+        return self.job(AGENT, ok, n)
+
+    def off(self) -> Obj | None:
+        """The switches that keep a worker from starting anything, as their box reports them."""
+        return (lamp('bad', 'All agents are stopped') if self.switches.get('stopped')
+                else lamp('bad', 'Paused: nothing starts by itself') if self.switches.get('paused') else None)
 
     def loose_count(self, key: str) -> int | None:
-        return None if self.loose is None or self.loose.get(key) is None else int(self.loose[key])
+        n = None if self.loose is None else self.loose['counts'].get(key)
+        return None if n is None else int(n)
 
     def prs(self, key: str) -> int | None:
-        """A count of open PRs; None until GitHub answered (hub/loose.py says None only on `unmerged`)."""
-        return None if self.loose_count('unmerged') is None else self.loose_count(key)
+        """A count of open PRs; None until GitHub answered, and when its last read failed (hub/loose.py keeps the old one)."""
+        if self.loose is None or self.loose.get('error') or self.loose_count('unmerged') is None:
+            return None
+        return self.loose_count(key)
 
     def week_cards(self) -> list[Obj]:
         with self.f.store.connect() as con:
             rows = con.execute('SELECT kind, asked_by, lint FROM questions WHERE created_at > ?', (self.now - WEEK,)).fetchall()
         return [dict(r) for r in rows]
 
-    def asked(self, by_agent: bool) -> int:
-        """Questions of this week, from Beacon's own agents or from the chats."""
-        return sum(c['kind'] != 'ending' and (c['asked_by'] in (AGENT, ROUTER)) == by_agent for c in self.cards)
+    def came_from(self, card: Obj) -> str:
+        by = card['asked_by']
+        return 'replies' if card['kind'] == 'ending' else 'agents' if by in (AGENT, ROUTER) or self.by_worker(by) else 'chats'
+
+    def asked(self, *by: str, words: str = '{} this week') -> Obj | None:
+        """This week's cards that came from `by`: agents (router, workers, gate), chats, replies."""
+        if self.cards is None or self.runs is None:
+            return None
+        n = sum(self.came_from(c) in by for c in self.cards)
+        return used(n, words.format(n), 'None this week')
 
     def noted(self, text: str) -> int:
         """Answers the dispatcher carried this way in a week, by the note it leaves on the task."""
@@ -229,8 +279,10 @@ class Reads:
         n = max(0, sum(len(m['sessions']) for m in self.live) - len(self.running or []))
         return lamp('ok', f'{count(n, "chat")} open now', n)
 
-    def p_agent_chats(self) -> Obj:
-        n = len(self.running or [])
+    def p_agent_chats(self) -> Obj | None:
+        if self.running is None:
+            return None
+        n = len(self.running)
         return self.agents(f'{n} working now' if n else 'None working now', n)
 
     def p_hooks(self) -> Obj:
@@ -241,9 +293,8 @@ class Reads:
         n = self.one('SELECT count(*) FROM tasks WHERE created_at > ?', self.now - DAY)
         return used(n, f'{n} new in the last day', 'None in the last day')
 
-    def p_question(self) -> Obj:
-        n = self.asked(by_agent=True) + self.asked(by_agent=False)
-        return used(n, f'{n} this week', 'None this week')
+    def p_question(self) -> Obj | None:
+        return self.asked('agents', 'chats')
 
     def p_ending(self) -> Obj | None:
         if self.missed is None:
@@ -254,11 +305,12 @@ class Reads:
 
     def p_risky(self) -> Obj:
         with self.f.store.connect() as con:
-            rows = con.execute('SELECT mode, count(*) AS n FROM gate_log WHERE ts > ? GROUP BY mode',
-                               (self.now - WEEK,)).fetchall()
-        n = sum(int(r['n']) for r in rows)
-        if n and not any(r['mode'] == 'enforce' for r in rows):
-            return lamp('bad', f'Only watches: {count(n, "risky step")} this week, none stopped', n)
+            rows = con.execute('SELECT machine, mode FROM gate_log WHERE ts > ? ORDER BY ts', (self.now - WEEK,)).fetchall()
+        n, mode = len(rows), {str(r['machine']): str(r['mode']) for r in rows}  # each machine's newest word
+        only = sum(m != 'enforce' for m in mode.values())
+        if only:
+            where = '' if only == len(mode) else f' on {only} of {len(mode)} machines'
+            return lamp('bad', f'Only watches{where}, stops nothing: {count(n, "risky step")} this week', n)
         return used(n, f'{count(n, "risky step")} this week', 'No risky step seen this week')
 
     # ------------------------------------------------------------ tasks
@@ -284,9 +336,12 @@ class Reads:
         if self.agent is None:
             return None
         with self.f.store.connect() as con:
-            since = [float(r['updated_at']) for r in con.execute(QUEUED)]
+            rows = con.execute(QUEUED).fetchall()
+        since = [float(r['updated_at']) for r in rows if not not_yet(str(r['body'] or ''), self.now)]
         n, old = len(since), sum(at < self.now - NOT_PICKED for at in since)
-        if old and self.now - (self.f.tasks.last_pickup() or 0) > NOT_PICKED:
+        if old and self.running is None:
+            return None
+        if old and not self.running and self.now - (self.f.tasks.last_pickup() or 0) > NOT_PICKED:
             return lamp('bad', f'{count(old, "task")} waiting, and no agent picks them up', old)
         return lamp('ok', f'{n} waiting for a free worker' if n else 'Nothing waits', n)
 
@@ -303,16 +358,22 @@ class Reads:
 
     # ------------------------------------------------------------ agents
 
-    def p_workers(self) -> Obj:
+    def p_workers(self) -> Obj | None:
+        if self.running is None:
+            return None
         n = len(self.rows(AGENT))
-        return self.agents(f'{len(self.running or [])} of {n} working now', n)
+        return self.off() or self.agents(f'{len(self.running)} of {n} working now', n)
 
     def p_sweeper(self) -> Obj:
         return self.agents('Looks every minute')
 
-    def p_made_pr(self) -> Obj:
-        n = self.one("SELECT count(DISTINCT task_id) FROM task_comments WHERE author = ? AND at > ? AND text LIKE '%/pull/%'",
-                     AGENT, self.now - WEEK)
+    def p_made_pr(self) -> Obj | None:
+        if self.runs is None:
+            return None
+        with self.f.store.connect() as con:
+            rows = con.execute("SELECT task_id, author FROM task_comments WHERE at > ? AND text LIKE '%/pull/%'",
+                               (self.now - WEEK,)).fetchall()
+        n = len({r['task_id'] for r in rows if self.by_worker(r['author'])})
         return used(n, f'{count(n, "task")} with a PR this week', 'None this week')
 
     def p_finished(self) -> Obj:
@@ -321,8 +382,10 @@ class Reads:
         return used(n, f'{n} finished this week', 'None finished this week')
 
     def p_asks_you(self) -> Obj | None:
-        n = self.open_by(AGENT)
-        return None if n is None else self.agents(f'{n or "None"} waiting for you', n)
+        if self.awake is None or self.runs is None:
+            return None
+        n = sum(self.by_worker(q.get('asked_by')) for q in self.awake)
+        return self.agents(f'{n or "None"} waiting for you', n)
 
     def p_stuck(self) -> Obj | None:
         if self.agent is None:
@@ -353,7 +416,7 @@ class Reads:
 
     def p_merged(self) -> Obj:
         if not self.switches:
-            return lamp('unknown', 'The gate has not reported')
+            return lamp('unknown', 'The gate has not reported lately')
         n = sum(int(r.get('merged_24h') or 0) for r in cast(dict[str, Obj], self.switches.get('repos') or {}).values())
         return used(n, f'{n} merged in the last day', 'None in the last day')
 
@@ -371,21 +434,18 @@ class Reads:
 
     # ------------------------------------------------------------ decisions
 
-    def p_from_chats(self) -> Obj:
-        n = self.asked(by_agent=False)
-        return used(n, f'{n} this week', 'None this week')
+    def p_from_chats(self) -> Obj | None:
+        return self.asked('chats')
 
-    def p_from_agents(self) -> Obj:
-        n = self.asked(by_agent=True)
-        return used(n, f'{n} this week', 'None this week')
+    def p_from_agents(self) -> Obj | None:
+        return self.asked('agents')
 
-    def p_from_replies(self) -> Obj:
-        n = sum(c['kind'] == 'ending' for c in self.cards)
-        return used(n, f'{n} this week', 'None this week')
+    def p_from_replies(self) -> Obj | None:
+        return self.asked('replies')
 
-    def p_card_check(self) -> Obj:
-        n, bad = len(self.cards), sum((c['lint'] or '[]') != '[]' for c in self.cards)
-        return used(n, f'{n} checked this week, {bad} with something missing', 'No card this week')
+    def p_card_check(self) -> Obj | None:
+        bad = sum((c['lint'] or '[]') != '[]' for c in self.cards or [])
+        return self.asked('agents', 'chats', 'replies', words=f'{{}} checked this week, {bad} with something missing')
 
     def p_deck(self) -> Obj | None:
         if self.awake is None:
@@ -409,10 +469,18 @@ class Reads:
 
     # ------------------------------------------------------------ answers
 
-    def p_dispatcher(self) -> Obj:
-        late = self.one("SELECT count(*) FROM questions WHERE status = 'answered' AND applied_at IS NULL AND answered_at < ?",
-                        self.now - UNTAKEN)
-        return lamp('bad', f'{count(late, "answer")} nobody has taken', late) if late else self.job(DISPATCHER, 'No answer waits')
+    def p_dispatcher(self) -> Obj | None:
+        """An answer waits on purpose while the chat that asked is open or every run is busy: late only after both."""
+        if self.live is None:
+            return None
+        with self.f.store.connect() as con:
+            rows = con.execute('SELECT session_id, answered_at FROM questions '
+                               "WHERE status = 'answered' AND applied_at IS NULL").fetchall()
+        is_open = {str(x['id']).split(':')[-1] for m in self.live for x in m['sessions']}
+        late = sum(r['answered_at'] < self.now - UNTAKEN and r['session_id'] not in is_open for r in rows)
+        if late:
+            return lamp('bad', f'{count(late, "answer")} waiting over {UNTAKEN // 3600} hours', late)
+        return self.job(DISPATCHER, f'{count(len(rows), "answer")} on the way' if rows else 'No answer waits')
 
     def p_live_chat(self) -> Obj:
         return self.taken('Beacon agent:%')
@@ -432,14 +500,17 @@ class Reads:
 
     def p_fresh(self) -> Obj:
         n = self.noted('🤖 Resumed after his answer%') + self.noted('🤖 His answer%went to a live agent%')
-        failed = self.noted('🤖 Resumed after his answer%\n⚠️%')
-        if failed:
-            return lamp('bad', f'{failed} of {n} this week ended with a problem', failed)
+        with self.f.store.connect() as con:
+            last = con.execute('SELECT text FROM task_comments WHERE author = ? AND at > ? AND text LIKE ? '
+                               'ORDER BY at DESC LIMIT 1',
+                               (DISPATCHER, self.now - WEEK, '🤖 Resumed after his answer%')).fetchone()
+        if last and '):\n⚠️' in last['text']:
+            return lamp('bad', 'The last one ended with a problem', n)
         return used(n, f'{count(n, "answer")} this week', 'Not used this week')
 
-    @staticmethod
-    def p_own_task() -> Obj:
-        return lamp('unknown', 'Beacon keeps no count of these')
+    def p_own_task(self) -> Obj:
+        n = self.one('SELECT count(*) FROM task_comments WHERE author = ? AND at > ?', RELAY, self.now - WEEK)
+        return used(n, f'{count(n, "answer")} this week', 'Not used this week')
 
     p_goes_on = p_hooks
 
@@ -450,7 +521,7 @@ class Reads:
         reads: dict[str, tuple[Callable[[], Fact], ...]] = {
             'router': (lambda: self.ai(limits.TASK_AGENT, r"'TASK_AGENT_ROUTE_MODEL', '([\w-]+)'"),),
             'agent-chats': (self.worker_model,),
-            'workers': (self.worker_model, self.minutes, self.breaker),
+            'workers': (self.worker_model, self.minutes),
             'gate': (lambda: self.ai(guards.AGENTRUN, r"^    'review': \{.*'model': '([\w-]+)'"), self.hours),
             'relevance': (lambda: self.ai(os.path.join(CLIENT, CARDS_CHECK), r"'CHECK_MODEL', '([\w-]+)'"),),
             'your-rules': (lambda: self.ai(os.path.join(limits.ROOT, 'hub', 'rules.py'), r"'RULES_MODEL', '([\w-]+)'"),),
@@ -480,11 +551,6 @@ class Reads:
     @staticmethod
     def minutes() -> Fact:
         return ['time', f"{guards.run_limits()['minutes']} min at most"]
-
-    @staticmethod
-    def breaker() -> Fact:
-        fails = in_code(limits.TASK_AGENT, r'^FAILS_IN_A_ROW = (\d+)')
-        return ['limit', f'{fails} failed runs stop them all']
 
     @staticmethod
     def hours() -> Fact:
@@ -530,6 +596,7 @@ MODULE = re.compile(r'type="module"[^>]*src="([\w.-]+\.js)')
 DYNAMIC = re.compile(r"""\bhref:\s*(?!['"`]|undefined|null)""")
 EVERY = 'nav-pages.js'  # a page that draws the list of all pages links to every one of them
 SHARED = 3  # a script more pages than this load belongs to no page in particular
+BODY = '</header>'  # what a page's own HTML links to starts after its menu
 HTML = {'usage': 'index.html', 'decisions': 'questions.html'}  # the pages whose file is not named like them
 
 
@@ -556,16 +623,17 @@ def page_links() -> list[Obj]:
     app behind the hub is left out: nothing here can say where its taps lead."""
     listed = cast(dict[str, Obj], json.loads(read_web('ux-map.json'))['pages'])
     own: dict[str, set[str]] = {}
+    body: dict[str, str] = {}
     for pid, p in listed.items():
         path, html = str(p['href']).split('#')[0], HTML.get(pid, f'{pid}.html')
         if path not in own and os.path.exists(os.path.join(WEB, html)):
-            own[path] = scripts_of(html)
+            own[path], body[path] = scripts_of(html), read_web(html).split(BODY)[-1]
     loads = [m for mods in own.values() for m in mods]
     targets = sorted({str(p['href']).split('#')[0] for p in listed.values()}, key=len, reverse=True)
     link = re.compile(rf"""['"`]({'|'.join(map(re.escape, targets))})(?=['"`#?/$])""")
     out: list[Obj] = []
     for path, mods in own.items():
-        text = '\n'.join(read_web(m) for m in sorted(mods) if loads.count(m) <= SHARED and m != EVERY)
+        text = '\n'.join([body[path], *(read_web(m) for m in sorted(mods) if loads.count(m) <= SHARED and m != EVERY)])
         out.append({'path': path, 'to': sorted(set(link.findall(text)) - {path}), 'every': EVERY in mods,
                     'data': bool(DYNAMIC.search(text))})
     return out
