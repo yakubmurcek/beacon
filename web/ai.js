@@ -13,8 +13,13 @@ let showAll = false;
 let showLoose = false;
 /** @type {Map<string, any>} machine and unit -> the workflow it belongs to */
 let flows = new Map();
+/** @type {Record<string, string>} runs a job starts under their own unit name -> that job's unit */
+const STARTED_BY = { 'answer-run': 'answer-dispatcher' };
 /** @param {any} j a job from /api/ai: its id is "machine/scheduler:unit" */
-const flowOf = (j) => flows.get(`${j.machine} ${String(j.id).split(':').slice(1).join(':')}`);
+const flowOf = (j) => {
+  const unit = String(j.id).split(':').slice(1).join(':');
+  return flows.get(`${j.machine} ${STARTED_BY[unit] || unit}`);
+};
 /** Its name, linked to its workflow when it has one. @param {any} j */
 function nameOf(j) {
   const f = flowOf(j);
