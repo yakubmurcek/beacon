@@ -267,6 +267,15 @@ class Journey:
                 'example': shown if shown and self.tasks.get(shown) else next(iter(done or picked), None),
                 'guards': guards.view(self.gate_state(), self.units())}
 
+    def labs(self) -> Obj:
+        """The latest finished journeys as rows for a Labs card."""
+        rows: list[Obj] = []
+        for j in self.board()['recent']:
+            by = {p['who']: p['minutes'] for p in j['sum']['parts']}
+            sub = f"AI {by[AI]} min · you {by[YOU]} min · {j['sum']['minutes']} min in all"
+            rows.append({'title': j['title'], 'sub': sub, 'tone': 'good'})
+        return {'kind': 'items', 'items': rows, 'count': len(rows)}
+
     @staticmethod
     def small(j: Obj) -> Obj:
         return {**{k: j[k] for k in ('id', 'title', 'project', 'status', 'kind', 'example', 'sum')},
