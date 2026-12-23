@@ -1241,7 +1241,7 @@ can be cleaned up on the machines, so the hub may hold the only copy of old hist
 ## When the jobs may act: http://beacon/machines#/jobs (2026-12-13)
 
 His rule: "nothing should be hidden in background … this applies to anything, any script job like this". A job that
-acts only in some hours or stops after a daily cap says so on the Jobs tab, in the card on top ("When the jobs may
+acts only in some hours or stops after a daily cap says so on the Jobs tab, in the card at its end ("When the jobs may
 act"), with its state right now ("Not merging now · again at 9:00"), so a quiet night or a held merge reads as the rule
 working. `hub/limits.py` reads every number live from the file the job itself reads, never a copy: the merge gate's
 hours and `per_day` from the repo's `.agent/automerge.json` (and the gate's own fallbacks in `client/task-agent` when

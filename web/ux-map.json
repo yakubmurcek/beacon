@@ -1371,7 +1371,7 @@
    "label": "Claude sign-ins",
    "kind": "card",
    "selector": "#logins",
-   "when": "#/ when a box needs a sign-in"
+   "when": "#/ when a machine has a Claude sign-in"
   },
   {
    "id": "machines.map",

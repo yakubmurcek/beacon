@@ -717,10 +717,13 @@ class Disks(unittest.TestCase):
             [{'mount': '/System/Volumes/Data', 'size': 100 * GB, 'free': 6 * GB}])}), ['main disk 94% full'])
 
     def test_the_card_reads_the_hubs_disk(self):
-        """web/machines.js draws a disk's % and colour from the hub's own fields, never a formula of its own."""
-        page = (ROOT_WEB / 'machines.js').read_text()
-        self.assertIn('meter(d.label, d.size - d.free, d.size', page)
-        self.assertNotIn('Disk ${d.mount}`, d.size', page)
+        """web/machines-panel.js draws a disk's %, colour and name from the hub's own fields, never a mount path."""
+        page = (ROOT_WEB / 'machines-panel.js').read_text()
+        self.assertIn('d.pct ?? pct(d.size - d.free, d.size)', page)
+        self.assertIn("tile('Disk', 'disk', d ? diskP(d) : null, ", page)
+        self.assertIn("'.14s', d?.state)", page)
+        self.assertIn("h('b', {}, d.label)", page)
+        self.assertNotIn('d.mount', page)
 
 
 ROOT_WEB = __import__('pathlib').Path(ROOT) / 'web'
@@ -858,6 +861,48 @@ class MapWords(unittest.TestCase):
         self.assertIn('asleep · 5 h', details)
         for d in details:
             self.assertLessEqual(len(d), 16, d)
+
+    @staticmethod
+    def words(call, value):
+        """What web/machines-words.js answers for each item of `value`: `call` is JS over (w, x)."""
+        js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
+              f"console.log(JSON.stringify(JSON.parse(input).map((x) => {call})));")
+        return json.loads(machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                                   str(ROOT_WEB / 'machines-words.js'), json.dumps(value)],
+                                                  capture_output=True, text=True, check=True).stdout)
+
+    def test_a_job_is_a_name_and_a_reason_in_a_few_words(self):
+        """The panel's rows were four lines of unit names and raw log text; now a name and what broke, in words."""
+        self.assertEqual(self.words('w.jobName(x)', [
+            {'name': 'nightly-check'}, {'name': 'quiet@pause'}, {'name': 'com.example.mac-backup'}, {'name': 'ai_feed'},
+            {'name': 'x', 'title': 'Morning mail'}]), ['Nightly check', 'Quiet · pause', 'Mac backup', 'AI feed', 'Morning mail'])
+        logs = {"cannot open 'tank/mac': dataset does not exist": 'Its disk is missing',
+                'write failed: No space left on device': 'Disk full',
+                'HTTP 401 from the api': 'Sign-in refused',
+                'took 401 s, then the socket timed out': 'Took too long',
+                'last exit code 1': 'Stopped with an error',
+                'ended with error 2': 'Stopped with an error',
+                'mail check failed: 1 of 14 mails are not in the archive': '1 of 14 mails missing',
+                'quiet: pause copy failed': 'One step failed', '': 'No reason given',
+                '[12:34:0101/1.2:INFO:a/b.cc:212] Garbage collection for': 'No clear reason'}
+        said = self.words('w.reason(x)', [{'why': w} for w in logs])
+        self.assertEqual(said, list(logs.values()))
+        said = self.words('w.reason(x)', [{'why': 'exit code 1', 'plain': 'The disk is unplugged'}])
+        self.assertEqual(said, ['The disk is unplugged'])
+
+    def test_how_often_a_job_runs_in_a_word(self):
+        self.assertEqual(self.words('w.cadence(x)', [
+            {'kind': 'daemon'}, {'desc': 'every 900 s'}, {'desc': 'every 3590 s'},
+            {'last_run': 1000, 'next_run': 1000 + 86400 + 40}, {}]),
+            ['always on', 'every 15 min', 'hourly', 'daily', ''])
+
+    def test_a_failing_job_is_not_a_problem_line_too(self):
+        """A failing job stood in the panel twice: as its own row and as a line of the machine's problems."""
+        box = {'jobs': [{'name': 'nightly-check'}], 'problems': [
+            'nightly-check keeps failing', 'main disk 97% full', 'offline',
+            'pager is an old copy (missing changes from 50 h ago)', 'fan stuck']}
+        said = [(p['what'], p['why']) for p in self.words('w.otherProblems(x)', [box])[0]]
+        self.assertEqual(said, [('pager', '2 d behind'), ('fan stuck', '')])
 
     def test_the_network_card_gets_a_logo_and_a_short_role(self):
         """The Network map's card: an OS logo per box and its role in a few words (web/machines-words.js)."""
