@@ -130,6 +130,14 @@ def brief(rows):
     return out
 
 
+LONG = ('body', 'last_note', 'sessions', 'next_step')
+
+
+def rows_only(rows):
+    """?brief=rows: a list the page only counts or names (Tasks' closed ones), without the texts: a third of brief()."""
+    return [{k: v for k, v in t.items() if k not in LONG} for t in rows]
+
+
 def static_body(full, etag, ctype, gz):
     """The bytes to send for a web/ file: a page gets its CSS and JS versioned (hub/assets.py), text is gzipped when asked."""
     key = (full, etag, gz)
@@ -634,7 +642,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_task_list(self, path, q):
         rows = self.tasks.list(q.get('status') or 'open', q.get('project'), q.get('q'), q.get('due'),
                                q.get('stale') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
-        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows,
+        short = {'1': brief, 'true': brief, 'rows': rows_only}.get(q.get('brief') or '', list)
+        return self.send_json(200, {'tasks': short(rows),
                                     'agent_pickup': self.tasks.last_pickup()})
 
     def get_task_auth(self, path, q):

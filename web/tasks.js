@@ -60,18 +60,14 @@ function take([t, live, p, q, out, done, flow]) {
   state.loaded = true;
 }
 
-/** A done task as the snapshot keeps it: the board counts these and shows their titles, the long texts come with the fresh list. */
-const lean = (t) => ({ ...t, body: '', last_note: null, next_step: null, sessions: [] });
-
 async function load() {
   try {
     const got = await Promise.all([api('/api/tasks?status=open&limit=2000&brief=1'), api('/api/live').catch(() => null),
       api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null),
-      api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=1').catch(() => null),
+      api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=rows').catch(() => null),
       api('/api/tasks/flow?days=14').catch(() => null)]);
     take(got);
-    const [t, live, p, q, out, done, flow] = got;
-    snap.set('tasks', [t, live, p, q, out, done && { ...done, tasks: done.tasks.map(lean) }, flow]);
+    snap.set('tasks', got);
     if (got[3]) setDecisionsBadge(got[3].questions.filter((q) => !(q.later_until > Date.now() / 1000)).length);
     showError(null);
   } catch (e) {
