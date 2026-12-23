@@ -668,6 +668,8 @@ class Machines:
 
     def job(self, j, seen, jobs_at, always):
         j = dict(j)
+        if j.get('why'):  # the open pages show it: hidden here too, whatever version of the collector sent it
+            j['why'] = jobruns.hide(str(j['why']))
         state = j.get('state')
         status = state if state in JOB_ORDER else 'unknown'
         why = overdue_why(j, jobs_at, always)

@@ -10,7 +10,8 @@ the hub has not had yet with its normal push (`host.job_runs`). They are kept as
       {"job", "runs": [{"id", "at", "seconds" | null, "ok": true | false | null (still running), "why", "machine",
        "unit", "log": bool}] newest first, at most KEEP, "failing_since", "plain", "note"}
   GET /api/job-runs/log?job=<registry name>&id=<run id>
-      {"lines": [...], "cut": bool, "at", "ok"}
+      {"lines": [...], "cut": bool, "at", "ok", "read"}   read: when these lines came. An always-on service's log
+      comes only when its state changes, so a page shows this time beside it.
 
 Both answer only the owner's login or the token: a log is private text (hub/server.py). `plain` is made by code from
 known causes (CAUSES), never by a model; a cause nobody knows yet is said as the job's own last words, not guessed.
@@ -41,22 +42,63 @@ OLD_SEC = 90 * 86400      # a job nobody has reported on this long: its file goe
 
 HIDDEN = '[hidden]'
 _KNOWN = re.compile(
-    r'\b(?:sk-[A-Za-z0-9_-]{16,}[A-Za-z0-9_/+=-]*|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}'
+    r'(?<!\d)\d{8,12}:[A-Za-z0-9_-]{30,}|\b(?:sk-[A-Za-z0-9_-]{16,}[A-Za-z0-9_/+=-]*'
+    r'|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}'
     r'|xox[abeprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}'
     r'|(?:sk|pk|rk|whsec)_(?:live_|test_)?[A-Za-z0-9]{16,}|apify_api_[A-Za-z0-9]{16,}|sbp_[A-Za-z0-9]{20,}'
-    r'|\d{8,10}:[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+){1,2})')
-_KEY_BLOCK = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)', re.S)
-_AUTH = re.compile(r'\b([Bb]earer|BEARER|Basic|[Tt]oken)\s+(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}')
-_FLAG = re.compile(r'((?<![\w-])--?[a-z-]{0,40}(?:password|passwd|secret|token|key|auth)\s+)(?!-)\S+', re.I)
-_URL_LOGIN = re.compile(r'(\b[a-z][a-z0-9+.-]{0,20}://)[^/\s:@]*:[^/\s@]+@', re.I)
-# name=value, "name": "value", --name value: whatever is called a secret loses its value
+    r'|eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+){1,2})')
+_KEY_BLOCK = re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?'
+                        r'(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)', re.S)
+_KEY_END = re.compile(r'.*-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----')
+_KEY_BODY = re.compile(r'[ \t]*(?:[A-Za-z0-9+/]*={0,2}|(?:Proc-Type|DEK-Info|Version|Comment): .*)[ \t\r]*')
+_HOOK = re.compile(r'(\bhttps?://(?:hooks?\.[^\s/]{1,80}|[^\s/]{1,100}/(?:[^\s/]{1,60}/){0,4}webhooks?)/)[^\s"\']+', re.I)
+_URL_LOGIN = re.compile(r'(\b[a-z][a-z0-9+.-]{0,20}://)[^/\s"\'<>]+@', re.I)
+# a value in quotes, whole: the quotes may be escaped (JSON in a string), and the closing one may be cut off
+_QUOTED = (r"""b?(?:\\{1,4}"[^"\n]*|\\{1,4}'[^'\n]*|"(?:[^"\\]|\\[\s\S]){0,4000}"|'(?:[^'\\]|\\[\s\S]){0,4000}'"""
+           r"""|"[^\n]*|'[^\n]*)""")
+_VALUE = _QUOTED + r"""|[^\s"']+"""
+# a header's value has several parts (Basic x, a=1; b=2): in a quoted pair it ends with its quote, else with the line
+_HEADER = re.compile(r"""((?:authorization|cookies?)[ \t]*[=:][ \t]*)[^\n]+""", re.I)
+_HEADER_QUOTED = re.compile(r"""((?:authorization|cookies?)\\{0,4}["'][ \t]*[=:][ \t]*)"""
+                            r"""(?:\[hidden\]|""" + _QUOTED + r"|[^\n]+)", re.I)
+_AUTH = re.compile(r'\b((?:[Bb]earer|BEARER)\s+(?=[A-Za-z0-9._~+/=-]{8})'
+                   r'|(?:[Bb]asic|BASIC|[Tt]oken)\s+(?=[A-Za-z0-9._~+/=-]{8})(?=[A-Za-z._~+/=-]*(?:\d|[a-z][A-Z]|=)))'
+                   r'[A-Za-z0-9._~+/=-]+')
+_FLAG = re.compile(r'((?<![\w-])--?[a-z_-]{0,40}(?:pass|password|passwd|pwd|secret|token|key|auth|pat|cookie)[ \t]+)'
+                   r'(?!-)(?:' + _VALUE + ')', re.I)
+_LOGIN = re.compile(r"""((?<![\w-])(?:-[a-zA-Z]{0,6}[uU][ \t]*|--(?:proxy-)?user[ \t=]+|sshpass[ \t]+-p[ \t]*(?=\S)))"""
+                    r"""(?:"[^":\n]*:[^"\n]*"?|'[^':\n]*:[^'\n]*'?|[^\s"':]*:[^\s"']+)""")
+# name=value, "name": "value": whatever is called a secret loses its value
 _NAMED = re.compile(
-    r'''((?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key'''
-    r'''|client[_-]?secret|cookie|authorization|credentials?|signature|sig)["']?\s*[=:]\s*)'''
-    r'''("[^"]*"|'[^']*'|[^\s,;&"'}]+)''', re.I)
+    r"""((?:(?:pass(?:word|wd|phrase)?|pwd|secret|token|key|credential|signature|webhook(?:_?url)?|sig"""
+    r"""|(?<![a-z])(?:pat|jwt|dsn|otp))s?(?:_[a-z0-9_]{1,20})?\\{0,4}["']?\s{0,8}[=:]"""
+    r"""|(?:auth|session(?:[_-]?id)?|(?<![a-z])sid)["']?\s{0,8}=)\s{0,8})(?:""" + _VALUE + ')', re.I)
 _MAIL = re.compile(r'[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9.-]{3,255})')
 _UNITS = {'service', 'timer', 'socket', 'path', 'mount'}
 _LONG = re.compile(r'(?<![A-Za-z0-9_])[A-Za-z0-9_+=-]{32,}')
+_BASE64 = re.compile(r'(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}')
+
+
+def _headless(text: str) -> str:
+    """A private key whose first lines are not here (a log's tail): from its END line back over its lines."""
+    if '-----END ' not in text:
+        return text
+    out: list[str] = []
+    for line in text.split('\n'):
+        m = _KEY_END.match(line)
+        rest = line
+        if m:
+            while out and (out[-1] == HIDDEN or _KEY_BODY.fullmatch(out[-1])):
+                out.pop()
+            rest = HIDDEN + line[m.end():]
+        out.append(rest)
+    return '\n'.join(out)
+
+
+def _base64(m: re.Match[str]) -> str:
+    """A long run with slashes in it: a key when one part mixes cases and digits, else a path."""
+    parts = [x for x in re.split('[/+]', m.group()) if len(x) >= 10]
+    return HIDDEN if any(all(re.search(c, x) for c in ('[a-z]', '[A-Z]', r'\d')) for x in parts) else m.group()
 
 
 def _long(m: re.Match[str]) -> str:
@@ -64,7 +106,7 @@ def _long(m: re.Match[str]) -> str:
     s = m.group()
     if not re.search(r'\d', s) or not re.search(r'[A-Za-z]', s):
         return s
-    if re.fullmatch(r'[0-9a-fA-F-]+', s) or (re.search(r'[a-z]', s) and re.search(r'[A-Z]', s)):
+    if re.fullmatch(r'[0-9a-fA-F-]+|[A-Za-z0-9]+', s) or (re.search(r'[a-z]', s) and re.search(r'[A-Z]', s)):
         return HIDDEN
     return s
 
@@ -79,13 +121,14 @@ def _mail(m: re.Match[str]) -> str:
 def hide(text: str) -> str:
     """Text without keys, tokens, passwords and mail addresses. Runs on the machine the log is from, before it is
     sent, and once more on the hub. When in doubt it hides."""
-    text = '\n'.join(x[:READ_MAX] for x in _KEY_BLOCK.sub(HIDDEN, text).split('\n'))
+    text = _headless(_KEY_BLOCK.sub(HIDDEN, text))
+    text = '\n'.join(x[:READ_MAX] for x in text.split('\n'))
     text = _URL_LOGIN.sub(lambda m: m.group(1) + HIDDEN + '@', text)
     text = _KNOWN.sub(HIDDEN, text)
-    text = _AUTH.sub(lambda m: f'{m.group(1)} {HIDDEN}', text)
-    text = _FLAG.sub(lambda m: m.group(1) + HIDDEN, text)
-    text = _NAMED.sub(lambda m: m.group(1) + HIDDEN, text)
+    for rx in (_HOOK, _HEADER, _HEADER_QUOTED, _AUTH, _LOGIN, _FLAG, _NAMED):
+        text = rx.sub(lambda m: m.group(1) + HIDDEN, text)
     text = _MAIL.sub(_mail, text)
+    text = _BASE64.sub(_base64, text)
     return _LONG.sub(_long, text)
 
 
@@ -288,7 +331,7 @@ class JobRuns:
         if not isinstance(sent, dict):
             return
         for name, runs in cast(dict[str, Any], sent).items():
-            fresh = [r for x in _objs(runs) if (r := clean(x))]
+            fresh = [r | {'read': round(time.time())} for x in _objs(runs) if (r := clean(x))]
             if not fresh:
                 continue
             key = self.key(machine, str(name))
@@ -376,4 +419,5 @@ class JobRuns:
         if key not in {self.key(str(u.get('machine')), str(u.get('name'))) for u in units}:
             return None
         r = next((x for x in self._read(key) if x.get('id') == rid), None)
-        return {'lines': r.get('lines') or [], 'cut': bool(r.get('cut')), 'at': r.get('at'), 'ok': r.get('ok')} if r else None
+        return {'lines': r.get('lines') or [], 'cut': bool(r.get('cut')), 'at': r.get('at'), 'ok': r.get('ok'),
+                'read': r.get('read')} if r else None
