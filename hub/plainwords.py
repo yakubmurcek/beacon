@@ -150,6 +150,130 @@ STEPS = _rules(
     (r': /\w+/', 'Copies files', '', 'sync'),  # a bare folder on another machine
 )
 
+# what each step does, in one sentence anybody understands: a tap on a step opens it (every title above has one)
+SAYS = {
+    'Saves the writing lesson': 'Keeps what your edit taught it, so the next text needs fewer fixes.',
+    'Hands it to the next job': 'Passes its result on; another job takes over from there.',
+    'Claude triages failures': 'Claude looks at a failed job and works out the likely cause.',
+    'Pauses for other sound': 'Waits while another app plays sound, so two things never talk at once.',
+    'Mutes the mic and speakers': 'Turns sound off while it works and puts it back after.',
+    'Records it in Wispr': 'The meeting is recorded by the Wispr note taker.',
+    'Downloads the episode': 'Fetches the sound file of the episode.',
+    'Keeps its data': 'Stores its data in a file the page reads.',
+    'Sends it to the hub': 'Sends what it found to Beacon, which shows it on its pages.',
+    'Searches Roblox': 'Searches Roblox for games that match.',
+    'Reads Roblox stats': 'Fetches the current numbers of Roblox games.',
+    'Reads Steam': 'Fetches game data from Steam.',
+    'Reads TikTok': 'Fetches videos and their numbers from TikTok.',
+    'Reads X accounts': 'Fetches new posts from the X accounts you picked.',
+    'Opens it on your tailnet': 'Gives it an address only your own devices can open.',
+    'Hears when a change is handed over': 'Listens for an agent saying its code change is ready.',
+    'Runs inside Beacon': 'This part is Beacon itself, no separate program.',
+    'Updates the marketing playbook': 'Adds what it learned to your marketing notes.',
+    'Writes your day log': 'Writes a page about the day.',
+    'Reads App Store numbers': 'Downloads the sales and visitor reports of your apps from Apple.',
+    'Reads your browsing': 'Reads which pages you opened, from the browser on that machine.',
+    'Builds the page': 'Puts the data together into a finished page.',
+    'Resumes the agent': 'Wakes the same agent with your answer, so it goes on where it stopped.',
+    'Keeps Claude reachable': 'Keeps a Claude session open that you can talk to from the app.',
+    'Collects your fixes': 'Compares what was drafted with what you sent, to learn from the difference.',
+    'Reads the event sources': 'Goes through the event sites it knows.',
+    "Reads friends' usage": 'Reads the usage numbers your friends chose to share.',
+    'Reads game analytics': 'Fetches how people play your games.',
+    'Takes game screenshots': 'Pulls the pictures out of the game sessions.',
+    'Runs on the PC graphics card': 'The heavy part runs on the PC, which has the fast graphics card.',
+    'Runs Herdr': 'Keeps the terminal program your agents run in alive.',
+    'Watches the internet': 'Checks that web addresses still open, and repairs it when they do not.',
+    'Runs the photo library': 'Runs the app that stores and shows your photos.',
+    'Runs the previews': 'Keeps the preview sites of your projects online.',
+    'Watches for the next preview': 'Notices a new preview and puts it online.',
+    'Refreshes the data': 'Fetches the newest data again.',
+    'Reads project signals': 'Collects what changed in each project.',
+    'Pauses at night': 'Stops the noisy work at night and starts it again in the morning.',
+    'Keeps old versions': 'Keeps earlier versions, so a bad one can be undone.',
+    'Learns from your sent mails': 'Reads mails you sent to learn how you write.',
+    'Finds Claude sessions': 'Looks for Claude sessions on the machine.',
+    'Opens a tunnel': 'Opens a private connection between two machines.',
+    'Marks closed ads': 'Checks whether each job ad is still open and marks the closed ones.',
+    'Reads your call transcripts': 'Reads the written record of your calls.',
+    'Looks through your notes': 'Goes through your notes for what it needs.',
+    'Reads your past sessions': 'Reads what was said in earlier sessions.',
+    'Makes smaller copies': 'Makes shorter copies that are quicker to search.',
+    'Claude does the task': 'Claude works on the task by itself and hands over the finished change.',
+    'Claude picks the best': 'Claude compares the candidates and picks the best ones.',
+    'An AI model reads and decides': 'A language model reads the input and writes its answer or choice.',
+    'Claude reads and decides': 'Claude reads the input and writes its answer or choice.',
+    'Pings you': 'Sends you a short message.',
+    'Checks the machine answers': 'Tries to reach the machine.',
+    'Alarms you if it breaks': 'Stays quiet while all is well; you hear from it only when a run fails.',
+    'Shows a notification': 'Shows a short message in the corner of the screen.',
+    'Shows progress in Leads': 'Shows how far it is on its card in Leads.',
+    'Updates your tasks': 'Writes the result to your task list.',
+    'Reads your tasks': 'Reads the open tasks.',
+    'Reads your answers': 'Picks up what you answered.',
+    'Asks you in Decisions': 'Puts a question in front of you when it needs your say.',
+    'Talks to Beacon': 'Reads from Beacon or sends it what it found.',
+    'Checks GitHub': 'Asks GitHub about the state of your code.',
+    'Runs the GitHub checks': 'Starts the automatic tests on GitHub.',
+    'Works with pull requests': 'Opens, updates or reads code changes waiting to be merged.',
+    'Test-restores the backup': 'Brings a file back from the backup and compares it with the original.',
+    'Copies your GitHub': 'Downloads a full copy of your code from GitHub.',
+    'Syncs with GitHub': 'Sends new changes to GitHub and gets the ones made elsewhere.',
+    'Saves it with git': 'Saves the change with its history and sends it to GitHub.',
+    'Gets the latest version': 'Downloads the newest version of the code.',
+    'Reads the code history': 'Reads what changed in the code and when.',
+    'Works in the code folders': 'Works right in the folders where the code lives.',
+    'Backs up off-site': 'Sends a locked copy to storage outside your home.',
+    'Takes a snapshot': 'Freezes a copy of everything as it is now.',
+    'Backs up the database': 'Makes a safe copy of the database.',
+    'Sends an encrypted copy': 'Locks the copy with a key, then sends it over.',
+    'Reads your mail': 'Reads the mailbox. It never sends anything.',
+    'Opens the secrets vault': 'Gets the passwords it needs from the locked vault.',
+    'Reads Wispr meetings': 'Reads the meetings the Wispr note taker recorded.',
+    'Turns speech into text': 'Listens to the recording and writes down what was said.',
+    'Reads your voice memos': 'Picks up new recordings from Voice Memos.',
+    'Cuts the audio': 'Cuts long recordings into parts at the quiet moments.',
+    'Converts audio or video': 'Turns the file into a format the next step can use.',
+    'Makes it searchable': 'Turns text into numbers that let you search by meaning, not by exact words.',
+    'Searches your second brain': 'Looks up what your notes and past talks say.',
+    'Runs your second brain': 'Keeps the search over your notes and talks running.',
+    'Updates your second brain': 'Adds the new text to what your agents can search.',
+    'Uses a browser': 'Clicks through a website in a real browser, like a person would.',
+    'Stops stuck programs': 'Finds programs that hang and ends them.',
+    'Pauses and restarts jobs': 'Stops other jobs for a while and starts them again.',
+    'Checks disk health': 'Asks the disks whether they are fine.',
+    'Checks free space': 'Looks how full the disks are.',
+    'Checks every machine': 'Goes to each machine and asks how it is doing.',
+    'Reports how the machine is doing': 'Collects memory, disk and job state of the machine.',
+    'Packs it into one file': 'Packs many files into one.',
+    'Copies files': 'Copies only what is new; it does not touch the originals.',
+    'Speaks it out loud': 'Says the text through a speaker.',
+    'Lights the LED': 'Switches a small light on, off or to blinking.',
+    'Shows it on the screen': 'Draws it on a small screen.',
+    'Controls the TV': 'Switches the TV over its HDMI cable.',
+    'Shows it on a page': 'Draws the result on a web page.',
+    'Reads the price': 'Fetches the current price.',
+    'Reads the power plugs': 'Reads how much power each smart plug measures.',
+    'Controls the PC': 'Sets the fans, lights and screen of the PC.',
+    'Reads Claude usage': 'Reads how much of the Claude limit is used up.',
+    'Reads its database': 'Looks things up in its own database. It changes nothing there.',
+    'Uses its database': 'Stores the new data in its own database, so the history stays.',
+    'Checks the results': 'Plain code checks the result against fixed rules.',
+    'Remembers what it did': 'Notes what is already handled, so nothing is done twice.',
+    'Checks the page answers': 'Opens the page to see whether it works.',
+    'Fetches from the web': 'Downloads the data from a website.',
+    'Logs every rating': 'Keeps each rating the model gave.',
+    'Keeps the screen on': 'Stops the machine from going to sleep.',
+    'Keeps services running': 'Starts a service again when it stopped.',
+    'Starts on a connection': 'Sleeps until something connects, then starts at once.',
+    'Shows it in the menu bar': 'Shows the number at the top of the Mac screen.',
+    'Runs on a schedule': 'The machine starts it at the set time.',
+    'Runs in the background': 'The machine keeps it running all the time.',
+}
+OWN = 'One of its own steps; no plain words for it yet.'
+# where a model decides, as against plain code that does the same thing every time
+MODEL = re.compile(r'^(Claude (?!sessions)|An AI model|Resumes the agent|Learns from)')
+
 PAGES = {'decisions': 'Decisions in Beacon', 'tasks': 'Tasks in Beacon', 'machines': 'Machines in Beacon',
          'power': 'Power in Beacon', 'budget': 'Money in Beacon', 'lighthouse': 'Lighthouse in Beacon',
          'rank': 'Project ranking in Beacon', 'labs': 'Labs in Beacon'}
@@ -269,15 +393,23 @@ def step(part: str, machines: tuple[str, ...] = ()) -> Obj:
     return {'t': t[:1].upper() + t[1:] if t else 'Does its own step', 's': '', 'icon': 'gear', 'ext': ext}
 
 
+def by(title: str) -> str:
+    """Who does a step: 'ai' (a model decides), 'code' (the same every time), '' when the registry does not say."""
+    return 'ai' if MODEL.match(title) else 'code' if title in SAYS else ''
+
+
 def steps(parts: list[Any], machines: tuple[str, ...] = ()) -> list[Obj]:
     """A job's parts in reading order: what it takes in (phase 'in', at most three, or none when no part reads
-    anything), then what it does ('do')."""
+    anything), then what it does ('do'). Each step says what it does in one sentence (`says`), whether a model decides
+    there (`by`), and which registry lines it was made from (`raw`)."""
     seen: dict[str, Obj] = {}
     for p in map(str, parts):
         if is_note(p):
             continue
         s = step(p, machines)
-        old = seen.setdefault(str(s['t']), s)
+        title = str(s['t'])
+        old = seen.setdefault(title, dict(s, says=SAYS.get(title, OWN), by=by(title), raw=[]))
+        old['raw'].append(re.sub(r'^\s*⇄\s*', '', p))
         old['ext'] = old['ext'] or s['ext']
         old['s'] = old['s'] or s['s']
     rows = list(seen.values())

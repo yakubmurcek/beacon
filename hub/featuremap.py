@@ -31,6 +31,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import jobruns
+import limits
 import plainwords
 from flows import Registry, as_dict, as_list, step_state, unit_of
 from flows import build as build_flows
@@ -216,8 +217,9 @@ def registry_stars(doc: Obj, machines: list[Obj], claimed: set[str], alias: dict
         area.append(settled(job_row(unit or name, step_state({'workflow': name}, wf, boxes, names)), boxes))
     for area, rows in sorted(areas.items()):
         out.append({'id': f'jobs-{area}', 'area': AUTO_AREA, 'title': f'{area.capitalize()} jobs',
-                    'what': f'{len(rows)} background jobs from the machine registry in "{area}", each with its live state.',
-                    'auto': 'area', 'link': '/machines#/flows', 'parts': [], 'code': [], 'jobs': [r['name'] for r in rows],
+                    'what': f'What runs by itself in "{area}": {len(rows)}, each with its live state.',
+                    'auto': 'area', 'link': f"/map#{urllib.parse.quote(area, safe='')}", 'parts': [], 'code': [],
+                    'jobs': [r['name'] for r in rows],
                     'state': worst(rows), 'jobs_live': rows, 'jobs_missing': []})
     return out
 
@@ -333,9 +335,9 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
     """GET /api/automations: {'areas': [{id, count, bad, running}], 'jobs': [...], 'handoffs': [[from, to]]}.
     A job: name, title, area, machine (Beacon's name), role, what (purpose), why, steps and gives (hub/plainwords.py: how
     it works and what the owner gets, never code), raw (the registry's own trigger, parts and outputs, for the folded
-    technical details), flow (the pipeline it is a step of, or None), when (its trigger in words), state
-    (ok | running | bad | down: its machine is off | missing | asleep | unwatched | off), last_run, next_run,
-    fail (why it is failing)."""
+    technical details), code (where the registry says it is set up), units (the machine jobs it is made of), flow (the
+    pipeline it is a step of, or None), when (its trigger in words), state (ok | running | bad | down: its machine is off
+    | missing | asleep | unwatched | off), last_run, next_run, fail (why it is failing)."""
     names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
     boxes = {str(m.get('machine')): m for m in machines}
     jobs: list[Obj] = []
@@ -346,6 +348,7 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
         if not name:
             continue
         unit = own_unit(wf, boxes, names)
+        rows: list[Obj] = []
         if wf.get('jobs') and not unit:  # its job names live in `jobs`: the worst of them, the newest run
             rows = [settled(r, boxes) for r in listed_rows(wf, boxes, names)]
             state = {'bad': 'bad', 'missing': 'missing', 'ok': 'ok', 'unwatched': 'unwatched'}[worst(rows)]
@@ -368,6 +371,9 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
                      'what': plainwords.you(wf.get('purpose')), 'why': plainwords.you(wf.get('why')),
                      'steps': plainwords.steps(as_list(wf.get('parts')), tuple(sorted({*boxes, *names}))),
                      'gives': plainwords.gives(wf.get('outputs')), 'flow': flow_of.get(name),
+                     'code': str(wf.get('installed_by') or ''),
+                     'units': [{'machine': r['machine'], 'name': r['name']} for r in rows]
+                     or ([{'machine': live.get('machine'), 'name': unit}] if unit else []),
                      'raw': {'trigger': str(wf.get('trigger') or ''), 'parts': [str(p) for p in as_list(wf.get('parts'))],
                              'outputs': str(wf.get('outputs') or '')},
                      'when': plain_when(wf.get('trigger')),
@@ -527,6 +533,9 @@ class FeatureMap:
         """GET /api/automations (the Workflows page): read live, a registry that does not read says why."""
         try:
             out = automations(self.registry.read(), self.machine_list())
+            rules = limits.view()
+            for j in out['jobs']:  # the hard limits a job reads from its own files, as they are now
+                j['limits'] = [x['rule'] for x in rules if x.get('job') == j['name']]
         except Exception as e:  # a hand edit in the registry must not take the page down
             print(f'featuremap: automations: {type(e).__name__}: {e}', file=sys.stderr)
             return {'areas': [], 'jobs': [], 'handoffs': [], 'roles': ROLE_ORDER,

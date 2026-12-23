@@ -67,7 +67,7 @@ function headline(x) {
   return h('h1', { class: 'wk-h1' },
     h('span', null, back ? `${num(x.hero.tasks_done)} tasks finished the week before.` : `${num(x.hero.tasks_done)} tasks finished this week.`),
     ' ',
-    h('span', { class: left ? 'wk-h1-warn' : null }, left ? `${num(left)} wait on you.` : 'Nothing waits on you.'));
+    h('span', { class: left ? 'wk-h1-warn' : null }, left ? `${num(left)} wait on you.` : 'No task waits on you.'));
 }
 
 function periodSwitch() {
@@ -249,7 +249,7 @@ function projects(x) {
 function doNow(x) {
   const r = x.now;
   if (!r) return h('section', { class: 'wk-now' }, h('span', { class: 'wk-now-ic', 'aria-hidden': 'true' }, '🎉'),
-    h('div', null, h('b', null, 'Nothing waits on you right now.'), h('span', null, 'The agents carry on with the open work.')));
+    h('div', null, h('b', null, 'No task or session waits on you right now.'), h('span', null, 'The agents carry on with the open work.')));
   const why = r.kind !== 'task' ? 'A session stopped and waits for you.'
     : r.due ? (r.now ? 'Its date has come.' : 'Its date is coming up.') : 'This task waits on you.';
   const step = r.next ? { ...r, text: r.next } : r;  // a session's own suggested next step, its last line

@@ -73,3 +73,4 @@
 .inbox-page .ping p { margin: 4px 0 10px; font-size: 14px; }
 .inbox-page .ping .note { margin: 6px 0 0; }
 .inbox-page .ping .btn { display: inline-flex; font-weight: 700; color: var(--accent-ink); }
+.inbox-page .older { justify-self: center; display: inline-flex; padding: 8px 18px; margin-top: 4px; border: 1px solid var(--line); border-radius: var(--r-pill); background: none; color: var(--text); font: 600 14px var(--sans); cursor: pointer; }

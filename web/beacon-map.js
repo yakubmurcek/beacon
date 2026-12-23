@@ -64,7 +64,8 @@ function hero() {
   return h('header', { class: 'map-hero' },
     h('p', { class: 'map-kicker' }, '🧪 Labs experiment'),
     h('h1', {}, 'Everything Beacon does, ', h('em', {}, 'alive.')),
-    h('p', { class: 'map-lede' }, 'Every star is one thing Beacon does for you. Its colour is how it is doing right now. Tap a star to zoom in.'),
+    h('p', { class: 'map-lede' }, 'Every star is one thing Beacon does for you. Its colour is how it is doing right now. Tap a star to zoom in. Looking for the jobs that run by themselves? They are on ',
+      h('a', { href: '/map' }, 'Workflows'), '.'),
     h('div', { class: 'map-stats' },
       tile(fs.length, 'things it does', 'plain'),
       tile(bad, bad === 1 ? 'needs a look' : 'need a look', bad ? 'bad' : 'ok'),
@@ -86,13 +87,18 @@ function drawSky() {
   const areas = data.areas;
   const ph = phone();
   const cols = ph ? 1 : 3;
-  const rowH = ph ? 170 : 290;
+  const rowH = ph ? 170 : 320;
   el.style.height = `${Math.ceil(areas.length / cols) * rowH + (ph ? 10 : 30)}px`;
+  /** @type {DOMRect[]} */
+  const taken = [];
+  let low = 0;
   areas.forEach((a, ai) => {
     const fs = data.features.filter((f) => f.area === a.id);
     const cx = ph ? W / 2 : (ai % cols + 0.5) / cols * W;
-    const cy = Math.floor(ai / cols) * rowH + rowH / 2 + (ph ? 0 : 15);
-    el.append(h('div', { class: 'map-area', style: `left:${ph ? 16 : cx}px;top:${ph ? cy - rowH / 2 + 14 : cy}px${ph ? ';transform:none' : ''}` }, a.label));
+    const cy = ph ? Math.max(ai * rowH, low + 6) + rowH / 2 : Math.floor(ai / cols) * rowH + rowH / 2 + 15;  // a phone's group starts below the last name
+    const label = h('div', { class: 'map-area', style: `left:${ph ? 16 : cx}px;top:${ph ? cy - rowH / 2 + 14 : cy}px${ph ? ';transform:none' : ''}` }, a.label);
+    el.append(label);
+    taken.push(label.getBoundingClientRect());
     let prev = null;
     fs.forEach((f, i) => {
       let x; let y;
@@ -105,8 +111,6 @@ function drawSky() {
         x = cx + Math.cos(ang) * Math.min(W / cols * 0.34, 125);
         y = cy + Math.sin(ang) * 92;
       }
-      if (prev) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
-      prev = [x, y];
       const [tone] = STATE[f.state] || STATE.unwatched;
       const star = h('button', {
         class: `map-star ${tone}${f.flow ? ' lit' : ''}`, style: `left:${x}px;top:${y}px`, type: 'button',
@@ -114,8 +118,27 @@ function drawSky() {
         onclick: () => zoom(star, f.id),
       }, h('i', { 'aria-hidden': 'true' }), h('b', {}, f.title));
       el.append(star);
+      y += clear(star, taken, y);
+      if (prev) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
+      prev = [x, y];
+      low = Math.max(low, y + star.offsetHeight);
     });
   });
+  el.style.height = `${Math.max(low + 10, Number.parseFloat(el.style.height))}px`;
+}
+
+/** Move a star down until its name touches no other name; returns by how much.
+ * @param {HTMLElement} star @param {DOMRect[]} taken the names already placed @param {number} y */
+function clear(star, taken, y) {
+  const name = /** @type {HTMLElement} */ (star.querySelector('b'));
+  const at = name.getBoundingClientRect();
+  let down = 0;
+  /** @param {DOMRect} o */
+  const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - 20 < o.bottom && at.bottom + down > o.top - 2;
+  for (let o = taken.find(hits); o && down < 240; o = taken.find(hits)) down = o.bottom - at.top + 21;
+  star.style.top = `${y + down}px`;
+  taken.push(new DOMRect(at.x, at.y + down, at.width, at.height));
+  return down;
 }
 
 function zoom(star, id) {
@@ -157,8 +180,8 @@ function noFlow(f) {
   // a star read from the workflow registry: its drawn flow lives on the machines page
   if (f.auto) {
     return h('div', { class: 'map-noflow' }, h('span', { 'aria-hidden': 'true' }, '⚙️'),
-      h('p', {}, h('b', {}, 'Runs by itself. '), 'Read live from the machine registry. ',
-        h('a', { href: f.link }, f.auto === 'pipeline' ? 'Open its flow' : 'See every flow')));
+      h('p', {}, h('b', {}, 'Runs by itself. '), 'Read live from the list of everything that runs. ',
+        h('a', { href: f.link }, f.auto === 'pipeline' ? 'Open its flow' : 'See them on Workflows')));
   }
   return h('div', { class: 'map-noflow' }, h('span', { 'aria-hidden': 'true' }, '🌑'),
     h('p', {}, h('b', {}, 'No flow drawn yet. '), `This star still needs its diagram: ${f.jobs.length ? 'its jobs are below' : 'it runs inside the hub when a page asks'}.`));
