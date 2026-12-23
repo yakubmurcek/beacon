@@ -42,6 +42,7 @@ from cardrules import CardRules
 from desk import Desk
 from endings import Endings
 from eventscout import EventScout
+from factory import Factory, Sources
 from featuremap import FeatureMap
 from feedback import Feedback
 from find import brain, find
@@ -109,6 +110,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/beacon-map': 'beacon-map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/journey': 'journey.html',  # what the agents do now, what waits on him, any task's journey (hub/journey.py)
+              '/factory': 'factory.html',  # how work moves through Beacon, live (hub/factory.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
               '/meetings': 'meetings.html',  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
@@ -218,6 +220,7 @@ class Handler(BaseHTTPRequestHandler):
     storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
+    factory: Factory  # set in main(): how work moves through Beacon (hub/factory.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
@@ -1048,6 +1051,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.featuremap.view())
 
+    def get_factory(self, path, q):
+        """The factory map. What he tapped on each page is his own use of Beacon: only for his login or the token."""
+        view = CACHE.get('factory', self.factory.view, fresh=15, stale=120)
+        return self.send_json(200, {**view, 'taps': self.factory.dead_taps() if self.task_writer() else None})
+
     def get_job_runs(self, path, q):
         """A job's last runs, or one run's log (hub/jobruns.py): private text, so his login or the token."""
         if not self.task_writer():
@@ -1426,6 +1434,7 @@ GET_ROUTES = {
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
     '/api/clients': ('labs', Handler.get_clients),  # the apps clients pay for (hub/clients.py)
     '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
+    '/api/factory': ('factory', Handler.get_factory),  # how work moves through Beacon (hub/factory.py)
     '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
@@ -1732,8 +1741,7 @@ def main():
     Handler.questions.cardrules = Handler.labs.cardrules = Handler.cardrules
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
-    Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
-    Handler.labs.ux = Handler.ux  # its beacon_use source
+    Handler.labs.aijobs, Handler.labs.ux = Handler.aijobs, Handler.ux  # its ai_jobs and beacon_use sources
     Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
     Handler.eventscout = Handler.labs.eventscout = EventScout(os.path.join(os.path.dirname(db), 'eventscout'), Handler.machines)
     # one reader, one cache: Labs and the Machines tab show the same rows
@@ -1742,6 +1750,9 @@ def main():
         Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines, questions=Handler.questions),
         Meetings(Handler.store, Handler.tasks),
         Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines))
+    Handler.factory = Handler.labs.factory = Factory(
+        Handler.store, Handler.tasks, Handler.questions,
+        Sources(Handler.featuremap, Handler.loose, Handler.endings, Handler.journey, Handler.machines))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)

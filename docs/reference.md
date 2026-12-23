@@ -538,6 +538,21 @@ letters); `registry.extra` adds aliases or words, or pins a machine. `--until DA
 registry that has not seen a test set); `--prompt` prints the one line per active project a routing model reads. The
 output holds project names, so it lives outside the repo (`registry.path`). Tests: `tests/test_registry.py`.
 
+## Factory: http://beacon/factory
+
+How work moves through Beacon: a loop of six stages, each opening its own left-to-right flow, with how every hand-off happens
+written on its line. **Pages**, the second view, shows which page leads to which, and the taps that did nothing.
+
+- **Words** (`web/factory.json`): stages, parts and lines. A part's `proof` names a file and words that must be in it, so a
+  mechanic that changes fails `tests/test_factory.py` until its text is right again.
+- **Lamps** (`hub/factory.py`, `GET /api/factory`): read when asked, from the readers the other pages use. Green needs a fresh
+  sign, red says what is wrong, hollow means nothing says either way (also when a source is down); a step he does has none. A
+  stage is red when any part is, else it follows the part it lives on (`HEART`). A new part needs its `p_<part>` method.
+- **Not known, and shown so**: whether an answer woke the chat or its copy, and how many went to a worker's own task.
+- **Page links** are read from each page's own scripts; `every` lists all pages, `data` has links only its data knows. His dead
+  taps (14 days, from the usage events) are in the answer only for his login or the agents' token.
+- **Labs**: source `factory`, broken parts first.
+
 ## Journeys: http://beacon/journey
 
 What the agents do now, what is stuck on the owner, and how any task went. Top to bottom: three tiles (workers busy, waits

@@ -5,6 +5,10 @@
    "label": "Results",
    "href": "/team"
   },
+  "factory": {
+   "label": "Factory",
+   "href": "/factory"
+  },
   "journey": {
    "label": "Journeys",
    "href": "/journey"
@@ -1171,6 +1175,35 @@
    "kind": "control",
    "selector": ".tk-journey",
    "when": "a task an agent worked on"
+  },
+  {
+   "id": "factory.map",
+   "page": "factory",
+   "label": "The loop and its stages",
+   "kind": "card",
+   "selector": ".fa-map"
+  },
+  {
+   "id": "factory.part",
+   "page": "factory",
+   "label": "One part: what it does, what is wrong",
+   "kind": "card",
+   "selector": ".fa-side"
+  },
+  {
+   "id": "factory.switch",
+   "page": "factory",
+   "label": "Work / Pages switch",
+   "kind": "control",
+   "selector": ".fa-switch"
+  },
+  {
+   "id": "factory.pages",
+   "page": "factory",
+   "label": "How the pages connect",
+   "kind": "card",
+   "selector": ".fa-pages",
+   "when": "on Pages"
   },
   {
    "id": "journey.now",
