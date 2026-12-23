@@ -2900,9 +2900,9 @@ def automerge_one(pr, rules, env, tried):
     passed = tried.get(pr['url'] + '#passed') == pr['headRefOid']  # reviewed before, only GitHub refused the merge
     ok, why = (True, '') if passed else agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
     if ok is None:
-        return False  # checks still run
+        return False  # checks still run, or the reviewer waits for the plan's limit: costs no try
     if not ok:
-        if not agentrun.unfinished(why) or tries_used(pr, tried):
+        if not isinstance(why, agentrun.Unfinished) or tries_used(pr, tried):
             tried[pr['url']] = pr['headRefOid']
         print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
         return False
@@ -3449,7 +3449,7 @@ def reply(tid, text, noted=False):
         env = gh_env()
         ok, why = agentrun.merge_gate(pr, task, GH, CLAUDE, env)
         if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
-            note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again once they finish.' if ok is None else ''}")
+            note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again in a while.' if ok is None else ''}")
             print(f"Not merged #{tid}: {why}"[:300])
             return 1
         subprocess.run([GH, 'pr', 'ready', pr], env=env, capture_output=True, text=True, timeout=60)
