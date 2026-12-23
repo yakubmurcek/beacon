@@ -90,7 +90,7 @@ function drawSky() {
   areas.forEach((a, ai) => {
     const fs = data.features.filter((f) => f.area === a.id);
     const cx = ph ? W / 2 : (ai % cols + 0.5) / cols * W;
-    const cy = Math.floor(ai / cols) * rowH + rowH / 2 + (ph ? 0 : 15);
+    const cy = ph ? Math.max(ai * rowH, low + 6) + rowH / 2 : Math.floor(ai / cols) * rowH + rowH / 2 + 15;  // a phone's group starts below the last name
     const label = h('div', { class: 'map-area', style: `left:${ph ? 16 : cx}px;top:${ph ? cy - rowH / 2 + 14 : cy}px${ph ? ';transform:none' : ''}` }, a.label);
     el.append(label);
     taken.push(label.getBoundingClientRect());
