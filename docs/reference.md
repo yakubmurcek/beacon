@@ -728,10 +728,16 @@ Loose ends, every run, quietly (a task note, no push):
 - **Stalled runs**: a run whose session transcript (or a subagent's) hasn't changed for 15 minutes of
   working time (`TASK_AGENT_STALL`, seconds; the usage brake's holds don't count) is killed and noted as
   stalled, instead of waiting out the 80-minute limit. No transcript yet never counts as stalled.
+- **Never two on one task**: the router leaves a task alone while a session linked to it is mid-turn (an hour at most)
+  or a question about it waits for him, and a worker reads the task once more right before it claims it (two tasks
+  were built twice at once on 2026-12-15). It never asks him why a PR was closed: agents close them.
+- **The plan's usage limit** is not a failed run: the task keeps its place in the queue, and no worker starts or routes
+  anything before the reset the limit's message names (`limit-until` in the first worker's state folder).
+- **Trying again** (`AGAIN`): after a failed run or routing call the router waits 5 minutes, then 20; after three it is his.
 - **PR check** (every 10 minutes, `gh`): a `doing` task whose newest note names a PR, with none of
   its PRs still open, moves when GitHub says so: merged → `done`, closed unmerged → `todo` without
-  the tag. A task with a later note (a review ask, a question) has moved past its PR and is left
-  alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
+  the tag, with the words said on it. A PR closed as "combined into #N" keeps its task waiting for #N instead. A task
+  with a later note (a review ask, a question) has moved past its PR and is left alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
 - Each housekeeping step (page answers, PR check, routing) fails on its own: a hub blip in one
   never stops the others or the queue. `task-agent --dry-run` shows the queue and the prompt.
 - **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
