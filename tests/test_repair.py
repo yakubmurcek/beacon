@@ -162,12 +162,12 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.next()['do'], 'look')
         self.r.switch(False)
         self.r.switch(True)
-        for why in ('command not found', 'HTTP 400', 'HTTP 403', 'KeyError: total', None):
+        for why in ('command not found', "FileNotFoundError: 'orders.csv'", 'HTTP 400', 'HTTP 403', 'KeyError: total', None):
             with self.subTest(why):
                 self.r.switch(False)
                 self.r.switch(True)
                 self.job(why=why, retry=True)
-                with mock.patch.object(repair, 'DAY_USD', 99):
+                with mock.patch.multiple(repair, DAY_USD=99, DAY_RUNS=99):
                     self.assertEqual(self.next()['do'], 'look')
 
     def test_the_pauses_grow_and_a_job_may_have_its_own(self):
