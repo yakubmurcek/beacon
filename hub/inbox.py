@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 from loose import PR
+from settings import MACHINES
 
 Row = dict[str, Any]
 Thread = dict[str, Any]
@@ -49,10 +50,10 @@ AGENT_FIXES = ('drift:',    # an outdated checkout, an old tool copy, a collecto
                'workflow-drift-')  # a job the workflow registry does not name
 AGENT_FIX_ENDS = (':disk',)  # the hub's own full-disk alarm, machine:<box>:disk, for a box with no disk-watch
 HANDS_KEYS = (':sources',)  # drift:<hub>:sources is the hub's GitHub login gone: his hands (hub/machines.py _lag)
-# red CI on main and a collection run that failed, sent as 🔴 without a machine key ("spadl": a sender in Czech)
-AGENT_FIX_WORDS = ('fails its checks', 'main is red', 'had errors', ' spadl')
+# red CI on main and a collection run that failed, sent as 🔴 without a machine key (the last two: a sender in Czech)
+AGENT_FIX_WORDS = ('fails its checks', 'main is red', 'had errors', ' spadl', 'nepodařilo přečíst')
 HANDS_WORDS = re.compile(r'\bsign(?:s|ed)? (?:in|out)\b|\blogin needs\b|no second copy|\bneeds? you\b'
-                         r'|pool is not healthy', re.I)
+                         r'|pool is not healthy|\bleave it awake\b|\bopen the \w+ and\b', re.I)
 FOR_AGENT = '👉 reply here'  # the retired chat bridge's hint; nobody to reply to on this page
 MERGE = re.compile(r'\bMerge it, or tell me|\btap Merge\b')
 QUESTION = re.compile(r'\bone question:')
@@ -61,7 +62,10 @@ TASK = re.compile(r'\(#(\d+)\)$')
 CLOSED = ('done', 'dropped', 'canceled', 'cancelled')
 PULL = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+')
 URL = re.compile(r'https?://[^\s<>)\]]+')
-COMMAND = re.compile(r'^(?:run )?`?((?:ssh|sudo|claude)\s[^`]+)`?$', re.I)
+# the only commands the page offers to copy: a sign-in, here or on one of his own machines, with nothing chained to it
+COMMAND = re.compile(r'(?:run )?`?((?:ssh (?:' + '|'.join(re.escape(m) for m in MACHINES) + r') )?(?:sudo )?'
+                     r'(?:claude auth login|[a-z][\w-]* login))`?')
+PR_NAMED = re.compile(r'(?:\bPR #?|/pull/)(\d+)')
 JOB_SAYS = re.compile(r'(keeps failing|did not run when it should have|is no longer (?:running|scheduled)'
                       r'|failed on its one run|failed)\b')
 
@@ -73,6 +77,8 @@ class Known:
     tasks: dict[int, tuple[str, str]] = field(default_factory=dict[int, tuple[str, str]])  # id -> (status, title)
     asked: set[int] | None = None   # tasks with an open card on Decisions; None: not known
     merging: set[int] | None = None  # tasks with an open pull request; None: not known
+    prs: set[int] = field(default_factory=set[int])  # the numbers of the open pull requests
+    prs_at: float = 0.0  # when GitHub was last read: an ask younger than that read is not judged by it
     jobs: Jobs = field(default_factory=dict[str, tuple[str, str]])
 
     def __post_init__(self) -> None:
@@ -92,15 +98,16 @@ def job_names(registry: Row) -> Jobs:
     return out
 
 
-def look(con: sqlite3.Connection, prs: Sequence[PR] | None, registry: Row) -> Known:
+def look(con: sqlite3.Connection, prs: Sequence[PR] | None, registry: Row, prs_at: float = 0.0) -> Known:
     """Everything else the hub knows that says how a notice reads now. `prs`: the open pull requests (hub/loose.py),
-    None when they were not read."""
+    None when the last read failed; `prs_at`: when they were read."""
     alarms = {str(r[0]) for r in con.execute('SELECT key FROM alarms')}
     return Known(alarms=alarms if '_baseline' in alarms else None,  # no first pass yet: an empty list proves nothing
                  tasks={int(r[0]): (str(r[1]), str(r[2])) for r in con.execute('SELECT id, status, title FROM tasks')},
                  asked={int(r[0]) for r in con.execute(
                      "SELECT task_id FROM questions WHERE status = 'open' AND task_id IS NOT NULL")},
-                 merging=None if prs is None else {int(t) for p in prs if not p['draft'] for t in p['tasks']},
+                 merging=None if prs is None else {int(t) for p in prs for t in p['tasks']},
+                 prs={int(p['number']) for p in prs or ()}, prs_at=prs_at,
                  jobs=job_names(registry))
 
 
@@ -150,7 +157,7 @@ COUNTS = re.compile(r'(?:^\d+)|(?:\b\d+(?= ?(?:%|min\b|h\b|hours\b|days\b|runs\b
 
 def trouble(x: Row) -> str:
     """The one name of what a notice is about, whoever sent it."""
-    key = re.sub(r'(?::ok|:gone|:once|-back|-down)$', '', str(x['key']))
+    key = re.sub(r'(?::ok|:gone|:once|-back|-down)+$', '', str(x['key']))
     if m := re.match(r'job:([^:]+):[^:]+:(.+)', key):
         return f'job:{m[1]}:{short_unit(m[2])}'
     if m := re.match(r'failed-(.+)', key):
@@ -170,17 +177,12 @@ JOB = re.compile(r'job:[^:]+:.')  # a job's trouble name: job:<box>:<unit>
 
 
 def same_job(name: str, jobs: dict[str, list[str]]) -> str:
-    """A job's own alarm ('sync', 'sync-stale', 'sync-<box>') belongs to the thread of that job, when one box runs it."""
-    if ':' in name:
-        return name
-    words = name.split('-')
-    for n in range(len(words), 0, -1):
-        hits = jobs.get('-'.join(words[:n]), [])
-        tail = '-'.join(words[n:])
-        mine = [h for h in hits if h.split(':')[1] == tail] or hits
-        if len(mine) == 1:
-            return mine[0]
-    return name
+    """A job's own alarm ('sync', 'sync-<box>') belongs to the thread of that job, when one box runs it. 'sync-stale' does
+    not: it can ask for his hands while the job's failure is an agent's."""
+    hits = jobs.get(name, [])
+    if len(hits) == 1:
+        return hits[0]
+    return next((h for hs in jobs.values() for h in hs if name == f'{h.split(":", 2)[2]}-{h.split(":")[1]}'), name)
 
 
 def named(rows: Iterable[Row]) -> list[tuple[str, Row]]:
@@ -341,7 +343,9 @@ def action(name: str, x: Row, step: str, jobs: Jobs) -> dict[str, str] | None:
     """The one thing to tap, or None: its link, the command its step names, the pull request, its task, the job."""
     body = str(x['body'])
     task = TASK.search(str(x['title']))
-    if m := COMMAND.match(step):
+    if name.startswith('repair:'):  # its words can come from a log through a model: only the hub's own link counts
+        return go(str(x['link'])) if x['link'] else None
+    if m := COMMAND.fullmatch(step):
         return {'label': 'Copy the command', 'copy': m[1].strip(), 'icon': 'copy'}
     url = URL.search(step)
     href = str(x['link']) or (url[0] if url else '') or pulls(body)
@@ -371,25 +375,34 @@ def needs_him(x: Row) -> bool:
     return x['level'] == 'urgent' and not agent_fixes(key, title)
 
 
-def task_over(tid: int, body: str, known: Known) -> bool:
-    """A task's ask is over: the task is closed, its question has no open card, its pull request is no longer open."""
+def task_over(tid: int, x: Row, known: Known) -> bool:
+    """A task's ask is over: the task is closed, its question has no open card, its pull request is no longer open. What
+    the hub can't tell (GitHub not read since the ask, a pull request it names still open) leaves the ask open."""
+    body = str(x['body'])
     if known.tasks.get(tid, ('', ''))[0] in CLOSED:
         return True
     if QUESTION.search(body):
         return known.asked is not None and tid not in known.asked
-    return bool(MERGE.search(body)) and known.merging is not None and tid not in known.merging
+    if not MERGE.search(body) or known.merging is None or known.prs_at <= x['created_at']:
+        return False
+    return tid not in known.merging and not known.prs & {int(n) for n in PR_NAMED.findall(body)}
 
 
 def ending(name: str, rows: list[Row], x: Row, known: Known, now: float) -> str:
-    """Why a trouble or an ask is over ('' while it is open)."""
+    """Why a trouble or an ask is over ('' while it is open). 'fixed' needs a 🟢; silence only says it was not reported
+    again. The hub's live alarm list wins over both."""
+    if name in known.wrong:
+        return ''
     age = now - rows[-1]['created_at']
     if is_fixed(rows[-1]):
         return 'fixed'
-    if (m := TASK.search(str(x['title']))) and task_over(int(m[1]), str(x['body']), known):
+    if (m := TASK.search(str(x['title']))) and task_over(int(m[1]), x, known):
         return 'closed'
     watched = any(str(r['source']).endswith('Machines') or str(r['key']).startswith('failed-') for r in rows)
-    if watched and known.alarms is not None and age > SETTLED and name not in known.wrong:
-        return 'fixed'
+    if watched and known.alarms is not None and age > SETTLED:
+        return 'quiet'
+    if name.startswith('repair:') and name != 'repair:paused':  # told once, and it waits for him
+        return ''
     return 'quiet' if age > (SILENT if is_trouble(x) else ASK_DAYS) else ''
 
 
@@ -438,8 +451,11 @@ def group_of(x: Row, rows: list[Row], over: str, now: float) -> tuple[str, str]:
 def thread(name: str, rows: list[Row], known: Known, now: float) -> Thread:
     rows = episode(rows)
     told = [x for x in rows if not is_fixed(x)] or rows
-    # the machine's own "X keeps failing" gives way to the job's own alarm: it says more
-    x = next((r for r in reversed(told) if not str(r['key']).startswith(('job:', 'failed-'))), told[-1])
+    # what asks for his hands stays on top while the trouble is open, whoever repeats it in milder words; else the
+    # machine's own "X keeps failing" gives way to the job's own alarm: it says more
+    his = [r for r in told if needs_him(r)]
+    own = [r for r in told if not str(r['key']).startswith(('job:', 'failed-'))]
+    x = (his or own or told)[-1]
     last = rows[-1]
     ends = is_trouble(x) or needs_him(x) or is_fixed(last)
     group, over = group_of(x, rows, ending(name, rows, x, known, now) if ends else '', now)
@@ -510,7 +526,7 @@ def superseded(ts: list[Thread], now: float) -> None:
 
 def threads(rows: list[Row], known: Known, now: float) -> list[Thread]:
     """Every trouble and piece of news as one entry: what needs him first, urgent on top, newest first within a group.
-    `rows`: the notices of the last WINDOW, oldest first."""
+    `rows`: the notices of the last WINDOW and older ones still open, oldest first."""
     by: dict[str, list[Row]] = {}
     for name, x in named(rows):
         by.setdefault(name, []).append(x)
@@ -519,14 +535,26 @@ def threads(rows: list[Row], known: Known, now: float) -> list[Thread]:
     superseded(found, now)
     out = sorted(piled(found), key=lambda t: (order.index(t['group']), not t['urgent'], -t['at']))
     now_on = [t for t in out if t['group'] != 'earlier']
-    return now_on + [t for t in out if t['group'] == 'earlier'][:EARLIER_MAX]
+    past = [t for t in out if t['group'] == 'earlier' and now - t['at'] < WINDOW]
+    return now_on + past[:EARLIER_MAX]
 
 
 def told_today(rows: list[Row], new: Row) -> bool:
-    """`new` is a trouble the phone already heard of, or is about to, in `rows` (the last day's notices)."""
+    """`new` is a trouble the phone already heard of, or is about to, in `rows` (the last day's notices). A 🟢 in between
+    ends that: what breaks again is news again. So is a trouble that turns urgent."""
+    pairs = named([*rows, new])
+    mine, loud = pairs[-1][0], new['level'] == 'urgent'
+    start = max((i for i, (n, x) in enumerate(pairs[:-1]) if n == mine and is_fixed(x)), default=-1) + 1
+    since = pairs[start:-1]
+    if loud and any(x['level'] == 'urgent' and x['state'] == 'pushed' and x['topic'] == new['topic'] for _, x in since):
+        return True
     if not is_trouble(new) or is_fixed(new):
         return False
+    return any(n == mine and x['state'] in ('pushed', 'held') and (x['level'] == 'urgent' or not loud) for n, x in since)
+
+
+def turned(rows: list[Row], new: Row) -> bool:
+    """`new` would repeat `rows[0]`, but the trouble turned in between: a 🟢 closed that row, or broke that quiet."""
     pairs = named([*rows, new])
-    loud = new['level'] == 'urgent'  # news of a trouble turning urgent still goes out
-    return any(n == pairs[-1][0] and x['state'] in ('pushed', 'held') and (x['level'] == 'urgent' or not loud)
-               for n, x in pairs[:-1])
+    mine = {pairs[0][0], pairs[-1][0]}
+    return rows[0]['state'] == 'resolved' or any(n in mine and is_fixed(x) != is_fixed(new) for n, x in pairs[1:-1])

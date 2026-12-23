@@ -236,7 +236,7 @@ class NotifyTest(unittest.TestCase):
         self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on devbox'}, now=at(20, 9))
         again = self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on cloud, devbox'},
                             now=at(20, 16))
-        self.assertEqual((again['level'], again['state']), ('normal', 'kept'))  # on the page, no second ping
+        self.assertEqual((again['level'], again['state']), ('urgent', 'kept'))  # on the page, no second ping
         new = self.n.post({'level': 'urgent', 'title': '🔴 cloud is down'}, now=at(20, 16, 1))
         self.assertEqual(new['state'], 'pushed')
 

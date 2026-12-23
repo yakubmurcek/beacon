@@ -1360,7 +1360,7 @@ What may ping, and when:
   `drift:<hub>:sources` (the hub's GitHub login) stays urgent.
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window, titled by what is inside ("1 needs you, 4 news").
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws every held alarm of its trouble.
-- At most 8 quiet pushes a day (urgent ones never count against it). **The same trouble pings once a day**, whoever reports
+- At most 8 quiet pushes a day (urgent ones never count against it). **The same trouble pings once a day** until its 🟢, whoever reports
   it: the box's `failed-<unit>`, the hub's `job:<box>:…:<unit>` and the job's own key are one trouble (`inbox.trouble`,
   `inbox.same_job`). The same key within its `every`, or the same first five words within 6 h, counts as a repeat.
 
@@ -1373,8 +1373,12 @@ rewritten for it: the entries are worked out from the stored notices at every re
 - **News**: counts as unread for 24 h; leaves for Earlier after 3 days, or after 1 when its sender has newer news.
 - **Earlier**: fixed, done, closed, gone quiet, old news.
 
-A trouble closes by its 🟢, when the hub's alarm list no longer names it, when its task is closed, its question has no open
-card or its pull request is no longer open, or when nobody reported it for 3 days (a one-off ask: 7).
+How an entry ends. The hub's live alarm list wins: what it still names stays open, whatever else was said. Else a 🟢 makes
+it "Fixed" (nothing else does); a closed task, an answered card, or a pull request gone from a GitHub read newer than the ask
+makes it "Closed"; an alarm the list no longer names, or one nobody repeated for 3 days (a one-off ask: 7), reads "Not
+reported again". A job self-repair gave up on (`repair:`) waits for its 🟢 or his Done, with no time limit. An open trouble
+keeps its highest level and his step, however mildly it is repeated, and what breaks again after its 🟢 is a new alarm that
+pings again. "Copy the command" is offered only for a sign-in on one of his own machines, never from self-repair's words.
 
 | API | |
 |---|---|

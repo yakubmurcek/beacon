@@ -31,7 +31,7 @@ const TABS = [
   ['news', 'News', '📰', 'No news in the last three days.'],
   ['earlier', 'Earlier', '🗂️', 'Nothing earlier in the last two weeks.'],
 ];
-const OVER = { fixed: ['✅', 'Fixed'], done: ['✔️', 'Done'], closed: ['✅', 'Closed'], quiet: ['💤', 'Went quiet'] };
+const OVER = { fixed: ['✅', 'Fixed'], done: ['✔️', 'Done'], closed: ['✅', 'Closed'], quiet: ['💤', 'Not reported again'] };
 
 const all = () => st.data?.threads || [];
 const inTab = (tab) => all().filter((t) => t.group === tab);
@@ -261,7 +261,7 @@ function render() {
     h('div', { class: 'in-main' },
       h('h1', null, need ? `${plural(need, 'thing needs', 'things need')} you` : 'Nothing needs you'),
       h('nav', { class: 'seg in-tabs', 'aria-label': 'Inbox' }, TABS.map(tab)),
-      st.tab === 'broken' && inTab('broken').length ? h('p', { class: 'in-say' }, 'Not yours to fix. Each one closes when its machine reports it works again.') : '',
+      st.tab === 'broken' && inTab('broken').length ? h('p', { class: 'in-say' }, 'Each one closes when its machine reports it works again.') : '',
       st.tab === 'news' && inTab('news').some((t) => t.unread) ? h('div', { class: 'in-say' }, act('', 'check', 'Mark news read', clearNews)) : '',
       list(st.tab)),
     phone(d));
