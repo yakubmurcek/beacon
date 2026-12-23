@@ -38,7 +38,7 @@ EARLIER_MAX = 80
 
 EMOJI = re.compile(r'^(?:[\U0001F1E6-\U0001F1FF]{2}|[←-⯿\U0001F000-\U0001FAFF])'
                    r'[️‍\U0001F000-\U0001FAFF♀♂]*\s*')
-FIXED = re.compile(r'^🟢|: main passes its checks again')
+FIXED = re.compile(r'(?:^🟢)|(?:: main passes its checks again)')
 BAD = ('🔴', '⚠', '🟠')
 
 # Failures an agent fixes, not his hands (hub/notify.py keeps them from ever being urgent).
@@ -57,7 +57,7 @@ FOR_AGENT = '👉 reply here'  # the retired chat bridge's hint; nobody to reply
 MERGE = re.compile(r'\bMerge it, or tell me|\btap Merge\b')
 QUESTION = re.compile(r'\bone question:')
 STUCK = re.compile(r'^The agent stopped short', re.M)
-TASK = re.compile(r'\s*\(#(\d+)\)\s*$')
+TASK = re.compile(r'\(#(\d+)\)$')
 CLOSED = ('done', 'dropped', 'canceled', 'cancelled')
 PULL = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+')
 URL = re.compile(r'https?://[^\s<>)\]]+')
@@ -145,7 +145,7 @@ BY_WORDS = tuple((re.compile(rx, re.I), key) for rx, key in (
 
 
 # the numbers that change while the news stays the same: '9 keys …', '86% full', 'for 4 runs' (never pi-1 against pi-2)
-COUNTS = re.compile(r'^\d+|\b\d+(?= ?(?:%|min\b|h\b|hours\b|days\b|runs\b))')
+COUNTS = re.compile(r'(?:^\d+)|(?:\b\d+(?= ?(?:%|min\b|h\b|hours\b|days\b|runs\b)))')
 
 
 def trouble(x: Row) -> str:
