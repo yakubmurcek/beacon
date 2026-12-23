@@ -1016,6 +1016,7 @@ class HubLoopsTest(unittest.TestCase):
                                               'Notify.watch.<locals>.loop', 'Logins.watch.<locals>.loop',
                                               'Machines.watch.<locals>.loop',
                                               'Questions.harvest_open', 'Loose.refresh',
+                                              'Knowledge.warm.<locals>.run',  # once after a start, no loop
                                               'start_background.<locals>.warm']))
         self.assertEqual(self.started(HUB_LOOPS='1', HUB_ALARMS='1'), got)
 
