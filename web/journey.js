@@ -89,7 +89,7 @@ function workersCard() {
 
 function waitingCard() {
   const w = board.waiting;
-  return h('a', { class: 'jr-stat', href: '/decisions' }, h('span', { class: 'jr-lab' }, 'Waits for you'),
+  return h('a', { class: 'jr-stat', href: '/decisions' }, h('span', { class: 'jr-lab' }, 'Waiting on you'),
     h('span', { class: 'jr-row' }, h('b', { class: w.count ? 'you' : '' }, num(w.count)), h('span', { class: 'muted jr-unit' }, w.count === 1 ? 'question' : 'questions'),
       h('span', { class: 'jr-dots', 'aria-hidden': 'true' }, Array.from({ length: Math.min(w.count, 30) }, () => h('i')))),
     h('span', { class: 'jr-sub' }, w.count ? `Oldest ${ago(w.oldest)}` : 'All answered'));
@@ -140,7 +140,7 @@ function status() {
   if (running()) return ['live', 'Running now'];
   if (trip.status === 'done') return ['done', 'Finished'];
   if (trip.status === 'dropped') return ['', 'Dropped'];
-  if (asksNow()) return ['waits', 'Waits for you'];
+  if (asksNow()) return ['waits', 'Waiting on you'];
   return ['', trip.parked ? 'Set aside' : 'Not finished yet'];
 }
 
