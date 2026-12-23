@@ -833,45 +833,46 @@
    "page": "inbox",
    "label": "Phone pings switch",
    "kind": "card",
-   "selector": "section.ping",
+   "selector": ".in-here",
    "when": "only when phone pings are set up"
-  },
-  {
-   "id": "inbox.numbers",
-   "page": "inbox",
-   "label": "Inbox numbers",
-   "kind": "card",
-   "selector": "#view > section.tiles"
   },
   {
    "id": "inbox.this-week",
    "page": "inbox",
    "label": "This week chart and rules",
    "kind": "card",
-   "selector": "section.week"
+   "selector": ".in-phone"
   },
   {
    "id": "inbox.filters",
    "page": "inbox",
-   "label": "Inbox filter",
+   "label": "Inbox tabs",
    "kind": "filters",
-   "selector": "#view .filters"
+   "selector": ".in-tabs"
   },
   {
    "id": "inbox.list",
    "page": "inbox",
    "label": "Notices",
    "kind": "list",
-   "selector": "section.list",
-   "when": "only when there are notices"
+   "selector": ".in-list, .in-boxes",
+   "when": "only when the tab has notices"
   },
   {
    "id": "inbox.notice",
    "page": "inbox",
    "label": "One notice",
    "kind": "card",
-   "selector": "article.notice",
-   "when": "only when there are notices"
+   "selector": "article.in-row",
+   "when": "only when the tab has notices"
+  },
+  {
+   "id": "inbox.panel",
+   "page": "inbox",
+   "label": "One notice, opened",
+   "kind": "card",
+   "selector": "#drawer",
+   "when": "only when a notice is open"
   },
   {
    "id": "outreach.summary",

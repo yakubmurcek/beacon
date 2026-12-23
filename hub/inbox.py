@@ -1,0 +1,532 @@
+# pyright: strict
+"""What the inbox shows: the stored notices (hub/notify.py) read as troubles and news, never as a list of log lines.
+
+Nothing here writes. Every notice ever sent stays in its table; these rules only decide how it reads:
+
+  one trouble, one entry   Notices about the same thing (the box's own alarm, the hub's alarm, the job's alarm) share a
+                           thread (`threads`): newest words, since when, how often. Its end closes it: a 🟢, the hub's
+                           alarm list no longer naming it, its task closed, or nothing heard for SILENT.
+  needs   his hands: a login, a dead box, a disk, a repair an agent gave up on, a pull request to merge, a question.
+          Stays until it ends or he taps Done. Asks of one kind (every merge, every question) are one entry.
+  broken  something an agent or the machine itself repairs. Shown, never counted as unread.
+  news    worth knowing. Counts as unread for NEWS_FRESH, shown for NEWS_SHOWN or until its sender has newer news.
+  earlier fixed, done, gone quiet, old news, quiet records.
+
+`plain` turns a machine's alarm line into a sentence; the phone's pushes use it too, so both say the same.
+"""
+import re
+import sqlite3
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import quote
+
+from loose import PR
+
+Row = dict[str, Any]
+Thread = dict[str, Any]
+Jobs = dict[str, tuple[str, str]]  # unit -> (title, where it is explained)
+
+DAY = 86400
+WINDOW = 14 * DAY        # how far back the inbox reads
+SILENT = 3 * DAY          # an open trouble repeats daily; one not heard of for this long is over
+ASK_DAYS = 7 * DAY       # a one-off ask (merge this, answer that) waits longer: nobody repeats it
+NEWS_FRESH = DAY         # news counts as unread this long ...
+NEWS_SHOWN = 3 * DAY     # ... and stays under News this long
+SETTLED = 3600           # the hub's alarm list is trusted about a trouble once its last notice is this old
+EARLIER_MAX = 80
+
+EMOJI = re.compile(r'^(?:[\U0001F1E6-\U0001F1FF]{2}|[←-⯿\U0001F000-\U0001FAFF])'
+                   r'[️‍\U0001F000-\U0001FAFF♀♂]*\s*')
+FIXED = re.compile(r'(?:^🟢)|(?:: main passes its checks again)')
+BAD = ('🔴', '⚠', '🟠')
+
+# Failures an agent fixes, not his hands (hub/notify.py keeps them from ever being urgent).
+AGENT_FIXES = ('drift:',    # an outdated checkout, an old tool copy, a collector that stopped (hub/freshness.py)
+               'job:',      # a scheduled job that keeps failing or did not run (hub/machines.py)
+               'failed-',   # a systemd unit's OnFailure alarm on a box ("failed-<unit>.service")
+               'disk-',     # a disk filling up (the box's disk-watch)
+               'workflow-drift-')  # a job the workflow registry does not name
+AGENT_FIX_ENDS = (':disk',)  # the hub's own full-disk alarm, machine:<box>:disk, for a box with no disk-watch
+HANDS_KEYS = (':sources',)  # drift:<hub>:sources is the hub's GitHub login gone: his hands (hub/machines.py _lag)
+# red CI on main and a collection run that failed, sent as 🔴 without a machine key ("spadl": a sender in Czech)
+AGENT_FIX_WORDS = ('fails its checks', 'main is red', 'had errors', ' spadl')
+HANDS_WORDS = re.compile(r'\bsign(?:s|ed)? (?:in|out)\b|\blogin needs\b|no second copy|\bneeds? you\b'
+                         r'|pool is not healthy', re.I)
+FOR_AGENT = '👉 reply here'  # the retired chat bridge's hint; nobody to reply to on this page
+MERGE = re.compile(r'\bMerge it, or tell me|\btap Merge\b')
+QUESTION = re.compile(r'\bone question:')
+STUCK = re.compile(r'^The agent stopped short', re.M)
+TASK = re.compile(r'\(#(\d+)\)$')
+CLOSED = ('done', 'dropped', 'canceled', 'cancelled')
+PULL = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+')
+URL = re.compile(r'https?://[^\s<>)\]]+')
+COMMAND = re.compile(r'^(?:run )?`?((?:ssh|sudo|claude)\s[^`]+)`?$', re.I)
+JOB_SAYS = re.compile(r'(keeps failing|did not run when it should have|is no longer (?:running|scheduled)'
+                      r'|failed on its one run|failed)\b')
+
+
+@dataclass
+class Known:
+    """What the hub knows besides the notices."""
+    alarms: set[str] | None = None  # the machine alarms open now; None: not known, so nothing closes by it
+    tasks: dict[int, tuple[str, str]] = field(default_factory=dict[int, tuple[str, str]])  # id -> (status, title)
+    asked: set[int] | None = None   # tasks with an open card on Decisions; None: not known
+    merging: set[int] | None = None  # tasks with an open pull request; None: not known
+    jobs: Jobs = field(default_factory=dict[str, tuple[str, str]])
+
+    def __post_init__(self) -> None:
+        self.wrong = {trouble({'key': k, 'source': '', 'title': ''}) for k in self.alarms or ()}  # the alarms, by trouble
+
+
+def job_names(registry: Row) -> Jobs:
+    """What each job is called and where the Workflows page explains it, from the owner's workflow registry."""
+    out: Jobs = {}
+    flows: list[Row] = registry.get('workflow') or []
+    for wf in flows:
+        check: Row = wf['check'] if isinstance(wf.get('check'), dict) else {}
+        for unit in (wf.get('name'), check.get('unit'), check.get('label')):
+            if unit:
+                out.setdefault(short_unit(str(unit)), (str(wf.get('title') or humanize(str(unit))),
+                                                       f"/map#{quote(str(wf.get('area') or 'other'))}/{quote(str(wf['name']))}"))
+    return out
+
+
+def look(con: sqlite3.Connection, prs: Sequence[PR] | None, registry: Row) -> Known:
+    """Everything else the hub knows that says how a notice reads now. `prs`: the open pull requests (hub/loose.py),
+    None when they were not read."""
+    alarms = {str(r[0]) for r in con.execute('SELECT key FROM alarms')}
+    return Known(alarms=alarms if '_baseline' in alarms else None,  # no first pass yet: an empty list proves nothing
+                 tasks={int(r[0]): (str(r[1]), str(r[2])) for r in con.execute('SELECT id, status, title FROM tasks')},
+                 asked={int(r[0]) for r in con.execute(
+                     "SELECT task_id FROM questions WHERE status = 'open' AND task_id IS NOT NULL")},
+                 merging=None if prs is None else {int(t) for p in prs if not p['draft'] for t in p['tasks']},
+                 jobs=job_names(registry))
+
+
+def split(title: str) -> tuple[str, str]:
+    """(its leading emoji, the words)."""
+    m = EMOJI.match(title)
+    return (m.group(0).strip(), title[m.end():]) if m else ('', title)
+
+
+def agent_fixes(key: str, title: str) -> bool:
+    """A failure an agent can fix by itself: never worth waking him for."""
+    if key.endswith(HANDS_KEYS):
+        return False
+    return key.startswith(AGENT_FIXES) or key.endswith(AGENT_FIX_ENDS) or any(w in title.lower() for w in AGENT_FIX_WORDS)
+
+
+def headline(title: str, body: str) -> tuple[str, str]:
+    """A first line that only announces ("Needs a look:") says nothing: the next line joins it."""
+    if title.rstrip().endswith(':') and len(split(title)[1].split()) <= 6 and body.strip():
+        first, _, rest = body.strip().partition('\n')
+        return f'{title.rstrip()} {first.lstrip("•·- ").strip()}'[:160], rest
+    return title, body
+
+
+# ------------------------------------------------------------ which trouble a notice is about
+
+def box_of(x: Row) -> str:
+    return split(str(x['source']))[1].strip()
+
+
+def short_unit(unit: str) -> str:
+    """'com.example.sync' (launchd) and 'sync.service' (systemd) are both 'sync'."""
+    unit = re.sub(r'\.(?:service|timer)$', '', unit)
+    return unit.rsplit('.', 1)[-1] if unit.count('.') >= 2 else unit
+
+
+# an alarm sent without a key, known by its words: (words, the trouble's key)
+BY_WORDS = tuple((re.compile(rx, re.I), key) for rx, key in (
+    (r'^(\S+) not answering\b|^(\S+) answers again\b', 'machine:'),
+    (r'^Claude login needs a refresh on (\S+)$', 'claude-login:'),
+    (r'^(\S+): (?:a change on main fails its checks|main passes its checks again|main is red)', 'ci:')))
+
+
+# the numbers that change while the news stays the same: '9 keys …', '86% full', 'for 4 runs' (never pi-1 against pi-2)
+COUNTS = re.compile(r'(?:^\d+)|(?:\b\d+(?= ?(?:%|min\b|h\b|hours\b|days\b|runs\b)))')
+
+
+def trouble(x: Row) -> str:
+    """The one name of what a notice is about, whoever sent it."""
+    key = re.sub(r'(?::ok|:gone|:once|-back|-down)$', '', str(x['key']))
+    if m := re.match(r'job:([^:]+):[^:]+:(.+)', key):
+        return f'job:{m[1]}:{short_unit(m[2])}'
+    if m := re.match(r'failed-(.+)', key):
+        return f'job:{box_of(x)}:{short_unit(m[1])}'
+    if m := re.match(r'main-red-(?:.*/)?(.+)', key):
+        return f'ci:{m[1].lower()}'
+    if key:
+        return key
+    words = split(str(x['title']))[1]
+    for rx, name in BY_WORDS:
+        if m := rx.match(words):
+            return name + next(g for g in m.groups() if g).lower()
+    return f'words:{box_of(x)}:' + COUNTS.sub('#', words.lower())
+
+
+JOB = re.compile(r'job:[^:]+:.')  # a job's trouble name: job:<box>:<unit>
+
+
+def same_job(name: str, jobs: dict[str, list[str]]) -> str:
+    """A job's own alarm ('sync', 'sync-stale', 'sync-<box>') belongs to the thread of that job, when one box runs it."""
+    if ':' in name:
+        return name
+    words = name.split('-')
+    for n in range(len(words), 0, -1):
+        hits = jobs.get('-'.join(words[:n]), [])
+        tail = '-'.join(words[n:])
+        mine = [h for h in hits if h.split(':')[1] == tail] or hits
+        if len(mine) == 1:
+            return mine[0]
+    return name
+
+
+def named(rows: Iterable[Row]) -> list[tuple[str, Row]]:
+    """Every notice with its trouble's name, a job's own alarms joined to the machine's alarm about that job."""
+    first = [(trouble(x), x) for x in rows]
+    jobs: dict[str, list[str]] = {}
+    for name in dict.fromkeys(n for n, _ in first if JOB.match(n)):
+        jobs.setdefault(name.split(':', 2)[2], []).append(name)
+    return [(same_job(n, jobs), x) for n, x in first]
+
+
+def is_fixed(x: Row) -> bool:
+    return bool(FIXED.search(str(x['title']))) or str(x['key']).endswith((':ok', '-back'))
+
+
+def is_trouble(x: Row) -> bool:
+    """Something wrong (it has an end), not news."""
+    title, key = str(x['title']), str(x['key'])
+    if str(x['body']).startswith(FOR_AGENT):  # housekeeping an agent was meant to be told to do
+        return True
+    return title.startswith(BAD) or agent_fixes(key, title) or key.startswith(('machine:', 'claude-login:', 'repair:'))
+
+
+# ------------------------------------------------------------ plain words
+
+def humanize(unit: str) -> str:
+    words = re.sub(r'[-_@]+', ' ', short_unit(unit)).strip()
+    words = re.sub(r'\b(?:ui|ai|tv|pr)\b', lambda m: m[0].upper(), words)
+    return words[:1].upper() + words[1:]
+
+
+def count(n: int, what: str) -> str:
+    return f'{n} {what}{"s" * (n != 1)}'
+
+
+def hours(text: str) -> str:
+    """'432 h' -> '18 days': nobody reads 432 hours."""
+    def say(m: re.Match[str]) -> str:
+        n = int(m[1])
+        return f'{round(n / 24)} days' if n >= 48 else count(n, 'hour')
+    return re.sub(r'\b(\d+) h\b', say, text)
+
+
+DRIFT = tuple((re.compile(rx), out) for rx, out in (
+    (r'its collector stopped updating', '{box} stopped sending its numbers'),
+    (r'its job list stopped updating', '{box} stopped listing its jobs'),
+    (r'its sessions post no cards', 'Sessions on {box} send no cards'),
+    (r'(.+?) \S+ is outdated \(newest', '{name} on {box} is an old version'),
+    (r'(.+?)(?: \(\w+\))? is an old copy', '{name} on {box} is an old copy'),
+    (r'(.+?) is outdated: missing', '{name} on {box} misses the latest changes')))
+# what a program printed after the news: an exit code, a log's path, an error dump
+TAILS = re.compile(r'(?:: rsync exit \d+\.?.*|\.? Log: \S+.*|[:,.]? journalctl .*|: [^:]*(?:: )?.*(?:Error:|HTTP \d|\w+ --\w).*'
+                   r'|: !? ?~/.*)$')
+
+
+def job_sentence(words: str, key: str, jobs: Jobs) -> str:
+    """'Nightly backup keeps failing on <box>' from a job's alarm, or ''."""
+    m = re.match(r'(?:job:([^:]+):[^:]+:|failed-)(.+)', re.sub(r':ok$', '', key))
+    says = JOB_SAYS.search(words)
+    if not m or not says:
+        return ''
+    unit = re.sub(r':(?:gone|once)$', '', m[2]).rsplit('\\', 1)[-1]
+    box = m[1] or next(iter(re.findall(r' on (\S+) keeps', words)), '')
+    title = jobs.get(short_unit(unit), (humanize(unit), ''))[0]
+    verb = says[1]
+    if re.search(r'[^s]s$', title.lower()):  # 'Mac backup snapshots keep failing'
+        verb = verb.replace('keeps', 'keep').replace('is no', 'are no')
+    return f'{title} {verb}' + (f' on {box}' if box else '')
+
+
+def drift_sentence(words: str, key: str) -> str:
+    """An outdated copy's or a silent box's alarm as a sentence, or ''."""
+    if m := re.match(r'(\S+) (?:stopped reporting|is offline) \((.+)\)', words):
+        return f'{m[1]} has been silent for {hours(m[2])}'
+    m = re.match(r'(\S+): (.+)', words)
+    if not m or not key.startswith(('drift:', 'machine:')):
+        return ''
+    for rx, out in DRIFT:
+        if hit := rx.match(m[2]):
+            name = hit[1] if rx.groups else ''
+            return out.format(name=name, box=m[1])
+    return ''
+
+
+def sentence(title: str, key: str = '', jobs: Jobs | None = None) -> str:
+    """An alarm line as a plain sentence, without its emoji; a person's or an agent's own words stay as they are."""
+    words = re.sub(r'^fixed: ', '', split(title)[1])
+    if said := job_sentence(words, key, jobs or {}) or drift_sentence(words, key):
+        return said
+    if m := re.match(r'(\S+): main is red', words):
+        return f'{m[1]}: the latest version fails its checks'
+    if m := re.match(r'(\S+): (\d+) green PRs open', words):
+        return f'{count(int(m[2]), "pull request")} in {m[1]} wait{"s" * (m[2] == "1")} for your Merge'
+    if not (title.startswith(BAD) or agent_fixes(key, title)):
+        return words
+    cut = TAILS.sub('', re.sub(r' \(\+\d+ more\)$', '', words)).rstrip(' .:,')
+    return cut if len(cut.split()) >= 3 else words
+
+
+def plain(x: Row, jobs: Jobs | None = None) -> str:
+    """The notice's first line for the phone: its emoji and a plain sentence."""
+    return f'{split(str(x["title"]))[0]} {sentence(str(x["title"]), str(x["key"]), jobs)}'.strip()
+
+
+LABELS = {'Why': 'why', 'Tried': 'tried', 'What it is for': 'what'}
+
+
+def parts(body: str) -> dict[str, str]:
+    """A body read as what to do, why, what was tried, and the rest. The old chat bridge's "reply here" lines go:
+    there is no one to reply to."""
+    out = {'step': '', 'why': '', 'tried': '', 'what': '', 'detail': ''}
+    rest: list[str] = []
+    for line in body.split('\n'):
+        t = line.strip()
+        if t.startswith(FOR_AGENT) or MERGE.search(t):
+            continue
+        m = re.match(r'(Why|Tried|What it is for): (.+)', t)
+        if t.startswith('👉') and not out['step']:
+            step = re.sub(r'^👉\s*(?:Next(?: step)?: )?', '', t)
+            out['step'] = step if COMMAND.match(step) else step[:1].upper() + step[1:]
+        elif m:
+            out[LABELS[m[1]]] = m[2]
+        else:
+            rest.append(line.rstrip())
+    out['detail'] = '\n'.join(rest).strip()
+    return out
+
+
+def push_body(body: str) -> str:
+    """A body for the phone, without the lines that ask for a reply nobody reads."""
+    return '\n'.join(x for x in body.split('\n') if not x.strip().startswith(FOR_AGENT)).strip()
+
+
+# ------------------------------------------------------------ one action
+
+PLACES = tuple((re.compile(rx), label, icon) for rx, label, icon in (
+    (r'#/login/', 'Sign in', 'key'), (r'(?:^|//[^/]+)/outreach', 'Open the lead', 'lead'),
+    (r'(?:^|//[^/]+)/decisions', 'Answer', 'answer'), (r'#/task/|^/tasks', 'Open the task', 'task'),
+    (r'github\.com/[^/]+/[^/]+/pulls$', 'See the pull requests', 'pull'),
+    (r'github\.com/.+/pull/', 'Open the pull request', 'pull'), (r'^/map', 'See the job', 'job'),
+    (r'(?:^|//[^/]+)/machines', 'See the machine', 'machine'), (r'', 'Open', 'open')))
+
+
+def go(href: str) -> dict[str, str]:
+    label, icon = next((label, icon) for rx, label, icon in PLACES if rx.search(href))
+    return {'label': label, 'href': href, 'icon': icon}
+
+
+def pulls(body: str) -> str:
+    """The pull request a body names, or its repo's list when it names several."""
+    hits = list(PULL.finditer(body))
+    if len({m[1] for m in hits}) != 1:
+        return ''
+    return hits[0][0] if len(hits) == 1 else f'https://github.com/{hits[0][1]}/pulls'
+
+
+def action(name: str, x: Row, step: str, jobs: Jobs) -> dict[str, str] | None:
+    """The one thing to tap, or None: its link, the command its step names, the pull request, its task, the job."""
+    body = str(x['body'])
+    task = TASK.search(str(x['title']))
+    if m := COMMAND.match(step):
+        return {'label': 'Copy the command', 'copy': m[1].strip(), 'icon': 'copy'}
+    url = URL.search(step)
+    href = str(x['link']) or (url[0] if url else '') or pulls(body)
+    if not href and task:
+        href = '/decisions' if QUESTION.search(body) else f'/tasks#/task/{task[1]}'
+    elif not href and JOB.match(name):
+        _, box, unit = name.split(':', 2)
+        href = jobs.get(unit, ('', ''))[1] or f'/machines#/m/{quote(box)}'
+    elif not href and (m := re.match(r'(?:machine:|drift:(?=[^:]+:))([^:]+)', name)):
+        href = f'/machines#/m/{quote(m[1])}'
+    elif not href and (url := URL.search(body)):
+        href = url[0]
+    return go(href) if href else None
+
+
+# ------------------------------------------------------------ threads
+
+def needs_him(x: Row) -> bool:
+    """Only his hands or his word end it."""
+    title, body, key = str(x['title']), str(x['body']), str(x['key'])
+    if key.startswith(('job:', 'failed-')) or key == 'repair:paused':
+        return False
+    if title.startswith(('🙋', '⏸️')) or (key.startswith('machine:') and not key.endswith((':disk', ':scan'))):
+        return True
+    if MERGE.search(body) or QUESTION.search(body) or STUCK.search(body) or HANDS_WORDS.search(f'{title}\n{body}'):
+        return True
+    return x['level'] == 'urgent' and not agent_fixes(key, title)
+
+
+def task_over(tid: int, body: str, known: Known) -> bool:
+    """A task's ask is over: the task is closed, its question has no open card, its pull request is no longer open."""
+    if known.tasks.get(tid, ('', ''))[0] in CLOSED:
+        return True
+    if QUESTION.search(body):
+        return known.asked is not None and tid not in known.asked
+    return bool(MERGE.search(body)) and known.merging is not None and tid not in known.merging
+
+
+def ending(name: str, rows: list[Row], x: Row, known: Known, now: float) -> str:
+    """Why a trouble or an ask is over ('' while it is open)."""
+    age = now - rows[-1]['created_at']
+    if is_fixed(rows[-1]):
+        return 'fixed'
+    if (m := TASK.search(str(x['title']))) and task_over(int(m[1]), str(x['body']), known):
+        return 'closed'
+    watched = any(str(r['source']).endswith('Machines') or str(r['key']).startswith('failed-') for r in rows)
+    if watched and known.alarms is not None and age > SETTLED and name not in known.wrong:
+        return 'fixed'
+    return 'quiet' if age > (SILENT if is_trouble(x) else ASK_DAYS) else ''
+
+
+def episode(rows: list[Row]) -> list[Row]:
+    """The rows since the trouble last ended (a 🟢, or silence longer than SILENT); a 🟢 at the end belongs to it."""
+    start = 0
+    for i in range(1, len(rows)):
+        silent = rows[i]['created_at'] - rows[i - 1]['created_at'] > SILENT
+        if silent or (is_fixed(rows[i - 1]) and not is_fixed(rows[i])):
+            start = i
+    return rows[start:]
+
+
+def wording(x: Row, known: Known) -> str:
+    """The entry's title: what happened, in a sentence."""
+    m = TASK.search(str(x['title']))
+    if not m:
+        return sentence(str(x['title']), str(x['key']), known.jobs)
+    said, body = TASK.sub('', split(str(x['title']))[1]).strip(), str(x['body'])
+    if len(known.tasks.get(int(m[1]), ('', ''))[1]) > len(said):  # the sender cut it mid-word
+        said = said.rsplit(' ', 1)[0].rstrip(' ,:;') + '…'
+    head = 'Question about' if QUESTION.search(body) else 'Agent stuck on' if STUCK.search(body) \
+        else 'Ready to merge' if MERGE.search(body) else ''
+    return f'{head}: {said}' if head else said
+
+
+def kind_of(x: Row) -> str:
+    """'merge' or 'question' for the asks that come in piles, else ''."""
+    if QUESTION.search(str(x['body'])):
+        return 'question'
+    return 'merge' if MERGE.search(str(x['body'])) or 'green PRs open' in str(x['title']) else ''
+
+
+def group_of(x: Row, rows: list[Row], over: str, now: float) -> tuple[str, str]:
+    """(the group, why it is over)."""
+    if over:
+        return 'earlier', over
+    if needs_him(x):
+        return ('earlier', 'done') if all(r['read_at'] for r in rows) else ('needs', '')
+    if is_trouble(x):
+        return 'broken', ''
+    fresh = x['level'] != 'inbox' and now - rows[-1]['created_at'] < NEWS_SHOWN
+    return ('news' if fresh else 'earlier'), ''
+
+
+def thread(name: str, rows: list[Row], known: Known, now: float) -> Thread:
+    rows = episode(rows)
+    told = [x for x in rows if not is_fixed(x)] or rows
+    # the machine's own "X keeps failing" gives way to the job's own alarm: it says more
+    x = next((r for r in reversed(told) if not str(r['key']).startswith(('job:', 'failed-'))), told[-1])
+    last = rows[-1]
+    ends = is_trouble(x) or needs_him(x) or is_fixed(last)
+    group, over = group_of(x, rows, ending(name, rows, x, known, now) if ends else '', now)
+    unread = [r['id'] for r in rows if not r['read_at']]
+    title = wording(x, known)
+    if over == 'fixed':  # 'keeps failing' under a Fixed mark reads as a contradiction
+        title = re.sub(r'\bkeep(s?) failing\b', lambda m: f'work{m[1]} again', title)
+    said = parts(str(x['body']))
+    named_box = re.match(r'(?:job|drift):([^:]+):|machine:([^:]+)', name)
+    box = str(named_box[1] or named_box[2]) if named_box else box_of(x)
+    fresh = group == 'news' and bool(unread) and now - last['created_at'] < NEWS_FRESH
+    return {'id': last['id'], 'group': group, 'over': over, 'kind': kind_of(x) if group == 'needs' else '',
+            'icon': icon_of(name, x), 'title': title,
+            **said, 'from': box, 'urgent': group == 'needs' and any(r['level'] == 'urgent' for r in told),
+            'since': rows[0]['created_at'], 'at': last['created_at'], 'times': sum(1 + r['repeats'] for r in told),
+            'pinged': any(r['state'] == 'pushed' for r in rows), 'waits': any(r['state'] == 'held' for r in rows),
+            'unread': group == 'needs' or fresh, 'ids': unread, 'all': [r['id'] for r in rows],
+            'action': None if over in ('fixed', 'closed') else action(name, x, said['step'], known.jobs)}
+
+
+KIND_ICONS = (('machine:', '🖥️'), ('claude-login:', '🔑'), ('drift:', '📦'), ('job:', '⚙️'), ('disk-', '💾'), ('ci:', '🧪'))
+
+
+def icon_of(name: str, x: Row) -> str:
+    """The notice's own emoji; a bare alarm mark gives way to what the trouble is about."""
+    own, sender = split(str(x['title']))[0], split(str(x['source']))[0]
+    if own and not own.startswith((*BAD, '🟢')):
+        return own
+    if name.endswith(':disk'):
+        return '💾'
+    if sender not in ('', '🖥️') and not str(x['key']).startswith(('job:', 'failed-')):
+        return sender
+    return next((icon for start, icon in KIND_ICONS if name.startswith(start)), sender or own or '🔔')
+
+
+def pile(kind: str, ts: list[Thread]) -> Thread:
+    """Every ask of one kind as one entry: five questions are one trip to Decisions, not five notices."""
+    if kind == 'question':
+        title, act = f'{count(len(ts), "agent")} have a question for you', go('/decisions')
+    else:
+        title, act = 'Finished work waits for your Merge', None
+    first = max(ts, key=lambda t: float(t['at']))
+    return {**first, 'icon': '🙋' if kind == 'question' else '🔀', 'title': title, 'step': '', 'why': '', 'tried': '', 'what': '',
+            'detail': '', 'from': '', 'since': min(float(t['since']) for t in ts), 'times': 1, 'action': act,
+            'ids': [i for t in ts for i in t['ids']], 'all': [i for t in ts for i in t['all']],
+            'items': [{'title': re.sub(r'^(?:Ready to merge|Question about): ', '', str(t['title'])),
+                       'href': t['action']['href'] if t['action'] else ''} for t in ts]}
+
+
+def piled(ts: list[Thread]) -> list[Thread]:
+    out = [t for t in ts if not t['kind']]
+    for kind in ('question', 'merge'):
+        same = [t for t in ts if t['kind'] == kind]
+        out += [pile(kind, same)] if len(same) > 1 else same
+    return out
+
+
+def superseded(ts: list[Thread], now: float) -> None:
+    """A sender's older news (yesterday's brief) gives way to its newer one."""
+    newest: dict[str, float] = {}
+    for t in ts:
+        if t['group'] == 'news':
+            newest[t['from']] = max(newest.get(t['from'], 0.0), float(t['at']))
+    for t in ts:
+        if t['group'] == 'news' and t['at'] < newest[t['from']] and now - float(t['at']) > NEWS_FRESH:
+            t['group'] = 'earlier'
+
+
+def threads(rows: list[Row], known: Known, now: float) -> list[Thread]:
+    """Every trouble and piece of news as one entry: what needs him first, urgent on top, newest first within a group.
+    `rows`: the notices of the last WINDOW, oldest first."""
+    by: dict[str, list[Row]] = {}
+    for name, x in named(rows):
+        by.setdefault(name, []).append(x)
+    order = ('needs', 'broken', 'news', 'earlier')
+    found = [thread(name, xs, known, now) for name, xs in by.items()]
+    superseded(found, now)
+    out = sorted(piled(found), key=lambda t: (order.index(t['group']), not t['urgent'], -t['at']))
+    now_on = [t for t in out if t['group'] != 'earlier']
+    return now_on + [t for t in out if t['group'] == 'earlier'][:EARLIER_MAX]
+
+
+def told_today(rows: list[Row], new: Row) -> bool:
+    """`new` is a trouble the phone already heard of, or is about to, in `rows` (the last day's notices)."""
+    if not is_trouble(new) or is_fixed(new):
+        return False
+    pairs = named([*rows, new])
+    loud = new['level'] == 'urgent'  # news of a trouble turning urgent still goes out
+    return any(n == pairs[-1][0] and x['state'] in ('pushed', 'held') and (x['level'] == 'urgent' or not loud)
+               for n, x in pairs[:-1])
