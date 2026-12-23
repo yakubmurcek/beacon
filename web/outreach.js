@@ -1,6 +1,6 @@
 // Outreach: who to reach (Leads) and every research report (Research), drawn as the 2026-12-21 design boards.
 // Leads: the funnel on top (a tap filters the list), the list on the left, and on the right either the overview
-// (up next, never contacted, waiting on you, where the leads are, kept fresh by) or one lead's detail.
+// (up next, never contacted, sends to OK, where the leads are, kept fresh by) or one lead's detail.
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
 import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
@@ -402,7 +402,7 @@ function neverTile() {  // how much of the list nobody has written to yet, the s
 function waitTile() {  // open decision cards these lead groups wait on him for
   const rows = (data.waiting || []).filter((q) => !st.project || q.project === st.project);
   return h('div', { class: 'tile' },
-    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Waiting on you'), h('a', { class: 'tlink', href: '/decisions' }, 'Decisions', ic('arrow'))),
+    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Sends to OK'), h('a', { class: 'tlink', href: '/decisions' }, 'Decisions', ic('arrow'))),
     h('div', { class: 'tline' }, h('span', { class: `big ${rows.length ? 'warn' : 'good'}` }, String(rows.length)),
       h('span', { class: 'tsub' }, rows.length ? (rows.length === 1 ? 'send needs your OK' : 'sends need your OK') : 'nothing waits on you')),
     rows.length ? h('div', { class: 'wl' }, rows.slice(0, 3).map((q) => h('a', { class: 'wq', href: `/decisions#/q/${q.id}`, style: `--pc:${pcolor(q.project)}` },

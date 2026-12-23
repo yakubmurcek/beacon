@@ -96,9 +96,9 @@ function topLine(q, shape, todo, o) {
     q.blocking && h('span', { class: 'blk', title: 'The agent paused this work until you answer' }, ico('pause'), 'Paused'),
     shape.undoable && h('span', { class: 'dtag', title: 'One step takes it back' }, ico('undo'), 'Undoable'),
     todo && h('span', { class: 'dtag', title: 'Something you do by hand' }, ico('hand'), 'By hand'),
-    h('span', { class: 'dage' }, ago(q.created_at)),
-    flagButton(q, o.onGone),
-    q.task_id && q.status === 'open' && moreButton({ onDismiss: o.onDismiss, onDropTask: o.onDropTask }));
+    h('div', { class: 'dend' }, h('span', { class: 'dage' }, ago(q.created_at)),
+      flagButton(q, o.onGone),
+      q.task_id && q.status === 'open' && moreButton({ onDismiss: o.onDismiss, onDropTask: o.onDropTask })));
 }
 
 /**

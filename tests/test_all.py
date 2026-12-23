@@ -5,6 +5,7 @@ os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.pa
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -413,6 +414,27 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(main_project({'(projects root)': 300, 'budget': 5}), '(projects root)')  # a peek isn't the work
         self.assertEqual(main_project({'(projects root)': 3}), '(projects root)')
         self.assertEqual(main_project({}), '(no project)')
+
+    def test_the_first_meta_after_a_start_does_not_read_the_year(self):
+        """While the history warmed up, the first page read the same year beside it: 112 s (2026-12-23)."""
+        now = time.time()
+        self.store.ingest('mac', [self.call('a', 0, ts=now - 3600), self.call('b', 0, ts=now - 86400 * 40, project='old',
+                                                                         session='Claude Code:s2')])
+        full = self.store.meta()
+        again = Store(self.store.path)
+        again.warming = True
+        again.day_aggs = lambda *a: self.fail('meta read the history while it was still warming up')
+        got = again.meta()
+        self.assertEqual((got['options'], got['palette']), (full['options'], full['palette']))
+        self.assertEqual(got['events'], 2)
+
+    def test_warming_reads_newest_first_in_steps_and_ends(self):
+        seen = []
+        self.store.day_aggs = lambda dates, *a: seen.append(dates)
+        self.store.warm(70)
+        self.assertEqual([len(d) for d in seen], [30, 30, 10])
+        self.assertEqual(seen[0][0], self.store.today())
+        self.assertFalse(self.store.warming)
 
     def test_bursts(self):
         self.assertEqual(bursts_of([0, 100, 2000]), [(0, 160), (2000, 2060)])

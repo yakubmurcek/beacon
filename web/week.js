@@ -63,11 +63,11 @@ function pill(cur, prev, pct) {
 // ------------------------------------------------------------------ hero
 
 function headline(x) {
-  const left = x.needs.waiting.length + x.needs.waiting_more + x.needs.dates.filter((r) => r.late).length;
+  const left = x.on_him || 0;  // the header's number (hub/questions.py on_him); what stopped is counted in its own list
   return h('h1', { class: 'wk-h1' },
     h('span', null, back ? `${num(x.hero.tasks_done)} tasks finished the week before.` : `${num(x.hero.tasks_done)} tasks finished this week.`),
     ' ',
-    h('span', { class: left ? 'wk-h1-warn' : null }, left ? `${num(left)} wait on you.` : 'No task waits on you.'));
+    h('span', { class: left ? 'wk-h1-warn' : null }, left ? `${num(left)} ${left === 1 ? 'question waits' : 'questions wait'} on you.` : 'No question waits on you.'));
 }
 
 function periodSwitch() {
@@ -163,7 +163,7 @@ function needs(x) {
     h('h2', null, '⏰ Needs you first'),
     h('div', { class: 'wk-cols' },
       needList('📅 Dates', x.needs.dates, x.needs.dates_more, dueChip, 'No dates this week or the next.'),
-      needList('🙋 Waiting on you', x.needs.waiting, x.needs.waiting_more, () => null, 'No session or task waits on you.')));
+      needList(`🙋 Stopped for you · ${num(x.needs.waiting.length + x.needs.waiting_more)}`, x.needs.waiting, x.needs.waiting_more, () => null, 'No session or task stopped for you.')));
 }
 
 // ------------------------------------------------------------------ machines

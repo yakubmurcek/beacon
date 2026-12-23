@@ -98,3 +98,16 @@ export function rules(r) {
   if (r.phase === 'needs_you') out.push(['aside', 'Set aside for you']);
   return out;
 }
+
+/** What keeps a job safe, a row each: the rules read from its code, then how its runs are kept. A page without the
+ * login does not know the runs, so it says nothing about them.
+ * @param {any} j @param {any} got what /api/job-runs said, or null @param {(t: number) => string} stamp
+ * @returns {[string, string, boolean][]} [kind, words, is it there] */
+export function safety(j, got, stamp) {
+  /** @type {[string, string, boolean][]} */
+  const out = (j.safety || []).map((/** @type {any} */ r) => [r.kind, r.text, r.state === 'ok']);
+  const runs = got?.runs;
+  if (runs?.length) out.push(['logged', `Last ${runs.length === 1 ? 'run' : `${runs.length} runs`}${runs.some((r) => r.log) ? ' with the log' : ''}, since ${stamp(runs[runs.length - 1].at)}`, true]);
+  else if (runs) out.push(['logged', 'Not there yet', false]);
+  return out;
+}

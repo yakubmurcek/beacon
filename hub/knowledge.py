@@ -51,6 +51,7 @@ QUIET_DAYS = SETUP.get('quiet_days') or {}  # source -> days without anything ne
 RETIRED = set(SETUP.get('retired') or [])  # sources that ended on purpose: their old items stay, silence is no fault
 STEPS = {k: v for k, v in (SETUP.get('steps') or {}).items() if not k.startswith('_')}  # step -> the jobs that do it
 DAYS = 14  # how many days the little charts show
+RECENT_NOTES = 6  # the notes changed last, on the first screen
 LANES = {'corpus': 'Mail, messages, chats and calls', 'brain': 'The notes', 'gbrain': 'Whole pages'}
 THREAD_WINDOW = (150, 250)  # rows before and from the hit when a thread is long
 ITEM_MAX = 8000  # characters of one message shown; longer ones are cut with a note
@@ -174,7 +175,7 @@ class Knowledge:
         self.corpus_lib = os.path.join(corpus_dir, 'lib', 'corpus.py')
         self.brain = os.path.realpath(brain_dir or '')
         self.gbrain_bin = gbrain_bin
-        self.show_list = SETUP.get('show_list') or ''  # what a stranger may see (hub/shownotes.py)
+        self.show_list = SETUP.get('show_list') or ''  # what the Share view may show (hub/shownotes.py)
         self._lib = None
         self._notes: tuple[float, list[dict[str, Any]] | None] = (0, None)  # (built at, [note]) refreshed every minute
         self._texts = {}  # path -> (mtime, text)
@@ -235,11 +236,12 @@ class Knowledge:
             return {}
 
     def overview(self, now=None):
-        """The first screen: each source with its size, its last days and whether it still gets new items, and the
-        steps that turn it into answers. Counts over the whole corpus take two seconds: he gets the last ones at
-        once, new ones every 5 minutes. What is fresh is judged now, not when it was counted."""
+        """The first screen: the notes changed last, each source with its size, its last days and whether it still gets
+        new items, and the steps that turn it into answers. Counts over the whole corpus take two seconds: he gets
+        the last ones at once, new ones every 5 minutes; past an hour he waits, else the notes would be yesterday's.
+        What is fresh is judged now, not when it was counted."""
         now = now or time.time()
-        out = self._views.get('overview', self._count, fresh=300, stale=7 * 86400)
+        out = self._views.get('overview', self._count, fresh=300, stale=3600)
         if out['errors']:  # a source that was down is asked again, not remembered as down
             out = self._views.get('overview', self._count, fresh=0, stale=0)
         def judged(s, name):
@@ -248,7 +250,7 @@ class Knowledge:
                 'steps': self.steps()}
 
     def _count(self):
-        out = {'sources': [], 'calls': 0, 'notes': 0, 'brain': {'newest': None, 'days': {}}, 'errors': {}}
+        out = {'sources': [], 'calls': 0, 'notes': 0, 'recent': [], 'brain': {'newest': None, 'days': {}}, 'errors': {}}
         since = time.strftime('%Y-%m-%d', time.gmtime(time.time() - DAYS * 86400))
         try:
             with self.connect() as con:
@@ -267,7 +269,7 @@ class Knowledge:
             out['errors']['corpus'] = why_not('corpus', e)
         try:
             notes = self.notes()
-            out['notes'] = len(notes)
+            out['notes'], out['recent'] = len(notes), notes[:RECENT_NOTES]
             days = Counter(time.strftime('%Y-%m-%d', time.gmtime(n['changed'])) for n in notes)
             out['brain'] = {'newest': max((n['changed'] for n in notes), default=None), 'days': dict(days)}
         except OSError as e:

@@ -341,7 +341,9 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .stamp.left { right: var(--sp-4); color: var(--accent-ink); transform: rotate(-8deg); }
 
 /* the top line: project, paused, undoable, age; 👎 and ⋯ quiet at the end */
-.dtop { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; }
+.dtop { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.dtop > :not(.ppill) { flex: none; }  /* one line: a long project name gives way, never the ⋯ */
+.dend { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; }
 .ppill { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-1);
   border-radius: var(--r-pill); background: color-mix(in srgb, var(--pc) 12%, var(--panel)); color: color-mix(in srgb, var(--pc) 70%, var(--text));
   font-size: var(--fs-sm); font-weight: 600; }
@@ -352,7 +354,7 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .blk, .dtag { display: inline-flex; align-items: center; gap: 6px; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-pill); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .blk { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
 .dtag { background: var(--panel-2); color: color-mix(in srgb, var(--text) 80%, var(--muted)); font-weight: 500; }
-.dage { margin-left: auto; font-size: var(--fs-sm); color: var(--quiet); white-space: nowrap; }
+.dage { font-size: var(--fs-sm); color: var(--quiet); white-space: nowrap; }
 .dtop .qflag { margin-left: 0; height: 28px; padding: 0 var(--sp-3); border-color: transparent; color: var(--quiet); }
 .dtop .qflag:hover, .dtop .qflag.on { border-color: var(--line); color: var(--text); }
 .dtop .qmore-btn { width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: var(--r-pill); background: none;
@@ -523,7 +525,6 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .flinks { display: inline-flex; gap: var(--sp-4); margin-left: auto; }  /* the two links wrap together */
 .flink:hover { color: var(--text); }
 .flink svg { width: 14px; height: 14px; }
-@media (max-width: 1450px) { .foot2 { padding-right: 72px; } }  /* clear of the feedback button in the corner */
 /* History and Learned: their own bar over the list, with the way back to the deck */
 .dviews { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); flex-wrap: wrap; }
 .dviews[hidden] { display: none; }
@@ -577,6 +578,8 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
   .own input { font-size: var(--fs-lg); }  /* 16 px: iOS does not zoom into the box */
   .dbtns { flex: 1 1 100%; }
   .dbtns .hb { flex: 1; height: 40px; padding: 0 var(--sp-2); }
+  .dtop:has(.dtag) { flex-wrap: wrap; }  /* too many marks for one line: the age, 👎 and ⋯ go down together */
+  .dtop .qflag { width: 28px; padding: 0; justify-content: center; }
   .dtop .qflag span:not(.flag-ico) { display: none; }
   .dhead h1 { font-size: var(--fs-xl); }
   .gh { display: none; }

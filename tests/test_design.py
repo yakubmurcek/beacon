@@ -49,6 +49,15 @@ class DesignSystem(unittest.TestCase):
                     self.assertGreaterEqual(depth, 0, f'{os.path.basename(path)}:{n}: a closing brace too many')
             self.assertEqual(depth, 0, f'{os.path.basename(path)}: an unclosed brace')
 
+    def test_the_build_logs_two_marks_have_two_colours(self):
+        """Its legend showed agent time and code changes in one colour: two tokens with the same value (2026-12-23)."""
+        css = dict(sheets())
+        root = tokens(css['tokens.css'], ':root')
+        used = [root[re.search(re.escape(mark) + r' \{[^}]*background: var\((--[\w-]+)\)', css['buildlog.css'])[1]]
+                for mark in ('.bar-key', '.dot-key', '.day-bar span', '.day-bar i')]
+        self.assertEqual((used[0], used[1]), (used[2], used[3]))  # the legend is the chart
+        self.assertNotEqual(used[0], used[1])
+
     def test_no_override_layers(self):
         for name, css in sheets():
             with self.subTest(sheet=name):

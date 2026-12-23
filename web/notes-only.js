@@ -1,10 +1,8 @@
-// Notes only: the second brain a stranger may look at. It asks /api/shown/* (hub/shownotes.py) and nothing else, keeps
+// Share view: the second brain while someone else can see the screen. It asks /api/shown/* (hub/shownotes.py) and nothing else, keeps
 // nothing in the browser and reads nothing another page kept there.
-import { flow, marked, markInside, noteHtml, when } from './brain-parts.js';
+import { marked, markInside, noteHtml, when } from './brain-parts.js';
 import { $, api, emptyState, h, num } from './shared.js';
 
-const TRY = ['Which changes always need a human?', 'How can approval gates be bypassed?', 'When is a second agent worth it?',
-  'When does one session get too big?', 'Why does an MCP server time out?'];
 const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s7)'];
 
 let all = null;  // {notes, words}
@@ -34,10 +32,7 @@ function home() {
   const chip = (name, count) => h('button', { type: 'button', class: `kchip${topic === name ? ' on' : ''}`, 'aria-pressed': String(topic === name), onclick: () => { topic = name; render(); } },
     name ? h('i', { class: 'src-dot', style: `background:${colorOf(name)}` }) : null, name || 'All', h('span', { class: 'count' }, String(count)));
   return [
-    h('nav', { class: 'kn-try', 'aria-label': 'Try asking' }, TRY.map((q) => h('a', { class: 'kchip', href: `#/?q=${encodeURIComponent(q)}` }, q))),
-    h('section', { class: 'panel kn-flow' }, h('h2', {}, 'How a question travels'), flow(),
-      h('p', { class: 'kn-honest' }, 'This box finds by words, for free. AI tools ask through MCP, which adds meaning.')),
-    h('section', { class: 'kn-hero' }, h('div', {}, h('h1', {}, `${num(list.length)} notes`), h('p', {}, h('b', {}, num(all.words)), ' words of research, written down once')),
+    h('section', { class: 'kn-hero' }, h('div', {}, h('h1', {}, `${num(list.length)} notes`), h('p', {}, h('b', {}, num(all.words)), ' words')),
       h('nav', { class: 'kn-chips', 'aria-label': 'Topics' }, chip('', all.notes.length), topics().map((t) => chip(t, all.notes.filter((n) => n.topic === t).length)))),
     h('section', { class: 'note-grid' }, list.map(card)),
   ];
@@ -49,7 +44,7 @@ function answers(q) {
   if (!got) return [h('p', { class: 'muted lane-wait', role: 'status' }, 'Reading the notes…')];
   if (got.error) return [failed(got.error, () => { void ask(q); render(); })];
   const back = h('a', { class: 'back', href: '#/' }, '← All notes');
-  if (!got.items.length) return [back, emptyState('🔎', 'No note answers that.', 'Only the notes on this page are searched. Try one of these: ', h('a', { href: `#/?q=${encodeURIComponent(TRY[0])}` }, TRY[0]))];
+  if (!got.items.length) return [back, emptyState('🔎', 'No note answers that.', 'Only the notes on this page are searched.')];
   return [back, h('section', { class: 'panel kn-lane' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Notes that answer it', h('span', { class: 'count' }, String(got.items.length)))),
     h('div', { class: 'hits' }, got.items.map((n) => h('a', { class: 'kn-hit', href: `#/n/${encodeURIComponent(n.id)}?q=${encodeURIComponent(q)}` }, meta(n),

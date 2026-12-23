@@ -1,5 +1,5 @@
 # pyright: strict
-"""The guardrails of the agents that work on tasks, for the Journey page (hub/journey.py).
+"""The limits of the agents that work on tasks, for the Journeys page (hub/journey.py).
 
 Each one is read from the file that holds it each time the page asks, so the page can't say something the code no
 longer does: the merge rules (`.agent/automerge.json`), `client/task-agent`, `client/agentrun.py` and the worker units
@@ -20,7 +20,7 @@ Obj = dict[str, Any]
 AGENTRUN = os.path.join(limits.ROOT, 'client', 'agentrun.py')
 RULES = '.agent/automerge.json'
 NO_CAP = 10000  # a day's cap this high is no cap: say so
-# what a protected path holds, in a stranger's words (the first that fits)
+# what a protected path holds, in plain words (the first that fits)
 AREAS = (('logins and secrets', re.compile(r'auth|secret|login|whois|token|gate\.py|webpush|settings|npmrc|gitleaks', re.I)),
          ('the database', re.compile(r'sql|store|/db|drizzle|migration|tasks\\?\.py', re.I)),
          ('checks and rules', re.compile(
@@ -35,17 +35,16 @@ def area_of(path: str) -> str:
 
 
 def view(gate: Obj, folder: str) -> list[Obj]:
-    """Every guardrail as one card; `gate` is the merge gate's state now, `folder` the worker units."""
+    """Every limit as one card; `gate` is the merge gate's state now, `folder` the worker units."""
     out: list[Obj] = []
     for gid, title, build in (('protected', 'Protected parts', protected), ('review', 'Second opinion', review),
-                              ('checks', 'Checks', checks), ('runs', 'Limits', lambda: runs(folder)),
+                              ('checks', 'Checks', checks), ('runs', 'One run', lambda: runs(folder)),
                               ('breaker', 'Circuit breaker', lambda: breaker(gate))):
         try:
             out.append({'id': gid, 'title': title, **build()})
         except (OSError, ValueError, KeyError, AttributeError, TypeError) as e:
-            log.warning('guardrail %s: %s', gid, e)
-            out.append({'id': gid, 'title': title, 'icon': '⚠️', 'value': '?', 'unit': 'not read', 'file': '', 'bad': True,
-                        'line': 'Its file changed shape.'})
+            log.warning('limit %s: %s', gid, e)
+            out.append({'id': gid, 'title': title, 'icon': '⚠️', 'value': '?', 'unit': 'not read', 'file': '', 'bad': True})
     return out
 
 
@@ -65,7 +64,7 @@ def protected() -> Obj:
     by: dict[str, int] = {}
     for p in paths:
         by[area_of(p)] = by.get(area_of(p), 0) + 1
-    return {'icon': '🔑', 'value': str(len(paths)), 'unit': 'rules', 'line': 'Touch one, and only a person can merge it.',
+    return {'icon': '🔑', 'value': str(len(paths)), 'unit': 'rules',
             'bars': [{'label': k, 'n': n} for k, n in sorted(by.items(), key=lambda x: -x[1])], 'file': RULES}
 
 
@@ -75,7 +74,6 @@ def review() -> Obj:
         raise ValueError('the gate no longer reviews')
     usd = float(found(r"'budget': ([\d.]+)", policy))
     return {'icon': '👀', 'value': 'Every', 'unit': 'merge by code',
-            'line': 'A fresh AI reads the change first. It never saw how it was made.',
             'facts': [['🧰', 'reads only, no tools' if "'tools': ''" in policy else 'has tools'], ['💵', f'${usd:g} at most']],
             'file': 'client/agentrun.py'}
 
@@ -83,7 +81,6 @@ def review() -> Obj:
 def checks() -> Obj:
     r = rules()
     return {'icon': '✅', 'value': f"{int(r['min_checks'])}+", 'unit': 'must be green',
-            'line': 'Tests, types, security, secrets. One red, no merge.',
             'facts': [['📏', f"{int(r['max_lines'])} lines at most"], ['📄', f"{int(r['max_files'])} files at most"]],
             'file': RULES}
 
@@ -110,7 +107,6 @@ def runs(folder: str) -> Obj:
     cap = max((int(e.get('TASK_AGENT_MAX_RUNS') or default) for e in unit_env(folder).values() if 'TASK_AGENT_SHARD' in e),
               default=default)
     return {'icon': '⏱️', 'value': str(may['minutes']), 'unit': 'minutes a run',
-            'line': 'Then it is stopped. All stop when the paid plan is used up.',
             'facts': [['💵', f"${may['usd']} of work a run"],
                       *([['🔁', f"{may['tries']} failed runs at most, then it is yours"]] if 'tries' in may else []),
                       ['📆', 'no daily limit' if cap >= NO_CAP else f'{cap} runs a day']],
@@ -122,5 +118,5 @@ def breaker(gate: Obj) -> Obj:
     broken, known = gate.get('state') == 'broken', gate and 'not reported' not in str(gate.get('now'))
     lo, hi = cast(list[int], rules()['hours'])
     return {'icon': '🧯', 'value': 'Tripped' if broken else 'Armed' if known else 'Not reported', 'unit': '', 'bad': broken,
-            'line': f'One undone merge stops all merging. {fails} failed bug fixes in a row stop that agent.',
+            'facts': [['🪲', f'{fails} failed fixes in a row at most']],
             'hours': [lo, hi], 'file': 'client/task-agent'}

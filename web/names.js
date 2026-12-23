@@ -10,6 +10,7 @@ export function pname(p) {
   if (!p) return p;
   if (PROJECT_NAMES[p]) return PROJECT_NAMES[p];
   if (/^\d+$/.test(p)) return `Run ${p}`;
+  if (/^(local_)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p)) return 'No project';  // a session's id, not a name
   const words = p.replace(/[-_]+/g, ' ').trim().split(/\s+/).map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w));
   return words.join(' ').replace(/^./, (c) => c.toUpperCase());
 }

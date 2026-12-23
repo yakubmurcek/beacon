@@ -5,7 +5,7 @@
 // the owner's login or the token: without it the page says the runs are locked and draws no agent line.
 import { ago, api, clock, dateTime, h, isoDay } from './shared.js';
 import { icon, STATE, STEP, UI } from './map-icons.js';
-import { failedStep, lower, rules, stepResult } from './job-steps.js';
+import { failedStep, lower, rules, safety, stepResult } from './job-steps.js';
 
 /** @type {Map<string, any>} */
 const cache = new Map();          // job name -> what /api/job-runs said, or {off: why there is nothing}
@@ -61,7 +61,6 @@ export function heroPart(j, waiting) {
     broken || j.state === 'down' || j.state === 'missing' ? h('p', { class: 'au-plain' }, plainWhy(j)) : null,
     broken ? h('p', {}, hurts(j, waiting)) : null,
     repairPart(j),
-    limitsPart(j),
     broken && raw ? h('details', { class: 'au-raw' }, h('summary', {}, 'What the machine wrote'), h('pre', { translate: 'no' }, raw.trim())) : null);
 }
 
@@ -107,13 +106,17 @@ function repairPart(j) {
     links.length || r.again ? h('div', { class: 'au-fl' }, r.again ? againButton(j) : null, links) : null);
 }
 
-const RULE = { queue: UI.steps, again: STEP.sync, limit: UI.clock, aside: STEP.bell };
+const RULE = { queue: UI.steps, once: STEP.check, again: STEP.sync, limit: UI.clock, logged: STEP.file, aside: STEP.bell };
 /** @param {[string, string][]} list */
 const rulesRow = (list) => (list.length ? h('ul', { class: 'au-rules' }, list.map(([k, t]) => h('li', {}, icon(RULE[k], 13), t))) : null);
 
-/** The hard limits the job reads from its own files (hub/limits.py): a chip that opens them. @param {any} j */
-const limitsPart = (j) => (j.limits?.length ? h('details', { class: 'au-raw' }, h('summary', { class: 'au-lim' }, icon(UI.clock, 13), 'Hard limits'),
-  j.limits.map((/** @type {string} */ t) => h('p', {}, t))) : null);
+const NAMED = { queue: 'Queue', once: 'No doubles', again: 'Retries', limit: 'Hard limits', logged: 'Logged' };
+/** What keeps the job safe: its rules from its own code (hub/safety.py) and how its runs are kept. @param {any} j */
+export function safetyPart(j) {
+  const list = safety(j, runsOf(j.name), stamp);
+  return list.length ? h('div', { class: 'au-sec rise', style: '--d:.12s' }, h('div', { class: 'au-cap' }, 'Safety'),
+    h('ul', { class: 'au-rules au-safe' }, list.map(([k, t, ok]) => h('li', { class: ok ? null : 'off' }, icon(RULE[k], 15), h('b', {}, NAMED[k]), h('span', {}, t))))) : null;
+}
 
 /** @param {any} j */
 function againButton(j) {

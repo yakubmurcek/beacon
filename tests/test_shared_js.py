@@ -34,6 +34,14 @@ class SharedJs(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout
         return json.loads(out)
 
+    def test_a_session_id_is_no_project_name(self):
+        self.assertEqual(self.run_js("""
+const { pname } = await import('file://' + shared.replace('shared.js', 'names.js'));
+const id = '0abc1234-6e97-5885-b7a8-57252d00bda2';
+console.log(JSON.stringify([id, 'local_' + id, 'snow-game', '12'].map(pname)));
+process.exit(0);
+"""), ['No project', 'No project', 'Snow game', 'Run 12'])
+
     def test_a_read_from_before_a_write_is_not_shared_after_it(self):
         self.assertEqual(self.run_js("""
 const before = [api('/api/x'), api('/api/x')];
@@ -77,7 +85,7 @@ class PrivateList(LiveHub, unittest.TestCase):
             if any(self.call(path)[0] == 401 for path in reads):
                 found.add(f.name)
                 self.assertEqual([k for k in keys if not own.match(k or 'moves.x')], [], f.name)
-        want = ('week', 'meetings', 'usage-map', 'beacon-map', 'knowledge', 'buildlog', 'moves')
+        want = ('week', 'events', 'meetings', 'usage-map', 'beacon-map', 'knowledge', 'buildlog', 'moves')
         self.assertLessEqual({f'{w}.js' for w in want}, found)
 
 

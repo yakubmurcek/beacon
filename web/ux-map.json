@@ -1031,25 +1031,25 @@
   {
    "id": "knowledge.flow",
    "page": "knowledge",
-   "label": "How a question travels",
+   "label": "How search works",
    "kind": "card",
-   "selector": "section.kn-flow",
+   "selector": "details.kn-flow",
    "when": "#/ with no search"
   },
   {
-   "id": "knowledge.try",
+   "id": "knowledge.asked",
    "page": "knowledge",
-   "label": "Questions to try",
+   "label": "Asked lately",
    "kind": "nav",
-   "selector": ".kn-try",
-   "when": "#/ with no search"
+   "selector": ".kn-asked",
+   "when": "#/ after a first question on this device"
   },
   {
    "id": "knowledge.sources",
    "page": "knowledge",
    "label": "Source tiles",
    "kind": "nav",
-   "selector": "section.kn-tiles",
+   "selector": ".kn-tiles",
    "when": "#/ with no search"
   },
   {
@@ -1175,9 +1175,16 @@
   {
    "id": "journey.now",
    "page": "journey",
-   "label": "Right now: workers, waiting, finished",
+   "label": "Workers, waiting, finished",
    "kind": "card",
    "selector": ".jr-stats"
+  },
+  {
+   "id": "journey.tasks",
+   "page": "journey",
+   "label": "Now: running and waiting tasks",
+   "kind": "list",
+   "selector": "#jr-now"
   },
   {
    "id": "journey.timeline",
@@ -1199,13 +1206,13 @@
    "page": "journey",
    "label": "Finished lately",
    "kind": "list",
-   "selector": ".jr-items",
+   "selector": "#jr-recent .jr-items",
    "when": "an agent finished a task lately"
   },
   {
    "id": "journey.guards",
    "page": "journey",
-   "label": "Guardrails",
+   "label": "Limits",
    "kind": "card",
    "selector": ".jr-ggrid"
   },
@@ -1260,12 +1267,60 @@
    "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
   },
   {
+   "id": "events.worth",
+   "page": "events",
+   "label": "Worth going",
+   "kind": "list",
+   "selector": "#worth",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.weeks",
+   "page": "events",
+   "label": "Six-week calendar",
+   "kind": "card",
+   "selector": "#weeks",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.filters",
+   "page": "events",
+   "label": "City, Going, Hidden",
+   "kind": "filters",
+   "selector": ".ev-chips",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.list",
+   "page": "events",
+   "label": "Every event",
+   "kind": "list",
+   "selector": ".ev-list",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.actions",
+   "page": "events",
+   "label": "Going, Calendar, Not for me",
+   "kind": "control",
+   "selector": ".ev-act",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.how",
+   "page": "events",
+   "label": "How this list was made",
+   "kind": "control",
+   "selector": ".ev-how summary",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
    "id": "events.replay",
    "page": "events",
    "label": "Replay of the run",
    "kind": "card",
    "selector": "#replay",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.play",
@@ -1273,7 +1328,7 @@
    "label": "Play and pause",
    "kind": "control",
    "selector": ".ev-play",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.scrub",
@@ -1281,39 +1336,23 @@
    "label": "Move through the run",
    "kind": "control",
    "selector": ".ev-slider",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.flow",
    "page": "events",
-   "label": "What AI and plain code did",
+   "label": "How many events each step kept",
    "kind": "card",
    "selector": ".ev-flow",
-   "when": "with a run in, open for the owner's login only"
-  },
-  {
-   "id": "events.filters",
-   "page": "events",
-   "label": "Which events and where",
-   "kind": "filters",
-   "selector": ".ev-chips",
-   "when": "with a run in, open for the owner's login only"
-  },
-  {
-   "id": "events.list",
-   "page": "events",
-   "label": "Scored events",
-   "kind": "list",
-   "selector": ".ev-list",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.two",
    "page": "events",
-   "label": "Why two scouts",
+   "label": "Who found what",
    "kind": "card",
    "selector": "#two",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.past",
@@ -1321,14 +1360,7 @@
    "label": "Past runs",
    "kind": "list",
    "selector": ".ev-runs",
-   "when": "with a run in, open for the owner's login only"
-  },
-  {
-   "id": "events.tabs",
-   "page": "events",
-   "label": "Section links",
-   "kind": "nav",
-   "selector": "#tabs"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "usage.period-tabs",

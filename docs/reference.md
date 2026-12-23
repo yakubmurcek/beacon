@@ -540,10 +540,11 @@ output holds project names, so it lives outside the repo (`registry.path`). Test
 
 ## Journeys: http://beacon/journey
 
-One agent task from the owner's ask to live, as three lanes (you, an AI, plain code) that play step by step, with real
-times and whose minutes they were. `/journey#<id>` opens any task an agent worked on; "Replay its journey" on the task
-itself leads there. Around it: workers busy now, the questions the team itself waits on, tasks finished per day, the last
-finished journeys, and the guardrails.
+What the agents do now, what is stuck on the owner, and how any task went. Top to bottom: three tiles (workers busy, waits
+for you, finished), **Now** (every running task and the tasks whose question waits for him), one task's journey as three
+lanes (you, an AI, code) that play step by step with real times and whose minutes they were, the last finished ones, and the
+limits, folded. It opens on the task an agent works on now, else the one that waits on him, else the last finished (`open` in
+`GET /api/journey`), and stays on it for the visit. `/journey#<id>` opens any task; "Replay its journey" on the task leads there.
 
 - **Steps** (`hub/journey.py`): read from the task's notes (router, pickup, hand-off, the gate's no, a stopped run, the
   closing note), its questions, the run's session (minutes, actions) and its pull request on GitHub (checks, size, merge;
@@ -555,11 +556,11 @@ finished journeys, and the guardrails.
   failure), its minutes and its cost at list prices, each against the limit in `client/task-agent` and
   `client/agentrun.py`. A limit that can't be read is left out.
 - **Labs**: the finished ones are the source `agent_journeys`.
-- **Guardrails** (`hub/guards.py`): read from `.agent/automerge.json`, `client/task-agent`, `client/agentrun.py` and the
+- **Limits** (`hub/guards.py`): read from `.agent/automerge.json`, `client/task-agent`, `client/agentrun.py` and the
   worker units; the breaker's state is the one the merge gate's box reported.
-- **Safe to show**: names, quotes and notes of every task start hidden and show as "Task 123", but for the example the page
-  opens on (settings `journey.example_task`). The eye button shows them until the page is left. The API itself returns
-  them, like `/api/tasks`.
+- **Hide names**: the eye button covers the name, quotes, notes and change links of every task ("Task 123"), the open one
+  too. The device remembers it (`journey.hideNames` in localStorage), and the page reads it before it draws anything. The API
+  itself returns the names, like `/api/tasks`.
 
 ## Week: http://beacon/week
 
@@ -1182,9 +1183,11 @@ never answered by a learned rule, and a rule's answer never approves a gated act
 Everything the agents know, for him to read (task 1825, 2026-11-22). Under Business. Code: `hub/knowledge.py`
 (its docstring has the sources and env), `web/knowledge.*`.
 
-- **Home** (the landing view): how many things it holds, a tile per source (count, the last 14 days, how fresh), and how a
-  question travels (collect, index, meaning, MCP, answer) with each step's live state from the jobs Machines shows. No
-  title, name or word of his on it. Settings `knowledge`: `quiet_days` per source, `retired` sources (never an alarm),
+- **Home** (the landing view): the ask box, his last 8 questions on this device (tap to ask again; Clear), the notes changed
+  last, a tile per source (count, the last 14 days, how fresh; one gone quiet turns amber), and "How search works", folded:
+  collect, index, meaning, MCP, answer, each with its live state from the jobs Machines shows; a failed one says so on the
+  fold. The questions live in localStorage (`hub.snap.kn.asked`), never on the hub. Settings `knowledge`:
+  `quiet_days` per source, `retired` sources (never an alarm),
   `steps` (step -> job names). A step no machine reports says so, never "fine".
 - **Graph** (task 1844): ai-brain as Obsidian draws it. Nodes = notes (index.md left out: it drew one star), edges = `[[wikilinks]]`
   and relative .md links, resolved by `resolve_note` exactly like the page's `noteHref` (change both together, a test pins it);
@@ -1209,14 +1212,15 @@ Everything the agents know, for him to read (task 1825, 2026-11-22). Under Busin
   or the tasks token**, unlike every other hub read: they carry his mail and messages. A widget or another box
   that needs them sends the token; never drop the gate.
 
-### Notes only: http://beacon/notes-only
+### Share view: http://beacon/notes-only
 
-The brain for a shared screen: search and browsing over notes he picked, nothing else (`hub/shownotes.py`,
+The brain for when someone else can see the screen: search and browsing over notes he picked, nothing else (`hub/shownotes.py`,
 `web/notes-only.*`, `/api/shown/{overview,search,note}`, same login as Knowledge). An allowlist, outside the repo (settings
 `knowledge.show_list`, default `~/.config/beacon/show-notes.txt`; format in the module's docstring): the notes by path, the
 sections and words to leave out, and the commit they were read at, so a later edit never shows unread. Only
 `knowledge/reference/` can be listed. The module is never given the corpus or the full search; a list line it can't read or a
-heading that was renamed shows less, never more. The page has no menu, no ⌘K, no `/config.js` and saves nothing. To add
+heading that was renamed shows less, never more. The page has no menu, no ⌘K, no `/config.js`, saves nothing and never shows
+the questions asked on Knowledge. To add
 a note: read it whole at the commit, add its path, open the page and read it there.
 
 ### Meetings: http://beacon/meetings (task 2475)
@@ -1232,16 +1236,35 @@ login.
 
 ### Events: http://beacon/events
 
-The networking scout's weekly run, replayed. The scout is a job outside this repo: two model runs look for in-person
+Where to go in the next weeks: the best three, a six-week calendar, the list with city, Going and Hidden filters, and
+folded at the foot "How this list was made" (one weekly run). The scout is a job outside this repo: two model runs look for in-person
 events apart from each other, a third merges and scores them, plain code checks links, remembers and picks. When it is
 done it posts the run to `POST /api/eventscout` (the tasks token only); a failed run is posted too, with its reason.
 Each model try comes with it: how long, its cost at list price, how it ended.
-The page shows the replay (each mark is one action from the scouts' own transcripts), what the AI did and what plain
-code did, the scored events, past runs, and what happens when something breaks. An event that may not admit him keeps
-its place with a warning, never a block. Runs are JSON files in `eventscout/` next to the hub's database, no table; the
+The folded part shows the replay (each mark is one action from the scouts' own transcripts), how many events each step
+kept, which scout found what, and past runs. An event that may not admit him keeps its place with a warning, never a
+block. What is over is left out.
+
+His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date) or Not for me (the event
+and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
+matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
+when its link, hour or dates change. A date he goes to that the newest list lost still shows, with a warning. A broken
+marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
+form; the page signs him up nowhere. The scout itself files the decision card for a strong event that needs a
+registration, so the page does not repeat it.
+
+What the scout does when something fails (its own code, outside this repo): a scout that hangs is stopped after 35
+minutes and gets one more try, and the other scout's list goes out either way. A broken list gets one more try, then
+nothing is sent. A dead link is never sent; a busy site is asked once more, a refusal is respected. Events both scouts
+miss stay from the last run until their day is over. Each model run has a time and a cost limit: two tries at most, three
+full runs a day. A failed phone message leaves its events new for the next run. When Beacon is down the run is posted
+three times with longer waits, then again next week. A missed Monday runs when the machine is back, else a daily check
+turns red.
+
+Runs are JSON files in `eventscout/` next to the hub's database, no table; the
 same `at` again replaces its run. `GET /api/eventscout[?run=<id>]` needs his login or the token: it says where he plans
 to be. A newest run older than 8 days shows as a missed week. Labs reads the same list (`networking_events`).
-Code: `hub/eventscout.py`, `web/events.*`.
+Code: `hub/eventscout.py`, `web/events.*`, `web/events-how.js`.
 
 ## Clients: http://beacon/clients (task 2713)
 
@@ -1336,6 +1359,11 @@ words by hub/plainwords.py) joins the registry with what the machines report; Be
   page says the error does not tell where. It reads as a sentence, the raw error stays folded.
 - **Last runs** come from `/api/job-runs` and `/api/job-runs/log`, the repair agent's state from `/api/repairs`
   (`web/map-job.js`). A hub without them, or a reader without the login, sees the page with those parts left out.
+- **Safety**, under the last runs: up to five rows, Queue (what waits now), No doubles, Retries, Hard limits, Logged.
+  `hub/safety.py` RULES says which of them a job has; each entry reads the job's own file when the page asks and first
+  finds the line that does it. A line or number that is gone shows "Not read", a rule the job lacks "Not there yet", one it
+  does not need is left out. Jobs not in RULES show only Logged (the run history). A box's own values in its unit
+  (the owner's setup repo) win over the code's defaults. `tests/test_safety.py` fails when a job here loses a rule.
 
 ## AI jobs: http://beacon/ai
 
@@ -1520,7 +1548,8 @@ What may ping, and when:
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window, titled by what is inside ("1 needs you, 4 news").
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws every held alarm of its trouble.
 - At most 8 quiet pushes a day (urgent ones never count against it). **The same trouble pings once a day**. One that ended and is
-  back rings at most every 4 h (`REPING`), if it is still there when that time is up; sooner only when it turns urgent. Whoever reports
+  back rings at most every 4 h (`REPING`), if it is still there when that time is up; sooner only when it turns urgent. By day a `wake:` alarm does
+  not wait: back after its 🟢, or naming at least twice the money, it rings at once (15 min apart). Whoever reports
   it: the box's `failed-<unit>`, the hub's `job:<box>:…:<unit>` and the job's own key are one trouble (`inbox.trouble`,
   `inbox.same_job`). The same key within its `every`, or the same first five words within 6 h, counts as a repeat.
 
