@@ -386,6 +386,8 @@ One pattern for every page, in [web/load.js](../web/load.js):
 - `keepFresh(load, ms)`, called before the first `load()`, asks again while the page is in front, when he comes back to
   it, and soon after an answer marked `X-Stale`. Only a page that calls it gets old answers first. A refresh that
   brought nothing new does not repaint (open folds stay).
+- What only his login may read (`OWN` in `web/shared.js`) is drawn from the browser only when the hub marked the page's
+  HTML (`<html data-own>`, checked on every page load). Without the mark, or on a refused read (401), it is deleted.
 - A row or chip that depends on its own read (next moves, the rank chip) waits for the next visit when it has no
   snapshot, instead of pushing the page down.
 
