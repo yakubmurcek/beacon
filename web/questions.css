@@ -321,13 +321,13 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .gh.g2 { z-index: 0; inset: var(--sp-6) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-6)) var(--sp-6); opacity: .32; }
 .dcard { position: relative; z-index: 2; flex: 1 1 auto; min-width: 0; max-height: 100%; box-sizing: border-box; display: flex; flex-direction: column;
   padding: var(--sp-6) var(--sp-8); border-radius: var(--r-xl); overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none;
-  background: linear-gradient(160deg, color-mix(in srgb, var(--pc) 13%, var(--panel)), var(--deep) 70%);
+  background: var(--panel);
   border: 1px solid color-mix(in srgb, var(--pc) 34%, var(--line));
-  box-shadow: 0 26px 70px -34px color-mix(in srgb, var(--pc) 75%, transparent), 0 0 0 1px color-mix(in srgb, var(--pc) 8%, transparent); }
+  box-shadow: var(--shadow-2); }
 .dcard::before { content: ""; position: absolute; left: 0; top: var(--sp-6); bottom: var(--sp-6); width: 3px; border-radius: 0 var(--r-xs) var(--r-xs) 0;
-  background: var(--pc); box-shadow: 0 0 24px var(--pc); }
+  background: var(--pc); }
 .dcard::after { content: ""; position: absolute; right: -90px; top: -110px; width: 320px; height: 320px; border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle, color-mix(in srgb, var(--pc) 22%, transparent), transparent 70%); }
+  display: none; }
 .dcard > * { position: relative; z-index: 1; }
 .dcard > .stamp { position: absolute; z-index: 3; }
 .dcard input, .dcard .qcontext, .dcard .dq, .dcard .why { user-select: text; -webkit-user-select: text; }
@@ -425,7 +425,7 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .dopt:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--panel-2); }
 .dopt:active { transform: scale(.98); background: color-mix(in srgb, var(--accent) 20%, var(--panel)); border-color: var(--accent); }
 .dopt.sug { border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent), 0 12px 30px -18px var(--accent); }
+}
 .dopt.arming { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 .dopt .ol { font-size: var(--fs-md); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .dopt .od { font-size: var(--fs-sm); line-height: 1.35; color: var(--faint); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

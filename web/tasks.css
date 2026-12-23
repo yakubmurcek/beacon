@@ -308,7 +308,7 @@ a.tpill { text-decoration: none; }
 /* Up next: one task, big but one line, de-slopped (2026-12-21) */
 .tk-hero { --pc: var(--accent); position: relative; display: grid; gap: var(--sp-1); padding: var(--sp-4) var(--sp-5) var(--sp-4) var(--sp-6); border-radius: var(--r-xl);
   background: linear-gradient(155deg, color-mix(in srgb, var(--pc) 9%, var(--panel)), var(--panel) 65%);
-  border: 1px solid color-mix(in srgb, var(--pc) 24%, var(--raise)); box-shadow: 0 14px 40px -28px color-mix(in srgb, var(--pc) 55%, transparent); overflow: hidden; }
+  border: 1px solid color-mix(in srgb, var(--pc) 24%, var(--raise)); box-shadow: var(--shadow-2); overflow: hidden; }
 .tk-hero::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 4px 4px 0; background: var(--pc); }
 .tk-hero::after { content: ''; position: absolute; right: -50px; top: -80px; width: 170px; height: 170px; border-radius: 50%; pointer-events: none;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--pc) 12%, transparent), transparent); }
@@ -330,7 +330,7 @@ a.tpill { text-decoration: none; }
   white-space: nowrap; transition: transform var(--t-fast) var(--ease), background-color var(--t) var(--ease), border-color var(--t) var(--ease); }
 .tk-btn:hover { transform: translateY(-1px); border-color: var(--line-strong); background: var(--panel-2); color: var(--text); }
 .tk-btn .tk-ic { width: 14px; height: 14px; stroke-width: 3; }
-.tk-btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: 0 8px 24px -10px var(--accent); }
+.tk-btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .tk-btn.pri:hover { background: var(--accent-ink); border-color: var(--accent-ink); color: var(--on-accent); }
 .tk-btn.soft { background: color-mix(in srgb, var(--text) 3%, transparent); color: var(--muted); }
 .tk-btn.soft:hover { color: var(--text); }
@@ -409,7 +409,7 @@ a.tpill { text-decoration: none; }
 .tk-tile { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-5); border-radius: var(--r-xl);
   background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1px solid var(--raise);
   transition: border-color .25s var(--ease), transform .25s var(--ease), box-shadow .25s var(--ease); }
-.tk-tile:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: 0 14px 34px -24px color-mix(in srgb, var(--accent) 45%, transparent); }
+.tk-tile:hover { border-color: var(--line-strong); transform: translateY(-2px); box-shadow: var(--shadow-2); }
 .tk-tile-head { display: flex; align-items: baseline; gap: var(--sp-3); }
 .tk-pk { margin: 0 0 0 auto; font-size: var(--fs-sm); color: var(--faint); min-height: 18px; text-align: right; }
 p.tk-pk { margin: 0; text-align: left; }

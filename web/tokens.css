@@ -46,9 +46,9 @@
   --shadow-card: 0 24px 48px -32px rgba(0, 0, 0, .85);   /* a card floating on a map */
   --shadow-side: -20px 0 60px -20px rgba(0, 0, 0, .6);   /* a panel over the map's right edge */
   --shadow-sheet: 0 -20px 60px -10px rgba(0, 0, 0, .7);  /* a sheet from below on a phone */
-  --glow: 0 0 0 1px rgba(34, 211, 238, .35), 0 12px 40px -12px rgba(34, 211, 238, .35);   /* the one lit card on a page */
+  --glow: 0 0 0 1px var(--accent);   /* the one chosen card on a page: a plain accent edge, no halo */
   --ring: 0 0 0 3px rgba(34, 211, 238, .4);
-  --pop: none; --pop-lg: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 14px 32px -18px rgba(34, 211, 238, .3);
+  --pop: none; --pop-lg: none;
   --pop-line: rgba(34, 211, 238, .55);
   --glass: rgba(11, 9, 22, .82);
   /* the project colours (one per project, everywhere the project shows) and chart series */
@@ -61,10 +61,6 @@
   --mark: rgba(251, 191, 36, .3);
   --theme-color: #0B0916;
   --img-scrim: rgba(0, 0, 0, .55); --on-img: #FFFFFF; --knob: #EFEBFF;   /* labels over photos, a switch's knob */
-  --grid-a: rgba(167, 139, 250, .07); --grid-b: rgba(167, 139, 250, .07);
-  --glow-a: rgba(34, 211, 238, .07); --glow-b: rgba(167, 139, 250, .07);
-  --net: #22D3EE #A78BFA #67E8F9;   /* the backdrop network's node colours (hub.js reads them) */
-  --drift-a: rgba(34, 211, 238, .10); --drift-b: rgba(167, 139, 250, .10); --drift-c: rgba(232, 121, 249, .06);
   color-scheme: dark;
 }
 
