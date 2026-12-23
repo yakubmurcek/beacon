@@ -294,6 +294,12 @@ class Units(unittest.TestCase):
         self.assertEqual(self.names('nobody'), [])
         self.assertIsNone(self.names('no-such-job'))
 
+    def test_each_job_knows_its_workflow(self):
+        """Machines asks for a job's runs by its workflow's name and counts a failing workflow once (task 2710)."""
+        got = featuremap.job_owners(REGISTRY, BOXES, {})
+        self.assertEqual({k[1]: (v['name'], v['jobs']) for k, v in got.items()},
+                         {'copy': ('copy', 2), 'copy-check': ('copy', 2), 'claim': ('claim', 1)})
+
     def test_the_workflows_page_says_it_in_words(self):
         by = {j['name']: j for j in featuremap.automations(REGISTRY, BOXES, {})['jobs']}
         self.assertEqual((by['claim']['state'], by['claim']['fail']), ('bad', 'It stopped with: canaries red'))

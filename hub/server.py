@@ -1367,6 +1367,8 @@ GET_ROUTES = {
     '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
     '/api/automations': ('featuremap', _slow('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
     '/api/job-runs': ('featuremap', Handler.get_job_runs),
+    # no repair agent in this hub: the Workflows page asks all the same
+    '/api/repairs': (None, lambda h, path, q: h.send_json(200, {'on': False, 'jobs': {}})),
     '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)

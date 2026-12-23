@@ -415,6 +415,7 @@ class Machines:
         self.sources = freshness.Sources()
         self.routes = Routes(store)
         self.flows = Flows()
+        self.owners = lambda machines: {}  # (machine, job) -> its registry workflow (set by hub/featuremap.py)
         self.runs = runs  # every job's last runs (hub/jobruns.py JobRuns)
         if runs:
             runs.prune()
@@ -546,6 +547,13 @@ class Machines:
         """GET /api/machines: the view as the page reads it (public()), plus every workflow drawn from the
         owner's registry with each step's live state (hub/flows.py)."""
         out = public(self.view())
+        owners = self.owners(out['machines'])
+        for m in out['machines']:
+            for j in m['jobs']:
+                if owner := owners.get((m['machine'], j['name'])):
+                    j['flow'] = owner['name']  # the name /api/job-runs answers by
+                    if owner['jobs'] > 1:  # its failing jobs are one line and one count on the page
+                        j['flow_title'] = owner['title']
         gate, seen = self.gate()
         return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
 

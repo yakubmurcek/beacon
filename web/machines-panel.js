@@ -3,7 +3,7 @@
 // A failing job shows once, in "Needs a look"; the dots under it count only the jobs that run fine.
 import { api, dateTime, dayMonth, h, s } from './shared.js';
 import { LOGO } from './logos.js';
-import { cadence, jobName, keyWords, osOf, otherProblems, PURPOSE, purpose, reason, routeWords, seenWords, shortRole, span, versionRows } from './machines-words.js';
+import { byWorkflow, cadence, jobName, keyWords, osOf, otherProblems, PURPOSE, purpose, reason, reasons, routeWords, seenWords, shortRole, span, versionRows } from './machines-words.js';
 
 const BAD = new Set(['failed', 'overdue', 'gone']);
 const KEY_WARN_SEC = 30 * 86400;
@@ -61,22 +61,24 @@ const GB = 1e9;
 const size = (b) => (b >= 1000 * GB ? `${(b / GB / 1000).toFixed(1)} TB` : `${b >= 10 * GB ? Math.round(b / GB) : (b / GB).toFixed(1)} GB`);
 
 export const isBad = (j) => BAD.has(j.status);
-/** His jobs that are broken: each is one line, one count, everywhere on the page. */
-export const badJobs = (m) => (m.jobs || []).filter((j) => j.own && isBad(j));
+const failing = (m) => (m.jobs || []).filter((j) => j.own && isBad(j)).map((j) => ({ j, m: m.machine }));
+/** His workflows that are broken on these machines: each is one line, one count, everywhere on the page. */
+export const broken = (...machines) => byWorkflow(machines.flatMap(failing));
 
 const cap = (text, right) => h('div', { class: 'np-cap' }, h('span', {}, text), right || null);
 
 // ------------------------------------------------------------------ job rows and dots (panel and Jobs tab)
 
-/** One failing job: what it is, what broke in plain words, for how long; the agent's state when one is on it.
- * @param {any} j @param {number} now @param {{machine?: string, onclick: () => void}} o */
-export function brokenRow(j, now, o) {
+/** One line of broken(): what it is, what broke in plain words, for how long; the agent's state when one is on it.
+ * @param {ReturnType<typeof broken>[number]} x @param {number} now @param {{where?: boolean, onclick: () => void}} o */
+export function brokenRow(x, now, o) {
+  const { j } = x, many = x.all.length > 1;
   const fix = REPAIR[j.repair];
   const age = j.bad_since ? span(now - j.bad_since) : '';
   return h('button', { type: 'button', class: 'mp-row st-bad', onclick: o.onclick },
     h('span', { class: 'mp-ic' }, icon(purpose(j), 16)),
-    h('span', { class: 'mp-txt' }, h('b', {}, jobName(j)), h('small', {}, reason(j))),
-    o.machine ? h('span', { class: 'mp-where', translate: 'no' }, o.machine) : null,
+    h('span', { class: 'mp-txt' }, h('b', {}, many ? j.flow_title : jobName(j)), h('small', { title: many ? reasons(x) : null }, reasons(x))),
+    o.where ? h('span', { class: 'mp-where', translate: 'no' }, [...new Set(x.all.map((y) => y.m))].join(', ')) : null,
     fix ? h('span', { class: `mp-chip st-${fix[0]}` }, fix[1]) : age ? h('span', { class: 'mp-age' }, age) : null,
     icon('chev', 14, 'np-go'));
 }
@@ -121,7 +123,7 @@ export function jobLine({ j, m }, now, onclick, showMachine = false) {
  * @param {{now: number, hub: string, links: any[], close: () => void, go: (sub: Sub) => void, select: (name: string) => void}} c */
 export function panelParts(m, sub, c) {
   const job = sub?.kind === 'job' ? (m.jobs || []).find((j) => j.name === sub.id) : null;
-  if (job) return [subHead(m, c, purpose(job), jobName(job), isBad(job) ? 'bad' : 'ok'), ...jobView(job, m, c.now)];
+  if (job) return [subHead(m, c, purpose(job), jobName(job), isBad(job) ? 'bad' : 'ok'), ...jobView(job, m, c.now), sameFlow(job, m, c)];
   if (sub?.kind === 'group') {
     const g = groups(jobsOf(m)).find(([key]) => key === sub.id);
     if (g) {
@@ -144,12 +146,12 @@ const jobsOf = (m) => (m.jobs || []).map((j) => ({ j: m.online || isBad(j) ? j :
 function main(m, c) {
   const off = !m.online;
   const jobs = jobsOf(m);
-  const own = jobs.filter(({ j }) => j.own), bad = badJobs(m), notes = otherProblems(m);
+  const own = jobs.filter(({ j }) => j.own), bad = broken(m), notes = otherProblems(m);
   const d = fullest(m), ram = ramPct(m), key = keyWords(m.tailscale, c.now, KEY_WARN_SEC);
   const net = (m.tailscale ? m.tailscale.online : !off) ? 'Online' : m.state === 'asleep' ? 'Asleep' : 'Offline';
   const fine = groups(jobs);
   const needs = [
-    ...bad.map((j) => brokenRow(j, c.now, { onclick: () => c.go({ kind: 'job', id: j.name }) })),
+    ...bad.map((x) => brokenRow(x, c.now, { onclick: () => c.go({ kind: 'job', id: x.j.name }) })),
     ...(key ? [noteRow('key', 'Network key', key.replace(/^key /, '').replace(/^./, (x) => x.toUpperCase()), () => c.go({ kind: 'about' }))] : []),
     ...notes.map((p) => noteRow('copy', p.what, p.why, () => c.go({ kind: 'note', id: p.text }))),
   ];
@@ -276,6 +278,13 @@ function jobFacts(j, now) {
 }
 
 /** One job: what it does, what broke, when, its last runs and the log's own line. */
+/** The other failing jobs of the same workflow on this machine: their one line above opened only this one. */
+function sameFlow(j, m, c) {
+  const rest = j.flow_title ? failing(m).filter((x) => x.j.flow === j.flow && x.j !== j) : [];
+  return rest.length ? h('div', { class: 'np-sec' }, cap('Also failing in it'), h('div', { class: 'mp-lines' },
+    rest.map((x) => jobLine(x, c.now, () => c.go({ kind: 'job', id: x.j.name }))))) : null;
+}
+
 function jobView(j, m, now) {
   const does = String(j.desc || '').replace(/^every \d+ s$|^calendar$|^on demand$|^always on$/, '');
   const runs = h('div', { class: 'np-sec', hidden: true });
@@ -291,9 +300,10 @@ function jobView(j, m, now) {
 
 /** The job's last runs, where the hub keeps them (GET /api/job-runs); an older hub has none and the part stays away. */
 async function loadRuns(j, m, box, now) {
-  const data = await api(`/api/job-runs?job=${encodeURIComponent(j.name.replace(/\.(timer|service)$/, ''))}`).catch(() => null);
-  // the hub answers by the job's registry name, from every machine that runs it: only this machine's runs belong here
-  const runs = (Array.isArray(data?.runs) ? data.runs : []).filter((r) => r.ok != null && (!r.machine || r.machine === m.machine)).slice(0, 20);
+  if (!j.flow) return;  // no workflow in the registry names it: the hub keeps no runs to ask for
+  const data = await api(`/api/job-runs?job=${encodeURIComponent(j.flow)}`).catch(() => null);
+  // the hub answers by the workflow's name, with every job of it on every machine: only this one's runs belong here
+  const runs = (Array.isArray(data?.runs) ? data.runs : []).filter((r) => r.ok != null && r.machine === m.machine && r.unit === j.name).slice(0, 20);
   if (!runs.length) return;
   box.replaceChildren(cap('Last runs'), h('div', { class: 'mp-runs' }, runs.slice().reverse().map((r) =>
     h('i', { class: r.ok ? 'd-ok' : 'd-bad', title: `${dateTime(r.at)} · ${r.ok ? 'worked' : r.why || 'failed'} · ${span(now - r.at)} ago` }))));

@@ -7,7 +7,7 @@ import { $, api, DAY, date, dayName, emptyState, h, keepFresh, s, shape, showErr
 import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
 import { jobName, osOf, reason, span } from './machines-words.js';
-import { badJobs, brokenRow, dayState, dayTitle, groupRow, groups, icon, jobLine, logo } from './machines-panel.js';
+import { broken, brokenRow, dayState, dayTitle, groupRow, groups, icon, jobLine, logo } from './machines-panel.js';
 import { Network } from './network.js';
 
 mountMoves('machines');  // the page's next moves, one tap away (hub/moves.py)
@@ -316,17 +316,17 @@ function jobsView(list) {
   }
   const shown = pairs.filter(({ j, m }) => matches(m, j.name, j.desc, j.why, jobName(j), reason(j)));
   const names = new Set(shown.map(({ j }) => j));
-  const broken = list.flatMap((m) => badJobs(m).filter((j) => names.has(j)).map((j) => ({ j, m: m.machine })))
+  const bad = broken(...list).filter((x) => x.all.some(({ j }) => names.has(j)))
     .sort((a, b) => (b.j.bad_since || 0) - (a.j.bad_since || 0));  // the newest break first
   const rest = groups(shown);
   const open = rest.find(([key]) => key === openGroup) || rest[0];
   const see = (x) => { nextSub = { kind: 'job', id: x.j.name }; location.hash = `#/m/${encodeURIComponent(x.m)}`; };
-  if (!broken.length && !rest.length) return h('section', { class: 'panel' }, emptyState('🔎', 'No job matches.', clearSearch()));
+  if (!bad.length && !rest.length) return h('section', { class: 'panel' }, emptyState('🔎', 'No job matches.', clearSearch()));
   const lines = query ? rest : open ? [open] : [];
   return [
-    broken.length ? h('section', { class: 'panel jobs' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Needs a look')),
-      h('div', { class: 'mp-rows wide' }, broken.map((x) => brokenRow(x.j, now(), { machine: x.m, onclick: () => see(x) })))) : null,
-    rest.length ? h('section', { class: 'panel jobs' }, h('div', { class: 'panel-head' }, h('h2', {}, broken.length ? 'Other jobs' : 'Jobs')),
+    bad.length ? h('section', { class: 'panel jobs' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Needs a look')),
+      h('div', { class: 'mp-rows wide' }, bad.map((x) => brokenRow(x, now(), { where: true, onclick: () => see(x) })))) : null,
+    rest.length ? h('section', { class: 'panel jobs' }, h('div', { class: 'panel-head' }, h('h2', {}, bad.length ? 'Other jobs' : 'Jobs')),
       h('div', { class: 'mp-groups wide' }, rest.map((g) => groupRow(g, () => { openGroup = g[0]; render(); }, !query && g === open))),
       lines.map((g) => h('div', { class: 'mp-lines wide' }, g[2].map((x) => jobLine(x, now(), () => see(x), true))))) : null,
     limitsPanel(data?.limits)];
@@ -449,7 +449,7 @@ function render(scroll) {
   if (r.view !== 'map' && net?.sel) net.select(null);  // a phone's sheet hangs off the body: it must not stay over another tab
   if (!data) return;
   const list = data.machines || [];
-  const bad = list.reduce((sum, m) => sum + badJobs(m).length, 0);
+  const bad = broken(...list).length;
   $('bad-count').textContent = bad ? String(bad) : '';
   const flagged = names?.flags ? names.flags.filter((f) => !f.decided).length : 0;
   $('names-count').textContent = flagged ? String(flagged) : '';

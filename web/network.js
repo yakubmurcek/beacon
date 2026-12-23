@@ -4,7 +4,7 @@
 // right and the map moves so nothing hides under it; tap the map or Escape to close. Built once, updated in place on
 // every refresh, so its motion never restarts. A phone gets the same cards in one column and a sheet from below.
 import { h, s } from './shared.js';
-import { badJobs, closeBtn, diskPct, icon, logo, panelParts, ramPct, tone } from './machines-panel.js';
+import { broken, closeBtn, diskPct, icon, logo, panelParts, ramPct, tone } from './machines-panel.js';
 import { osOf, otherProblems, shortRole, span } from './machines-words.js';
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
@@ -328,7 +328,7 @@ export class Network {
 
 /** The count of what is broken, on a card's corner: its failing jobs, else what else needs a look. */
 function badge(m, disk) {
-  const bad = badJobs(m).length, count = bad || otherProblems(m).length || (disk != null && disk >= 90 ? 1 : 0);
+  const bad = broken(m).length, count = bad || otherProblems(m).length || (disk != null && disk >= 90 ? 1 : 0);
   if (!count) return null;
   return h('span', { class: `net-badge ${m.state === 'bad' || bad ? 'bad' : 'warn'}`, title: [bad ? `${bad} failing jobs` : null, ...(m.problems || [])].filter(Boolean).join(' · ') }, String(count));
 }

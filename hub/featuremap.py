@@ -172,6 +172,19 @@ def job_units(doc: Obj, machines: list[Obj], name: str, alias: dict[str, str] | 
     return out
 
 
+def job_owners(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> dict[tuple[str, str], Obj]:
+    """(machine, job) -> {'name', 'title', 'jobs'}: the registry workflow a machine's job belongs to and how many jobs
+    that workflow has, so Machines counts a failing workflow once, as the Workflows page does. The first one wins."""
+    out: dict[tuple[str, str], Obj] = {}
+    for wf in map(as_dict, as_list(doc.get('workflow'))):
+        name = str(wf.get('name') or '')
+        units = (job_units(doc, machines, name, alias) or []) if name else []
+        owner: Obj = {'name': name, 'title': str(wf.get('title') or name), 'jobs': len(units)}
+        for u in units:
+            out.setdefault((str(u['machine']), str(u['name'])), owner)
+    return out
+
+
 def settled(row: Obj, boxes: dict[str, Obj]) -> Obj:
     """A job the box reports as 'never' (not due yet) or 'unknown' is no alarm; flows.step_state says 'missing'."""
     if row['status'] != 'missing':
@@ -398,6 +411,8 @@ class FeatureMap:
         self.store, self.machines, self.loose, self.ux = store, machines, loose, ux
         self.units, self.path = units, path
         self.registry: Any = Registry()  # the owner's workflow registry (hub/flows.py); tests swap it
+        if machines:
+            machines.owners = self.owners  # Machines names each job's workflow
 
     # ------------------------------------------------------------ reads
 
@@ -541,6 +556,14 @@ class FeatureMap:
             return {'areas': [], 'jobs': [], 'handoffs': [], 'roles': ROLE_ORDER,
                     'error': f'the workflow registry did not read ({type(e).__name__})'}
         return dict(out, error=getattr(self.registry, 'error', None), read_at=time.time())
+
+    def owners(self, machines: list[Obj]) -> dict[tuple[str, str], Obj]:
+        """job_owners() of the registry as it reads now; an unreadable registry leaves every job on its own."""
+        try:
+            return job_owners(self.registry.read(), machines)
+        except Exception as e:  # a hand edit in the registry must not take the Machines page down
+            print(f'featuremap: owners: {type(e).__name__}: {e}', file=sys.stderr)
+            return {}
 
     def job_runs(self, name: str, run_id: str | None = None) -> Obj | None:
         """GET /api/job-runs and /api/job-runs/log (hub/jobruns.py): a registry job's last runs, or one run's log."""

@@ -815,6 +815,30 @@ class Api(Box):
         self.assertEqual([g == 'ai' for g in groups], [bool(j.get('ai')) for j in jobs])
         self.assertEqual(groups.count('ai'), 28)
 
+    def test_a_job_carries_its_workflow(self):
+        """`flow` is what /api/job-runs answers by; `flow_title` only where the workflow has more jobs than one."""
+        self.m.owners = lambda ms: {('devbox', 'job-1'): {'name': 'copy', 'title': 'The copy', 'jobs': 2},
+                                    ('devbox', 'job-2'): {'name': 'alone', 'title': 'Alone', 'jobs': 1}}
+        jobs = {j['name']: j for m in self.view()['machines'] if m['machine'] == 'devbox' for j in m['jobs']}
+        self.assertEqual([jobs['job-1'].get(k) for k in ('flow', 'flow_title')], ['copy', 'The copy'])
+        self.assertEqual([jobs['job-2'].get(k) for k in ('flow', 'flow_title')], ['alone', None])
+        self.assertNotIn('flow', jobs['job-3'])
+
+    def test_a_failing_workflow_counts_once(self):
+        """Machines said 21 failing and Workflows 17 on one evening: two jobs of one workflow were two failures here."""
+        photos = {'flow': 'photos', 'flow_title': 'Photos'}
+        pairs = [{'m': 'devbox', 'j': {'name': 'pause', 'bad_since': 1, 'why': 'disk full', **photos}},
+                 {'m': 'cloud', 'j': {'name': 'resume', 'bad_since': 2, 'why': 'HTTP 401', **photos}},
+                 {'m': 'devbox', 'j': {'name': 'x', 'flow': 'x', 'why': 'disk full'}},
+                 {'m': 'cloud', 'j': {'name': 'x', 'why': 'disk full'}}]
+        js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(w.byWorkflow(JSON.parse(input)).map((x) => [x.j.name, x.all.length, w.reasons(x)])));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(pairs)],
+                                      capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [['resume', 2, 'Resume: Sign-in refused · Pause: Disk full'],
+                                           ['x', 1, 'Disk full'], ['x', 1, 'Disk full']])
+
     def test_a_box_with_110_jobs_stays_small(self):
         self.assertLess(len(json.dumps(self.view())), 30_000)
 

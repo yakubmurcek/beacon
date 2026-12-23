@@ -151,6 +151,24 @@ export function reason(j) {
   return REASON.find(([re]) => re.test(why))?.[1] || (/^[\p{L} ',]{3,44}$/u.test(why) ? why : 'No clear reason');
 }
 
+/** Failing jobs as he counts them: the jobs of one workflow are one, as on the Workflows page; the newest break leads.
+ * @param {{j: any, m: string}[]} pairs @returns {{j: any, m: string, all: {j: any, m: string}[]}[]} */
+export function byWorkflow(pairs) {
+  /** @type {Map<string, {j: any, m: string}[]>} */
+  const sets = new Map();
+  for (const x of pairs) {
+    const key = x.j.flow_title ? `flow ${x.j.flow}` : `job ${x.m} ${x.j.name}`;
+    sets.set(key, [...(sets.get(key) || []), x]);
+  }
+  return [...sets.values()].map((all) => {
+    all.sort((a, b) => (b.j.bad_since || 0) - (a.j.bad_since || 0));
+    return { ...all[0], all };
+  });
+}
+
+/** What broke in a line of byWorkflow(): one reason, or each job with its own. @param {{all: {j: any}[]}} x */
+export const reasons = (x) => (x.all.length === 1 ? reason(x.all[0].j) : x.all.map(({ j }) => `${jobName(j)}: ${reason(j)}`).join(' · '));
+
 /** "daily", "hourly", "every 15 min", "always on"; '' when nothing says it. @param {any} j */
 export function cadence(j) {
   if (j.kind === 'daemon' || j.desc === 'always on') return 'always on';
