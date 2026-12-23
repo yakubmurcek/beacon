@@ -16,10 +16,12 @@ Nothing here writes. Every notice ever sent stays in its table; these rules only
 """
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
+
+from loose import PR
 
 Row = dict[str, Any]
 Thread = dict[str, Any]
@@ -90,7 +92,7 @@ def job_names(registry: Row) -> Jobs:
     return out
 
 
-def look(con: sqlite3.Connection, prs: list[Row] | None, registry: Row) -> Known:
+def look(con: sqlite3.Connection, prs: Sequence[PR] | None, registry: Row) -> Known:
     """Everything else the hub knows that says how a notice reads now. `prs`: the open pull requests (hub/loose.py),
     None when they were not read."""
     alarms = {str(r[0]) for r in con.execute('SELECT key FROM alarms')}
@@ -98,7 +100,7 @@ def look(con: sqlite3.Connection, prs: list[Row] | None, registry: Row) -> Known
                  tasks={int(r[0]): (str(r[1]), str(r[2])) for r in con.execute('SELECT id, status, title FROM tasks')},
                  asked={int(r[0]) for r in con.execute(
                      "SELECT task_id FROM questions WHERE status = 'open' AND task_id IS NOT NULL")},
-                 merging=None if prs is None else {int(t) for p in prs if not p.get('draft') for t in p['tasks']},
+                 merging=None if prs is None else {int(t) for p in prs if not p['draft'] for t in p['tasks']},
                  jobs=job_names(registry))
 
 

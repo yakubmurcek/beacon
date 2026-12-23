@@ -39,6 +39,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -121,7 +122,7 @@ class Notify:
         self.sending = threading.Lock()  # one flush at a time (the minute loop and an urgent post's thread)
         self.inline = False  # tests: an urgent post flushes before it returns
         self.off = off or (lambda: '')  # why the channel can't push at all ('' = it can): no key, no phone
-        self.known = inbox.Known  # f() -> what else the hub knows (open alarms, tasks, job names); the live hub sets it
+        self.known: Callable[[], inbox.Known] = inbox.Known  # what else the hub knows (open alarms, tasks, job names); the live hub sets it
         self.down = False  # the last push failed: logged once when it goes down and once when it is back
         with store.connect() as con:
             con.executescript(SCHEMA)
@@ -206,6 +207,10 @@ class Notify:
     def get(self, nid, con):
         r = con.execute('SELECT * FROM notices WHERE id = ?', (nid,)).fetchone()
         return dict(r) if r else None
+
+    def done(self, body):
+        """The page's Done, and its Undo: {ids} or {all}, with `back` to take it back."""
+        return self.read(body.get('ids'), bool(body.get('all')), back=bool(body.get('back')))
 
     def read(self, ids=None, everything=False, now=None, back=False):
         """Done with these notices (or all); `back`: his Undo."""

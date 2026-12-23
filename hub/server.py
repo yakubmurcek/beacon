@@ -800,8 +800,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             if path == '/api/notify/read':
-                return self.send_json(200, self.notify.read(body.get('ids'), bool(body.get('all')),
-                                                             back=bool(body.get('back'))))
+                return self.send_json(200, self.notify.done(body))
             if path in ('/api/notify/subscribe', '/api/notify/test'):
                 if who != 'owner' or not self.webpush.ready():
                     return self.send_json(403 if who != 'owner' else 503,
@@ -1468,7 +1467,7 @@ def start_notify(live, loops=True):
     def off():
         return 'the hub has no push key' if not wp.ready() else '' if wp.count() else 'no phone turned them on in the Beacon app'
     notices = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name, off)
-    notices.known = inbox_knows
+    notices.known = lambda: inbox_knows(Handler.store)
     Handler.notify = notices
     machines_mod.PHONE = notices.health  # a dead push channel shows on the hub's own card (and the wall TV)
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
@@ -1480,13 +1479,13 @@ def start_notify(live, loops=True):
             notices.watch()
 
 
-def inbox_knows():
+def inbox_knows(store):
     """What the inbox reads besides its notices (hub/inbox.py): open alarms, tasks, open cards and PRs, the jobs' names."""
     import inbox
     h = Handler
     try:
         registry = h.featuremap.registry.read() if hasattr(h, 'featuremap') else {}
-        with h.store.connect() as con:
+        with store.connect() as con:
             return inbox.look(con, h.loose.prs if hasattr(h, 'loose') else None, registry)
     except Exception:  # the inbox still opens, only its entries close by themselves less well
         log.exception('the inbox could not read what else the hub knows')
