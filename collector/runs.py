@@ -10,6 +10,8 @@ Read on the machine, secrets hidden here (hub/jobruns.py hide) before anything i
 normal report as `host.job_runs` {job name: [runs]}. A run stays pending until the hub says it has it (sent()), so a
 push that fails, or a hub too old to know about runs, loses nothing. Each scan reads a few jobs only (PER_SCAN, the
 failed ones first), and one that runs every minute is read every EVERY seconds, not every scan."""
+from __future__ import annotations  # the Mac's own Python is 3.9
+
 import json
 import os
 import re

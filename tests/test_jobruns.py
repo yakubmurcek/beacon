@@ -113,6 +113,14 @@ def entry(t, mid=None, text='', inv='a' * 32):
     return {'_SOURCE_REALTIME_TIMESTAMP': str(int(t * 1e6)), 'MESSAGE': text, **who, **({'MESSAGE_ID': mid} if mid else {})}
 
 
+class OldPython(unittest.TestCase):
+    def test_what_a_collector_imports_reads_on_python_3_9(self):
+        """`str | None` in a signature stops 3.9 at import, and with it the whole collector of that machine."""
+        for path in ('hub/jobruns.py', 'collector/runs.py'):
+            with open(os.path.join(ROOT, path), encoding='utf-8') as f:
+                self.assertIn('\nfrom __future__ import annotations', f.read(), path)
+
+
 class Journal(unittest.TestCase):
     def test_runs_with_start_length_result_and_hidden_log(self):
         good, bad, now = 'b' * 32, 'c' * 32, 'd' * 32

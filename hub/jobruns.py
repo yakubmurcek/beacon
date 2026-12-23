@@ -15,6 +15,8 @@ the hub has not had yet with its normal push (`host.job_runs`). They are kept as
 Both answer only the owner's login or the token: a log is private text (hub/server.py). `plain` is made by code from
 known causes (CAUSES), never by a model; a cause nobody knows yet is said as the job's own last words, not guessed.
 `failing_since` is null and `plain` is null when the job is fine."""
+from __future__ import annotations  # the Mac's own Python is 3.9
+
 import hashlib
 import json
 import logging
