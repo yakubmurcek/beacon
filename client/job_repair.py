@@ -214,10 +214,10 @@ def evidence(o: Obj, folder: str) -> None:
             f.write(jobruns.hide(text)[-60_000:])
 
 
-def checkout(repo: str, work: str, branch: str) -> str:
-    """A clean worktree of the repo's newest main, on the repair's own branch."""
+def checkout(repo: str, work: str) -> str:
+    """A clean worktree of the repo's newest main. On no branch: a repair that is not sent leaves none behind."""
     home, tree = os.path.join(ta.PROJECTS, repo), os.path.join(work, 'tree')
-    for args in (['fetch', '-q', 'origin', 'main'], ['worktree', 'add', '-q', '-b', branch, tree, 'origin/main']):
+    for args in (['fetch', '-q', 'origin', 'main'], ['worktree', 'add', '-q', '--detach', tree, 'origin/main']):
         r = ta.git(*args, cwd=home)
         if r.returncode:
             raise RuntimeError(f'{repo}: git {args[0]} failed: {str(r.stderr).strip()[-200:]}')
@@ -442,7 +442,7 @@ def deliver(o: Obj, said: Obj, copy: str, tree: str, branch: str) -> Obj:
         return r.stdout.strip()
     began = time.time()
     do('git', 'commit', '-q', '-m', f'{title}\n\n{said.get("cause")}\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>')
-    do('git', 'push', '-q', '-u', 'origin', branch)  # the repo's own hooks run here: a red check keeps it home
+    do('git', 'push', '-q', 'origin', f'HEAD:refs/heads/{branch}')  # the repo's own hooks run here: a red check keeps it home
     where = re.search(r'[:/]([\w.-]+/[\w.-]+?)(?:\.git)?$', do('git', 'remote', 'get-url', 'origin'))
     if not where:
         raise RuntimeError('the repo has no GitHub address')
@@ -480,7 +480,7 @@ def look(o: Obj) -> Obj:
         os.makedirs(where)
         evidence(o, os.path.join(where, 'evidence'))
         if repo:
-            tree = checkout(repo, work, branch)
+            tree = checkout(repo, work)
             copy_of(tree, copy)
         said, why = ask(o, where, bool(repo))
         if said is None:

@@ -811,5 +811,152 @@ class Worker(unittest.TestCase):
             self.assertTrue(self.w.off_now('j'))
 
 
+class Look(unittest.TestCase):
+    """client/job_repair.py from the evidence to the PR: real git, a stand-in for the agent and for GitHub."""
+
+    @classmethod
+    def setUpClass(cls):
+        Worker.setUpClass.__func__(cls)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        who = {f'GIT_{x}_{k}': v for x in ('AUTHOR', 'COMMITTER') for k, v in (('NAME', 't'), ('EMAIL', 't@example.com'))}
+        env = mock.patch.dict(os.environ, who)
+        env.start()
+        self.addCleanup(env.stop)
+        self.origin, self.home = os.path.join(self.root, 'o', 'app.git'), os.path.join(self.root, 'projects', 'app')
+        self.git('init', '-q', '--bare', '-b', 'main', self.origin)
+        self.git('clone', '-q', self.origin, self.home)
+        self.git('checkout', '-q', '-b', 'main', cwd=self.home)
+        Worker.write(self.home, 'job/pull.py', "print(row['total'])\n")
+        self.git('add', '.', cwd=self.home)
+        self.git('commit', '-qm', 'x', cwd=self.home)
+        self.git('push', '-q', 'origin', 'main', cwd=self.home)
+        gh = os.path.join(self.root, 'gh')
+        with open(gh, 'w', encoding='utf-8') as f:
+            f.write(f'#!/bin/sh\nprintf "%s\\n" "$@" >> {self.root}/gh.log\n[ "$2" = view ] && cat {self.root}/pr.json\n'
+                    '[ "$2" = create ] && echo https://github.com/o/app/pull/7\ntrue\n')
+        os.chmod(gh, 0o700)
+        self.labelled = []
+        self.rules = {'deny_paths': ['^secret/']}
+        for target, parts in ((self.w.ta, {'PROJECTS': os.path.dirname(self.home), 'WORK': os.path.join(self.root, 'work'), 'GH': gh,
+                                           'gh_env': lambda: dict(os.environ), 'rules_at': lambda *a: self.rules,
+                                           'label_one': lambda *a: self.labelled.append(a[0])}),
+                              (self.w, {'read': lambda *a: 'token=abcdef0123456789abcdef', 'off_now': lambda job: self.off})):
+            patch = mock.patch.multiple(target, **parts)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.off = ''
+        self.order = {'do': 'look', 'job': 'nightly', 'unit': 'nightly', 'machine': 'devbox', 'kind': 'timer', 'cause': 'c', 'task': 5,
+                      'act': True, 'log': ["KeyError: 'total'"], 'runs': [],
+                      'policy': {'title': 'Nightly', 'why': '', 'retry': True, 'repo': 'app'}}
+
+    @staticmethod
+    def git(*args, cwd=None):
+        return subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+    def look(self, edit=None, **said):
+        """One look: `edit` is what the agent leaves in job/pull.py."""
+        self.seen = {}
+        answer = {'cause': 'A renamed column', 'verdict': 'fix', 'fix': 'It reads the new name', 'step': '',
+                  'proof': "KeyError: 'total'", **said}
+
+        def ask(_o, where, repo):
+            for name in os.listdir(os.path.join(where, 'evidence')):
+                with open(os.path.join(where, 'evidence', name), encoding='utf-8') as f:
+                    self.seen[name] = f.read()
+            if edit is not None and repo:
+                Worker.write(os.path.join(where, 'repo'), 'job/pull.py', edit)
+            return (None, 'it gave no answer') if said.get('verdict') == 'none' else (answer, '')
+        with mock.patch.object(self.w, 'ask', ask):
+            out = self.w.look(dict(self.order))
+        self.assertEqual(os.listdir(os.path.join(self.root, 'work')), [], 'nothing is left behind')
+        self.assertNotIn('repair/', self.git('worktree', 'list', cwd=self.home))
+        self.assertEqual(self.git('branch', '--list', 'repair/*', cwd=self.home), '')
+        return out
+
+    def test_an_edit_becomes_a_pr_for_the_gate(self):
+        out = self.look("print(row['total_czk'])\n")
+        self.assertEqual((out['verdict'], out['pr'], out['gate']), ('fix', 'https://github.com/o/app/pull/7', True))
+        self.assertEqual(self.labelled, [out['pr']])
+        branch = next(b.strip() for b in self.git('branch', '--list', 'repair/*', cwd=self.origin).splitlines())
+        self.assertIn('total_czk', self.git('show', f'{branch}:job/pull.py', cwd=self.origin))
+        self.assertNotIn('total_czk', self.git('show', 'main:job/pull.py', cwd=self.origin), 'main is the gate\'s')
+        with open(os.path.join(self.root, 'gh.log'), encoding='utf-8') as f:
+            said = f.read()
+        self.assertIn('fix(nightly): It reads the new name', said)
+        self.assertIn('**To undo:**', said)
+        self.assertNotIn('merge\n', said)
+
+    def test_the_evidence_holds_no_secret(self):
+        self.look(verdict='unknown')
+        self.assertEqual(set(self.seen), {'runs.json', 'failed-run.log', 'unit.txt', 'state.txt', 'journal.log'})
+        self.assertNotIn('abcdef0123456789', self.seen['journal.log'])
+
+    def test_without_a_gate_it_waits_for_him(self):
+        self.rules = None
+        self.assertFalse(self.look('print(2)\n')['gate'])
+        self.assertEqual(self.labelled, [])
+
+    def test_what_may_not_go_out_stays_home(self):
+        for edit, why in (('import shutil; shutil.rmtree("/data")\n', 'no agent may add'), (None, 'empty')):
+            with self.subTest(why):
+                out = self.look(edit)
+                self.assertEqual(out['verdict'], 'unknown')
+                self.assertIn(why, out['step'])
+        self.assertIn('proof', self.look('print(2)\n', proof='a line nobody wrote')['step'])
+        self.assertIn('no answer', self.look(verdict='none')['step'])
+        self.off = 'self-repair was switched off'
+        self.assertIn('switched off', self.look('print(2)\n')['step'])
+        self.off = ''
+        self.order['act'] = False
+        self.assertNotIn('pr', self.look('print(2)\n'), 'shadow: it only says so')
+        self.order.update(act=True, policy={**self.order['policy'], 'repo': 'nowhere'})
+        self.assertIn('no repo', self.look()['step'])
+        self.assertEqual(self.git('branch', '--list', 'repair/*', cwd=self.origin), '')
+        self.assertFalse(os.path.exists(os.path.join(self.root, 'gh.log')), 'no PR was opened')
+
+    def test_a_push_that_fails_is_said(self):
+        self.git('config', 'core.hooksPath', os.path.join(self.origin, 'hooks'), cwd=self.origin)
+        with open(os.path.join(self.origin, 'hooks', 'pre-receive'), 'w', encoding='utf-8') as f:
+            f.write('#!/bin/sh\nexit 1\n')
+        os.chmod(f.name, 0o700)
+        with mock.patch.object(self.w, 'say'):
+            self.assertIn('could not be sent', self.look('print(2)\n')['step'])
+
+    def test_a_pr_is_looked_up(self):
+        with open(os.path.join(self.root, 'pr.json'), 'w', encoding='utf-8') as f:
+            f.write('{"state": "MERGED", "mergedAt": "1970-01-01T00:01:00Z"}')
+        self.assertEqual(self.w.pr_now({'job': 'j', 'pr': 'https://github.com/o/app/pull/7'}),
+                         {'did': 'pr', 'job': 'j', 'state': 'MERGED', 'at': 60.0})
+
+    def test_the_agents_own_stops_hold_it(self):
+        free = {'stopped': lambda: '', 'paused': lambda: False, 'money_stop': lambda: '', 'runs_today': list}
+        for stop, why in (({}, ''), ({'paused': lambda: True}, 'stopped'), ({'money_stop': lambda: 'spent'}, 'budget')):
+            with self.subTest(why), mock.patch.multiple(self.w.ta, **{**free, **stop}):
+                self.assertIn(why, self.w.held())
+                self.assertEqual(bool(self.w.held()), bool(why))
+
+    def test_a_run_that_ends_badly_gives_no_answer(self):
+        spent = []
+        ok = {'jailed': lambda cmd, *a: cmd, 'login_lasts': lambda s: True, 'stop_unit': lambda u: None, 'log_run': lambda: None,
+              'spend': lambda *a: spent.append(a), 'run_cost': lambda *a: 0.2}
+        order = {**self.order, 'minutes': 1, 'usd': 1}
+        ends = ((subprocess.CompletedProcess([], 0, '{half', ''), 'could not be read'),
+                (subprocess.CompletedProcess([], 1, '{"is_error": true, "result": "limit reached"}', ''), 'limit reached'),
+                (subprocess.CompletedProcess([], 0, '{"result": "hello"}', ''), 'no answer'),
+                (subprocess.TimeoutExpired('claude', 60), 'did not finish in 1 minutes'))
+        for end, why in ends:
+            with self.subTest(why), mock.patch.multiple(self.w.ta, **ok, run_timed=mock.Mock(side_effect=[end])):
+                said, got = self.w.ask(order, '/w', False)
+                self.assertIsNone(said)
+                self.assertIn(why, got)
+        self.assertEqual((len(spent), order['cost']), (len(ends), 0.2), 'its cost is booked however it ends')
+        with mock.patch.multiple(self.w.ta, **{**ok, 'login_lasts': lambda s: False}):
+            self.assertIn('login', self.w.ask(order, '/w', False)[1])
+
+
 if __name__ == '__main__':
     unittest.main()
