@@ -324,8 +324,9 @@ async function loadTrip(fresh = false) {
 
 async function refresh(fresh = false) {
   try {
-    if (!board) await loadBoard();
-    await Promise.all([loadBoard(), loadTrip(fresh)]);
+    const known = Boolean(board);  // the board names the example, so a first visit waits for it
+    if (!known) await loadBoard();
+    await Promise.all([known && loadBoard(), loadTrip(fresh)]);
     showError(null);
   } catch (e) { showError(e instanceof Error && e.message === 'not found' ? 'No such task.' : e); }
   draw();

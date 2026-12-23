@@ -129,6 +129,13 @@
   .top .top-row:not(:has(.sys)) > .tools { order: 10; flex-basis: 100%; justify-content: flex-start; margin-left: 0; }
 }
 
+/* the narrowest of them: a main tab with six pages still has the search button on the logo's line */
+@media (min-width: 901px) and (max-width: 959px) {
+  .top .top-row { --top-gap: var(--sp-2); }
+  .apps .app { padding: 0 6px; }
+  .top .sys a { padding: 0 var(--sp-2); }
+}
+
 @media (max-width: 900px) {
   /* phones and tablets: the header scrolls away; the main tabs move to a bottom tab bar under the thumb */
   .top { position: relative; background: transparent; border-bottom: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }

@@ -10,16 +10,16 @@
   <link rel="manifest" href="hub.webmanifest">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Hub">
-  <meta name="theme-color" content="#F3EFE6">
+  <meta name="theme-color" content="#0B0916">
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="journey.css">
   <link rel="stylesheet" href="hub.css">
-  <script>try{if(localStorage.getItem("hub.theme")==="cyber"){const r=document.documentElement,m=document.querySelector('meta[name="theme-color"]');r.dataset.theme="cyber";r.style.setProperty("--cy-t",-(Date.now()%60000)/1000+"s");if(m){m.dataset.plain=m.content;m.content="#0B0916"}}}catch(e){}</script>
   <script src="hub.js" defer></script>
   <script src="/config.js"></script>
+  <script type="module" blocking="render" src="journey.js"></script>
 </head>
 <body class="journey-page">
   <header class="top">
@@ -32,8 +32,7 @@
 
   <main class="wrap" id="main">
     <p class="error" id="error" hidden></p>
-    <div id="view" aria-live="polite"></div>
+    <div id="view" aria-live="polite"><div class="sk sk-tiles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
   </main>
-  <script type="module" src="journey.js"></script>
 </body>
 </html>

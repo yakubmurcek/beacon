@@ -81,8 +81,10 @@ async function load() {
   state.sig = sig;
   renderProjects();
   // never under an open editor or a half-typed answer or note
-  if (!editing() && !document.activeElement?.matches('.answer-own input, .tk-note-in, #task-search')) void render();
-  else state.sig = null;
+  if (!editing() && !document.activeElement?.matches('.answer-own input, .tk-note-in, #task-search')) {
+    void render();
+    if (panel.task && current().view === 'task') void openPanel(panel.id, true);  // an open task follows the list: its card was answered
+  } else state.sig = null;
 }
 
 async function save(id, fields, undo) {
@@ -123,7 +125,7 @@ function agentStatus(t, live) {
   const pr = t.last_note && (t.last_note.text.match(PR_URL) || [])[0];
   if (t.status === 'todo') return stuck(t) ? { cls: 'queued stuck', text: stuckText(t) } : { cls: 'queued', text: `Queued: the agent on ${AGENT_HOME} picks it up within a minute` };
   if (s && s.state === 'working') return { cls: 'working', text: `Working on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
-  if (pr) return { cls: 'review', text: 'PR open: yours to review', link: pr };
+  if (pr) return { cls: 'review', text: 'PR open, not merged yet', link: pr };
   if (s && s.state === 'waiting') return { cls: 'waiting', text: `Waiting on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
   return { cls: 'doing', text: 'On it' };
 }
