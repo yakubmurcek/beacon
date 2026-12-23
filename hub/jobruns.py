@@ -86,11 +86,12 @@ def _headless(text: str) -> str:
     out: list[str] = []
     for line in text.split('\n'):
         m = _KEY_END.match(line)
+        rest = line
         if m:
             while out and (out[-1] == HIDDEN or _KEY_BODY.fullmatch(out[-1])):
                 out.pop()
-            line = HIDDEN + line[m.end():]
-        out.append(line)
+            rest = HIDDEN + line[m.end():]
+        out.append(rest)
     return '\n'.join(out)
 
 
