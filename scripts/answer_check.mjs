@@ -28,7 +28,27 @@ check((await toast()).startsWith('Not sent'), `offline: the page says "${await t
 check(await top() === card, 'offline: the card he answered did not come back');
 check(await page.locator('.deck-card .own input').inputValue() === WORDS, 'offline: the words he typed are gone');
 
+// The send fails only when he already writes on the next card: that one stays under his hands, and the first comes next.
 await page.unroute('**/answer');
+let fail = () => {};
+await page.route('**/answer', (r) => { fail = () => void r.abort(); });
+await page.locator('.deck-card .own input').press('Enter');
+await page.waitForFunction((id) => document.querySelector('.deck-card')?.id !== id, card, { timeout: 15000 });
+const second = await top();
+await page.locator('.deck-card .own input').pressSequentially('For the second');
+fail();
+await page.waitForFunction(() => document.querySelector('#toast')?.textContent.startsWith('Not sent'), null, { timeout: 15000 }).catch(() => {});
+await page.waitForTimeout(2500);
+await page.keyboard.type(' card');
+check(await top() === second, 'a late failed send: the card he was writing on was swapped away');
+check(await page.locator('.deck-card .own input').inputValue() === 'For the second card', 'a late failed send: his words went to another card');
+check((await toast()).startsWith('Not sent'), `a late failed send: the page says "${await toast()}"`);
+await page.unroute('**/answer');
+await page.keyboard.press('Enter');
+await page.waitForFunction((id) => document.querySelector('.deck-card')?.id === id, card, { timeout: 15000 })
+  .catch(() => check(false, 'a late failed send: the card that was not sent does not come next'));
+check(await page.locator('.deck-card .own input').inputValue() === WORDS, 'a late failed send: the words of the first card are gone');
+
 await post(`/api/questions/${card?.slice(1)}/answer`, { answer: 'From the other tab' });
 await page.locator('.deck-card .own input').press('Enter');
 await page.waitForFunction(() => document.querySelector('#toast')?.textContent.startsWith('Nothing sent'), null, { timeout: 15000 }).catch(() => {});

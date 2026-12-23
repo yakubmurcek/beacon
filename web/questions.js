@@ -252,7 +252,7 @@ function viewFinished() {
 // The deck (2026-11-22): one card at a time instead of a long list, every question in one pile,
 // newest first, no sections. Swipes and ← → only move between cards, like photos: only a tapped button answers
 // (he swiped to browse and sent 4 answers by mistake, 2026-11-22). Every answer gets the toast's undo.
-const deck = { cur: null, filter: 'all', proj: null, sort: 'new', more: null, allNext: false, dragging: false, busy: false, done: 0, fresh: new Set(), primed: false };
+const deck = { cur: null, filter: 'all', proj: null, sort: 'new', more: null, allNext: false, dragging: false, busy: false, done: 0, back: null, fresh: new Set(), primed: false };
 // New decisions while he is on another card: a pill over the deck jumps to them (hub.js does it on the other pages).
 const SEEN_KEY = 'hub.decisionsSeen';
 const seenId = () => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0; } catch { return 0; } };
@@ -383,7 +383,8 @@ function settle() {
 
 // The card after q: the next one not put off yet, else the deck ends (viewOpen shows the end).
 function nextAfter(q) {
-  const p = pile(), i = p.findIndex((x) => x.id === q.id);
+  const p = pile(), i = p.findIndex((x) => x.id === q.id), back = p.find((x) => x.id === deck.back && x.id !== q.id);
+  if (back) { deck.back = null; return back; }  // an answer of his that was not sent comes first
   return [...p.slice(i + 1), ...p.slice(0, Math.max(i, 0))][0];
 }
 
@@ -399,18 +400,21 @@ function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reo
 const refusal = (e) => { const m = String(e?.message || e).replace(/^(bad request: )?\w+: /, ''); return m.charAt(0).toUpperCase() + m.slice(1); };
 /** The hub no longer takes an answer to this card: he answered it on another device, or the asker took it back. */
 const settledElsewhere = (e) => /^(bad request: )?status: /.test(String(e?.message || ''));
+/** He is writing on the card now shown: swapped under his hands, his words would go to the other card. */
+const halfTyped = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea'))].some((x) => x.value.trim() !== '');
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
   sent.set(q.id, s);
-  const comeBack = () => {
+  const comeBack = (waits = false) => {
     settle();  // offline the send fails before the card has flown off: land it first, or the next card takes its place
     sent.delete(q.id);
     state.open = [{ ...q, later_until: null }, ...state.open.filter((x) => x.id !== q.id)];
+    const at = deck.cur;
     back();
     state.sig = fullSig();
     showCount();
-    if (current().view === 'open') void render();
+    if (waits) { deck.cur = at; deck.back = q.id; } else if (current().view === 'open') void render();
     refreshSoon();
   };
   const req = act().then((undo) => { s.done = Date.now(); return undo; },
@@ -420,9 +424,11 @@ function sendWith(q, act, label, back) {
         toast(`Nothing sent. ${refusal(e)}.`);
         return null;
       }
-      comeBack();  // not sent: the card comes back, with his words, instead of vanishing
+      settle();  // the sent card is off the page before its own words are taken for the next one's
+      const busy = halfTyped();
+      comeBack(busy);  // not sent: the card comes back, with his words, instead of vanishing
       showError(e);
-      toast('Not sent. The card is back, try again.');
+      toast(busy ? 'Not sent. That card comes next, try again.' : 'Not sent. The card is back, try again.');
       return null;
     });
   toast(label, async () => {

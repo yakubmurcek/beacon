@@ -1145,14 +1145,17 @@ def claim_and_run(task, where, repo, conf, base):
     log_run()
     claim(tid, claimed, where, repo, sid)
     try:
-        return finish(task, sid, claimed, where, repo, conf, base)
+        code = finish(task, sid, claimed, where, repo, conf, base)
     except (Exception, SystemExit) as e:  # never leave it doing with nobody on it
         why = str(e).strip() or type(e).__name__
         print(f'task-agent: #{tid} failed: {why}', file=sys.stderr)
         try:
-            return give_back(task, f'the run broke off ({why[:200]})', '', conf, claimed)
+            code = give_back(task, f'the run broke off ({why[:200]})', '', conf, claimed)
         except (Exception, SystemExit):
-            return 1  # the hub is gone too: the orphan sweep gives it back on a later run
+            return 1  # the hub is gone too: the marks stay, so the orphan sweep gives it back on a later run
+    write_ids(ON, read_ids(ON) - {tid})  # it ended by itself: nothing for sweep_orphans() to pick up
+    forget_claim()
+    return code
 
 
 def still_free(tid):
@@ -1217,7 +1220,7 @@ def start_run(task, sid, claimed, where, repo, conf):
         score(tid, title=task['title'])
     cli.call(f'/api/tasks/{tid}/sessions', {'session_id': f'Claude Code:{sid}'})
     context = origin(task, own={f'Claude Code:{sid}'})
-    write_ids(ON, {tid})
+    write_ids(ON, read_ids(ON) | {tid})
     note(tid, f'{PICKUP} on {MACHINE} (session {sid[:8]}, {WORKER})'
               + (', with what he said in the session it came from.' if context else '.'))
     proof = proof_dir(tid, claimed) if conf else None
@@ -2607,6 +2610,12 @@ def cut_off(full):
                                      for c in since)
 
 
+def asked_since(full):
+    """The run asked him with a card before it was cut off, and the card still waits: his answer starts the work again."""
+    picked = max((c['at'] for c in full['comments'] if c['author'] == ME and c['text'].startswith(PICKUP)), default=0)
+    return any(q['created_at'] >= picked for q in open_questions(full['id']))
+
+
 LAST_CLAIM = 'claim'  # the last claim this worker sent: [task, session]
 
 
@@ -2619,9 +2628,15 @@ def lost_claim(own):
         return [0, '']
 
 
+def forget_claim():
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(STATE, LAST_CLAIM))
+
+
 def never_picked_up(full, sid):
-    """The claim landed (its session is linked) and no pickup note names it: nobody works on the task."""
-    return (any(s['session_id'] == f'Claude Code:{sid}' for s in full['sessions'])
+    """The claim landed (its session is the newest one linked: nobody took the task since) and no pickup note names
+    it: nobody works on the task."""
+    return (full['sessions'][-1:] != [] and full['sessions'][-1]['session_id'] == f'Claude Code:{sid}'
             and not any(c['author'] == ME and f'session {sid[:8]}' in c['text'] for c in full['comments']))
 
 
@@ -2648,7 +2663,7 @@ def sweep_dead_pickups(own=False):
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
         lost = t['id'] == lost_id and never_picked_up(full, lost_sid)
-        if not (last or lost or (t['id'] in held and cut_off(full))):
+        if not (last or lost or (t['id'] in held and cut_off(full))) or (not lost and asked_since(full)):
             continue
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
         again = (died == 0 and time.time() - (t['updated_at'] if lost else n['at']) < 86400 and TAG in full['tags']
@@ -2659,8 +2674,9 @@ def sweep_dead_pickups(own=False):
              + ('It goes back in the queue for one more try.' if again
                 else 'Back with you: a reply with more detail hands it back to the agent.'))
         print(f"task-agent: #{t['id']} was left mid-run; {'queued again' if again else 'given back'}", file=sys.stderr)
-    if held:
+    if own:
         write_ids(ON, set())
+        forget_claim()  # handled: kept, it would take the task from whoever works on it next
 
 
 # ------------------------------------------------------------------ merges below the autonomy line
@@ -3948,10 +3964,7 @@ def run(a):
         if a.dry_run:
             print('queue empty')
         return 0
-    code = work(ready[0], dry=a.dry_run)
-    if not a.dry_run:
-        write_ids(ON, set())  # it ended by itself: nothing for sweep_orphans() to pick up
-    return code
+    return work(ready[0], dry=a.dry_run)
 
 
 def preflight_waits(project):

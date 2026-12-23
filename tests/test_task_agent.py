@@ -643,6 +643,63 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.tasks.get(tid)
         self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
 
+    def test_a_lost_claim_is_swept_once_and_never_from_a_newer_session(self):
+        """The note of the last claim stayed for good: every minute the worker took the task from whoever worked on it."""
+        def lost():
+            tid = self.hand('Fix login', 'close')['id']
+            os.makedirs(os.environ['TASK_AGENT_STATE'], exist_ok=True)
+            with open(self.mark(), 'w') as f:
+                json.dump([tid, '1234abcd-0'], f)
+            self.tasks.update(tid, {'status': 'doing'})
+            self.tasks.link(tid, 'Claude Code:1234abcd-0')
+            return tid
+        tid = lost()
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+        self.assertFalse(os.path.exists(self.mark()))
+        self.tasks.update(tid, {'status': 'doing'})  # he works on it himself now
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        tid = lost()
+        self.tasks.link(tid, 'Claude Code:9999ffff-0')  # another session took it since
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
+    def mark(self):
+        return os.path.join(os.environ['TASK_AGENT_STATE'], self.agent.LAST_CLAIM)
+
+    def test_a_run_that_ends_leaves_nothing_for_the_sweep(self):
+        self.hand('Fix login', 'close')
+        self.agent.run_claude = lambda *a: ('', 'it broke')
+        self.agent.main([])
+        self.assertEqual((self.agent.read_ids(self.agent.ON), os.path.exists(self.mark())), (set(), False))
+
+    def test_a_run_that_broke_with_the_hub_down_is_given_back_later(self):
+        """Its give-back failed too, and the run then forgot the task: it said "in progress" with nobody on it."""
+        tid = self.hand('Fix login', 'close')['id']
+        real = self.agent.cli.call
+        def gone(*a, **k):
+            raise SystemExit('tasks: hub unreachable at http://beacon (timed out)')
+        def breaks(*a):
+            self.agent.cli.call = gone
+            raise OSError('the network went away')
+        self.agent.run_claude = breaks
+        self.addCleanup(setattr, self.agent.cli, 'call', real)
+        self.assertEqual(self.agent.main([]), 1)
+        self.agent.cli.call = real
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        self.tasks.comment(tid, 'Half of it is done.', 'Claude Code 1234abcd')
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+        self.assertEqual(self.agent.read_ids(self.agent.ON), set())
+
+    def test_a_run_killed_after_it_asked_with_a_card_waits_for_the_answer(self):
+        tid = self.orphan('Fix the cron')
+        self.agent.write_ids(self.agent.ON, {tid})
+        self.agent.open_questions = lambda t: [{'task_id': t, 'question': 'Which one?', 'created_at': time.time() + 1}]
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
     def test_a_claim_that_never_landed_leaves_the_one_who_took_it_alone(self):
         tid = self.hand('Fix login', 'close')['id']
         os.makedirs(os.environ['TASK_AGENT_STATE'], exist_ok=True)
