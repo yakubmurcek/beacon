@@ -121,7 +121,7 @@
    "parts": ["labs.composer", "labs.answer"], "code": ["hub/labs.py"], "jobs": []},
   {"id": "beacon-map", "area": "see", "title": "This map",
    "what": "A Labs experiment: everything Beacon does, whether it works, what watches it and whether you use it.",
-   "parts": ["beacon-map.sky"], "code": ["hub/featuremap.py", "hub/plainwords.py"], "jobs": []},
+   "parts": ["beacon-map.sky"], "code": ["hub/featuremap.py", "hub/plainwords.py", "hub/safety.py"], "jobs": []},
 
   {"id": "machines", "area": "machines", "title": "Every machine healthy",
    "what": "Each machine's health, uptime, sign-ins and background jobs, with an alarm when one breaks.",

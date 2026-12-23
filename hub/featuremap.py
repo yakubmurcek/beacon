@@ -31,7 +31,6 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import jobruns
-import limits
 import plainwords
 from flows import Registry, as_dict, as_list, step_state, unit_of
 from flows import build as build_flows
@@ -549,9 +548,10 @@ class FeatureMap:
         """GET /api/automations (the Workflows page): read live, a registry that does not read says why."""
         try:
             out = automations(self.registry.read(), self.machine_list())
-            rules = limits.view()
-            for j in out['jobs']:  # the hard limits a job reads from its own files, as they are now
-                j['limits'] = [x['rule'] for x in rules if x.get('job') == j['name']]
+            import safety  # here, not on top: it reads the worker units through this module
+            setup = os.path.dirname(os.path.dirname(self.units())) if self.units() else ''
+            for j in out['jobs']:  # its queue, repeats, retries and hard limits, read from its own files now
+                j['safety'] = safety.view(j['name'], setup, self.store)
         except Exception as e:  # a hand edit in the registry must not take the page down
             print(f'featuremap: automations: {type(e).__name__}: {e}', file=sys.stderr)
             return {'areas': [], 'jobs': [], 'handoffs': [], 'roles': ROLE_ORDER,
