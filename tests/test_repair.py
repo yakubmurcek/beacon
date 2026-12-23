@@ -187,6 +187,9 @@ class Rules(unittest.TestCase):
         self.now += MIN
         self.unit(status='failed', last_start=self.now)
         self.assertEqual(self.next()['do'], 'look', 'its one retry is used')
+        self.assertEqual(attempts.pause((180 * MIN,), 0), 180 * MIN, 'its own long pause is its own business')
+        self.assertEqual(attempts.pause((180 * MIN,), 0, 'retry-after: 9000', T0), 180 * MIN)
+        self.assertIsNone(attempts.pause((180 * MIN,), 0, 'retry-after: 12000', T0))
 
     def test_a_service_that_says_how_long_is_not_asked_sooner(self):
         self.assertEqual(attempts.asked('HTTP 429 Retry-After: 120', T0), 120)
@@ -264,6 +267,20 @@ class Rules(unittest.TestCase):
         self.done(did='look', verdict='unknown', cause='c')
         with mock.patch.object(self.tasks, 'list', side_effect=OSError), self.assertLogs('beacon.repair', 'ERROR'):
             self.assertIsNone(self.next()['do'], 'somebody may be on it')
+
+    def test_a_step_that_breaks_leaves_nothing_behind(self):
+        self.job()
+        self.look(verdict='fix', fix='x', pr='https://x/1', gate=True)
+        self.r.done({'did': 'pr', 'job': 'nightly', 'state': 'MERGED', 'order': self.next()['order'], 'at': self.now}, self.now)
+        before = self.r.load()
+        self.now += 9 * HOUR
+        self.unit(last_start=self.now)
+        with mock.patch.object(self.r, '_needs', side_effect=KeyError), self.assertLogs('beacon.repair', 'ERROR'):
+            for _ in range(repair.MISSES + 1):
+                self.pass_(MIN)
+        after = self.r.load()
+        self.assertEqual({k: after.get(k) for k in ('misses', 'paused_until', 'log', 'jobs')},
+                         {k: before.get(k) for k in ('misses', 'paused_until', 'log', 'jobs')})
 
     def test_a_job_that_vanishes_does_not_stay_looking_for_ever(self):
         self.job()
@@ -449,6 +466,46 @@ class Rules(unittest.TestCase):
         self.assertIsNone(self.next()['do'], 'no second agent')
         self.assertEqual((self.phase(), self.r.load()['misses']), ('needs_you', 1), 'and it counts for the pause')
 
+    def repaired(self, **rule):
+        self.job(retry=True, **rule)
+        self.look(verdict='rerun', cause='A service was down')
+        self.assertEqual(self.next()['do'], 'run')
+        self.now += MIN
+        self.runs()
+        self.assertEqual(self.phase(), 'fixed')
+
+    def test_one_repair_counts_as_failed_once(self):
+        self.repaired()
+        for _ in range(repair.MISSES + 1):
+            self.now += HOUR
+            self.job(retry=True)
+            self.pass_()
+            self.assertEqual(self.phase(), 'needs_you')
+            self.now += HOUR
+            self.runs()
+        doc = self.r.load()
+        self.assertEqual((doc['misses'], doc.get('paused_until')), (1, None), 'one job that flaps stops no other repair')
+
+    def test_after_a_repair_a_passing_error_gets_its_retry_first_then_him(self):
+        self.repaired()
+        self.now += HOUR
+        self.job(retry=True, why='connection refused')
+        self.assertIsNone(self.next()['do'])
+        self.assertEqual(self.next(5 * MIN)['do'], 'run')
+        self.now += MIN
+        self.runs()
+        self.assertEqual((self.phase(), self.r.load()['misses'], self.told), ('fixed', 0, []), 'it passed: the repair holds')
+        self.now += HOUR
+        self.job(retry=True, why='connection refused')
+        self.pass_()
+        for wait in attempts.WAITS:
+            self.assertEqual(self.next(wait)['do'], 'run')
+            self.now += MIN
+            self.unit(status='failed', last_start=self.now)
+            self.pass_()
+        self.assertIsNone(self.next()['do'], 'no second agent')
+        self.assertEqual((self.phase(), self.r.load()['misses'], len(self.told)), ('needs_you', 1, 1))
+
     def test_a_merged_repair_still_red_after_a_day_counts_as_one_that_did_not_hold(self):
         self.merged_and_installed()
         self.unit(status='failed', last_start=self.now + HOUR)
@@ -458,6 +515,12 @@ class Rules(unittest.TestCase):
         for _ in range(3):
             self.pass_(2 * DAY)
         self.assertEqual(self.r.load()['misses'], 1)
+        self.runs()  # installed at last
+        with mock.patch.object(repair, 'AGAIN_SEC', 30 * DAY):
+            self.now += HOUR
+            self.job(live=False)
+            self.pass_()
+        self.assertEqual((self.phase(), self.r.load()['misses']), ('needs_you', 0), 'one repair is not counted twice')
 
     def test_a_red_run_before_the_merge_could_reach_the_machine_proves_nothing(self):
         self.job()
@@ -483,6 +546,20 @@ class Rules(unittest.TestCase):
         self.assertIsNone(self.next(MIN)['do'])
         self.runs()
         self.assertEqual((self.phase(), self.told), ('fixed', []))
+
+    def test_a_second_repair_gets_its_own_proof_runs(self):
+        self.job(retry=True)
+        for n in (1, 2):
+            self.look(verdict='fix', fix='x', pr=f'https://github.com/o/app/pull/{n}', gate=True)
+            self.now += 6 * MIN
+            self.next()
+            self.done(did='pr', state='MERGED', at=self.now)
+            for wait in (repair.PROVE_WAITS[0], repair.PROVE_WAITS[1] - repair.PROVE_WAITS[0]):
+                self.assertEqual(self.next(wait)['do'], 'run', n)
+                self.unit(status='failed', last_start=self.now)
+            self.pass_(MIN)
+            self.assertEqual(self.phase(), 'needs_you')
+            self.r.again('nightly', self.now)
 
     def test_no_run_to_prove_it_is_said_not_assumed(self):
         self.job(retry=True, why='command not found')
@@ -798,6 +875,16 @@ class Rules(unittest.TestCase):
             self.now += repair.WORKER_SEC + MIN
             self.assertFalse(self.r.silences(keys[0]), 'the worker died: the alarm speaks')
 
+    def test_an_agent_at_work_is_a_sign_of_life_but_not_for_ever(self):
+        self.job()
+        self.job('other', machine='box2')
+        self.assertEqual(self.next()['job'], 'nightly')
+        for _ in range(repair.LOST_SEC // MIN - 1):
+            self.pass_(MIN)  # the worker is busy with it and asks for nothing
+            self.assertTrue(self.r.owns('box2', 'other', self.now), self.now - T0)
+        self.pass_(2 * MIN)
+        self.assertFalse(self.r.owns('box2', 'other', self.now), 'the worker is dead: the alarms speak')
+
     def test_facts_leave_out_a_machine_that_is_asleep(self):
         doc = {'workflow': [{'name': 'nightly', 'repair': {'mode': 'on'}}, {'name': 'quiet'}]}
         box = {'machine': 'devbox', 'online': True, 'jobs': [{'name': 'nightly', 'id': 'systemd:nightly', 'status': 'failed'}]}
@@ -1063,12 +1150,16 @@ class Worker(unittest.TestCase):
         for name, new in (('CR', f'x=1\r{bad}\n'), ('5000 lines behind CR', 'x=1\r' * 5000 + '\n'),
                           ('form feed', f'x=1;\x0c{bad}\n'),
                           ('NEL', f'x=1 \x85{bad}\n'), ('LS', f'x=1 \u2028{bad}\n'), ('backwards', 'x=1 # \u202e\n'),
+                          ('soft hyphen', 'x=1 # a\u00adb\n'), ('tag characters', 'x=1 # \U000e0041\n'),
                           ('two plus signs', f'++ 1; {bad}\n')):
             with self.subTest(name):
                 with open(os.path.join(self.copy, 'job/pull.py'), 'w', encoding='utf-8', newline='') as f:
                     f.write('print(1)\n' + new)
                 _, why = self.w.changes(self.copy, self.tree, ['job/'])
                 self.assertTrue(why or 'sudo' in self.w.refusal(self.w.git_in(self.tree, 'diff', '--cached')))
+        self.assertIn('line', self.w.refusal('@@\n+' + 'x=1;' * 30000))
+        self.assertIn('bytes', self.w.refusal('@@\n' + ('+' + 'x' * 300 + '\n') * 100))
+        self.assertEqual(self.w.refusal('@@\n' + ('+' + 'x' * 100 + '\n') * 100), '')
 
     def test_a_big_or_empty_change_is_not_a_repair(self):
         self.assertIn('more than', self.w.refusal('@@\n' + '+x\n' * (self.w.MAX_LINES + 1)))

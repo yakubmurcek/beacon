@@ -1405,7 +1405,7 @@ alarm. The state is one file in the hub's data folder, `repairs.json`. Off until
 | Never an agent's: logins, keys, money, disks, deleting, the gate and the checks, messages to people | known causes (`HANDS`) go to him at once; `allowed` lets an edit through only in a listed, already existing source file; `NEVER_PATHS` / `NEVER_WORDS` stand behind it | same two, and [Anthropic: auto mode](https://www.anthropic.com/engineering/claude-code-auto-mode) |
 | Jobs that reach people, cost money or delete start in shadow | it says what it would do; his Try again lets it act once | [Azure SRE Agent: run modes](https://learn.microsoft.com/en-us/azure/sre-agent/run-modes) |
 | Proof is the job's own next good run, not the agent's word | no good run in 26 h, or a red one 2 h after the merge: not repaired | PagerDuty, as above |
-| Hard limits, then stop and tell | 20 min and 3 USD (API prices) a run, 6 runs and 10 USD a day, 3 days a failure; a run whose cost nobody knows counts as 3 USD; 3 that do not hold in a row pause it 12 h; broken again within 7 days: to him, no loop | [Azure: Circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker), SRE book |
+| Hard limits, then stop and tell | 20 min and 3 USD (API prices) a run, 6 runs and 10 USD a day, 3 days a failure; a run whose cost nobody knows counts as 3 USD; 3 that do not hold in a row pause it 12 h; broken again within 7 days: its plain retries, then to him, no loop, and that repair counts once as one that did not hold | [Azure: Circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker), SRE book |
 | He hears only what needs him, once, with the step | one normal notice (quiet at night); one for a shared cause; none when it fixed itself | [PagerDuty: alerting](https://response.pagerduty.com/oncall/alerting_principles/), [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) |
 
 - Set aside = `needs_you` (a [dead-letter queue](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html)):
@@ -1424,7 +1424,7 @@ alarm. The state is one file in the hub's data folder, `repairs.json`. Off until
   minute after its 20, also when the worker that watches it is gone.
   `task-agent pause` / `stop` holds its agents too.
 - While it has a job, that job's ordinary alarms and page moves stay quiet (`silences`). Switched off, its file unreadable
-  the worker silent or no good pass in the hub for 15 minutes: they speak again.
+  the worker silent (an agent at work counts as a sign of life, for an hour at most) or no good pass in the hub for 15 minutes: they speak again.
   A job that breaks the pass is left out, its own alarm speaks, and he hears once that self-repair itself is broken.
 - `live = true` says a merge reaches the machine by itself; without it, he is told that the merged repair still has to be
   installed. A PR that waits for him has had no reviewer: the notice says so and asks for a session to review it first.

@@ -59,8 +59,8 @@ def pause(allowed: Sequence[int], tried: int, text: str = '', now: float = 0) ->
     """How long to wait before the next plain retry, or None when there is no next one."""
     if tried >= len(allowed):
         return None
-    wait = max(float(allowed[tried]), asked(text, now))
-    return wait if wait <= ASKED_MAX else None
+    own, said = float(allowed[tried]), asked(text, now)
+    return None if said > max(own, ASKED_MAX) else max(own, said)
 
 
 def spent(runs: Iterable[dict[str, Any]], worst: float) -> float:

@@ -63,6 +63,7 @@ SAFE = re.compile(r'[A-Za-z0-9@_][A-Za-z0-9@_.:-]*')  # a unit's, repo's or mach
 PLAIN = re.compile(r'[A-Za-z0-9_@+./-]+')  # a file's name an agent may edit
 SOURCE = ('.py', '.js', '.mjs', '.ts', '.css', '.html', '.sh', '.ps1')  # ...and its kind: code, never settings
 MAX_FILES, MAX_LINES = 8, 200             # a bigger change is not a repair
+MAX_LINE, MAX_BYTES = 400, 20_000         # ...nor one in a few endless lines
 LOG_LINES = 300
 HUB_TRIES, HUB_GAP = 3, 5                 # asks for the switch, and the seconds between them
 PROOF_MIN = 8                             # a shorter quote proves nothing
@@ -104,7 +105,8 @@ NEVER_PATHS = re.compile(
     r'|(^|/)scripts/|(^|/)workflows/|(^|/)(setup|install)[\w.-]*\.(sh|ps1)$|(^|/)app\.sh$|(^|/)(check|gate|ratchet)[\w.-]*$'
     r'|automerge|alarm|repair|task-agent|agentrun'
     r'|(^|/)(\w+\.toml|package(-lock)?\.json|requirements[\w.-]*|biome\.json|pyrightconfig\.json|tsconfig[\w.-]*)$', re.I)
-HIDDEN = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]')  # what a reader does not see
+HIDDEN = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff'
+                    '\U000e0000-\U000e0fff]')  # what a reader does not see
 NEVER_WORDS = re.compile(
     r'\brm\s+-\w*[rf]|\brmtree\b|os\.(remove|unlink)|\bunlink\b|\bshred\b|\bmkfs|\bwipefs|\bdd\s+if=|zfs\s+(destroy|rollback)|zpool\s'
     r'|\bdrop\s+(table|database|schema)|\bdelete\s+from\b|\btruncate\b|--delete\b|git\s+(push|reset|clean)\b|--force\b|--no-verify'
@@ -485,6 +487,10 @@ def refusal(diff: str) -> str:
         return 'its change is empty'
     if len(lines) > MAX_LINES:
         return f'its change has {len(lines)} lines, more than {MAX_LINES}'
+    if max(map(len, lines)) > MAX_LINE:
+        return f'its change has a line longer than {MAX_LINE} characters'
+    if (size := sum(len(x.encode()) for x in lines)) > MAX_BYTES:
+        return f'its change has {size} bytes, more than {MAX_BYTES}'
     bad = next((m.group() for x in lines if x[0] == '+' and (m := NEVER_WORDS.search(x))), None)
     return f'its change uses "{bad.strip()}", which no agent may add alone' if bad else ''
 

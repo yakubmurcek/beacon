@@ -233,11 +233,14 @@ class Repairs:
         """One job's step. One that fails is put back as it was and holds up no other job."""
         jobs = obj(doc['jobs'])
         before = copy.deepcopy(jobs.get(name))
+        rest = {k: v for k, v in doc.items() if k != 'jobs'}  # its lists are replaced, never changed in place
         try:
             self._step(doc, name, fact, now)
             return True
         except Exception:
             log.exception('no step for %s', name)
+            doc.clear()
+            doc.update(rest, jobs=jobs)
             if before is None:
                 jobs.pop(name, None)
             else:
@@ -363,17 +366,30 @@ class Repairs:
         hands = self._by_hand(e)
         if hands:
             self._needs(e, now, hands[1], hands[0])
-        elif last:
-            self._missed(doc, now)
+            return e
+        if last:
+            e['repaired'] = last['at']
             self._note(
                 e, last['at'], f'An agent repaired it at {clock(last["at"])}: {last.get("did") or "it ran again and worked."}'
             )
-            self._needs(e, now, ASK.format(title=pol['title'], why='its last repair did not hold'), 'again')
-        elif sum(f['by'] == 'retry' for f in fixes) < FLAPS:
-            self._again_or_agent(e, unit, now)
+        if sum(f['by'] == 'retry' for f in fixes) < FLAPS:
+            self._again_or_agent(doc, e, unit, now)
         else:
-            self._queue(e, now)
+            self._agent_or_him(doc, e, now)
         return e
+
+    def _agent_or_him(self, doc: Obj, e: Obj, now: float) -> None:
+        """No plain retry is left. An agent, unless one repaired it a short while ago: that repair did not hold, which counts
+        once however often the job breaks after it."""
+        at = e.get('repaired')
+        if not at:
+            self._queue(e, now)
+            return
+        rows = objs(doc['fixes'])
+        if any(f['job'] == e['job'] and f['at'] == at and not f.get('failed') for f in rows):
+            doc['fixes'] = [dict(f, failed=True) if f['job'] == e['job'] and f['at'] == at else f for f in rows]
+            self._missed(doc, now)
+        self._needs(e, now, ASK.format(title=e['policy']['title'], why='its last repair did not hold'), 'again')
 
     @staticmethod
     def _worth_retry(e: Obj, unit: Obj) -> bool:
@@ -392,7 +408,7 @@ class Repairs:
     def _retrying(self, doc: Obj, e: Obj, unit: Obj, now: float) -> None:
         if e['acted_at'] is None:  # waiting for the worker to start it
             if now - e['since'] > WAIT_SEC:
-                self._queue(e, now)
+                self._agent_or_him(doc, e, now)
             return
         if unit.get('status') == 'running' and now - e['acted_at'] < 6 * 3600:
             return
@@ -406,13 +422,13 @@ class Repairs:
         if hands:
             self._needs(e, now, hands[1], hands[0])
         else:
-            self._again_or_agent(e, unit, now)
+            self._again_or_agent(doc, e, unit, now)
 
-    def _again_or_agent(self, e: Obj, unit: Obj | None, now: float) -> None:
+    def _again_or_agent(self, doc: Obj, e: Obj, unit: Obj | None, now: float) -> None:
         """One more plain retry after a longer pause (never sooner than the service asked), else an agent. unit None: it
         could not even be started, which says nothing new about its cause."""
         if unit and not self._worth_retry(e, unit):
-            self._queue(e, now)
+            self._agent_or_him(doc, e, now)
             return
         said = self._said(e, unit)
         wait = attempts.pause(e['policy']['waits'], e['tries'], said, now)
@@ -423,7 +439,7 @@ class Repairs:
             hours = round(attempts.asked(said, now) / 3600)
             self._needs(e, now, f'Wait {hours} hours, as the service it uses asks. Then tap Try again.', 'asked')
         else:
-            self._queue(e, now)
+            self._agent_or_him(doc, e, now)
 
     def _said(self, e: Obj, unit: Obj | None) -> str:
         """What the failed run printed: where a service that was asked too often says how long to wait."""
@@ -472,7 +488,8 @@ class Repairs:
             doc['misses'] = 0
         did = e['did'] if by == 'agent' else 'it ran again and worked.' if by == 'retry' else 'its next run worked.'
         doc['fixes'] = [f for f in objs(doc['fixes']) if now - f['at'] < 30 * 86400] + [
-            {'job': e['job'], 'machine': e['machine'], 'unit': e['unit'], 'at': now, 'by': by, 'did': did}
+            {'job': e['job'], 'machine': e['machine'], 'unit': e['unit'], 'at': now, 'by': by, 'did': did,
+             'failed': by == 'agent' and bool(e.get('late'))}  # that repair was counted as failed already
         ]
         self._note(e, now, f'Works again: {did}')
         self._ended(doc, e, now, 'worked')
@@ -677,7 +694,10 @@ class Repairs:
             return False
         if any(e.get('told') and e['unit'] == unit and e['machine'] == machine for e in obj(doc['jobs']).values()):
             return True
-        if now - min(float(doc.get('worker_at') or 0), float(doc.get('tick_at') or 0)) >= WORKER_SEC:
+        # The worker asks for nothing while its agent is at work: that claim shows it lives, until it counts as lost.
+        busy = any(e.get('claimed') and now - e['claimed'] < LOST_SEC for e in obj(doc['jobs']).values())
+        lives = busy or now - float(doc.get('worker_at') or 0) < WORKER_SEC
+        if not lives or now - float(doc.get('tick_at') or 0) >= WORKER_SEC:
             return False
         if not 0 <= now - self.covered[0] < 30:  # one alarm pass asks about every broken job
             try:
@@ -738,7 +758,8 @@ class Repairs:
             if held:
                 raise ValueError(held)
             self._note(e, now, 'You asked to try again.')
-            e.update(allowed=True, opened=now, pr=None, merged=False, late=False, did=None, step=None, retold=True)
+            e.update(allowed=True, opened=now, pr=None, merged=False, late=False, did=None, step=None, retold=True,
+                     repaired=None, proofs=0)
             e.pop('heard', None)
             if hands:
                 e.update(phase='retrying', since=now, tries=len(e['policy']['waits']) - 1, due=now, acted_at=None)
@@ -934,7 +955,7 @@ class Repairs:
                 self._note(e, now, f"It could not be started: {sentence(body.get('error'))}")
                 self._ended(doc, e, now, 'could not be started')
                 if e['phase'] == 'retrying':
-                    self._again_or_agent(e, None, now)
+                    self._again_or_agent(doc, e, None, now)
                 else:
                     self._missed(doc, now)
                     self._needs(e, now, f"Start {e['policy']['title']} once by hand.", 'start')
