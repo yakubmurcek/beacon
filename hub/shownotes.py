@@ -116,9 +116,10 @@ def without_sections(body: str, headings: list[str]) -> str:
         m = None if code else notesearch.HEADING.match(line)
         if m and (not level or len(m.group(1)) <= level):
             level = 0
-            if m.group(2) in headings:
+            name = m.group(2).rstrip()
+            if name in headings:
                 level = len(m.group(1))
-                left = [h for h in left if h != m.group(2)]
+                left = [h for h in left if h != name]
         if not level:
             out.append(line)
     if left:

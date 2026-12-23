@@ -9,7 +9,7 @@
     scripts/brain_eval.py -v                   each question with the place its note came in
 
 The questions live outside this repo, because they name the owner's own notes: ~/.config/beacon/brain-questions.tsv
-(or --questions FILE), one per line: set, language, question, accepted note paths separated by spaces.
+one per line: set, language, question, accepted note paths separated by spaces.
 hit@1 = the right note came first, hit@5 = it is among the first five. No model runs and nothing is written.
 """
 import argparse
@@ -81,13 +81,12 @@ def gbrain_search(command: str) -> Callable[[str], list[str]]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=(__doc__ or '').splitlines()[0])
-    p.add_argument('--questions', default=QUESTIONS)
     p.add_argument('--gbrain', help='score this gbrain command instead of the page')
     p.add_argument('--set', dest='group', help='only this set of questions')
     p.add_argument('-v', action='store_true', dest='verbose')
     a = p.parse_args(argv)
     try:
-        cases = [c for c in read_cases(a.questions) if a.group in (None, c.group)]
+        cases = [c for c in read_cases(QUESTIONS) if a.group in (None, c.group)]
     except (OSError, ValueError) as e:
         print(f'no questions to ask: {e}', file=sys.stderr)
         return 2

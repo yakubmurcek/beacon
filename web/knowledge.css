@@ -103,6 +103,7 @@
 /* notes only: one column, the question first */
 .notes-only main.wrap { --page-w: 960px; }
 .notes-only .top .top-row { flex-wrap: nowrap; justify-content: space-between; }
+.notes-only .top .brand { flex-basis: auto; }
 .shown-tag { display: inline-flex; align-items: center; gap: 6px; font: 600 var(--fs-sm) var(--sans); color: var(--good); }
 .shown-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
 .notes-only .kn-search { width: 100%; }
@@ -208,6 +209,7 @@
 .md th { font-weight: 650; background: var(--panel-2); }
 
 @media (max-width: 760px) {
+  .md .tbl table { min-width: 640px; }
   .kn-bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0 10px; }
   .kn-views { justify-content: stretch; }
   .kn-views a { flex: 1; justify-content: center; padding: 0 8px; }

@@ -4,7 +4,7 @@ import { flow, marked, markInside, noteHtml, when } from './brain-parts.js';
 import { $, api, emptyState, h, num } from './shared.js';
 
 const TRY = ['Which changes always need a human?', 'How can approval gates be bypassed?', 'When is a second agent worth it?',
-  'When does one session get too big?', 'Why does an MCP server time out when curl works?'];
+  'When does one session get too big?', 'Why does an MCP server time out?'];
 const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s7)'];
 
 let all = null;  // {notes, words}
@@ -13,7 +13,7 @@ let asked = { q: '', got: null };  // the last question and its answer ({items, 
 
 const box = () => /** @type {HTMLInputElement} */ ($('q'));
 const colorOf = (name) => COLORS[Math.max(0, topics().indexOf(name)) % COLORS.length];
-const topics = () => [...new Set(all.notes.map((n) => n.topic))].sort();
+const topics = () => [...new Set(all.notes.map((n) => n.topic))].sort((a, b) => a.localeCompare(b));
 const failed = (text, again) => h('section', { class: 'panel' }, h('p', { class: 'lane-err' }, text, ' ', h('button', { type: 'button', class: 'kn-btn', onclick: again }, 'Try again')));
 
 function route() {

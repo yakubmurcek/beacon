@@ -27,15 +27,16 @@ class BrainEvalTest(unittest.TestCase):
             f.write(text)
         return path
 
-    def run_it(self, *args):
+    def run_it(self, questions, *args):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        with mock.patch.object(brain_eval, 'QUESTIONS', questions), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             return brain_eval.main(list(args)), out.getvalue()
 
     def test_scores_first_and_top_five_apart_and_per_group(self):
         found = {'when to steep': ['a.md'], 'jak na to': ['x.md', 'c.md']}
         with mock.patch.object(brain_eval, 'page_search', return_value=found.get):
-            code, out = self.run_it('--questions', self.write(QUESTIONS))
+            code, out = self.run_it(self.write(QUESTIONS))
         self.assertEqual(code, 0)
         self.assertRegex(out, r'all\s+2 questions\s+first\s+50%\s+top five 100%')
         self.assertRegex(out, r'cs\s+1 questions\s+first\s+0%\s+top five 100%')
@@ -45,10 +46,10 @@ class BrainEvalTest(unittest.TestCase):
         self.assertEqual(brain_eval.score([6, None, 5])['hit5'], 1 / 3)
 
     def test_a_broken_line_is_named_and_a_missing_file_is_not_a_zero_score(self):
-        code, out = self.run_it('--questions', self.write('tune\ten\tno note here\t\n'))
+        code, out = self.run_it(self.write('tune\ten\tno note here\t\n'))
         self.assertEqual(code, 2)
         self.assertIn('q.tsv:1', out)
-        self.assertEqual(self.run_it('--questions', self.write('') + '.gone')[0], 2)
+        self.assertEqual(self.run_it(self.write('') + '.gone')[0], 2)
 
     def test_gbrain_is_asked_without_the_paid_key(self):
         reply = mock.Mock(stdout='note\n[{"slug": "a"}]')

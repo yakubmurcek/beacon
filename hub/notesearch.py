@@ -195,7 +195,7 @@ class Index:
 
 
 FENCE = re.compile(r'^\s*```')
-HEADING = re.compile(r'^(#{1,6})\s+(.*?)\s*$')
+HEADING = re.compile(r'^(#{1,6})\s+(\S.*)')
 STARTS = re.compile(r'^\s*(?:[-*+]\s|\d+[.)]\s|\||>|#{1,6}\s|```|$)')  # a line that begins something new
 
 
@@ -218,7 +218,7 @@ def plain(md: str) -> str:
     md = re.sub(r'\[([^\]\n]*)\]\([^)\s]*\)', r'\1', md)  # [words](link) -> words
     md = re.sub(r'\[\[(?:[^\]|\n]*\|)?([^\]\n]*)\]\]', r'\1', md)
     md = re.sub(r'https?://\S+', '', md)
-    md = re.sub(r'^\s*\|?[\s:|-]*--[\s:|-]*$', ' ', md, flags=re.M)  # a table's ruler
+    md = '\n'.join(line for line in md.split('\n') if line.strip(' \t:|-') or '--' not in line)  # no table ruler
     md = re.sub(r'^#+\s*|^\s*(?:[-*+]|\d+[.)])\s+', '', re.sub(r'\*\*|`', '', md), flags=re.M)
     md = re.sub(r'(?<![\w*])\*(?=\S)([^*\n]+)(?<=\S)\*(?![\w*])', r'\1', md)  # *leaning* words
     cells = [c.strip() for c in re.split(r'(?<!\|)\|(?!\|)', md.strip().strip('|'))]
