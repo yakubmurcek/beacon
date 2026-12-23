@@ -908,6 +908,9 @@ class MapWords(unittest.TestCase):
                 'ended with error 2': 'Stopped with an error',
                 'mail check failed: 1 of 14 mails are not in the archive': '1 of 14 mails missing',
                 'quiet: pause copy failed': 'One step failed', '': 'No reason given',
+                'The disk it writes to is not connected.': 'The disk it writes to is not connected',
+                'Its timer is stopped, so it will not run again.': 'Its timer is stopped',
+                'What it asks for is not published yet.': 'What it asks for is not published yet',
                 '[12:34:0101/1.2:INFO:a/b.cc:212] Garbage collection for': 'No clear reason'}
         said = self.words('w.reason(x)', [{'why': w} for w in logs])
         self.assertEqual(said, list(logs.values()))

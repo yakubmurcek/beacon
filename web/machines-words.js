@@ -148,7 +148,8 @@ export function reason(j) {
   if (!why) return 'No reason given';
   const some = why.match(/\b(\d+ of \d+ \p{L}+)\b.*\bnot\b/u);  // "1 of 14 mails … are not in the corpus"
   if (some) return `${some[1]} missing`;
-  return REASON.find(([re]) => re.test(why))?.[1] || (/^[\p{L} ',]{3,44}$/u.test(why) ? why : 'No clear reason');
+  const said = why.match(/^(\p{Lu}[\p{L} ']{3,60})(,[\p{L} ']+)?\.$/u);  // the hub's own plain sentence, cut at its comma
+  return REASON.find(([re]) => re.test(why))?.[1] || said?.[1] || (/^[\p{L} ',]{3,44}$/u.test(why) ? why : 'No clear reason');
 }
 
 /** Failing jobs as he counts them: the jobs of one workflow are one, as on the Workflows page; the newest break leads.

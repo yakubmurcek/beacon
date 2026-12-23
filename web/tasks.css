@@ -41,6 +41,7 @@ body.on-task #capture { display: none; }
 .more { flex: none; border: 0; background: transparent; color: var(--muted); padding: 0 6px; font-size: 18px; line-height: 1; }
 .actions { display: flex; gap: 6px; flex: none; }
 .task.closed .title { color: var(--muted); text-decoration: line-through; }
+.tasks:empty { display: none; }  /* Ideas start closed: no empty box over the button */
 .show-all { margin-top: 6px; width: 100%; background: transparent; color: var(--muted); }
 .empty, .calm, .intro { margin: 0; padding: var(--sp-1) 2px; }
 
@@ -225,6 +226,8 @@ a.tpill { text-decoration: none; }
 .pchip.has-mine { border-color: var(--accent); }
 .proj-head { display: flex; align-items: center; gap: 10px; text-decoration: none; color: inherit; margin-bottom: var(--sp-2); min-width: 0; }
 .proj-head:hover { color: inherit; }
+.proj-head .proj-chip { flex: 0 1 auto; min-width: 0; }  /* a long name gives way, the arrow stays on the page */
+.proj-head .arrow { flex: none; }
 .proj-head:hover .arrow { transform: translateX(3px); }
 .proj-counts { flex: 1; display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--fs-sm); color: var(--muted); }
 .proj-counts b { color: var(--accent-ink); font-weight: 700; }
