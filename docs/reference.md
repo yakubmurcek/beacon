@@ -1360,7 +1360,8 @@ What may ping, and when:
   `drift:<hub>:sources` (the hub's GitHub login) stays urgent.
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window, titled by what is inside ("1 needs you, 4 news").
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws every held alarm of its trouble.
-- At most 8 quiet pushes a day (urgent ones never count against it). **The same trouble pings once a day** until its 🟢, whoever reports
+- At most 8 quiet pushes a day (urgent ones never count against it). **The same trouble pings once a day**. One that ended and is
+  back rings at most every 4 h (`REPING`), if it is still there when that time is up; sooner only when it turns urgent. Whoever reports
   it: the box's `failed-<unit>`, the hub's `job:<box>:…:<unit>` and the job's own key are one trouble (`inbox.trouble`,
   `inbox.same_job`). The same key within its `every`, or the same first five words within 6 h, counts as a repeat.
 
@@ -1377,8 +1378,7 @@ How an entry ends. The hub's live alarm list wins: what it still names stays ope
 it "Fixed" (nothing else does); a closed task, an answered card, or a pull request gone from a GitHub read newer than the ask
 makes it "Closed"; an alarm the list no longer names, or one nobody repeated for 3 days (a one-off ask: 7), reads "Not
 reported again". A job self-repair gave up on (`repair:`) waits for its 🟢 or his Done, with no time limit. An open trouble
-keeps its highest level and his step, however mildly it is repeated, and what breaks again after its 🟢 is a new alarm that
-pings again. "Copy the command" is offered only for a sign-in on one of his own machines, never from self-repair's words.
+keeps its highest level and his step, however mildly it is repeated, and what breaks again after its 🟢 is a new alarm. "Copy the command" is offered only for a sign-in on one of his own machines, never from self-repair's words.
 
 | API | |
 |---|---|

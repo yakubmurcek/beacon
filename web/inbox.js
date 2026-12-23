@@ -236,6 +236,7 @@ function phone(d) {
       ['🙋', 'Urgent: at once'],
       ['📬', `The rest: together, every ${d.rules.digest_gap_h} h`],
       ['☝️', 'Same trouble: once a day'],
+      ['🔁', `Fixed, then back: ${d.rules.reping_h} h apart`],
     ].map(([i, t]) => h('li', null, h('span', { 'aria-hidden': 'true' }, i), t))),
     words ? h('div', { class: 'in-here' }, h('span', null, words[0]), words[1]) : null,
     ping.note ? h('p', { class: 'note' }, ping.note) : null);

@@ -63,9 +63,8 @@ CLOSED = ('done', 'dropped', 'canceled', 'cancelled')
 PULL = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+')
 URL = re.compile(r'https?://[^\s<>)\]]+')
 # the only commands the page offers to copy: a sign-in, here or on one of his own machines, with nothing chained to it
-COMMAND = re.compile(r'(?:run )?`?((?:ssh (?:' + '|'.join(re.escape(m) for m in MACHINES) + r') )?(?:sudo )?'
-                     r'(?:claude auth login|[a-z][\w-]* login))`?')
-PR_NAMED = re.compile(r'(?:\bPR #?|/pull/)(\d+)')
+COMMAND = re.compile(r'(?:run )?`?(?P<cmd>(?:ssh (?P<box>[\w.-]+) )?(?:sudo )?(?:claude auth login|[a-z][\w-]* login))`?')
+PR_NAMED = re.compile(r'\bPR #?(\d+)')
 JOB_SAYS = re.compile(r'(keeps failing|did not run when it should have|is no longer (?:running|scheduled)'
                       r'|failed on its one run|failed)\b')
 
@@ -77,7 +76,8 @@ class Known:
     tasks: dict[int, tuple[str, str]] = field(default_factory=dict[int, tuple[str, str]])  # id -> (status, title)
     asked: set[int] | None = None   # tasks with an open card on Decisions; None: not known
     merging: set[int] | None = None  # tasks with an open pull request; None: not known
-    prs: set[int] = field(default_factory=set[int])  # the numbers of the open pull requests
+    prs: set[str] = field(default_factory=set[str])  # the addresses of the open pull requests
+    noted: dict[int, set[str]] = field(default_factory=dict[int, set[str]])  # task -> the pull requests its notes name
     prs_at: float = 0.0  # when GitHub was last read: an ask younger than that read is not judged by it
     jobs: Jobs = field(default_factory=dict[str, tuple[str, str]])
 
@@ -107,8 +107,23 @@ def look(con: sqlite3.Connection, prs: Sequence[PR] | None, registry: Row, prs_a
                  asked={int(r[0]) for r in con.execute(
                      "SELECT task_id FROM questions WHERE status = 'open' AND task_id IS NOT NULL")},
                  merging=None if prs is None else {int(t) for p in prs for t in p['tasks']},
-                 prs={int(p['number']) for p in prs or ()}, prs_at=prs_at,
+                 prs={p['url'] for p in prs or ()}, prs_at=prs_at, noted=noted(con),
                  jobs=job_names(registry))
+
+
+def noted(con: sqlite3.Connection) -> dict[int, set[str]]:
+    """The pull requests each task names, in full: a notice says only 'PR #12', and every repo has one of those."""
+    out: dict[int, set[str]] = {}
+    for tid, text in con.execute("SELECT task_id, text FROM task_comments WHERE text LIKE '%/pull/%' "
+                                 "UNION ALL SELECT id, body FROM tasks WHERE body LIKE '%/pull/%'"):
+        out.setdefault(int(tid), set()).update(m[0] for m in PULL.finditer(str(text)))
+    return out
+
+
+def command(step: str) -> str:
+    """The command a step asks him to run, when it is one the page may offer to copy."""
+    m = COMMAND.fullmatch(step)
+    return m['cmd'] if m and (not m['box'] or m['box'] in MACHINES) else ''
 
 
 def split(title: str) -> tuple[str, str]:
@@ -302,7 +317,7 @@ def parts(body: str) -> dict[str, str]:
         m = re.match(r'(Why|Tried|What it is for): (.+)', t)
         if t.startswith('👉') and not out['step']:
             step = re.sub(r'^👉\s*(?:Next(?: step)?: )?', '', t)
-            out['step'] = step if COMMAND.match(step) else step[:1].upper() + step[1:]
+            out['step'] = step if command(step) else step[:1].upper() + step[1:]
         elif m:
             out[LABELS[m[1]]] = m[2]
         else:
@@ -345,8 +360,8 @@ def action(name: str, x: Row, step: str, jobs: Jobs) -> dict[str, str] | None:
     task = TASK.search(str(x['title']))
     if name.startswith('repair:'):  # its words can come from a log through a model: only the hub's own link counts
         return go(str(x['link'])) if x['link'] else None
-    if m := COMMAND.fullmatch(step):
-        return {'label': 'Copy the command', 'copy': m[1].strip(), 'icon': 'copy'}
+    if copy := command(step):
+        return {'label': 'Copy the command', 'copy': copy, 'icon': 'copy'}
     url = URL.search(step)
     href = str(x['link']) or (url[0] if url else '') or pulls(body)
     if not href and task:
@@ -385,7 +400,10 @@ def task_over(tid: int, x: Row, known: Known) -> bool:
         return known.asked is not None and tid not in known.asked
     if not MERGE.search(body) or known.merging is None or known.prs_at <= x['created_at']:
         return False
-    return tid not in known.merging and not known.prs & {int(n) for n in PR_NAMED.findall(body)}
+    numbers = PR_NAMED.findall(body)
+    its = {m[0] for m in PULL.finditer(body)} or {u for u in known.noted.get(tid, ())
+                                                   if not numbers or u.rsplit('/', 1)[1] in numbers}
+    return tid not in known.merging and bool(its) and not its & known.prs  # which pull request it is must be known
 
 
 def ending(name: str, rows: list[Row], x: Row, known: Known, now: float) -> str:
@@ -558,3 +576,14 @@ def turned(rows: list[Row], new: Row) -> bool:
     pairs = named([*rows, new])
     mine = {pairs[0][0], pairs[-1][0]}
     return rows[0]['state'] == 'resolved' or any(n in mine and is_fixed(x) != is_fixed(new) for n, x in pairs[1:-1])
+
+
+def cooling(told: list[Row], held: list[Row]) -> set[int]:
+    """The held notices of a trouble in `told` (what the phone heard of in the last few hours): a trouble that comes and
+    goes waits before it rings again, unless it is worse now than what he heard."""
+    names = [n for n, _ in named([*told, *held])]
+    heard: dict[str, set[str]] = {}
+    for name, x in zip(names, told, strict=False):
+        heard.setdefault(name, set()).add(str(x['level']))
+    return {int(x['id']) for name, x in zip(names[len(told):], held, strict=True)
+            if name in heard and (is_trouble(x) or needs_him(x)) and (x['level'] != 'urgent' or 'urgent' in heard[name])}
