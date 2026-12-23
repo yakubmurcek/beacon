@@ -13,18 +13,20 @@
   let pill = null;
   function hide() { if (pill) { pill.remove(); pill = null; } }
   // A decision that came in since he last looked: a pill on top of any page, one tap opens that card (2026-11-24:
-  // "when a new decision comes nothing happens on the page").
+  // "when a new decision comes nothing happens on the page"). Only how many: he shares his screen, so what it asks
+  // stays behind the tap.
   function alertNew(qs) {
     const top = Math.max(0, ...qs.map((q) => q.id));
     if (get(SEEN) == null) put(SEEN, top);  // the first visit: what is already open is not news
     const seen = Number(get(SEEN)) || 0;
     const fresh = qs.filter((q) => q.id > seen).sort((a, b) => b.id - a.id);
     if (onDecisions || !fresh.length) return hide();
-    const text = fresh.length === 1 ? `New decision: ${fresh[0].question}` : `${fresh.length} new decisions`;
-    if (pill && pill.dataset.text === text) return;
+    const text = `${fresh.length} new decision${fresh.length === 1 ? '' : 's'}`;
+    const key = `${top} ${text}`;  // one answered and another come in: the same words, a different card
+    if (pill && pill.dataset.key === key) return;
     hide();
     pill = document.createElement('div');
-    pill.className = 'new-decision'; pill.dataset.text = text; pill.setAttribute('role', 'status');
+    pill.className = 'new-decision'; pill.dataset.key = key; pill.setAttribute('role', 'status');
     const a = document.createElement('a');
     a.href = `/decisions?new=${fresh[0].id}`;
     a.innerHTML = '<span class="dot" aria-hidden="true"></span>';
