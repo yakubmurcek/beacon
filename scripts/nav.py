@@ -61,7 +61,8 @@ NAV = [
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
     ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions')]),
     ('business', 'Business', [('outreach', 'Leads', '/outreach#leads'), ('research', 'Research', '/outreach#research'),
-                              ('money', 'Money', '/budget'), ('meetings', 'Meetings', '/meetings')]),
+                              ('money', 'Money', '/budget'), ('meetings', 'Meetings', '/meetings'),
+                              ('events', 'Events', '/events')]),
     ('system', 'System', [('usage', 'Usage', '/usage'), ('machines', 'Machines', '/machines'), ('map', 'Workflows', '/map')]),
 ]
 
@@ -76,7 +77,8 @@ PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks'
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
          'inbox.html': 'inbox', 'week.html': 'week', 'journey.html': 'journey', 'usage-map.html': 'usage-map', 'map.html': 'map',
-         'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map'}
+         'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map',
+         'events.html': 'events'}
 
 
 def header_nav(page):

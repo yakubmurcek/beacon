@@ -27,6 +27,7 @@ import time
 import unicodedata
 
 from backups import Backups
+from eventscout import EventScout
 from featuremap import FeatureMap
 from journey import Journey
 from playtests import Playtests
@@ -110,6 +111,7 @@ class Labs:
         self.storage = Storage(live=self.disks_now)
         self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
+        self.eventscout: EventScout | None = None  # hub/eventscout.py, set by the server: its networking_events source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
         self.playtests = Playtests(pt.get('stats_url'), None, goal=int(pt.get('goal_players') or 10))
@@ -221,6 +223,9 @@ class Labs:
 
     def steam_hits(self):
         return self.steamhits.items()
+
+    def networking_events(self):
+        return self.eventscout.items() if self.eventscout else {'kind': 'items', 'items': [], 'count': 0}
 
     def x_feed(self):
         return self.xfeed.items()
@@ -393,6 +398,9 @@ class Labs:
         'x_feed': ('the newest on-niche X posts the TV wall shows (AI and model releases, building, SaaS and app '
                    'business, sales, outreach) from the accounts he picked; tone good = business, plain = AI',
                    lambda s, d: s.x_feed()),
+        'networking_events': ('in-person networking events of the next six weeks from the weekly scout, best first: each scored '
+                              '1-10 for finding clients and for finding a job, by who is in the room; good = 6+, worth going',
+                              lambda s, d: s.networking_events()),
         'ai_jobs_spend': ('$ this week per background AI job', lambda s, d: s.ai_jobs_spend()),
         # His game's playtests: strangers who opted in to send their runs (counts only, never who played).
         'playtests': ('his game\'s playtests, last 30 days: runs, how many finished the demo (finish_rate_pct), '

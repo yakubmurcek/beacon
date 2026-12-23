@@ -426,6 +426,32 @@ def age(db, seconds):
 BEAT_MISSES = 3  # --beat: beats in a row the hub did not take before the beat gives up (the hub is gone)
 
 
+def utc(t: float) -> str:
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
+
+
+def scout_run():
+    """One made-up run of the networking scout (/events), finished yesterday."""
+    dice, end = Dice('scout'), time.time() - 86400
+    events = [{'title': f'{what} {i + 1}', 'url': f'https://example.com/event/{i + 1}',
+               'city': ('Praha', 'Brno', 'Olomouc')[i % 3],
+               'start': time.strftime('%Y-%m-%dT18:00:00', time.localtime(end + (i + 3) * 86400)),
+               'price': ('free', '300 CZK')[i % 2],
+               'why': 'Owners of small companies, with time to talk after the program', 'clients': dice.randint(3, 9),
+               'job': dice.randint(2, 8), 'access': ('open', 'open', 'closed', 'waitlist')[i % 4],
+               'access_note': 'Members only' if i % 4 == 2 else '', 'link': 'ok', 'found_by': (['a'], ['b'], ['a', 'b'])[i % 3],
+               'remembered': i > 8, 'series': None}
+              for i, what in enumerate(['Business breakfast', 'AI meetup', 'Founders evening', 'Product meetup'] * 3)]
+    agents = [{'name': name, 'model': 'claude-sonnet-5', 'start': utc(end - start), 'end': utc(end - stop), 'tokens_out': 21000,
+               'sites': ['example.com', 'example.org'],
+               'steps': [{'t': utc(end - start + (start - stop) * n / 20), 'kind': dice.choice(('search', 'open', 'read')),
+                          'what': 'example.com'} for n in range(20)]}
+              for name, start, stop in (('a', 600, 260), ('b', 600, 220), ('lead', 220, 40))]
+    return {'at': time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(end)), 'events': events, 'found': {'a': 7, 'b': 8},
+            'pinged': True, 'picks': [], 'sent': [f"{e['url']}|{e['start']}" for e in events[:3]], 'trace': {'agents': agents},
+            'tries': [{'name': a['name'], 'try': 1, 'seconds': 300, 'cost': 1.2, 'result': 'ok'} for a in agents]}
+
+
 def beat(opts):
     """--beat: every box's live snapshot and host block again every BEAT_SEC, as running collectors do, so a long
     screenshot run never sees them go offline halfway. Ends when its parent (the throwaway hub's owner) does, or
@@ -475,6 +501,7 @@ def main():
         for (_, project, *_), tid in zip(TASKS + more_tasks, ids, strict=True):
             first.setdefault(project, tid)
         n = seed_usage(time.time() - quiet, opts, first)
+        call('/api/eventscout', scout_run())
         if opts['stale']:
             age(os.environ.get('USAGE_DB', ''), quiet)
         print(f'{n} usage events from {len(boxes())} boxes' + (f', last heard {QUIET_H} h ago' if quiet else ''))
