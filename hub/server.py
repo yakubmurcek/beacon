@@ -66,6 +66,7 @@ from routes import ROUTES
 from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, OWNER_NAME, TIMEZONE
 from settings import path as settings_path
+from shownotes import ShowNotes
 from steamhits import SteamHits
 from storage import Storage
 from store import Store, parse_filter
@@ -89,9 +90,17 @@ FOREVER = 'public, max-age=31536000, immutable'  # a file whose link names its v
 _STATIC = {}  # (path, etag, gzip) -> body: read and compressed once per version of the file
 
 
+def open_brain(loops):
+    """Knowledge, and the part of it a stranger may see. A live hub reads the notes in ahead, so the first question is quick."""
+    knowledge = Knowledge(machines=Handler.machines)
+    if loops:
+        knowledge.warm()
+    return knowledge, ShowNotes(knowledge.show_list, knowledge.brain)
+
+
 # page path -> its file in web/
 PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 'index.html', '/machines': 'machines.html',
-              '/team': 'team.html', '/knowledge': 'knowledge.html', '/rank': 'rank.html',
+              '/team': 'team.html', '/knowledge': 'knowledge.html', '/notes-only': 'notes-only.html', '/rank': 'rank.html',
               '/ai': 'ai.html',  # every job that runs a model by itself, its model, effort and cost
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
@@ -213,7 +222,8 @@ class Handler(BaseHTTPRequestHandler):
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
     loose: Loose  # set in main(), like logins
-    knowledge = None
+    knowledge: Knowledge | None = None
+    shown: ShowNotes | None = None  # the notes a stranger may see (hub/shownotes.py)
     rules = None
     endings = None
     server_version = 'agent-usage'
@@ -437,6 +447,22 @@ class Handler(BaseHTTPRequestHandler):
                                                               int(q.get('limit') or 200)))
 
     # ------------------------------------------------------------ knowledge
+
+    def get_shown(self, path, q):
+        """/notes-only: the notes on his show list and nothing else (hub/shownotes.py), behind the same login as
+        Knowledge: the page is for his own screen while a stranger watches."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        view = SHOWN_VIEWS.get(path[len('/api/shown/'):])
+        if not view or not self.shown:
+            return self.send_json(404, {'error': 'not found'})
+        try:
+            x = view(self.shown, q)
+        except (LookupError, OSError, ValueError, subprocess.SubprocessError) as e:
+            log.warning('notes only: %s: %s', type(e).__name__, e)
+            # a 503 would read as a restarting hub
+            return self.send_json(500, {'error': 'The notes are not ready. Try again in a minute.'})
+        return self.send_json(200, x) if x else self.send_json(404, {'error': 'not found'})
 
     def get_knowledge(self, path, q):
         """/knowledge: his mail, messages, chats, calls and notes. Only he (his tailnet login) or an
@@ -1356,6 +1382,11 @@ KNOWLEDGE_VIEWS = {
     'note': lambda k, q: k.note(q['path']),
     'gbrain': lambda k, q: k.gbrain_page(q['slug']),
 }
+SHOWN_VIEWS = {
+    'overview': lambda s, q: {**s.overview(), 'timezone': TIMEZONE},
+    'search': lambda s, q: s.search(q.get('q') or '?'),
+    'note': lambda s, q: s.note(q.get('id') or ''),
+}
 KNOWLEDGE_LOOKUPS = ('thread', 'call', 'note', 'gbrain')
 # Exact paths: (the Handler attribute that must be set on this box, or None; the handler).
 GET_ROUTES = {
@@ -1437,6 +1468,7 @@ GET_ROUTES = {
 GET_PREFIXES = (
     ('/api/buildlog', ('buildlog', Handler.get_buildlog)),
     ('/api/knowledge/', (None, Handler.get_knowledge)),
+    ('/api/shown/', (None, Handler.get_shown)),
     ('/mcp/', GET_ROUTES['/mcp']),
     ('/api/journey/', GET_ROUTES['/api/journey']),
     ('/api/tasks', (None, Handler.get_task)),
@@ -1643,7 +1675,7 @@ def main():
     Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,
                                 live=Handler.store.live_now).use_job_search()
-    Handler.knowledge = Knowledge()
+    Handler.knowledge, Handler.shown = open_brain(loops)
     Handler.rank = Rank(Handler.store)
     Handler.outcomes = Outcomes(Handler.store)
     Handler.buildlog = BuildLog(Handler.store, Handler.titles)

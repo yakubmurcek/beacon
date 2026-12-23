@@ -1124,7 +1124,7 @@ own per-lead moves (`POST /api/outreach/move`).
 | Decisions | cards open 3+ days | Re-check them (facts only, never answers or withdraws a card) |
 | Machines | a problem past its grace (`Machines.problems`) | Fix it (top two, longest broken first) |
 | AI jobs | jobs that ran but cost $0; one job ≥ 25 % of the week's spend | Price them; cut its cost |
-| Knowledge | a source with nothing new for 3+ days | Find why it stopped |
+| Knowledge | a source quiet for longer than its own `knowledge.quiet_days` (retired ones never) | Find why it stopped |
 | Labs | a saved answer asked 3+ times | Make it a lasting data source |
 
 A tap asks once for an optional note, then `POST /api/moves` (`page`, `move`, `note`; his login only) files a task
@@ -1176,20 +1176,42 @@ never answered by a learned rule, and a rule's answer never approves a gated act
 Everything the agents know, for him to read (task 1825, 2026-11-22). Under Business. Code: `hub/knowledge.py`
 (its docstring has the sources and env), `web/knowledge.*`.
 
-- **Graph** (the landing view, task 1844): ai-brain as Obsidian draws it. Nodes = notes (index.md left out: it drew one star), edges = `[[wikilinks]]`
+- **Home** (the landing view): how many things it holds, a tile per source (count, the last 14 days, how fresh), and how a
+  question travels (collect, index, meaning, MCP, answer) with each step's live state from the jobs Machines shows. No
+  title, name or word of his on it. Settings `knowledge`: `quiet_days` per source, `retired` sources (never an alarm),
+  `steps` (step -> job names). A step no machine reports says so, never "fine".
+- **Graph** (task 1844): ai-brain as Obsidian draws it. Nodes = notes (index.md left out: it drew one star), edges = `[[wikilinks]]`
   and relative .md links, resolved by `resolve_note` exactly like the page's `noteHref` (change both together, a test pins it);
   a link to no note = faint "not written yet" dot; calls link to speakers via `speaker_name` (hard links only, nothing guessed
   from text); Claude chats (6+ messages, newest 1,800, 250 per project) cluster round their project and link to every note
   they name by path. Drawn by force-graph 1.52.0 + d3-force 3 (MIT, `web/vendor/`) with Quartz's Obsidian-clone recipe:
   dot 2+sqrt(links), repel -50, link 30, collide, names fade in past zoom 1.
-- **Search** runs three lanes at once: the ai-corpus db (mail, iMessage, Claude chats, calls, Hermes; read-only,
-  through ai-corpus's own `lib/corpus.py`), the ai-brain checkout that ai-brain-sync keeps pulled, and the
-  gbrain CLI (keyword only, no model calls). A lane that is missing or slow shows its own note, never a 500.
+- **Search** takes a question in plain words. The page asks three lanes apart and draws each as it answers; one that is
+  missing or slow says so in plain words with a "Try again". No model calls, so it is free.
+  - Notes: `hub/notesearch.py` over the ai-brain checkout (BM25 by passage). Question words are dropped, no word is
+    required, a rare word and one in the title count more, English and Czech endings and accents come off, a Czech word also
+    looks for its English one, and a written note ranks above raw material (`standing`).
+  - Mail, messages, chats, calls, Hermes: ai-corpus's own `lib/corpus.py`, each source on its own so chats don't push the
+    rest off: all the words, else their stems, else some of them. `OR`, `"quotes"` and `*` go through as typed.
+  - Whole pages: the gbrain CLI by words only (its search by meaning is a paid call, so only agents use it, over MCP); notes
+    are left out of this lane, they have their own.
+  - Score it with `scripts/brain_eval.py` (hit@1 and hit@5 over a fixed set of questions kept outside the repo, default
+    `~/.config/beacon/brain-questions.tsv`; `--gbrain CMD` scores gbrain on the same ones).
 - **Notes**: the ai-brain notes as cards, newest commit first (git dates, not file mtimes); `knowledge/archive` is left out.
 - **Calls**: every call in the corpus's `transcripts` source (fed from the transcribe repo), digest and turns by speaker.
 - `/api/knowledge/{overview,search,graph,thread,calls,call,notes,note,gbrain}` answer **only his tailnet login
   or the tasks token**, unlike every other hub read: they carry his mail and messages. A widget or another box
   that needs them sends the token; never drop the gate.
+
+### Notes only: http://beacon/notes-only
+
+The brain for a shared screen: search and browsing over notes he picked, nothing else (`hub/shownotes.py`,
+`web/notes-only.*`, `/api/shown/{overview,search,note}`, same login as Knowledge). An allowlist, outside the repo (settings
+`knowledge.show_list`, default `~/.config/beacon/show-notes.txt`; format in the module's docstring): the notes by path, the
+sections and words to leave out, and the commit they were read at, so a later edit never shows unread. Only
+`knowledge/reference/` can be listed. The module is never given the corpus or the full search; a list line it can't read or a
+heading that was renamed shows less, never more. The page has no menu, no ⌘K, no `/config.js` and saves nothing. To add
+a note: read it whole at the commit, add its path, open the page and read it there.
 
 ### Meetings: http://beacon/meetings (task 2475)
 
