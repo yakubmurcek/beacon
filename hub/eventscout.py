@@ -98,7 +98,8 @@ def agent(raw: object) -> Obj | None:
         return None
     if a.get('name') not in AGENTS or end < start:
         return None
-    return {'name': a['name'], 'model': line(a.get('model'), 60), 'start': start, 'end': end, 'steps': steps,
+    model = line(a.get('model'), 60)
+    return {'name': a['name'], 'model': '' if model.startswith('<') else model, 'start': start, 'end': end, 'steps': steps,
             'sites': [line(s, 120) for s in rows(a.get('sites'))], 'tokens': int(a.get('tokens_out') or 0)}
 
 

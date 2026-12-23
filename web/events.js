@@ -74,17 +74,29 @@ function secondTry(run, t) {
   return t.try > 1 ? 'Two tries are the most it gets.' : 'Another try could not help.';
 }
 
+/** One line per kind of trouble, both scouts together when they had the same one; calm when the second try worked. */
+function failedTries(run) {
+  const lines = new Map();
+  for (const t of run?.tries ?? []) {
+    if (t.result === 'ok') continue;
+    const then = secondTry(run, t), key = `${t.try} ${t.result} ${then}`;
+    lines.set(key, { ...t, then, who: [...(lines.get(key)?.who ?? []), WHO[t.name]].sort() });
+  }
+  return [...lines.values()].map((t) => h('p', { class: t.then.endsWith('worked.') ? 'ev-old' : 'ev-warn' }, ic('clock'),
+    h('span', null, h('b', null, `${t.who.join(' and ')}: ${t.result}.`), ' ', t.then)));
+}
+
 function warnings(x, run) {
   const last = x.runs[0], out = [];
   const say = (what, then) => out.push(h('p', { class: 'ev-warn' }, ic('alert'), h('span', null, h('b', null, what), ' ', then)));
   if (isLate(x)) say('A week is missing.', `The last run was ${ago(last.at)}.`);
   if (last?.failed && run?.id !== last.id) say('The last run failed.', `${last.failed} Below is the last one that worked.`);
   if (run?.failed) say('This run failed.', run.failed);
-  for (const t of run?.tries ?? []) if (t.result !== 'ok') say(`${WHO[t.name]}, try ${t.try}: ${t.result}.`, secondTry(run, t));
+  out.push(...failedTries(run));
   if (!run?.failed && run?.missing.length) say(`${WHO[run.missing[0]]} brought no list.`, 'The other list still went out.');
   if (chosen && run) {
     out.push(h('p', { class: 'ev-old' }, ic('calendar'), h('span', null, `This is the run of ${dayLong(run.at)}.`),
-      h('button', { type: 'button', onclick: () => void pick('') }, 'Back to the last run')));
+      h('button', { type: 'button', onclick: () => void pick('') }, x.runs[0].failed ? 'Back to the last list' : 'Back to the last run')));
   }
   return out;
 }
@@ -360,10 +372,14 @@ function twoScouts(run) {
         h('ul', null, lone.map((e) => h('li', null, badge(e.found_by[0]), h('span', null, e.title), h('b', null, `${best(e)}/10`))))) : null));
 }
 
-function runRow(r, run, most) {
+/** The hour too, when that day had more than one run. */
+const hourOf = (r, runs) => (runs.filter((o) => dayShort(o.at) === dayShort(r.at)).length > 1
+  ? h('small', null, new Date(r.at * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })) : null);
+
+function runRow(r, run, most, runs) {
   const word = r.failed || [plural(r.events, 'date'), r.sent ? `${num(r.sent)} sent` : r.trial ? 'trial run' : ''].filter(Boolean).join(', ');
   return h('button', { type: 'button', class: `ev-run${run.id === r.id ? ' on' : ''}${r.failed ? ' failed' : ''}`, 'aria-pressed': String(run.id === r.id), onclick: () => void pick(r.id) },
-    h('span', { class: 'd' }, dayShort(r.at)),
+    h('span', { class: 'd' }, dayShort(r.at), hourOf(r, runs)),
     h('span', { class: 'b' }, r.failed ? 'Failed' : h('span', { style: `width:${(100 * r.events) / most}%` },
       bar([['a', r.only_a, 'only scout A'], ['mix', r.both, 'both scouts'], ['b', r.only_b, 'only scout B'], ['rest', r.remembered, 'remembered']]))),
     h('span', { class: 'n' }, word));
@@ -372,7 +388,7 @@ function runRow(r, run, most) {
 function pastRuns(x, run) {
   const most = Math.max(1, ...x.runs.map((r) => r.events));
   return h('section', { id: 'past', class: 'panel ev-past' }, h('h2', { class: 'ev-h2' }, 'Past runs'), h('p', { class: 'ev-p' }, 'Every run is kept. Tap one to replay it.'),
-    h('div', { class: 'ev-runs' }, x.runs.slice(0, 12).map((r) => runRow(r, run, most))),
+    h('div', { class: 'ev-runs' }, x.runs.slice(0, 12).map((r) => runRow(r, run, most, x.runs))),
     h('p', { class: 'ev-keys' }, [['a', 'only A'], ['mix', 'both'], ['b', 'only B'], ['rest', 'remembered']].map(([cls, word]) => h('span', null, h('i', { class: cls }), word))));
 }
 
@@ -407,7 +423,7 @@ function render() {
   if (!run) {
     view.replaceChildren(hero(data, null), emptyState('🎟️', 'No run has arrived yet.', 'The scout runs every Monday morning and sends its run here by itself.'), breaks());
   } else if (run.failed) {
-    view.replaceChildren(hero(data, run), replay(run), pastRuns(data, run), breaks());
+    view.replaceChildren(...[hero(data, run), run.agents.length ? replay(run) : null, pastRuns(data, run), breaks()].filter((el) => el !== null));
   } else {
     view.replaceChildren(hero(data, run), replay(run), flow(run), eventsSection(run), h('div', { class: 'ev-pair' }, twoScouts(run), pastRuns(data, run)), breaks());
   }

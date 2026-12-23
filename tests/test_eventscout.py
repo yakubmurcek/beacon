@@ -121,6 +121,8 @@ class Runs(unittest.TestCase):
 
     def test_an_unknown_word_never_breaks_the_page(self):
         broken = {**agent('b', 5, 9), 'start': 'yesterday'}
+        self.es.save(run(trace={'agents': [{**agent('a', 0, 8), 'model': '<synthetic>'}]}))
+        self.assertEqual(self.es.view()['run']['agents'][0]['model'], '')
         self.es.save(run(events=[ev(1, access='maybe', link='?', series=5, city='')],
                          trace={'agents': [broken, {'name': 'x'}, 3]}))
         r = self.es.view()['run']

@@ -160,6 +160,7 @@
   border-color: transparent; border-radius: var(--r-md); background: none; text-align: left; font-size: var(--fs-sm); }
 .ev-run.on { background: var(--panel-2); border-color: var(--line-strong); }
 .ev-run .d { font-weight: 600; white-space: nowrap; }
+.ev-run .d small { display: block; color: var(--faint); font: 500 var(--fs-xs)/1.3 var(--sans); }
 .ev-run .b > span { display: block; min-width: 24px; }
 .ev-run .b .ev-split { height: 12px; }
 .ev-run .n { color: var(--muted); }
