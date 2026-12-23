@@ -44,7 +44,7 @@ async function load() {
   const changed = sig !== state.sig;
   state.sig = sig;
   if (!changed || !['open', 'finished'].includes(current().view)) return;
-  if (deck.dragging || deck.busy || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
+  if (deck.dragging || deck.busy || flagging() || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
   void render();
 }
 // What the deck shows of each question: a new one, a reworded one or a new screenshot repaints, nothing else.
@@ -66,15 +66,17 @@ function showCount() {
 // A card on its own page (#/q/<id>, the link from a task or a phone ping): the deck's card, one tap from each move;
 // after an answer the page shows it as decided at once, with the toast's undo.
 function oneCard(q) {
-  let open = false;
+  let open = false, sending = false;
   const again = () => { void render(); void load(); };
   const act = async (path, body, label, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) => {
+    if (sending) return;  // a second tap: the hub would refuse it, and the page would say nothing was sent
+    sending = true;
     try {
       await api(path, body);
       typed.delete(q.id);
       toast(label, async () => { try { await api(undoPath, undoBody); } catch (e) { toast(`Too late to undo. ${refusal(e)}.`); } again(); });
     } catch (e) {
-      if (!settledElsewhere(e)) { showError(e); return void toast('Not sent. Try again.'); }  // the card stays, with his words
+      if (!settledElsewhere(e)) { sending = false; showError(e); return void toast('Not sent. Try again.'); }  // the card stays, with his words
       toast(`Nothing sent. ${refusal(e)}.`);  // the page then shows what was decided
     }
     again();
@@ -107,20 +109,20 @@ function oneCard(q) {
 // took the agent's pick. Once a minute is plenty.
 async function loadWeek() {
   state.weekAt = Date.now();
-  const since = Math.floor(Date.now() / 1000) - 7 * 86400;
+  const since = Math.floor(Date.now() / 1000) - 8 * 86400;  // a day more than the bars show: only their days count, whole
   try {
-    const rows = (await api(`/api/questions?status=answered&since=${since}&limit=1000`)).questions
-      .filter((q) => q.answered_at >= since && q.answered_via !== 'rule' && q.kind !== 'feedback');
     const days = [-6, -5, -4, -3, -2, -1, 0].map((d) => pragueToday(d));
     const per = new Map(days.map((d) => [d, 0]));
-    for (const q of rows) { const d = isoDay(q.answered_at); if (per.has(d)) per.set(d, per.get(d) + 1); }
+    const rows = (await api(`/api/questions?status=answered&since=${since}&limit=1000`)).questions
+      .filter((q) => per.has(isoDay(q.answered_at)) && q.answered_via !== 'rule' && q.kind !== 'feedback');
+    for (const q of rows) per.set(isoDay(q.answered_at), per.get(isoDay(q.answered_at)) + 1);
     const withPick = rows.filter((q) => q.default_answer);
     const week = { days: days.map((d) => per.get(d)), total: rows.length,
       picked: withPick.length ? Math.round((withPick.filter((q) => q.matched_default).length / withPick.length) * 100) : null };
     const changed = JSON.stringify(week) !== JSON.stringify(state.week);
     state.week = week;
     snap.set('decisions.week', week);
-    if (changed && current().view === 'open' && !deck.busy && !deck.dragging) void render();
+    if (changed && current().view === 'open' && !deck.busy && !deck.dragging && !flagging()) void render();
   } catch { /* the foot just waits for the next try */ }
 }
 
@@ -235,7 +237,11 @@ function viewFinished() {
         state.gone = state.gone.filter((x) => !ids.includes(x));
         void load();
       });
-    } catch (err) { showError(err); }
+    } catch (err) {  // still on the hub: they come back
+      state.gone = state.gone.filter((x) => !ids.includes(x));
+      showError(err);
+      return void render();
+    }
     void load();
   } }, 'Clear all');
   const shown = feed.open ? done : done.slice(0, DONE_SHOWN);
@@ -400,8 +406,13 @@ function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reo
 const refusal = (e) => { const m = String(e?.message || e).replace(/^(bad request: )?\w+: /, ''); return m.charAt(0).toUpperCase() + m.slice(1); };
 /** The hub no longer takes an answer to this card: he answered it on another device, or the asker took it back. */
 const settledElsewhere = (e) => /^(bad request: )?status: /.test(String(e?.message || ''));
+/** The 👎 box is open under his hands or holds his words: a repaint would take it away. */
+const flagging = () => {
+  const box = /** @type {HTMLInputElement | null} */ (document.querySelector('.deck-card .qflag-note input'));
+  return !!box && (box === document.activeElement || box.value.trim() !== '');
+};
 /** He is writing on the card now shown: swapped under his hands, his words would go to the other card. */
-const halfTyped = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea'))].some((x) => x.value.trim() !== '');
+const halfTyped = () => flagging() || [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea'))].some((x) => x.value.trim() !== '');
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
@@ -525,8 +536,11 @@ function makeSwipeable(el, go) {
     if (x0 === null) return;
     x0 = null; deck.dragging = false; el.classList.remove('dragging');
     if (!moved) return;
-    // A drag that started on a button must not also click it.
-    el.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
+    // A drag that started on a button must not also click it. A mouse clicks right after the drag, a finger not at
+    // all: the guard goes at once, or it would eat his next tap.
+    const swallow = (/** @type {MouseEvent} */ e) => { e.stopPropagation(); e.preventDefault(); };
+    el.addEventListener('click', swallow, { capture: true });
+    setTimeout(() => el.removeEventListener('click', swallow, { capture: true }), 0);
     if (Math.abs(dx) > Math.min(110, el.offsetWidth * 0.3)) fly(el, dx > 0 ? 'right' : 'left', () => go(dx > 0 ? -1 : 1));
     else { el.style.transition = 'transform .2s ease'; el.style.transform = ''; stamp.style.opacity = 0;
       setTimeout(() => { el.style.transition = ''; }, 200); }
@@ -598,14 +612,14 @@ function nextList(p, i) {
           r.blocking && h('span', { class: 'pa' }, '·', ico('pause'), 'paused'), h('span', {}, `· ${ago(r.created_at).replace(/ ago$/, '')}`))),
       pic && h('span', { class: 'th' }, picture({ src: pic.picture, alt: '', loading: 'lazy' }, (img) => img.parentElement)));
     }) : h('p', { class: 'qnone' }, p.length ? 'This is the last one.' : 'Nothing else waits.'),
-    rows.length > nextShown() && narrow.matches && h('button', { class: 'qmore', onclick: () => { deck.allNext = true; void render(); } },
+    rows.length > nextShown() && h('button', { class: 'qmore', onclick: () => { deck.allNext = true; void render(); } },
       `Show all ${rows.length}`)),
   ];
 }
-// A computer scrolls the list inside its column; a phone scrolls the page, so the list starts short.
+// A computer scrolls the list inside its column; a phone scrolls the page, so the list starts short. Both open to all.
 const narrow = matchMedia('(max-width: 1000px)');
 const NEXT_PHONE = 8, NEXT_MAX = 40;
-const nextShown = () => (narrow.matches && !deck.allNext ? NEXT_PHONE : NEXT_MAX);
+const nextShown = () => (deck.allNext ? Infinity : narrow.matches ? NEXT_PHONE : NEXT_MAX);
 
 // How this week went: his answers per day (a 7-day spark) and how often he took the agent's pick.
 function weekFoot() {
@@ -888,6 +902,8 @@ async function render() {
   const inLog = ['log', 'search'].includes(view);
   if (inLog && !renderWasInLog) logCache = null;  // coming back to the log: fresh rows, then every key filters those
   renderWasInLog = inLog;
+  const box = /** @type {HTMLInputElement} */ ($('search'));
+  if (document.activeElement !== box) box.value = view === 'search' ? arg : '';  // a reload or Back: the box says what the list is narrowed to
   let out;
   if (view === 'q') out = await viewOne(Number(arg));
   else if (view === 'log') out = await viewLog(arg, null);
@@ -940,12 +956,21 @@ document.addEventListener('keydown', (e) => {
   const ownEmpty = /** @type {HTMLInputElement} */ (e.target).matches('.deck-card .own input') && !/** @type {HTMLInputElement} */ (e.target).value;
   if (/** @type {HTMLInputElement} */ (e.target).matches('input, textarea') && !ownEmpty) { if (e.key === 'Escape') /** @type {HTMLInputElement} */ (e.target).blur(); return; }
   if (e.key === '/') { e.preventDefault(); if ($('dviews').hidden) location.hash = '#/log'; $('dviews').hidden = false; $('search').focus(); }
+  deckKey(e, ownEmpty);
+});
+/** @param {KeyboardEvent} e @param {boolean} ownEmpty the cursor is in his empty answer box */
+function deckKey(e, ownEmpty) {
   // The deck by keyboard: ← → move between cards, ↓ later, 1-9 picks that answer (2026-11-22: "number
   // shortcuts", to clear the deck fast). Arrows never answer; a number is as deliberate as a tap.
-  if (current().view !== 'open' || !document.querySelector('.deck-card')) return;
+  if (current().view !== 'open' || !document.querySelector('.deck-card') || !$('menu').hidden) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;  // the browser's own (Alt+← is Back)
   const nav = { ArrowRight: 'next', ArrowLeft: 'prev', ArrowDown: 'later' }[e.key];
-  if (nav) { e.preventDefault(); return deckAct(nav); }
-  if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+  if (nav) {
+    e.preventDefault();
+    if (nav !== 'later' || !e.repeat) deckAct(nav);  // a held ↓ puts off one card, not the whole deck
+    return;
+  }
+  if (/^[1-9]$/.test(e.key)) {
     settle();  // a number pressed while the last card flies off picks on the card now shown
     const opt = /** @type {HTMLElement} */ (document.querySelectorAll('.deck-card .dopts .dopt')[Number(e.key) - 1]);
     if (!opt) return;
@@ -955,7 +980,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (!e.repeat) opt.click();  // a held key answers once
   }
-});
+}
 const NUMBER_WAIT = 550;
 let armed = null;
 function disarm() {

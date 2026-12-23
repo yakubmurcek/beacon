@@ -71,6 +71,9 @@ function td(text, cls) { const c = document.createElement('td'); c.textContent =
 // a table never stands as a bare header: one row says why it has nothing
 function emptyRow(text, cols) { const tr = document.createElement('tr'); const c = td(text, 'empty'); c.colSpan = cols; tr.append(c); return tr; }
 
+/** @param {number} min */
+const agoWords = (min) => `${min < 120 ? Math.round(min) + ' min' : Math.round(min / 60) + ' h'} ago`;
+
 function plugTable(j) {
   const today = localDay(Date.now()), ym = today.slice(0, 7), wk = localDay(Date.now() - 6 * 864e5);
   const sum = (ds, f) => ds.reduce((a, d) => a + f(d), 0);
@@ -82,7 +85,7 @@ function plugTable(j) {
     const mo = p.daily.filter((x) => x.day.startsWith(ym));
     const m = sum(mo, (x) => x.czk), mk = sum(mo, (x) => x.vt_kwh + x.nt_kwh), mn = sum(mo, (x) => x.nt_kwh);
     Object.assign(tot, { now: tot.now + (age < 15 ? p.now_w : 0), d: tot.d + d, w: tot.w + w, m: tot.m + m, mk: tot.mk + mk, mn: tot.mn + mn });
-    const now = age < 15 ? fmt(p.now_w, 0) + ' W' : `off · ${age < 120 ? Math.round(age) + ' min' : Math.round(age / 60) + ' h'} ago`;
+    const now = age < 15 ? fmt(p.now_w, 0) + ' W' : `off · ${agoWords(age)}`;
     return { name: p.name, cells: [now, kc(d), kc(w), kc(m), fmt(mk, 2)], mn, mk };
   });
   if (rows.length > 1) rows.push({ name: 'All plugs', total: true, cells: [fmt(tot.now, 0) + ' W', kc(tot.d), kc(tot.w), kc(tot.m), fmt(tot.mk, 2)], mn: tot.mn, mk: tot.mk });
@@ -105,8 +108,9 @@ function render(j) {
   $('tariff').textContent = `Prices: day ${fmt(t.vt, 2)} Kč/kWh, night ${fmt(t.nt, 2)} Kč/kWh (${ranges(t.nt_hours)} h), plus about ${fmt(t.fixed_month, 0)} Kč a month in fixed fees whatever you use. Plugs are read every 2 min by the always-on Pi at home, so they keep counting while the PC sleeps. Name a plug in its own web page (Settings → Device name).`;
   if (j.now) {
     const age = (Date.now() - new Date(j.now.t).getTime()) / 60e3;
-    $('now').textContent = fmt(j.now.wall, 0) + ' W';
-    $('nowparts').textContent = age > 12 ? `asleep or off · last ${Math.round(age)} min ago` : `CPU ${fmt(j.now.cpu, 0)} W · GPU ${fmt(j.now.gpu, 0)} W`;
+    const off = age > 12;  // the last sample is old: its watts are not what the PC draws now
+    $('now').textContent = off ? 'Off' : fmt(j.now.wall, 0) + ' W';
+    $('nowparts').textContent = off ? `asleep or off · ${fmt(j.now.wall, 0)} W ${agoWords(age)}` : `CPU ${fmt(j.now.cpu, 0)} W · GPU ${fmt(j.now.gpu, 0)} W`;
   }
   const lab = hours === 24 ? 'Last 24 h' : hours === 168 ? 'Last 7 days' : 'Last 30 days';
   $('winlabel').textContent = lab;
@@ -138,15 +142,18 @@ function render(j) {
 }
 
 async function load() {
+  const asked = hours;  // he may pick another period before this one answers: its numbers belong to its own label only
   try {
-    const j = await api('/api/power?hours=' + hours);
+    const j = await api('/api/power?hours=' + asked);
+    if (asked !== hours) return;
     $('error').hidden = true;
     const s = JSON.stringify(j);
     if (s === painted) return;  // nothing new: no redraw, no blink
     painted = s;
     render(j);
-    if (hours === 24) snap.set('power', j);
+    if (asked === 24) snap.set('power', j);
   } catch {
+    if (asked !== hours) return;
     console.warn('power: the meter did not answer');
     // "the last numbers" only when some are on the page; with none, the charts and tables say so instead of standing blank
     $('error').textContent = last ? 'The power meter is not answering. Showing the last numbers.'

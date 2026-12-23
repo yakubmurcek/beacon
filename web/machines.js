@@ -18,12 +18,13 @@ const MACHINE_PREFIX = new RegExp(`^(${window.BEACON.machines.join('|')})\\b(:|$
 const REFRESH_MS = 30000;
 let data = snap.get('machines');
 let names = snap.get('names');
-let storage = null;  // GET /api/storage: the hand-measured disk map (hub/storage.py), read when its tab opens
+let storage = null;  // GET /api/storage: the hand-measured disk map (hub/storage.py), read with the map and its own tab
 
-/** The Storage tab's map: read once a page load (it changes by hand, not every 30 s). */
+/** The Storage tab's map: measured by hand, but with each disk's live room and whether it is plugged in (hub/storage.py).
+ * The same answer keeps the same object, so the tab keeps its open folds (storage-view.js). */
 async function loadStorage() {
-  if (storage && !storage.error) return;
-  storage = await api('/api/storage').catch((e) => ({ map: null, error: String(e.message || e) }));
+  const got = await api('/api/storage').catch((e) => (storage?.map ? storage : { map: null, error: String(e.message || e) }));
+  if (JSON.stringify(got) !== JSON.stringify(storage)) storage = got;
 }
 
 let backups = snap.get('backups');  // GET /api/backups: the verdict and one row per kind of data (hub/backups.py)  // GET /api/names: every tailnet name, from scripts/tailnet_check.py
@@ -104,6 +105,9 @@ function loginWorking(b) {
   return ['starting', 'checking'].includes(b.flow?.state) || (b.flow?.state === 'waiting' && codeSent.has(b.machine));
 }
 
+/** A redraw while he types a sign-in code would take the field from under him. */
+const typingCode = () => !!document.activeElement?.classList.contains('login-code');
+
 async function pollLogins() {
   try {
     logins = await api('/api/logins');
@@ -114,7 +118,7 @@ async function pollLogins() {
     return;
   }
   for (const b of logins.boxes || []) if (b.flow?.state !== 'waiting') codeSent.delete(b.machine);
-  render();
+  if (!typingCode()) render();
   // the page asks again while the box works (getting the link, checking the code), not while he copies the code;
   // right after his code goes in the box still says 'waiting' for a moment, so that counts as working too
   if ((logins.boxes || []).some(loginWorking)) setTimeout(pollLogins, 1500);
@@ -436,6 +440,14 @@ function viewFor(r, list) {
   return (views[r.view] || (() => overview(list)))();
 }
 
+/** Fills the view. A refresh (`keep`) must not throw a keyboard back to the top: the same control gets the focus again. */
+function redraw(view, parts, keep) {
+  const controls = () => /** @type {NodeListOf<HTMLElement>} */ (view.querySelectorAll('button, a, summary'));
+  const held = keep ? [...controls()].indexOf(/** @type {HTMLElement} */ (document.activeElement)) : -1;
+  view.replaceChildren(...parts);
+  if (held >= 0) controls()[held]?.focus({ preventScroll: true });
+}
+
 function render(scroll) {
   const r = route();
   for (const a of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#tabs a'))) a.classList.toggle('on', a.dataset.view === r.view);
@@ -460,7 +472,7 @@ function render(scroll) {
   if (r.view === 'map' && view.firstChild === parts[0]) {  // the live map stays put: only what follows it is redrawn
     while (parts[0].nextSibling) parts[0].nextSibling.remove();
     view.append(...parts.slice(1));
-  } else view.replaceChildren(...parts);
+  } else redraw(view, parts, !scroll);
   if (scroll) jumpTo(r);
 }
 
@@ -493,9 +505,8 @@ async function load() {
   } catch (e) {
     showError(e);
   }
-  const typing = document.activeElement?.classList.contains('login-code');
-  if (!typing) render(!scrolled);
-  scrolled = true;
+  if (!typingCode()) render(!scrolled);
+  if (data) scrolled = true;  // the hub was down: the link still has to open its machine once it answers
 }
 
 if (data) data.fetchedAt = data.fetchedAt || Date.now() / 1000;
@@ -512,6 +523,3 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => render(), 150);
 });
 $('search').addEventListener('input', (e) => { query = /** @type {HTMLInputElement} */ (e.target).value.trim().toLowerCase(); render(); });
-document.addEventListener('keydown', (e) => {
-  if (e.key === '/' && document.activeElement !== $('search')) { e.preventDefault(); $('search').focus(); }
-});

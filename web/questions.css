@@ -543,13 +543,6 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
   -webkit-mask: radial-gradient(circle, transparent 4px, var(--bg) 5px); mask: radial-gradient(circle, transparent 4px, var(--bg) 5px); }
 .dmain .allclear { margin-top: var(--sp-4); }
 
-/* a picture, big, over the page */
-.lb { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: var(--sp-10); background: var(--scrim); backdrop-filter: blur(8px);
-  cursor: zoom-out; animation: lbIn var(--t-slow) var(--ease) both; }
-.lb img { max-width: min(1200px, 92vw); max-height: 84vh; border-radius: var(--r-lg); box-shadow: var(--shadow-3); animation: cardIn calc(var(--t-slow) * 1.3) var(--ease) both; }
-.lb .cap { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); color: var(--muted); font: 600 var(--fs-md) var(--sans); white-space: nowrap; }
-@keyframes lbIn { from { opacity: 0; } }
-
 /* A phone or a narrow window: one column, the card first, its height its own; the side column under it. */
 @media (max-width: 1000px) {
   main.wrap:has(.dl) { display: grid; height: auto; min-height: 0; }

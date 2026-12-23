@@ -980,11 +980,13 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   question, big answer buttons with the agent's pick marked *Suggested*, his own words with a send
   arrow, *Remember for next time* (a standing rule) and *Not needed* (withdraw). A card on a task has `⋯` by its
   title: *Not needed*, or *Drop the whole task* (the task and every open card on it; Undo brings all back). Long context folds
-  under *More details*. Undo works until the agent took the answer.
+  under *More details*. Undo works until the agent took the answer; it also brings back the older cards that answer
+  took off the deck and the task filed only for the question. A card he put off or opened again has a new week before it
+  expires. Dismissing or putting off a card already settled on another device is refused, and the page says so.
   On a computer the card's own-answer box has the cursor, and in it (while empty) 1-9 picks that answer
   and ← → move between cards; the phone keeps taps and swipes.
 - **History** (the log): newest first. `tasks questions --answered --since 30 --json` and
-  `tasks questions --kinds` (per kind, how often he took the agent's pick) are the data for a review run.
+  `tasks questions --kinds` (per kind, how often he took the agent's pick; a rule's answers and page feedback are not his) are the data for a review run.
 - **Bad questions** (one log): every new card is checked by plain rules (no context, nothing to tap, the
   same words as another open card) and the reasons kept on it (`lint`); `tasks ask` is refused on them, so the
   asking agent fixes the card before he sees it. His 👎 on a card (`…/flag`, his login only; the typed text is
@@ -1050,7 +1052,8 @@ def readers(o):                         # o: the page's helpers (o.p path, o.rea
 It may also define `FEEDS` (group id -> `[{job, what}]`: the background jobs that keep the list fresh, shown on top
 with their last and next run from `/machines`) and `watched(o)` (files in other checkouts). A reader that raises hides
 only its own list, never the page. Hand-kept leads can also go in `knowledge/reference/outreach/leads.json`
-(`{"leads": [<the same fields as o.lead>]}`); they win over a list holding the same firm (same name, same town).
+(`{"leads": [<the same fields as o.lead>]}`); they win over a list holding the same firm (same name, same town; a
+district counts as its town). A lead's id, in links and moves, is its group, name and town.
 
 **A card's fields** (`o.lead(...)`, defaults in `hub/outreach.py` `_lead`):
 
@@ -1170,7 +1173,7 @@ the hub loads the same file through [hub/gate.py](../hub/gate.py)) judges both:
 **Rules learned from his answers** ([hub/rules.py](../hub/rules.py)): no checkbox. When he
 answers the same kind of question (same project and kind, similar words or both "took the
 suggestion") the same way twice, the hub asks him whether it should become a rule, with the
-evidence. Only his yes turns it on. An active rule answers a matching question itself
+evidence. Only his yes turns it on; dismissing the card is a no, a card that expired unanswered may be asked again. An active rule answers a matching question itself
 (Sonnet 5.5, medium, says which rule and why; unsure = he is asked), logged on the Rules view
 of http://beacon/decisions with one-click off, edit and "take back". A question with a risk word is
 never answered by a learned rule, and a rule's answer never approves a gated action.
@@ -1248,7 +1251,8 @@ block. What is over is left out.
 His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date) or Not for me (the event
 and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
 matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
-when its link, hour or dates change. A date he goes to that the newest list lost still shows, with a warning. A broken
+when its link, hour or dates change. Hiding keeps every date of the club, and a new date under its own link is known by
+the same site, city and title. A date he goes to that the newest list lost still shows, with a warning. A broken
 marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
 form; the page signs him up nowhere. The scout itself files the decision card for a strong event that needs a
 registration, so the page does not repeat it.

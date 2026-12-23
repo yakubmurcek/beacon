@@ -4,7 +4,7 @@
 // right and the map moves so nothing hides under it; tap the map or Escape to close. Built once, updated in place on
 // every refresh, so its motion never restarts. A phone gets the same cards in one column and a sheet from below.
 import { h, s } from './shared.js';
-import { broken, closeBtn, diskPct, icon, logo, panelParts, ramPct, tone } from './machines-panel.js';
+import { broken, closeBtn, diskPct, diskTone, icon, logo, panelParts, ramPct, tone } from './machines-panel.js';
 import { osOf, otherProblems, shortRole, span } from './machines-words.js';
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
@@ -245,7 +245,7 @@ export class Network {
         h('b', { translate: 'no' }, m.machine),
         h('small', { class: off && m.always_on ? 'bad-t' : '' }, sub),
         !off && (ram != null || disk != null) ? h('span', { class: 'net-bars' },
-          bar('RAM', ram, 'ram'), bar('Disk', disk, 'disk')) : null)].filter(Boolean));
+          bar('RAM', ram, 'ram'), bar('Disk', disk, 'disk', diskTone(m))) : null)].filter(Boolean));
   }
 
   hover(name) {
@@ -384,8 +384,8 @@ function offWords(m, now) {
 }
 
 /** A thin bar on a card, no number: its length and colour say it (the number is in the detail). */
-function bar(label, p, d) {
+function bar(label, p, d, state) {
   if (p == null) return h('span', { class: 'nb none' });
-  return h('span', { class: `nb t-${tone(p)}`, title: `${label} ${p}%` }, icon(d, 11),
+  return h('span', { class: `nb t-${state || tone(p)}`, title: `${label} ${p}%` }, icon(d, 11),
     h('span', { class: 'nb-track' }, h('i', { style: `width:${p}%` })));
 }

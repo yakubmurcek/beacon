@@ -192,6 +192,8 @@ export function renderSessions() {
     const g = k && batch.get(k);
     if (!g) { const r = { ...x, n: 1, members: [x] }; rows.push(r); if (k) batch.set(k, r); continue; }
     g.n += 1; g.members.push(x);
+    // The row is dated by its newest run, whatever order the hub listed them in.
+    if ((x.began || x.start) > (g.began || g.start)) { g.start = x.start; g.began = x.began; }
     for (const f of ['active_min', 'cost', 'calls', 'unpriced_calls', 'prompts']) g[f] = (g[f] || 0) + (x[f] || 0);
   }
   state.listed = matches;  // what the CSV export writes (every session, unfolded)
@@ -202,12 +204,13 @@ export function renderSessions() {
   const maxCost = Math.max(0.01, ...sorted.map((r) => r.cost || 0));
   const limit = q || state.sessAll ? sorted.length : 8;
   const item = (r) => {
+    const live = r.members.map((x) => running.get(x.key)).filter(Boolean);
     const c = projectColor(r.project);
     const prompt = promptShown(r);
     return h('button', { class: 'feed-row', onclick: () => openSession(r),
       onmouseenter: (e) => showTip(e, [h('b', null, sessName(r)), h('div', { class: 'muted' }, `${pname(r.project)} · ${r.agent} · ${r.machine}${r.n > 1 ? ` · ${r.n} identical runs` : ''}${r.title_from === 'task' ? ' · from its task' : ''}`),
         h('div', { style: 'margin-top:4px' }, (prompt || noPrompt(r)))]), onmousemove: moveTip, onmouseleave: hideTip },
-    h('span', { class: 'av', style: `--c:${c}` }, initials(r.project), running.has(r.key) ? h('i', { class: 'av-live ' + (running.get(r.key) === 'working' ? 'work' : 'wait') }) : null),
+    h('span', { class: 'av', style: `--c:${c}` }, initials(r.project), live.length ? h('i', { class: 'av-live ' + (live.includes('working') ? 'work' : 'wait') }) : null),
     h('span', { class: 'fr-main' }, h('span', { class: 'fr-t' }, marked(sessName(r)), r.n > 1 ? h('span', { class: 'times' }, `×${r.n}`) : null),
       h('span', { class: 'fr-s' }, h('i', { class: 'sw', style: `background:${c}` }), marked(pname(r.project)), ' · ', range ? dateTime(r.start) : clock(r.start), ' · ', h('span', { class: 'fr-m' }, machineIcon(r.machine, 12), marked(r.machine))),
       q && prompt ? h('span', { class: 'fr-q' }, prompt) : null),
@@ -218,6 +221,7 @@ export function renderSessions() {
   $('sessions').replaceChildren(
     h('div', { class: 'seg feed-sort' }, sortBtn('latest', 'clock', 'Latest'), sortBtn('cost', 'coin', 'Priciest'), sortBtn('time', 'timer', 'Longest')),
     ...sorted.slice(0, limit).map(item),
+    q && state.searchFailed ? h('p', { class: 'muted' }, 'The hub did not answer: only names and first prompts were searched.') : '',
     !sorted.length ? h('p', { class: 'muted' }, q ? 'No session matches the search.' : 'No sessions.') : '',
     sorted.length > limit ? h('button', { class: 'more', onclick: () => { state.sessAll = true; renderSessions(); } }, 'Browse all') : '',
   );

@@ -25,7 +25,8 @@ class FakeKnowledge:
 
 class FakeOutreach:
     def leads_view(self):
-        lead = {'name': 'Café Žlutý s.r.o.', 'project': 'weddings', 'town': 'Brno', 'status': 'drafted'}
+        lead = {'id': 'weddings-cafe-zluty-s-r-o-brno', 'name': 'Café Žlutý s.r.o.', 'project': 'weddings', 'town': 'Brno',
+                'status': 'drafted'}
         report = {'title': 'Wedding venues', 'date': '2026-12-01', 'project': 'weddings', 'kind': 'market',
                   'link': '/outreach/doc?p=x'}
         return {'leads': [lead], 'research': [report]}
@@ -130,7 +131,7 @@ class BrainTest(LiveHub, unittest.TestCase):
         self.assertEqual(rows['note'][3], '/knowledge#/n/knowledge%2Fpricing%20notes.md')
         self.assertEqual(rows['voice'][3], '/knowledge#/call/c1')
         self.assertIn('12 min', rows['voice'][2])
-        self.assertEqual(rows['lead'][2:], ['Brno · drafted', '/outreach#leads?l=weddings-cafe-zluty-s-r-o-', 'weddings'])
+        self.assertEqual(rows['lead'][2:], ['Brno · drafted', '/outreach#leads?l=weddings-cafe-zluty-s-r-o-brno', 'weddings'])
         self.assertEqual(rows['research'][3], '/outreach/doc?p=x')
         self.assertEqual(rows['machine'][2:4], ['home server · needs a look', '/machines#/m/box-one'])
         self.assertEqual(rows['workflow'][3], '/beacon-map#agent-tasks')
@@ -163,12 +164,12 @@ class BrainTest(LiveHub, unittest.TestCase):
 
 
 
-class LeadIdTest(unittest.TestCase):
-    def test_lead_ids_match_web_outreach_leadid(self):
-        # the slugs web/outreach.js leadId makes for these (computed with node): accents drop, ß and ligatures don't
-        # fold to letters there, so they turn into dashes here too, or the lead's link opens nothing
-        self.assertEqual(find.lead_id('Šťastný', 'Straße Café & Co.'), 'stastny-stra-e-cafe-co-')
-        self.assertEqual(find.lead_id('İstanbul', 'ﬁ Ångström'), 'istanbul-angstrom')
+class LeadLinkTest(unittest.TestCase):
+    def test_two_firms_of_one_name_each_open_their_own_lead(self):
+        leads = [{'id': f'gyms-fit-{t.lower()}', 'name': 'Fit', 'project': 'gyms', 'town': t} for t in ('Brno', 'Praha')]
+        rows = find._outreach(mock.Mock(leads_view=lambda: {'leads': leads, 'research': []}))
+        self.assertEqual([r[3] for r in rows], ['/outreach#leads?l=gyms-fit-brno', '/outreach#leads?l=gyms-fit-praha'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -29,16 +29,6 @@ export function projPill(p, extra = '') {
     h('span', { class: 'pn' }, (slug !== 'personal' ? pname(slug) : 'Personal') + (extra ? ` ${extra}` : '')));
 }
 
-// A picture opens full size over the page; a tap anywhere or Esc closes it.
-function lightbox(src, label) {
-  const close = () => { box.remove(); removeEventListener('keydown', key, true); };
-  const key = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-  const box = h('div', { class: 'lb', role: 'dialog', 'aria-label': label || 'Picture', onclick: close },
-    h('span', { class: 'cap' }, `${label ? `${label} · ` : ''}click anywhere to close`), h('img', { src, alt: label || '' }));
-  addEventListener('keydown', key, true);
-  document.body.append(box);
-}
-
 // The answers, side by side: the agent's pick lit and marked, each with its number key. No options (a "test this"
 // card): one button, since a swipe never answers. A session's own reply with no buttons gets none made up: he
 // answers it in words (2026-11-23).
@@ -132,11 +122,5 @@ export function deckCard(q, o) {
         h('button', { class: 'hb', title: 'Later: back in 5 hours (↓)', onclick: o.onLater }, 'Later'),
         h('button', { class: 'hb', title: 'Not needed: the card goes', onclick: o.onDismiss }, 'Not needed'))),
   ].filter(Boolean));
-  el.addEventListener('click', (e) => {
-    const a = /** @type {HTMLAnchorElement | null} */ (/** @type {Element} */ (e.target).closest('.see-pic'));
-    if (!a || e.metaKey || e.ctrlKey) return;
-    e.preventDefault();
-    lightbox(a.href, a.querySelector('.see-cap')?.textContent || '');
-  });
   return el;
 }

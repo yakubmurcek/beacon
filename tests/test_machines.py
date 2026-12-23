@@ -691,6 +691,13 @@ class Disks(unittest.TestCase):
         self.assertEqual([(d['label'], d['size']) for d in disks],
                          [('Disk a', 500 * GB), ('Disk b', 500 * GB), ('Disk D:', 2000 * GB), ('Disk E:', 1000 * GB)])
 
+    def test_full_disks_and_usb_disks_are_never_one_by_chance(self):
+        disks = machines.plain_disks([{'mount': '/srv/a', 'size': 100 * GB, 'free': 0},
+                                      {'mount': '/srv/b', 'size': 50 * GB, 'free': 0},
+                                      {'mount': '/srv/c', 'size': 80 * GB, 'free': 9 * GB},
+                                      {'mount': '/media/usb', 'size': 70 * GB, 'free': 9 * GB, 'external': True}])
+        self.assertEqual(sorted(d['size'] // GB for d in disks), [50, 70, 80, 100])
+
     def test_an_old_collector_merges_only_the_same_free_space(self):
         """A collector from before pools were named: bind mounts of one disk report its free bytes exactly."""
         disks = machines.plain_disks([{'mount': '/srv/data', 'size': 100 * GB, 'free': 40 * GB},
@@ -801,6 +808,23 @@ class Api(Box):
         full = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')['jobs'][0]
         self.assertIn('code', full)
         self.assertEqual(full['why'], '{"at": 1, "steps": {"sync": "red"}}')
+
+    def test_a_scheduler_that_does_not_answer_keeps_the_last_list(self):
+        """An empty answer read as 'no jobs' marked every one of them gone."""
+        for flags in ({'MAC': True, 'WIN': False}, {'MAC': False, 'WIN': True}):
+            for said in ('', OSError('timed out')):
+                with mock.patch.multiple(host, **flags), mock.patch.object(host, 'run', side_effect=[said]), \
+                        mock.patch.object(host.log, 'warning'):
+                    self.assertIsNone(host.scan_jobs({}))
+
+    def test_one_silent_tailscale_call_keeps_the_last_list_for_a_while(self):
+        self.m._ts = (0, {'devbox': {'online': True}})
+        self.m._ts_said = time.time() - 60
+        with mock.patch.object(machines.shutil, 'which', return_value='/bin/tailscale'), \
+                mock.patch.object(machines.subprocess, 'run', side_effect=OSError('no answer')):
+            self.assertEqual(self.m.tailscale(), {'devbox': {'online': True}})
+            self.m._ts, self.m._ts_said = (0, self.m._ts[1]), time.time() - machines.TS_KEEP_SEC - 1
+            self.assertEqual(self.m.tailscale(), {})
 
     def test_the_jobs_view_groups_what_the_hub_sends(self):
         """The page's own grouping (web/machines-words.js purpose) on the hub's job shape: a job that calls a model is in
@@ -923,6 +947,18 @@ class MapWords(unittest.TestCase):
             {'kind': 'daemon'}, {'desc': 'every 900 s'}, {'desc': 'every 3590 s'},
             {'last_run': 1000, 'next_run': 1000 + 86400 + 40}, {}]),
             ['always on', 'every 15 min', 'hourly', 'daily', ''])
+        # a daily job he ran by hand 7 h before its time is no "every 7 h"
+        gaps = [{'last_run': 1000, 'next_run': 1000 + s} for s in (7 * 3600 + 900, 6 * 3600 + 20, 7 * 86400 - 60)]
+        self.assertEqual(self.words('w.cadence(x)', gaps), ['', 'every 6 h', 'weekly'])
+
+    def test_a_reason_the_hub_words_itself_stays_specific(self):
+        self.assertEqual(self.words('w.reason(x)', [{'why': w} for w in (
+            'one run has been going 9 h', 'its container keeps restarting', 'fails its own health check')]),
+            ['Hung', 'Keeps restarting', 'Fails its health check'])
+
+    def test_a_machine_shop_is_no_mac(self):
+        self.assertEqual(self.words('w.osOf(x)', [{'role': r} for r in ('build machine', 'MacBook: iOS builds', 'Mac mini')]),
+                         ['ubuntu', 'apple', 'apple'])
 
     def test_a_failing_job_is_not_a_problem_line_too(self):
         """A failing job stood in the panel twice: as its own row and as a line of the machine's problems."""
