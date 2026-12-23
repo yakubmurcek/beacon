@@ -346,7 +346,9 @@ class Tasks:
         with self.store.connect() as con:
             if not con.execute('SELECT 1 FROM tasks WHERE id = ?', (tid,)).fetchone():
                 return None
-            con.execute('INSERT OR IGNORE INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?)',
+            # a session that takes the task again is its newest one: the sweep of dead runs reads who came last
+            con.execute('INSERT INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?) '
+                        'ON CONFLICT (task_id, session_id) DO UPDATE SET linked_at = excluded.linked_at',
                         (tid, session_id.strip()[:200], time.time()))
         return self.get(tid)
 

@@ -77,10 +77,10 @@ function workersCard() {
 
 function waitingCard() {
   const w = board.waiting;
-  return h('a', { class: 'jr-stat', href: '/decisions' }, h('div', { class: 'jr-lab' }, 'Waits for you'),
+  return h('a', { class: 'jr-stat', href: '/decisions' }, h('div', { class: 'jr-lab' }, 'Waiting on you'),
     h('div', { class: 'jr-row' }, h('b', { class: w.count ? 'you' : '' }, num(w.count)), h('span', { class: 'muted' }, w.count === 1 ? 'question' : 'questions'),
       h('span', { class: 'jr-dots', 'aria-hidden': 'true' }, Array.from({ length: Math.min(w.count, 30) }, () => h('i')))),
-    h('div', { class: 'jr-sub' }, w.count ? 'Answer in Decisions' : 'All answered'));
+    h('div', { class: 'jr-sub' }, !w.count ? 'All answered' : w.team ? `${num(w.team)} from the team` : 'Answer in Decisions'));
 }
 
 function finishedCard() {

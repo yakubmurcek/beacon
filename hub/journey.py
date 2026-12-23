@@ -257,12 +257,11 @@ class Journey:
     def board(self, now: float | None = None) -> Obj:
         now = now or time.time()
         picked = self.picked(now)
-        waits = self.waiting(picked)
         done = self.picked(now, done=True)
         recent = [self.small(j) for tid in done[:RECENT] if (j := self.one(tid, light=True))]
         shown = example()
         return {'now': now, 'workers': worker_count(self.units()), 'running': self.running(), 'queue': self.queued(),
-                'waiting': {'count': len(waits), 'oldest': min((q['created_at'] for q in waits), default=None)},
+                'waiting': {**self.questions.on_him(), 'team': len(self.waiting(picked))},
                 'days': self.days(now), 'recent': recent,
                 'example': shown if shown and self.tasks.get(shown) else next(iter(done or picked), None),
                 'guards': guards.view(self.gate_state(), self.units())}

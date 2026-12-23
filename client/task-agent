@@ -338,7 +338,11 @@ def taken_elsewhere(full):
 
 def open_questions(tid):
     """The questions on this task that still wait for him."""
-    got = cli.call(f'/api/questions?status=open&task={tid}', auth=False).get('questions') or []
+    return questions(tid, 'open')
+
+
+def questions(tid, status):
+    got = cli.call(f'/api/questions?status={status}&task={tid}', auth=False).get('questions') or []
     return [q for q in got if q.get('task_id') == tid]  # an older hub reads task=1 as "any task"
 
 
@@ -2602,12 +2606,15 @@ ON = 'on'  # the task this worker's run holds, written at the pickup and emptied
 
 def cut_off(full):
     """The task a run left in ON stands where the run stopped: since the pickup nobody handed in a PR, asked him
-    something or wrote how the run ended. A run that had noted its progress counts too: the pickup is not the last
-    word then, so the task stayed "in progress" for good (2026-12-23)."""
+    something that still counts (a card taken back unanswered wakes nobody) or wrote how the run ended. A run that
+    had noted its progress counts too: the pickup is not the last word then, so the task stayed "in
+    progress" for good (2026-12-23)."""
     pickups = [i for i, c in enumerate(full['comments']) if c['author'] == ME and c['text'].startswith(PICKUP)]
     since = full['comments'][pickups[-1] + 1:] if pickups else []
-    return bool(pickups) and not any(c['author'] == ME or c['text'].startswith(('⏳', WAITING)) or PR_URL.search(c['text'])
-                                     for c in since)
+    if not pickups or any(c['author'] == ME or c['text'].startswith(WAITING) or PR_URL.search(c['text']) for c in since):
+        return False
+    cards = [q['status'] for q in questions(full['id'], 'all') if q['created_at'] >= full['comments'][pickups[-1]]['at']]
+    return set(cards) <= {'withdrawn'} and (bool(cards) or not any(c['text'].startswith('⏳') for c in since))
 
 
 def asked_since(full):
@@ -2651,11 +2658,19 @@ def pickup_is_last(t, own):
     return bool(named and named.group(1) == WORKER) if own else not named
 
 
+def taken_over(full):
+    """Another session took the task after this worker's last pickup (`tasks start` links it): it is that one's now."""
+    runs = [c for c in full['comments'] if c['author'] == ME and c['text'].startswith(PICKUP)]
+    since = [s['session_id'].split(':')[-1][:8] for s in full['sessions'] if runs and s['linked_at'] > runs[-1]['at']]
+    return any(f'session {sid}' not in runs[-1]['text'] for sid in since)
+
+
 def sweep_dead_pickups(own=False):
     """`own`: only pickups this worker named itself in (2026-11-28, parallel workers: waiting for every sibling to be
     idle starved the sweep); else the unnamed ones (older pickups, a check's notes), only while all siblings are idle."""
     held = read_ids(ON) if own else set()
     lost_id, lost_sid = lost_claim(own)
+    waits = set()  # cut off after asking him: looked at again until the card is answered or taken back
     for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
         n = t.get('last_note') or {}
         last = pickup_is_last(t, own)
@@ -2663,7 +2678,10 @@ def sweep_dead_pickups(own=False):
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
         lost = t['id'] == lost_id and never_picked_up(full, lost_sid)
-        if not (last or lost or (t['id'] in held and cut_off(full))) or (not lost and asked_since(full)):
+        if not lost and (taken_over(full) or asked_since(full)):
+            waits |= {t['id']} & held if not taken_over(full) else set()
+            continue
+        if not (last or lost or (t['id'] in held and cut_off(full))):
             continue
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
         again = (died == 0 and time.time() - (t['updated_at'] if lost else n['at']) < 86400 and TAG in full['tags']
@@ -2675,7 +2693,7 @@ def sweep_dead_pickups(own=False):
                 else 'Back with you: a reply with more detail hands it back to the agent.'))
         print(f"task-agent: #{t['id']} was left mid-run; {'queued again' if again else 'given back'}", file=sys.stderr)
     if own:
-        write_ids(ON, set())
+        write_ids(ON, waits)
         forget_claim()  # handled: kept, it would take the task from whoever works on it next
 
 

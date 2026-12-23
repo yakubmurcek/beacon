@@ -203,7 +203,7 @@ UX_BODY_MAX = 256 * 1024  # one batch of the pages' usage events (hub/ux.py)
 QUESTION_BODY_MAX = 24 * 1024 * 1024  # an ask may carry up to 4 screenshots (base64)
 
 class Handler(BaseHTTPRequestHandler):
-    store = None
+    store: Store  # set in main()
     tasks = None
     questions = None
     machines = None
@@ -979,9 +979,11 @@ class Handler(BaseHTTPRequestHandler):
             q.get('status') or 'open', q.get('project'), q.get('kind'), q.get('q'), since(q),
             True if task in ('true', 'any') else int(task) if task else None,  # task=1 is task #1
             q.get('pending') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
+        on_him = self.questions.on_him()['count']  # the header's number, whatever this list was narrowed to
         if q.get('brief') in ('1', 'true'):  # the header's count on every page: which cards wait, and what the newest asks
-            return self.send_json(200, {'questions': [{k: x.get(k) for k in ('id', 'question', 'later_until')} for x in rows]})
-        return self.send_json(200, {'questions': self.rules.annotate(rows) if self.rules else rows})
+            return self.send_json(200, {'questions': [{k: x.get(k) for k in ('id', 'question', 'later_until')} for x in rows],
+                                        'on_him': on_him})
+        return self.send_json(200, {'questions': self.rules.annotate(rows) if self.rules else rows, 'on_him': on_him})
 
     def get_question(self, path, q):
         m = QUESTION_PATH.match(path)
@@ -1660,6 +1662,7 @@ def start_background():
         CACHE.get('meta', Handler.store.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
+    Handler.store.warming = True  # already for a page that comes before the thread below gets to it
     threading.Thread(target=warm, daemon=True).start()
 
 
@@ -1712,7 +1715,8 @@ def main():
     # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
     Handler.week, Handler.meetings, Handler.journey = (
-        Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines), Meetings(Handler.store, Handler.tasks),
+        Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines, questions=Handler.questions),
+        Meetings(Handler.store, Handler.tasks),
         Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}

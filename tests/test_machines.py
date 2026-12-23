@@ -907,6 +907,7 @@ class MapWords(unittest.TestCase):
                 'last exit code 1': 'Stopped with an error',
                 'ended with error 2': 'Stopped with an error',
                 'mail check failed: 1 of 14 mails are not in the archive': '1 of 14 mails missing',
+                'Its push to the git server did not go through.': 'Its push to the git server did not go through',
                 'quiet: pause copy failed': 'One step failed', '': 'No reason given',
                 'The disk it writes to is not connected.': 'The disk it writes to is not connected',
                 'Its timer is stopped, so it will not run again.': 'Its timer is stopped',

@@ -17,7 +17,9 @@ whether it also buzzes the phone is decided here, never by the sender:
 
 The same trouble pings once a day, however many senders report it. One that ended (🟢) and is back is a new alarm, but it
 rings at most once in REPING, and only if it is still there when that time is up: a box that comes and goes every 20 min
-would ring 20 times and spend every other alarm's place. It rings sooner only when it turns urgent. What counts as
+would ring 20 times and spend every other alarm's place. It rings sooner only when it turns urgent. A NIGHT_KEY alarm
+(money or data being lost) does not wait by day: back after its 🟢, or naming twice the money, it rings at once, at most
+every URGENT_GAP; at night it keeps the once-a-day and REPING limits. What counts as
 the same trouble, the plain words of a push and what the page shows are in hub/inbox.py.
 
 On top of that: one budget a day (DAY_CAP) for the quiet pushes (digests and what his own tap started), urgent ones
@@ -173,12 +175,12 @@ class Notify:
                                    (row['topic'], now - REPEAT)).fetchone()
             if same:
                 since = [dict(r) for r in con.execute('SELECT * FROM notices WHERE id >= ? ORDER BY id', (same['id'],))]
-                if (level == 'urgent' and same['level'] != 'urgent') or inbox.turned(since, row):
-                    same = None  # it turned urgent, or came back after its 🟢: news, not a repeat
+                if (level == 'urgent' and same['level'] != 'urgent') or inbox.turned(since, row) or self.grew(row, con):
+                    same = None  # it turned urgent, came back after its 🟢, or costs twice as much: news, not a repeat
             if same:
                 con.execute('UPDATE notices SET repeats = repeats + 1 WHERE id = ?', (same['id'],))
                 return dict(self.get(same['id'], con), repeat=True)
-            if level != 'inbox' and not row['alone'] and self.told(row, con):
+            if level != 'inbox' and not row['alone'] and self.told(row, con) and not self.grew(row, con):
                 # the phone heard of this trouble today: kept, so the page knows it goes on, and no second ping
                 row['state'] = 'kept'
             cur = con.execute('INSERT INTO notices (created_at, level, title, body, link, source, key, topic, alone, state) '
@@ -199,6 +201,15 @@ class Notify:
         day = [dict(r) for r in con.execute('SELECT * FROM notices WHERE created_at > ? ORDER BY id',
                                             (row['created_at'] - 86400,))]
         return inbox.told_today(day, row)
+
+    @staticmethod
+    def grew(row, con):
+        """A loss still going on (NIGHT_KEY) that got much bigger than what the last day's notices said."""
+        if row['level'] != 'urgent' or not row['key'].startswith(NIGHT_KEY):
+            return False
+        day = con.execute('SELECT * FROM notices WHERE created_at > ? AND created_at <= ? AND id != ? ORDER BY id',
+                          (row['created_at'] - 86400, row['created_at'], row.get('id', 0)))
+        return inbox.worse([dict(r) for r in day], row)
 
     @staticmethod
     def withdraw(row, con):
@@ -258,6 +269,11 @@ class Notify:
             pushes = [dict(r) for r in con.execute(
                 'SELECT at, level FROM pushes WHERE ok = 1 AND at >= ? ORDER BY at', (self.day_start(now),))]
             quiet = self.cooling(held, now, con)
+            lost = [x for x in held if x['level'] == 'urgent' and x['key'].startswith(NIGHT_KEY)]
+            if self.awake(now):  # a loss that is back or grew rings now; at night only what he has not heard of
+                quiet -= {x['id'] for x in lost}
+            else:
+                quiet |= {x['id'] for x in lost if self.grew(x, con)}
         held = [x for x in held if x['id'] not in quiet]
         if not held:
             return None, []

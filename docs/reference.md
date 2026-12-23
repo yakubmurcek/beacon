@@ -1504,7 +1504,8 @@ What may ping, and when:
 - **normal**: held, then one quiet digest at most every 3 h after a 10 min batch window, titled by what is inside ("1 needs you, 4 news").
 - **inbox**: kept only. A 🟢 "fixed" notice is always this, and withdraws every held alarm of its trouble.
 - At most 8 quiet pushes a day (urgent ones never count against it). **The same trouble pings once a day**. One that ended and is
-  back rings at most every 4 h (`REPING`), if it is still there when that time is up; sooner only when it turns urgent. Whoever reports
+  back rings at most every 4 h (`REPING`), if it is still there when that time is up; sooner only when it turns urgent. By day a `wake:` alarm does
+  not wait: back after its 🟢, or naming at least twice the money, it rings at once (15 min apart). Whoever reports
   it: the box's `failed-<unit>`, the hub's `job:<box>:…:<unit>` and the job's own key are one trouble (`inbox.trouble`,
   `inbox.same_job`). The same key within its `every`, or the same first five words within 6 h, counts as a repeat.
 

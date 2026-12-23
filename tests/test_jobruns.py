@@ -131,6 +131,7 @@ class Plain(unittest.TestCase):
                            ('page.goto: Timeout 30000ms exceeded', 'too long'),
                            ('bash: foo: command not found', 'program it needs'),
                            ('without `workflow` scope', 'one more permission'), ('Permission denied (publickey)', 'SSH key'),
+                           ('ERROR: site: could not push tag archive/x: To…', 'push to the git server did not go through'),
                            ('answered 503', 'error of its own'), ('Report is not available yet', 'not published yet')]:
             with self.subTest(why):
                 self.assertIn(words, jobruns.plain(why))

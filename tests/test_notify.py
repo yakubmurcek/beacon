@@ -57,6 +57,36 @@ class NotifyTest(unittest.TestCase):
         self.n.flush(at(20, 8, 1))
         self.assertEqual([t for _, t, *_ in self.sent], ['🔴 Signed out of the store'])  # the other fixed itself by then
 
+    def loss(self, amount, when):
+        title = f'🔴 A loop is spending money: ${amount} so far'
+        return self.n.post({'level': 'urgent', 'title': title, 'key': 'wake:spend'}, now=when)
+
+    def test_a_loss_that_grew_or_is_back_rings_again_by_day(self):
+        """It was kept for the day as "the same trouble", and after its 🟢 it waited 4 h, while the money went."""
+        self.loss(10, at(20, 9))
+        self.loss(12, at(20, 9, 30))  # the same loss, a bit on
+        self.assertEqual(len(self.sent), 1)
+        self.loss(40, at(20, 10))
+        self.assertEqual([t for _, t, *_ in self.sent][1:], ['🔴 A loop is spending money: $40 so far'])
+        self.loss(41, at(20, 10, 30))
+        self.assertEqual(len(self.sent), 2)
+        self.n.post({'title': '🟢 the loop stopped', 'key': 'wake:spend:ok'}, now=at(20, 11))
+        self.loss(5, at(20, 11, 20))
+        self.assertEqual(len(self.sent), 3)
+
+    def test_a_loss_rings_at_night_no_more_than_before(self):
+        self.loss(10, at(20, 23))
+        self.loss(400, at(21, 1))  # he heard of it: the bigger sum waits for the morning
+        self.n.flush(at(21, 7, 59))
+        self.assertEqual(len(self.sent), 1)
+        self.n.flush(at(21, 8, 1))
+        self.assertEqual(len(self.sent), 2)
+        self.sent.clear()
+        self.loss(10, at(22, 23))
+        self.n.post({'title': '🟢 the loop stopped', 'key': 'wake:spend:ok'}, now=at(22, 23, 30))
+        self.loss(10, at(23, 0, 30))  # back within REPING
+        self.assertEqual(len(self.sent), 1)
+
     def test_normal_waits_for_a_digest_in_waking_hours(self):
         self.n.post({'title': '✍️ Draft written: Acme', 'link': '/outreach#leads?l=acme'}, now=at(20, 9))
         self.assertIsNone(self.n.flush(at(20, 9, 5)))  # a burst gets time to gather

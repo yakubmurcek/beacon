@@ -18,6 +18,7 @@ from questions import Questions
 from settings import OWNER_ID, OWNER_NAME
 from store import Store
 from tasks import Tasks
+from week import Week
 
 PR = 'https://github.com/o/demo/pull/7'
 CHAT, RUN = 'aaaaaaaa-0000-4000-8000-000000000000', 'bbbbbbbb-0000-4000-8000-000000000000'
@@ -170,12 +171,22 @@ class JourneyTest(unittest.TestCase):
         self.assertTrue(last['running'])
         self.assertEqual(last['title'], 'An AI is on it now')
 
-    def test_the_board_lists_finished_tasks_and_only_the_teams_own_questions(self):
+    def test_the_week_and_the_board_count_what_the_header_counts(self):
+        """The header said 77, Week 52, Journeys 28 and Tasks 18, all "waiting on you" (2026-12-23)."""
+        for i in range(3):
+            self.questions.create({'question': f'Ship part {i}?'}, 'agent')
+        self.questions.later(self.questions.list('open')[0]['id'])
+        w = Week(self.store, self.tasks, corpus_db=os.path.join(self.tmp.name, 'none.db'), questions=self.questions).view(0)
+        self.assertEqual((w['on_him'], self.page().board()['waiting']['count'], len(self.questions.awake())), (2, 2, 2))
+
+    def test_the_board_lists_finished_tasks_and_every_question_that_waits(self):
         tid = self.whole_story()
         for who in ('task-agent', 'Claude Code bbbbbbbb', 'Claude Code dddddddd', OWNER_ID):
             self.questions.create({'question': f'What now, {who}?', 'kind': 'task', 'task_id': tid}, who)
         b = self.page().board()
-        self.assertEqual(b['waiting']['count'], 2)  # the gate's and the worker's, not his chat's
+        self.assertEqual(b['waiting']['team'], 2)  # the gate's and the worker's, not his chat's
+        self.assertEqual(b['waiting']['count'], self.questions.on_him()['count'])  # the header's number, not the team's part
+        self.assertGreater(b['waiting']['count'], 2)
         self.assertEqual([r['id'] for r in b['recent']], [tid])
         self.assertEqual(sum(d['n'] for d in b['days']), 1)
         self.assertEqual(len(b['days']), 30)

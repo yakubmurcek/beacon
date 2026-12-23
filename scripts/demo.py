@@ -493,7 +493,7 @@ def main():
     call(f'/api/tasks/{ids[0]}/comments', {'text': '👉 Level 2 is behind the flag; clips are drafted.', 'author': 'agent'})
     for question, options, project, task in QUESTIONS + more_questions:
         call('/api/questions', {'question': question, 'options': options, 'project': project, 'task_id': ids[task],
-                                'kind': 'decision'})
+                                'blocking': task == 2, 'kind': 'decision'})
     print(f'{len(TASKS + more_tasks)} tasks and {len(QUESTIONS + more_questions)} decisions on {HUB}')
     if opts['usage']:
         quiet = QUIET_H * 3600 if opts['stale'] else 0

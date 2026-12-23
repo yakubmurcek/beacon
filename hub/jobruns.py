@@ -183,6 +183,7 @@ _CAUSES: list[tuple[str, str]] = [
     (r'permission denied|operation not permitted|eacces\b|access is denied', 'It was not allowed to read or write a file.'),
     (r'(?:http|status|error|answered|code)\D{0,3}50[0-4]\b|bad gateway|service unavailable|internal server error',
      'The outside service had an error of its own.'),
+    (r'\bcould not push (?:tag|branch)\b', 'Its push to the git server did not go through.'),
     (r'(?:is )?not (?:available|ready) yet', 'What it asks for is not published yet.'),
     (r'\bnot loaded\b', 'It is installed but not switched on.'),
     (r'timer is stopped', 'Its timer is stopped, so it will not run again.'),

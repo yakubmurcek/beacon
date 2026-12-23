@@ -142,7 +142,6 @@
   .top .top-row { flex-wrap: wrap; min-height: 0; gap: var(--sp-2); padding: var(--sp-3) var(--gutter) var(--sp-1); }
   .top .brand { flex-basis: 100%; height: 32px; }
   .top .top-row { position: relative; }
-  .top .fb-toggle { position: absolute; top: 8px; right: var(--gutter); }  /* the feedback pen: on the logo's own line, not in the tabs */
   .top .sys { flex: 1 1 0; min-width: 0; }
   .top .sys a { flex: 1 1 auto; min-width: 0; padding: 0 var(--sp-1); }
   .top .tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to left, transparent 0, black 24px); }
@@ -151,12 +150,13 @@
   .top .tools #search { flex: 1 1 auto; width: auto; max-width: none; }
   .top .tools .datenav { flex: 1 1 auto; }
   .top .tools .datenav button { height: 34px; }
-  /* search: a round button on the logo's own line, left of the feedback pen, so the page's views keep the row */
-  .top .top-row > .cmdk-btn { position: absolute; top: 8px; right: calc(var(--gutter) + 44px); width: 36px; height: 36px; padding: 0;
+  /* search: a round button on the logo's own line, so the page's views keep the row */
+  .top .top-row > .cmdk-btn { position: absolute; top: 8px; right: var(--gutter); width: 36px; height: 36px; padding: 0;
     justify-content: center; margin: 0; }
   .top .cmdk-btn .cmdk-label, .top .cmdk-btn kbd { display: none; }
   .apps { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; gap: 0; height: calc(60px + env(safe-area-inset-bottom));
-    padding: var(--sp-1) var(--sp-2) env(safe-area-inset-bottom); background: color-mix(in srgb, var(--bg) 94%, transparent);
+    padding: var(--sp-1) calc(44px + var(--sp-5)) env(safe-area-inset-bottom) var(--sp-2);  /* the feedback pen's place on the right (app.css) */
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
     -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); border-top: 1px solid var(--line); }
   .apps::after { display: none; }
   .apps .app, .apps .app[aria-current="page"] { flex: 1; flex-direction: column; justify-content: center; gap: 3px; height: 52px;

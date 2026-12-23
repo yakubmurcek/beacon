@@ -166,6 +166,22 @@ function inspect([finger]) {
     }
   };
   stuck('wherever the page is scrolled', (el) => pinned(el) && getComputedStyle(pinned(el)).position === 'fixed');
+  // the feedback pen lies on nothing he could tap before he scrolls (it sat on Journeys' next arrow, 2026-12-23)
+  const bubble = document.querySelector('.fb-toggle'), bar = document.querySelector('.apps');
+  const spot = bubble?.getBoundingClientRect(), dock = bar?.getBoundingClientRect();
+  if (spot && !(dock && getComputedStyle(bar).position === 'fixed' && spot.top >= dock.top)) {
+    for (const el of document.querySelectorAll(CONTROLS)) {
+      const r = el.getBoundingClientRect();
+      if (el !== bubble && shown(el) && !pinned(el) && r.right > spot.left && r.left < spot.right && r.bottom > spot.top && r.top < spot.bottom) {
+        out.covered.push(`${name(el)} sits under the feedback pen`);
+      }
+    }
+  }
+  // a decision's top line: the ⋯ beside the age and 👎, never alone on a second line
+  for (const more of document.querySelectorAll('.dtop .qmore-btn')) {
+    const age = more.closest('.dtop')?.querySelector('.dage');
+    if (age && shown(more) && more.getBoundingClientRect().top >= age.getBoundingClientRect().bottom) out.rows.push(name(more));
+  }
   const y = scrollY;
   scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
   // (a layer pinned to the top lets go of what is under it as soon as he scrolls back up)

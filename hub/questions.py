@@ -1055,7 +1055,12 @@ class Questions:
             rows = [x for x in rows if needle in fold('\n'.join((x['question'], x['context'], x['answer'] or '', x['answer_note'] or '')))]
         return rows[:max(1, min(int(limit), 5000))]
 
-    def awake(self, limit=500):
+    def on_him(self):
+        """What "Waiting on you" counts, on every page: the questions the Decisions deck holds now, and since when."""
+        cards = self.awake()
+        return {'count': len(cards), 'oldest': min((q['created_at'] for q in cards), default=None)}
+
+    def awake(self, limit=5000):
         """The open cards he sees now: those he put off with Later stay out until their later_until passes."""
         now = time.time()
         return [q for q in self.list('open', limit=limit) if not (q.get('later_until') or 0) > now]
