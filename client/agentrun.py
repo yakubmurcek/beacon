@@ -208,6 +208,15 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: 
     return bool(verdict.get('pass')), [str(f) for f in findings]
 
 
+# How a gate that never got its answer says so: nothing was judged, so it may be tried again.
+UNFINISHED = ("its checks couldn't be read", "the diff couldn't be read", 'the review did not run')
+
+
+def unfinished(why: str) -> bool:
+    """The gate said no only because GitHub or the reviewer did not answer."""
+    return any(w in why for w in UNFINISHED)
+
+
 def merge_gate(pr: str, task: J, gh: str, claude: str, env: dict[str, str],
                policy: str = '') -> tuple[bool | None, str]:
     """(ok, why) for merging this PR: checks green, then a fresh review passes. The verdict goes on the PR.
