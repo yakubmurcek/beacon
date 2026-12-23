@@ -598,3 +598,10 @@ button.cmdk-chip[aria-selected="true"] { border-color: var(--accent); background
 .bk-f-check.tone-bad { color: var(--bad); font-weight: 600; }
 .bk-parts { margin: var(--sp-1) 0 0 1.6em; }
 .bk-parts .bk-f-name { font-weight: 400; }
+
+/* A folded section at the bottom of a page: an icon, a word or two, and a chevron (Journeys' Limits, Knowledge's How search works). */
+.folded > summary { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-4); cursor: pointer; list-style: none; font: 700 var(--fs-lg)/1.2 var(--display); }
+.folded > summary::-webkit-details-marker { display: none; }
+.folded > summary svg { width: 18px; height: 18px; color: var(--muted); }
+.folded > summary::after { content: ''; width: 8px; height: 8px; margin: -4px 4px 0 auto; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--t) var(--ease); }
+.folded[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }

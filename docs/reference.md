@@ -540,10 +540,11 @@ output holds project names, so it lives outside the repo (`registry.path`). Test
 
 ## Journeys: http://beacon/journey
 
-One agent task from the owner's ask to live, as three lanes (you, an AI, plain code) that play step by step, with real
-times and whose minutes they were. `/journey#<id>` opens any task an agent worked on; "Replay its journey" on the task
-itself leads there. Around it: workers busy now, the questions the team itself waits on, tasks finished per day, the last
-finished journeys, and the guardrails.
+What the agents do now, what is stuck on the owner, and how any task went. Top to bottom: three tiles (workers busy, waits
+for you, finished), **Now** (every running task and the tasks whose question waits for him), one task's journey as three
+lanes (you, an AI, code) that play step by step with real times and whose minutes they were, the last finished ones, and the
+limits, folded. It opens on the task an agent works on now, else the one that waits on him, else the last finished (`open` in
+`GET /api/journey`), and stays on it for the visit. `/journey#<id>` opens any task; "Replay its journey" on the task leads there.
 
 - **Steps** (`hub/journey.py`): read from the task's notes (router, pickup, hand-off, the gate's no, a stopped run, the
   closing note), its questions, the run's session (minutes, actions) and its pull request on GitHub (checks, size, merge;
@@ -555,11 +556,11 @@ finished journeys, and the guardrails.
   failure), its minutes and its cost at list prices, each against the limit in `client/task-agent` and
   `client/agentrun.py`. A limit that can't be read is left out.
 - **Labs**: the finished ones are the source `agent_journeys`.
-- **Guardrails** (`hub/guards.py`): read from `.agent/automerge.json`, `client/task-agent`, `client/agentrun.py` and the
+- **Limits** (`hub/guards.py`): read from `.agent/automerge.json`, `client/task-agent`, `client/agentrun.py` and the
   worker units; the breaker's state is the one the merge gate's box reported.
-- **Safe to show**: names, quotes and notes of every task start hidden and show as "Task 123", but for the example the page
-  opens on (settings `journey.example_task`). The eye button shows them until the page is left. The API itself returns
-  them, like `/api/tasks`.
+- **Hide names**: the eye button covers the name, quotes, notes and change links of every task ("Task 123"), the open one
+  too. The device remembers it (`journey.hideNames` in localStorage), and the page reads it before it draws anything. The API
+  itself returns the names, like `/api/tasks`.
 
 ## Week: http://beacon/week
 
@@ -1182,9 +1183,11 @@ never answered by a learned rule, and a rule's answer never approves a gated act
 Everything the agents know, for him to read (task 1825, 2026-11-22). Under Business. Code: `hub/knowledge.py`
 (its docstring has the sources and env), `web/knowledge.*`.
 
-- **Home** (the landing view): how many things it holds, a tile per source (count, the last 14 days, how fresh), and how a
-  question travels (collect, index, meaning, MCP, answer) with each step's live state from the jobs Machines shows. No
-  title, name or word of his on it. Settings `knowledge`: `quiet_days` per source, `retired` sources (never an alarm),
+- **Home** (the landing view): the ask box, his last 8 questions on this device (tap to ask again; Clear), the notes changed
+  last, a tile per source (count, the last 14 days, how fresh; one gone quiet turns amber), and "How search works", folded:
+  collect, index, meaning, MCP, answer, each with its live state from the jobs Machines shows; a failed one says so on the
+  fold. The questions live in localStorage (`hub.snap.kn.asked`), never on the hub. Settings `knowledge`:
+  `quiet_days` per source, `retired` sources (never an alarm),
   `steps` (step -> job names). A step no machine reports says so, never "fine".
 - **Graph** (task 1844): ai-brain as Obsidian draws it. Nodes = notes (index.md left out: it drew one star), edges = `[[wikilinks]]`
   and relative .md links, resolved by `resolve_note` exactly like the page's `noteHref` (change both together, a test pins it);
@@ -1209,14 +1212,15 @@ Everything the agents know, for him to read (task 1825, 2026-11-22). Under Busin
   or the tasks token**, unlike every other hub read: they carry his mail and messages. A widget or another box
   that needs them sends the token; never drop the gate.
 
-### Notes only: http://beacon/notes-only
+### Share view: http://beacon/notes-only
 
-The brain for a shared screen: search and browsing over notes he picked, nothing else (`hub/shownotes.py`,
+The brain for when someone else can see the screen: search and browsing over notes he picked, nothing else (`hub/shownotes.py`,
 `web/notes-only.*`, `/api/shown/{overview,search,note}`, same login as Knowledge). An allowlist, outside the repo (settings
 `knowledge.show_list`, default `~/.config/beacon/show-notes.txt`; format in the module's docstring): the notes by path, the
 sections and words to leave out, and the commit they were read at, so a later edit never shows unread. Only
 `knowledge/reference/` can be listed. The module is never given the corpus or the full search; a list line it can't read or a
-heading that was renamed shows less, never more. The page has no menu, no ⌘K, no `/config.js` and saves nothing. To add
+heading that was renamed shows less, never more. The page has no menu, no ⌘K, no `/config.js`, saves nothing and never shows
+the questions asked on Knowledge. To add
 a note: read it whole at the commit, add its path, open the page and read it there.
 
 ### Meetings: http://beacon/meetings (task 2475)

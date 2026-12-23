@@ -1027,25 +1027,25 @@
   {
    "id": "knowledge.flow",
    "page": "knowledge",
-   "label": "How a question travels",
+   "label": "How search works",
    "kind": "card",
-   "selector": "section.kn-flow",
+   "selector": "details.kn-flow",
    "when": "#/ with no search"
   },
   {
-   "id": "knowledge.try",
+   "id": "knowledge.asked",
    "page": "knowledge",
-   "label": "Questions to try",
+   "label": "Asked lately",
    "kind": "nav",
-   "selector": ".kn-try",
-   "when": "#/ with no search"
+   "selector": ".kn-asked",
+   "when": "#/ after a first question on this device"
   },
   {
    "id": "knowledge.sources",
    "page": "knowledge",
    "label": "Source tiles",
    "kind": "nav",
-   "selector": "section.kn-tiles",
+   "selector": ".kn-tiles",
    "when": "#/ with no search"
   },
   {
@@ -1123,9 +1123,16 @@
   {
    "id": "journey.now",
    "page": "journey",
-   "label": "Right now: workers, waiting, finished",
+   "label": "Workers, waiting, finished",
    "kind": "card",
    "selector": ".jr-stats"
+  },
+  {
+   "id": "journey.tasks",
+   "page": "journey",
+   "label": "Now: running and waiting tasks",
+   "kind": "list",
+   "selector": "#jr-now"
   },
   {
    "id": "journey.timeline",
@@ -1147,13 +1154,13 @@
    "page": "journey",
    "label": "Finished lately",
    "kind": "list",
-   "selector": ".jr-items",
+   "selector": "#jr-recent .jr-items",
    "when": "an agent finished a task lately"
   },
   {
    "id": "journey.guards",
    "page": "journey",
-   "label": "Guardrails",
+   "label": "Limits",
    "kind": "card",
    "selector": ".jr-ggrid"
   },

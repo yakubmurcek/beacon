@@ -1,5 +1,5 @@
 # pyright: strict
-"""Notes only (/notes-only): the second brain a stranger may look at while the owner types questions live.
+"""Share view (/notes-only): the second brain while someone else can see the owner's screen.
 
 It is an allowlist. A file outside the repo (settings `knowledge.show_list`) names every note that may show, and the
 commit of the notes repo they were read at:
