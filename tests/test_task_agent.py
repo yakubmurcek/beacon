@@ -748,13 +748,74 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.NOW = lambda: self.prague(18, 2)
         self.assertFalse(self.agent.held_back())
 
+    def limit_reply(self, words):
+        """The router's model answers with the plan's limit instead of a route."""
+        real = self.agent.subprocess.run
+        self.addCleanup(setattr, self.agent.subprocess, 'run', real)
+        def run(cmd, *a, **k):
+            if cmd[0] != self.agent.CLAUDE:
+                return real(cmd, *a, **k)
+            asked.append(cmd)
+            out = json.dumps({'is_error': True, 'result': words})
+            return self.agent.subprocess.CompletedProcess(cmd, 1, out, '')
+        asked = []
+        self.agent.subprocess.run = run
+        return asked
+
+    def test_the_plans_limit_while_routing_costs_no_try(self):
+        for n in range(3):
+            self.tasks.create({'title': f'Fix export {n}'})
+        self.agent.AGAIN = (0, 0)
+        asked = self.limit_reply("You've hit your 5-hour limit · resets 6pm (Europe/Prague)")
+        for _ in range(4):
+            self.agent.main([])
+        self.assertEqual(len(asked), 1)  # the first answer holds everything until the reset
+        self.assertEqual(self.agent.route_tries(), {})
+        self.assertFalse(os.path.exists(self.told))
+        self.agent.NOW = lambda: self.prague(18, 2)
+        self.agent.main([])
+        self.assertEqual(len(asked), 2)  # and after it the same tasks are asked about again
+
+    def test_a_reset_that_just_passed_is_a_short_wait_and_the_zone_counts(self):
+        noon, evening = (datetime.datetime(2026, 12, 23, h, tzinfo=self.agent.zoneinfo.ZoneInfo('Europe/Prague')).timestamp()
+                         for h in (12, 18))
+        just = evening + 20
+        got = self.agent.limit_reset('hit your limit · resets 6pm (Europe/Prague)', just)
+        self.assertLessEqual(got - just, 600)
+        self.assertEqual(self.agent.limit_reset('hit your limit · resets 5pm (UTC)', noon), evening + 60)
+        self.assertEqual(self.agent.limit_reset('hit your limit · resets 6pm (No/Where)', noon), evening + 60)
+        self.assertLess(self.agent.limit_reset('hit your limit · resets Dec 20, 9am', noon) - noon, 86400)
+
+    def test_a_task_that_meets_the_limit_three_times_is_his(self):
+        tid = self.hand('Fix login', 'pr')['id']
+        self.agent.run_claude = lambda *a, **k: (None, "You've hit your 5-hour limit · resets 6pm (Europe/Prague)")
+        for n in range(3):
+            self.assertEqual(self.tasks.get(tid)['tags'], ['claude'])
+            self.assertFalse(os.path.exists(self.told))
+            self.agent.NOW = lambda n=n: self.prague(12, days=n)
+            self.agent.main([])
+        t = self.tasks.get(tid)
+        self.assertEqual((t['status'], t['tags']), ('todo', []))
+        self.assertIn('limit 3 times', t['comments'][-1]['text'])
+        self.assertIn('limit 3 times', self.messages()[-1])
+        self.assertTrue(self.agent.limited())  # the others still wait for the reset
+        self.assertEqual(self.agent.to_route(), [])  # and the router does not hand it out again
+
+    def test_a_pr_that_says_it_is_not_in_another_one(self):
+        url = 'https://github.com/o/r/pull/7'
+        for words in ('Not included in #155.', "This wasn't combined into https://github.com/o/r/pull/155",
+                      'Replaced, but not by #155'):
+            self.assertIsNone(self.agent.goes_on_in(url, words), words)
+        for words in ('Not included in #154, it goes on in #155', 'Not needed any more: combined into #155'):
+            self.assertEqual(self.agent.goes_on_in(url, words), 'https://github.com/o/r/pull/155', words)
+
     def test_when_the_limit_lifts(self):
-        noon = self.prague(12)
+        here = self.agent.zoneinfo.ZoneInfo('Europe/Prague')
+        noon = datetime.datetime(2026, 12, 23, 12, tzinfo=here).timestamp()  # a fixed day: a date far off is a misread one
         def at(words):
-            here = self.agent.zoneinfo.ZoneInfo('Europe/Prague')
             got = datetime.datetime.fromtimestamp(self.agent.limit_reset(words, noon), here)
             return got.day, got.hour, got.minute
-        today, tomorrow = (datetime.datetime.fromtimestamp(self.prague(12, days=d)).day for d in (0, 1))
+        today, tomorrow = 23, 24
         self.assertEqual(at('hit your limit · resets 6:30pm (Europe/Prague)'), (today, 18, 31))
         self.assertEqual(at('hit your limit · resets 9am'), (tomorrow, 9, 1))
         self.assertEqual(at('hit your limit'), (today, 12, 30))
