@@ -195,7 +195,7 @@ def jobs_again(_job: Job) -> str:
     proof(text, 'if e.code in (400, 401, 403, 404, 405, 410) or i == tries - 1:', 'time.sleep(5 * (i + 1))',
           'if e.code != 429 or attempt == 2:', 'time.sleep(3 * LINKEDIN_GAP)', 'for idx in rated:')
     tries = int(guards.found(r'^def get\(.*tries=(\d+)', text))
-    return (f"A job board: {tries} tries, {pauses(tries)} s apart, never when refused. LinkedIn: once more after "
+    return (f"A job board: {tries} tries, {pauses(tries)} s apart, never when refused. A LinkedIn search: once more after "
             f"{3 * number(text, 'LINKEDIN_GAP') / 60:g} min. Not rated: the next night")
 
 

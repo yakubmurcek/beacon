@@ -2659,10 +2659,15 @@ def pickup_is_last(t, own):
 
 
 def taken_over(full):
-    """Another session took the task after this worker's last pickup (`tasks start` links it): it is that one's now."""
-    runs = [c for c in full['comments'] if c['author'] == ME and c['text'].startswith(PICKUP)]
-    since = [s['session_id'].split(':')[-1][:8] for s in full['sessions'] if runs and s['linked_at'] > runs[-1]['at']]
-    return any(f'session {sid}' not in runs[-1]['text'] for sid in since)
+    """Another session took the task after this worker's last pickup (`tasks start` links it): it is that one's now.
+    A fix sent back by the checker runs in a second session of the worker's own, named in its later note (`refix`)."""
+    mine = [c for c in full['comments'] if c['author'] == ME]
+    starts = [i for i, c in enumerate(mine) if c['text'].startswith(PICKUP)]
+    if not starts:
+        return False
+    named = '\n'.join(c['text'] for c in mine[starts[-1]:])
+    since = [s['session_id'].split(':')[-1][:8] for s in full['sessions'] if s['linked_at'] > mine[starts[-1]]['at']]
+    return any(f'session {sid}' not in named for sid in since)
 
 
 def sweep_dead_pickups(own=False):

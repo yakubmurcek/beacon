@@ -9,7 +9,8 @@ Beacon, so the picture and what the agents know can never drift.
 Registry shape read here:
   [[workflow]]  name, machine, purpose, check = {type: systemd|launchd|..., unit | label}
   [[pipeline]]  name, title, why
-  [[pipeline.step]]  id, label, kind (you|service|job|ai|store|notify), machine, workflow, unit, next, breaks
+  [[pipeline.step]]  id, title, label, kind (you|client|service|job|ai|store|notify), machine, workflow, unit, next, breaks,
+                     part (the check of a client app's watch that this step stands for: hub/clients.py)
 
 A step's live state comes from the job named `unit` (or the workflow's systemd unit / launchd label) on its
 machine (registry machine names map to Beacon's through settings `workflows.machines`):
@@ -136,7 +137,8 @@ def build(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) ->
         steps: list[Obj] = []
         for st in map(as_dict, as_list(p.get('step'))):
             wf = workflows.get(str(st.get('workflow')), {})
-            steps.append({'id': text(st.get('id')), 'label': text(st.get('label') or st.get('id')),
+            steps.append({'id': text(st.get('id')), 'title': text(st.get('title')), 'part': text(st.get('part')),
+                          'label': text(st.get('label') or st.get('id')),
                           'kind': text(st.get('kind')) or 'job',
                           'next': [n for n in as_list(st.get('next')) if isinstance(n, str)], 'breaks': text(st.get('breaks')),
                           'workflow': text(st.get('workflow')), 'purpose': text(wf.get('purpose')),

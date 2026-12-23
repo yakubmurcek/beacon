@@ -130,10 +130,10 @@
 }
 
 /* the narrowest of them: a main tab with six pages still has the search button on the logo's line */
-@media (min-width: 901px) and (max-width: 959px) {
+@media (min-width: 901px) and (max-width: 1040px) {
   .top .top-row { --top-gap: var(--sp-2); }
   .apps .app { padding: 0 6px; }
-  .top .sys a { padding: 0 var(--sp-2); }
+  .top .sys a { padding: 0 6px; }
 }
 
 @media (max-width: 900px) {

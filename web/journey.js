@@ -39,9 +39,19 @@ const HIDE = 'journey.hideNames';
 function hiddenHere() { try { return localStorage.getItem(HIDE) === '1'; } catch { return false; } }
 function setNames(on) {
   names = on;
-  try { if (on) localStorage.removeItem(HIDE); else localStorage.setItem(HIDE, '1'); } catch { /* blocked: for this visit only */ }
+  try { if (on) localStorage.removeItem(HIDE); else keepHidden(); } catch { /* blocked: for this visit only */ }
   draw();
 }
+/** A full storage must not bring the names back on the next load: kept answers make room, they are read again anyway. */
+function keepHidden() {
+  try { localStorage.setItem(HIDE, '1'); } catch {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('hub.snap.')) localStorage.removeItem(k);
+    localStorage.setItem(HIDE, '1');
+  }
+}
+// Back can bring this page back as it was left: hidden meanwhile in another tab means hidden here too.
+addEventListener('pageshow', (e) => { if (e.persisted && names && hiddenHere()) { names = false; draw(); } });
+addEventListener('storage', (e) => { if (e.key === HIDE && names === hiddenHere()) { names = !names; draw(); } });
 
 /** @type {any} */
 let board = snap.get('journey');

@@ -669,6 +669,16 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
     def mark(self):
         return os.path.join(os.environ['TASK_AGENT_STATE'], self.agent.LAST_CLAIM)
 
+    def test_a_fix_run_of_its_own_is_not_another_session(self):
+        """The checker sent the fix back, so a second session of the same worker ran it; when that one died, the sweep
+        took it for somebody else's and the task stayed "in progress" for good."""
+        me, pickup = self.agent.ME, f'{self.agent.PICKUP} on box (session aaaa1111)'
+        def task(*notes):
+            return {'comments': [{'author': me, 'text': t, 'at': 10 + i} for i, t in enumerate([pickup, *notes])],
+                    'sessions': [{'session_id': 'Claude Code:bbbb2222-0', 'linked_at': 11.5}]}
+        self.assertFalse(self.agent.taken_over(task('checking', 'the agent fixes it again (session bbbb2222).')))
+        self.assertTrue(self.agent.taken_over(task('checking')))
+
     def test_a_run_that_ends_leaves_nothing_for_the_sweep(self):
         self.hand('Fix login', 'close')
         self.agent.run_claude = lambda *a: ('', 'it broke')

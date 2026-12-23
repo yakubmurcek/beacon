@@ -10,7 +10,8 @@ if (!data?.list) data = null;                      // kept by an older page
 const painted = { list: '', how: '' };
 let old = /** @type {any} */ (null);               // a past run opened in the folded section, or null
 let saved = 0;                                     // marks saved so far: an answer asked for before one is stale
-let saving = false;
+let saving = Promise.resolve(false);  // the tap being saved; the next one waits for it
+let waiting = 0;
 const st = { show: 'all', city: 'all', sort: 'best', day: '', all: false };
 const picked = new Map();                          // club -> the start of the date chosen on its card
 const FIRST = 8;                                   // event cards drawn before "Show all"
@@ -41,9 +42,15 @@ const onDate = (c) => c.dates.find((e) => e.start === picked.get(c.club)) || c.d
 
 // ------------------------------------------------------------------ his taps
 
-async function save(e, mark, on) {
-  if (saving) return false;
-  saving = true;
+/** One tap at a time: a second one waits for the first. */
+function save(e, mark, on) {
+  waiting += 1;
+  const mine = saving.then(() => send(e, mark, on)).finally(() => { waiting -= 1; });
+  saving = mine;
+  return mine;
+}
+
+async function send(e, mark, on) {
   try {
     const got = await api('/api/eventscout/mark', { url: e.url, start: e.start, mark, on });
     saved += 1;
@@ -54,7 +61,7 @@ async function save(e, mark, on) {
   } catch (err) {
     toast(`Not saved: ${err.message}`);
     return false;
-  } finally { saving = false; }
+  }
 }
 
 async function going(c, e) {
@@ -281,7 +288,7 @@ async function load() {
   const before = saved;
   try {
     const x = await api('/api/eventscout');
-    if (before !== saved || saving) return;  // he tapped meanwhile: this answer is from before it
+    if (before !== saved || waiting) return;  // he tapped meanwhile: this answer is from before it
     showError(null);
     snap.set('events', x);
     data = x;
