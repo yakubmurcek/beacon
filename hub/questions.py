@@ -253,6 +253,7 @@ SUPERSEDED_SEC = 600
 # His own words on a task (an answer that is not the agent's pick), from the last days, are shown to an agent
 # before it asks again on that task (?292, ?294 asked what he had answered; a TikTok slide card went 8 rounds).
 SAID_DAYS, SAID_MAX = 7, 5
+HAS_LINK = re.compile(r'https?://\S')  # a link in the text is something to look at
 SAID_WHY = 'he already said on task {}'
 STALE_NOTE = f'not answered in {STALE_DAYS} days: the card left the deck'
 
@@ -330,7 +331,8 @@ class Questions:
         q['steps'] = json.loads(q.get('steps') or '[]')
         q['lint'] = json.loads(q.get('lint') or '[]')
         # A question he must look at or try, with nothing on the card to look at: the card says so.
-        q['needs_see'] = not q['see'] and not any(x.get('url') for x in q['steps']) and not q.get('see_none') and bool(gate.rules.needs_look(
+        q['needs_see'] = not q['see'] and not HAS_LINK.search(q['context'] or '') and not any(
+            x.get('url') for x in q['steps']) and not q.get('see_none') and bool(gate.rules.needs_look(
             '\n'.join([q['question'], q['kind'] or '', *[o['label'] + ' ' + (o.get('detail') or '') for o in q['options']]])))
         return q
 

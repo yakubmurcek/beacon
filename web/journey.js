@@ -51,7 +51,7 @@ const plural = (n, one) => `${num(n)} ${one}${n === 1 ? '' : 's'}`;
 
 /** Minutes in words: `54 min`, `1 h 25 min`, `8 days`. */
 function span(min) {
-  if (min < 1) return 'under a minute';
+  if (min < 1) return '<1 min';  // the lists give it one short column
   if (min < 60) return `${Math.round(min)} min`;
   if (min < 600) { const m = Math.floor(min % 60); return `${Math.floor(min / 60)} h${m ? ` ${m} min` : ''}`; }
   if (min < 48 * 60) return `${Math.round(min / 60)} h`;
@@ -112,7 +112,7 @@ function heroHead() {
         h('span', { class: `jr-state${live ? ' live' : done ? ' done' : ''}` }, statusWord(trip, live))),
       h('h2', {}, open ? trip.title : `Task ${trip.id}, name hidden`)),
     h('div', { class: 'jr-total' },
-      h('div', { class: 'jr-row' }, h('b', {}, span(trip.sum.minutes)), h('span', { class: 'muted' }, done ? 'from ask to live' : 'since the ask')),
+      h('div', { class: 'jr-row' }, h('b', {}, span(trip.sum.minutes)), h('span', { class: 'muted' }, `${done ? 'from' : 'since'} the ${trip.sum.first > 0 ? 'last ask' : 'ask'}${done ? ' to live' : ''}`)),
       whoseBar(trip.sum)));
 }
 

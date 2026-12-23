@@ -41,6 +41,10 @@ if mode == 'pr':
     subprocess.run([cli, 'note', tid, '👉 PR https://github.com/o/r/pull/7 (feat/x → main): the fix'], check=True, stdout=sys.stderr)
 if mode == 'ask':
     subprocess.run([cli, 'note', tid, '⏳ Needs you: which plan, monthly or yearly?'], check=True, stdout=sys.stderr)
+if mode == 'card':
+    subprocess.run([cli, 'ask', 'Which plan do you want?', '-o', 'Monthly', '-o', 'Yearly', '-k', 'scope', '-c',
+                    'Both plans cost the same in the first year, so either works.', '--task', tid, '--blocking'],
+                   check=True, stdout=sys.stderr)
 if mode == 'progress':
     subprocess.run([cli, 'note', tid, 'Looked into it, half way there.'], check=True, stdout=sys.stderr)
 if mode == 'close':
@@ -231,6 +235,15 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.tasks.get(t['id'])
         self.assertEqual((t['status'], t['tags']), ('todo', []))
         self.assertEqual(self.agent.queue(), [])  # not picked up again until he hands it back
+
+    def test_a_question_asked_with_a_card_is_a_question_too(self):
+        """Only a ⏳ note counted: beside its own open card the task said the agent had stopped short."""
+        t = self.hand('Pick the plan', 'card')
+        self.assertEqual(self.agent.main([]), 0)
+        got = self.tasks.get(t['id'])
+        self.assertEqual((got['status'], got['tags']), ('todo', []))
+        self.assertFalse([c for c in got['comments'] if 'stopped' in c['text']])
+        self.assertIn('Which plan do you want?', self.messages()[-1])
 
     def test_work_with_no_code_closes_the_task(self):
         t = self.hand('Check backups', 'close')
@@ -568,6 +581,34 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.tasks.get(tid)
         self.assertEqual((t['status'], t['tags']), ('todo', []))
         self.assertIn('Back with you', t['comments'][-1]['text'])
+
+    def test_a_run_killed_after_it_noted_its_progress_is_queued_again(self):
+        """It stayed "in progress" with nobody on it: only a pickup that was the task's last word was swept."""
+        def killed(task, dry=False):
+            self.agent.write_ids(self.agent.ON, {task['id']})
+            self.tasks.update(task['id'], {'status': 'doing'})
+            self.tasks.comment(task['id'], f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd, '
+                               f'{self.agent.WORKER}).', 'task-agent')
+            self.tasks.comment(task['id'], last, 'Claude Code 1234abcd')
+            raise KeyboardInterrupt  # the process is gone: nothing after this line runs
+        self.agent.work = killed
+        for last, status in (('Half of it is done.', 'todo'),
+                             ('👉 PR https://github.com/o/r/pull/9 (fix/x → main): the fix', 'doing'),
+                             ('⏳ Needs you: which one?', 'doing')):
+            with self.subTest(last):
+                tid = self.hand('Fix login', 'close')['id']
+                with self.assertRaises(KeyboardInterrupt):
+                    self.agent.main([])
+                self.agent.sweep_orphans()
+                self.assertEqual(self.tasks.get(tid)['status'], status)
+                self.assertEqual(self.agent.read_ids(self.agent.ON), set())
+                self.tasks.update(tid, {'status': 'done'})
+
+    def test_a_run_that_ended_on_a_plain_note_is_left_alone(self):
+        tid = self.orphan('Train the voice')
+        self.tasks.comment(tid, 'The training runs tonight.', 'Claude Code 1234abcd')
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
 
     def test_an_old_dead_run_goes_straight_back_to_him(self):
         import time

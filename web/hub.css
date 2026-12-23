@@ -98,6 +98,17 @@
 .top .cmdk-btn .cmdk-label { flex: 1; text-align: left; }
 .top .cmdk-btn kbd { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--deep);
   font: 600 10px/1 var(--sans); color: var(--muted); }
+/* desktop: the pill fits itself instead of wrapping the logo's line. It starts as a round button and grows into the
+   room left, up to its full 220px; the left-over room goes to its auto margin, so it stays on the right. Too narrow
+   for its words (a small laptop, a main tab with a group row), it is the search icon alone. Task 2466. */
+@media (min-width: 901px) {
+  .top .top-row > .cmdk-btn { flex: 1 0 40px; min-width: 40px; max-width: 220px; container-type: inline-size; }
+  .top .cmdk-btn .cmdk-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+@container (max-width: 175px) {  /* the words, the gaps and the key need ~190px of button */
+  .top .cmdk-btn .cmdk-label, .top .cmdk-btn kbd { display: none; }
+  .top .cmdk-btn svg { margin-left: -2px; }  /* centred in the 40px round button */
+}
 
 /* a laptop (1280 px): a main tab with a group row (System's five pages) needs the whole first line, so everything
    sits a little closer; a bit narrower, the logo goes without its name */
@@ -114,6 +125,8 @@
   .top .brand span { display: none; }
   .apps .app { padding: 0 10px; }
   .top .top-row { flex-wrap: wrap; row-gap: var(--sp-2); }
+  /* no group row: the page's tools take the second row, so the search pill keeps its place on the first */
+  .top .top-row:not(:has(.sys)) > .tools { order: 10; flex-basis: 100%; justify-content: flex-start; margin-left: 0; }
 }
 
 @media (max-width: 900px) {

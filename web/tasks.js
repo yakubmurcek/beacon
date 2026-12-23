@@ -706,6 +706,10 @@ function stepBox(t) {
     const note = resultNote(t);
     return note && h('div', { class: 'tk-step' }, h('div', { class: 'tk-lab' }, 'Result'), h('div', { class: 'md', html: markdown(firstLine(note.text)) }));
   }
+  const asked = panel.qs.find((q) => q.status === 'open' && q.blocking) || (t.waiting_on_him && panel.qs.find((q) => q.status === 'open'));
+  if (asked && !step?.mine) {  // an agent waits for his answer: that is the step, not the one it paused on
+    return h('a', { class: 'tk-step', href: `/decisions#/q/${asked.id}` }, h('div', { class: 'tk-lab' }, 'Your step'), h('div', {}, `Answer: ${asked.question}`));
+  }
   const mine = step ? step.mine : !withAgent(t) && t.status === 'todo';
   return h('div', { class: `tk-step${mine ? '' : ' bot'}` }, h('div', { class: 'tk-lab' }, mine ? 'Your step' : "The agent's step"),
     h('div', {}, step ? step.label : whyLine(t.body) || shortTitle(t)));
