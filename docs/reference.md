@@ -712,7 +712,10 @@ Loose ends, every run, quietly (a task note, no push):
 - **The plan's usage limit** is not a failed run: the task keeps its place in the queue, and no worker starts or routes
   anything before the reset the limit's message names, in the zone it names (`limit-until` in the first worker's state
   folder). A task that meets it three times since his last word is his.
-- **Trying again** (`AGAIN`): after a failed run or routing call the router waits 5 minutes, then 20; after three it is his.
+- **Trying again**: a failed run of a task the router handed out goes straight back to him. A task filed with the `claude`
+  tag gets one more run, if the router says so after 5 minutes (`AGAIN`). A run killed mid-way (a reboot) goes back in the
+  queue once. So a task gets 1 to 3 failed runs, never more, until he writes on it. A router without an answer is asked again
+  after 5 and 20 minutes; after three it is his.
 - **PR check** (every 10 minutes, `gh`): a `doing` task whose newest note names a PR, with none of
   its PRs still open, moves when GitHub says so: merged → `done`, closed unmerged → `todo` without
   the tag, with the words said on it. A PR closed as "combined into #N" keeps its task waiting for #N instead. A task
