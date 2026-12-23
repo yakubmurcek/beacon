@@ -32,6 +32,7 @@ KEEP = 20                 # runs kept per job
 MAX_LINES = 200           # the end of one run's log
 MAX_BYTES = 12 * 1024     # ...and never more than this
 LINE_MAX = 500
+READ_MAX = 4000           # of one line, read for secrets: nothing past LINE_MAX is ever kept
 OLD_SEC = 90 * 86400      # a job nobody has reported on this long: its file goes at the next hub start
 
 # ---------------------------------------------------------------- hiding secrets
@@ -44,15 +45,15 @@ _KNOWN = re.compile(
     r'|\d{8,10}:[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+){1,2})')
 _KEY_BLOCK = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)', re.S)
 _AUTH = re.compile(r'\b([Bb]earer|BEARER|Basic|[Tt]oken)\s+(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}')
-_FLAG = re.compile(r'(--?[a-z-]*(?:password|passwd|secret|token|key|auth)\s+)(?!-)\S+', re.I)
-_URL_LOGIN = re.compile(r'(\b[a-z][a-z0-9+.-]*://)[^/\s:@]*:[^/\s@]+@', re.I)
+_FLAG = re.compile(r'((?<![\w-])--?[a-z-]{0,40}(?:password|passwd|secret|token|key|auth)\s+)(?!-)\S+', re.I)
+_URL_LOGIN = re.compile(r'(\b[a-z][a-z0-9+.-]{0,20}://)[^/\s:@]*:[^/\s@]+@', re.I)
 # name=value, "name": "value", --name value: whatever is called a secret loses its value
 _NAMED = re.compile(
-    r'''((?:[A-Za-z0-9]+[_-])*(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key'''
+    r'''((?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key'''
     r'''|client[_-]?secret|cookie|authorization|credentials?|signature|sig)["']?\s*[=:]\s*)'''
     r'''("[^"]*"|'[^']*'|[^\s,;&"'}]+)''', re.I)
-# a systemd unit (x@y.service) is no mail address
-_MAIL = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?!(?:service|timer|socket)\b)[A-Za-z]{2,}')
+_MAIL = re.compile(r'[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9.-]{3,255})')
+_UNITS = {'service', 'timer', 'socket', 'path', 'mount'}
 _LONG = re.compile(r'(?<![A-Za-z0-9_])[A-Za-z0-9_+=-]{32,}')
 
 
@@ -66,16 +67,23 @@ def _long(m: re.Match[str]) -> str:
     return s
 
 
+def _mail(m: re.Match[str]) -> str:
+    """A mail address goes; a systemd unit (x@y.service) and a login on a short machine name (me@box) stay."""
+    host = m.group(1).rstrip('.-')
+    end = host.rpartition('.')[2] if '.' in host else ''
+    return '[mail address]' + m.group(1)[len(host):] if len(end) > 1 and end.isalpha() and end not in _UNITS else m.group()
+
+
 def hide(text: str) -> str:
     """Text without keys, tokens, passwords and mail addresses. Runs on the machine the log is from, before it is
     sent, and once more on the hub. When in doubt it hides."""
-    text = _KEY_BLOCK.sub(HIDDEN, text)
+    text = '\n'.join(x[:READ_MAX] for x in _KEY_BLOCK.sub(HIDDEN, text).split('\n'))
     text = _URL_LOGIN.sub(lambda m: m.group(1) + HIDDEN + '@', text)
     text = _KNOWN.sub(HIDDEN, text)
     text = _AUTH.sub(lambda m: f'{m.group(1)} {HIDDEN}', text)
     text = _FLAG.sub(lambda m: m.group(1) + HIDDEN, text)
     text = _NAMED.sub(lambda m: m.group(1) + HIDDEN, text)
-    text = _MAIL.sub('[mail address]', text)
+    text = _MAIL.sub(_mail, text)
     return _LONG.sub(_long, text)
 
 

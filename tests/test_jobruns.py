@@ -58,6 +58,14 @@ class Hide(unittest.TestCase):
 
     def test_mail_addresses(self):
         self.assertEqual(jobruns.hide('sent to some.one+x@mail.example.com.'), 'sent to [mail address].')
+        self.assertEqual(jobruns.hide('root@devbox alarm@backup.service failed'), 'root@devbox alarm@backup.service failed')
+
+    def test_a_hostile_line_does_not_hang_the_collector(self):
+        start = time.process_time()
+        for bit in ('a', 'a@', 'token_', 'a-', '-', 'x.', '"', '--key ', 'ab1'):
+            jobruns.hide((bit * 200_000)[:200_000])
+            jobruns.hide('\n'.join([(bit * 500)[:500]] * 200))
+        self.assertLess(time.process_time() - start, 5)
 
     def test_ordinary_words_stay(self):
         for text in ('could not push tag archive/some-site-card-refresh-de045bba', 'unit example-nightly@one.service failed',

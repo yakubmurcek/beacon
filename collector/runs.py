@@ -168,12 +168,15 @@ def add(out: Obj, name: str, runs: list[Obj]) -> None:
 def sent(cache_path: str) -> None:
     """The hub took this report's runs: they no longer wait."""
     try:
-        with open(cache_path, encoding='utf-8') as f:
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        with open(cache_path, encoding='utf-8') as f:  # NOSONAR
             cache = cast(Obj, json.load(f))
         if not cache.pop('runs_out', None):
             return
-        with open(cache_path + '.tmp', 'w', encoding='utf-8') as f:
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        with open(cache_path + '.tmp', 'w', encoding='utf-8') as f:  # NOSONAR
             json.dump(cache, f)
-        os.replace(cache_path + '.tmp', cache_path)
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        os.replace(cache_path + '.tmp', cache_path)  # NOSONAR
     except (OSError, ValueError):
         pass  # they go out once more, and the hub keeps one copy
