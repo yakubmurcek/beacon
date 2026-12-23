@@ -34,10 +34,10 @@ from typing import Any, cast
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.append(os.path.join(os.path.dirname(HERE), 'hub'))
 sys.path.insert(0, HERE)
-import agentrun  # noqa: E402
-import jobruns  # noqa: E402  (hub/jobruns.py: hide)
 
 Obj = dict[str, Any]
+agentrun: Any = importlib.import_module('agentrun')  # both once the folders above are on the path
+jobruns: Any = importlib.import_module('jobruns')    # hub/jobruns.py: hide
 os.environ.setdefault('TASK_AGENT_STATE', os.path.expanduser('~/.local/state/task-agent-repair'))  # its own lock and ledger
 os.environ.setdefault('TASK_AGENT_CONTROL', os.path.expanduser('~/.local/state/task-agent'))  # the agents' one stop and pause
 
