@@ -18,6 +18,7 @@ const page = el(), badge = el(), kept = { 'hub.decisionsSeen': '1' }, out = [];
 const all = (n) => JSON.stringify(n, (k, v) => (typeof v === 'function' ? undefined : v));
 globalThis.window = {};
 globalThis.setInterval = () => 0;
+globalThis.addEventListener = (name, fn) => { if (name === 'load') fn(); };  // a page that is already loaded
 globalThis.location = { pathname: '/journey' };
 globalThis.localStorage = { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; } };
 globalThis.document = { hidden: false, body: page, createElement: el, getElementById: () => badge, addEventListener() {} };
