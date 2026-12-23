@@ -177,7 +177,8 @@ function fillRuns(box, j) {
 function runLog(j, r) {
   const log = openRun?.log;
   return h('div', { class: `au-log r-${runClass(r)}` },
-    h('div', { class: 'au-lh' }, h('b', {}, stamp(r.at)), h('span', {}, [runWord(r), took(r.seconds)].filter(Boolean).join(' · ')), r.machine && r.machine !== j.machine ? h('span', {}, r.machine) : null),
+    h('div', { class: 'au-lh' }, h('b', {}, stamp(r.at)), h('span', {}, [runWord(r), took(r.seconds)].filter(Boolean).join(' · ')), r.machine && r.machine !== j.machine ? h('span', {}, r.machine) : null,
+      log?.read ? h('span', { title: 'When Beacon got these lines' }, `log from ${stamp(log.read)}`) : null),
     !log ? h('p', { class: 'au-hint' }, 'Opening its log…')
       : log.error ? h('p', { class: 'au-hint' }, log.error)
         : log.lines?.length ? h('pre', { translate: 'no', tabindex: '0', 'aria-label': 'The log of this run' }, `${log.cut ? '… only the end of the log is kept\n' : ''}${log.lines.join('\n')}`)
