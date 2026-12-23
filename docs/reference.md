@@ -710,7 +710,8 @@ Loose ends, every run, quietly (a task note, no push):
   or a question about it waits for him, and a worker reads the task once more right before it claims it (two tasks
   were built twice at once on 2026-12-15). It never asks him why a PR was closed: agents close them.
 - **The plan's usage limit** is not a failed run: the task keeps its place in the queue, and no worker starts or routes
-  anything before the reset the limit's message names (`limit-until` in the first worker's state folder).
+  anything before the reset the limit's message names, in the zone it names (`limit-until` in the first worker's state
+  folder). A task that meets it three times since his last word is his.
 - **Trying again** (`AGAIN`): after a failed run or routing call the router waits 5 minutes, then 20; after three it is his.
 - **PR check** (every 10 minutes, `gh`): a `doing` task whose newest note names a PR, with none of
   its PRs still open, moves when GitHub says so: merged → `done`, closed unmerged → `todo` without

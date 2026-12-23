@@ -355,15 +355,23 @@ Task #{task['id']} [{task['project']}]: {task['title']}
 
 
 def decide(task, context):
+    if limited():
+        return None  # an earlier task of this pass met the plan's limit
     cmd = [CLAUDE, '-p', route_prompt(task, context), '--model', ROUTE_MODEL, '--effort', 'low', '--tools', '',
            '--system-prompt', 'You route tasks. Answer only with the JSON asked for.',
            '--setting-sources', '', '--strict-mcp-config', '--output-format', 'json', '--json-schema', ROUTE_SCHEMA,
            '--name', f"Route: {task['title']}"[:60]]  # a readable name in --resume and the usage page
     try:
         r = subprocess.run(cmd, cwd=WORK if os.path.isdir(WORK) else None, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if (r.returncode or '"is_error":true' in r.stdout) and LIMIT_HIT.search(r.stdout + r.stderr):
+        hold_until(limit_reset(r.stdout + r.stderr, NOW()))
+        return None
+    try:
         out = json.loads(r.stdout)
         out = out.get('structured_output') if isinstance(out, dict) else None
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except ValueError:
         return None
     return out if isinstance(out, dict) and out.get('route') in ('agent', 'human', 'ask') else None
 
@@ -381,8 +389,8 @@ def route(task):
     else:
         d = decide(task, origin(task))
     if not d:
-        if no_answer(tid) <= len(AGAIN):
-            return None  # tried again after a pause (too_soon)
+        if limited() or no_answer(tid) <= len(AGAIN):
+            return None  # the plan's limit costs no try; else tried again after a pause (too_soon)
         d = {'route': 'human', 'why': f'the router got no answer {len(AGAIN) + 1} times, so nobody has it yet. '
                                       'Hand it to the agent with the claude tag.'}
         tell(task, f"I could not decide who does this: {d['why']}", icon='🧭')
@@ -1752,6 +1760,18 @@ LIMIT_RESET = re.compile(r'\bresets\s+(?:(?P<mon>[A-Z][a-z]{2})[a-z]*\s+(?P<day>
                          r'(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>am|pm)\b', re.I)
 LIMIT_NOTE = "⏸️ The plan's usage limit was reached mid-run"
 LIMIT_WAIT = 30 * 60  # no readable reset time: look again after this
+LIMIT_ZONE = re.compile(r'\bresets\b[^()\n]{0,40}\(([\w+-]+(?:/[\w+-]+)*)\)', re.I)
+JUST_NOW, SOON = 2 * 3600, 5 * 60  # a clock time that passed this recently is that reset, not tomorrow's
+LIMIT_FAR = 8 * 86400  # no limit of the plan is longer than a week: a date beyond it was misread
+LIMIT_TRIES = 3  # a task that meets the limit this often since his last word is his
+
+
+def limit_zone(text):
+    """The zone the message names in brackets, else the owner's."""
+    m = LIMIT_ZONE.search(text)
+    with contextlib.suppress(KeyError, ValueError, OSError):
+        return zoneinfo.ZoneInfo(m.group(1) if m else settings.TIMEZONE)
+    return zoneinfo.ZoneInfo(settings.TIMEZONE)
 
 
 def limit_reset(text, now):
@@ -1759,7 +1779,7 @@ def limit_reset(text, now):
     m = LIMIT_RESET.search(text or '')
     if not m or not 1 <= int(m['h']) <= 12:
         return now + LIMIT_WAIT
-    here = datetime.datetime.fromtimestamp(now, zoneinfo.ZoneInfo(settings.TIMEZONE))
+    here = datetime.datetime.fromtimestamp(now, limit_zone(text))
     at = here.replace(hour=int(m['h']) % 12 + (12 if m['ap'].lower() == 'pm' else 0), minute=int(m['m'] or 0),
                       second=0, microsecond=0)
     try:
@@ -1767,11 +1787,13 @@ def limit_reset(text, now):
             at = at.replace(month=time.strptime(m['mon'].title(), '%b').tm_mon, day=int(m['day']))
             if at < here - datetime.timedelta(days=1):
                 at = at.replace(year=at.year + 1)
-        elif at <= here:
+        elif now - at.timestamp() > JUST_NOW:
             at += datetime.timedelta(days=1)
     except ValueError:
         return now + LIMIT_WAIT
-    return max(at.timestamp(), now) + 60  # a minute after, so the first run does not meet the old limit
+    if at.timestamp() - now > LIMIT_FAR:
+        return now + LIMIT_WAIT
+    return at.timestamp() + 60 if at.timestamp() > now else now + SOON  # a minute after, never into the old limit
 
 
 def limited():
@@ -1783,20 +1805,35 @@ def limited():
         return False
 
 
-def wait_for_limit(task, run, claimed):
-    """The run met the plan's limit: its task stays in the queue, nobody is messaged, nothing starts before the reset."""
-    until = limit_reset(run['err'], NOW())
+def hold_until(until):
+    """No worker of this box starts or routes anything before this moment."""
     os.makedirs(CONTROL, exist_ok=True)
     tmp = os.path.join(CONTROL, f'limit-until.{os.getpid()}')
     with open(tmp, 'w') as f:
         f.write(f'{until:.0f}')
     os.replace(tmp, os.path.join(CONTROL, 'limit-until'))
-    when = datetime.datetime.fromtimestamp(until, zoneinfo.ZoneInfo(settings.TIMEZONE)).strftime('%Y-%m-%d %H:%M')
-    tid = task['id']
-    note(tid, f'{LIMIT_NOTE}. The task keeps its place and starts again after {when}.'
-         + (f" ({run['left']})" if run.get('left') else ''))
-    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': list(dict.fromkeys([*run['after']['tags'], TAG]))})
+
+
+def wait_for_limit(task, run, claimed):
+    """The run met the plan's limit: its task stays in the queue, nobody is messaged, nothing starts before the reset.
+    The LIMIT_TRIES-th time since his last word it is his: a task too big for what is left would start over forever."""
+    until = limit_reset(run['err'], NOW())
+    hold_until(until)
+    tid, after = task['id'], run['after']
+    left = f" ({run['left']})" if run.get('left') else ''
+    notes = after['comments'][phase_start(after['comments']):]
+    met = 1 + sum(c['author'] == ME and c['text'].startswith(LIMIT_NOTE) for c in notes)
+    his = met >= LIMIT_TRIES
+    tags = [t for t in after['tags'] if t != TAG] + ([] if his else [TAG])
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})  # before the note: a stop in between strands nothing
     unlog_run(claimed)
+    if his:
+        why = f"it met the plan's usage limit {met} times and started over each time"
+        note(tid, f'🧭 Yours: {why}{left}. Split it into smaller tasks, or hand it back with the claude tag.', ROUTER)
+        tell(task, f'I stopped trying: {why}.', 'Split it into smaller tasks, or hand it back to me.')
+        return 1
+    when = datetime.datetime.fromtimestamp(until, zoneinfo.ZoneInfo(settings.TIMEZONE)).strftime('%Y-%m-%d %H:%M')
+    note(tid, f'{LIMIT_NOTE}. The task keeps its place and starts again after {when}.{left}')
     return 0
 
 
@@ -3382,6 +3419,7 @@ def pr_state(url, env):
 
 GOES_ON = re.compile(r'\b(?:combined|included|replaced|superseded|folded|moved|continues?|goes on|lives on)\b'
                      r'[^.\n]{0,40}?(?:(https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)|#(\d+)\b)', re.I)
+NOT_THERE = re.compile(r"(?:\b(?:not|never|without)\b|n[^\w\s]t\b)[^.:;,\n]{0,60}$", re.I)  # "not included in", "but not by"
 
 
 def closing_words(url, env):
@@ -3397,7 +3435,7 @@ def closing_words(url, env):
 
 def goes_on_in(url, words):
     """The PR a closed one says it was put into (`Combined into …/pull/155`, `Replaced by #153`), or None."""
-    m = GOES_ON.search(words)
+    m = next((m for m in GOES_ON.finditer(words) if not NOT_THERE.search(words[:m.start(m.lastindex)])), None)
     if not m:
         return None
     other = m.group(1) or f"{url.rsplit('/', 1)[0]}/{m.group(2)}"
