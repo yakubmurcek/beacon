@@ -221,6 +221,9 @@ def claim(tid, claimed, where, repo, sid):
     same moment one gets it. The other one tidies up and ends; the timer starts it again on the next task. The session
     id is the claim's own: a claim that landed but whose answer was lost is sent again and found to be its own."""
     waits = iter(CLAIM_WAITS)
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, LAST_CLAIM), 'w') as f:
+        json.dump([tid, sid], f)
     while True:
         try:
             return cli.call(f'/api/tasks/{tid}', {'status': 'doing', 'if_status': 'todo', 'claim': f'Claude Code:{sid}'})
@@ -2604,6 +2607,24 @@ def cut_off(full):
                                      for c in since)
 
 
+LAST_CLAIM = 'claim'  # the last claim this worker sent: [task, session]
+
+
+def lost_claim(own):
+    """The last claim this worker sent, [task, session]: it may have landed with the hub gone before the pickup note."""
+    try:
+        with open(os.path.join(STATE, LAST_CLAIM)) as f:
+            return json.load(f) if own else [0, '']
+    except (OSError, ValueError):
+        return [0, '']
+
+
+def never_picked_up(full, sid):
+    """The claim landed (its session is linked) and no pickup note names it: nobody works on the task."""
+    return (any(s['session_id'] == f'Claude Code:{sid}' for s in full['sessions'])
+            and not any(c['author'] == ME and f'session {sid[:8]}' in c['text'] for c in full['comments']))
+
+
 def pickup_is_last(t, own):
     """The pickup (or a fix's check) is the task's last word, and it is this worker's to sweep."""
     n = t.get('last_note') or {}
@@ -2619,15 +2640,18 @@ def sweep_dead_pickups(own=False):
     """`own`: only pickups this worker named itself in (2026-11-28, parallel workers: waiting for every sibling to be
     idle starved the sweep); else the unnamed ones (older pickups, a check's notes), only while all siblings are idle."""
     held = read_ids(ON) if own else set()
+    lost_id, lost_sid = lost_claim(own)
     for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
         n = t.get('last_note') or {}
-        if not allowed(t) or not (t['id'] in held or pickup_is_last(t, own)):
+        last = pickup_is_last(t, own)
+        if not allowed(t) or not (t['id'] in held or t['id'] == lost_id or last):
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
-        if t['id'] in held and not cut_off(full):
+        lost = t['id'] == lost_id and never_picked_up(full, lost_sid)
+        if not (last or lost or (t['id'] in held and cut_off(full))):
             continue
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
-        again = (died == 0 and time.time() - n['at'] < 86400 and TAG in full['tags']
+        again = (died == 0 and time.time() - (t['updated_at'] if lost else n['at']) < 86400 and TAG in full['tags']
                  and not any(w in full['tags'] for w in WAITS))
         tags = full['tags'] if again else [x for x in full['tags'] if x != TAG]
         cli.call(f"/api/tasks/{t['id']}", {'status': 'todo', 'tags': tags})

@@ -622,6 +622,54 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                 self.assertEqual(self.agent.read_ids(self.agent.ON), set())
                 self.tasks.update(tid, {'status': 'done'})
 
+    def test_a_claim_whose_answer_never_came_does_not_stay_doing(self):
+        """The hub took the claim and went down for minutes: the task said "in progress" with nobody on it."""
+        tid = self.hand('Fix login', 'close')['id']
+        self.tasks.comment(tid, 'It fails on Safari.', 'owner', at=time.time() - 5 * 86400)
+        self.agent.CLAIM_WAITS = ()
+        real = self.agent.cli.call
+        def lands_then_gone(path, body=None, **k):
+            got = real(path, body, **k)
+            if body and body.get('claim'):
+                raise SystemExit('tasks: hub unreachable at http://beacon (timed out)')
+            return got
+        self.agent.cli.call = lands_then_gone
+        self.addCleanup(setattr, self.agent.cli, 'call', real)
+        with self.assertRaises(SystemExit):
+            self.agent.main([])
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        self.agent.cli.call = real
+        self.agent.sweep_orphans()
+        t = self.tasks.get(tid)
+        self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
+
+    def test_a_claim_that_never_landed_leaves_the_one_who_took_it_alone(self):
+        tid = self.hand('Fix login', 'close')['id']
+        os.makedirs(os.environ['TASK_AGENT_STATE'], exist_ok=True)
+        with open(os.path.join(os.environ['TASK_AGENT_STATE'], self.agent.LAST_CLAIM), 'w') as f:
+            json.dump([tid, '1234abcd-0'], f)
+        self.tasks.update(tid, {'status': 'doing'})
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
+    def test_a_task_that_waits_for_the_plans_limit_is_no_dead_pickup(self):
+        tid = self.hand('Fix login', 'close')['id']
+        self.agent.run_claude = lambda *a: ('', "You've hit your 5-hour limit · resets in 2 hours")
+        self.agent.main([])
+        before = self.tasks.get(tid)
+        self.assertEqual((before['status'], before['tags']), ('todo', ['claude']))
+        self.assertTrue(before['comments'][-1]['text'].startswith(self.agent.LIMIT_NOTE))
+        self.agent.sweep_orphans()
+        after = self.tasks.get(tid)
+        self.assertEqual((after['status'], after['tags'], len(after['comments'])), ('todo', ['claude'], len(before['comments'])))
+
+    def test_a_run_killed_while_its_fix_is_checked_is_swept(self):
+        tid = self.orphan('Fix the cron')
+        self.agent.write_ids(self.agent.ON, {tid})
+        self.tasks.comment(tid, '🔎 A fresh run checks the fix.', 'task-agent')
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+
     def test_a_run_that_ended_on_a_plain_note_is_left_alone(self):
         tid = self.orphan('Train the voice')
         self.tasks.comment(tid, 'The training runs tonight.', 'Claude Code 1234abcd')
