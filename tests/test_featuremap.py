@@ -293,7 +293,7 @@ workflow = "disk-watch"
     def test_states_come_from_the_machines(self):
         jobs = {j['name']: j for j in self.view()['jobs']}
         self.assertEqual(jobs['chats-push']['state'], 'running')
-        self.assertEqual((jobs['nightly-backup']['state'], jobs['nightly-backup']['fail']), ('bad', 'disk full'))
+        self.assertEqual((jobs['nightly-backup']['state'], jobs['nightly-backup']['fail']), ('bad', 'The disk is full.'))
         self.assertEqual(jobs['disk-watch']['state'], 'off')          # off on purpose: said, no alarm
         self.assertEqual(jobs['tv-page']['state'], 'unwatched')       # nothing reports it
         self.assertEqual((jobs['remote']['state'], jobs['remote']['last_run']), ('ok', 3))  # by its `jobs` names

@@ -36,6 +36,7 @@ class BackupsTest(unittest.TestCase):
                        'mac_ok': NOW - 3600}
         self.journal = JOURNAL_OK
         self.photos = f'25073|{NOW - 3600:.3f}'
+        self.sizes = echo('vault/github\t6000000000\nvault/mac\t5000000000\nvault/photos\t213000000000\n')
 
     def cfg(self):
         files = {}
@@ -47,7 +48,7 @@ class BackupsTest(unittest.TestCase):
         else:
             files['mac_report'] = os.path.join(self.dir, 'missing.json')
         return {'remote': [], 'files': files,
-                'commands': {'sizes': echo('vault/github\t6000000000\nvault/photos\t213000000000\n'),
+                'commands': {'sizes': self.sizes,
                              'photos': echo(self.photos), 'keys': echo(self.journal)},
                 'datasets': {'code': 'vault/github', 'photos': 'vault/photos', 'mac': 'vault/mac'},
                 'setup_repos': ['me/linux-setup', 'me/claude-config'], 'places': {'box': 'box', 'offsite': 'cloud'}}
@@ -212,6 +213,24 @@ class BackupsTest(unittest.TestCase):
             v = backups.Backups().view()
         self.assertEqual(v['verdict']['value'], '1 to check')
         self.assertEqual(len(v['items']), 5)
+
+    def test_a_disk_that_is_not_connected_holds_no_copy(self):
+        self.sizes = echo('')  # zfs answers, and lists nothing: the pool is gone, the stamps are still fresh
+        items, verdict = self.read()
+        by = {x['title']: x for x in items}
+        self.assertEqual({k: v['tone'] for k, v in by.items()},
+                         {'Mac folders': 'bad', 'Code': 'warn', 'Machine setup': 'warn', 'Keys and passwords': 'warn',
+                          'Photos': 'warn'})
+        self.assertEqual(by['Mac folders']['copies'], 'no copy anywhere')
+        self.assertEqual(by['Mac folders']['note'], 'the disk with the copy on box is not connected')
+        self.assertEqual({f['tone'] for f in by['Mac folders']['folders']}, {'bad'})
+        self.assertEqual([p['label'] for p in by['Code']['places']], ['GitHub', 'cloud'])
+        self.assertEqual(verdict['tone'], 'bad')
+
+    def test_a_list_that_cannot_be_read_blames_no_disk(self):
+        self.sizes = [sys.executable, '-c', 'raise SystemExit(1)']
+        items, _ = self.read()
+        self.assertEqual([x['tone'] for x in items], ['warn', 'good', 'good', 'good', 'good'])
 
     def test_no_settings_no_card(self):
         with mock.patch.dict('backups.CONFIG', {'backups': {}}):

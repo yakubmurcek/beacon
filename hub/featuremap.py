@@ -30,6 +30,7 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any, cast
 
+import jobruns
 import plainwords
 from flows import Registry, as_dict, as_list, step_state, unit_of
 from flows import build as build_flows
@@ -137,6 +138,37 @@ def listed_rows(wf: Obj, boxes: dict[str, Obj], names: dict[str, str]) -> list[O
             rows.append({'name': str(j.get('name')), 'machine': box, 'status': status, 'last_run': j.get('last_run'),
                          'next_run': j.get('next_run'), 'why': j.get('why')})
     return rows
+
+
+def own_unit(wf: Obj, boxes: dict[str, Obj], names: dict[str, str]) -> str | None:
+    """The job a workflow's state is read from: its check's unit, else (its check is a command or a person) the job on
+    its machine that carries its own name."""
+    unit = unit_of({}, wf)
+    if unit or wf.get('jobs'):
+        return unit
+    box = boxes.get(names.get(str(wf.get('machine') or ''), str(wf.get('machine') or '')), {})
+    name = str(wf.get('name') or '')
+    return name if any(as_dict(j).get('name') == name for j in as_list(box.get('jobs'))) else None
+
+
+def job_units(doc: Obj, machines: list[Obj], name: str, alias: dict[str, str] | None = None) -> list[Obj] | None:
+    """Every job, as its machine reports it, that a registry workflow is made of: its unit and its `jobs` list, each once.
+    [{'machine', 'name', 'kind', 'status', 'why', 'bad_since'}]; None when the registry has no such workflow."""
+    names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
+    wf = next((w for w in map(as_dict, as_list(doc.get('workflow'))) if str(w.get('name')) == name), None)
+    if wf is None:
+        return None
+    boxes = {str(m.get('machine')): m for m in machines}
+    want = [(str(r['machine']), str(r['name'])) for r in listed_rows(wf, boxes, names)]
+    unit = own_unit(wf, boxes, names)
+    if unit:
+        want.insert(0, (names.get(str(wf.get('machine') or ''), str(wf.get('machine') or '')), unit))
+    out: list[Obj] = []
+    for box, job in dict.fromkeys(want):
+        got = next((as_dict(j) for j in as_list(boxes.get(box, {}).get('jobs')) if as_dict(j).get('name') == job), None)
+        if got:
+            out.append({'machine': box, **{k: got.get(k) for k in ('name', 'kind', 'status', 'why', 'bad_since')}})
+    return out
 
 
 def settled(row: Obj, boxes: dict[str, Obj]) -> Obj:
@@ -288,6 +320,15 @@ def handoffs(doc: Obj) -> list[list[str]]:
     return found
 
 
+def failing_words(live: Obj) -> str | None:
+    """Why a job is failing, in one readable sentence (hub/jobruns.py); its log is one call away (/api/job-runs)."""
+    if live['state'] not in ('bad', 'missing', 'down') or not live.get('why'):
+        return None
+    if live['state'] == 'bad':
+        return jobruns.plain(live['why'])
+    return str(live['why'])
+
+
 def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> Obj:
     """GET /api/automations: {'areas': [{id, count, bad, running}], 'jobs': [...], 'handoffs': [[from, to]]}.
     A job: name, title, area, machine (Beacon's name), role, what (purpose), why, steps and gives (hub/plainwords.py: how
@@ -304,7 +345,7 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
         name = str(wf.get('name') or '')
         if not name:
             continue
-        unit = unit_of({}, wf)
+        unit = own_unit(wf, boxes, names)
         if wf.get('jobs') and not unit:  # its job names live in `jobs`: the worst of them, the newest run
             rows = [settled(r, boxes) for r in listed_rows(wf, boxes, names)]
             state = {'bad': 'bad', 'missing': 'missing', 'ok': 'ok', 'unwatched': 'unwatched'}[worst(rows)]
@@ -313,12 +354,13 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
                          'next_run': min((r['next_run'] for r in rows if r['next_run']), default=None),
                          'why': next((r['why'] for r in rows if r['status'] in ('bad', 'missing') and r['why']), None)}
         else:
-            live = step_state({'workflow': name}, wf, boxes, names)
+            live = step_state({'workflow': name, 'unit': unit}, wf, boxes, names)
             if live['state'] == 'missing':
                 live = dict(live, state=settled({'name': unit, 'machine': live['machine'], 'status': 'missing'}, boxes)['status'])
         reg_machine = str(wf.get('machine') or '')
         box = boxes.get(str(live.get('machine') or ''))
-        if live['state'] == 'bad' and box is not None and not box.get('online'):
+        if box is not None and not box.get('online') and (live['state'] == 'bad' or (
+                live['state'] in ('unwatched', 'missing') and unit and box.get('state') == 'bad')):
             live = dict(live, state='down')  # its machine is off: one cause, shown on the machine, not a job failure
         jobs.append({'name': name, 'title': str(wf.get('title') or name), 'area': str(wf.get('area') or 'other'),
                      'machine': live.get('machine') or names.get(reg_machine, reg_machine) or None,
@@ -331,7 +373,7 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
                      'when': plain_when(wf.get('trigger')),
                      'state': 'off' if str(wf.get('state') or '') == 'off' else str(live['state']),
                      'last_run': live.get('last_run'), 'next_run': live.get('next_run'),
-                     'fail': live.get('why') if live['state'] in ('bad', 'missing', 'down') else None})
+                     'fail': failing_words(live)})
     known = {j['name'] for j in jobs}
     lines = [e for e in handoffs(doc) if e[0] in known and e[1] in known]
     areas: dict[str, Obj] = {}
@@ -490,6 +532,14 @@ class FeatureMap:
             return {'areas': [], 'jobs': [], 'handoffs': [], 'roles': ROLE_ORDER,
                     'error': f'the workflow registry did not read ({type(e).__name__})'}
         return dict(out, error=getattr(self.registry, 'error', None), read_at=time.time())
+
+    def job_runs(self, name: str, run_id: str | None = None) -> Obj | None:
+        """GET /api/job-runs and /api/job-runs/log (hub/jobruns.py): a registry job's last runs, or one run's log."""
+        units = job_units(self.registry.read(), self.machine_list(), name)
+        store = getattr(self.machines, 'runs', None)
+        if units is None or store is None:
+            return None
+        return store.log(units, run_id) if run_id is not None else store.view(name, units)
 
     def labs(self) -> Obj:
         """Labs source `beacon_map`: every feature, its state and when he last had it on screen."""

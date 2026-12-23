@@ -1301,6 +1301,29 @@ name>": "<machine here>"}}`; no setting = an empty list) and joins each step wit
 (no such job or workflow: the registry is wrong) and `unwatched` (nothing reports it). Only `bad` and `missing`
 colour a whole pipeline. A registry that does not parse keeps the last good copy and says why in `flows.error`.
 
+## Job runs: what each job did lately, and why it broke (`/api/job-runs`)
+
+[collector/runs.py](../collector/runs.py) reads each job's last runs from what its machine already keeps and sends
+them once with the normal push (`host.job_runs`); the hub ([hub/jobruns.py](../hub/jobruns.py)) keeps the newest 20
+per job as files in its data folder (`job-runs/`), each with the last 12 KB of its log. No database, no model.
+
+- **Linux**: systemd's journal, one run per invocation: start, length, result, output. A few jobs per scan, failed first.
+- **macOS**: launchd keeps a counter and the last exit code only, so a run is written down when the counter moves, with
+  what the job's log file gained; there is no length and nothing from before Beacon began to watch.
+- **Windows**: the start and result of each run; what a task printed is not kept anywhere.
+- `GET /api/job-runs?job=<registry name>`: `{"job", "runs": [{"id", "at", "seconds", "ok", "why", "machine", "unit",
+  "log"}], "failing_since", "plain", "note"}`, newest first; `ok` is null while a run is still going, `plain` one
+  sentence on what broke (null when the job is fine), `note` what this machine can't tell.
+  `GET /api/job-runs/log?job=…&id=…`: `{"lines", "cut", "at", "ok"}`. Both: his login or the token only.
+- Keys, tokens, passwords and mail addresses are hidden on the machine before anything is sent (`hide`), and again on
+  the hub. A log is still private text: never show one on an open route.
+- `plain` comes from the table `CAUSES`; an unknown cause is quoted as the job said it. A new kind of failure that
+  reads badly: add a line there and to `tests/test_jobruns.py`.
+- In `/api/machines` a broken job is in `jobs` only; `problems` is what is wrong with the machine itself, `failing` the
+  number of his broken jobs. The alarms and the Week page read `Machines.view()`, where `problems` has both.
+- A machine silent for long (an always-on one: at once) has jobs `unknown`, never `ok`. A compose app whose container
+  keeps restarting is `failed` though its unit is active. A timer systemd skipped by its own condition is `never`.
+
 ## Tailnet names (/machines → Names)
 
 Every Tailscale Service name, what serves it, whether it opens, when it was last used. Collectors add a
@@ -1319,6 +1342,7 @@ outputs settings `backups.files` / `commands` name: the jobs' own epoch stamps, 
 sizes, the photo library's count and newest item, the key check's journal. Nothing is copied into the hub (cached 5 min).
 Green = a job proved a fresh copy within 36 h; amber = older, partial or unproven (a report not written yet, a key check
 with missing keys, a photo copy behind iCloud); red = a job reported a failure, or something has no copy at all.
+When `zfs list` answers without a dataset named in `backups.datasets`, its disk is not connected: the box stops counting as a place for that row, however fresh the stamps.
 
 ## Storage: where the data lives, disk by disk (http://beacon/machines#/storage, `/api/storage`; Labs `storage`)
 
@@ -1362,6 +1386,7 @@ The wall rotates on-niche X posts from the accounts the owner picked (settings `
   Every run passes `maxTotalChargeUsd`; the month's spend is kept in the state and `xfeed.monthly_usd_cap` stops
   fetching for the rest of the month. Apify refusing for money (the free plan's $5 a month, shared with other
   Apify jobs) is a status ("waiting for Apify credit"), not a failure, so the unit's alarm stays for real faults.
+  A failed scraper run keeps the wall's posts, puts what the run said into `status` and fails the unit.
 - Judge: posts not seen before go to Haiku in one call (`claude -p`). Kept: AI and model releases (big labs and
   niche: voice, TTS, small local models), cool things built with LLMs, building in public, SaaS and app business,
   sales, client outreach. Dropped: sports, politics, news, memes, even from those accounts. A failed call keeps
@@ -1384,7 +1409,9 @@ on `/machines` as a problem and one inbox line, instead of being found by luck. 
 - The hub compares on its own GitHub login. A copy lacking a change older than its grace is a problem (a file of the
   hub's own checkout is dated from the first change it lacks, so a source that keeps changing can't hide it); a clean
   checkout is pulled by its collector first (`pull` in that answer), so an alarm means the self-fix failed.
-- No list needed: a machine whose session cards all came from the nightly backstop (dead hooks), a collector that
+- A copy that matches no version main ever had is said to be that (edited there, or installed from a branch), not "old".
+- No list needed: a machine whose session cards all came from the nightly backstop (dead hooks; sessions a background
+  job ran don't count, those run without hooks), a collector that
   stopped updating, and a source the hub itself can't read are problems too.
 - The agents' CLI and its settings are served at `/cli/tasks`, `/cli/settings.py`, `/cli/config.example.json` and
   `/cli/config.json` for boxes without a checkout.

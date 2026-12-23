@@ -45,6 +45,7 @@ STATE = os.environ.get('X_FEED_STATE', '/var/lib/x-feed/state.json')
 CLAUDE = os.environ.get('X_FEED_CLAUDE') or os.path.expanduser('~/.local/bin/claude')
 ACTOR = 'kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest'
 RUN = f'https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items'
+RUNS = 'https://api.apify.com/v2/actor-runs/'
 USD_PER_POST = 0.00014   # free plan price per post (Apify store, checked 2026-12-01)
 PER_QUERY = 20           # the actor's minimum and what a query returns
 QUERY_CHARS = 450        # X search queries stay under ~500 characters
@@ -142,13 +143,17 @@ class HttpError(Exception):
         self.status, self.text = status, text
 
 
-def request(url: str, body: bytes, headers: dict[str, str], timeout: int) -> bytes:
-    """One POST to one of the fixed https addresses here (Apify, the hub)."""
+class RunFailed(RuntimeError):
+    """The scraper's run failed: what it said about it, else what Apify answered."""
+
+
+def request(url: str, body: bytes | None, headers: dict[str, str], timeout: int) -> bytes:
+    """One POST (a GET without a body) to one of the fixed https addresses here (Apify, the hub)."""
     u = urllib.parse.urlsplit(url)
     cls = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
     conn = cls(u.hostname or '', u.port, timeout=timeout)
     try:
-        conn.request('POST', u.path + ('?' + u.query if u.query else ''), body=body,
+        conn.request('GET' if body is None else 'POST', u.path + ('?' + u.query if u.query else ''), body=body,
                      headers={'Content-Type': 'application/json', **headers})
         res = conn.getresponse()
         data = res.read()
@@ -157,6 +162,18 @@ def request(url: str, body: bytes, headers: dict[str, str], timeout: int) -> byt
         return data
     finally:
         conn.close()
+
+
+def run_words(answer: str, token: str) -> str:
+    """What the failed run said (Apify's answer only names the run), or '' when it can't be read."""
+    m = re.search(r'run ID: (\w+)', answer)
+    if not m:
+        return ''
+    try:
+        got = json.loads(request(RUNS + m.group(1), None, {'Authorization': 'Bearer ' + token}, 30))
+        return ' '.join(str(obj(obj(got).get('data')).get('statusMessage') or '').split())[:200]
+    except (OSError, ValueError, HttpError, http.client.HTTPException):
+        return ''
 
 
 def run_actor(qs: list[str], token: str, max_usd: float) -> list[J]:
@@ -171,7 +188,9 @@ def run_actor(qs: list[str], token: str, max_usd: float) -> list[J]:
             kind = ''
         if e.status == 402 or kind in NO_CREDIT:
             raise NoCredit(f'Apify {e}') from e
-        raise RuntimeError(f'Apify {e}') from e
+        raise RunFailed(run_words(e.text, token) or f'Apify {e}') from e
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise RunFailed(f'Apify did not answer: {e}') from e
 
 
 def when(s: Any) -> float | None:
@@ -316,7 +335,7 @@ def main(argv: list[str]) -> None:
     month = time.strftime('%Y-%m')
     if state.get('month') != month:
         state['month'], state['spent_usd'] = month, 0.0
-    status = 'ok'
+    status, failed = 'ok', ''
     rows: list[J] = []
     if not handles:
         status = 'no accounts set'
@@ -345,6 +364,8 @@ def main(argv: list[str]) -> None:
                     state['spent_usd'] = spent
                     status = 'waiting for Apify credit (the free plan renews monthly)'
                     print(e, file=sys.stderr)
+                except RunFailed as e:  # the wall keeps its posts and says why no new ones come; the job still fails
+                    status = failed = f'no new posts: {e}'
     state = step(state, rows, allowed, now)
     posts = objs(state.get('posts'))
     body: J = {'at': now, 'status': status, 'posts': posts, 'error': state.get('error'),
@@ -355,6 +376,8 @@ def main(argv: list[str]) -> None:
         print(json.dumps(body, indent=1, ensure_ascii=False))
         return
     request(HUB + '/api/xfeed', json.dumps(body).encode(), {'Authorization': 'Bearer ' + secret('TASKS_TOKEN')}, 30)
+    if failed:
+        sys.exit(failed)
     if int(state.get('judge_fails') or 0) >= FAIL_RUNS:
         sys.exit(f"Haiku could not sort new posts {state['judge_fails']} runs in a row: {state.get('error')}")
     print(f"{len(rows)} fetched, {len(posts)} on the wall, ${body['spent_usd']:.2f} this month, status: {status}")
