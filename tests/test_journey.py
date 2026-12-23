@@ -1,5 +1,5 @@
 """A task's journey (hub/journey.py): which notes, questions, sessions and pull requests become which steps, whose
-minutes they were, and the guardrails read from the files that hold them (hub/guards.py)."""
+minutes they were, and the limits read from the files that hold them (hub/guards.py)."""
 import json
 import os
 import subprocess
@@ -94,7 +94,7 @@ class JourneyTest(unittest.TestCase):
         by = {(s['kind'], i): s for i, s in enumerate(j['steps'])}
         self.assertEqual(by['ask', 0]['detail'], 'Notes in one place.')
         self.assertEqual(by['gate_no', 3]['detail'],
-                         'It changes the server. That part is protected, so code never merges it alone.')
+                         'It changes the server. That part is yours to merge.')
         self.assertEqual(by['ask', 5]['detail'], 'He wants it on the phone too.')
         self.assertIn(['🎙️', 'by voice'], by['ask', 5]['chips'])
         self.assertIn(['👷', 'worker 3 of 3'], by['pickup', 7]['chips'])
@@ -166,10 +166,41 @@ class JourneyTest(unittest.TestCase):
         self.store.live_now = lambda: live
         b = self.page().board()
         self.assertEqual([(r['id'], r['worker']) for r in b['running']], [(tid, 2)])
-        self.assertEqual((b['workers'], b['waiting']['count'], b['recent'], b['example']), (3, 0, [], tid))
+        self.assertEqual((b['workers'], b['waiting']['count'], b['recent'], b['open']), (3, 0, [], tid))
         last = self.page().one(tid)['steps'][-1]
         self.assertTrue(last['running'])
         self.assertEqual(last['title'], 'An AI is on it now')
+
+    def test_it_opens_on_the_work_of_now(self):
+        """Running first, then what waits on him, then the last finished; nothing at all opens nothing."""
+        self.assertIsNone(self.page().board()['open'])
+        done = self.whole_story()
+        self.assertEqual(self.page().board()['open'], done)
+        stuck, other = (self.tasks.create({'title': title, 'project': 'demo'})['id'] for title in ('Pick a name', 'Old'))
+        for tid, text in ((other, 'Drop it?'), (done, 'Was it fine?'), (stuck, 'Which name?')):
+            q = self.questions.create({'question': text, 'kind': 'task', 'task_id': tid}, 'agent')
+            self.at('UPDATE questions SET created_at = ? WHERE id = ?', self.t0 + tid, q['id'])
+        b = self.page().board()
+        self.assertEqual([(w['id'], w['question']) for w in b['waits']], [(other, 'Drop it?'), (stuck, 'Which name?')])
+        self.assertEqual((b['open'], b['waits_all']), (other, 2))  # the newest question; a finished task is not stuck
+        busy = self.task([(10 * DAY - 5 * MIN, 'task-agent', '🤖 Picked up by the agent on box (session bbbbbbbb)')])
+        self.tasks.update(busy, {'status': 'doing'})
+        self.questions.create({'question': 'Blue?', 'kind': 'task', 'task_id': busy}, 'agent')
+        self.store.live_now = lambda: {'machines': [{'sessions': [{'id': f'Claude Code:{RUN}', 'state': 'working'}]}]}
+        b = self.page().board()
+        self.assertEqual((b['open'], b['waits_all']), (busy, 2))  # at work: not stuck, though it asked
+
+    def test_a_config_that_still_names_an_example_changes_nothing(self):
+        path = os.path.join(self.tmp.name, 'old.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'journey': {'example_task': 7}}, f)
+        env = {**os.environ, 'BEACON_CONFIG': path, 'PYTHONPATH': os.path.join(ROOT, 'hub')}
+        out = subprocess.run([sys.executable, '-c', 'import settings, journey; print(settings.CONFIG["journey"])'],
+                             check=True, env=env, capture_output=True, text=True)
+        self.assertIn('7', out.stdout)
+        tid = self.whole_story()
+        self.assertNotIn('example', self.page().one(tid))
+        self.assertNotIn('example', self.page().board())
 
     def test_the_week_and_the_board_count_what_the_header_counts(self):
         """The header said 77, Week 52, Journeys 28 and Tasks 18, all "waiting on you" (2026-12-23)."""
@@ -227,7 +258,7 @@ class GuardsTest(unittest.TestCase):
     def view(self, gate=None, folder=''):
         return {g['id']: g for g in guards.view(gate or {}, folder)}
 
-    def test_every_guardrail_reads_its_file(self):
+    def test_every_limit_reads_its_file(self):
         with open(os.path.join(ROOT, '.agent', 'automerge.json'), encoding='utf-8') as f:
             rules = json.load(f)
         got = self.view({'state': 'open', 'now': 'Merging · until 21:00'})

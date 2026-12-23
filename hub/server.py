@@ -91,7 +91,7 @@ _STATIC = {}  # (path, etag, gzip) -> body: read and compressed once per version
 
 
 def open_brain(loops):
-    """Knowledge, and the part of it a stranger may see. A live hub reads the notes in ahead, so the first question is quick."""
+    """Knowledge, and the part of it for a shared screen. A live hub reads the notes in ahead, so the first question is quick."""
     knowledge = Knowledge(machines=Handler.machines)
     if loops:
         knowledge.warm()
@@ -108,7 +108,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/map': 'map.html',  # Workflows: every automation by group, its hand-offs and state (hub/featuremap.py)
               '/beacon-map': 'beacon-map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
-              '/journey': 'journey.html',  # one agent task from his ask to live, and the guardrails (hub/journey.py)
+              '/journey': 'journey.html',  # what the agents do now, what waits on him, any task's journey (hub/journey.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/events': 'events.html',  # the networking scout's weekly runs, replayed (hub/eventscout.py)
               '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
@@ -223,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
     loose: Loose  # set in main(), like logins
     knowledge: Knowledge | None = None
-    shown: ShowNotes | None = None  # the notes a stranger may see (hub/shownotes.py)
+    shown: ShowNotes | None = None  # the notes for a shared screen (hub/shownotes.py)
     rules = None
     endings = None
     server_version = 'agent-usage'
@@ -450,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_shown(self, path, q):
         """/notes-only: the notes on his show list and nothing else (hub/shownotes.py), behind the same login as
-        Knowledge: the page is for his own screen while a stranger watches."""
+        Knowledge: the page is for his own screen while someone else can see it."""
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
         view = SHOWN_VIEWS.get(path[len('/api/shown/'):])
@@ -827,7 +827,7 @@ class Handler(BaseHTTPRequestHandler):
         """The Journey page: the board, or one task's timeline (hub/journey.py)."""
         tid = path.removeprefix('/api/journey').strip('/')
         if not tid:
-            return self.send_json(200, CACHE.get('journey', self.journey.board, fresh=10, stale=3600))
+            return self.send_json(200, CACHE.get('journey', self.journey.board, fresh=10, stale=60))
         got = self.journey.one(int(tid)) if tid.isdigit() else None
         return self.send_json(404, {'error': 'not found'}) if got is None else self.send_json(200, got)
 

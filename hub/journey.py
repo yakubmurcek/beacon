@@ -9,10 +9,11 @@ Nothing here is typed by hand and no model is called. Every step is read from wh
   - its pull request on GitHub: checks, size, merged at. GitHub takes a second, so a page never waits for it: the
     first look shows the rest and says `github: "reading"`, the next one has it.
 
-  GET /api/journey        who works on what now, what waits on him, the latest journeys, the guardrails
+  GET /api/journey        who works on what now, what waits on him, the latest journeys, the limits, and which task the
+                          page opens on (`open`): the one an agent works on, else one that waits on him, else the last
   GET /api/journey/<id>   one task's journey
 
-The guardrails (hub/guards.py) are read from the files that hold them each time the page asks.
+The limits (hub/guards.py) are read from the files that hold them each time the page asks.
 """
 import datetime
 import json
@@ -28,7 +29,7 @@ from zoneinfo import ZoneInfo
 import guards
 import limits
 from featuremap import unit_env, units_dir
-from settings import CONFIG, OWNER_ID, OWNER_NAME, TIMEZONE
+from settings import OWNER_ID, OWNER_NAME, TIMEZONE
 from tasks import IDEA_TAG, PICKUP
 
 log = logging.getLogger('beacon.journey')
@@ -37,6 +38,7 @@ Obj = dict[str, Any]
 YOU, AI, CODE, IDLE = 'you', 'ai', 'code', 'idle'
 AGENT, ROUTER, SESSION = 'task-agent', 'task-router', 'Claude Code'
 RECENT, RECENT_DAYS = 8, 30  # finished journeys on the page
+WAITS = 6             # waiting tasks on the page; Decisions has them all
 WAIT_MIN = 45 * 60    # nothing happened this long: the gap is a step of its own
 LEG_GAP = 12 * 3600   # a wait this long starts the clock anew: "from ask to live" counts from the ask after it
 SAME = 10 * 60        # his answer and his merge click this close are one act
@@ -94,7 +96,7 @@ def gate_reason(text: str) -> str:
     m = GATE_WHY.search(text)
     why = m.group(1) if m else ''
     if touched := re.search(r'touches (\S+)', why):
-        return f'It changes {guards.area_of(touched.group(1))}. That part is protected, so code never merges it alone.'
+        return f'It changes {guards.area_of(touched.group(1))}. That part is yours to merge.'
     if 'too big' in why:
         return 'It is bigger than code may merge alone.'
     if 'test' in why:
@@ -181,7 +183,7 @@ class Journey:
         for i, s in enumerate(steps):
             s['id'] = i
         return {'id': tid, 'title': t['title'], 'project': t['project'], 'status': t['status'], 'kind': kind_of(t),
-                'steps': steps, 'sum': totals(steps, t, now), 'example': tid == example(), 'prs': urls,
+                'steps': steps, 'sum': totals(steps, t, now), 'prs': urls,
                 'parked': 'parked' in t['tags'],
                 'github': github_state(list(prs.values()))}
 
@@ -215,7 +217,6 @@ class Journey:
         """A worker's pickup and the work after it."""
         of = worker_count(self.units())
         pick = step(CODE, 'pickup', c['at'], 'Picked up', 'A free worker takes it',
-                    'It gets its own fresh copy of the code, apart from the others.',
                     chips=[['👷', f'worker {worker} of {of}' if of else f'worker {worker}']])
         work = step(AI, 'work', c['at'] + 1, 'Builds', 'An AI builds it and tests it')
         self.measure(work, session, live)
@@ -259,11 +260,13 @@ class Journey:
         picked = self.picked(now)
         done = self.picked(now, done=True)
         recent = [self.small(j) for tid in done[:RECENT] if (j := self.one(tid, light=True))]
-        shown = example()
-        return {'now': now, 'workers': worker_count(self.units()), 'running': self.running(), 'queue': self.queued(),
+        running = self.running()
+        waits = self.waiting_tasks({r['id'] for r in running})
+        first = [*[r['id'] for r in running[-1:]], *[w['id'] for w in waits], *done, *picked]
+        return {'now': now, 'workers': worker_count(self.units()), 'running': running, 'queue': self.queued(),
                 'waiting': {**self.questions.on_him(), 'team': len(self.waiting(picked))},
-                'days': self.days(now), 'recent': recent,
-                'example': shown if shown and self.tasks.get(shown) else next(iter(done or picked), None),
+                'waits': waits[:WAITS], 'waits_all': len(waits), 'days': self.days(now), 'recent': recent,
+                'open': next(iter(first), None),
                 'guards': guards.view(self.gate_state(), self.units())}
 
     def labs(self) -> Obj:
@@ -277,7 +280,7 @@ class Journey:
 
     @staticmethod
     def small(j: Obj) -> Obj:
-        return {**{k: j[k] for k in ('id', 'title', 'project', 'status', 'kind', 'example', 'sum')},
+        return {**{k: j[k] for k in ('id', 'title', 'project', 'status', 'kind', 'sum')},
                 'track': [s['who'] for s in j['steps'] if s['kind'] != 'wait'],
                 'running': any(s.get('running') for s in j['steps'])}
 
@@ -302,6 +305,18 @@ class Journey:
         return [q for q in cast(list[Obj], self.questions.awake()) if q.get('task_id') in mine
                 and (q.get('asked_by') in (AGENT, ROUTER) or short_id(q.get('asked_by')) in runs)]
 
+    def waiting_tasks(self, busy: set[int]) -> list[Obj]:
+        """The open tasks that wait for his answer, the newest question first, each with that question. One an agent
+        works on right now (`busy`) is not stuck."""
+        out: dict[int, Obj] = {}
+        for q in sorted(cast(list[Obj], self.questions.awake()), key=lambda q: -q['created_at']):
+            tid = q.get('task_id')
+            t = cast('Obj | None', self.tasks.get(tid)) if tid and tid not in out and tid not in busy else None
+            if t and t['status'] not in ('done', 'dropped'):
+                out[t['id']] = {'id': t['id'], 'title': t['title'], 'kind': kind_of(t), 'since': q['created_at'],
+                                'question': q['question'], 'question_id': q['id']}
+        return list(out.values())
+
     def running(self) -> list[Obj]:
         """Every worker at work: its number, its task and since when."""
         live = {short_id(x['id']) for m in self.store.live_now()['machines'] for x in m['sessions']
@@ -313,7 +328,7 @@ class Journey:
             for c in reversed([c for c in notes if is_pickup(c)]):
                 if (m := RUN_NOTE.search(c['text'])) and m.group(1) in mine:
                     out.append({'id': t['id'], 'title': t['title'], 'project': t['project'], 'kind': kind_of(t),
-                                'example': t['id'] == example(), 'worker': worker_no(m.group(2)), 'since': c['at']})
+                                'worker': worker_no(m.group(2)), 'since': c['at']})
                     break
         return sorted(out, key=lambda r: r['since'])
 
@@ -402,7 +417,7 @@ def question_steps(asked: list[Obj]) -> list[Obj]:
         of_the_gate = q.get('asked_by') == AGENT and GATE_NO.match('⏳ Needs you: ' + str(q['question']))
         if not of_the_gate:  # that one is the gate's own step
             out.append(step(AI, 'question', q['created_at'], 'Asks you', 'It asks you one question', f"“{q['question']}”",
-                            open=q['status'] == 'open'))
+                            open=q['status'] == 'open', question_id=q['id']))
         if q['status'] == 'answered' and q.get('answered_at'):
             out.append(step(YOU, 'answer', q['answered_at'], 'You answer', 'You answer', f"“{sentence(str(q['answer']), 120)}”"))
     return out
@@ -411,9 +426,8 @@ def question_steps(asked: list[Obj]) -> list[Obj]:
 def merge_step(t: Obj, url: str, pr: Obj) -> Obj:
     size = [['📄', f"{pr['files']} files"], ['✏️', f"{pr['lines']:,} lines"]] if pr.get('files') else []
     if any(c['author'] == AGENT and url in c['text'] and 'by itself' in c['text'] for c in t['comments']):
-        return step(CODE, 'merge', pr['merged'], 'Merged', 'The gate merges it by itself',
-                    'Every check was green and a fresh AI found nothing wrong.', chips=size)
-    return step(YOU, 'merge', pr['merged'], 'You merge', 'You press Merge', 'The last click is left to a person.', chips=size)
+        return step(CODE, 'merge', pr['merged'], 'Merged', 'The gate merges it', chips=size)
+    return step(YOU, 'merge', pr['merged'], 'You merge', 'You press Merge', chips=size)
 
 
 def gate_checks(steps: list[Obj], prs: list[Obj]) -> None:
@@ -434,8 +448,7 @@ def read_note(c: Obj) -> Obj | None:
     if author == OWNER_ID:
         return step(YOU, 'word', at, 'You add', 'You add a word', f'“{sentence(text)}”')
     if author.startswith(SESSION) and READY.match(text):
-        return step(CODE, 'ready', at, 'Gate checks', 'The merge gate looks at it',
-                    'Plain code, no AI. Tests, types, security and secret scans all have to be green.')
+        return step(CODE, 'ready', at, 'Gate checks', 'The merge gate looks at it')
     if author.startswith(SESSION) and text.startswith(OWNER_NAME + ' '):
         said = text.split(':', 1)[1] if ':' in text[:60] else text
         return step(YOU, 'ask', at, 'You ask', 'You say what is still missing', sentence(said),
@@ -554,7 +567,8 @@ def totals(steps: list[Obj], t: Obj, now: float) -> Obj:
             spent[IDLE if till - busy > WAIT_MIN and holder(s) == CODE else holder(s)] += till - busy
     return {'minutes': round((end - leg[0]['at']) / 60), 'from': leg[0]['at'], 'to': end, 'first': start,
             'parts': [{'who': w, 'minutes': round(v / 60)} for w, v in spent.items()],
-            'actions': sum(int(s.get('actions') or 0) for s in leg)}
+            'actions': sum(int(s.get('actions') or 0) for s in leg),
+            'usd': round(sum(float(s.get('usd') or 0) for s in leg), 2)}
 
 
 KINDS = (('Bug fix', re.compile(r'\bfix(?:es|ed)?\b|\bbroken\b|\bbugs?\b|\bfails?\b', re.I)),
@@ -563,11 +577,5 @@ KINDS = (('Bug fix', re.compile(r'\bfix(?:es|ed)?\b|\bbroken\b|\bbugs?\b|\bfails
 
 
 def kind_of(t: Obj) -> str:
-    """What kind of work it is, for a page a stranger may see: never the task's own words."""
+    """What kind of work it is, never in the task's own words: it stands in for the title while names are hidden."""
     return next((name for name, rx in KINDS if rx.search(str(t['title']))), 'Task')
-
-
-def example() -> int | None:
-    """The task a visitor may see by name (settings `journey.example_task`); every other name starts hidden."""
-    got = cast(Obj, CONFIG.get('journey') or {}).get('example_task')
-    return int(got) if got else None

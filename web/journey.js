@@ -1,17 +1,16 @@
-// Journeys: one agent task from his ask to live, as three lanes (you, an AI, plain code) that play step by step, with
-// real times and whose minutes they were; above it who works now, under it the latest journeys and the guardrails.
-// Reads GET /api/journey and /api/journey/<id> (hub/journey.py); /journey#<id> opens one task.
-// Made to be shown on a shared screen: names, quotes and notes of every task but the example start hidden (the eye
-// button shows them until the page is left).
-import { $, ago, api, clock, dayShort, emptyState, h, isoDay, num, s, showError, snap } from './shared.js';
+// Journeys: what the agents do now, what waits on him, and how any of their tasks went, as three lanes (you, an AI, code)
+// that play step by step, with real times and whose minutes they were. It opens on the task being worked on, else one
+// that waits on him, else the last finished. Reads GET /api/journey and /api/journey/<id> (hub/journey.py); /journey#<id>
+// opens one task. "Hide names" covers every task's name, quotes and notes, and this device remembers it.
+import { $, ago, api, clock, dayShort, emptyState, h, isoDay, num, s, showError, snap, usd } from './shared.js';
 
 /** @typedef {{id: number, who: string, kind: string, at: number, until: number | null, short: string, title: string, detail: string,
- *   chips: [string, string][], meters?: {label: string, used: number, of: number, unit: string}[], note: string, running?: boolean, minutes?: number}} Step */
+ *   chips: [string, string][], open?: boolean, question_id?: number, meters?: {label: string, used: number, of: number, unit: string}[], note: string, running?: boolean, minutes?: number}} Step */
 
 const STEP_MS = 1700;
 const BOARD_MS = 30000;
-const LANES = [['you', 'You'], ['ai', 'AI'], ['code', 'Plain code']];
-const WHO = { you: 'You', ai: 'AI', code: 'Plain code', idle: 'Nobody' };
+const LANES = [['you', 'You'], ['ai', 'AI'], ['code', 'Code']];
+const WHO = { you: 'You', ai: 'AI', code: 'Code', idle: 'Nobody' };
 const KIND_ICON = { 'Bug fix': 'bug', 'New feature': 'spark', Research: 'search', Task: 'check' };
 const ICONS = {
   ask: ['M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z'],
@@ -27,6 +26,8 @@ const ICONS = {
   end: ['M12 3c4 2 6 6 5 11l-2 2H9l-2-2C6 9 8 5 12 3Z', 'M12 8v3', 'm9 16-2 4', 'm15 16 2 4'],
   stopped: ['M9 6v12', 'M15 6v12'],
   wait: ['M12 7v5l3 2', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z'],
+  coin: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M15 9c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2.2 0 3 6 1.6 6 4.6 0 1.4-1.3 2.2-3 2.2-1.4 0-2.5-.5-3-1.5', 'M12 6v12'],
+  task: ['M5 4h14v16H5Z', 'm9 12 2 2 4-4'],
   play: ['M8 5v14l11-7Z'], pause: ['M9 6v12', 'M15 6v12'], prev: ['m14 6-6 6 6 6'], next: ['m10 6 6 6-6 6'],
   eye: ['M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'],
   noeye: ['M4 4l16 16', 'M9 5.5A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6', 'M6 7.500A17 17 0 0 0 2 12s4 7 10 7a9 9 0 0 0 4-1'],
@@ -34,19 +35,31 @@ const ICONS = {
   spark: ['M12 3l2 6 6 3-6 3-2 6-2-6-6-3 6-3Z'], search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z', 'm20 20-4-4'], check: ['m5 12 5 5 9-10'],
 };
 
+const HIDE = 'journey.hideNames';
+function hiddenHere() { try { return localStorage.getItem(HIDE) === '1'; } catch { return false; } }
+function setNames(on) {
+  names = on;
+  try { if (on) localStorage.removeItem(HIDE); else localStorage.setItem(HIDE, '1'); } catch { /* blocked: for this visit only */ }
+  draw();
+}
+
 /** @type {any} */
 let board = snap.get('journey');
 /** @type {any} */
 let trip = null;
 let at = -1;            // the step in front; -1 = the whole way
 let playing = 0;        // the timer of a running replay
-let names = false;      // names and quotes of the other tasks, never remembered
+let names = !hiddenHere();  // read before anything is drawn, so a hidden name never flashes
+let chosen = 0;         // the task the page opened on: it stays in front when the work moves on
+let gone = 0;           // an address that names no task
+let limitsOpen = false;
 let drawn = '';
 
 const icon = (name) => s('svg', { viewBox: '0 0 24 24', class: 'jr-ic', 'aria-hidden': 'true' },
   (ICONS[name] || ICONS.check).map((d) => s('path', { d })));
-const isOpen = (t) => names || t.example;
-const wantedId = () => Number(location.hash.replace(/\D/g, '')) || board?.example || 0;
+const label = (t) => (names ? t.title : `${t.kind} ${t.id}`);
+const hashId = () => Number(location.hash.replace(/\D/g, '')) || 0;
+const wantedId = () => hashId() || chosen || board?.open || 0;
 const plural = (n, one) => `${num(n)} ${one}${n === 1 ? '' : 's'}`;
 
 /** Minutes in words: `54 min`, `1 h 25 min`, `8 days`. */
@@ -62,33 +75,52 @@ const running = () => trip?.steps.some((x) => x.running);
 
 // ------------------------------------------------------------------ now: workers, waiting, finished
 
+const jump = (id) => () => $(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+
 function workersCard() {
-  const busy = new Map(board.running.map((r) => [r.worker, r]));
+  const busy = new Set(board.running.map((r) => r.worker)), now = board.running;
   const cells = Array.from({ length: Math.max(board.workers, busy.size) }, (_, i) => h('i', { class: busy.has(i + 1) ? 'on' : '' }));
-  return h('div', { class: 'jr-stat jr-workers' },
-    h('div', { class: 'jr-lab' }, 'Workers busy'),
-    h('div', { class: 'jr-row' }, h('b', {}, num(busy.size)), h('span', { class: 'muted' }, `of ${board.workers}`),
+  return h('button', { type: 'button', class: 'jr-stat', onclick: jump('jr-now') }, h('span', { class: 'jr-lab' }, 'Workers busy'),
+    h('span', { class: 'jr-row' }, h('b', {}, num(busy.size)), board.workers > 0 && h('span', { class: 'muted' }, `of ${board.workers}`),
       h('span', { class: 'jr-cells', 'aria-hidden': 'true' }, cells)),
-    board.running.length
-      ? h('div', { class: 'jr-now' }, board.running.slice(0, 3).map((r) => h('a', { href: `#${r.id}`, class: 'jr-nowline' },
-        h('i', { class: 'jr-live' }), h('span', {}, isOpen(r) ? r.title : r.kind), h('span', { class: 'muted' }, ago(r.since)))))
-      : h('div', { class: 'jr-sub' }, board.queue ? `${plural(board.queue, 'task')} next in line` : 'Nothing in line, all free'));
+    h('span', { class: 'jr-sub' }, now.length ? `${label(now.at(-1))}${now.length > 1 ? `, +${now.length - 1} more` : ''}`
+      : board.queue ? `${plural(board.queue, 'task')} next in line` : 'All free'));
 }
 
 function waitingCard() {
   const w = board.waiting;
-  return h('a', { class: 'jr-stat', href: '/decisions' }, h('div', { class: 'jr-lab' }, 'Waiting on you'),
-    h('div', { class: 'jr-row' }, h('b', { class: w.count ? 'you' : '' }, num(w.count)), h('span', { class: 'muted' }, w.count === 1 ? 'question' : 'questions'),
+  return h('a', { class: 'jr-stat', href: '/decisions' }, h('span', { class: 'jr-lab' }, 'Waits for you'),
+    h('span', { class: 'jr-row' }, h('b', { class: w.count ? 'you' : '' }, num(w.count)), h('span', { class: 'muted jr-unit' }, w.count === 1 ? 'question' : 'questions'),
       h('span', { class: 'jr-dots', 'aria-hidden': 'true' }, Array.from({ length: Math.min(w.count, 30) }, () => h('i')))),
-    h('div', { class: 'jr-sub' }, !w.count ? 'All answered' : w.team ? `${num(w.team)} from the team` : 'Answer in Decisions'));
+    h('span', { class: 'jr-sub' }, w.count ? `Oldest ${ago(w.oldest)}` : 'All answered'));
 }
 
 function finishedCard() {
   const total = board.days.reduce((a, d) => a + d.n, 0), max = Math.max(1, ...board.days.map((d) => d.n));
-  return h('div', { class: 'jr-stat' }, h('div', { class: 'jr-lab' }, 'Finished by the team'),
-    h('div', { class: 'jr-row' }, h('b', {}, num(total)), h('span', { class: 'muted' }, 'tasks'),
+  return h('button', { type: 'button', class: 'jr-stat', onclick: jump('jr-recent') }, h('span', { class: 'jr-lab' }, 'Finished'),
+    h('span', { class: 'jr-row' }, h('b', {}, num(total)), h('span', { class: 'muted jr-unit' }, `in ${board.days.length} days`),
       h('span', { class: 'jr-bars', 'aria-hidden': 'true' }, board.days.map((d) => h('i', { class: d.n ? '' : 'z', style: `height:${Math.max(6, 100 * d.n / max)}%` })))),
-    h('div', { class: 'jr-sub' }, `Last ${board.days.length} days`));
+    h('span', { class: 'jr-sub' }, `${num(board.days.at(-1)?.n)} today`));
+}
+
+/** A row opens its journey; the one already in front only scrolls there. */
+const row = (t, cls, ...kids) => h('a', { class: `jr-item ${cls}${wantedId() === t.id ? ' on' : ''}`, href: `#${t.id}`, 'data-id': t.id,
+  'aria-current': wantedId() === t.id ? 'true' : null, onclick: () => { if (hashId() === t.id) jump('jr-hero')(); } }, ...kids);
+
+function nowSection() {
+  const since = (t) => span((board.now - t.since) / 60);
+  const rows = [
+    ...board.running.map((t) => row(t, 'now ai live', h('span', { class: 'jr-disc small' }, icon('work')),
+      h('span', { class: 'jr-iname' }, h('b', {}, label(t)), h('span', { class: 'jr-sub' }, `Worker ${t.worker}`)),
+      h('span', { class: 'jr-long' }, h('b', {}, since(t)), h('span', {}, ' at work')))),
+    ...(board.waits || []).map((t) => row(t, 'now you', h('span', { class: 'jr-disc small' }, icon('question')),
+      h('span', { class: 'jr-iname' }, h('b', {}, label(t)), names && h('span', { class: 'jr-sub' }, t.question)),
+      h('span', { class: 'jr-long' }, h('b', {}, since(t)), h('span', {}, ' waiting')))),
+  ];
+  const more = (board.waits_all || 0) - (board.waits || []).length;
+  return h('section', { class: 'jr-recent', id: 'jr-now', 'aria-label': 'Now' }, h('h2', {}, 'Now'),
+    rows.length ? h('div', { class: 'jr-items jr-nows' }, rows, more > 0 && h('a', { class: 'jr-more', href: '/decisions' }, `${more} more in Decisions`))
+      : h('p', { class: 'jr-quiet' }, icon('check'), 'No agent at work, no task waits for you'));
 }
 
 // ------------------------------------------------------------------ the journey
@@ -102,17 +134,36 @@ function whoseBar(sum, words = true) {
     words && h('div', { class: 'jr-key' }, parts.map((p) => h('span', { class: p.who }, h('i'), `${WHO[p.who]} `, h('b', {}, span(p.minutes))))));
 }
 
-const statusWord = (j, live) => (live ? 'Running now' : j.status === 'done' ? 'Finished' : j.status === 'dropped' ? 'Dropped' : j.parked ? 'Set aside' : 'Not finished yet');
+const asksNow = () => trip.steps.findLast((x) => x.kind === 'question' && x.open);
+
+function status() {
+  if (running()) return ['live', 'Running now'];
+  if (trip.status === 'done') return ['done', 'Finished'];
+  if (trip.status === 'dropped') return ['', 'Dropped'];
+  if (asksNow()) return ['waits', 'Waits for you'];
+  return ['', trip.parked ? 'Set aside' : 'Not finished yet'];
+}
+
+/** What he may want next to the name: the card to answer, the task, the change itself, and what it cost. */
+function facts() {
+  const link = (cls, href, ic, text, out) => h('a', { class: `jr-link ${cls}`, href, ...(out ? { target: '_blank', rel: 'noopener' } : {}) }, icon(ic), text);
+  const open = asksNow();
+  return h('div', { class: 'jr-facts' },
+    open && link('answer', `/decisions?new=${open.question_id}`, 'answer', 'Answer'),
+    link('', `/tasks#/task/${trip.id}`, 'task', 'Open task'),
+    names && trip.prs.map((url) => link('', url, 'merge', `Change ${url.split('/').pop()}`, true)),  // its address names the project
+    trip.sum.usd > 0 && h('span', { class: 'jr-fact', title: 'The AI work at list prices' }, icon('coin'), `${usd(trip.sum.usd)} API value`));
+}
 
 function heroHead() {
-  const open = isOpen(trip), live = running(), done = trip.status === 'done';
+  const done = trip.status === 'done', [cls, word] = status();
   return h('header', { class: 'jr-head' },
     h('div', { class: 'jr-what' },
       h('div', { class: 'jr-tags' }, h('span', { class: 'jr-kind' }, icon(KIND_ICON[trip.kind]), trip.kind),
-        h('span', { class: `jr-state${live ? ' live' : done ? ' done' : ''}` }, statusWord(trip, live))),
-      h('h2', {}, open ? trip.title : `Task ${trip.id}, name hidden`)),
+        h('span', { class: `jr-state ${cls}` }, word)),
+      h('h2', {}, label(trip)), facts()),
     h('div', { class: 'jr-total' },
-      h('div', { class: 'jr-row' }, h('b', {}, span(trip.sum.minutes)), h('span', { class: 'muted' }, `${done ? 'from' : 'since'} the ${trip.sum.first > 0 ? 'last ask' : 'ask'}${done ? ' to live' : ''}`)),
+      h('div', { class: 'jr-row' }, h('b', {}, span(trip.sum.minutes)), h('span', { class: 'muted' }, `${done ? 'from' : 'since'} ${trip.sum.first > 0 ? 'your last ask' : trip.steps[0].who === 'you' ? 'your ask' : 'the start'}`)),
       whoseBar(trip.sum)));
 }
 
@@ -156,10 +207,10 @@ function lanes() {
       x.kind === 'wait' ? null : clock(x.at), days[i] && h('b', {}, days[i]))));
 }
 
-/** The words under a step: never a private task's own ones while names are hidden. */
+/** The words under a step: never the task's own ones while names are hidden. */
 function detail(/** @type {Step} */ x) {
   const own = ['ask', 'word', 'route', 'question', 'answer'].includes(x.kind);
-  if (own && !isOpen(trip)) return x.detail ? 'The words are hidden.' : '';
+  if (own && !names) return x.detail ? 'Words hidden' : '';
   return x.detail;
 }
 
@@ -178,16 +229,14 @@ function stepWhen(/** @type {Step} */ x) {
   return x.until && mins(x) >= 1 ? `${clock(x.at)} to ${clock(x.until)}` : clock(x.at);
 }
 
-const note = (/** @type {Step} */ x) => (x.note && isOpen(trip)
+const note = (/** @type {Step} */ x) => (x.note && names
   ? h('details', { class: 'jr-note' }, h('summary', {}, 'Read its note'), h('p', {}, x.note)) : null);
 
+/** The step the card tells about: the one he picked, else where the task stands (its open question, else the last step). */
+const front = () => trip.steps[at] || asksNow() || trip.steps.findLast((x) => x.kind !== 'wait') || trip.steps[0];
+
 function card() {
-  const x = trip.steps[at];
-  if (!x) {
-    const facts = trip.steps.slice(trip.sum.first).flatMap((k) => k.chips);
-    return h('div', { class: 'jr-card rest' }, h('p', {}, 'Press Play, or tap a step.'),
-      facts.length > 0 && h('div', { class: 'jr-chips' }, facts.map(([e, t]) => h('span', {}, `${e} ${t}`))));
-  }
+  const x = front();
   return h('div', { class: `jr-card ${x.who}` },
     h('span', { class: 'jr-disc big' }, icon(x.kind)),
     h('div', { class: 'jr-text' }, h('div', { class: 'jr-by' }, h('b', {}, WHO[x.who]), h('span', {}, x.kind === 'wait' && isoDay(x.at) !== isoDay(x.until) ? stepWhen(x) : `${dayShort(x.at)} · ${stepWhen(x)}`)),
@@ -209,11 +258,14 @@ function list() {
   }));
 }
 
+const stepBack = () => pick(Math.max(0, (at < 0 ? trip.steps.length - 1 : at) - 1));
+const stepOn = () => pick(Math.min(trip.steps.length - 1, at + 1));
+
 function controls() {
   return h('div', { class: 'jr-ctl' },
-    h('button', { class: 'jr-btn', 'aria-label': 'Step back', onclick: () => pick(Math.max(0, (at < 0 ? trip.steps.length : at) - 1)) }, icon('prev')),
-    h('button', { class: 'primary jr-play', id: 'jr-play', onclick: toggle }, icon('play'), h('span', {}, 'Play')),
-    h('button', { class: 'jr-btn', 'aria-label': 'Step forward', onclick: () => pick(Math.min(trip.steps.length - 1, at + 1)) }, icon('next')));
+    h('button', { class: 'jr-btn', 'aria-label': 'Step back', onclick: stepBack }, icon('prev')),
+    h('button', { class: 'jr-btn jr-play', id: 'jr-play', onclick: toggle }),
+    h('button', { class: 'jr-btn', 'aria-label': 'Step forward', onclick: stepOn }, icon('next')));
 }
 
 /** Marks what is behind, in front and still to come, and shows the front step's card. */
@@ -226,13 +278,15 @@ function place() {
     el.classList.toggle('now', i === at);
     el.classList.toggle('later', at >= 0 && i > at);
   }
-  const way = root.querySelector('.jr-lanes'), front = way?.querySelector('.jr-node.now');
-  if (way && front instanceof HTMLElement && way.scrollWidth > way.clientWidth) {
-    way.scrollTo({ left: front.offsetLeft - way.clientWidth / 2, behavior: 'smooth' });
+  const way = root.querySelector('.jr-lanes'), ahead = way?.querySelector('.jr-node.now');
+  if (way && ahead instanceof HTMLElement && way.scrollWidth > way.clientWidth) {
+    way.scrollTo({ left: ahead.offsetLeft - way.clientWidth / 2, behavior: 'smooth' });
   }
+  if (way && at < 0) way.scrollLeft = way.scrollWidth;  // a long one opens where the task stands now
   $('jr-card').replaceChildren(card());
   const b = $('jr-play');
-  b.replaceChildren(icon(playing ? 'pause' : 'play'), h('span', {}, playing ? 'Pause' : 'Play'));
+  b.replaceChildren(icon(playing ? 'pause' : 'play'));
+  b.setAttribute('aria-label', playing ? 'Pause' : 'Play');
 }
 
 function stop() {
@@ -255,12 +309,12 @@ function toggle() {
   tick();
 }
 
-// ------------------------------------------------------------------ the latest journeys and the guardrails
+// ------------------------------------------------------------------ the latest journeys and the limits
 
 function recentRow(j) {
-  return h('a', { class: `jr-item${trip?.id === j.id ? ' on' : ''}`, href: `#${j.id}`, 'data-id': j.id },
+  return row(j, '',
     h('span', { class: 'jr-disc small' }, icon(KIND_ICON[j.kind])),
-    h('span', { class: 'jr-iname' }, h('b', {}, isOpen(j) ? j.title : `${j.kind} ${j.id}`), h('span', { class: 'jr-track', 'aria-hidden': 'true' }, j.track.slice(0, 24).map((w) => h('i', { class: w })))),
+    h('span', { class: 'jr-iname' }, h('b', {}, label(j)), h('span', { class: 'jr-track', 'aria-hidden': 'true' }, j.track.slice(0, 24).map((w) => h('i', { class: w })))),
     whoseBar(j.sum, false),
     h('span', { class: 'jr-long' }, h('b', {}, span(j.sum.parts.find((p) => p.who === 'ai').minutes)), ' AI'),
     h('span', { class: 'jr-long' }, `${span(j.sum.minutes)} in all`));
@@ -269,39 +323,43 @@ function recentRow(j) {
 function hoursBar([lo, hi]) {
   const now = Number(clock(board.now).slice(0, 2));
   return h('div', { class: 'jr-hours' }, h('div', { class: 'jr-hbar', 'aria-hidden': 'true' }, Array.from({ length: 24 }, (_, i) =>
-    h('i', { class: `${i >= lo && i < hi ? 'on' : ''}${i === now ? ' now' : ''}` }))), h('span', {}, `Merges only ${lo}:00 to ${hi}:00`));
+    h('i', { class: `${i >= lo && i < hi ? 'on' : ''}${i === now ? ' now' : ''}` }))), h('span', {}, `Merges ${lo}:00 to ${hi}:00`));
 }
 
 function guard(g) {
   const max = Math.max(1, ...(g.bars || []).map((b) => b.n));
-  return h('article', { class: `jr-guard${g.bad ? ' bad' : ''}` },
+  return h('article', { class: `jr-guard${g.bad ? ' bad' : ''}`, title: g.file || null },
     h('div', { class: 'jr-gh' }, h('span', { class: 'jr-gi', 'aria-hidden': 'true' }, g.icon), h('h3', {}, g.title)),
     h('div', { class: 'jr-row' }, h('b', { class: g.value === 'Armed' ? 'ok' : '' }, g.value), h('span', { class: 'muted' }, g.unit)),
-    h('p', {}, g.line),
     g.bars && h('ul', { class: 'jr-gbars' }, g.bars.slice(0, 4).map((b) => h('li', {}, h('span', {}, b.label), h('i', { style: `--w:${100 * b.n / max}%` }), h('em', {}, num(b.n))))),
     g.facts && h('div', { class: 'jr-chips' }, g.facts.map(([e, t]) => h('span', {}, `${e} ${t}`))),
-    g.hours && hoursBar(g.hours),
-    g.file && h('code', {}, g.file));
+    g.hours && hoursBar(g.hours));
 }
 
 // ------------------------------------------------------------------ drawing and loading
 
+function hero() {
+  if (trip) return [heroHead(), lanes(), h('div', { class: 'jr-foot' }, controls(), h('div', { id: 'jr-card' })), list()];
+  if (gone && gone === hashId()) return emptyState('🔎', 'No such task', h('a', { href: '/tasks' }, 'All tasks'));
+  if (wantedId()) return h('div', { class: 'jr-hold' });
+  return emptyState('🛰️', 'No agent has worked on a task yet', h('a', { href: '/tasks' }, 'Hand one over in Tasks'));
+}
+
 function draw() {
-  const key = JSON.stringify([board && { ...board, now: 0 }, trip, names]);
+  const key = JSON.stringify([board && { ...board, now: Math.floor(board.now / 60) }, trip, names, gone, wantedId()]);
   if (key === drawn || !board) return;
   drawn = key;
   $('view').replaceChildren(...[
-    h('div', { class: 'jr-top' }, h('h1', {}, 'From your ask to live'),
-      h('button', { class: 'jr-btn wide', id: 'jr-eye', 'aria-pressed': String(names), 'aria-label': 'Names of other tasks', onclick: () => { names = !names; draw(); } },
-        icon(names ? 'eye' : 'noeye'), h('span', {}, names ? 'Names shown' : 'Names hidden'))),
+    h('div', { class: 'jr-top' }, h('h1', {}, 'Journeys'),
+      h('button', { class: 'jr-btn wide', id: 'jr-eye', onclick: () => setNames(!names) }, icon(names ? 'noeye' : 'eye'), h('span', {}, names ? 'Hide names' : 'Show names'))),
     h('section', { class: 'jr-stats', 'aria-label': 'Right now' }, workersCard(), waitingCard(), finishedCard()),
-    h('section', { class: 'jr-hero', id: 'jr-hero', 'aria-label': 'The journey of one task' }, trip
-      ? [heroHead(), lanes(), h('div', { class: 'jr-foot' }, controls(), h('div', { id: 'jr-card' })), list()]
-      : board.example ? h('div', { class: 'jr-hold' }) : emptyState('🛰️', 'No agent has worked on a task yet', h('a', { href: '/tasks' }, 'Hand one over in Tasks'))),
-    board.recent.length > 0 && h('section', { class: 'jr-recent', 'aria-label': 'Finished lately' }, h('h2', {}, 'Finished lately'), h('div', { class: 'jr-items' }, board.recent.map(recentRow))),
-    h('section', { class: 'jr-guards', 'aria-label': 'Guardrails' }, h('h2', {}, 'Guardrails'),
-      h('p', { class: 'muted' }, 'Read live from the files that hold them.'), h('div', { class: 'jr-ggrid' }, board.guards.map(guard))),
-  ].filter(Boolean));
+    nowSection(),
+    h('section', { class: 'jr-hero', id: 'jr-hero', 'aria-label': 'The journey of one task' }, hero()),
+    h('section', { class: 'jr-recent', id: 'jr-recent', 'aria-label': 'Finished lately' }, h('h2', {}, 'Finished lately'),
+      board.recent.length ? h('div', { class: 'jr-items' }, board.recent.map(recentRow)) : h('p', { class: 'jr-quiet' }, icon('wait'), 'Nothing finished in the last 30 days')),
+    h('details', { class: 'jr-limits folded', open: limitsOpen ? '' : null, ontoggle: (e) => { limitsOpen = e.currentTarget.open; } }, h('summary', {}, icon('ready'), 'Limits'),
+      h('div', { class: 'jr-ggrid' }, board.guards.map(guard))),
+  ]);
   place();
 }
 
@@ -313,35 +371,49 @@ async function loadBoard() {
 let tries = 0;
 async function loadTrip(fresh = false) {
   const id = wantedId();
+  if (!hashId()) chosen = id;
   if (!id) return;
-  if (fresh) { stop(); at = -1; tries = 0; trip = snap.get(`journey.${id}`); draw(); }
-  const got = await api(`/api/journey/${id}`);
+  if (fresh && trip?.id !== id) { stop(); at = -1; tries = 0; trip = null; draw(); }
+  let got;
+  try { got = await api(`/api/journey/${id}`); } catch (e) {
+    if (id !== wantedId()) return;
+    if (!(e instanceof Error && e.message === 'not found')) throw e;
+    trip = null;
+    gone = id;
+    return;
+  }
   if (id !== wantedId()) return;  // another one was opened meanwhile
   trip = got;
-  if (got.example) snap.set(`journey.${id}`, got);
+  snap.set('journey.trip', got);
   if (got.github === 'reading' && tries++ < 10) setTimeout(() => void loadTrip().then(draw).catch(showError), 1200);
 }
 
+let fromHub = false;  // the board is this visit's, not the one kept from the last
 async function refresh(fresh = false) {
   try {
-    const known = Boolean(board);  // the board names the example, so a first visit waits for it
-    if (!known) await loadBoard();
-    await Promise.all([known && loadBoard(), loadTrip(fresh)]);
+    if (!fromHub && !hashId()) {  // which task to open is the board's word, so it comes first
+      await loadBoard();
+      await loadTrip(fresh);
+    } else await Promise.all([loadBoard(), loadTrip(fresh)]);
+    fromHub = true;
     showError(null);
-  } catch (e) { showError(e instanceof Error && e.message === 'not found' ? 'No such task.' : e); }
+  } catch (e) { showError(e); }
   draw();
 }
 
 window.addEventListener('hashchange', () => {
   void refresh(true);
-  $('jr-hero')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  jump('jr-hero')();
 });
+window.addEventListener('storage', (e) => { if (e.key === HIDE) { names = !hiddenHere(); draw(); } });  // hidden in another tab: here too
 document.addEventListener('keydown', (e) => {
   if (!trip || e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof Element && e.target.closest('input, textarea, select, dialog'))) return;
-  if (e.key === 'ArrowRight') pick(Math.min(trip.steps.length - 1, at + 1));
-  else if (e.key === 'ArrowLeft') pick(Math.max(0, (at < 0 ? trip.steps.length : at) - 1));
-  else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); toggle(); }
+  if (e.key === 'ArrowRight') stepOn();
+  else if (e.key === 'ArrowLeft') stepBack();
+  else if (e.key === ' ' && !(e.target instanceof Element && e.target.closest('button, a, summary'))) { e.preventDefault(); toggle(); }
 });
 setInterval(() => { if (!document.hidden && !playing) void refresh(); }, BOARD_MS);
+const kept = /** @type {any} */ (snap.get('journey.trip'));
+if (kept?.id === wantedId()) trip = kept;
 draw();
 void refresh(true);

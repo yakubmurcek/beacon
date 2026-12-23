@@ -1,10 +1,10 @@
-// Knowledge: everything the agents know, for him to read. Home shows what it holds, how fresh each source is and how
-// a question travels, with no private word on it. Search asks the notes, the corpus (mail, iMessage, Claude chats,
+// Knowledge: everything the agents know, for him to find things in. Home has his last questions on this device, the notes
+// changed lately, every source with how fresh it is, and (folded) how search works. Search asks the notes, the corpus (mail, iMessage, Claude chats,
 // calls, Hermes) and gbrain apart, so each shows as soon as it answers. Graph draws the brain, Notes shows it as cards,
 // Calls lists every recorded call, opened by speaker. Reads /api/knowledge/* (hub/knowledge.py).
 // Every text from the corpus goes in as text nodes, never as HTML: mail bodies carry raw markup.
 import { flow, fold, icon, marked, markInside, noteHtml, when } from './brain-parts.js';
-import { $, ago, api, date, emptyState, h, num, s, shape, showError, snap } from './shared.js';
+import { $, ago, api, date, dayMonth, emptyState, h, num, s, shape, showError, snap } from './shared.js';
 import { mountMoves } from './moves.js';
 
 mountMoves('knowledge');  // the page's next moves, one tap away (hub/moves.py)
@@ -19,8 +19,7 @@ const SRC = {
   gbrain: { label: 'Whole pages', color: 'var(--s5)', icon: 'book' },
 };
 const ORDER = Object.keys(SRC);
-// questions with a good answer in the notes and nothing private in it: one tap shows how asking works
-const TRY = ['Which changes always need a human?', 'How can approval gates be bypassed?', 'When is a second agent worth it?'];
+const ASKED = 'kn.asked', ASKED_MAX = 8;  // his last questions, on this device only; signing out forgets them like every kn. key
 const SECTIONS = { core: 'Core', feedback: 'Feedback', reference: 'Reference' };
 const SPEAKER = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s7)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s8)'];
 const PAGE = 24;  // cards before "Show more": short lists, no endless scroll
@@ -32,6 +31,7 @@ let notes = snap.get('kn.notes');
 let calls = snap.get('kn.calls');
 let results = null;  // {key, ws, lanes: {brain, corpus, gbrain: {items, error} or null while it is asked}} of the last search
 let more = 1;  // how many pages of cards are open
+let howOpen = false;  // How search works, unfolded
 let filter = '';  // the search box, on Notes and Calls: narrows the cards as he types
 
 // ------------------------------------------------------------------ time and words
@@ -607,7 +607,7 @@ function graphFind(text) {  // the search box on the graph: light every match, f
 
 // ------------------------------------------------------------------ search
 
-const STATE = { fresh: (x) => ago(x.newest), quiet: (x) => (x.newest ? `quiet since ${when(x.newest)}` : 'nothing yet'), retired: () => 'retired' };
+const STATE = { fresh: (x) => ago(x.newest), quiet: (x) => (x.newest ? `Quiet since ${dayMonth(x.newest)}` : 'Nothing yet'), retired: () => 'retired' };
 
 function bars(days) {  // the last two weeks, a bar a day; the tallest day fills the height
   const top = Math.max(...days, 1), step = 100 / days.length;
@@ -620,29 +620,50 @@ function sourceTile(key, count, x, href, unit) {
     h('span', { class: 'k' }, icon(SRC[key].icon), srcLabel(key)),
     h('span', { class: 'v' }, num(count), unit ? h('small', {}, ` ${unit}`) : null),
     x.days ? bars(x.days) : null,
-    h('span', { class: 's' }, h('i', {}), x.state ? STATE[x.state](x) : ''));
+    h('span', { class: 's' }, x.state === 'quiet' ? icon('warn') : h('i', {}), x.state ? STATE[x.state](x) : ''));
+}
+
+const askedBefore = () => { const got = snap.get(ASKED); return Array.isArray(got) ? got : []; };
+/** The newest first, each once however he wrote its capitals. */
+function keepAsked(q) { snap.set(ASKED, [q, ...askedBefore().filter((x) => fold(x) !== fold(q))].slice(0, ASKED_MAX)); }
+
+function askedRow() {
+  const list = askedBefore();
+  if (!list.length) return null;
+  return h('nav', { class: 'kn-asked', 'aria-label': 'Asked lately' }, icon('clock'),
+    list.map((q) => h('a', { class: 'kchip', href: searchHash(q, ''), title: q, onclick: () => keepAsked(q) }, h('span', {}, q))),
+    h('button', { type: 'button', class: 'kn-clear', onclick: () => { snap.set(ASKED, []); render(); } }, 'Clear'));
+}
+
+/** How search works, folded: the five steps with their live state. A step that fails says so on the fold itself. */
+function howFold() {
+  const bad = (overview.steps || []).filter((x) => x.state === 'failed').length;
+  return h('details', { class: 'panel kn-flow folded', open: howOpen ? '' : null, ontoggle: (e) => { howOpen = e.currentTarget.open; } },
+    h('summary', {}, icon('index'), 'How search works', bad ? h('span', { class: 'flow-live bad' }, `${bad} ${bad === 1 ? 'needs' : 'need'} a look`) : null),
+    flow(overview.steps), h('p', { class: 'kn-honest' }, 'This box finds by words, for free. AI tools also find by meaning.'));
 }
 
 function overviewView() {
-  if (!overview || !overview.brain) return [h('p', { class: 'muted kn-wait' }, 'Counting what the agents know…')];
+  const top = [h('section', { class: 'kn-hero' }, h('h1', {}, 'Second brain'), h('a', { class: 'kn-btn', href: '/notes-only' }, icon('screen'), 'Share view')), askedRow()];
+  if (!overview || !overview.brain) return [...top, h('p', { class: 'muted kn-wait' }, 'Counting what the agents know…')];
   const by = Object.fromEntries((overview.sources || []).map((x) => [x.source, x]));
   const total = overview.notes + (overview.sources || []).reduce((n, x) => n + x.items, 0);
   const parts = [['brain', overview.notes], ...ORDER.filter((k) => by[k]).map((k) => [k, by[k].items])].sort((a, b) => b[1] - a[1]);
+  const quiet = [overview.brain, ...Object.values(by)].filter((x) => x.state === 'quiet').length;
   const tiles = [sourceTile('brain', overview.notes, overview.brain, '#/notes'),
     ...ORDER.filter((k) => by[k]).map((k) => (k === 'transcripts' ? sourceTile(k, overview.calls, by[k], '#/calls')
       : sourceTile(k, by[k].items, by[k], searchHash('', k) + '&browse=1')))];
-  const errs = Object.values(overview.errors || {});
-  return [
-    h('section', { class: 'kn-hero' },
-      h('div', { class: 'kn-hero-t' }, h('h1', {}, 'Second brain'), h('p', {}, h('b', {}, num(total)), ' things kept, asked in plain words')),
-      h('a', { class: 'kn-btn', href: '/notes-only' }, icon('notes'), 'Notes only'),
+  const recent = overview.recent || [];
+  return [...top,
+    Object.values(overview.errors || {}).map((e) => h('p', { class: 'error' }, e)),
+    recent.length ? h('section', { class: 'kn-part' }, h('div', { class: 'kn-part-h' }, h('h2', {}, 'Changed lately'), h('a', { class: 'more-link', href: '#/notes' }, 'All notes')),
+      h('div', { class: 'note-grid kn-recent' }, recent.map(noteCard))) : null,
+    h('section', { class: 'kn-part' },
+      h('div', { class: 'kn-part-h' }, h('h2', {}, 'Sources'), quiet ? h('span', { class: 'kn-warn' }, icon('warn'), `${quiet} quiet`) : null, h('span', { class: 'muted' }, h('b', {}, num(total)), ' items')),
       h('div', { class: 'kn-share', role: 'img', 'aria-label': parts.map(([k, n]) => `${srcLabel(k)} ${num(n)}`).join(', ') },
-        parts.map(([k, n]) => h('span', { style: `flex:${n} 1 0;background:${SRC[k].color}`, title: `${srcLabel(k)}: ${num(n)}` })))),
-    errs.map((e) => h('p', { class: 'error' }, e)),
-    h('section', { class: 'kn-tiles', 'aria-label': 'What it holds' }, tiles),
-    h('section', { class: 'panel kn-flow' }, h('h2', {}, 'How a question travels'), flow(overview.steps),
-      h('p', { class: 'kn-honest' }, 'This box finds by words, for free. AI tools ask through MCP, which adds meaning.')),
-    h('nav', { class: 'kn-try', 'aria-label': 'Try asking' }, h('span', {}, 'Try'), TRY.map((q) => h('a', { class: 'kchip', href: searchHash(q, '') }, q))),
+        parts.map(([k, n]) => h('span', { style: `flex:${n} 1 0;background:${SRC[k].color}`, title: `${srcLabel(k)}: ${num(n)}` }))),
+      h('div', { class: 'kn-tiles' }, tiles)),
+    howFold(),
   ];
 }
 
@@ -984,6 +1005,7 @@ $('form').addEventListener('submit', (e) => {
   const r = route();
   filter = '';
   if (!q) return go('#/');
+  keepAsked(q);
   if (results && Object.values(results.lanes).some((x) => x && x.error)) results = null;  // asked again, not remembered as failed
   go(searchHash(q, r.view === 'search' ? r.source : r.view === 'notes' ? 'brain' : r.view === 'calls' ? 'transcripts' : ''));
   $('q').blur();
