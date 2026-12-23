@@ -3435,7 +3435,7 @@ def closing_words(url, env):
 
 def goes_on_in(url, words):
     """The PR a closed one says it was put into (`Combined into …/pull/155`, `Replaced by #153`), or None."""
-    m = next((m for m in GOES_ON.finditer(words) if not NOT_THERE.search(words[:m.start(m.lastindex)])), None)
+    m = next((m for m in GOES_ON.finditer(words) if not NOT_THERE.search(words[:m.start(m.lastindex or 1)])), None)
     if not m:
         return None
     other = m.group(1) or f"{url.rsplit('/', 1)[0]}/{m.group(2)}"
