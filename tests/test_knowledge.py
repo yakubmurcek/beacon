@@ -320,5 +320,28 @@ class KnowledgeHttpTest(Fixture, LiveHub, unittest.TestCase):
         self.assertIn(b'knowledge.js', page)
 
 
+class NotePageTest(unittest.TestCase):
+    """A note as the page draws it (web/brain-parts.js)."""
+
+    def draw(self, md):
+        js = """
+const [parts, md] = process.argv.slice(1);
+global.window = { BEACON: { timezone: 'Europe/Prague' } };
+global.document = { documentElement: {} }; global.MutationObserver = class { observe() {} };
+console.log((await import('file://' + parts)).noteHtml(md, () => null));
+"""
+        return subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                               os.path.join(ROOT, 'web', 'brain-parts.js'), md],
+                              capture_output=True, text=True, check=True).stdout
+
+    def test_a_bar_inside_code_does_not_split_the_cell(self):
+        html = self.draw('| What | How |\n|---|---|\n| Bash | splits at `&&`/`|` first |\n')
+        self.assertEqual(html.count('<td>'), 2)
+        self.assertIn('<code>|</code> first', html)
+
+    def test_markup_in_a_note_stays_text(self):
+        self.assertNotIn('<img', self.draw('Hello <img src=x onerror=alert(1)> [x](javascript:alert(1))'))
+
+
 if __name__ == '__main__':
     unittest.main()

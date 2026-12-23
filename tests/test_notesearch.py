@@ -72,3 +72,4 @@ class NoteSearchTest(unittest.TestCase):
     def test_a_table_row_reads_as_words(self):
         self.assertEqual(notesearch.plain('| Numbers | the *object* is **null** | — |  |'), 'Numbers · the object is null')
         self.assertEqual(notesearch.plain('5 * 3 * 2 and a || b'), '5 * 3 * 2 and a || b')
+        self.assertEqual(notesearch.plain('| Split at | `a`/`|`/`||` and stop |'), 'Split at · a/|/|| and stop')

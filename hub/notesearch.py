@@ -218,11 +218,12 @@ def plain(md: str) -> str:
     md = re.sub(r'\[([^\]\n]*)\]\([^)\s]*\)', r'\1', md)  # [words](link) -> words
     md = re.sub(r'\[\[(?:[^\]|\n]*\|)?([^\]\n]*)\]\]', r'\1', md)
     md = re.sub(r'https?://\S+', '', md)
+    md = re.sub(r'`[^`]*`', lambda m: m.group().replace('|', '\x01'), md)  # a | inside code is no edge of a cell
     md = '\n'.join(line for line in md.split('\n') if line.strip(' \t:|-') or '--' not in line)  # no table ruler
     md = re.sub(r'^#+\s*|^\s*(?:[-*+]|\d+[.)])\s+', '', re.sub(r'\*\*|`', '', md), flags=re.M)
     md = re.sub(r'(?<![\w*])\*(?=\S)([^*\n]+)(?<=\S)\*(?![\w*])', r'\1', md)  # *leaning* words
     cells = [c.strip() for c in re.split(r'(?<!\|)\|(?!\|)', md.strip().strip('|'))]
-    return ' · '.join(c for c in cells if c not in ('', '—', '-'))
+    return ' · '.join(c for c in cells if c not in ('', '—', '-')).replace('\x01', '|')
 
 
 def answer(md: str, q: str, size: int = 300) -> str:

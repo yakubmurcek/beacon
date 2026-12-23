@@ -117,7 +117,8 @@ export function noteHtml(src, link) {
   const flushPara = () => { if (para.length) { out.push(`<p>${richInline(para.join(' '), link)}</p>`); para = []; } };
   const flushList = () => { if (list) { out.push(`</${list}>`); list = null; } };
   const flushQuote = () => { if (quote.length) { out.push(`<blockquote>${richInline(quote.join(' '), link)}</blockquote>`); quote = []; } };
-  const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  // a | inside `code` is a character, not the edge of a cell
+  const cells = (l) => l.trim().replace(/^\||\|$/g, '').replace(/`[^`]*`/g, (c) => c.replaceAll('|', '\u0001')).split('|').map((c) => c.trim().replaceAll('\u0001', '|'));
   const flushTable = () => {
     if (!table) return;
     const [head, ...rows] = table.filter((r) => !r.every((c) => /^:?-{2,}:?$/.test(c)));
