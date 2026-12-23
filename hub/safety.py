@@ -251,5 +251,5 @@ def view(name: str, setup: str, store: Any) -> list[dict[str, str]]:
             out.append({'kind': kind, 'text': rule(job), 'state': 'ok'})
         except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, sqlite3.Error) as e:
             log.warning('%s %s: %s', name, kind, e)
-            out.append({'kind': kind, 'text': 'Not read: its file changed', 'state': 'unread'})
+            out.append({'kind': kind, 'text': 'Not read', 'state': 'unread'})
     return out
