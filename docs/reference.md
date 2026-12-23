@@ -1262,9 +1262,11 @@ per job as files in its data folder (`job-runs/`), each with the last 12 KB of i
 - `GET /api/job-runs?job=<registry name>`: `{"job", "runs": [{"id", "at", "seconds", "ok", "why", "machine", "unit",
   "log"}], "failing_since", "plain", "note"}`, newest first; `ok` is null while a run is still going, `plain` one
   sentence on what broke (null when the job is fine), `note` what this machine can't tell.
-  `GET /api/job-runs/log?job=…&id=…`: `{"lines", "cut", "at", "ok"}`. Both: his login or the token only.
+  `GET /api/job-runs/log?job=…&id=…`: `{"lines", "cut", "at", "ok", "read"}` (`read`: when the
+  lines came; an always-on service sends its log only when its state changes). Both: his login or the token only.
 - Keys, tokens, passwords and mail addresses are hidden on the machine before anything is sent (`hide`), and again on
-  the hub. A log is still private text: never show one on an open route.
+  the hub, also for the failure line on the open `/api/machines` and `/api/automations`.
+  A log is still private text: never show one on an open route.
 - `plain` comes from the table `CAUSES`; an unknown cause is quoted as the job said it. A new kind of failure that
   reads badly: add a line there and to `tests/test_jobruns.py`.
 - In `/api/machines` a broken job is in `jobs` only; `problems` is what is wrong with the machine itself, `failing` the
