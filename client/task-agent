@@ -213,19 +213,29 @@ def queue():
     return sorted(ready, key=lambda t: (not tapped(t), t.get('priority') or 5, (t.get('due') or '9999')[:16], t['created_at']))
 
 
-def claim(tid, claimed, where, repo):
+CLAIM_WAITS = (15, 60, 180)  # the hub gave no answer: the claim may have landed, so it is asked again, not dropped
+
+
+def claim(tid, claimed, where, repo, sid):
     """Marks the task doing only if it is still todo, both in one write on the hub, so of two that reach for it at the
-    same moment one gets it. The other one tidies up and ends; the timer starts it again on the next task."""
-    try:
-        cli.call(f'/api/tasks/{tid}', {'status': 'doing', 'if_status': 'todo'})
-    except SystemExit as e:
-        if 'if_status' not in str(e):
-            raise
-        print(f'task-agent: #{tid} was taken by someone else a moment ago', file=sys.stderr)
-        unlog_run(claimed)
-        if repo:
-            git('worktree', 'remove', '--force', where, cwd=repo)
-        raise SystemExit(0) from None
+    same moment one gets it. The other one tidies up and ends; the timer starts it again on the next task. The session
+    id is the claim's own: a claim that landed but whose answer was lost is sent again and found to be its own."""
+    waits = iter(CLAIM_WAITS)
+    while True:
+        try:
+            return cli.call(f'/api/tasks/{tid}', {'status': 'doing', 'if_status': 'todo', 'claim': f'Claude Code:{sid}'})
+        except SystemExit as e:
+            wait = next(waits, None)
+            if 'if_status' in str(e):
+                break
+            if wait is None or not str(e.code).startswith('tasks: hub '):  # unreachable or a server error, not a refusal
+                raise
+            time.sleep(wait)
+    print(f'task-agent: #{tid} was taken by someone else a moment ago', file=sys.stderr)
+    unlog_run(claimed)
+    if repo:
+        git('worktree', 'remove', '--force', where, cwd=repo)
+    raise SystemExit(0)
 
 
 def note(tid, text, author=ME):
@@ -1130,7 +1140,7 @@ def claim_and_run(task, where, repo, conf, base):
     sid = str(uuid.uuid4())
     claimed = time.time()
     log_run()
-    claim(tid, claimed, where, repo)
+    claim(tid, claimed, where, repo, sid)
     try:
         return finish(task, sid, claimed, where, repo, conf, base)
     except (Exception, SystemExit) as e:  # never leave it doing with nobody on it

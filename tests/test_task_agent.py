@@ -189,6 +189,24 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         picked = [sum(c['text'].startswith('🤖 Picked up') for c in self.tasks.get(i)['comments']) for i in ids]
         self.assertEqual(picked, [1] * len(ids))
 
+    def test_a_claim_that_landed_without_an_answer_is_still_worked(self):
+        for error in ('502 Bad Gateway', 'timed out'):
+            with self.subTest(error):
+                tid = self.hand(f'Fix {error}', 'progress')['id']
+                real, lost = self.agent.cli.call, [error]
+                def call(path, body=None, auth=True, real=real, lost=lost):
+                    got = real(path, body, auth)
+                    if (body or {}).get('if_status') and lost:  # the hub did it, the answer never came back
+                        if lost.pop() == 'timed out':
+                            sys.exit('tasks: hub unreachable at x (timed out)')
+                        return real(path, body, auth)  # what the CLI itself does on a 502
+                    return got
+                self.agent.CLAIM_WAITS = (0,)
+                with unittest.mock.patch.object(self.agent.cli, 'call', call):
+                    self.agent.main([])
+                notes = [c['text'] for c in self.tasks.get(tid)['comments']]
+                self.assertTrue(any(n.startswith('🤖 Picked up') for n in notes), notes)
+
     def test_the_queue_is_handed_todo_tasks_most_urgent_first(self):
         self.tasks.create({'title': 'mine'})
         self.tasks.create({'title': 'parked', 'tags': ['claude', 'parked']})

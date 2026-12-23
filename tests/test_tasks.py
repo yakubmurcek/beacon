@@ -92,6 +92,17 @@ class TasksStoreTest(unittest.TestCase):
         self.tasks.update(tid, {'status': 'todo'})  # a plain change asks for nothing
         self.assertEqual(self.tasks.get(tid)['status'], 'todo')
 
+    def test_the_same_claim_sent_again_is_still_its_own(self):
+        tid = self.tasks.create({'title': 'x'})['id']
+        mine = {'status': 'doing', 'if_status': 'todo', 'claim': 'Claude Code:a'}
+        self.tasks.update(tid, mine)
+        self.assertEqual(self.tasks.update(tid, mine)['status'], 'doing')  # the first answer was lost on the way
+        with self.assertRaises(ValueError):
+            self.tasks.update(tid, dict(mine, claim='Claude Code:b'))
+        self.tasks.update(tid, {'status': 'done'})
+        with self.assertRaises(ValueError):  # over since: not its own any more
+            self.tasks.update(tid, mine)
+
     def test_the_list_is_open_tasks_with_newest_activity_first(self):
         a = self.tasks.create({'title': 'a'})
         self.tasks.create({'title': 'b'})
