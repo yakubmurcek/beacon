@@ -61,7 +61,7 @@
   "lint/complexity/noArguments": 1,
   "lint/complexity/noExcessiveCognitiveComplexity": 32,
   "lint/complexity/noUselessEscapeInRegex": 1,
-  "lint/complexity/useArrowFunction": 6,
+  "lint/complexity/useArrowFunction": 5,
   "lint/complexity/useFlatMap": 1,
   "lint/complexity/useOptionalChain": 40,
   "lint/correctness/noUnusedFunctionParameters": 4,
