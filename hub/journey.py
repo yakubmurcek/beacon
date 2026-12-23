@@ -488,10 +488,10 @@ def tidy(steps: list[Obj]) -> list[Obj]:
 
 
 def meters(work: Obj, tries: int, allowed: Obj, now: float) -> list[Obj]:
-    """What one run used of what it may use: which try, how long, how much. A limit that could not be read shows none;
+    """What one run used of what it may use: which run, how long, how much. A limit that could not be read shows none;
     time a run stood still does not count for the limit, so more than all of it is not shown."""
     took = round(((work['until'] or now) - work['at']) / 60)
-    used = (('Try', tries, allowed.get('tries'), ''), ('Time', took, allowed.get('minutes'), 'min'),
+    used = (('Run', tries, allowed.get('tries'), ''), ('Time', took, allowed.get('minutes'), 'min'),
             ('Usage', round(float(work.get('usd') or 0), 2), allowed.get('usd'), '$'))
     return [{'label': label, 'used': n, 'of': of, 'unit': unit} for label, n, of, unit in used if of and 0 < n <= of]
 

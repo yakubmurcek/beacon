@@ -551,8 +551,9 @@ finished journeys, and the guardrails.
   `client/task-agent` or `client/tasks` needs its line in `read_note` / `agent_step`, or it is left out.
 - **Minutes**: from the last ask to the end; an ask that follows a wait of over 12 hours starts the clock anew. A gap of
   over 45 minutes is a step of its own: it waits for him, or nobody works on it.
-- **Limits used**: a worker's run shows which try it was, its minutes and its cost at list prices, each against the limit
-  in `client/task-agent` and `client/agentrun.py`. A limit that can't be read is left out.
+- **Limits used**: a worker's run shows which run it was since his last word (3 at most, most tasks are his after one
+  failure), its minutes and its cost at list prices, each against the limit in `client/task-agent` and
+  `client/agentrun.py`. A limit that can't be read is left out.
 - **Labs**: the finished ones are the source `agent_journeys`.
 - **Guardrails** (`hub/guards.py`): read from `.agent/automerge.json`, `client/task-agent`, `client/agentrun.py` and the
   worker units; the breaker's state is the one the merge gate's box reported.
