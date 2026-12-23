@@ -845,7 +845,7 @@ class Look(unittest.TestCase):
                                            'GH': gh,
                                            'gh_env': lambda: dict(os.environ), 'rules_at': lambda *a: self.rules,
                                            'label_one': lambda *a: self.labelled.append(a[0])}),
-                              (self.w, {'read': lambda *a: 'token=abcdef0123456789abcdef', 'off_now': lambda job: self.off})):
+                              (self.w, {'read': lambda *a: 'token=' + 'ab12' * 6, 'off_now': lambda job: self.off})):
             patch = mock.patch.multiple(target, **parts)
             patch.start()
             self.addCleanup(patch.stop)
@@ -894,7 +894,8 @@ class Look(unittest.TestCase):
     def test_the_evidence_holds_no_secret(self):
         self.look(verdict='unknown')
         self.assertEqual(set(self.seen), {'runs.json', 'failed-run.log', 'unit.txt', 'state.txt', 'journal.log'})
-        self.assertNotIn('abcdef0123456789', self.seen['journal.log'])
+        self.assertIn('token=', self.seen['journal.log'])
+        self.assertNotIn('ab12ab12', self.seen['journal.log'])
 
     def test_without_a_gate_it_waits_for_him(self):
         self.rules = None
