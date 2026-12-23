@@ -273,7 +273,7 @@ class Logins:
             self.ends[box] = (ends, now)
             st = state(ends, now)
             if self.notify and st in ('soon', 'out'):
-                when = time.strftime('%a %-d %b %H:%M', time.localtime(ends)) if ends else ''
+                when = settings.local(ends).strftime('%a %-d %b %H:%M') if ends else ''
                 self.notify({'title': f'🔑 Claude on {box} ' + (f'signs out {when}' if st == 'soon' else 'is signed out'),
                              'body': 'Tap, open the sign-in link, paste the code. About a minute.',
                              'link': f'{self.base}/machines#/login/{box}', 'level': 'normal',

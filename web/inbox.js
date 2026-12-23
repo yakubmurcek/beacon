@@ -31,7 +31,7 @@ const TABS = [
   ['news', 'News', '📰', 'No news in the last three days.'],
   ['earlier', 'Earlier', '🗂️', 'Nothing earlier in the last two weeks.'],
 ];
-const OVER = { fixed: ['✅', 'Fixed'], done: ['✔️', 'Done'], closed: ['✅', 'Closed'], quiet: ['💤', 'Went quiet'] };
+const OVER = { fixed: ['✅', 'Fixed'], done: ['✔️', 'Done'], closed: ['✅', 'Closed'], quiet: ['💤', 'Not reported again'] };
 
 const all = () => st.data?.threads || [];
 const inTab = (tab) => all().filter((t) => t.group === tab);

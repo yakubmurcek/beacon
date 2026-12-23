@@ -150,6 +150,8 @@ class Notify:
         every = n.get('every')
         every = int(every) if str(every or '').isdigit() else 0
         resolved = bool(n.get('resolved')) or title.startswith(RESOLVED_MARKS[0])
+        if level == 'urgent' and agent_fixes(key, title):
+            level = 'normal'  # an agent's job: it waits for a digest and its fix may withdraw it
         if resolved:
             level = 'inbox'  # a self-fixed failure never pings
         row = {'created_at': now, 'level': level, 'title': title, 'body': body, 'link': clean(n.get('link'), 500),
@@ -161,25 +163,26 @@ class Notify:
                 self.withdraw(row, con)
             same = None
             if key and every:
-                same = con.execute('SELECT id FROM notices WHERE key = ? AND created_at > ? ORDER BY id DESC LIMIT 1',
+                same = con.execute('SELECT id, level FROM notices WHERE key = ? AND created_at > ? ORDER BY id DESC LIMIT 1',
                                    (key, now - every)).fetchone()
             if not same and not resolved:
-                same = con.execute('SELECT id FROM notices WHERE topic = ? AND created_at > ? ORDER BY id DESC LIMIT 1',
+                same = con.execute('SELECT id, level FROM notices WHERE topic = ? AND created_at > ? ORDER BY id DESC LIMIT 1',
                                    (row['topic'], now - REPEAT)).fetchone()
+            if same:
+                since = [dict(r) for r in con.execute('SELECT * FROM notices WHERE id >= ? ORDER BY id', (same['id'],))]
+                if (level == 'urgent' and same['level'] != 'urgent') or inbox.turned(since, row):
+                    same = None  # it turned urgent, or came back after its 🟢: news, not a repeat
             if same:
                 con.execute('UPDATE notices SET repeats = repeats + 1 WHERE id = ?', (same['id'],))
                 return dict(self.get(same['id'], con), repeat=True)
-            if level == 'urgent' and agent_fixes(key, title):
-                row['level'] = level = 'normal'  # an agent's job: it waits for a digest and its fix may withdraw it
             if level != 'inbox' and not row['alone'] and self.told(row, con):
                 # the phone heard of this trouble today: kept, so the page knows it goes on, and no second ping
-                row.update(state='kept', level='normal')
-                level = 'normal'
+                row['state'] = 'kept'
             cur = con.execute('INSERT INTO notices (created_at, level, title, body, link, source, key, topic, alone, state) '
                               'VALUES (:created_at, :level, :title, :body, :link, :source, :key, :topic, :alone, :state)',
                               row)
             nid = cur.lastrowid
-        if level == 'urgent' or row['alone']:  # sent behind the request: a slow push never holds up the sender
+        if row['state'] == 'held' and (level == 'urgent' or row['alone']):  # behind the request: a slow push never holds it up
             if self.inline:
                 self.flush(now)
             else:
@@ -189,12 +192,9 @@ class Notify:
 
     def told(self, row, con):
         """The same trouble pinged, or is about to, in the last day (by its key, its first words, or another sender's name
-        for it). A trouble that turns urgent still goes out."""
+        for it). What broke again after its 🟢 and a trouble that turns urgent still go out."""
         day = [dict(r) for r in con.execute('SELECT * FROM notices WHERE created_at > ? ORDER BY id',
                                             (row['created_at'] - 86400,))]
-        if row['level'] == 'urgent' and any(x['level'] == 'urgent' and x['state'] == 'pushed' and x['topic'] == row['topic']
-                                            for x in day):
-            return True
         return inbox.told_today(day, row)
 
     @staticmethod
@@ -362,11 +362,14 @@ class Notify:
     # ------------------------------------------------------------ the inbox page
 
     def view(self, now=None, limit=50):
-        now = now or time.time()
+        now, known = now or time.time(), self.known()
         with self.store.connect() as con:
             notices = [dict(r) for r in con.execute('SELECT * FROM notices ORDER BY id DESC LIMIT ?', (limit,))]
-            recent = [dict(r) for r in con.execute('SELECT * FROM notices WHERE created_at > ? ORDER BY id',
-                                                   (now - inbox.WINDOW,))]
+            recent = [dict(r) for r in con.execute(
+                # what is told once and still open (an alarm on the hub's list, a job self-repair gave up on) has no age limit
+                "SELECT * FROM notices WHERE created_at > ? OR key LIKE 'repair:%' "
+                'OR key IN (SELECT value FROM json_each(?)) ORDER BY id',
+                (now - inbox.WINDOW, json.dumps(sorted(known.alarms or ()))))]
             since = self.day_start(now) - 6 * 86400
             pushes = [dict(r) for r in con.execute('SELECT * FROM pushes WHERE at >= ? ORDER BY id DESC', (since,))]
             made = con.execute('SELECT created_at, level FROM notices WHERE created_at >= ?', (since,)).fetchall()
@@ -381,7 +384,7 @@ class Notify:
                 'pushes': sum(start <= p['at'] < end and p['ok'] for p in pushes),
                 'urgent': sum(start <= p['at'] < end and p['ok'] and p['level'] == 'urgent' for p in pushes),
             })
-        threads = inbox.threads(recent, self.known(), now)
+        threads = inbox.threads(recent, known, now)
         return {'now': now, 'unread': sum(t['unread'] for t in threads), 'threads': threads, 'notices': notices,
                 'pushes': pushes[:100], 'days': days,
                 'channel': self.channel_name() if self.send else 'none',

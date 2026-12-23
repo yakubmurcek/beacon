@@ -32,7 +32,7 @@ import sqlite3
 import threading
 import time
 
-from settings import CONFIG
+from settings import CONFIG, local
 
 log = logging.getLogger('beacon.rank')
 
@@ -235,7 +235,7 @@ class Rank:
                 datetime.date.fromisoformat(str(r['day'])[:10])
                 rels.append((str(r['key'])[:200], str(r['day'])[:10], str(r.get('kind') or '')[:20], str(r.get('what') or '')[:200]))
         sources = {k: v for k, v in (body.get('sources') or {}).items() if isinstance(v, dict)}
-        cutoff = (datetime.date.today() - datetime.timedelta(days=KEEP_DAYS)).isoformat()
+        cutoff = (local().date() - datetime.timedelta(days=KEEP_DAYS)).isoformat()
         with self.store.connect() as con:
             con.executemany('INSERT INTO rank_days (day, key, value) VALUES (?, ?, ?) '
                             'ON CONFLICT(day, key) DO UPDATE SET value=excluded.value', rows)

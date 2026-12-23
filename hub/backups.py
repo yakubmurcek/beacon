@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
-from settings import CONFIG
+from settings import CONFIG, local
 
 log = logging.getLogger('beacon.backups')
 
@@ -186,8 +186,7 @@ def folder_lines(folders: list[dict[str, Any]], box: str) -> list[dict[str, Any]
 
 
 def day(at: float) -> str:
-    t = time.localtime(at)
-    return f'{t.tm_mday} {time.strftime("%b", t)}'
+    return local(at).strftime('%-d %b')
 
 
 # ------------------------------------------------------------ reading the probe
