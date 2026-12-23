@@ -84,11 +84,16 @@ function drawSky() {
   const cols = ph ? 1 : 3;
   const rowH = ph ? 170 : 320;
   el.style.height = `${Math.ceil(areas.length / cols) * rowH + (ph ? 10 : 30)}px`;
+  /** @type {DOMRect[]} */
+  const taken = [];
+  let low = 0;
   areas.forEach((a, ai) => {
     const fs = data.features.filter((f) => f.area === a.id);
     const cx = ph ? W / 2 : (ai % cols + 0.5) / cols * W;
     const cy = Math.floor(ai / cols) * rowH + rowH / 2 + (ph ? 0 : 15);
-    el.append(h('div', { class: 'map-area', style: `left:${ph ? 16 : cx}px;top:${ph ? cy - rowH / 2 + 14 : cy}px${ph ? ';transform:none' : ''}` }, a.label));
+    const label = h('div', { class: 'map-area', style: `left:${ph ? 16 : cx}px;top:${ph ? cy - rowH / 2 + 14 : cy}px${ph ? ';transform:none' : ''}` }, a.label);
+    el.append(label);
+    taken.push(label.getBoundingClientRect());
     let prev = null;
     fs.forEach((f, i) => {
       let x; let y;
@@ -98,12 +103,9 @@ function drawSky() {
         y = cy - rowH / 2 + (i % 2 ? 118 : 62);
       } else {
         const ang = i / fs.length * Math.PI * 2 + ai * 0.9;
-        const crowd = fs.length > 7;  // a big group: a wider ring, every other star lower, so no two names touch
-        x = cx + Math.cos(ang) * Math.min(W / cols * (crowd ? 0.37 : 0.34), crowd ? 150 : 125);
-        y = cy + Math.sin(ang) * (crowd ? 104 : 92) + (crowd && i % 2 ? 30 : 0);
+        x = cx + Math.cos(ang) * Math.min(W / cols * 0.34, 125);
+        y = cy + Math.sin(ang) * 92;
       }
-      if (prev) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
-      prev = [x, y];
       const [tone] = STATE[f.state] || STATE.unwatched;
       const star = h('button', {
         class: `map-star ${tone}${f.flow ? ' lit' : ''}`, style: `left:${x}px;top:${y}px`, type: 'button',
@@ -111,8 +113,27 @@ function drawSky() {
         onclick: () => zoom(star, f.id),
       }, h('i', { 'aria-hidden': 'true' }), h('b', {}, f.title));
       el.append(star);
+      y += clear(star, taken, y);
+      if (prev) svg.append(s('line', { x1: prev[0], y1: prev[1], x2: x, y2: y, class: 'map-sky-line' }));
+      prev = [x, y];
+      low = Math.max(low, y + star.offsetHeight);
     });
   });
+  el.style.height = `${Math.max(low + 10, parseFloat(el.style.height))}px`;
+}
+
+/** Move a star down until its name touches no other name; returns by how much.
+ * @param {HTMLElement} star @param {DOMRect[]} taken the names already placed @param {number} y */
+function clear(star, taken, y) {
+  const name = /** @type {HTMLElement} */ (star.querySelector('b'));
+  const at = name.getBoundingClientRect();
+  let down = 0;
+  /** @param {DOMRect} o */
+  const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - 20 < o.bottom && at.bottom + down > o.top - 2;
+  for (let o = taken.find(hits); o && down < 240; o = taken.find(hits)) down = o.bottom - at.top + 21;
+  star.style.top = `${y + down}px`;
+  taken.push(new DOMRect(at.x, at.y + down, at.width, at.height));
+  return down;
 }
 
 function zoom(star, id) {
