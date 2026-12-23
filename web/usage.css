@@ -424,7 +424,7 @@
   .us-bar .sel select { width: 100%; padding-right: var(--sp-6); }
   .usage-page .panel { padding: var(--sp-4); }
   .usage-page .panel-head .seg { margin-left: 0; }
-  .usage-page .panel-head #search { flex: 1 1 160px; width: auto; min-width: 0; margin-left: 0; }
+  .usage-page .panel-head #search { flex: 1 1 100%; width: auto; min-width: 0; margin-left: 0; }
   .fr-s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kpi.pic { min-height: 168px; padding: var(--sp-4); }
   .kpi.pic .value { font-size: var(--fs-2xl); }
