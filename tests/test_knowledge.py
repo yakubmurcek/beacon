@@ -327,7 +327,8 @@ class NotePageTest(unittest.TestCase):
         js = """
 const [parts, md] = process.argv.slice(1);
 global.window = { BEACON: { timezone: 'Europe/Prague' } };
-global.document = { documentElement: {} }; global.MutationObserver = class { observe() {} };
+global.document = { documentElement: {}, addEventListener() {}, querySelector: () => null, getElementById: () => null };
+global.addEventListener = global.requestAnimationFrame = () => {}; global.MutationObserver = class { observe() {} };
 console.log((await import('file://' + parts)).noteHtml(md, () => null));
 """
         return subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
