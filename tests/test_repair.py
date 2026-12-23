@@ -841,7 +841,8 @@ class Look(unittest.TestCase):
         os.chmod(gh, 0o700)
         self.labelled = []
         self.rules = {'deny_paths': ['^secret/']}
-        for target, parts in ((self.w.ta, {'PROJECTS': os.path.dirname(self.home), 'WORK': os.path.join(self.root, 'work'), 'GH': gh,
+        for target, parts in ((self.w.ta, {'PROJECTS': os.path.dirname(self.home), 'WORK': os.path.join(self.root, 'work'),
+                                           'GH': gh,
                                            'gh_env': lambda: dict(os.environ), 'rules_at': lambda *a: self.rules,
                                            'label_one': lambda *a: self.labelled.append(a[0])}),
                               (self.w, {'read': lambda *a: 'token=abcdef0123456789abcdef', 'off_now': lambda job: self.off})):
@@ -849,8 +850,8 @@ class Look(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.off = ''
-        self.order = {'do': 'look', 'job': 'nightly', 'unit': 'nightly', 'machine': 'devbox', 'kind': 'timer', 'cause': 'c', 'task': 5,
-                      'act': True, 'log': ["KeyError: 'total'"], 'runs': [],
+        self.order = {'do': 'look', 'job': 'nightly', 'unit': 'nightly', 'machine': 'devbox', 'kind': 'timer', 'cause': 'c',
+                      'task': 5, 'act': True, 'log': ["KeyError: 'total'"], 'runs': [],
                       'policy': {'title': 'Nightly', 'why': '', 'retry': True, 'repo': 'app'}}
 
     @staticmethod
