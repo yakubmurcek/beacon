@@ -122,7 +122,8 @@ class Notify:
         self.sending = threading.Lock()  # one flush at a time (the minute loop and an urgent post's thread)
         self.inline = False  # tests: an urgent post flushes before it returns
         self.off = off or (lambda: '')  # why the channel can't push at all ('' = it can): no key, no phone
-        self.known: Callable[[], inbox.Known] = inbox.Known  # what else the hub knows (open alarms, tasks, job names); the live hub sets it
+        # what else the hub knows (open alarms, tasks, job names); the live hub sets it
+        self.known: Callable[[], inbox.Known] = inbox.Known
         self.down = False  # the last push failed: logged once when it goes down and once when it is back
         with store.connect() as con:
             con.executescript(SCHEMA)
