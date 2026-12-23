@@ -10,10 +10,32 @@ export const $ = (id) => document.getElementById(id);
 // The last data a page showed, kept in this browser, so the next load paints at once and refreshes
 // behind it instead of showing an empty page first. Storage can be full or blocked: then no snapshot.
 export const snap = {
-  get(k) { try { return JSON.parse(localStorage.getItem(SNAP + k)); } catch { return null; } },
-  set(k, v) { snapPut(SNAP + k, JSON.stringify(v)); },
+  get(k) {
+    try {
+      const v = JSON.parse(localStorage.getItem(SNAP + k));
+      ownShown ||= v !== null && ownPage(k);
+      return v;
+    } catch { return null; }
+  },
+  set(k, v) { ownShown ||= ownPage(k); snapPut(SNAP + k, JSON.stringify(v)); },
+  /** What only his login may read leaves this browser. */
+  forget() {
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith(SNAP) && OWN.test(k.slice(SNAP.length))) localStorage.removeItem(k); } catch { /* blocked */ }
+  },
 };
 const SNAP = 'hub.snap.', SNAP_AT = 'hub.snapAt';  // SNAP_AT: when each snapshot was last written, by key
+// Kept answers the hub gives only to his login (tests/test_shared_js.py fails when one is missing here).
+const OWN = /^(beacon-map$|usage-map$|meetings$|logins$|week|kn\.|buildlog\.|moves\.)/;
+const ownPage = (k) => OWN.test(k) && !/^(logins$|moves\.)/.test(k);  // these two are only a part of an open page
+let ownShown = false;  // this page shows such an answer
+if (document.documentElement.dataset?.own === undefined) snap.forget();  // the hub marks a page his login opened (server.py static_body)
+
+/** A read was refused, his login is gone: the kept answers go, and a page that shows one starts again without it. */
+export function signedOut() {
+  snap.forget();
+  if (ownShown) location.reload();
+  ownShown = false;
+}
 // iPhone Safari keeps ~5 MB a site and every page snapshots: when it is full, the page he has not opened for longest
 // gives its place (that page loads from the hub once) and the page in front keeps its instant paint.
 function snapPut(key, text) {
@@ -201,9 +223,20 @@ function hubApiUrl(path) {
 /** Reads under way, by path: two parts of a page that ask for the same thing at once share one answer. */
 const asking = new Map();
 export function api(path, body) {
-  if (body !== undefined) return ask(path, body);
-  if (!asking.has(path)) asking.set(path, ask(path).finally(() => asking.delete(path)));
+  if (body !== undefined) {  // a write: a read from before it is no answer after it
+    asking.clear();
+    return ask(path, body).finally(() => asking.clear());
+  }
+  if (!asking.has(path)) {
+    const got = ask(path).finally(() => { if (asking.get(path) === got) asking.delete(path); });
+    asking.set(path, got);
+  }
   return asking.get(path);
+}
+
+function refused(read) {
+  if (read) signedOut();
+  return new Error('Not allowed to write here: open this page through its tailnet name (http://beacon) on your own tailnet login.');
 }
 
 async function ask(path, body = undefined) {
@@ -223,9 +256,9 @@ async function ask(path, body = undefined) {
     }
     await new Promise((ok) => setTimeout(ok, 1500));
   }
-  if (r.headers.get('X-Stale')) dispatchEvent(new Event('hub:stale'));  // keepFresh() asks again soon
+  if (r.headers.get('X-Stale') === '1') dispatchEvent(new Event('hub:stale'));  // keepFresh() asks again soon
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401) throw new Error('Not allowed to write here: open this page through its tailnet name (http://beacon) on your own tailnet login.');
+  if (r.status === 401) throw refused(body === undefined);
   if (r.status >= 502 && r.status <= 504) throw new Error('Hub is restarting. Back in a moment.');
   if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
   return data;

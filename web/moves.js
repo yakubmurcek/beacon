@@ -54,6 +54,7 @@ export function mountMoves(page) {
     if (busy || asking || document.hidden) return;
     try {
       const r = await fetch(`/api/moves?page=${encodeURIComponent(page)}`, { cache: 'no-cache' });
+      if (r.status === 401) { snap.forget(); data = { moves: [] }; draw(); }
       if (!r.ok) return;  // not his login, or an older hub: the page simply has no row
       const got = await r.json();
       const first = !snap.get(KEPT);

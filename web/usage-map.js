@@ -1,7 +1,7 @@
 // Usage map (task 2496): how he uses Beacon itself. Every part of every page from /ux-map.json, how often it was on
 // his screen and how often he tapped it, phone and desktop apart, and whether the collector (web/ux.js) is working.
 // Read-only: nothing here changes a page. Later layers (proposals, the change history with Undo) build on this.
-import { $, ago, dayMonth, emptyState, h, keepFresh, num, snap } from './shared.js';
+import { $, ago, dayMonth, emptyState, h, keepFresh, num, signedOut, snap } from './shared.js';
 import { GROUPS, PAGES } from './nav-pages.js';
 
 const st = { device: 'phone', days: 14, show: 'all', data: null };
@@ -29,6 +29,7 @@ async function load() {
   try {
     const dev = st.device === 'all' ? '' : `&device=${st.device}`;
     const r = await fetch(`/api/ux?days=${st.days}${dev}`, { cache: 'no-store' });
+    if (r.status === 401) signedOut();
     if (!r.ok) throw new Error(r.status === 401 ? 'Open this from your own device: the numbers are yours only.' : `The hub answered ${r.status}`);
     st.data = await r.json();
     $('error').hidden = true;

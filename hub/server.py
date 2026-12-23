@@ -143,7 +143,7 @@ def rows_only(rows):
     return [{k: v for k, v in t.items() if k not in LONG} for t in rows]
 
 
-def static_body(full, etag, ctype, gz):
+def static_body(full, etag, ctype, gz, own=False):
     """The bytes to send for a web/ file: a page gets its CSS and JS versioned (hub/assets.py), text is gzipped when asked."""
     key = (full, etag, gz)
     body = _STATIC.get(key)
@@ -152,6 +152,8 @@ def static_body(full, etag, ctype, gz):
             body = f.read()
         if ctype == 'text/html':
             body = assets.page(body.decode('utf-8')).encode('utf-8')
+            if own:  # his login: the page may draw the login-only data it kept (web/shared.js snap)
+                body = body.replace(b'<html lang="en"', b'<html lang="en" data-own', 1)
         if gz and (ctype.startswith('text/') or ctype in ('application/javascript', 'image/svg+xml')) and len(body) > 1400:
             body = gzip.compress(body, 6)
         if len(_STATIC) > 400:
@@ -239,6 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         if etag and self.headers.get('If-None-Match') == etag:  # the browser holds this very answer: nothing to send again
             self.send_response(304)
             self.send_header('ETag', etag)
+            self.send_header('X-Stale', '1' if stale else '0')  # said either way: a browser keeps the held answer's old headers
             self.send_header('Cache-Control', 'private, no-cache')
             self.end_headers()
             return
@@ -1199,8 +1202,9 @@ class Handler(BaseHTTPRequestHandler):
         round trip per file."""
         st = os.stat(full)
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        own = full.endswith('.html') and bool(self.task_writer())
         if full.endswith('.html'):  # its links carry the versions of its CSS and JS: a change to any of them is a new page
-            etag = etag[:-1] + f'-{assets.changed():x}-{assets.config_version()}"'
+            etag = etag[:-1] + f'-{assets.changed():x}-{assets.config_version()}{"-own" if own else ""}"'
         versioned = 'v=' in (query or '')
         cache = FOREVER if versioned or rel.startswith('fonts/') else 'no-cache'
         if self.headers.get('If-None-Match') == etag:
@@ -1210,7 +1214,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         ctype = mimetypes.guess_type(full)[0] or 'application/octet-stream'
-        body = static_body(full, etag, ctype, 'gzip' in self.headers.get('Accept-Encoding', ''))
+        body = static_body(full, etag, ctype, 'gzip' in self.headers.get('Accept-Encoding', ''), own)
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         if ctype.startswith('text/') or ctype in ('application/javascript', 'image/svg+xml'):

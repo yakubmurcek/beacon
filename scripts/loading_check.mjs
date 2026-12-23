@@ -6,6 +6,7 @@
 //   - content that goes away again while it loads (blank a second time)
 //   - an entry animation of the page's own on top of the one cross-fade between pages (web/load.js, web/hub.css)
 //   - the page moving under his eyes: layout shift over SHIFT
+//   - login-only content kept in the browser and drawn although the login is gone
 //   - the same data asked for twice in one load, or more code than CODE_KB
 //   - the first paint later than FIRST_MS after the HTML is there
 // Stable on a busy box: all but the last come from what the page did, not from how long it took, each page has up to
@@ -19,13 +20,14 @@ const ONLY = (at < 0 ? process.env.LAYOUT_PAGES : flags[at + 1])?.split(',') || 
 const SHIFT = 0.1;  // Google's "good" limit for cumulative layout shift
 const CODE_KB = 700;  // a page's scripts and styles, unpacked
 const FIRST_MS = 1500;
+const PRIVATE = ['/week', '/meetings', '/usage-map', '/beacon-map', '/buildlog'];  // all of it is for his login only
 const TRIES = 3;
 const ENOUGH = 12;  // characters: fewer than this in main is an empty page
 const LIVE_PAGES = new Set(['/labs']);  // its content is its fixed text: nothing to keep from the last visit
 
 // Runs in the page before its own scripts.
 function watch() {
-  const w = { paint: null, low: null, moved: 0, played: [], shifts: [] };
+  const w = { paint: null, drawn: false, low: null, moved: 0, played: [], shifts: [] };
   Object.assign(window, { loadWatch: w });
   const main = () => document.querySelector('main');
   const size = () => {  // drawn text, plus pictures: a map is content too
@@ -37,6 +39,7 @@ function watch() {
   let top = 0;
   const step = () => {
     const now = look();
+    w.drawn ||= Boolean(main()?.querySelector('#view > :not(.sk, .empty-state)'));  // content, not a shape or a refusal
     if (!now.shape) {
       if (now.size < top * 0.3) w.low = { from: top, to: now.size, at: Math.round(now.at) };
       top = Math.max(top, now.size);
@@ -118,6 +121,13 @@ for (const view of VIEWS) {
       if (process.env.LOADING_LOG) console.log(path, view.name, again ? 'again' : 'first', found.join('; ') || 'ok');
       if (found.length) wrong.add(path);
     }
+  }
+  // the same browser without the login: what these pages kept stays off the screen from the first paint
+  await page.context().setExtraHTTPHeaders({});
+  for (const path of auth.extraHTTPHeaders ? PRIVATE.filter((p) => ONLY.includes(p)) : []) {
+    await page.goto(HUB + path, { waitUntil: 'load' });
+    await quiet(page);
+    if (await page.evaluate(() => window.loadWatch.drawn)) problems.push(`${path} (${view.name}), login gone: shows what the browser kept from before (OWN, web/shared.js)`);
   }
   await page.context().close();
   // what a busy box got wrong once is not a finding: each such page alone in a new browser, until it comes through clean

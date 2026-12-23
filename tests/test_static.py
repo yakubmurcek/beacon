@@ -114,6 +114,24 @@ class StaticTest(LiveHub, unittest.TestCase):
         self.assertEqual((ask(page), ask(page)), ((3, None), (3, None)))
         self.server.CACHE._vals['/api/machines', handler.machines] = (time.time() - 300, {'n': 3})
         self.assertEqual(ask(page), (3, '1'))
+        # the live address speaks HTTP/1.1, where a browser asks with the ETag it holds and keeps that answer's old headers
+        with mock.patch.object(handler, 'protocol_version', 'HTTP/1.1'):
+            for age, said in ((300, '1'), (0, '0')):
+                self.server.CACHE._vals['/api/machines', handler.machines] = (time.time() - age, {'n': 3})
+                held = {**page, 'If-None-Match': self.get('/api/machines', page)[0].getheader('ETag')}
+                self.server.CACHE._vals['/api/machines', handler.machines] = (time.time() - age, {'n': 3})
+                res, _ = self.get('/api/machines', held)
+                self.assertEqual((res.status, res.getheader('X-Stale')), (304, said))
+
+    def test_a_page_knows_at_once_whether_it_may_show_his_kept_data(self):
+        tags = {}
+        for who, headers in (('him', self.me()), ('a server', {'X-Forwarded-For': self.SERVER_IP}), ('nobody', {})):
+            res, page = self.get('/week', headers)
+            tags[who] = res.getheader('ETag')
+            self.assertEqual(b'<html lang="en" data-own>' in page, who == 'him', who)
+            again, _ = self.get('/week', {**headers, 'If-None-Match': tags['him']})
+            self.assertEqual(again.status, 304 if who == 'him' else 200, who)
+        self.assertEqual(len(set(tags.values())), 2)
 
     def test_head_sends_the_headers_without_the_body(self):
         con = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)

@@ -2,7 +2,7 @@
 // grouped by area. A star's colour is its live state; tapping one zooms into it: what it does, its flow (when it has
 // one), its knobs as they really run, what watches it, the code and jobs underneath and the pages it shows on.
 // The one source is web/features.json, joined with live state by hub/featuremap.py (GET /api/map). Read-only.
-import { $, ago, emptyState, h, num, s, snap } from './shared.js';
+import { $, ago, emptyState, h, num, s, signedOut, snap } from './shared.js';
 import { PAGES } from './nav-pages.js';
 
 /** @type {any} */
@@ -21,6 +21,7 @@ const pageOf = (part) => {
 async function load() {
   try {
     const r = await fetch('/api/map', { cache: 'no-store' });
+    if (r.status === 401) signedOut();
     if (!r.ok) throw new Error(r.status === 401 ? 'Open this from your own phone or computer: the map shows your own use of Beacon.' : `The map did not load (${r.status}).`);
     data = await r.json();
     snap.set('beacon-map', data);
