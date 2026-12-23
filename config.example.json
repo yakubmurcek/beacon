@@ -284,5 +284,12 @@
   "job_search": {
     "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. Empty = no job search on the page. examples/job-search is a worked example to copy; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",
     "data": ""
+  },
+  "knowledge": {
+    "_about": "Knowledge (hub/knowledge.py) and Notes only (hub/shownotes.py). quiet_days: how long a source may bring nothing new before it counts as stopped (3 when unnamed). retired: sources that ended on purpose. steps: the jobs behind each step of the picture on the first screen, by the name Machines shows. show_list: the file that names every note the Notes only page may show; missing = that page is empty.",
+    "quiet_days": {"claude-sessions": 1, "icloud-mail": 2, "imessage": 2, "transcripts": 14, "brain": 2},
+    "retired": ["hermes"],
+    "steps": {"collect": ["ai-corpus-ingest"], "index": ["gbrain-notes-sync", "gbrain-refresh"], "meaning": ["gbrain-embed"], "ask": ["gbrain", "ai-corpus-mcp"]},
+    "show_list": "~/.config/beacon/show-notes.txt"
   }
 }
