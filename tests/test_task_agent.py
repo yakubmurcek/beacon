@@ -2598,15 +2598,21 @@ class AutoMergeTest(unittest.TestCase):
             self.gates.append(1)
             return False, says[0]
         self.agent.agentrun.merge_gate = gate
-        says[:] = ['the independent review found: the review did not run (timed out)']
+        says[:] = [self.agent.agentrun.Unfinished('the review did not run (timed out)')]
         for _ in range(5):
             self.round(tried)
         self.assertEqual((len(self.gates), self.merged), (3, []))
         self.gates, tried = [], {}
-        says[:] = ['the independent review found: it drops a check']
+        # the reviewer's own words never make a no unfinished, whatever they say
+        says[:] = ['the independent review found: the review did not run on the new file, it drops a check']
         for _ in range(3):
             self.round(tried)
         self.assertEqual((len(self.gates), self.merged), (1, []))
+        self.agent.agentrun.merge_gate = lambda *a: (None, 'the plan')  # the plan's limit costs no try
+        tried = {}
+        for _ in range(5):
+            self.round(tried)
+        self.assertEqual(tried, {})
 
     def test_files_that_keep_it_his(self):
         f, rules = self.file, self.RULES
