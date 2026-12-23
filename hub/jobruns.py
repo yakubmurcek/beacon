@@ -42,7 +42,8 @@ OLD_SEC = 90 * 86400      # a job nobody has reported on this long: its file goe
 
 HIDDEN = '[hidden]'
 _KNOWN = re.compile(
-    r'(?<!\d)\d{8,12}:[A-Za-z0-9_-]{30,}|\b(?:sk-[A-Za-z0-9_-]{16,}[A-Za-z0-9_/+=-]*|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}'
+    r'(?<!\d)\d{8,12}:[A-Za-z0-9_-]{30,}|\b(?:sk-[A-Za-z0-9_-]{16,}[A-Za-z0-9_/+=-]*'
+    r'|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}'
     r'|xox[abeprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}'
     r'|(?:sk|pk|rk|whsec)_(?:live_|test_)?[A-Za-z0-9]{16,}|apify_api_[A-Za-z0-9]{16,}|sbp_[A-Za-z0-9]{20,}'
     r'|eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+){1,2})')
@@ -58,7 +59,8 @@ _QUOTED = (r"""b?(?:\\{1,4}"[^"\n]*|\\{1,4}'[^'\n]*|"(?:[^"\\]|\\[\s\S]){0,4000}
 _VALUE = _QUOTED + r"""|[^\s"']+"""
 # a header's value has several parts (Basic x, a=1; b=2): in a quoted pair it ends with its quote, else with the line
 _HEADER = re.compile(r"""((?:authorization|cookies?)[ \t]*[=:][ \t]*)[^\n]+""", re.I)
-_HEADER_QUOTED = re.compile(r"""((?:authorization|cookies?)\\{0,4}["'][ \t]*[=:][ \t]*)(?:""" + _QUOTED + r"|[^\n]+)", re.I)
+_HEADER_QUOTED = re.compile(r"""((?:authorization|cookies?)\\{0,4}["'][ \t]*[=:][ \t]*)"""
+                            r"""(?:\[hidden\]|""" + _QUOTED + r"|[^\n]+)", re.I)
 _AUTH = re.compile(r'\b((?:[Bb]earer|BEARER)\s+(?=[A-Za-z0-9._~+/=-]{8})'
                    r'|(?:[Bb]asic|BASIC|[Tt]oken)\s+(?=[A-Za-z0-9._~+/=-]{8})(?=[A-Za-z._~+/=-]*(?:\d|[a-z][A-Z]|=)))'
                    r'[A-Za-z0-9._~+/=-]+')
