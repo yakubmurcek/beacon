@@ -34,7 +34,7 @@ export function line(j) {
 export const lower = (t) => (/^([A-Z][a-z]|A )/.test(t) && !/^(Beacon|Claude|Lighthouse|Decisions|Tasks|Machines|Leads|Labs|Money)\b/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
 
 // an error that names no cause: an exit code, or a program's own chatter
-const EMPTY = /^\s*(last (exit code|result)|exit code|ended with)\b|:(INFO|WARNING|VERBOSE\d*):/i;
+const EMPTY = /(?:^\s*(?:last (?:exit code|result)|exit code|ended with)\b)|(?::(?:INFO|WARNING|VERBOSE\d*):)/i;
 
 /** The step an error came from, or -1 when nobody can tell: a wrong red step is worse than none. A job with one
  * working step can only have failed there; else the error must name the tool of exactly one step (`asc: no report`),

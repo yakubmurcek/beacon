@@ -119,7 +119,7 @@ function drawSky() {
       low = Math.max(low, y + star.offsetHeight);
     });
   });
-  el.style.height = `${Math.max(low + 10, parseFloat(el.style.height))}px`;
+  el.style.height = `${Math.max(low + 10, Number.parseFloat(el.style.height))}px`;
 }
 
 /** Move a star down until its name touches no other name; returns by how much.
