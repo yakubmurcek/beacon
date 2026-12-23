@@ -635,6 +635,9 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
     def test_a_look_question_from_elsewhere_is_marked_on_its_card(self):
         q = self.server.Handler.questions.create({'question': 'Merge the redesign?', 'options': ['Yes'], 'project': 'x'})
         self.assertTrue(q['needs_see'])
+        self.assertFalse(self.server.Handler.questions.create({'question': 'Merge the redesign?', 'options': ['Yes'],
+                                                               'context': 'https://github.com/o/r/pull/7',
+                                                               'project': 'y'})['needs_see'])  # its link is there
         self.assertFalse(self.server.Handler.questions.create({'question': 'Renew OpenCode Go?', 'options': ['Yes'],
                                                                'project': 'x'})['needs_see'])
         with self.assertRaises(ValueError):

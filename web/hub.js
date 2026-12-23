@@ -13,18 +13,20 @@
   let pill = null;
   function hide() { if (pill) { pill.remove(); pill = null; } }
   // A decision that came in since he last looked: a pill on top of any page, one tap opens that card (2026-11-24:
-  // "when a new decision comes nothing happens on the page").
+  // "when a new decision comes nothing happens on the page"). Only how many: he shares his screen, so what it asks
+  // stays behind the tap.
   function alertNew(qs) {
     const top = Math.max(0, ...qs.map((q) => q.id));
     if (get(SEEN) == null) put(SEEN, top);  // the first visit: what is already open is not news
     const seen = Number(get(SEEN)) || 0;
     const fresh = qs.filter((q) => q.id > seen).sort((a, b) => b.id - a.id);
     if (onDecisions || !fresh.length) return hide();
-    const text = fresh.length === 1 ? `New decision: ${fresh[0].question}` : `${fresh.length} new decisions`;
-    if (pill && pill.dataset.text === text) return;
+    const text = `${fresh.length} new decision${fresh.length === 1 ? '' : 's'}`;
+    const key = `${top} ${text}`;  // one answered and another come in: the same words, a different card
+    if (pill && pill.dataset.key === key) return;
     hide();
     pill = document.createElement('div');
-    pill.className = 'new-decision'; pill.dataset.text = text; pill.setAttribute('role', 'status');
+    pill.className = 'new-decision'; pill.dataset.key = key; pill.setAttribute('role', 'status');
     const a = document.createElement('a');
     a.href = `/decisions?new=${fresh[0].id}`;
     a.innerHTML = '<span class="dot" aria-hidden="true"></span>';
@@ -39,7 +41,7 @@
   }
   async function refresh() {
     try {
-      const r = await fetch('/api/questions?status=open&limit=500', { cache: 'no-store' });
+      const r = await fetch('/api/questions?status=open&limit=500&brief=1', { cache: 'no-cache' });
       if (!r.ok) return;
       const now = Date.now() / 1000;  // cards he put off with Later don't count until they come back
       const qs = ((await r.json()).questions || []).filter((q) => !(q.later_until > now));
@@ -48,7 +50,7 @@
       alertNew(qs);
     } catch { /* hub down: keep the last count */ }
   }
-  void refresh();
+  addEventListener('load', () => { void refresh(); });  // after the page's own data
   setInterval(() => { if (!document.hidden) void refresh(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
   window.hubRefreshBadge = () => { void refresh(); };  // pages call it after he answers
@@ -133,7 +135,6 @@
       addEventListener('resize', () => { size(); draw(); });
     }
     size(); draw();
-    requestAnimationFrame(() => canvas.classList.add('on'));
     cancelAnimationFrame(raf);
     if (!reduce.matches && !document.hidden) raf = requestAnimationFrame(loop);
   }
@@ -167,19 +168,11 @@
   }).catch(() => { /* keep the still icon */ });
 })();
 
-// The feedback pen (feedback.js): loaded after the page, so it never slows the first paint.
-(function () {
-  const s = document.createElement('script');
-  s.src = '/feedback.js'; s.defer = true;
-  document.head.appendChild(s);
-})();
-
-// How he uses Beacon (ux.js, task 2496): loaded after the page like the pen; it only watches, never changes the page.
-(() => {
-  const s = document.createElement('script');
-  s.src = '/ux.js'; s.defer = true;
-  document.head.appendChild(s);
-})();
+// The feedback pen (feedback.js) and how he uses Beacon (ux.js, task 2496: it only watches, never changes the page): both
+// wait until the page has its own data, so they take nothing from the first paint.
+addEventListener('load', () => {
+  for (const src of ['/feedback.js', '/ux.js']) document.head.append(Object.assign(document.createElement('script'), { src }));
+});
 
 // ⌘K search (cmdk.js): a search button in the header, and ⌘K / Ctrl+K from anywhere. "/" opens it too, except on a
 // page with its own search box (Tasks, Machines, Knowledge), where "/" stays that box's. The box itself loads on the

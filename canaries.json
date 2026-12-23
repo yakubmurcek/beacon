@@ -181,10 +181,7 @@
    "run": "layout",
    "expect": "the header breaks onto a second row",
    "file": "web/hub.css",
-   "replace": [
-    "  .apps .app { gap: 6px; padding: 0 var(--sp-2); }",
-    "  .apps .app { gap: 6px; padding: 0 var(--sp-5); }"
-   ],
+   "append": "\n@media (min-width: 1161px) { .apps .app { padding: 0 36px; } }\n",
    "pages": "/team,/machines"
   },
   {

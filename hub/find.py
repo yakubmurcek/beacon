@@ -8,11 +8,12 @@ open beats closed, newer beats older. Knowledge notes come only when the caller 
 import contextlib
 import logging
 import re
-import time
 import unicodedata
 from collections.abc import Callable
 from typing import Any, Protocol, cast
 from urllib.parse import quote
+
+from settings import local
 
 try:
     from .store import fold as _fold
@@ -154,10 +155,9 @@ def _cut(text: Any, width: int = SUB) -> str:
 
 def _day(ts: Any) -> str:
     try:
-        t = time.localtime(float(ts))
+        return local(float(ts)).strftime('%-d %b')
     except (TypeError, ValueError, OverflowError, OSError):
         return ''
-    return f"{t.tm_mday} {time.strftime('%b', t)}"
 
 
 def _rows(v: Any) -> list[Row]:

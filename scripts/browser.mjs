@@ -3,8 +3,8 @@
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
-export const PAGES = ['/team', '/week', '/tasks', '/decisions', '/inbox', '/outreach', '/knowledge', '/usage', '/machines', '/ai',
-  '/power', '/buildlog', '/labs', '/rank', '/usage-map', '/map', '/beacon-map', '/meetings', '/clients'];
+export const PAGES = ['/team', '/journey', '/week', '/tasks', '/decisions', '/inbox', '/outreach', '/knowledge', '/usage', '/machines', '/ai',
+  '/power', '/buildlog', '/labs', '/rank', '/usage-map', '/map', '/beacon-map', '/meetings', '/events', '/clients'];
 export const VIEWS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
   { name: 'desktop', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },

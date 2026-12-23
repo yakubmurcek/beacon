@@ -5,6 +5,10 @@
    "label": "Results",
    "href": "/team"
   },
+  "journey": {
+   "label": "Journeys",
+   "href": "/journey"
+  },
   "week": {
    "label": "Week",
    "href": "/week"
@@ -56,6 +60,10 @@
   "meetings": {
    "label": "Meetings",
    "href": "/meetings"
+  },
+  "events": {
+   "label": "Events",
+   "href": "/events"
   },
   "usage": {
    "label": "Usage",
@@ -829,45 +837,46 @@
    "page": "inbox",
    "label": "Phone pings switch",
    "kind": "card",
-   "selector": "section.ping",
+   "selector": ".in-here",
    "when": "only when phone pings are set up"
-  },
-  {
-   "id": "inbox.numbers",
-   "page": "inbox",
-   "label": "Inbox numbers",
-   "kind": "card",
-   "selector": "#view > section.tiles"
   },
   {
    "id": "inbox.this-week",
    "page": "inbox",
    "label": "This week chart and rules",
    "kind": "card",
-   "selector": "section.week"
+   "selector": ".in-phone"
   },
   {
    "id": "inbox.filters",
    "page": "inbox",
-   "label": "Inbox filter",
+   "label": "Inbox tabs",
    "kind": "filters",
-   "selector": "#view .filters"
+   "selector": ".in-tabs"
   },
   {
    "id": "inbox.list",
    "page": "inbox",
    "label": "Notices",
    "kind": "list",
-   "selector": "section.list",
-   "when": "only when there are notices"
+   "selector": ".in-list, .in-boxes",
+   "when": "only when the tab has notices"
   },
   {
    "id": "inbox.notice",
    "page": "inbox",
    "label": "One notice",
    "kind": "card",
-   "selector": "article.notice",
-   "when": "only when there are notices"
+   "selector": "article.in-row",
+   "when": "only when the tab has notices"
+  },
+  {
+   "id": "inbox.panel",
+   "page": "inbox",
+   "label": "One notice, opened",
+   "kind": "card",
+   "selector": "#drawer",
+   "when": "only when a notice is open"
   },
   {
    "id": "outreach.summary",
@@ -984,7 +993,7 @@
   {
    "id": "knowledge.views",
    "page": "knowledge",
-   "label": "Graph / Notes / Calls tabs",
+   "label": "Home / Graph / Notes / Calls tabs",
    "kind": "nav",
    "selector": "#views"
   },
@@ -1001,7 +1010,7 @@
    "label": "Brain graph",
    "kind": "card",
    "selector": "section.kn-graph",
-   "when": "#/ with no search"
+   "when": "#/graph"
   },
   {
    "id": "knowledge.graph-legend",
@@ -1009,7 +1018,7 @@
    "label": "Graph groups and Fit",
    "kind": "filters",
    "selector": ".kn-legend",
-   "when": "#/ with no search"
+   "when": "#/graph"
   },
   {
    "id": "knowledge.graph-pick",
@@ -1018,6 +1027,22 @@
    "kind": "card",
    "selector": ".kn-pick",
    "when": "after tapping a dot in the graph"
+  },
+  {
+   "id": "knowledge.flow",
+   "page": "knowledge",
+   "label": "How a question travels",
+   "kind": "card",
+   "selector": "section.kn-flow",
+   "when": "#/ with no search"
+  },
+  {
+   "id": "knowledge.try",
+   "page": "knowledge",
+   "label": "Questions to try",
+   "kind": "nav",
+   "selector": ".kn-try",
+   "when": "#/ with no search"
   },
   {
    "id": "knowledge.sources",
@@ -1140,6 +1165,58 @@
    "when": "a client app in the settings"
   },
   {
+   "id": "tasks.journey",
+   "page": "tasks",
+   "label": "Replay its journey",
+   "kind": "control",
+   "selector": ".tk-journey",
+   "when": "a task an agent worked on"
+  },
+  {
+   "id": "journey.now",
+   "page": "journey",
+   "label": "Right now: workers, waiting, finished",
+   "kind": "card",
+   "selector": ".jr-stats"
+  },
+  {
+   "id": "journey.timeline",
+   "page": "journey",
+   "label": "One task from ask to live",
+   "kind": "card",
+   "selector": ".jr-hero"
+  },
+  {
+   "id": "journey.play",
+   "page": "journey",
+   "label": "Play, step back and forward",
+   "kind": "control",
+   "selector": ".jr-ctl",
+   "when": "a task an agent worked on"
+  },
+  {
+   "id": "journey.recent",
+   "page": "journey",
+   "label": "Finished lately",
+   "kind": "list",
+   "selector": ".jr-items",
+   "when": "an agent finished a task lately"
+  },
+  {
+   "id": "journey.guards",
+   "page": "journey",
+   "label": "Guardrails",
+   "kind": "card",
+   "selector": ".jr-ggrid"
+  },
+  {
+   "id": "journey.names",
+   "page": "journey",
+   "label": "Names hidden or shown",
+   "kind": "control",
+   "selector": "#jr-eye"
+  },
+  {
    "id": "meetings.summary",
    "page": "meetings",
    "label": "Not dealt with yet, with counts",
@@ -1181,6 +1258,77 @@
    "label": "Kept fresh by the Wispr sync",
    "kind": "card",
    "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
+  },
+  {
+   "id": "events.replay",
+   "page": "events",
+   "label": "Replay of the run",
+   "kind": "card",
+   "selector": "#replay",
+   "when": "with a run in, open for the owner's login only"
+  },
+  {
+   "id": "events.play",
+   "page": "events",
+   "label": "Play and pause",
+   "kind": "control",
+   "selector": ".ev-play",
+   "when": "with a run in, open for the owner's login only"
+  },
+  {
+   "id": "events.scrub",
+   "page": "events",
+   "label": "Move through the run",
+   "kind": "control",
+   "selector": ".ev-slider",
+   "when": "with a run in, open for the owner's login only"
+  },
+  {
+   "id": "events.flow",
+   "page": "events",
+   "label": "What AI and plain code did",
+   "kind": "card",
+   "selector": ".ev-flow",
+   "when": "with a run in, open for the owner's login only"
+  },
+  {
+   "id": "events.filters",
+   "page": "events",
+   "label": "Which events and where",
+   "kind": "filters",
+   "selector": ".ev-chips",
+   "when": "with a run in, open for the owner's login only"
+  },
+  {
+   "id": "events.list",
+   "page": "events",
+   "label": "Scored events",
+   "kind": "list",
+   "selector": ".ev-list",
+   "when": "with a run in, open for the owner's login only"
+  },
+  {
+   "id": "events.two",
+   "page": "events",
+   "label": "Why two scouts",
+   "kind": "card",
+   "selector": "#two",
+   "when": "with a run in, open for the owner's login only"
+  },
+  {
+   "id": "events.past",
+   "page": "events",
+   "label": "Past runs",
+   "kind": "list",
+   "selector": ".ev-runs",
+   "when": "with a run in, open for the owner's login only"
+  },
+  {
+   "id": "events.tabs",
+   "page": "events",
+   "label": "Section links",
+   "kind": "nav",
+   "selector": "#tabs"
   },
   {
    "id": "usage.period-tabs",
@@ -1367,7 +1515,7 @@
    "label": "Claude sign-ins",
    "kind": "card",
    "selector": "#logins",
-   "when": "#/ when a box needs a sign-in"
+   "when": "#/ when a machine has a Claude sign-in"
   },
   {
    "id": "machines.map",

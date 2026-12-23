@@ -150,6 +150,10 @@ ROUTER = 'task-router'
 ROUTE_SINCE = float(os.environ.get('TASK_AGENT_ROUTE_SINCE', '1791403200'))  # 2026-10-07 22:00 local time
 ROUTE_MODEL = os.environ.get('TASK_AGENT_ROUTE_MODEL', 'sonnet')
 ROUTE_PER_RUN = 5
+# A task whose own session is still at work is most likely being done right there: two tasks were built twice at once
+# because the router handed them out 6 minutes after a live session had filed them (2026-12-15). It waits this long
+# at most, so a session busy with something else never keeps a task from the agent for good.
+ROUTE_BUSY_MAX = int(os.environ.get('TASK_AGENT_ROUTE_BUSY_MAX', str(60 * 60)))
 # A task this new may be its filer's own work (filed, then marked doing a second later): it gets
 # that long to claim it before the router hands it out (2026-11-01: routed to the agent 1 s after filing).
 ROUTE_GRACE = int(os.environ.get('TASK_AGENT_ROUTE_GRACE', str(5 * 60)))
@@ -209,6 +213,34 @@ def queue():
     return sorted(ready, key=lambda t: (not tapped(t), t.get('priority') or 5, (t.get('due') or '9999')[:16], t['created_at']))
 
 
+CLAIM_WAITS = (15, 60, 180)  # the hub gave no answer: the claim may have landed, so it is asked again, not dropped
+
+
+def claim(tid, claimed, where, repo, sid):
+    """Marks the task doing only if it is still todo, both in one write on the hub, so of two that reach for it at the
+    same moment one gets it. The other one tidies up and ends; the timer starts it again on the next task. The session
+    id is the claim's own: a claim that landed but whose answer was lost is sent again and found to be its own."""
+    waits = iter(CLAIM_WAITS)
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, LAST_CLAIM), 'w') as f:
+        json.dump([tid, sid], f)
+    while True:
+        try:
+            return cli.call(f'/api/tasks/{tid}', {'status': 'doing', 'if_status': 'todo', 'claim': f'Claude Code:{sid}'})
+        except SystemExit as e:
+            wait = next(waits, None)
+            if 'if_status' in str(e):
+                break
+            if wait is None or not str(e.code).startswith('tasks: hub '):  # unreachable or a server error, not a refusal
+                raise
+            time.sleep(wait)
+    print(f'task-agent: #{tid} was taken by someone else a moment ago', file=sys.stderr)
+    unlog_run(claimed)
+    if repo:
+        git('worktree', 'remove', '--force', where, cwd=repo)
+    raise SystemExit(0)
+
+
 def note(tid, text, author=ME):
     cli.call(f'/api/tasks/{tid}/comments', {'text': text, 'author': author})
 
@@ -236,7 +268,7 @@ def to_route():
     fresh = [t for t in tasks if ROUTE_SINCE <= t['created_at'] <= time.time() - ROUTE_GRACE
              and TAG not in t['tags'] and AUTO not in t['tags'] and not any(w in t['tags'] for w in WAITS)
              and t['id'] not in routed]
-    out, seen = [], set()
+    out, seen, tries = [], set(), route_tries()
     for t in sorted(fresh, key=lambda t: t['created_at']):
         if (t.get('last_note') or {}).get('author') == ROUTER:
             seen.add(t['id'])
@@ -245,12 +277,69 @@ def to_route():
         if any(c['author'] == ROUTER for c in full['comments']):
             seen.add(t['id'])
             continue
+        if taken_elsewhere(full) or too_soon(full, tries):
+            continue  # not remembered as routed: looked at again next minute
         out.append(dict(t, comments=full['comments']))
         if len(out) >= ROUTE_PER_RUN:
             break
     if seen:
         write_ids('routed', routed | seen)
     return out
+
+
+# Trying again: each pause longer than the one before, then the task is his with the reason (the same pauses as the
+# hub's own jobs). A task the router has handed out once is never routed again: its first failed run is his.
+# 13 of 81 failed runs in 30 days were worked again within 20 minutes, without a word from him.
+AGAIN = (5 * 60, 20 * 60)
+FAILED_RUN = ('⚠️ The agent stopped', "⚠️ The agent's run died")
+
+
+def failed_runs(comments):
+    """When the agent's runs on this task failed since the owner's last word on it."""
+    return [c['at'] for c in comments[phase_start(comments):] if c['author'] == ME and c['text'].startswith(FAILED_RUN)]
+
+
+def route_tries():
+    """{task id: [when the router's model gave no answer]}, kept on this box."""
+    try:
+        with open(os.path.join(STATE, 'route-tries.json')) as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def no_answer(tid):
+    """Notes one more routing call without an answer; how many there were."""
+    tries = {k: v for k, v in route_tries().items() if v and v[-1] > time.time() - 7 * 86400}
+    tries[str(tid)] = [*tries.get(str(tid), []), time.time()]
+    os.makedirs(STATE, exist_ok=True)
+    path = os.path.join(STATE, 'route-tries.json')
+    with open(path + '.tmp', 'w') as f:
+        json.dump(tries, f)
+    os.replace(path + '.tmp', path)
+    return len(tries[str(tid)])
+
+
+def too_soon(full, tries):
+    """A run or a routing call on this task just failed: its pause is not over yet."""
+    return any(at and time.time() - at[-1] < AGAIN[min(len(at), len(AGAIN)) - 1]
+               for at in (failed_runs(full['comments']), tries.get(str(full['id']))))
+
+
+def taken_elsewhere(full):
+    """Someone is on this task already: a session linked to it is mid-turn (it filed the task and builds it), or a
+    question about it waits for him (his answer starts the session that asked)."""
+    if (time.time() - full['created_at'] < ROUTE_BUSY_MAX
+            and any(s.get('state') == 'working' for s in full.get('sessions') or [])):
+        return True
+    return bool(open_questions(full['id']))
+
+
+def open_questions(tid):
+    """The questions on this task that still wait for him."""
+    got = cli.call(f'/api/questions?status=open&task={tid}', auth=False).get('questions') or []
+    return [q for q in got if q.get('task_id') == tid]  # an older hub reads task=1 as "any task"
 
 
 def read_ids(name):
@@ -284,6 +373,8 @@ route = "agent" when the agent can finish it alone and the result is clear enoug
 route = "human" when it needs his hands, his accounts, his decision or his voice.
 route = "ask" only when the agent could do it but what he wants is unclear: give the one question
 that would make it clear.
+Never ask him why a pull request was closed or not merged: he does not handle git, other agents close them, and
+the reason (when there is one) is in the notes. Decide from the notes: work that lives on elsewhere is "human".
 
 Task #{task['id']} [{task['project']}]: {task['title']}
 
@@ -293,25 +384,50 @@ Task #{task['id']} [{task['project']}]: {task['title']}
 
 
 def decide(task, context):
+    if limited():
+        return None  # an earlier task of this pass met the plan's limit
     cmd = [CLAUDE, '-p', route_prompt(task, context), '--model', ROUTE_MODEL, '--effort', 'low', '--tools', '',
            '--system-prompt', 'You route tasks. Answer only with the JSON asked for.',
            '--setting-sources', '', '--strict-mcp-config', '--output-format', 'json', '--json-schema', ROUTE_SCHEMA,
            '--name', f"Route: {task['title']}"[:60]]  # a readable name in --resume and the usage page
     try:
         r = subprocess.run(cmd, cwd=WORK if os.path.isdir(WORK) else None, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if (r.returncode or '"is_error":true' in r.stdout) and LIMIT_HIT.search(r.stdout + r.stderr):
+        hold_until(limit_reset(r.stdout + r.stderr, NOW()))
+        return None
+    try:
         out = json.loads(r.stdout)
         out = out.get('structured_output') if isinstance(out, dict) else None
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except ValueError:
         return None
     return out if isinstance(out, dict) and out.get('route') in ('agent', 'human', 'ask') else None
 
 
+# "Why did you close PR 124?" went to him five times in one day; an agent had closed them all (2026-12-22, and on
+# 2026-12-14 he answered such a card with "I don't close anything").
+WHY_CLOSED = re.compile(r'\b(why|did you|you)\b.{0,60}\bclosed?\b|\bclosed (it )?on purpose\b', re.I | re.S)
+
+
 def route(task):
     tid = task['id']
-    d = decide(task, origin(task))
+    if len(failed_runs(task.get('comments') or [])) > len(AGAIN):
+        d = {'route': 'human', 'why': f'{len(AGAIN) + 1} runs in a row ended without a result, the notes say why. '
+                                      'A reply with more detail hands it back to the agent.'}
+    else:
+        d = decide(task, origin(task))
     if not d:
-        return None  # no answer this time: tried again next minute
+        if limited() or no_answer(tid) <= len(AGAIN):
+            return None  # the plan's limit costs no try; else tried again after a pause (too_soon)
+        d = {'route': 'human', 'why': f'the router got no answer {len(AGAIN) + 1} times, so nobody has it yet. '
+                                      'Hand it to the agent with the claude tag.'}
+        tell(task, f"I could not decide who does this: {d['why']}", icon='🧭')
     why = d.get('why', '').strip()
+    if d['route'] == 'ask' and re.search(r'\bPRs?\b|pull request', d.get('question') or '', re.I) \
+            and WHY_CLOSED.search(d['question']):
+        d = {'route': 'human'}
+        why = f'{why} (A question about a closed PR is not his to answer, so it was not asked.)'.strip()
     if d['route'] == 'agent':
         note(tid, f'🧭 To the agent: {why}', ROUTER)
         cli.call(f'/api/tasks/{tid}', {'tags': [*task['tags'], TAG]})
@@ -1013,19 +1129,39 @@ def work(task, dry=False):
         print(f'task-agent: #{tid} waits: the Claude login expires before a jailed run would end', file=sys.stderr)
         git('worktree', 'remove', '--force', where, cwd=repo)
         return 0
+    return claim_and_run(task, where, repo, conf, base)
+
+
+def claim_and_run(task, where, repo, conf, base):
+    """Everything is ready: the task is claimed and worked, unless someone took it meanwhile."""
+    tid = task['id']
+    if not still_free(tid):  # a session took it (or he closed it) while the worktree, preflight or suite was running
+        print(f'task-agent: #{tid} was taken while it got ready', file=sys.stderr)
+        if repo:
+            git('worktree', 'remove', '--force', where, cwd=repo)
+        return 0
     sid = str(uuid.uuid4())
     claimed = time.time()
     log_run()
-    cli.call(f'/api/tasks/{tid}', {'status': 'doing'})
+    claim(tid, claimed, where, repo, sid)
     try:
-        return finish(task, sid, claimed, where, repo, conf, base)
+        code = finish(task, sid, claimed, where, repo, conf, base)
     except (Exception, SystemExit) as e:  # never leave it doing with nobody on it
         why = str(e).strip() or type(e).__name__
         print(f'task-agent: #{tid} failed: {why}', file=sys.stderr)
         try:
-            return give_back(task, f'the run broke off ({why[:200]})', '', conf, claimed)
+            code = give_back(task, f'the run broke off ({why[:200]})', '', conf, claimed)
         except (Exception, SystemExit):
-            return 1  # the hub is gone too: the orphan sweep gives it back on a later run
+            return 1  # the hub is gone too: the marks stay, so the orphan sweep gives it back on a later run
+    write_ids(ON, read_ids(ON) - {tid})  # it ended by itself: nothing for sweep_orphans() to pick up
+    forget_claim()
+    return code
+
+
+def still_free(tid):
+    """The task as it is now, not as the queue read it minutes ago: still todo and still handed to the agent."""
+    now = cli.call(f'/api/tasks/{tid}', auth=False)
+    return now['status'] == 'todo' and TAG in now['tags'] and not any(w in now['tags'] for w in WAITS)
 
 
 def finish(task, sid, claimed, where, repo, conf=None, base=None):
@@ -1052,10 +1188,7 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
     # awaiting-merge: it said done while its PR is open; the hub holds it doing until the merge (hub/loose.py)
     held = 'awaiting-merge' in (run['after'].get('tags') or [])
     if not (run['asked'] or run.get('waiting') or run['opened'] or held or run['after']['status'] in ('done', 'dropped')):
-        why = run['err'] or ('it ended without a note on the task' if not run['said']
-                             else 'it ended without a PR, a question or closing the task')
-        remember(task, f'given back: {why[:120]}', *run.get('earlier_outs', []), run['out'])
-        return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
+        return left_nothing(task, run, conf, claimed)
     if run['left']:
         note(task['id'], f"⚠️ {run['left']}")
     if run['opened']:
@@ -1070,6 +1203,16 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
     return 0
 
 
+def left_nothing(task, run, conf, claimed):
+    """The run ended with nothing on the task: it waits for the plan's limit, or goes back to him."""
+    if run['err'] and LIMIT_HIT.search(run['err']):
+        return wait_for_limit(task, run, claimed)
+    why = run['err'] or ('it ended without a note on the task' if not run['said']
+                         else 'it ended without a PR, a question or closing the task')
+    remember(task, f'given back: {why[:120]}', *run.get('earlier_outs', []), run['out'])
+    return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
+
+
 def start_run(task, sid, claimed, where, repo, conf):
     """Link the session, note the pickup, run the agent and tidy its worktree: the run's raw results."""
     tid = task['id']
@@ -1077,6 +1220,7 @@ def start_run(task, sid, claimed, where, repo, conf):
         score(tid, title=task['title'])
     cli.call(f'/api/tasks/{tid}/sessions', {'session_id': f'Claude Code:{sid}'})
     context = origin(task, own={f'Claude Code:{sid}'})
+    write_ids(ON, read_ids(ON) | {tid})
     note(tid, f'{PICKUP} on {MACHINE} (session {sid[:8]}, {WORKER})'
               + (', with what he said in the session it came from.' if context else '.'))
     proof = proof_dir(tid, claimed) if conf else None
@@ -1091,10 +1235,15 @@ def task_outcome(tid, claimed, sid, conf):
     after = cli.call(f'/api/tasks/{tid}', auth=False)
     said = [c for c in after['comments'] if c['at'] >= claimed and c['author'] != ME]
     mine = [c for c in said if c['author'] == f'Claude Code {sid[:8]}'] if conf else said
+    opened = after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)
+    if after['status'] == 'doing' and not opened and not (mine and mine[-1]['text'].startswith(('⏳', WAITING))):
+        # Asked with a card (`tasks ask`) instead of a ⏳ note: the same question, never "stopped short" beside it.
+        cards = [q for q in open_questions(tid) if q['created_at'] >= claimed]
+        mine = mine + [{'text': f"⏳ {q['question']}", 'at': q['created_at'], 'author': f'Claude Code {sid[:8]}'} for q in cards[:1]]
     return {'after': after, 'said': said, 'mine': mine,
             'asked': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith('⏳'),
             'waiting': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith(WAITING),
-            'opened': after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)}
+            'opened': opened}
 
 
 LABELLED = 'agent-labelled.json'  # in CONTROL: {pr url: {head: the head an unattended run left, task: its task}}
@@ -1642,6 +1791,90 @@ def wants_retry(out):
     return isinstance(said, dict) and said.get('retry') is True
 
 
+# The plan's own limit ("You've hit your 5-hour limit · resets 6pm (Europe/Prague)"): not a failed run. A task that
+# met it went back to him and never ran again (2026-12-15); now it stays in the queue and every worker waits.
+LIMIT_HIT = re.compile(r"\bhit your\b.{0,40}\blimit\b|\busage limit reached\b", re.I)
+LIMIT_RESET = re.compile(r'\bresets\s+(?:(?P<mon>[A-Z][a-z]{2})[a-z]*\s+(?P<day>\d{1,2})(?:,|\s+at)?\s+)?(?:at\s+)?'
+                         r'(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>am|pm)\b', re.I)
+LIMIT_NOTE = "⏸️ The plan's usage limit was reached mid-run"
+LIMIT_WAIT = 30 * 60  # no readable reset time: look again after this
+LIMIT_ZONE = re.compile(r'\bresets\b[^()\n]{0,40}\(([\w+-]+(?:/[\w+-]+)*)\)', re.I)
+JUST_NOW, SOON = 2 * 3600, 5 * 60  # a clock time that passed this recently is that reset, not tomorrow's
+LIMIT_FAR = 8 * 86400  # no limit of the plan is longer than a week: a date beyond it was misread
+LIMIT_TRIES = 3  # a task that meets the limit this often since his last word is his
+
+
+def limit_zone(text):
+    """The zone the message names in brackets, else the owner's."""
+    m = LIMIT_ZONE.search(text)
+    with contextlib.suppress(KeyError, ValueError, OSError):
+        return zoneinfo.ZoneInfo(m.group(1) if m else settings.TIMEZONE)
+    return zoneinfo.ZoneInfo(settings.TIMEZONE)
+
+
+def limit_reset(text, now):
+    """When the limit named in this message lifts (epoch), LIMIT_WAIT from now when it does not say."""
+    m = LIMIT_RESET.search(text or '')
+    if not m or not 1 <= int(m['h']) <= 12:
+        return now + LIMIT_WAIT
+    here = datetime.datetime.fromtimestamp(now, limit_zone(text))
+    at = here.replace(hour=int(m['h']) % 12 + (12 if m['ap'].lower() == 'pm' else 0), minute=int(m['m'] or 0),
+                      second=0, microsecond=0)
+    try:
+        if m['mon']:
+            at = at.replace(month=time.strptime(m['mon'].title(), '%b').tm_mon, day=int(m['day']))
+            if at < here - datetime.timedelta(days=1):
+                at = at.replace(year=at.year + 1)
+        elif now - at.timestamp() > JUST_NOW:
+            at += datetime.timedelta(days=1)
+    except ValueError:
+        return now + LIMIT_WAIT
+    if at.timestamp() - now > LIMIT_FAR:
+        return now + LIMIT_WAIT
+    return at.timestamp() + 60 if at.timestamp() > now else now + SOON  # a minute after, never into the old limit
+
+
+def limited():
+    """The plan's limit was hit and has not lifted yet (every worker of this box reads the same file)."""
+    try:
+        with open(os.path.join(CONTROL, 'limit-until')) as f:
+            return NOW() < float(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return False
+
+
+def hold_until(until):
+    """No worker of this box starts or routes anything before this moment."""
+    os.makedirs(CONTROL, exist_ok=True)
+    tmp = os.path.join(CONTROL, f'limit-until.{os.getpid()}')
+    with open(tmp, 'w') as f:
+        f.write(f'{until:.0f}')
+    os.replace(tmp, os.path.join(CONTROL, 'limit-until'))
+
+
+def wait_for_limit(task, run, claimed):
+    """The run met the plan's limit: its task stays in the queue, nobody is messaged, nothing starts before the reset.
+    The LIMIT_TRIES-th time since his last word it is his: a task too big for what is left would start over forever."""
+    until = limit_reset(run['err'], NOW())
+    hold_until(until)
+    tid, after = task['id'], run['after']
+    left = f" ({run['left']})" if run.get('left') else ''
+    notes = after['comments'][phase_start(after['comments']):]
+    met = 1 + sum(c['author'] == ME and c['text'].startswith(LIMIT_NOTE) for c in notes)
+    his = met >= LIMIT_TRIES
+    tags = [t for t in after['tags'] if t != TAG] + ([] if his else [TAG])
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})  # before the note: a stop in between strands nothing
+    unlog_run(claimed)
+    if his:
+        why = f"it met the plan's usage limit {met} times and started over each time"
+        note(tid, f'🧭 Yours: {why}{left}. Split it into smaller tasks, or hand it back with the claude tag.', ROUTER)
+        tell(task, f'I stopped trying: {why}.', 'Split it into smaller tasks, or hand it back to me.')
+        return 1
+    when = datetime.datetime.fromtimestamp(until, zoneinfo.ZoneInfo(settings.TIMEZONE)).strftime('%Y-%m-%d %H:%M')
+    note(tid, f'{LIMIT_NOTE}. The task keeps its place and starts again after {when}.{left}')
+    return 0
+
+
 def requeue(task, after, claimed, words):
     """A run that could not start goes back in the queue with its tags, quietly, and is not counted as one of the
     day's runs; the preflight's backoff applies before the next try. False once it has done so RETRIES_A_DAY times
@@ -1923,7 +2156,7 @@ def attempts(comments):
             continue
         if c['text'].startswith(PICKUP) or c['text'].startswith('🔁'):
             n += 1
-        elif c['text'].startswith('↩️ Agent nemohl začít'):
+        elif c['text'].startswith(('↩️ Agent nemohl začít', LIMIT_NOTE)):
             n -= 1
     return max(n, 0)
 
@@ -2364,21 +2597,76 @@ def sweep_orphans():
         sweep_dead_pickups(own=False)
 
 
+ON = 'on'  # the task this worker's run holds, written at the pickup and emptied when the run ends by itself
+
+
+def cut_off(full):
+    """The task a run left in ON stands where the run stopped: since the pickup nobody handed in a PR, asked him
+    something or wrote how the run ended. A run that had noted its progress counts too: the pickup is not the last
+    word then, so the task stayed "in progress" for good (2026-12-23)."""
+    pickups = [i for i, c in enumerate(full['comments']) if c['author'] == ME and c['text'].startswith(PICKUP)]
+    since = full['comments'][pickups[-1] + 1:] if pickups else []
+    return bool(pickups) and not any(c['author'] == ME or c['text'].startswith(('⏳', WAITING)) or PR_URL.search(c['text'])
+                                     for c in since)
+
+
+def asked_since(full):
+    """The run asked him with a card before it was cut off, and the card still waits: his answer starts the work again."""
+    picked = max((c['at'] for c in full['comments'] if c['author'] == ME and c['text'].startswith(PICKUP)), default=0)
+    return any(q['created_at'] >= picked for q in open_questions(full['id']))
+
+
+LAST_CLAIM = 'claim'  # the last claim this worker sent: [task, session]
+
+
+def lost_claim(own):
+    """The last claim this worker sent, [task, session]: it may have landed with the hub gone before the pickup note."""
+    try:
+        with open(os.path.join(STATE, LAST_CLAIM)) as f:
+            return json.load(f) if own else [0, '']
+    except (OSError, ValueError):
+        return [0, '']
+
+
+def forget_claim():
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(STATE, LAST_CLAIM))
+
+
+def never_picked_up(full, sid):
+    """The claim landed (its session is the newest one linked: nobody took the task since) and no pickup note names
+    it: nobody works on the task."""
+    return (full['sessions'][-1:] != [] and full['sessions'][-1]['session_id'] == f'Claude Code:{sid}'
+            and not any(c['author'] == ME and f'session {sid[:8]}' in c['text'] for c in full['comments']))
+
+
+def pickup_is_last(t, own):
+    """The pickup (or a fix's check) is the task's last word, and it is this worker's to sweep."""
+    n = t.get('last_note') or {}
+    text = n.get('text', '')
+    mid_check = text.startswith(('🔎', '🔁'))  # it died while its fix was being checked
+    if n.get('author') != ME or not (text.startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
+        return False
+    named = OWN_PICKUP.search(text.split('\n', 1)[0]) if not mid_check else None
+    return bool(named and named.group(1) == WORKER) if own else not named
+
+
 def sweep_dead_pickups(own=False):
     """`own`: only pickups this worker named itself in (2026-11-28, parallel workers: waiting for every sibling to be
     idle starved the sweep); else the unnamed ones (older pickups, a check's notes), only while all siblings are idle."""
+    held = read_ids(ON) if own else set()
+    lost_id, lost_sid = lost_claim(own)
     for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
         n = t.get('last_note') or {}
-        text = n.get('text', '')
-        mid_check = text.startswith(('🔎', '🔁'))  # it died while its fix was being checked
-        if not allowed(t) or n.get('author') != ME or not (text.startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
-            continue
-        named = OWN_PICKUP.search(text.split('\n', 1)[0]) if not mid_check else None
-        if (not named or named.group(1) != WORKER) if own else bool(named):
+        last = pickup_is_last(t, own)
+        if not allowed(t) or not (t['id'] in held or t['id'] == lost_id or last):
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
+        lost = t['id'] == lost_id and never_picked_up(full, lost_sid)
+        if not (last or lost or (t['id'] in held and cut_off(full))) or (not lost and asked_since(full)):
+            continue
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
-        again = (died == 0 and time.time() - n['at'] < 86400 and TAG in full['tags']
+        again = (died == 0 and time.time() - (t['updated_at'] if lost else n['at']) < 86400 and TAG in full['tags']
                  and not any(w in full['tags'] for w in WAITS))
         tags = full['tags'] if again else [x for x in full['tags'] if x != TAG]
         cli.call(f"/api/tasks/{t['id']}", {'status': 'todo', 'tags': tags})
@@ -2386,6 +2674,9 @@ def sweep_dead_pickups(own=False):
              + ('It goes back in the queue for one more try.' if again
                 else 'Back with you: a reply with more detail hands it back to the agent.'))
         print(f"task-agent: #{t['id']} was left mid-run; {'queued again' if again else 'given back'}", file=sys.stderr)
+    if own:
+        write_ids(ON, set())
+        forget_claim()  # handled: kept, it would take the task from whoever works on it next
 
 
 # ------------------------------------------------------------------ merges below the autonomy line
@@ -2849,6 +3140,18 @@ def task_of(url):
     return None
 
 
+GATE_TRIES = 3  # passes (10 min apart) a head gets when GitHub or the reviewer did not answer; then it is his. A review that
+# ran and said no is final for its head
+
+
+def tries_used(pr, tried):
+    """Counts one try that an outage may have spoiled, on this head; True once it was the last one."""
+    fails = tried.get(pr['url'] + '#fails') or {}
+    n = fails.get(pr['headRefOid'], 0) + 1
+    tried[pr['url'] + '#fails'] = {pr['headRefOid']: n}
+    return n >= GATE_TRIES
+
+
 def names(url, text):
     """This exact PR in a note (`/pull/4` is not `/pull/47`)."""
     return url in PR_URL.findall(text or '')
@@ -2885,16 +3188,22 @@ def automerge_one(pr, rules, env, tried):
         print(f"task-agent: auto-merge {pr['url']} held: no doing task names it", file=sys.stderr)
         return False
     policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
-    ok, why = agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
+    passed = tried.get(pr['url'] + '#passed') == pr['headRefOid']  # reviewed before, only GitHub refused the merge
+    ok, why = (True, '') if passed else agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
     if ok is None:
-        return False  # checks still run
-    tried[pr['url']] = pr['headRefOid']
+        return False  # checks still run, or the reviewer waits for the plan's limit: costs no try
     if not ok:
+        if not isinstance(why, agentrun.Unfinished) or tries_used(pr, tried):
+            tried[pr['url']] = pr['headRefOid']
         print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
         return False
+    tried[pr['url'] + '#passed'] = pr['headRefOid']
     if stopped():
         return False  # the kill switch came while it reviewed
-    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
+    if tries_used(pr, tried):  # counted before the call, so a merge that hangs counts too
+        tried[pr['url']] = pr['headRefOid']
+    if not passed:
+        subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
@@ -2994,8 +3303,9 @@ PR_FIELDS = ('url,title,body,isDraft,headRefOid,headRefName,baseRefName,createdA
              'labels,statusCheckRollup')
 
 
-def ready_head(url):
-    """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task."""
+def ready_head(url, runs_too=False):
+    """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task.
+    A run's own hand-off counts only for `runs_too`, which decides who hears of the PR, never whether it merges."""
     try:
         task = task_of(url) or {}
     except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # a hub blip (cli.call exits): the run's record
@@ -3007,7 +3317,7 @@ def ready_head(url):
             for m in [re.search(r'session ([0-9a-f]{8})', str(c.get('text') or ''))] if m}
     for c in reversed(task.get('comments') or []):
         who = str(c.get('author') or '')
-        if not who.startswith('Claude Code') or who.removeprefix('Claude Code ')[:8] in runs:
+        if not who.startswith('Claude Code') or (not runs_too and who.removeprefix('Claude Code ')[:8] in runs):
             continue  # an agent run's PRs are labelled by label_prs (rework rules), never handed over by the run
         m = READY.search(c.get('text') or '')
         if m and m.group(1) == url:
@@ -3045,7 +3355,16 @@ def head_problem(pr, rules, env):
                 and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
                 and on_base(c['parents'][1].get('sha'), rules, env))
         sha = c['parents'][0].get('sha') if ours else sha
-    return '' if ours else 'pushed to since the agent run left it'
+    return '' if ours else PUSHED_SINCE
+
+
+PUSHED_SINCE = 'pushed to since the agent run left it'
+
+
+def finished_by_a_run(pr, why):
+    """A run reworked a PR some session had handed over first, and handed over this very head: the gate may not merge
+    it, and he heard nothing of it until he asked (task 2475, 2026-12-22). So it becomes a merge card for him."""
+    return why == PUSHED_SINCE and ready_head(pr['url'], runs_too=True) == pr['headRefOid']
 
 
 def on_base(sha, rules, env):
@@ -3057,12 +3376,18 @@ def on_base(sha, rules, env):
     return got.get('status') in ('behind', 'identical')
 
 
+MERGE_ASK = re.compile(r'(?:merge https://github\.com/|press Merge on )')  # both wordings: old cards still wait
+MERGE_REMIND_DAYS = 2  # a merge only he can do that waited this many working days comes back on top of Decisions
+
+
 def say_his_merges(held, log):
     """PRs handed to the gate that it may never merge (a denied path, a loosened check) wait on him: say so on their
     task as one question naming every such PR of that task (a second `⏳` note on a task withdraws the first card),
-    again only when that set of PRs or heads changes, instead of only in `sync-prs --dry-run` (task 2478: two
-    finished PRs sat a day marked ready while the gate could never land them). A hub blip or a PR with no doing
-    task is tried again next round."""
+    instead of only in `sync-prs --dry-run` (task 2478: two finished PRs sat a day marked ready while the gate could
+    never land them). Asked once while its card waits: a new push alone never asks again (task 2629 got 5 cards in 3
+    days), nor does it push out a card a session wrote for the same PR. Asked again when it waited MERGE_REMIND_DAYS (task
+    2475's sat 8 days unseen) or when the card is gone and the PR changed or a working day passed. A hub blip or a PR
+    with no doing task is tried again next round."""
     told = log.setdefault('_told', {})
     by_task = {}
     for pr, why in held:
@@ -3074,15 +3399,56 @@ def say_his_merges(held, log):
             by_task.setdefault(str(task['id']), (task, []))[1].append((pr, why))
     for tid, (task, prs) in by_task.items():
         key = sorted(f"{pr['url']}@{pr['headRefOid']}" for pr, _ in prs)
-        if told.get(tid) == key:
-            continue
-        urls = ', '.join(pr['url'] for pr, _ in prs)
-        whys = '; '.join(f"#{pr['url'].rsplit('/', 1)[-1]} {why}" for pr, why in prs)
         try:
-            note(task['id'], f"⏳ Needs you: merge {urls}? The merge gate can't: {whys}.")
+            since = ask_to_merge_since(cards_on(task['id']), key, told.get(tid))
+            if since is None:
+                continue
+            note(task['id'], merge_ask(prs, since))
         except (SystemExit, KeyError, RuntimeError, OSError, ValueError):
             continue
-        told[tid] = key
+        told[tid] = {'key': key, 'at': NOW(), 'since': since or NOW()}
+
+
+def cards_on(tid):
+    """The questions on this task that wait for him now, whoever asked."""
+    got = cli.call(f'/api/questions?status=open&task={tid}', auth=False).get('questions') or []
+    return [q for q in got if q.get('task_id') == tid]  # an older hub reads task=1 as "any task"
+
+
+def ask_to_merge_since(cards, key, before):
+    """None = don't ask now; else since when he has been asked (0 = never)."""
+    urls = {k.rsplit('@', 1)[0] for k in key}
+    before = before if isinstance(before, dict) else {'key': before or []}  # an older record: only the heads
+    known = {k.rsplit('@', 1)[0] for k in before['key']} == urls
+    since = before.get('since') or 0
+    waiting = [q for q in cards if urls <= set(PR_URL.findall(json.dumps(q, ensure_ascii=False)))]
+    if waiting:  # his to answer already, whoever asked
+        asked = max(q['created_at'] for q in waiting)
+        if days_waited(asked) < MERGE_REMIND_DAYS or any(q.get('asked_by') != ME for q in waiting):
+            return None
+        return min(since or asked, asked)
+    if known and before['key'] == key and (days_waited(before.get('at') or 0) < 1):
+        return None  # the card was taken off today: not put straight back
+    return since if known else 0
+
+
+def days_waited(at):
+    return working_days_since(datetime.datetime.fromtimestamp(at, datetime.UTC).isoformat())
+
+
+def merge_ask(prs, since):
+    """The card: what the change is on its first line, then why it is his, how long it waits, and the links."""
+    names = ', '.join(f'“{plain_title(pr)}”' for pr, _ in prs)
+    whys = '; '.join(f"#{pr['url'].rsplit('/', 1)[-1]} {why}" for pr, why in prs)
+    days = days_waited(since) if since else 0
+    return (f"⏳ Needs you: press Merge on {short(names, 200, '…”')}?\n" + '\n'.join(pr['url'] for pr, _ in prs) + '\n'
+            + (f'It has waited {days} working days. ' if days else '') + f'The merge gate leaves it to you: {whys}.')
+
+
+def plain_title(pr):
+    """A PR's title without its `feat(meetings): ` prefix."""
+    title = TITLE.sub('', pr.get('title') or '').strip() or pr['url'].rsplit('/', 1)[-1]
+    return title[:1].upper() + title[1:]
 
 
 def merge_round(rules, env, path, log, today):
@@ -3104,7 +3470,9 @@ def merge_round(rules, env, path, log, today):
                 why = below_line(pr, rules) or head_problem(pr, rules, env)
                 if why:
                     waiting[pr['url']] = why
-                    continue  # not handed over, or pushed since: the session's to redo, not his
+                    if finished_by_a_run(pr, why):
+                        held.append((pr, 'an agent finished it after a session had handed it over'))
+                    continue  # else not handed over, or pushed since: the session's to redo, not his
                 why = files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
                 if why:
                     waiting[pr['url']] = why
@@ -3169,6 +3537,7 @@ def say_stuck(rules, prs, waiting, log):
 def merge_and_sync():
     if not stopped():  # the kill switch stops merges too; the PR check below still runs
         step('auto-merge', automerge)
+    step('merge cards', drop_dead_merge_cards)
     sync_prs(force=True)
     return 0
 
@@ -3222,6 +3591,31 @@ def pr_state(url, env):
     return state if r.returncode == 0 and state in ('OPEN', 'MERGED', 'CLOSED') else None
 
 
+GOES_ON = re.compile(r'\b(?:combined|included|replaced|superseded|folded|moved|continues?|goes on|lives on)\b'
+                     r'[^.\n]{0,40}?(?:(https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)|#(\d+)\b)', re.I)
+NOT_THERE = re.compile(r"(?:\b(?:not|never|without)\b|n[^\w\s]t\b)[^.:;,\n]{0,60}$", re.I)  # "not included in", "but not by"
+
+
+def closing_words(url, env):
+    """What the owner's login (his agents write with it) last said on a closed PR, on one line; '' when nothing."""
+    try:
+        got = gh_json(['pr', 'view', url, '--json', 'comments'], env)
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        return ''
+    said = [c.get('body') or '' for c in (got.get('comments') or [] if isinstance(got, dict) else [])
+            if (c.get('author') or {}).get('login') == GITHUB]
+    return short(' '.join(said[-1].split()), 300, '…') if said else ''
+
+
+def goes_on_in(url, words):
+    """The PR a closed one says it was put into (`Combined into …/pull/155`, `Replaced by #153`), or None."""
+    m = next((m for m in GOES_ON.finditer(words) if not NOT_THERE.search(words[:m.start(m.lastindex or 1)])), None)
+    if not m:
+        return None
+    other = m.group(1) or f"{url.rsplit('/', 1)[0]}/{m.group(2)}"
+    return other if other != url else None
+
+
 def sync_prs(force=False):
     """A PR on a doing task that was merged or closed on GitHub (by him, or by a session) moves
     the task, the way his `merge` reply would: merged -> done, closed unmerged -> back on his list.
@@ -3258,8 +3652,51 @@ def sync_prs(force=False):
             cli.call(f"/api/tasks/{t['id']}", {'status': 'done', 'tags': tags})
             note(t['id'], f'✅ PR {names} merged on GitHub, so the task is done.')
         else:
-            cli.call(f"/api/tasks/{t['id']}", {'status': 'todo', 'tags': tags})
-            note(t['id'], f'↩️ PR {names} was closed without merging. Back on his list.')
+            closed_unmerged(t['id'], newest[-1], names, prs, tags, env)
+
+
+def closed_unmerged(tid, url, names, prs, tags, env):
+    """A task whose PR was closed: it waits for the PR its work moved into, else it goes back on his list."""
+    words = closing_words(url, env)
+    other = goes_on_in(url, words)
+    if other and other not in prs and pr_state(other, env) in ('OPEN', 'MERGED'):
+        # The next pass closes the task on that one's merge; going back, it would be built a second time.
+        note(tid, f'↪️ PR {names} was closed; its work goes on in {other}.')
+        return
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
+    note(tid, f'↩️ PR {names} was closed without merging. Back on his list.'
+         + (f' Said there: "{PR_URL.sub(short_pr, words)}"' if words else ''))
+
+
+def short_pr(m):
+    return '#' + m.group(0).rsplit('/', 1)[-1]
+
+
+def drop_dead_merge_cards():
+    """The gate's own "press Merge" cards whose PRs are all merged or closed leave Decisions: three asked him to merge
+    PRs an agent had closed hours before (2026-12-22). A closed one's note names the PR, so the next `sync_prs` moves
+    the task; a merged one only loses its card, for the task may hold more work."""
+    env = None
+    for q in cli.call('/api/questions?status=open&kind=task', auth=False).get('questions') or []:
+        prs = merge_card_prs(q)
+        if not prs:
+            continue
+        env = env or gh_env()
+        states = [pr_state(pr, env) for pr in prs]
+        if None in states or 'OPEN' in states:
+            continue
+        names = ', '.join('#' + pr.rsplit('/', 1)[-1] for pr in prs)
+        closed = 'CLOSED' in states
+        cli.call(f"/api/questions/{q['id']}/withdraw", {'note': f"PR {names} {'was closed' if closed else 'is merged'}"})
+        if closed and q.get('task_id'):
+            note(q['task_id'], f"🧹 The merge question left Decisions: {', '.join(prs)} was closed without merging.")
+
+
+def merge_card_prs(q):
+    """The PRs a merge card of the gate (`say_his_merges`) asks about; [] for any other question."""
+    if q.get('asked_by') != ME or not MERGE_ASK.match(q.get('question') or ''):
+        return []
+    return list(dict.fromkeys(PR_URL.findall(f"{q['question']}\n{q.get('context') or ''}")))
 
 
 def land_moves():
@@ -3344,7 +3781,7 @@ def reply(tid, text, noted=False):
         env = gh_env()
         ok, why = agentrun.merge_gate(pr, task, GH, CLAUDE, env)
         if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
-            note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again once they finish.' if ok is None else ''}")
+            note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again in a while.' if ok is None else ''}")
             print(f"Not merged #{tid}: {why}"[:300])
             return 1
         subprocess.run([GH, 'pr', 'ready', pr], env=env, capture_output=True, text=True, timeout=60)
@@ -3396,17 +3833,26 @@ def step(name, fn, *args):
         return None
 
 
+# Thirteen timers fire in the same second and the first one takes every sibling's lock for its orphan sweep: the
+# others read that as a live run and lost their minute, 604 times in 3 days (2026-12-22). A sweep takes seconds.
+LOCK_WAIT = float(os.environ.get('TASK_AGENT_LOCK_WAIT', '10'))
+
+
 def hold_lock():
     """The box's run lock, held until the process exits: a run by hand (`--id`) and the timer's
     never work at once, and while it is held nobody is mid-run, which the orphan sweep relies on."""
     os.makedirs(STATE, exist_ok=True)
     f = open(os.path.join(STATE, 'lock'), 'w')
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
+    give_up_at = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.monotonic() >= give_up_at:
+                f.close()
+                return None
+        time.sleep(0.2)
 
 
 def sibling_locks():
@@ -3542,15 +3988,15 @@ def chores():
         step('moves land', land_moves)
     if not ONLY and not TAPPED_ONLY:
         step('PR sync', sync_prs)
-        if not paused():  # paused: nothing routed, and only a move he tapped is worked
+        if not paused() and not limited():  # paused: nothing routed, and only a move he tapped is worked
             for t in step('routing', to_route) or []:
                 step(f'routing #{t["id"]}', route, t)
 
 
 def held_back():
     """True when no task may start now: the kill switch, the spend cap or the day's runs used up."""
-    if stopped():
-        return True  # the kill switch or the circuit breaker: `start` lifts it
+    if stopped() or limited():
+        return True  # the kill switch or the circuit breaker (`start` lifts it), or the plan's limit until it resets
     why = step('spend cap', money_stop)
     if why:
         if ONLY:

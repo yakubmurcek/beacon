@@ -28,10 +28,14 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from typing import Any
 
+import notesearch
 import settings
+from swr import SWR
 
 log = logging.getLogger('beacon.knowledge')
 
@@ -42,6 +46,12 @@ ME = ('me', 'user', *(e.lower() for e in settings.OWNER.get('emails', [])))  # s
 
 SOURCES = ('icloud-mail', 'imessage', 'claude-sessions', 'transcripts', 'hermes')
 NOISE = ('session-harness',)  # tool, hook and script output inside a Claude chat: not words anyone said
+SETUP = settings.CONFIG.get('knowledge') or {}
+QUIET_DAYS = SETUP.get('quiet_days') or {}  # source -> days without anything new before it counts as stopped
+RETIRED = set(SETUP.get('retired') or [])  # sources that ended on purpose: their old items stay, silence is no fault
+STEPS = {k: v for k, v in (SETUP.get('steps') or {}).items() if not k.startswith('_')}  # step -> the jobs that do it
+DAYS = 14  # how many days the little charts show
+LANES = {'corpus': 'Mail, messages, chats and calls', 'brain': 'The notes', 'gbrain': 'Whole pages'}
 THREAD_WINDOW = (150, 250)  # rows before and from the hit when a thread is long
 ITEM_MAX = 8000  # characters of one message shown; longer ones are cut with a note
 SLUG = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._/@<>+=-]{0,300}$')
@@ -119,15 +129,11 @@ def epoch(ts):
         return None
 
 
-def terms(q):
-    return [t for t in re.findall(r'[\w@.+-]+', q.lower().replace('*', '')) if t not in ('or', 'and')]
-
-
 def snippet(text, words, before=110, after=230):
-    """The part of text around the first search word, on one line."""
+    """The part of text around the first search word (a word's start, accents off), on one line."""
     flat = re.sub(r'\s+', ' ', text or '').strip()
-    low = flat.lower()
-    at = min([i for i in (low.find(w) for w in words) if i >= 0] or [0])
+    low = notesearch.same_length(flat)
+    at = min((m.start() for w in words if (m := re.search(r'(?<![a-z0-9])' + re.escape(w), low))), default=0)
     start = max(0, at - before)
     if start:
         sp = flat.find(' ', start)
@@ -136,16 +142,46 @@ def snippet(text, words, before=110, after=230):
     return ('…' if start else '') + flat[start:end] + ('…' if end < len(flat) else '')
 
 
+def per_day(days, now):
+    """How many of these UTC days ({'2026-12-01': 5}) fell on each of the last DAYS days, oldest first."""
+    return [days.get(time.strftime('%Y-%m-%d', time.gmtime(now - i * 86400)), 0) for i in range(DAYS - 1, -1, -1)]
+
+
+def freshness(source, newest, now):
+    """fresh, quiet (nothing new for longer than this source ever goes without) or retired (ended on purpose)."""
+    if source in RETIRED:
+        return 'retired'
+    return 'quiet' if not newest or now - newest > QUIET_DAYS.get(source, 3) * 86400 else 'fresh'
+
+
+def why_not(lane, e):
+    """Why a lane of the search has no answer, for him to read; the log has the rest."""
+    name = LANES[lane]
+    if isinstance(e, (TimeoutError, subprocess.TimeoutExpired)):
+        return f'{name} took too long. Search again.'
+    if isinstance(e, sqlite3.OperationalError):
+        if re.search(r'fts5|syntax|unterminated|no such column', str(e)):
+            return 'Those search words could not be read. Try plain words.'
+        return f'{name}: busy right now. Search again.'
+    return f'{name}: not reachable right now.'
+
+
 class Knowledge:
-    def __init__(self, corpus_dir=CORPUS_DIR, brain_dir=BRAIN_DIR, gbrain_bin=GBRAIN_BIN):
+    def __init__(self, corpus_dir=CORPUS_DIR, brain_dir=BRAIN_DIR, gbrain_bin=GBRAIN_BIN, machines=None):
+        self.machines = machines  # hub/machines.py: the live state of the jobs that feed the brain
+        self._views = SWR()  # slow reads: the last one at once, a fresh one built behind it
         self.db = os.path.join(corpus_dir, 'corpus.db')
         self.corpus_lib = os.path.join(corpus_dir, 'lib', 'corpus.py')
-        self.brain = os.path.realpath(brain_dir)
+        self.brain = os.path.realpath(brain_dir or '')
         self.gbrain_bin = gbrain_bin
+        self.show_list = SETUP.get('show_list') or ''  # what a stranger may see (hub/shownotes.py)
         self._lib = None
-        self._notes = (0, None)  # (built at, [note]) refreshed every minute
+        self._notes: tuple[float, list[dict[str, Any]] | None] = (0, None)  # (built at, [note]) refreshed every minute
         self._texts = {}  # path -> (mtime, text)
         self._lock = threading.Lock()
+        self._index: tuple[Any, Any] = (None, None)  # (the notes it was built from, notesearch.Index)
+        self._docs = {}  # path -> (what it was read from, notesearch.Doc)
+        self._index_lock = threading.Lock()
 
     # ------------------------------------------------------------ corpus
 
@@ -198,39 +234,107 @@ class Knowledge:
         except ValueError:
             return {}
 
-    def overview(self):
-        """Each source with how many items it holds and when the newest arrived (counted every 5 min:
-        a count over the whole corpus takes two seconds)."""
-        built, out = getattr(self, '_overview', (0, None))
-        if out is None or time.time() - built > 300 or out['errors']:
-            out = self._count()
-            self._overview = (time.time(), out)
-        return out
+    def overview(self, now=None):
+        """The first screen: each source with its size, its last days and whether it still gets new items, and the
+        steps that turn it into answers. Counts over the whole corpus take two seconds: he gets the last ones at
+        once, new ones every 5 minutes. What is fresh is judged now, not when it was counted."""
+        now = now or time.time()
+        out = self._views.get('overview', self._count, fresh=300, stale=7 * 86400)
+        if out['errors']:  # a source that was down is asked again, not remembered as down
+            out = self._views.get('overview', self._count, fresh=0, stale=0)
+        def judged(s, name):
+            return {**s, 'days': per_day(s['days'], now), 'state': freshness(name, s['newest'], now)}
+        return {**out, 'sources': [judged(s, s['source']) for s in out['sources']], 'brain': judged(out['brain'], 'brain'),
+                'steps': self.steps()}
 
     def _count(self):
-        out = {'sources': [], 'calls': 0, 'notes': 0, 'errors': {}}
+        out = {'sources': [], 'calls': 0, 'notes': 0, 'brain': {'newest': None, 'days': {}}, 'errors': {}}
+        since = time.strftime('%Y-%m-%d', time.gmtime(time.time() - DAYS * 86400))
         try:
             with self.connect() as con:
+                days = {}
+                for s, d, n in con.execute(  # a call is one thing that arrived, however many lines it has
+                        "SELECT source, substr(ts, 1, 10), "
+                        "CASE source WHEN 'transcripts' THEN count(DISTINCT thread_id) ELSE count(*) END "
+                        'FROM items WHERE ts >= ? GROUP BY 1, 2', (since,)):
+                    days.setdefault(s, {})[d] = n
                 for r in con.execute('SELECT source, count(*) n, max(ts) newest FROM items GROUP BY source'):
-                    out['sources'].append({'source': r['source'], 'items': r['n'], 'newest': epoch(r['newest'])})
+                    out['sources'].append({'source': r['source'], 'items': r['n'], 'newest': epoch(r['newest']),
+                                           'days': days.get(r['source'], {})})
                 out['calls'] = con.execute("SELECT count(DISTINCT thread_id) FROM items WHERE source='transcripts'").fetchone()[0]
         except (LookupError, sqlite3.Error) as e:
-            out['errors']['corpus'] = str(e)
+            log.warning('knowledge overview: %s: %s', type(e).__name__, e)
+            out['errors']['corpus'] = why_not('corpus', e)
         try:
-            out['notes'] = len(self.notes())
+            notes = self.notes()
+            out['notes'] = len(notes)
+            days = Counter(time.strftime('%Y-%m-%d', time.gmtime(n['changed'])) for n in notes)
+            out['brain'] = {'newest': max((n['changed'] for n in notes), default=None), 'days': dict(days)}
         except OSError as e:
-            out['errors']['brain'] = str(e)
+            out['errors']['brain'] = why_not('brain', e)
         return out
 
-    def corpus_search(self, q, source=None, limit=40):
+    def steps(self):
+        """How each step is doing, from the jobs that do it (settings `knowledge.steps`): its worst job's state and when
+        one last ran. A step whose jobs no machine reports is 'unknown', never fine."""
+        if self.machines is None:
+            return []
+        try:
+            jobs = [j for m in self.machines.view()['machines'] for j in m.get('jobs') or []]
+        except (KeyError, sqlite3.Error) as e:
+            log.warning('knowledge steps: %s: %s', type(e).__name__, e)
+            jobs = []
+        out = []
+        for step, names in STEPS.items():
+            mine = [j for j in jobs if j.get('name') in names]
+            states = {j.get('status') for j in mine}
+            state = 'failed' if states & {'failed', 'overdue', 'gone'} else 'ok' if states & {'ok', 'running'} else 'unknown'
+            out.append({'step': step, 'state': state, 'last': max((j.get('last_run') or 0 for j in mine), default=0) or None})
+        return out
+
+    def warm(self):
+        """After a start, build in the background what the first visitor would wait for (the graph alone takes 13 s)."""
+        def run():
+            for name, build in (('counts', self.overview), ('search', self.brain_index), ('calls', self.calls),
+                                ('graph', self.graph)):
+                try:
+                    build()
+                except (LookupError, OSError, sqlite3.Error, subprocess.SubprocessError) as e:
+                    log.warning('knowledge warm-up: %s: %s: %s', name, type(e).__name__, e)
+        threading.Thread(target=run, name='knowledge-warm', daemon=True).start()
+
+    def _corpus_rows(self, con, q, source, limit):
+        """One source's rows for a question: all its words, else all their stems (schůzk* finds schůzka and schůzku),
+        else the rows with the most of them. What he typed as a query (OR, *, quotes) goes through untouched."""
         lib = self.lib()
-        words = terms(q)
+        want = min(1000, limit * (6 if source == 'claude-sessions' else 1))  # over half of a chat's rows are tool output
+
+        def ask(query):
+            return [r for r in lib.search(con, query, source, None, None, None, want) if r.get('kind') not in NOISE]
+        if re.search(r'["*]|\b(OR|AND)\b', q):
+            return ask(q)
+        kept = [w for w in re.findall(r'\w+', q) if notesearch.fold(w) not in notesearch.STOP and len(w) > 1]
+        if not kept:
+            return ask(q)
+        rows = ask(' '.join(kept))
+        if not rows or rows[0].get('match') == 'partial':
+            stems = ' '.join(w[:len(notesearch.stem(notesearch.fold(w)))] + '*' for w in kept)
+            rows = ask(stems) or rows
+        return rows
+
+    def corpus_search(self, q, source=None, limit=40):
+        words = notesearch.marks(q)
         with self.connect() as con:
-            rows = lib.search(con, q, source or None, None, None, None, min(1000, limit * 2))
+            # each source on its own: together, 150,000 chat rows would push every mail and message off the list
+            each = [self._corpus_rows(con, q, s, limit) for s in ([source] if source else SOURCES)]
+        ranked = [(r.get('match') == 'partial', i, n, r) for n, rows in enumerate(each) for i, r in enumerate(rows)]
+        if q.strip() == '*':
+            ranked.sort(key=lambda x: x[3]['ts'], reverse=True)  # browsing: newest first
+        else:
+            ranked.sort(key=lambda x: x[:3])  # full matches first, then the best of each source in turn
+        rows = [x[3] for x in ranked]
         out = []
         for r in rows:
-            if r.get('kind') in NOISE:
-                continue
             m = self.meta_dict(r)
             text = r.get('text') or ''
             item = {'id': r['id'], 'source': r['source'], 'kind': r['kind'], 'thread': r['thread_id'],
@@ -300,12 +404,8 @@ class Knowledge:
                 'start': epoch(first['ts']), 'project': _project(m.get('cwd')), 'host': m.get('host'), 'items': items}
 
     def calls(self):
-        """Every recorded call: when, how long, who and how much each one talked, its digest (cached a minute)."""
-        built, out = getattr(self, '_calls', (0, None))
-        if out is None or time.time() - built > 60:
-            out = self._list_calls()
-            self._calls = (time.time(), out)
-        return out
+        """Every recorded call: when, how long, who and how much each one talked, its digest."""
+        return self._views.get('calls', self._list_calls, fresh=60, stale=86400)
 
     def _list_calls(self):
         with self.connect() as con:
@@ -354,13 +454,13 @@ class Knowledge:
 
     # ------------------------------------------------------------ ai-brain
 
-    def notes(self):
+    def notes(self) -> list[dict[str, Any]]:
         """Every live ai-brain note as a card: title, one line, section, last change (git), newest first."""
         built, notes = self._notes
         if notes is not None and time.time() - built < 60:
             return notes
         if not self._lock.acquire(blocking=notes is None):
-            return notes  # another request is rebuilding: the last list is fine meanwhile
+            return notes or []  # another request is rebuilding: the last list is fine meanwhile
         try:
             notes = self._build_notes()
             self._notes = (time.time(), notes)
@@ -393,8 +493,10 @@ class Knowledge:
                     title = _heading(body) or parts[-2].replace('-', ' ')
                 by_name = blurbs.get(stem) if stem.lower() != 'readme' else None  # every folder has a README
                 blurb = fm.get('description') or blurbs.get(rel) or by_name or _first_para(body)
-                out.append({'path': rel, 'name': stem, 'title': title.strip(), 'blurb': (blurb or '')[:240],
-                            'section': section, 'topic': topic, 'changed': changed.get(rel) or os.path.getmtime(os.path.join(d, f))})
+                out.append({'path': rel, 'name': stem, 'title': title.strip(),
+                            'blurb': re.sub(r'[*`]', '', blurb or '')[:240],
+                            'section': section, 'topic': topic,
+                            'changed': changed.get(rel) or os.path.getmtime(os.path.join(d, f))})
         out.sort(key=lambda n: -n['changed'])
         return out
 
@@ -402,7 +504,7 @@ class Knowledge:
         """path -> unix time of the last commit that touched it (file mtimes are pull times)."""
         try:
             log = subprocess.run(['git', '-C', self.brain, 'log', '--format=\x01%ct', '--name-only', '--', 'knowledge'],
-                                 capture_output=True, text=True, timeout=20).stdout
+                                 check=False, capture_output=True, text=True, timeout=20).stdout
         except (OSError, subprocess.SubprocessError):
             return {}
         out, ts = {}, None
@@ -464,25 +566,7 @@ class Knowledge:
         .md link an edge (resolved the way the page resolves links, so a tap opens the same note), a wikilink to no
         note a faint dangling node. Calls join as a second layer through the people who spoke in them: hard links
         from the transcripts only, nothing guessed from a name showing up in text."""
-        built, g = getattr(self, '_graph', (0, None))
-        if g is not None and time.time() - built < 600:
-            return g
-        if g is not None:  # stale: the last one now, a fresh one built behind it (it reads the whole chat corpus)
-            if not getattr(self, '_graph_building', False):
-                self._graph_building = True
-                threading.Thread(target=self._rebuild_graph, daemon=True).start()
-            return g
-        g = self._build_graph()
-        self._graph = (time.time(), g)
-        return g
-
-    def _rebuild_graph(self):
-        try:
-            self._graph = (time.time(), self._build_graph())
-        except Exception:  # the old graph stays; the next request tries again
-            log.exception('rebuilding the knowledge graph failed')
-        finally:
-            self._graph_building = False
+        return self._views.get('graph', self._build_graph, fresh=600, stale=7 * 86400)  # it reads the whole chat corpus
 
     def _graph_sessions(self, nodes, links, by_path):
         """Claude chats as dots round their project (the clusters an Obsidian vault gets from folders), and a line
@@ -571,22 +655,38 @@ class Knowledge:
             v['deg'] = deg.get(k, 0)
         return {'nodes': list(nodes.values()), 'links': [{'source': a, 'target': b} for a, b in sorted(links)]}
 
+    def brain_index(self):
+        """The notes' search index, rebuilt when the list of notes is (a note is read again only when its file changed)."""
+        notes = self.notes()
+        with self._index_lock:
+            built, index = self._index
+            if built is not notes:
+                docs, before = {}, self._docs
+                for n in notes:
+                    try:
+                        text = self.text(n['path'])
+                    except OSError:
+                        continue  # deleted since the list was made
+                    key = (text, n['title'], n['blurb'])
+                    hit = before.get(n['path'])
+                    if not hit or hit[0] != key:
+                        fm, body = _frontmatter(text)
+                        hit = (key, notesearch.read(n['path'], n['title'], n['blurb'], fm.get('tags') or '', body))
+                    docs[n['path']] = hit
+                self._docs = docs
+                if index is None or docs.keys() != before.keys() or any(docs[p] is not before[p] for p in docs):
+                    index = notesearch.Index(d for _, d in docs.values())
+                self._index = (notes, index)
+            return index
+
     def brain_search(self, q, limit=12):
-        words = terms(q)
-        if not words:
-            return []
-        hits = []
-        for n in self.notes():
-            text = self.text(n['path'])
-            low = text.lower()
-            if not all(w in low for w in words):
-                continue
-            title = n['title'].lower()
-            score = sum(low.count(w) for w in words) + 8 * sum(w in title for w in words)
-            plain = re.sub(r'\*\*|`|\[\[|\]\]|^#+\s*|\|', ' ', _frontmatter(text)[1], flags=re.M)  # markdown marks out
-            hits.append((score, n['changed'], {**n, 'snippet': snippet(plain, words)}))
-        hits.sort(key=lambda x: (-x[0], -x[1]))
-        return [x[2] for x in hits[:limit]]
+        """The notes that answer a question best (hub/notesearch.py): it need not share every word with them."""
+        cards = {n['path']: n for n in self.notes()}
+        out = []
+        for _, path in self.brain_index().search(q, limit):
+            if path in cards:
+                out.append({**cards[path], 'snippet': notesearch.answer(_frontmatter(self.text(path))[1], q)})
+        return out
 
     # ------------------------------------------------------------ gbrain
 
@@ -595,23 +695,27 @@ class Knowledge:
             raise LookupError('gbrain not on this machine')
         env = dict(os.environ, PATH=os.path.dirname(self.gbrain_bin) + ':' + os.environ.get('PATH', '/usr/bin:/bin'))
         env.pop('OPENAI_API_KEY', None)  # keyword search only: a search box never spends money
-        r = subprocess.run([self.gbrain_bin, *args], capture_output=True, text=True, timeout=timeout, env=env, cwd='/')
+        r = subprocess.run([self.gbrain_bin, *args], check=False, capture_output=True, text=True, timeout=timeout,
+                           env=env, cwd='/')
         if r.returncode:
             raise LookupError((r.stderr or 'gbrain failed').strip().splitlines()[-1][:200])
         return r.stdout
 
     def gbrain_search(self, q, limit=8):
         q = q.lstrip('-').strip() or '*'  # never an option to the CLI
-        out = self.gbrain(['search', q, '--json', '--limit', str(limit), '--snippet-chars', '400'])
+        out = self.gbrain(['search', q, '--json', '--limit', str(limit * 3), '--snippet-chars', '400'])
         rows = json.loads(out[out.find('['):] or '[]')
-        words = terms(q)
+        words = notesearch.marks(q)
+        notes = {n['path'].removesuffix('.md') for n in self.notes()} if os.path.isdir(self.brain) else set()
         res = []
         for r in rows:
+            if r.get('slug') in notes:
+                continue  # the notes have their own place on the page, better ranked
             text = re.sub(r'… \[truncated.*?\]$', '…', r.get('chunk_text') or '', flags=re.S)
             text = re.sub(r'^#.*\n', '', text)  # the chunk repeats the title as a heading
             res.append({'slug': r.get('slug'), 'title': r.get('title'), 'type': r.get('type'),
                         'thread': r.get('thread_id'), 'date': r.get('effective_date'), 'snippet': snippet(text, words)})
-        return res
+        return res[:limit]
 
     def gbrain_page(self, slug):
         if not slug or not SLUG.match(slug) or slug.startswith('-'):
@@ -631,7 +735,7 @@ class Knowledge:
         lanes = {'corpus': (lambda: self.corpus_search(q, source if source in SOURCES else None)) if corpus else None,
                  'brain': (lambda: self.brain_search(q)) if source in (None, '', 'brain') else None,
                  'gbrain': (lambda: self.gbrain_search(q)) if source in (None, '', 'gbrain') else None}
-        out = {'q': q}
+        out = {'q': q, 'marks': notesearch.marks(q)}
         ex = ThreadPoolExecutor(3)  # no `with`: leaving it would wait for the slowest lane after all
         futs = {k: ex.submit(f) for k, f in lanes.items() if f}
         deadline = time.time() + 12
@@ -639,13 +743,10 @@ class Knowledge:
             for k, f in futs.items():
                 try:
                     out[k] = {'items': f.result(timeout=max(0.1, deadline - time.time()))}
-                except sqlite3.OperationalError:
-                    out[k] = {'items': [], 'error': 'Those search words could not be read. Try plain words.'}
-                except LookupError as e:  # that source is not on this box: expected, nothing to log
-                    out[k] = {'items': [], 'error': f'{k} not reachable ({type(e).__name__})'}
                 except Exception as e:  # one slow or broken source never takes the others down
-                    log.warning('knowledge search: %s: %s: %s', k, type(e).__name__, e)
-                    out[k] = {'items': [], 'error': f'{k} not reachable ({type(e).__name__})'}
+                    if not isinstance(e, LookupError):  # that source is not on this box: expected, nothing to log
+                        log.warning('knowledge search: %s: %s: %s', k, type(e).__name__, e)
+                    out[k] = {'items': [], 'error': why_not(k, e)}
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
         return out

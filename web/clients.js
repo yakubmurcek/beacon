@@ -1,7 +1,7 @@
 // Clients: each app a client pays for. Is it up, a live diagram of how the data flows through it (every part with its
 // own state), what ran in it (tap a past check and the diagram replays it), upkeep and outages.
 // Reads GET /api/clients (hub/clients.py), which joins the workflow registry, the app's watch and its run log.
-import { $, ago, api, clock, date, dayLong, dayMonth, dateTime, emptyState, h, num, s, showError, snap } from './shared.js';
+import { $, ago, api, clock, date, dayLong, dayMonth, dateTime, emptyState, h, keepFresh, num, s, showError, snap } from './shared.js';
 
 /** @type {any} */
 let data = snap.get('clients');
@@ -418,13 +418,10 @@ async function load() {
   draw();
 }
 
-draw();
-void load();
 /** Judge what is on screen first (an answer can take long, or never come), then ask again. */
-function tick() {
-  if (document.hidden) return;
+function look() {
   draw();
   void load();
 }
-setInterval(tick, 30000);
-document.addEventListener('visibilitychange', tick);
+keepFresh(look, 30000);
+look();

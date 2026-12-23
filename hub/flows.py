@@ -32,6 +32,7 @@ log = logging.getLogger('beacon.flows')
 
 Obj = dict[str, Any]
 BAD = {'failed', 'overdue', 'gone'}
+UNSEEN = ('.path', '.mount', '.target')  # unit kinds the collector does not list as jobs
 WATCH = {'systemd': 'unit', 'launchd': 'label', 'schtask': 'task'}  # Windows: the task's name is its job name
 
 
@@ -86,6 +87,8 @@ def unit_of(step: Obj, wf: Obj) -> str | None:
     check = as_dict(wf.get('check'))
     field = WATCH.get(str(check.get('type') or ''))
     name = str(check.get(field) or '') if field else ''
+    if check.get('system') is True or check.get('user') is True or name.endswith(UNSEEN):
+        return None  # the collector can't see it: "no live check", never "missing"
     return name.removesuffix('.service') or None
 
 

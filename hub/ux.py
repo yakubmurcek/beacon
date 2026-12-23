@@ -19,6 +19,8 @@ import os
 import time
 from typing import Any, cast
 
+from settings import local
+
 KINDS = {
     'view',   # a page opened: hash, from (the page before), theme
     'leave',  # a stretch of a view ended (hidden or left): ms of this stretch, total of the view, depth, gone
@@ -159,7 +161,7 @@ class Tally:
         pg = self.page(page)
         if kind == 'view':
             pg['views'] += 1
-            pg['days'].add(time.strftime('%Y-%m-%d', time.localtime(at)))
+            pg['days'].add(local(at).date().isoformat())
             src = data.get('from')
             if isinstance(src, str) and src != page:
                 self.paths[(src, page)] = self.paths.get((src, page), 0) + 1

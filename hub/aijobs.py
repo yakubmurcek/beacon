@@ -54,10 +54,14 @@ KIND_WORD = {'timer': 'timer', 'daemon': 'always on', 'service': 'service', 'lau
              'cron': 'cron', 'schtask': 'scheduled task', 'transient': 'one-off'}
 
 
+RUN_TAG = re.compile(r'\d+|s[0-9a-f]{8}|p[0-9a-f]{6}')  # number, session or project mark (client/answer-dispatcher)
+
+
 def run_base(name):
-    """A name without a transient unit's per-run suffix: answer-run-180-1795358745 is one run of answer-run."""
+    """A name without a transient unit's per-run suffix: answer-run-180-s1a2b3c4d-p1a2b3c-1795358745 is one run
+    of answer-run."""
     head, dash, tail = name.rpartition('-')
-    while dash and tail.isdecimal():
+    while dash and RUN_TAG.fullmatch(tail):
         name = head
         head, dash, tail = name.rpartition('-')
     return name

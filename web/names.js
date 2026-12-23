@@ -59,8 +59,7 @@ export function projectColor(p, slotOf = slots) {
   const pool = free.length ? free : PALETTE.filter((c) => !PICKED.has(c));  // never a colour he gave another project
   return `var(--${pool[projectHue(key) % pool.length]})`;
 }
-/** Reads the palette slots once; true when they changed since the last visit (the page repaints). */
-export async function loadProjectColors() {
+async function readSlots() {
   try {
     const meta = await api('/api/meta');
     const next = cleanSlots(meta?.palette);
@@ -70,6 +69,9 @@ export async function loadProjectColors() {
     return changed;
   } catch { return false; }
 }
+const slotsRead = readSlots();
+/** The palette slots, read once per page; true when they changed since the last visit (the page repaints). */
+export const loadProjectColors = () => slotsRead;
 // every page that imports this file refreshes the slots once; a page that draws chips repaints on `hub:colors`
 void loadProjectColors().then((changed) => { if (changed) dispatchEvent(new Event('hub:colors')); });
 export const projChip = (p, extra) => h('span', { class: 'proj-chip', style: `--pc:${projectColor(p)}`, title: pname(p) || 'Personal' },

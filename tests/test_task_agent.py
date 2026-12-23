@@ -41,6 +41,10 @@ if mode == 'pr':
     subprocess.run([cli, 'note', tid, '👉 PR https://github.com/o/r/pull/7 (feat/x → main): the fix'], check=True, stdout=sys.stderr)
 if mode == 'ask':
     subprocess.run([cli, 'note', tid, '⏳ Needs you: which plan, monthly or yearly?'], check=True, stdout=sys.stderr)
+if mode == 'card':
+    subprocess.run([cli, 'ask', 'Which plan do you want?', '-o', 'Monthly', '-o', 'Yearly', '-k', 'scope', '-c',
+                    'Both plans cost the same in the first year, so either works.', '--task', tid, '--blocking'],
+                   check=True, stdout=sys.stderr)
 if mode == 'progress':
     subprocess.run([cli, 'note', tid, 'Looked into it, half way there.'], check=True, stdout=sys.stderr)
 if mode == 'close':
@@ -122,6 +126,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                           TASK_AGENT_TELL=tell, STUB_TOLD=self.told, TASK_AGENT_GH=gh, STUB_GH_LOG=self.gh_log,
                           TASK_AGENT_STATE=os.path.join(self.dir.name, 'state'), TASK_AGENT_ROUTE_SINCE='0',
                           TASK_AGENT_ROUTE_GRACE='0',
+                          TASK_AGENT_LOCK_WAIT='1',
                           # never the box's own usage poller or brake: a busy week there held every test run
                           TASK_AGENT_USAGE=os.path.join(self.dir.name, 'usage.json'),
                           TASK_AGENT_BRAKE_STATE=os.path.join(self.dir.name, 'brake.json'),
@@ -171,6 +176,37 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         os.environ.update(STUB_MODE=mode, STUB_TASK=str(t['id']))
         return t
 
+    def test_two_workers_started_at_once_never_both_take_a_task(self):
+        # the worst case: each thinks every task is its own (no share, no common lock), only the claim keeps them apart
+        ids = [self.hand(f'Fix {i}', 'progress')['id'] for i in range(4)]
+        worker = [sys.executable, os.path.join(ROOT, 'client', 'task-agent')]
+        for _ in ids:
+            started = [subprocess.Popen(worker, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(
+                os.environ, TASK_AGENT_STATE=os.path.join(self.dir.name, f'worker-{i}'), TASK_AGENT_ROUTE_SINCE='2e10',
+                TASK_AGENT_SIBLINGS=os.path.join(self.dir.name, 'none'))) for i in (1, 2)]
+            for p in started:
+                p.wait(timeout=60)
+        picked = [sum(c['text'].startswith('🤖 Picked up') for c in self.tasks.get(i)['comments']) for i in ids]
+        self.assertEqual(picked, [1] * len(ids))
+
+    def test_a_claim_that_landed_without_an_answer_is_still_worked(self):
+        for error in ('502 Bad Gateway', 'timed out'):
+            with self.subTest(error):
+                tid = self.hand(f'Fix {error}', 'progress')['id']
+                real, lost = self.agent.cli.call, [error]
+                def call(path, body=None, auth=True, real=real, lost=lost):
+                    got = real(path, body, auth)
+                    if (body or {}).get('if_status') and lost:  # the hub did it, the answer never came back
+                        if lost.pop() == 'timed out':
+                            sys.exit('tasks: hub unreachable at x (timed out)')
+                        return real(path, body, auth)  # what the CLI itself does on a 502
+                    return got
+                self.agent.CLAIM_WAITS = (0,)
+                with unittest.mock.patch.object(self.agent.cli, 'call', call):
+                    self.agent.main([])
+                notes = [c['text'] for c in self.tasks.get(tid)['comments']]
+                self.assertTrue(any(n.startswith('🤖 Picked up') for n in notes), notes)
+
     def test_the_queue_is_handed_todo_tasks_most_urgent_first(self):
         self.tasks.create({'title': 'mine'})
         self.tasks.create({'title': 'parked', 'tags': ['claude', 'parked']})
@@ -217,6 +253,15 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.tasks.get(t['id'])
         self.assertEqual((t['status'], t['tags']), ('todo', []))
         self.assertEqual(self.agent.queue(), [])  # not picked up again until he hands it back
+
+    def test_a_question_asked_with_a_card_is_a_question_too(self):
+        """Only a ⏳ note counted: beside its own open card the task said the agent had stopped short."""
+        t = self.hand('Pick the plan', 'card')
+        self.assertEqual(self.agent.main([]), 0)
+        got = self.tasks.get(t['id'])
+        self.assertEqual((got['status'], got['tags']), ('todo', []))
+        self.assertFalse([c for c in got['comments'] if 'stopped' in c['text']])
+        self.assertIn('Which plan do you want?', self.messages()[-1])
 
     def test_work_with_no_code_closes_the_task(self):
         t = self.hand('Check backups', 'close')
@@ -457,6 +502,10 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertNotIn('claude', t['tags'])
         self.assertTrue(self.messages()[0].startswith(f"🧭 Make it faster (#{t['id']})\nBefore I hand this over, one question: Which app, budget or Rig?"))
 
+    def ask_card(self, tid, question, context='', by='task-agent'):
+        return self.server.Handler.questions.create({'question': question, 'context': context, 'kind': 'task',
+                                                     'task_id': tid, 'asked_by': by, 'blocking': True}, by)
+
     def test_the_backlog_is_never_routed(self):
         os.environ['TASK_AGENT_ROUTE_SINCE'] = str(2e10)
         self.agent.ROUTE_SINCE = 2e10
@@ -498,6 +547,41 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(open(self.seen + '.route').read().count('---'), 1)
         self.assertIn(str(t['id']), open(os.path.join(os.environ['TASK_AGENT_STATE'], 'routed')).read().split())
 
+    def test_a_failed_run_waits_longer_each_time_and_the_third_one_is_his(self):
+        os.environ['STUB_ROUTE'] = json.dumps({'route': 'agent', 'why': 'code'})
+        tid, now = self.tasks.create({'title': 'Fix the export'})['id'], time.time()
+        failed = '⚠️ The agent stopped without finishing: stopped after 80 min.'
+        def routed():
+            return [t['id'] for t in self.agent.to_route()]
+        self.tasks.comment(tid, failed, 'task-agent', at=now - 30 * 60)
+        self.assertEqual(routed(), [tid])  # the first pause is 5 minutes
+        self.tasks.comment(tid, failed, 'task-agent', at=now - 10 * 60)
+        self.assertEqual(routed(), [])  # the second is 20
+        self.tasks.comment(tid, failed, 'task-agent', at=now)
+        self.agent.AGAIN = (0, 0)
+        self.agent.route(self.agent.to_route()[0])
+        t = self.tasks.get(tid)
+        self.assertNotIn('claude', t['tags'])
+        self.assertIn('3 runs in a row', t['comments'][-1]['text'])
+        self.assertFalse(os.path.exists(self.seen + '.route'))  # no model call for it
+
+    def test_a_router_without_an_answer_pauses_then_says_so(self):
+        os.environ['STUB_ROUTE'] = json.dumps({'route': 'nobody'})
+        tid = self.tasks.create({'title': 'Fix the export'})['id']
+        self.agent.main([])
+        self.agent.main([])
+        def asked():
+            with open(self.seen + '.route') as f:
+                return f.read().count('---')
+        self.assertEqual(asked(), 1)  # not every minute
+        self.agent.AGAIN = (0, 0)
+        self.agent.main([])
+        self.agent.main([])
+        self.assertIn('no answer 3 times', self.tasks.get(tid)['comments'][-1]['text'])
+        self.assertIn('could not decide', self.messages()[-1])
+        self.agent.main([])
+        self.assertEqual(asked(), 3)
+
     def orphan(self, title, at=None):
         t = self.tasks.create({'title': title, 'tags': ['claude'], 'status': 'doing'})
         self.tasks.comment(t['id'], f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd).', 'task-agent', at=at)
@@ -515,6 +599,139 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.tasks.get(tid)
         self.assertEqual((t['status'], t['tags']), ('todo', []))
         self.assertIn('Back with you', t['comments'][-1]['text'])
+
+    def test_a_run_killed_after_it_noted_its_progress_is_queued_again(self):
+        """It stayed "in progress" with nobody on it: only a pickup that was the task's last word was swept."""
+        def killed(task, dry=False):
+            self.agent.write_ids(self.agent.ON, {task['id']})
+            self.tasks.update(task['id'], {'status': 'doing'})
+            self.tasks.comment(task['id'], f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd, '
+                               f'{self.agent.WORKER}).', 'task-agent')
+            self.tasks.comment(task['id'], last, 'Claude Code 1234abcd')
+            raise KeyboardInterrupt  # the process is gone: nothing after this line runs
+        self.agent.work = killed
+        for last, status in (('Half of it is done.', 'todo'),
+                             ('👉 PR https://github.com/o/r/pull/9 (fix/x → main): the fix', 'doing'),
+                             ('⏳ Needs you: which one?', 'doing')):
+            with self.subTest(last):
+                tid = self.hand('Fix login', 'close')['id']
+                with self.assertRaises(KeyboardInterrupt):
+                    self.agent.main([])
+                self.agent.sweep_orphans()
+                self.assertEqual(self.tasks.get(tid)['status'], status)
+                self.assertEqual(self.agent.read_ids(self.agent.ON), set())
+                self.tasks.update(tid, {'status': 'done'})
+
+    def test_a_claim_whose_answer_never_came_does_not_stay_doing(self):
+        """The hub took the claim and went down for minutes: the task said "in progress" with nobody on it."""
+        tid = self.hand('Fix login', 'close')['id']
+        self.tasks.comment(tid, 'It fails on Safari.', 'owner', at=time.time() - 5 * 86400)
+        self.agent.CLAIM_WAITS = ()
+        real = self.agent.cli.call
+        def lands_then_gone(path, body=None, **k):
+            got = real(path, body, **k)
+            if body and body.get('claim'):
+                raise SystemExit('tasks: hub unreachable at http://beacon (timed out)')
+            return got
+        self.agent.cli.call = lands_then_gone
+        self.addCleanup(setattr, self.agent.cli, 'call', real)
+        with self.assertRaises(SystemExit):
+            self.agent.main([])
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        self.agent.cli.call = real
+        self.agent.sweep_orphans()
+        t = self.tasks.get(tid)
+        self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
+
+    def test_a_lost_claim_is_swept_once_and_never_from_a_newer_session(self):
+        """The note of the last claim stayed for good: every minute the worker took the task from whoever worked on it."""
+        def lost():
+            tid = self.hand('Fix login', 'close')['id']
+            os.makedirs(os.environ['TASK_AGENT_STATE'], exist_ok=True)
+            with open(self.mark(), 'w') as f:
+                json.dump([tid, '1234abcd-0'], f)
+            self.tasks.update(tid, {'status': 'doing'})
+            self.tasks.link(tid, 'Claude Code:1234abcd-0')
+            return tid
+        tid = lost()
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+        self.assertFalse(os.path.exists(self.mark()))
+        self.tasks.update(tid, {'status': 'doing'})  # he works on it himself now
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        tid = lost()
+        self.tasks.link(tid, 'Claude Code:9999ffff-0')  # another session took it since
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
+    def mark(self):
+        return os.path.join(os.environ['TASK_AGENT_STATE'], self.agent.LAST_CLAIM)
+
+    def test_a_run_that_ends_leaves_nothing_for_the_sweep(self):
+        self.hand('Fix login', 'close')
+        self.agent.run_claude = lambda *a: ('', 'it broke')
+        self.agent.main([])
+        self.assertEqual((self.agent.read_ids(self.agent.ON), os.path.exists(self.mark())), (set(), False))
+
+    def test_a_run_that_broke_with_the_hub_down_is_given_back_later(self):
+        """Its give-back failed too, and the run then forgot the task: it said "in progress" with nobody on it."""
+        tid = self.hand('Fix login', 'close')['id']
+        real = self.agent.cli.call
+        def gone(*a, **k):
+            raise SystemExit('tasks: hub unreachable at http://beacon (timed out)')
+        def breaks(*a):
+            self.agent.cli.call = gone
+            raise OSError('the network went away')
+        self.agent.run_claude = breaks
+        self.addCleanup(setattr, self.agent.cli, 'call', real)
+        self.assertEqual(self.agent.main([]), 1)
+        self.agent.cli.call = real
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+        self.tasks.comment(tid, 'Half of it is done.', 'Claude Code 1234abcd')
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+        self.assertEqual(self.agent.read_ids(self.agent.ON), set())
+
+    def test_a_run_killed_after_it_asked_with_a_card_waits_for_the_answer(self):
+        tid = self.orphan('Fix the cron')
+        self.agent.write_ids(self.agent.ON, {tid})
+        self.agent.open_questions = lambda t: [{'task_id': t, 'question': 'Which one?', 'created_at': time.time() + 1}]
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
+    def test_a_claim_that_never_landed_leaves_the_one_who_took_it_alone(self):
+        tid = self.hand('Fix login', 'close')['id']
+        os.makedirs(os.environ['TASK_AGENT_STATE'], exist_ok=True)
+        with open(os.path.join(os.environ['TASK_AGENT_STATE'], self.agent.LAST_CLAIM), 'w') as f:
+            json.dump([tid, '1234abcd-0'], f)
+        self.tasks.update(tid, {'status': 'doing'})
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
+    def test_a_task_that_waits_for_the_plans_limit_is_no_dead_pickup(self):
+        tid = self.hand('Fix login', 'close')['id']
+        self.agent.run_claude = lambda *a: ('', "You've hit your 5-hour limit · resets in 2 hours")
+        self.agent.main([])
+        before = self.tasks.get(tid)
+        self.assertEqual((before['status'], before['tags']), ('todo', ['claude']))
+        self.assertTrue(before['comments'][-1]['text'].startswith(self.agent.LIMIT_NOTE))
+        self.agent.sweep_orphans()
+        after = self.tasks.get(tid)
+        self.assertEqual((after['status'], after['tags'], len(after['comments'])), ('todo', ['claude'], len(before['comments'])))
+
+    def test_a_run_killed_while_its_fix_is_checked_is_swept(self):
+        tid = self.orphan('Fix the cron')
+        self.agent.write_ids(self.agent.ON, {tid})
+        self.tasks.comment(tid, '🔎 A fresh run checks the fix.', 'task-agent')
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+
+    def test_a_run_that_ended_on_a_plain_note_is_left_alone(self):
+        tid = self.orphan('Train the voice')
+        self.tasks.comment(tid, 'The training runs tonight.', 'Claude Code 1234abcd')
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
 
     def test_an_old_dead_run_goes_straight_back_to_him(self):
         import time
@@ -604,6 +821,163 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual((t['status'], t['tags']), ('doing', ['claude']))
         self.assertIn('Merge it', open(self.told).read())
 
+    def test_a_task_its_own_session_is_working_on_is_not_handed_out(self):
+        t = self.tasks.create({'title': 'Build it here'})
+        os.environ['STUB_ROUTE'] = json.dumps({'route': 'agent', 'why': 'code'})
+        full = dict(self.tasks.get(t['id']), sessions=[{'session_id': 'Claude Code:a', 'state': 'working'}])
+        self.assertTrue(self.agent.taken_elsewhere(full))
+        self.assertFalse(self.agent.taken_elsewhere(dict(full, created_at=time.time() - 2 * 3600)))  # not for good
+        idle = [{'session_id': 'Claude Code:a', 'state': 'waiting'}]
+        self.assertFalse(self.agent.taken_elsewhere(dict(full, sessions=idle)))
+        q = self.ask_card(t['id'], 'Should I build this now?', by='Claude Code a')  # his answer starts that session
+        self.agent.main([])
+        self.assertFalse(os.path.exists(self.seen + '.route'))
+        self.server.Handler.questions.withdraw(q['id'], 'moot')
+        os.environ.update(STUB_MODE='pr', STUB_TASK=str(t['id']))
+        self.agent.main([])
+        self.assertTrue(os.path.exists(self.seen + '.route'))
+
+    def test_he_is_never_asked_why_a_pr_was_closed(self):
+        t = self.tasks.create({'title': 'Redo it'})
+        os.environ['STUB_ROUTE'] = json.dumps({'route': 'ask', 'why': 'no reason recorded',
+                                               'question': 'Why was PR 124 closed: reopen it or do it differently?'})
+        self.agent.main([])
+        texts = [c['text'] for c in self.tasks.get(t['id'])['comments']]
+        self.assertTrue(texts[0].startswith('🧭 Yours:'), texts)
+        self.assertFalse(any(x.startswith('⏳') for x in texts))
+        self.assertFalse(os.path.exists(self.told))
+
+    def test_a_task_taken_while_the_run_gets_ready_is_left_alone(self):
+        t = self.hand('Fix login', 'pr')
+        real = self.agent.workdir
+        def slow(task):
+            self.tasks.update(t['id'], {'status': 'doing'})  # a session took it meanwhile
+            return real(task)
+        self.agent.workdir = slow
+        self.assertEqual(self.agent.main([]), 0)
+        self.assertFalse(os.path.exists(self.seen))
+        self.assertEqual(self.tasks.get(t['id'])['comments'], [])
+
+    def test_the_plans_limit_keeps_the_task_in_the_queue_until_the_reset(self):
+        t = self.hand('Fix login', 'pr')
+        self.agent.run_claude = lambda *a, **k: (None, "You've hit your 5-hour limit · resets 6pm (Europe/Prague)")
+        self.assertEqual(self.agent.main([]), 0)
+        t = self.tasks.get(t['id'])
+        self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
+        self.assertIn('18:01', t['comments'][-1]['text'])
+        self.assertFalse(os.path.exists(self.told))  # nothing for him to do
+        self.assertEqual(self.agent.attempts(t['comments']), 0)
+        self.assertTrue(self.agent.held_back())
+        self.agent.NOW = lambda: self.prague(18, 2)
+        self.assertFalse(self.agent.held_back())
+
+    def limit_reply(self, words):
+        """The router's model answers with the plan's limit instead of a route."""
+        real = self.agent.subprocess.run
+        self.addCleanup(setattr, self.agent.subprocess, 'run', real)
+        def run(cmd, *a, **k):
+            if cmd[0] != self.agent.CLAUDE:
+                return real(cmd, *a, **k)
+            asked.append(cmd)
+            out = json.dumps({'is_error': True, 'result': words})
+            return self.agent.subprocess.CompletedProcess(cmd, 1, out, '')
+        asked = []
+        self.agent.subprocess.run = run
+        return asked
+
+    def test_the_plans_limit_while_routing_costs_no_try(self):
+        for n in range(3):
+            self.tasks.create({'title': f'Fix export {n}'})
+        self.agent.AGAIN = (0, 0)
+        asked = self.limit_reply("You've hit your 5-hour limit · resets 6pm (Europe/Prague)")
+        for _ in range(4):
+            self.agent.main([])
+        self.assertEqual(len(asked), 1)  # the first answer holds everything until the reset
+        self.assertEqual(self.agent.route_tries(), {})
+        self.assertFalse(os.path.exists(self.told))
+        self.agent.NOW = lambda: self.prague(18, 2)
+        self.agent.main([])
+        self.assertEqual(len(asked), 2)  # and after it the same tasks are asked about again
+
+    def test_a_reset_that_just_passed_is_a_short_wait_and_the_zone_counts(self):
+        noon, evening = (datetime.datetime(2026, 12, 23, h, tzinfo=self.agent.zoneinfo.ZoneInfo('Europe/Prague')).timestamp()
+                         for h in (12, 18))
+        just = evening + 20
+        got = self.agent.limit_reset('hit your limit · resets 6pm (Europe/Prague)', just)
+        self.assertLessEqual(got - just, 600)
+        self.assertEqual(self.agent.limit_reset('hit your limit · resets 5pm (UTC)', noon), evening + 60)
+        self.assertEqual(self.agent.limit_reset('hit your limit · resets 6pm (No/Where)', noon), evening + 60)
+        self.assertLess(self.agent.limit_reset('hit your limit · resets Dec 20, 9am', noon) - noon, 86400)
+
+    def test_a_task_that_meets_the_limit_three_times_is_his(self):
+        tid = self.hand('Fix login', 'pr')['id']
+        self.agent.run_claude = lambda *a, **k: (None, "You've hit your 5-hour limit · resets 6pm (Europe/Prague)")
+        for n in range(3):
+            self.assertEqual(self.tasks.get(tid)['tags'], ['claude'])
+            self.assertFalse(os.path.exists(self.told))
+            self.agent.NOW = lambda n=n: self.prague(12, days=n)
+            self.agent.main([])
+        t = self.tasks.get(tid)
+        self.assertEqual((t['status'], t['tags']), ('todo', []))
+        self.assertIn('limit 3 times', t['comments'][-1]['text'])
+        self.assertIn('limit 3 times', self.messages()[-1])
+        self.assertTrue(self.agent.limited())  # the others still wait for the reset
+        self.assertEqual(self.agent.to_route(), [])  # and the router does not hand it out again
+
+    def test_a_pr_that_says_it_is_not_in_another_one(self):
+        url = 'https://github.com/o/r/pull/7'
+        for words in ('Not included in #155.', "This wasn't combined into https://github.com/o/r/pull/155",
+                      'Replaced, but not by #155'):
+            self.assertIsNone(self.agent.goes_on_in(url, words), words)
+        for words in ('Not included in #154, it goes on in #155', 'Not needed any more: combined into #155'):
+            self.assertEqual(self.agent.goes_on_in(url, words), 'https://github.com/o/r/pull/155', words)
+
+    def test_when_the_limit_lifts(self):
+        here = self.agent.zoneinfo.ZoneInfo('Europe/Prague')
+        noon = datetime.datetime(2026, 12, 23, 12, tzinfo=here).timestamp()  # a fixed day: a date far off is a misread one
+        def at(words):
+            got = datetime.datetime.fromtimestamp(self.agent.limit_reset(words, noon), here)
+            return got.day, got.hour, got.minute
+        today, tomorrow = 23, 24
+        self.assertEqual(at('hit your limit · resets 6:30pm (Europe/Prague)'), (today, 18, 31))
+        self.assertEqual(at('hit your limit · resets 9am'), (tomorrow, 9, 1))
+        self.assertEqual(at('hit your limit'), (today, 12, 30))
+        self.assertEqual(at('hit your weekly limit · resets Dec 24, 9am')[0], 24)
+
+    def test_a_sweeping_sibling_does_not_cost_a_worker_its_minute(self):
+        import fcntl
+        import threading
+        os.makedirs(self.agent.STATE, exist_ok=True)
+        held = os.open(os.path.join(self.agent.STATE, 'lock'), os.O_WRONLY | os.O_CREAT)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        threading.Timer(0.5, os.close, (held,)).start()
+        got = self.agent.hold_lock()
+        self.assertIsNotNone(got)
+        got.close()
+
+    def closed_pr(self, words, other='OPEN'):
+        """A doing task whose PR 7 an agent closed with these words; PR 8's state is `other`."""
+        t = self.tasks.create({'title': 'Fix login', 'status': 'doing', 'tags': ['claude']})
+        self.tasks.comment(t['id'], '👉 PR https://github.com/o/r/pull/7 (feat/x → main): the fix', author='Claude Code a')
+        self.agent.pr_state = lambda url, env: 'CLOSED' if url.endswith('/7') else other
+        self.agent.gh_json = lambda args, env: {'comments': [
+            {'author': {'login': self.agent.GITHUB}, 'body': words}, {'author': {'login': 'sonar'}, 'body': 'passed'}]}
+        self.agent.sync_prs(force=True)
+        return self.tasks.get(t['id'])
+
+    def test_a_pr_put_into_another_one_keeps_its_task_waiting_for_that_one(self):
+        t = self.closed_pr("Combined into https://github.com/o/r/pull/8 on today's main.")
+        self.assertEqual(t['status'], 'doing')
+        self.assertIn('goes on in https://github.com/o/r/pull/8', t['comments'][-1]['text'])
+        self.agent.pr_state = lambda url, env: 'CLOSED' if url.endswith('/7') else 'MERGED'
+        self.agent.sync_prs(force=True)
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'done')
+
+    def test_a_pr_closed_for_good_goes_back_with_the_words_said_on_it(self):
+        t = self.closed_pr('Overtaken: the desktop app decides this itself now.')
+        self.assertEqual((t['status'], t['tags']), ('todo', []))
+        self.assertIn('Said there: "Overtaken', t['comments'][-1]['text'])
+
     def test_a_run_that_only_reports_progress_is_given_back(self):
         t = self.hand('Fix login', 'pr')
         os.environ['STUB_MODE'] = 'progress'
@@ -628,6 +1002,22 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(t['comments'][-1]['text'], '✅ PR #7 merged on GitHub, so the task is done.')
         self.assertEqual(self.tasks.get(moved_on)['status'], 'doing')  # past its PR: left alone
         self.assertNotIn('pull/8', open(self.gh_log).read())
+
+    def test_a_merge_card_of_a_closed_pr_leaves_decisions(self):
+        t = self.tasks.create({'title': 'Fix login', 'status': 'doing'})
+        pr = 'https://github.com/o/r/pull/7'
+        self.tasks.comment(t['id'], f"⏳ Needs you: merge {pr}? The merge gate can't: #7 it touches x.", author='task-agent')
+        other = self.ask_card(self.tasks.create({'title': 'Other'})['id'], 'Keep the big disk?')
+        self.agent.pr_state = lambda url, env: 'OPEN'
+        self.agent.drop_dead_merge_cards()
+        self.assertEqual(len(self.agent.cards_on(t['id'])), 1)
+        self.agent.pr_state = lambda url, env: 'CLOSED'
+        self.agent.drop_dead_merge_cards()
+        self.assertEqual(self.agent.cards_on(t['id']), [])
+        self.assertEqual(self.server.Handler.questions.get(other['id'])['status'], 'open')
+        self.agent.gh_json = lambda args, env: {}
+        self.agent.sync_prs(force=True)
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
 
     def test_a_pr_closed_unmerged_puts_the_task_back_on_his_list(self):
         tid = self.pr_task('👉 PR https://github.com/o/r/pull/7 (fix/x → main): the fix')
@@ -2304,6 +2694,49 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn('own', line(author={'login': 'stranger'}))
         self.assertIn('own', line(isCrossRepository=True))
 
+    def round(self, tried):
+        return self.agent.automerge_one(self.prs[0], self.RULES, {}, tried)
+
+    def test_an_outage_is_tried_three_times_and_reviewed_once(self):
+        self.prs, tried, answers = [self.pr(1, 'fix: x')], {}, []
+        run = self.agent.subprocess.run
+        def down(cmd, *a, **k):
+            r = run(cmd, *a, **k)
+            if cmd[:3] == [self.agent.GH, 'pr', 'merge']:
+                r.returncode, r.stderr = 1, 'gh: No server is currently available to service your request.'
+            return r
+        self.agent.subprocess.run = down
+        for _ in range(5):
+            answers.append(self.round(tried))
+        self.assertEqual((answers, len(self.merged), len(self.gates)), ([False] * 5, 3, 1))
+        self.assertEqual(tried[self.prs[0]['url']], 'sha1')  # set aside: the stuck notice names it
+        self.prs[0]['headRefOid'] = 'sha1b'  # a new head starts over, and is reviewed again
+        self.agent.subprocess.run = run
+        self.assertTrue(self.round(tried))
+        self.assertEqual(len(self.gates), 2)
+
+    def test_a_review_that_did_not_run_is_tried_again_but_a_no_is_final(self):
+        self.prs, tried, says = [self.pr(1, 'fix: x')], {}, []
+        def gate(*a):
+            self.gates.append(1)
+            return False, says[0]
+        self.agent.agentrun.merge_gate = gate
+        says[:] = [self.agent.agentrun.Unfinished('the review did not run (timed out)')]
+        for _ in range(5):
+            self.round(tried)
+        self.assertEqual((len(self.gates), self.merged), (3, []))
+        self.gates, tried = [], {}
+        # the reviewer's own words never make a no unfinished, whatever they say
+        says[:] = ['the independent review found: the review did not run on the new file, it drops a check']
+        for _ in range(3):
+            self.round(tried)
+        self.assertEqual((len(self.gates), self.merged), (1, []))
+        self.agent.agentrun.merge_gate = lambda *a: (None, 'the plan')  # the plan's limit costs no try
+        tried = {}
+        for _ in range(5):
+            self.round(tried)
+        self.assertEqual(tried, {})
+
     def test_files_that_keep_it_his(self):
         f, rules = self.file, self.RULES
         def problem(*files):
@@ -2356,11 +2789,68 @@ class AutoMergeTest(unittest.TestCase):
         self.assertEqual(len(notes), 1)  # one card: a second note on a task withdraws the first
         tid, text = notes[0]
         self.assertEqual(tid, 7)
-        self.assertTrue(text.startswith('⏳ Needs you: merge https://github.com/o/app/pull/1, '
-                                        'https://github.com/o/app/pull/2?'), text)
+        self.assertTrue(text.startswith('⏳ Needs you: press Merge on “A”, “B”?\n'), text)  # in words, no address in it
+        self.assertIn('https://github.com/o/app/pull/2', text)
         self.assertIn('#1 it touches migrations/1.sql', text)
         self.assertNotIn('pull/3', text)
-        self.prs = [self.pr(1, 'fix: a', headRefOid='sha1b'), self.pr(2, 'fix: b')]  # a new push: asked again
+        self.prs = [self.pr(1, 'fix: a', headRefOid='sha1b'), self.pr(2, 'fix: b')]  # a new push, the card gone: asked again
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+
+    def his_merge(self, cards):
+        """The gate with one PR it leaves to him and these open cards on its task; returns the notes it writes."""
+        notes = []
+        self.agent.note = lambda tid, text, *a, **k: notes.append(text)
+        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql')]
+        self.agent.cards_on = lambda tid: cards
+        self.prs = [self.pr(1, 'fix(x): a')]
+        return notes
+
+    def test_a_merge_card_waits_once_whatever_is_pushed_and_comes_back_after_two_working_days(self):
+        url, cards = 'https://github.com/o/app/pull/1', []
+        notes = self.his_merge(cards)
+        self.agent.automerge()
+        now = self.agent.NOW()
+        cards.append({'task_id': 7, 'asked_by': 'task-agent', 'question': 'press Merge on “A”?', 'context': url,
+                      'created_at': now})
+        self.prs = [self.pr(1, 'fix(x): a', headRefOid='sha1b')]
+        self.agent.automerge()
+        self.assertEqual(len(notes), 1)  # its card still waits: a push asks nothing new
+        self.agent.NOW = lambda: now + 2 * 86400  # Wednesday to Friday
+        self.agent.automerge()
+        self.assertEqual(len(notes), 2)
+        self.assertIn('It has waited 2 working days.', notes[1])
+
+    def test_a_handed_over_pr_an_agent_finished_later_is_his_to_merge(self):
+        notes = self.his_merge([])
+        url, old, new = 'https://github.com/o/app/pull/1', 'a' * 40, 'b' * 40
+        said = [{'author': 'Claude Code 11111111', 'text': f'🟢 Ready for the merge gate: {url} at {old}'},
+                {'author': 'task-agent', 'text': '🤖 Picked up by the agent on box (session 22222222).'}]
+        self.agent.task_of = lambda u: {'id': 7, 'project': 'app', 'comments': said}
+        self.agent.head_problem = lambda pr, rules, env: self.agent.PUSHED_SINCE  # its own tests below
+        self.prs = [self.pr(1, 'fix(x): a', headRefOid=new)]
+        self.agent.automerge()
+        self.assertEqual(notes, [])  # pushed to and not handed over again: the run may still be at it
+        said.append({'author': 'Claude Code 22222222', 'text': f'🟢 Ready for the merge gate: {url} at {new}'})
+        self.agent.automerge()
+        self.assertEqual(self.merged, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn('an agent finished it', notes[0])
+
+    def test_the_gate_never_pushes_out_a_sessions_own_card_for_the_same_pr(self):
+        notes = self.his_merge([{'task_id': 7, 'asked_by': 'Claude Code 1a2b3c4d', 'question': 'Is the page merged?',
+                                 'context': '', 'steps': [{'url': 'https://github.com/o/app/pull/1'}],
+                                 'created_at': self.agent.NOW() - 9 * 86400}])
+        self.agent.automerge()
+        self.assertEqual(notes, [])
+
+    def test_a_merge_card_taken_off_is_not_put_straight_back(self):
+        notes = self.his_merge([])
+        self.agent.automerge()
+        self.agent.automerge()
+        self.assertEqual(len(notes), 1)
+        now = self.agent.NOW()
+        self.agent.NOW = lambda: now + 86400  # a working day later the PR still waits, and no card says so
         self.agent.automerge()
         self.assertEqual(len(notes), 2)
 
