@@ -276,7 +276,8 @@ def self_repair(_hour: int, ctx: Ctx) -> list[Limit]:
         state, words = 'closed', f'Paused itself: {misses} repairs in a row did not hold'
     return [{'id': 'self-repair', 'icon': '🔧', 'title': 'Self-repair',
              'rule': f'{tries} plain retries for an error that can pass, then one agent per failure, '
-                     f'one at a time · any hour, its notices wait for the day · '
+                     f'one at a time · a repair of a job that runs as root waits for your merge · '
+                     f'any hour, its notices wait for the day · '
                      f'at most {minutes} min and {usd:g} USD at API prices each, '
                      f'{runs} runs and {day_usd:g} USD a day · yours after {days} days · '
                      f'{misses} repairs in a row that do not hold pause it for {hours} hours',

@@ -14,7 +14,8 @@ from typing import Any, cast
 WAITS = (5 * 60, 20 * 60)  # the pause before each plain retry; when they are used up it is not tried again
 MOST = 3                   # no job gets more plain retries than this, whatever its line says
 LONGEST = 6 * 3600         # ...nor a longer pause of its own
-ASKED_MAX = 24 * 3600      # a service that asks for a longer wait than this: a person decides, nobody waits in silence
+ASKED_MAX = 2 * 3600       # a service that asks for a longer wait than this: he hears at once, nobody waits in silence
+FAR = 30 * 86400           # the longest wait believed at all: the number comes from a log, so it may be any nonsense
 
 # Causes that pass by themselves (hub/jobruns.py CAUSES sentences). Everything else would fail the same way again: a
 # refused login, a bad request, a missing program, and also an error nobody knows, which is looked at, not repeated.
@@ -48,8 +49,9 @@ def asked(text: str, now: float) -> float:
     if not said:
         return 0
     try:
-        return max(0.0, float(said[-1]) if said[-1].isdigit() else parsedate_to_datetime(said[-1]).timestamp() - now)
-    except ValueError:
+        wait = float(said[-1]) if said[-1].isdigit() else parsedate_to_datetime(said[-1]).timestamp() - now
+        return min(max(0.0, wait), float(FAR))
+    except (ValueError, OverflowError):
         return 0
 
 

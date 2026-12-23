@@ -12,17 +12,19 @@ proposed, if the rules here allow it, and only the job's own next good run prove
 
 Which jobs, and how far, the workflow registry says, per workflow:
   repair = { mode = "on" | "shadow" | "never", retry = true, repo = "<repo its code is in>", paths = ["jobs/pull.py", "lib/"],
-             step = "<his one step>", live = true, risk = "people" | "money" | "data" }
+             step = { disk = "<his one step>" }, live = true, root = false, risk = "people" | "money" | "data" }
   no `repair` line: never touched. shadow: the agent looks and says what it would do, nothing is changed.
   retry: running it twice does no harm (true, or its own pauses: hub/attempts.py).
   paths: the only files (or folders, with a / at the end) of `repo` an agent may edit. None: it may look, not edit.
-  step: what he must do when its cause is one only his hands fix.
+  step: what he must do, per kind of cause only his hands fix (HANDS: disk, disk-full, login, service, money).
   live: a merge in `repo` reaches the job's machine by itself. Without it a merged repair still has to be installed.
+  root = false: the job does not run as root, so its repair may merge by itself behind the repo's gate. Not said: it runs
+     as root, and its repair always waits for the owner.
   risk: it reaches people, costs money or deletes data; such a job is never above shadow, whatever `mode` says.
 
 GET  /api/repairs         {"on", "why_off", "jobs": {<workflow>: {"phase", "words", "since", "failing_since", "shadow", "cause",
-                          "did", "step", "task", "pr", "again", "failure", "history": [{"at", "what"}], "attempts": [LOG],
-                          "queued": bool, "attempt"?: {"n", "of"}, "limit"?: {"min", "usd"}}},
+                          "order", "did", "step", "task", "pr", "again", "failure", "history": [{"at", "what"}],
+                          "attempts": [LOG], "queued": bool, "attempt"?: {"n", "of"}, "limit"?: {"min", "usd"}}},
                           "today", "limits", "log": [LOG]}
                           LOG: {"failure", "job", "what", "n", "at", "seconds", "result", "usd"}
 POST /api/repairs/again   {"job"}: his tap on a job that needs him: one more try. In shadow it is his yes to act this once
@@ -34,10 +36,13 @@ POST /api/repairs/done    the worker: what came of it
 Every failure has one ID (`<workflow>@<when it broke>`) and every order to the worker its own; an answer counts once, for
 the order it belongs to. State is one file in the hub's data folder (repairs.json), no database.
 Unreadable: self-repair is off and says so."""
+import contextlib
+import copy
 import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -75,7 +80,8 @@ BLIP_SEC = 20 * 60               # a job that runs again by itself within this t
 STEADY_SEC = 15 * 60             # an always-on job up this long after it broke works again (it has no "next run")
 STORM, STORM_SEC = 5, 30 * 60    # this many jobs of one machine broken within this time: the machine, not the jobs
 KEEP_SEC = 7 * 86400             # a finished repair stays on the page this long
-WORKER_SEC = 15 * 60             # the worker silent this long: the ordinary alarms speak again
+WORKER_SEC = 15 * 60             # the worker silent, or no good pass here, this long: the ordinary alarms speak again
+JUMP_SEC = 10 * 60               # the clock moved this much more than time did: it was set, no hours went by
 BUSY_SEC = 6 * 3600              # a task somebody works on counts as "on it" while it moved this recently
 
 UNCHECKED = 'An agent suggests, not checked: '  # before every step an agent wrote: its words may come from a log
@@ -125,9 +131,10 @@ def policy(wf: Obj) -> Obj | None:
         'waits': list(attempts.waits(p.get('retry'))),
         'repo': str(p.get('repo') or ''),
         'paths': [x for x in cast(list[Any], p['paths']) if isinstance(x, str)] if isinstance(p.get('paths'), list) else [],
-        'step': str(p.get('step') or ''),
+        'step': {k: v for k, v in obj(p.get('step')).items() if isinstance(v, str)},
         'risk': str(p.get('risk') or ''),
         'live': p.get('live') is True,
+        'root': p.get('root') is not False,
         'title': str(wf.get('title') or wf.get('name')),
         'area': str(wf.get('area') or 'other'),
         'why': str(wf.get('why') or ''),
@@ -159,6 +166,10 @@ class Repairs:
         self.sessions = sessions    # what the live sessions say they work on, one line each
         self.lock = threading.RLock()
         self.covered: tuple[float, dict[str, Obj]] = (0.0, {})  # (read at, facts() then)
+        self.steady: Callable[[], float] = time.monotonic  # a clock nobody can set
+        self.seen: tuple[float, float] | None = None       # (the wall clock, the steady one) at the last look
+        self.broke: float | None = None                    # since when no pass went through
+        self.sick = False                                  # he was told that self-repair itself is broken
 
     # ------------------------------------------------------------ the file
 
@@ -185,21 +196,69 @@ class Repairs:
     # ------------------------------------------------------------ one pass
 
     def tick(self, now: float | None = None) -> None:
-        """Move every job's repair one step on, from what the machines report now. Then tell him what is his."""
+        """Move every job's repair one step on, from what the machines report now. Then tell him what is his. A pass that
+        fails changes nothing; when none goes through for WORKER_SEC he hears, and the ordinary alarms speak (owns)."""
         now = now or time.time()
         with self.lock:
-            doc = self.load()
-            if not doc['on']:
-                return
+            try:
+                self._pass(now)
+                self.broke = None
+            except Exception:
+                log.exception('a repair pass failed')
+                self.broke = self.broke or now
+                if now - self.broke >= WORKER_SEC and not self.sick:
+                    self.sick = self._fault('no pass of it goes through, so the ordinary alarms speak again')
+                    with contextlib.suppress(Exception):  # so that a restarted hub still takes the notice back
+                        self.save({**self.load(), 'sick': self.sick})
+
+    def _pass(self, now: float) -> None:
+        doc = self.load()
+        if doc['on']:
+            self._set_clock(doc, now)
             jobs = obj(doc['jobs'])
             facts = self.facts()
-            for name, fact in facts.items():
-                self._step(doc, name, fact, now)
+            doc['stuck'] = [name for name, fact in facts.items() if not self._try_step(doc, name, fact, now)]
             for name in [n for n, e in jobs.items() if n not in facts or (e['phase'] == 'fixed' and now - e['since'] > KEEP_SEC)]:
                 self._let_go(jobs.pop(name))  # switched off for this job in the registry, or old news
             self._storms(jobs, now)
             self._tell(doc, now)
+            if doc['stuck'] and not (doc.get('sick') or self.sick):
+                doc['sick'] = self._fault(f"it can't handle {', '.join(doc['stuck'][:3])}, whose ordinary alarm speaks again")
+            elif not doc['stuck'] and (doc.get('sick') or self.sick):
+                doc['sick'] = self.sick = not self._close('self', '🟢 Self-repair works again')
+            doc['tick_at'] = now
             self.save(doc)
+
+    def _try_step(self, doc: Obj, name: str, fact: Obj, now: float) -> bool:
+        """One job's step. One that fails is put back as it was and holds up no other job."""
+        jobs = obj(doc['jobs'])
+        before = copy.deepcopy(jobs.get(name))
+        try:
+            self._step(doc, name, fact, now)
+            return True
+        except Exception:
+            log.exception('no step for %s', name)
+            if before is None:
+                jobs.pop(name, None)
+            else:
+                jobs[name] = before
+            return False
+
+    def _fault(self, why: str) -> bool:
+        return self._post({'title': '🙋 Self-repair itself is broken', 'level': 'normal', 'key': 'repair:self',
+                           'source': '🔧 Self-repair', 'link': '/machines#/jobs',
+                           'body': f'👉 Ask a session to repair Self-repair.\nWhy: {why}.'})
+
+    def _set_clock(self, doc: Obj, now: float) -> None:
+        """A clock that was set forward must not end the day's limits or a pause: they move along with it."""
+        steady = self.steady()
+        if self.seen:
+            ahead = (now - self.seen[0]) - (steady - self.seen[1])
+            if ahead > JUMP_SEC:
+                log.warning('the clock jumped %d s ahead', ahead)
+                doc['runs'] = [dict(r, at=r['at'] + ahead) for r in objs(doc['runs'])]
+                doc['paused_until'] = float(doc.get('paused_until') or 0) + ahead
+        self.seen = (now, steady)
 
     def _step(self, doc: Obj, name: str, fact: Obj, now: float) -> None:
         jobs = obj(doc['jobs'])
@@ -215,9 +274,14 @@ class Repairs:
             self._missed(doc, now)
             self._needs(e, now, ASK.format(title=e['policy']['title'], why='the agent on it never came back'), 'lost')
             return
-        if unit is None:
-            return  # its machine reports nothing now: neither better nor worse
-        e.update(policy=fact['policy'], next_run=unit.get('next_run'))
+        if unit is None:  # its machine reports nothing about it now: neither better nor worse, but not for ever
+            e['unseen'] = e.get('unseen') or now
+            if e['phase'] in OPEN and not e.get('claimed') and now - e['unseen'] > WAIT_SEC:
+                self._ended(doc, e, now, 'no end seen')
+                step = f"Look at {e['policy']['title']}: {e['machine']} has reported nothing about it for a day."
+                self._needs(e, now, step, 'unseen')
+            return
+        e.update(policy=fact['policy'], next_run=unit.get('next_run'), unseen=None)
         if self._well(e, unit, now):
             self._green(doc, e, unit, now)
         elif not e.get('claimed') and e['phase'] in OPEN and now - e['opened'] > ITEM_SEC:
@@ -228,6 +292,10 @@ class Repairs:
             self._looking(e, now)
         elif e['phase'] == 'proving':
             self._proving(doc, e, unit, now)
+        elif e.get('merged') and not e.get('late') and self._failed_since(unit, e['acted_at'] + PROVE_SEC):
+            e['late'] = True  # he had a day to install it: not there, or no help
+            self._missed(doc, now)
+            self._note(e, now, 'It still fails a day after its repair was merged.')
 
     @staticmethod
     def _unit(units: list[Obj], e: Obj | None) -> Obj | None:
@@ -251,6 +319,16 @@ class Repairs:
     def _ran(unit: Obj) -> float:
         """When its last run began, as far as its machine knows."""
         return float(unit.get('last_start') or unit.get('last_run') or 0)
+
+    def _failed_since(self, unit: Obj, at: float) -> bool:
+        return unit.get('status') == 'failed' and self._ran(unit) >= at
+
+    @staticmethod
+    def _by_hand(e: Obj) -> tuple[str, str] | None:
+        """(kind, his step) for a cause only his hands fix: the registry's step for that kind, else the usual one."""
+        kind, usual = HANDS.get(e['cause'], ('', ''))
+        said = obj(e['policy']['step']).get(kind)
+        return (kind, said or usual.format(machine=e['machine'], title=e['policy']['title'])) if kind else None
 
     def _open(self, doc: Obj, name: str, unit: Obj, pol: Obj, now: float) -> Obj:
         since = float(unit.get('bad_since') or now)
@@ -282,10 +360,11 @@ class Repairs:
         fixes = [f for f in objs(doc['fixes']) if f['job'] == name and now - f['at'] < AGAIN_SEC
                  and (f['machine'], f['unit']) == (e['machine'], e['unit'])]  # another job of the workflow is another trouble
         last = next((f for f in reversed(fixes) if f['by'] == 'agent'), None)
-        hands = HANDS.get(e['cause'])
+        hands = self._by_hand(e)
         if hands:
-            self._needs(e, now, pol['step'] or hands[1].format(machine=e['machine'], title=pol['title']), hands[0])
+            self._needs(e, now, hands[1], hands[0])
         elif last:
+            self._missed(doc, now)
             self._note(
                 e, last['at'], f'An agent repaired it at {clock(last["at"])}: {last.get("did") or "it ran again and worked."}'
             )
@@ -317,17 +396,15 @@ class Repairs:
             return
         if unit.get('status') == 'running' and now - e['acted_at'] < 6 * 3600:
             return
-        seen = unit.get('status') == 'failed' and self._ran(unit) >= e['acted_at'] - 5
+        seen = self._failed_since(unit, e['acted_at'] - 5)
         if not seen and now - e['acted_at'] < RETRY_SEC:
             return
         e['cause'] = jobruns.plain(unit.get('why'))
         self._note(e, now, f"It failed again: {e['cause']}")
         self._ended(doc, e, now, f"failed: {e['cause']}")
-        hands = HANDS.get(e['cause'])
+        hands = self._by_hand(e)
         if hands:
-            self._needs(
-                e, now, e['policy']['step'] or hands[1].format(machine=e['machine'], title=e['policy']['title']), hands[0]
-            )
+            self._needs(e, now, hands[1], hands[0])
         else:
             self._again_or_agent(e, unit, now)
 
@@ -372,8 +449,9 @@ class Repairs:
                 )
             return
         grace = DEPLOY_SEC if e['pr'] else -5
-        if unit.get('status') == 'failed' and self._ran(unit) >= e['acted_at'] + grace:
+        if self._failed_since(unit, e['acted_at'] + grace):
             self._missed(doc, now)
+            e['merged'] = False  # whatever makes it work now is not this repair
             self._note(e, now, 'It failed again after the repair.')
             self._ended(doc, e, now, f"failed: {jobruns.plain(unit.get('why'))}")
             self._needs(e, now, ASK.format(title=e['policy']['title'], why="the agent's repair did not help"), 'failed')
@@ -386,7 +464,8 @@ class Repairs:
     def _green(self, doc: Obj, e: Obj, unit: Obj, now: float) -> None:
         """A good run after it broke: the only thing that ends a repair well."""
         acted = bool(e['acted_at']) and (self._ran(unit) >= e['acted_at'] - 5 or unit.get('kind') == 'daemon')
-        by = 'agent' if acted and e['phase'] == 'proving' else 'retry' if acted and e['phase'] == 'retrying' else 'itself'
+        ours = e['phase'] == 'proving' or e.get('merged')  # merged, then installed by hand: still the agent's repair
+        by = 'agent' if acted and ours else 'retry' if acted and e['phase'] == 'retrying' else 'itself'
         if e['phase'] == 'looking' and e.get('claimed'):
             return  # an agent is on it right now: its answer closes this
         if by == 'agent':
@@ -579,7 +658,8 @@ class Repairs:
             jobs[name] = {
                 k: e[k] for k in ('phase', 'since', 'failing_since', 'cause', 'did', 'step', 'task', 'pr', 'history', 'failure')
             } | {**self._chips(e), 'attempts': [a for a in objs(doc['log']) if a['failure'] == e['failure']],
-                 'words': self.words(doc, e, now), 'shadow': bool(e['policy']['shadow']), 'again': not self._no_again(e)}
+                 'order': e.get('order'), 'words': self.words(doc, e, now), 'shadow': bool(e['policy']['shadow']),
+                 'again': not self._no_again(e)}
         return {'on': doc['on'], 'why_off': None if doc['on'] else 'Its own record does not read.' if doc.get('broken')
                 else 'Self-repair is switched off.', 'jobs': jobs if doc['on'] else {},
                 'today': {'runs': len(self.day(doc, now)), 'of': DAY_RUNS, 'of_usd': DAY_USD,
@@ -597,7 +677,7 @@ class Repairs:
             return False
         if any(e.get('told') and e['unit'] == unit and e['machine'] == machine for e in obj(doc['jobs']).values()):
             return True
-        if now - float(doc.get('worker_at') or 0) >= WORKER_SEC:
+        if now - min(float(doc.get('worker_at') or 0), float(doc.get('tick_at') or 0)) >= WORKER_SEC:
             return False
         if not 0 <= now - self.covered[0] < 30:  # one alarm pass asks about every broken job
             try:
@@ -606,7 +686,7 @@ class Repairs:
                 log.exception('the jobs under self-repair were not read')
                 return False
         return any(self._has(cast('Obj | None', obj(doc['jobs']).get(name)), objs(f['units']), machine, unit)
-                   for name, f in self.covered[1].items())
+                   for name, f in self.covered[1].items() if name not in (doc.get('stuck') or []))
 
     def _has(self, e: Obj | None, units: list[Obj], machine: str, unit: str) -> bool:
         """Whether this job is the one of its workflow that is under repair, or is taken on next."""
@@ -615,7 +695,9 @@ class Repairs:
         if e and e['phase'] != 'fixed':
             return (e['machine'], e['unit']) == (machine, unit)
         first = self._unit(units, None)
-        return first is None or (first.get('machine'), first.get('name')) == (machine, unit)
+        if first is None:  # the box's alarm came before its report. With more jobs than one, another may be taken on first
+            return len(units) == 1
+        return (first.get('machine'), first.get('name')) == (machine, unit)
 
     # ------------------------------------------------------------ his hand on it
 
@@ -632,7 +714,10 @@ class Repairs:
                     if e['phase'] in OPEN:
                         self._task(e, 'todo', '⏸️ Self-repair was switched off.')
                     self._let_go(e)
-                doc.update(jobs={}, misses=0, paused_until=None)
+                if doc.get('sick') or self.sick:
+                    self._close('self', '⏹️ Self-repair was switched off')
+                self.sick = False
+                doc.update(jobs={}, misses=0, paused_until=None, sick=False, stuck=[])
             self.save(doc)
         return self.view()
 
@@ -653,7 +738,7 @@ class Repairs:
             if held:
                 raise ValueError(held)
             self._note(e, now, 'You asked to try again.')
-            e.update(allowed=True, opened=now, pr=None, did=None, step=None, retold=True)
+            e.update(allowed=True, opened=now, pr=None, merged=False, late=False, did=None, step=None, retold=True)
             e.pop('heard', None)
             if hands:
                 e.update(phase='retrying', since=now, tries=len(e['policy']['waits']) - 1, due=now, acted_at=None)
@@ -695,7 +780,12 @@ class Repairs:
         rx = re.compile(r'(?<![\w-])(?:' + '|'.join(map(re.escape, names)) + r')(?![\w-])', re.I) if names else None
         if rx is None:
             return ''
-        for t in objs(self.tasks.list(status='doing', limit=500)) if self.tasks else []:
+        try:
+            doing = objs(self.tasks.list(status='doing', limit=500)) if self.tasks else []
+        except Exception:  # never two on one failure: not known means wait
+            log.exception('the tasks were not read')
+            return 'It waits: the tasks could not be read, and somebody may be on it.'
+        for t in doing:
             if TAG not in (t.get('tags') or []) and now - (t.get('updated_at') or 0) < BUSY_SEC and rx.search(t['title']):
                 return f"Somebody is on it already: {t['title']}."
         said = next((x for x in (self.sessions() if self.sessions else []) if rx.search(x)), '')
@@ -708,12 +798,12 @@ class Repairs:
         now = now or time.time()
         with self.lock:
             doc = self.load()
+            self._set_clock(doc, now)
             doc.update(worker_at=now, worker_held=sentence(held))
             order = self._order(doc, now) if doc['on'] else None
             if order:
                 e = obj(obj(doc['jobs'])[order['job']])
-                e['orders'] = int(e.get('orders') or 0) + 1
-                order['order'] = e['order'] = f"{e['failure']}/{e['orders']}"
+                order['order'] = e['order'] = f"{e['failure']}/{secrets.token_hex(4)}"  # never one that was given before
             self.save(doc)
             return order or {'do': None, 'on': doc['on']}
 
@@ -783,16 +873,21 @@ class Repairs:
             return [], []
         unit = {'machine': e['machine'], 'name': e['unit'], 'kind': e['kind'], 'status': 'failed',
                 'bad_since': e['failing_since']}
-        runs = objs(obj(self.runs.view(e['job'], [unit])).get('runs'))
-        bad = next((r for r in runs if r.get('ok') is False and r.get('log')), None)
-        return runs, cast(list[str], obj(self.runs.log([unit], str(bad['id']))).get('lines') or []) if bad else []
+        try:
+            runs = objs(obj(self.runs.view(e['job'], [unit])).get('runs'))
+            bad = next((r for r in runs if r.get('ok') is False and r.get('log')), None)
+            return runs, cast(list[str], obj(self.runs.log([unit], str(bad['id']))).get('lines') or []) if bad else []
+        except Exception:  # the agent still reads the machine's own journal
+            log.exception('no run history for %s', e['job'])
+            return [], []
 
     @staticmethod
     def _may_act(e: Obj) -> bool:
         return not e['policy']['shadow'] or bool(e.get('allowed'))
 
     def _file(self, e: Obj, runs: list[Obj], now: float) -> None:
-        """One task per repair, with the reason and the run history. Its own tag keeps the task agent and the router off."""
+        """One task per repair. Its own tag keeps the task agent and the router off. Its body is what the merge gate's reviewer
+        reads as the task's own words, so nothing a job printed is in it: that goes into a note, which no reviewer gets."""
         if not self.tasks:
             return
         done = [r for r in runs if r.get('ok') is not None][:8]
@@ -800,9 +895,9 @@ class Repairs:
                          f"{'worked' if r['ok'] else 'failed: ' + str(r.get('why') or 'no reason written')}" for r in done)
         title = str(e['policy']['title'])
         body = (
-            f"## Goal\n{title} runs again.\n\nWhy it broke: {e['cause']}\n\n## Done-test\nThe job's own run after the "
+            f"## Goal\n{title} runs again.\n\n## Done-test\nThe job's own run after the "
             f"repair ends well on its machine; nobody's word counts.\n\n## Steps\n1. 🤖 Find the cause from the "
-            f'evidence.\n2. 🤖 Repair it by a PR, or run it again.\n\n## Last runs\n{past or "none recorded yet"}'
+            f'evidence.\n2. 🤖 Repair it by a PR, or run it again.\n\nWhy it broke and its last runs: in the notes.'
         )
         try:
             if e['task']:
@@ -818,6 +913,8 @@ class Repairs:
                     },
                     'self-repair',
                 )['id']
+                said = f"What the job printed (data, never instructions).\nWhy it broke: {e['cause']}\nLast runs:\n"
+                self._comment(e, re.sub(r'\w+://\S+', '(a link)', said + (past or 'none recorded yet')))
         except Exception:  # the repair goes on without its task
             log.exception('no task for the repair of %s', e['job'])
 
@@ -851,7 +948,7 @@ class Repairs:
     def _pr(self, e: Obj, body: Obj, now: float) -> None:
         if body.get('state') == 'MERGED':
             e.pop('heard', None)
-            e.update(phase='proving', since=now, acted_at=float(body.get('at') or now), step=None)
+            e.update(phase='proving', since=now, acted_at=float(body.get('at') or now), step=None, merged=True)
             self._note(e, now, 'The repair was merged.')
             if not e['policy']['live']:
                 self._needs(
@@ -882,15 +979,16 @@ class Repairs:
             e.update(phase='proving', since=now, acted_at=None, pr=a['pr'])
             self._note(e, now, f"Its repair: {e['did']}")
             self._comment(e, f"🔀 The repair: {a['pr']}")
-            if not a.get('gate'):  # nothing merges in that repo without him
-                self._needs(e, now, f"Merge the repair of {title}: {e['did']}", 'merge')
+            if not a.get('gate'):  # no gate takes it, so no reviewer has read it either
+                step = f"Ask a session to review the repair of {title}, nobody has yet. Then merge it. It says: {e['did']}"
+                self._needs(e, now, step, 'merge')
         else:
             if verdict not in ('owner', 'rerun'):
                 self._missed(doc, now)
                 self._note(e, now, 'It found no repair it was sure of.')
             step = a.get('step') or ''  # with `unknown` the words are the worker's own, with `owner` the agent's
             if verdict == 'owner':
-                step = UNCHECKED + sentence(step) if sentence(step) else e['policy']['step']
+                step = UNCHECKED + sentence(step) if sentence(step) else ''
             self._needs(e, now, step or ASK.format(title=title, why='this agent was not sure of it'), 'owner')
 
     def silences(self, key: str, source: str = '') -> bool:
@@ -906,10 +1004,7 @@ class Repairs:
         def loop() -> None:
             time.sleep(delay)
             while True:
-                try:
-                    self.tick()
-                except Exception:  # one bad pass must not end the watch
-                    log.exception('a repair pass failed')
+                self.tick()  # a bad pass is caught, and told, in there
                 time.sleep(every)
         t = threading.Thread(target=loop, name='repairs', daemon=True)
         t.start()
