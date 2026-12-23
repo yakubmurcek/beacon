@@ -209,6 +209,21 @@ def queue():
     return sorted(ready, key=lambda t: (not tapped(t), t.get('priority') or 5, (t.get('due') or '9999')[:16], t['created_at']))
 
 
+def claim(tid, claimed, where, repo):
+    """Marks the task doing only if it is still todo, both in one write on the hub, so of two that reach for it at the
+    same moment one gets it. The other one tidies up and ends; the timer starts it again on the next task."""
+    try:
+        cli.call(f'/api/tasks/{tid}', {'status': 'doing', 'if_status': 'todo'})
+    except SystemExit as e:
+        if 'if_status' not in str(e):
+            raise
+        print(f'task-agent: #{tid} was taken by someone else a moment ago', file=sys.stderr)
+        unlog_run(claimed)
+        if repo:
+            git('worktree', 'remove', '--force', where, cwd=repo)
+        raise SystemExit(0) from None
+
+
 def note(tid, text, author=ME):
     cli.call(f'/api/tasks/{tid}/comments', {'text': text, 'author': author})
 
@@ -1016,7 +1031,7 @@ def work(task, dry=False):
     sid = str(uuid.uuid4())
     claimed = time.time()
     log_run()
-    cli.call(f'/api/tasks/{tid}', {'status': 'doing'})
+    claim(tid, claimed, where, repo)
     try:
         return finish(task, sid, claimed, where, repo, conf, base)
     except (Exception, SystemExit) as e:  # never leave it doing with nobody on it
