@@ -632,12 +632,13 @@ class Routes(LiveHub, unittest.TestCase):
         self.assertEqual(self.call('/api/repairs')[0], 401)
         self.assertEqual(self.call('/api/repairs/switch', {'on': True})[0], 401)
         self.assertFalse(self.call('/api/repairs', headers=token)[1]['on'])
-        self.assertTrue(self.call('/api/repairs/switch', {'on': True}, token)[1]['on'])
+        self.assertEqual(self.call('/api/repairs/switch', {'on': True}, token)[0], 403, 'an agent never switches it on')
+        self.assertTrue(self.call('/api/repairs/switch', {'on': True}, self.me())[1]['on'])
         self.assertEqual(self.call('/api/repairs/next', {}, token), (200, {'do': None, 'on': True}))
         self.assertEqual(self.call('/api/repairs/again', {'job': 'x'}, token)[0], 403, 'an agent never says his yes')
         code, said = self.call('/api/repairs/again', {'job': 'x'}, self.me())
         self.assertEqual((code, 'Nothing to try again' in said['error']), (409, True))
-        self.assertFalse(self.call('/api/repairs/switch', {'on': False}, self.me())[1]['on'])
+        self.assertFalse(self.call('/api/repairs/switch', {'on': False}, token)[1]['on'], 'but anybody may stop it')
 
     def test_a_boxs_own_alarm_for_a_handled_job_is_kept_out_of_the_inbox(self):
         posted = []

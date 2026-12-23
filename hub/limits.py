@@ -35,12 +35,12 @@ NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
-# The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
 REPAIR = os.path.join(ROOT, 'hub', 'repair.py')
 ATTEMPTS = os.path.join(ROOT, 'hub', 'attempts.py')
+# The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
 BRAIN_EMBED = os.path.expanduser(CONFIG['paths'].get('brain_embed') or '~/.gbrain/embed.py')
 
-Limit = dict[str, str]
+Limit = dict[str, Any]
 Ctx = dict[str, Any]
 GATE_FRESH = 15 * 60  # the gate's box reports every minute: older than this, its switches are not known now
 
@@ -275,10 +275,11 @@ def self_repair(_hour: int, ctx: Ctx) -> list[Limit]:
         state, words = 'closed', f'Paused itself: {misses} repairs in a row did not hold'
     return [{'id': 'self-repair', 'icon': '🔧', 'title': 'Self-repair',
              'rule': f'{tries} plain retries for an error that can pass, then one agent per failure, '
-                     f'one at a time · at most {minutes} min and {usd:g} USD at API prices each, '
+                     f'one at a time · any hour, its notices wait for the day · '
+                     f'at most {minutes} min and {usd:g} USD at API prices each, '
                      f'{runs} runs and {day_usd:g} USD a day · yours after {days} days · '
                      f'{misses} repairs in a row that do not hold pause it for {hours} hours',
-             'state': state, 'now': words, 'source': 'hub/repair.py'}]
+             'state': state, 'now': words, 'source': 'hub/repair.py', 'on': now and now['on']}]
 
 
 Builder = Callable[[int, Ctx], list[Limit]]

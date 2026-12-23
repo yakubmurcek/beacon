@@ -28,6 +28,7 @@ import unicodedata
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 import apps
 import featuremap
@@ -814,8 +815,7 @@ class Handler(BaseHTTPRequestHandler):
                                                'This is what a notice looks like. Tap it to open the inbox.',
                                                self.notify.base + '/inbox')
                 return self.send_json(200 if ok else 502, {'ok': ok, 'error': err})
-            repairs = getattr(self, 'repairs', None)
-            if repairs and repairs.silences(str(body.get('key') or ''), str(body.get('source') or '')):
+            if self.under_repair(body):
                 return self.send_json(201, {'id': None, 'state': 'self-repair'})  # the sender counts it as told
             return self.send_json(201, self.notify.post(body))
         except ValueError as e:
@@ -988,6 +988,11 @@ class Handler(BaseHTTPRequestHandler):
         got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None)
         return self.send_json(200 if got else 404, got or {'error': 'no such job or run'})
 
+    def under_repair(self, notice: Any) -> bool:
+        """Whether this failure alarm is about a job self-repair has: then he hears from that, once, or not at all."""
+        repairs: Repairs | None = getattr(self, 'repairs', None)
+        return repairs is not None and repairs.silences(str(notice.get('key') or ''), str(notice.get('source') or ''))
+
     def get_repairs(self, path, q):
         """What self-repair is doing about each broken job (hub/repair.py)."""
         if not self.task_writer():
@@ -995,14 +1000,14 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, self.repairs.view())
 
     def post_repairs(self, path):
-        """The worker's questions and answers (the token), the kill switch, and his Try again: his login only, since
-        on a job that reaches people or costs money it is his yes."""
+        """The worker's questions and answers (the token) and the switch. Anybody may switch it off; on, and Try again,
+        are his login only: on a job that reaches people or costs money that is his yes."""
         who, body = self.writer_body(64 * 1024)
-        if not who:
+        if not who or body is None:
             return None
         act = path.rsplit('/', 1)[1]
-        if act == 'again' and who != 'owner':
-            return self.send_json(403, {'error': 'forbidden: only he asks for another try'})
+        if who != 'owner' and (act == 'again' or (act == 'switch' and body.get('on') is True)):
+            return self.send_json(403, {'error': 'forbidden: only he switches it on or asks for another try'})
         try:
             if act == 'switch':
                 return self.send_json(200, self.repairs.switch(body.get('on') is True))
@@ -1523,17 +1528,19 @@ def start_notify(live, loops=True):
 
 def start_repairs(path):
     """Self-repair (hub/repair.py) over what the registry allows and the machines report. Off until it is switched on."""
+    hub: Any = Handler  # its parts are set in main(), as the comments on the class say
+
     def facts():
-        doc = Handler.featuremap.registry.read()
-        return facts_from(doc, Handler.machines.view()['machines'], featuremap.job_units)
+        doc = hub.featuremap.registry.read()
+        return facts_from(doc, hub.machines.view()['machines'], featuremap.job_units)
 
     def sessions():
-        rows = [x for m in Handler.store.live_now()['machines'] for x in m['sessions'] if (x.get('idle_s') or 0) < 1800]
+        rows = [x for m in hub.store.live_now()['machines'] for x in m['sessions'] if (x.get('idle_s') or 0) < 1800]
         return [str(x.get('title') or x.get('prompt') or '') for x in rows]
 
     def post(notice):
-        return Handler.notify.post(notice)
-    Handler.repairs = Handler.machines.repairs = Repairs(path, facts, Handler.tasks, post, Handler.machines.runs, sessions)
+        return hub.notify.post(notice)
+    hub.repairs = hub.machines.repairs = Repairs(path, facts, hub.tasks, post, hub.machines.runs, sessions)
 
 
 def outreach_done(tasks, notices, then=None):

@@ -492,6 +492,8 @@ details.wf-node > .wf-top { cursor: pointer; }
 .limit-now .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--st); }
 .limit-rule { margin-top: 2px; font-size: 14px; color: var(--muted); }
 
+.limit-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); }
+
 /* the Backups tab: the verdict at a glance */
 .bk-verdict { display: flex; align-items: center; gap: var(--sp-4); }
 .bk-verdict-i { font-size: var(--fs-3xl); line-height: 1; }

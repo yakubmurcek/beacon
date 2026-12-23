@@ -1302,7 +1302,8 @@ alarm. The state is one file in the hub's data folder, `repairs.json`. Off until
 - Phases: `retrying` → `looking` → `proving` → `fixed`, or `needs_you` from any of them. `GET /api/repairs` (his login or
   the token) has one line per job (`words`) and its `history`; `POST /api/repairs/again {"job"}` is his alone, since on a
   shadow job it is his yes.
-- Kill switch: `POST /api/repairs/switch {"on": false}` stops a running agent within 15 s and forgets what was under way.
+- The switch is under its card on Machines, Jobs tab ([web/repair-switch.js](../web/repair-switch.js)). Only his login
+  turns it on; the token may turn it off: `POST /api/repairs/switch {"on": false}` stops a running agent within 15 s and forgets what was under way.
   `task-agent pause` / `stop` holds its agents too.
 - While it has a job, that job's ordinary alarms and page moves stay quiet (`silences`). Switched off, its file unreadable
   or the worker silent for 15 minutes: they speak again.

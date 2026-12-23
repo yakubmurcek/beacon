@@ -8,6 +8,7 @@ import { flowsList, flowView } from './flows.js';
 import { mountMoves } from './moves.js';
 import { keyWords, PURPOSE, purpose, routeWords, seenWords, span, versionRows } from './machines-words.js';
 import { dayState, Network } from './network.js';
+import { repairSwitch } from './repair-switch.js';
 
 mountMoves('machines');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -510,7 +511,7 @@ function limitsPanel(list) {
       h('div', { class: 'limit-body' },
         h('div', { class: 'limit-top' }, h('strong', {}, l.title),
           l.now ? h('span', { class: 'limit-now' }, h('span', { class: 'dot' }), l.now) : null),
-        h('div', { class: 'limit-rule' }, l.rule))))));
+        h('div', { class: 'limit-rule' }, l.rule))))), repairSwitch(list, () => void load()));
 }
 
 function jobsView(list) {

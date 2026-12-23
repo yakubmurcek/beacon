@@ -25,7 +25,8 @@ GET  /api/repairs         {"on", "why_off", "jobs": {<workflow>: {"phase", "word
                           "today", "limits", "log": [LOG]}
                           LOG: {"failure", "job", "what", "n", "at", "seconds", "result", "usd"}
 POST /api/repairs/again   {"job"}: his tap on a job that needs him: one more try. In shadow it is his yes to act this once
-POST /api/repairs/switch  {"on": bool}: the kill switch. Off stops a running agent too; the ordinary alarms take over
+POST /api/repairs/switch  {"on": bool}: the kill switch; on is his login only. Off stops a running agent too, and the
+                          ordinary alarms take over
 POST /api/repairs/next    the worker: what to do now, or {"do": null}
 POST /api/repairs/done    the worker: what came of it
 
