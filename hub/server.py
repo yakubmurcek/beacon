@@ -42,7 +42,6 @@ from endings import Endings
 from featuremap import FeatureMap
 from feedback import Feedback
 from find import brain, find
-from knowledge import SETUP as KNOWLEDGE_SETUP
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
@@ -94,6 +93,14 @@ def asset_version(name):
     except OSError:
         return ''
     return f'{(st.st_mtime_ns ^ st.st_size) & 0xffffffff:08x}'
+
+
+def open_brain(loops):
+    """Knowledge, and the part of it a stranger may see. A live hub reads the notes in ahead, so the first question is quick."""
+    knowledge = Knowledge(machines=Handler.machines)
+    if loops:
+        knowledge.warm()
+    return knowledge, ShowNotes(knowledge.show_list, knowledge.brain)
 
 
 # page path -> its file in web/
@@ -1551,14 +1558,6 @@ def start_background():
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
     threading.Thread(target=warm, daemon=True).start()
-
-
-def open_brain(loops):
-    """Knowledge, and the part of it a stranger may see. A live hub reads the notes in ahead, so the first question is quick."""
-    knowledge = Knowledge(machines=Handler.machines)
-    if loops:
-        knowledge.warm()
-    return knowledge, ShowNotes(KNOWLEDGE_SETUP.get('show_list') or '', knowledge.brain)
 
 
 def main():

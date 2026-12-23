@@ -174,6 +174,7 @@ class Knowledge:
         self.corpus_lib = os.path.join(corpus_dir, 'lib', 'corpus.py')
         self.brain = os.path.realpath(brain_dir or '')
         self.gbrain_bin = gbrain_bin
+        self.show_list = SETUP.get('show_list') or ''  # what a stranger may see (hub/shownotes.py)
         self._lib = None
         self._notes: tuple[float, list[dict[str, Any]] | None] = (0, None)  # (built at, [note]) refreshed every minute
         self._texts = {}  # path -> (mtime, text)
