@@ -15,7 +15,9 @@ whether it also buzzes the phone is decided here, never by the sender:
           CI, a full disk: AGENT_FIXES in hub/inbox.py) is never urgent, whatever its sender said: it goes as normal.
   inbox   kept for the record only (a self-fixed failure, a 🟢 "fixed" line). Never pushed.
 
-The same trouble pings once a day, however many senders report it and however often it comes and goes: what counts as
+The same trouble pings once a day, however many senders report it. One that ended (🟢) and is back is a new alarm, but it
+rings at most once in REPING, and only if it is still there when that time is up: a box that comes and goes every 20 min
+would ring 20 times and spend every other alarm's place. It rings sooner only when it turns urgent. What counts as
 the same trouble, the plain words of a push and what the page shows are in hub/inbox.py.
 
 On top of that: one budget a day (DAY_CAP) for the quiet pushes (digests and what his own tap started), urgent ones
@@ -53,6 +55,7 @@ LEVELS = ('urgent', 'normal', 'inbox')
 DAY_CAP = 8            # quiet pushes a day (digests, his own taps): "not a notification every 5 minutes"
 URGENT_GUARD = 20      # urgent pushes a day: no limit he should ever meet, only a brake for a looping sender
 URGENT_GAP = 15 * 60   # two urgent pushes at least this far apart (a burst waits and goes as one)
+REPING = 4 * 3600      # a trouble that ended and is back rings again this long after its last ping, if still there
 DIGEST_GAP = 3 * 3600  # normal notices reach the phone at most this often
 BATCH = 10 * 60        # a digest waits this long after the first held notice, so a burst lands as one push
 WAKE = (8, 22)         # local hours a push may go out
@@ -254,6 +257,8 @@ class Notify:
             held = [dict(r) for r in con.execute("SELECT * FROM notices WHERE state = 'held' ORDER BY id").fetchall()]
             pushes = [dict(r) for r in con.execute(
                 'SELECT at, level FROM pushes WHERE ok = 1 AND at >= ? ORDER BY at', (self.day_start(now),))]
+            quiet = self.cooling(held, now, con)
+        held = [x for x in held if x['id'] not in quiet]
         if not held:
             return None, []
         sent = [p['at'] for p in pushes if p['level'] == 'urgent']
@@ -274,6 +279,13 @@ class Notify:
         if not ready or now - last < DIGEST_GAP or now - ready[0]['created_at'] < BATCH:
             return None, []
         return 'digest', ready
+
+    @staticmethod
+    def cooling(held, now, con):
+        """The held notices whose trouble rang less than REPING ago."""
+        told = [dict(r) for r in con.execute('SELECT n.* FROM notices n JOIN pushes p ON p.id = n.push_id '
+                                             'WHERE p.ok = 1 AND p.at > ? ORDER BY n.id', (now - REPING,))]
+        return inbox.cooling(told, held) if told else set()
 
     def push(self, kind, items, now):
         jobs = self.known().jobs
@@ -332,14 +344,16 @@ class Notify:
             return f'phone pings are off: {off}'
         with self.store.connect() as con:
             n, first, _, good = self.failing(con)
-            urgent = con.execute("SELECT COUNT(*), MIN(created_at) FROM notices WHERE state = 'held' AND level = 'urgent' "
-                                 'AND created_at > ?', (good,)).fetchone()
+            held = [dict(r) for r in con.execute("SELECT * FROM notices WHERE state = 'held' AND level = 'urgent' "
+                                                 'AND created_at > ?', (good,))]
+            calm = self.cooling(held, now - STUCK, con)  # one that may ring again only since then is not late yet
+            late = [x['created_at'] for x in held if x['id'] not in calm]
         morning = self.day_start(now) + WAKE[0] * 3600  # what waited out the night is late only from then on
         if n >= FAILS_DOWN:
             return f'phone pings fail: {n} tries in a row, nothing reached the phone for {max(1, round((now - first) / 3600))} h'
-        if urgent[0] and self.awake(now) and now - max(urgent[1], morning) >= STUCK:
-            return (f'urgent notices wait in the inbox ({urgent[0]}): none reached the phone for '
-                    f'{round((now - urgent[1]) / 3600)} h')
+        if late and self.awake(now) and now - max(min(late), morning) >= STUCK:
+            return (f'urgent notices wait in the inbox ({len(late)}): none reached the phone for '
+                    f'{round((now - min(late)) / 3600)} h')
         return None
 
     def call(self, kind, title, body, link):
@@ -388,7 +402,7 @@ class Notify:
         return {'now': now, 'unread': sum(t['unread'] for t in threads), 'threads': threads, 'notices': notices,
                 'pushes': pushes[:100], 'days': days,
                 'channel': self.channel_name() if self.send else 'none',
-                'rules': {'day_cap': DAY_CAP, 'digest_gap_h': DIGEST_GAP // 3600,
+                'rules': {'day_cap': DAY_CAP, 'reping_h': REPING // 3600, 'digest_gap_h': DIGEST_GAP // 3600,
                           'wake': list(WAKE), 'batch_min': BATCH // 60}}
 
 

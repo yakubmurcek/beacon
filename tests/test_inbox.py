@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hub'))
 import inbox
@@ -86,10 +87,11 @@ class EndsTest(unittest.TestCase):
     def test_a_tasks_ask_ends_with_its_card_or_its_pull_request(self):
         ask = Rows().add('🧭 Shop page (#7)', HOUR, body='Before I hand this over, one question: which photo?')
         merge = Rows().add('🤖 Shop page (#7)', HOUR, body='It is ready.\nMerge it, or tell me what to change.')
+        noted = {7: {'https://github.com/me/shop/pull/3'}}
         self.assertEqual(ask.show()[0]['title'], 'Question about: Shop page')
         self.assertEqual(merge.show()[0]['title'], 'Ready to merge: Shop page')
         for rows, still, gone in ((ask, Known(asked={7}), Known(asked=set())),
-                                  (merge, Known(merging={7}, prs_at=NOW), Known(merging={8}, prs_at=NOW))):
+                                  (merge, Known(merging={7}, prs_at=NOW), Known(merging={8}, prs_at=NOW, noted=noted))):
             self.assertEqual(rows.show(still)[0]['group'], 'needs')
             self.assertEqual(rows.show(gone)[0]['over'], 'closed')
             self.assertEqual(rows.show(Known(tasks={7: ('done', 'Shop page')}))[0]['over'], 'closed')
@@ -118,12 +120,17 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual([(t['group'], t['times']) for t in got], [('needs', 1), ('broken', 2)])
 
     def test_what_github_has_not_answered_yet_is_open(self):
-        def over(**known):
-            return Rows().add('🤖 Shop (#7)', 300, body='It is in PR #12.\nMerge it, or tell me what to change.') \
+        def over(body='It is in PR #12.', **known):
+            return Rows().add('🤖 Shop (#7)', 300, body=f'{body}\nMerge it, or tell me what to change.') \
                 .show(Known(merging=set(), **known))[0]['over']
-        self.assertEqual(over(prs_at=NOW - 600), '')      # read before the ask
-        self.assertEqual(over(prs_at=NOW, prs={12}), '')  # open, only not linked to its task yet
-        self.assertEqual(over(prs_at=NOW, prs={13}), 'closed')
+        ours, theirs = ('https://github.com/me/shop/pull/12', 'https://github.com/me/other/pull/12')
+        noted = {7: {ours}}
+        self.assertEqual(over(prs_at=NOW - 600, noted=noted), '')          # read before the ask
+        self.assertEqual(over(prs_at=NOW, noted=noted, prs={ours}), '')    # open, only not linked to its task yet
+        self.assertEqual(over(prs_at=NOW, prs=set()), '')                  # whose PR 12 it is can't be told
+        self.assertEqual(over(prs_at=NOW, noted=noted, prs={theirs}), 'closed')  # another repo's 12 is not this one
+        self.assertEqual(over(f'It is in {ours}', prs_at=NOW, prs={ours}), '')
+        self.assertEqual(over(f'It is in {ours}', prs_at=NOW, prs={theirs}), 'closed')
 
     def test_every_suffix_of_a_key_goes(self):
         for end in (':ok', ':gone', ':gone:ok', ':once:ok'):
@@ -215,6 +222,7 @@ class WordsTest(unittest.TestCase):
                           'Copies photos.', 'Ran it again.', ''])
         self.assertEqual(t['action'], {'label': 'See the job', 'href': '/map#backup/nightly', 'icon': 'job'})
 
+    @mock.patch.object(inbox, 'MACHINES', {'devbox': {}, 'laptop': {}})
     def test_one_action_or_none(self):
         def act(title, **more):
             return Rows().add(title, 60, **more).show()[0]['action']
@@ -276,13 +284,39 @@ class HubTest(unittest.TestCase):
         self.assertEqual([a[0] for a in self.sent], ['urgent'])
         self.assertEqual(self.seen(self.noon), [('needs', '')])
 
-    def test_broken_again_after_a_day_green_is_a_new_alarm(self):
-        for i in range(2):  # and its second green is not lost in the first one
-            self.offline(self.noon + i * HOUR)
-            self.assertEqual(self.seen(self.noon + i * HOUR + 60), [('needs', '')])
-            self.assertEqual(len(self.sent), i + 1)
-            self.back(self.noon + i * HOUR + 1800)
-            self.assertEqual(self.seen(self.noon + i * HOUR + 1860, ()), [('earlier', 'fixed')])
+    def test_broken_again_after_a_day_green_rings_when_four_hours_are_up(self):
+        nine = self.noon - 3 * HOUR
+        self.offline(nine)
+        self.back(nine + 1800)
+        self.assertEqual(self.seen(nine + 1860, ()), [('earlier', 'fixed')])
+        self.offline(nine + HOUR)
+        self.assertEqual(self.seen(nine + HOUR + 60), [('needs', '')])
+        self.n.flush(nine + 4 * HOUR - 60)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIsNone(self.n.health(nine + 4 * HOUR - 60))  # waiting its turn is not a dead channel
+        self.n.flush(nine + 4 * HOUR + 60)
+        self.assertEqual([a[0] for a in self.sent], ['urgent', 'urgent'])
+
+    def test_a_flapping_box_rings_every_four_hours_and_blocks_no_other_alarm(self):
+        for minute in range(0, 16 * 60, 5):  # 6:00 to 22:00, 20 min off, 20 min on
+            at = self.noon - 6 * HOUR + minute * 60
+            if minute % 40 == 0:
+                self.offline(at)
+            elif minute % 40 == 20:
+                self.back(at)
+            if minute == 14 * 60:
+                self.n.post({'title': '🔴 Signed out of the store', 'key': 'store', 'level': 'urgent'}, now=at)
+            self.n.flush(at)
+        flaps = [a for a in self.sent if 'silent' in a[1]]
+        self.assertTrue(3 <= len(flaps) <= 4, flaps)
+        self.assertIn(('urgent', '🔴 Signed out of the store'), [a[:2] for a in self.sent])
+
+    def test_a_trouble_back_and_worse_rings_at_once(self):
+        self.n.post({'title': '🔴 Store says no', 'key': 'store'}, now=self.noon - 2 * HOUR)
+        self.n.flush(self.noon)
+        self.n.post({'title': '🟢 Store works', 'key': 'store:ok'}, now=self.noon + 60)
+        self.n.post({'title': '🔴 Store says no', 'key': 'store', 'level': 'urgent'}, now=self.noon + 120)
+        self.assertEqual([a[0] for a in self.sent], ['digest', 'urgent'])
 
     def test_told_twice_an_urgent_trouble_stays_urgent(self):
         self.offline(self.noon - 3 * HOUR)
@@ -319,14 +353,19 @@ class HubTest(unittest.TestCase):
 
     def test_the_hub_reads_its_own_alarms_tasks_cards_and_pull_requests(self):
         with self.n.store.connect() as con:
-            con.executescript("CREATE TABLE alarms (key TEXT); CREATE TABLE tasks (id INTEGER, status TEXT, title TEXT);"
+            con.executescript("CREATE TABLE alarms (key TEXT); CREATE TABLE tasks (id INTEGER, status TEXT, title TEXT, body TEXT"
+                              ");"
+                              "CREATE TABLE task_comments (task_id INTEGER, text TEXT);"
+                              "INSERT INTO task_comments VALUES (7, 'Opened https://github.com/me/shop/pull/3 for it');"
                               "CREATE TABLE questions (task_id INTEGER, status TEXT);"
-                              "INSERT INTO tasks VALUES (7, 'doing', 'Shop');"
+                              "INSERT INTO tasks VALUES (7, 'doing', 'Shop', '');"
                               "INSERT INTO questions VALUES (7, 'open'), (8, 'answered');")
-            prs = [{'tasks': [7], 'number': 3, 'draft': False}, {'tasks': [8], 'number': 4, 'draft': True}]
+            prs = [{'tasks': [7], 'url': 'https://github.com/me/shop/pull/3'},
+                   {'tasks': [8], 'url': 'https://github.com/me/shop/pull/4'}]
             flows = {'workflow': [{'name': 'sync-box', 'title': 'Photo copy', 'area': 'backup', 'check': {'unit': 'sync.timer'}}]}
             known = inbox.look(con, prs, flows)
             self.assertIsNone(known.alarms)  # the watch has not made its first pass
+            self.assertEqual((known.noted[7], len(known.prs)), ({'https://github.com/me/shop/pull/3'}, 2))
             self.assertEqual((known.tasks, known.asked, known.merging), ({7: ('doing', 'Shop')}, {7}, {7, 8}))
             self.assertEqual(known.jobs['sync'], ('Photo copy', '/map#backup/sync-box'))
             con.execute("INSERT INTO alarms VALUES ('_baseline'), ('job:devbox:systemd:sync')")
