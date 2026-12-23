@@ -1,5 +1,6 @@
 """The search score (scripts/brain_eval.py): how it reads the questions and counts a hit."""
 import contextlib
+import importlib
 import io
 import os
 import sys
@@ -10,7 +11,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 
-import brain_eval  # noqa: E402
+brain_eval = importlib.import_module('brain_eval')
 
 QUESTIONS = '# set, language, question, notes\ntune\ten\twhen to steep\ta.md\nheld\tcs\tjak na to\tb.md c.md\n'
 

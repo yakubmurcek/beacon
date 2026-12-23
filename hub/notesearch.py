@@ -220,7 +220,9 @@ def plain(md: str) -> str:
     md = re.sub(r'https?://\S+', '', md)
     md = re.sub(r'^\s*\|?[\s:|-]*--[\s:|-]*$', ' ', md, flags=re.M)  # a table's ruler
     md = re.sub(r'^#+\s*|^\s*(?:[-*+]|\d+[.)])\s+', '', re.sub(r'\*\*|`', '', md), flags=re.M)
-    return re.sub(r'\s*\|\s*', ' · ', md.strip().strip('|').strip())
+    md = re.sub(r'(?<![\w*])\*(?=\S)([^*\n]+)(?<=\S)\*(?![\w*])', r'\1', md)  # *leaning* words
+    cells = [c.strip() for c in re.split(r'(?<!\|)\|(?!\|)', md.strip().strip('|'))]
+    return ' · '.join(c for c in cells if c not in ('', '—', '-'))
 
 
 def answer(md: str, q: str, size: int = 300) -> str:

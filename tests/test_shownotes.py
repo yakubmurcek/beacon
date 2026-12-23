@@ -1,4 +1,5 @@
 """Notes only (/notes-only): nothing shows that is not on the list, as it stood at the list's commit."""
+import importlib
 import json
 import os
 import subprocess
@@ -10,8 +11,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'tests')]
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')
 
-import shownotes  # noqa: E402
-from test_tasks import LiveHub  # noqa: E402
+shownotes = importlib.import_module('shownotes')
+LiveHub = importlib.import_module('test_tasks').LiveHub
 
 GATES = """---
 title: hidden front
@@ -107,6 +108,12 @@ class ShowNotesTest(Notes, unittest.TestCase):
         self.write('knowledge/reference/gates.md', '# Approval gates\n\nSomething new and private.\n')
         self.commit()
         self.assertNotIn('Something new', json.dumps(shownotes.ShowNotes(self.list, self.brain).note('gates')))
+
+    def test_a_stray_common_word_is_no_answer(self):
+        found = [(4.0, 'gates.md'), (2.8, 'agents.md'), (1.2, 'games.md')]
+        self.assertEqual(shownotes.near(found, 16), ['gates.md', 'agents.md'])
+        self.assertEqual(shownotes.near([(1.6, 'node.md'), (1.3, 'store.md')], 16), [])  # "phone number of a client"
+        self.assertEqual(shownotes.near([], 16), [])
 
     def test_a_result_has_its_date_and_topic(self):
         hit = self.s.search('When does an agent wait for a person?')['items'][0]

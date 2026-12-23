@@ -936,6 +936,7 @@ function render() {
   const q = /** @type {HTMLInputElement} */ ($('q'));
   if (tab === 'search' && r.view === 'search' && document.activeElement !== q) q.value = r.q;
   q.placeholder = PLACEHOLDER[tab] || PLACEHOLDER.search;
+  $('view').hidden = r.view === 'graph';  // else its reserved height is an empty screen under the graph
   showGraph(r.view === 'graph');  // the one graph: shown or hidden, never rebuilt
   if (['t', 'call', 'n', 'g'].includes(r.view)) {
     if (!$('view').querySelector('.doc') || $('view').dataset.key !== location.hash) $('view').replaceChildren(h('p', { class: 'muted kn-wait' }, 'Opening…'));

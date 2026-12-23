@@ -1,4 +1,5 @@
 """Finding the note that answers a question in plain words (hub/notesearch.py)."""
+import importlib
 import os
 import sys
 import unittest
@@ -6,7 +7,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
 
-import notesearch  # noqa: E402
+notesearch = importlib.import_module('notesearch')
 
 GATES = ('Approval gates', 'How an AI agent stops and waits for a person before a risky action.\n\n'
          '- Hooks can block a send, a payment or a delete.')
@@ -54,7 +55,8 @@ class NoteSearchTest(unittest.TestCase):
         self.assertEqual(notesearch.marks('When is a router broken?'), [notesearch.stem('broken'), notesearch.stem('router')])
 
     def test_the_answer_is_the_paragraph_that_says_most_without_markdown(self):
-        md = '# Gates\n\nIntro about nothing much at all here.\n\n- **Hooks** can block a `send`, see [docs](https://x.example/a).\n' \
+        md = '# Gates\n\nIntro about nothing much at all here.\n\n' \
+             '- **Hooks** can block a `send`, see [docs](https://x.example/a).\n' \
              '| a | b |\n|---|---|\n| wait | for a person |\n'
         self.assertEqual(notesearch.answer(md, 'can hooks block a send?'), 'Hooks can block a send, see docs.')
 
@@ -66,3 +68,7 @@ class NoteSearchTest(unittest.TestCase):
 
     def test_folding_keeps_places(self):
         self.assertEqual(len(notesearch.same_length('Příliš ǆ žluťoučký')), len('Příliš ǆ žluťoučký'))
+
+    def test_a_table_row_reads_as_words(self):
+        self.assertEqual(notesearch.plain('| Numbers | the *object* is **null** | — |  |'), 'Numbers · the object is null')
+        self.assertEqual(notesearch.plain('5 * 3 * 2 and a || b'), '5 * 3 * 2 and a || b')

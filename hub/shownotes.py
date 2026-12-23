@@ -20,6 +20,7 @@ What is left is cleaned once more: addresses, phone numbers, machine names and h
 does not show becomes plain words.
 """
 import logging
+import math
 import os
 import re
 import subprocess
@@ -34,6 +35,7 @@ log = logging.getLogger('beacon.shownotes')
 COMMIT = re.compile(r'[0-9a-f]{7,40}')
 PATH = re.compile(r'knowledge/reference/(?:[\w-]+/)*[\w.-]+\.md')  # reference notes only: no decisions, no people
 PHONE = re.compile(r'(?<![\w./-])(?:\+\d{1,3}[ -]?)?\d{3}[ -]\d{3}[ -]\d{3,4}(?![\w-])|(?<!\w)\+\d{9,13}\b')
+ENOUGH = 0.7  # of a word's worth when one note alone has it: a question about none of the notes stays under
 CLEAN: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r'[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}\b'), '(address)'),
     (PHONE, '(number)'),
@@ -152,6 +154,12 @@ def first_words(body: str) -> str:
     return ''
 
 
+def near(found: list[tuple[float, str]], notes: int) -> list[str]:
+    """The notes that answer. One shared common word is no answer, and on a shared screen a stray hit reads as a mistake."""
+    best = max((worth for worth, _ in found), default=0)
+    return [path for worth, path in found if worth >= max(ENOUGH * math.log(1 + notes), best * 0.4)]
+
+
 class ShowNotes:
     """The notes on the list, as they stood at its commit."""
 
@@ -212,7 +220,8 @@ class ShowNotes:
             raise ValueError('empty search')
         notes, index = self._notes()
         by_path = {n.path: n for n in notes.values()}
-        items = [{**by_path[p].card(), 'snippet': notesearch.answer(by_path[p].text, q)} for _, p in index.search(q, 8)]
+        found = near(index.search(q, 8), len(notes))
+        items = [{**by_path[p].card(), 'snippet': notesearch.answer(by_path[p].text, q)} for p in found]
         return {'q': q, 'marks': notesearch.marks(q), 'items': items}
 
     def note(self, note_id: str) -> dict[str, Any] | None:
