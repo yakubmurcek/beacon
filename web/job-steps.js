@@ -64,7 +64,7 @@ const when = (j) => (j.last_run ? ago(j.last_run) : '');
 
 /** @param {any} j @param {Step} x @param {number} i @param {number} broke @returns {[string, string]} */
 function badResult(j, x, i, broke) {
-  if (x.phase === 'start') return ['ok', j.last_run ? `Started ${when(j)}, then failed.` : 'It started, then failed.'];
+  if (x.phase === 'start') return ['wait', j.last_run ? `Started ${when(j)}, then failed.` : 'It started, then failed.'];
   if (i === broke) return ['bad', 'It stopped here, going by the error it left.'];
   if (x.phase === 'out') return ['wait', 'Nothing new until a run ends well.'];
   if (x.icon === 'bell') return ['wait', 'This part speaks up about the result. The failure is not here.'];
