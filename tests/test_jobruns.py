@@ -396,7 +396,8 @@ class OpenPages(unittest.TestCase):
     """/api/machines and /api/automations need no login: a failure line there is hidden too, whoever sent it."""
     def test_a_failure_line_from_an_old_collector_is_hidden(self):
         with tempfile.TemporaryDirectory() as folder:
-            m = machines.Machines(importlib.import_module('store').Store(os.path.join(folder, 'u.db'), 'Europe/Prague'), alarms=False)
+            store = importlib.import_module('store').Store(os.path.join(folder, 'u.db'), 'Europe/Prague')
+            m = machines.Machines(store, alarms=False)
             m._ts = (time.time() + 10 ** 6, {})  # no tailscale in tests
             now = time.time()
             m.save('box', {'stats': {}, 'versions': {}, 'jobs_at': now, 'jobs': [
