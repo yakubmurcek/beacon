@@ -126,7 +126,8 @@ async function openGame(key) {
   if (route().key !== key) return;
   if (!game || game.game.key !== key) shownDays = DAYS_PAGE;
   game = fresh;
-  snap.set('buildlog.game.' + key, { game: fresh.game, days: fresh.days.slice(0, DAYS_PAGE) });
+  snap.set('buildlog.game.' + key, { game: fresh.game, days: fresh.days.map((d, i) => i < DAYS_PAGE ? d
+    : { date: d.date, active_min: d.active_min, cost: d.cost, sessions: [], more: { n: 0 }, changes: d.changes.slice(0, 1) }) });  // the older days: only what the chart shows
   if (!route().session) renderGame();
 }
 

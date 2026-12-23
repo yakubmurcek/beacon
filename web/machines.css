@@ -55,7 +55,8 @@ body.net-view #view { padding-bottom: 0; }
 .up-pct.warn-t { color: var(--warn); }
 
 .net-stage { position: relative; flex: 1 1 auto; min-height: 520px; overflow: hidden; user-select: none; -webkit-tap-highlight-color: transparent; }
-.net-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform .95s var(--ease-in-out); }
+.net-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.net-plane.glide { transition: transform .95s var(--ease-in-out); }
 .net-lines { position: absolute; inset: 0; overflow: visible; }
 .net-ln { fill: none; stroke: color-mix(in srgb, var(--accent) 38%, transparent); stroke-width: 2; stroke-linecap: round;
   transition: stroke .25s ease, stroke-width .25s ease, filter .25s ease; }

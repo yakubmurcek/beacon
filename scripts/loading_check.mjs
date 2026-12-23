@@ -33,6 +33,7 @@ function watch() {
     return m ? m.innerText.trim().length + 5 * m.querySelectorAll('svg, canvas, img').length : 0;
   };
   const look = () => ({ size: size(), shape: Boolean(main()?.querySelector('.sk')), at: performance.now() });
+  const MOVES = new Set(['transform', 'translate', 'scale', 'width', 'height']);  // a colour may still change softly
   let top = 0;
   const step = () => {
     const now = look();
@@ -41,9 +42,10 @@ function watch() {
       top = Math.max(top, now.size);
     }
     for (const a of document.getAnimations()) {
-      const el = a instanceof CSSAnimation && a.effect instanceof KeyframeEffect ? a.effect.target : null;
+      const own = a instanceof CSSAnimation ? a.animationName : a instanceof CSSTransition && MOVES.has(a.transitionProperty) ? `sliding ${a.transitionProperty}` : '';
+      const el = own && a.effect instanceof KeyframeEffect ? a.effect.target : null;
       if (!el || !main()?.contains(el) || a.playState !== 'running' || !Number.isFinite(a.effect.getComputedTiming().endTime)) continue;
-      w.played.push(`${a.animationName} on .${el.getAttribute('class') || el.localName}`);
+      w.played.push(`${own} on .${el.getAttribute('class') || el.localName}`);
     }
   };
   addEventListener('pagereveal', () => {  // just before the first paint

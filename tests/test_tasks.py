@@ -259,6 +259,8 @@ class TasksServerTest(LiveHub, unittest.TestCase):
         self.assertEqual(full['tasks'][0]['body'], body)
         self.assertEqual(len(short['tasks'][0]['body']), 320)
         self.assertTrue(short['tasks'][0]['has_done_test'])
+        row = self.call('/api/tasks?brief=rows')[1]['tasks'][0]
+        self.assertEqual((row['title'], {'body', 'sessions', 'last_note'} & set(row)), ('long one', set()))
 
     def test_writes_need_the_owner_or_the_token(self):
         self.assertEqual(self.call('/api/tasks', {'title': 'x'})[0], 401)
