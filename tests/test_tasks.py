@@ -73,6 +73,25 @@ class TasksStoreTest(unittest.TestCase):
         self.assertIsNone(self.tasks.update(t['id'], {'status': 'todo'})['closed_at'])
         self.assertIsNone(self.tasks.update(999, {'status': 'done'}))
 
+    def test_of_many_claims_at_once_one_wins(self):
+        tid, won = self.tasks.create({'title': 'x'})['id'], []
+        gate = threading.Barrier(8)
+        def claim(i):
+            gate.wait()
+            try:
+                self.tasks.update(tid, {'status': 'doing', 'if_status': 'todo'})
+                won.append(i)
+            except ValueError as e:
+                self.assertIn('if_status', str(e))
+        threads = [threading.Thread(target=claim, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual((len(won), self.tasks.get(tid)['status']), (1, 'doing'))
+        self.tasks.update(tid, {'status': 'todo'})  # a plain change asks for nothing
+        self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+
     def test_the_list_is_open_tasks_with_newest_activity_first(self):
         a = self.tasks.create({'title': 'a'})
         self.tasks.create({'title': 'b'})

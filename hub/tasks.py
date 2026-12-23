@@ -299,8 +299,7 @@ class Tasks:
             if fields.get('touch', True) is not False:  # touch: false is an undo putting it back as it was
                 cols['updated_at'] = now  # an empty update still counts: "keep" on a stale task
             if cols:
-                con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ?',
-                            [*cols.values(), tid])
+                self.put(con, tid, cols, fields.get('if_status'))
         if held:  # never ⏳: that note would be a question for him (questions.task_note)
             wait = '🔒 Waiting for merge: ' + ', '.join(held) + '. The task closes by itself once it merges on GitHub.'
             notes = (self.get(tid) or {}).get('comments') or []
@@ -309,6 +308,15 @@ class Tasks:
         if self.on_close and cols.get('status') in CLOSED:  # after the commit, like on_note
             self.on_close(tid)
         return self.get(tid)
+
+    @staticmethod
+    def put(con, tid, cols, only):
+        """`only` (if_status): the write happens only while the task still has that status, and checks it itself, so of
+        two workers that reach for one task at once one gets it."""
+        done = con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ? AND status = ifnull(?, status)',
+                           [*cols.values(), tid, only])
+        if not done.rowcount:
+            raise ValueError(f'if_status: the task is not {only} any more')
 
     def comment(self, tid, text, author=OWNER_ID, at=None):
         if not isinstance(text, str) or not text.strip():

@@ -172,6 +172,19 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         os.environ.update(STUB_MODE=mode, STUB_TASK=str(t['id']))
         return t
 
+    def test_two_workers_started_at_once_never_both_take_a_task(self):
+        # the worst case: each thinks every task is its own (no share, no common lock), only the claim keeps them apart
+        ids = [self.hand(f'Fix {i}', 'progress')['id'] for i in range(4)]
+        worker = [sys.executable, os.path.join(ROOT, 'client', 'task-agent')]
+        for _ in ids:
+            started = [subprocess.Popen(worker, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(
+                os.environ, TASK_AGENT_STATE=os.path.join(self.dir.name, f'worker-{i}'), TASK_AGENT_ROUTE_SINCE='2e10',
+                TASK_AGENT_SIBLINGS=os.path.join(self.dir.name, 'none'))) for i in (1, 2)]
+            for p in started:
+                p.wait(timeout=60)
+        picked = [sum(c['text'].startswith('🤖 Picked up') for c in self.tasks.get(i)['comments']) for i in ids]
+        self.assertEqual(picked, [1] * len(ids))
+
     def test_the_queue_is_handed_todo_tasks_most_urgent_first(self):
         self.tasks.create({'title': 'mine'})
         self.tasks.create({'title': 'parked', 'tags': ['claude', 'parked']})
