@@ -390,7 +390,7 @@ One pattern for every page, in [web/load.js](../web/load.js):
   snapshot, instead of pushing the page down.
 
 `scripts/loading_check.mjs` (run by `scripts/layout_check.py`) loads every page for the first time and from another
-page, on a phone and a desktop, and fails when one is shown empty, goes blank again, plays its own entry animation,
+page, on a phone and a desktop, and fails when one is shown empty, goes blank again, plays its own entry animation or slides into place,
 moves (layout shift over 0.1), asks twice for the same data, or passes its code size or time limit. `LOADING_LOG=1`
 prints every load.
 

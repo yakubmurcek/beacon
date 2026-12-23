@@ -315,6 +315,7 @@ export class Network {
     }
     this.stage.classList.toggle('has-panel', !!name);
     this.paint();
+    this.plane?.classList.add('glide');  // only his tap moves the map: the first fit stands still
     this.fit();
     this.ctx.onSelect(name && name !== '#devices' ? name : null);
   }

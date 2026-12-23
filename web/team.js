@@ -245,9 +245,10 @@ async function loadResults() {
 }
 
 async function load() {
-  void loadResults();
+  const results = loadResults();
   try {
     const got = await api('/api/team');
+    if (!data) await results;  // a first visit draws both parts at once: the numbers stand above the team
     $('error').hidden = true;
     if (got.warming && data) return;  // the hub just started: keep the last picture, never an empty team
     data = got;
