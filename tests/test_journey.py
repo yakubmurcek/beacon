@@ -8,15 +8,16 @@ import tempfile
 import time
 import unittest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_tasks import ROOT  # sets the example settings, never the box's own
+
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-import guards  # noqa: E402
-import journey  # noqa: E402
-from questions import Questions  # noqa: E402
-from settings import OWNER_ID, OWNER_NAME  # noqa: E402
-from store import Store  # noqa: E402
-from tasks import Tasks  # noqa: E402
+import guards
+import journey
+from questions import Questions
+from settings import OWNER_ID, OWNER_NAME
+from store import Store
+from tasks import Tasks
 
 PR = 'https://github.com/o/demo/pull/7'
 CHAT, RUN = 'aaaaaaaa-0000-4000-8000-000000000000', 'bbbbbbbb-0000-4000-8000-000000000000'
