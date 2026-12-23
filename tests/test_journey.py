@@ -113,7 +113,7 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual([(m['used'], m['of']) for m in journey.meters(work, 2, may, 0)], [(2, 3), (53, 80), (4.78, 40)])
         self.assertEqual(journey.meters(work, 2, {}, 0), [])  # a limit nobody can read is not made up
         held = dict(work, until=200 * MIN)  # it stood still at the usage limit: that time is not the run's
-        self.assertEqual([m['label'] for m in journey.meters(held, 1, may, 0)], ['Try', 'Usage'])
+        self.assertEqual([m['label'] for m in journey.meters(held, 1, may, 0)], ['Run', 'Usage'])
 
     def test_a_question_waits_on_him_and_his_answer_next_to_his_merge_is_one_step(self):
         tid = self.whole_story()

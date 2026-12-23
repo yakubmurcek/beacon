@@ -89,8 +89,9 @@ def checks() -> Obj:
 
 
 def run_limits() -> Obj:
-    """What one run may use: minutes, dollars of work at list prices, and how many failed runs a task gets before it is
-    the owner's (one more than the pauses between them). What a file does not say is left out."""
+    """What one run may use: minutes, dollars of work at list prices, and the most failed runs a task can get before it
+    is the owner's (one more than the pauses between them; most go back to him after the first). What a file does not
+    say is left out."""
     agent, run = limits.source_text(limits.TASK_AGENT), limits.source_text(AGENTRUN)
     minutes = re.search(r"'TASK_AGENT_TIMEOUT', str\((\d+) \* 60\)", agent)
     usd = re.search(r"'TASK_AGENT_RUN_USD', '(\d+)'", run)
@@ -111,7 +112,7 @@ def runs(folder: str) -> Obj:
     return {'icon': '⏱️', 'value': str(may['minutes']), 'unit': 'minutes a run',
             'line': 'Then it is stopped. All stop when the paid plan is used up.',
             'facts': [['💵', f"${may['usd']} of work a run"],
-                      *([['🔁', f"{may['tries']} tries, then it is yours"]] if 'tries' in may else []),
+                      *([['🔁', f"{may['tries']} failed runs at most, then it is yours"]] if 'tries' in may else []),
                       ['📆', 'no daily limit' if cap >= NO_CAP else f'{cap} runs a day']],
             'file': 'client/task-agent'}
 

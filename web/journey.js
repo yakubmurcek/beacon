@@ -170,7 +170,7 @@ const money = (/** @type {{unit: string}} */ m) => (m.unit === '$' ? '$' : '');
 /** What a run used of what it may use, `53 of 80 min`, each with its bar. */
 const meters = (/** @type {Step} */ x) => (x.meters?.length ? h('dl', { class: 'jr-meters' }, x.meters.map((m) => h('div', {},
   h('dt', {}, m.label),
-  h('dd', {}, h('b', {}, money(m) ? `$${m.used.toFixed(2)}` : num(m.used)), ` of ${money(m)}${m.of}${m.unit === 'min' ? ' min' : ''}`),
+  h('dd', {}, h('b', {}, money(m) ? `$${m.used.toFixed(2)}` : num(m.used)), ` of ${m.unit ? '' : 'at most '}${money(m)}${m.of}${m.unit === 'min' ? ' min' : ''}`),
   h('i', { 'aria-hidden': 'true', style: `--w:${100 * m.used / m.of}%` })))) : null);
 
 function stepWhen(/** @type {Step} */ x) {
