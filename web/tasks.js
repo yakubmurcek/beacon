@@ -69,7 +69,7 @@ async function load() {
       api('/api/tasks/flow?days=14').catch(() => null)]);
     take(got);
     snap.set('tasks', got);
-    if (got[3]) setDecisionsBadge(got[3].on_him);
+    if (got[3]) setDecisionsBadge(Number(got[3].on_him) || 0);
     showError(null);
   } catch (e) {
     showError(e);

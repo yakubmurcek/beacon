@@ -46,8 +46,9 @@
       const now = Date.now() / 1000;  // cards he put off with Later don't count until they come back
       const got = await r.json();
       const qs = (got.questions || []).filter((q) => !(q.later_until > now));
-      show(got.on_him);
-      put(KEY, got.on_him);
+      const waiting = Number(got.on_him) || 0;
+      show(waiting);
+      put(KEY, waiting);
       alertNew(qs);
     } catch { /* hub down: keep the last count */ }
   }
