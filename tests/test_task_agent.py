@@ -461,22 +461,6 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         return self.server.Handler.questions.create({'question': question, 'context': context, 'kind': 'task',
                                                      'task_id': tid, 'asked_by': by, 'blocking': True}, by)
 
-    def test_a_merge_card_of_a_closed_pr_leaves_decisions(self):
-        t = self.tasks.create({'title': 'Fix login', 'status': 'doing'})
-        pr = 'https://github.com/o/r/pull/7'
-        self.tasks.comment(t['id'], f"⏳ Needs you: merge {pr}? The merge gate can't: #7 it touches x.", author='task-agent')
-        other = self.ask_card(self.tasks.create({'title': 'Other'})['id'], 'Keep the big disk?')
-        self.agent.pr_state = lambda url, env: 'OPEN'
-        self.agent.drop_dead_merge_cards()
-        self.assertEqual(len(self.agent.cards_on(t['id'])), 1)
-        self.agent.pr_state = lambda url, env: 'CLOSED'
-        self.agent.drop_dead_merge_cards()
-        self.assertEqual(self.agent.cards_on(t['id']), [])
-        self.assertEqual(self.server.Handler.questions.get(other['id'])['status'], 'open')
-        self.agent.gh_json = lambda args, env: {}
-        self.agent.sync_prs(force=True)
-        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
-
     def test_the_backlog_is_never_routed(self):
         os.environ['TASK_AGENT_ROUTE_SINCE'] = str(2e10)
         self.agent.ROUTE_SINCE = 2e10
@@ -648,6 +632,22 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(t['comments'][-1]['text'], '✅ PR #7 merged on GitHub, so the task is done.')
         self.assertEqual(self.tasks.get(moved_on)['status'], 'doing')  # past its PR: left alone
         self.assertNotIn('pull/8', open(self.gh_log).read())
+
+    def test_a_merge_card_of_a_closed_pr_leaves_decisions(self):
+        t = self.tasks.create({'title': 'Fix login', 'status': 'doing'})
+        pr = 'https://github.com/o/r/pull/7'
+        self.tasks.comment(t['id'], f"⏳ Needs you: merge {pr}? The merge gate can't: #7 it touches x.", author='task-agent')
+        other = self.ask_card(self.tasks.create({'title': 'Other'})['id'], 'Keep the big disk?')
+        self.agent.pr_state = lambda url, env: 'OPEN'
+        self.agent.drop_dead_merge_cards()
+        self.assertEqual(len(self.agent.cards_on(t['id'])), 1)
+        self.agent.pr_state = lambda url, env: 'CLOSED'
+        self.agent.drop_dead_merge_cards()
+        self.assertEqual(self.agent.cards_on(t['id']), [])
+        self.assertEqual(self.server.Handler.questions.get(other['id'])['status'], 'open')
+        self.agent.gh_json = lambda args, env: {}
+        self.agent.sync_prs(force=True)
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
 
     def test_a_pr_closed_unmerged_puts_the_task_back_on_his_list(self):
         tid = self.pr_task('👉 PR https://github.com/o/r/pull/7 (fix/x → main): the fix')
