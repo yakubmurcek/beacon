@@ -6,6 +6,7 @@ import { pname, projChip, projectColor, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
+import { shownValue } from './outcomes.js';
 
 mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -594,7 +595,7 @@ function resultsTile() {
   return h('a', { class: 'tk-tile wide tk-results', href: '/team', 'aria-label': 'This week in results, open Team' },
     h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Results ', h('em', {}, 'this week')), h('span', { class: 'tk-pk' }, 'Team →')),
     h('div', { class: 'tk-res' }, shown.map(([k, label]) => {
-      const v = cards.get(k).value;
+      const v = shownValue(cards.get(k));  // Team's number, a late platform's newest days included
       return h('span', { class: `tk-re${v ? ' hot' : ''}` }, h('b', {}, v == null ? '—' : k === 'money' ? kc(v) : String(v)), h('span', {}, label));
     })));
 }

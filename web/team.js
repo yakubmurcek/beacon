@@ -9,6 +9,7 @@
 import { $, api, h, keepFresh, num as fmtNum, snap } from './shared.js';
 import { rankChip } from './rank-badge.js';
 import { startLoose } from './loose.js';
+import { shownValue, standIns } from './outcomes.js';
 
 const REFRESH_MS = 15000;
 
@@ -49,11 +50,10 @@ function ageLine(c) {
 
 // A period the platforms haven't reported yet (nothing known above 0) still says something: their newest day (or 7 days), dated.
 function stand(c) {
-  const lp = c.parts.filter((p) => p.last);
-  // a known 0 beside a platform not in yet is no answer either; a 0 from a live platform is (nothing today yet)
-  if (c.value || !lp.length || c.parts.some((p) => p.ok && /^read/.test(p.age))) return null;
+  const lp = standIns(c);
+  if (!lp) return null;
   const span = (l) => (l.from === l.to ? dayShort(l.to) : `${dayShort(l.from)}–${dayShort(l.to)}`);
-  return { value: lp.reduce((a, p) => a + p.last.value, 0), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
+  return { value: shownValue(c), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
     when: [...new Set(lp.map((p) => span(p.last)))].join(' · ') };
 }
 
