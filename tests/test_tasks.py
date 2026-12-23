@@ -341,7 +341,9 @@ class TasksServerTest(LiveHub, unittest.TestCase):
                                 ('beacon', '/usage', 'index.html'), ('usage', '/tasks', 'tasks.html'),
                                 ('beacon', '/decisions', 'questions.html'), ('beacon', '/team', 'team.html')):
             _, page = self.call(path, headers={'Host': host})
-            with open(os.path.join(web, rel), 'rb') as f:  # as they are, apart from the versions on their CSS and JS links
+            # as they are, apart from the versions on their CSS and JS links and the list of their modules (hub/assets.py)
+            page = re.sub(rb'<script type="importmap">.*?</script>\s*|<link rel="modulepreload"[^>]*>\s*', b'', page)
+            with open(os.path.join(web, rel), 'rb') as f:
                 self.assertEqual(re.sub(rb'\?v=\w+"', b'"', page), re.sub(rb'\?v=\w+"', b'"', f.read()), f'{host}{path}')
 
     def test_the_list_says_when_the_agent_last_picked_a_task_up(self):

@@ -13,6 +13,7 @@ so only tailnet devices can reach it. Writes need the bearer token; reads don't.
   TASKS_TOKEN   bearer token agents and scripts write tasks with
 """
 import gzip
+import hashlib
 import hmac
 import importlib
 import json
@@ -30,6 +31,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
+import assets
 import featuremap
 import voicedesk
 from aijobs import AIJobs
@@ -60,7 +62,6 @@ from rank import Rank
 from routes import ROUTES
 from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, OWNER_NAME, TIMEZONE
-from settings import browser as browser_settings
 from settings import path as settings_path
 from steamhits import SteamHits
 from storage import Storage
@@ -81,17 +82,8 @@ WEB = os.path.join(ROOT, 'web')
 log = logging.getLogger('beacon.server')
 
 
-_ASSET_REF = re.compile(r'((?:href|src)=")([\w-]+\.(?:css|js))(")')
+FOREVER = 'public, max-age=31536000, immutable'  # a file whose link names its version
 _STATIC = {}  # (path, etag, gzip) -> body: read and compressed once per version of the file
-
-
-def asset_version(name):
-    """A short version for a web/ file, from its size and change time: changes whenever the file does."""
-    try:
-        st = os.stat(os.path.join(WEB, name))
-    except OSError:
-        return ''
-    return f'{(st.st_mtime_ns ^ st.st_size) & 0xffffffff:08x}'
 
 
 # page path -> its file in web/
@@ -138,22 +130,15 @@ def brief(rows):
     return out
 
 
-def assets_changed():
-    """When any CSS or JS file in web/ last changed."""
-    with os.scandir(WEB) as it:
-        return max((e.stat().st_mtime_ns for e in it if e.name.endswith(('.css', '.js'))), default=0)
-
-
 def static_body(full, etag, ctype, gz):
-    """The bytes to send for a web/ file: a page gets its CSS and JS links versioned, text is gzipped when asked."""
+    """The bytes to send for a web/ file: a page gets its CSS and JS versioned (hub/assets.py), text is gzipped when asked."""
     key = (full, etag, gz)
     body = _STATIC.get(key)
     if body is None:
         with open(full, 'rb') as f:
             body = f.read()
         if ctype == 'text/html':
-            body = _ASSET_REF.sub(lambda m: f'{m.group(1)}{m.group(2)}?v={asset_version(m.group(2))}{m.group(3)}',
-                                  body.decode('utf-8')).encode('utf-8')
+            body = assets.page(body.decode('utf-8')).encode('utf-8')
         if gz and (ctype.startswith('text/') or ctype in ('application/javascript', 'image/svg+xml')) and len(body) > 1400:
             body = gzip.compress(body, 6)
         if len(_STATIC) > 400:
@@ -171,6 +156,7 @@ CA_CERT = os.environ.get('HUB_CA_CERT', '')
 MCP_KEY = os.environ.get('BEACON_MCP_KEY', '')
 TASK_BODY_MAX = 1024 * 1024
 CACHE = SWR()  # the slow reads (usage days, meta, power): see hub/swr.py
+PAGE_STALE = 7 * 86400  # how old a build a page may show until the new one is ready (web/load.js asks again)
 # Today's numbers are served at most a minute old (older ones wait for a rebuild); a past day hardly changes.
 FRESH = lambda today: dict(fresh=15, stale=60) if today else dict(fresh=300, stale=3600)  # noqa: E731
 TASK_PATH = re.compile(r'^/api/tasks/(\d+)(?:/(comments|sessions))?$')
@@ -230,21 +216,44 @@ class Handler(BaseHTTPRequestHandler):
             return
         sys.stderr.write('%s %s\n' % (self.address_string(), fmt % args))
 
-    def send_json(self, code, obj):
+    def send_json(self, code, obj, stale=False):
+        """An API answer. A read carries an ETag and is asked again every time (no-cache), so a poll that finds nothing
+        new costs a 304, and a login is still checked on each read. `stale`: a newer answer is being built (send_cached)."""
         body = json.dumps(obj, separators=(',', ':'), ensure_ascii=False).encode()  # UTF-8 as is: Czech and emoji cost 2-4 bytes, not 6-12
+        etag = f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"' if code == 200 and self.command in ('GET', 'HEAD') else ''
+        if etag and self.headers.get('If-None-Match') == etag:  # the browser holds this very answer: nothing to send again
+            self.send_response(304)
+            self.send_header('ETag', etag)
+            self.send_header('Cache-Control', 'private, no-cache')
+            self.end_headers()
+            return
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('X-Content-Type-Options', 'nosniff')  # a browser never sniffs an echoed value into HTML
+        if stale:
+            self.send_header('X-Stale', '1')
         if len(body) > 1400 and 'gzip' in self.headers.get('Accept-Encoding', ''):
             body = gzip.compress(body, 5)
             self.send_header('Content-Encoding', 'gzip')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
+        if etag:
+            self.send_header('ETag', etag)
+            self.send_header('Vary', 'Accept-Encoding')
+        self.send_header('Cache-Control', 'private, no-cache' if etag else 'no-store')
         self.end_headers()
         if not self.head:
             # NOSONAR(pythonsecurity:S5131) on the next line: json.dumps output served as application/json with nosniff, never
             # rendered as HTML
             self.wfile.write(body)  # NOSONAR
+
+    def send_cached(self, key, build, fresh=15, stale=0):
+        """A read that takes the hub long to build. A page (it sends X-Stale-Ok: web/shared.js api()) gets the last build at
+        once, however old, marked stale when a newer one is on its way, and asks again. Anyone else gets one at most
+        `stale` seconds old, built while they wait when there is none."""
+        if self.headers.get('X-Stale-Ok') == '1':
+            val, old = CACHE.look(key, build, fresh=fresh, stale=PAGE_STALE)
+            return self.send_json(200, val, stale=old)
+        return self.send_json(200, CACHE.get(key, build, fresh=fresh, stale=stale) if stale else build())
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -305,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
         """The power meter takes 0.5 s: its last answer at once, a fresh one behind it."""
         path = '/api/data' + ('?' + query if query else '')
         try:
-            return self.send_json(200, CACHE.get(('power', path), lambda: apps.fetch_json(apps.url('power'), path), fresh=20, stale=60))
+            return self.send_cached(('power', path), lambda: apps.fetch_json(apps.url('power'), path), fresh=20, stale=60)
         except apps.NET_ERRORS:
             return self.send_json(502, {'error': 'the power meter is not answering'})
 
@@ -348,13 +357,13 @@ class Handler(BaseHTTPRequestHandler):
     def get_day(self, path, q):
         """0.7 s to build: the last build at once, a fresh one behind it."""
         date, filt = q.get('date') or self.store.today(), parse_filter(q)
-        return self.send_json(200, CACHE.get(('day', date, filt), lambda: self.titled(self.store.day(date, filt)),
-                                             **FRESH(date >= self.store.today())))
+        return self.send_cached(('day', date, filt), lambda: self.titled(self.store.day(date, filt)),
+                                **FRESH(date >= self.store.today()))
 
     def get_range(self, path, q):
         a, b, filt = q['from'], q['to'], parse_filter(q)
-        return self.send_json(200, CACHE.get(('range', a, b, filt), lambda: self.titled(self.store.range(a, b, filt)),
-                                             **FRESH(b >= self.store.today())))
+        return self.send_cached(('range', a, b, filt), lambda: self.titled(self.store.range(a, b, filt)),
+                                **FRESH(b >= self.store.today()))
 
     def get_session(self, path, q):
         s = self.store.session(q.get('machine'), q['session'])
@@ -365,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
         back = 1 if q.get('back') == '1' else 0
-        return self.send_json(200, CACHE.get(('week', back), lambda: self.week.view(back), fresh=60, stale=900))
+        return self.send_cached(('week', back), lambda: self.week.view(back), fresh=60, stale=900)
 
     def get_talk_mirror(self, path, q):
         """A speaker box's talk, live for an open Labs page (long poll, his login or the token only)."""
@@ -917,6 +926,8 @@ class Handler(BaseHTTPRequestHandler):
             q.get('status') or 'open', q.get('project'), q.get('kind'), q.get('q'), since(q),
             True if task in ('true', 'any') else int(task) if task else None,  # task=1 is task #1
             q.get('pending') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
+        if q.get('brief') in ('1', 'true'):  # the header's count on every page: which cards wait, and what the newest asks
+            return self.send_json(200, {'questions': [{k: x.get(k) for k in ('id', 'question', 'later_until')} for x in rows]})
         return self.send_json(200, {'questions': self.rules.annotate(rows) if self.rules else rows})
 
     def get_question(self, path, q):
@@ -1090,7 +1101,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.head:
             self.wfile.write(body)
 
-    def send_generated(self, page):
+    def send_generated(self, page, query=''):
         """The agents' CLI and the settings it reads (boxes without a GitHub login refresh from here), and the
         deployment's names every page reads first (/config.js). True when the page was one of them."""
         if page in CLI_FILES:
@@ -1102,8 +1113,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_bytes(f.read(), 'application/json' if got.endswith('.json') else 'text/x-python; charset=utf-8')
             return True
         if page == '/config.js':
-            body = ('window.BEACON = ' + json.dumps(browser_settings(), ensure_ascii=False) + ';\n').encode()
-            self.send_bytes(body, 'application/javascript; charset=utf-8')
+            self.send_bytes(assets.config_js(), 'application/javascript; charset=utf-8',
+                            FOREVER if query == f'v={assets.config_version()}' else 'no-cache')
             return True
         return False
 
@@ -1122,7 +1133,7 @@ class Handler(BaseHTTPRequestHandler):
         if page in MOVED:
             to, code = MOVED[page]
             return self.redirect(to() if callable(to) else to, code)
-        if self.send_generated(page):
+        if self.send_generated(page, query):
             return None
         if path != page and page != '/':  # /decisions/ would load its files from /decisions/...
             return self.redirect(page + ('?' + query if query else ''), 302)
@@ -1140,9 +1151,9 @@ class Handler(BaseHTTPRequestHandler):
         st = os.stat(full)
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
         if full.endswith('.html'):  # its links carry the versions of its CSS and JS: a change to any of them is a new page
-            etag = etag[:-1] + f'-{assets_changed():x}"'
+            etag = etag[:-1] + f'-{assets.changed():x}-{assets.config_version()}"'
         versioned = 'v=' in (query or '')
-        cache = 'public, max-age=31536000, immutable' if versioned or rel.startswith('fonts/') else 'no-cache'
+        cache = FOREVER if versioned or rel.startswith('fonts/') else 'no-cache'
         if self.headers.get('If-None-Match') == etag:
             self.send_response(304)
             self.send_header('ETag', etag)
@@ -1244,6 +1255,14 @@ def _view(service, method):
     return lambda h, path, q: h.send_json(200, getattr(getattr(h, service), method)())
 
 
+def _slow(service, method, fresh=15):
+    """_view() for a view that takes long to build: a page never waits on it (send_cached)."""
+    def answer(h, path, q):
+        svc = getattr(h, service)
+        return h.send_cached((path, svc), getattr(svc, method), fresh)
+    return answer
+
+
 def get_brain(h, path, q):
     """Everything ⌘K draws and searches (hub/find.py brain): notes and calls only for him, as on /knowledge.
     Built at most every 30 s per audience; a source that is down leaves its kind out."""
@@ -1293,8 +1312,8 @@ GET_ROUTES = {
         200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
     '/api/team/icon': (None, Handler.get_team_icon),
     '/api/live': (None, Handler.get_live),
-    '/api/rank': ('rank', _view('rank', 'get')),  # AI Rank: http://beacon/rank and the Home tile
-    '/api/ai': ('aijobs', _view('aijobs', 'view')),  # AI jobs: http://beacon/ai
+    '/api/rank': ('rank', _slow('rank', 'get', 300)),  # AI Rank: http://beacon/rank and the Home tile
+    '/api/ai': ('aijobs', _slow('aijobs', 'view', 60)),  # AI jobs: http://beacon/ai
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
     '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
@@ -1306,23 +1325,24 @@ GET_ROUTES = {
     '/api/endings/missed': ('endings', lambda h, path, q: h.send_json(
         200, {'missed': h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))})),
     # 0.2 s to build: served from the last build, rebuilt behind it
-    '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
-    '/api/machines': ('machines', _view('machines', 'api')),
-    '/api/backups': ('backups', _view('backups', 'view')),  # is everything backed up (the Backups tab on Machines)
-    '/api/storage': ('storage', _view('storage', 'view')),  # where his data lives, disk by disk (the Storage tab on Machines)
+    '/api/meta': (None, lambda h, path, q: h.send_cached('meta', h.store.meta, fresh=10, stale=60)),
+    '/api/machines': ('machines', _slow('machines', 'api')),
+    '/api/backups': ('backups', _slow('backups', 'view', 60)),  # is everything backed up (the Backups tab on Machines)
+    '/api/storage': ('storage', _slow('storage', 'view', 60)),  # where his data lives, disk by disk (the Storage tab on Machines)
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
     '/api/ux': ('ux', Handler.get_ux),  # how he uses Beacon (hub/ux.py)
     '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
-    '/api/automations': ('featuremap', _view('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
+    '/api/automations': ('featuremap', _slow('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
-    '/api/outreach': ('outreach', _view('outreach', 'view')),  # every lead and research report
+    '/api/outreach': ('outreach', lambda h, path, q: h.send_json(  # every lead and research report
+        200, getattr(h.outreach, {'list': 'page', 'detail': 'details'}.get(q.get('part') or '', 'view'))())),
     '/api/moves': ('moves', Handler.get_moves),  # a page's next moves, one tap from the agent (task 1960)
     '/outreach/doc': ('outreach', lambda h, path, q: h.send_doc(q.get('p', ''))),  # one research file, read-only
     '/outreach/logo': (None, Handler.get_outreach_logo),
@@ -1520,6 +1540,10 @@ def start_background():
     importlib.import_module('jobsearch.story').start(ask_haiku, OWNER_NAME)  # job-search cards: each mail thread as a story
 
     def warm():
+        # what every machine reported, and the pages drawn from it, do not wait for the usage history
+        for service, method in (('machines', 'api'), ('featuremap', 'automations')):
+            svc = getattr(Handler, service)
+            CACHE.warm((f'/api/{method if service == "featuremap" else service}', svc), getattr(svc, method))
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
         Handler.store.warm()
         CACHE.get('meta', Handler.store.meta, fresh=10)

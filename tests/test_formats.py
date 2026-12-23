@@ -67,7 +67,8 @@ class Formats(unittest.TestCase):
         js = r"""
 const [shared, calls] = process.argv.slice(1);
 global.window = { BEACON: { timezone: 'Europe/Prague' }, hubLocale: 'cs-CZ' };  // a browser left with Czech stored
-global.document = { documentElement: {} }; global.MutationObserver = class { observe() {} };
+global.document = { documentElement: {}, querySelector: () => null, getElementById: () => null };
+global.addEventListener = () => {}; global.requestAnimationFrame = () => 0; global.MutationObserver = class { observe() {} };
 const f = await import('file://' + shared);
 console.log(JSON.stringify(JSON.parse(calls).map((c) => String(eval(c)))));
 """

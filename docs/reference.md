@@ -367,10 +367,32 @@ Every view is built from per-day aggregates that the hub caches until an ingest 
 that day (and warms for the last 800 days on start), so a year view takes milliseconds.
 
 Speed rules (2026-11-22): a read that takes more than ~0.1 s to build (`/api/ai`, `/api/day`, `/api/range`,
-`/api/meta`, `/api/power`) goes through [hub/swr.py](../hub/swr.py): the last build is served at once and rebuilt
-behind it. Every page paints its last data from localStorage (`snap` in `web/shared.js`) before the hub
-answers, and a refresh that brought nothing new does not repaint (no blink, open folds stay). After a hub
-restart the usage history takes ~2 min to warm; pages show their last data meanwhile.
+`/api/meta`, `/api/power`, `/api/machines`, `/api/automations`, `/api/rank`, `/api/week`, Backups, Storage) goes through
+[hub/swr.py](../hub/swr.py) with `send_cached`: a page (it sends `X-Stale-Ok`) gets the last build at once, marked
+`X-Stale` while a newer one is made; an agent or a script gets a live one. Every JSON read carries an ETag, so a poll
+that finds nothing new costs a 304. Outreach's list (`?part=list`) goes without the leads' details (`?part=detail`,
+loaded behind it). After a hub restart the usage history takes ~2 min to warm; pages show their last data meanwhile.
+
+### Loading
+
+One pattern for every page, in [web/load.js](../web/load.js):
+
+- A page's script stands in the head with `blocking="render"`, so the browser keeps the last page on the screen until
+  the new one has drawn: what it showed last time (`snap` in `web/shared.js`, localStorage; when that is full, the page
+  opened longest ago gives way), or on a first visit the grey shape in its HTML (`.sk`, `web/app.css`).
+- The switch is one short cross-fade (`@view-transition` in `web/hub.css`; none with `prefers-reduced-motion`). What a
+  page draws without a tap or a key, on load or with fresh data, stands still at once: `load.js` finishes its entry
+  animations. After a tap they play.
+- `keepFresh(load, ms)`, called before the first `load()`, asks again while the page is in front, when he comes back to
+  it, and soon after an answer marked `X-Stale`. Only a page that calls it gets old answers first. A refresh that
+  brought nothing new does not repaint (open folds stay).
+- A row or chip that depends on its own read (next moves, the rank chip) waits for the next visit when it has no
+  snapshot, instead of pushing the page down.
+
+`scripts/loading_check.mjs` (run by `scripts/layout_check.py`) loads every page for the first time and from another
+page, on a phone and a desktop, and fails when one is shown empty, goes blank again, plays its own entry animation,
+moves (layout shift over 0.1), asks twice for the same data, or passes its code size or time limit. `LOADING_LOG=1`
+prints every load.
 
 Prices live in [hub/pricing.py](../hub/pricing.py) and apply at read time, so fixing a price
 fixes all history (after `systemctl restart agent-usage`, which also empties the cache).
@@ -1472,5 +1494,6 @@ timing, for both themes) → `web/app.css` (shared components: buttons, chips, c
 `tests/test_design.py` fails on a raw colour outside `tokens.css`, on `:not(#x)` specificity hacks and on a page
 that loads its sheets in another order. Pages ask for a width with `--page-w` on their `body` class (dashboards
 1200 px, reading pages `--page-narrow`). The hub serves each page with `?v=` versions on its CSS and JS, so
-those are cached for good and only the page itself is revalidated.
+those are cached for good and only the page itself is revalidated. The page also carries an import map and a preload
+for every module its script imports ([hub/assets.py](../hub/assets.py)), so imports cost no round trips either.
 

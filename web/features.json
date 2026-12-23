@@ -9,7 +9,7 @@
   {"id": "wall", "label": "TV wall"},
   {"id": "runs", "label": "Runs by itself"}
  ],
- "core": ["hub/server.py", "hub/settings.py", "hub/store.py", "hub/swr.py", "hub/pricing.py", "hub/whois.py"],
+ "core": ["hub/server.py", "hub/assets.py", "hub/settings.py", "hub/store.py", "hub/swr.py", "hub/pricing.py", "hub/whois.py"],
  "features": [
   {"id": "agent-tasks", "area": "work", "title": "Tasks get worked by agents",
    "what": "A task you or a session files is routed, picked up by a worker, and ends as a PR or a question to you.",

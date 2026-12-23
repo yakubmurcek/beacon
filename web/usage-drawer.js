@@ -1,5 +1,5 @@
 // Usage page session drawer: one session's turns, tools and cost.
-import { $, api, clock, dateTime, dayLong, h, isoDay, num } from './shared.js';
+import { $, api, clock, dateTime, dayLong, h, isoDay, num, shape } from './shared.js';
 import { pname } from './names.js';
 import { MACHINE_ICON } from './usage-header.js';
 import { go, setFilter, state } from './usage-state.js';
@@ -17,7 +17,7 @@ export async function openSession(ref) {
   if ($('drawer').hidden) drawerOpener = document.activeElement;
   for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('header.top, main'))) el.inert = true;
   const body = $('drawer-body');
-  body.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
+  body.replaceChildren(shape('rows', 5));
   $('drawer').hidden = false;
   try {
     // a link from Tasks or Decisions knows the session id alone: the hub finds its machine

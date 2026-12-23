@@ -1,5 +1,5 @@
 // Usage page state: the view, date and filters, kept in the URL hash, and the data loads.
-import { $, api, snap } from './shared.js';
+import { $, api, shapeOff, snap } from './shared.js';
 import { openSession } from './usage-drawer.js';
 import { renderFilters, renderHeader, renderLive } from './usage-header.js';
 import { render } from './usage-render.js';
@@ -87,6 +87,7 @@ export async function load({ push = false, quiet = false, follow = false, top = 
     $('error').hidden = true;
     state.colors = assignColors(data);  // before the live strip, which colors pills by project
     if (state.pendingSession) { const id = state.pendingSession; state.pendingSession = null; setTimeout(() => openSession({ id }), 0); }
+    shapeOff();
     renderHeader();
     renderLive();
     renderFilters();
@@ -99,7 +100,7 @@ export async function load({ push = false, quiet = false, follow = false, top = 
     $('error').hidden = false;
   } finally {
     clearTimeout(dim);
-    if (my === seq) $('main').classList.remove('loading', 'booting');
+    if (my === seq) $('main').classList.remove('loading');
   }
 }
 

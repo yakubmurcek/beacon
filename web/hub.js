@@ -39,7 +39,7 @@
   }
   async function refresh() {
     try {
-      const r = await fetch('/api/questions?status=open&limit=500', { cache: 'no-store' });
+      const r = await fetch('/api/questions?status=open&limit=500&brief=1', { cache: 'no-cache' });
       if (!r.ok) return;
       const now = Date.now() / 1000;  // cards he put off with Later don't count until they come back
       const qs = ((await r.json()).questions || []).filter((q) => !(q.later_until > now));
@@ -48,7 +48,7 @@
       alertNew(qs);
     } catch { /* hub down: keep the last count */ }
   }
-  void refresh();
+  addEventListener('load', () => { void refresh(); });  // after the page's own data
   setInterval(() => { if (!document.hidden) void refresh(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
   window.hubRefreshBadge = () => { void refresh(); };  // pages call it after he answers
@@ -133,7 +133,6 @@
       addEventListener('resize', () => { size(); draw(); });
     }
     size(); draw();
-    requestAnimationFrame(() => canvas.classList.add('on'));
     cancelAnimationFrame(raf);
     if (!reduce.matches && !document.hidden) raf = requestAnimationFrame(loop);
   }
@@ -167,19 +166,11 @@
   }).catch(() => { /* keep the still icon */ });
 })();
 
-// The feedback pen (feedback.js): loaded after the page, so it never slows the first paint.
-(function () {
-  const s = document.createElement('script');
-  s.src = '/feedback.js'; s.defer = true;
-  document.head.appendChild(s);
-})();
-
-// How he uses Beacon (ux.js, task 2496): loaded after the page like the pen; it only watches, never changes the page.
-(() => {
-  const s = document.createElement('script');
-  s.src = '/ux.js'; s.defer = true;
-  document.head.appendChild(s);
-})();
+// The feedback pen (feedback.js) and how he uses Beacon (ux.js, task 2496: it only watches, never changes the page): both
+// wait until the page has its own data, so they take nothing from the first paint.
+addEventListener('load', () => {
+  for (const src of ['/feedback.js', '/ux.js']) document.head.append(Object.assign(document.createElement('script'), { src }));
+});
 
 // ⌘K search (cmdk.js): a search button in the header, and ⌘K / Ctrl+K from anywhere. "/" opens it too, except on a
 // page with its own search box (Tasks, Machines, Knowledge), where "/" stays that box's. The box itself loads on the

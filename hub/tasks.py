@@ -397,6 +397,16 @@ class Tasks:
         self.annotate(rows)
         return rows
 
+    def marked(self, marker, limit=300):
+        """The open and done tasks whose body holds this exact text (the line that ties a task to a lead or a page's move), newest
+        change first. SQLite looks: list(q=) reads and folds every body here, a second for a year of tasks."""
+        sql = ("SELECT * FROM tasks WHERE instr(body, ?) > 0 AND status IN ('todo', 'doing', 'done') "
+               'ORDER BY updated_at DESC, id DESC LIMIT ?')
+        with self.store.connect() as con:
+            rows = [self.row(r) for r in con.execute(sql, (marker, limit))]
+        self.annotate(rows)
+        return rows
+
     def annotate(self, rows):
         """Each listed task's linked session ids and its latest note: enough for a list to show
         which agent is on it (joined with /api/live) and what it last said (a PR, a question)."""

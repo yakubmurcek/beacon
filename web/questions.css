@@ -290,7 +290,7 @@ details.more-info .qcontext { margin-top: 8px; max-height: 18em; overflow: auto;
    The deck: one big card glowing in its project's colour (--pc, names.js projectColor), a short pile behind it; the side
    column says how many wait and from where, what comes next, and how the week went. On a computer the page fits the
    screen (the card and the Next list scroll inside); on a phone it reads top to bottom. */
-.decisions-page:has(.dl) { --page-w: var(--shell-w); }
+.decisions-page:has(.dl, .sk) { --page-w: var(--shell-w); }
 .decisions-page:has(.one) { --page-w: 820px; }
 .one { display: flex; }
 /* The page is the screen's height under the header (--top-h, questions.js measures it); the next-moves row above

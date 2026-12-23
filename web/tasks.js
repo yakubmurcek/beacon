@@ -1,7 +1,7 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
 // Views by hash: #/now (home), #/later (Up next), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, date, DAY, dayLong, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, closeMenu, date, DAY, dayLong, h, isoDay, keepFresh, markdown, openMenu, pragueToday, setDecisionsBadge, shape, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
@@ -60,6 +60,9 @@ function take([t, live, p, q, out, done, flow]) {
   state.loaded = true;
 }
 
+/** A done task as the snapshot keeps it: the board counts these and shows their titles, the long texts come with the fresh list. */
+const lean = (t) => ({ ...t, body: '', last_note: null, next_step: null, sessions: [] });
+
 async function load() {
   try {
     const got = await Promise.all([api('/api/tasks?status=open&limit=2000&brief=1'), api('/api/live').catch(() => null),
@@ -67,7 +70,8 @@ async function load() {
       api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=1').catch(() => null),
       api('/api/tasks/flow?days=14').catch(() => null)]);
     take(got);
-    snap.set('tasks', got);
+    const [t, live, p, q, out, done, flow] = got;
+    snap.set('tasks', [t, live, p, q, out, done && { ...done, tasks: done.tasks.map(lean) }, flow]);
     if (got[3]) setDecisionsBadge(got[3].questions.filter((q) => !(q.later_until > Date.now() / 1000)).length);
     showError(null);
   } catch (e) {
@@ -751,7 +755,7 @@ async function openPanel(id, refresh = false) {
     panel.task = list ? { ...list, comments: [], sessions: [], plan: [] } : null;
     el.classList.remove('out');
     el.hidden = false;
-    el.replaceChildren(h('div', { class: 'tk-loading' }, list ? shortTitle(list) : 'Loading…'));
+    el.replaceChildren(...(list ? [h('div', { class: 'tk-loading' }, shortTitle(list))] : [shape('rows', 4)]));
     if (panel.task) fillPanel();
     el.scrollTop = 0;
     document.body.classList.add('tk-panel-open');
@@ -1348,7 +1352,6 @@ async function render() {
     ++renderSeq;
     drawBoard(false);
     if (view === 'task') void openPanel(Number(arg)); else closePanel();
-    setTimeout(() => $('board').classList.remove('tk-first'), 1600);
     return;
   }
   closePanel();
@@ -1523,8 +1526,7 @@ document.addEventListener('click', (e) => {
 });
 
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
-setInterval(() => { if (!document.hidden && !document.activeElement?.matches('textarea, input')) void load(); }, 30000);
+keepFresh(load, 30000, () => !document.activeElement?.matches('textarea, input'));
 if (location.pathname === '/new') { history.replaceState(null, '', '/#/now'); setTimeout(() => $('capture-text').focus(), 0); }
 // paint the last snapshot at once (a few seconds old at most), then the fresh data
 const last = snap.get('tasks');

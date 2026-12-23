@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="hub.css">
   <script src="hub.js" defer></script>
   <script src="/config.js"></script>
+  <script type="module" blocking="render" src="rank.js"></script>
 </head>
 <body class="rank-page">
   <header class="top">
@@ -31,9 +32,8 @@
 
   <main class="wrap" id="main">
     <p class="error" id="error" hidden></p>
-    <section id="view" aria-live="polite"></section>
+    <section id="view" aria-live="polite"><div class="sk sk-tiles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
   </main>
 
-  <script type="module" src="rank.js"></script>
 </body>
 </html>

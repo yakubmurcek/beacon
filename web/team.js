@@ -6,7 +6,7 @@
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
 // equal weight, for today / this week / this month. Reads GET /api/outcomes (hub/outcomes.py); fills itself.
-import { $, api, h, num as fmtNum, snap } from './shared.js';
+import { $, api, h, keepFresh, num as fmtNum, snap } from './shared.js';
 import { rankChip } from './rank-badge.js';
 import { startLoose } from './loose.js';
 
@@ -260,8 +260,7 @@ async function load() {
 }
 
 render();
+keepFresh(load, REFRESH_MS);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
 void rankChip();
 startLoose();
