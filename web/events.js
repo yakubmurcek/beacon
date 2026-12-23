@@ -2,7 +2,7 @@
 // run merges and scores, and plain code checks, remembers and picks. The page shows what each really did (the trace
 // from its own transcript), the numbers at every step, the scored events, the past runs and what happens when
 // something breaks. Reads GET /api/eventscout (hub/eventscout.py), which counts every number; nothing is written here.
-import { $, api, ago, date, dayLong, dayShort, emptyState, h, num, s, showError, snap } from './shared.js';
+import { $, api, ago, clock, date, dayLong, dayShort, emptyState, h, num, s, showError, snap, usd } from './shared.js';
 
 /** @type {any} */
 let data = snap.get('events');
@@ -79,11 +79,11 @@ function failedTries(run) {
   const lines = new Map();
   for (const t of run?.tries ?? []) {
     if (t.result === 'ok') continue;
-    const then = secondTry(run, t), key = `${t.try} ${t.result} ${then}`;
-    lines.set(key, { ...t, then, who: [...(lines.get(key)?.who ?? []), WHO[t.name]].sort() });
+    const after = secondTry(run, t), key = `${t.try} ${t.result} ${after}`;
+    lines.set(key, { ...t, after, who: [...(lines.get(key)?.who ?? []), WHO[t.name]].sort((a, b) => a.localeCompare(b)) });
   }
-  return [...lines.values()].map((t) => h('p', { class: t.then.endsWith('worked.') ? 'ev-old' : 'ev-warn' }, ic('clock'),
-    h('span', null, h('b', null, `${t.who.join(' and ')}: ${t.result}.`), ' ', t.then)));
+  return [...lines.values()].map((t) => h('p', { class: t.after.endsWith('worked.') ? 'ev-old' : 'ev-warn' }, ic('clock'),
+    h('span', null, h('b', null, `${t.who.join(' and ')}: ${t.result}.`), ' ', t.after)));
 }
 
 function warnings(x, run) {
@@ -230,7 +230,7 @@ function replay(run) {
     box, ui.slider,
     h('div', { class: 'ev-feeds' }, feeds.map((f) => h('div', { class: `ev-feed w-${f.a.name}` },
       h('h3', null, badge(f.a.name), WHO[f.a.name], h('small', null, f.a.name === 'a' ? 'known sources, top down' : 'the same list, bottom up')), f.list))),
-    h('p', { class: 'note' }, `${dayLong(run.at, true)} · ${mmss(player.end)} min · ${models} · ${num(run.tokens)} tokens written${run.cost ? ` · $${run.cost.toFixed(2)} at list price, covered by my plan` : ''}`));
+    h('p', { class: 'note' }, `${dayLong(run.at, true)} · ${mmss(player.end)} min · ${models} · ${num(run.tokens)} tokens written${run.cost ? ` · ${usd(run.cost)} at list price, covered by my plan` : ''}`));
 }
 
 // ------------------------------------------------------------------ who did what: the AI, then plain code
@@ -374,7 +374,7 @@ function twoScouts(run) {
 
 /** The hour too, when that day had more than one run. */
 const hourOf = (r, runs) => (runs.filter((o) => dayShort(o.at) === dayShort(r.at)).length > 1
-  ? h('small', null, new Date(r.at * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })) : null);
+  ? h('small', null, clock(r.at)) : null);
 
 function runRow(r, run, most, runs) {
   const word = r.failed || [plural(r.events, 'date'), r.sent ? `${num(r.sent)} sent` : r.trial ? 'trial run' : ''].filter(Boolean).join(', ');
