@@ -102,7 +102,7 @@ function whoseBar(sum, words = true) {
     words && h('div', { class: 'jr-key' }, parts.map((p) => h('span', { class: p.who }, h('i'), `${WHO[p.who]} `, h('b', {}, span(p.minutes))))));
 }
 
-const statusWord = (j, live) => (live ? 'Running now' : j.status === 'done' ? 'Finished' : j.status === 'dropped' ? 'Dropped' : 'Not finished yet');
+const statusWord = (j, live) => (live ? 'Running now' : j.status === 'done' ? 'Finished' : j.status === 'dropped' ? 'Dropped' : j.parked ? 'Set aside' : 'Not finished yet');
 
 function heroHead() {
   const open = isOpen(trip), live = running(), done = trip.status === 'done';

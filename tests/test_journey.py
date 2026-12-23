@@ -137,6 +137,27 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(j['steps'][2]['until'], j['steps'][3]['at'])
         self.assertIsNone(self.page().one(999))
 
+    def test_a_run_told_dead_too_early_ends_when_it_really_stopped(self):
+        tid = self.task([
+            (MIN, 'task-agent', '🤖 Picked up by the agent on box (session bbbbbbbb, task-agent). x'),
+            (2 * MIN, 'task-agent', "⚠️ The agent's run died mid-way and nothing came back."),
+            (19 * MIN, 'task-agent', '⚠️ The agent stopped without finishing: it ended without a PR.')])
+        self.tasks.update(tid, {'tags': ['parked']})
+        j = self.page().one(tid)
+        self.assertEqual([s['kind'] for s in j['steps']], ['ask', 'pickup', 'work', 'stopped', 'wait'])
+        self.assertEqual(round((j['steps'][2]['until'] - j['steps'][2]['at']) / 60), 18)
+        self.assertTrue(j['parked'])
+
+    def test_an_ai_that_asks_and_works_on_keeps_its_minutes(self):
+        steps = [dict(journey.step('ai', 'work', 0, 'Builds', 'x'), until=60 * MIN),
+                 journey.step('ai', 'question', 20 * MIN, 'Asks you', 'x'),
+                 journey.step('you', 'answer', 200 * MIN, 'You answer', 'x')]
+        way = journey.with_waits(steps, {'status': 'done'}, 0)
+        self.assertEqual([(s['kind'], s['at'] / MIN) for s in way],
+                         [('work', 0), ('question', 20), ('wait', 60), ('answer', 200)])
+        self.assertEqual({p['who']: p['minutes'] for p in journey.totals(way, {'status': 'done'}, 0)['parts']},
+                         {'you': 140, 'ai': 60, 'code': 0, 'idle': 0})
+
     def test_a_running_worker_is_on_the_board_and_leads_its_journey(self):
         tid = self.task([(10 * DAY - 5 * MIN, 'task-agent', '🤖 Picked up by the agent on box (session bbbbbbbb, task-agent-2)')])
         self.tasks.update(tid, {'status': 'doing'})

@@ -48,7 +48,7 @@ RUN_NOTE = re.compile(r'\(session ([0-9a-f]{8})(?:, ([\w.-]+))?\)')
 READY = re.compile(r'^🟢 Ready for the merge gate')
 GATE_NO = re.compile(r'^⏳\s*Needs you: (?:merge https://|press Merge on )')
 GATE_WHY = re.compile(r"(?:The merge gate can't|leaves it to you): (.+)", re.S)
-LIVE = re.compile(r'^(?:✅\s*)?(?:shipped|live|deployed)\b|\bis live\b|\bdeployed\b', re.I)
+LIVE = re.compile(r'(?:^(?:✅\s*)?(?:shipped|live)\b)|(?:\bis live\b)|(?:\bdeployed\b)', re.I)
 REVIEWED = re.compile(r'\b(?:fresh|independent) review', re.I)
 VOICE = re.compile(r'\bby voice\b', re.I)
 STOPPED = re.compile(r"^⚠️ (?:The agent stopped without finishing: |The agent's run died|Agent skončil)")
@@ -77,8 +77,16 @@ def sentence(text: str, n: int = 170) -> str:
 
 
 def goal_of(body: str) -> str:
-    m = re.search(r'^##\s*Goal\s*\n+(.+?)(?:\n\s*\n|\n##|\Z)', body or '', re.M | re.S)
-    return sentence(m.group(1)) if m else ''
+    """The first sentence under `## Goal`."""
+    lines = iter((body or '').splitlines())
+    if not any(re.fullmatch(r'##\s*Goal\s*', x) for x in lines):
+        return ''
+    para: list[str] = []
+    for x in lines:  # the lines after the heading, up to the first gap
+        if x.startswith('##') or (para and not x.strip()):
+            break
+        para += [x.strip()] if x.strip() else []
+    return sentence(' '.join(para))
 
 
 def gate_reason(text: str) -> str:
@@ -174,6 +182,7 @@ class Journey:
             s['id'] = i
         return {'id': tid, 'title': t['title'], 'project': t['project'], 'status': t['status'], 'kind': kind_of(t),
                 'steps': steps, 'sum': totals(steps, t, now), 'example': tid == example(), 'prs': urls,
+                'parked': 'parked' in t['tags'],
                 'github': github_state(list(prs.values()))}
 
     def note_steps(self, t: Obj) -> list[Obj]:
@@ -212,8 +221,11 @@ class Journey:
         self.measure(work, session, live)
         mine = [x for x in after if session and str(x['author']).endswith(short_id(session))]
         ends = [x['at'] for x in after if (x in mine and READY.match(x['text'])) or (x['author'] == AGENT and not is_pickup(x))]
-        if ends and not work['running']:
-            work['until'] = min(work['until'] or ends[0], ends[0])
+        again = next((i for i, x in enumerate(after) if is_pickup(x)), len(after))
+        stops = [x['at'] for x in after[:again] if x['author'] == AGENT and STOPPED.match(str(x['text']))]
+        if ends and not work['running']:  # told stopped twice: a sweep took it for dead while it still worked
+            last = stops[-1] if stops else ends[0]
+            work['until'] = min(work['until'] or last, last)
         said = [str(x['text']) for x in mine]
         if any(REVIEWED.search(x) for x in said):
             work['chips'].append(['👀', 'read by a second AI'])
@@ -437,7 +449,7 @@ def agent_step(text: str, at: float) -> Obj | None:
         return step(CODE, 'gate_no', at, 'Gate says no', 'The gate leaves the click to you', gate_reason(text))
     if STOPPED.match(text):
         return step(CODE, 'stopped', at, 'Run stops', 'The run stopped and gave the task back',
-                    'It never retries blindly: the reason is on the task.', note=text[:400])
+                    'The reason is on the task.', note=text[:400])
     if text.startswith('⏸️ The plan'):
         return step(CODE, 'stopped', at, 'Pauses', 'The usage limit is reached',
                     'The task keeps its place and starts again after the reset.')
@@ -459,6 +471,9 @@ def tidy(steps: list[Obj]) -> list[Obj]:
             continue
         if s['kind'] == 'gate_no' and out and out[-1]['kind'] == 'gate_no':
             continue  # said again: he has waited since the first
+        if s['kind'] == 'stopped' and out and out[-1]['kind'] == 'stopped':
+            out[-1] = s
+            continue
         out.append(s)
     return out
 
@@ -499,9 +514,11 @@ def with_waits(steps: list[Obj], t: Obj, now: float) -> list[Obj]:
     """Long silences as steps of their own: whom it waited for and how long."""
     out: list[Obj] = []
     end = None if t['status'] in ('done', 'dropped') else now
+    busy = 0.0  # until when an AI worked: it asks him and goes on with the rest
     for i, s in enumerate(steps):
         out.append(s)
-        since = s['until'] or s['at']
+        busy = max(busy, s['until'] or 0)
+        since = max(busy, s['at'])
         till = steps[i + 1]['at'] if i + 1 < len(steps) else end
         if s.get('running') or not till or till - since < WAIT_MIN:
             continue
@@ -518,10 +535,13 @@ def totals(steps: list[Obj], t: Obj, now: float) -> Obj:
     leg = steps[start:]
     end = leg[-1]['until'] or (leg[-1]['at'] if t['status'] in ('done', 'dropped') else now)
     spent = {YOU: 0.0, AI: 0.0, CODE: 0.0, IDLE: 0.0}
+    worked = 0.0  # until when an AI worked: its minutes stay its own when it asks him on the way
     for i, s in enumerate(leg):
         till = max(s['at'], leg[i + 1]['at'] if i + 1 < len(leg) else end)
-        busy = min(s['until'] or (till if s['kind'] == 'work' else s['at']), till)
-        spent[s['who']] += busy - s['at']
+        if s['kind'] == 'work':
+            worked = max(worked, s['until'] or till)
+        busy = till if s['kind'] == 'wait' else min(max(worked, s['at']), till)
+        spent[s['who'] if s['kind'] == 'wait' else AI] += busy - s['at']
         if till > busy:
             spent[IDLE if till - busy > WAIT_MIN and holder(s) == CODE else holder(s)] += till - busy
     return {'minutes': round((end - leg[0]['at']) / 60), 'from': leg[0]['at'], 'to': end, 'first': start,
