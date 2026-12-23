@@ -51,6 +51,46 @@ class Hide(unittest.TestCase):
             with self.subTest(text):
                 self.assertNotIn(secret, jobruns.hide(text))
 
+    def test_shapes_a_reviewer_got_through(self):
+        """Each text and what must not be left of it (PR review, 2026-12-23)."""
+        hook = 'https://hooks.' + 'slack.com/services/'
+        for text, secrets in [
+                ('Authorization: Basic ' + 'dXNlcjpwYXNz', ['dXNlcjpwYXNz']),
+                ('authorization: Bearer ' + 'abcdefghij', ['abcdefghij']),
+                ('> Authorization: Digest username="me", response="abcd"', ['me"', 'abcd']),
+                ('sent Bearer ' + 'abcdefghij' + ' to it', ['abcdefghij']),
+                ("{'Authorization': b'Basic " + "dXNlcjpwYXNz'}", ['dXNlcjpwYXNz']),
+                (r'{\"authorization\": \"Bearer ' + r'abcdefghij\"}', ['abcdefghij']),
+                ('Cookie: a=1; session=' + 'qwertz; last=2', ['a=1', 'qwertz', 'last=2']),
+                ('Set-Cookie: a="1"; session=' + 'qwertz', ['qwertz']),
+                ('Cookie: "a=1"; session=' + 'qwertz', ['a=1', 'qwertz']),
+                ("curl -H 'Cookie: a=1; sid=" + "qwertz' x", ['qwertz']),
+                ('OPENAI_KEY=' + 'short', ['short']), ('key=' + 'short', ['short']), ('GITHUB_PAT=' + 'short', ['short']),
+                ('API_KEY_2=' + 'short', ['short']), ('session=' + 'qwertz', ['qwertz']), ('PASS=' + 'ab,cd&ef', ['cd', 'ef']),
+                (r'\"token\": \"' + r'short\"', ['short']), ('password="cut ' + 'off here', ['cut', 'off here']),
+                ('curl -u me:' + 'hunter2 https://x.example', ['hunter2']), ('curl -sume:' + 'hunter2', ['hunter2']),
+                ('curl --user "me:' + 'two words" x', ['two', 'words']), ('curl --user=me:' + 'hunter2', ['hunter2']),
+                ('run --password "' + 'two words" x', ['two', 'words']), ('run --api_key ' + 'short', ['short']),
+                ('post ' + hook + 'T000/B000/' + 'abcdef failed', ['T000', 'B000', 'abcdef']),
+                ('post https://chat.example/api/webhooks/12/' + 'abcdef', ['abcdef']),
+                ('clone https://' + 'x1y2z3@git.example/a', ['x1y2z3']), ('https://me:p@' + 'ss@git.example', ['ss@']),
+                ('get https://api.example/bot' + '12345678' + '90:' + 'aB3d5' * 7 + '/send', ['aB3d5']),
+                ('abcdefghijklmnop' * 2 + '1234 refused', ['abcdefghijklmnop'])]:
+            with self.subTest(text):
+                out = jobruns.hide(text)
+                for x in secrets:
+                    self.assertNotIn(x, out)
+                self.assertEqual(jobruns.hide(out), out, 'hidden twice (on the machine, then on the hub) reads the same')
+
+    def test_a_private_key_without_its_first_lines(self):
+        end = '-----END ' + 'RSA PRIVATE KEY-----'
+        body = ['MIIabcDEF/ghi+' + 'jklMNO12' * 6, 'QWE/rty+' + 'uioPAS34' * 7, 'zxC/vb==']
+        out = jobruns.hide('\n'.join([*body, end, 'login failed']))
+        self.assertEqual(out, '[hidden]\nlogin failed')
+        self.assertEqual(jobruns.hide('\n'.join(['job started', body[0], '', end])), 'job started\n[hidden]')
+        self.assertNotIn('MII', jobruns.hide('\n'.join(body[:1])), 'neither end is there')
+        self.assertEqual(jobruns.hide(r'{"k": "MIIabc\nzxC==\n' + end + r'\n"} failed'), '[hidden]' + r'\n"} failed')
+
     def test_a_private_key_block_goes_whole(self):
         block = '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----\nabc\ndef\n-----END ' + 'OPENSSH PRIVATE KEY-----'
         self.assertEqual(jobruns.hide(f'a\n{block}\nb'), 'a\n[hidden]\nb')
@@ -61,15 +101,21 @@ class Hide(unittest.TestCase):
         self.assertEqual(jobruns.hide('root@devbox alarm@backup.service failed'), 'root@devbox alarm@backup.service failed')
 
     def test_a_hostile_line_does_not_hang_the_collector(self):
-        start = time.process_time()
-        for bit in ('a', 'a@', 'token_', 'a-', '-', 'x.', '"', '--key ', 'ab1'):
-            jobruns.hide((bit * 200_000)[:200_000])
-            jobruns.hide('\n'.join([(bit * 500)[:500]] * 200))
-        self.assertLess(time.process_time() - start, 5)
+        end = '-----END ' + 'PRIVATE KEY-----'
+        for bit in ('a', 'a@', 'token_', 'a-', '-', 'x.', '"', '--key ', 'ab1', 'key="', 'key="\\', 'key=\\"', 'cookie: ',
+                    'Bearer ', 'basic a', '-u ', '-u a', 'curl -s', '-ssss', 'http://a', 'http://a/webhooks', 'http://a/b/',
+                    '-----BEGIN ', '-----BEGIN PRIVATE KEY-----', end, 'aB3/\n', '\n', end + '\n', 'aB3\n' + end, '\\', ' '):
+            with self.subTest(bit):
+                start = time.process_time()
+                jobruns.hide((bit * 200_000)[:200_000])
+                jobruns.hide('\n'.join([(bit * 500)[:500]] * 200))
+                self.assertLess(time.process_time() - start, 2)
 
     def test_ordinary_words_stay(self):
         for text in ('could not push tag archive/some-site-card-refresh-de045bba', 'unit example-nightly@one.service failed',
-                     'preview-of-a-really-long-branch-name-in-words is up', '14 mails, none missing from the corpus'):
+                     'preview-of-a-really-long-branch-name-in-words is up', '14 mails, none missing from the corpus',
+                     'token refreshed', 'Basic checks passed', "KeyError: 'id'", 'oauth: invalid_grant', 'exited, code=1',
+                     '/srv/data/projects/example/reports/of/the/last/week is not mounted'):
             self.assertEqual(jobruns.hide(text), text)
 
 
@@ -341,8 +387,31 @@ class Http(unittest.TestCase):
         self.assertNotIn('private', json.dumps(got), 'the list carries no log')
         status, log = self.get(f"/api/job-runs/log?job=copy&id={got['runs'][0]['id']}", 'test-token')
         self.assertEqual((status, log['lines'], log['cut']), (200, ['private words'], False))
+        self.assertAlmostEqual(log['read'], time.time(), delta=60)  # when it came, not when the run began (at)
         self.assertEqual(self.get('/api/job-runs?job=nope', 'test-token')[0], 404)
         self.assertEqual(self.get('/api/job-runs/log?job=copy&id=nope', 'test-token')[0], 404)
+
+
+class OpenPages(unittest.TestCase):
+    """/api/machines and /api/automations need no login: a failure line there is hidden too, whoever sent it."""
+    def test_a_failure_line_from_an_old_collector_is_hidden(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = importlib.import_module('store').Store(os.path.join(folder, 'u.db'), 'Europe/Prague')
+            m = machines.Machines(store, alarms=False)
+            m._ts = (time.time() + 10 ** 6, {})  # no tailscale in tests
+            now = time.time()
+            m.save('box', {'stats': {}, 'versions': {}, 'jobs_at': now, 'jobs': [
+                {'id': 'systemd:copy', 'name': 'copy', 'kind': 'timer', 'state': 'failed', 'own': True, 'last_run': now,
+                 'why': 'call broke with Cookie: a=1; session=' + 'qwertz'}]})
+            with m.store.connect() as con:
+                con.execute('INSERT INTO live(machine, seen_at, sessions) VALUES (?, ?, ?)', ('box', now, '[]'))
+            view = m.view()
+            fm = featuremap.FeatureMap(None, mock.Mock(view=lambda: view))
+            fm.registry = mock.Mock(read=lambda: REGISTRY, error=None)
+            for name, got in (('view', view), ('machines', machines.public(view)), ('automations', fm.automations())):
+                with self.subTest(name):
+                    self.assertIn('call broke with', json.dumps(got), 'the failure itself still shows')
+                    self.assertNotIn('qwertz', json.dumps(got))
 
 
 class Once(unittest.TestCase):
