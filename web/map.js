@@ -38,7 +38,8 @@ let boxes = new Map();
 let sky = null;            // the laid-out sky: {groups, stars, byName}
 let mode = localStorage.getItem('workflows.mode') === 'cards' ? 'cards' : 'stars';
 let first = true;
-let pick = -1;             // the open job's step he tapped, on the line and in the panel
+let pick = -1;             // the open job's step whose card shows, on the line and in the panel
+let tapped = false;        // he chose that step himself: news about the job leaves it open
 let shape = '';            // what the sky is drawn from: the same shape again only repaints states
 let failing = false;       // the panel lists every failing job, from all groups
 /** @type {{area: string|null, job: string|null}} */
@@ -187,12 +188,12 @@ function readHash() {
   failing = area === 'failing';
   const g = sky.groups.find((x) => x.id === area);
   const next = g && job && sky.byName.get(job) ? job : null;
-  if (next !== at.job) pick = -1;
+  if (next !== at.job) { pick = -1; tapped = false; }
   at = { area: g ? g.id : null, job: next };
 }
 
 function go(area, job) {
-  if ((job || null) !== at.job) pick = -1;
+  if ((job || null) !== at.job) { pick = -1; tapped = false; }
   failing = false;
   at = { area: area || null, job: job || null };
   const hash = at.area ? `#${at.area}${at.job ? `/${at.job}` : ''}` : '';
@@ -502,13 +503,16 @@ function pickStep(i) {
   const j = sky.byName.get(at.job).j, seq = line(j);
   for (const b of document.querySelectorAll('.au-step, .au-node')) b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-i')) === i));
   for (const old of document.querySelectorAll('.au-stepcard')) {
-    const card = stepCard(j, seq, i, pickStep), row = document.querySelector(`.au-step[data-i="${i}"]`);
+    const card = stepCard(j, seq, i, tapStep), row = document.querySelector(`.au-step[data-i="${i}"]`);
     if (row) { old.remove(); row.after(card); } else old.replaceWith(card);  // on a phone the card opens right under its step
   }
 }
 
-/** The step to open first: the one that broke, else the first. */
-const startStep = (j, seq) => (pick >= 0 && pick < seq.length ? pick : Math.max(0, brokeAt(j, seq)));
+/** @param {number} i */
+function tapStep(i) { tapped = true; pickStep(i); }
+
+/** The step whose card is open: his own, else the one that broke (known once its runs are read), else the first. */
+const startStep = (j, seq) => (tapped && pick >= 0 && pick < seq.length ? pick : Math.max(0, brokeAt(j, seq)));
 
 /** The middle of the stage: why the job exists, its steps as one line with work moving along it, the tapped step below. */
 function drawRail(j) {
@@ -522,11 +526,11 @@ function drawRail(j) {
     h('p', { class: 'au-say' }, j.why || j.what || j.title),
     h('div', { class: 'au-line', style: `--n:${seq.length}` }, h('span', { class: 'au-wire', 'aria-hidden': 'true' }, h('i'), h('i')),
       seq.map((x, i) => h('button', { type: 'button', class: `au-node f-${x.phase}${x.ext ? ' ext' : ''}${i === broke ? ' broke' : ''}`, 'data-i': i, 'aria-pressed': String(i === pick),
-        style: `--d:${(0.1 + i * 0.08).toFixed(2)}s`, onclick: () => pickStep(i) },
+        style: `--d:${(0.1 + i * 0.08).toFixed(2)}s`, onclick: () => tapStep(i) },
       phaseOf(seq, i) ? h('span', { class: 'au-ph' }, phaseOf(seq, i)) : null, h('span', { class: 'au-nc' }, stepIcon(x, 20)), h('b', {}, x.t),
       i === broke ? h('em', {}, 'Stopped here') : null))),
     j.state === 'bad' && broke < 0 ? h('p', { class: 'au-lost' }, h('i', { class: 'au-dot s-bad' }), 'The last run failed. Its error does not say at which step.') : null,
-    stepCard(j, seq, pick, pickStep)].filter(Boolean));
+    stepCard(j, seq, pick, tapStep)].filter(Boolean));
 }
 
 /** When it runs next and where. */
@@ -546,10 +550,10 @@ function stepsPart(j) {
   const seq = line(j), broke = brokeAt(j, seq);
   pick = startStep(j, seq);
   return h('div', { class: 'au-how rise', style: '--d:.2s' }, h('div', { class: 'au-cap' }, 'How it works'),
-    seq.flatMap((x, i) => [h('button', { type: 'button', class: `au-step f-${x.phase}${i === broke ? ' broke' : ''}`, 'data-i': i, 'aria-pressed': String(i === pick), onclick: () => pickStep(i) },
+    seq.flatMap((x, i) => [h('button', { type: 'button', class: `au-step f-${x.phase}${i === broke ? ' broke' : ''}`, 'data-i': i, 'aria-pressed': String(i === pick), onclick: () => tapStep(i) },
       h('span', { class: 'au-sc' }, stepIcon(x, 16)),
       h('span', { class: 'au-st' }, phaseOf(seq, i) ? h('small', {}, phaseOf(seq, i)) : null, h('b', {}, x.t), i === broke ? h('em', {}, 'Stopped here') : null),
-      icon(UI.chev, 14, 'au-go')), i === pick ? stepCard(j, seq, i, pickStep) : null]));
+      icon(UI.chev, 14, 'au-go')), i === pick ? stepCard(j, seq, i, tapStep) : null]));
 }
 
 /** The registry's own words, folded: what the plain ones above were made from. */
