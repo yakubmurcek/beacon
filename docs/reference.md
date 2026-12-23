@@ -1343,6 +1343,11 @@ words by hub/plainwords.py) joins the registry with what the machines report; Be
   page says the error does not tell where. It reads as a sentence, the raw error stays folded.
 - **Last runs** come from `/api/job-runs` and `/api/job-runs/log`, the repair agent's state from `/api/repairs`
   (`web/map-job.js`). A hub without them, or a reader without the login, sees the page with those parts left out.
+- **Safety**, under the last runs: up to five rows, Queue (what waits now), No doubles, Retries, Hard limits, Logged.
+  `hub/safety.py` RULES says which of them a job has; each entry reads the job's own file when the page asks and first
+  finds the line that does it. A line or number that is gone shows "Not read", a rule the job lacks "Not there yet", one it
+  does not need is left out. Jobs not in RULES show only Logged (the run history). A box's own values in its unit
+  (the owner's setup repo) win over the code's defaults. `tests/test_safety.py` fails when a job here loses a rule.
 
 ## AI jobs: http://beacon/ai
 

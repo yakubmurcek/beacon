@@ -12,7 +12,7 @@ import { line } from './job-steps.js';
 import { LOGO } from './logos.js';
 import { osOf } from './machines-words.js';
 import { giveIcon, ICON, icon, ROLE, STATE, UI } from './map-icons.js';
-import { brokeAt, heroPart, loadRepairs, loadRuns, PHASE, plainWhy, repairOf, runsPart, stepCard, stepIcon } from './map-job.js';
+import { brokeAt, heroPart, loadRepairs, loadRuns, PHASE, plainWhy, repairOf, runsPart, safetyPart, stepCard, stepIcon } from './map-job.js';
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const PHONE = 760;
@@ -580,6 +580,7 @@ function jobPanel(j) {
     h('div', { class: 'au-jh rise au-job', style: '--d:0s' }, h('h3', {}, j.title), h('p', {}, j.what || roleWords(j))),
     heroPart(j, to.map((n) => n.j.title)),
     runsPart(j),
+    safetyPart(j),
     factsPart(j),
     j.gives.length ? h('div', { class: 'au-get rise', style: '--d:.16s' }, h('div', { class: 'au-cap' }, 'You get'),
       j.gives.map((t) => h('span', {}, giveIcon(t), t))) : null,
