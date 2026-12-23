@@ -29,7 +29,7 @@ import unicodedata
 from backups import Backups
 from featuremap import FeatureMap
 from playtests import Playtests
-from settings import CONFIG, OWNER_NAME
+from settings import CONFIG, OWNER_NAME, local
 from steamhits import SteamHits
 from storage import Storage
 from ux import Ux
@@ -543,7 +543,7 @@ class Labs:
     # ------------------------------------------------------------ the model
 
     def calls_today(self):
-        start = datetime.datetime.combine(datetime.date.fromisoformat(self.store.today()), datetime.time()).timestamp() - 3600
+        start = local().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         with self.store.connect() as con:
             con.execute('DELETE FROM labs_calls WHERE at < ?', (time.time() - 3 * 86400,))
             return con.execute('SELECT COUNT(*) FROM labs_calls WHERE at >= ?', (start,)).fetchone()[0]

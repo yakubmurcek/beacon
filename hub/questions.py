@@ -12,7 +12,6 @@ answer-dispatcher resumes it when he answers (task 1884). Three more ways in, so
 The log is the answered ones: what was asked, the agent's default, his answer, and the kind.
 """
 import base64
-import datetime
 import hashlib
 import json
 import logging
@@ -21,7 +20,7 @@ import re
 import threading
 import time
 
-from settings import OWNER_ID, OWNER_NAME
+from settings import OWNER_ID, OWNER_NAME, local
 
 try:
     from . import gate, pictures
@@ -261,7 +260,7 @@ def said_text(task_id, said):
     """The refusal that shows an asking agent what he already said on its task."""
     lines = [f'he already answered on this task (#{task_id}) in his own words; read it before asking him again:']
     for q in said:
-        when = time.strftime('%m-%d %H:%M', time.localtime(q['answered_at'] or q['created_at']))
+        when = local(q['answered_at'] or q['created_at']).strftime('%m-%d %H:%M')
         lines.append(f"- {when} „{q['question'][:120]}“ → he said: {' '.join(q['answer'].split())[:400]}")
     # A rough sketch or draft he asked to see skips the fresh reviewer: it only has to show the idea, and a helper's
     # full review of a blockout cost time for nothing (his call, 2026-12-14: "Yes, skip for sketches").
@@ -534,7 +533,7 @@ class Questions:
                                (start, FEEDBACK_KIND)).fetchall()
         out = {}
         for r in rows:
-            y, w, _ = datetime.date.fromtimestamp(r['created_at']).isocalendar()
+            y, w, _ = local(r['created_at']).isocalendar()
             key = ((r['source'] or '').split(':', 1)[0] or '(none)', f'{y}-W{w:02d}')
             c = out.setdefault(key, {'source': key[0], 'week': key[1], 'cards': 0, 'failing': 0})
             c['cards'] += 1

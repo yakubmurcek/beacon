@@ -34,6 +34,7 @@ import plainwords
 from flows import Registry, as_dict, as_list, step_state, unit_of
 from flows import build as build_flows
 from flows import settings as workflow_settings
+from settings import local
 from tasks import HOLD_TAG
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -500,7 +501,7 @@ class FeatureMap:
                   'sub': {'ok': 'its jobs run', 'bad': 'something is failing or stuck', 'warn': 'its job runs, but work piles up',
                           'missing': 'a job of it is gone',
                           'unwatched': 'no live check yet'}[f['state']]
-                         + (' · last on your screen ' + time.strftime('%d %b', time.localtime(f['used']['last_seen']))
+                         + (' · last on your screen ' + local(f['used']['last_seen']).strftime('%d %b')
                             if f['used']['last_seen'] else ' · not used yet' if f['used']['measured'] else ' · use not measured'),
                   'tone': tone[f['state']]} for f in v['features']]
         return {'kind': 'items', 'count': len(items), 'items': items}

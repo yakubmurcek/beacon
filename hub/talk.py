@@ -26,6 +26,8 @@ import urllib.error
 import urllib.request
 import uuid
 
+from settings import local
+
 log = logging.getLogger('beacon.talk')
 
 OPENAI = 'https://api.openai.com/v1'
@@ -406,7 +408,7 @@ class Talk:
             if reader.is_alive():
                 log.warning('brief: outreach took over %ss, left out', OUTREACH_WAIT)
             return []
-        today = today or datetime.date.today().isoformat()
+        today = today or local().date().isoformat()
         names = {p['id']: p['name'] for p in view.get('projects') or []}
         leads = view.get('leads') or []
         out = []
