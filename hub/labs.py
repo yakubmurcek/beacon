@@ -28,6 +28,7 @@ import unicodedata
 
 from backups import Backups
 from featuremap import FeatureMap
+from journey import Journey
 from playtests import Playtests
 from settings import CONFIG, OWNER_NAME
 from steamhits import SteamHits
@@ -361,6 +362,9 @@ class Labs:
                        'on screen. Bind a list card with "limit":12',
                        lambda s, d: (s.featuremap.labs() if getattr(s, 'featuremap', None)
                                      else {'kind': 'items', 'count': 0, 'items': []})),
+        'agent_journeys': ('the last tasks his agents finished, each from his ask to live: minutes the AI worked, minutes it '
+                           'waited for him, and in all. Bind a list card with "limit":8',
+                           lambda s, d: Journey(s.store, s.tasks, s.questions).labs()),
         'decisions_open': ('decisions agents are waiting on him for', lambda s, d: s.decisions()),
         'bad_questions': ('decision cards he could not answer as asked: his 👎 flags (with his words) and the ones '
                           'the hub caught (no context, nothing to tap, the same words as another card), cards held back or reworded '

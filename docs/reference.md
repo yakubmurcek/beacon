@@ -529,6 +529,7 @@ finished journeys, and the guardrails.
   over 45 minutes is a step of its own: it waits for him, or nobody works on it.
 - **Limits used**: a worker's run shows which try it was, its minutes and its cost at list prices, each against the limit
   in `client/task-agent` and `client/agentrun.py`. A limit that can't be read is left out.
+- **Labs**: the finished ones are the source `agent_journeys`.
 - **Guardrails** (`hub/guards.py`): read from `.agent/automerge.json`, `client/task-agent`, `client/agentrun.py` and the
   worker units; the breaker's state is the one the merge gate's box reported.
 - **Safe to show**: names, quotes and notes of every task start hidden and show as "Task 123", but for the example the page

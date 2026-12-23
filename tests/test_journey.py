@@ -180,6 +180,11 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(sum(d['n'] for d in b['days']), 1)
         self.assertEqual(len(b['days']), 30)
 
+    def test_labs_can_ask_for_the_finished_ones(self):
+        self.whole_story()
+        got = self.page().labs()
+        self.assertEqual((got['count'], got['items'][0]['sub']), (1, 'AI 49 min · you 0 min · 71 min in all'))
+
     def test_kinds_never_carry_the_tasks_own_words(self):
         for title, kind in (('Fix the login', 'Bug fix'), ('Research prices', 'Research'), ('Build a page', 'New feature'),
                             ('Zahrada', 'Task')):
