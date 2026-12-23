@@ -87,6 +87,9 @@ export function h(tag, attrs, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
   return el;
 }
+/** A picture that does not load shows nothing, never the browser's broken icon. `gone` is what goes with it. @param {any} attrs @param {(img: any) => any} [gone] */
+export const picture = (attrs, gone = (img) => img) => h('img', { ...attrs, onerror: (e) => { gone(e.currentTarget).hidden = true; } });
+
 /** An empty state that says what to do: an icon, what is (not) there, and the next move (a link, a button or a line).
  * A bare grey sentence on a blank page reads as broken (his notes: plain text = unfinished).
  * @param {string} icon an emoji  @param {string} text  @param {...any} next */
@@ -235,7 +238,10 @@ export function api(path, body) {
 }
 
 function refused(read) {
-  if (read) signedOut();
+  if (read) {
+    signedOut();
+    return new Error('Only you can read this: open it as http://beacon on your own tailnet login.');
+  }
   return new Error('Not allowed to write here: open this page through its tailnet name (http://beacon) on your own tailnet login.');
 }
 

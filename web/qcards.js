@@ -1,6 +1,6 @@
 // A question card, answerable in one tap: on the Decisions page and on the Tasks home screen
 // ("Decide"). Builds on shared.js. `onChange` runs after an answer, an undo or a dismissal.
-import { ago, api, copyText, h, markdown, openMenu, showError, toast } from './shared.js';
+import { ago, api, copyText, h, markdown, openMenu, picture, showError, toast } from './shared.js';
 import { dropProject, pname, projChip } from './names.js';
 
 // The project's own name, the same as on every hub page (names.js): "alex.example", never "Alex Example".
@@ -199,7 +199,7 @@ function hostOf(url) {
 // arrows, a counter says where he is, a tap on the picture opens it full size. Links stay big buttons under it.
 export function slideshow(pics) {
   const slide = (x) => h('a', { class: 'see-pic', href: x.picture, target: '_blank', rel: 'noopener' },
-    h('img', { src: x.picture, alt: x.label || 'Screenshot', loading: 'lazy', draggable: 'false' }),
+    picture({ src: x.picture, alt: x.label || 'Screenshot', loading: 'lazy', draggable: 'false' }, (img) => (x.label ? img : img.parentElement)),
     x.label && h('span', { class: 'see-cap' }, x.label));
   if (pics.length === 1) return slide(pics[0]);
   const track = h('div', { class: 'see-track' }, pics.map(slide));

@@ -961,11 +961,11 @@ function need(view) {
   const ask = (name, path, keep) => {
     if (asked.has(name)) return;
     asked.add(name);
-    api('/api/knowledge/' + path).then((x) => { snap.set('kn.' + name, x); keep(x, null); }, (e) => { asked.delete(name); keep(null, e); });
+    api(`/api/knowledge/${path}`).then((x) => { snap.set('kn.' + name, x); keep(x, null); }, (e) => { asked.delete(name); keep(null, e); });
   };
   ask('overview', 'overview', (x, e) => {
     if (x) overview = x;
-    showError(!e ? null : /Not allowed/.test(e.message) ? new Error('Only you can read this page: open it as http://beacon on your own tailnet login.') : e);
+    showError(e);
     if (route().view !== 'graph' && !$('view').querySelector('.doc')) render();
   });
   if (['notes', 'n', 'graph'].includes(view)) {

@@ -13,7 +13,7 @@ const cache = new Map();          // job name -> what /api/job-runs said, or {of
 let openRun = null;
 /** @type {Record<string, any>} */
 let repairs = {};                 // job name -> the agent on it, from /api/repairs; empty while self-repair is off
-const locked = (/** @type {any} */ e) => /^Not allowed/.test(String(e?.message || ''));  // shared.js api() on a 401
+const locked = (/** @type {any} */ e) => /^Only you/.test(String(e?.message || ''));  // shared.js api() on a 401
 
 /** @param {string} name */
 export const runsOf = (name) => cache.get(name) || null;

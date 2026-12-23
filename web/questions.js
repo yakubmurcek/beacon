@@ -1,6 +1,6 @@
 // Decisions (http://beacon/decisions): everything the agents need him to decide, on one page, and every decision he made
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
-import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, markdown, openMenu, picture, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, loadProjectColors } from './names.js';
 import { cardShape, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico, typed } from './qdeck.js';
@@ -590,7 +590,7 @@ function nextList(p, i) {
       h('span', { class: 'qib' }, h('span', { class: 'qt2' }, cardShape(r).title),
         h('span', { class: 'qm' }, h('span', { class: 'pdot', 'aria-hidden': 'true' }), projKey(r) === 'personal' ? 'Personal' : pname(projKey(r)),
           r.blocking && h('span', { class: 'pa' }, '·', ico('pause'), 'paused'), h('span', {}, `· ${ago(r.created_at).replace(/ ago$/, '')}`))),
-      pic && h('span', { class: 'th' }, h('img', { src: pic.picture, alt: '', loading: 'lazy' })));
+      pic && h('span', { class: 'th' }, picture({ src: pic.picture, alt: '', loading: 'lazy' }, (img) => img.parentElement)));
     }) : h('p', { class: 'qnone' }, p.length ? 'This is the last one.' : 'Nothing else waits.'),
     rows.length > nextShown() && narrow.matches && h('button', { class: 'qmore', onclick: () => { deck.allNext = true; void render(); } },
       `Show all ${rows.length}`)),

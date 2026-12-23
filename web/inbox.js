@@ -261,7 +261,7 @@ function render() {
     h('div', { class: 'in-main' },
       h('h1', null, need ? `${plural(need, 'thing needs', 'things need')} you` : 'Nothing needs you'),
       h('nav', { class: 'seg in-tabs', 'aria-label': 'Inbox' }, TABS.map(tab)),
-      st.tab === 'broken' && inTab('broken').length ? h('p', { class: 'in-say' }, 'Not yours to fix. Each one closes when its machine reports it works again.') : '',
+      st.tab === 'broken' && inTab('broken').length ? h('p', { class: 'in-say' }, 'Each one closes when its machine reports it works again.') : '',
       st.tab === 'news' && inTab('news').some((t) => t.unread) ? h('div', { class: 'in-say' }, act('', 'check', 'Mark news read', clearNews)) : '',
       list(st.tab)),
     phone(d));
