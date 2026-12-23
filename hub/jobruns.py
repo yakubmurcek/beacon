@@ -128,7 +128,7 @@ _CAUSES: list[tuple[str, str]] = [
     (r'usage limit|quota exceeded|insufficient (?:credit|funds|quota)|payment required|out of credit',
      'It ran out of credit or quota at an outside service.'),
     (r'could not resolve|name or service not known|temporary failure in name resolution|network is unreachable'
-     r'|no route to host|getaddrinfo|enotfound|network is down|nodename nor servname', 'It had no network connection.'),
+     r'|no route to host|getaddrinfo|\benotfound\b|network is down|nodename nor servname', 'It had no network connection.'),
     (r'connection refused|could not connect to server|econnrefused|failed to connect|connection reset|econnreset',
      'The service it talks to did not answer.'),
     (r'start operation timed out|result .?timeout|\btimed? ?out\b|\btimeout\b|deadline exceeded',
