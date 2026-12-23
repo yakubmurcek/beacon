@@ -41,6 +41,23 @@ class SWRTest(unittest.TestCase):
         time.sleep(0.1)
         self.assertEqual(c.get('k', lambda: 'x', fresh=60), 'old')
 
+    def test_look_says_when_a_newer_answer_is_on_its_way(self):
+        c = SWR()
+        self.assertEqual(c.look('k', lambda: 'a', fresh=60), ('a', False))
+        self.assertEqual(c.look('k', lambda: 'b', fresh=0), ('a', True))
+
+    def test_a_source_that_keeps_failing_shows_after_a_while(self):
+        c = SWR()
+        c.get('k', lambda: 'old', fresh=0)
+        c.get('k', lambda: 1 / 0, fresh=0, stale=86400)  # fails behind the old value
+        for _ in range(50):
+            if 'k' in c._failed:
+                break
+            time.sleep(0.02)
+        c._vals['k'] = (time.time() - 3600, 'old')
+        with self.assertRaises(ZeroDivisionError):
+            c.get('k', lambda: 1 / 0, fresh=0, stale=86400)
+
     def test_the_oldest_keys_go_past_the_limit(self):
         c = SWR(limit=2)
         for k in 'abc':

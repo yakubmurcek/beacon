@@ -299,8 +299,7 @@ class Tasks:
             if fields.get('touch', True) is not False:  # touch: false is an undo putting it back as it was
                 cols['updated_at'] = now  # an empty update still counts: "keep" on a stale task
             if cols:
-                con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ?',
-                            [*cols.values(), tid])
+                self.put(con, tid, cols, fields.get('if_status'), fields.get('claim'))
         if held:  # never ⏳: that note would be a question for him (questions.task_note)
             wait = '🔒 Waiting for merge: ' + ', '.join(held) + '. The task closes by itself once it merges on GitHub.'
             notes = (self.get(tid) or {}).get('comments') or []
@@ -309,6 +308,22 @@ class Tasks:
         if self.on_close and cols.get('status') in CLOSED:  # after the commit, like on_note
             self.on_close(tid)
         return self.get(tid)
+
+    @staticmethod
+    def put(con, tid, cols, only, claim=None):
+        """`only` (if_status): the write happens only while the task still has that status, and checks it itself, so of
+        two workers that reach for one task at once one gets it. `claim` is the session that takes it, linked in the
+        same transaction: the same claim sent again (its answer was lost on the way) finds the task its own."""
+        done = con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ? AND status = ifnull(?, status)',
+                           [*cols.values(), tid, only])
+        if done.rowcount:
+            if claim:
+                con.execute('INSERT OR IGNORE INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?)',
+                            (tid, str(claim)[:200], time.time()))
+        elif not (claim and con.execute(
+                'SELECT 1 FROM tasks t JOIN task_sessions s ON s.task_id = t.id WHERE t.id = ? AND t.status = ? '
+                'AND s.session_id = ?', (tid, cols.get('status'), str(claim)[:200])).fetchone()):
+            raise ValueError(f'if_status: the task is not {only} any more')
 
     def comment(self, tid, text, author=OWNER_ID, at=None):
         if not isinstance(text, str) or not text.strip():
@@ -394,6 +409,16 @@ class Tasks:
             needle = fold(q)
             rows = [t for t in rows if needle in fold(t['title'] + '\n' + t['body'])]
         rows = rows[:max(1, min(int(limit), 2000))]
+        self.annotate(rows)
+        return rows
+
+    def marked(self, marker, limit=300):
+        """The open and done tasks whose body holds this exact text (the line that ties a task to a lead or a page's move), newest
+        change first. SQLite looks: list(q=) reads and folds every body here, a second for a year of tasks."""
+        sql = ("SELECT * FROM tasks WHERE instr(body, ?) > 0 AND status IN ('todo', 'doing', 'done') "
+               'ORDER BY updated_at DESC, id DESC LIMIT ?')
+        with self.store.connect() as con:
+            rows = [self.row(r) for r in con.execute(sql, (marker, limit))]
         self.annotate(rows)
         return rows
 

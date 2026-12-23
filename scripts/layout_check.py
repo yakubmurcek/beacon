@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # pyright: strict
 """Start a throwaway hub, full of made-up data and then empty, and draw and measure every page each time
-(scripts/layout_check.mjs).
+(scripts/layout_check.mjs), and watch it load (scripts/loading_check.mjs); then an answer that
+does not reach the hub (scripts/answer_check.mjs).
 
   python3 scripts/layout_check.py                  # what scripts/check runs
   python3 scripts/layout_check.py --shots DIR      # also keep a picture of every page
@@ -235,6 +236,12 @@ def main() -> int:
             run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v}}
             code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name],
                                   env=run_env, cwd=ROOT, check=False).returncode
+            if seed is not None:  # how the pages load, on the hub that has something to show
+                code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'loading_check.mjs'), hub],
+                                      env=run_env, cwd=ROOT, check=False).returncode or code
+                if not pages or '/decisions' in pages:  # last: it answers a card of the made-up data
+                    code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'answer_check.mjs'), hub],
+                                          env=run_env, cwd=ROOT, check=False).returncode or code
         worst = worst or (1 if code else 0)  # a run killed by a signal has a negative code: red too
     return worst
 

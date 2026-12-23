@@ -1,6 +1,6 @@
 // Usage (http://beacon/usage): what the agents cost and where their time went. This file wires the page;
 // the parts live in usage-*.js.
-import { $, api, clock, h, isoDay, pragueToday, snap } from './shared.js';
+import { $, clock, h, isoDay, keepFresh, pragueToday, shapeOff, snap } from './shared.js';
 import { closeDrawer } from './usage-drawer.js';
 import { renderFilters, renderHeader, renderLive } from './usage-header.js';
 import { render } from './usage-render.js';
@@ -117,23 +117,21 @@ readHash();
   state.meta = last.meta; state.data = last.data; state.date = today;
   try {
     state.colors = assignColors(last.data);
+    shapeOff();
     renderHeader(); renderLive(); renderFilters(); render();
-    $('main').classList.remove('booting');
   } catch { state.data = null; }  // an old snapshot shape: wait for the hub instead
 })();
+keepFresh(refresh, 60000);
 void load({ quiet: true, follow: !state.date || state.date === state.meta?.today });
 // Keep a view that includes today current, and the live strip fresh everywhere.
 function refresh() {
-  if (!$('drawer').hidden || document.hidden) return;
+  if (!$('drawer').hidden) return;
   // After a failed load, retry it: the page still shows the view before the one asked for,
   // or nothing at all when the very first load failed (no meta yet).
   if (!$('error').hidden) return load({ quiet: true });
-  if (!state.meta) return;
   // Following today: after midnight, move on to the new day instead of staying on yesterday.
-  if (state.date === state.meta.today) void load({ quiet: true, follow: true });
-  else api('/api/meta').then((m) => { state.meta = m; renderLive(); renderHeader(); }).catch(() => {});
+  void load({ quiet: true, follow: !state.date || state.date === state.meta?.today });
 }
-setInterval(refresh, 60000);
 // A new version deployed: reload, so an open tab never shows yesterday's page.
 let appTag = null;
 setInterval(() => {
@@ -144,9 +142,3 @@ setInterval(() => {
     appTag = tag || appTag;
   }).catch(() => {});
 }, 60000);
-// A background tab skips refreshes; catch up the moment it is looked at again.
-let hiddenAt = 0;
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) hiddenAt = Date.now();
-  else if (Date.now() - hiddenAt > 30000) void refresh();
-});

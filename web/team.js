@@ -6,9 +6,10 @@
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
 // equal weight, for today / this week / this month. Reads GET /api/outcomes (hub/outcomes.py); fills itself.
-import { $, api, h, num as fmtNum, snap } from './shared.js';
+import { $, api, h, keepFresh, num as fmtNum, snap } from './shared.js';
 import { rankChip } from './rank-badge.js';
 import { startLoose } from './loose.js';
+import { shownValue, standIns } from './outcomes.js';
 
 const REFRESH_MS = 15000;
 
@@ -49,11 +50,10 @@ function ageLine(c) {
 
 // A period the platforms haven't reported yet (nothing known above 0) still says something: their newest day (or 7 days), dated.
 function stand(c) {
-  const lp = c.parts.filter((p) => p.last);
-  // a known 0 beside a platform not in yet is no answer either; a 0 from a live platform is (nothing today yet)
-  if (c.value || !lp.length || c.parts.some((p) => p.ok && /^read/.test(p.age))) return null;
+  const lp = standIns(c);
+  if (!lp) return null;
   const span = (l) => (l.from === l.to ? dayShort(l.to) : `${dayShort(l.from)}–${dayShort(l.to)}`);
-  return { value: lp.reduce((a, p) => a + p.last.value, 0), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
+  return { value: shownValue(c), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
     when: [...new Set(lp.map((p) => span(p.last)))].join(' · ') };
 }
 
@@ -245,9 +245,10 @@ async function loadResults() {
 }
 
 async function load() {
-  void loadResults();
+  const results = loadResults();
   try {
     const got = await api('/api/team');
+    if (!data) await results;  // a first visit draws both parts at once: the numbers stand above the team
     $('error').hidden = true;
     if (got.warming && data) return;  // the hub just started: keep the last picture, never an empty team
     data = got;
@@ -260,8 +261,7 @@ async function load() {
 }
 
 render();
+keepFresh(load, REFRESH_MS);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
 void rankChip();
 startLoose();

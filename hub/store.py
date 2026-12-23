@@ -110,6 +110,8 @@ def fold(text: str | None) -> str | None:
     """Lowercase without accents, for search."""
     if text is None:
         return None
+    if text.isascii():  # nothing to strip: twenty times faster, and most text is
+        return text.casefold()
     return ''.join(c for c in unicodedata.normalize('NFKD', text.casefold()) if not unicodedata.combining(c))
 
 

@@ -38,15 +38,24 @@ class NotifyTest(unittest.TestCase):
         return self.ok, 'test', None if self.ok else 'down'
 
     def test_urgent_goes_at_once_and_opens_its_link(self):
-        x = self.n.post({'level': 'urgent', 'title': '🔴 devbox down', 'link': '/machines'}, now=at(20, 3))
+        x = self.n.post({'level': 'urgent', 'title': '🔴 devbox down', 'link': '/machines'}, now=at(20, 9))
         self.assertEqual(x['state'], 'pushed')
         self.assertEqual(self.sent, [('urgent', '🔴 devbox down', '', 'http://hub/machines')])
 
-    def test_urgent_breaks_through_at_night_normal_waits(self):
-        self.n.post({'level': 'urgent', 'title': '🔴 box down'}, now=at(20, 3))
+    def test_nothing_rings_at_night_but_what_is_being_lost(self):
+        """2026-12-01: 16 of 58 pushes rang between 23:00 and 7:00, all machine noise he could not act on in bed."""
+        self.n.post({'level': 'urgent', 'title': '🔴 devbox stopped reporting (11 min)', 'key': 'machine:devbox'}, now=at(20, 3))
+        self.n.post({'level': 'urgent', 'title': '🔴 Signed out of the store', 'key': 'store'}, now=at(20, 3, 20))
         self.n.post({'title': 'news'}, now=at(20, 3))
         self.n.flush(at(20, 4))
-        self.assertEqual([(k, t) for k, t, *_ in self.sent], [('urgent', '🔴 box down')])
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(self.n.health(at(20, 7)))  # waiting for the morning is not a dead channel
+        self.n.post({'level': 'urgent', 'title': '🔴 Money is being spent by a loop', 'key': 'wake:spend'}, now=at(20, 4, 30))
+        self.assertEqual([t for _, t, *_ in self.sent], ['🔴 Money is being spent by a loop'])
+        self.sent.clear()
+        self.n.post({'title': '🟢 fixed: devbox stopped reporting (11 min)', 'key': 'machine:devbox:ok'}, now=at(20, 5))
+        self.n.flush(at(20, 8, 1))
+        self.assertEqual([t for _, t, *_ in self.sent], ['🔴 Signed out of the store'])  # the other fixed itself by then
 
     def test_normal_waits_for_a_digest_in_waking_hours(self):
         self.n.post({'title': '✍️ Draft written: Acme', 'link': '/outreach#leads?l=acme'}, now=at(20, 9))
@@ -66,7 +75,7 @@ class NotifyTest(unittest.TestCase):
         self.n.flush(at(20, 10, 20))
         self.assertEqual(len(self.sent), 1)
         kind, title, body, link = self.sent[0]
-        self.assertEqual((kind, title, link), ('digest', '📬 7 updates', 'http://hub/inbox'))
+        self.assertEqual((kind, title, link), ('digest', '📬 7 news', 'http://hub/inbox'))
         self.assertIn('and 2 more', body)
 
     def test_repeats_and_keys_count_once(self):
@@ -227,7 +236,7 @@ class NotifyTest(unittest.TestCase):
         self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on devbox'}, now=at(20, 9))
         again = self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on cloud, devbox'},
                             now=at(20, 16))
-        self.assertEqual(again['level'], 'normal')  # its urgent slot stays free for a new problem
+        self.assertEqual((again['level'], again['state']), ('urgent', 'kept'))  # on the page, no second ping
         new = self.n.post({'level': 'urgent', 'title': '🔴 cloud is down'}, now=at(20, 16, 1))
         self.assertEqual(new['state'], 'pushed')
 
@@ -274,8 +283,8 @@ class NotifyTest(unittest.TestCase):
                            ('machine:pi-1', '🔴 pi-1 is offline (2 h)'),
                            ('machine:pi-2', '🔴 pi-2 is offline (2 h)'),
                            ('', '🔑 Claude on devbox is signed out')]:
-            x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20 + len(self.sent) // 3, 2 + len(self.sent)))
-            self.assertEqual(x['state'], 'pushed', title)  # an hour apart, three a day: inside the urgent caps
+            x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20, 9 + len(self.sent)))
+            self.assertEqual(x['state'], 'pushed', title)  # an hour apart, by day
 
     def test_a_failure_that_fixes_itself_never_pings(self):
         self.n.post({'level': 'urgent', 'title': '🔴 cloud: Beacon is outdated', 'key': 'drift:cloud:Beacon'},
@@ -288,14 +297,15 @@ class NotifyTest(unittest.TestCase):
 
     def test_a_failure_that_stays_rides_the_digest(self):
         self.n.post({'title': 'news'}, now=at(20, 9))
-        self.n.post({'level': 'urgent', 'title': '🔴 devbox: sweep keeps failing', 'key': 'job:devbox:sweep'},
+        self.n.post({'level': 'urgent', 'title': '🔴 devbox: sweep keeps failing', 'key': 'job:devbox:systemd:sweep'},
                     now=at(20, 9))
         got = self.n.flush(at(20, 9, 15))
         self.assertEqual((got['count'], self.sent[0][1]), (1, 'news'))  # the failure is still settling
         self.n.post({'title': 'more news'}, now=at(20, 12, 10))
         got = self.n.flush(at(20, 12, 30))
         self.assertEqual(got['count'], 2)
-        self.assertIn('🔴 devbox: sweep keeps failing', self.sent[1][2])
+        self.assertEqual(self.sent[1][1], '📬 1 broken, 1 news')  # what is inside, so he can leave it
+        self.assertIn('🔴 Sweep keeps failing on devbox', self.sent[1][2])  # a sentence, not a log line
 
     def test_numbered_copies_are_one_trouble(self):
         a = self.n.post({'title': '🔴 task-agent-5 keeps failing', 'key': 'failed-task-agent-5.service'}, now=at(20, 9))
