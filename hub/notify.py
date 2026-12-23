@@ -376,7 +376,8 @@ class Notify:
                 'urgent': sum(start <= p['at'] < end and p['ok'] and p['level'] == 'urgent' for p in pushes),
             })
         threads = inbox.threads(recent, self.known(), now)
-        return {'now': now, 'unread': sum(t['unread'] for t in threads), 'threads': threads, 'notices': notices, 'pushes': pushes[:100], 'days': days,
+        return {'now': now, 'unread': sum(t['unread'] for t in threads), 'threads': threads, 'notices': notices,
+                'pushes': pushes[:100], 'days': days,
                 'channel': self.channel_name() if self.send else 'none',
                 'rules': {'day_cap': DAY_CAP, 'digest_gap_h': DIGEST_GAP // 3600,
                           'wake': list(WAKE), 'batch_min': BATCH // 60}}

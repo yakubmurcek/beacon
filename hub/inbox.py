@@ -216,7 +216,10 @@ def count(n: int, what: str) -> str:
 
 def hours(text: str) -> str:
     """'432 h' -> '18 days': nobody reads 432 hours."""
-    return re.sub(r'\b(\d+) h\b', lambda m: f'{round(int(m[1]) / 24)} days' if int(m[1]) >= 48 else count(int(m[1]), 'hour'), text)
+    def say(m: re.Match[str]) -> str:
+        n = int(m[1])
+        return f'{round(n / 24)} days' if n >= 48 else count(n, 'hour')
+    return re.sub(r'\b(\d+) h\b', say, text)
 
 
 DRIFT = tuple((re.compile(rx), out) for rx, out in (
