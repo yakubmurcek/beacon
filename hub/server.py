@@ -110,7 +110,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/journey': 'journey.html',  # one agent task from his ask to live, and the guardrails (hub/journey.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
-              '/events': 'events.html',  # the networking scout's weekly runs, replayed (hub/eventscout.py)
+              '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
               '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
 
 BRIEF_BODY, BRIEF_NOTE = 320, 240
@@ -1093,6 +1093,21 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError) as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_eventscout_mark(self, path):
+        """His Going or Not for me on one event."""
+        who, body = self.writer_body()
+        if not who:
+            return None
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he marks his events'})
+        try:
+            return self.send_json(200, self.eventscout.mark(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        except OSError as e:
+            log.warning('event marks: %s', e)
+            return self.send_json(500, {'error': 'the mark could not be saved'})
+
     def post_xfeed(self, path):
         who, body = self.writer_body()
         if not who:
@@ -1538,6 +1553,7 @@ POST_ROUTES = {
     '/api/ux': ('ux', Handler.post_ux),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/eventscout': ('eventscout', Handler.post_eventscout),
+    '/api/eventscout/mark': ('eventscout', Handler.post_eventscout_mark),  # his Going / Not for me
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),

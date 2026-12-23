@@ -1208,12 +1208,60 @@
    "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
   },
   {
+   "id": "events.worth",
+   "page": "events",
+   "label": "Worth going",
+   "kind": "list",
+   "selector": "#worth",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.weeks",
+   "page": "events",
+   "label": "Six-week calendar",
+   "kind": "card",
+   "selector": "#weeks",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.filters",
+   "page": "events",
+   "label": "City, Going, Hidden",
+   "kind": "filters",
+   "selector": ".ev-chips",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.list",
+   "page": "events",
+   "label": "Every event",
+   "kind": "list",
+   "selector": ".ev-list",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.actions",
+   "page": "events",
+   "label": "Going, Calendar, Not for me",
+   "kind": "control",
+   "selector": ".ev-act",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.how",
+   "page": "events",
+   "label": "How this list was made",
+   "kind": "control",
+   "selector": ".ev-how summary",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
    "id": "events.replay",
    "page": "events",
    "label": "Replay of the run",
    "kind": "card",
    "selector": "#replay",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.play",
@@ -1221,7 +1269,7 @@
    "label": "Play and pause",
    "kind": "control",
    "selector": ".ev-play",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.scrub",
@@ -1229,39 +1277,23 @@
    "label": "Move through the run",
    "kind": "control",
    "selector": ".ev-slider",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.flow",
    "page": "events",
-   "label": "What AI and plain code did",
+   "label": "How many events each step kept",
    "kind": "card",
    "selector": ".ev-flow",
-   "when": "with a run in, open for the owner's login only"
-  },
-  {
-   "id": "events.filters",
-   "page": "events",
-   "label": "Which events and where",
-   "kind": "filters",
-   "selector": ".ev-chips",
-   "when": "with a run in, open for the owner's login only"
-  },
-  {
-   "id": "events.list",
-   "page": "events",
-   "label": "Scored events",
-   "kind": "list",
-   "selector": ".ev-list",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.two",
    "page": "events",
-   "label": "Why two scouts",
+   "label": "Who found what",
    "kind": "card",
    "selector": "#two",
-   "when": "with a run in, open for the owner's login only"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "events.past",
@@ -1269,14 +1301,7 @@
    "label": "Past runs",
    "kind": "list",
    "selector": ".ev-runs",
-   "when": "with a run in, open for the owner's login only"
-  },
-  {
-   "id": "events.tabs",
-   "page": "events",
-   "label": "Section links",
-   "kind": "nav",
-   "selector": "#tabs"
+   "when": "with 'How this list was made' open, for the owner's login only"
   },
   {
    "id": "usage.period-tabs",

@@ -1232,16 +1232,35 @@ login.
 
 ### Events: http://beacon/events
 
-The networking scout's weekly run, replayed. The scout is a job outside this repo: two model runs look for in-person
+Where to go in the next weeks: the best three, a six-week calendar, the list with city, Going and Hidden filters, and
+folded at the foot "How this list was made" (one weekly run). The scout is a job outside this repo: two model runs look for in-person
 events apart from each other, a third merges and scores them, plain code checks links, remembers and picks. When it is
 done it posts the run to `POST /api/eventscout` (the tasks token only); a failed run is posted too, with its reason.
 Each model try comes with it: how long, its cost at list price, how it ended.
-The page shows the replay (each mark is one action from the scouts' own transcripts), what the AI did and what plain
-code did, the scored events, past runs, and what happens when something breaks. An event that may not admit him keeps
-its place with a warning, never a block. Runs are JSON files in `eventscout/` next to the hub's database, no table; the
+The folded part shows the replay (each mark is one action from the scouts' own transcripts), how many events each step
+kept, which scout found what, and past runs. An event that may not admit him keeps its place with a warning, never a
+block. What is over is left out.
+
+His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date) or Not for me (the event
+and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
+matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
+when its link, hour or dates change. A date he goes to that the newest list lost still shows, with a warning. A broken
+marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
+form; the page signs him up nowhere. The scout itself files the decision card for a strong event that needs a
+registration, so the page does not repeat it.
+
+What the scout does when something fails (its own code, outside this repo): a scout that hangs is stopped after 35
+minutes and gets one more try, and the other scout's list goes out either way. A broken list gets one more try, then
+nothing is sent. A dead link is never sent; a busy site is asked once more, a refusal is respected. Events both scouts
+miss stay from the last run until their day is over. Each model run has a time and a cost limit: two tries at most, three
+full runs a day. A failed phone message leaves its events new for the next run. When Beacon is down the run is posted
+three times with longer waits, then again next week. A missed Monday runs when the machine is back, else a daily check
+turns red.
+
+Runs are JSON files in `eventscout/` next to the hub's database, no table; the
 same `at` again replaces its run. `GET /api/eventscout[?run=<id>]` needs his login or the token: it says where he plans
 to be. A newest run older than 8 days shows as a missed week. Labs reads the same list (`networking_events`).
-Code: `hub/eventscout.py`, `web/events.*`.
+Code: `hub/eventscout.py`, `web/events.*`, `web/events-how.js`.
 
 ## Repo workflow standard: `scripts/repo-standard` (task 2618)
 
