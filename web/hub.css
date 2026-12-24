@@ -1,6 +1,6 @@
 /* The hub shell: one header on every page, same box, same order, same look (written by scripts/nav.py).
    Loaded last on every page, so nothing a page's own CSS says about the header wins over it; budget and
-   Lighthouse load it too, after hub-shell.css (which gives their header the Paper tokens).
+   Lighthouse load it too, after hub-shell.css (which gives their header the Night tokens).
    Five main tabs: Team · Tasks · Decisions · Business · System; phones get them as a bottom tab bar.
    A main tab with several pages shows them as one group row (nav.sys) next to it; the page's own views go below. */
 
@@ -22,19 +22,17 @@
 @font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 400 700; font-display: swap;
   src: url(fonts/jetbrains-mono-latin.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
-/* page switches: the header stays put, the content cross-fades and rises a little (Chrome, Safari 18.2+) */
-@view-transition { navigation: auto; }
-.top { view-transition-name: hub-top; }
-.apps { view-transition-name: hub-apps; }
-::view-transition-old(root) { animation: var(--t) var(--ease) both vt-out; }
-::view-transition-new(root) { animation: var(--t-slow) var(--ease) both vt-in; }
-@keyframes vt-out { to { opacity: 0; } }
-@keyframes vt-in { from { opacity: 0; transform: translateY(6px); } }
+/* page switches: one short cross-fade of the whole page (Chrome, Safari 18.2+). The header is the same on both sides, so
+   it stands still. The new page is drawn before it shows (web/load.js), so nothing blank is ever faded in. */
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
+::view-transition-old(root) { animation: none; }  /* stays whole under the new page: the sum never dips, so the header can't dim */
+::view-transition-new(root) { animation: page-in var(--t-fast) ease-out both; mix-blend-mode: normal; }
+@keyframes page-in { from { opacity: 0; } }
 
 .top { position: sticky; top: 0; z-index: 30; background: var(--glass); border-bottom: 1px solid var(--line);
   -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5); }
 .top .top-row { max-width: calc(var(--shell-w) + 2 * var(--gutter)); margin: 0 auto; padding: 12px var(--gutter); min-height: 60px;
-  display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-3); }
+  --top-gap: var(--sp-3); display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-3) var(--top-gap); }
 
 /* the logo: the tab icon and the name, first in every header; on phones it heads the page above its rows */
 .top .brand { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; height: 36px; padding-right: var(--sp-1);
@@ -50,25 +48,25 @@
 .apps .app svg { width: 18px; height: 18px; flex: none; transition: transform var(--t) var(--ease); }
 .apps .app:hover { color: var(--text); background: var(--hover); }
 .apps .app:hover svg { transform: translateY(-1px); }
-.apps .app[aria-current="page"] { color: var(--text); background: var(--hover); }
-:root[data-theme="cyber"] .apps .app[aria-current="page"] { color: var(--accent-ink); background: var(--accent-soft); }
-.apps .badge { min-width: 22px; padding: 2px 6px; border-radius: var(--r-pill); font: 700 var(--fs-xs)/1.2 var(--sans);
-  font-variant-numeric: tabular-nums; text-align: center; background: var(--accent); color: var(--on-accent); }
+.apps .app[aria-current="page"] { color: var(--text); background: var(--raise); }
+.apps .badge { min-width: 22px; padding: 3px 6px; border-radius: var(--r-pill); font: 700 var(--fs-xs)/1 var(--sans);
+  font-variant-numeric: tabular-nums; text-align: center; background: var(--line); color: var(--muted); }
 .apps .badge:empty { display: none; }
 .apps::after { content: ""; width: 1px; height: 22px; margin: 0 var(--sp-1) 0 var(--sp-2); background: var(--line); }
+.top-row:not(:has(.sys, .tabs)) .apps::after { display: none; }  /* nothing follows the main tabs: nothing to divide */
 
 /* the main tab's pages, one segmented row; the page's views (Day / 7 days, Overview / Jobs) on the line below */
 .top .top-row:has(.sys) { flex-wrap: wrap; row-gap: var(--sp-2); }
 .top .row-break { flex-basis: 100%; height: 0; }
 .top .top-row:not(:has(.tabs, .tools:not(:empty))) .row-break { display: none; }
 .top .tools:empty { display: none; }
-.top .sys { display: flex; align-items: center; gap: 2px; padding: 3px; flex: none; border-radius: var(--r-pill); background: var(--hover); }
+.top .sys { display: flex; align-items: center; gap: 2px; padding: 4px; flex: none; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--panel) 60%, transparent); border: 1px solid var(--line); }
 .top .sys a { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 var(--sp-3); border-radius: var(--r-pill);
-  font: 600 13px/1 var(--sans); color: var(--muted); text-decoration: none; white-space: nowrap;
+  font: 500 var(--fs-md)/1 var(--sans); color: var(--muted); text-decoration: none; white-space: nowrap;
   transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
 .top .sys a:hover { color: var(--text); }
-.top .sys a.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-2); }
-:root[data-theme="cyber"] .top .sys a.on { background: var(--line); box-shadow: none; }
+.top .sys a.on { background: var(--raise); color: var(--text); }
 
 /* the page's own views: links or buttons, one look */
 .top .tabs { display: flex; align-items: center; gap: var(--sp-1); flex: none; margin: 0; }
@@ -86,19 +84,56 @@
 .top .top-row { flex-wrap: wrap; row-gap: var(--sp-2); }
 .top .tools { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto;
   min-width: min-content; flex: 1 1 0; }
-.top .tools #search { flex: 1 1 0; width: auto; max-width: 240px; min-width: 140px; margin: 0; height: 36px; }
+.top .tools #search { flex: 1 1 0; width: 0; max-width: 240px; min-width: 140px; margin: 0; height: 36px; }
 .top .tools .datenav { flex: none; }
-.top .top-row > .theme-toggle { margin-left: auto; }
-.top .tools + .theme-toggle { margin-left: 0; }
-.top .top-row > .theme-toggle + .lang-toggle { margin-left: 0; }
-.lang-toggle { font: 700 var(--fs-xs)/1 var(--sans); letter-spacing: .04em; }
+.top .top-row > .cmdk-btn { margin-left: auto; }  /* "Search or ask ⌘K", last on the first row */
+
+/* the search pill: the second brain's door (cmdk.js) */
+.top .cmdk-btn { display: inline-flex; align-items: center; gap: 10px; flex: none; width: 220px; height: 40px; padding: 0 6px 0 14px;
+  border-radius: var(--r-pill); border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 50%, transparent);
+  color: var(--faint); font: 500 var(--fs-md)/1 var(--sans); cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.top .cmdk-btn:hover { border-color: var(--line-strong); color: var(--text); }
+.top .cmdk-btn svg { width: 16px; height: 16px; flex: none; }
+.top .cmdk-btn .cmdk-label { flex: 1; text-align: left; }
+.top .cmdk-btn kbd { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--deep);
+  font: 600 10px/1 var(--sans); color: var(--muted); }
+/* desktop: the pill fits itself instead of wrapping the logo's line. It starts as a round button and grows into the
+   room left, up to its full 220px; the left-over room goes to its auto margin, so it stays on the right. Too narrow
+   for its words (a small laptop, a main tab with a group row), it is the search icon alone. Task 2466. */
+@media (min-width: 901px) {
+  .top .top-row > .cmdk-btn { flex: 1 0 40px; min-width: 40px; max-width: 220px; container-type: inline-size; }
+  .top .cmdk-btn .cmdk-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+@container (max-width: 175px) {  /* the words, the gaps and the key need ~190px of button */
+  .top .cmdk-btn .cmdk-label, .top .cmdk-btn kbd { display: none; }
+  .top .cmdk-btn svg { margin-left: -2px; }  /* centred in the 40px round button */
+}
+
+/* a laptop (1280 px): a main tab with a group row (System's five pages) needs the whole first line, so everything
+   sits a little closer; a bit narrower, the logo goes without its name */
+@media (min-width: 1161px) and (max-width: 1400px) {
+  .top .top-row { --top-gap: var(--sp-2); --tb: 32px; }  /* the round header buttons a little smaller */
+  .apps .app { gap: 6px; padding: 0 var(--sp-2); }
+  .top .sys a { padding: 0 var(--sp-2); }
+}
+@media (min-width: 1161px) and (max-width: 1240px) { .top .brand span { display: none; } }
 
 /* a small laptop: the main tabs drop their icons; the page's tools move under the tabs when they don't fit */
-@media (min-width: 901px) and (max-width: 1080px) {
+@media (min-width: 901px) and (max-width: 1160px) {
   .apps .app svg { display: none; }
   .top .brand span { display: none; }
   .apps .app { padding: 0 10px; }
   .top .top-row { flex-wrap: wrap; row-gap: var(--sp-2); }
+  /* no group row: the page's tools take the second row, so the search pill keeps its place on the first */
+  .top .top-row:not(:has(.sys)) > .tools { order: 10; flex-basis: 100%; justify-content: flex-start; margin-left: 0; }
+}
+
+/* the narrowest of them: a main tab with six pages still has the search button on the logo's line */
+@media (min-width: 901px) and (max-width: 1040px) {
+  .top .top-row { --top-gap: var(--sp-2); }
+  .apps .app { padding: 0 6px; }
+  .top .sys a { padding: 0 6px; }
 }
 
 @media (max-width: 900px) {
@@ -107,27 +142,27 @@
   .top .top-row { flex-wrap: wrap; min-height: 0; gap: var(--sp-2); padding: var(--sp-3) var(--gutter) var(--sp-1); }
   .top .brand { flex-basis: 100%; height: 32px; }
   .top .top-row { position: relative; }
-  .top .fb-toggle { position: absolute; top: 8px; right: var(--gutter); }  /* the feedback pen: on the logo's own line, not in the tabs */
   .top .sys { flex: 1 1 0; min-width: 0; }
-  .top .sys a { flex: 1; min-width: 0; padding: 0 var(--sp-1); }
+  .top .sys a { flex: 1 1 auto; min-width: 0; padding: 0 var(--sp-1); }
   .top .tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to left, transparent 0, black 24px); }
   .top .tabs::-webkit-scrollbar { display: none; }
   .top .tools { order: 10; flex: 1 1 100%; margin-left: 0; height: 36px; }
   .top .tools #search { flex: 1 1 auto; width: auto; max-width: none; }
   .top .tools .datenav { flex: 1 1 auto; }
   .top .tools .datenav button { height: 34px; }
-  .top .tools + .theme-toggle { margin-left: auto; }
-  /* night theme and CZ / EN: on the logo's own line, so the page's views keep the row */
-  .top .top-row > .theme-toggle { position: absolute; top: 10px; right: calc(var(--gutter) + 44px); margin: 0; }
-  .top .top-row > .theme-toggle + .lang-toggle { right: var(--gutter); }
+  /* search: a round button on the logo's own line, so the page's views keep the row */
+  .top .top-row > .cmdk-btn { position: absolute; top: 8px; right: var(--gutter); width: 36px; height: 36px; padding: 0;
+    justify-content: center; margin: 0; }
+  .top .cmdk-btn .cmdk-label, .top .cmdk-btn kbd { display: none; }
   .apps { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; gap: 0; height: calc(60px + env(safe-area-inset-bottom));
-    padding: var(--sp-1) var(--sp-2) env(safe-area-inset-bottom); background: color-mix(in srgb, var(--bg) 94%, transparent);
+    padding: var(--sp-1) calc(44px + var(--sp-5)) env(safe-area-inset-bottom) var(--sp-2);  /* the feedback pen's place on the right (app.css) */
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
     -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); border-top: 1px solid var(--line); }
   .apps::after { display: none; }
   .apps .app, .apps .app[aria-current="page"] { flex: 1; flex-direction: column; justify-content: center; gap: 3px; height: 52px;
     padding: 0; border-radius: var(--r-md); font: 600 var(--fs-xs)/1 var(--sans); position: relative; background: transparent; }
   .apps .app svg { width: 22px; height: 22px; }
-  .apps .app[aria-current="page"], :root[data-theme="cyber"] .apps .app[aria-current="page"] { color: var(--accent-ink); background: transparent; }
+  .apps .app[aria-current="page"] { color: var(--accent-ink); background: transparent; }
   .apps .app[aria-current="page"] svg { transform: translateY(-1px); }
   .apps .app:active svg { transform: scale(.9); }
   .apps .badge { position: absolute; top: 2px; left: calc(50% + 6px); }

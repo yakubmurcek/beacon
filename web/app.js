@@ -1,11 +1,11 @@
 // Usage (http://beacon/usage): what the agents cost and where their time went. This file wires the page;
 // the parts live in usage-*.js.
-import { $, api, h, snap } from './shared.js';
+import { $, clock, h, isoDay, keepFresh, pragueToday, shapeOff, snap } from './shared.js';
 import { closeDrawer } from './usage-drawer.js';
 import { renderFilters, renderHeader, renderLive } from './usage-header.js';
 import { render } from './usage-render.js';
 import { filterQuery, go, isRange, load, readHash, runSearch, spanDays, state } from './usage-state.js';
-import { addDays, assignColors, CLICK, fmtTime, fold, localDate, prefs, setTZ, TZ } from './usage-util.js';
+import { addDays, assignColors, CLICK, fold, prefs } from './usage-util.js';
 
 function step(dir) {
   const n = addDays(state.date, dir * spanDays());
@@ -60,13 +60,13 @@ function downloadCsv(kind, head, rows) {
 // The sessions in the list (filters and search applied), one row per session.
 $('export').addEventListener('click', () => downloadCsv('sessions',
   ['date', 'start', 'agent', 'machine', 'project', 'model', 'active_min', 'prompts', 'model_calls', 'api_value_usd', 'unpriced_calls', 'first_prompt'],
-  (state.listed || []).slice().sort((a, b) => a.start - b.start).map((r) => [localDate(r.start), fmtTime(r.start), r.agent, r.machine,
+  (state.listed || []).slice().sort((a, b) => a.start - b.start).map((r) => [isoDay(r.start), clock(r.start), r.agent, r.machine,
     r.project, r.model, r.active_min, r.prompts, r.calls, r.cost.toFixed(2), r.unpriced_calls, (r.first_prompt || '').replace(/\s+/g, ' ')])));
 // Hours per project per day, split at midnight like the views: a client timesheet.
 $('export-projects').addEventListener('click', () => {
   const d = state.data;
   const rows = isRange()
-    ? d.days.flatMap((x) => Object.keys({ ...x.active_by_project, ...x.cost_by_project }).sort()
+    ? d.days.flatMap((x) => Object.keys({ ...x.active_by_project, ...x.cost_by_project }).sort((a, b) => (a < b ? -1 : Number(a > b)))
       .filter((p) => x.active_by_project[p] || x.cost_by_project[p])
       .map((p) => [x.date, p, x.active_by_project[p] || 0, (x.cost_by_project[p] || 0).toFixed(2)]))
     : d.by_project.map((p) => [state.date, p.name, p.active_min, p.cost.toFixed(2)]);
@@ -96,7 +96,7 @@ document.addEventListener('keydown', (e) => {
   else return;
   e.preventDefault();
 });
-window.addEventListener('hashchange', () => { readHash(); load(); });
+window.addEventListener('hashchange', () => { readHash(); void load(); });
 let resizeTimer;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -105,35 +105,33 @@ window.addEventListener('resize', () => {
 });
 
 const search = /** @type {HTMLInputElement} */ ($('search'));
-if (CLICK === 'tap') search.placeholder = search.placeholder.replace(/\s+\/$/, '');  // no keyboard, no shortcut
+if (CLICK === 'tap' && /\s\/$/.test(search.placeholder)) search.placeholder = search.placeholder.slice(0, -1).trimEnd();  // no keyboard, no shortcut
 document.querySelectorAll('.note.inline').forEach((n) => { n.textContent = n.textContent.replace('click', CLICK); });
 readHash();
 // Today's view paints from the last visit at once and refreshes behind it (snap, shared.js).
 (function paintSnapshot() {
   const last = snap.get('usage');
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+  const today = pragueToday();
   if (!last?.meta || !last.data || last.data.date !== today || state.view !== 'day' || filterQuery()) return;
   if (state.date && state.date !== today) return;
-  state.meta = last.meta; setTZ(last.meta.tz); state.data = last.data; state.date = today;
+  state.meta = last.meta; state.data = last.data; state.date = today;
   try {
     state.colors = assignColors(last.data);
+    shapeOff();
     renderHeader(); renderLive(); renderFilters(); render();
-    $('main').classList.remove('booting');
   } catch { state.data = null; }  // an old snapshot shape: wait for the hub instead
 })();
-load({ quiet: true, follow: !state.date || state.date === state.meta?.today });
+keepFresh(refresh, 60000);
+void load({ quiet: true, follow: !state.date || state.date === state.meta?.today });
 // Keep a view that includes today current, and the live strip fresh everywhere.
 function refresh() {
-  if (!$('drawer').hidden || document.hidden) return;
+  if (!$('drawer').hidden) return;
   // After a failed load, retry it: the page still shows the view before the one asked for,
   // or nothing at all when the very first load failed (no meta yet).
   if (!$('error').hidden) return load({ quiet: true });
-  if (!state.meta) return;
   // Following today: after midnight, move on to the new day instead of staying on yesterday.
-  if (state.date === state.meta.today) load({ quiet: true, follow: true });
-  else api('/api/meta').then((m) => { state.meta = m; renderLive(); renderHeader(); }).catch(() => {});
+  void load({ quiet: true, follow: !state.date || state.date === state.meta?.today });
 }
-setInterval(refresh, 60000);
 // A new version deployed: reload, so an open tab never shows yesterday's page.
 let appTag = null;
 setInterval(() => {
@@ -144,9 +142,3 @@ setInterval(() => {
     appTag = tag || appTag;
   }).catch(() => {});
 }, 60000);
-// A background tab skips refreshes; catch up the moment it is looked at again.
-let hiddenAt = 0;
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) hiddenAt = Date.now();
-  else if (Date.now() - hiddenAt > 30000) refresh();
-});

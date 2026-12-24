@@ -1,5 +1,6 @@
 {
   "pythonVersion": "3.12",
+  "pythonPlatform": "Linux",
   "typeCheckingMode": "basic",
   "include": ["hub", "collector", "scripts", "tests"],
   "extraPaths": ["hub", "collector"],

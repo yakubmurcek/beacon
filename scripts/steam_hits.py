@@ -21,7 +21,7 @@ Runs on the home server as the steam-hits timer (every 6 hours).
      as well as players now: a copy that peaked and faded still served the wave (CLIMB: 11.8K peak, 30 live).
   6. Open = indie, not blocked, not a relaunch, fully searched (title, phrases, visits: any part failing makes
      it unknown, retried next run), and no copy or similar game with COPY_CCU+ playing or COPY_VISITS+ visits.
-     A game that turns open pings him once (telegram-alarm), at most MAX_PING a run.
+     A game that turns open pings him once (the notify command, Beacon's inbox), at most MAX_PING a run.
 
 POSTs {"at", "games", "error"} to /api/steamhits. Steam's chart failing fails the run (the unit's OnFailure
 alarm); one store page or Roblox search failing marks only that game as unknown.
@@ -35,6 +35,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -227,7 +228,7 @@ def sexual(d: J) -> bool:
 
 def store_tags(html: str) -> list[str]:
     """The store page's player tags, most used first."""
-    return [re.sub(r'\s+', ' ', t).strip() for t in re.findall(r'class="app_tag"[^>]*>\s*([^<]+?)\s*<', html)][:15]
+    return [re.sub(r'\s+', ' ', t).strip() for t in re.findall(r'class="app_tag"[^>]*>([^<]+)<', html)][:15]
 
 
 def new_release_ids(html: str) -> list[int]:
@@ -509,12 +510,13 @@ def main(dry: bool = False) -> None:
     save_state(state)  # the store and phrase caches survive a failed POST
     post('/api/steamhits', body, secret('TASKS_TOKEN'))
     for g in pings:
-        sent = subprocess.run(['telegram-alarm', '--from', '🎮 Roblox', ping_text(g)], check=False).returncode == 0
+        alarm = shutil.which('notify') or 'telegram-alarm'  # the command, else its old name
+        sent = subprocess.run([alarm, '--from', '🎮 Roblox', ping_text(g)], check=False).returncode == 0
         if sent:  # a failed send is tried again next run
             state.setdefault('pinged', []).append(g['appid'])
             save_state(state)
         else:
-            print(f"ping {g['name']}: telegram-alarm failed", file=sys.stderr)
+            print(f"ping {g['name']}: {alarm} failed", file=sys.stderr)
     print(f"{len(games)} new hits, {sum(g['open'] for g in games)} open, {len(pings)} pinged")
 
 

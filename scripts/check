@@ -58,14 +58,21 @@ fi
 step "the checks themselves were not loosened"
 # What an agent stuck on a red check is tempted to do instead of fixing the code. Each needs a commit
 # line `Quality-exception: <why>` in this change, so the reason is on record for the owner.
-if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
+# Not at the end of a turn (STOP_CHECK, set by the Stop hook): its reason goes in a commit that may not exist yet; the
+# pre-push hook and CI always run it.
+if [ -z "${STOP_CHECK:-}" ] && git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   # Compare with where this branch left the base, not the base's tip: origin/main moves under every worktree when
   # another session fetches, and a test file added there would read as deleted here.
   BASE="$(git merge-base "$BASE" HEAD)"
   problems=()
+  # grep reads a here-string, never a pipe: `git ... | grep -q` under pipefail fails at random when grep exits on its
+  # first match while git still writes (SIGPIPE), which hid a real match or lost the Quality-exception line.
+  tests_diff="$(git diff "$BASE" -- tests/)"
+  code_diff="$(git diff "$BASE" -- '*.py' '*.js' 'client/*' ':!scripts/check')"
+  messages="$(git log --format=%B "$BASE..HEAD" 2>/dev/null || true)"
   [ -n "$(git diff --diff-filter=D --name-only "$BASE" -- tests/)" ] && problems+=("deletes a test file")
-  git diff "$BASE" -- tests/ | grep -qE '^\+.*(unittest\.skip|skipTest\(|expectedFailure)' && problems+=("skips a test")
-  git diff "$BASE" -- '*.py' '*.js' 'client/*' ':!scripts/check' | grep -qE '^\+.*(# *noqa|biome-ignore|# *type: *ignore|# *pyright: *(ignore|basic|standard))' && problems+=("adds a lint suppression")
+  grep -qE '^\+.*(unittest\.skip|skipTest\(|expectedFailure)' <<<"$tests_diff" && problems+=("skips a test")
+  grep -qE '^\+.*(# *noqa|biome-ignore|# *type: *ignore|# *pyright: *(ignore|basic|standard))' <<<"$code_diff" && problems+=("adds a lint suppression")
   # A new Python module starts strict: `# pyright: strict` near its top, so it adds no type errors to carry.
   for f in $(git diff --diff-filter=A --name-only "$BASE" -- 'hub/*.py' 'collector/*.py' 'scripts/*.py' 'client/*'); do
     head -c 40 "$f" | grep -q python3 || [[ "$f" == *.py ]] || continue
@@ -73,12 +80,21 @@ if git rev-parse -q --verify "$BASE^{commit}" >/dev/null; then
   done
   [ -n "$(git diff --name-only "$BASE" -- ruff.toml ruff.strict.toml biome.json .jscpd.json eslint.config.mjs knip.json vitest.config.mts tsconfig.base.json scripts/check-ts \
       pyrightconfig.json .coveragerc requirements-dev.in requirements-dev.txt uv.toml package.json package-lock.json .npmrc .gitleaksignore .github \
-      scripts/ratchet.py scripts/scores.py scripts/check scripts/supply-chain scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
+      scripts/ratchet.py scripts/scores.py scripts/check scripts/fail_first.py scripts/supply-chain scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
     && problems+=("changes a check's configuration")
   python3 scripts/ratchet.py --raised-since "$BASE" || problems+=("loosens quality-baseline.json")
-  if [ ${#problems[@]} -gt 0 ] && ! git log --format=%B "$BASE..HEAD" 2>/dev/null | grep -q '^Quality-exception: .\+'; then
+  if [ ${#problems[@]} -gt 0 ] && ! grep -q '^Quality-exception: .\+' <<<"$messages"; then
     printf 'This change %s.\nFix the code instead, or add a commit line "Quality-exception: <why>".\n' "$(IFS=,; echo "${problems[*]}")"
     exit 1
+  fi
+  # The squash commit keeps the PR's description and drops the commit messages, so a reason that is only in a commit
+  # turns main red after the merge (#140, 2026-12-19) and pauses every later one. Read live: a re-run sees an edit.
+  if [ ${#problems[@]} -gt 0 ] && [ -n "${CHECK_PR:-}" ]; then
+    body="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$CHECK_PR" --jq '.body // ""')"
+    if ! grep -q '^Quality-exception: .\+' <<<"$body"; then
+      echo 'Copy the "Quality-exception: <why>" line into the PR description too (the squash merge keeps only that), then re-run.'
+      exit 1
+    fi
   fi
 fi
 
@@ -87,6 +103,9 @@ if [ "$FAST" = "--fast" ]; then printf '\n✓ fast check passed (CI runs the tes
 step "tests, with coverage (.coveragerc): coverage per area may only go up"
 python -m coverage run -m unittest discover -s tests -q
 python scripts/scores.py coverage
+
+step "fail-first: a change's new tests fail on the old code (scripts/fail_first.py)"
+if git rev-parse -q --verify origin/main >/dev/null; then python scripts/fail_first.py origin/main; fi
 
 step "layout: every page drawn in Chrome, phone + desktop, both looks (scripts/layout_check.py)"
 # What no static test sees: a stretched header pill, the header moving between pages, sideways scroll, text in a

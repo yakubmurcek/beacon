@@ -1,25 +1,22 @@
-// Team: who works on what right now. The owner's card (team lead) first, then one card per project his AI team is on,
-// on the page itself, no stage behind them. Plain words only: kind of work on the tag, a headline, how many helpers
-// work or wait for him, what it should change. Projects nobody is on sit in one "Resting" line.
+// Team: what each project's AI team is doing right now, in at most five plain words, the answer you'd give your manager
+// at the coffee machine ("Animating the paywall"; his spec 2026-11-22 and 2026-12-14). Its sessions sit folded under
+// the line as dots, one per helper (his note 2026-12-14: "much less detailed, just dots"); a tap lists them.
+// Results and Working now lead; Your asks sits under them, short.
+// Projects untouched this week have no card and no line (his note 2026-12-15: the Resting line was useless).
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
 // equal weight, for today / this week / this month. Reads GET /api/outcomes (hub/outcomes.py); fills itself.
-import { $, api, h, snap } from './shared.js';
+import { $, api, h, keepFresh, num as fmtNum, snap } from './shared.js';
 import { rankChip } from './rank-badge.js';
+import { startLoose } from './loose.js';
+import { shownValue, standIns } from './outcomes.js';
 
 const REFRESH_MS = 15000;
 
-// The kind of work, as a person doing it.
+// A product's card or one of the team's own tools.
 const KIND = {
-  update: { label: 'Next update', who: '👷', c: '#5b9dff' },
-  fix: { label: 'Fixing', who: '🧑‍🔧', c: '#ff8a5c' },
-  players: { label: 'Getting players', who: '🧑‍🎤', c: '#2fd39a' },
-  numbers: { label: 'Studying numbers', who: '🧑‍🔬', c: '#a78bfa' },
-  money: { label: 'Earning more', who: '🧑‍💼', c: '#fbbf24' },
-  content: { label: 'Making content', who: '🧑‍🎨', c: '#f472b6' },
-  customers: { label: 'Finding customers', who: '🧑‍🏫', c: '#38bdf8' },
-  trends: { label: 'Hunting trends', who: '🕵️', c: '#c084fc' },
-  hq: { label: 'Behind the scenes', who: '🧑‍💻', c: '#94a3b8' },
+  update: { who: '👷', c: '#5b9dff' },
+  hq: { who: '🧑‍💻', c: '#94a3b8' },
 };
 const AMBER = '#f5a524';
 
@@ -33,7 +30,7 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 
 function num(v, unit) {
   if (v == null) return '—';
-  const s = Math.abs(v) >= 10000 ? (v / 1000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k' : Math.round(v).toLocaleString('en-US');
+  const s = Math.abs(v) >= 10000 ? (v / 1000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k' : fmtNum(v);
   return unit === 'kc' ? s + ' Kč' : s;
 }
 const kShort = (v) => (v >= 10000 ? Math.round(v / 1000) + 'k' : v >= 1000 ? (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(v));
@@ -51,12 +48,36 @@ function ageLine(c) {
   return { warn: false, text: text.length ? text.join(' · ') : 'up to date' };
 }
 
+// A period the platforms haven't reported yet (nothing known above 0) still says something: their newest day (or 7 days), dated.
+function stand(c) {
+  const lp = standIns(c);
+  if (!lp) return null;
+  const span = (l) => (l.from === l.to ? dayShort(l.to) : `${dayShort(l.from)}–${dayShort(l.to)}`);
+  return { value: shownValue(c), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
+    when: [...new Set(lp.map((p) => span(p.last)))].join(' · ') };
+}
+
+// under the number: the dates of the stand-in numbers, else the last ship before an empty period, else ageLine
+function cardAge(c, st) {
+  if (st) return { warn: false, text: `newest: ${st.when}` };
+  if (c.last) return { warn: false, text: `last: ${c.last.what}, ${dayShort(c.last.day)}` };
+  return ageLine(c);
+}
+
+function partsLine(c, st, parts) {
+  if (st) return st.parts.join(' · ');
+  if (parts.length) return parts.join(' · ');
+  if (c.value != null) return 'none yet';
+  return c.parts.some((p) => p.state === 'down') ? 'not read' : 'not reported yet';
+}
+
 function card(c) {
   const parts = c.parts.filter((p) => p.ok && p.value && p.counted !== false).map((p) => `${p.short || p.label} ${num(p.value, p.unit)}`);
-  const age = ageLine(c);
+  const st = stand(c);
+  const age = cardAge(c, st);
   const isOpen = open === c.key;
   let bar = null;
-  if (c.key === 'money' && c.burn) {
+  if (c.key === 'money' && c.burn && c.value != null) {  // no amount read: no bar, or the line would start with "of"
     const pct = Math.min(100, Math.max(c.value ? 2 : 0, ((c.value || 0) / c.burn.low) * 100));
     bar = h('div', { class: 'burn' },
       h('div', { class: 'burn-track' }, h('i', { style: `width:${pct}%` })),
@@ -65,10 +86,9 @@ function card(c) {
   return h('button', { class: 'res' + (c.value ? ' has' : '') + (isOpen ? ' open' : ''), type: 'button', 'aria-expanded': String(isOpen),
     onclick: () => { open = isOpen ? null : c.key; renderResults(); } },
     h('span', { class: 'res-label' }, h('i', { 'aria-hidden': 'true' }, c.icon), c.label),
-    h('span', { class: 'res-num' + (c.value == null ? ' none' : '') }, num(c.value, c.unit)),
+    h('span', { class: 'res-num' + (c.value == null ? ' none' : '') + (st ? ' old' : '') }, num(st ? st.value : c.value, c.unit)),
     bar,
-    h('span', { class: 'res-parts' }, parts.length ? parts.join(' · ')
-      : c.value != null ? 'none yet' : c.parts.some((p) => p.state === 'down') ? 'not read' : 'not reported yet'),
+    h('span', { class: 'res-parts' }, partsLine(c, st, parts)),
     h('span', { class: 'res-age' + (age.warn ? ' warn' : '') }, age.text));
 }
 
@@ -82,7 +102,8 @@ function detail(c) {
   const note = { money: 'App Store proceeds after Apple\'s cut, bank inflows except his own transfers, and his half of the Robux at Roblox\'s cash-out rate once 30,000 R$ can be cashed out.',
     paying: 'People who paid: App Store purchases and subscriptions, Roblox buyers (counted per day: someone who buys on two days counts twice).',
     reach: `Views of his own TikTok videos, ${window.BEACON.game} visits, App Store listing impressions.`,
-    shipped: 'What went live: App Store versions, Roblox updates, sites deployed to production.' }[c.key];
+    shipped: 'What went live: App Store versions, Roblox updates, sites deployed to production (Vercel, Cloudflare; not a timer\'s daily refresh), his TikTok videos.',
+    users: 'New people: Roblox first-time players, App Store first downloads. Roblox reports about 2 days late, Apple 1; until a day is in, the card shows their newest days.' }[c.key];
   return h('div', { class: 'res-detail' },
     h('div', { class: 'd-head' }, h('b', null, `${c.icon} ${c.label}`), note ? h('span', null, note) : null),
     h('ul', { class: 'd-parts' }, rows),
@@ -101,7 +122,8 @@ function renderResults() {
       h('h1', null, 'Results'),
       h('nav', { class: 'period', 'aria-label': 'Period' }, PERIODS.map(([k, label]) => h('button', { type: 'button', class: k === period ? 'on' : null,
         'aria-pressed': String(k === period), onclick: () => { period = k; try { localStorage.setItem('hub.outcomes.period', k); } catch { /* blocked */ } renderResults(); } }, label)))),
-    out.stale ? h('p', { class: 'res-stale' }, `⚠️ Numbers last came in ${mins == null ? 'never' : mins < 120 ? mins + ' min' : Math.round(mins / 60) + ' h'} ago: the rank collector stopped`) : null,
+    out.stale ? h('p', { class: 'res-stale' }, mins == null ? '⚠️ No numbers have come in yet: the rank collector has not reported'
+      : `⚠️ Numbers last came in ${mins < 120 ? mins + ' min' : Math.round(mins / 60) + ' h'} ago: the rank collector stopped`) : null,
     // the open card's sources right under its own row (the grid backfills the row around it)
     h('div', { class: 'res-grid' }, cards.flatMap((c) => (c === sel ? [card(c), detail(c)] : [card(c)])))].filter(Boolean));
 }
@@ -114,7 +136,8 @@ function job(j) {
   const left = j.left === 'waiting for you' ? 'Waiting for you'
     : j.left ? `⏱️ ${j.left} left${j.first_guess ? ' (first guess)' : ''}` : null;
   return h('div', { class: 'job' },
-    h('span', { class: 'job-title' }, j.title),
+    // the title opens the task itself: what it is, why, and whether it finished (task 2407)
+    j.task ? h('a', { class: 'job-title', href: `/tasks#/task/${j.task}` }, j.title) : h('span', { class: 'job-title' }, j.title),
     h('div', { class: 'job-bar', role: 'img', 'aria-label': `Step ${j.at + 1} of ${j.steps.length}` },
       j.steps.map((_, i) => h('i', { class: i < j.at ? 'done' : i === j.at ? 'now' : null }))),
     h('span', { class: 'job-step' }, h('b', null, `Step ${j.at + 1} of ${j.steps.length}`), ` · ${now}`),
@@ -128,53 +151,87 @@ function guessLine(g) {
   return h('p', { class: 'resting' }, h('b', null, '⏱️ Time guesses'), `off by ~${g.off_pct}% on the last ${g.jobs} ${g.jobs === 1 ? 'job' : 'jobs'}`);
 }
 
-function node(p) {
-  const k = KIND[p.kind] || KIND.update;
-  const c = p.waiting ? AMBER : k.c;
-  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
-  const idle = p.helpers - p.busy;
-  return h('article', { class: 'node' + (p.waiting ? ' waiting' : ' busy'), style: `--c:${c}` },
-    h('div', { class: 'node-top' },
-      h('span', { class: 'tile', 'aria-hidden': 'true' }, k.who),
-      h('div', { class: 'id' }, h('h2', null, p.name), h('span', { class: 'tag' }, p.waiting ? 'Waiting for you' : k.label))),
-    h('p', { class: 'line' }, p.headline),
-    p.jobs && p.jobs.length ? job(p.jobs[0]) : null,
-    p.jobs && p.jobs.length > 1 ? h('p', { class: 'job-more' }, `Also: ${p.jobs.slice(1).map((j) => j.title).join(' · ')}`) : null,
-    h('footer', { class: 'node-foot' },
-      p.busy ? h('span', { class: 'state live' }, h('i'), many(p.busy, 'helper working', 'helpers working')) : null,
-      idle ? h('span', { class: 'state wait' }, h('i'), `${idle} waiting for you`) : null,
-      p.aim ? h('span', { class: 'aim' }, '🎯 ', p.aim) : null));
+// One session as itself: its task (else its own title), working or waiting, tapping into the task and the session.
+function session(x) {
+  return h('li', { class: `sess ${x.working ? 'live' : 'wait'}` },
+    h('i', { 'aria-hidden': 'true' }),
+    h('a', { class: 'sess-title', href: x.task ? `/tasks#/task/${x.task}` : `/usage#/session/${encodeURIComponent(x.id)}` }, x.title),
+    h('a', { class: 'sess-open', href: `/usage#/session/${encodeURIComponent(x.id)}`, 'aria-label': `Open the session: ${x.title}` }, x.working ? 'working' : 'waiting'));
 }
 
-function lead(real) {
-  const helpers = real.reduce((a, p) => a + (p.helpers || 1), 0);
-  const busy = real.reduce((a, p) => a + (p.busy || 0), 0);
-  return h('article', { class: 'node lead' },
+// A milestone the project reached on the road to money (settings `stage`) and how long the current job has left; the
+// dots already say how many work, so no "1 working" (his note 2026-12-14: "completely redundant"). Not yet out
+// ('build') shows nothing: "Building v1" was jargon that said nothing (his note 2026-12-15: "useless and unecesary info").
+const STAGE = { out: '🚀 Live', players: '👥 Has players', money: '💰 Earning' };
+function ago(day) {
+  if (!day) return null;
+  const d = Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(day)) / 864e5);
+  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
+}
+
+function facts(p) {
+  const j = p.jobs?.[0];
+  const left = j?.left && j.left !== 'waiting for you' ? `⏱️ ${j.left} left` : null;
+  const quiet = p.state === 'quiet' ? ago(p.last_day) : null;
+  // no "Your call" chip: the question button under the title already says it (his note 2026-12-15: "useless")
+  const bits = [STAGE[p.stage] ? h('span', { class: 'tag' }, STAGE[p.stage]) : null,
+    p.state === 'working' && left ? h('span', { class: 'tag' }, left) : null,
+    p.state === 'quiet' ? h('span', { class: 'tag' }, quiet ? `💤 Last worked ${quiet}` : '💤 Quiet') : null].filter(Boolean);
+  return bits.length ? h('div', { class: 'facts' }, bits) : null;
+}
+
+// His call, one tap away: the oldest open question of this project opens on Decisions; more go to the list.
+function askLink(p) {
+  if (!p.asks_n) return null;
+  const q = p.asks[0];
+  return h('div', { class: 'ask-row' },
+    h('a', { class: 'ask-btn', href: `/decisions#/q/${q.id}` }, h('span', null, q.question), h('b', { 'aria-hidden': 'true' }, '→')),
+    p.asks_n > 1 ? h('a', { class: 'ask-rest', href: '/decisions' }, `+${p.asks_n - 1} more`) : null);
+}
+
+// The card's face: the project's own app icon or logo, else its emoji, else its initial; the tools card keeps 🧑‍💻.
+function face(p, k) {
+  const ic = p.icon || {};
+  if (ic.img) return h('span', { class: 'tile pic', 'aria-hidden': 'true' }, h('img', { src: ic.img, alt: '', width: '42', height: '42' }));
+  return h('span', { class: `tile${ic.emoji ? '' : ' letter'}`, 'aria-hidden': 'true' }, ic.emoji || (p.kind === 'hq' ? k.who : (p.name || '?').trim().charAt(0).toUpperCase()));
+}
+
+function node(p) {
+  const k = KIND[p.kind] || KIND.update;
+  const state = p.state || (p.working ? 'working' : 'quiet');
+  const c = state === 'you' ? AMBER : k.c;
+  const ss = p.sessions || [];
+  // no line until the team's words are in: a filler like "On the next step" said nothing (his "???" 2026-12-15);
+  // the glowing icon and green dot already say it works
+  const line = p.doing || null;
+  return h('article', { class: `node ${{ working: 'busy', you: 'waiting', quiet: 'quiet' }[state]}`, style: `--c:${c}` },
     h('div', { class: 'node-top' },
-      h('span', { class: 'tile', 'aria-hidden': 'true' }, '🧑‍✈️'),
-      h('div', { class: 'id' }, h('h2', null, window.BEACON.owner.name), h('span', { class: 'tag' }, 'Team lead'))),
-    h('div', { class: 'lead-nums' },
-      h('span', null, h('b', null, String(busy)), busy === 1 ? 'helper working' : 'helpers working'),
-      h('span', null, h('b', null, String(helpers - busy)), 'waiting for you'),
-      h('span', null, h('b', null, String(real.length)), real.length === 1 ? 'project' : 'projects')));
+      face(p, k),
+      h('div', { class: 'id' }, h('h2', null, p.name), facts(p))),
+    line ? h('p', { class: 'doing' }, line) : null,
+    askLink(p),
+    // the sessions as dots, one per helper (green working, amber waiting); a tap opens who they are
+    ss.length ? h('details', { class: 'who' },
+      h('summary', { 'aria-label': `${ss.length} ${ss.length === 1 ? 'helper' : 'helpers'}: ${p.busy} working` },
+        h('span', { class: 'dots', 'aria-hidden': 'true' }, ss.map((x) => h('i', { class: x.working ? 'live' : null })))),
+      h('ul', { class: 'sessions' }, ss.map(session)),
+      p.jobs && p.jobs.length ? job(p.jobs[0]) : null) : null);
 }
 
 function render() {
   if (!data) { if (out && !$('results')) $('view').replaceChildren(h('section', { class: 'results', id: 'results' })); renderResults(); return; }
-  const key = JSON.stringify([data.projects || [], (data.resting || []).map((r) => r.name), data.guesses]);
+  const key = JSON.stringify([data.projects || [], data.guesses]);
   if (key === shown && $('results')) { renderResults(); return; }
   shown = key;
   const real = data.projects || [];
-  const resting = (data.resting || []).map((r) => r.name);
 
   $('view').replaceChildren(
     h('section', { class: 'results', id: 'results', 'aria-label': 'Results' }),
     h('section', { class: 'studio', 'aria-label': 'Working now' },
       h('div', { class: 'res-top' }, h('h1', null, 'Working now'),
         real.some((p) => p.busy) ? h('span', { class: 'on-air' }, h('i'), 'Live') : null),
-      h('div', { class: 'crew' }, lead(real), real.map(node)),
+      h('div', { class: 'crew' }, real.map(node)),
       real.length ? null : h('p', { class: 'quiet' }, '☕ Quiet right now: no helper at work'),
-      resting.length ? h('p', { class: 'resting' }, h('b', null, 'Resting'), resting.join(' · ')) : null,
       guessLine(data.guesses)));
   renderResults();
 }
@@ -188,10 +245,13 @@ async function loadResults() {
 }
 
 async function load() {
-  loadResults();
+  const results = loadResults();
   try {
-    data = await api('/api/team');
+    const got = await api('/api/team');
+    if (!data) await results;  // a first visit draws both parts at once: the numbers stand above the team
     $('error').hidden = true;
+    if (got.warming && data) return;  // the hub just started: keep the last picture, never an empty team
+    data = got;
     render();
     snap.set('team2', data);
   } catch (e) {
@@ -201,7 +261,7 @@ async function load() {
 }
 
 render();
-load();
-setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-rankChip();
+keepFresh(load, REFRESH_MS);
+void load();
+void rankChip();
+startLoose();

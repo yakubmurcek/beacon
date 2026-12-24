@@ -1,5 +1,7 @@
 import os
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
+import json
+import subprocess
 import sys
 import unittest
 
@@ -25,6 +27,19 @@ class OutcomesTest(unittest.TestCase):
         s["bank"]["through"] = "2026-09-02"
         s.update(over)
         return s
+
+    def test_every_page_shows_the_same_number_while_a_platform_is_late(self):
+        """web/outcomes.js: the Tasks board said "0 new users" beside Team's 19, Roblox reporting days late."""
+        late = {"ok": False, "age": "Roblox reports 3 days late", "last": {"value": 19}}
+        zero = {"ok": True, "age": "through 21 Dec"}
+        cards = [{"value": 0, "parts": [late, zero]}, {"value": 4, "parts": [late]}, {"value": None, "parts": [zero]},
+                 {"value": 0, "parts": [late, {"ok": True, "age": "read 1 h ago"}]}]
+        js = ("const [file, cards] = process.argv.slice(1); const o = await import('file://' + file);"
+              "console.log(JSON.stringify(JSON.parse(cards).map(o.shownValue)));")
+        page = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "outcomes.js")
+        got = subprocess.run(["node", "--no-warnings", "--input-type=module", "-e", js, page, json.dumps(cards)],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(got), [19, 4, None, 0])
 
     def test_periods_are_calendar_today_week_month(self):
         p = outcomes.periods("2026-11-22")  # a Sunday
@@ -88,10 +103,42 @@ class OutcomesTest(unittest.TestCase):
         self.assertEqual(week["value"], 3)
         self.assertIn("alex.example ×2", [x["what"] for x in week["items"]])
 
+    def test_shipped_adds_cloudflare_and_videos_but_not_a_timer(self):
+        timer = [{"name": "bench", "day": f"2026-11-{d}"} for d in range(16, 23)]  # every day: a timer, not a ship
+        cf = dict(OK, sites=[*timer, {"name": "rwby-lab", "day": "2026-11-22"}])
+        reach = dict(OK, through="2026-11-22", posted=[{"day": "2026-11-20", "what": "snow town glow up"}])
+        v = outcomes.build({}, [], self.sources(cloudflare=cf, reach=reach), "2026-11-22", NOW, NOW - 60)
+        week = card(v, "week", "shipped")
+        whats = [x["what"] for x in week["items"]]
+        self.assertIn("Rwby lab", whats)
+        self.assertIn("TikTok: snow town glow up", whats)
+        self.assertFalse(any("ench" in w for w in whats))
+        self.assertEqual(part(week, "Videos")["value"], 1)
+
+    def test_empty_shipped_names_the_last_ship(self):
+        vercel = dict(OK, sites=[{"name": "alex-site", "day": "2026-11-12"}])
+        v = outcomes.build({}, [], self.sources(vercel=vercel), "2026-11-22", NOW, NOW - 60)
+        self.assertEqual(card(v, "week", "shipped")["last"]["day"], "2026-11-12")
+
+    def test_late_part_carries_the_newest_days_it_has(self):
+        series = {f"2026-11-{d}": {"roblox_new": 1} for d in range(10, 21)}
+        v = outcomes.build(series, [], self.sources(), "2026-11-23", NOW + 86400, NOW)  # Monday: nothing in yet
+        self.assertEqual(part(card(v, "today", "users"), "Roblox new players")["last"],
+                         {"value": 1, "from": "2026-11-20", "to": "2026-11-20"})
+        self.assertEqual(part(card(v, "week", "users"), "Roblox new players")["last"]["value"], 7)
+
     def test_partial_coverage_says_since_when(self):
         src = dict(OK, since={"roblox_visits": "2026-11-16"})
         v = outcomes.build({"2026-11-17": {"roblox_visits": 100}}, [], self.sources(reach=src), "2026-11-22", NOW, NOW - 60)
         self.assertEqual(part(card(v, "month", "reach"), "Roblox visits")["age"], "counted since 16 Nov")
+
+    def test_each_reach_part_links_its_own_platform(self):
+        series = {"2026-11-21": {"roblox_visits": 50, "tiktok_views": 9}}
+        v = outcomes.build(series, [], self.sources(), "2026-11-22", NOW, NOW - 60)
+        c = card(v, "week", "reach")
+        self.assertEqual(part(c, "Roblox visits")["link"], outcomes.LINKS["roblox"])
+        self.assertEqual(part(c, "Roblox visits")["source"], "Roblox")
+        self.assertEqual(part(c, "TikTok views")["link"], outcomes.LINKS["reach"])
 
     def test_one_stale_part_does_not_take_down_its_neighbour(self):
         reach = dict(OK, down={"tiktok_views": "TikTok last read 20 Nov"})

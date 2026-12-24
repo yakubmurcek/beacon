@@ -3,7 +3,7 @@
 Two halves, both for the hub's AI jobs page (http://beacon/ai):
 
 - sniff(words): reads the files a job's command runs (and the scripts those name) for the marks of a
-  model call: a headless agent CLI (`claude -p`, `opencode run`, `codex exec`, `hermes`), or a provider's
+  model call: a headless agent CLI (`claude -p`, `opencode run`, `codex exec`, `omp -p`, `hermes`), or a provider's
   API host (OpenRouter, DeepSeek, Anthropic's Messages API, MiniMax, ...). Returns what it found:
   {'tools': [...], 'providers': [...], 'models': [...], 'efforts': [...]}, or None for a job that calls none.
   A hint, not the truth: the hub measures the real model, effort and cost from the runs themselves.
@@ -34,6 +34,8 @@ TOOL_MARKS = (
                                r"""|(?:from|import)\s+claude_agent_sdk|(?:from\s+|require\()["']@anthropic-ai/claude-agent-sdk""")),
     ('OpenCode', re.compile(r"""\bopencode\s+run\b|["']opencode["']\s*,\s*["']run["']""")),
     ('Codex', re.compile(r"""\bcodex\s+exec\b|["']codex["']\s*,\s*["']exec["']""")),
+    ('oh-my-pi', re.compile(r"""(?<![`\w./~-])omp(?=\s)[^\n|;&`#]{0,120}?\s(?:-p|--print)\b"""
+                            r"""|["']omp["']\s*,[^\n\]]{0,80}?["'](?:-p|--print)["']""")),
     ('Hermes', re.compile(r"""\bhermes\s+(?:chat|gateway|run)\b|hermes_cli|["']hermes["']\s*,\s*["'](?:chat|run)["']""")),
 )
 # A provider's model API called directly (no agent CLI in between).
@@ -60,14 +62,15 @@ EFFORT_RE = re.compile(r"""--effort[ =]["']?(low|medium|high|xhigh|max)\b"""
                        r"""|["']--effort["']\s*,\s*["'](low|medium|high|xhigh|max)["']"""
                        r"""|\beffort["']?\s*[:=]\s*["'](low|medium|high|xhigh|max)["']""")
 # The opening words of a prompt a script sends: a sentence starting right after a quote or a heredoc.
-PROMPT_START_RE = re.compile(r'''(?:"""|\'\'\'|["'`]|<<-?\s*["']?\w+["']?\s*\n)\s*([A-Z][^\n"'`]{15,})''')
+PROMPT_START_RE = re.compile(r'''(?:"""|\'\'\'|["'`]|<<-?\s*["']?\w+["']?[^\S\n]*\n)\s*([A-Z][^\n"'`]{15,})''')
 ALIASES = {'opus', 'sonnet', 'haiku', 'fable', 'opusplan', 'default', 'best'}
 PATH_RE = re.compile(r"""(?:(?<=[\s"'=(:])|^)((?:~|\$HOME|\$\{HOME\}|/)[\w./@+-]+|[A-Za-z]:[\\/][\w.\\/@+ -]*?\.(?:py|ps1|sh|js|mjs|ts|bat|cmd))""")
 # Comment lines say what a script is about ("pauses the claude -p jobs"), not what it runs.
 COMMENT_RE = re.compile(r'^\s*(?:#|//|--|;|\*|/\*)')
 # Directories whose files are programs of his, worth reading; never interpreters or system libraries.
 SKIP_DIRS = ('/usr/bin/', '/bin/', '/usr/sbin/', '/sbin/', '/usr/lib/', '/lib/', '/opt/homebrew/bin/',
-             '/opt/homebrew/Cellar/', '/System/', '/Library/', '/proc/', '/dev/', '/etc/', '/tmp/', '/var/')
+             # NOSONAR(python:S5443) on the next line: path prefixes to skip, no file is touched
+             '/opt/homebrew/Cellar/', '/System/', '/Library/', '/proc/', '/dev/', '/etc/', '/tmp/', '/var/')  # NOSONAR
 
 
 def expand(p):
@@ -246,6 +249,7 @@ AGENT_EXE = (
     ('Claude Code', re.compile(r'^claude(?:\.exe)?$'), re.compile(r'@anthropic-ai[/\\]claude-code')),
     ('OpenCode', re.compile(r'^opencode(?:\.exe)?$'), None),
     ('Codex', re.compile(r'^codex(?:\.exe)?$'), None),
+    ('oh-my-pi', re.compile(r'^omp(?:\.exe)?$'), re.compile(r'(?:^|[/\\])omp$')),  # its launcher is a bun script
 )
 
 
@@ -255,7 +259,7 @@ def agent_of(args):
         return None
     exe = re.split(r'[/\\]', words[0])[-1]
     for name, rx, node in AGENT_EXE:
-        if rx.match(exe) or (node and exe.startswith('node') and len(words) > 1 and node.search(words[1])):
+        if rx.match(exe) or (node and exe.startswith(('node', 'bun')) and len(words) > 1 and node.search(words[1])):
             return name
     return None
 

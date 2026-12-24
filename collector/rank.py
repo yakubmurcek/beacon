@@ -174,6 +174,13 @@ def roblox(days, kc):
     return {'ok': True, 'through': through, 'now': now, 'since': since, 'robux_ever': robux_ever}, releases
 
 
+def apple_through(now=None):
+    """The last day Apple's daily sales report covers: yesterday once it is out (05:00 Pacific, Apple's own words in
+    the report API's answer), else the day before. Days with no sales have no report, so the newest row is no guide."""
+    now = now or datetime.datetime.now(zoneinfo.ZoneInfo('America/Los_Angeles'))
+    return now.date() - datetime.timedelta(days=1 if now.hour >= 5 else 2)
+
+
 def app_store(days, kc):
     apps = {}
     try:
@@ -219,7 +226,7 @@ def app_store(days, kc):
                                  'what': f'{name} {r.get("version")} on the App Store'})
         except NET_ERRORS as e:  # its release day is a nicety: the money still counts
             log.warning('app store: release of %s not read: %s', name, e)
-    through = (today() - datetime.timedelta(days=2)).isoformat()  # Apple's daily report lags 1-2 days
+    through = apple_through().isoformat()
     by_key = {'appstore_seen': seen_through} if seen_through and seen_through < through else {}
     return {'ok': True, 'apps': list(apps.values()), 'through': through, 'through_by': by_key,
             'unconverted': unconverted[:20]}, releases
@@ -253,6 +260,44 @@ def vercel(days):
     # every site that went live on each day of the last 5 weeks, for the Team page's "Shipped" (no rank effect)
     cut = (today() - datetime.timedelta(days=35)).isoformat()
     sites = sorted(({'name': n, 'day': d} for n, d in seen if d >= cut), key=lambda x: (x['day'], x['name']))
+    return {'ok': True, 'sites': sites}, releases
+
+
+CF = 'https://api.cloudflare.com/client/v4'
+
+
+def cloudflare(days):
+    """Production deploys of Workers and Pages sites on Cloudflare (the account the vault's token reads), counted
+    like Vercel's: one per site and day for the Team page's "Shipped", a site's first deploy of a week a release."""
+    hdr = {'Authorization': 'Bearer ' + run(['secrets', 'get', 'CLOUDFLARE_API_TOKEN'], timeout=30).strip()}
+    cut = since_day().isoformat()
+    seen = set()
+    for acct in get_json(CF + '/accounts', headers=hdr)['result']:
+        base = f"{CF}/accounts/{acct['id']}"
+        for w in get_json(base + '/workers/scripts', headers=hdr)['result']:
+            res = get_json(f"{base}/workers/scripts/{w['id']}/deployments", headers=hdr)['result']
+            for d in (res.get('deployments') if isinstance(res, dict) else res) or []:
+                seen.add((w['id'], local_day(d['created_on'])))
+        for proj in get_json(base + '/pages/projects', headers=hdr)['result']:
+            for page in range(1, 6):  # newest first, 25 a page: a site on a timer fills pages fast
+                res = get_json(f"{base}/pages/projects/{proj['name']}/deployments?env=production&per_page=25&page={page}",
+                               headers=hdr)['result']
+                for d in res:
+                    if (d.get('latest_stage') or {}).get('status') == 'success':
+                        seen.add((proj['name'], local_day(d['created_on'])))
+                if len(res) < 25 or min(local_day(d['created_on']) for d in res) < cut:
+                    break
+    seen = {(n, d) for n, d in seen if d >= cut}
+    weeks = {}
+    for name, day in seen:
+        add(days, day, 'deploys', 1)
+        date = datetime.date.fromisoformat(day)
+        monday = (date - datetime.timedelta(days=date.weekday())).isoformat()
+        weeks[(name, monday)] = min(day, weeks.get((name, monday), day))
+    releases = [{'key': f'cloudflare:{name}:{monday}', 'day': day, 'kind': 'web', 'what': name}
+                for (name, monday), day in weeks.items()]
+    cut35 = (today() - datetime.timedelta(days=35)).isoformat()
+    sites = sorted(({'name': n, 'day': d} for n, d in seen if d >= cut35), key=lambda x: (x['day'], x['name']))
     return {'ok': True, 'sites': sites}, releases
 
 
@@ -329,10 +374,8 @@ def calls(days):
         if cells[0] >= (today() - datetime.timedelta(days=31)).isoformat():
             recent.append({'day': cells[0], 'what': cells[4][:90]})
     when = run(['git', '-C', CALLS_REPO, 'log', '-1', '--format=%cI', 'origin/main']).strip()
-    # known up to the day the list last changed: a call not transcribed yet is not a 0
-    through = local_day(when) if when else today().isoformat()
-    return {'ok': True, 'through': max(through, max((r['day'] for r in recent), default=through)), 'recent': recent[:12],
-            'updated': when}
+    # a recording becomes a row minutes after it syncs, so today is known: no call today reads 0, not "late"
+    return {'ok': True, 'through': today().isoformat(), 'recent': recent[:12], 'updated': when}
 
 
 def bank(days):
@@ -371,8 +414,12 @@ def reach(days):
         if r.get('acct') in OWN_TIKTOK and isinstance(r.get('views'), (int, float)):
             vids.setdefault(r['id'], []).append(r)
             newest = max(newest, r['t'])
+    posted, cut = [], (today() - datetime.timedelta(days=35)).isoformat()
     for snaps in vids.values():
         snaps.sort(key=lambda r: r['t'])
+        day = local_ts_day(snaps[0].get('posted') or snaps[0]['t'])
+        if day >= cut:  # each of his videos as it went out, for the Team page's "Shipped" (no rank effect)
+            posted.append({'day': day, 'what': (snaps[-1].get('title') or '').strip()[:80], 'acct': snaps[0]['acct']})
         last = 0
         for i, r in enumerate(snaps):
             gain = r['views'] - last
@@ -396,6 +443,7 @@ def reach(days):
     if prev is None or time.time() - last_t > 3 * 3600:
         down['roblox_visits'] = 'Roblox visits last read ' + (local_ts_day(last_t) if prev is not None else 'never')
     return {'ok': True, 'down': down, 'through': today().isoformat(), 'tiktok': list(OWN_TIKTOK), 'videos': len(vids),
+            'posted': sorted(posted, key=lambda x: x['day']),
             'read_at': newest,
             # visits before rival-watch's first reading are not in the days: counting starts the day after it
             'since': {'roblox_visits': local_ts_day(first + 86400) if first else today().isoformat()}}
@@ -422,6 +470,7 @@ def collect(hub):
     step('roblox', roblox, kc)
     step('appstore', app_store, kc)
     step('vercel', vercel)
+    step('cloudflare', cloudflare)
     step('github', github)
     step('invoiced', invoiced, hub)
     step('mail', mail)
@@ -430,7 +479,8 @@ def collect(hub):
     step('reach', reach)
     # keys a working source owns are sent for every day of the window (0 where nothing happened), so the hub
     # can tell "nothing" from "not read"
-    owned = {'appstore': ('appstore_new', 'appstore_kc', 'appstore_paid'), 'vercel': ('deploys',), 'github': ('prs',),
+    owned = {'appstore': ('appstore_new', 'appstore_kc', 'appstore_paid'), 'vercel': ('deploys',),
+             'cloudflare': ('deploys',), 'github': ('prs',),
              'invoiced': ('invoiced_kc',), 'mail': ('emails_sent',), 'calls': ('calls',), 'bank': ('bank_in',)}
     d0 = since_day()
     for name, keys in owned.items():
@@ -453,7 +503,8 @@ def main():
     if '--dry' in sys.argv:
         print(json.dumps(payload, indent=1, sort_keys=True))
         return
-    req = urllib.request.Request(hub.rstrip('/') + '/api/rank/ingest', data=json.dumps(payload).encode(),
+    # NOSONAR(pythonsecurity:S5144) on the next line: the hub the operator's own config names
+    req = urllib.request.Request(hub.rstrip('/') + '/api/rank/ingest', data=json.dumps(payload).encode(),  # NOSONAR
                                  headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['token']})
     with urllib.request.urlopen(req, timeout=60) as r:
         res = json.loads(r.read())

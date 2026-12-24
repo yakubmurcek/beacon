@@ -48,8 +48,10 @@ LIMIT_SEC = 900           # a sign-in nobody finished ends by itself
 WARN_SEC = 3 * 86400      # the notice comes this long before a login ends
 CHECK_EVERY_SEC = 1800    # how often the hub reads each box's end date
 SSH = ['ssh', '-o', 'ConnectTimeout=10', '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR']  # no banner lines in the output
-LINUX_EXPIRY = ("python3 -c \"import json,os;print(json.load(open(os.path.expanduser('~/.claude/.credentials.json')))"
-                "['claudeAiOauth'].get('refreshTokenExpiresAt') or 0)\"")
+# A login whose tokens were wiped (the CLI's own logout or a failed refresh) keeps its old refreshTokenExpiresAt,
+# so the end date alone reads "ok" for weeks while the box is signed out: no refresh token counts as no login.
+LINUX_EXPIRY = ("python3 -c \"import json,os;o=json.load(open(os.path.expanduser('~/.claude/.credentials.json')))"
+                "['claudeAiOauth'];print(o.get('refreshToken') and o.get('refreshTokenExpiresAt') or 0)\"")
 URL_RE = re.compile(r'https://\S+/oauth/authorize\?\S+')
 ANSI_RE = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]')
 CODE_RE = re.compile(r'^[A-Za-z0-9_\-#.~]{10,400}$')
@@ -57,7 +59,11 @@ RUNNING = ('starting', 'waiting', 'checking')
 
 
 def box_dir(box: str) -> str:
-    return os.path.join(RUN_DIR, box)
+    """RUN_DIR/<box>: a box name is one plain path part, never a way out of RUN_DIR."""
+    name = os.path.basename(box)
+    if name != box or name in ('', '.', '..'):
+        raise ValueError(f'not a box name: {box!r}')
+    return os.path.join(RUN_DIR, name)
 
 
 def read_status(box: str) -> Status | None:
@@ -267,7 +273,7 @@ class Logins:
             self.ends[box] = (ends, now)
             st = state(ends, now)
             if self.notify and st in ('soon', 'out'):
-                when = time.strftime('%a %-d %b %H:%M', time.localtime(ends)) if ends else ''
+                when = settings.local(ends).strftime('%a %-d %b %H:%M') if ends else ''
                 self.notify({'title': f'🔑 Claude on {box} ' + (f'signs out {when}' if st == 'soon' else 'is signed out'),
                              'body': 'Tap, open the sign-in link, paste the code. About a minute.',
                              'link': f'{self.base}/machines#/login/{box}', 'level': 'normal',
@@ -285,6 +291,7 @@ class Logins:
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == 'run' and sys.argv[2] in BOXES:
-        sys.exit(run(sys.argv[2]))
+    named = next((b for b in BOXES if len(sys.argv) == 3 and sys.argv[1] == 'run' and b == sys.argv[2]), None)
+    if named is not None:  # the settings' own name for the box, not the argument
+        sys.exit(run(named))
     sys.exit(f'usage: {sys.argv[0]} run <box>   (boxes: {", ".join(BOXES) or "none in the settings"})')

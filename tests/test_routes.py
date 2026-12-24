@@ -18,16 +18,20 @@ class Stub:
         return lambda *a, **k: {}
 
 
-SERVICES = ('outcomes', 'studio', 'rank', 'aijobs', 'endings', 'machines', 'names', 'outreach', 'labs', 'rules', 'buildlog', 'knowledge')
+SERVICES = ('outcomes', 'studio', 'rank', 'aijobs', 'endings', 'machines', 'names', 'outreach', 'labs', 'rules', 'buildlog',
+            'knowledge', 'week', 'journey')
 AGENT = {'Authorization': 'Bearer tok'}
 PATHS = [
     '/api/outcomes', '/api/team', '/api/live', '/api/rank', '/api/ai', '/api/endings', '/api/endings/missed',
     '/api/endings/bogus', '/api/meta', '/api/machines', '/api/freshness', '/api/names', '/api/outreach',
     '/api/day', '/api/range', '/api/range?from=2026-01-01&to=2026-01-02', '/api/search', '/api/session',
     '/api/session?session=x', '/api/knowledge/overview', '/mcp', '/mcp/x', '/api/labs/views', '/api/tasks',
-    '/api/tasks/projects', '/api/tasks/auth', '/api/tasks/999', '/api/questions/file/nope.png', '/api/questions',
+    '/api/tasks/projects', '/api/tasks/flow', '/api/tasks/flow?days=abc',
+    '/api/tasks/auth', '/api/tasks/999', '/api/questions/file/nope.png',
+    '/api/questions',
     '/api/rules', '/api/gate/approval', '/api/gate/log', '/api/buildlog', '/api/buildlog/game',
-    '/api/buildlog/session', '/api/buildlog/zzz', '/buildlog/img/x.png', '/api/nothing', '/', '/outreach/doc?p=x.md',
+    '/api/buildlog/session', '/api/buildlog/zzz', '/api/week', '/api/journey', '/api/journey/7', '/api/journey/x',
+    '/buildlog/img/x.png', '/api/nothing', '/', '/outreach/doc?p=x.md',
 ]
 # path -> status (no services: anonymous, token; every service: anonymous, token), read from the router
 # before it became a table.
@@ -57,6 +61,8 @@ STATUS = {
     '/api/labs/views': (401, 200, 401, 200),
     '/api/tasks': (200, 200, 200, 200),
     '/api/tasks/projects': (200, 200, 200, 200),
+    '/api/tasks/flow': (200, 200, 200, 200),
+    '/api/tasks/flow?days=abc': (400, 400, 400, 400),  # a bad number is the caller's 400, not a 500
     '/api/tasks/auth': (401, 200, 401, 200),
     '/api/tasks/999': (404, 404, 404, 404),
     '/api/questions/file/nope.png': (401, 404, 401, 404),
@@ -69,6 +75,10 @@ STATUS = {
     '/api/buildlog/session': (401, 404, 401, 400),
     '/api/buildlog/zzz': (401, 404, 401, 404),
     '/buildlog/img/x.png': (401, 404, 401, 200),
+    '/api/week': (404, 404, 401, 200),
+    '/api/journey': (404, 404, 200, 200),
+    '/api/journey/7': (404, 404, 200, 200),
+    '/api/journey/x': (404, 404, 404, 404),
     '/api/nothing': (404, 404, 404, 404),
     '/': (200, 200, 200, 200),
     '/outreach/doc?p=x.md': (404, 404, 404, 404),

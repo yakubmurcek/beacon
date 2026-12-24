@@ -1,11 +1,12 @@
-// Usage page render: the totals and the order the sections draw in; where the time went.
-import { $, h, s } from './shared.js';
+// Usage page render: the totals and the order the sections draw in.
+import { $, clock, dayShort, h, num, s, usd } from './shared.js';
 import { initials, pname } from './names.js';
-import { layerTotal, months, renderCalendar, renderHours, renderTrend } from './usage-charts.js';
-import { isRange, setFilter, spanDays, state } from './usage-state.js';
+import { icon } from './usage-icons.js';
+import { LAYERS, layerTotal, months, renderCalendar, renderHours, renderTrend } from './usage-charts.js';
+import { isRange, spanDays, state } from './usage-state.js';
 import { isFloor, renderAgents, renderModels, renderProjects, renderSessions } from './usage-tables.js';
 import { hideTip, moveTip, renderTimeline, showTip, tipRow } from './usage-timeline.js';
-import { count, fmtInt, fmtMin, fmtShare, fmtTime, fmtTok, fmtUsd, projectColor, sessName, shortDate, sum } from './usage-util.js';
+import { count, fmtMin, fmtShare, fmtTok, projectColor, sessName } from './usage-util.js';
 
 export function render() {
   const d = state.data;
@@ -25,24 +26,6 @@ export function render() {
   renderSessions();
 }
 
-function delta(cur, base, label) {
-  if (base == null) return null;
-  const vs = h('span', { class: 'vs' }, ` vs ${label}`);
-  if (!base) return cur ? h('span', { class: 'delta' }, 'new', vs) : null;
-  const r = cur / base;
-  if (Math.abs(r - 1) < 0.01) return h('span', { class: 'delta' }, '≈ same', vs);
-  const txt = r >= 10 ? '10×+' : r >= 2 ? `${r.toFixed(1)}×` : `${Math.round(Math.abs(r - 1) * 100)}%`;
-  return h('span', { class: 'delta' }, `${r > 1 ? '↑' : '↓'} ${txt}`, vs);
-}
-
-// A share's change in percentage points: 69% to 73% is "4 pts", not "6%".
-function deltaPts(cur, base, label) {
-  if (cur == null || base == null) return null;
-  const pts = Math.round((cur - base) * 100);
-  const vs = h('span', { class: 'vs' }, ` vs ${label}`);
-  return h('span', { class: 'delta' }, pts ? `${pts > 0 ? '↑' : '↓'} ${Math.abs(pts)} pts` : '≈ same', vs);
-}
-
 // A delta as a small colored pill: ▲ 75% (the comparison is in its tooltip).
 function pill(cur, base, label) {
   if (base == null || cur == null) return null;
@@ -52,9 +35,9 @@ function pill(cur, base, label) {
   const txt = r >= 10 ? '10×+' : r >= 2 ? `${r.toFixed(1)}×` : `${Math.round(Math.abs(r - 1) * 100)}%`;
   return h('span', { class: 'pill ' + (r > 1 ? 'up' : 'down'), title: `vs ${label}` }, `${r > 1 ? '▲' : '▼'} ${txt}`);
 }
-function tile(icon, label, value, pillEl, pic, title) {
+function tile(ic, label, value, pillEl, pic, title) {
   return h('div', { class: 'kpi pic' },
-    h('div', { class: 'k-top', title }, h('span', { class: 'k-ic' }, icon), h('span', { class: 'label' }, label), pillEl),
+    h('div', { class: 'k-top', title }, h('span', { class: 'k-ic' }, icon(ic)), h('span', { class: 'label' }, label), pillEl),
     h('div', { class: 'value' }, value), h('div', { class: 'k-pic' }, pic));
 }
 
@@ -92,8 +75,7 @@ function hoursPic(perHour, nowHour) {
           k === busiest && m ? h('div', { class: 'tip-detail' }, 'busiest hour') : null]),
       }, m ? h('b', { style: `height:${Math.max(8, Math.min(100, (m / 60) * 100)).toFixed(0)}%` }) : null);
     })),
-    h('div', { class: 'h24-axis' }, [0, 6, 12, 18].map((k) => h('span', { style: `left:${(k / 24) * 100}%` },
-      k === 0 ? '🌙 00' : k === 12 ? '☀️ 12' : String(k).padStart(2, '0')))));
+    h('div', { class: 'h24-axis' }, [0, 6, 12, 18].map((k) => h('span', { style: `left:${(k / 24) * 100}%` }, String(k).padStart(2, '0')))));
 }
 // Hover, focus or tap shows the tooltip at once (a native title waits a second and never shows on a phone).
 function tipOn(nodes) {
@@ -132,10 +114,29 @@ function dotsPic(sessions) {
     h('div', null, 'Filled: you typed to it. Ring: it started on its own. Color: its project.')];
   return h('div', { class: 'dots-wrap' }, h('div', { class: 'dots' }, shown.map((d) => h('i', {
     class: d.asked ? 'on' : 'off', style: `--c:${d.color}`, 'aria-label': `${pname(d.x.project)}: ${sessName(d.x)}`,
-    ...tipOn(() => [h('b', null, sessName(d.x)), tipRow(d.color, fmtTime(d.x.start), pname(d.x.project)),
+    ...tipOn(() => [h('b', null, sessName(d.x)), tipRow(d.color, clock(d.x.start), pname(d.x.project)),
       h('div', { class: 'tip-detail' }, d.asked ? 'you asked' : 'ran on its own')]) }))),
   h('div', { class: 'dots-k', ...tipOn(why) }, h('span', null, h('i', { class: 'on' }), `${asked} you asked`),
     h('span', null, h('i', { class: 'off' }), `${dots.length - asked} on their own`), h('span', { class: 'q' }, 'color = project')));
+}
+
+// The day's tokens as one bar cut by who drove them, the same colors as the 7 / 30 day chart.
+function layersPic(t) {
+  const all = layerTotal(t) || 1;
+  const parts = LAYERS.filter((l) => t[l.key] > 0).sort((a, b) => t[b.key] - t[a.key]);
+  return h('div', { class: 'tk-wrap' },
+    h('div', { class: 'tk-bar' }, parts.map((l) => h('i', { style: `flex:${t[l.key]} 1 0;background:${l.color}`, 'aria-label': `${l.label}: ${fmtTok(t[l.key])}`,
+      ...tipOn(() => [h('b', null, l.label), h('div', null, `${fmtTok(t[l.key])} tokens · ${fmtShare(t[l.key] / all)}`)]) }))),
+    h('div', { class: 'bubbles-k' }, parts.slice(0, 3).map((l) => h('span', null, h('i', { style: `background:${l.color}` }), l.label.replace(/ \(.*/, '')))));
+}
+
+function tokensTile(t, day, base, baseLabel, buckets, blabel) {
+  const total = layerTotal(t);
+  const whose = Object.values(state.filter).some(Boolean) ? 'Tokens used by what the filters above pick' : 'Every token the agents used, on all machines';
+  const title = `${whose}: ${fmtTok(t.cache_read)} re-read from the cache, ${fmtTok(t.cache_write_5m + t.cache_write_1h)} written to it, ${fmtTok(t.input)} other input, ${fmtTok(t.output)} written by the models.`;
+  if (day) return tile('flame', 'Tokens', fmtTok(total), null, layersPic(t), `${title}\nBar: who drove them.`);
+  return tile('flame', 'Tokens', fmtTok(total), pill(total, base && layerTotal(base), baseLabel),
+    columnsPic(buckets.map(layerTotal), 'var(--s7)', buckets.map((x) => `${blabel(x)} · ${fmtTok(layerTotal(x))}`)), title);
 }
 
 function renderKpis(d) {
@@ -148,63 +149,34 @@ function renderKpis(d) {
   const perHour = (x) => (x && pricedMin(x) > 0 && x.cost > 0 ? x.cost / (pricedMin(x) / 60) : null);
   const unknown = !t.cost && t.unpriced_calls > 0;
   const costTitle = [
-    unknown ? `${count(t.unpriced_calls, 'call')} with no verified price.` : `List price of the tokens used. Without the prompt cache: ${fmtUsd(t.uncached)} (cache saved ${fmtUsd(saved)}).`,
+    unknown ? `${count(t.unpriced_calls, 'call')} with no verified price.` : `List price of the tokens used. Without the prompt cache: ${usd(t.uncached)} (cache saved ${usd(saved)}).`,
     t.unpriced_calls && !unknown ? `Excludes ${count(t.unpriced_calls, 'unpriced call')}.` : null,
-    perHour(t) != null ? `${fmtUsd(perHour(t))} per active hour.` : null,
+    perHour(t) != null ? `${usd(perHour(t))} per active hour.` : null,
     day ? 'Line: today so far. Dashes: a usual day.' : null,
   ].filter(Boolean).join('\n');
   const cum = (xs) => { let a = 0; return xs.map((v) => (a += v)); };
   const nowH = d.is_today ? Math.min(24, Math.ceil((Date.now() / 1000 - d.start) / 3600)) : 24;
   const buckets = !day && spanDays() > 90 ? months(d.days) : d.days;
-  const blabel = (x) => (x.month ? x.date.slice(0, 7) : shortDate(x.date));
+  const blabel = (x) => (x.month ? x.date.slice(0, 7) : dayShort(x.date));
   // Minutes with an agent running, per hour (a day), or per day (a range).
   const perHourMin = day ? Array.from({ length: 24 }, (_, k) => d.concurrency.slice(k * 60, k * 60 + 60).filter((c) => c > 0).length) : null;
   const projects = d.by_project.filter((p) => p.active_min > 0).sort((a, b) => b.active_min - a.active_min);
   const sessTitle = [`${count(t.prompts, 'prompt')} · ${count(t.calls, 'model call')}.`,
-    t.hands_off != null ? `Hands-off: ${fmtShare(t.hands_off)} of ${fmtTok(layerTotal(t))} tokens ran without you driving (${count(t.asks, 'ask')}, ${count(t.nudges, 'nudge')}, ${fmtInt(t.steers)} mid-run).` : null,
-    day && t.peak ? `Peak: ${t.peak} agents at once at ${fmtTime(t.peak_ts)}.` : null, 'A batch of identical runs is one dot.'].filter(Boolean).join('\n');
+    t.hands_off != null ? `Hands-off: ${fmtShare(t.hands_off)} of ${fmtTok(layerTotal(t))} tokens ran without you driving (${count(t.asks, 'ask')}, ${count(t.nudges, 'nudge')}, ${num(t.steers)} mid-run).` : null,
+    day && t.peak ? `Peak: ${t.peak} agents at once at ${clock(t.peak_ts)}.` : null, 'A batch of identical runs is one dot.'].filter(Boolean).join('\n');
   const items = [
-    tile('💰', 'API value', unknown ? 'unpriced' : isFloor(t) ? [h('span', { class: 'muted' }, '≥ '), fmtUsd(t.cost)] : fmtUsd(t.cost),
+    tokensTile(t, day, base, baseLabel, buckets, blabel),
+    tile('coin', 'API value', unknown ? 'unpriced' : isFloor(t) ? [h('span', { class: 'muted' }, '≥ '), usd(t.cost)] : usd(t.cost),
       unknown ? null : pill(t.cost, base?.cost, baseLabel),
-      day ? areaPic(cum(d.cost_by_hour), cum(d.baseline_cost_by_hour), nowH) : columnsPic(buckets.map((x) => x.cost || 0), 'var(--s1)', buckets.map((x) => `${blabel(x)} · ${fmtUsd(x.cost || 0)}`)),
+      day ? areaPic(cum(d.cost_by_hour), cum(d.baseline_cost_by_hour), nowH) : columnsPic(buckets.map((x) => x.cost || 0), 'var(--s1)', buckets.map((x) => `${blabel(x)} · ${usd(x.cost || 0)}`)),
       costTitle),
-    tile('⏱️', 'Agents working', fmtMin(t.active_min), pill(t.active_min, base?.active_min, baseLabel),
+    tile('timer', 'Agents working', fmtMin(t.active_min), pill(t.active_min, base?.active_min, baseLabel),
       day ? hoursPic(perHourMin, d.is_today ? (Date.now() / 1000 - d.start) / 3600 : null)
         : columnsPic(buckets.map((x) => x.active_min || 0), 'var(--s3)', buckets.map((x) => `${blabel(x)} · ${fmtMin(x.active_min)}`)),
       'Minutes with at least one agent working.'),
-    tile('📁', 'Projects', fmtInt(projects.length), pill(t.projects, base?.projects, baseLabel), bubblesPic(projects),
+    tile('folder', 'Projects', num(projects.length), pill(t.projects, base?.projects, baseLabel), bubblesPic(projects),
       projects[0] ? `Bubble size = agent time. Most: ${pname(projects[0].name)}.` : null),
-    tile('💬', 'Sessions', fmtInt(t.sessions), pill(t.sessions, base?.sessions, baseLabel), dotsPic(d.sessions), sessTitle),
+    tile('chat', 'Sessions', num(t.sessions), pill(t.sessions, base?.sessions, baseLabel), dotsPic(d.sessions), sessTitle),
   ];
   $('kpis').replaceChildren(...items);
-}
-
-// ------------------------------------------------------------------ where the time went
-
-// One bar of active time by project: the period's story in one line.
-const SPLIT_TOP = 7;
-function renderSplit(d) {
-  const ps = d.by_project.filter((p) => p.active_min > 0).sort((a, b) => b.active_min - a.active_min);
-  const total = sum(ps.map((p) => p.active_min));
-  $('split-panel').hidden = !total;
-  if (!total) return;
-  const top = ps.slice(0, SPLIT_TOP);
-  const rest = ps.slice(SPLIT_TOP);
-  const segs = top.map((p) => ({ name: pname(p.name), min: p.active_min, cost: p.cost, color: projectColor(p.name), p }));
-  if (rest.length) segs.push({ name: `${rest.length} more`, min: sum(rest.map((p) => p.active_min)), cost: sum(rest.map((p) => p.cost || 0)), color: 'var(--other)', more: true });
-  const tip = (x) => [h('strong', null, x.name), h('div', null, `${fmtMin(x.min)} · ${Math.round((x.min / total) * 100)}% of agent time`),
-    x.cost ? h('div', null, `${fmtUsd(x.cost)} API value`) : null];
-  $('split').replaceChildren(
-    h('div', { class: 'split-bar' }, segs.map((x) => {
-      const share = x.min / total;
-      return h('button', {
-        class: 'seg-part' + (share < 0.07 ? ' narrow' : ''), style: `flex:${x.min} 1 0;background:${x.color}`,
-        'aria-label': `${x.name}: ${fmtMin(x.min)}`,
-        onmouseenter: (e) => showTip(e, tip(x)), onmousemove: moveTip, onmouseleave: hideTip,
-        onclick: () => (x.more ? null : setFilter('project', x.name)),
-      }, share >= 0.07 ? [h('span', { class: 'n' }, x.name), h('span', { class: 'v' }, `${Math.round(share * 100)}%`)] : null);
-    })),
-    h('div', { class: 'split-keys' }, segs.map((x) => h('span', null, h('i', { style: `background:${x.color}` }),
-      x.name, h('b', null, fmtMin(x.min))))),
-  );
 }

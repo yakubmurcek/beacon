@@ -6,7 +6,8 @@ rule across the repo, so moving code between files is free (size rules count how
 quality-baseline.json:
 
 - a rule above its baseline (or a rule that had none) fails, naming the files that hold it;
-- a count below its baseline is progress: `--update` writes the lower number so it can't come back.
+- a count below its baseline is progress, and slack the next finding of that rule hides in: the run fails until
+  `--update` writes the lower number and it is committed.
 
 `--update` never raises a number, so the baseline can only move down.
 """
@@ -130,7 +131,9 @@ def save_lint(lint: dict[str, int]) -> None:
 def baseline_raised(rev: str) -> bool:
     """Whether quality-baseline.json allows worse numbers than it did at `rev`: more of a lint rule or a type
     error count (`at_most`), less coverage or mutation score (`at_least`), or a score dropped altogether."""
-    old = subprocess.run(["git", "-C", str(ROOT), "show", f"{rev}:{BASELINE.name}"], capture_output=True, text=True, check=False)
+    # NOSONAR(S8705) on the next line: REV from scripts/check or the operator, list argv, no shell
+    old = subprocess.run(["git", "-C", str(ROOT), "show", f"{rev}:{BASELINE.name}"],  # NOSONAR
+                         capture_output=True, text=True, check=False)
     if old.returncode:
         return False  # no baseline at that commit yet: nothing to compare
     before, now = sections(json.loads(old.stdout)), sections(json.loads(BASELINE.read_text()))
@@ -171,7 +174,11 @@ def main() -> int:
         save_lint(dict(sorted(lowered.items())))
         print(f"baseline lowered by {gained} findings")
     elif gained:
-        print(f"ratchet ok; {gained} findings fixed: run scripts/ratchet.py --update and commit the baseline")
+        behind = ", ".join(f"{rule} {n} → {lowered.get(rule, 0)}" for rule, n in baseline.items() if lowered.get(rule, 0) != n)
+        print(f"Quality ratchet: {gained} findings fixed, so the baseline is behind and a new finding can hide in the gap "
+              f"({behind}). Run PATH=\".venv/bin:node_modules/.bin:$PATH\" python scripts/ratchet.py --update "
+              "and commit quality-baseline.json.")
+        return 1
     else:
         print(f"ratchet ok ({sum(baseline.values())} known findings, none new)")
     return 0
