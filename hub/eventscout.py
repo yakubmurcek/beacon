@@ -1,18 +1,22 @@
 # pyright: strict
-"""The networking scout at http://beacon/events: what each weekly run really did and which events it found.
+"""Events worth going to, at http://beacon/events: the networking scout's newest list, his marks on it, and each weekly run.
 
 The scout is a weekly job on the home server (outside this repo): two model runs look for in-person events apart from
 each other, a third merges and scores them, and plain code checks the links, remembers last run's events and picks the
-best new ones for the phone. When it is done it posts the run here; the page replays it.
+best new ones for the phone. When it is done it posts the run here.
 
 POST /api/eventscout (TASKS_TOKEN): one run, {"at": local ISO time, "events": [...], "trace": {"agents": [...]},
      "found": {"a": 14, "b": 18}, "missing": [], "picks": [...], "sent": [...], "pinged": bool, "failed": reason | null,
      "tries": [{"name": "a", "try": 1, "seconds": 600, "cost": 1.6 | null (list price, $), "result": "ok" | why not}]}.
      The same `at` again replaces that run, so a retry never makes a double.
-GET  /api/eventscout[?run=<id>]: {"runs": [numbers per run, newest first], "run": one whole run (the newest that brought
-     a list, or the asked one), "job": the job's live state}. It says where he plans to be: his login or the token only.
+GET  /api/eventscout[?run=<id>]: {"list": {"at", "events": [...]} (the newest list's events still ahead, with his marks),
+     "runs": [numbers per run, newest first], "run": one whole run (the newest that brought a list, or the asked one),
+     "job": the job's live state, "marks_ok": bool}. It says where he plans to be: his login or the token only.
+POST /api/eventscout/mark (his login only): {"url", "start", "mark": "going" | "hidden", "on": bool} -> {"list", "marks_ok"}.
+     Going is one date; hidden ("Not for me") is the event and every date of its club, on later lists too.
 
 Runs are JSON files in the hub's data folder (`eventscout/<id>.json`), no table: a run is written once and read whole.
+His marks are `eventscout/marks.json`: {"going" | "hidden": {"<url>|<start>": the event as it was when he marked it}}.
 """
 import datetime
 import json
@@ -20,6 +24,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import zoneinfo
 from collections import Counter
 from typing import Any, cast
@@ -38,6 +43,10 @@ ACCESS = ('open', 'waitlist', 'closed', 'unknown')
 LINKS = ('ok', 'blocked', 'dead', 'unknown')
 AGENTS = ('a', 'b', 'lead')
 KINDS = ('search', 'open', 'read')
+MARKS = ('going', 'hidden')
+EVENT = ('title', 'url', 'start', 'city', 'price', 'why', 'clients', 'job', 'access', 'note', 'link',
+         'found_by')  # what is kept with a mark
+TRACKING = re.compile(r'(?:utm_\w+|fbclid|gclid|ref)=')
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 
 
@@ -129,6 +138,41 @@ def normal(body: object) -> Obj:
             'agents': [a for a in map(agent, rows(obj(b.get('trace')).get('agents'))) if a]}
 
 
+def key_of(e: Obj) -> str:
+    return f"{e['url']}|{e['start']}"
+
+
+def page_of(url: str) -> str:
+    """A link without what changes from week to week: the scheme, www, tracking and the last slash."""
+    page, _, query = url.partition('#')[0].partition('?')
+    kept = '&'.join(q for q in query.split('&') if q and not TRACKING.match(q))
+    return re.sub(r'^https?://(www\.)?', '', page, flags=re.IGNORECASE).rstrip('/').lower() + (f'?{kept}' if kept else '')
+
+
+def words(title: str) -> set[str]:
+    return set(re.findall(r'\w+', title.lower()))
+
+
+def same_club(a: Obj, b: Obj) -> bool:
+    """Dates of one event or club: the same page and most of the title, or the same day, city and title under another
+    link. The scout joins a club's dates the same way; one page alone may list many different events."""
+    x, y = words(a['title']), words(b['title'])
+    if page_of(a['url']) == page_of(b['url']):
+        return len(x & y) >= 0.6 * max(1, min(len(x), len(y)))
+    return x == y and a['start'][:10] == b['start'][:10] and a['city'].lower() == b['city'].lower()
+
+
+def ahead(e: Obj, now: str) -> bool:
+    """Not over: it has not begun yet, or its hour is unknown and its day is not over. One he is going to stays all day."""
+    if e['going'] or len(e['start']) < 16 or e['start'][11:16] == '00:00':
+        return e['start'][:10] >= now[:10]
+    return e['start'][:16] >= now[:16]
+
+
+def best(e: Obj) -> int:
+    return max(e['clients'], e['job'])
+
+
 def numbers(run: Obj) -> Obj:
     """The run in numbers: the one place they are counted, for the page, its history and Labs."""
     events: list[Obj] = run['events']
@@ -151,7 +195,7 @@ def numbers(run: Obj) -> Obj:
 def shown(run: Obj) -> Obj:
     """The run for the page: its numbers, each event with its marks, and the trace in seconds from the start."""
     picks, sent = set(run['picks']), set(run['sent'])
-    keyed = [(e, f"{e['url']}|{e['start']}") for e in run['events']]
+    keyed = [(e, key_of(e)) for e in run['events']]
     events = [{**e, 'picked': key in picks, 'sent': key in sent} for e, key in keyed]
     zero = min((a['start'] for a in run['agents']), default=run['at'])
     end = max([a['end'] for a in run['agents']], default=zero)
@@ -161,19 +205,63 @@ def shown(run: Obj) -> Obj:
             'code': [round(end - zero, 1), round(max(end, run['at']) - zero, 1)]}  # from the last model run to the finished list
 
 
+def whole(path: str, data: object) -> None:
+    """Writes a JSON file in one step: a reader sees the old one or the new one, never half."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f'{path}.{os.getpid()}.{threading.get_ident()}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+class Marks:
+    """His Going and Not for me, in one small file. Each keeps the event as it was, to know it again on the next list."""
+
+    def __init__(self, path: str) -> None:
+        self.path, self.lock = path, threading.Lock()
+
+    def read(self) -> tuple[dict[str, dict[str, Obj]], bool]:
+        """(the marks, could they be read): a broken file is no marks and False, never the page's end."""
+        none: dict[str, dict[str, Obj]] = {m: {} for m in MARKS}
+        try:
+            with open(self.path, encoding='utf-8') as f:
+                kept: object = json.load(f)
+            if not isinstance(kept, dict):
+                raise ValueError('not an object')
+            by_mark = obj(cast(object, kept))
+            return {m: {k: event({**obj(e), 'access_note': obj(e).get('note')}, 0) for k, e in obj(by_mark.get(m)).items()}
+                    for m in MARKS}, True
+        except FileNotFoundError:
+            return none, True
+        except (OSError, ValueError, TypeError) as e:
+            log.warning('marks: %s', e)
+            return none, False
+
+    def change(self, mark: str, on: bool, chosen: Obj, club: list[Obj]) -> None:
+        """Sets or lifts one mark. Lifting also drops the marks that reached this event from an earlier list."""
+        with self.lock:
+            marks, readable = self.read()
+            if not readable:  # what was in it is kept for a look, not written over
+                os.replace(self.path, f'{self.path}.broken-{datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)):%Y%m%d%H%M%S}')
+            if mark == 'going':
+                marks[mark] = {k: e for k, e in marks[mark].items()
+                               if k not in (key_of(chosen), chosen['going_as'])}
+            else:
+                marks[mark] = {k: e for k, e in marks[mark].items() if not any(same_club(e, c) for c in club)}
+            if on:
+                marks[mark][key_of(chosen)] = {k: v for k, v in chosen.items() if k in EVENT}
+            whole(self.path, marks)
+
+
 class EventScout:
     def __init__(self, folder: str, machines: Any = None) -> None:
         self.folder, self.machines = folder, machines
+        self.marks = Marks(os.path.join(folder, 'marks.json'))
         self.read: dict[str, tuple[int, Obj]] = {}  # file name -> (its change time, the run)
 
     def save(self, body: object) -> Obj:
         run = normal(body)
-        os.makedirs(self.folder, exist_ok=True)
-        path = os.path.join(self.folder, run['id'] + '.json')
-        tmp = f'{path}.{os.getpid()}.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(body, f, ensure_ascii=False)
-        os.replace(tmp, path)
+        whole(os.path.join(self.folder, run['id'] + '.json'), body)
         return {'ok': True, 'run': run['id'], 'events': len(run['events'])}
 
     def runs(self) -> list[Obj]:
@@ -212,6 +300,45 @@ class EventScout:
                             'last_run': j.get('last_run'), 'next_run': j.get('next_run')}
         return None
 
+    def coming(self, runs: list[Obj], now: str | None = None) -> Obj:
+        """The newest list's events still ahead, best first, each with his marks and its `club`: the dates of one club
+        share the number. A date he goes to stays even when the newest list no longer has it (`gone`)."""
+        now = now or f'{datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)):%Y-%m-%dT%H:%M}'
+        run = next((r for r in runs if not r['failed']), None)
+        marks, readable = self.marks.read()
+        listed: list[Obj] = run['events'] if run else []
+        going, hidden = marks['going'], list(marks['hidden'].values())
+        on_list = {key_of(e) for e in listed}
+        moved = {k: e for k, e in going.items() if k not in on_list}  # marked under another link or hour
+        out: list[Obj] = []
+        for i, e in enumerate(listed):
+            key = key_of(e)
+            mark = key if key in going else next(
+                (k for k, m in moved.items() if m['start'][:10] == e['start'][:10] and same_club(m, e)), None)
+            moved.pop(mark or '', None)
+            out.append({**e, 'club': i if e['series'] is None else e['series'], 'going': mark is not None,
+                        'going_as': mark, 'gone': False})
+        out += [{**e, 'club': len(listed) + i, 'going': True, 'going_as': k, 'gone': True}
+                for i, (k, e) in enumerate(moved.items())]
+        shut = {e['club'] for e in out if any(same_club(h, e) for h in hidden)}
+        events = [{**e, 'hidden': e['club'] in shut} for e in out if ahead(e, now)]
+        events.sort(key=lambda e: (-best(e), -e['clients'], e['start']))
+        return {'list': {'at': run['at'] if run else None, 'events': events}, 'marks_ok': readable}
+
+    def mark(self, body: object, now: str | None = None) -> Obj:
+        """His tap on one event of the list; the answer is the list with it."""
+        b = obj(body)
+        mark, on, key = b.get('mark'), b.get('on'), f"{b.get('url')}|{b.get('start')}"
+        if mark not in MARKS or not isinstance(on, bool):
+            raise ValueError('expected {"url", "start", "mark": "going" or "hidden", "on": true or false}')
+        runs = self.runs()
+        events = self.coming(runs, now)['list']['events']
+        chosen = next((e for e in events if key_of(e) == key), None)
+        if not chosen:
+            raise ValueError('this event is not on the list any more')
+        self.marks.change(str(mark), on, chosen, [e for e in events if e['club'] == chosen['club']])
+        return self.coming(runs, now)
+
     def view(self, run_id: str | None = None) -> Obj:
         runs = self.runs()
         if run_id:
@@ -220,23 +347,24 @@ class EventScout:
                 raise ValueError('no such run')
         else:  # a failed run says so on top; the list under it is the last one that worked
             run = next((r for r in runs if not r['failed']), runs[0] if runs else None)
-        return {'runs': [numbers(r) for r in runs], 'run': shown(run) if run else None, 'job': self.job(), 'late_days': LATE_DAYS}
+        return {**self.coming(runs), 'runs': [numbers(r) for r in runs], 'run': shown(run) if run else None,
+                'job': self.job(), 'late_days': LATE_DAYS}
 
     def items(self, today: datetime.date | None = None) -> Obj:
-        """The Labs list: the last list's events from today on, best score first, a club's further days left out."""
-        run = next((r for r in self.runs() if not r['failed']), None)
-        day = (today or datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)).date()).isoformat()
-        kept: list[Obj] = run['events'] if run else []
-        events = [e for e in kept if e['start'][:10] >= day and e['series'] is None]
-        events.sort(key=lambda e: (-max(e['clients'], e['job']), -e['clients'], e['start']))
+        """The Labs list: what is still ahead and not hidden, best score first, a club's further days left out."""
+        got = self.coming(self.runs(), f'{today}T00:00' if today else None)['list']
+        events: list[Obj] = []
+        for e in got['events']:
+            if not e['hidden'] and all(e['club'] != o['club'] for o in events):
+                events.append(e)
         items: list[Obj] = []
         for e in events:
-            start, best = datetime.datetime.fromisoformat(e['start']), max(e['clients'], e['job'])
+            start, top = datetime.datetime.fromisoformat(e['start']), best(e)
             clock = f' {start:%H:%M}' if start.hour or start.minute else ''
             when = f'{DAYS[start.weekday()]} {start.day}.{start.month}.{clock}'
             door = {'closed': ' · write to the organizer first', 'waitlist': ' · full, waitlist'}.get(e['access'], '')
-            items.append({'title': e['title'], 'tone': 'good' if best >= GOOD else '',
-                          'sub': f"{best}/10 {'clients' if e['clients'] >= e['job'] else 'job'} · {when} "
+            items.append({'title': e['title'], 'tone': 'good' if top >= GOOD else '',
+                          'sub': f"{top}/10 {'clients' if e['clients'] >= e['job'] else 'job'} · {when} "
                                  f"{e['city']}{door}" + (f" · {e['why']}" if e['why'] else '')})
         return {'kind': 'items', 'items': items, 'count': len(items), 'worth': sum(x['tone'] == 'good' for x in items),
-                'at': run['at'] if run else None}
+                'at': got['at']}

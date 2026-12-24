@@ -251,10 +251,6 @@
       "Reply with exactly"
     ]
   },
-  "journey": {
-    "_about": "The Journeys page (hub/journey.py, http://beacon/journey): the id of the finished agent task it opens on. That one shows its name and words; every other task's name stays hidden until the eye button is tapped, so the page can be shown to a visitor. null = the latest one, name hidden.",
-    "example_task": null
-  },
   "playtests": {
     "_about": "Playtest numbers for Labs (hub/playtests.py): the game server answers GET stats_url?days=N with counts only; the token is the PLAYTESTS_TOKEN env secret. Empty = no playtest cards.",
     "stats_url": "",
@@ -281,12 +277,15 @@
   "uptime_commands": {
     "_about": "Machines page uptime line (hub/uptime.py): per machine, a command that prints its uptime and outages as JSON ({uptime: {7d, 30d}, uptime_unplanned: {7d, 30d}, outages: [{start, end, minutes, kind, note}], down_now}). Empty = no uptime line."
   },
+  "clients": {
+    "_about": "Client apps on the Clients page (hub/clients.py, http://beacon/clients), one block per app: {\"shop\": {name, what, url, project, machine, pipeline: a [[pipeline]] name in the workflow registry (the diagram), status: a command printing the app's watch as JSON, runs: a command printing its run log as JSON}}. The JSON shapes are in hub/clients.py. Empty = the page says none is set up."
+  },
   "job_search": {
     "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. Empty = no job search on the page. examples/job-search is a worked example to copy; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",
     "data": ""
   },
   "knowledge": {
-    "_about": "Knowledge (hub/knowledge.py) and Notes only (hub/shownotes.py). quiet_days: how long a source may bring nothing new before it counts as stopped (3 when unnamed). retired: sources that ended on purpose. steps: the jobs behind each step of the picture on the first screen, by the name Machines shows. show_list: the file that names every note the Notes only page may show; missing = that page is empty.",
+    "_about": "Knowledge (hub/knowledge.py) and its Share view (hub/shownotes.py). quiet_days: how long a source may bring nothing new before it counts as stopped (3 when unnamed). retired: sources that ended on purpose. steps: the jobs behind each step under How search works, by the name Machines shows. show_list: the file that names every note the Share view may show; missing = that page is empty.",
     "quiet_days": {"claude-sessions": 1, "icloud-mail": 2, "imessage": 2, "transcripts": 14, "brain": 2},
     "retired": ["hermes"],
     "steps": {"collect": ["ai-corpus-ingest"], "index": ["gbrain-notes-sync", "gbrain-refresh"], "meaning": ["gbrain-embed"], "ask": ["gbrain", "ai-corpus-mcp"]},

@@ -1,5 +1,5 @@
-// What Knowledge (knowledge.js) and Notes only (notes-only.js) both draw: the way a question travels, the lit search
-// words, and a note's markdown. Nothing here fetches or remembers anything, so the page a stranger sees can use it.
+// What Knowledge (knowledge.js) and its Share view (notes-only.js) draw: the lit search words, a note's markdown, icons,
+// and Knowledge's five steps of a search. Nothing here fetches or remembers anything, so the Share view can use it.
 import { ago, clock, dayMonth, esc, h, isoDay, pragueToday, s, styled } from './shared.js';
 
 /** today 14:05 · yesterday 14:05 · 1 Dec(, 14:05) */
@@ -24,6 +24,9 @@ const ICONS = {
   meaning: ['M12 3v4', 'M12 17v4', 'M3 12h4', 'M17 12h4', 'm6 6 2.5 2.5', 'm15.5 15.5 2.5 2.5', 'm18 6-2.5 2.5', 'm8.5 15.5-2.5 2.5'],
   ask: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0z', 'M12 17v4'],
   answer: ['m5 12.5 4.5 4.5L19 7.5'],
+  screen: ['M3 4h18v12H3z', 'M8 20h8', 'M12 16v4'],
+  clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 7v5l3 2'],
+  warn: ['M12 4 2.5 20h19z', 'M12 10v4', 'M12 17v.01'],
 };
 /** A line icon in the current colour. @param {string} name */
 export const icon = (name) => s('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
@@ -33,10 +36,10 @@ const STEPS = [
   ['collect', 'Collect', 'new things, copied in'],
   ['index', 'Index', 'every word, ready to find'],
   ['meaning', 'Meaning', 'same idea, other words'],
-  ['ask', 'MCP', 'one door for any AI tool'],
+  ['ask', 'MCP', 'for AI tools'],
   ['answer', 'Answer', 'with its source and date'],
 ];
-/** How a question travels, as five stops on a line. With `live` (the overview's steps) each stop says how it is doing.
+/** How search works, as five stops on a line. With `live` (the overview's steps) each stop says how it is doing.
  * @param {{step: string, state: string, last: number | null}[]} [live] @param {Record<string, string>} [words] */
 export function flow(live, words) {
   const by = new Map((live || []).map((x) => [x.step, x]));
@@ -47,7 +50,7 @@ export function flow(live, words) {
     if (x.state !== 'ok') return h('span', { class: 'flow-live' }, 'not reported');
     return h('span', { class: 'flow-live ok' }, key === 'ask' ? 'on now' : x.last ? ago(x.last) : 'on');
   };
-  return h('ol', { class: 'flow', 'aria-label': 'How a question travels' }, STEPS.map(([key, label, sub]) =>
+  return h('ol', { class: 'flow', 'aria-label': 'How search works' }, STEPS.map(([key, label, sub]) =>
     h('li', { class: `flow-step flow-${key}` }, h('span', { class: 'flow-ic' }, icon(key)), h('b', {}, label), h('span', { class: 'flow-sub' }, (words && words[key]) || sub), status(key))));
 }
 

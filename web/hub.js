@@ -44,9 +44,11 @@
       const r = await fetch('/api/questions?status=open&limit=500&brief=1', { cache: 'no-cache' });
       if (!r.ok) return;
       const now = Date.now() / 1000;  // cards he put off with Later don't count until they come back
-      const qs = ((await r.json()).questions || []).filter((q) => !(q.later_until > now));
-      show(qs.length);
-      put(KEY, qs.length);
+      const got = await r.json();
+      const qs = (got.questions || []).filter((q) => !(q.later_until > now));
+      const waiting = Number(got.on_him) || 0;
+      show(waiting);
+      put(KEY, waiting);
       alertNew(qs);
     } catch { /* hub down: keep the last count */ }
   }

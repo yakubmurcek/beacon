@@ -93,7 +93,7 @@ _STATIC = {}  # (path, etag, gzip) -> body: read and compressed once per version
 
 
 def open_brain(loops):
-    """Knowledge, and the part of it a stranger may see. A live hub reads the notes in ahead, so the first question is quick."""
+    """Knowledge, and the part of it for a shared screen. A live hub reads the notes in ahead, so the first question is quick."""
     knowledge = Knowledge(machines=Handler.machines)
     if loops:
         knowledge.warm()
@@ -110,10 +110,11 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/map': 'map.html',  # Workflows: every automation by group, its hand-offs and state (hub/featuremap.py)
               '/beacon-map': 'beacon-map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
-              '/journey': 'journey.html',  # one agent task from his ask to live, and the guardrails (hub/journey.py)
+              '/journey': 'journey.html',  # what the agents do now, what waits on him, any task's journey (hub/journey.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
-              '/events': 'events.html',  # the networking scout's weekly runs, replayed (hub/eventscout.py)
-              '/meetings': 'meetings.html'}  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
+              '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
+              '/meetings': 'meetings.html',  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
+              '/clients': 'clients.html'}  # each app a client pays for: up or not, its parts, past runs (hub/clients.py)
 
 BRIEF_BODY, BRIEF_NOTE = 320, 240
 PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
@@ -205,7 +206,7 @@ UX_BODY_MAX = 256 * 1024  # one batch of the pages' usage events (hub/ux.py)
 QUESTION_BODY_MAX = 24 * 1024 * 1024  # an ask may carry up to 4 screenshots (base64)
 
 class Handler(BaseHTTPRequestHandler):
-    store = None
+    store: Store  # set in main()
     tasks = None
     questions = None
     machines = None
@@ -226,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
     repairs: Repairs  # set in start_repairs(): self-repair (hub/repair.py)
     loose: Loose  # set in main(), like logins
     knowledge: Knowledge | None = None
-    shown: ShowNotes | None = None  # the notes a stranger may see (hub/shownotes.py)
+    shown: ShowNotes | None = None  # the notes for a shared screen (hub/shownotes.py)
     rules = None
     endings = None
     server_version = 'agent-usage'
@@ -453,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_shown(self, path, q):
         """/notes-only: the notes on his show list and nothing else (hub/shownotes.py), behind the same login as
-        Knowledge: the page is for his own screen while a stranger watches."""
+        Knowledge: the page is for his own screen while someone else can see it."""
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
         view = SHOWN_VIEWS.get(path[len('/api/shown/'):])
@@ -830,7 +831,7 @@ class Handler(BaseHTTPRequestHandler):
         """The Journey page: the board, or one task's timeline (hub/journey.py)."""
         tid = path.removeprefix('/api/journey').strip('/')
         if not tid:
-            return self.send_json(200, CACHE.get('journey', self.journey.board, fresh=10, stale=3600))
+            return self.send_json(200, CACHE.get('journey', self.journey.board, fresh=10, stale=60))
         got = self.journey.one(int(tid)) if tid.isdigit() else None
         return self.send_json(404, {'error': 'not found'}) if got is None else self.send_json(200, got)
 
@@ -839,6 +840,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.meetings.view())  # the slow part, the corpus search, is cached inside
+
+    def get_clients(self, path, q):
+        """The Clients page (hub/clients.py): file names of a client's jobs, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.labs.clients.view())
 
     def post_meetings(self, path):
         """His Done / Skip on a recording, or one suggested task filed from it."""
@@ -984,9 +991,11 @@ class Handler(BaseHTTPRequestHandler):
             q.get('status') or 'open', q.get('project'), q.get('kind'), q.get('q'), since(q),
             True if task in ('true', 'any') else int(task) if task else None,  # task=1 is task #1
             q.get('pending') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
+        on_him = self.questions.on_him()['count']  # the header's number, whatever this list was narrowed to
         if q.get('brief') in ('1', 'true'):  # the header's count on every page: which cards wait, and what the newest asks
-            return self.send_json(200, {'questions': [{k: x.get(k) for k in ('id', 'question', 'later_until')} for x in rows]})
-        return self.send_json(200, {'questions': self.rules.annotate(rows) if self.rules else rows})
+            return self.send_json(200, {'questions': [{k: x.get(k) for k in ('id', 'question', 'later_until')} for x in rows],
+                                        'on_him': on_him})
+        return self.send_json(200, {'questions': self.rules.annotate(rows) if self.rules else rows, 'on_him': on_him})
 
     def get_question(self, path, q):
         m = QUESTION_PATH.match(path)
@@ -1125,6 +1134,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, self.eventscout.save(body))
         except (ValueError, TypeError) as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def post_eventscout_mark(self, path):
+        """His Going or Not for me on one event."""
+        who, body = self.writer_body()
+        if not who:
+            return None
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he marks his events'})
+        try:
+            return self.send_json(200, self.eventscout.mark(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        except OSError as e:
+            log.warning('event marks: %s', e)
+            return self.send_json(500, {'error': 'the mark could not be saved'})
 
     def post_xfeed(self, path):
         who, body = self.writer_body()
@@ -1435,6 +1459,7 @@ GET_ROUTES = {
     '/api/rank': ('rank', _slow('rank', 'get', 300)),  # AI Rank: http://beacon/rank and the Home tile
     '/api/ai': ('aijobs', _slow('aijobs', 'view', 60)),  # AI jobs: http://beacon/ai
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
+    '/api/clients': ('labs', Handler.get_clients),  # the apps clients pay for (hub/clients.py)
     '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
     '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
@@ -1571,6 +1596,7 @@ POST_ROUTES = {
     '/api/ux': ('ux', Handler.post_ux),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/eventscout': ('eventscout', Handler.post_eventscout),
+    '/api/eventscout/mark': ('eventscout', Handler.post_eventscout_mark),  # his Going / Not for me
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
@@ -1713,6 +1739,7 @@ def start_background():
         CACHE.get('meta', Handler.store.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
+    Handler.store.warming = True  # already for a page that comes before the thread below gets to it
     threading.Thread(target=warm, daemon=True).start()
 
 
@@ -1771,7 +1798,8 @@ def main():
     # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
     Handler.week, Handler.meetings, Handler.journey = (
-        Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines), Meetings(Handler.store, Handler.tasks),
+        Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines, questions=Handler.questions),
+        Meetings(Handler.store, Handler.tasks),
         Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}

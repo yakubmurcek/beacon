@@ -69,7 +69,7 @@ async function load() {
       api('/api/tasks/flow?days=14').catch(() => null)]);
     take(got);
     snap.set('tasks', got);
-    if (got[3]) setDecisionsBadge(got[3].questions.filter((q) => !(q.later_until > Date.now() / 1000)).length);
+    if (got[3]) setDecisionsBadge(Number(got[3].on_him) || 0);
     showError(null);
   } catch (e) {
     showError(e);
@@ -331,7 +331,7 @@ const duePill = (due) => due && h('span', { class: `tpill due${due.overdue ? ' o
 // ------------------------------------------------------------------ the board (#/now): his moves left, his numbers right
 
 // The 2026-12-21 redesign (the Tasks board he shaped in the design canvas): "Your move" on the left, an Up next card
-// for his first move and the rest under Then; on the right Today's goal, Waiting on you (a bar and chips per project
+// for his first move and the rest under Then; on the right Today's goal, Your moves (a bar and chips per project
 // that filter the list), Agents on it (a dot per agent task), Your week and Done vs new. The page itself never
 // scrolls on a desktop, only the list does (his words: "literally everything scrolls ... even the top bar").
 // A task opens in a panel the same width as the right column ("always unified"); a tap elsewhere closes it.
@@ -412,7 +412,7 @@ function boardHead(pile) {
   return [
     h('div', { class: 'tk-title' }, h('div', { class: 'tk-lab' }, `${date(now, { weekday: 'long' })} · ${date(now, { day: 'numeric', month: 'long' })}`),
       h('h1', {}, 'Your move')),
-    h('div', { class: 'tk-counts' }, h('b', {}, String(pile.mine.length)), ' waiting on you',
+    h('div', { class: 'tk-counts' }, h('b', {}, String(pile.mine.length)), pile.mine.length === 1 ? ' task for you' : ' tasks for you',
       lateN > 0 && [' · ', h('b', { class: 'late' }, String(lateN)), ' late']),
   ];
 }
@@ -519,7 +519,7 @@ function waitingTile(pile) {
   const picked = segs.find((x) => x.p === board.project);
   const cls = (p) => (board.project === p ? ' on' : board.project ? ' dim' : '');
   return h('section', { class: 'tk-tile wide' },
-    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Waiting on you'),
+    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Your moves'),
       h('span', { class: 'tk-pk' }, board.project ? `Showing ${filterName(board.project)} · tap again for all` : 'Tap a project to filter your list')),
     h('div', { class: 'tk-bigline' }, h('span', { class: 'tk-big' }, String(picked ? picked.n : pile.mine.length)),
       h('span', {}, 'tasks', lateN > 0 && [' · ', h('span', { class: 'late' }, `${lateN} late`)])),

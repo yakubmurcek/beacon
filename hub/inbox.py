@@ -571,6 +571,25 @@ def told_today(rows: list[Row], new: Row) -> bool:
     return any(n == mine and x['state'] in ('pushed', 'held') and (x['level'] == 'urgent' or not loud) for n, x in since)
 
 
+MONEY = re.compile(r'[$€£]\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s?(?:[$€£]|(?:USD|EUR|CZK|Kč)\b)')
+
+
+def spent(x: Row) -> float:
+    """The biggest amount of money an alarm names, 0 when it names none."""
+    return max((float((m[1] or m[2]).replace(',', '')) for m in MONEY.finditer(f"{x['title']}\n{x['body']}")), default=0.0)
+
+
+def worse(rows: list[Row], new: Row) -> bool:
+    """`new` names at least twice the money any earlier notice of its trouble named since the last 🟢: he acted, or did
+    not, on a smaller loss. Other words for the same amount are no news."""
+    pairs = named([*rows, new])
+    since: list[Row] = []
+    for name, x in pairs[:-1]:
+        if name == pairs[-1][0]:
+            since = [] if is_fixed(x) else [*since, x]
+    return bool(since) and spent(new) >= 2 * max(map(spent, since)) > 0
+
+
 def turned(rows: list[Row], new: Row) -> bool:
     """`new` would repeat `rows[0]`, but the trouble turned in between: a 🟢 closed that row, or broke that quiet."""
     pairs = named([*rows, new])

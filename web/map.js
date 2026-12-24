@@ -12,7 +12,7 @@ import { line } from './job-steps.js';
 import { LOGO } from './logos.js';
 import { osOf } from './machines-words.js';
 import { giveIcon, ICON, icon, ROLE, STATE, UI } from './map-icons.js';
-import { brokeAt, heroPart, loadRepairs, loadRuns, PHASE, plainWhy, repairOf, runsPart, stepCard, stepIcon } from './map-job.js';
+import { brokeAt, heroPart, loadRepairs, loadRuns, PHASE, plainWhy, repairOf, runsPart, safetyPart, stepCard, stepIcon } from './map-job.js';
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const PHONE = 760;
@@ -25,9 +25,9 @@ const SPARE = [[928, 392], [170, 392], [1150, 400], [691, 400]];
 const TONE = { agents: 'cyan', brain: 'violet', apps: 'pink', home: 'orange', backup: 'blue', work: 'yellow', watch: 'green', clean: 'lime' };
 const SPARE_TONE = ['teal', 'sky', 'rose'];
 // what a group is for, said while he points at it
-const SAYS = { agents: 'AI agents, and what keeps them running', brain: 'Turns talks, notes and chats into searchable memory',
-  apps: 'Numbers and chores of the apps and games', home: 'Screens, lights, photos and power at home', backup: 'Safe copies of everything',
-  work: 'Looks for work, events and ideas', watch: 'Notices when something breaks', clean: 'Tidies up after everyone' };
+const SAYS = { agents: 'AI agents, and what keeps them running', brain: 'Talks, notes and chats, indexed for search',
+  apps: 'Numbers and chores of the apps and games', home: 'Screens, lights, photos and power at home', backup: 'Copies of code, data and settings',
+  work: 'Looks for work, events and ideas', watch: 'Notices when something breaks', clean: 'Cleanup' };
 const RANK = { bad: 0, running: 1, down: 2, missing: 3, asleep: 4, unwatched: 5, ok: 6, off: 7 };
 
 /** @type {any} */
@@ -402,7 +402,7 @@ function counts() {
   const bad = n('bad'), quiet = n('down', 'missing', 'asleep', 'unwatched', 'off');
   const on = new Set(data.jobs.map((j) => j.machine).filter(Boolean)).size;
   el.legend.replaceChildren(...[
-    h('span', { class: 'au-total' }, h('b', {}, String(data.jobs.length)), ` jobs run by themselves on ${on} machine${on === 1 ? '' : 's'}`),
+    h('span', { class: 'au-total' }, h('b', {}, String(data.jobs.length)), ` jobs on ${on} machine${on === 1 ? '' : 's'}`),
     h('span', {}, h('i', { class: 'lg-ok' }), `${n('ok')} healthy`),
     n('running') ? h('span', {}, h('i', { class: 'lg-run' }), `${n('running')} working now`) : null,
     bad ? h('button', { type: 'button', class: 'au-badbtn', 'aria-pressed': String(failing), onclick: listFailing }, h('i', { class: 'lg-bad' }), `${bad} failing`, icon(UI.chev, 12)) : null,
@@ -580,6 +580,7 @@ function jobPanel(j) {
     h('div', { class: 'au-jh rise au-job', style: '--d:0s' }, h('h3', {}, j.title), h('p', {}, j.what || roleWords(j))),
     heroPart(j, to.map((n) => n.j.title)),
     runsPart(j),
+    safetyPart(j),
     factsPart(j),
     j.gives.length ? h('div', { class: 'au-get rise', style: '--d:.16s' }, h('div', { class: 'au-cap' }, 'You get'),
       j.gives.map((t) => h('span', {}, giveIcon(t), t))) : null,

@@ -1,4 +1,4 @@
-"""Notes only (/notes-only): nothing shows that is not on the list, as it stood at the list's commit."""
+"""Share view (/notes-only): nothing shows that is not on the list, as it stood at the list's commit."""
 import importlib
 import json
 import os
@@ -188,7 +188,10 @@ class ShownApiTest(LiveHub, unittest.TestCase):
         with open(os.path.join(ROOT, 'web', 'notes-only.js')) as f:
             js = f.read()
         self.assertNotIn('/api/knowledge', js)
-        self.assertNotIn('snap', js)  # nothing private from another page's saved data
+        with open(os.path.join(ROOT, 'web', 'brain-parts.js')) as f:
+            js += f.read()  # what it draws with
+        for word in ('snap', 'localStorage', 'sessionStorage', 'kn.asked'):  # nothing another page kept: no recent questions
+            self.assertNotIn(word, js)
 
 
 if __name__ == '__main__':

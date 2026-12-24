@@ -219,6 +219,8 @@ class FirstScreenTest(Fixture, unittest.TestCase):
         self.assertEqual(by['imessage']['days'][-5:], [2, 0, 0, 0, 0])
         self.assertEqual(sum(by['transcripts']['days']), 1)  # one call, not its five lines
         self.assertEqual((by['icloud-mail']['state'], by['transcripts']['state']), ('quiet', 'fresh'))
+        self.assertEqual({n['path'] for n in o['recent']}, {n['path'] for n in self.k.notes()})  # the last few, newest first
+        self.assertLessEqual(len(o['recent']), knowledge.RECENT_NOTES)
         later = self.k.overview(self.NOW + 30 * 86400)  # the same counts, a month on
         self.assertEqual({s['state'] for s in later['sources']}, {'quiet'})
 

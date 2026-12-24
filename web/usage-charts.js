@@ -14,7 +14,7 @@ const AGENT_COLORS = { 'Claude Code': 2, Codex: 1, Antigravity: 3, OpenCode: 4, 
 const agentColor = (a) => slotColor(AGENT_COLORS[a]);
 
 // Who drove the tokens (hub/store.py aggregate()), from most hands-on to most autonomous.
-const LAYERS = [
+export const LAYERS = [
   { key: 'tokens_unattended', label: 'Unattended (nobody typed it)', color: 'var(--s1)' },
   { key: 'tokens_subagent', label: 'Subagents', color: 'var(--s7)' },
   { key: 'tokens_solo', label: 'Agent alone', color: 'var(--s3)' },

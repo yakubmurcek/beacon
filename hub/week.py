@@ -196,8 +196,9 @@ def driven(t: dict[str, Any]) -> bool:
 
 class Week:
     def __init__(self, store: Any, tasks: Any = None, labs: Any = None, machines: Any = None,
-                 corpus_db: str | None = None) -> None:
+                 corpus_db: str | None = None, questions: Any = None) -> None:
         self.store, self.tasks, self.labs, self.machines = store, tasks, labs, machines
+        self.questions = questions
         self.db: str = corpus_db or cast(str, settings.corpus_db())
 
     def view(self, back: int = 0) -> dict[str, Any]:
@@ -214,6 +215,7 @@ class Week:
                 'corpus': {'ok': threads is not None},
                 'hero': self.hero(ss, threads or [], tasks, dates, back),
                 'needs': needs,
+                'on_him': self.questions.on_him()['count'] if self.questions else 0,
                 'now': self.do_now(needs),
                 'machines': self.machine_rows(),
                 'projects': projects,

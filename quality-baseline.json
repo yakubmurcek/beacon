@@ -7,7 +7,7 @@
  "at_most": {
   "pyright client": 103,
   "pyright collector": 9,
-  "pyright hub": 220,
+  "pyright hub": 207,
   "pyright scripts": 3
  },
  "lint": {
@@ -67,7 +67,7 @@
   "lint/correctness/noUnusedFunctionParameters": 4,
   "lint/correctness/noUnusedVariables": 3,
   "lint/style/useConst": 1,
-  "lint/style/useTemplate": 200,
+  "lint/style/useTemplate": 198,
   "lint/suspicious/noAssignInExpressions": 20,
   "lint/suspicious/noRedundantUseStrict": 2,
   "lint/suspicious/useIterableCallbackReturn": 8

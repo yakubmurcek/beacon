@@ -148,8 +148,7 @@ function render() {
   if (!d) return;
   $('view').replaceChildren(
     h('div', { class: 'head' }, h('h1', null, 'How you use Beacon'),
-      h('p', { class: 'muted' }, 'Every part of every page, how often it was on your screen and how often you tapped it. ',
-        'Nothing changes by itself: later, suggestions come as decision cards you can accept or ignore.')),
+      h('p', { class: 'muted' }, 'How often each part was on your screen, and how often you tapped it.')),
     h('div', { class: 'pickers' }, chips(DEVICES, st.device, (k) => { st.device = k; void load(); }),
       chips(RANGES, st.days, (k) => { st.days = k; void load(); })),
     health(d), tiles(d), pages(d), parts(d), ...gaps(d));

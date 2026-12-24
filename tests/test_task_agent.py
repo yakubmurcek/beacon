@@ -619,7 +619,8 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                     self.agent.main([])
                 self.agent.sweep_orphans()
                 self.assertEqual(self.tasks.get(tid)['status'], status)
-                self.assertEqual(self.agent.read_ids(self.agent.ON), set())
+                # an open card: kept in sight, in case it is taken back unanswered
+                self.assertEqual(self.agent.read_ids(self.agent.ON), {tid} if last.startswith('⏳') else set())
                 self.tasks.update(tid, {'status': 'done'})
 
     def test_a_claim_whose_answer_never_came_does_not_stay_doing(self):
@@ -668,6 +669,16 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
     def mark(self):
         return os.path.join(os.environ['TASK_AGENT_STATE'], self.agent.LAST_CLAIM)
 
+    def test_a_fix_run_of_its_own_is_not_another_session(self):
+        """The checker sent the fix back, so a second session of the same worker ran it; when that one died, the sweep
+        took it for somebody else's and the task stayed "in progress" for good."""
+        me, pickup = self.agent.ME, f'{self.agent.PICKUP} on box (session aaaa1111)'
+        def task(*notes):
+            return {'comments': [{'author': me, 'text': t, 'at': 10 + i} for i, t in enumerate([pickup, *notes])],
+                    'sessions': [{'session_id': 'Claude Code:bbbb2222-0', 'linked_at': 11.5}]}
+        self.assertFalse(self.agent.taken_over(task('checking', 'the agent fixes it again (session bbbb2222).')))
+        self.assertTrue(self.agent.taken_over(task('checking')))
+
     def test_a_run_that_ends_leaves_nothing_for_the_sweep(self):
         self.hand('Fix login', 'close')
         self.agent.run_claude = lambda *a: ('', 'it broke')
@@ -699,6 +710,52 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.open_questions = lambda t: [{'task_id': t, 'question': 'Which one?', 'created_at': time.time() + 1}]
         self.agent.sweep_orphans()
         self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
+    def killed_after(self, *notes):
+        """A task this worker's run held when it was killed, the run's own notes on it."""
+        tid = self.tasks.create({'title': 'Fix the cron', 'tags': ['claude'], 'status': 'doing'})['id']
+        self.tasks.link(tid, 'Claude Code:1234abcd-0')
+        self.tasks.comment(tid, f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd, {self.agent.WORKER}).',
+                           'task-agent')
+        for text in notes:
+            self.tasks.comment(tid, text, 'Claude Code 1234abcd')
+        self.agent.write_ids(self.agent.ON, {tid})
+        return tid
+
+    def test_a_session_that_took_a_dead_runs_task_keeps_it(self):
+        """The sweep came a minute later and gave the task back to the queue under the session working on it."""
+        for notes, sid in (((), '9999ffff-0'), (('Half of it is done.',), '9999ffff-0')):
+            with self.subTest(notes=notes, sid=sid):
+                tid = self.killed_after(*notes)
+                self.tasks.link(tid, f'Claude Code:{sid}')
+                self.agent.sweep_orphans()
+                self.agent.sweep_orphans()
+                self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+                self.assertEqual(self.agent.read_ids(self.agent.ON), set())
+
+    def test_the_chat_that_filed_the_task_can_take_it_back_from_a_dead_run(self):
+        tid = self.tasks.create({'title': 'Fix the cron', 'tags': ['claude'], 'status': 'doing'})['id']
+        self.tasks.link(tid, 'Claude Code:5555eeee-0')  # long before the run
+        self.tasks.comment(tid, f'🤖 Picked up by the agent on {self.agent.MACHINE} (session 1234abcd, {self.agent.WORKER}).',
+                           'task-agent')
+        self.tasks.link(tid, 'Claude Code:5555eeee-0')
+        self.agent.sweep_orphans()
+        self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+
+    def test_a_dead_runs_card_taken_back_unanswered_frees_the_task(self):
+        """Cut off after asking, the task left the sweep's list; its card was withdrawn later and it stayed in progress."""
+        for ends, status in (('withdrawn', 'todo'), ('answered', 'doing')):
+            for notes in (('Half of it is done.',), ('⏳ Needs you: which one?',)):
+                with self.subTest(ends=ends, notes=notes):
+                    tid = self.killed_after(*notes)
+                    card = {'id': 1, 'task_id': tid, 'question': 'Which one?', 'status': 'open', 'created_at': time.time() + 1}
+                    self.agent.questions = lambda t, want, card=card: [card] if want in ('all', card['status']) else []
+                    self.agent.sweep_orphans()
+                    self.assertEqual(self.tasks.get(tid)['status'], 'doing')
+                    card['status'] = ends
+                    self.agent.sweep_orphans()
+                    self.assertEqual(self.tasks.get(tid)['status'], status)
+                    self.assertEqual(self.agent.read_ids(self.agent.ON), set())
 
     def test_a_claim_that_never_landed_leaves_the_one_who_took_it_alone(self):
         tid = self.hand('Fix login', 'close')['id']
