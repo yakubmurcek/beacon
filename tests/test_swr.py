@@ -38,7 +38,11 @@ class SWRTest(unittest.TestCase):
         c = SWR()
         c.get('k', lambda: 'old', fresh=0)
         c.get('k', lambda: 1 / 0, fresh=0)
-        time.sleep(0.1)
+        for _ in range(250):
+            if 'k' in c._failed:
+                break
+            time.sleep(0.02)
+        self.assertIn('k', c._failed)  # it did fail, behind the old value
         self.assertEqual(c.get('k', lambda: 'x', fresh=60), 'old')
 
     def test_look_says_when_a_newer_answer_is_on_its_way(self):

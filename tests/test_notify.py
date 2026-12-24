@@ -4,6 +4,7 @@ import random
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -41,6 +42,25 @@ class NotifyTest(unittest.TestCase):
         x = self.n.post({'level': 'urgent', 'title': '🔴 devbox down', 'link': '/machines'}, now=at(20, 9))
         self.assertEqual(x['state'], 'pushed')
         self.assertEqual(self.sent, [('urgent', '🔴 devbox down', '', 'http://hub/machines')])
+
+    def test_a_message_of_one_text_is_its_first_line_and_the_rest(self):
+        x = self.n.post({'text': 'Backup done\n12 GB\nto the NAS'}, now=at(20, 9))
+        self.assertEqual((x['title'], x['body']), ('Backup done', '12 GB\nto the NAS'))
+
+    def test_the_same_words_within_six_hours_are_one_notice_counted_again(self):
+        first = self.n.post({'title': 'Backup done'}, now=at(20, 9))
+        again = self.n.post({'title': 'Backup done'}, now=at(20, 14))
+        self.assertEqual((again['id'], again['repeats'], again['repeat']), (first['id'], 1, True))
+        later = self.n.post({'title': 'Backup done'}, now=at(20, 16))
+        self.assertNotEqual(later['id'], first['id'])
+        self.assertNotIn('repeat', later)
+
+    def test_news_of_the_same_thing_is_told_again_a_trouble_is_not(self):
+        for title, key, state in (('Backup done', 'backup', 'held'), ('🔴 Sync keeps failing', 'job:pi:systemd:sync', 'kept')):
+            self.n.post({'title': title, 'key': key}, now=at(20, 9))
+            self.n.flush(at(20, 9, 40))
+            again = self.n.post({'title': f'{title}: 14 files', 'key': key}, now=at(20, 11))
+            self.assertEqual(again['state'], state, title)
 
     def test_nothing_rings_at_night_but_what_is_being_lost(self):
         """2026-12-01: 16 of 58 pushes rang between 23:00 and 7:00, all machine noise he could not act on in bed."""
@@ -129,12 +149,21 @@ class NotifyTest(unittest.TestCase):
             self.n.post({'title': f'news {h}'}, now=at(20, h, 30))
             for m in range(0, 60, 5):
                 self.n.flush(at(20, h, m))
-        self.assertLessEqual(sum(k != 'urgent' for k, *_ in self.sent), notify.DAY_CAP)
-        self.assertLessEqual(sum(k == 'urgent' for k, *_ in self.sent), notify.URGENT_GUARD)
+        self.assertEqual(Counter(k for k, *_ in self.sent), {'urgent': 14, 'digest': 5})  # what the gaps let out in a day
         v = self.n.view(now=at(20, 23, 59))
         self.assertEqual(v['unread'], 48)
         self.assertEqual(v['days'][-1]['notices'], 48)
         self.assertEqual(v['days'][-1]['pushes'], len(self.sent))
+
+    def test_a_looping_sender_and_a_day_of_taps_stop_at_their_caps(self):
+        """Far more than either cap, spaced so no gap rule holds them back: only the caps can."""
+        for i in range(notify.URGENT_GUARD + 10):
+            self.n.post({'level': 'urgent', 'title': f'🔴 {chr(97 + i % 26) * 4}{i} off'}, now=at(20, 8) + i * notify.URGENT_GAP)
+        self.assertEqual(Counter(k for k, *_ in self.sent)['urgent'], notify.URGENT_GUARD)  # the rest rides a digest
+        self.sent.clear()
+        for i in range(notify.DAY_CAP + 10):
+            self.n.post({'title': f'✅ {chr(97 + i) * 4} done', 'alone': True}, now=at(21, 9, i))
+        self.assertEqual(Counter(k for k, *_ in self.sent)['alone'], notify.DAY_CAP)
 
     def test_a_noisy_week_stays_a_handful_a_day(self):
         """About the old alarm volume (130 lines on the worst day, most of them buzzing) replayed through the rules."""
@@ -148,8 +177,8 @@ class NotifyTest(unittest.TestCase):
                 for m in range(0, 60, 2):
                     self.n.flush(at(day, h, m))
         for d in self.n.view(now=at(22, 23, 59))['days']:
-            self.assertLessEqual(d['pushes'] - d['urgent'], notify.DAY_CAP, d)
-            self.assertLessEqual(d['urgent'], notify.URGENT_GUARD, d)
+            self.assertIn(d['pushes'] - d['urgent'], range(1, notify.DAY_CAP + 1), d)  # some, never none
+            self.assertIn(d['urgent'], range(1, notify.URGENT_GUARD + 1), d)
 
     def test_urgent_has_no_daily_limit_he_meets(self):
         """2026-12-11: four urgent pushes by evening held back 'a box not answering' and the disk result he waited for."""
@@ -282,15 +311,21 @@ class NotifyTest(unittest.TestCase):
     def test_a_slow_push_never_holds_up_a_sender(self):
         import threading
         import time as clock
-        gate = threading.Event()
-        self.n.inline = False
-        self.n.send = lambda *a: (gate.wait(5), (True, 'test', None))[1]
-        self.n.post({'level': 'urgent', 'title': '🔴 box down'})
+        gate, sending, sent = threading.Event(), threading.Event(), threading.Event()
+
+        def slow(*_):
+            sending.set()
+            gate.wait(5)
+            sent.set()
+            return True, 'test', None
+        self.n.inline, self.n.send = False, slow
+        self.n.post({'level': 'urgent', 'title': '🔴 box down', 'key': 'wake:box'})  # a key that rings at any hour
+        self.assertTrue(sending.wait(5))  # the push is under way
         start = clock.monotonic()
         self.n.post({'title': 'news while it sends'})
         self.assertLess(clock.monotonic() - start, 1)
+        self.assertFalse(sent.is_set())  # it was still sending when the post came back
         gate.set()
-        clock.sleep(.05)
         with self.n.sending:  # the push thread is done before the database goes
             pass
 

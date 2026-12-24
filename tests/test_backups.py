@@ -3,7 +3,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'hub'))
 
 import backups
 
-NOW = time.time()
+NOW = 1_800_000_000.0  # a fixed whole second: every "1 h ago" below is exact on any run
 JOURNAL_OK = (f'{NOW - 7200:.0f}.1 box systemd[1]: Starting secrets-check.service - check...\n'
               f'{NOW - 7196:.0f}.2 box secrets[1]:   ! Keys not in the vault yet (ask Claude to add them): /a/.env:A, /a/.env:B\n'
               f'{NOW - 3600:.0f}.1 box systemd[1]: Starting secrets-check.service - check...\n'
@@ -59,7 +58,8 @@ class BackupsTest(unittest.TestCase):
         return p
 
     def read(self):
-        with mock.patch.dict('backups.CONFIG', {'backups': self.cfg()}):
+        # the hub's clock stands at NOW: "30 min ago" stays 30 however long the tests before this one took
+        with mock.patch.dict('backups.CONFIG', {'backups': self.cfg()}), mock.patch('backups.time.time', return_value=NOW):
             b = backups.Backups()
             return b.items()['items'], b.summary()
 
