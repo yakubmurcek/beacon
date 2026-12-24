@@ -2,7 +2,7 @@
 import { $, clock, dayShort, h, num, s, usd } from './shared.js';
 import { initials, pname } from './names.js';
 import { icon } from './usage-icons.js';
-import { layerTotal, months, renderCalendar, renderHours, renderTrend } from './usage-charts.js';
+import { LAYERS, layerTotal, months, renderCalendar, renderHours, renderTrend } from './usage-charts.js';
 import { isRange, spanDays, state } from './usage-state.js';
 import { isFloor, renderAgents, renderModels, renderProjects, renderSessions } from './usage-tables.js';
 import { FLAT, hideTip, moveTip, renderTimeline, roving, showTip, tipRow } from './usage-timeline.js';
@@ -127,6 +127,25 @@ function dotsPic(sessions) {
     h('span', null, h('i', { class: 'off' }), `${sessions.length - asked} on their own`)));
 }
 
+// The day's tokens as one bar cut by who drove them, the same colors as the 7 / 30 day chart.
+function layersPic(t) {
+  const all = layerTotal(t) || 1;
+  const parts = LAYERS.filter((l) => t[l.key] > 0).sort((a, b) => t[b.key] - t[a.key]);
+  return h('div', { class: 'tk-wrap' },
+    h('div', { class: 'tk-bar' }, parts.map((l) => h('i', { style: `flex:${t[l.key]} 1 0;background:${l.color}`, 'aria-label': `${l.label}: ${fmtTok(t[l.key])}`,
+      ...tipOn(() => [h('b', null, l.label), h('div', null, `${fmtTok(t[l.key])} tokens · ${fmtShare(t[l.key] / all)}`)]) }))),
+    h('div', { class: 'bubbles-k' }, parts.slice(0, 3).map((l) => h('span', null, h('i', { style: `background:${l.color}` }), l.label.replace(/ \(.*/, '')))));
+}
+
+function tokensTile(t, day, base, baseLabel, buckets, blabel) {
+  const total = layerTotal(t);
+  const whose = Object.values(state.filter).some(Boolean) ? 'Tokens used by what the filters above pick' : 'Every token the agents used, on all machines';
+  const title = `${whose}: ${fmtTok(t.cache_read)} re-read from the cache, ${fmtTok(t.cache_write_5m + t.cache_write_1h)} written to it, ${fmtTok(t.input)} other input, ${fmtTok(t.output)} written by the models.`;
+  if (day) return tile('flame', 'Tokens', fmtTok(total), null, layersPic(t), `${title}\nBar: who drove them.`);
+  return tile('flame', 'Tokens', fmtTok(total), pill(total, base && layerTotal(base), baseLabel),
+    columnsPic(buckets.map(layerTotal), 'var(--s7)', buckets.map((x) => `${blabel(x)} · ${fmtTok(layerTotal(x))}`)), title);
+}
+
 function renderKpis(d) {
   const t = d.totals;
   const day = !isRange();
@@ -155,6 +174,7 @@ function renderKpis(d) {
     t.hands_off != null ? `Hands-off: ${fmtShare(t.hands_off)} of ${fmtTok(layerTotal(t))} tokens ran without you driving (${count(t.asks, 'ask')}, ${count(t.nudges, 'nudge')}, ${num(t.steers)} mid-run).` : null,
     day && t.peak ? `Peak: ${t.peak} agents at once at ${clock(t.peak_ts)}.` : null, 'A batch of identical runs is one dot.'].filter(Boolean).join('\n');
   const items = [
+    tokensTile(t, day, base, baseLabel, buckets, blabel),
     tile('coin', 'API value', unknown ? 'unpriced' : isFloor(t) ? [h('span', { class: 'muted' }, '≥ '), usd(t.cost)] : usd(t.cost),
       unknown ? null : pill(t.cost, base?.cost, baseLabel),
       day ? areaPic(cum(d.cost_by_hour), cum(d.baseline_cost_by_hour), nowH) : columnsPic(buckets.map((x) => x.cost || 0), 'var(--s1)', buckets.map((x) => `${blabel(x)} · ${usd(x.cost || 0)}`)),

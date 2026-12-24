@@ -373,16 +373,23 @@
 .kpi.pic { gap: var(--sp-2); padding: var(--sp-5); min-height: 196px; }
 .k-top { gap: var(--sp-3); }
 .k-ic { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r-md); background: color-mix(in srgb, var(--kc, var(--accent)) 14%, transparent); color: var(--kc, var(--accent)); }
-.kpi:nth-child(2) { --kc: var(--s3); }
-.kpi:nth-child(3) { --kc: var(--s4); }
-.kpi:nth-child(4) { --kc: var(--s2); }
+.kpi:nth-child(1) { --kc: var(--s7); }
+.kpi:nth-child(3) { --kc: var(--s3); }
+.kpi:nth-child(4) { --kc: var(--s4); }
+.kpi:nth-child(5) { --kc: var(--s2); }
 .kpi.pic .value { font-size: var(--fs-3xl); margin: 0; }
 .usage-page .pill { display: inline-flex; align-items: center; height: 24px; box-sizing: border-box; padding: 0 var(--sp-2); font: 700 var(--fs-xs) var(--sans); font-variant-numeric: tabular-nums; }
 .k-pic { align-self: stretch; align-items: stretch; }
-.k-pic > :is(.h24, .bubbles-wrap, .dots-wrap) { align-self: end; }
+.tk-wrap { width: 100%; }
+.tk-bar { display: flex; gap: 2px; height: 14px; }
+.tk-bar i { min-width: 4px; border-radius: 3px; cursor: default; }
+.k-pic > :is(.h24, .bubbles-wrap, .dots-wrap, .tk-wrap) { align-self: end; }
 .k-svg { height: 100%; min-height: 64px; }
 .h24-c.now { box-shadow: inset 0 0 0 1.5px var(--accent); }
 
+@media (max-width: 1200px) {  /* no room for five tiles in a row: the first takes its own */
+  .kpi.pic:first-child { grid-column: 1 / -1; min-height: 0; }
+}
 @media (min-width: 1000px) {  /* the projects fill their card down to where the models end */
   .split > .panel { display: flex; flex-direction: column; }
   .split > .panel > #projects { flex: 1; align-content: space-between; }
