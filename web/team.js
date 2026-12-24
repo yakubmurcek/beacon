@@ -6,9 +6,10 @@
 // Reads GET /api/team (hub/studio.py).
 // On top: the results strip, only what reached people (reach, users, paying, Kč, shipped, emails, calls), all with
 // equal weight, for today / this week / this month. Reads GET /api/outcomes (hub/outcomes.py); fills itself.
-import { $, api, h, num as fmtNum, snap } from './shared.js';
+import { $, api, h, keepFresh, num as fmtNum, snap } from './shared.js';
 import { rankChip } from './rank-badge.js';
 import { startLoose } from './loose.js';
+import { shownValue, standIns } from './outcomes.js';
 
 const REFRESH_MS = 15000;
 
@@ -47,9 +48,33 @@ function ageLine(c) {
   return { warn: false, text: text.length ? text.join(' · ') : 'up to date' };
 }
 
+// A period the platforms haven't reported yet (nothing known above 0) still says something: their newest day (or 7 days), dated.
+function stand(c) {
+  const lp = standIns(c);
+  if (!lp) return null;
+  const span = (l) => (l.from === l.to ? dayShort(l.to) : `${dayShort(l.from)}–${dayShort(l.to)}`);
+  return { value: shownValue(c), parts: lp.map((p) => `${p.short || p.label} ${num(p.last.value, p.unit)}`),
+    when: [...new Set(lp.map((p) => span(p.last)))].join(' · ') };
+}
+
+// under the number: the dates of the stand-in numbers, else the last ship before an empty period, else ageLine
+function cardAge(c, st) {
+  if (st) return { warn: false, text: `newest: ${st.when}` };
+  if (c.last) return { warn: false, text: `last: ${c.last.what}, ${dayShort(c.last.day)}` };
+  return ageLine(c);
+}
+
+function partsLine(c, st, parts) {
+  if (st) return st.parts.join(' · ');
+  if (parts.length) return parts.join(' · ');
+  if (c.value != null) return 'none yet';
+  return c.parts.some((p) => p.state === 'down') ? 'not read' : 'not reported yet';
+}
+
 function card(c) {
   const parts = c.parts.filter((p) => p.ok && p.value && p.counted !== false).map((p) => `${p.short || p.label} ${num(p.value, p.unit)}`);
-  const age = ageLine(c);
+  const st = stand(c);
+  const age = cardAge(c, st);
   const isOpen = open === c.key;
   let bar = null;
   if (c.key === 'money' && c.burn && c.value != null) {  // no amount read: no bar, or the line would start with "of"
@@ -61,10 +86,9 @@ function card(c) {
   return h('button', { class: 'res' + (c.value ? ' has' : '') + (isOpen ? ' open' : ''), type: 'button', 'aria-expanded': String(isOpen),
     onclick: () => { open = isOpen ? null : c.key; renderResults(); } },
     h('span', { class: 'res-label' }, h('i', { 'aria-hidden': 'true' }, c.icon), c.label),
-    h('span', { class: 'res-num' + (c.value == null ? ' none' : '') }, num(c.value, c.unit)),
+    h('span', { class: 'res-num' + (c.value == null ? ' none' : '') + (st ? ' old' : '') }, num(st ? st.value : c.value, c.unit)),
     bar,
-    h('span', { class: 'res-parts' }, parts.length ? parts.join(' · ')
-      : c.value != null ? 'none yet' : c.parts.some((p) => p.state === 'down') ? 'not read' : 'not reported yet'),
+    h('span', { class: 'res-parts' }, partsLine(c, st, parts)),
     h('span', { class: 'res-age' + (age.warn ? ' warn' : '') }, age.text));
 }
 
@@ -78,7 +102,8 @@ function detail(c) {
   const note = { money: 'App Store proceeds after Apple\'s cut, bank inflows except his own transfers, and his half of the Robux at Roblox\'s cash-out rate once 30,000 R$ can be cashed out.',
     paying: 'People who paid: App Store purchases and subscriptions, Roblox buyers (counted per day: someone who buys on two days counts twice).',
     reach: `Views of his own TikTok videos, ${window.BEACON.game} visits, App Store listing impressions.`,
-    shipped: 'What went live: App Store versions, Roblox updates, sites deployed to production.' }[c.key];
+    shipped: 'What went live: App Store versions, Roblox updates, sites deployed to production (Vercel, Cloudflare; not a timer\'s daily refresh), his TikTok videos.',
+    users: 'New people: Roblox first-time players, App Store first downloads. Roblox reports about 2 days late, Apple 1; until a day is in, the card shows their newest days.' }[c.key];
   return h('div', { class: 'res-detail' },
     h('div', { class: 'd-head' }, h('b', null, `${c.icon} ${c.label}`), note ? h('span', null, note) : null),
     h('ul', { class: 'd-parts' }, rows),
@@ -134,9 +159,10 @@ function session(x) {
     h('a', { class: 'sess-open', href: `/usage#/session/${encodeURIComponent(x.id)}`, 'aria-label': `Open the session: ${x.title}` }, x.working ? 'working' : 'waiting'));
 }
 
-// Where the project stands on the road to money (settings `stage`) and how long the current job has left; the dots
-// already say how many work, so no "1 working" (his note 2026-12-14: "completely redundant").
-const STAGE = { build: '🛠️ Building v1', out: '🚀 Live', players: '👥 Has players', money: '💰 Earning' };
+// A milestone the project reached on the road to money (settings `stage`) and how long the current job has left; the
+// dots already say how many work, so no "1 working" (his note 2026-12-14: "completely redundant"). Not yet out
+// ('build') shows nothing: "Building v1" was jargon that said nothing (his note 2026-12-15: "useless and unecesary info").
+const STAGE = { out: '🚀 Live', players: '👥 Has players', money: '💰 Earning' };
 function ago(day) {
   if (!day) return null;
   const d = Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(day)) / 864e5);
@@ -147,8 +173,8 @@ function facts(p) {
   const j = p.jobs?.[0];
   const left = j?.left && j.left !== 'waiting for you' ? `⏱️ ${j.left} left` : null;
   const quiet = p.state === 'quiet' ? ago(p.last_day) : null;
-  const bits = [p.asks_n ? h('span', { class: 'tag wait' }, '🙋 Your call') : null,
-    STAGE[p.stage] ? h('span', { class: 'tag' }, STAGE[p.stage]) : null,
+  // no "Your call" chip: the question button under the title already says it (his note 2026-12-15: "useless")
+  const bits = [STAGE[p.stage] ? h('span', { class: 'tag' }, STAGE[p.stage]) : null,
     p.state === 'working' && left ? h('span', { class: 'tag' }, left) : null,
     p.state === 'quiet' ? h('span', { class: 'tag' }, quiet ? `💤 Last worked ${quiet}` : '💤 Quiet') : null].filter(Boolean);
   return bits.length ? h('div', { class: 'facts' }, bits) : null;
@@ -175,7 +201,9 @@ function node(p) {
   const state = p.state || (p.working ? 'working' : 'quiet');
   const c = state === 'you' ? AMBER : k.c;
   const ss = p.sessions || [];
-  const line = p.doing || (state === 'working' ? 'On the next step' : null);
+  // no line until the team's words are in: a filler like "On the next step" said nothing (his "???" 2026-12-15);
+  // the glowing icon and green dot already say it works
+  const line = p.doing || null;
   return h('article', { class: `node ${{ working: 'busy', you: 'waiting', quiet: 'quiet' }[state]}`, style: `--c:${c}` },
     h('div', { class: 'node-top' },
       face(p, k),
@@ -217,9 +245,10 @@ async function loadResults() {
 }
 
 async function load() {
-  void loadResults();
+  const results = loadResults();
   try {
     const got = await api('/api/team');
+    if (!data) await results;  // a first visit draws both parts at once: the numbers stand above the team
     $('error').hidden = true;
     if (got.warming && data) return;  // the hub just started: keep the last picture, never an empty team
     data = got;
@@ -232,8 +261,7 @@ async function load() {
 }
 
 render();
+keepFresh(load, REFRESH_MS);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
 void rankChip();
 startLoose();

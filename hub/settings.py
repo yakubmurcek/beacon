@@ -6,8 +6,11 @@ Read once from a JSON file, the first that exists of:
 Each top-level section of that file replaces the same section of config.example.json (committed, generic),
 so a deployment lists only what differs and a fresh clone runs on the example alone.
 """
+import datetime
 import json
 import os
+import time
+import zoneinfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLE = os.path.join(ROOT, 'config.example.json')
@@ -45,6 +48,12 @@ PROJECT_NAMES = CONFIG['project_names']
 TIMEZONE = os.environ.get('USAGE_TZ') or CONFIG['timezone']
 
 
+def local(at: float | None = None) -> datetime.datetime:
+    """That moment (or now) on the owner's clock. The server itself runs on UTC, so time.localtime, date.today and
+    their kin show him the wrong hour or day: tests/test_local_time.py keeps them out of hub/."""
+    return datetime.datetime.fromtimestamp(time.time() if at is None else at, zoneinfo.ZoneInfo(TIMEZONE))
+
+
 def p(key):
     """A path from the `paths` section, with ~ expanded."""
     return os.path.expanduser(CONFIG['paths'][key])
@@ -64,6 +73,7 @@ def browser():
         'machines': list(MACHINES),
         'machine_icons': {k: v['icon'] for k, v in MACHINES.items() if v.get('icon')},
         'project_names': PROJECT_NAMES,
+        'project_colors': {k: v for k, v in (CONFIG.get('project_colors') or {}).items() if not k.startswith('_')},
         'site_names': CONFIG.get('site_names', {}),
         'timezone': TIMEZONE,
         'game': (CONFIG.get('rank') or {}).get('game_name') or 'The game',

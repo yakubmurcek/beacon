@@ -88,6 +88,18 @@ def _lead(**kw):
     return base
 
 
+def _reach(lead):
+    """A lead's detail cut to what its row and the Up next card use: whom its mail goes to, one mail link, one phone."""
+    out, rows = [], []
+    for sec in lead.get('detail') or []:
+        if sec.get('mail') and not out:
+            out.append({'mail': {'to': sec['mail'].get('to', '')}})
+        rows += sec.get('rows') or []
+    first = [next((r for r in rows if str(r.get('url') or '').startswith(p)), None) for p in ('mailto:', 'tel:')]
+    keep = [{k: r[k] for k in ('url', 'text') if k in r} for r in first if r]
+    return out + ([{'rows': keep}] if keep else [])
+
+
 class Outreach:
     def __init__(self, brain=None, projects=None, questions=None, machines=None, tasks=None, live=None):
         self.brain = os.path.realpath(os.path.expanduser(brain or os.environ.get('OUTREACH_BRAIN') or settings.p('brain')))
@@ -303,6 +315,19 @@ class Outreach:
         leads = [dict(x, agent=agents[_mark(x)]) if _mark(x) in agents else x for x in view['leads']] if agents else view['leads']
         return dict(view, leads=leads, waiting=self.waiting({p['id'] for p in view['projects'] if p['leads']}, view['single']), feeds=self.feeds())
 
+    def page(self):
+        """GET /api/outreach?part=list: the view as the page's list reads it, under half the size. A lead's `detail` (the
+        sections a tap opens) keeps only how to reach the firm, the rest comes from details() behind the list; a move
+        goes without the brief its task is built from."""
+        view = self.view()
+        leads = [dict(x, detail=_reach(x), moves=[{k: v for k, v in m.items() if k != 'brief'} for m in x.get('moves') or []])
+                 for x in view['leads']]
+        return dict(view, leads=leads)
+
+    def details(self):
+        """GET /api/outreach?part=detail: {'detail': {'<project>/<name>': sections}} for every lead that has any."""
+        return {'detail': {f"{x['project']}/{x['name']}": x['detail'] for x in self.view()['leads'] if x.get('detail')}}
+
     # ------------------------------------------------------------ next moves
 
     def agents(self):
@@ -311,7 +336,7 @@ class Outreach:
         if not self.tasks:
             return {}
         try:
-            rows = self.tasks.list(status='todo,doing,done', q=MARK, limit=300)
+            rows = self.tasks.marked(MARK)
             sessions = {}
             if self.live:
                 for m in self.live().get('machines') or []:
@@ -370,6 +395,8 @@ class Outreach:
         self.dates = {}  # a source changed: its last-touched day may have too
         leads, research = self.leads(), self.research()
         for x in leads:  # a viewer link only for a file this box has (else the GitHub url, if any, carries it)
+            if x['status'] == 'contacted':  # one stage, one word: we reached out and wait (the owner's call 2026-12-15)
+                x['status'] = 'sent'
             if x['source'].get('path') and self.resolve(x['source']['path']):
                 x['source']['link'] = '/outreach/doc?p=' + urllib.parse.quote(x['source']['path'])
             for sec in x.get('detail') or []:
@@ -420,7 +447,7 @@ class Outreach:
             return []
         jobs = {}
         try:
-            for m in (self.machines.view().get('machines') if self.machines else None) or []:
+            for m in (self.machines.recent().get('machines') if self.machines else None) or []:
                 for j in m.get('jobs') or []:
                     jobs.setdefault(j.get('name'), (m.get('machine'), j))
         except Exception as e:  # the page never breaks on the machines view

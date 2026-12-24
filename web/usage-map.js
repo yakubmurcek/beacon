@@ -1,10 +1,11 @@
 // Usage map (task 2496): how he uses Beacon itself. Every part of every page from /ux-map.json, how often it was on
 // his screen and how often he tapped it, phone and desktop apart, and whether the collector (web/ux.js) is working.
 // Read-only: nothing here changes a page. Later layers (proposals, the change history with Undo) build on this.
-import { $, ago, dayMonth, emptyState, h, num } from './shared.js';
+import { $, ago, dayMonth, emptyState, h, keepFresh, num, signedOut, snap } from './shared.js';
 import { GROUPS, PAGES } from './nav-pages.js';
 
 const st = { device: 'phone', days: 14, show: 'all', data: null };
+const FIRST = { ...st };  // the choice the page opens with: its numbers are the ones kept for the next visit
 const DEVICES = [['phone', '📱', 'Phone'], ['desktop', '🖥️', 'Desktop'], ['all', '🔀', 'Both']];
 const RANGES = [[7, '7 days'], [14, '14 days'], [30, '30 days']];
 /** @type {[string, string, (p: any) => boolean][]} */
@@ -28,9 +29,11 @@ async function load() {
   try {
     const dev = st.device === 'all' ? '' : `&device=${st.device}`;
     const r = await fetch(`/api/ux?days=${st.days}${dev}`, { cache: 'no-store' });
+    if (r.status === 401) signedOut();
     if (!r.ok) throw new Error(r.status === 401 ? 'Open this from your own device: the numbers are yours only.' : `The hub answered ${r.status}`);
     st.data = await r.json();
     $('error').hidden = true;
+    if (st.device === FIRST.device && st.days === FIRST.days) snap.set('usage-map', st.data);
     render();
   } catch (e) {
     $('error').textContent = e.message;
@@ -145,12 +148,13 @@ function render() {
   if (!d) return;
   $('view').replaceChildren(
     h('div', { class: 'head' }, h('h1', null, 'How you use Beacon'),
-      h('p', { class: 'muted' }, 'Every part of every page, how often it was on your screen and how often you tapped it. ',
-        'Nothing changes by itself: later, suggestions come as decision cards you can accept or ignore.')),
+      h('p', { class: 'muted' }, 'How often each part was on your screen, and how often you tapped it.')),
     h('div', { class: 'pickers' }, chips(DEVICES, st.device, (k) => { st.device = k; void load(); }),
       chips(RANGES, st.days, (k) => { st.days = k; void load(); })),
     health(d), tiles(d), pages(d), parts(d), ...gaps(d));
 }
 
+st.data = snap.get('usage-map');
+try { render(); } catch { st.data = null; }  // an old shape: wait for the hub
+keepFresh(load, 60000);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, 60000);

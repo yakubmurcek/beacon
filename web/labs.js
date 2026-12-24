@@ -2,7 +2,7 @@
 // Everything the model wrote goes in through textContent, never as markup.
 import { mountMoves } from './moves.js';
 import { backupRow } from './backups-rows.js';
-import { num } from './shared.js';
+import { ASK_STARTERS, num } from './shared.js';
 
 mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 (function () {
@@ -29,19 +29,25 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 
   // ------------------------------------------------------------ numbers in words he reads at sight
 
+  function withUnit(s, unit, short) {
+    if (unit === '$') return '$' + s;
+    if (!unit || (short && unit !== 'Kč' && unit !== 'h')) return s;
+    return s + ' ' + unit;
+  }
+  // Millions, as the Usage page writes them: 259.6M, 1.81B.
+  function millions(v) {
+    return Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(2)}B` : `${num(v, 1, 0)}M`;
+  }
   function fmt(v, unit, short) {
     if (v == null || v === '') return '—';
     if (typeof v === 'string') return v;
     const abs = Math.abs(v);
+    if (unit === 'M') return millions(v);
     let s;
     if (short && abs >= 10000) s = (v / 1000).toFixed(abs >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k';
     else if (abs >= 100 || Number.isInteger(v)) s = num(v);
     else s = num(v, 1, 0);
-    if (unit === '$') return '$' + s;
-    if (unit === 'Kč') return s + ' Kč';
-    if (unit === 'h') return s + ' h';
-    if (!unit) return s;
-    return short ? s : s + ' ' + unit;
+    return withUnit(s, unit, short);
   }
   function delta(now, prev, span) {
     if (prev == null || !Number.isFinite(Number(prev)) || prev === 0 || typeof now !== 'number') return null;
@@ -78,8 +84,8 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       else if (d && d.kind === 'items') { value = d.count; note = note || null; }
       else if (d && d.kind === 'breakdown') { value = d.total != null ? d.total : d.items.reduce((a, x) => a + x.value, 0); unit = d.unit; }
       else if (d && d.kind === 'metric') { value = d.value; note = note || d.next; if (d.tone) card.classList.add(`tone-${d.tone}`); }
-      // money and hours carry their unit; a count reads from its title ("New users 3,786")
-      card.appendChild(el('div', 'lc-big', fmt(value, ['$', 'Kč', 'h'].includes(unit) ? unit : '')));
+      // money, hours and millions carry their unit; a count reads from its title ("New users 3,786")
+      card.appendChild(el('div', 'lc-big', fmt(value, ['$', 'Kč', 'h', 'M'].includes(unit) ? unit : '')));
       if (dl) card.appendChild(el('div', 'lc-delta ' + dl.tone, dl.text));
       if (note) card.appendChild(el('div', 'lc-note', note));
       return card;
@@ -402,8 +408,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 
   // ------------------------------------------------------------ saved views: his own app, grown from questions
 
-  const STARTERS = ['How much did my agents do this week?', 'What needs me right now?', 'Are my machines OK?',
-    'How are my users and money doing?'];
+  const STARTERS = ASK_STARTERS;
 
   async function loadViews() {
     let views = [];

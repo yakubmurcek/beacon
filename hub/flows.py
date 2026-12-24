@@ -9,7 +9,8 @@ Beacon, so the picture and what the agents know can never drift.
 Registry shape read here:
   [[workflow]]  name, machine, purpose, check = {type: systemd|launchd|..., unit | label}
   [[pipeline]]  name, title, why
-  [[pipeline.step]]  id, label, kind (you|service|job|ai|store|notify), machine, workflow, unit, next, breaks
+  [[pipeline.step]]  id, title, label, kind (you|client|service|job|ai|store|notify), machine, workflow, unit, next, breaks,
+                     part (the check of a client app's watch that this step stands for: hub/clients.py)
 
 A step's live state comes from the job named `unit` (or the workflow's systemd unit / launchd label) on its
 machine (registry machine names map to Beacon's through settings `workflows.machines`):
@@ -20,6 +21,7 @@ machine (registry machine names map to Beacon's through settings `workflows.mach
 """
 import logging
 import os
+import re
 import threading
 import tomllib
 from typing import Any, cast
@@ -30,6 +32,7 @@ log = logging.getLogger('beacon.flows')
 
 Obj = dict[str, Any]
 BAD = {'failed', 'overdue', 'gone'}
+UNSEEN = ('.path', '.mount', '.target')  # unit kinds the collector does not list as jobs
 WATCH = {'systemd': 'unit', 'launchd': 'label', 'schtask': 'task'}  # Windows: the task's name is its job name
 
 
@@ -84,6 +87,8 @@ def unit_of(step: Obj, wf: Obj) -> str | None:
     check = as_dict(wf.get('check'))
     field = WATCH.get(str(check.get('type') or ''))
     name = str(check.get(field) or '') if field else ''
+    if check.get('system') is True or check.get('user') is True or name.endswith(UNSEEN):
+        return None  # the collector can't see it: "no live check", never "missing"
     return name.removesuffix('.service') or None
 
 
@@ -132,7 +137,8 @@ def build(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) ->
         steps: list[Obj] = []
         for st in map(as_dict, as_list(p.get('step'))):
             wf = workflows.get(str(st.get('workflow')), {})
-            steps.append({'id': text(st.get('id')), 'label': text(st.get('label') or st.get('id')),
+            steps.append({'id': text(st.get('id')), 'title': text(st.get('title')), 'part': text(st.get('part')),
+                          'label': text(st.get('label') or st.get('id')),
                           'kind': text(st.get('kind')) or 'job',
                           'next': [n for n in as_list(st.get('next')) if isinstance(n, str)], 'breaks': text(st.get('breaks')),
                           'workflow': text(st.get('workflow')), 'purpose': text(wf.get('purpose')),
@@ -145,15 +151,52 @@ def build(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) ->
     return out
 
 
+# words that say nothing about what flows between two machines (a link's label is the most common other word)
+LINK_STOP = {'to', 'the', 'and', 'of', 'for', 'a', 'on', 'in', 'from', 'into', 'by', 'its', 'pc', 'mac', 'check',
+             'every', 'one', 'off', 'day', 'daily', 'nightly', 'hourly', 'up', 'new', 'old', 'all', 'my', 'his'}
+
+
+def links(doc: Obj, alias: dict[str, str] | None = None) -> list[Obj]:
+    """What flows between two machines, read from the registry: each workflow on one machine whose purpose, parts or
+    outputs name another machine joins that pair. {'a', 'b', 'label', 'workflows': [titles]}, the busiest pair first;
+    the label is the word its workflows' titles share most ("Corpus"), else its first title's first word. Machine
+    names come out as Beacon calls them (settings `workflows.machines`)."""
+    names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(settings().get('machines')).items()}
+    flows = [as_dict(w) for w in as_list(doc.get('workflow'))]
+    boxes = sorted({str(w.get('machine')) for w in flows if w.get('machine')} - {'agent', 'claude-app'})
+    pairs: dict[tuple[str, str], list[str]] = {}
+    for w in flows:
+        here = str(w.get('machine') or '')
+        if here not in boxes:
+            continue
+        said = ' '.join([str(w.get('purpose') or ''), str(w.get('outputs') or ''), *map(str, as_list(w.get('parts')))])
+        for other in boxes:
+            a, b = names.get(here, here), names.get(other, other)
+            if a != b and re.search(rf'(?<![\w-]){re.escape(other)}(?![\w-])', said, re.I):
+                pairs.setdefault((min(a, b), max(a, b)), []).append(str(w.get('title') or w.get('name') or ''))
+    out: list[Obj] = []
+    for (a, b), titles in sorted(pairs.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        skip = LINK_STOP | {a.lower(), b.lower()} | {k.lower() for k, v in names.items() if v in (a, b)}
+        words = [x.strip(':,.').lower() for t in titles for x in t.split()]
+        words = [x for x in words if len(x) > 2 and x not in skip]
+        counts = {x: words.count(x) for x in words}
+        top = max(counts, key=lambda x: (counts[x], -words.index(x))) if counts else (titles[0].split() or [''])[0]
+        out.append({'a': a, 'b': b, 'label': top.capitalize(), 'workflows': titles})
+    return out
+
+
 class Flows:
     def __init__(self, path: str | None = None):
         self.registry = Registry(path)
 
     def view(self, machines: list[Obj]) -> Obj:
-        """{'pipelines': [...], 'error': str | None, 'source': str}; empty when no registry is set."""
+        """{'pipelines': [...], 'links': [...], 'error': str | None, 'source': str}; empty when no registry is set."""
         try:
-            pipes = build(self.registry.read(), machines)
+            doc = self.registry.read()
+            pipes = build(doc, machines)
+            joins = links(doc)
         except Exception as e:  # anything a hand edit does: the machines page still loads, and says why
             log.warning('flows: %s: %s', type(e).__name__, e)
-            return {'pipelines': [], 'error': f'the workflow registry has an odd entry: {e}', 'source': self.registry.path}
-        return {'pipelines': pipes, 'error': self.registry.error, 'source': self.registry.path}
+            return {'pipelines': [], 'links': [], 'error': f'the workflow registry has an odd entry: {e}',
+                    'source': self.registry.path}
+        return {'pipelines': pipes, 'links': joins, 'error': self.registry.error, 'source': self.registry.path}

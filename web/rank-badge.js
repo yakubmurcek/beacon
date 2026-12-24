@@ -1,6 +1,6 @@
 // The AI Rank badge, shared by http://beacon/rank (rank.js) and the slim chip on top of Team > Results (#rank-chip).
 // Rank is a small flex, not a tab (2026-11-22): the chip is its only way in.
-import { num } from './shared.js';
+import { api, num, snap } from './shared.js';
 
 const escB = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -39,13 +39,17 @@ export function emblem(tier, size) {
 export async function rankChip() {
   const el = document.getElementById('rank-chip');
   if (!el) return;
-  try {
-    const r = await fetch('/api/rank');
-    if (!r.ok) return;
-    const n = (await r.json()).now;
+  const draw = (/** @type {any} */ n) => {
     el.style.setProperty('--c', color(n.tier));
     el.innerHTML = `${emblem(n.tier, 34)}<b class="rc-v">${escB(n.label)}</b><span class="rc-lp">${escB(n.lp)} LP</span>
       <span class="rc-next">Next: ${escB(n.next)}</span><span class="rc-go">›</span>`;
     el.hidden = false;
+  };
+  try {
+    const kept = snap.get('rank');  // the Rank page's own snapshot: the chip stands there from the first paint
+    if (kept) draw(kept.now);
+    const d = await api('/api/rank');
+    snap.set('rank', d);
+    if (kept) draw(d.now);  // else it waits for the next visit: it would push the page down
   } catch { /* the chip is a nicety: the page works without it */ }
 }

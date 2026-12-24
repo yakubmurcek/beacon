@@ -72,11 +72,16 @@
     "scoreboard": "/var/lib/lighthouse/scoreboard.jsonl",
     "watch": "/var/lib/rival-watch",
     "card_rules": "~/.config/beacon/card-rules.md",
-    "project_icons": "~/.config/beacon/icons"
+    "project_icons": "~/.config/beacon/icons",
+    "brain_embed": "~/.gbrain/embed.py"
   },
   "project_icons": {
     "_about": "Team card faces: a project without its own picture (paths.project_icons/<key>.png, .svg, .jpg or .webp) shows this emoji, else its initial.",
     "snow-game": "❄️"
+  },
+  "project_colors": {
+    "_about": "A project's one colour on every page (a token name: cyan violet pink yellow blue green orange lime teal sky rose); unnamed projects use their Usage palette slot, else a colour from the name.",
+    "snow-game": "yellow"
   },
   "project_names": {
     "beacon": "Beacon",
@@ -272,8 +277,18 @@
   "uptime_commands": {
     "_about": "Machines page uptime line (hub/uptime.py): per machine, a command that prints its uptime and outages as JSON ({uptime: {7d, 30d}, uptime_unplanned: {7d, 30d}, outages: [{start, end, minutes, kind, note}], down_now}). Empty = no uptime line."
   },
+  "clients": {
+    "_about": "Client apps on the Clients page (hub/clients.py, http://beacon/clients), one block per app: {\"shop\": {name, what, url, project, machine, pipeline: a [[pipeline]] name in the workflow registry (the diagram), status: a command printing the app's watch as JSON, runs: a command printing its run log as JSON}}. The JSON shapes are in hub/clients.py. Empty = the page says none is set up."
+  },
   "job_search": {
     "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. Empty = no job search on the page. examples/job-search is a worked example to copy; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",
     "data": ""
+  },
+  "knowledge": {
+    "_about": "Knowledge (hub/knowledge.py) and its Share view (hub/shownotes.py). quiet_days: how long a source may bring nothing new before it counts as stopped (3 when unnamed). retired: sources that ended on purpose. steps: the jobs behind each step under How search works, by the name Machines shows. show_list: the file that names every note the Share view may show; missing = that page is empty.",
+    "quiet_days": {"claude-sessions": 1, "icloud-mail": 2, "imessage": 2, "transcripts": 14, "brain": 2},
+    "retired": ["hermes"],
+    "steps": {"collect": ["ai-corpus-ingest"], "index": ["gbrain-notes-sync", "gbrain-refresh"], "meaning": ["gbrain-embed"], "ask": ["gbrain", "ai-corpus-mcp"]},
+    "show_list": "~/.config/beacon/show-notes.txt"
   }
 }

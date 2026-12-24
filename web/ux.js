@@ -57,7 +57,9 @@
     return base() + (h.replace(/^#\/?/, '') ? h : '');
   }
   const pageId = () => base().replace(/^\/+/, '').split('/')[0] || 'team';
-  const mine = () => parts.filter((p) => p.page === 'shell' || p.page === pageId());
+  // a nav page that is a hash view of another (Research = /outreach#research, scripts/nav.py) owns its parts there
+  const hashId = () => location.hash.replace(/^#\/?/, '').split(/[?/]/)[0];
+  const mine = () => parts.filter((p) => p.page === 'shell' || p.page === pageId() || (!!hashId() && p.page === hashId()));
   /** The innermost named part an element sits in, or null. */
   function partOf(el) {
     const own = mine();
@@ -118,7 +120,7 @@
     view.page = pageKey(); view.shown = 0; view.total = 0; view.depth = 0; view.closed = false;
     view.since = visible() ? Date.now() : 0;
     seen = new Map(); told = new Set(); hovers = new Map();
-    log('view', { from: from && from !== view.page ? from : null, theme: document.documentElement.dataset.theme || 'paper' });
+    log('view', { from: from && from !== view.page ? from : null, theme: 'night' });
     tab.put('hub.ux.last', view.page);
     if (view.since) startAll();  // parts still on screen after a hash switch are seen in the new view too
   }

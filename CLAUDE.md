@@ -18,13 +18,16 @@ the hub, how it must look and read, past decisions). They win over defaults; the
   `origin/main` right before pushing, never touch another session's uncommitted files, pick a free port for a local server.
 - Deploy: the server's checkout is the live app. `git pull --rebase` there; `web/` shows on reload, `hub/` changes
   need a restart of the hub's service.
-- Check: `scripts/check` is the one check (lint, types, ratchets, tests, layout); the pre-push hook runs `--fast`.
-  For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push. Screenshot web changes
+- Check: `scripts/check` is the one check (lint, types, ratchets, tests, layout); the pre-push hook runs `--fast`, and so does the end of every turn that leaves uncommitted changes (`.claude/settings.json` Stop hook).
+  For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push its branch. Screenshot web changes
   at 390 px and desktop and look at them before calling them done.
-- Merge: small changes go straight to `main`. A PR is handed over with `tasks ready` and never merged by its author;
-  one touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
+- Merge: every change is a short branch and one PR into `main`, titled `type(scope): summary` (feat, fix, refactor, docs,
+  test, ci, build, chore, perf, revert); squash merge. Handed over with `tasks ready`, never merged by its author; one
+  touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
+  The gate merges 9-21 with no daily cap (his call 2026-12-15); a fix the hub needs at night waits for his own merge.
 - Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
   `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
+- Repo rules (ruleset, required checks, gate file): `scripts/repo-standard apply|check` (docs/reference.md).
 - Look: colours, spacing, radii and timings only from `web/tokens.css` (both themes); shared parts in `web/app.css`,
   no second skin or `:not(#x)` override (`tests/test_design.py` fails on both).
 - English only: add no Czech UI lines (docs/reference.md "Czech").
@@ -48,5 +51,5 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 | Jobs that run a model by themselves, their model and cost | `hub/aijobs.py`, docs/reference.md "AI jobs" |
 | Phone pings and the inbox: what buzzes, caps, digest, Web Push | `hub/notify.py`, `hub/webpush.py`, docs/reference.md "Inbox and phone pings" |
 | Live agents Beacon starts: answers pushed into the chat that asked (channel, dialog hook, reopen) | `client/beacon-agent`, docs/reference.md "Live agents" |
-| Beacon map: every thing Beacon does as a star, its live state, flow, knobs and code (`/map`, a Labs experiment); a new code file (hub/, client/, collector/, jobsearch/) must join a feature there or `tests/test_featuremap.py` fails; every job and pipeline in the workflow registry shows by itself ("Runs by itself"), so a new background job needs only its registry entry | `web/features.json`, `hub/featuremap.py`, docs/reference.md "Beacon map" |
+| Beacon map: every thing Beacon does as a star, its live state, flow, knobs and code (`/beacon-map`, a Labs experiment); a new code file (hub/, client/, collector/, jobsearch/) must join a feature there or `tests/test_featuremap.py` fails; every job and pipeline in the workflow registry shows by itself ("Runs by itself"), so a new background job needs only its registry entry | `web/features.json`, `hub/featuremap.py`, docs/reference.md "Beacon map" |
 | Bad decision cards: the lint every ask passes, his 👎 flags, the one log | `hub/questions.py` (`lint`, `flag`, `bad`), docs/reference.md "Bad questions" |

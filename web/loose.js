@@ -3,7 +3,7 @@
 // sessions (never from what a session said), and where a tap goes: the decision, the red or open PR, the session,
 // the task. Chips with counts filter the list; jobs' own tasks and the old PR pile stay out.
 // Reads GET /api/loose (hub/loose.py, `asks`).
-import { $, api, h, snap } from './shared.js';
+import { $, api, h, keepFresh, snap } from './shared.js';
 
 const REFRESH_MS = 60000;
 const SHOWN = 5;  // under Results and Working now, short so they stay the page (his note 2026-12-14)
@@ -61,8 +61,8 @@ function render() {
         onclick: () => { filter = k; all = false; render(); } }, `${label} ${count(k)}`))),
     rows.length ? h('ul', { class: 'asks' }, (all ? rows : rows.slice(0, SHOWN)).map(row))
       : h('p', { class: 'quiet' }, 'Nothing here'),
-    rows.length > SHOWN && !all ? h('button', { type: 'button', class: 'ask-more', onclick: () => { all = true; render(); } },
-      `Show all ${rows.length}`) : null);
+    ...(rows.length > SHOWN && !all ? [h('button', { type: 'button', class: 'ask-more', onclick: () => { all = true; render(); } },
+      `Show all ${rows.length}`)] : []));  // replaceChildren prints a null as the word "null"
 }
 
 async function load() {
@@ -77,6 +77,6 @@ async function load() {
 
 export function startLoose() {
   render();
+  keepFresh(load, REFRESH_MS);
   void load();
-  setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
 }
