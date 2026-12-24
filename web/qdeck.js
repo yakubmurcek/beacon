@@ -5,7 +5,7 @@
 // agent wrote waits behind Details (cardShape in qcards.js), so an old card with a long body still shows all of it.
 import { ago, h, markdown, s } from './shared.js';
 import { initials, pname, projectColor } from './names.js';
-import { cardShape, dropEnd, dropShown, flagButton, moreButton, optionLabel, quoteCopy, seeBlock, shortLinks, slideshow, stepsBlock } from './qcards.js';
+import { cardShape, dropEnd, dropShown, flagButton, lastAnswer, moreButton, optionLabel, quoteCopy, seeBlock, shortLinks, slideshow, stepsBlock } from './qcards.js';
 
 // Line icons, 24 px grid, drawn in currentColor.
 const ICONS = {
@@ -43,7 +43,7 @@ function lightbox(src, label) {
 // card): one button, since a swipe never answers. A session's own reply with no buttons gets none made up: he
 // answers it in words (2026-11-23).
 function answers(q, todo, onAnswer) {
-  const choices = q.options.length ? q.options : q.kind === 'ending' ? [] : [{ label: 'Done, it works' }];
+  const choices = q.options.length ? q.options : q.kind === 'ending' ? [] : [{ label: lastAnswer(q) }];
   return choices.map((c, i) => {
     const mine = c.label === q.default_answer;
     return h('button', { class: `dopt${mine ? ' sug' : ''}`, style: `--i:${i}`, onclick: () => onAnswer(c.label) },
@@ -54,11 +54,17 @@ function answers(q, todo, onAnswer) {
   });
 }
 
+/** What he typed on each card and the hub has not taken yet: a repaint, Details, the next card or a failed send keep it.
+ * @type {Map<number, string>} */
+export const typed = new Map();
+
 // His own words: typed with an option clicked they go along as a note; alone, Enter or the arrow sends them.
-function ownAnswer(any, onAnswer) {
+function ownAnswer(id, any, onAnswer) {
   const own = h('input', { placeholder: any ? 'Or write your own answer' : 'Write your answer', 'aria-label': 'Your own answer', enterkeyhint: 'send' });
   const send = h('button', { class: 'go', 'aria-label': 'Send', title: 'Send (Enter)', disabled: true, onclick: () => own.value.trim() && onAnswer(own.value.trim()) }, ico('send'));
-  own.addEventListener('input', () => { send.disabled = !own.value.trim(); });
+  own.value = typed.get(id) || '';
+  send.disabled = !own.value.trim();
+  own.addEventListener('input', () => { typed.set(id, own.value); send.disabled = !own.value.trim(); });
   own.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && own.value.trim()) { e.preventDefault(); onAnswer(own.value.trim()); } });
   return h('label', { class: 'own' }, own, send);
 }
@@ -90,9 +96,9 @@ function topLine(q, shape, todo, o) {
     q.blocking && h('span', { class: 'blk', title: 'The agent paused this work until you answer' }, ico('pause'), 'Paused'),
     shape.undoable && h('span', { class: 'dtag', title: 'One step takes it back' }, ico('undo'), 'Undoable'),
     todo && h('span', { class: 'dtag', title: 'Something you do by hand' }, ico('hand'), 'By hand'),
-    h('span', { class: 'dage' }, ago(q.created_at)),
-    flagButton(q, o.onGone),
-    q.task_id && q.status === 'open' && moreButton({ onDismiss: o.onDismiss, onDropTask: o.onDropTask }));
+    h('div', { class: 'dend' }, h('span', { class: 'dage' }, ago(q.created_at)),
+      flagButton(q, o.onGone),
+      q.task_id && q.status === 'open' && moreButton({ onDismiss: o.onDismiss, onDropTask: o.onDropTask })));
 }
 
 /**
@@ -120,7 +126,7 @@ export function deckCard(q, o) {
     shape.pickWhy && h('p', { class: 'bc' }, h('b', {}, 'Why: '), shape.pickWhy),
     q.gate_blocking && !q.blocking && h('p', { class: 'gate-note', title: `Approval gate, not on yet: ${q.blocking_reason}` }, '🛡️ Once the approval gate is on, the agent waits for this one'),
     h('div', { class: 'dfoot' },
-      ownAnswer(opts.length > 0, o.onAnswer),
+      ownAnswer(q.id, opts.length > 0, o.onAnswer),
       h('div', { class: 'dbtns' },
         hasMore && h('button', { class: 'hb', 'aria-expanded': String(!!o.open), onclick: () => o.onDetails(!o.open) }, o.open ? 'Hide details' : 'Details'),
         h('button', { class: 'hb', title: 'Later: back in 5 hours (↓)', onclick: o.onLater }, 'Later'),

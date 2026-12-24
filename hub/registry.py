@@ -338,12 +338,12 @@ def hub_tasks(url: str) -> list[dict[str, Any]]:
 def day(ts: Any) -> str:
     """YYYY-MM-DD of an epoch or ISO time, '' for none."""
     if isinstance(ts, (int, float)):
-        return datetime.datetime.fromtimestamp(ts, datetime.UTC).date().isoformat()
+        return settings.local(ts).date().isoformat()
     return str(ts or '')[:10]
 
 
 def gather(cfg: dict[str, Any], until: str | None) -> dict[str, Any]:
-    now = until or datetime.date.today().isoformat()
+    now = until or settings.local().date().isoformat()
     since = (datetime.date.fromisoformat(now) - datetime.timedelta(days=180)).isoformat()
     sources: dict[str, str] = {}
     repos: dict[str, list[dict[str, Any]]] = {}

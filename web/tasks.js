@@ -1,11 +1,12 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
 // Views by hash: #/now (home), #/later (Up next), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, date, DAY, dayLong, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, closeMenu, date, DAY, dayLong, h, isoDay, keepFresh, markdown, openMenu, pragueToday, setDecisionsBadge, shape, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
+import { shownValue } from './outcomes.js';
 
 mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -64,11 +65,11 @@ async function load() {
   try {
     const got = await Promise.all([api('/api/tasks?status=open&limit=2000&brief=1'), api('/api/live').catch(() => null),
       api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null),
-      api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=1').catch(() => null),
+      api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=rows').catch(() => null),
       api('/api/tasks/flow?days=14').catch(() => null)]);
     take(got);
     snap.set('tasks', got);
-    if (got[3]) setDecisionsBadge(got[3].questions.filter((q) => !(q.later_until > Date.now() / 1000)).length);
+    if (got[3]) setDecisionsBadge(Number(got[3].on_him) || 0);
     showError(null);
   } catch (e) {
     showError(e);
@@ -80,8 +81,10 @@ async function load() {
   state.sig = sig;
   renderProjects();
   // never under an open editor or a half-typed answer or note
-  if (!editing() && !document.activeElement?.matches('.answer-own input, .tk-note-in, #task-search')) void render();
-  else state.sig = null;
+  if (!editing() && !document.activeElement?.matches('.answer-own input, .tk-note-in, #task-search')) {
+    void render();
+    if (panel.task && current().view === 'task') void openPanel(panel.id, true);  // an open task follows the list: its card was answered
+  } else state.sig = null;
 }
 
 async function save(id, fields, undo) {
@@ -122,7 +125,7 @@ function agentStatus(t, live) {
   const pr = t.last_note && (t.last_note.text.match(PR_URL) || [])[0];
   if (t.status === 'todo') return stuck(t) ? { cls: 'queued stuck', text: stuckText(t) } : { cls: 'queued', text: `Queued: the agent on ${AGENT_HOME} picks it up within a minute` };
   if (s && s.state === 'working') return { cls: 'working', text: `Working on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
-  if (pr) return { cls: 'review', text: 'PR open: yours to review', link: pr };
+  if (pr) return { cls: 'review', text: 'PR open, not merged yet', link: pr };
   if (s && s.state === 'waiting') return { cls: 'waiting', text: `Waiting on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
   return { cls: 'doing', text: 'On it' };
 }
@@ -328,7 +331,7 @@ const duePill = (due) => due && h('span', { class: `tpill due${due.overdue ? ' o
 // ------------------------------------------------------------------ the board (#/now): his moves left, his numbers right
 
 // The 2026-12-21 redesign (the Tasks board he shaped in the design canvas): "Your move" on the left, an Up next card
-// for his first move and the rest under Then; on the right Today's goal, Waiting on you (a bar and chips per project
+// for his first move and the rest under Then; on the right Today's goal, Your moves (a bar and chips per project
 // that filter the list), Agents on it (a dot per agent task), Your week and Done vs new. The page itself never
 // scrolls on a desktop, only the list does (his words: "literally everything scrolls ... even the top bar").
 // A task opens in a panel the same width as the right column ("always unified"); a tap elsewhere closes it.
@@ -380,6 +383,7 @@ const ICONS = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   bot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
+  play: '<path d="M8 5v14l11-7z"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
 };
 /** @param {keyof typeof ICONS} name */
@@ -408,7 +412,7 @@ function boardHead(pile) {
   return [
     h('div', { class: 'tk-title' }, h('div', { class: 'tk-lab' }, `${date(now, { weekday: 'long' })} · ${date(now, { day: 'numeric', month: 'long' })}`),
       h('h1', {}, 'Your move')),
-    h('div', { class: 'tk-counts' }, h('b', {}, String(pile.mine.length)), ' waiting on you',
+    h('div', { class: 'tk-counts' }, h('b', {}, String(pile.mine.length)), pile.mine.length === 1 ? ' task for you' : ' tasks for you',
       lateN > 0 && [' · ', h('b', { class: 'late' }, String(lateN)), ' late']),
   ];
 }
@@ -515,7 +519,7 @@ function waitingTile(pile) {
   const picked = segs.find((x) => x.p === board.project);
   const cls = (p) => (board.project === p ? ' on' : board.project ? ' dim' : '');
   return h('section', { class: 'tk-tile wide' },
-    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Waiting on you'),
+    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Your moves'),
       h('span', { class: 'tk-pk' }, board.project ? `Showing ${filterName(board.project)} · tap again for all` : 'Tap a project to filter your list')),
     h('div', { class: 'tk-bigline' }, h('span', { class: 'tk-big' }, String(picked ? picked.n : pile.mine.length)),
       h('span', {}, 'tasks', lateN > 0 && [' · ', h('span', { class: 'late' }, `${lateN} late`)])),
@@ -593,7 +597,7 @@ function resultsTile() {
   return h('a', { class: 'tk-tile wide tk-results', href: '/team', 'aria-label': 'This week in results, open Team' },
     h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Results ', h('em', {}, 'this week')), h('span', { class: 'tk-pk' }, 'Team →')),
     h('div', { class: 'tk-res' }, shown.map(([k, label]) => {
-      const v = cards.get(k).value;
+      const v = shownValue(cards.get(k));  // Team's number, a late platform's newest days included
       return h('span', { class: `tk-re${v ? ' hot' : ''}` }, h('b', {}, v == null ? '—' : k === 'money' ? kc(v) : String(v)), h('span', {}, label));
     })));
 }
@@ -693,6 +697,9 @@ function panelRuns(t) {
     } }, icon('bot'), handed ? 'Take back from the agent' : `Hand to the agent on ${AGENT_HOME}`));
 }
 
+/** From the ask to live, step by step, on the Journeys page: any task an agent worked on has one. */
+const journeyLink = (t) => t.sessions.length > 0 && h('a', { class: 'tk-btn soft tk-journey', href: `/journey#${t.id}` }, icon('play'), 'Replay its journey');
+
 /** The step he or an agent stands on, in a box under the title. */
 function stepBox(t) {
   const list = state.tasks.find((x) => x.id === t.id);
@@ -700,6 +707,10 @@ function stepBox(t) {
   if (t.status === 'done' || t.status === 'dropped') {
     const note = resultNote(t);
     return note && h('div', { class: 'tk-step' }, h('div', { class: 'tk-lab' }, 'Result'), h('div', { class: 'md', html: markdown(firstLine(note.text)) }));
+  }
+  const asked = panel.qs.find((q) => q.status === 'open' && q.blocking) || (t.waiting_on_him && panel.qs.find((q) => q.status === 'open'));
+  if (asked && !step?.mine) {  // an agent waits for his answer: that is the step, not the one it paused on
+    return h('a', { class: 'tk-step', href: `/decisions#/q/${asked.id}` }, h('div', { class: 'tk-lab' }, 'Your step'), h('div', {}, `Answer: ${asked.question}`));
   }
   const mine = step ? step.mine : !withAgent(t) && t.status === 'todo';
   return h('div', { class: `tk-step${mine ? '' : ' bot'}` }, h('div', { class: 'tk-lab' }, mine ? 'Your step' : "The agent's step"),
@@ -718,6 +729,7 @@ function panelBody(t) {
     h('div', { class: 'tk-tmeta' }, dueChip(t), prioChip(t), ...tagChips(t),
       h('span', { class: 'tk-age' }, `Opened ${ago(t.created_at)}${t.updated_at - t.created_at > 3600 ? ` · touched ${ago(t.updated_at)}` : ''}`)),
     stepBox(t),
+    journeyLink(t),
     liveCard(t),
     planSteps(t),
     panelDecisions(panel.qs),
@@ -751,7 +763,7 @@ async function openPanel(id, refresh = false) {
     panel.task = list ? { ...list, comments: [], sessions: [], plan: [] } : null;
     el.classList.remove('out');
     el.hidden = false;
-    el.replaceChildren(h('div', { class: 'tk-loading' }, list ? shortTitle(list) : 'Loading…'));
+    el.replaceChildren(...(list ? [h('div', { class: 'tk-loading' }, shortTitle(list))] : [shape('rows', 4)]));
     if (panel.task) fillPanel();
     el.scrollTop = 0;
     document.body.classList.add('tk-panel-open');
@@ -1221,7 +1233,7 @@ function agentBar(t) {
 
 function sessionsSection(t) {
   if (!t.sessions.length) return null;
-  return h('section', { class: 'group' }, h('h2', {}, 'Agent sessions'),
+  return h('section', { class: 'group' }, h('h2', {}, 'Agent sessions'), journeyLink(t),
     h('ul', { class: 'tasks' }, t.sessions.map((s) => h('li', { class: 'agent' },
       h('span', { class: `state ${s.state || 'closed'}` }),
       h('a', { class: 'body', href: `/usage#/session/${encodeURIComponent(s.session_id)}` }, h('span', { class: 'title' }, s.title || 'Agent run'),
@@ -1348,7 +1360,6 @@ async function render() {
     ++renderSeq;
     drawBoard(false);
     if (view === 'task') void openPanel(Number(arg)); else closePanel();
-    setTimeout(() => $('board').classList.remove('tk-first'), 1600);
     return;
   }
   closePanel();
@@ -1523,8 +1534,7 @@ document.addEventListener('click', (e) => {
 });
 
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });
-setInterval(() => { if (!document.hidden && !document.activeElement?.matches('textarea, input')) void load(); }, 30000);
+keepFresh(load, 30000, () => !document.activeElement?.matches('textarea, input'));
 if (location.pathname === '/new') { history.replaceState(null, '', '/#/now'); setTimeout(() => $('capture-text').focus(), 0); }
 // paint the last snapshot at once (a few seconds old at most), then the fresh data
 const last = snap.get('tasks');

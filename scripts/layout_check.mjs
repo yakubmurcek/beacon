@@ -27,6 +27,10 @@
 // and what the feedback pen's picture got wrong (task 1964):
 //   - a pinned part (the header, the phone's tab bar) drawn somewhere else than the page shows it once he has
 //     scrolled (the header was missing from the picture in the night theme)
+// and what the header did on wide screens (2026-12-13: buttons on a third row at 1440 px and wider, while 1280 px,
+// the one desktop width drawn, was fine; task 2466):
+//   - the header measured at every common desktop width (HEADER_WIDTHS), not only 1280: the logo, the main tabs,
+//     the main tab's pages and the search pill on one line, two rows at most
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
@@ -38,6 +42,8 @@ const STATE = arg('--state');
 const ONLY = (arg('--pages') || process.env.LAYOUT_PAGES)?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
 const PEN_PAGE = '/tasks';  // the pen's picture is checked on one page: its copy is made by the shell, the same everywhere
 const COUNT = '188';  // a three-digit count: the widest the badge gets
+// desktop widths the header is measured at: both ends of each step in web/hub.css, small laptops to a 1920 screen
+const HEADER_WIDTHS = [901, 960, 1024, 1160, 1161, 1240, 1241, 1280, 1366, 1400, 1401, 1440, 1536, 1680, 1920];
 const TAPS = ['/machines'];  // pages whose every button takes a finger's tap on a phone (add a page once it passes)
 const FINGER = 40;  // px: a tap area at least this wide and high (Apple asks 44, the visible part may be smaller)
 // the classes the shell adds at run time (the badge's pulse after a new decision): forced on, as they happen live
@@ -99,6 +105,25 @@ function measure([count, live]) {
   return { header, pills, bars, leaks, overflow: document.documentElement.scrollWidth - innerWidth };
 }
 
+// Runs in the page: the header at this width. The logo, the main tabs, the main tab's pages and the search pill share
+// one line; the page's own views and tools may take a second; never a third.
+function headerRows() {
+  const row = document.querySelector('.top .top-row');
+  if (!row) return [];
+  const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkVisibilityCSS: true });
+  const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+  const kids = [...row.children].filter((el) => shown(el) && el.getBoundingClientRect().height > 0);
+  const name = (el) => (el.getAttribute('class') || el.localName).split(/\s+/)[0];
+  const out = [];
+  const logo = kids.filter((el) => el.matches('.brand, .apps, .sys, .cmdk-btn'));
+  const off = logo.filter((el) => Math.abs(mid(el) - mid(logo[0])) >= 14).map(name);
+  if (off.length) out.push(`${off.join(', ')} below the logo's line`);
+  const lines = [];
+  for (const el of kids) { const y = mid(el); if (!lines.some((l) => Math.abs(l - y) < 14)) lines.push(y); }
+  if (lines.length > 2) out.push(`${lines.length} rows`);
+  return out;
+}
+
 // Runs in the page: what the AI reviewer used to find by eye. Each list holds one line per problem.
 function inspect([finger]) {
   const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [],
@@ -141,6 +166,22 @@ function inspect([finger]) {
     }
   };
   stuck('wherever the page is scrolled', (el) => pinned(el) && getComputedStyle(pinned(el)).position === 'fixed');
+  // the feedback pen lies on nothing he could tap before he scrolls (it sat on Journeys' next arrow, 2026-12-23)
+  const bubble = document.querySelector('.fb-toggle'), bar = document.querySelector('.apps');
+  const spot = bubble?.getBoundingClientRect(), dock = bar?.getBoundingClientRect();
+  if (spot && !(dock && getComputedStyle(bar).position === 'fixed' && spot.top >= dock.top)) {
+    for (const el of document.querySelectorAll(CONTROLS)) {
+      const r = el.getBoundingClientRect();
+      if (el !== bubble && shown(el) && !pinned(el) && r.right > spot.left && r.left < spot.right && r.bottom > spot.top && r.top < spot.bottom) {
+        out.covered.push(`${name(el)} sits under the feedback pen`);
+      }
+    }
+  }
+  // a decision's top line: the ⋯ beside the age and 👎, never alone on a second line
+  for (const more of document.querySelectorAll('.dtop .qmore-btn')) {
+    const age = more.closest('.dtop')?.querySelector('.dage');
+    if (age && shown(more) && more.getBoundingClientRect().top >= age.getBoundingClientRect().bottom) out.rows.push(name(more));
+  }
   const y = scrollY;
   scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
   // (a layer pinned to the top lets go of what is under it as soon as he scrolls back up)
@@ -596,6 +637,12 @@ for (const view of VIEWS) {
         }
       }
       if (view.name === 'desktop') {
+        for (const w of HEADER_WIDTHS) {
+          await page.setViewportSize({ width: w, height: view.viewport.height });
+          await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+          for (const x of await page.evaluate(headerRows)) problems.push(`${label} at ${w}px: ${SAYS.rows}: ${x}`);
+        }
+        await page.setViewportSize(view.viewport);
         // a second load, as he sees the page all day: fonts cached, nothing held back by font-display: optional
         await page.reload({ waitUntil: 'networkidle', timeout: 20000 }).catch(() => page.waitForLoadState('load'));
         await page.evaluate(() => document.fonts.ready);

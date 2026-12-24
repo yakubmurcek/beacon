@@ -4,53 +4,27 @@
 // right and the map moves so nothing hides under it; tap the map or Escape to close. Built once, updated in place on
 // every refresh, so its motion never restarts. A phone gets the same cards in one column and a sheet from below.
 import { h, s } from './shared.js';
-import { LOGO } from './logos.js';
-import { osOf, shortRole, span } from './machines-words.js';
+import { broken, closeBtn, diskPct, icon, logo, panelParts, ramPct, tone } from './machines-panel.js';
+import { osOf, otherProblems, shortRole, span } from './machines-words.js';
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const FRESH_SEC = 120;  // a collector reports every 10 s: two minutes of silence stops the dots
-const BAD_JOB = new Set(['failed', 'overdue', 'gone']);
-const PANEL_W = 380, PANEL_GAP = 20;
-const ICON = {
-  ram: 'M6 19v-3M10 19v-3M14 19v-3M18 19v-3M8 11V9M16 11V9M12 11V9M2 15h20M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.837V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.1a2 2 0 0 0 0-3.837Z',
-  disk: 'M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01',
-  chip: 'M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4',
-  jobs: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
-  close: 'M6 6l12 12M18 6L6 18',
-  check: 'M20 6 9 17l-5-5',
-  chev: 'M9 18l6-6-6-6',
-  dots: 'M3 12h.01M12 12h.01M21 12h.01M12 21h.01',
-};
-
-/** A stroked 24x24 icon. */
-const icon = (d, size = 14, cls = '') => s('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-  'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: cls || null }, s('path', { d }));
-/** A brand mark, filled. */
-const logo = (os, size) => s('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true', class: 'net-logo' },
-  s('path', { d: LOGO[os] || LOGO.ubuntu, fill: 'currentColor' }));
+const PANEL_W = 400, PANEL_GAP = 20;
 /** Tailscale's nine dots, the tailnet's mark. */
 const tailnet = (size) => s('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: 'currentColor' },
   ...[[3, 12, 1], [12, 12, 1], [21, 12, 1], [12, 21, 1], [3, 3, .25], [12, 3, .25], [21, 3, .25], [3, 21, .25], [21, 21, .25]]
     .map(([cx, cy, o]) => s('circle', { cx, cy, r: 2.7, opacity: o })));
 
-const pct = (used, total) => (total > 0 ? Math.round((used / total) * 100) : 0);
-const ramPct = (m) => (m.stats?.mem_total ? pct(m.stats.mem_total - m.stats.mem_avail, m.stats.mem_total) : null);
-/** The fullest disk, by the hub's own % (the one its alarm reads). */
-const diskPct = (m) => {
-  const ds = (m.stats?.disks) || [];
-  return ds.length ? Math.max(...ds.map((d) => d.pct ?? pct(d.size - d.free, d.size))) : null;
-};
-const tone = (p) => (p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok');
-const badJobs = (m) => (m.jobs || []).filter((j) => j.own && BAD_JOB.has(j.status));
 /** A box that reported nothing and runs nothing of his: a phone, a tablet, a TV. */
 export const isDevice = (m) => !m.stats && !m.seen_at && !m.always_on;
 
 export class Network {
-  /** @param {{hub: string, home: string|null, now: () => number, more: (m: any) => any[], title: (j: any) => string,
-   *   onSelect: (name: string|null) => void, refresh: () => Promise<void>}} ctx */
+  /** @param {{hub: string, home: string|null, now: () => number, onSelect: (name: string|null) => void, refresh: () => Promise<void>}} ctx */
   constructor(ctx) {
     this.ctx = ctx;
     this.sel = null;
+    /** @type {import('./machines-panel.js').Sub} */
+    this.sub = null;  // the one thing of the machine he tapped in the panel
     this.list = [];
     this.links = [];
     this.disks = [];
@@ -72,7 +46,9 @@ export class Network {
       this.stage);
     this.stage.append(this.panel);
     new ResizeObserver(() => this.fit()).observe(this.stage);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.sel) this.select(null); });
+    document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || !this.sel) return;
+      if (this.sub) this.open(null); else this.select(null);
+    });
   }
 
   /** Ask every box again now, the button spinning until the answers are in. */
@@ -92,7 +68,8 @@ export class Network {
     const key = `${phone}|${list.map((m) => `${m.machine}:${isDevice(m)}`).join(',')}|${this.disks.map((d) => d.name).join(',')}|${this.links.length}`;
     if (key !== this.key) { this.key = key; this.build(phone); }
     this.paint();
-    if (this.sel) this.fill(list.find((m) => m.machine === this.sel));
+    if (this.sel === '#devices') this.devices();
+    else if (this.sel) this.fill(list.find((m) => m.machine === this.sel), true);
   }
 
   // ------------------------------------------------------------ layout
@@ -254,22 +231,21 @@ export class Network {
   paintCard(b, n, now) {
     const m = n.m;
     const off = !m.online;
-    const bad = badJobs(m).length, count = bad || ownProblems(m);
-    const os = osOf(m);
     const ram = ramPct(m), disk = diskPct(m);
+    const os = osOf(m);
     const hit = matches(m, this.query);
     b.className = `net-node k-${n.kind}${off ? ' off' : ''}${hit ? '' : ' miss'}${this.sel === m.machine ? ' on' : ''}`;
     b.setAttribute('aria-label', `${m.machine}, details`);
     const sub = off ? offWords(m, now) : shortRole(m) || osWords(m) || 'Online';
     b.replaceChildren(...[
       ...(this.sel === m.machine ? [h('span', { class: 'burst' }), h('span', { class: 'burst b2' })] : []),
-      !off && count ? h('span', { class: `net-badge ${m.state === 'bad' || bad ? 'bad' : 'warn'}`, title: [bad ? `${bad} failing jobs` : null, ...(m.problems || [])].filter(Boolean).join(' · ') }, String(count)) : null,
+      off ? null : badge(m, disk),
       h('span', { class: 'net-chip' }, logo(os, 17)),
       h('span', { class: 'net-txt' },
         h('b', { translate: 'no' }, m.machine),
         h('small', { class: off && m.always_on ? 'bad-t' : '' }, sub),
         !off && (ram != null || disk != null) ? h('span', { class: 'net-bars' },
-          bar('RAM', ram, ICON.ram), bar('Disk', disk, ICON.disk)) : null)].filter(Boolean));
+          bar('RAM', ram, 'ram'), bar('Disk', disk, 'disk')) : null)].filter(Boolean));
   }
 
   hover(name) {
@@ -282,7 +258,7 @@ export class Network {
   /** Scale the map to the room it has: all of it in view, beside the panel when one is open. */
   fit() {
     if (!this.L || !this.plane) return;
-    const sw = this.stage.clientWidth, sh = this.stage.clientHeight;
+    const sw = this.stage.clientWidth, sh = this.stage.clientHeight - 44;  // the bottom strip is the other devices' button
     if (!sw) return;
     const { W, H } = this.L;
     if (this.L.phone) { this.plane.style.transform = ''; return; }
@@ -295,9 +271,11 @@ export class Network {
 
   // ------------------------------------------------------------ the panel
 
-  select(name) {
+  /** @param {string | null} name @param {import('./machines-panel.js').Sub} [sub] what of it to open at once */
+  select(name, sub = null) {
     const was = this.sel;
     this.sel = name;
+    this.sub = sub;
     if (!name) {
       if (was && !this.panel.hidden) {
         this.panel.classList.add('out');
@@ -310,54 +288,49 @@ export class Network {
       this.panel.hidden = false;
       if (name === '#devices') this.devices();
       else this.fill(this.list.find((m) => m.machine === name));
-      if (!was) this.panel.scrollTop = 0;
-      this.panel.classList.toggle('flip', !this.panel.classList.contains('flip'));
     }
     this.stage.classList.toggle('has-panel', !!name);
     this.paint();
+    this.plane?.classList.add('glide');  // only his tap moves the map: the first fit stands still
     this.fit();
     this.ctx.onSelect(name && name !== '#devices' ? name : null);
   }
 
   devices() {
     const others = this.list.filter((m) => isDevice(m) && !m.role);
-    this.panel.replaceChildren(closeBtn(() => this.select(null)),
-      h('div', { class: 'dt-in np-head' }, h('span', { class: 'np-chip' }, tailnet(24)),
-        h('div', {}, h('h3', {}, 'Other devices'), h('p', {}, 'On the tailnet, nothing of yours runs there'))),
-      h('ul', { class: 'np-list dt-in', style: '--d:.08s' }, others.map((m) => h('li', {},
-        h('span', { class: `np-dot ${m.online ? 'ok' : 'off'}` }), h('b', { translate: 'no' }, m.machine),
-        h('small', {}, m.online ? 'online' : offWords(m, this.ctx.now()))))));
+    this.panel.replaceChildren(h('div', { class: 'dt still' },
+      h('div', { class: 'np-head' }, h('span', { class: 'np-chip' }, tailnet(20)),
+        h('div', {}, h('h3', {}, 'Other devices'), h('p', {}, 'No jobs here')), closeBtn(() => this.select(null))),
+      h('div', { class: 'mp-lines' }, others.map((m) => h('div', { class: 'mp-line' },
+        h('i', { class: `mp-dot d-${m.online ? 'ok' : 'none'}` }), h('span', { translate: 'no' }, m.machine),
+        h('small', {}, m.online ? 'online' : offWords(m, this.ctx.now())))))));
   }
 
-  fill(m) {
+  /** Swap the panel to one thing of the machine (a job, a purpose, its outages…), or back to the machine. */
+  open(sub) {
+    this.sub = sub;
+    this.fill(this.list.find((m) => m.machine === this.sel));
+    /** @type {HTMLElement | null} */ (this.panel.querySelector(sub ? '.np-back' : '.np-close'))?.focus({ preventScroll: true });
+  }
+
+  /** Draw the machine in the panel. A refresh (`still`) keeps the scroll and plays no entrance again. */
+  fill(m, still = false) {
     if (!m) { this.select(null); return; }
-    const now = this.ctx.now();
-    const off = !m.online;
-    const ram = ramPct(m), disk = diskPct(m);
-    const own = (m.jobs || []).filter((j) => j.own), bad = badJobs(m);
-    const ts = m.tailscale;
-    const net = (ts ? ts.online : !off) ? 'Online' : 'Offline';
-    const k = this.panel.classList.contains('flip') ? 'a' : 'b';
-    const up = m.stats?.uptime_s ? `Up ${span(m.stats.uptime_s)}` : null;
-    const flows = this.links.filter((l) => l.a === m.machine || l.b === m.machine);
-    this.panel.replaceChildren(h('div', { class: `dt k-${k}` },
-      closeBtn(() => this.select(null)),
-      h('div', { class: 'dt-in np-head', style: '--d:0s' },
-        h('span', { class: 'np-chip dt-chip' }, logo(osOf(m), 26)),
-        h('div', {}, h('h3', { translate: 'no' }, m.machine), h('p', {}, [shortRole(m) || m.role || '', up].filter(Boolean).join(' · '))),
-        h('span', { class: `np-net ${net === 'Online' ? 'on' : 'off'}`, title: 'Tailscale' }, tailnet(13), off && !ts ? offWords(m, now) : net)),
-      h('div', { class: 'np-tiles' },
-        tile('RAM', ICON.chip, ram, fullWords(ram, 'in use'), '.08s'),
-        tile('Disk', ICON.disk, disk, fullWords(disk, 'used'), '.14s'),
-        jobsTile(own.length, bad.length, '.2s')),
-      (m.problems || []).length ? h('ul', { class: 'np-problems dt-in', style: '--d:.24s' }, m.problems.map((p) => h('li', {}, p))) : null,
-      failing(bad, own, this.ctx.title),
-      uptime(m),
-      worksWith(flows, m.machine),
-      h('div', { class: 'np-sec np-extra' }, h('div', { class: 'np-cap' }, h('span', {}, 'Everything else')), ...this.ctx.more(m))));
+    const at = still ? this.panel.scrollTop : 0;
+    const held = still && this.panel.contains(document.activeElement) ? [...this.panel.querySelectorAll('button, a')].indexOf(/** @type {Element} */ (document.activeElement)) : -1;
+    this.panel.setAttribute('aria-label', `${m.machine}, details`);
+    this.panel.replaceChildren(h('div', { class: `dt${still ? ' still' : ''}` }, panelParts(m, this.sub, { now: this.ctx.now(), hub: this.ctx.hub, links: this.links,
+      close: () => this.select(null), go: (sub) => this.open(sub), select: (name) => { if (this.cards?.has(name)) this.select(name); } })));
+    this.panel.scrollTop = at;
+    if (held >= 0) /** @type {HTMLElement | undefined} */ (this.panel.querySelectorAll('button, a')[held])?.focus({ preventScroll: true });
   }
+}
 
-  fitSoon() { requestAnimationFrame(() => this.fit()); }
+/** The count of what is broken, on a card's corner: its failing jobs, else what else needs a look. */
+function badge(m, disk) {
+  const bad = broken(m).length, count = bad || otherProblems(m).length || (disk != null && disk >= 90 ? 1 : 0);
+  if (!count) return null;
+  return h('span', { class: `net-badge ${m.state === 'bad' || bad ? 'bad' : 'warn'}`, title: [bad ? `${bad} failing jobs` : null, ...(m.problems || [])].filter(Boolean).join(' · ') }, String(count));
 }
 
 /** The unplugged backup disk's card, top right, and its dashed line from the box it belongs to. */
@@ -375,7 +348,7 @@ function drawDisk(disk, svg, plane) {
     plane.append(h('span', { class: 'net-lbl bad', style: `left:${disk.edge.lx}px;top:${disk.edge.ly}px` }, 'Unplugged'));
   }
   plane.append(h('a', { class: 'net-disk', href: '#/storage', style: `left:${x}px;top:${y}px;width:${w}px;--dl:.7s` },
-    h('span', { class: 'net-disk-ic' }, icon(ICON.disk, 18)),
+    h('span', { class: 'net-disk-ic' }, icon('disk', 18)),
     h('span', { class: 'net-txt' }, h('b', {}, d.name || 'Backup disk'), h('small', {}, d.live_note ? 'Not plugged in' : 'Unplugged'))));
 }
 
@@ -399,33 +372,8 @@ function moveDots(item, by, fresh, host) {
   }
 }
 
-/** Problems of a box beyond its being off (that one shows as the dashed card). */
-const ownProblems = (m) => (m.problems || []).filter((p) => !/offline|not reporting|stopped reporting/i.test(p)).length;
 /** The search box: a box matches by its name, role, problems or job names. */
 const matches = (m, q) => !q || [m.machine, m.role, ...(m.problems || []), ...(m.jobs || []).map((j) => j.name)].some((x) => String(x || '').toLowerCase().includes(q));
-const fullWords = (p, fine) => {
-  if (p == null) return 'not measured';
-  if (p >= 90) return 'almost full';
-  return p >= 75 ? 'getting full' : fine;
-};
-
-/** The failing jobs of a box, or a check that all run. */
-function failing(bad, own, title) {
-  return h('div', { class: 'np-sec' },
-    h('div', { class: 'np-cap' }, h('span', {}, 'Failing jobs'), h('b', { class: bad.length ? 'bad-t' : '' }, bad.length ? `${bad.length} of ${own.length}` : 'none')),
-    bad.length ? h('div', { class: 'np-rows' }, bad.slice(0, 6).map((j, i) => h('a', { class: 'np-row dt-row', href: '#/jobs', style: `--d:${(0.3 + i * 0.07).toFixed(2)}s`, title: j.why || '' },
-      h('i', { class: 'np-dot bad' }), h('span', {}, title(j)), icon(ICON.chev, 14, 'np-go'))),
-    bad.length > 6 ? h('a', { class: 'np-more', href: '#/jobs' }, `See ${bad.length - 6} more failing jobs`) : null)
-      : h('div', { class: 'np-ok' }, icon(ICON.check, 16), own.length ? `All ${own.length} jobs running fine` : 'No jobs of yours run here'));
-}
-
-/** The boxes this one exchanges work with, and the word for what flows. */
-function worksWith(flows, name) {
-  return flows.length ? h('div', { class: 'np-sec' }, h('div', { class: 'np-cap' }, h('span', {}, 'Works with')),
-    h('div', { class: 'np-flows' }, flows.map((l) => h('span', { title: l.workflows.join(' · ') },
-      h('b', {}, l.label), h('small', { translate: 'no' }, l.a === name ? l.b : l.a))))) : null;
-}
-
 /** "macOS 26.1", "Ubuntu 24.04": what a box with no role runs, in two words. @param {any} m */
 const osWords = (m) => String((m.versions?.os) || (m.tailscale?.os) || '').split(/\s+/).slice(0, 2).join(' ');
 
@@ -440,47 +388,4 @@ function bar(label, p, d) {
   if (p == null) return h('span', { class: 'nb none' });
   return h('span', { class: `nb t-${tone(p)}`, title: `${label} ${p}%` }, icon(d, 11),
     h('span', { class: 'nb-track' }, h('i', { style: `width:${p}%` })));
-}
-
-function closeBtn(fn) {
-  return h('button', { type: 'button', class: 'np-close', onclick: (e) => { e.stopPropagation(); fn(); } }, icon(ICON.close, 15), 'Close');
-}
-
-/** A detail tile: the number, twelve segments, a word. */
-function tile(label, d, p, sub, delay) {
-  const lit = p == null ? 0 : Math.round((p / 100) * 12);
-  const t = p == null ? 'none' : tone(p);
-  return h('div', { class: `np-tile dt-in t-${t}`, style: `--d:${delay}` },
-    h('div', { class: 'np-th' }, icon(d, 13), label),
-    h('div', { class: 'np-tv' }, h('span', { class: 'dt-num' }, p == null ? '—' : String(p)), p == null ? null : h('small', {}, '%')),
-    h('div', { class: 'np-seg' }, Array.from({ length: 12 }, (_, i) => h('i', { class: i < lit ? 'on' : '', style: `animation-delay:${(0.35 + i * 0.025).toFixed(3)}s` }))),
-    h('div', { class: 'np-ts' }, sub));
-}
-
-function jobsTile(n, bad, delay) {
-  const red = n ? Math.max(bad ? 1 : 0, Math.round((12 * bad) / n)) : 0;
-  return h('div', { class: `np-tile dt-in t-jobs${n ? '' : ' t-none'}`, style: `--d:${delay}` },
-    h('div', { class: 'np-th' }, icon(ICON.jobs, 13), 'Jobs'),
-    h('div', { class: 'np-tv' }, h('span', { class: 'dt-num' }, n ? String(n) : '—')),
-    h('div', { class: 'np-seg' }, Array.from({ length: 12 }, (_, i) => h('i', { class: !n ? '' : i >= 12 - red ? 'on bad' : 'on good', style: `animation-delay:${(0.35 + i * 0.025).toFixed(3)}s` }))),
-    h('div', { class: `np-ts ${bad ? 'bad-t' : n ? 'good-t' : ''}` }, !n ? 'none tracked' : bad ? `${bad} failing` : 'all fine'));
-}
-
-/** Uptime over 30 days from the box that probes it (hub/uptime.py): a block a day. */
-function uptime(m) {
-  const u = m.uptime && !m.uptime.error && (m.uptime.days || []).length ? m.uptime : null;
-  const low = u && Number(u.uptime['30d']) < 90;
-  return h('div', { class: 'np-sec' },
-    h('div', { class: 'np-cap' }, h('span', {}, 'Uptime · 30 days'), u ? h('b', { class: `np-big ${low ? 'bad-t' : ''}` }, `${u.uptime['30d']}%`) : null),
-    u ? [h('div', { class: 'np-days' }, u.days.map((d, i) => h('i', { class: `dt-bar st-${dayState(d)}`, style: `--i:${i}`, title: d.day || '' }))),
-      h('div', { class: 'np-key' }, [['good', 'Up'], ['warn', 'Down < 1 h'], ['bad', 'Down 1 h+'], ['planned', 'Planned'], ['none', 'No data']].map(([c, w]) => h('span', {}, h('i', { class: `st-${c}` }), w)))]
-      : h('div', { class: 'np-empty' }, 'No uptime probe on this machine yet'));
-}
-
-/** One day's block: green = up all day, yellow = down under an hour, red = longer, grey = only planned or not watched. */
-export function dayState(d) {
-  if (!d.known) return 'none';
-  if (d.down >= 60) return 'bad';
-  if (d.down > 0) return 'warn';
-  return d.planned > 0 ? 'planned' : 'good';
 }

@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _spec = importlib.util.spec_from_file_location('agentrun', os.path.join(ROOT, 'client', 'agentrun.py'))
@@ -97,6 +98,41 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(f[f.index('--setting-sources') + 1], '')
         self.assertEqual(f[f.index('--tools') + 1], '')
         self.assertEqual(f[f.index('--model') + 1], 'sonnet')
+
+
+class GateTest(unittest.TestCase):
+    def gate(self, reviewer, code=0, diff='+x', gh_code=0):
+        """merge_gate with this reviewer output; the comments it left on the PR are in self.said."""
+        self.said = []
+        def run(cmd, **k):
+            out = reviewer
+            if cmd[0] == 'gh':
+                out = json.dumps({'statusCheckRollup': []}) if 'statusCheckRollup' in cmd else diff if 'diff' in cmd else '{}'
+                if 'comment' in cmd:
+                    self.said.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, code if cmd[0] == 'claude' else gh_code, out, '')
+        with unittest.mock.patch.object(agentrun.subprocess, 'run', run):
+            return agentrun.merge_gate('u', {'title': 'T'}, 'gh', 'claude', {})
+
+    def test_only_a_call_that_failed_is_unfinished_never_the_reviewers_words(self):
+        no = {'pass': False, 'findings': ['the review did not run in CI', "its checks couldn't be read"]}
+        ok, why = self.gate(json.dumps({'structured_output': no}))
+        self.assertEqual((ok, isinstance(why, agentrun.Unfinished), len(self.said)), (False, False, 1))
+        for reviewer in ('', 'not json', json.dumps({'result': 'I could not'}), '{}', json.dumps({'structured_output': {}})):
+            ok, why = self.gate(reviewer)
+            self.assertEqual((ok, isinstance(why, agentrun.Unfinished), self.said), (False, True, []), reviewer)
+        ok, why = self.gate('', diff='')
+        self.assertEqual((ok, isinstance(why, agentrun.Unfinished)), (False, True))
+        ok, why = self.gate('', gh_code=1)
+        self.assertEqual((ok, isinstance(why, agentrun.Unfinished)), (False, True))
+        self.assertTrue(self.gate(json.dumps({'structured_output': {'pass': True, 'findings': []}}))[0])
+
+    def test_a_reviewer_at_the_plans_limit_is_asked_later(self):
+        out = json.dumps({'is_error': True, 'result': "You've hit your 5-hour limit · resets 6pm (Europe/Prague)"})
+        self.assertIsNone(self.gate(out, code=1)[0])
+        self.assertEqual(self.said, [])
+        no = {'pass': False, 'findings': ['the text "hit your 5-hour limit" is not handled']}
+        self.assertIs(self.gate(json.dumps({'structured_output': no}))[0], False)
 
 
 class LaunchersTest(unittest.TestCase):

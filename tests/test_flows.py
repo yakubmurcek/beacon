@@ -121,6 +121,15 @@ class Flows(unittest.TestCase):
         s = self.by_id(flows.build(doc, machines(), {'laptop': 'mac'})[0])
         self.assertEqual(s['agent']['state'], 'missing')
 
+    def test_a_unit_the_collector_cannot_see_is_unwatched_not_missing(self):
+        boxes = {'box': {'state': 'ok', 'online': True, 'jobs': []}}
+        for check in ({'type': 'schtask', 'task': 'Guard', 'system': True},
+                      {'type': 'systemd', 'unit': 'led.service', 'user': True}, {'type': 'systemd', 'unit': 'drop.path'}):
+            wf = {'name': 'w', 'machine': 'box', 'check': check}
+            self.assertEqual(flows.step_state({}, wf, boxes, {})['state'], 'unwatched')
+        seen = {'name': 'w', 'machine': 'box', 'check': {'type': 'systemd', 'unit': 'gone.service'}}
+        self.assertEqual(flows.step_state({}, seen, boxes, {})['state'], 'missing')
+
     def test_a_moved_job_is_said_not_drawn_fine(self):
         ms = machines()
         ms[0]['jobs'][0] = {'name': 'sync', 'status': 'moved', 'moved_to': 'other'}

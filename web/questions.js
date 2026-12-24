@@ -1,9 +1,9 @@
 // Decisions (http://beacon/decisions): everything the agents need him to decide, on one page, and every decision he made
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
-import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, markdown, openMenu, picture, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, loadProjectColors } from './names.js';
 import { cardShape, dropTaskOf, projectName } from './qcards.js';
-import { deckCard, ico } from './qdeck.js';
+import { deckCard, ico, typed } from './qdeck.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
 
@@ -71,8 +71,12 @@ function oneCard(q) {
   const act = async (path, body, label, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) => {
     try {
       await api(path, body);
-      toast(label, async () => { try { await api(undoPath, undoBody); } catch (e) { showError(e); } again(); });
-    } catch (e) { showError(e); }
+      typed.delete(q.id);
+      toast(label, async () => { try { await api(undoPath, undoBody); } catch (e) { toast(`Too late to undo. ${refusal(e)}.`); } again(); });
+    } catch (e) {
+      if (!settledElsewhere(e)) { showError(e); return void toast('Not sent. Try again.'); }  // the card stays, with his words
+      toast(`Nothing sent. ${refusal(e)}.`);  // the page then shows what was decided
+    }
     again();
   };
   const paint = () => {
@@ -115,6 +119,7 @@ async function loadWeek() {
       picked: withPick.length ? Math.round((withPick.filter((q) => q.matched_default).length / withPick.length) * 100) : null };
     const changed = JSON.stringify(week) !== JSON.stringify(state.week);
     state.week = week;
+    snap.set('decisions.week', week);
     if (changed && current().view === 'open' && !deck.busy && !deck.dragging) void render();
   } catch { /* the foot just waits for the next try */ }
 }
@@ -247,7 +252,7 @@ function viewFinished() {
 // The deck (2026-11-22): one card at a time instead of a long list, every question in one pile,
 // newest first, no sections. Swipes and ← → only move between cards, like photos: only a tapped button answers
 // (he swiped to browse and sent 4 answers by mistake, 2026-11-22). Every answer gets the toast's undo.
-const deck = { cur: null, filter: 'all', proj: null, sort: 'new', more: null, allNext: false, dragging: false, busy: false, done: 0, fresh: new Set(), primed: false };
+const deck = { cur: null, filter: 'all', proj: null, sort: 'new', more: null, allNext: false, dragging: false, busy: false, done: 0, back: null, fresh: new Set(), primed: false };
 // New decisions while he is on another card: a pill over the deck jumps to them (hub.js does it on the other pages).
 const SEEN_KEY = 'hub.decisionsSeen';
 const seenId = () => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0; } catch { return 0; } };
@@ -378,7 +383,8 @@ function settle() {
 
 // The card after q: the next one not put off yet, else the deck ends (viewOpen shows the end).
 function nextAfter(q) {
-  const p = pile(), i = p.findIndex((x) => x.id === q.id);
+  const p = pile(), i = p.findIndex((x) => x.id === q.id), back = p.find((x) => x.id === deck.back && x.id !== q.id);
+  if (back) { deck.back = null; return back; }  // an answer of his that was not sent comes first
   return [...p.slice(i + 1), ...p.slice(0, Math.max(i, 0))][0];
 }
 
@@ -390,25 +396,45 @@ const refreshSoon = () => { clearTimeout(loadSoon); loadSoon = setTimeout(load, 
 function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) {
   sendWith(q, () => api(path, body).then(() => () => api(undoPath, undoBody)), label, back);
 }
+/** The hub's refusal in words he can read: it says which field was wrong first ("bad request: status: …"). @param {any} e */
+const refusal = (e) => { const m = String(e?.message || e).replace(/^(bad request: )?\w+: /, ''); return m.charAt(0).toUpperCase() + m.slice(1); };
+/** The hub no longer takes an answer to this card: he answered it on another device, or the asker took it back. */
+const settledElsewhere = (e) => /^(bad request: )?status: /.test(String(e?.message || ''));
+/** He is writing on the card now shown: swapped under his hands, his words would go to the other card. */
+const halfTyped = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea'))].some((x) => x.value.trim() !== '');
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
   sent.set(q.id, s);
-  const comeBack = () => {
+  const comeBack = (waits = false) => {
+    settle();  // offline the send fails before the card has flown off: land it first, or the next card takes its place
     sent.delete(q.id);
     state.open = [{ ...q, later_until: null }, ...state.open.filter((x) => x.id !== q.id)];
+    const at = deck.cur;
     back();
     state.sig = fullSig();
     showCount();
-    if (current().view === 'open') void render();
+    if (waits) { deck.cur = at; deck.back = q.id; } else if (current().view === 'open') void render();
     refreshSoon();
   };
   const req = act().then((undo) => { s.done = Date.now(); return undo; },
-    (e) => { showError(e); comeBack(); return null; });  // not sent: the card comes back instead of vanishing
+    (e) => {
+      if (settledElsewhere(e)) {  // the card stays gone: the next load says where it stands
+        s.done = Date.now();
+        toast(`Nothing sent. ${refusal(e)}.`);
+        return null;
+      }
+      settle();  // the sent card is off the page before its own words are taken for the next one's
+      const busy = halfTyped();
+      comeBack(busy);  // not sent: the card comes back, with his words, instead of vanishing
+      showError(e);
+      toast(busy ? 'Not sent. That card comes next, try again.' : 'Not sent. The card is back, try again.');
+      return null;
+    });
   toast(label, async () => {
     const undo = await req;
     if (!undo) return;
-    try { await undo(); } catch (e) { return showError(e); }
+    try { await undo(); } catch (e) { return toast(`Too late to undo. ${refusal(e)}.`); }
     comeBack();
   });
   void req.then(refreshSoon);
@@ -421,8 +447,9 @@ function deckAnswer(q, text, el) {
   const note = own && own !== text ? own : null;
   const next = nextAfter(q);
   deck.done += 1;
+  typed.delete(q.id);
   send(q, `/api/questions/${q.id}/answer`, { answer: text, note }, `Sent: ${text}`,
-    () => { deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
+    () => { if (own) typed.set(q.id, own); deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
   dropOpen(q.id);
   fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
 }
@@ -512,7 +539,6 @@ function makeSwipeable(el, go) {
 // right how many wait and from which projects, what comes next, and how this week went.
 const today = () => date(Date.now() / 1000, { weekday: 'long', day: 'numeric', month: 'long' }).replace(/,? /, ' · ');
 function viewOpen() {
-  if (!state.loaded) return h('p', { class: 'muted' }, 'Loading…');
   const waiting = awake().filter((q) => q.blocking).length;
   if (deck.filter === 'waiting' && !waiting) deck.filter = 'all';
   let p = pile();
@@ -570,7 +596,7 @@ function nextList(p, i) {
       h('span', { class: 'qib' }, h('span', { class: 'qt2' }, cardShape(r).title),
         h('span', { class: 'qm' }, h('span', { class: 'pdot', 'aria-hidden': 'true' }), projKey(r) === 'personal' ? 'Personal' : pname(projKey(r)),
           r.blocking && h('span', { class: 'pa' }, '·', ico('pause'), 'paused'), h('span', {}, `· ${ago(r.created_at).replace(/ ago$/, '')}`))),
-      pic && h('span', { class: 'th' }, h('img', { src: pic.picture, alt: '', loading: 'lazy' })));
+      pic && h('span', { class: 'th' }, picture({ src: pic.picture, alt: '', loading: 'lazy' }, (img) => img.parentElement)));
     }) : h('p', { class: 'qnone' }, p.length ? 'This is the last one.' : 'Nothing else waits.'),
     rows.length > nextShown() && narrow.matches && h('button', { class: 'qmore', onclick: () => { deck.allNext = true; void render(); } },
       `Show all ${rows.length}`)),
@@ -584,7 +610,7 @@ const nextShown = () => (narrow.matches && !deck.allNext ? NEXT_PHONE : NEXT_MAX
 // How this week went: his answers per day (a 7-day spark) and how often he took the agent's pick.
 function weekFoot() {
   const w = state.week;
-  const links = [h('a', { class: 'flink first', href: '#/log' }, ico('history'), 'History'), h('a', { class: 'flink', href: '#/learned' }, ico('learned'), 'Learned')];
+  const links = h('span', { class: 'flinks' }, h('a', { class: 'flink', href: '#/log' }, ico('history'), 'History'), h('a', { class: 'flink', href: '#/learned' }, ico('learned'), 'Learned'));
   if (!w) return h('div', { class: 'foot2' }, links);
   const max = Math.max(1, ...w.days);
   return h('div', { class: 'foot2' },
@@ -868,7 +894,8 @@ async function render() {
   else if (view === 'search') out = await viewLog(null, arg);
   else if (view === 'learned' || view === 'rules') out = await viewLearned(Number(arg) || null);
   else if (view === 'finished') out = viewFinished();
-  else out = viewOpen();
+  else if (state.loaded) out = viewOpen();
+  else return;  // the shape in the HTML stands until the cards are here
   if (seq !== renderSeq) return;  // a newer render started while this one waited on the hub
   $('view').replaceChildren(...[out].flat(2).filter(Boolean));
   focusOwn();
@@ -952,10 +979,11 @@ window.addEventListener('hashchange', render);
 const last = snap.get('decisions');
 const lastEnds = snap.get('endings');
 if (Array.isArray(lastEnds)) state.endings = lastEnds;
+state.week = snap.get('decisions.week');
 if (Array.isArray(last)) { state.open = last; state.loaded = true; state.sig = fullSig(); const n = awake().length; $('open-count').textContent = n ? String(n) : ''; void render(); }
+// Fresh questions arrive on their own; not while he types an answer.
+keepFresh(load, 15000, () => !/** @type {HTMLInputElement | null} */ (document.activeElement)?.value);
 void load();
 void loadProjectColors().then((changed) => { if (changed && current().view === 'open') void render(); });
 // the log loads its own rows; one card's own page fetches its card (blank on a phone with no snapshot yet, 2026-11-23)
 if (current().view !== 'open' && !(current().view === 'q' && Array.isArray(last))) void render();
-// Fresh questions arrive on their own; not while he types an answer.
-setInterval(() => { if (!document.hidden && !/** @type {HTMLInputElement | null} */ (document.activeElement)?.value) void load(); }, 15000);
