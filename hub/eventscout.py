@@ -150,8 +150,8 @@ def attempt(raw: object) -> Obj | None:
 def site(raw: object) -> Obj | None:
     """One known site as code read it: how many events of these weeks it gave, or why it could not be read."""
     s = obj(raw)
-    name = line(s.get('name'), 60)
-    return {'name': name, 'events': int(s.get('events') or 0), 'problem': line(s.get('problem'), 120)} if name else None
+    name, n = line(s.get('name'), 60), s.get('events')
+    return {'name': name, 'events': n if isinstance(n, int) else 0, 'problem': line(s.get('problem'), 120)} if name else None
 
 
 def left_out(raw: object) -> Obj | None:

@@ -238,8 +238,9 @@ a.ev-status:hover { color: var(--text); }
   background: var(--panel-2); font-size: var(--fs-sm); }
 .ev-sitelist li .ic { width: 14px; height: 14px; color: var(--good); }
 .ev-sitelist li span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ev-sitelist li b { font-variant-numeric: tabular-nums; }
+.ev-sitelist li b { max-width: 55%; overflow: hidden; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .ev-sitelist .none { color: var(--muted); }
+.ev-sitelist .bad { grid-column: 1 / -1; }  /* the reason needs the room */
 .ev-sitelist .bad .ic, .ev-sitelist .bad b { color: var(--warn); }
 .ev-left { margin-top: var(--sp-4); }
 .ev-left summary { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 32px; color: var(--muted); font: 600 var(--fs-sm)/1.2 var(--sans);

@@ -254,14 +254,15 @@ const outLink = (e) => (e.url ? h('a', { href: e.url, target: '_blank', rel: 'no
 
 /** The sites code reads every week: what each gave, the ones it could not read first. */
 function knownSites(run) {
-  if (!run.sources.length) return null;
+  const left = [...run.unjudged.map((e) => ({ ...e, why: 'not scored' })), ...run.dropped];
+  if (!run.sources.length && !left.length) return null;
   const bad = run.sources.filter((x) => x.problem), good = run.sources.filter((x) => !x.problem).sort((p, q) => q.events - p.events);
   const chip = (x) => h('li', { class: x.problem ? 'bad' : x.events ? '' : 'none' }, ic(x.problem ? 'alert' : 'check'), h('span', null, x.name),
-    h('b', null, x.problem || num(x.events)));
-  const left = [...run.unjudged.map((e) => ({ ...e, why: 'not scored' })), ...run.dropped];
+    h('b', { title: x.problem || null }, x.problem || num(x.events)));
+  const read = bad.length ? `${num(good.length)} of ${num(run.sources.length)} read, ${num(bad.length)} would not open.` : `All ${num(good.length)} read, every week the same way.`;
   return h('section', { id: 'sites', class: 'panel ev-sites' }, h('h2', { class: 'ev-h2' }, 'Known sites'),
-    h('p', { class: 'ev-p' }, bad.length ? `${num(good.length)} of ${num(run.sources.length)} read, ${num(bad.length)} would not open.` : `All ${num(good.length)} read, every week the same way.`),
-    h('ul', { class: 'ev-sitelist' }, [...bad, ...good].map(chip)),
+    h('p', { class: 'ev-p' }, run.sources.length ? read : 'This run brought no list of the sites.'),
+    run.sources.length ? h('ul', { class: 'ev-sitelist' }, [...bad, ...good].map(chip)) : null,
     left.length ? h('details', { class: 'ev-left' }, h('summary', null, ic('chevron'), `${plural(left.length, 'event')} left out, and why`),
       h('ul', null, left.map((e) => h('li', null, h('span', null, outLink(e)), h('small', null, e.why))))) : null);
 }

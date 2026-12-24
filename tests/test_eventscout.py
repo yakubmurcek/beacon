@@ -81,7 +81,7 @@ class Runs(unittest.TestCase):
 
     def test_the_known_sites_count_apart_from_what_the_scouts_added(self):
         luma, broken = {'name': 'luma.com', 'events': 4, 'problem': ''}, {'name': 'x.cz', 'problem': 'bot check'}
-        self.es.save(run(found={'a': 2, 'b': 2, 'c': 5}, sources=[luma, broken, {'events': 1}, 7],
+        self.es.save(run(found={'a': 2, 'b': 2, 'c': 5}, sources=[luma, {**broken, 'events': 'n/a'}, {'events': 1}, 7],
                          events=[ev(1, found_by=['c']), ev(2, found_by=['a', 'c']), ev(3, found_by=['a', 'b']), ev(4)],
                          dropped=[{'title': 'Salsa', 'url': 'javascript:alert(1)', 'why': 'a dance class'}, {}],
                          unjudged=[{'title': 'Mixer', 'url': 'https://e.cz'}]))
