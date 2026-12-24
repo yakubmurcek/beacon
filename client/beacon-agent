@@ -265,8 +265,11 @@ def run(sid: str) -> int:
     if not meta:
         raise SystemExit(f'beacon-agent: no agent {sid}')
     f = folder(sid)
+
+    def go(cmd: list[str]) -> int:
+        return live(sid, meta, cmd)
     return int(agentrun.start(
-        'live', lambda cmd: live(sid, meta, cmd), claude=CLAUDE, sid=sid, resume=sid if meta['resume'] else None,
+        'live', go, claude=CLAUDE, sid=sid, resume=sid if meta['resume'] else None,
         extra=['--remote-control', meta['name'], '--mcp-config', os.path.join(f, 'mcp.json'),
                '--dangerously-load-development-channels', 'server:beacon', '--settings', os.path.join(f, 'settings.json')],
         title=meta['name'], task=meta.get('task')))

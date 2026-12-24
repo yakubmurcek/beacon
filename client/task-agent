@@ -1011,7 +1011,7 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
             proxy = TaskProxy(task['id'], sid, os.path.join(SOCK_DIR, f"{task['id']}.sock")).start()
 
     def go(cmd):
-        if unit:
+        if conf and unit and proxy:
             cmd = jailed(cmd, env, where, conf['jail'], timeout, unit, proxy.path)
         return run_timed(cmd, timeout, unit, alive=lambda: transcript_mtime(home, sid), stall=STALL, cwd=where, env=env)
     out = None
