@@ -102,7 +102,7 @@ def answers_again(_job: Job) -> str:
 
 def answers_limit(job: Job) -> str:
     text, live = limits.source_text(DISPATCHER), limits.source_text(LIVE_AGENT)
-    proof(text, 'if len(recent_runs()) >= RUNS_PER_HOUR:', 'timeout=RUN_TIMEOUT)', "*agentrun.flags('answer')",
+    proof(text, 'if len(recent_runs()) >= RUNS_PER_HOUR:', 'timeout=RUN_TIMEOUT)', "agentrun.start('answer', ",
           "os.environ.get('BEACON_LIVE_AGENTS', '1')")
     proof(live, 'if live_count() >= MAX_LIVE:', 'if idle > IDLE_H * 3600')
     policy = guards.found(r"^    'answer': (\{.*\}),", limits.source_text(guards.AGENTRUN))
