@@ -159,7 +159,7 @@ class NotifyTest(unittest.TestCase):
         """Far more than either cap, spaced so no gap rule holds them back: only the caps can."""
         for i in range(notify.URGENT_GUARD + 10):
             self.n.post({'level': 'urgent', 'title': f'🔴 {chr(97 + i % 26) * 4}{i} off'}, now=at(20, 8) + i * notify.URGENT_GAP)
-        self.assertEqual(Counter(k for k, *_ in self.sent)['urgent'], notify.URGENT_GUARD)  # the rest rides a digest
+        self.assertEqual(Counter(k for k, *_ in self.sent), {'urgent': notify.URGENT_GUARD, 'digest': 1})  # the rest rides along
         self.sent.clear()
         for i in range(notify.DAY_CAP + 10):
             self.n.post({'title': f'✅ {chr(97 + i) * 4} done', 'alone': True}, now=at(21, 9, i))

@@ -89,6 +89,10 @@ class WebPushTest(unittest.TestCase):
         self.wp.post = lambda *_: (503, '503 busy')
         self.assertEqual(self.wp.send('urgent', 't', '', ''), (False, 'webpush', '503 busy'))
         self.assertEqual(self.phones(), [('https://push.example/p/abc', '503 busy')])
+        asked = []
+        self.wp.post = lambda sub, payload, urgency: (asked.append(urgency), (201, None))[1]
+        self.assertTrue(self.wp.send('urgent', 't', '', '')[0] and self.wp.send('digest', 't', '', '')[0])
+        self.assertEqual((asked, self.phones()), (['high', 'normal'], [('https://push.example/p/abc', None)]))
 
     def served(self, status, text=b''):
         """One push through post() to a real server on this machine: (what post() returned, the request it got)."""

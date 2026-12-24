@@ -25,6 +25,10 @@ def echo(text):
 
 class BackupsTest(unittest.TestCase):
     def setUp(self):
+        # the hub's clock stands at NOW: "30 min ago" stays 30 however long the tests before this one took
+        clock = mock.patch('backups.time.time', return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.dir = tempfile.mkdtemp()
         self.report = {'at': NOW - 3600, 'ok': True, 'error': '',
                        'folders': [{'name': 'Pictures', 'bytes': 2_000_000_000, 'files': 10, 'copied_to': 'box'},
@@ -58,8 +62,7 @@ class BackupsTest(unittest.TestCase):
         return p
 
     def read(self):
-        # the hub's clock stands at NOW: "30 min ago" stays 30 however long the tests before this one took
-        with mock.patch.dict('backups.CONFIG', {'backups': self.cfg()}), mock.patch('backups.time.time', return_value=NOW):
+        with mock.patch.dict('backups.CONFIG', {'backups': self.cfg()}):
             b = backups.Backups()
             return b.items()['items'], b.summary()
 

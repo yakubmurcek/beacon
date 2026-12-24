@@ -61,7 +61,7 @@ class EndingsStoreTest(unittest.TestCase):
         self.assertEqual(got['line'], 'Site live')  # the job is told what stands
         self.assertEqual(self.e.feed()[0]['line'], 'Site live')
 
-    def test_the_replys_words_and_folder_never_leave_the_hub(self):
+    def test_the_feed_never_carries_the_replys_words_or_folder(self):
         self.e.post({'session_id': 'abc', 'line': '✅ Site live', 'reply': 'the whole private reply', 'cwd': '/home/me/secret'})
         card, = self.e.feed()  # any device on the network may read the feed
         self.assertEqual(self.e.get(card['id'])['reply'], 'the whole private reply')  # kept for a tap's run

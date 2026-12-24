@@ -2,9 +2,8 @@
 import email.message
 import http.server
 import json
-import os
+import socket
 import socketserver
-import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -52,12 +51,10 @@ class WhoisCacheTest(unittest.TestCase):
 
 
 class AskTailscaledTest(unittest.TestCase):
-    """The one place that names his device: tailscaled's own answer, read from a stand-in on a real socket."""
+    """The one place that names his device: tailscaled's own answer, asked of a stand-in."""
 
     def ask(self, status, body):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        path, asked = os.path.join(folder.name, 's'), []
+        asked = []
 
         class Tailscaled(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -67,14 +64,14 @@ class AskTailscaledTest(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-            def address_string(self):
-                return 'local'
-
             def log_message(self, *_):
                 pass
-        with socketserver.UnixStreamServer(path, Tailscaled) as srv:
+        # the same calls over a local port: not every place that runs the tests allows a unix socket
+        with socketserver.TCPServer(('127.0.0.1', 0), Tailscaled) as srv, socket.socket() as gone:
             threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
-            with mock.patch('whois.SOCKETS', (os.path.join(folder.name, 'not-here'), path)):
+            gone.bind(('127.0.0.1', 0))  # bound, not listening: the first place tailscaled may be, and is not
+            with mock.patch('whois.SOCKETS', (gone.getsockname(), srv.server_address)), \
+                    mock.patch('whois.socket.AF_UNIX', socket.AF_INET):
                 got = ask_tailscaled('100.100.1.1')
             srv.shutdown()
         self.assertEqual(asked, ['/localapi/v0/whois?addr=100.100.1.1'])
@@ -94,37 +91,58 @@ class AskTailscaledTest(unittest.TestCase):
             self.assertIsNone(ask_tailscaled('100.100.1.1'))
 
 
-PRIVATE = {'/api/meetings': 'meetings', '/api/clients': 'labs', '/api/eventscout': 'eventscout',
-           '/api/week': 'week', '/api/knowledge/overview': 'knowledge'}
+READ = {'/api/meetings': 'meetings', '/api/clients': 'labs', '/api/eventscout': 'eventscout', '/api/week': 'week',
+        '/api/knowledge/overview': 'knowledge'}
+PRIVATE = {*READ, '/api/ux', '/api/map', '/api/job-runs', '/api/job-runs/log', '/api/moves', '/api/labs/views',
+           '/api/talk/mirror', '/api/tasks/auth', '/api/buildlog', '/api/knowledge/', '/api/shown/', '/api/questions/file/'}
+# What any device on the tailnet may read. A new route goes here or into PRIVATE: somebody decides who reads it.
+OPEN = {'/ca.crt', '/mcp', '/mcp/', '/outreach/doc', '/outreach/logo', '/api/outcomes', '/api/loose', '/api/team',
+        '/api/team/icon', '/api/live', '/api/rank', '/api/ai', '/api/journey', '/api/journey/', '/api/endings',
+        '/api/endings/missed', '/api/desk', '/api/desk/queue', '/api/meta', '/api/machines', '/api/backups', '/api/storage',
+        '/api/logins', '/api/freshness', '/api/names', '/api/automations', '/api/repairs', '/api/steamhits', '/api/xfeed',
+        '/api/notify', '/api/notify/vapid', '/api/outreach', '/api/day', '/api/range', '/api/search', '/api/session',
+        '/api/find', '/api/brain', '/api/rules', '/api/gate/approval', '/api/gate/log', '/api/tasks', '/api/tasks/projects',
+        '/api/tasks/flow', '/api/questions', '/api/questions/rules', '/api/questions/bad', '/api/questions/kinds'}
+FORGED = {'Tailscale-User-Login': LiveHub.OWNER}
+REC = {'ts': 1.0, 'session': 's', 'tool': 'Bash', 'category': 'delete', 'what': 'rm -r x'}
+STRANGERS = ({}, FORGED, {**FORGED, 'X-Forwarded-For': '100.100.3.3'}, {'Authorization': 'Bearer nope'})
 
 
 class PrivatePagesTest(LiveHub, unittest.TestCase):
     """Pages whose words are his alone: each route has its own login check, so each one is asked."""
+
     def setUp(self):
         super().setUp()
-        for name in PRIVATE.values():  # there and with something to say, so only the login check can refuse
+        table = [*self.server.GET_ROUTES.values(), *(r for _, r in self.server.GET_PREFIXES)]
+        for name in {name for name, _ in table if name} | {'knowledge'}:  # there, with something to say: only the check refuses
             views = ('view', 'clients.view', 'overview')
             part = mock.Mock(**{f'{view}.return_value': {'secret': name} for view in views})
-            patch = mock.patch.object(self.server.Handler, name, part, create=True)
-            patch.start()
-            self.addCleanup(patch.stop)
+            self.patch(self.server.Handler, name, part)
+        self.patch(self.server, 'CACHE', self.server.SWR())  # its own answers, not another test's
 
-    def test_only_he_and_the_token_read_them(self):
-        for path, name in PRIVATE.items():
-            for who in ({}, FORGED, {'X-Forwarded-For': '100.100.3.3'}, {'Authorization': 'Bearer nope'}):
-                self.assertEqual(self.call(path, headers=who), (401, {'error': 'unauthorized'}), (path, who))
+    def patch(self, *what):
+        p = mock.patch.object(*what, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_every_read_is_open_on_purpose_or_private(self):
+        self.assertEqual({*self.server.GET_ROUTES, *(p for p, _ in self.server.GET_PREFIXES)}, OPEN | PRIVATE - {
+            '/api/knowledge/overview'})
+
+    def test_only_he_and_the_token_read_the_private_ones(self):
+        for path in PRIVATE:
+            for who in STRANGERS:
+                with self.subTest(path, who=who):
+                    self.assertEqual(self.call(path, headers=who)[0], 401)
+        for path, name in READ.items():
             for who in (self.me(), {'Authorization': 'Bearer tok'}):
                 self.assertEqual(self.call(path, headers=who), (200, {'secret': name}), (path, who))
-
-
-FORGED = {'Tailscale-User-Login': LiveHub.OWNER}
-REC = {'ts': 1.0, 'session': 's', 'tool': 'Bash', 'category': 'delete', 'what': 'rm -r x'}
 
 
 BELOW = {'/api/tasks': '/api/tasks/1', '/api/questions': '/api/questions/1/answer', '/api/rules/': '/api/rules/1',
          '/api/endings': '/api/endings/clear', '/api/labs/': '/api/labs/ask', '/api/logins/': '/api/logins/start',
          '/api/talk/': '/api/talk/say', '/mcp/': '/mcp/wrong-key'}
-REFUSED = {'/api/ux': 204, '/mcp/wrong-key': 404}  # dropped without a word; no such link. Every other one says 401
+REFUSED = {'/api/ux': 204, '/mcp/wrong-key': 404}  # dropped without a word; no such link (test_beacon_mcp has the keys)
 
 
 class EveryWriteTest(LiveHub, unittest.TestCase):
@@ -140,7 +158,7 @@ class EveryWriteTest(LiveHub, unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         for path in paths:
-            for who in ({}, FORGED, {**FORGED, 'X-Forwarded-For': '100.100.3.3'}, {'Authorization': 'Bearer nope'}):
+            for who in STRANGERS:
                 with self.subTest(path, who=who):
                     self.assertEqual(self.call(path, {'x': 1}, who)[0], REFUSED.get(path, 401))
         self.assertEqual(service.mock_calls, [])
