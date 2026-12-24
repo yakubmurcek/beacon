@@ -42,7 +42,7 @@ Open http://127.0.0.1:4829/tasks and http://127.0.0.1:4829/decisions.
 
 ```sh
 scripts/check                       # everything below, in order; red = not done
-scripts/check --fast                # all but the tests and the page checks
+scripts/check --fast                # all but the tests and the page checks; seconds on files that passed it last
 scripts/check --tests               # the tests, coverage and fail-first alone; --layout: the page checks alone
 python3 scripts/run_tests.py        # only the tests, on every core (TEST_JOBS=2 on a busy box)
 python3 -m unittest tests.test_week # one area, while you work on it

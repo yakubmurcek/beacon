@@ -105,7 +105,7 @@ async function load(page, path, again) {
 const browser = await launch();
 const auth = process.env.TASKS_TOKEN ? { extraHTTPHeaders: { Authorization: `Bearer ${process.env.TASKS_TOKEN}` } } : {};
 const problems = [];
-for (const view of VIEWS) {
+await Promise.all(VIEWS.map(async (view) => {  // side by side, each size in a browser context of its own
   const fresh = async () => {
     const ctx = await context(browser, view, MODES[0], {}, auth);
     await ctx.addInitScript(watch);
@@ -145,7 +145,7 @@ for (const view of VIEWS) {
     }
     problems.push(...found);
   }
-}
+}));
 await browser.close();
 if (problems.length) {
   console.log(problems.join('\n'));

@@ -598,7 +598,7 @@ if (!LIVE.length) throw new Error('no run-time badge class found in web/hub.js: 
 const browser = await launch();
 const problems = [];
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-for (const view of VIEWS) {
+await Promise.all(VIEWS.map(async (view) => {  // side by side, each size in a browser context of its own
   for (const mode of MODES) {
     // the test hub's token stands in for the owner's tailnet login: pages show what he sees, not "not allowed"
     const auth = process.env.TASKS_TOKEN ? { extraHTTPHeaders: { Authorization: `Bearer ${process.env.TASKS_TOKEN}` } } : {};
@@ -678,7 +678,7 @@ for (const view of VIEWS) {
     }
     await ctx.close();
   }
-}
+}));
 await browser.close();
 if (STATE !== 'empty') {  // the full data draws every part a page has; the empty hub may rightly lack lists and cards
   for (const p of UXMAP.filter((x) => !x.when && !uxFound.has(x.id) && (x.page === 'shell' || ONLY.includes('/' + x.page)))) {
