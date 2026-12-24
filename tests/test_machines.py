@@ -978,6 +978,7 @@ class MapWords(unittest.TestCase):
             {'machine': 'gamer', 'role': 'Windows PC: heavy compute'},
             {'machine': 'phone', 'role': None, 'tailscale': {'os': 'iOS'}},
             {'machine': 'tab', 'role': None, 'tailscale': {'os': 'android'}},
+            {'machine': 'builder', 'role': 'iOS builds'},
         ]
         js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
               "console.log(JSON.stringify(JSON.parse(input).map((m) => [w.osOf(m), w.shortRole(m)])));")
@@ -985,7 +986,8 @@ class MapWords(unittest.TestCase):
                                        str(ROOT_WEB / 'machines-words.js'), json.dumps(view)],
                                       capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [['ubuntu', 'Home server'], ['ubuntu', 'The hub'], ['raspberrypi', 'Wall TV'],
-                                           ['apple', 'Laptop'], ['windows', 'Windows PC'], ['apple', ''], ['android', '']])
+                                           ['apple', 'Laptop'], ['windows', 'Windows PC'], ['apple', ''], ['android', ''],
+                                           ['ubuntu', 'iOS builds']])
 
 
 class Links(unittest.TestCase):
