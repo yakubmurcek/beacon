@@ -42,8 +42,10 @@ Open http://127.0.0.1:4829/tasks and http://127.0.0.1:4829/decisions.
 
 ```sh
 scripts/check                       # everything below, in order; red = not done
-scripts/check --fast                # all but the test suite (~20 s instead of ~3 min)
+scripts/check --fast                # all but the tests and the page checks; seconds on files that passed it last
+scripts/check --tests               # the tests, coverage and fail-first alone; --layout: the page checks alone
 python3 scripts/run_tests.py        # only the tests, on every core (TEST_JOBS=2 on a busy box)
+python3 -m unittest tests.test_week # one area, while you work on it
 git config core.hooksPath .githooks # once per clone: every push runs `scripts/check --fast` first
 ```
 
@@ -79,8 +81,12 @@ node ts/apps/api/build.mjs && node ts/apps/api/bundle/server.js   # http://127.0
 
 `scripts/check` runs `scripts/check-ts --fast` locally; CI runs it as its own job.
 
-CI runs the same `scripts/check` on every push and pull request (`.github/workflows/ci.yml`); Dependabot keeps
-the Actions current.
+CI runs the same `scripts/check` once per push to a pull request and once per merge into `main`
+(`.github/workflows/ci.yml`), its three parts (`--fast`, `--tests`, `--layout`) side by side; the job named `check (...)`
+is the one the ruleset requires and is green only when all three are. Nothing is picked by what a change touched: every
+change gets every check. A page is drawn once it has asked for nothing for half a second (`quiet()`,
+`scripts/browser.mjs`); one that never goes quiet costs 20 s a look and prints a `note:`. Dependabot keeps the Actions
+current.
 
 ### AI UI review: the bugs no rule names yet (task 1998)
 

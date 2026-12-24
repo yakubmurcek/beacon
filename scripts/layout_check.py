@@ -12,6 +12,7 @@ calls, no real tailnet devices (a made-up tailnet with data), ssh or GitHub, no 
 The browser is Google Chrome when the box has it ($CHROME overrides), else Playwright's own Chromium.
 """
 import argparse
+import concurrent.futures
 import contextlib
 import http.client
 import json
@@ -199,11 +200,16 @@ def seed_client(tmp: str) -> dict[str, object]:
                                  'runs': ['cat', at['client-runs.json']]}}}
 
 
+def unprobed(part: dict[str, object]) -> dict[str, object]:
+    return {k: v for k, v in part.items() if k != 'node_exporter'}
+
+
 def settings(root: str, tmp: str) -> str:
     """A copy of `root`'s config.example.json with every `paths` entry (the brain, the corpus, the card rules ...)
-    pointed at a missing file in tmp, so no example path that exists on this box is read; returns its path."""
+    pointed at a missing file in tmp, so no example path that exists on this box is read, and without the machines'
+    node_exporter addresses (a box on this network may answer to an example name); returns its path."""
     with open(os.path.join(root, 'config.example.json'), encoding='utf-8') as f:
-        config = json.load(f)
+        config = json.load(f, object_hook=unprobed)
     config['paths'] = {k: os.path.join(tmp, 'no-' + k.replace('_', '-')) for k in config.get('paths', {})
                        if not k.startswith('_')}
     path = os.path.join(tmp, 'config.json')
@@ -302,7 +308,6 @@ STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('
 
 
 def main() -> int:
-    worst = 0
     parser = argparse.ArgumentParser(description=(__doc__ or '').splitlines()[0])
     parser.add_argument('--shots', help='also keep a picture of every page in this folder')
     parser.add_argument('--pages', help='only these pages, e.g. /team,/power')
@@ -313,19 +318,28 @@ def main() -> int:
         if not re.fullmatch(r'/[a-z-]+', p):
             parser.error(f'not a page: {p!r} (write /team,/power)')
     chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '', 'LAYOUT_PAGES': ','.join(pages)}
-    for name, seed in STATES:
+
+    def look(state: tuple[str, list[str] | None]) -> int:
+        """Every check on one hub, one after another: they share its data, and the last one changes it."""
+        name, seed = state
+        checks = [['layout_check.mjs', '--state', name]]
+        if seed is not None:  # how the pages load, on the hub that has something to show
+            checks.append(['loading_check.mjs'])
+            if not pages or '/decisions' in pages:  # last: it answers a card of the made-up data
+                checks.append(['answer_check.mjs'])
+        bad = 0
         with throwaway_hub(seed=seed) as (hub, env):
             run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v}}
-            code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name],
-                                  env=run_env, cwd=ROOT, check=False).returncode
-            if seed is not None:  # how the pages load, on the hub that has something to show
-                code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'loading_check.mjs'), hub],
-                                      env=run_env, cwd=ROOT, check=False).returncode or code
-                if not pages or '/decisions' in pages:  # last: it answers a card of the made-up data
-                    code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'answer_check.mjs'), hub],
-                                          env=run_env, cwd=ROOT, check=False).returncode or code
-        worst = worst or (1 if code else 0)  # a run killed by a signal has a negative code: red too
-    return worst
+            for script, *flags in checks:
+                start = time.monotonic()
+                r = subprocess.run(['node', os.path.join(ROOT, 'scripts', script), hub, *flags], env=run_env, cwd=ROOT,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+                print(f'{r.stdout}({script}, {name} data: {time.monotonic() - start:.0f} s)', flush=True)
+                bad = bad or (1 if r.returncode else 0)  # a run killed by a signal has a negative code: red too
+        return bad
+
+    with concurrent.futures.ThreadPoolExecutor() as pool:  # side by side: each has a hub and a browser of its own
+        return max(pool.map(look, STATES))
 
 
 if __name__ == '__main__':
