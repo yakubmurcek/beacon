@@ -1,11 +1,10 @@
 // Power: the PC's CPU + GPU watts (wall power estimated) and the Shelly plugs, priced by the hour.
 // The data is hal-power's on the home server (the plugs are on the home LAN); the hub passes it through as /api/power.
-import { clock, date, dayName, isoDay, num } from './shared.js';
+import { api, clock, date, dayName, isoDay, keepFresh, num, snap } from './shared.js';
 
 const $ = (id) => document.getElementById(id);
 let hours = 24;
 let last = null;
-const SNAP = 'hub.snap.power';  // same key scheme as shared.js's snap (this page does not load it)
 let painted = '';  // the JSON last drawn: the same data again leaves the charts alone
 const fmt = (n, d = 1) => num(n, d);  // kWh and Kč, in the page's language
 const kc = (n) => fmt(n, n < 10 ? 2 : 0) + ' Kč';
@@ -103,7 +102,7 @@ function plugTable(j) {
 function render(j) {
   last = j;
   const t = j.tariff;
-  $('tariff').textContent = `Prices: day ${fmt(t.vt, 2)} Kč/kWh, night ${fmt(t.nt, 2)} Kč/kWh (${ranges(t.nt_hours)} h), plus about ${fmt(t.fixed_month, 0)} Kč a month in fixed fees whatever you use. Plugs are read every 2 min through the PC; while it sleeps, the gap is spread over the hours. Name a plug in its own web page (Settings → Device name).`;
+  $('tariff').textContent = `Prices: day ${fmt(t.vt, 2)} Kč/kWh, night ${fmt(t.nt, 2)} Kč/kWh (${ranges(t.nt_hours)} h), plus about ${fmt(t.fixed_month, 0)} Kč a month in fixed fees whatever you use. Plugs are read every 2 min by the always-on Pi at home, so they keep counting while the PC sleeps. Name a plug in its own web page (Settings → Device name).`;
   if (j.now) {
     const age = (Date.now() - new Date(j.now.t).getTime()) / 60e3;
     $('now').textContent = fmt(j.now.wall, 0) + ' W';
@@ -140,16 +139,13 @@ function render(j) {
 
 async function load() {
   try {
-    const r = await fetch('/api/power?hours=' + hours, { cache: 'no-store' });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
-    const j = await r.json();
+    const j = await api('/api/power?hours=' + hours);
     $('error').hidden = true;
     const s = JSON.stringify(j);
     if (s === painted) return;  // nothing new: no redraw, no blink
     painted = s;
     render(j);
-    // Sonar S8475 (NOSONAR below): caches the hub's own /api/power JSON; read back only via JSON.parse into the same render as fresh data
-    if (hours === 24) try { localStorage.setItem(SNAP, s); localStorage.removeItem('power.snap'); } catch { /* full or blocked */ }  // NOSONAR
+    if (hours === 24) snap.set('power', j);
   } catch {
     console.warn('power: the meter did not answer');
     // "the last numbers" only when some are on the page; with none, the charts and tables say so instead of standing blank
@@ -171,10 +167,10 @@ $('seg').onclick = (e) => {
 };
 let rt;
 addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (last) { lineChart($('chart'), last.series, last.window.bucket_min); dayBars($('days'), last.daily); } }, 150); });
-// paint the last 24 h snapshot at once (the old key too, once), then the fresh data only if it differs
+// paint the last 24 h snapshot at once, then the fresh data only if it differs
 try {
-  const s = localStorage.getItem(SNAP) || localStorage.getItem('power.snap');
-  if (s) { render(JSON.parse(s)); painted = s; }
-} catch { painted = ''; /* none yet, or one that no longer fits */ }
+  const kept = snap.get('power');
+  if (kept) { render(kept); painted = JSON.stringify(kept); }
+} catch { painted = ''; /* one that no longer fits */ }
+keepFresh(load, 60e3);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, 60e3);

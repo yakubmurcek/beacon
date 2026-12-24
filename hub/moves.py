@@ -25,7 +25,6 @@ PAGES = ('tasks', 'decisions', 'machines', 'ai', 'knowledge', 'labs')
 PROJECT = 'beacon'  # the agent's task is about Beacon's own data
 
 CARDS_OLD = 3 * 86400  # a card open this long is worth a fresh look
-SOURCE_QUIET = 3 * 86400  # a Knowledge source with nothing newer than this has stopped
 LABS_ASKS = 3  # a Labs answer asked this often wants to be a lasting view
 COST_SHARE = 0.25  # one job taking this share of the week's AI spend is worth cutting
 
@@ -110,7 +109,7 @@ def machine_problem(key: str, text: str) -> tuple[str, str]:
 
 def machines_moves(machines: Any, now: float) -> list[Move]:
     """The machine problems that are ready to tell (past their grace), longest broken first."""
-    view = machines.view()
+    view = machines.recent()
     probs = sorted(((k, v) for k, v in machines.problems(view).items() if v[2]), key=lambda kv: kv[1][1] or now)
     out: list[Move] = []
     for key, (text, _since, _ready) in probs[:MAX]:
@@ -170,9 +169,9 @@ Every AI job that ran this week shows what it really cost on /ai, none at $0.
 
 
 def knowledge_moves(knowledge: Any, now: float) -> list[Move]:
-    """A Knowledge source that stopped getting new items."""
+    """A Knowledge source that stopped getting new items (each has its own patience; a retired one is no fault)."""
     over = knowledge.overview()
-    quiet = sorted((s for s in items(over.get('sources')) if s.get('newest') and now - s['newest'] > SOURCE_QUIET),
+    quiet = sorted((s for s in items(over.get('sources')) if s.get('newest') and s.get('state') == 'quiet'),
                    key=lambda s: s['newest'])
     out: list[Move] = []
     for s in quiet[:1]:
@@ -246,7 +245,7 @@ class Moves:
         """The agent task on each of a page's moves (open, or done in the last 2 days), keyed by move id."""
         now = now or time.time()
         try:
-            rows = self.tasks.list(status='todo,doing,done', q=f'{MARK} {page}/', limit=300)
+            rows = self.tasks.marked(f'{MARK} {page}/')
             sessions: dict[str, Any] = {}
             if self.live:
                 for m in items(self.live().get('machines')):

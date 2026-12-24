@@ -71,7 +71,17 @@
     "budget_db": "~/projects/budget/data/budget.db",
     "scoreboard": "/var/lib/lighthouse/scoreboard.jsonl",
     "watch": "/var/lib/rival-watch",
-    "card_rules": "~/.config/beacon/card-rules.md"
+    "card_rules": "~/.config/beacon/card-rules.md",
+    "project_icons": "~/.config/beacon/icons",
+    "brain_embed": "~/.gbrain/embed.py"
+  },
+  "project_icons": {
+    "_about": "Team card faces: a project without its own picture (paths.project_icons/<key>.png, .svg, .jpg or .webp) shows this emoji, else its initial.",
+    "snow-game": "❄️"
+  },
+  "project_colors": {
+    "_about": "A project's one colour on every page (a token name: cyan violet pink yellow blue green orange lime teal sky rose); unnamed projects use their Usage palette slot, else a colour from the name.",
+    "snow-game": "yellow"
   },
   "project_names": {
     "beacon": "Beacon",
@@ -215,6 +225,20 @@
       "opencode": 3
     }
   },
+  "registry": {
+    "_about": "Project registry for the front desk (hub/registry.py, README \"Project registry\"): where each machine keeps its projects (ssh target, shell, folder; no ssh = this box), the kind rules (a project with Unreal, Godot or iOS files runs on that machine), the machine everything else runs on, other host names the session corpus uses for the same machine, extra aliases or words per project (or a pinned machine), folders that are no project.",
+    "path": "~/.local/share/beacon/registry.json",
+    "default_machine": "devbox",
+    "hosts": {
+      "devbox": {"projects": "~/projects"},
+      "gamer": {"ssh": "gamer", "shell": "powershell", "projects": "~/Projects"},
+      "laptop": {"ssh": "laptop", "projects": "~/Projects"}
+    },
+    "machine_rules": [{"kind": "unreal", "machine": "gamer"}, {"kind": "godot", "machine": "gamer"}, {"kind": "ios", "machine": "laptop"}],
+    "host_aliases": {"laptop.local": "laptop"},
+    "skip": [],
+    "extra": {}
+  },
   "week": {
     "_about": "The Week page (hub/week.py, http://beacon/week): what got done, what is open and what waits on the owner, from the agents' own session transcripts. corpus_db: the ai-corpus SQLite on the hub's box, read-only (empty = corpus.db in paths.corpus; CORPUS_DB overrides). automation_markers: a session whose first typed message starts with one of these is an agent run, not one he drove (one he drove also has 2+ messages in the week).",
     "corpus_db": "",
@@ -236,5 +260,35 @@
     "_about": "The TV wall's X feed (scripts/x_feed.py, task 2193): the newest posts of these accounts, fetched through Apify (APIFY_TOKEN secret) every 3 hours (the x-feed timer), kept when a Haiku pass calls them on-niche. monthly_usd_cap stops fetching for the rest of the calendar month. Empty handles = the job does nothing.",
     "handles": ["example_builder", "example_model_lab", "example_saas_founder"],
     "monthly_usd_cap": 2.5
+  },
+  "backups": {
+    "_about": "Labs `backups` (hub/backups.py): is everything backed up. `remote` is the command that reaches the box holding the backup jobs' stamps (empty = this machine; it runs `python3 -` there). `files`: the stamps each job writes (code_ok / code_offsite / code_restore: epoch files of the nightly repo mirror, its off-site copy and its restore test; code_repos: the repo list it backs up; mac_ok: the Mac copy's epoch; mac_report: the Mac copy's coverage report JSON). `commands`: sizes (`zfs list -Hp -o name,used`), photos (prints `count|newest epoch` from the photo library), keys (the key check's journal, `-o short-unix`). `datasets` name the ZFS datasets per row; `setup_repos` the repos that rebuild a machine; `places` the words for the box and the off-site store. Empty = no backups card.",
+    "remote": [],
+    "files": {},
+    "commands": {},
+    "datasets": {},
+    "setup_repos": [],
+    "places": {"box": "the backup box", "offsite": "off-site"}
+  },
+  "storage": {
+    "_about": "The Storage tab on Machines and Labs `storage` (hub/storage.py): `file` is the hand-measured disk map (JSON; its shape is in hub/storage.py), absolute or relative to `paths.brain`. Empty = the tab says no map is set up.",
+    "file": ""
+  },
+  "uptime_commands": {
+    "_about": "Machines page uptime line (hub/uptime.py): per machine, a command that prints its uptime and outages as JSON ({uptime: {7d, 30d}, uptime_unplanned: {7d, 30d}, outages: [{start, end, minutes, kind, note}], down_now}). Empty = no uptime line."
+  },
+  "clients": {
+    "_about": "Client apps on the Clients page (hub/clients.py, http://beacon/clients), one block per app: {\"shop\": {name, what, url, project, machine, pipeline: a [[pipeline]] name in the workflow registry (the diagram), status: a command printing the app's watch as JSON, runs: a command printing its run log as JSON}}. The JSON shapes are in hub/clients.py. Empty = the page says none is set up."
+  },
+  "job_search": {
+    "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. Empty = no job search on the page. examples/job-search is a worked example to copy; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",
+    "data": ""
+  },
+  "knowledge": {
+    "_about": "Knowledge (hub/knowledge.py) and its Share view (hub/shownotes.py). quiet_days: how long a source may bring nothing new before it counts as stopped (3 when unnamed). retired: sources that ended on purpose. steps: the jobs behind each step under How search works, by the name Machines shows. show_list: the file that names every note the Share view may show; missing = that page is empty.",
+    "quiet_days": {"claude-sessions": 1, "icloud-mail": 2, "imessage": 2, "transcripts": 14, "brain": 2},
+    "retired": ["hermes"],
+    "steps": {"collect": ["ai-corpus-ingest"], "index": ["gbrain-notes-sync", "gbrain-refresh"], "meaning": ["gbrain-embed"], "ask": ["gbrain", "ai-corpus-mcp"]},
+    "show_list": "~/.config/beacon/show-notes.txt"
   }
 }

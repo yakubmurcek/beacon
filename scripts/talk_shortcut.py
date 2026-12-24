@@ -1,5 +1,5 @@
 # pyright: strict
-"""Build the talk-mode iOS Shortcut (spike, README "Talk mode"): wake the own voice, dictate, then speak back what was
+"""Build the talk-mode iOS Shortcut (spike, docs/reference.md "Talk mode"): wake the own voice, dictate, then speak back what was
 heard plus the brief, one sentence per /api/talk/say call (a whole brief in one call jams the single-GPU voice).
 
     python3 scripts/talk_shortcut.py <hub-url> out/unsigned.shortcut

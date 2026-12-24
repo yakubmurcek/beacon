@@ -1,7 +1,8 @@
 """Every machine, its health and its background jobs, and the alarms when one breaks.
 
 The hub is the one core for this (2026-11-22, his ask: "everything running on its own must be
-visible, or tell me on Telegram when it breaks"). Two faces read it: the machines page at
+visible, or tell me on Telegram when it breaks"; the alarms reach his phone through Beacon's inbox since Telegram
+retired, 2026-12-13). Two faces read it: the machines page at
 http://beacon/machines and Lighthouse's wall TV. Neither scrapes machines itself.
 
 Where the data comes from:
@@ -16,7 +17,7 @@ GET /api/machines (the contract both faces build on):
       "online": bool, "seen_at": epoch | null,        # last collector push (null: no collector)
       "problems": ["khazix-bench-preview keeps failing", ...],
       "stats": {"cpus", "mem_total", "mem_avail", "load", "uptime_s", "cpu_pct", "temp_c",
-                "disks": [{"mount", "label", "size", "free", "pct", "state"}]} | null,   # plain_disks()
+                "disks": [{"mount", "label", "size", "free", "pct", "state", "external"?, "ro"?}]} | null,  # plain_disks()
       "versions": {"os", "python", "collector", "claude", "codex", "tailscale"} | {},
       "tailscale": {"online", "last_seen", "os", "ip", "relay" (a city: "Frankfurt"), "direct", "key_expiry"} | null,
       "jobs_at": epoch | null,
@@ -35,7 +36,7 @@ GET /api/machines (the contract both faces build on):
   Machines sort bad first. Jobs sort failed/overdue/gone first, then by name.
   The route sends public(view): jobs carry only the fields the page reads (PAGE_JOB_KEYS), versions in plain words.
 
-Alarms (only where HUB_ALARMS=1, i.e. the live hub), through telegram-alarm:
+Alarms (only where HUB_ALARMS=1, i.e. the live hub), as notices in the inbox (hub/notify.py):
   - one of HIS jobs (own: not a package's or an app's) failing for 20 min, whatever its own
     OnFailure alarm did (a lost or skipped unit-alarm, like the DNS-at-boot loss of 2026-11-21,
     still reaches him), overdue, hung (a timer's run going 6 h), or gone;
@@ -57,11 +58,14 @@ import urllib.request
 from datetime import datetime
 
 import freshness
+import jobruns
 import limits
 from apps import NET_ERRORS
 from flows import Flows
+from jobruns import plain_why
 from routes import PATHS, Routes
 from settings import HUB, MACHINES
+from uptime import Uptime
 
 log = logging.getLogger('beacon.machines')
 
@@ -80,7 +84,7 @@ GONE_KEEP_SEC = 7 * 86400  # a job that vanished is shown (and alarmed once) for
 GONE_GRACE_SEC = 900      # a vanished job waits this long before an alarm: a move shows up on its new box first
 MOVE_WINDOW_SEC = 86400   # a job counts as moved only if it first showed up elsewhere this close to vanishing here
 RETURN_GAP_SEC = 6 * 3600  # a job back after this long away starts anew (moved back); a reboot is shorter
-EVERY_SEC = 86400         # one Telegram line per problem per day
+EVERY_SEC = 86400         # one alarm line per problem per day
 DISK_WATCH_JOB = 'disk-watch'  # a machine running this job cleans its own disk and tells him itself
 DISK_ROOMY = 0.12         # a told full disk is fixed with this share free, not at 10%: no 🔴🟢 flapping at the line
 JOB_ORDER = {'failed': 0, 'overdue': 1, 'gone': 2, 'running': 3, 'ok': 4, 'never': 5, 'unknown': 6, 'moved': 7}
@@ -89,7 +93,8 @@ BEHIND_SEC = 4 * 3600     # a box missing a commit this old (updates run hourly)
 DISK_FULL_PCT = 90        # a disk this full, as the card shows it (rounded), is a problem
 DISK_WARN_PCT = 80        # ...and this full is drawn in the warning colour
 MAIN_MOUNTS = ('/', '/System/Volumes/Data')  # the system disk, on Linux and on a Mac
-WHY_MAX = 140             # a failed job's reason on a card: one plain sentence, not a log
+QUIET_SEC = 3 * 86400    # a box that need not be on, silent this long: its last job states say nothing about now
+ONCE_KEEP_SEC = 7 * 86400  # a one-off run that failed counts as the machine's problem for a week, then it is only listed
 # Tailscale names its relays by airport-style codes; the page says the city (unknown codes stay as they are)
 RELAY_CITY = {'ams': 'Amsterdam', 'blr': 'Bangalore', 'dbi': 'Dubai', 'den': 'Denver', 'dfw': 'Dallas',
               'fra': 'Frankfurt', 'hel': 'Helsinki', 'hkg': 'Hong Kong', 'hnl': 'Honolulu', 'jnb': 'Johannesburg',
@@ -312,7 +317,8 @@ def plain_disks(disks):
     pools = {}
     for d in sorted(real, key=lambda d: (-under(d), len(str(d['mount'])), str(d['mount']))):
         pools.setdefault(('pool', d['pool']) if d.get('pool') else ('free', d['free']), []).append(d)
-    groups = sorted(pools.values(), key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', str(p[0]['mount'])))
+    groups = sorted(pools.values(), key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', bool(p[0].get('external')),
+                                                   str(p[0]['mount'])))  # USB disks after the box's own
     out = []
     for pool in groups:
         free = pool[0]['free']
@@ -320,14 +326,21 @@ def plain_disks(disks):
         pct = round(100 * (size - free) / size) if size else 0
         out.append({'mount': str(pool[0]['mount']), 'label': disk_label(str(pool[0]['mount'])),
                     'size': size, 'free': free, 'pct': pct,
-                    'state': 'bad' if pct >= DISK_FULL_PCT else 'warn' if pct >= DISK_WARN_PCT else 'ok'})
+                    'state': 'bad' if pct >= DISK_FULL_PCT else 'warn' if pct >= DISK_WARN_PCT else 'ok',
+                    **{k: True for k in ('external', 'ro') if pool[0].get(k)}})
     return out
+
+
+def watched(disks):
+    """The disks a full alarm is about: the ones the machine writes on by itself. A plugged-in USB disk (exFAT, NTFS)
+    is an archive or a shoot disk that is meant to fill up; it shows on the card and the Storage tab, never alarms."""
+    return [d for d in disks or [] if not d.get('external')]
 
 
 def has_room(stats, told=''):
     """Whether the disks a told alarm named ('🔴 box: disk C: 96% full') are clearly under the full line; every disk
     when it names none. No numbers: not known, so no. Another disk sitting at 89% does not keep C:'s alarm open."""
-    disks = [d for d in (stats or {}).get('disks') or [] if d.get('size')]
+    disks = [d for d in watched((stats or {}).get('disks')) if d.get('size')]
     named = [d for d in disks if f"{d['label'][:1].lower()}{d['label'][1:]} " in told]
     return bool(disks) and all(d['free'] / d['size'] >= DISK_ROOMY for d in named or disks)
 
@@ -335,55 +348,7 @@ def has_room(stats, told=''):
 def disk_problems(stats):
     """'main disk 94% full': the disks plain_disks() marked full, in the words their meters use."""
     return [f"{d['label'][:1].lower()}{d['label'][1:]} {d['pct']}% full"
-            for d in (stats or {}).get('disks') or [] if d.get('pct', 0) >= DISK_FULL_PCT]
-
-
-# a session id or a Windows GUID (any case, braces or not): four groups and at least the start of the fifth, as a table
-# column often cuts it short; a date or a short hex token ('20261201-0930') is neither
-UUID = re.compile(r'\{?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1,12}\b\}?', re.I)
-TABLE_ROW = re.compile(r'\S {2,}\S')  # columns padded with spaces: a row of a status table, not a sentence
-FAILED = ('red', 'failed', 'fail', 'error', 'broken')  # a JSON report's word for a step that failed
-SAYS_WHY = ('error', 'message', 'reason', 'detail', 'msg', 'stderr')  # a JSON report's key for what went wrong
-
-
-def plain_why(why):
-    """A failed job's reason in plain words, for its card (the alarms and moves keep the whole text): a JSON report
-    becomes its failed steps (else what it says went wrong, else its words), a table row with a session id keeps only
-    what follows the id, other ids are dropped, a Windows result code reads as a number, and it is one short line."""
-    text = str(why or '').strip()
-    if not text:
-        return None
-    if text[:1] in '{[':
-        try:
-            data = json.loads(text)
-        except ValueError:
-            data = None
-        if data is not None:
-            words = [(k, v) for k, v in walk_words(data) if not re.fullmatch(r'[0-9a-f]{7,64}', str(v))]  # no hashes
-            bad = [f'{k} {v}' for k, v in words if str(v).lower() in FAILED]
-            said = [str(v) for k, v in words if str(k).lower() in SAYS_WHY and isinstance(v, str) and v.strip()]
-            text = ', '.join(bad or said or [f'{k} {v}' for k, v in words if isinstance(v, str) and v.strip()])
-    ids = list(UUID.finditer(text))
-    if ids and TABLE_ROW.search(text[:ids[-1].start()]) and text[ids[-1].end():].strip():
-        text = text[ids[-1].end():]
-    text = UUID.sub('', text)
-    text = re.sub(r'\blast result 0x([0-9a-f]+)\b', lambda m: f'ended with error {int(m.group(1), 16)}', text, flags=re.I)
-    text = re.sub(r'\s+', ' ', text).strip().rstrip(' ,;:')
-    if len(text) > WHY_MAX:
-        text = text[:WHY_MAX].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
-    return text or None
-
-
-def walk_words(data, key=None):
-    """(key, value) for every plain value in a JSON report, nested ones by their own key."""
-    if isinstance(data, dict):
-        for k, v in data.items():
-            yield from walk_words(v, k)
-    elif isinstance(data, list):
-        for v in data:
-            yield from walk_words(v, key)
-    elif key is not None:
-        yield key, data
+            for d in watched((stats or {}).get('disks')) if d.get('pct', 0) >= DISK_FULL_PCT]
 
 
 def plain_versions(v):
@@ -403,7 +368,7 @@ def page_job(j):
     out = {k: round(j[k]) if isinstance(j.get(k), float) else j.get(k) for k in PAGE_JOB_KEYS if j.get(k) is not None}
     out['own'] = bool(j.get('own', True))
     out.pop('why', None)
-    if why := plain_why(j.get('why')):  # the alarms and moves read the whole reason from view(); the card one short line
+    if why := jobruns.cause(j.get('why')) or plain_why(j.get('why')):  # view() keeps the whole reason
         out['why'] = why
     if isinstance(j.get('ai'), dict) and j['ai'].get('tools'):
         out['ai'] = True
@@ -412,10 +377,15 @@ def page_job(j):
 
 def public(view):
     """/api/machines: the view as the page reads it. Jobs keep only PAGE_JOB_KEYS (and whether one calls a model),
-    versions are plain words, the outdated-copy records are already in the problems. Everything else reads view()."""
+    versions are plain words, the outdated-copy records are already in the problems. A broken job is in `jobs` with its
+    status and nowhere else (2026-12-22: it was a line in `problems` too, so the page listed it twice): `problems` is
+    what is wrong with the machine itself, `failing` counts his broken jobs. Everything else reads view()."""
     machines = []
     for full in view['machines']:
-        m = {k: x for k, x in full.items() if k not in ('drift', 'jobs_at')}
+        m = {k: x for k, x in full.items() if k not in ('drift', 'jobs_at', 'job_problems')}
+        told = list(full.get('job_problems') or [])
+        m['problems'] = [p for p in full['problems'] if p not in told]
+        m['failing'] = len(told)
         m['versions'] = plain_versions(m.get('versions'))
         m['jobs'] = [page_job(j) for j in m.get('jobs') or []]
         machines.append(m)
@@ -435,15 +405,22 @@ def machine_state(m, mine, reported, now):
 
 
 class Machines:
-    def __init__(self, store, alarms=None):
+    def __init__(self, store, alarms=None, runs=None):
         self.store = store
         self.alarms = os.environ.get('HUB_ALARMS') == '1' if alarms is None else alarms
         self._ts = (0, {})
         self._node = {}
+        self._last = (0, None)  # (when, what) view() last built
         self._lock = threading.Lock()
         self.sources = freshness.Sources()
         self.routes = Routes(store)
         self.flows = Flows()
+        self.owners = lambda machines: {}  # (machine, job) -> its registry workflow (set by hub/featuremap.py)
+        self.runs = runs  # every job's last runs (hub/jobruns.py JobRuns)
+        if runs:
+            runs.prune()
+        self.uptime = Uptime()
+        self.uptime.warm()
         # The alarm path watching itself, read by the home server's hub-watch through /api/live: a hub that
         # can't send (no token, as on 2026-11-06..08 when ~1,181 alarms were lost) must not be silent.
         self.health = {'alarms': self.alarms, 'tick_at': None, 'sent_at': None, 'send_failing_since': None}
@@ -458,6 +435,12 @@ class Machines:
         """A collector's `host` block: keep the newest, and remember every job it ever listed."""
         if not isinstance(host, dict):
             return
+        sent = host.pop('job_runs', None)  # logs: into their own files, never into the hosts table
+        if self.runs and sent:
+            try:
+                self.runs.save(machine, sent)
+            except Exception as e:  # a bad run must not fail the push
+                log.warning('job runs not stored: %s: %s', type(e).__name__, e)
         try:
             self._save(machine, host)
         except Exception as e:  # a bad host block must never fail the push (the collector would resend forever)
@@ -532,7 +515,14 @@ class Machines:
 
     # ------------------------------------------------------------ the view
 
+    def recent(self, age=90):
+        """view() for a page that only mentions a job's state: the last one built when it is under `age` seconds old
+        (the alarm watch builds one a minute), so such a page never waits for a fresh look at every machine."""
+        at, last = self._last
+        return last if last and time.time() - at < age else self.view()
+
     def view(self, now=None):
+        live = now is None
         now = now or time.time()
         hosts, seen, pushes, deaf = self._reports(now)
         ts = self.tailscale()
@@ -548,16 +538,26 @@ class Machines:
         pages = self.pages(now)
         for m in out:
             m['pages'] = [p['app'] for p in pages if p['machine'] == m['machine']]
-        return {'now': now, 'machines': out, 'pages': pages}
+        whole = {'now': now, 'machines': out, 'pages': pages}
+        if live:
+            self._last = (now, whole)
+        return whole
 
     def api(self):
         """GET /api/machines: the view as the page reads it (public()), plus every workflow drawn from the
         owner's registry with each step's live state (hub/flows.py)."""
         out = public(self.view())
-        gate, seen = self._gate()
+        owners = self.owners(out['machines'])
+        for m in out['machines']:
+            for j in m['jobs']:
+                if owner := owners.get((m['machine'], j['name'])):
+                    j['flow'] = owner['name']  # the name /api/job-runs answers by
+                    if owner['jobs'] > 1:  # its failing jobs are one line and one count on the page
+                        j['flow_title'] = owner['title']
+        gate, seen = self.gate()
         return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
 
-    def _gate(self):
+    def gate(self):
         """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""
         best, seen = None, None
         with self.store.connect() as con:
@@ -599,6 +599,10 @@ class Machines:
             lag.setdefault(HUB_MACHINE, []).append({
                 'key': f'drift:{HUB_MACHINE}:sources', 'since': None, 'name': 'GitHub login',
                 'text': f"can't read the source of {', '.join(blind)} to spot outdated copies"})
+        phone = PHONE(now) if PHONE and HUB_MACHINE else None
+        if phone:  # with no second channel, a dead one would be silent: the hub's card says it, and so does the TV
+            lag.setdefault(HUB_MACHINE, []).append({'key': f'drift:{HUB_MACHINE}:phone', 'since': None,
+                                                     'name': 'phone pings', 'text': phone})
         return lag
 
     def machine(self, name, report, seen, ts, now, runs=None):
@@ -610,17 +614,21 @@ class Machines:
         reporting = bool(online and host)  # its own collector's block is fresh: stats, versions and scans count
         stats = self._stats(name, data, reporting, ts)
         jobs = self._jobs(data, seen, always, name, runs or {})
+        if host and not reporting and (always or now - (seen_at or 0) > QUIET_SEC):
+            jobs = [silent_job(j, seen_at, now) for j in jobs]
         mine = [j for j in jobs if j.get('own', True)]  # a package's broken timer is listed, not his problem
         drift = self._drift(name, data, now) if reporting else []
-        problems = [problem_text(j) for j in mine if j['status'] in ('failed', 'overdue', 'gone')]
-        problems += disk_problems(stats) + [d['text'] for d in drift]
+        mine = [j for j in mine if not old_one_off(j, now)]
+        job_problems = [problem_text(j) for j in mine if j['status'] in ('failed', 'overdue', 'gone')]
+        problems = job_problems + disk_problems(stats) + [d['text'] for d in drift]
         stale = stale_scan(seen, now) if reporting else None
         if stale:
             problems.insert(0, stale)
         m = {'machine': name, 'role': role, 'always_on': always, 'state': None, 'online': online,
-             'seen_at': seen_at, 'problems': problems, 'drift': drift, 'stats': stats, 'versions': data.get('versions') or {},
+             'seen_at': seen_at, 'problems': problems, 'job_problems': job_problems, 'drift': drift,
+             'stats': stats, 'versions': data.get('versions') or {},
              'tailscale': ts, 'jobs_at': data.get('jobs_at'), 'jobs': jobs,
-             'serve': data.get('serve') if online else None}
+             'serve': data.get('serve') if online else None, 'uptime': self.uptime.get(name)}
         m['state'] = machine_state(m, mine, bool(host or pushed), now)
         return m
 
@@ -660,6 +668,8 @@ class Machines:
 
     def job(self, j, seen, jobs_at, always):
         j = dict(j)
+        if j.get('why'):  # the open pages show it: hidden here too, whatever version of the collector sent it
+            j['why'] = jobruns.hide(str(j['why']))
         state = j.get('state')
         status = state if state in JOB_ORDER else 'unknown'
         why = overdue_why(j, jobs_at, always)
@@ -698,9 +708,9 @@ class Machines:
 
     def tick(self, now=None, send=None):
         """One alarm pass: new problems go out (one summary on the very first pass), fixed ones get a quiet 🟢.
-        Sends happen outside any DB transaction (telegram-alarm can take a minute), one short write each."""
+        Sends happen outside any DB transaction (the `notify` command can take a minute), one short write each."""
         if send is None:
-            send = self._tracked(telegram)
+            send = self._tracked(alarm)
         view = self.view(now)
         now = view['now']
         with self._lock:
@@ -787,6 +797,22 @@ class Machines:
         return t
 
 
+def silent_job(j, seen_at, now):
+    """A job of a box that stopped reporting: whatever ran fine then is not known to run now, and the next run it
+    announced may never have happened. What was broken stays broken."""
+    if j['status'] not in ('ok', 'running', 'never', 'overdue'):
+        return j
+    days = (now - (seen_at or now)) / 86400
+    ago = f'{round(days)} days' if days >= 2 else f'{max(1, round(days * 24))} h'
+    return dict(j, status='unknown', next_run=None, bad_since=None, why=f'not known: the machine has not reported for {ago}')
+
+
+def old_one_off(j, now):
+    """A one-off run (nothing scheduled after it) that failed over a week ago: history, not a problem of today."""
+    return (j['status'] == 'failed' and j.get('kind') == 'schtask' and not j.get('next_run')
+            and bool(j.get('last_run')) and now - j['last_run'] > ONCE_KEEP_SEC)
+
+
 def problem_text(j):
     if j['status'] == 'failed':
         once = j.get('kind') == 'schtask' and not j.get('next_run')
@@ -796,22 +822,38 @@ def problem_text(j):
     return f"{j['name']} is no longer {'running' if j.get('kind') == 'daemon' else 'scheduled'}"
 
 
-NOTIFY = None  # f(text, key, quiet) -> bool: the live hub's notices (hub/notify.py); else telegram-alarm
+PHONE = None  # f(now) -> words or None: why phone pushes don't reach him (hub/notify.py Notify.health)
+NOTIFY = None  # f(text, key, quiet) -> bool: the live hub's notices (hub/notify.py); else the box's `notify` command
+ALARM_BINS = ('notify', 'telegram-alarm')  # the command, then its old name (a compat link while boxes move over)
+ALARM_DIRS = ('/usr/local/bin', '~/.local/bin')  # where it lives when PATH (a systemd unit's) misses it
 
 
-def telegram(text, key, quiet=False):
-    """True once the alarm is taken. A failed send (DNS down, no token) is tried again next minute."""
+def alarm_bin():
+    """The box's alarm command (it posts to the hub's inbox), or None."""
+    for name in ALARM_BINS:
+        exe = shutil.which(name) or next((p for p in (os.path.join(os.path.expanduser(d), name) for d in ALARM_DIRS)
+                                          if os.access(p, os.X_OK)), None)
+        if exe:
+            return exe
+    return None
+
+
+def alarm(text, key, quiet=False):
+    """True once the alarm is taken. A failed send (hub down, no command) is tried again next minute."""
     if NOTIFY:
         return NOTIFY(text, key, quiet)
-    exe = shutil.which('telegram-alarm') or '/usr/local/bin/telegram-alarm'
+    exe = alarm_bin()
+    if not exe:
+        log.warning('alarm: no notify command on this box')
+        return False
     cmd = [exe, '--from', '🖥️ Machines'] + (['--quiet'] if quiet else []) + [text]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
-        log.warning('telegram-alarm: %s', e)
+        log.warning('alarm: %s', e)
         return False
     if r.returncode:
-        log.warning('telegram-alarm exit %s: %s', r.returncode, (r.stderr or r.stdout).strip()[:200])
+        log.warning('alarm exit %s: %s', r.returncode, (r.stderr or r.stdout).strip()[:200])
     return r.returncode == 0
 
 

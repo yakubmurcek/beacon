@@ -1,14 +1,15 @@
 // Decisions (http://beacon/decisions): everything the agents need him to decide, on one page, and every decision he made
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
-import { $, ago, api, clock, date, dayMonth, dayShort, h, markdown, setDecisionsBadge, showError, snap, toast } from './shared.js';
-import { pname, projChip } from './names.js';
-import { draftEdited, draftOf, dropTaskOf, projectName, qCard } from './qcards.js';
+import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, markdown, openMenu, picture, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
+import { pname, projChip, projectColor, loadProjectColors } from './names.js';
+import { cardShape, draftEdited, draftOf, dropTaskOf, projectName } from './qcards.js';
+import { deckCard, ico, typed } from './qdeck.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
 
 mountMoves('decisions');  // the page's next moves, one tap away (hub/moves.py)
 
-const state = { open: [], endings: [], gone: [], loaded: false };
+const state = { open: [], endings: [], gone: [], loaded: false, week: null, weekAt: 0 };
 // Later (2026-11-24: "at least 5 hours of quiet"): the hub keeps later_until on the card, so it stays away on every
 // device and after a reload, then comes back by itself. state.open holds them too; the deck and counts use awake().
 const resting = (q) => (q.later_until || 0) * 1000 > Date.now();
@@ -31,6 +32,7 @@ async function load() {
     snap.set('endings', state.endings);
     state.loaded = true;
     noteFresh();
+    if (Date.now() - (state.weekAt || 0) > 60000) void loadWeek();
     showError(null);
   } catch (e) {
     showError(e);
@@ -42,7 +44,7 @@ async function load() {
   const changed = sig !== state.sig;
   state.sig = sig;
   if (!changed || !['open', 'finished'].includes(current().view)) return;
-  if (deck.dragging || deck.busy || draftEdited() || (document.activeElement?.matches('.answer-own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
+  if (deck.dragging || deck.busy || draftEdited() || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
   void render();
 }
 // What the deck shows of each question: a new one, a reworded one or a new screenshot repaints, nothing else.
@@ -61,9 +63,66 @@ function showCount() {
   document.title = n ? `(${n}) Beacon · Decisions` : 'Beacon · Decisions';
 }
 
-// The card itself (answer, dismiss, project names): qcards.js.
-// On its own page (#/q/<id>) an answer shows as decided at once; the deck repaints from load().
-const card = (q, focus) => qCard(q, { focus, onChange: () => { void load(); if (current().view === 'q') void render(); } });
+// A card on its own page (#/q/<id>, the link from a task or a phone ping): the deck's card, one tap from each move;
+// after an answer the page shows it as decided at once, with the toast's undo.
+function oneCard(q) {
+  let open = false;
+  const again = () => { void render(); void load(); };
+  const act = async (path, body, label, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) => {
+    try {
+      await api(path, body);
+      typed.delete(q.id);
+      toast(label, async () => { try { await api(undoPath, undoBody); } catch (e) { toast(`Too late to undo. ${refusal(e)}.`); } again(); });
+    } catch (e) {
+      if (!settledElsewhere(e)) { showError(e); return void toast('Not sent. Try again.'); }  // the card stays, with his words
+      toast(`Nothing sent. ${refusal(e)}.`);  // the page then shows what was decided
+    }
+    again();
+  };
+  const paint = () => {
+    const c = deckCard(q, {
+      onAnswer: (text) => {
+        const own = /** @type {HTMLInputElement | null} */ (c.querySelector('.own input'))?.value.trim();
+        void act(`/api/questions/${q.id}/answer`, { answer: text, note: own && own !== text ? own : null }, `Sent: ${text}`);
+      },
+      onGone: again,
+      onDismiss: () => act(`/api/questions/${q.id}/withdraw`, { note: 'dismissed by him: not needed' }, 'Removed: not needed'),
+      onDropTask: async () => {
+        try {
+          const undo = await dropTaskOf(q);
+          toast('Task dropped, its decisions with it', async () => { try { await undo(); } catch (e) { showError(e); } again(); });
+        } catch (e) { showError(e); }
+        again();
+      },
+      onLater: () => act(`/api/questions/${q.id}/later`, {}, `Later: back at ${clock(Date.now() / 1000 + LATER_HOURS * 3600)}`,
+        `/api/questions/${q.id}/later`, { off: true }),
+      open, onDetails: (o) => { open = o; c.replaceWith(paint()); },
+    });
+    return c;
+  };
+  return h('div', { class: 'one' }, paint());
+}
+
+// This week's answers for the foot of the side column: his own (a rule's are not his), per day, and the share that
+// took the agent's pick. Once a minute is plenty.
+async function loadWeek() {
+  state.weekAt = Date.now();
+  const since = Math.floor(Date.now() / 1000) - 7 * 86400;
+  try {
+    const rows = (await api(`/api/questions?status=answered&since=${since}&limit=1000`)).questions
+      .filter((q) => q.answered_at >= since && q.answered_via !== 'rule' && q.kind !== 'feedback');
+    const days = [-6, -5, -4, -3, -2, -1, 0].map((d) => pragueToday(d));
+    const per = new Map(days.map((d) => [d, 0]));
+    for (const q of rows) { const d = isoDay(q.answered_at); if (per.has(d)) per.set(d, per.get(d) + 1); }
+    const withPick = rows.filter((q) => q.default_answer);
+    const week = { days: days.map((d) => per.get(d)), total: rows.length,
+      picked: withPick.length ? Math.round((withPick.filter((q) => q.matched_default).length / withPick.length) * 100) : null };
+    const changed = JSON.stringify(week) !== JSON.stringify(state.week);
+    state.week = week;
+    snap.set('decisions.week', week);
+    if (changed && current().view === 'open' && !deck.busy && !deck.dragging) void render();
+  } catch { /* the foot just waits for the next try */ }
+}
 
 // ------------------------------------------------------------------ history
 
@@ -193,7 +252,7 @@ function viewFinished() {
 // The deck (2026-11-22): one card at a time instead of a long list, every question in one pile,
 // newest first, no sections. Swipes and ← → only move between cards, like photos: only a tapped button answers
 // (he swiped to browse and sent 4 answers by mistake, 2026-11-22). Every answer gets the toast's undo.
-const deck = { cur: null, filter: 'all', proj: null, dragging: false, busy: false, done: 0, fresh: new Set(), primed: false };
+const deck = { cur: null, filter: 'all', proj: null, sort: 'new', more: null, allNext: false, dragging: false, busy: false, done: 0, back: null, fresh: new Set(), primed: false };
 // New decisions while he is on another card: a pill over the deck jumps to them (hub.js does it on the other pages).
 const SEEN_KEY = 'hub.decisionsSeen';
 const seenId = () => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0; } catch { return 0; } };
@@ -220,23 +279,50 @@ function jumpFresh() {
   void render();
 }
 function pile() {
+  const old = deck.sort === 'old';
   return awake().filter((q) => (deck.filter === 'all' || q.blocking) && (!deck.proj || projKey(q) === deck.proj))
-    .sort((a, b) => b.created_at - a.created_at || b.id - a.id);
+    .sort((a, b) => (old ? a.created_at - b.created_at || a.id - b.id : b.created_at - a.created_at || b.id - a.id));
 }
 
 // Which projects the waiting decisions come from (2026-11-24: "all of them are Beacon, and I want to focus on the
-// game now"): one chip per project with its count, biggest first; a tap narrows the deck to it, a second tap undoes.
+// game now"): one bar split by project, biggest first, with a chip per project under it; a tap narrows the deck to
+// it, a second tap undoes. The four biggest have a chip each, the rest sit in Other, one menu away.
 const projKey = (q) => q.project || 'personal';
-function projRow() {
+const TOP_PROJECTS = 4;
+function projTile() {
+  const all = awake();
   const counts = new Map();
-  for (const q of awake()) counts.set(projKey(q), (counts.get(projKey(q)) || 0) + 1);
+  for (const q of all) counts.set(projKey(q), (counts.get(projKey(q)) || 0) + 1);
   if (deck.proj && !counts.has(deck.proj)) deck.proj = null;
-  if (counts.size < 2) return null;
   const pick = (p) => { deck.proj = deck.proj === p ? null : p; deck.cur = null; void render(); };
-  return h('div', { class: 'proj-row', role: 'group', 'aria-label': 'Projects' },
-    ...[...counts].sort((a, b) => b[1] - a[1] || pname(a[0]).localeCompare(pname(b[0]))).map(([p, n]) =>
-      h('button', { class: `pf${deck.proj === p ? ' on' : ''}${deck.proj && deck.proj !== p ? ' off' : ''}`, 'aria-pressed': String(deck.proj === p), onclick: () => pick(p) },
-        projChip(p), h('span', { class: 'n' }, String(n)))));
+  const ranked = [...counts].sort((a, b) => b[1] - a[1] || pname(a[0]).localeCompare(pname(b[0])));
+  const top = ranked.slice(0, TOP_PROJECTS), rest = ranked.slice(TOP_PROJECTS);
+  if (deck.proj && rest.some(([p]) => p === deck.proj)) top.push(rest.splice(rest.findIndex(([p]) => p === deck.proj), 1)[0]);
+  const other = rest.reduce((n, [, c]) => n + c, 0);
+  const cls = (p) => (deck.proj === p ? 'on' : deck.proj ? 'dim' : '');
+  const otherMenu = (/** @type {MouseEvent} */ e) => {
+    e.stopPropagation();
+    openMenu(/** @type {HTMLElement} */ (e.currentTarget), rest.map(([p, n]) => [`${pname(p) || 'Personal'} · ${n}`, () => pick(p)]));
+  };
+  const seg = (p, n, label) => h('span', { class: cls(p), style: `--pc:${projectColor(p)};flex:${n}`, title: `${label}: ${n}`, onclick: () => pick(p) });
+  const chip = (p, n, label) => h('button', { class: `lgb ${cls(p)}`, style: `--pc:${projectColor(p)}`, 'aria-pressed': String(deck.proj === p),
+    onclick: () => pick(p) }, h('i', { 'aria-hidden': 'true' }), label, h('b', {}, String(n)));
+  const shown = deck.proj ? counts.get(deck.proj) || 0 : all.length;
+  const paused = all.filter((q) => q.blocking && (!deck.proj || projKey(q) === deck.proj)).length;
+  const name = (p) => (p === 'personal' ? 'Personal' : pname(p));
+  return h('div', { class: 'qtile' },
+    h('div', { class: 'qcount' }, h('span', { class: 'big' }, String(shown)), h('span', { class: 'qwait' }, 'waiting'),
+      paused > 0 && h('button', { class: `qpaused${deck.filter === 'waiting' ? ' on' : ''}`, 'aria-pressed': String(deck.filter === 'waiting'),
+        title: deck.filter === 'waiting' ? 'Show every card' : 'Show only the cards an agent paused its work for',
+        onclick: () => { deck.filter = deck.filter === 'waiting' ? 'all' : 'waiting'; deck.cur = null; void render(); } },
+      ico('pause'), `${paused} paused`)),
+    counts.size > 1 && h('div', { class: 'pstack', role: 'img', 'aria-label': ranked.map(([p, n]) => `${name(p)} ${n}`).join(', ') },
+      top.map(([p, n]) => seg(p, n, name(p))),
+      other > 0 && h('span', { class: `oth${deck.proj ? ' dim' : ''}`, style: `flex:${other}`, title: `Other: ${other}`, onclick: otherMenu })),
+    counts.size > 1 && h('div', { class: 'lgx', role: 'group', 'aria-label': 'Projects' },
+      top.map(([p, n]) => chip(p, n, name(p))),
+      other > 0 && h('button', { class: `lgb oth${deck.proj ? ' dim' : ''}`, 'aria-haspopup': 'menu', onclick: otherMenu },
+        h('i', { 'aria-hidden': 'true' }), 'Other', h('b', {}, String(other)))));
 }
 
 // Later: the card stays open (its agent keeps waiting, nobody is woken) and rests LATER_HOURS on every device;
@@ -297,7 +383,8 @@ function settle() {
 
 // The card after q: the next one not put off yet, else the deck ends (viewOpen shows the end).
 function nextAfter(q) {
-  const p = pile(), i = p.findIndex((x) => x.id === q.id);
+  const p = pile(), i = p.findIndex((x) => x.id === q.id), back = p.find((x) => x.id === deck.back && x.id !== q.id);
+  if (back) { deck.back = null; return back; }  // an answer of his that was not sent comes first
   return [...p.slice(i + 1), ...p.slice(0, Math.max(i, 0))][0];
 }
 
@@ -309,25 +396,45 @@ const refreshSoon = () => { clearTimeout(loadSoon); loadSoon = setTimeout(load, 
 function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) {
   sendWith(q, () => api(path, body).then(() => () => api(undoPath, undoBody)), label, back);
 }
+/** The hub's refusal in words he can read: it says which field was wrong first ("bad request: status: …"). @param {any} e */
+const refusal = (e) => { const m = String(e?.message || e).replace(/^(bad request: )?\w+: /, ''); return m.charAt(0).toUpperCase() + m.slice(1); };
+/** The hub no longer takes an answer to this card: he answered it on another device, or the asker took it back. */
+const settledElsewhere = (e) => /^(bad request: )?status: /.test(String(e?.message || ''));
+/** He is writing on the card now shown: swapped under his hands, his words would go to the other card. */
+const halfTyped = () => draftEdited() || [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea:not(.qdraft textarea)'))].some((x) => x.value.trim() !== '');
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
   sent.set(q.id, s);
-  const comeBack = () => {
+  const comeBack = (waits = false) => {
+    settle();  // offline the send fails before the card has flown off: land it first, or the next card takes its place
     sent.delete(q.id);
     state.open = [{ ...q, later_until: null }, ...state.open.filter((x) => x.id !== q.id)];
+    const at = deck.cur;
     back();
     state.sig = fullSig();
     showCount();
-    if (current().view === 'open') void render();
+    if (waits) { deck.cur = at; deck.back = q.id; } else if (current().view === 'open') void render();
     refreshSoon();
   };
   const req = act().then((undo) => { s.done = Date.now(); return undo; },
-    (e) => { showError(e); comeBack(); return null; });  // not sent: the card comes back instead of vanishing
+    (e) => {
+      if (settledElsewhere(e)) {  // the card stays gone: the next load says where it stands
+        s.done = Date.now();
+        toast(`Nothing sent. ${refusal(e)}.`);
+        return null;
+      }
+      settle();  // the sent card is off the page before its own words are taken for the next one's
+      const busy = halfTyped();
+      comeBack(busy);  // not sent: the card comes back, with his words, instead of vanishing
+      showError(e);
+      toast(busy ? 'Not sent. That card comes next, try again.' : 'Not sent. The card is back, try again.');
+      return null;
+    });
   toast(label, async () => {
     const undo = await req;
     if (!undo) return;
-    try { await undo(); } catch (e) { return showError(e); }
+    try { await undo(); } catch (e) { return toast(`Too late to undo. ${refusal(e)}.`); }
     comeBack();
   });
   void req.then(refreshSoon);
@@ -336,12 +443,13 @@ function sendWith(q, act, label, back) {
 function deckAnswer(q, text, el) {
   settle();
   if (sent.has(q.id)) return;  // a second tap or key on a card already on its way
-  const own = el.querySelector('.answer-own input')?.value.trim();
+  const own = /** @type {HTMLInputElement | null} */ (el.querySelector('.own input'))?.value.trim();
   const note = own && own !== text ? own : null;
   const next = nextAfter(q);
   deck.done += 1;
+  typed.delete(q.id);
   send(q, `/api/questions/${q.id}/answer`, { answer: text, note, draft: draftOf(el) }, `Sent: ${text}`,
-    () => { deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
+    () => { if (own) typed.set(q.id, own); deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
   dropOpen(q.id);
   fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
 }
@@ -427,60 +535,95 @@ function makeSwipeable(el, go) {
   el.addEventListener('pointercancel', end);
 }
 
+// The page (2026-12-21 redesign, "Your call"): the one card big on the left, glowing in its project's colour; on the
+// right how many wait and from which projects, what comes next, and how this week went.
+const today = () => date(Date.now() / 1000, { weekday: 'long', day: 'numeric', month: 'long' }).replace(/,? /, ' · ');
 function viewOpen() {
-  if (!state.loaded) return h('p', { class: 'muted' }, 'Loading…');
   const waiting = awake().filter((q) => q.blocking).length;
   if (deck.filter === 'waiting' && !waiting) deck.filter = 'all';
-  let projs = projRow();
   let p = pile();
-  if (!p.length && deck.proj) { deck.proj = null; projs = projRow(); p = pile(); }  // waiting + a project left nothing
-  const extra = [restingLine(), finishedLink()].filter(Boolean);
-  const rest = extra.length ? extra : null;
-  if (!p.length) {
-    if (rest) return [h('p', { class: 'calm' }, h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
-      deck.done ? `No decisions left, ${deck.done} answered` : 'No decisions waiting'), rest];
-    return h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
-      h('h2', {}, deck.done ? `All clear, ${deck.done} answered` : 'All clear'), h('p', {}, 'Nothing needs you right now.'));
-  }
+  if (!p.length && deck.proj) { deck.proj = null; p = pile(); }  // paused + a project left nothing
+  const notes = [restingLine(), finishedLink()].filter(Boolean);
   let i = p.findIndex((q) => q.id === deck.cur);
   if (i < 0) i = 0;
   const q = p[i];
-  deck.cur = q.id;
-  deck.fresh.delete(q.id);
+  if (q) { deck.cur = q.id; deck.fresh.delete(q.id); }
   const fresh = p.filter((x) => deck.fresh.has(x.id));
   if (!fresh.length) markSeen(Math.max(0, ...awake().map((x) => x.id)));
   const freshPill = fresh.length > 0 && h('button', { class: 'new-here', onclick: jumpFresh },
     h('span', { class: 'dot', 'aria-hidden': 'true' }),
     fresh.length === 1 ? `New: ${fresh[0].question}` : `${fresh.length} new decisions · show the newest`);
-  const chip = (key, label, n) => h('button', { class: `chip${deck.filter === key ? ' on' : ''}`,
-    onclick: () => { deck.filter = key; deck.cur = null; void render(); } }, label, h('span', { class: 'n' }, String(n)));
-  const c = qCard(q, { onChange: load, foot: false, onAnswer: (text) => deckAnswer(q, text, c), onGone: () => deckGone(q, c),
-    onDismiss: () => deckDismiss(q, c), onDropTask: () => deckDropTask(q, c) });
-  c.classList.add('deck-card');
-  if (deck.shown !== q.id) c.classList.add('deal');  // the same card repainted stays still
-  deck.shown = q.id;
-  c.prepend(h('div', { class: 'stamp', 'aria-hidden': 'true' }));
-  const go = (d) => { deck.cur = p[(i + d + p.length) % p.length].id; void render(); };
-  makeSwipeable(c, go);
+  const head = h('div', { class: 'dhead' },
+    h('div', {}, h('div', { class: 'lab' }, today()), h('h1', {}, 'Your call')),
+    h('div', { class: 'dnotes' }, freshPill, notes,
+      // where he is in the pile while he browses with ← → or swipes
+      q && p.length > 1 && h('div', { class: 'dpos', title: '← → to browse' }, h('span', {}, `${i + 1} of ${p.length}`),
+        h('div', { class: 'deck-progress', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round(((i + 1) / p.length) * 100)}%` })))));
+  let body;
+  if (!q) {
+    body = h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
+      h('h2', {}, deck.done ? `All clear, ${deck.done} answered` : 'All clear'),
+      h('p', {}, deck.done ? 'Agents pick your answers up within a minute.' : 'Nothing needs you right now.'));
+  } else {
+    const c = deckCard(q, { onAnswer: (text) => deckAnswer(q, text, c), onGone: () => deckGone(q, c),
+      onDismiss: () => deckDismiss(q, c), onDropTask: () => deckDropTask(q, c), onLater: () => putOff(q, c),
+      open: deck.more === q.id, onDetails: (open) => { deck.more = open ? q.id : null; state.sig = null; void render(); } });
+    if (deck.shown !== q.id) c.classList.add('deal');  // the same card repainted stays still
+    deck.shown = q.id;
+    const go = (d) => { deck.cur = p[(i + d + p.length) % p.length].id; void render(); };
+    makeSwipeable(c, go);
+    body = h('div', { class: 'deck3' }, h('div', { class: 'dpile' }, p.length > 2 && h('div', { class: 'gh g2' }), p.length > 1 && h('div', { class: 'gh' }), c));
+  }
+  return h('div', { class: 'dl' }, h('section', { class: 'dmain' }, head, body), sideColumn(p, i));
+}
+
+// What comes after this card, in the deck's order (newest first, or the longest waiting first): a tap shows it.
+function nextList(p, i) {
+  const rows = p.length > 1 ? [...p.slice(i + 1), ...p.slice(0, i)] : [];
+  const sortBtn = (key, label) => h('button', { class: deck.sort === key ? 'on' : '', 'aria-pressed': String(deck.sort === key),
+    onclick: () => { deck.sort = key; void render(); } }, label);
+  const filterChip = deck.proj && h('button', { class: 'fchip', style: `--pc:${projectColor(deck.proj)}`, title: 'Show every project',
+    onclick: () => { deck.proj = null; deck.cur = null; void render(); } }, h('i', { 'aria-hidden': 'true' }),
+  deck.proj === 'personal' ? 'Personal' : pname(deck.proj), h('span', { 'aria-hidden': 'true' }, '✕'));
   return [
-    freshPill,
-    h('div', { class: 'deck-bar' },
-      h('div', { class: 'chips' }, chip('all', 'All', awake().length), waiting > 0 && chip('waiting', 'Agent waiting', waiting)),
-      h('span', { class: 'deck-count' }, `${i + 1} of ${p.length}`)),
-    projs,
-    h('div', { class: 'deck-progress', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round(((i + 1) / p.length) * 100)}%` })),
-    h('div', { class: 'deck' }, p.length > 2 && h('div', { class: 'ghost g2' }), p.length > 1 && h('div', { class: 'ghost g1' }), c),
-    h('div', { class: 'deck-actions' },
-      h('button', { class: 'round', 'aria-label': 'Previous', title: 'Previous (←)', disabled: p.length < 2, onclick: () => deckAct('prev') }, '↩'),
-      h('button', { class: 'round', title: 'Not needed', onclick: () => deckAct('dismiss') }, h('span', {}, '🗑'), h('small', {}, 'Not needed')),
-      h('button', { class: 'round', title: 'Later (↓)', onclick: () => deckAct('later') }, h('span', {}, '⏭'), h('small', {}, 'Later')),
-      h('button', { class: 'round', 'aria-label': 'Next', title: 'Next (→)', disabled: p.length < 2, onclick: () => deckAct('next') }, '↪')),
-    // both hints are in the page, so Czech can swap them; the screen picks one (a hint written in CSS stays English)
-    h('p', { class: 'deck-tip' },
-      h('span', { class: 'by-keys' }, '← → to browse · press 1, 2, 3 or click to answer · just type for your own'),
-      h('span', { class: 'by-touch' }, 'Swipe to browse · tap an answer')),
-    rest,
+    h('div', { class: 'nhead' }, h('span', { class: 'lab' }, 'Next'), filterChip,
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Order' }, sortBtn('new', 'Newest'), sortBtn('old', 'Waiting longest'))),
+    h('div', { class: 'queue' }, rows.length ? rows.slice(0, nextShown()).map((r, k) => {
+      const pic = (r.see || []).find((x) => x.picture);
+      return h('button', { class: 'qi', style: `--pc:${projectColor(projKey(r))};--i:${Math.min(k, 12)}`,
+        onclick: () => { deck.cur = r.id; void render(); } },
+      h('span', { class: 'bar3', 'aria-hidden': 'true' }),
+      h('span', { class: 'qib' }, h('span', { class: 'qt2' }, cardShape(r).title),
+        h('span', { class: 'qm' }, h('span', { class: 'pdot', 'aria-hidden': 'true' }), projKey(r) === 'personal' ? 'Personal' : pname(projKey(r)),
+          r.blocking && h('span', { class: 'pa' }, '·', ico('pause'), 'paused'), h('span', {}, `· ${ago(r.created_at).replace(/ ago$/, '')}`))),
+      pic && h('span', { class: 'th' }, picture({ src: pic.picture, alt: '', loading: 'lazy' }, (img) => img.parentElement)));
+    }) : h('p', { class: 'qnone' }, p.length ? 'This is the last one.' : 'Nothing else waits.'),
+    rows.length > nextShown() && narrow.matches && h('button', { class: 'qmore', onclick: () => { deck.allNext = true; void render(); } },
+      `Show all ${rows.length}`)),
   ];
+}
+// A computer scrolls the list inside its column; a phone scrolls the page, so the list starts short.
+const narrow = matchMedia('(max-width: 1000px)');
+const NEXT_PHONE = 8, NEXT_MAX = 40;
+const nextShown = () => (narrow.matches && !deck.allNext ? NEXT_PHONE : NEXT_MAX);
+
+// How this week went: his answers per day (a 7-day spark) and how often he took the agent's pick.
+function weekFoot() {
+  const w = state.week;
+  const links = h('span', { class: 'flinks' }, h('a', { class: 'flink', href: '#/log' }, ico('history'), 'History'), h('a', { class: 'flink', href: '#/learned' }, ico('learned'), 'Learned'));
+  if (!w) return h('div', { class: 'foot2' }, links);
+  const max = Math.max(1, ...w.days);
+  return h('div', { class: 'foot2' },
+    h('span', { class: 'fst', title: 'Your answers each day, the last 7 days' },
+      h('span', { class: 'spark', 'aria-hidden': 'true' }, w.days.map((n) => h('i', { style: `--h:${Math.max(8, Math.round((n / max) * 100))}` }))),
+      h('b', {}, String(w.total)), 'this week'),
+    w.picked !== null && h('span', { class: 'fst', title: 'How often you took the agent’s pick this week' },
+      h('span', { class: 'ring', style: `--p:${w.picked}`, 'aria-hidden': 'true' }), h('b', {}, `${w.picked}%`), 'my pick'),
+    links);
+}
+
+function sideColumn(p, i) {
+  return h('aside', { class: 'qside2', 'aria-label': 'Waiting decisions' }, projTile(), ...nextList(p, i), weekFoot());
 }
 
 async function viewOne(id) {
@@ -491,7 +634,7 @@ async function viewOne(id) {
     return h('p', { class: 'muted' }, e.message === 'not found' ? 'No such decision.' : e.message);
   }
   const links = whereFrom(q);
-  if (q.status === 'open') return [h('p', { class: 'crumb' }, h('a', { href: '#/' }, '← All decisions')), card(q, false), links];
+  if (q.status === 'open') return [h('p', { class: 'crumb' }, h('a', { href: '#/' }, '← All decisions')), oneCard(q), links];
   // Decided: one line with what he picked and whether it was carried out, never the options again
   // (they read like a third choice under the answer).
   const gone = q.status === 'withdrawn';
@@ -740,6 +883,7 @@ let renderWasInLog = false;
 async function render() {
   const { view, arg } = current();
   for (const a of $('tabs').querySelectorAll('a')) a.classList.toggle('on', a.dataset.view === ({ q: 'open', search: 'log', rules: 'learned' }[view] || view));
+  $('dviews').hidden = ['open', 'q'].includes(view);  // the deck stands alone (the board); History and Learned link from its foot
   const seq = ++renderSeq;
   const inLog = ['log', 'search'].includes(view);
   if (inLog && !renderWasInLog) logCache = null;  // coming back to the log: fresh rows, then every key filters those
@@ -750,10 +894,10 @@ async function render() {
   else if (view === 'search') out = await viewLog(null, arg);
   else if (view === 'learned' || view === 'rules') out = await viewLearned(Number(arg) || null);
   else if (view === 'finished') out = viewFinished();
-  else out = viewOpen();
+  else if (state.loaded) out = viewOpen();
+  else return;  // the shape in the HTML stands until the cards are here
   if (seq !== renderSeq) return;  // a newer render started while this one waited on the hub
   $('view').replaceChildren(...[out].flat(2).filter(Boolean));
-  fitDeck();
   focusOwn();
 }
 
@@ -761,25 +905,18 @@ async function render() {
 // a number key alone in the empty box still picks that option (after a short wait, so a typed number stays). Not on a phone: it would pop the keyboard up.
 const keyboard = matchMedia('(hover: hover) and (pointer: fine)');
 function focusOwn() {
-  if (!keyboard.matches || document.activeElement?.matches('input:not(.answer-own input), textarea')) return;
-  /** @type {HTMLElement | null} */ (document.querySelector('.deck-card .answer-own input'))?.focus({ preventScroll: true });
+  if (!keyboard.matches || document.activeElement?.matches('input:not(.own input), textarea')) return;
+  /** @type {HTMLElement | null} */ (document.querySelector('.deck-card .own input'))?.focus({ preventScroll: true });
 }
 
-// A computer screen shows the whole card without scrolling (2026-11-22: "I still have to scroll, super
-// bad"): the pictures' column is as tall as the taller of the words and the answers, so it never makes the card longer.
-const wide = matchMedia('(min-width: 1000px)');
-function fitDeck() {
-  const c = /** @type {HTMLElement | null} */ (document.querySelector('.deck-card')), pics = /** @type {HTMLElement | null | undefined} */ (c?.querySelector('.see-pics'));
-  if (!pics || !wide.matches) { c?.style.removeProperty('--pic-h'); return; }
-  const tall = Math.max(/** @type {HTMLElement} */ (c.querySelector('.qmain')).offsetHeight, /** @type {HTMLElement} */ (c.querySelector('.qside')).offsetHeight);
-  const extra = pics.offsetHeight - (/** @type {HTMLElement | null} */ (pics.querySelector('.see-pic'))?.offsetHeight || 0);  // the slideshow dots
-  // As tall as the card's words, or as the picture column's width allows (a wide screen), but never past the screen.
-  const img = /** @type {HTMLImageElement | null} */ (pics.querySelector('.see-pic img'));
-  const byWidth = pics.offsetWidth * (img?.naturalWidth ? img.naturalHeight / img.naturalWidth : 0.6), room = innerHeight - 260;
-  c.style.setProperty('--pic-h', `${Math.round(Math.min(Math.max(620, room), Math.max(240, tall - extra, Math.min(byWidth, room))))}px`);
+// The deck fills the screen under the header (questions.css reads --top-h): the header's height changes with the
+// window, so it is measured, not written down.
+function measureTop() {
+  const top = document.querySelector('header.top');
+  if (top) document.documentElement.style.setProperty('--top-h', `${top.getBoundingClientRect().height}px`);
 }
-addEventListener('resize', fitDeck);
-document.addEventListener('load', (e) => { if (/** @type {Element} */ (e.target).closest?.('.deck-card')) fitDeck(); }, true);
+addEventListener('resize', measureTop);
+measureTop();
 
 // ------------------------------------------------------------------ boot
 
@@ -800,9 +937,9 @@ $('search').addEventListener('input', () => { clearTimeout(searchT); searchT = s
 $('search').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchNow(); });
 document.addEventListener('keydown', (e) => {
   // His own-answer box is focused on a computer (focusOwn): while it is empty, the deck keys still work there.
-  const ownEmpty = /** @type {HTMLInputElement} */ (e.target).matches('.deck-card .answer-own input') && !/** @type {HTMLInputElement} */ (e.target).value;
+  const ownEmpty = /** @type {HTMLInputElement} */ (e.target).matches('.deck-card .own input') && !/** @type {HTMLInputElement} */ (e.target).value;
   if (/** @type {HTMLInputElement} */ (e.target).matches('input, textarea') && !ownEmpty) { if (e.key === 'Escape') /** @type {HTMLInputElement} */ (e.target).blur(); return; }
-  if (e.key === '/') { e.preventDefault(); $('search').focus(); }
+  if (e.key === '/') { e.preventDefault(); if ($('dviews').hidden) location.hash = '#/log'; $('dviews').hidden = false; $('search').focus(); }
   // The deck by keyboard: ← → move between cards, ↓ later, 1-9 picks that answer (2026-11-22: "number
   // shortcuts", to clear the deck fast). Arrows never answer; a number is as deliberate as a tap.
   if (current().view !== 'open' || !document.querySelector('.deck-card')) return;
@@ -810,7 +947,7 @@ document.addEventListener('keydown', (e) => {
   if (nav) { e.preventDefault(); return deckAct(nav); }
   if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
     settle();  // a number pressed while the last card flies off picks on the card now shown
-    const opt = /** @type {HTMLElement} */ (document.querySelectorAll('.deck-card .opts .opt')[Number(e.key) - 1]);
+    const opt = /** @type {HTMLElement} */ (document.querySelectorAll('.deck-card .dopts .dopt')[Number(e.key) - 1]);
     if (!opt) return;
     // In his empty answer box a number waits a moment (2026-11-23: "if I continue typing, it counts as actual
     // answer"): the digit is typed, and only when nothing follows within NUMBER_WAIT does it pick that option.
@@ -836,15 +973,17 @@ function armNumber(input, key, opt) {
     if (go) { input.value = ''; opt.click(); }
   }, NUMBER_WAIT) };
 }
-document.addEventListener('input', (e) => { if (armed && /** @type {HTMLInputElement} */ (e.target).matches('.deck-card .answer-own input') && /** @type {HTMLInputElement} */ (e.target).value.length !== 1) disarm(); });
+document.addEventListener('input', (e) => { if (armed && /** @type {HTMLInputElement} */ (e.target).matches('.deck-card .own input') && /** @type {HTMLInputElement} */ (e.target).value.length !== 1) disarm(); });
 window.addEventListener('hashchange', render);
 // paint the last snapshot at once, then the fresh list
 const last = snap.get('decisions');
 const lastEnds = snap.get('endings');
 if (Array.isArray(lastEnds)) state.endings = lastEnds;
+state.week = snap.get('decisions.week');
 if (Array.isArray(last)) { state.open = last; state.loaded = true; state.sig = fullSig(); const n = awake().length; $('open-count').textContent = n ? String(n) : ''; void render(); }
+// Fresh questions arrive on their own; not while he types an answer.
+keepFresh(load, 15000, () => !/** @type {HTMLInputElement | null} */ (document.activeElement)?.value);
 void load();
+void loadProjectColors().then((changed) => { if (changed && current().view === 'open') void render(); });
 // the log loads its own rows; one card's own page fetches its card (blank on a phone with no snapshot yet, 2026-11-23)
 if (current().view !== 'open' && !(current().view === 'q' && Array.isArray(last))) void render();
-// Fresh questions arrive on their own; not while he types an answer.
-setInterval(() => { if (!document.hidden && !/** @type {HTMLInputElement | null} */ (document.activeElement)?.value) void load(); }, 15000);

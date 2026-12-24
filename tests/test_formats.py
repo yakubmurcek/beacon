@@ -61,59 +61,50 @@ class OneSource(unittest.TestCase):
 
 
 class Formats(unittest.TestCase):
-    def run_js(self, lang, calls):
-        """Each call (a JS expression over the shared module `f`) in the given look; the hub's zone is Prague."""
+    def run_js(self, calls):
+        """Each call (a JS expression over the shared module `f`); the hub's zone is Prague. The window still says
+        Czech, as a browser that switched before the switch was removed (2026-12-13): the hub reads English anyway."""
         js = r"""
-import { createRequire } from 'node:module';
-const [shared, cs, i18n, lang, calls] = process.argv.slice(1);
-global.window = { BEACON: { timezone: 'Europe/Prague' }, hubLocale: lang === 'cs' ? 'cs-CZ' : 'en-GB' };
-global.document = { documentElement: {} }; global.MutationObserver = class { observe() {} };
-const require = createRequire(cs); require(cs); require(i18n);
+const [shared, calls] = process.argv.slice(1);
+global.window = { BEACON: { timezone: 'Europe/Prague' }, hubLocale: 'cs-CZ' };  // a browser left with Czech stored
+global.document = { documentElement: {}, querySelector: () => null, getElementById: () => null };
+global.addEventListener = () => {}; global.requestAnimationFrame = () => 0; global.MutationObserver = class { observe() {} };
 const f = await import('file://' + shared);
 console.log(JSON.stringify(JSON.parse(calls).map((c) => String(eval(c)))));
 """
         out = subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js, str(WEB / 'shared.js'),
-                              str(WEB / 'i18n-cs.js'), str(WEB / 'i18n.js'), lang, json.dumps(calls)],
+                              json.dumps(calls)],
                              capture_output=True, text=True, check=True).stdout
         return json.loads(out)
 
-    def test_a_moment_reads_in_the_hubs_zone_and_language(self):
+    def test_a_moment_reads_in_the_hubs_zone(self):
         t = 1764600000  # 2025-12-01 14:40 UTC = 15:40 in Prague, a Monday
-        en = self.run_js('en', [f'f.clock({t})', f'f.dayName({t})', f'f.dayLong({t})', f'f.isoDay({t})',
+        en = self.run_js([f'f.clock({t})', f'f.dayName({t})', f'f.dayLong({t})', f'f.isoDay({t})',
                                 "f.dayName('2025-12-01')", "f.date('2025-12-01', { day: 'numeric', month: 'short' })"])
         self.assertEqual(en, ['15:40', 'Mon', 'Mon 1 Dec', '2025-12-01', 'Mon', '1 Dec'])
-        cs = self.run_js('cs', [f'f.clock({t})', "f.dayName('2025-12-01')"])
-        self.assertEqual(cs, ['15:40', 'po'])
 
     def test_a_day_late_at_night_stays_that_day(self):
         """23:30 in Prague is the next day in UTC-less browsers' eyes only if the zone leaks: it must stay the 1st."""
         t = 1764628200  # 2025-12-01 22:30 UTC = 23:30 Prague
-        self.assertEqual(self.run_js('en', [f'f.isoDay({t})', f'f.clock({t})']), ['2025-12-01', '23:30'])
+        self.assertEqual(self.run_js([f'f.isoDay({t})', f'f.clock({t})']), ['2025-12-01', '23:30'])
 
     def test_the_year_shows_only_when_it_is_not_this_one(self):
-        out = self.run_js('en', ["f.dayMonth(f.pragueToday())", "f.dayMonth('2019-03-04')"])
+        out = self.run_js(["f.dayMonth(f.pragueToday())", "f.dayMonth('2019-03-04')"])
         self.assertNotRegex(out[0], r'\d{4}')
         self.assertEqual(out[1], '4 Mar 2019')
-        self.assertEqual(self.run_js('en', ["f.dayShort('2019-03-04')"]), ['4 Mar'])  # axis labels never grow a year
+        self.assertEqual(self.run_js(["f.dayShort('2019-03-04')"]), ['4 Mar'])  # axis labels never grow a year
 
     def test_a_value_that_is_not_a_date_shows_as_written(self):
         """A stray '2 weeks ago' in a data file must not throw and blank the whole page."""
-        self.assertEqual(self.run_js('en', ["f.dayMonth('2 weeks ago')", "f.clock(NaN)"]), ['2 weeks ago', 'NaN'])
+        self.assertEqual(self.run_js(["f.dayMonth('2 weeks ago')", "f.clock(NaN)"]), ['2 weeks ago', 'NaN'])
 
     def test_money_reads_one_way_everywhere(self):
         calls = ['f.usd(0)', 'f.usd(0.001)', 'f.usd(0.5)', 'f.usd(9.994)', 'f.usd(9.996)', 'f.usd(57.8)', 'f.usd(1234.4)']
         want = ['$0', '<$0.01', '$0.50', '$9.99', '$10', '$58', '$1,234']
-        self.assertEqual(self.run_js('en', calls), want)
-        self.assertEqual(self.run_js('cs', calls), want)
+        self.assertEqual(self.run_js(calls), want)
 
-    def test_numbers_follow_the_look_and_czech_plurals_still_read_them(self):
-        """Czech groups thousands with a no-break space and uses a decimal comma; the plural holes must still parse
-        the number, or '1 234 days left' would lose its Czech."""
-        self.assertEqual(self.run_js('en', ['f.num(1234.4)', 'f.num(1.25, 1)', 'f.num(2, 1, 0)']), ['1,234', '1.3', '2'])
-        cs = self.run_js('cs', ['f.num(1234.4)', 'f.num(1.25, 1)', 'window.hubT(f.num(1234) + " days left")',
-                                'window.hubT("2 days left")', 'window.hubT("1,234 days left")'])
-        self.assertEqual(cs[:2], ['1\N{NO-BREAK SPACE}234', '1,3'])
-        self.assertEqual(cs[2:], ['zbývá 1\N{NO-BREAK SPACE}234 dní', 'zbývá 2 dny', 'zbývá 1,234 dní'])
+    def test_numbers_read_one_way_everywhere(self):
+        self.assertEqual(self.run_js(['f.num(1234.4)', 'f.num(1.25, 1)', 'f.num(2, 1, 0)']), ['1,234', '1.3', '2'])
 
 
 if __name__ == '__main__':

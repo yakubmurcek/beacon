@@ -97,6 +97,14 @@ class LabsTest(unittest.TestCase):
         self.assertTrue(lab.forget("weekly-spend")["ok"])
         self.assertIsNone(lab.view("weekly-spend"))
 
+    def test_tokens_per_day_add_up_every_layer(self):
+        lab = Labs.__new__(Labs)
+        day = {"date": "2026-12-24", "tokens_driven": 97_000_000, "tokens_solo": 59_000_000,
+               "tokens_subagent": 65_000_000, "tokens_unattended": 38_000_000}
+        lab.range_days = lambda days: {"days": [day], "totals": day, "previous": {"tokens_solo": 5_000_000}}
+        out = Labs.SOURCES["tokens_days"][1](lab, 7)
+        self.assertEqual((out["points"][0]["value"], out["total"], out["prev"]), (259.0, 259.0, 5.0))
+
     def test_similar_questions_match(self):
         self.assertGreaterEqual(similarity("How much did I spend this week?", "how much did i spend this week"), 0.5)
         self.assertLess(similarity("How much did I spend this week?", "Are my machines OK?"), 0.5)

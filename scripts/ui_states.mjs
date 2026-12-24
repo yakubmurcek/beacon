@@ -4,7 +4,7 @@
 // for, and saves per page and look: viewport-sized tiles (a tall full-page shot gets shrunk and clipped text vanishes)
 // and what the page says (its visible text, its buttons and links). It also plays the moments that only happen on a
 // tap (a decision mid-answer, a task opened) and probes every button for one that does nothing.
-// Usage: node scripts/ui_states.mjs <hub url> <out dir> <state> [--looks paper-en,cyber-cs] [--pages /a,/b] [--moments]
+// Usage: node scripts/ui_states.mjs <hub url> <out dir> <state> [--looks night-en] [--pages /a,/b] [--moments]
 //        [--probe]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
@@ -12,7 +12,7 @@ import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
 const [, , HUB, OUT_ARG, STATE, ...flags] = process.argv;
 const OUT = OUT_ARG === '-' ? process.env.UI_OUT : OUT_ARG;  // '-': ui_review.py passes the folder in the env
 const arg = (name) => { const i = flags.indexOf(name); return i < 0 ? null : flags[i + 1]; };
-const LOOKS = (arg('--looks') || 'paper-en').split(',');
+const LOOKS = (arg('--looks') || 'night-en').split(',');
 const ONLY = (arg('--pages') || process.env.UI_PAGES)?.split(',') || PAGES;  // ui_review.py passes its own in the env
 const TILES = { phone: 2, desktop: 1 };  // screens per page: the top of a phone page and the next one down
 // Taps that open a state the plain page never shows: [page, name, what to tap]

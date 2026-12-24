@@ -11,6 +11,9 @@ The data stays where it is; this reads it on request (cached until a source file
   OUTREACH_LOGOS     folder caching firms' logos (default: data/logos next to the hub)
   OUTREACH_PROJECTS  folder holding the other checkouts a research file may live in (default: settings `paths.projects`)
 
+The job search is built in: given a data folder (the hub passes jobsearch/data.py's), jobsearch/cards.py makes its
+cards, its group comes first and its jobs show as the group's feeds.
+
 A lead group's open decision cards (same project id) ride along as `waiting`, read fresh on every request.
 """
 import csv
@@ -25,12 +28,16 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import settings
 from apps import NET_ERRORS
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root: jobsearch/
+jobcards = importlib.import_module('jobsearch.cards')
+jobdata = importlib.import_module('jobsearch.data')
 
 log = logging.getLogger('beacon.outreach')
 
@@ -81,6 +88,18 @@ def _lead(**kw):
     return base
 
 
+def _reach(lead):
+    """A lead's detail cut to what its row and the Up next card use: whom its mail goes to, one mail link, one phone."""
+    out, rows = [], []
+    for sec in lead.get('detail') or []:
+        if sec.get('mail') and not out:
+            out.append({'mail': {'to': sec['mail'].get('to', '')}})
+        rows += sec.get('rows') or []
+    first = [next((r for r in rows if str(r.get('url') or '').startswith(p)), None) for p in ('mailto:', 'tel:')]
+    keep = [{k: r[k] for k in ('url', 'text') if k in r} for r in first if r]
+    return out + ([{'rows': keep}] if keep else [])
+
+
 class Outreach:
     def __init__(self, brain=None, projects=None, questions=None, machines=None, tasks=None, live=None):
         self.brain = os.path.realpath(os.path.expanduser(brain or os.environ.get('OUTREACH_BRAIN') or settings.p('brain')))
@@ -94,6 +113,14 @@ class Outreach:
         self.tasks = tasks  # the hub's Tasks: a lead's next move becomes a task for the task agent
         self.live = live  # () -> the live sessions view, to show the agent working a lead's task
         self.move_lock = threading.Lock()  # two taps (two tabs) never file the same move twice
+        self.job_search = ''  # the job search's data folder (use_job_search)
+
+    def use_job_search(self, folder=None):
+        """Build the job-search group from this data folder (default: the deployment's, jobsearch/data.py)."""
+        folder = jobdata.folder() if folder is None else folder
+        self.job_search = folder if folder and os.path.isdir(folder) else ''
+        self.cache = (None, None)
+        return self
 
     # ------------------------------------------------------------ sources
 
@@ -121,6 +148,8 @@ class Outreach:
                  REF + 'research', REF + 'market-research']
         mod = self.sources()
         files += list(getattr(mod, 'WATCHED', None) or [])
+        if self.job_search:
+            files += jobcards.Cards(self.job_search).watched()
         if callable(getattr(mod, 'watched', None)):  # paths in other checkouts (absolute), from o.repo(...)
             try:
                 files += list(mod.watched(self) or [])
@@ -169,7 +198,9 @@ class Outreach:
 
     def labels(self):
         mod = self.sources()
-        return {**(getattr(mod, 'LABELS', None) or {}), **{k: v for k, v in PROJECTS.items() if k not in (getattr(mod, 'LABELS', None) or {})}}
+        own = {jobcards.GROUP: jobcards.LABEL} if self.job_search else {}
+        mine = {**own, **(getattr(mod, 'LABELS', None) or {})}
+        return {**mine, **{k: v for k, v in PROJECTS.items() if k not in mine}}
 
     def manual(self):
         try:
@@ -184,7 +215,8 @@ class Outreach:
         # the same business twice (a hand-kept lead also in a scraped list): same name in the same town
         key = lambda x: (re.sub(r'[^a-z0-9]', '', x['name'].lower()), (x['town'].split() or [''])[0].lower())  # noqa: E731
         mod = self.sources()
-        for part in (self.manual, *(mod.readers(self) if mod else [])):  # hand-kept first: it wins a duplicate
+        job = [lambda: jobcards.Cards(self.job_search).leads(self)] if self.job_search else []
+        for part in (self.manual, *job, *(mod.readers(self) if mod else [])):  # hand-kept first: it wins a duplicate
             try:
                 rows = part()
             except Exception as e:  # a broken list reader hides only its own list, never the page
@@ -283,6 +315,19 @@ class Outreach:
         leads = [dict(x, agent=agents[_mark(x)]) if _mark(x) in agents else x for x in view['leads']] if agents else view['leads']
         return dict(view, leads=leads, waiting=self.waiting({p['id'] for p in view['projects'] if p['leads']}, view['single']), feeds=self.feeds())
 
+    def page(self):
+        """GET /api/outreach?part=list: the view as the page's list reads it, under half the size. A lead's `detail` (the
+        sections a tap opens) keeps only how to reach the firm, the rest comes from details() behind the list; a move
+        goes without the brief its task is built from."""
+        view = self.view()
+        leads = [dict(x, detail=_reach(x), moves=[{k: v for k, v in m.items() if k != 'brief'} for m in x.get('moves') or []])
+                 for x in view['leads']]
+        return dict(view, leads=leads)
+
+    def details(self):
+        """GET /api/outreach?part=detail: {'detail': {'<project>/<name>': sections}} for every lead that has any."""
+        return {'detail': {f"{x['project']}/{x['name']}": x['detail'] for x in self.view()['leads'] if x.get('detail')}}
+
     # ------------------------------------------------------------ next moves
 
     def agents(self):
@@ -291,7 +336,7 @@ class Outreach:
         if not self.tasks:
             return {}
         try:
-            rows = self.tasks.list(status='todo,doing,done', q=MARK, limit=300)
+            rows = self.tasks.marked(MARK)
             sessions = {}
             if self.live:
                 for m in self.live().get('machines') or []:
@@ -350,6 +395,8 @@ class Outreach:
         self.dates = {}  # a source changed: its last-touched day may have too
         leads, research = self.leads(), self.research()
         for x in leads:  # a viewer link only for a file this box has (else the GitHub url, if any, carries it)
+            if x['status'] == 'contacted':  # one stage, one word: we reached out and wait (the owner's call 2026-12-15)
+                x['status'] = 'sent'
             if x['source'].get('path') and self.resolve(x['source']['path']):
                 x['source']['link'] = '/outreach/doc?p=' + urllib.parse.quote(x['source']['path'])
             for sec in x.get('detail') or []:
@@ -392,12 +439,15 @@ class Outreach:
     def feeds(self):
         """The jobs that keep each lead group fresh (sources.py FEEDS: {group: [{job, what}]}), each with its live
         state from the machines view, so a list shows what updates it and when, not only /machines."""
-        want = getattr(self.sources(), 'FEEDS', None) or {}
+        want = {jobcards.GROUP: list(jobcards.FEEDS)} if self.job_search else {}
+        for group, rows in (getattr(self.sources(), 'FEEDS', None) or {}).items():  # a deployment adds its own jobs
+            have = {f.get('job') for f in want.get(group, [])}
+            want[group] = want.get(group, []) + [f for f in rows if f.get('job') not in have]
         if not want:
             return []
         jobs = {}
         try:
-            for m in (self.machines.view().get('machines') if self.machines else None) or []:
+            for m in (self.machines.recent().get('machines') if self.machines else None) or []:
                 for j in m.get('jobs') or []:
                     jobs.setdefault(j.get('name'), (m.get('machine'), j))
         except Exception as e:  # the page never breaks on the machines view

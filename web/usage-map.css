@@ -1,0 +1,66 @@
+/* Usage map (task 2496): how he uses Beacon itself (web/usage-map.js). */
+.usemap-page #view { display: grid; gap: var(--sp-3); }
+.usemap-page .head h1 { margin: 0; font: 800 var(--fs-2xl)/1.1 var(--display); letter-spacing: -0.02em; }
+.usemap-page .head p { margin: var(--sp-1) 0 0; font-size: var(--fs-md); }
+.usemap-page .pickers { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
+.usemap-page .filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.usemap-page .filters .chip { cursor: pointer; }
+.usemap-page .filters .chip b { font-variant-numeric: tabular-nums; }
+.usemap-page .panel { border-radius: var(--r-xl); padding: var(--sp-4) 18px; min-width: 0; }
+.usemap-page h2 { margin: 0; font: 800 var(--fs-xl)/1.1 var(--display); letter-spacing: -0.02em; }
+.usemap-page .row { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.usemap-page .row .muted, .usemap-page .small { font-size: var(--fs-sm); }
+
+.usemap-page .health .hl { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-lg); }
+.usemap-page .health p { margin: 6px 0 0; font-size: 13px; }
+
+.usemap-page .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
+.usemap-page .tile { border-radius: var(--r-xl); border: 1px solid var(--line); background: var(--panel); padding: 14px var(--sp-4); min-width: 0; }
+.usemap-page .tile .k { color: var(--muted); font-size: 13px; font-weight: 600; display: flex; gap: 6px; align-items: center; }
+.usemap-page .tile .ic { font-size: 18px; line-height: 1; }
+.usemap-page .tile .v { font: 800 var(--fs-3xl)/1.15 var(--display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+  margin: 4px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usemap-page .tile .s { color: var(--muted); font-size: 13px; }
+.usemap-page .tile.hot .v { color: var(--accent-ink); }
+
+.usemap-page .pg-ic { display: inline-flex; width: 18px; height: 18px; color: var(--accent-ink); flex: none; }
+.usemap-page .pg-ic svg { width: 18px; height: 18px; }
+.usemap-page .pgs { display: grid; gap: var(--sp-2); }
+.usemap-page .pg { display: grid; grid-template-columns: minmax(120px, 1.1fr) 2fr; gap: 2px var(--sp-3); align-items: center; }
+.usemap-page .pg-name { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.usemap-page .pg-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usemap-page .pg-bar { background: var(--panel-2); border-radius: var(--r-pill); height: 22px; overflow: hidden; }
+.usemap-page .pg-bar span { display: flex; align-items: center; height: 100%; background: var(--accent); border-radius: var(--r-pill);
+  min-width: 44px; padding: 0 var(--sp-2); }
+.usemap-page .pg-bar b { font: 700 var(--fs-sm)/1 var(--sans); color: var(--on-accent); font-variant-numeric: tabular-nums; }
+.usemap-page .pg-meta { grid-column: 2; font-size: var(--fs-sm); }
+
+.usemap-page .pg-parts { border-top: 1px solid var(--line); padding: var(--sp-2) 0; }
+.usemap-page .pg-parts[open] { display: grid; gap: 6px; padding-bottom: var(--sp-3); }
+.usemap-page .pg-parts summary { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; cursor: pointer;
+  padding: 6px 0; font-size: var(--fs-lg); list-style-position: outside; }
+.usemap-page .pg-parts summary .muted { font-size: var(--fs-sm); }
+.usemap-page .part { display: grid; grid-template-columns: minmax(140px, 1fr) 2fr; gap: 2px var(--sp-3); align-items: center;
+  padding: 6px var(--sp-2); border-radius: var(--r-md); border: 1px solid var(--line); background: var(--bg); }
+.usemap-page .part-name { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.usemap-page .part-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usemap-page .part-bar { position: relative; height: 24px; border-radius: var(--r-pill); background: var(--panel-2); overflow: hidden; }
+.usemap-page .part-bar .seen { position: absolute; inset: 0 auto 0 0; border-radius: var(--r-pill); background: var(--q2); }
+.usemap-page .part.used .part-bar .seen { background: var(--good); opacity: .45; }
+.usemap-page .part.idle .part-bar .seen { background: var(--warn); opacity: .35; }
+.usemap-page .part-bar em { position: relative; display: flex; align-items: center; height: 100%; padding: 0 var(--sp-2);
+  font: 600 var(--fs-sm)/1 var(--sans); font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usemap-page .part.unseen { opacity: .7; }
+.usemap-page .part-meta { grid-column: 2; font-size: var(--fs-sm); }
+.usemap-page .part-meta:empty { display: none; }
+
+.usemap-page .cloud { display: flex; flex-wrap: wrap; gap: 6px; }
+.usemap-page .list { display: grid; gap: 6px; }
+.usemap-page .gap { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-md); min-width: 0; }
+.usemap-page .gap span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 720px) {
+  .usemap-page .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .usemap-page .pg, .usemap-page .part { grid-template-columns: 1fr; }
+  .usemap-page .pg-meta, .usemap-page .part-meta { grid-column: 1; }
+}
