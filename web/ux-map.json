@@ -19,6 +19,10 @@
   },
   "today": {
    "label": "Today",
+   "href": "/today"
+  },
+  "agenda": {
+   "label": "Lighthouse",
    "href": "/lighthouse/today"
   },
   "wall": {
@@ -1115,6 +1119,34 @@
    "kind": "list",
    "selector": ".transcript",
    "when": "#/call/<id>"
+  },
+  {
+   "id": "today.pillars",
+   "page": "today",
+   "label": "Your pillars, one tap each",
+   "kind": "card",
+   "selector": "#td-pillars"
+  },
+  {
+   "id": "today.hours",
+   "page": "today",
+   "label": "Your hours, filled in by themselves",
+   "kind": "list",
+   "selector": "#td-hours"
+  },
+  {
+   "id": "today.sales",
+   "page": "today",
+   "label": "People reached: messaged, talked, replied",
+   "kind": "card",
+   "selector": "#td-sales"
+  },
+  {
+   "id": "today.diary",
+   "page": "today",
+   "label": "One line about the day, and the days before",
+   "kind": "card",
+   "selector": "#td-diary"
   },
   {
    "id": "clients.state",

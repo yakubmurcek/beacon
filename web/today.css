@@ -1,0 +1,84 @@
+/* Today (/today, web/today.js): the pillars on top, then the hours next to sales and the line about the day. A pillar's
+   colour (--pc, settings today.pillars) is the one thing that carries colour here. Values only from tokens.css. */
+.today-page #view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section); }
+.today-page .ic { width: 20px; height: 20px; flex: none; }
+.td-head { display: flex; align-items: baseline; gap: var(--sp-3); }
+.td-head h1 { margin: 0; font: 700 var(--fs-2xl)/1.1 var(--display); letter-spacing: -.02em; }
+.td-head p { margin: 0; color: var(--muted); }
+.td-steps { display: flex; gap: var(--sp-2); margin-left: auto; align-self: center; }
+.td-step { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: var(--r-pill); }
+
+/* the pillars */
+.td-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--gap); }
+.td-tile { display: grid; justify-items: start; align-content: start; gap: var(--sp-1); padding: var(--pad); border: 1px solid var(--line);
+  border-radius: var(--r-lg); background: var(--panel); color: var(--text); text-align: left; font: 400 var(--fs-sm)/1.4 var(--sans); }
+.td-tile b { margin-top: var(--sp-2); font: 700 var(--fs-lg)/1.2 var(--display); }
+.td-ring { display: grid; place-items: center; width: 48px; height: 48px; border: 2px solid var(--pc); border-radius: 50%; color: var(--pc);
+  transition: background var(--t) var(--ease), color var(--t) var(--ease); }
+.td-tile.on { border-color: color-mix(in srgb, var(--pc) 55%, var(--line)); background: color-mix(in srgb, var(--pc) 10%, var(--panel)); }
+.td-tile.on .td-ring { background: var(--pc); color: var(--on-series); }
+button.td-tile:hover { border-color: var(--pc); }
+.td-why { color: var(--muted); }
+.td-week { display: flex; justify-content: space-between; max-width: 150px; margin-top: var(--sp-2); }
+.td-week i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--deep); color: var(--faint);
+  font: 600 var(--fs-xs)/1 var(--sans); }
+.td-week i.on { background: var(--pc); color: var(--on-series); }
+.td-week i.now:not(.on) { box-shadow: inset 0 0 0 1px var(--pc); }
+.td-share { margin-top: var(--sp-2); color: var(--muted); }
+.td-share strong { color: var(--good); font: 700 var(--fs-xl)/1 var(--display); }
+.over .td-share strong { color: var(--warn); }
+
+/* the hours, and beside them sales and the diary */
+.td-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--gap); align-items: start; }
+.td-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+.td-sec { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+.td-sec h2 { margin: 0; font: 700 var(--fs-lg)/1.2 var(--display); }
+.td-sec span { color: var(--muted); }
+.td-off { margin: 0 0 var(--sp-3); color: var(--warn); }
+.td-hint { margin: var(--sp-3) 0 0; color: var(--faint); font-size: var(--fs-sm); }
+.td-bar { display: flex; gap: 2px; height: 12px; overflow: hidden; border-radius: var(--r-pill); }
+.td-bar i { flex: 1 1 0; min-width: 4px; background: var(--pc); }
+.td-balance p { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin: var(--sp-2) 0 var(--sp-3); color: var(--muted); font-size: var(--fs-sm); }
+.td-balance span { display: inline-flex; align-items: center; gap: 6px; }
+.td-balance span i { width: 8px; height: 8px; border-radius: 50%; background: var(--pc); }
+.td-hours ol, .td-sales ul, .td-diary ul { margin: 0; padding: 0; list-style: none; }
+.td-hour + .td-hour { border-top: 1px solid var(--line); }
+.td-row { display: grid; grid-template-columns: 48px 72px minmax(0, 1fr); align-items: center; gap: var(--sp-3); width: 100%; min-height: 48px;
+  padding: var(--sp-1) 0; border: 0; border-radius: var(--r-sm); background: none; text-align: left; }
+.td-hour.empty .td-row { min-height: 40px; }
+.td-row time, .td-sales time, .td-diary time { color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.td-fill { height: 10px; overflow: hidden; border-radius: var(--r-pill); background: var(--deep); }
+.td-fill i { display: block; height: 100%; border-radius: inherit; background: var(--pc); }
+.td-what { display: grid; min-width: 0; }
+.td-what b { font-weight: 600; }
+.td-what small { overflow: hidden; color: var(--muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+.td-add { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--faint); }
+.today-page .td-add .ic { width: 14px; height: 14px; }
+.td-choose { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-1) 0 var(--sp-3); }
+.td-choose button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 var(--sp-3); border-radius: var(--r-pill); }
+.td-choose .ic { color: var(--pc); }
+.td-choose button.on { border-color: var(--pc); background: color-mix(in srgb, var(--pc) 16%, var(--panel)); color: var(--text); }
+
+.td-sales input, .td-diary textarea { box-sizing: border-box; width: 100%; padding: var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  background: var(--deep); font-size: var(--fs-lg); }
+.td-diary textarea { display: block; resize: vertical; }
+.td-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); margin-top: var(--sp-3); }
+.td-acts button { display: grid; justify-items: center; align-content: center; gap: var(--sp-1); min-height: 84px; padding: var(--sp-2); border-radius: var(--r-md); }
+.td-acts strong { font: 700 var(--fs-2xl)/1 var(--display); }
+.td-acts span { color: var(--muted); font-size: var(--fs-sm); line-height: 1.25; text-align: center; }
+.td-sales li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); min-height: 44px; }
+.td-sales ul { margin-top: var(--sp-2); }
+.td-sales li span { overflow-wrap: anywhere; }
+.td-sales li button { min-height: 40px; border: 0; background: none; color: var(--muted); }
+.td-diary li { padding: var(--sp-3) 0 0; }
+.td-diary li p { margin: 2px 0 0; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .td-cols { grid-template-columns: minmax(0, 1fr); }
+  .td-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .td-cap { grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-3); }
+  .td-cap .td-ring { grid-row: span 3; }
+  .td-cap b { margin-top: 0; }
+  .td-cap .td-share { margin-top: 0; }
+  .td-hours { order: 2; }
+}

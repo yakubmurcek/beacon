@@ -88,7 +88,7 @@ describe.skipIf(admin === undefined || admin === "")(
         await add(
           "INSERT INTO tasks (project, title, status, created_at, updated_at) VALUES ('p', 't', 'todo', 1, 1) RETURNING id",
         ),
-      ).toBe("39");
+      ).toBe("40");
       expect(
         await add(
           "INSERT INTO rule_sweeps (at, days, answers, repeated, risky, covered, model_calls) VALUES (1, 1, 1, 0, 0, 0, 0) RETURNING id",

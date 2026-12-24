@@ -45,6 +45,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 |---|---|
 | Architecture, APIs, collectors | `docs/reference.md` (`README.md` is the front page) |
 | The Week page: done, open and waiting on him from the session transcripts (ai-corpus) and tasks | `hub/week.py`, docs/reference.md "Week" |
+| Today: his pillars in one tap, his hours per hour, the sales counter, a line a day | `hub/today.py`, docs/reference.md "Today" |
 | Every session ending as a card in the Decisions feed (hook, tap back into the session, nightly backstop) | `hub/endings.py`, docs/reference.md "Endings" |
 | Deployment settings and what reads them | `hub/settings.py`, `config.example.json` |
 | Outdated copies on any machine (checkouts, files, tool versions, dead hooks) | `hub/freshness.py`, docs/reference.md "Outdated copies" |

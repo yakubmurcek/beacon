@@ -593,9 +593,25 @@ slice shared by several projects is split evenly, so a day's projects add up to 
 `cap_min`, `first_min` and `not_his` (message openers that are scripts or resume notices). Not seen: time away from
 the keyboard, and messages typed while the agent was still working (Claude Code's queued prompts are not in ai-corpus).
 
+## Today: http://beacon/today (task 2758)
+
+Did the day go to the few things he wants every day to serve? [hub/today.py](../hub/today.py) joins what already exists
+and stores only his taps, hour tags and one line a day (`day_marks` in the usage database):
+
+- **Pillars** (settings `today.pillars`): done by his tap, by an hour he tagged, or by the sales counter (`counter:
+  "sales"`). One with `cap` is a ceiling: its share of the logged hours of the last 7 days, no tap.
+- **Hours** come from "His own hours" above, cut per hour (`Hours.by_hour`). Settings `today.projects` says which
+  project counts for which pillar, `today.default` the rest. A tag on an hour takes the whole hour, 60 minutes.
+- **People reached** reads and writes the Lighthouse scoreboard through its API (`/lighthouse/api/scoreboard`, `?from=&to=`
+  lists entries). A counter that does not answer shows as silent, never as zero.
+- **One line about the day**, with the lines of the 6 days before: the diary.
+
+`GET /api/today?date=`, `POST /api/today/{mark,hour,note,sales}`: reading needs his login or the token, writing his login.
+Labs source `my_day`. Lighthouse's own phone page (`/lighthouse/today`) gave up the tab and is a ⌘K search away.
+
 ## Navigation: five main tabs, one group row
 
-Team (Results, Week, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
+Team (Results, Today, Journeys, Week, Build log, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
 (Usage, AI jobs, Machines, Power, Labs). Every page sits in exactly one group; a page shows the main tabs, its group's
 row (`nav.sys`) and its own views, never more (2026-11-22: the earlier fold put Home under System and Outreach under
 Home, four rows deep). `scripts/nav.py` holds the only copy and writes it into `web/*.html` and the budget and
