@@ -23,12 +23,16 @@ except ImportError:  # run as a script from hub/
 STATUSES = ('todo', 'doing', 'done', 'dropped')
 OPEN = ('todo', 'doing')
 CLOSED = ('done', 'dropped')
+HOLD_TAG = 'awaiting-merge'  # a task kept doing while its PR is open (hub/loose.py)
 STALE_AFTER = 14 * 86400   # open and untouched this long: ask keep or drop
 SETTLE_SLACK = 30 * 60     # a task linked this long before a session's last reply belongs to that reply
 TITLE_MAX = 120
 DUE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$')
 SENTENCE_END = re.compile(r'[.!?](?=\s)')
 DEFAULT_PROJECT = 'personal'
+# An agent's own follow-up: an idea, not a task (2026-12-13). The router never runs it, lists hide it, and
+# `tasks expire-ideas` drops it (tag expired-idea, never deleted) 14 days after it was filed unless he picked it.
+IDEA_TAG = 'auto'
 PICKUP = '🤖 Picked up by the agent'  # client/task-agent's note when it starts a run
 PICKUP_AUTHOR = 'task-agent'
 
@@ -58,6 +62,8 @@ def agent_problem(fields, new):
             return (f'title: {why}. Title = the outcome with a result anyone can check, readable on any day: '
                     '"Sleep Like CEO: 5 downloads from 3 TikTok slideshows". No (…), PR/# numbers, URLs, '
                     '"tonight/tomorrow" or "needs your OK": steps go in the body, timing in due')
+    if new and IDEA_TAG in (fields.get('tags') or []):  # an idea is one line, not a plan (2026-12-13)
+        return None
     if new and not fields.get('source'):
         body = fields.get('body') or ''
         missing = [h for h, rx in BODY_SECTIONS if not rx.search(body)]
@@ -160,6 +166,7 @@ class Tasks:
         store.on_live = self.settle
         self.on_note = None  # set by questions.Questions: a ⏳ note asks, his note answers
         self.on_close = None  # set by questions.Questions: a closed task's open questions are withdrawn
+        self.hold = None  # set by loose.Loose: the open PRs of a task; a task with one stays doing (done = merged)
 
     def settle(self, machines):
         """A waiting session whose last reply filed tasks for him, all of them now closed, is
@@ -267,7 +274,7 @@ class Tasks:
         if not isinstance(fields, dict):
             raise ValueError('body: expected a JSON object')
         with self.store.connect() as con:
-            cur = con.execute('SELECT status, closed_at, body FROM tasks WHERE id = ?', (tid,)).fetchone()
+            cur = con.execute('SELECT status, closed_at, body, tags FROM tasks WHERE id = ?', (tid,)).fetchone()
         if not cur:
             return None
         if 'title' in fields and 'body' not in fields:
@@ -276,6 +283,12 @@ class Tasks:
             if not isinstance(fields.get('title'), str) or not split_paste(fields['title'])[1]:
                 del fields['body']
         cols = self.clean(fields, new=False)
+        held = self.hold(tid) if self.hold and cols.get('status') == 'done' and cur['status'] not in CLOSED else []
+        tags = json.loads(cols.get('tags') or cur['tags'] or '[]')
+        if held:  # done means merged (task 2480): its own PR still open keeps it doing until GitHub shows the merge
+            cols['status'], cols['tags'] = 'doing', json.dumps(tags + [HOLD_TAG] * (HOLD_TAG not in tags))
+        elif 'status' in cols and HOLD_TAG in tags:  # any other move ends the hold
+            cols['tags'] = json.dumps([t for t in tags if t != HOLD_TAG])
         now = time.time()
         with self.store.connect() as con:
             if 'status' in cols:
@@ -286,11 +299,31 @@ class Tasks:
             if fields.get('touch', True) is not False:  # touch: false is an undo putting it back as it was
                 cols['updated_at'] = now  # an empty update still counts: "keep" on a stale task
             if cols:
-                con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ?',
-                            [*cols.values(), tid])
+                self.put(con, tid, cols, fields.get('if_status'), fields.get('claim'))
+        if held:  # never ⏳: that note would be a question for him (questions.task_note)
+            wait = '🔒 Waiting for merge: ' + ', '.join(held) + '. The task closes by itself once it merges on GitHub.'
+            notes = (self.get(tid) or {}).get('comments') or []
+            if not notes or notes[-1]['text'] != wait:  # a retried done adds no second note
+                self.comment(tid, wait, author='beacon')
         if self.on_close and cols.get('status') in CLOSED:  # after the commit, like on_note
             self.on_close(tid)
         return self.get(tid)
+
+    @staticmethod
+    def put(con, tid, cols, only, claim=None):
+        """`only` (if_status): the write happens only while the task still has that status, and checks it itself, so of
+        two workers that reach for one task at once one gets it. `claim` is the session that takes it, linked in the
+        same transaction: the same claim sent again (its answer was lost on the way) finds the task its own."""
+        done = con.execute(f'UPDATE tasks SET {", ".join(n + " = ?" for n in cols)} WHERE id = ? AND status = ifnull(?, status)',
+                           [*cols.values(), tid, only])
+        if done.rowcount:
+            if claim:
+                con.execute('INSERT OR IGNORE INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?)',
+                            (tid, str(claim)[:200], time.time()))
+        elif not (claim and con.execute(
+                'SELECT 1 FROM tasks t JOIN task_sessions s ON s.task_id = t.id WHERE t.id = ? AND t.status = ? '
+                'AND s.session_id = ?', (tid, cols.get('status'), str(claim)[:200])).fetchone()):
+            raise ValueError(f'if_status: the task is not {only} any more')
 
     def comment(self, tid, text, author=OWNER_ID, at=None):
         if not isinstance(text, str) or not text.strip():
@@ -313,7 +346,9 @@ class Tasks:
         with self.store.connect() as con:
             if not con.execute('SELECT 1 FROM tasks WHERE id = ?', (tid,)).fetchone():
                 return None
-            con.execute('INSERT OR IGNORE INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?)',
+            # a session that takes the task again is its newest one: the sweep of dead runs reads who came last
+            con.execute('INSERT INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?) '
+                        'ON CONFLICT (task_id, session_id) DO UPDATE SET linked_at = excluded.linked_at',
                         (tid, session_id.strip()[:200], time.time()))
         return self.get(tid)
 
@@ -379,6 +414,16 @@ class Tasks:
         self.annotate(rows)
         return rows
 
+    def marked(self, marker, limit=300):
+        """The open and done tasks whose body holds this exact text (the line that ties a task to a lead or a page's move), newest
+        change first. SQLite looks: list(q=) reads and folds every body here, a second for a year of tasks."""
+        sql = ("SELECT * FROM tasks WHERE instr(body, ?) > 0 AND status IN ('todo', 'doing', 'done') "
+               'ORDER BY updated_at DESC, id DESC LIMIT ?')
+        with self.store.connect() as con:
+            rows = [self.row(r) for r in con.execute(sql, (marker, limit))]
+        self.annotate(rows)
+        return rows
+
     def annotate(self, rows):
         """Each listed task's linked session ids and its latest note: enough for a list to show
         which agent is on it (joined with /api/live) and what it last said (a PR, a question)."""
@@ -406,6 +451,26 @@ class Tasks:
             r = con.execute('SELECT max(at) AS at FROM task_comments WHERE author = ? AND text LIKE ?',
                             (PICKUP_AUTHOR, PICKUP + '%')).fetchone()
         return r['at'] if r else None
+
+    def flow(self, days=14):
+        """Tasks opened and finished on each of the last `days` local days, oldest first, today last:
+        [{'day', 'new', 'done'}]. New counts every task filed that day (dropped ones too); done counts the ones
+        closed as done (a drop is not work finished). The Tasks page's "Done vs new" and "Your week" read it."""
+        days = max(1, min(int(days), 90))
+        today = datetime.datetime.now(self.store.tz).date()
+        first = today - datetime.timedelta(days=days - 1)
+        start = datetime.datetime.combine(first, datetime.time(), tzinfo=self.store.tz).timestamp()
+        out = {(first + datetime.timedelta(days=i)).isoformat(): {'new': 0, 'done': 0} for i in range(days)}
+        with self.store.connect() as con:
+            rows = con.execute("SELECT created_at, CASE WHEN status = 'done' THEN closed_at END AS done_at FROM tasks "
+                               'WHERE created_at >= ? OR (status = ? AND closed_at >= ?)',
+                               (start, 'done', start)).fetchall()
+        for r in rows:
+            for key, at in (('new', r['created_at']), ('done', r['done_at'])):
+                day = at and datetime.datetime.fromtimestamp(at, self.store.tz).date().isoformat()
+                if day in out:
+                    out[day][key] += 1
+        return [{'day': d, **v} for d, v in out.items()]
 
     def projects(self):
         with self.store.connect() as con:

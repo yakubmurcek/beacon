@@ -1,79 +1,24 @@
 // Usage page tables: projects, models, machines and sessions.
-import { $, h, s } from './shared.js';
+import { $, clock, dateTime, h, num, s, usd } from './shared.js';
 import { initials, pname } from './names.js';
 import { months } from './usage-charts.js';
 import { openSession } from './usage-drawer.js';
-import { MACHINE_ICON } from './usage-header.js';
+import { icon, machineIcon } from './usage-icons.js';
 import { isRange, setFilter, spanDays, state } from './usage-state.js';
 import { hideTip, moveTip, showTip } from './usage-timeline.js';
-import { CLICK, count, fmtDateTime, fmtInt, fmtMin, fmtShare, fmtTime, fmtTok, fmtUsd, fold, projectColor, sessName, sum, svgText, swatch } from './usage-util.js';
-
-// Click a header to sort by it (again to flip); `limit` shows the first rows and a "show all" row.
-const sorts = {};
-// `initial` names the order the rows already come in, so its header shows the arrow.
-function table(el, cols, rows, onClick, empty = 'Nothing here.', limit = 0, initial = null) {
-  const cls = (c, extra) => [c.r ? 'r' : null, c.hideSm ? 'hide-sm' : null, c.hide ? `hide-${c.hide}` : null,
-    c.sort ? 'sortable' : null, extra].filter(Boolean).join(' ') || null;
-  const redraw = () => table(el, cols, rows, onClick, empty, limit, initial);
-  const picked = sorts[el.id];
-  const st = picked && cols.some((c) => c.sort && c.label === picked.label) ? picked : initial;
-  const col = st && cols.find((c) => c.label === st.label && c.sort);
-  let list = rows;
-  if (col) {
-    list = rows.slice().sort((a, b) => {
-      const x = col.sort(a), y = col.sort(b);
-      return (typeof x === 'string' ? x.localeCompare(y) : x - y) * st.dir;
-    });
-  }
-  const period = `${state.view}|${state.date}`;
-  const shown = limit && el.dataset.all !== period && list.length > limit + 1 ? list.slice(0, limit) : list;
-  const head = h('thead', null, h('tr', null, cols.map((c) => h('th', {
-    class: cls(c), 'aria-sort': col === c ? (st.dir > 0 ? 'ascending' : 'descending') : null,
-    tabindex: c.sort ? 0 : null, title: c.title || (c.sort ? 'Sort' : null), 'data-label': c.label,
-    onclick: c.sort ? () => {
-      // Numbers start biggest first, names A to Z.
-      const first = typeof c.sort(rows[0] || {}) === 'string' ? 1 : -1;
-      sorts[el.id] = { label: c.label, dir: col === c ? -st.dir : first };
-      redraw();
-      // The header was rebuilt; keep keyboard focus where it was.
-      [...el.querySelectorAll('th')].find((th) => th.dataset.label === c.label)?.focus();
-    } : null,
-    onkeydown: c.sort ? (e) => { if (e.key === 'Enter') e.currentTarget.click(); } : null,
-  }, c.label, col === c ? (st.dir > 0 ? ' ↑' : ' ↓') : null))));
-  const body = h('tbody', null, shown.map((row) => h('tr', {
-    class: onClick ? 'click' : null, tabindex: onClick ? 0 : null, onclick: onClick ? () => onClick(row) : null,
-    onkeydown: onClick ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onClick(row); } : null,
-    title: row.title || null,
-  },
-    cols.map((c) => h('td', { class: cls(c, c.cls) }, c.get(row))))));
-  if (shown.length < list.length) {
-    body.append(h('tr', null, h('td', { colspan: cols.length, class: 'more' },
-      h('button', { class: 'linkish', onclick: () => {
-        el.dataset.all = period;
-        redraw();
-        if (onClick) el.tBodies[0].rows[shown.length]?.focus();  // the first row that was hidden
-      } }, `Show all ${list.length}`))));
-  }
-  if (!rows.length) body.append(h('tr', null, h('td', { colspan: cols.length, class: 'muted' }, empty)));
-  el.replaceChildren(head, body);
-}
+import { count, fmtMin, fmtShare, fmtTok, fold, projectColor, sessName, sum, svgText } from './usage-util.js';
 
 // Mostly unpriced: the dollar figure covers only part of the calls, so it is a floor.
 export const isFloor = (row) => row.unpriced_calls > 0 && row.unpriced_calls >= row.calls * 0.1;
-export const costText = (row) => (!row.cost && row.unpriced_calls ? 'unpriced' : (isFloor(row) ? '≥ ' : '') + fmtUsd(row.cost));
+export const costText = (row) => (!row.cost && row.unpriced_calls ? 'unpriced' : (isFloor(row) ? '≥ ' : '') + usd(row.cost));
 function costCell(row) {
   if (!row.cost && row.unpriced_calls) return h('span', { class: 'muted', title: 'no verified price and the agent logs no cost' }, 'unpriced');
   if (isFloor(row)) {
-    return h('span', { title: `${fmtInt(row.unpriced_calls)} of ${count(row.calls, 'call')} unpriced; the value covers the rest` },
-      h('span', { class: 'muted' }, '≥ '), fmtUsd(row.cost));
+    return h('span', { title: `${num(row.unpriced_calls)} of ${count(row.calls, 'call')} unpriced; the value covers the rest` },
+      h('span', { class: 'muted' }, '≥ '), usd(row.cost));
   }
-  return fmtUsd(row.cost);
+  return usd(row.cost);
 }
-const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
-// On touch a name inside a session row is too easy to hit when opening the row, so it stays a label
-// there (the session drawer still filters by project).
-const agentLink = (a) => (CLICK === 'tap' ? h('span', { class: 'tag' }, marked(a))
-  : h('button', { class: 'flt tag', title: 'Filter to this agent', onclick: stop(() => setFilter('agent', a)) }, marked(a)));
 // Names the collector gives work that isn't inside one repo.
 const SPECIAL_PROJECTS = {
   '(projects root)': 'worked in ~/Projects itself; a session that moves into a repo for a quarter of its events counts there',
@@ -83,9 +28,6 @@ const SPECIAL_PROJECTS = {
   'agent config': "an agent's own config folder (~/.claude, ~/.codex…)",
 };
 export const projectTitle = (p) => (SPECIAL_PROJECTS[p] ? `${p}: ${SPECIAL_PROJECTS[p]}` : null);
-const projectLink = (p) => (CLICK === 'tap' ? h('span', { class: 'tag' }, swatch(projectColor(p)), marked(pname(p)))
-  : h('button', { class: 'flt tag', title: projectTitle(p) ? `${projectTitle(p)}. Click to filter.` : 'Filter to this project',
-    onclick: stop(() => setFilter('project', p)) }, swatch(projectColor(p)), marked(pname(p))));
 
 function sparkBuckets(values) {
   const per = Math.ceil(values.length / Math.min(values.length, 30));
@@ -128,6 +70,8 @@ export function renderProjects(d) {
     h('span', { class: 'bf-r' }, h('i', { style: `width:${((r.cost || 0) / maxCost) * 100}%;--c:${c}` }),
       h('span', { class: 'bf-v' }, costCell(r))));
   };
+  // no project worked: the card says so, like its neighbours, instead of showing two column titles over nothing
+  if (!rows.length) { $('projects').replaceChildren(h('p', { class: 'muted' }, 'Nothing here.')); return; }
   $('projects').replaceChildren(
     h('div', { class: 'bf-head' }, h('span', null, 'agent time'), h('span'), h('span', null, 'API value')),
     ...shown.map(line),
@@ -139,7 +83,7 @@ export function renderProjects(d) {
 const rowSummary = (r) => [`${count(r.prompts, 'prompt')} · ${count(r.calls, 'model call')}`,
   // Not when a tenth or more is unpriced: those hours would dilute the rate (see costCell).
   r.cost > 0 && r.active_min >= 10 && r.unpriced_calls < r.calls * 0.1
-    ? `${fmtUsd(r.cost / (r.active_min / 60))} per active hour` : null].filter(Boolean).join(' · ');
+    ? `${usd(r.cost / (r.active_min / 60))} per active hour` : null].filter(Boolean).join(' · ');
 
 // One bar per machine, as long as its agent time, cut into the projects it worked on.
 // Agents show as chips under it only when more than one ran.
@@ -196,7 +140,7 @@ export function renderModels(rows) {
     s('svg', { viewBox: '0 0 120 120', width: 120, height: 120, 'aria-hidden': 'true' }, arcs,
       svgText({ x: 60, y: 58, 'text-anchor': 'middle', class: 'donut-n' }, fmtTok(total).replace('.0k', 'k')),
       svgText({ x: 60, y: 74, 'text-anchor': 'middle', class: 'donut-l' }, 'calls')),
-    h('div', { class: 'donut-keys' }, rows.map((r, i) => h('div', { class: 'dk', title: `${r.name} · ${fmtInt(r.calls)} calls · ${prompt(r) ? fmtShare(r.cache_read / prompt(r)) + ' read from cache' : ''}\n`
+    h('div', { class: 'donut-keys' }, rows.map((r, i) => h('div', { class: 'dk', title: `${r.name} · ${num(r.calls)} calls · ${prompt(r) ? fmtShare(r.cache_read / prompt(r)) + ' read from cache' : ''}\n`
       + `${fmtTok(r.input)} uncached input · ${fmtTok(r.cache_read)} cache read · ${fmtTok(r.cache_write_5m + r.cache_write_1h)} cache write · ${fmtTok(r.output)} output` },
     h('i', { style: `background:${MODEL_SHADES[Math.min(i, 4)]}` }), h('span', { class: 'n' }, short(r.name)),
     h('span', { class: 'p' }, fmtShare(r.calls / total)), h('span', { class: 'c' }, costCell(r)))))));
@@ -265,14 +209,14 @@ export function renderSessions() {
         h('div', { style: 'margin-top:4px' }, (prompt || noPrompt(r)))]), onmousemove: moveTip, onmouseleave: hideTip },
     h('span', { class: 'av', style: `--c:${c}` }, initials(r.project), running.has(r.key) ? h('i', { class: 'av-live ' + (running.get(r.key) === 'working' ? 'work' : 'wait') }) : null),
     h('span', { class: 'fr-main' }, h('span', { class: 'fr-t' }, marked(sessName(r)), r.n > 1 ? h('span', { class: 'times' }, `×${r.n}`) : null),
-      h('span', { class: 'fr-s' }, h('i', { class: 'sw', style: `background:${c}` }), marked(pname(r.project)), ' · ', range ? fmtDateTime(r.start) : fmtTime(r.start), ' · ', MACHINE_ICON[r.machine] || '', ' ', marked(r.machine)),
+      h('span', { class: 'fr-s' }, h('i', { class: 'sw', style: `background:${c}` }), marked(pname(r.project)), ' · ', range ? dateTime(r.start) : clock(r.start), ' · ', h('span', { class: 'fr-m' }, machineIcon(r.machine, 12), marked(r.machine))),
       q && prompt ? h('span', { class: 'fr-q' }, prompt) : null),
     h('span', { class: 'fr-bar' }, h('i', { style: `width:${Math.max(4, ((r.active_min || 0) / maxAct) * 100)}%;background:${c}` }), h('b', null, fmtMin(r.active_min))),
-    h('span', { class: 'fr-cost', style: `--w:${Math.max(6, ((r.cost || 0) / maxCost) * 100)}%` }, costCell(r)));
+    h('span', { class: 'fr-cost', style: `--w:${Math.max(6, ((r.cost || 0) / maxCost) * 100)}%` }, h('b', null, costCell(r)), h('i')));
   };
-  const sortBtn = (k, label) => h('button', { class: (state.sessSort || (range ? 'cost' : 'latest')) === k ? 'on' : null, onclick: () => { state.sessSort = k; renderSessions(); } }, label);
+  const sortBtn = (k, ic, label) => h('button', { class: (state.sessSort || (range ? 'cost' : 'latest')) === k ? 'on' : null, onclick: () => { state.sessSort = k; renderSessions(); } }, icon(ic, 14), label);
   $('sessions').replaceChildren(
-    h('div', { class: 'seg feed-sort' }, sortBtn('latest', '🕐 Latest'), sortBtn('cost', '💰 Priciest'), sortBtn('time', '⏱️ Longest')),
+    h('div', { class: 'seg feed-sort' }, sortBtn('latest', 'clock', 'Latest'), sortBtn('cost', 'coin', 'Priciest'), sortBtn('time', 'timer', 'Longest')),
     ...sorted.slice(0, limit).map(item),
     !sorted.length ? h('p', { class: 'muted' }, q ? 'No session matches the search.' : 'No sessions.') : '',
     sorted.length > limit ? h('button', { class: 'more', onclick: () => { state.sessAll = true; renderSessions(); } }, 'Browse all') : '',

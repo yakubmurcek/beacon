@@ -85,6 +85,14 @@ class ClaudeProcessTest(unittest.TestCase):
         ])
         self.assertEqual([p['pid'] for p in got], [11, 20])
 
+    def test_a_background_job_reads_as_its_own_command(self):
+        snap = "/bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh && eval '{}'{}"
+        self.assertEqual(live.snapshot_eval(snap.format("grep 'x' a.txt", ' < /dev/null && pwd -P')), "grep 'x' a.txt")
+        self.assertEqual(live.snapshot_eval(snap.format('npm run build', '')), 'npm run build')
+        self.assertEqual(live.snapshot_eval("bash -c source C:\\u\\shell-snapshots\\snapshot-1.sh && eval 'make' && pwd"), 'make')
+        self.assertIsNone(live.snapshot_eval(snap.format('npm run build', ' | tee')))
+        self.assertIsNone(live.snapshot_eval("zsh -c eval 'npm test' < /dev/null"))
+
 
 class ClaudeLiveTest(unittest.TestCase):
     def setUp(self):
@@ -238,6 +246,7 @@ class ClaudeLiveTest(unittest.TestCase):
         self.assertEqual(sorted(got), ['busy', 'finished', 'fresh', 'old-cc', 'quiet'])
         self.assertEqual(got['finished']['state'], 'done')  # the registry says idle, the reply says nothing is left
         self.assertEqual(got['old-cc']['state'], 'waiting')  # no status reported: quiet and open
+        self.assertIsNone(got['old-cc']['title'])  # Claude Code's derived "projects-96" is no name
         self.assertEqual((got['quiet']['state'], got['quiet']['title']), ('waiting', 'Agent architecture'))
         self.assertAlmostEqual(got['quiet']['last'], self.now - 60, delta=2)
         self.assertEqual(got['busy']['state'], 'working')
@@ -270,14 +279,44 @@ class ClaudeLiveTest(unittest.TestCase):
         self.assertEqual((got['bg-helper']['state'], got['bg-helper']['doing']), ('working', '1 helper agent working'))
         self.assertEqual(got['bg-none']['state'], 'waiting')
 
+    def test_a_dev_server_or_watcher_left_running_is_not_work(self):
+        # 2026-12-15: a session waiting on his OK read "working" for hours because its Expo dev server ran on
+        snap = ("/bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true"
+                " && eval '{}' < /dev/null && pwd -P")
+
+        def turn_over(*cmds):
+            procs = [{'pid': 300 + i, 'ppid': 200, 'args': snap.format(c)} for i, c in enumerate(cmds)]
+            return live.after_turn('waiting', {'pid': 200}, 0, procs)
+
+        servers = ("EXPO_PUBLIC_DEV_OPEN_ROUTE='\"'\"'/dev'\"'\"' pnpm expo start --port 8081 --clear > /tmp/x.log",
+                   'cd ~/Projects/site && npm run dev > dev.log 2>&1', 'npx vite', 'npx next dev -p 3000',
+                   'python3 -m http.server 8000', 'tsc --watch', 'tail -f server.log', 'yarn start', 'npm start',
+                   'npm run start:dev', 'vercel dev', 'docker compose up', 'npm run dev & wait',
+                   'npm run dev & curl -s localhost:3000; wait')
+        for cmd in servers:
+            self.assertIsNone(turn_over(cmd), cmd)  # the turn's own state (waiting) stands
+        for cmd in ('npm run build', 'npx vite build', 'pnpm test', 'xcodebuild -scheme App', 'npm run deploy',
+                    'tail -n 50 server.log', 'npm run dev:build', 'npm run build > /tmp/metro.log',
+                    'npm test -- --watch=false', 'npx vite --mode production build', 'cd ~/p/nodemon && make',
+                    'gh pr checks 12 --watch', 'npm run dev & sleep 5; npx playwright test',
+                    'tail -f log | grep -m1 done', 'docker compose up -d'):
+            self.assertEqual(turn_over(cmd), ('working', f'Background: $ {cmd}'), cmd)
+        # a server next to real work: the work is what it is doing
+        self.assertEqual(turn_over('npm run dev', 'npm run build'), ('working', 'Background: $ npm run build'))
+        # a server next to a `tasks wait`: it waits for his answer
+        self.assertEqual(turn_over('npm run dev', 'tasks wait 148'),
+                         ('waiting', 'Waiting for your answer on http://beacon/decisions'))
+
     def test_jobs_are_read_from_state_files(self):
         jobs = os.path.join(self.tmp.name, 'jobs')
-        for name, state in (('a', 'blocked'), ('b', 'done')):
+        for name, state, source in (('a', 'blocked', 'user'), ('b', 'done', 'user'), ('c', 'blocked', 'derived')):
             os.makedirs(os.path.join(jobs, name))
             with open(os.path.join(jobs, name, 'state.json'), 'w') as f:
-                json.dump({'sessionId': 'sess-' + name, 'state': state, 'name': name.upper()}, f)
+                json.dump({'sessionId': 'sess-' + name, 'state': state, 'name': name.upper(), 'nameSource': source}, f)
+        # a derived name (Claude Code's folder+hex stand-in) is no name
         self.assertEqual(live.claude_jobs(jobs), {'sess-a': {'over': False, 'name': 'A'},
-                                                  'sess-b': {'over': True, 'name': 'B'}})
+                                                  'sess-b': {'over': True, 'name': 'B'},
+                                                  'sess-c': {'over': False, 'name': None}})
 
 
 class OtherAgentsTest(unittest.TestCase):

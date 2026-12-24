@@ -20,6 +20,13 @@ class SettleTest(unittest.TestCase):
     def verdicts(self, decisions, tasks):
         return {d['id']: d['verdict'] for d in sweep.settle(decisions, tasks)}
 
+    def test_ideas_and_live_sessions_are_never_judged(self):
+        ts = [{'id': 1, 'status': 'todo', 'tags': ['auto'], 'created_at': 2},
+              {'id': 2, 'status': 'todo', 'tags': ['auto', 'claude'], 'created_at': 3},
+              {'id': 3, 'status': 'doing', 'tags': [], 'created_at': 1},
+              {'id': 4, 'status': 'todo', 'tags': [], 'created_at': 1}]
+        self.assertEqual([t['id'] for t in sweep.judgeable(ts)], [4, 2])
+
     def test_of_two_tasks_pointing_at_each_other_one_stays(self):
         d = [{'id': 1, 'verdict': 'duplicate', 'duplicate_of': 2, 'evidence': ''},
              {'id': 2, 'verdict': 'duplicate', 'duplicate_of': 1, 'evidence': ''}]

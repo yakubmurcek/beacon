@@ -19,6 +19,7 @@ from test_tasks import ROOT, LiveHub  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
 from questions import Questions, kind_of  # noqa: E402
+from labs import Labs
 
 # These tests pin the gate's enforce behavior (task 1764); the shadow test below switches it off.
 os.environ['GATE_MODE'] = 'enforce'
@@ -33,6 +34,19 @@ class QuestionsStoreTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_lint_rate_counts_failing_cards_per_way_in_and_week(self):
+        self.qs.create({'question': 'Ship it?', 'options': ['Yes'], 'context': '- goes live', 'source': 'chat:s1:t1:0'})
+        self.qs.create({'question': 'Which logo?', 'source': 'chat:s1:t2:0'})  # no context, nothing to tap
+        self.qs.create({'question': 'Pay it?', 'options': ['Yes'], 'context': '- 5 $'})
+        self.qs.create({'question': 'Fix the header', 'kind': 'feedback', 'source': 'feedback:1'})  # work, not a card
+        rows = {r['source']: r for r in self.qs.lint_rate()}
+        self.assertEqual(set(rows), {'chat', '(none)'})
+        self.assertEqual((rows['chat']['cards'], rows['chat']['failing']), (2, 1))
+        self.assertEqual((rows['(none)']['cards'], rows['(none)']['failing']), (1, 0))
+        self.assertRegex(rows['chat']['week'], r'^\d{4}-W\d{2}$')
+        lab = Labs(self.store, questions=self.qs).card_lint_rate()
+        self.assertEqual([i['title'].split(' (')[0] for i in lab['items']], ['chat: 1 of 2 failed', '(none): 0 of 1 failed'])
 
     def test_steps_are_checked(self):
         q = self.qs.create({'question': 'Top up Soniox?', 'options': ['Done'], 'steps': ['Open billing :: https://x.io/b', {'text': 'Pay'}]})
@@ -133,7 +147,8 @@ class QuestionsStoreTest(unittest.TestCase):
 
     def test_a_question_answered_elsewhere_is_logged_once(self):
         f = {'question': 'Stripe?', 'options': ['Yes', 'No'], 'answer': 'Yes', 'via': 'chat', 'source': 'chat:s:t:0'}
-        self.assertEqual(self.qs.create(f)['id'], self.qs.create(f)['id'])
+        first = self.qs.create(f)['id']
+        self.assertEqual(self.qs.create(f)['id'], first)  # the same question again is the same card
         q = self.qs.list('answered')[0]
         self.assertEqual((q['answered_via'], q['matched_default'], bool(q['applied_at'])), ('chat', True, True))
 
@@ -386,18 +401,18 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         return out.getvalue()
 
     def test_ask_then_wait_until_he_answers(self):
-        out = self.run_cli('ask', 'Squash or rebase?', '-o', 'Squash :: one commit', '-o', 'Rebase', '-k', 'tech-choice', '-p', 'budget')
-        self.assertTrue(out.startswith('?1  Squash or rebase?  [budget]  tech-choice  going on with: Squash\nhttp://beacon/decisions#/q/1'), out)
+        out = self.run_cli('ask', 'Monthly or yearly?', '-o', 'Monthly :: cheaper start', '-o', 'Yearly', '-k', 'tech-choice', '-p', 'budget')
+        self.assertTrue(out.startswith('?1  Monthly or yearly?  [budget]  tech-choice  going on with: Monthly\nhttp://beacon/decisions#/q/1'), out)
         self.assertIn("Don't run `tasks wait`", out)
         q = self.server.Handler.questions.get(1)
-        self.assertEqual((q['session_id'], q['options'][0]), ('Claude Code:abc-123', {'label': 'Squash', 'detail': 'one commit'}))
+        self.assertEqual((q['session_id'], q['options'][0]), ('Claude Code:abc-123', {'label': 'Monthly', 'detail': 'cheaper start'}))
 
         def answer_soon():
             time.sleep(0.3)
-            self.server.Handler.questions.answer(1, {'answer': 'Rebase', 'note': 'keep history', 'standing': True})
+            self.server.Handler.questions.answer(1, {'answer': 'Yearly', 'note': 'keep history', 'standing': True})
         threading.Thread(target=answer_soon).start()
         out = self.run_cli('wait', '?1', '--every', '0.1')
-        self.assertTrue(out.startswith('?1 answered: Rebase\nnote: keep history\n(not your default'), out)
+        self.assertTrue(out.startswith('?1 answered: Yearly\nnote: keep history\n(not your default'), out)
         self.assertIn('standing rule', out)
         self.assertTrue(self.server.Handler.questions.get(1)['applied_at'])
 
@@ -430,7 +445,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
 
     def ask_and_answer(self, project, task_project):
         t = self.server.Handler.tasks.create({'title': 'Clean up old PRs', 'project': task_project})
-        out = self.run_cli('ask', 'Merge the icon PR?', '-o', 'Yes', '-o', 'No', '-k', 'tech-choice', '-p', project,
+        out = self.run_cli('ask', 'Ship the new icon?', '-o', 'Yes', '-o', 'No', '-k', 'tech-choice', '-p', project,
                            '--task', str(t['id']), '--blocking', '--no-see', 'a tested code change')
         qid = int(out.split()[0].lstrip('?'))
         self.server.Handler.questions.answer(qid, {'answer': 'No'})
@@ -511,11 +526,11 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         t = self.server.Handler.tasks.create({'title': 'Old PRs', 'project': 'beacon'})
         with mock.patch.dict(os.environ, {}):
             os.environ.pop('GATE_MODE', None)
-            out = self.run_cli('ask', 'Merge the icon PR?', '-o', 'Yes, merge', '-o', 'No', '-k', 'design', '-p', 'ayrus',
+            out = self.run_cli('ask', 'Ship the new icon?', '-o', 'Yes, ship', '-o', 'No', '-k', 'design', '-p', 'ayrus',
                                '--task', str(t['id']), '--no-see', 'test')
         self.assertIn('tasks block 1', out)  # the same card turns blocking, never a second one
         qid = int(out.split()[0].lstrip('?'))
-        self.server.Handler.questions.answer(qid, {'answer': 'Yes, merge'})  # the default it was told to go on with
+        self.server.Handler.questions.answer(qid, {'answer': 'Yes, ship'})  # the default it was told to go on with
         out = self.run_cli('wait', str(qid), '--every', '0.1')
         self.assertIn('(your default)', out)  # never a second merge from a fresh run
         self.assertIsNone(self.server.Handler.questions.get(qid)['handoff_at'])
@@ -593,7 +608,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual((status, body), (200, b'\x89PNG\r\n\x1a\nfake'))
         self.assertEqual(self.call('/api/questions/file/../u.db', headers=self.me())[0], 404)
         # Nothing to see is said out loud; a link found later is added with `tasks see`.
-        self.run_cli('ask', 'Merge the README typo fix?', '-o', 'Yes', '--no-see', 'one word in a README')
+        self.run_cli('ask', 'Ship the README typo fix?', '-o', 'Yes', '--no-see', 'one word in a README')
         self.assertFalse(self.server.Handler.questions.get(2)['needs_see'])
         # A picture alone is refused: he wants the link to the thing itself (four 👎, 2026-11-23..24).
         with self.assertRaises(SystemExit) as e:
@@ -620,6 +635,9 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
     def test_a_look_question_from_elsewhere_is_marked_on_its_card(self):
         q = self.server.Handler.questions.create({'question': 'Merge the redesign?', 'options': ['Yes'], 'project': 'x'})
         self.assertTrue(q['needs_see'])
+        self.assertFalse(self.server.Handler.questions.create({'question': 'Merge the redesign?', 'options': ['Yes'],
+                                                               'context': 'https://github.com/o/r/pull/7',
+                                                               'project': 'y'})['needs_see'])  # its link is there
         self.assertFalse(self.server.Handler.questions.create({'question': 'Renew OpenCode Go?', 'options': ['Yes'],
                                                                'project': 'x'})['needs_see'])
         with self.assertRaises(ValueError):
@@ -872,7 +890,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(ev)), '')
 
     def test_a_resumed_run_sees_its_own_answer_as_its_to_do(self):
-        self.run_cli('ask', 'Merge?', '-o', 'Yes', '-o', 'No', '--see', 'http://budget')
+        self.run_cli('ask', 'Ship it?', '-o', 'Yes', '-o', 'No', '--see', 'http://budget')
         self.server.Handler.questions.answer(1, {'answer': 'No'})
         self.server.Handler.questions.claim(1, 'answer-dispatcher')
         os.environ['BEACON_QID'] = '1'
@@ -972,7 +990,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertIn('outside Beacon', str(e.exception.code))
 
     def test_wait_never_repeats_an_answer_already_carried_out(self):
-        self.run_cli('ask', 'Merge?', '-o', 'Yes', '-o', 'No', '--see', 'http://budget')
+        self.run_cli('ask', 'Ship it?', '-o', 'Yes', '-o', 'No', '--see', 'http://budget')
         self.run_cli('answer', '1', 'No', '--chat')  # he clicked the button in the chat: taken there
         out = self.run_cli('wait', '1', '--timeout', '5')
         self.assertIn('Already carried out in this chat', out)
@@ -1080,6 +1098,83 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         running = tasks.create({'title': 'Agent on it', 'status': 'doing', 'tags': ['claude']})
         with self.assertRaises(SystemExit):
             self.run_cli('handoff', str(running['id']), 'x')
+
+    def test_a_timed_handoff_waits_and_says_so(self):
+        tasks = self.server.Handler.tasks
+        old = 'Goal.\n\n**Not before 2000-01-01** (hand-off: old)'
+        t = tasks.create({'title': 'Check the night run', 'status': 'doing', 'body': old})
+        out = self.run_cli('handoff', str(t['id']), 'read the log', '--at', '2999-01-02T06:00')
+        self.assertIn('after 2999-01-02 06:00 (Europe/Prague), not before', out)
+        t = tasks.get(t['id'])
+        self.assertEqual((t['status'], t['tags']), ('todo', ['claude']))
+        self.assertTrue(t['body'].endswith('**Not before 2999-01-02T06:00** (hand-off: the task agent waits till then)'))
+        self.assertNotIn('2000-01-01', t['body'])  # the old hand-off's line gave way
+        self.assertIn('(not before 2999-01-02 06:00)', t['comments'][-1]['text'])
+        now = tasks.create({'title': 'Now', 'status': 'doing'})
+        self.assertIn('within about a minute', self.run_cli('handoff', str(now['id']), 'go'))
+        for bad in ('2000-01-01T06:00', 'tomorrow', '2999-13-01'):
+            with self.assertRaises(SystemExit):
+                self.run_cli('handoff', str(t['id']), 'x', '--at', bad)
+
+    def test_a_promise_to_act_later_needs_a_timed_handoff(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        tasks = self.server.Handler.tasks
+        t = tasks.create({'title': 'LinkedIn ads', 'status': 'doing'})
+        tasks.link(t['id'], 'Claude Code:sp')
+        promise = '⚠️ First run tonight.\n\n🔍 **Tomorrow morning** I\'ll check the run log.'
+        ev = {'session_id': 'sp', 'stop_hook_active': False, 'last_assistant_message': promise}
+        out = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn("Tomorrow morning I'll check the run log.", out['reason'])
+        self.assertIn('--at', out['reason'])
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'stop_hook_active': True})), '')  # never twice
+        self.assertIn('must live in a task', out['reason'])  # the ⚠️ check this block ends is folded in
+        waiting = {**ev, 'last_assistant_message': "I'll report back once it finishes."}
+        self.assertIn('acts later', self.run_cli('hook-stop', stdin=json.dumps(waiting)))
+        woken = {**waiting, 'session_crons': [{'id': 'c1'}]}  # official Stop input: a session cron brings it back
+        self.assertNotIn('acts later', self.run_cli('hook-stop', stdin=json.dumps(woken)))
+        self.run_cli('handoff', str(t['id']), 'read the log', '--at', '2999-01-01T06:00')
+        out = self.run_cli('hook-stop', stdin=json.dumps(ev))
+        self.assertNotIn('promises that this session acts later', out)  # a timed hand-off stands behind it
+
+    def test_not_before_is_read_on_the_hub_clock(self):
+        cli = self.cli
+        now = '2026-12-14T06:00'
+        self.assertFalse(cli.not_yet('**Not before 2026-12-14T06:00**', now))  # that minute: it starts
+        self.assertTrue(cli.not_yet('**Not before 2026-12-14T06:01**', now))
+        self.assertFalse(cli.not_yet('Not before 2026-12-14', now))  # that day: it starts
+        self.assertTrue(cli.not_yet('Not before 2026-12-14 7:30', now))  # a space and a one-digit hour
+        self.assertEqual(len(cli.hub_now(0)), 16)
+
+    def test_a_handoff_keeps_his_own_not_before_and_says_when_it_starts(self):
+        tasks = self.server.Handler.tasks
+        his = '**Not before 2999-05-01** (client replies first)'
+        t = tasks.create({'title': 'Wait for the client', 'status': 'doing', 'body': his})
+        out = self.run_cli('handoff', str(t['id']), 'send the draft', '--at', '2999-01-01T06:00')
+        self.assertIn('after 2999-05-01', out)  # his later day wins, and the command says so
+        self.assertIn(his, tasks.get(t['id'])['body'])
+        self.assertIn('**Not before 2999-01-01T06:00** (hand-off', tasks.get(t['id'])['body'])
+        tasks.update(t['id'], {'status': 'doing', 'tags': []})  # back with the session
+        self.run_cli('handoff', str(t['id']), 'go on')  # a plain hand-off drops only its own old wait
+        self.assertEqual(tasks.get(t['id'])['body'], his)
+
+    def test_what_counts_as_a_promise_to_act_later(self):
+        cli = self.cli
+        for text in ("🔍 **Tomorrow morning** I'll check the run log.", "⏰ I'll check tomorrow at 8:40: photo counts.",
+                     'Zítra ráno to zkontroluju.', "In a week I'll check real chats.",
+                     "I'll confirm here once it finishes.", 'I\u2019ll check tomorrow morning.',
+                     "I'll send a summary tomorrow.", "After tonight's run I'll show you the numbers.",
+                     'I will look at it later.'):
+            self.assertTrue(cli.later_promise(text), text)
+        for text in ("I'll fix it now.", "Tomorrow's picks will show whether it worked.",
+                     "When the reminder comes tomorrow, write it here and I'll read the log.",
+                     "Tell me and I'll start the import tonight.", 'Run `tomorrow I\'ll check` in the shell.',
+                     'The scout runs every night at 01:00.', "If it fails tonight, I'll get a phone alarm.",
+                     "I'll fix the Monday bug now.", "Next step: reply and I'll make the change tonight.",
+                     'Napiš mi a zítra to zkontroluju.'):
+            self.assertFalse(cli.later_promise(text), text)
+        self.assertFalse(cli.later_promise("I'll confirm here once it finishes.", woken=True))  # background work wakes it
+        self.assertTrue(cli.later_promise("Tomorrow morning I'll check.", woken=True))  # but not tomorrow
 
     def test_a_done_reply_with_an_open_task_goes_back_once(self):
         os.environ['HOME'] = tempfile.mkdtemp()  # the hook remembers what it named under ~/.cache
@@ -1213,6 +1308,27 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn('the same words as 1 open card', out['error'])
 
+    def test_a_strict_ask_must_fit_the_cards_shape(self):
+        """The card shows one line of why under the title and folds the rest (2026-12-21: "we should constrain it")."""
+        ask = {'question': 'Put the page live?', 'options': ['Yes', 'No'], 'strict': True}
+        code, out = self.call('/api/questions', {**ask, 'context': '- 🎙️ ' + 'a very long reason ' * 12}, self.AGENT)
+        self.assertEqual(code, 400)
+        self.assertIn('a long first line', out['error'])
+        many = '\n'.join(f'- 🧩 point {i}' for i in range(6))
+        code, out = self.call('/api/questions', {**ask, 'context': many}, self.AGENT)
+        self.assertEqual(code, 400)
+        self.assertIn('too much context (6 lines)', out['error'])
+        # The agent's own notes below a --- line are not his to read: they do not count.
+        fits = '- 🎙️ Built and checked; it waits for you because it adds a table\n- ↩️ One revert takes it out\n---\n' + many
+        code, q = self.call('/api/questions', {**ask, 'context': fits}, self.AGENT)
+        self.assertEqual((code, q['lint']), (201, []))
+
+    def test_a_non_strict_long_card_logs_no_shape_lint(self):
+        """Endings, note asks and box cards write long contexts on purpose: kept, and not in the bad-card log."""
+        code, q = self.call('/api/questions', {'question': 'Which plan?', 'options': ['Monthly', 'Yearly'],
+                                               'context': 'A long recap. ' * 80}, self.AGENT)
+        self.assertEqual((code, q['lint']), (201, []))
+
     def test_a_refused_ask_outside_any_task_files_no_task(self):
         before = len(self.call('/api/tasks')[1]['tasks'])
         code, _ = self.call('/api/questions', {'question': 'Ship it?', 'options': ['Yes', 'No'], 'strict': True,
@@ -1251,6 +1367,37 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
         q = self.call('/api/questions?status=open')[1]['questions'][0]
         self.assertEqual(q['question'], 'Monthly or yearly?')
         self.assertIn('yearly is 2 months free', q['context'])
+
+    def test_a_one_line_task_note_takes_the_reasons_noted_just_before(self):
+        body = '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'
+        _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': body}, self.AGENT)
+
+        def say(text, who):
+            self.call(f"/api/tasks/{t['id']}/comments", {'text': text, 'author': f'Claude Code {who}'}, self.AGENT)
+            return self.call('/api/questions?status=open')[1]['questions']
+
+        say('Old reasons from another run', 'aaaa1111')
+        say('- 💰 yearly is 2 months free', 'bbbb2222')
+        q = say('⏳ Needs you: Monthly or yearly?', 'bbbb2222')[0]
+        self.assertEqual(q['question'], 'Monthly or yearly?')
+        self.assertIn('yearly is 2 months free', q['context'])
+        self.assertNotIn('Old reasons', q['context'])
+        self.assertFalse(any(w.startswith('no context') for w in q['lint']), q['lint'])
+        say('More reasons', 'bbbb2222')
+        say('Someone else', 'cccc3333')  # another author's note just before is not this asker's reasons
+        q = say('⏳ Needs you: Still monthly?', 'bbbb2222')[0]
+        self.assertEqual((q['question'], q['context']), ('Still monthly?', f"Task #{t['id']}: Pick a plan"))
+        _, t2 = self.call('/api/tasks', {'title': 'Old run', 'body': body}, self.AGENT)
+        old = time.time() - 2 * 3600  # reasons older than an hour are another run's
+        self.server.Handler.tasks.comment(t2['id'], 'Two hours ago', 'Claude Code dddd4444', at=old)
+        ask = {'text': '⏳ Needs you: Stale?', 'author': 'Claude Code dddd4444'}
+        self.call(f"/api/tasks/{t2['id']}/comments", ask, self.AGENT)
+        q = next(x for x in self.call('/api/questions?status=open')[1]['questions'] if x['task_id'] == t2['id'])
+        self.assertEqual(q['context'], f"Task #{t2['id']}: Old run")
+        say('y' * 2000, 'eeee5555')
+        q = say('⏳ Needs you: Long?', 'eeee5555')[0]
+        self.assertLess(len(q['context']), 1600)
+        self.assertTrue(q['context'].endswith('…'))
 
     def test_only_he_flags_and_the_asking_task_hears_it(self):
         _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)

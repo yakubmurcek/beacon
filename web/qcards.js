@@ -1,11 +1,20 @@
 // A question card, answerable in one tap: on the Decisions page and on the Tasks home screen
 // ("Decide"). Builds on shared.js. `onChange` runs after an answer, an undo or a dismissal.
-import { ago, api, copyText, h, markdown, openMenu, showError, toast } from './shared.js';
+import { ago, api, copyText, h, markdown, openMenu, picture, showError, toast } from './shared.js';
 import { dropProject, pname, projChip } from './names.js';
 
 // The project's own name, the same as on every hub page (names.js): "alex.example", never "Alex Example".
 export const projectName = (slug) => (!slug || slug === 'personal' ? 'Personal' : pname(slug));
-const optionLabel = (o) => o.label.replace(/\s*\(recommended\)\s*$/i, '');
+// Some regexes here are written out by hand: as regexes they backtrack (super-linear) on long runs of spaces.
+// `.` in a regex stops at these line breaks, `\s` does not; trim() strips exactly what `\s` matches.
+const BREAK = /[\n\r\u2028\u2029]/;
+const isSpace = (c) => c !== undefined && c.trim() === '';
+// s without a closing `tail` (lower case) and the spaces around it: what /\s*tail\s*$/i removes.
+export const dropEnd = (s, tail) => {
+  const t = s.trimEnd();
+  return t.slice(-tail.length).toLowerCase() === tail ? t.slice(0, -tail.length).trimEnd() : s;
+};
+export const optionLabel = (o) => dropEnd(o.label, '(recommended)');
 const LONG_CONTEXT = 700;  // only a long recap folds under "More details"; bullets show by default
 const STEPS_CONTEXT = 1400; // a by-hand card shows its why and the text he sends (a mail) open, not folded
 const SHORT_TITLE = 100;   // a question this long or shorter is the title as it is
@@ -22,11 +31,46 @@ const LIST_TITLE = 120;    // past this, "Lead in three words: a, b, c?" becomes
 
 // A long title sheds what reads better under it: a long "(…)" aside, a link, a ": a, b, c?" list.
 const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+// s without every match of re and the spaces right before it, each match handed to take (a /\s*…/g replace).
+function cutOut(s, re, take) {
+  let out = '', last = 0;
+  for (const m of s.matchAll(re)) { out += s.slice(last, m.index).trimEnd(); take(m); last = m.index + m[0].length; }
+  return out + s.slice(last);
+}
+// What /\s+(.+)$/ leaves for the (.+) after a colon: at least one space, then text without a line break.
+function afterSpace(r) {
+  let w = 0;
+  while (isSpace(r[w])) w++;
+  if (!w) return null;
+  const x = w < r.length ? r.slice(w) : w > 1 ? r[w - 1] : '';
+  return x && !BREAK.test(x) ? x : null;
+}
+// /^((?:\S+\s+){2,}\S+?):\s+(.+?)(\?)?$/: the last word ending in ":" after at least two words, then the list.
+function listSplit(t) {
+  if (isSpace(t[0])) return null;
+  for (let i = t.length - 2; i > 0; i--) {
+    if (t[i] !== ':' || !isSpace(t[i + 1]) || isSpace(t[i - 1])) continue;
+    const head = t.slice(0, i), x = afterSpace(t.slice(i + 1));
+    if (x === null || head.split(/\s+/).length < 3) continue;
+    const q = x.length > 1 && x.endsWith('?');
+    return [t, head, q ? x.slice(0, -1) : x, q ? '?' : undefined];
+  }
+  return null;
+}
+// /^(.{2,max}?):\s+(.+)$/: the first ":" past two characters (and within max) that a space and some text follow.
+function leadIn(s, max) {
+  for (let i = 0; i <= max && i < s.length && !BREAK.test(s[i]); i++) {
+    if (i < 2 || s[i] !== ':') continue;
+    const x = afterSpace(s.slice(i + 1));
+    if (x !== null) return [s, s.slice(0, i), x];
+  }
+  return null;
+}
 function trimTitle(title, rest) {
   if (title.length <= SHORT_TITLE) return title;
-  title = title.replace(/\s*\(([^()]{25,})\)/g, (_, aside) => { rest.push(cap(aside)); return ''; });
-  title = title.replace(/\s*(https?:\/\/\S+)/g, (_, url) => { rest.push(`🔗 ${url}`); return ''; });
-  const list = title.length > LIST_TITLE && title.match(/^((?:\S+\s+){2,}\S+?):\s+(.+?)(\?)?$/);
+  title = cutOut(title, /\(([^()]{25,})\)/g, (m) => rest.push(cap(m[1])));
+  title = cutOut(title, /https?:\/\/\S+/g, (m) => rest.push(`🔗 ${m[0]}`));
+  const list = title.length > LIST_TITLE && listSplit(title);
   if (list) {
     const items = list[2].split(/,\s+(?:and\s+|a\s+|or\s+|nebo\s+)?/);
     if (items.length >= 3) { rest.unshift(...items.map(cap)); return list[1] + (list[3] || ''); }
@@ -36,9 +80,9 @@ function trimTitle(title, rest) {
 // The words that only say "here come steps": dropped, the numbers say it. Any other lead ("Order:") stays on top.
 const STEP_WORDS = /^(otestuj|test|try|steps?|kroky|postup|how to test|vyzkoušej)$/i;
 function steps(sentence) {
-  const parts = sentence.split(/\s*→\s*/).map((x) => x.trim()).filter(Boolean);
+  const parts = sentence.split('→').map((x) => x.trim()).filter(Boolean);
   if (parts.length < 3) return `- ${cue(sentence)}`;
-  const lead = parts[0].match(/^(.{2,40}?):\s+(.+)$/);  // "Otestuj: Play" → the first step is "Play"
+  const lead = leadIn(parts[0], 40);  // "Otestuj: Play" → the first step is "Play"
   if (lead) parts[0] = lead[2];
   // Short clicks in a row are one step ("Play → F8 → Me → Money"); the expected result gets a ✅.
   const merged = [];
@@ -52,19 +96,27 @@ function steps(sentence) {
 // What should happen at the end of a test: "má se stisknout", "do minuty se objeví", "should open".
 const RESULT = /^(má se|mělo by|měl by|měla by|should|expect|you should see|do minuty|do \d+ s|uvidíš|objeví se)/i;
 // A bullet that is only "Draft: <link>" or "PR: <link>" gets a 🔗 in front, so it reads as "open this".
-const cue = (x) => (/^[^\s:]{1,20}:\s+https?:\/\/\S+\s*\.?$/.test(x) ? `🔗 ${x.replace(/\s+\.$/, '')}` : x);
+// (/^[^\s:]{1,20}:\s+https?:\/\/\S+\s*\.?$/ and /\s+\.$/ written so they cannot backtrack.)
+const LINK_ONLY = /^[^\s:]{1,20}:\s+https?:\/\/\S+$/;
+const cue = (x) => {
+  const dot = x.endsWith('.') ? x.slice(0, -1).trimEnd() : null;
+  if (!LINK_ONLY.test(x.trimEnd()) && !(dot !== null && LINK_ONLY.test(dot))) return x;
+  return `🔗 ${dot !== null && isSpace(x[x.length - 2]) ? dot : x}`;
+};
 // A recap written as one paragraph of prose is a wall on a phone: each sentence becomes a bullet, a
 // "→" chain numbered steps. Paragraphs already in markdown (lists, headings, code, tables) stay as written.
+// Any line of it starts as markdown (split by hand: with the `m` flag `^\s*` backtracks across the lines).
+const mdLine = (para) => para.split(/(?<=[\r\u2028\u2029])/).some((l) => /^\s*([-*+]\s|\d+[.)]\s|#|\||```|>)/.test(l));
 function bulletize(md) {
   return md.split(/\n{2,}/).map((para) => {
-    if (/^\s*([-*+]\s|\d+[.)]\s|#|\||```|>)/m.test(para) || para.includes('\n')) return para;
+    if (para.includes('\n') || mdLine(para)) return para;
     const sentences = para.split(SENTENCE_END).map((x) => x.trim()).filter(Boolean);
     if (sentences.length < 2 && !/→.*→/.test(para)) return para;
     return sentences.map(steps).join('\n');
   }).join('\n\n');
 }
 // A bare link reads as its file or host, not 80 characters of address.
-function shortLinks(el) {
+export function shortLinks(el) {
   for (const a of el.querySelectorAll('a')) {
     const t = a.textContent;
     if (!/^https?:\/\//.test(t) || t.length <= 32) continue;
@@ -78,7 +130,7 @@ function shortLinks(el) {
 }
 
 // A bullet that only repeats a link already shown as a big button ("🔗 PR: <link>") goes.
-function dropShown(el, q) {
+export function dropShown(el, q) {
   const shown = new Set([...(q.see || []), ...(q.steps || [])].map((x) => x.url).filter(Boolean));
   for (const li of el.querySelectorAll('li')) {
     const a = li.querySelector('a');
@@ -87,11 +139,24 @@ function dropShown(el, q) {
   return el;
 }
 
-function splitQuestion(q) {
+// /^Task #\d+:\s*(.*)(\n|$)/ by hand: [the task's title, where its line ends], or null.
+function taskHead(s) {
+  const head = /^Task #\d+:/.exec(s);
+  if (!head) return null;
+  let w = head[0].length, e;
+  while (isSpace(s[w])) w++;
+  for (e = w; e < s.length && !BREAK.test(s[e]); e++);
+  if (e === s.length || s[e] === '\n') return [s.slice(w, e), e + (s[e] === '\n' ? 1 : 0)];
+  const nl = s.lastIndexOf('\n', w - 1);  // the text stops at another break: the spaces give back their last "\n"
+  return nl >= head[0].length ? ['', nl + 1] : null;
+}
+
+export function splitQuestion(q) {
   let context = String(q.context || '');
   let task = '';
-  context = context.replace(/^Task #\d+:\s*(.*)(\n|$)/, (_, t) => { task = t.trim(); return ''; })
-    .replace(/(^|\n)Task: #\d+ ([^\n;]*)[^\n]*/, (_, nl, t) => { task = task || t.trim(); return nl; })
+  const head = taskHead(context);
+  if (head) { task = head[0].trim(); context = context.slice(head[1]); }
+  context = context.replace(/(^|\n)Task: #\d+ ([^\n;]*)[^\n]*/, (_, nl, t) => { task = task || t.trim(); return nl; })
     .replace(/_Asked in the session's next-step box\._/, '')
     .trim();
   const cut = context.search(/\n-{3,}\n|\n?\*\*How to remove\*\*/);
@@ -110,7 +175,7 @@ function splitQuestion(q) {
     // "Team page: where is each project…?": a short lead-in stays, it says what the question is about
   } else {
     const first = sentences[0];
-    const lead = first.match(/^(.{2,60}?):\s+(.+)$/);
+    const lead = leadIn(first, 60);
     if (lead && /→/.test(lead[2])) {  // "Otestuj: Play → F8 → …": the steps are the details
       title = task ? `${lead[1]}: ${task}` : lead[1];
       if (task) task = '';
@@ -134,7 +199,7 @@ function hostOf(url) {
 // arrows, a counter says where he is, a tap on the picture opens it full size. Links stay big buttons under it.
 export function slideshow(pics) {
   const slide = (x) => h('a', { class: 'see-pic', href: x.picture, target: '_blank', rel: 'noopener' },
-    h('img', { src: x.picture, alt: x.label || 'Screenshot', loading: 'lazy', draggable: 'false' }),
+    picture({ src: x.picture, alt: x.label || 'Screenshot', loading: 'lazy', draggable: 'false' }, (img) => (x.label ? img : img.parentElement)),
     x.label && h('span', { class: 'see-cap' }, x.label));
   if (pics.length === 1) return slide(pics[0]);
   const track = h('div', { class: 'see-track' }, pics.map(slide));
@@ -158,7 +223,7 @@ function seePics(q) {
   const pics = (q.see || []).filter((x) => x.picture);
   return pics.length ? h('div', { class: 'see-pics' }, slideshow(pics)) : null;
 }
-function seeBlock(q) {
+export function seeBlock(q) {
   const see = q.see || [];
   if (!see.length) {
     return q.needs_see ? h('p', { class: 'see-missing' }, '⚠️ No link or picture to look at yet') : null;
@@ -176,10 +241,44 @@ function seeBlock(q) {
 
 // A command in a step is a chip he taps to copy (2026-11-23: "I can't copy the terminal command"). Agents
 // wrap it in backticks; an older step reading "in Terminal: secrets set KEY, then paste" is found too.
-const CMD_LEAD = /^(.*?\b(?:terminal|run|type)\s*:\s*)(.+?)(\s*(?:,\s*(?:then|and)\b|;|\s+then\b).*)?$/i;
+// [lead, command, rest]: the match of /^(.*?\b(?:terminal|run|type)\s*:\s*)(.+?)(\s*(?:,\s*(?:then|and)\b|;|\s+then\b).*)?$/i,
+// found by hand (that regex's lazy groups backtrack).
+function cmdLead(s) {
+  const lastBreak = Math.max(...['\n', '\r', '\u2028', '\u2029'].map((c) => s.lastIndexOf(c)));
+  const spaceEnd = (i) => { while (isSpace(s[i])) i++; return i; };
+  // where ", then …", "; …" or " then …" starts the rest of the line, up to its end
+  const tail = (p) => {
+    const w = spaceEnd(p);
+    let end = -1;
+    if (s[w] === ',') {
+      const u = spaceEnd(w + 1), m = /^(?:then|and)(?!\w)/i.exec(s.slice(u, u + 5));
+      if (m) end = u + m[0].length;
+    } else if (s[w] === ';') end = w + 1;
+    else if (w > p && /^then(?!\w)/i.test(s.slice(w, w + 5))) end = w + 4;
+    return end > lastBreak;
+  };
+  const rest = (q) => {
+    for (let p = q + 1; p <= s.length && !BREAK.test(s[p - 1]); p++) {
+      if (tail(p)) return [s.slice(q, p), s.slice(p)];
+      if (p === s.length) return [s.slice(q, p), undefined];
+    }
+    return null;
+  };
+  for (let k = 0; k < s.length && !BREAK.test(s[k]); k++) {
+    if (k > 0 && /\w/.test(s[k - 1])) continue;
+    const kw = /^(?:terminal|run|type)/i.exec(s.slice(k, k + 8));
+    const c = kw ? spaceEnd(k + kw[0].length) : -1;
+    if (s[c] !== ':') continue;
+    for (let q = spaceEnd(c + 1); q > c; q--) {
+      const r = rest(q);
+      if (r) return [s, s.slice(0, q), r[0], r[1]];
+    }
+  }
+  return null;
+}
 function stepParts(text) {
   if (text.includes('`')) return text.split('`').map((s, i) => (i % 2 ? { cmd: s } : s)).filter((x) => x && (x.cmd || x.length));
-  const m = text.match(CMD_LEAD);
+  const m = cmdLead(text);
   return m ? [m[1], { cmd: m[2].trim() }, m[3] || ''].filter((x) => x) : [text];
 }
 function cmdChip(cmd) {
@@ -195,7 +294,7 @@ function cmdChip(cmd) {
 
 // Text he sends as is (an ad, a mail) is quoted on the card: one tap copies it whole (2026-11-23, ?307: "I can't
 // select the text to send or copy it").
-function quoteCopy(ctx) {
+export function quoteCopy(ctx) {
   for (const quote of ctx.querySelectorAll('blockquote')) {
     const chip = h('button', { class: 'quote-copy', type: 'button', onclick: async (ev) => {
       ev.stopPropagation();
@@ -209,7 +308,7 @@ function quoteCopy(ctx) {
 
 // A card he carries out by hand (2026-11-22: "a direct link and clear steps"): a numbered checklist he
 // ticks as he goes; a step with a link is a big button to that exact page. Ticks live on this phone only.
-function stepsBlock(q) {
+export function stepsBlock(q) {
   const steps = q.steps || [];
   if (!steps.length) return null;
   const key = `qsteps:${q.id}`;
@@ -219,7 +318,7 @@ function stepsBlock(q) {
   const box = h('ol', { class: 'steps' });
   const paint = () => {
     count.textContent = done.length >= steps.length ? '✅ All done' : `${done.length} of ${steps.length} done`;
-    box.closest('.qcard')?.classList.toggle('steps-done', done.length >= steps.length);
+    box.closest('.qcard, .dcard')?.classList.toggle('steps-done', done.length >= steps.length);
   };
   const tick = (i, row) => {
     done = done.includes(i) ? done.filter((x) => x !== i) : [...done, i];
@@ -298,7 +397,7 @@ async function dropTask(q, onChange) {
 }
 
 // ⋯ on a card that belongs to a task: the moves that end it without an answer.
-function moreButton({ onDismiss, onDropTask }) {
+export function moreButton({ onDismiss, onDropTask }) {
   return h('button', { class: 'more qmore-btn', 'aria-label': 'More', title: 'More', onclick: (e) => {
     e.stopPropagation();
     openMenu(e.currentTarget, [['🗑 Not needed', onDismiss], ['🗂 Drop the whole task', onDropTask]]);
@@ -309,14 +408,14 @@ function moreButton({ onDismiss, onDropTask }) {
 // shown (2026-11-22), and opens a box right under it for what is wrong (2026-11-23: "ať tam můžu něco připsat").
 // The why goes to the asking session's task and teaches every later card a rule (hub/cardrules.py, task 1903). The
 // button says so in words: a bare 👎 was never tapped (0 flags in 282 cards). A second tap takes the flag back.
-function flagButton(q, gone) {
+export function flagButton(q, gone) {
   const b = h('button', { class: `qflag${q.flagged_at ? ' on' : ''}`,
     title: 'Makes no sense: its agent asks again, and every later card learns from it',
     'aria-label': 'Makes no sense', 'aria-pressed': String(!!q.flagged_at) },
   h('span', { class: 'flag-ico', 'aria-hidden': 'true' }, '👎'), h('span', {}, 'Makes no sense'));
   b.onclick = async (e) => {
     e.stopPropagation();
-    const card = b.closest('.qcard');
+    const card = b.closest('.qcard, .dcard');
     try {
       const out = await api(`/api/questions/${q.id}/flag`, {});
       q.flagged_at = out.flagged_at; q.flag = out.flag;
@@ -325,7 +424,7 @@ function flagButton(q, gone) {
       card?.querySelectorAll('.qflag-note, .qflag-said').forEach((x) => x.remove());
       if (q.flagged_at && card) {
         const box = flagNote(q, gone);
-        card.querySelector('.qtop')?.after(box);
+        card.querySelector('.qtop, .dtop')?.after(box);
         box.querySelector('input').focus();
       }
       toast(q.flagged_at ? 'Write what is wrong: later cards learn it' : 'Flag taken back');
@@ -367,7 +466,7 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
   const todo = q.steps?.length > 0;
   // No options (a "test this" card): one button, since a swipe never answers (2026-11-22). A session's own reply
   // with no buttons gets none made up: he answers it in words (2026-11-23).
-  const choices = q.options.length ? q.options : q.kind === 'ending' ? [] : [{ label: 'Done, it works' }];
+  const choices = q.options.length ? q.options : q.kind === 'ending' ? [] : [{ label: lastAnswer(q) }];
   // On a computer each answer shows its number key (questions.js: 1-9 answers the deck's card).
   const opts = choices.map((o, i) => h('button', {
     class: `opt${o.label === q.default_answer ? ' pick' : ''}`, onclick: () => answer(o.label),
@@ -397,7 +496,7 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
     h('h3', { class: `qtext${long ? ' long' : ''}` },
       q.task_id && q.status === 'open' && moreButton({ onDismiss: onDismiss || (() => dismissQuestion(q, onChange)),
         onDropTask: onDropTask || (() => dropTask(q, onChange)) }),
-      h('a', { href }, todo ? title.replace(/\s*\?\s*$/, '') : title)),
+      h('a', { href }, todo ? dropEnd(title, '?') : title)),
     task && h('p', { class: 'qtask' }, `📋 ${task}`),
     // A by-hand card reads why → do this → done; any other card shows what to look at first.
     q.steps?.length && ctx && details.length <= STEPS_CONTEXT && ctx,
@@ -417,4 +516,39 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
   ].filter(Boolean));
   el.append(...[main, seePics(q), side].filter(Boolean));
   return el;
+}
+
+// ------------------------------------------------------------------ the card's one shape (2026-12-21)
+// "The agent can put so much different stuff there, different formats … I don't know what to expect": every card
+// reads the same way, whatever the agent wrote. The title is the question; one line under it says why it matters
+// (the context's first line); the picture; the answers; one "Why:" line for the agent's pick (its option's detail).
+// Everything else the context holds waits behind Details, so an old card with a long body still shows all of it.
+const LEAD = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|️|‍)+\s*/u;
+const WHY_SHOWN = 180;  // past this the why line is cut on the card, so Details repeats it whole
+// "↩️ One revert takes it back out", "undo": the card says the answer can be taken back.
+const UNDOABLE = /↩️|\brevert(?:s|ed|ing)?\b|\bundo(?:able)?\b|\btakes? it (?:back )?out\b/i;
+/** @param {any} q */
+/** The one button of a card the agent gave no answers. @param {any} q */
+export const lastAnswer = (q) => (/\bpress merge\b/i.test(q.question) ? 'Merged' : 'Done, it works');
+/** A question starts with a capital, whoever wrote it; a name like iPhone keeps its own. @param {string} t */
+const capital = (t) => (/^\p{Ll}+\s/u.test(t) ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+
+export function cardShape(q) {
+  const { title, details: all, task, long, sub } = splitQuestion(q);
+  const cut = all.search(/\n-{3,}\n|\n\*\*How to remove\*\*/);
+  let details = (cut < 0 ? all : all.slice(0, cut)).trim();
+  const forAgent = cut < 0 ? '' : all.slice(cut).replace(/^\n-{3,}\n/, '').trim();
+  let why = '';
+  const lines = details.split('\n');
+  const first = lines.findIndex((l) => l.trim());
+  // A heading, a table, code, a quote or a numbered step is not a why line: the card then has none, all is Details.
+  if (first >= 0 && !/^\s*(#|\||```|>|\d+[.)]\s|\*\*[^*]+:\*\*\s*$)/.test(lines[first])) {
+    why = lines[first].replace(/^\s*[-*+]\s+/, '').replace(LEAD, '').trim();
+    lines.splice(first, 1);
+    details = lines.join('\n').trim();
+    if (why.length > WHY_SHOWN) details = [`- ${why}`, details].filter(Boolean).join('\n');
+  }
+  const pick = (q.options || []).find((o) => o.label === q.default_answer);
+  return { title: capital(title), sub, task, long, why, details, forAgent, pickWhy: pick?.detail || '',
+    undoable: UNDOABLE.test(String(q.context || '')) };
 }

@@ -77,7 +77,7 @@ def read_tail(path, size):
 # The global agent rules end every session with "✅ All done." or "⏳ Needs you: …"; an
 # older wording was "✅ You can close this session". Only the reply's last line counts, so
 # a ✅ bullet above a "⏳ Needs you" list does not.
-DONE_LINE = re.compile(r'^\s*✅\s*\**\s*(all done|you can close this session)', re.I)
+DONE_LINE = re.compile(r'^\s*✅\s*(?:\*+\s*)?(all done|you can close this session)', re.I)
 
 
 def says_done(text):
@@ -106,14 +106,14 @@ def list_processes():
     procs = []
     for line in out.splitlines():
         # lstart is a fixed-width ctime string: "Fri Jul 31 09:26:04 2026"
-        m = re.match(r'^\s*(\d+)\s+(\d+)\s+(.{24})\s+(.*)$', line)
-        if not m:
+        f = line.split(None, 2)
+        if len(f) < 3 or not (f[0].isdecimal() and f[1].isdecimal()) or len(f[2]) < 25 or not f[2][24].isspace():
             continue
         try:
-            started = time.mktime(time.strptime(m.group(3).strip(), '%a %b %d %H:%M:%S %Y'))
+            started = time.mktime(time.strptime(f[2][:24].strip(), '%a %b %d %H:%M:%S %Y'))
         except ValueError:
             started = None
-        procs.append({'pid': int(m.group(1)), 'ppid': int(m.group(2)), 'started': started, 'args': m.group(4)})
+        procs.append({'pid': int(f[0]), 'ppid': int(f[1]), 'started': started, 'args': f[2][25:].lstrip()})
     return procs
 
 
@@ -452,7 +452,8 @@ def claude_jobs(jobs_dir):
             continue
         for key in ('sessionId', 'resumeSessionId'):
             if d.get(key):
-                jobs[d[key]] = {'over': d.get('state') in JOB_OVER, 'name': d.get('name')}
+                jobs[d[key]] = {'over': d.get('state') in JOB_OVER,
+                                'name': d.get('name') if d.get('nameSource') != 'derived' else None}
     return jobs
 
 
@@ -485,7 +486,9 @@ def claude_registry(sessions_dir, procs):
             continue
         stamp = d.get('statusUpdatedAt') or d.get('updatedAt') or d.get('startedAt')
         out[d['sessionId']] = {
-            'status': d.get('status'), 'cwd': d.get('cwd'), 'name': d.get('name'), 'pid': d['pid'],
+            # A 'derived' name is Claude Code's folder+hex stand-in ("beacon-7c"): it says nothing, so it is no name.
+            'status': d.get('status'), 'cwd': d.get('cwd'), 'pid': d['pid'],
+            'name': d.get('name') if d.get('nameSource') != 'derived' else None,
             'named': d.get('nameSource') == 'user',
             'since': stamp / 1000 if isinstance(stamp, (int, float)) else None,
         }
@@ -493,7 +496,22 @@ def claude_registry(sessions_dir, procs):
 
 
 # A background shell job of a Claude Code session: `zsh -c source …/shell-snapshots/snapshot-… && eval '<cmd>' …`
-SNAPSHOT_EVAL = re.compile(r"shell-snapshots[/\\]snapshot-.*?eval '(.*?)'(?: <| &&|$)")
+SNAPSHOT_MARKS = ('shell-snapshots/snapshot-', 'shell-snapshots\\snapshot-')
+
+
+def snapshot_eval(args):
+    """The <cmd> of a background shell job of a Claude Code session, None for any other process."""
+    lines = args.split('\n')
+    last = len(lines) - (2 if len(lines) > 1 and not lines[-1] else 1)  # a line break at the very end ends it too
+    for n, line in enumerate(lines):
+        mark = min((i for i in (line.find(m) for m in SNAPSHOT_MARKS) if i >= 0), default=-1)
+        start = line.find("eval '", mark + len(SNAPSHOT_MARKS[0])) if mark >= 0 else -1
+        quote = line.find("'", start + 6) if start >= 0 else -1
+        while quote >= 0:  # the first quote that closes it: before ` <`, ` &&` or the end
+            if line.startswith((' <', ' &&'), quote + 1) or (quote + 1 == len(line) and n >= last):
+                return line[start + 6:quote]
+            quote = line.find("'", quote + 1)
+    return None
 DECISION_WAIT = re.compile(r'(^|[\s/])tasks\s+wait\b')
 
 
@@ -509,27 +527,59 @@ def background_jobs(pid, procs):
             if p['pid'] in seen:
                 continue
             seen.add(p['pid'])
-            m = SNAPSHOT_EVAL.search(p['args'])
-            if m:
-                out.append(m.group(1))
+            cmd = snapshot_eval(p['args'])
+            if cmd is not None:
+                out.append(cmd)
                 continue  # its own children belong to that job
             todo.append(p['pid'])
     return out
 
 
+# A background job that never ends by itself (a dev server, a bundler, a file watcher, `tail -f`) is not work: it
+# runs for days after the turn that started it. 2026-12-15: a session waiting on his OK of a video read "working"
+# on Team for hours because its Expo dev server ran on. Builds, tests and installs stay work.
+SERVER_JOB = re.compile(
+    r'\b(?:expo|react-native)\s+start\b'
+    r'|\bnext\s+(?:dev|start)\b'
+    r'|(?<![\w./-])vite(?![\w./-])(?![^;&|]*\bbuild\b)'
+    r'|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:start:dev|dev|start|serve|preview|watch)(?![\w:-])'
+    r'|\bvercel\s+dev\b|\bdocker(?:\s+compose|-compose)\s+up\b(?![^;&|]*\s(?:-d|--detach|--wait)\b)'
+    r'|\bnpx\s+(?:serve|http-server|live-server)\b'
+    r'|\bhttp\.server\b|\bmanage\.py\s+runserver\b'
+    r'|(?<![\w./-])(?:uvicorn|gunicorn|nodemon|watchexec)(?![\w./-])'
+    r'|\bflask\s+run\b|\bhugo\s+server\b|\bjekyll\s+serve\b|\brails\s+s(?:erver)?\b'
+    r'|\s--watch(?![=\w-])|\btail\s+(?:-\w*\s+)*-[a-zA-Z]*[fF]\b')
+
+# What makes the same words end by themselves: waiting for CI (`gh … --watch`), or a pipe that stops at a match.
+ENDS_ITSELF = re.compile(r'\bgh\s+(?:pr|run)\b|\|\s*(?:grep\s[^|]*(?:-\w*[mq]\d*|--max-count|--quiet)|head)\b')
+# `a & b; c`: the shell lives as long as its last command, so that one says whether the job ends.
+NEXT_COMMAND = re.compile(r'&&|;|\n|(?<![&>])&(?![&>\d])')
+IDLE_COMMAND = re.compile(r'(?:wait|sleep|echo|true|cd|pwd)\b')
+
+
+def runs_on(job):
+    """A background job that never ends by itself: its last real command is a server or a watcher."""
+    parts = [p.strip(' \'"()') for p in NEXT_COMMAND.split(job)]
+    waits = parts and parts[-1] == 'wait'  # then the shell lives as long as any of them
+    parts = [p for p in parts if p and not IDLE_COMMAND.match(p)]
+    return any(SERVER_JOB.search(p) and not ENDS_ITSELF.search(p) for p in (parts if waits else parts[-1:]))
+
+
 def after_turn(state, reg, helpers_busy, procs):
     """A session whose turn is over can still be at work (2026-11-22: the app looked stopped while its
     helper agent or background job ran): background helpers or jobs mean working; a background `tasks wait`
-    alone means it waits for his answer on http://beacon/decisions. Returns (state, doing) or None to keep it."""
+    alone means it waits for his answer on http://beacon/decisions; a dev server or watcher left running is
+    not work (runs_on). Returns (state, doing) or None to keep it."""
     if state not in ('waiting', 'done') or not reg.get('pid'):
         return None
     jobs = background_jobs(reg['pid'], procs)
-    work = [j for j in jobs if not DECISION_WAIT.search(j)]
+    waits = [j for j in jobs if DECISION_WAIT.search(j)]
+    work = [j for j in jobs if not DECISION_WAIT.search(j) and not runs_on(j)]
     if helpers_busy:
         return 'working', f"{helpers_busy} helper agent{'s' if helpers_busy > 1 else ''} working"
     if work:
         return 'working', f'Background: $ {short(work[0])}'
-    if len(jobs) > len(work):
+    if waits:
         return 'waiting', 'Waiting for your answer on http://beacon/decisions'
     return None
 
@@ -755,7 +805,7 @@ def hermes_project(cwd):
 
 
 def hermes_live(now, db_path):
-    """Hermes (the Telegram agent) keeps sessions open for days; only a recent message
+    """Hermes (the Telegram agent, retired 2026-12-13) keeps sessions open for days; only a recent message
     makes one live. A final assistant reply ends the turn, a tool call or a fresh user
     message means it is working."""
     if not os.path.exists(db_path):

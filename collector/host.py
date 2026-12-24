@@ -7,7 +7,7 @@ cached in the collector's state dir and refreshed every JOBS_EVERY / VERSIONS_EV
 Jobs are read from the scheduler itself, never from a list someone keeps by hand, so a new job
 is watched the moment it is installed (2026-11-22: alarms were lost for jobs nobody listed):
   - Linux: every systemd timer and its service, plus any failed or crash-looping service.
-    alarm@X.service.service (the OnFailure Telegram hook) folds into X as alarm_failed.
+    alarm@X.service.service (the OnFailure alarm hook, posting to Beacon's inbox) folds into X as alarm_failed.
   - macOS: his launchd agents (~/Library/LaunchAgents, not com.apple.*) and their last exit code.
   - Windows: non-Microsoft scheduled tasks, read with a hidden PowerShell (no console window).
   - his crontab lines are listed as not watched: cron keeps no result.
@@ -17,6 +17,7 @@ next_run (epoch s, or None), code (last exit code), alarm (a failure hook is wir
 own (his, not a package's or an app's), started (when a running job started), why (the failed
 run's first error-looking line). The hub decides overdue, hung and gone from these.
 """
+import datetime
 import glob
 import http.client
 import json
@@ -31,16 +32,22 @@ import sys
 import time
 
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hub'))
-import settings  # noqa: E402  (hub/settings.py: the deployment's names)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import runs as job_runs  # collector/runs.py: each job's last runs
+import settings  # hub/settings.py: the deployment's names
+from jobruns import hide, reason
 
 JOBS_EVERY = 120        # seconds between job scans
 VERSIONS_EVERY = 3600   # seconds between version checks
 FRESH_EVERY = 600       # seconds between outdated-copy reports (hub/freshness.py)
 log = logging.getLogger('host')
+# The merge gate's state on the box that runs it (client/task-agent sync-prs, same user): the same defaults as there,
+# tests/test_limits.py fails if they drift apart.
+GATE_STATE = os.environ.get('TASK_AGENT_STATE', os.path.expanduser('~/.local/state/task-agent'))
+GATE_CONTROL = os.environ.get('TASK_AGENT_CONTROL', GATE_STATE)
 WIN = sys.platform == 'win32'
 MAC = sys.platform == 'darwin'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-ERRORISH = re.compile(r'denied|fatal|error|fail|abort|cannot|could not|timed? ?out|traceback|refused', re.I)
 
 
 def run(cmd, timeout=20, encoding=None, strict=False):
@@ -134,30 +141,40 @@ def windows_stats():
             'uptime_s': round(ctypes.windll.kernel32.GetTickCount64() / 1000)}
 
 
+# the filesystems a Linux box writes on by itself, and those of plugged-in USB disks (exFAT, NTFS): those are
+# reported too, marked `external`, so the Storage tab can read their free space live (2026-12-15: its hand map of
+# a box's USB disks went stale and nothing said so); `ro` marks a disk mounted read-only
+LINUX_FS = ('ext4', 'xfs', 'btrfs', 'zfs', 'ext3', 'f2fs')
+EXTERNAL_FS = ('exfat', 'ntfs3', 'ntfs', 'fuseblk')
+
+
 def disks():
-    """Real local filesystems: size and free bytes, one row per device."""
+    """Real local filesystems: size and free bytes, one row per device; a ZFS dataset also names its pool (the hub
+    shows a pool's datasets as one disk, as they share its free space)."""
     if WIN:
-        mounts = [f'{d}:\\' for d in 'CDEFG' if os.path.exists(f'{d}:\\')]
+        mounts = [(f'{d}:\\', None, {}) for d in 'CDEFG' if os.path.exists(f'{d}:\\')]
     elif MAC:
-        mounts = ['/System/Volumes/Data' if os.path.isdir('/System/Volumes/Data') else '/']
+        mounts = [('/System/Volumes/Data' if os.path.isdir('/System/Volumes/Data') else '/', None, {})]
     else:
         mounts, seen = [], set()
         try:
             with open('/proc/mounts') as f:
                 for line in f:
-                    dev, mnt, fs = line.split()[:3]
-                    if fs in ('ext4', 'xfs', 'btrfs', 'zfs', 'ext3', 'f2fs') and dev not in seen:
+                    dev, mnt, fs, opts = line.split()[:4]
+                    if fs in LINUX_FS + EXTERNAL_FS and dev not in seen:
                         seen.add(dev)
-                        mounts.append(mnt.replace('\\040', ' '))
+                        mounts.append((mnt.replace('\\040', ' '), re.split(r'[/@]', dev)[0] if fs == 'zfs' else None,
+                                       {**({'external': True} if fs in EXTERNAL_FS else {}),
+                                        **({'ro': True} if 'ro' in opts.split(',') else {})}))
         except OSError:
-            mounts = ['/']
+            mounts = [('/', None, {})]
     out = []
-    for mnt in mounts:
+    for mnt, pool, flags in mounts:
         try:
             u = shutil.disk_usage(mnt)
         except OSError:
             continue
-        out.append({'mount': mnt, 'size': u.total, 'free': u.free})
+        out.append({'mount': mnt, 'size': u.total, 'free': u.free, **({'pool': pool} if pool else {}), **flags})
     return out
 
 
@@ -172,7 +189,7 @@ def versions():
     v = {'os': os_name(), 'python': platform.python_version(),
          'collector': first_line(['git', '-C', here, 'log', '-1', '--format=%h %cs'])}
     for name, cmd in (('claude', ['claude', '--version']), ('codex', ['codex', '--version']), ('hc', ['hc', '--version']),
-                      ('tailscale', ['tailscale', 'version'])):
+                      ('opencode', ['opencode', '--version']), ('tailscale', ['tailscale', 'version'])):
         exe = shutil.which(cmd[0]) or (os.path.expanduser('~/.local/bin/' + cmd[0])
                                        if os.path.exists(os.path.expanduser('~/.local/bin/' + cmd[0])) else None)
         if exe:
@@ -216,11 +233,14 @@ def existing(paths):
 
 # The tools a box updates by itself when the hub says it trails the newest machine. A fixed list: the hub only
 # names a tool, it never sends a command (its answer is an open read on the tailnet).
-UPDATERS = {'claude': ['claude', 'update']}
+UPDATERS = {'claude': ['claude', 'update'], 'opencode': ['opencode', 'upgrade']}
+UPDATE_EVERY = 6 * 3600  # an update started on the hub's say is not started again for this long (it may still run)
 
 
-def fresh(hub, machine):
-    """What this box has of each copy the hub lists for it; a clean checkout the hub calls stale is pulled first."""
+def fresh(hub, machine, updated_at=None):
+    """What this box has of each copy the hub lists for it; a clean checkout the hub calls stale is pulled first.
+    updated_at ({tool: when}, kept in the report cache across runs) holds a tool update back for UPDATE_EVERY."""
+    updated_at = {} if updated_at is None else updated_at
     import urllib.parse
     import urllib.request
     url = hub.rstrip('/') + '/api/freshness?' + urllib.parse.urlencode({'machine': machine})
@@ -241,10 +261,11 @@ def fresh(hub, machine):
         cmd = UPDATERS.get(tool)
         exe = cmd and (shutil.which(cmd[0]) or (os.path.expanduser('~/.local/bin/' + cmd[0])
                                                 if os.path.exists(os.path.expanduser('~/.local/bin/' + cmd[0])) else None))
-        if exe:  # in the background: an update takes minutes and the collector runs every 10 s
+        if exe and time.time() - updated_at.get(tool, 0) >= UPDATE_EVERY:  # in the background: it takes minutes
             try:
                 subprocess.Popen([exe] + cmd[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, start_new_session=not WIN)
+                updated_at[tool] = time.time()
                 out['updated'] = out.get('updated', []) + [tool]
             except OSError:
                 pass
@@ -273,7 +294,8 @@ def os_name():
 
 SHOW = ('Id', 'Description', 'ActiveState', 'SubState', 'Result', 'ExecMainStatus',
         'ExecMainStartTimestamp', 'ExecMainExitTimestamp', 'OnFailure', 'NRestarts',
-        'Transient', 'TriggeredBy', 'FragmentPath', 'UnitFileState', 'Type', 'ExecStart')
+        'Transient', 'TriggeredBy', 'FragmentPath', 'UnitFileState', 'Type', 'ExecStart', 'ConditionResult',
+        'WorkingDirectory')
 # His own units live in /etc/systemd/system (linux-setup installs them); packages own /usr/lib.
 OWN_UNIT = '/etc/systemd/system/'
 LIVE_AGENT = 'beacon-agent-'  # Beacon's live agents (client/beacon-agent): transient, yet his work, so listed
@@ -320,12 +342,61 @@ def ts(v):
 
 
 def why_failed(unit):
-    """The failed run's first error-looking line (else its last line), like unit-alarm does."""
-    lines = [x for x in run(['journalctl', '-u', unit, '-n', '60', '-o', 'cat', '--no-pager', '-q']).splitlines()
-             if x.strip() and not re.match(r'(Starting|Started|Finished|Failed to start) ', x)
-             and not re.search(r': (Main process exited|Failed with result|Triggering OnFailure|Consumed|Deactivated)', x)]
-    hit = next((x for x in reversed(lines) if ERRORISH.search(x)), None)
-    return (hit or (lines[-1] if lines else ''))[:200] or None
+    """The failed run's line that says why (hub/jobruns.py reason), keys and mail addresses hidden."""
+    lines = run(['journalctl', '-u', unit, '-n', '60', '-o', 'cat', '--no-pager', '-q']).splitlines()
+    why = reason(hide('\n'.join(lines)).split('\n'))
+    if any('start operation timed out' in x for x in lines):  # what it printed while being killed is not the cause
+        why = 'start operation timed out'
+    return why[:200] if why else None
+
+
+COMPOSE = re.compile(r'docker[ -]compose\b.*\bup\b')
+RESTARTS_BAD, YOUNG_SEC = 3, 600  # a container restarted this often and up for less than this: it is crash-looping
+
+
+def containers():
+    """{compose folder: [(service, restarts, up seconds or None, health)]} for every docker compose container here."""
+    ids = run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project']).split()
+    if not ids:
+        return {}
+    fmt = ('{{index .Config.Labels "com.docker.compose.project.working_dir"}}'
+           '\t{{index .Config.Labels "com.docker.compose.service"}}\t{{.RestartCount}}\t{{.State.StartedAt}}'
+           '\t{{.State.Status}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}')
+    out = {}
+    for line in run(['docker', 'inspect', '-f', fmt, *ids]).splitlines():
+        parts = line.split('\t')
+        if len(parts) != 6 or not parts[2].isdigit():
+            continue
+        folder, service, restarts, started, status, health = parts
+        try:
+            began = datetime.datetime.fromisoformat(started[:19] + '+00:00').timestamp()
+            up = time.time() - began if status == 'running' else None
+        except ValueError:
+            up = None
+        out.setdefault(folder, []).append((service, int(restarts), up, health))
+    return out
+
+
+def crash_loop(rows):
+    """Why a compose app is broken though its unit is active (`docker compose up` outlives its containers), or None."""
+    for service, restarts, up, health in rows:
+        if restarts >= RESTARTS_BAD and (up is None or up < YOUNG_SEC):
+            return f'its {service} container keeps restarting ({restarts} times)'
+        if health == 'unhealthy':
+            return f'its {service} container does not pass its own health check'
+    return None
+
+
+def mark_crash_loops(jobs, info):
+    """Compose apps whose containers keep restarting read as failed. Docker is asked only when a unit here runs one."""
+    units = {j['name']: info.get(j['name'] + '.service') or {} for j in jobs if j['state'] == 'ok'}
+    apps = {n for n, p in units.items() if COMPOSE.search(p.get('ExecStart') or '')}
+    boxes = containers() if apps else {}
+    for j in jobs:
+        folder = (units[j['name']].get('WorkingDirectory') or '').rstrip('/') if j['name'] in apps else None
+        broken = crash_loop(boxes.get(folder) or [])
+        if broken:
+            j['state'], j['why'] = 'failed', broken
 
 
 def service_state(p):
@@ -365,7 +436,10 @@ def linux_jobs():
                 state = 'ok'
         tp = info.get(timer['unit'], {}) if timer else {}
         if tp and tp.get('ActiveState') != 'active' and tp.get('UnitFileState') == 'enabled':
-            state, why = 'failed', 'its timer is stopped: it will not run again'  # enabled but not ticking
+            if tp.get('ConditionResult') == 'no':  # systemd skipped it: its own condition is not met on this box
+                state, why = 'never', 'not needed on this machine'
+            else:
+                state, why = 'failed', 'its timer is stopped: it will not run again'  # enabled but not ticking
         name = unit[:-len('.service')]
         kind = 'timer' if timer else 'daemon' if unit in daemon_units else 'service'
         return {'id': 'systemd:' + name, 'name': name, 'kind': kind,
@@ -403,7 +477,43 @@ def linux_jobs():
         if p.get('Transient') == 'yes' or (p.get('TriggeredBy') or '').endswith('.socket'):
             continue  # a systemd-run jail or one socket connection: gone when reset, never a job of his
         jobs.append(job(unit, p))
-    return jobs + cron_jobs()
+    mark_crash_loops(jobs, info)
+    return jobs + own_sockets() + cron_jobs()
+
+
+def own_sockets():
+    """His own listening sockets (a unit started by a connection): ok while systemd listens on them."""
+    names = run(['systemctl', 'list-unit-files', '--type=socket', '--state=enabled', '--plain', '--no-legend',
+                 '--no-pager']).split()
+    out = []
+    for unit, p in sorted(show([u for u in names if u.endswith('.socket')]).items()):
+        if (p.get('FragmentPath') or '').startswith(OWN_UNIT):
+            up = p.get('ActiveState') == 'active'
+            out.append({'id': 'systemd:' + unit, 'name': unit, 'kind': 'service', 'desc': p.get('Description') or None,
+                        'state': 'ok' if up else 'failed', 'last_run': None, 'next_run': None, 'code': None,
+                        'alarm': 'alarm@' in (p.get('OnFailure') or ''), 'alarm_failed': False, 'own': True,
+                        'why': None if up else 'enabled but not running', 'ai': None})
+    return out
+
+
+# A cron line that calls the alarm command (its name or its old one, a path to it, .sh or not) as the command word
+# of one of its commands, or that starts an alarm@ unit. An argument named notify, a notify/ folder, sd_notify,
+# notify-send or a --notify flag never count.
+ALARM_NAMES = ('notify', 'telegram-alarm')
+WRAPPERS = ('sudo', 'env', 'nice', 'nohup', 'timeout', 'then', 'do', 'else', '!')
+
+
+def alarmed(cmd):
+    cmd = cmd or ''
+    if re.search(r'\balarm@', cmd):
+        return True
+    for part in re.split(r'[;&|()]+|\$\(|`', cmd):
+        words = part.split()
+        while words and (words[0] in WRAPPERS or re.match(r'^[A-Za-z_]\w*=', words[0]) or re.match(r'^-|^\d+[smhd]?$', words[0])):
+            words.pop(0)
+        if words and re.sub(r'\.sh$', '', words[0].strip('\'"').rsplit('/', 1)[-1]) in ALARM_NAMES:
+            return True
+    return False
 
 
 def cron_jobs():
@@ -419,14 +529,40 @@ def cron_jobs():
         sched, cmd = (parts[0], line.split(None, 1)[1]) if line.startswith('@') else (' '.join(parts[:5]), parts[5])
         out.append({'id': 'cron:' + re.sub(r'\W+', '-', cmd)[:60], 'name': cmd[:80], 'kind': 'cron', 'desc': sched,
                     'state': 'unknown', 'last_run': None, 'next_run': None, 'code': None,
-                    'alarm': 'telegram-alarm' in cmd, 'alarm_failed': False, 'own': True, 'why': None,
+                    'alarm': alarmed(cmd), 'alarm_failed': False, 'own': True, 'why': None,
                     'ai': ai_of(cmd.split())})
     return out
 
 
 # ---------------------------------------------------------------- jobs: macOS
 
-def mac_jobs():
+def launchd_runs(label):
+    """How often launchd has started a job since it was loaded; None when it does not say."""
+    m = re.search(r'^\s*runs = (\d+)', run(['launchctl', 'print', f'gui/{os.getuid()}/{label}']), re.M)
+    return int(m.group(1)) if m else None
+
+
+def counted_run(counts, label, n, last, every):
+    """When a launchd job last ran. One with nothing to say writes no log, so its run is when launchd's counter moved.
+    counts: {label: {'n', 'at'}}, kept across scans."""
+    seen, now = counts.get(label), time.time()
+    if seen:
+        last = round(now) if n != seen['n'] else max(last or 0, seen['at'] or 0) or None
+    elif every and n and (last or 0) < now - every:
+        last = None  # the log is older than its schedule: not the time of its last run, which is not known yet
+    counts[label] = {'n': n, 'at': last}
+    return last
+
+
+def mac_why(loaded, code, log):
+    if not loaded:
+        return 'not loaded (launchctl list does not have it)'
+    said = reason(hide(read_tail(log)).splitlines()) if log else None
+    return (said or f'last exit code {code}')[:200]
+
+
+def mac_jobs(cache=None):
+    cache = {} if cache is None else cache
     loaded = {}
     for line in run(['launchctl', 'list']).splitlines()[1:]:
         parts = line.split('\t')
@@ -458,19 +594,17 @@ def mac_jobs():
         else:
             state = 'ok'
         log = p.get('StandardErrorPath') or p.get('StandardOutPath')
-        last = None
-        if log and os.path.exists(log):
-            last = round(os.path.getmtime(log))  # the last time it wrote anything: a lower bound for its last run
+        log = log if log and os.path.exists(log) else None
+        last = round(os.path.getmtime(log)) if log else None  # when it last wrote: a lower bound
+        n = launchd_runs(label) if own and label in loaded and not keep else None
+        if n is not None:
+            last = counted_run(cache.setdefault('launchd', {}), label, n, last, p.get('StartInterval'))
         sched = (f"every {p['StartInterval']} s" if p.get('StartInterval') else
                  'calendar' if p.get('StartCalendarInterval') else 'always on' if keep else
                  'at login' if p.get('RunAtLoad') else 'on demand')
-        why = None
-        if state == 'failed':
-            why = 'not loaded (launchctl list does not have it)' if label not in loaded else f'last exit code {code}'
-            if log and os.path.exists(log):
-                tail = [x for x in read_tail(log).splitlines() if x.strip()]
-                hit = next((x for x in reversed(tail) if ERRORISH.search(x)), None)
-                why = (hit or why)[:200]
+        why = mac_why(label in loaded, code, log) if state == 'failed' else None
+        if n is not None and state in ('ok', 'failed'):
+            job_runs.observe(cache, label, {'mark': n, 'at': last, 'ok': state == 'ok', 'why': why}, log)
         jobs.append({'id': 'launchd:' + label, 'name': label, 'kind': 'launchd', 'desc': sched, 'state': state,
                      'last_run': last, 'next_run': None, 'code': code, 'alarm': False, 'alarm_failed': False,
                      'own': own, 'why': why, 'ai': ai_of(p.get('ProgramArguments') or [p.get('Program')])})
@@ -509,7 +643,8 @@ RUNNING, NEVER = 267009, 267011
 ENDED = {0x40010004, 0xC000013A, 0x41306}  # 0x41301 running now, 0x41303 has not run yet
 
 
-def windows_jobs():
+def windows_jobs(cache=None):
+    cache = {} if cache is None else cache
     import base64  # -EncodedCommand: a multi-line -Command loses everything after its first line
     enc = base64.b64encode(PS.encode('utf-16-le')).decode()
     text = run(['powershell', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', enc], timeout=60,
@@ -535,12 +670,16 @@ def windows_jobs():
             state = 'failed' if recent else 'unknown'
         if state == 'failed' and not own:
             state = 'unknown'  # an app's own updater (OneDrive, drivers): shown, not his to fix
-        jobs.append({'id': 'schtask:' + r['name'], 'name': r['name'].lstrip('\\'), 'kind': 'schtask',
+        why = (('stopped before it finished' if (code or 0) & 0xffffffff in ENDED else
+                f'last result 0x{code & 0xffffffff:x}') if state == 'failed' else None)
+        name = r['name'].lstrip('\\')
+        if own and state in ('ok', 'failed'):
+            job_runs.observe(cache, name, {'mark': r.get('last'), 'at': r.get('last'), 'ok': state == 'ok', 'why': why})
+        jobs.append({'id': 'schtask:' + r['name'], 'name': name, 'kind': 'schtask',
                      'desc': (r.get('desc') or r.get('run') or '')[:120] or None, 'state': state,
                      'last_run': r.get('last'), 'next_run': r.get('next'), 'code': code,
                      'alarm': False, 'alarm_failed': False, 'own': own,
-                     'why': (('stopped before it finished' if (code or 0) & 0xffffffff in ENDED else
-                              f'last result 0x{code & 0xffffffff:x}') if state == 'failed' else None),
+                     'why': why,
                      'ai': ai_of((r.get('run') or '').split()) if own else None})
     return jobs
 
@@ -551,14 +690,37 @@ SERVE_EVERY = 120       # seconds between backend probes (the cheap connection s
 PROXY = re.compile(r'^(?:https?|https\+insecure)://(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)')
 
 
-def serve_config():
-    """{svc:name: [backend url, ...]} this box serves through `tailscale serve`; None without tailscale."""
+def serve_status():
+    """`tailscale serve status --json` as a dict; None without tailscale or when it can't say."""
     exe = shutil.which('tailscale') or ('/Applications/Tailscale.app/Contents/MacOS/Tailscale' if MAC else None)
     if not exe or not os.path.exists(exe):
         return None
     try:
-        d = json.loads(run([exe, 'serve', 'status', '--json'], timeout=10, strict=True) or '{}')
+        return json.loads(run([exe, 'serve', 'status', '--json'], timeout=10, strict=True) or '{}')
     except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def node_serve(d):
+    """{tailnet port: local port} that `tailscale serve` publishes on this machine's own name (http://<box>:port),
+    as opposed to a Tailscale Service (svc:name). Only proxies to this box's loopback count."""
+    out = {}
+    tcp = (d or {}).get('TCP') or {}
+    for hostport, web in ((d or {}).get('Web') or {}).items():
+        port = hostport.rsplit(':', 1)[-1]
+        if not (tcp.get(port) or {}).get('HTTP'):
+            continue  # an https port (443, --https): the hub calls http://<box>:port, which would not answer
+        for h in (web.get('Handlers') or {}).values():
+            m = PROXY.match(h.get('Proxy') or '')
+            if m:
+                out[port] = m.group(1)
+    return out
+
+
+def serve_config():
+    """{svc:name: [backend url, ...]} this box serves through `tailscale serve`; None without tailscale."""
+    d = serve_status()
+    if d is None:
         return None
     out = {}
     for name, svc in (d.get('Services') or {}).items():
@@ -589,29 +751,82 @@ def busy_ports():
     return out
 
 
-def listeners():
-    """{port: what runs there} for local listening ports (Linux): the systemd unit's Description, else
-    the process name. Lets the names list say "Budget app" instead of a port."""
+def sockets(strict=False):
+    """[(port, address, systemd unit or None, process name)] for every local TCP listener (Linux), tailscaled's own
+    node ports left out (they are the serve proxies, not the app). strict: raise when `ss` fails."""
     if WIN or MAC:
-        return {}
-    out, units = {}, {}
-    for line in run(['ss', '-ltnpH'], timeout=5).splitlines():
+        return []
+    out, units = [], {}
+    for line in run(['ss', '-ltnpH'], timeout=5, strict=strict).splitlines():
         f = line.split()
         m = re.search(r'users:\(\("([^"]+)",pid=(\d+)', line)
         if len(f) < 4 or not m or m.group(1) == 'tailscaled':  # tailscaled also listens on node ports
             continue
-        port = f[3].rsplit(':', 1)[-1]
-        unit = None
-        try:
-            with open(f'/proc/{m.group(2)}/cgroup') as c:
-                u = re.search(r'/([^/]+\.service)\s*$', c.read().strip().splitlines()[-1])
-                unit = u.group(1) if u else None
-        except OSError:
-            pass
-        if unit and unit not in units:
-            units[unit] = run(['systemctl', 'show', '-p', 'Description', '--value', unit], timeout=5).strip()
-        out.setdefault(port, units.get(unit) or m.group(1))
+        addr, port = f[3].rsplit(':', 1)
+        if m.group(2) not in units:
+            units[m.group(2)] = None
+            try:
+                with open(f'/proc/{m.group(2)}/cgroup') as c:
+                    u = re.search(r'/([^/]+\.service)\s*$', c.read().strip().splitlines()[-1])
+                    units[m.group(2)] = u.group(1) if u else None
+            except (OSError, IndexError):
+                pass
+        out.append((port, addr, units[m.group(2)], m.group(1)))
     return out
+
+
+def listeners():
+    """{port: what runs there} for local listening ports (Linux): the systemd unit's Description, else
+    the process name. Lets the names list say "Budget app" instead of a port."""
+    out, desc = {}, {}
+    for port, _, unit, proc in sockets():
+        if unit and unit not in desc:
+            desc[unit] = run(['systemctl', 'show', '-p', 'Description', '--value', unit], timeout=5).strip()
+        out.setdefault(port, desc.get(unit) or proc)
+    return out
+
+
+LOOPBACK = ('127.', '[::1]', '::1', 'localhost')
+
+
+def served_units(socks, node):
+    """[{"unit", "ports", "tailnet"}]: each systemd unit that listens, its local ports, and the ports other
+    machines reach it on at http://<this box>:port (bound beyond loopback, or published by `tailscale serve`
+    on the box's own name). The hub routes its pages by this, so a moved app is found where it runs now."""
+    by = {}
+    owner = {}
+    for port, addr, unit, _ in socks:
+        if not unit:
+            continue
+        u = by.setdefault(unit, {'unit': unit, 'ports': set(), 'tailnet': set()})
+        u['ports'].add(int(port))
+        if addr.startswith(LOOPBACK):
+            owner.setdefault(port, unit)
+        else:
+            u['tailnet'].add(int(port))
+    for tport, lport in node.items():
+        if lport in owner:
+            by[owner[lport]]['tailnet'].add(int(tport))
+    return [{'unit': u['unit'], 'ports': sorted(u['ports']), 'tailnet': sorted(u['tailnet'])}
+            for u in sorted(by.values(), key=lambda u: u['unit'])]
+
+
+def listen(cache, now):
+    """served_units, refreshed every SERVE_EVERY; None where it can't be told: Windows, macOS, or not root (`ss`
+    hides other users' processes, so their units would look stopped). A failed `ss` keeps the last good list."""
+    if WIN or MAC or os.geteuid() != 0:
+        return None
+    if not 0 <= now - cache.get('listen_at', 0) < SERVE_EVERY:
+        try:
+            socks = sockets(strict=True)
+        except (OSError, subprocess.SubprocessError):
+            socks = []
+        status = serve_status()
+        if not socks or (status is None and shutil.which('tailscale')):
+            return cache.get('listen')  # ss or tailscale failed: retried next run, the hub keeps the last good routes
+        cache['listen'] = served_units(socks, node_serve(status))
+        cache['listen_at'] = now
+    return cache.get('listen')
 
 
 def probe(url):
@@ -622,7 +837,8 @@ def probe(url):
     import urllib.request
     ctx = None
     if url.startswith('https+insecure://'):  # tailscale serve's own scheme: https, certificate not checked
-        url, ctx = 'https://' + url[len('https+insecure://'):], ssl._create_unverified_context()
+        # NOSONAR(python:S5527) on the next line: the backend's self-signed cert has no CA to check; only the status code is read
+        url, ctx = 'https://' + url[len('https+insecure://'):], ssl._create_unverified_context()  # NOSONAR
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={'Connection': 'close'}), timeout=2,
                                     context=ctx):
@@ -674,31 +890,62 @@ def serve(cache, now):
 
 # ---------------------------------------------------------------- report
 
-def scan_jobs():
+def scan_jobs(cache=None):
     try:
-        return windows_jobs() if WIN else mac_jobs() if MAC else linux_jobs()
+        return windows_jobs(cache) if WIN else mac_jobs(cache) if MAC else linux_jobs()
     except Exception as e:
         log.warning('jobs: %s: %s', type(e).__name__, e)
         return None
+
+
+def gate(now):
+    """The merge gate's switches, for Beacon's Jobs tab (hub/limits.py): None on a box where it never merged.
+    {'stopped': the kill switch's words or '', 'repos': {repo: {'merged_24h': n, 'breaker': why a revert stopped it}}}"""
+    path = os.path.join(GATE_STATE, 'automerged.json')
+    try:
+        # NOSONAR(S8707) on the next line: the gate's own state file on this box
+        with open(path) as f:  # NOSONAR
+            merged = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(os.path.join(GATE_CONTROL, 'stopped')) as f:
+            stopped = f.read().strip()[:200] or 'stopped'
+    except OSError:
+        stopped = ''
+    breakers = merged.get('_stopped')  # {repo: why}; an older file: one string that stops every repo
+    every = breakers if isinstance(breakers, str) else ''
+    per_repo = breakers if isinstance(breakers, dict) else {}
+    repos = {}
+    for repo in {k for k in merged if not k.startswith('_')} | set(per_repo):
+        runs = merged.get(repo) if isinstance(merged.get(repo), list) else []
+        repos[repo] = {'merged_24h': sum(1 for x in runs if isinstance(x, dict) and x.get('at', 0) > now - 86400),
+                       'breaker': str(per_repo.get(repo) or every)[:200]}
+    return {'stopped': stopped, 'repos': repos, 'every': every[:200], 'at': round(now)}
 
 
 def report(cache_path, now=None, hub=None, machine=None):
     """This machine for the hub: stats every call, jobs and versions from a cache refreshed on its own clock."""
     now = now or time.time()
     try:
-        with open(cache_path) as f:
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        with open(cache_path) as f:  # NOSONAR
             cache = json.load(f)
     except (OSError, ValueError):
         cache = {}
     if not 0 <= now - cache.get('jobs_at', 0) < JOBS_EVERY * (2.5 if WIN else 1):  # stale, or the clock stepped back
-        jobs = scan_jobs()
+        jobs = scan_jobs(cache)
         if jobs is not None:
             cache['jobs'], cache['jobs_at'] = jobs, now
+            try:
+                job_runs.gather(cache, jobs, now)
+            except Exception as e:  # never lose the job list over its history
+                log.warning('job runs: %s: %s', type(e).__name__, e)
     if now - cache.get('versions_at', 0) >= VERSIONS_EVERY:
         cache['versions'], cache['versions_at'] = versions(), now
     if hub and machine and now - cache.get('fresh_at', 0) >= FRESH_EVERY:
         try:
-            cache['fresh'] = fresh(hub, machine)
+            cache['fresh'] = fresh(hub, machine, cache.setdefault('updated_at', {}))
         except Exception as e:  # noqa: BLE001 - the hub away: keep the last report
             log.warning('fresh: %s: %s', type(e).__name__, e)
         cache['fresh_at'] = now
@@ -706,15 +953,29 @@ def report(cache_path, now=None, hub=None, machine=None):
            'jobs': cache.get('jobs') or [], 'jobs_at': round(cache.get('jobs_at') or 0) or None}
     if cache.get('fresh'):
         out['fresh'] = cache['fresh']
+    if cache.get('runs_out'):  # until the hub says it has them (collect.py calls runs.sent)
+        out['job_runs'] = cache['runs_out']
     try:
         out['serve'] = serve(cache, now)
     except Exception as e:  # never lose the rest of the report over the names
         log.warning('serve: %s: %s', type(e).__name__, e)
     try:
+        out['listen'] = listen(cache, now)
+    except Exception as e:  # never lose the rest of the report over what listens
+        log.warning('listen: %s: %s', type(e).__name__, e)
+    try:
+        g = gate(now)
+        if g:
+            out['gate'] = g
+    except Exception as e:  # never lose the rest of the report over the gate
+        log.warning('gate: %s: %s', type(e).__name__, e)
+    try:
         tmp = cache_path + '.tmp'
-        with open(tmp, 'w') as f:
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        with open(tmp, 'w') as f:  # NOSONAR
             json.dump(cache, f)
-        os.replace(tmp, cache_path)
+        # NOSONAR(S8707) on the next line: beside the operator's own --state file
+        os.replace(tmp, cache_path)  # NOSONAR
     except OSError:
         pass
     return out

@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 300,
+            "command": "f=\"$HOME/.claude/hooks/check-on-stop.sh\"; [ -f \"$f\" ] || exit 0; bash \"$f\" scripts/check --fast"
+          }
+        ]
+      }
+    ]
+  }
+}

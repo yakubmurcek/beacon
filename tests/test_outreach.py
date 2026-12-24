@@ -114,6 +114,17 @@ class OutreachTest(unittest.TestCase):
         self.assertEqual((projects["single"]["name"], projects["single"]["leads"]), ("Single firms", 2))
         self.assertNotIn("group", next(x for x in v["leads"] if x["name"] == "Fit Life"))
 
+    def test_the_page_gets_a_light_list_and_the_details_behind_it(self):
+        sections = [{'title': 'The mail', 'mail': {'to': 'a@example.com', 'body': 'Hello'}, 'rows': []},
+                    {'title': 'Contact', 'rows': [{'text': '1', 'url': 'tel:1'}, {'text': 'Site', 'url': 'https://example.com'}]}]
+        lead = {'project': 'gyms', 'name': 'Gym', 'detail': sections, 'moves': [{'id': 'm', 'label': 'Write', 'brief': 'long'}]}
+        self.o.view = lambda: {'leads': [lead], 'projects': []}
+        self.o.leads_view = self.o.view
+        row = self.o.page()['leads'][0]
+        self.assertEqual(row['detail'], [{'mail': {'to': 'a@example.com'}}, {'rows': [{'url': 'tel:1', 'text': '1'}]}])
+        self.assertEqual(row['moves'], [{'id': 'm', 'label': 'Write'}])
+        self.assertEqual(self.o.details(), {'detail': {'gyms/Gym': sections}})
+
     def test_open_cards_of_a_lead_group_ride_along(self):
         class Cards:
             def list(self, status='open', limit=500):
@@ -126,7 +137,7 @@ class OutreachTest(unittest.TestCase):
 
     def test_a_list_shows_the_jobs_that_keep_it_fresh(self):
         class Machines:
-            def view(self):
+            def recent(self):
                 return {'machines': [{'machine': 'box', 'jobs': [{'name': 'gym-scan', 'status': 'ok', 'last_run': 10, 'next_run': 20, 'code': 0}]}]}
         feeds = Outreach(self.brain, self.projects, machines=Machines()).view()['feeds']
         self.assertEqual(feeds[0], {'project': 'gyms', 'job': 'gym-scan', 'what': 'Finds new gyms', 'machine': 'box',
@@ -142,8 +153,8 @@ class OutreachTest(unittest.TestCase):
                 t = dict(fields, id=len(self.rows) + 1, updated_at=0, sessions=['s1'], last_note=None)
                 self.rows.insert(0, t)
                 return t
-            def list(self, status='open', q=None, limit=500):
-                return [t for t in self.rows if q in t['body'] and t['status'] in status.split(',')]
+            def marked(self, marker):
+                return [t for t in self.rows if marker in t['body'] and t['status'] in ('todo', 'doing', 'done')]
         tasks = Tasks()
         o = Outreach(self.brain, self.projects, tasks=tasks,
                      live=lambda: {'machines': [{'machine': 'box', 'sessions': [{'id': 's1', 'state': 'working', 'doing': 'Writing'}]}]})

@@ -1,0 +1,349 @@
+# pyright: strict
+"""Loose ends (task 2480): what his sessions left unfinished, as four counts on top of Team.
+
+The owner runs many sessions at once and cannot remember what each left behind (2026-12-14: 209 open PRs, 189 tied to
+no task, 138 tasks "doing" and 80 of them untouched for two days). Sessions said "done" while their PR sat unmerged, or
+ended on "another session's test is broken". This module reads the truth from GitHub and the task list, never from
+what a session said:
+
+- unmerged: every open PR in his repos (one GitHub search), each marked with
+  - its merge path: `gate` when its repo has `.agent/automerge.json` and CI (Beacon's merge gate can land it), else
+    `none` (it waits for a person forever: the pile that grows),
+  - its task: a task id in its body or branch, or a task note that links it,
+  - red: its checks fail.
+- stalled: tasks marked doing that nobody touched for STALL_HOURS.
+- waiting: decisions open on his deck.
+- asks: his own asks of the last few days, one true state each (needs him, red, stuck, unmerged, working, done),
+  which is what the page shows (2026-12-14, his pick over the four count tiles: "it's not really helping me").
+
+Done means merged: `held(task)` names the open PRs of a task, and Tasks.update keeps a task with one open as doing
+(tag `awaiting-merge`) instead of done; `settle()` closes it once GitHub shows the PR merged, or puts it back on his
+list when the PR was closed unmerged.
+
+GitHub takes seconds, so the page never waits: view() answers from the last read and refreshes in the background
+once it is older than MAX_AGE, like hub/uptime.py.
+"""
+import json
+import logging
+import re
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any, TypedDict
+
+from settings import OWNER, PROJECT_NAMES
+from tasks import HOLD_TAG
+
+log = logging.getLogger('beacon.loose')
+
+MAX_AGE = 600
+PAGE = 50  # a page of 100 with labels and checks times out on GitHub's side (2026-12-14)
+PAGES = 10
+STALL_HOURS = 48
+RETRY = 60  # seconds after a failed read
+OLD_DAYS = 7
+ASK_DAYS = 3  # "Your asks": what he asked for in the last few days
+STUCK_HOURS = 6  # doing, no session at work and no news this long: stuck
+NOT_ASKS = ('auto', 'decision', 'parked', 'idea')  # tags of tasks a job or a card filed, not his asks
+# the order a row's state is picked in, and the page's order: what needs him first, done last
+ASK_STATES = ('needs_you', 'red', 'stuck', 'unmerged', 'working', 'between', 'queued', 'done')
+
+QUERY = """query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: PAGE, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest {
+      number title url createdAt updatedAt isDraft headRefName bodyText
+      repository { name
+        automerge: object(expression: "HEAD:.agent/automerge.json") { id }
+        ci: object(expression: "HEAD:.github/workflows") { id } }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+    } }
+  }
+}""".replace('PAGE', str(PAGE))
+
+TASK_IN_TEXT = re.compile(r'/#/task/(\d+)|^[Tt]ask #(\d{3,6})\b', re.M)  # a task link, or a line that starts with it
+TASK_IN_BRANCH = re.compile(r'(?:^|/)task-(\d{3,6})\b')
+PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
+RED = ('FAILURE', 'ERROR')
+WAIT_NOTE = '🔒 Waiting for merge: '  # never ⏳: a ⏳ note is a question for him (questions.task_note)
+
+Run = Callable[..., Any]  # subprocess.run, or a fake in the tests
+
+
+class PR(TypedDict):
+    repo: str
+    number: int
+    title: str
+    url: str
+    draft: bool
+    age_days: int
+    path: str  # gate | none
+    red: bool
+    tasks: list[int]
+    marked: list[int]
+
+
+def search(owner: str, run: Run = subprocess.run) -> list[dict[str, Any]]:
+    """Every open PR in the owner's repos, as GitHub's search nodes. Raises on a failed or partial read."""
+    nodes: list[dict[str, Any]] = []
+    after: str | None = None
+    for _ in range(PAGES):
+        cmd = ['gh', 'api', 'graphql', '-F', f'q=is:pr is:open user:{owner}', '-f', f'query={QUERY}']
+        if after:
+            cmd += ['-F', f'after={after}']
+        page = read_page(cmd, run)
+        nodes += [n for n in page['nodes'] if n]
+        if not page['pageInfo']['hasNextPage']:
+            return nodes
+        after = str(page['pageInfo']['endCursor'])
+    raise RuntimeError(f'more than {PAGES * PAGE} open PRs: the read would be partial')
+
+
+def read_page(cmd: list[str], run: Run, tries: int = 3) -> Any:
+    """One search page; GitHub answers a heavy search with a 502 now and then (2026-12-14), so a page gets three tries."""
+    for left in range(tries - 1, -1, -1):
+        try:
+            out = run(cmd, capture_output=True, text=True, timeout=60, check=True)
+            return json.loads(out.stdout)['data']['search']
+        except (subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            if not left:
+                raise
+            time.sleep(2)
+    raise AssertionError('unreachable')
+
+
+def pr_state(url: str, run: Run = subprocess.run) -> str | None:
+    """OPEN, MERGED or CLOSED, or None when GitHub can't say."""
+    try:
+        out = run(['gh', 'pr', 'view', url, '--json', 'state', '-q', '.state'], capture_output=True, text=True,
+                  timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    state = str(out.stdout).strip()
+    return state if out.returncode == 0 and state in ('OPEN', 'MERGED', 'CLOSED') else None
+
+
+def tasks_in(node: dict[str, Any]) -> set[int]:
+    ids = {int(a or b) for a, b in TASK_IN_TEXT.findall(str(node.get('bodyText') or ''))}
+    ids |= {int(x) for x in TASK_IN_BRANCH.findall(str(node.get('headRefName') or ''))}
+    return ids
+
+
+def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float) -> PR:
+    """One open PR, in the words the page shows."""
+    repo: dict[str, Any] = node['repository']
+    commits: Any = node.get('commits') or {}
+    found: list[Any] = commits.get('nodes') or []
+    rolls: list[Any] = [c['commit'].get('statusCheckRollup') for c in found]
+    last: Any = (rolls[-1] or {}) if rolls else {}
+    checks: Any = last.get('state')
+    created = datetime.fromisoformat(str(node['createdAt']).replace('Z', '+00:00')).timestamp()
+    marked = tasks_in(node)
+    url = str(node['url'])
+    return {'repo': str(repo['name']), 'number': int(node['number']), 'title': str(node['title']), 'url': url,
+            'draft': bool(node.get('isDraft')), 'age_days': max(0, int((now - created) // 86400)),
+            'path': 'gate' if repo.get('automerge') and repo.get('ci') else 'none',
+            'red': checks in RED, 'tasks': sorted(marked | linked.get(url, set())), 'marked': sorted(marked)}
+
+
+class Loose:
+    def __init__(self, store: Any, tasks: Any = None, questions: Any = None, run: Run = subprocess.run,
+                 owner: str | None = None) -> None:
+        self.store = store
+        self.tasks = tasks
+        self.questions = questions
+        self.run = run
+        self.owner: str = owner or str(OWNER.get('github') or '')
+        self.prs: list[PR] | None = None  # the last good read
+        self.read_at = 0.0
+        self.error: str | None = None
+        self.busy = False
+        self.lock = threading.Lock()
+
+    def attach(self) -> None:
+        """The task list asks held() before a task turns done (the first read starts with the hub's start-up jobs)."""
+        if self.tasks is not None:
+            self.tasks.hold = self.held
+
+    def notes(self, tid: int) -> list[str]:
+        task: Any = self.tasks.get(tid) if self.tasks is not None else None
+        return [str(c['text']) for c in task['comments']] if task else []
+
+    # ---- GitHub side
+
+    def linked(self) -> dict[str, set[int]]:
+        """PR url -> task ids whose notes or body name it (what the page shows as the PR's task)."""
+        out: dict[str, set[int]] = {}
+        with self.store.connect() as con:
+            rows: list[Any] = con.execute(
+                "SELECT task_id AS id, text FROM task_comments WHERE text LIKE '%/pull/%' "
+                "UNION ALL SELECT id, body AS text FROM tasks WHERE body LIKE '%/pull/%'").fetchall()
+        for r in rows:
+            for url in PR_URL.findall(str(r['text'])):
+                out.setdefault(url, set()).add(int(r['id']))
+        return out
+
+    def refresh(self) -> None:
+        try:
+            nodes = search(self.owner, self.run)
+            now = time.time()
+            linked = self.linked()
+            self.prs = sorted((shape(n, linked, now) for n in nodes), key=lambda p: -p['age_days'])
+            self.read_at, self.error = now, None
+        except Exception as e:  # GitHub down or a bad token: keep the last read, say so on the page
+            log.warning('loose ends: GitHub read failed: %s', e)
+            self.error = 'GitHub not read'
+            self.read_at = time.time() - MAX_AGE + RETRY  # try again in a minute, not on every page view
+        try:
+            self.settle()
+        except Exception:  # a failed write must not look like a failed GitHub read
+            log.exception('loose ends: settling held tasks failed')
+        finally:
+            with self.lock:
+                self.busy = False
+
+    def kick(self, wait: bool = False) -> None:
+        if not self.owner or time.time() - self.read_at < MAX_AGE:
+            return
+        with self.lock:
+            if self.busy:
+                return
+            self.busy = True
+        job = threading.Thread(target=self.refresh, daemon=True)
+        job.start()
+        if wait:
+            job.join(120)
+
+    # ---- done means merged
+
+    def held(self, tid: int) -> list[str]:
+        """The task's own PRs that GitHub says are open right now. Its own: named in its newest note (the PR its
+        session reported, as the task agent's sync_prs reads it), or named anywhere on it while the PR's body or
+        branch carries the task's marker. Each is checked live, so a PR merged a second ago never holds a close;
+        GitHub unreadable holds nothing (never block on a blind spot)."""
+        texts = [t for t in self.notes(tid) if not t.startswith(WAIT_NOTE)]
+        newest = set(PR_URL.findall(texts[-1])) if texts else set[str]()
+        named = {u for t in texts for u in PR_URL.findall(t)}
+        marked = {p['url'] for p in self.prs or [] if tid in p['marked']}
+        own = sorted(newest | (named & marked))
+        return [u for u in own if pr_state(u, self.run) == 'OPEN']
+
+    def settle(self) -> None:
+        """A held task moves once every PR it waits on (its newest 🔒 note) has left OPEN on GitHub: one merged ->
+        done, all closed unmerged -> back on his list. One GitHub can't read waits for the next pass."""
+        if self.tasks is None:
+            return
+        with self.store.connect() as con:
+            rows: list[Any] = con.execute("SELECT id FROM tasks WHERE status = 'doing' AND tags LIKE ?",
+                                          (f'%"{HOLD_TAG}"%',)).fetchall()
+        for r in rows:
+            tid = int(r['id'])
+            waits = [t for t in self.notes(tid) if t.startswith(WAIT_NOTE)]
+            states = [pr_state(u, self.run) for u in (PR_URL.findall(waits[-1]) if waits else [])]
+            if None in states or 'OPEN' in states:
+                continue
+            if 'MERGED' in states:  # done; the hold looks live again, so another open PR of its own holds it anew
+                self.tasks.update(tid, {'status': 'done'})
+                self.tasks.comment(tid, '✅ Its PR merged on GitHub, so the task is done.', author='beacon')
+            else:
+                self.tasks.update(tid, {'status': 'todo'})
+                self.tasks.comment(tid, '↩️ Its PR was closed without merging. Back on his list.', author='beacon')
+
+    # ---- the page
+
+    def stalled(self, now: float) -> list[dict[str, Any]]:
+        cut = now - STALL_HOURS * 3600
+        with self.store.connect() as con:
+            rows: list[Any] = con.execute(
+                "SELECT id, project, title, updated_at FROM tasks WHERE status = 'doing' "
+                "AND updated_at < ? AND tags NOT LIKE ? ORDER BY updated_at", (cut, f'%"{HOLD_TAG}"%')).fetchall()
+        return [{'id': r['id'], 'project': r['project'], 'title': r['title'],
+                 'idle_days': int((now - float(r['updated_at'])) // 86400)} for r in rows]
+
+    def asks(self, now: float) -> list[dict[str, Any]]:
+        """His asks of the last ASK_DAYS (tasks, minus the ones jobs and cards file), each with one true state and
+        where a tap goes: needs_you (a decision open on it) > red (its PR fails checks) > stuck (doing, nothing at
+        work, no news for STUCK_HOURS) > unmerged (its PR open) > working (a linked session at work) > between (doing,
+        quiet less than STUCK_HOURS) > queued (not started) > done. Read from the task list, GitHub and the live
+        sessions, never from what a session said."""
+        with self.store.connect() as con:
+            rows: list[Any] = con.execute(
+                "SELECT id, project, title, status, tags, updated_at, closed_at FROM tasks WHERE created_at > ? "
+                "AND status != 'dropped' ORDER BY id DESC", (now - ASK_DAYS * 86400,)).fetchall()
+            mine = [r for r in rows if not set(json.loads(r['tags'] or '[]')) & set(NOT_ASKS)]
+            cut = (now - ASK_DAYS * 86400,)
+            sess: list[Any] = con.execute('SELECT l.task_id, l.session_id FROM task_sessions l JOIN tasks t ON t.id = l.task_id '
+                                          'WHERE t.created_at > ? ORDER BY l.linked_at', cut).fetchall()
+            asked: list[Any] = con.execute("SELECT q.task_id, q.id FROM questions q JOIN tasks t ON t.id = q.task_id "
+                                           "WHERE q.status = 'open' AND t.created_at > ?", cut).fetchall()
+        live_now: dict[str, Any] = self.store.live_now()
+        machines: list[dict[str, Any]] = live_now.get('machines') or []
+        working: set[str] = set()
+        for m in machines:
+            on: list[dict[str, Any]] = m.get('sessions') or []
+            working |= {str(x['id']) for x in on if x.get('state') == 'working' and (x.get('idle_s') or 0) < 600}
+        by_task: dict[int, list[str]] = {}
+        for r in sess:
+            by_task.setdefault(int(r['task_id']), []).append(str(r['session_id']))
+        q = {int(r['task_id']): int(r['id']) for r in asked}
+        prs: dict[int, list[PR]] = {}
+        for p in self.prs or []:
+            for t in p['tasks']:
+                prs.setdefault(t, []).append(p)
+        out: list[dict[str, Any]] = []
+        for r in mine:
+            tid = int(r['id'])
+            ss = by_task.get(tid, [])
+            live = [x for x in ss if x in working]
+            own = prs.get(tid, [])
+            red = [p for p in own if p['red']]
+            quiet = (now - float(r['updated_at'])) / 3600
+            if r['status'] == 'done':
+                state = 'done'
+            elif tid in q:
+                state = 'needs_you'
+            elif red:
+                state = 'red'
+            elif own or HOLD_TAG in (r['tags'] or ''):
+                state = 'working' if live else 'unmerged'
+            elif live:
+                state = 'working'
+            elif r['status'] == 'doing':
+                state = 'stuck' if quiet >= STUCK_HOURS else 'between'
+            else:
+                state = 'queued'
+            pr = (red or own or [None])[0]
+            name = str(PROJECT_NAMES.get(r['project']) or r['project'])
+            out.append({'id': tid, 'project': name, 'title': r['title'], 'state': state,
+                        'hours': int(quiet), 'session': (live or ss or [None])[-1], 'question': q.get(tid),
+                        'pr': pr['url'] if pr else None, 'pr_repo': pr['repo'] if pr else None})
+        out.sort(key=lambda a: (ASK_STATES.index(a['state']), a['hours']))
+        return out
+
+    def waiting(self) -> int:
+        return 0 if self.questions is None else len(self.questions.list(limit=500))
+
+    def view(self) -> dict[str, Any]:
+        self.kick()
+        now = time.time()
+        read = self.prs is not None
+        prs = self.prs or []
+        stalled = self.stalled(now)
+        repos: dict[str, int] = {}
+        for p in prs:
+            if p['path'] == 'none':
+                repos[p['repo']] = repos.get(p['repo'], 0) + 1
+        return {
+            'read_at': self.read_at if read else None, 'error': self.error,
+            'counts': {'unmerged': len(prs) if read else None, 'no_path': sum(repos.values()),
+                       'no_task': sum(not p['tasks'] for p in prs), 'old': sum(p['age_days'] >= OLD_DAYS for p in prs),
+                       'red': sum(p['red'] for p in prs) if read else None,
+                       'stalled': len(stalled), 'waiting': self.waiting()},
+            'no_path_repos': sorted(repos.items(), key=lambda kv: -kv[1]),
+            'prs': prs,
+            'stalled': stalled,
+            'asks': self.asks(now),
+        }

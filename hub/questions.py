@@ -6,7 +6,7 @@ An agent asks with its own pick as the default and goes on working with it (`tas
 question with no safe default blocks: that agent does everything else and ends its turn, and
 answer-dispatcher resumes it when he answers (task 1884). Three more ways in, so the page holds every question:
   - a `⏳` note on a task (the task agent's and the router's questions) becomes a question; his
-    note on that task, wherever he wrote it (Telegram replies land as his notes), answers it;
+    note on that task, wherever he wrote it (the task page, the tasks CLI), answers it;
   - an AskUserQuestion he answered in a chat is logged as an answered one (a PostToolUse hook);
   - `tasks answer` from a terminal.
 The log is the answered ones: what was asked, the agent's default, his answer, and the kind.
@@ -20,7 +20,7 @@ import re
 import threading
 import time
 
-from settings import OWNER_ID, OWNER_NAME
+from settings import OWNER_ID, OWNER_NAME, local
 
 try:
     from . import gate, pictures
@@ -33,7 +33,8 @@ except ImportError:  # run as a script from hub/
 log = logging.getLogger('beacon.questions')
 
 STATUSES = ('open', 'answered', 'withdrawn')
-VIA = ('page', 'chat', 'task', 'cli', 'rule')  # rule: a standing rule he approved answered it (hub/rules.py)
+VIA = ('page', 'chat', 'task', 'cli', 'rule', 'desk')  # rule: a standing rule he approved answered it (hub/rules.py);
+# desk: the button box on his desk (hub/desk.py), which writes with the agents' token, so never his approval
 KIND_RE = re.compile(r'[^a-z0-9]+')
 QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, TEXT_MAX = 400, 200, 8, 20000
 ASK_NOTE = re.compile(r'^⏳\s*(?:Needs you:)?\s*', re.I)
@@ -92,6 +93,15 @@ COLUMNS = (('blocking_reason', 'TEXT'), ('asked_blocking', 'INTEGER NOT NULL DEF
 # ask by these words, logged with his own 👎 flags in one place (`bad()`, Labs "bad_questions"); `tasks ask` is
 # refused on them so the asking agent fixes the card before he ever sees it.
 TASK_HEAD = re.compile(r'^Task #\d+: [^\n]*$')
+# The card's one shape (2026-12-21, his words: "the agent can put so much different stuff there, different formats … I
+# don't know what to expect"): the question as the title, the context's first line as the one line why it matters,
+# the picture, the answers, and the pick's reason (its option's detail) as "Why:". The card folds the rest of the
+# context under Details, so a new card keeps it short; below a `---` line is the agent's own and is not counted.
+WHY_LINE_MAX = 160
+CONTEXT_LINES_MAX = 4  # the why line and at most three short bullets
+CONTEXT_SHOWN_MAX = 600
+FOR_AGENT = re.compile(r'\n-{3,}\n|\n?\*\*How to remove\*\*')
+LIST_MARK = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s+')
 # What he needs to see or try to decide (2026-11-22: "I can't decide without seeing it", and opening
 # Claude to look is what Beacon exists to avoid): links shown as a big "Open it" button, pictures shown on the card.
 STEPS_MAX, STEP_MAX = 12, 160  # a card he does by hand: a short checklist, each step one tap or one field
@@ -105,12 +115,34 @@ AUDIO_TYPES = {'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'wav': 'audio/wav', 'ogg
 AUDIO_URL = re.compile(r'\.(mp3|m4a|wav|ogg)(\?.*)?$', re.I)
 FEEDBACK_KIND = 'feedback'  # his marked-up screenshot from a page's feedback button: work to start, not a decision
 DECISION_TAG = 'decision'  # the small task filed for a question asked outside any task (task 1776)
+HANDED_BACK = ('↩️ His answer went back to the chat that asked, so the work goes on there; this task only held '
+               'the question. That session reports its own result.')
 LATER_SECONDS = 5 * 3600  # his Later: quiet this long on every device (2026-11-24: "at least 5 hours")
 FLAG_ANSWER = '👎 Makes no sense, ask again as a new card with what I need:'
 DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the task and closes it itself
 ANSWER_AUTHOR = 'decisions'  # his page answer, copied onto the task as a note: not the owner's id, which would answer again
-APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note (Telegram). An agent logs cli and chat.
+APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note. An agent logs cli and chat.
 APPROVAL_SECONDS = 24 * 3600
+
+
+def shape_lint(context):
+    """Why a context does not fit the card's shape (plain words for the asker), or []."""
+    shown = FOR_AGENT.split('\n' + (context or '').strip(), maxsplit=1)[0]
+    lines = [x.strip() for x in shown.splitlines() if x.strip()]
+    if lines and TASK_HEAD.match(lines[0]):  # a task note's own head: the why comes after it
+        lines = lines[1:]
+    if not lines:
+        return []
+    out = []
+    first = LIST_MARK.sub('', lines[0])
+    if len(first) > WHY_LINE_MAX:
+        out.append(f'a long first line ({len(first)} characters): the first line of -c is the one line under the '
+                   f'title that says why it matters, keep it under {WHY_LINE_MAX}')
+    if len(lines) > CONTEXT_LINES_MAX or len('\n'.join(lines)) > CONTEXT_SHOWN_MAX:
+        out.append(f'too much context ({len(lines)} lines): the card shows one line of why and folds the rest away; '
+                   f'keep -c to that line and at most {CONTEXT_LINES_MAX - 1} short bullets (under {CONTEXT_SHOWN_MAX} '
+                   'characters), notes for the agent under a --- line')
+    return out
 
 
 def answered_via(requested, default, hands):
@@ -220,6 +252,7 @@ SUPERSEDED_SEC = 600
 # His own words on a task (an answer that is not the agent's pick), from the last days, are shown to an agent
 # before it asks again on that task (?292, ?294 asked what he had answered; a TikTok slide card went 8 rounds).
 SAID_DAYS, SAID_MAX = 7, 5
+HAS_LINK = re.compile(r'https?://\S')  # a link in the text is something to look at
 SAID_WHY = 'he already said on task {}'
 STALE_NOTE = f'not answered in {STALE_DAYS} days: the card left the deck'
 
@@ -228,14 +261,36 @@ def said_text(task_id, said):
     """The refusal that shows an asking agent what he already said on its task."""
     lines = [f'he already answered on this task (#{task_id}) in his own words; read it before asking him again:']
     for q in said:
-        when = time.strftime('%m-%d %H:%M', time.localtime(q['answered_at'] or q['created_at']))
+        when = local(q['answered_at'] or q['created_at']).strftime('%m-%d %H:%M')
         lines.append(f"- {when} „{q['question'][:120]}“ → he said: {' '.join(q['answer'].split())[:400]}")
-    lines.append('If his words already answer your question, act on them and do not ask. Showing him something to look '
-                 'at or approve again? First have a fresh reviewer (a helper that never saw your work) check it against '
-                 'each point above, fix what it finds, and say on the card what changed for each. Then run the same '
-                 '`tasks ask` again: it passes this time.')
+    # A rough sketch or draft he asked to see skips the fresh reviewer: it only has to show the idea, and a helper's
+    # full review of a blockout cost time for nothing (his call, 2026-12-14: "Yes, skip for sketches").
+    lines.append('If his words already answer your question, act on them and do not ask. Showing him finished work to '
+                 'look at or approve again? First have a fresh reviewer (a helper that never saw your work) check it '
+                 'against each point above, fix what it finds, and say on the card what changed for each. A rough '
+                 'sketch or draft skips the reviewer (only one he asked for as a sketch): list its faults yourself '
+                 'against each point instead. Then run '
+                 'the same `tasks ask` again: it passes this time.')
     return '\n'.join(lines)
 
+
+
+REASONS_SECONDS = 3600
+REASONS_MAX = 1500
+
+
+def reasons(task, note):
+    """The plain note an agent wrote right before its one-line ⏳ question (the task agent's brief: "any reasons go
+    in a plain tasks note first"): the card's context, so he can answer without opening the task. Of 112 ⏳ cards in
+    the week to 2026-12-01, every one had only the task title as context and 90 were withdrawn unanswered."""
+    for c in reversed(task.get('comments') or []):
+        if c['id'] == note['id'] or c['at'] > note['at']:
+            continue
+        if c['author'] != note['author'] or c['text'].startswith('⏳') or note['at'] - c['at'] > REASONS_SECONDS:
+            return ''
+        said = c['text'].strip()
+        return said if len(said) <= REASONS_MAX else said[:REASONS_MAX - 1].rstrip() + '…'
+    return ''
 
 class Questions:
     def __init__(self, store, tasks=None):
@@ -275,7 +330,8 @@ class Questions:
         q['steps'] = json.loads(q.get('steps') or '[]')
         q['lint'] = json.loads(q.get('lint') or '[]')
         # A question he must look at or try, with nothing on the card to look at: the card says so.
-        q['needs_see'] = not q['see'] and not any(x.get('url') for x in q['steps']) and not q.get('see_none') and bool(gate.rules.needs_look(
+        q['needs_see'] = not q['see'] and not HAS_LINK.search(q['context'] or '') and not any(
+            x.get('url') for x in q['steps']) and not q.get('see_none') and bool(gate.rules.needs_look(
             '\n'.join([q['question'], q['kind'] or '', *[o['label'] + ' ' + (o.get('detail') or '') for o in q['options']]])))
         return q
 
@@ -420,10 +476,12 @@ class Questions:
     # ------------------------------------------------------------ card quality
 
     def lint(self, question, context, options, default, steps, see):
-        """Why a new card would leave him guessing (plain words, for the asker), or [] when it reads on its own."""
+        """Why a new card would leave him guessing (plain words, for the asker), or [] when it reads on its own.
+        The card's shape (shape_lint) is checked in create, on a strict ask only."""
         why = []
         if not (context or '').strip() or TASK_HEAD.match((context or '').strip()):
-            why.append('no context: say what it is about and what each answer does (-c, 2-4 bullets)')
+            why.append('no context: say what it is about and what each answer does '
+                       '(-c: one line why it matters, then at most 3 short bullets)')
         if not options and not default and not steps:
             why.append('nothing to tap: give 2-4 options or a default he can accept in one tap')
         with self.store.connect() as con:
@@ -467,6 +525,23 @@ class Questions:
                                (since, limit)).fetchall()
         return [self.row(r) for r in rows]
 
+    def lint_rate(self, weeks=4, now=None):
+        """Cards the lint caught, per way in (the source before its first ':', '(none)' for `tasks ask`) and ISO week,
+        newest week first: [{'source', 'week', 'cards', 'failing'}]. Feedback screenshots are work, not cards."""
+        now = now or time.time()
+        start = now - weeks * 7 * 86400
+        with self.store.connect() as con:
+            rows = con.execute('SELECT source, lint, created_at FROM questions WHERE created_at >= ? AND kind != ?',
+                               (start, FEEDBACK_KIND)).fetchall()
+        out = {}
+        for r in rows:
+            y, w, _ = local(r['created_at']).isocalendar()
+            key = ((r['source'] or '').split(':', 1)[0] or '(none)', f'{y}-W{w:02d}')
+            c = out.setdefault(key, {'source': key[0], 'week': key[1], 'cards': 0, 'failing': 0})
+            c['cards'] += 1
+            c['failing'] += (r['lint'] or '[]') != '[]'
+        return sorted(out.values(), key=lambda c: (c['week'], c['source']), reverse=True)
+
     # ------------------------------------------------------------ writes
 
     def create(self, fields, author='agent', hands=True):
@@ -487,7 +562,8 @@ class Questions:
                 ask['project'] = self.tasks.get(ask['task_id'])['project']
         lint = [] if ask['answer'] else self.lint(ask['question'], ask['context'], ask['options'], ask['default'],
                                                   ask['steps'], ask['see'])
-        if fields.get('strict') and not ask['answer']:
+        if fields.get('strict') and not ask['answer']:  # endings, note asks and box cards write long contexts
+            lint += shape_lint(ask['context'])  # on purpose: logging them would flood the bad-card log
             self.refuse_if_unfit(ask, lint, author)
         if ask['task_id'] is None and self.tasks is not None and not ask['answer']:
             ask['task_id'] = self.file_task(ask['question'], fields.get('context'), ask['project'], ask['session_id'])
@@ -660,8 +736,8 @@ class Questions:
                 (q['session_id'], q['task_id'], q['id'], q['created_at'] - SUPERSEDED_SEC))]
         for qid in ids:
             self.withdraw(qid, f"he answered a newer card of the same session (?{q['id']})", drop=False)
-        if ids and self.tasks is not None:  # he decided on it: a hub-filed task closes done once his answer is taken
-            self.drop_emptied(q['task_id'], 'done')
+        if ids and self.tasks is not None:  # the older cards were all it held: the asking session carries on
+            self.drop_emptied(q['task_id'], 'dropped', HANDED_BACK)
 
     @staticmethod
     def notify(fn, q):
@@ -703,13 +779,13 @@ class Questions:
         if q.get('answer_note'):
             line += f"\n{q['answer_note']}"
         self.tasks.comment(q['task_id'], line, ANSWER_AUTHOR)
-        if q.get('taken_by') != DISPATCHER:  # taken by its live chat: the filed task held only the question
-            self.drop_emptied(q['task_id'], 'done')
+        if q.get('taken_by') != DISPATCHER:  # taken by its live chat: the work goes on there, not on this task
+            self.drop_emptied(q['task_id'], 'dropped', HANDED_BACK)
 
     def answer(self, qid, fields, via='page', hands=True):
         """His answer: an option's label or his own words, a note, and whether it should become a
         standing rule. A task's question answered here is passed to the task agent, which applies it
-        the way it applies a Telegram reply (applied_at stays empty until it has). `hands`: as in create()."""
+        the way it applies his note on the task (applied_at stays empty until it has). `hands`: as in create()."""
         if not isinstance(fields, dict):
             raise ValueError('body: expected a JSON object')
         q = self.get(qid)
@@ -730,7 +806,7 @@ class Questions:
                          via, now, applied, now, qid, 'open'))
         if not cur.rowcount:  # answered in the meantime, by another device or a relay
             raise ValueError('status: this question was just answered')
-        q = self.get(qid)
+        q = self.get(qid) or q
         if applied:
             self.notify(self.note_answer, q)
         self.notify(self.supersede, q)
@@ -764,21 +840,6 @@ class Questions:
                         (None if off else time.time() + LATER_SECONDS, time.time(), qid, 'open'))
         return self.get(qid)
 
-    def reword(self, qid, question, options, default, context):
-        """An open card rewritten as a decision (hub/endings.py: a session's reply turned into question + buttons).
-        Never over an answer that landed meanwhile. Returns the card, or None when it is no longer open."""
-        question = text(question, 'question', QUESTION_MAX, required=True)
-        options = check_options(options)
-        default = text(default, 'default', OPTION_MAX)
-        if default not in [o['label'] for o in options]:
-            default = options[0]['label'] if options else None
-        with self.store.connect() as con:
-            cur = con.execute("UPDATE questions SET question = ?, options = ?, default_answer = ?, context = ?, updated_at = ? "
-                              "WHERE id = ? AND status = 'open'",
-                              (question, json.dumps(options, ensure_ascii=False), default,
-                               text(context, 'context', TEXT_MAX) or '', time.time(), qid))
-        return self.get(qid) if cur.rowcount else None
-
     def withdraw(self, qid, note=None, drop=True):
         """The asker no longer needs it (it found out, or the work moved on), or he dismissed it."""
         q = self.get(qid)
@@ -792,18 +853,23 @@ class Questions:
                 self.drop_emptied(q['task_id'])
         return self.get(qid)
 
-    def drop_emptied(self, task_id, status='dropped'):
-        """A task the hub filed only to hold a question, with nothing left to decide or do: closed (dropped
-        when withdrawn, done when his answer was taken by the asking chat). A run answer-dispatcher starts
-        closes its own."""
-        t = self.tasks.get(task_id)
-        if not t or t['status'] != 'todo' or DECISION_TAG not in t['tags']:
+    def drop_emptied(self, task_id, status='dropped', why=''):
+        """A task the hub filed only to hold a question, with nothing left on it: closed, never done (2026-12-14:
+        80 of 100 closed done on his answer alone, a paywall redo showed Done while its session still worked).
+        Dropped when withdrawn, or with `why` when its answer went back to the chat that asked, where the work
+        goes on. Done only by whoever did the work, with its result (a fresh run's `tasks done`, a resumed
+        session's ✅ reply: answer-dispatcher)."""
+        tasks = self.tasks
+        t = tasks.get(task_id) if tasks is not None else None
+        if tasks is None or not t or t['status'] != 'todo' or DECISION_TAG not in t['tags']:
             return
         with self.store.connect() as con:
             left = con.execute("SELECT count(*) FROM questions WHERE task_id = ? AND (status = 'open' OR "
                                "(status = 'answered' AND applied_at IS NULL))", (task_id,)).fetchone()[0]
         if not left:
-            self.tasks.update(task_id, {'status': status})
+            if why:
+                tasks.comment(task_id, why, ANSWER_AUTHOR)
+            tasks.update(task_id, {'status': status})
 
     def applied(self, qid):
         """The asker took the answer (`tasks wait` got it, the task agent applied it)."""
@@ -871,7 +937,7 @@ class Questions:
         asked = ASK_NOTE.sub('', body).strip() or body
         # The first line is the card's question, the lines under it its context (what he needs to answer it).
         line, _, rest = asked.partition('\n')
-        more = asked if len(line) > QUESTION_MAX else rest.strip()
+        more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
         self.create({
             'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),
@@ -989,7 +1055,12 @@ class Questions:
             rows = [x for x in rows if needle in fold('\n'.join((x['question'], x['context'], x['answer'] or '', x['answer_note'] or '')))]
         return rows[:max(1, min(int(limit), 5000))]
 
-    def awake(self, limit=500):
+    def on_him(self):
+        """What "Waiting on you" counts, on every page: the questions the Decisions deck holds now, and since when."""
+        cards = self.awake()
+        return {'count': len(cards), 'oldest': min((q['created_at'] for q in cards), default=None)}
+
+    def awake(self, limit=5000):
         """The open cards he sees now: those he put off with Later stay out until their later_until passes."""
         now = time.time()
         return [q for q in self.list('open', limit=limit) if not (q.get('later_until') or 0) > now]

@@ -1,6 +1,8 @@
 // Labs: ask Beacon in words or by voice; the answer streams in as cards (hub/labs.py writes the catalog).
 // Everything the model wrote goes in through textContent, never as markup.
 import { mountMoves } from './moves.js';
+import { backupRow } from './backups-rows.js';
+import { ASK_STARTERS, num } from './shared.js';
 
 mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 (function () {
@@ -27,22 +29,28 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 
   // ------------------------------------------------------------ numbers in words he reads at sight
 
+  function withUnit(s, unit, short) {
+    if (unit === '$') return '$' + s;
+    if (!unit || (short && unit !== 'Kč' && unit !== 'h')) return s;
+    return s + ' ' + unit;
+  }
+  // Millions, as the Usage page writes them: 259.6M, 1.81B.
+  function millions(v) {
+    return Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(2)}B` : `${num(v, 1, 0)}M`;
+  }
   function fmt(v, unit, short) {
     if (v == null || v === '') return '—';
     if (typeof v === 'string') return v;
     const abs = Math.abs(v);
+    if (unit === 'M') return millions(v);
     let s;
     if (short && abs >= 10000) s = (v / 1000).toFixed(abs >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k';
-    else if (abs >= 100 || Number.isInteger(v)) s = Math.round(v).toLocaleString('en-US');
-    else s = (Math.round(v * 10) / 10).toLocaleString('en-US');
-    if (unit === '$') return '$' + s;
-    if (unit === 'Kč') return s + ' Kč';
-    if (unit === 'h') return s + ' h';
-    if (!unit) return s;
-    return short ? s : s + ' ' + unit;
+    else if (abs >= 100 || Number.isInteger(v)) s = num(v);
+    else s = num(v, 1, 0);
+    return withUnit(s, unit, short);
   }
   function delta(now, prev, span) {
-    if (prev == null || !isFinite(prev) || prev === 0 || typeof now !== 'number') return null;
+    if (prev == null || !Number.isFinite(Number(prev)) || prev === 0 || typeof now !== 'number') return null;
     const p = Math.round((now - prev) / prev * 100);
     const word = /7/.test(span || '') ? 'last week' : /30/.test(span || '') ? 'the 30 days before' : 'before';
     if (Math.abs(p) < 3) return { text: 'about the same as ' + word, tone: '' };
@@ -75,9 +83,9 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       if (d && d.kind === 'series') { value = d.total; unit = d.unit; dl = delta(d.total, d.prev, d.span); if (!dl) note = note || d.span; }
       else if (d && d.kind === 'items') { value = d.count; note = note || null; }
       else if (d && d.kind === 'breakdown') { value = d.total != null ? d.total : d.items.reduce((a, x) => a + x.value, 0); unit = d.unit; }
-      else if (d && d.kind === 'metric') { value = d.value; note = note || d.next; }
-      // money and hours carry their unit; a count reads from its title ("New users 3,786")
-      card.appendChild(el('div', 'lc-big', fmt(value, ['$', 'Kč', 'h'].includes(unit) ? unit : '')));
+      else if (d && d.kind === 'metric') { value = d.value; note = note || d.next; if (d.tone) card.classList.add(`tone-${d.tone}`); }
+      // money, hours and millions carry their unit; a count reads from its title ("New users 3,786")
+      card.appendChild(el('div', 'lc-big', fmt(value, ['$', 'Kč', 'h', 'M'].includes(unit) ? unit : '')));
       if (dl) card.appendChild(el('div', 'lc-delta ' + dl.tone, dl.text));
       if (note) card.appendChild(el('div', 'lc-note', note));
       return card;
@@ -106,6 +114,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       if (!items.length) { card.appendChild(el('p', 'lc-empty', 'Nothing here right now.')); return card; }
       const ul = el('ul', 'lc-rows');
       for (const x of items.slice(0, lim)) {
+        if (x.places) { ul.appendChild(backupRow(x)); continue; }  // a backup row (hub/backups.py)
         const li = el('li', 'tone-' + (x.tone || 'none'));
         li.appendChild(el('span', 'lc-dot'));
         const t = el('div', 'lc-row-t');
@@ -137,6 +146,10 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       // a decision Beacon would answer for him: read back, done only on his yes (here or said aloud)
       const card = el('div', 'lc lc-act');
       card.appendChild(el('p', '', c.text));
+      if (c.spoken) {  // asked on a speaker box: his "yes" there answers it, so no second way to answer here
+        card.appendChild(el('p', 'lc-note', 'Answer it out loud on the speaker.'));
+        return card;
+      }
       const row = el('div', 'lc-act-row');
       const yes = el('button', 'lc-chip lc-yes', 'Yes, do it');
       const no = el('button', 'lc-chip', 'No');
@@ -351,7 +364,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     }
     if (a.pill.classList.contains('thinking') || a.pill.classList.contains('updating')) setPill(a, a.cards ? 'Live' : '', a.cards ? 'live' : '');
     history.push({ q, title: a.title.textContent, say: a.say });
-    loadViews();
+    void loadViews();
     return a;
   }
 
@@ -395,8 +408,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
 
   // ------------------------------------------------------------ saved views: his own app, grown from questions
 
-  const STARTERS = ['How much did my agents do this week?', 'What needs me right now?', 'Are my machines OK?',
-    'How are my users and money doing?'];
+  const STARTERS = ASK_STARTERS;
 
   async function loadViews() {
     let views = [];
@@ -631,7 +643,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   // renders each sentence in a few seconds starts talking at once instead of after the whole brief.
   function pieces(text) {
     const out = [];
-    for (const s of String(text).match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || []) {
+    for (const s of String(text).match(/[^.!?]+(?:[.!?]+["')\]]*\s*|$)/g) || []) {
       const last = out.length - 1;
       if (last >= 0 && out[last].length + s.length < 90) out[last] += s; else out.push(s);
     }
@@ -762,7 +774,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     tapToHear.hidden = true;
     state('', '');
     heard.hidden = true;
-    if (T.wake) { state('Say “Hey Beacon”', 'wake'); wakeLoop(); }
+    if (T.wake) { state('Say “Hey Beacon”', 'wake'); void wakeLoop(); }
   }
 
   // An always-on screen: short turns checked for "Beacon"; what follows the name is the first thing he asked.
@@ -774,8 +786,8 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       if (!t || T.on) continue;
       let text = '';
       try { text = await hear(t, 'wake'); } catch (e) { heard.hidden = false; heard.textContent = e.message; await new Promise((r) => setTimeout(r, 60000)); continue; }
-      const m = text.match(/\bbeacon\b[\s,.!?]*(.*)$/i);
-      if (m) { T.waking = false; startTalk(m[1].trim()); return; }
+      const m = text.match(/\bbeacon\b[\s,.!?]*([^\s,.!?].*)?$/i);
+      if (m) { T.waking = false; void startTalk((m[1] || '').trim()); return; }
     }
     T.waking = false;
   }
@@ -793,7 +805,7 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
       removeEventListener('keydown', go, true);
       if (!wake) return startTalk();
       audioUnlock();
-      if (await openMic()) { state('Say “Hey Beacon”', 'wake'); wakeLoop(); }
+      if (await openMic()) { state('Say “Hey Beacon”', 'wake'); void wakeLoop(); }
     };
     addEventListener('pointerdown', go, true);
     addEventListener('keydown', go, true);
@@ -802,20 +814,76 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   mic.addEventListener('click', () => {
     if (T.on && mic.classList.contains('speaking')) { if (T.cut) T.cut(); }  // cut in: it listens again
     else if (T.on) endTalk();
-    else startTalk();
+    else void startTalk();
   });
   addEventListener('keydown', (e) => {
     if (e.code !== 'Space' || e.repeat || /** @type {Element} */ (e.target).closest('input, textarea, button, a')) return;
     e.preventDefault();
-    if (T.on) endTalk(); else startTalk();
+    if (T.on) endTalk(); else void startTalk();
   });
 
-  form.addEventListener('submit', (e) => { e.preventDefault(); ask(input.value); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); void ask(input.value); });
+
+  // A talk held out loud on a speaker box (a Pi with a mic): its questions and answers appear here live, silently.
+  // The box is the voice; this page is only the screen. Nothing runs on the box's side when no page is open.
+  function mirrorAsked(turns, ev) {
+    hello.hidden = true;
+    document.body.classList.add('has-thread');
+    const a = answerBlock(ev.q);
+    a.turn.querySelector('.lab-q').dataset.from = ev.device || 'speaker';
+    turns.set(ev.turn, a);
+    a.turn.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function mirrorEnd(turns, ev, a) {
+    if (a.pill.classList.contains('thinking') || a.pill.classList.contains('updating')) setPill(a, a.cards ? 'Live' : '', a.cards ? 'live' : '');
+    history.push({ q: a.turn.querySelector('.lab-q').textContent, title: a.title.textContent, say: a.say });
+    turns.delete(ev.turn);
+    void loadViews();  // a view the spoken question saved shows in the list
+  }
+
+  function mirrorEvent(turns, ev) {
+    if (ev.type === 'asked') return mirrorAsked(turns, ev);
+    const a = turns.get(ev.turn);
+    if (!a) return;
+    if (ev.type === 'end') return mirrorEnd(turns, ev, a);
+    if (ev.type !== 'event') return;
+    const e = ev.event;
+    if (e.type === 'card' && e.card && e.card.type === 'act') e.card.spoken = true;
+    handle(a, e);
+  }
+
+  const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+
+  // one long poll: the seq to ask from next
+  async function mirrorOnce(turns, after) {
+    const r = await fetch(`/api/talk/mirror?after=${after}`);
+    if (!r.ok) throw new Error(String(r.status));  // a passing login hiccup (401) or a restart: back off, retry
+    const j = await r.json();
+    const events = j.events || [];
+    for (const ev of events) mirrorEvent(turns, ev);
+    if (j.seq === after && !events.length) await pause(1000);  // never spin on an empty answer
+    return j.seq;
+  }
+
+  async function mirrorLoop() {
+    const turns = new Map();
+    let after = -1;
+    // Sonar S2189 (NOSONAR below): polls for the page's whole life on purpose; a failed poll waits and tries again
+    for (;;) {  // NOSONAR
+      try {
+        after = await mirrorOnce(turns, after);
+      } catch {
+        await pause(15000);  // the hub restarts, the network drops or the login blinks: try again
+      }
+    }
+  }
 
   // ?q= opens with a question (a link from anywhere, or a shortcut on the phone)
   const first = params.get('q');
-  loadViews();
-  if (first) ask(first);
+  void mirrorLoop();
+  void loadViews();
+  if (first) void ask(first);
   // Opened by the short http name: hop to the secure one now, so the one tap there starts the talk.
   const toTalk = params.has('talk') || params.get('listen') === 'wake';
   if (toTalk && !window.isSecureContext && location.hostname !== 'localhost' && HTTPS) location.replace(HTTPS + '/labs' + location.search);
