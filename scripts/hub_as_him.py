@@ -7,6 +7,7 @@ Who tailscaled says is calling is the only thing replaced, and only here: hub/wh
 """
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hub'))
 
@@ -20,8 +21,16 @@ def who(ip: str) -> Caller | None:
     return Caller(server.TASKS_OWNER, False) if ip == HIS_IP else None
 
 
+def throwaway(db: str, folder: str) -> bool:
+    """The database lies directly in a folder layout_check.py made (mkdtemp), links and '..' followed."""
+    where = os.path.realpath(folder)
+    parent, name = os.path.split(where)
+    made = parent == os.path.realpath(tempfile.gettempdir()) and name.startswith('beacon-layout-')
+    return bool(db and folder) and made and os.path.dirname(os.path.realpath(db)) == where
+
+
 if __name__ == '__main__':
-    if not os.environ.get('USAGE_DB', '').startswith(os.environ['LAYOUT_TMP'] + os.sep):
+    if not throwaway(os.environ.get('USAGE_DB', ''), os.environ.get('LAYOUT_TMP', '')):
         sys.exit('hub_as_him: only on the throwaway database of scripts/layout_check.py')
     server.Handler.whois = Whois(lookup=who)
     server.main()

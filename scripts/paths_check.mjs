@@ -1,6 +1,6 @@
 // What he does on Beacon, start to finish, as himself on a throwaway hub (run by scripts/layout_check.py): each path
-// clicks what a person clicks, by its words, and ends by asking the hub whether it really happened. "If you have to
-// focus on one test type, pick end-to-end" (the Claude Code team, 2026-11-16; docs/reference.md "Layout").
+// clicks what a person clicks, by its words, and ends on proof that it happened: what the hub now holds, or what the
+// page shows him of it (docs/reference.md "User paths").
 // Usage: TASKS_TOKEN=... USAGE_TOKEN=... node scripts/paths_check.mjs <hub url>
 import { context, launch, MODES, open, VIEWS } from './browser.mjs';
 
@@ -44,7 +44,8 @@ const PATHS = [
     await open(page, `${HUB}/tasks`);
     await add(page, 'Water the office plants #snow-game !1');
     const filed = await until('the new task', () => task('Water the office plants'), Boolean);
-    if (filed.project !== 'snow-game' || filed.status !== 'todo') throw new Error(`filed as ${JSON.stringify(filed)}`);
+    const { project, status, priority } = await read(`/api/tasks/${filed.id}`);
+    if (project !== 'snow-game' || status !== 'todo' || priority !== 1) throw new Error(`filed as ${JSON.stringify({ project, status, priority })}`);
     await page.getByRole('button', { name: /^Search/ }).click();
     await page.getByRole('combobox', { name: 'Search Beacon' }).fill('office plants');
     await page.getByRole('option', { name: /Water the office plants/ }).click();
@@ -56,9 +57,8 @@ const PATHS = [
   ['a task added by mistake and taken back', PHONE, async (page) => {
     await open(page, `${HUB}/tasks`);
     await add(page, 'Typed by mistake #snow-game');
-    await until('the new task', () => task('Typed by mistake'), Boolean);
-    await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    await until('the task taken back', () => task('Typed by mistake'), (t) => !t || t.status === 'dropped');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();  // at once: the offer stays 6 s
+    await until('the task taken back', () => task('Typed by mistake'), (t) => t?.status === 'dropped');
   }],
   ['a decision opened from a ping and answered', PHONE, async (page) => {
     const asked = await ask('Paint the test shed green or blue?', ['Green', 'Blue']);
@@ -94,20 +94,21 @@ const PATHS = [
     await see(page.getByRole('button', { name: 'Backup works again on devbox' }));
   }],
   ['a week of usage that adds up, and one project of it', DESKTOP, async (page) => {
-    // Opus 5.5 list price, $4 in and $20 out per million: $2 now for one project, $1 a day and a half ago for another
+    // Opus 5.5 list price, $4 in and $20 out per million: Snow Game $2 now and $1 a day and a half ago (so its
+    // week is not its day), another project $1
     const call = (id, project, hours, input, output) => ({ id, project, input, output, agent: 'Claude Code', kind: 'call',
       session: `Claude Code:${id}`, model: 'claude-opus-5-5', ts: Date.now() / 1000 - hours * 3600 });
     await send('/api/ingest', { machine: 'devbox', events: [call('now', 'snow-game', 0, 250000, 50000),
-      call('before', 'habit-app', 36, 0, 50000)] }, process.env.USAGE_TOKEN);
+      call('before', 'snow-game', 36, 0, 50000), call('other', 'habit-app', 36, 0, 50000)] }, process.env.USAGE_TOKEN);
     await until('the project list', () => read('/api/meta'), (m) => m.options.project.includes('snow-game'));  // held 10 s
     await open(page, `${HUB}/usage`);
     await gone(page.getByRole('heading', { name: 'No data yet' }));
     await page.getByRole('button', { name: '7 days' }).click();
     const total = page.locator('#kpis');
-    await see(total.getByText('$3.00'));
+    await see(total.getByText('$4.00'));
     await page.getByRole('combobox', { name: 'Project' }).selectOption({ label: 'Snow Game' });
-    await see(total.getByText('$2.00'));
-    await gone(total.getByText('$3.00'));
+    await see(total.getByText('$3.00'));
+    await gone(total.getByText('$4.00'));
   }],
 ];
 
@@ -121,7 +122,8 @@ for (const [name, view, walk] of PATHS) {
   try {
     await walk(page);
   } catch (e) {
-    broke.unshift(e.message);
+    const shown = await page.locator('main').innerText({ timeout: 2000 }).catch(() => '(no page)');
+    broke.unshift(e.message, `the page then showed: ${shown.replace(/\s+/g, ' ').slice(0, 400)}`);
   }
   if (broke.length) {
     bad++;
