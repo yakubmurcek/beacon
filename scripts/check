@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 BASE="${CHECK_BASE:-origin/main}"   # what this change is compared with (CI passes the commit before the push)
 PART="${1:-}"                       # nothing: all of it; or one part, as CI's jobs run them side by side:
                                     # --fast (all but the two below; also the pre-push hook), --tests, --layout
+EVERYTHING="${CI:-}${CHECK_ALL:-}"    # set in CI and by scripts/nightly: skip nothing, whatever passed before
 case "$PART" in ""|--fast|--tests|--layout) ;; *) echo "usage: scripts/check [--fast|--tests|--layout]"; exit 2 ;; esac
 
 step() { printf '\n› %s\n' "$1"; }
@@ -89,25 +90,33 @@ check_code() {
   step "TypeScript workspace (ts/): scripts/check-ts; CI runs it as its own job"
   if [ -n "${CI:-}" ]; then echo "in CI: its own job"
   elif ! command -v npm >/dev/null; then echo "warning: no Node here, the TypeScript workspace is not checked (CI checks it)"
-  elif [ -z "$(ts_changed)" ]; then echo "nothing it reads changed on this branch (CI runs it all the same)"
+  elif [ -z "$EVERYTHING" ] && [ -z "$(ts_changed)" ]; then echo "nothing it reads changed on this branch (CI runs it all the same)"
   else scripts/check-ts --fast >/dev/null || scripts/check-ts --fast
   fi
 }
 
-# Names and contents of every file git would commit; the same before and after the commit itself.
+# The tree git would commit from the files as they are now: names, contents, modes; the same before and after the commit
+# itself. Empty when git can't say (a file it can't read), and then nothing is remembered or skipped.
 files_hash() {
-  { git ls-files -co --exclude-standard -z | sort -zu | xargs -0 sha1sum 2>/dev/null || true; } | git hash-object --stdin
+  local index tree
+  index="$(mktemp)"
+  cp "$(git rev-parse --git-path index)" "$index"
+  if GIT_INDEX_FILE="$index" git add -A 2>/dev/null && tree="$(GIT_INDEX_FILE="$index" git write-tree 2>/dev/null)"; then echo "$tree"; fi
+  rm -f "$index"
 }
 
 # An agent's turn ends with this check, then its push asks for it again on the same files, while other sessions do the
-# same on one box (10 minutes a push, 2026-12-24). A pass counts for exactly the files it saw; CI never skips.
+# same on one box (10 minutes a push, 2026-12-24). A pass counts for exactly the files it saw, and only when every tool
+# was here; CI and the nightly run never skip.
 SEEN="$(git rev-parse --git-path check-passed)"
 FILES="$(files_hash)"
-if [ -z "${CI:-}" ] && [ "$FILES" = "$(cat "$SEEN" 2>/dev/null)" ]; then
+if [ -z "$EVERYTHING" ] && [ -n "$FILES" ] && [ "$FILES" = "$(cat "$SEEN" 2>/dev/null)" ]; then
   step "lint, types, copy-paste: passed already on exactly these files"
 else
   check_code
-  if [ "$FILES" = "$(files_hash)" ]; then echo "$FILES" 2>/dev/null >"$SEEN" || true; fi  # not when files changed meanwhile
+  if [ -n "$FILES" ] && command -v npm >/dev/null && [ "$FILES" = "$(files_hash)" ]; then  # not when files changed meanwhile
+    echo "$FILES" 2>/dev/null >"$SEEN" || true
+  fi
 fi
 
 step "the checks themselves were not loosened"

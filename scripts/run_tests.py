@@ -24,7 +24,7 @@ import threading
 import time
 import unittest
 from collections.abc import Iterator
-from typing import IO, TypedDict, cast
+from typing import TypedDict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "tests")
@@ -62,11 +62,11 @@ def pieces(folder: str = TESTS) -> list[list[str]]:
     return [ids[i:i + PIECE] for ids in ordered for i in range(0, len(ids), PIECE)]
 
 
-def work(answers: int) -> None:
-    """A worker: test ids in on stdin (one JSON list a line), one Piece a line out on the file descriptor `answers`,
-    which no test writes to (they do print)."""
-    with os.fdopen(answers, "w", encoding="utf-8") as out:
-        for line in sys.stdin:
+def work(orders: int, answers: int) -> None:
+    """A worker: test ids in on the file descriptor `orders` (one JSON list a line), one Piece a line out on `answers`.
+    Not stdin and stdout: tests print, and the programs they start inherit both."""
+    with os.fdopen(orders, encoding="utf-8") as todo, os.fdopen(answers, "w", encoding="utf-8") as out:
+        for line in todo:
             ids: list[str] = json.loads(line)
             said = io.StringIO()
             start = time.monotonic()
@@ -79,12 +79,14 @@ def work(answers: int) -> None:
 
 def drive(todo: queue.SimpleQueue[list[str]], done: list[Piece], coverage: bool) -> None:
     """One worker process, fed from the queue until it is empty."""
+    orders_in, orders_out = os.pipe()
     read, write = os.pipe()
     measured = ["-m", "coverage", "run", "--parallel-mode"] if coverage else []
-    proc = subprocess.Popen([sys.executable, *measured, os.path.abspath(__file__), "--worker", str(write)],
-                            cwd=ROOT, stdin=subprocess.PIPE, text=True, pass_fds=(write,))
+    proc = subprocess.Popen([sys.executable, *measured, os.path.abspath(__file__), "--worker", str(orders_in), str(write)],
+                            cwd=ROOT, stdin=subprocess.DEVNULL, pass_fds=(orders_in, write))
+    os.close(orders_in)
     os.close(write)
-    with os.fdopen(read, encoding="utf-8") as answers, cast("IO[str]", proc.stdin) as orders:
+    with os.fdopen(read, encoding="utf-8") as answers, os.fdopen(orders_out, "w", encoding="utf-8") as orders:
         while True:
             try:
                 ids = todo.get_nowait()
@@ -109,11 +111,11 @@ def drive(todo: queue.SimpleQueue[list[str]], done: list[Piece], coverage: bool)
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--coverage", action="store_true", help="measure coverage into .coverage")
-    parser.add_argument("--worker", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--worker", type=int, nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
     sys.path[:1] = [TESTS, ROOT]  # what `python -m unittest discover -s tests` gives the tests, not this folder
     if args.worker is not None:
-        work(args.worker)
+        work(*args.worker)
         return 0
     start = time.monotonic()
     found = pieces()
@@ -145,7 +147,7 @@ def main() -> int:
     failed = sum(not p["ok"] for p in done)
     print(f"Ran {ran} of {wanted} tests in {time.monotonic() - start:.0f} s on {jobs} workers "
           f"({sum(p['skipped'] for p in done)} skipped)")
-    if failed or ran != wanted:
+    if failed or ran != wanted or not wanted:
         print("FAILED")
         return 1
     print("OK")

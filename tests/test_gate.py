@@ -276,7 +276,7 @@ class HookTest(unittest.TestCase):
             t = time.time()
             subprocess.run([sys.executable, CLIENT, 'hook-gate'], input=ev, capture_output=True, text=True, timeout=20)
             times.append(time.time() - t)
-        self.assertLess(min(times), 0.25)  # ~50 ms here; the best of five: the others also time the tests running beside it
+        self.assertLess(sorted(times)[2], 0.25)  # ~50 ms here; generous for a loaded CI box
 
 
 class ApprovalApiTest(LiveHub, unittest.TestCase):
