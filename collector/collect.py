@@ -1071,6 +1071,8 @@ def sources():
 
 
 def push(hub, token, machine, events, counts, live=None, host=None, names=None):
+    """Send it all in batches; the hub's answer to the first one (the one that carries the host report)."""
+    first = None
     url = hub.rstrip('/') + '/api/ingest'
     for i in range(0, max(1, len(events)), BATCH):
         payload = {'machine': machine, 'version': VERSION, 'counts': counts, 'events': events[i:i + BATCH]}
@@ -1084,7 +1086,17 @@ def push(hub, token, machine, events, counts, live=None, host=None, names=None):
         req = urllib.request.Request(url, data=body, method='POST', headers={
             'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
         with urllib.request.urlopen(req, timeout=60) as r:
-            r.read()
+            answer = r.read()
+        first = answer if first is None else first
+    try:
+        said = json.loads(first or b'{}')
+    except ValueError:
+        said = None
+    return said if isinstance(said, dict) else {}
+
+
+def host_cache(args):
+    return os.path.join(os.path.dirname(os.path.abspath(args.state)), 'host-cache.json')
 
 
 def main():
@@ -1132,11 +1144,14 @@ def run(args):
     if not args.hub or not args.token:
         sys.exit('no hub/token: set them in ' + os.path.join(CONFIG_DIR, 'config.json'))
     try:
-        push(args.hub, args.token, args.machine, events, counts, snap, me, list(state.names.values()))
+        answer = push(args.hub, args.token, args.machine, events, counts, snap, me, list(state.names.values()))
     except (OSError, http.client.HTTPException) as e:
         # Offline or the hub is down: nothing is marked as sent, so the next run sends it all again.
         reason = e if isinstance(e, urllib.error.HTTPError) else getattr(e, 'reason', None) or e
         sys.exit(f'{args.machine}: could not push ({reason}); {len(events)} events kept for the next run')
+    if (me or {}).get('job_runs') and answer.get('job_runs'):  # a hub too old to keep runs says nothing: they wait
+        import runs
+        runs.sent(host_cache(args))
     for k, v in state.pending.items():
         state.set(k, v)
     state.save()
@@ -1174,7 +1189,7 @@ def machine_report(args):
     # and its alarms: a job that fails or stops running is told from the hub, not from this box.
     try:
         import host
-        me = host.report(os.path.join(os.path.dirname(os.path.abspath(args.state)), 'host-cache.json'),
+        me = host.report(host_cache(args),
                          hub=args.hub, machine=args.machine)
     except Exception as e:
         log.warning('host: %s: %s', type(e).__name__, e)

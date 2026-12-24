@@ -1,0 +1,25 @@
+{
+  "about": "Beacon's checks in the quality kit's terms, so `qk report` can draw Beacon next to other repos. Canary names are the ones in canaries.json; tests/test_quality_checks.py keeps the two in step.",
+  "checks": [
+    { "concern": "check-contract", "tool": "scripts/check (one command; CI runs the same)", "runs": "pre-push hook + CI" },
+    { "concern": "types", "tool": "pyright (per-area ratchet) + tsc strict", "runs": "every push", "canaries": ["type error", "new module not strict"] },
+    { "concern": "lint", "tool": "ruff + Biome + typescript-eslint", "runs": "every push", "canaries": ["undefined name", "JS lint finding"] },
+    { "concern": "format", "tool": "Biome format (ts/ workspace)", "runs": "every push" },
+    { "concern": "dead-code", "tool": "knip (ts/ workspace)", "runs": "every push" },
+    { "concern": "copy-paste", "tool": "jscpd under 1%", "runs": "every push", "canaries": ["copied code"] },
+    { "concern": "ratchet", "tool": "ruff strict rules, counts only go down", "runs": "every push", "canaries": ["too complex function"] },
+    { "concern": "not-loosened", "tool": "scripts/check (git diff vs. the base)", "runs": "every push", "canaries": ["lint suppression", "skipped test", "loosened lint config", "raised baseline"] },
+    { "concern": "unit-tests", "tool": "unittest + Vitest", "runs": "every push" },
+    { "concern": "coverage", "tool": "coverage.py per area, may only rise", "runs": "every push", "canaries": ["coverage drop"] },
+    { "concern": "hollow-tests", "tool": "ruff (assertion that cannot fail)", "runs": "every push", "canaries": ["dead test assertion"] },
+    { "concern": "layout", "tool": "scripts/layout_check.py (Chrome, phone + desktop)", "runs": "every push", "canaries": ["progress bar disagrees with its counter", "missing value shown as a word"] },
+    { "concern": "db-schema", "tool": "scripts/sqlite_ddl.py --check", "runs": "every push" },
+    { "concern": "sast", "tool": "CodeQL (GitHub default setup)", "runs": "every push" },
+    { "concern": "secrets", "tool": "gitleaks + GitHub push protection", "runs": "every push", "canaries": ["committed secret"] },
+    { "concern": "pins", "tool": "zizmor", "runs": "every push" },
+    { "concern": "workflow-audit", "tool": "zizmor", "runs": "every push", "canaries": ["injectable workflow"] },
+    { "concern": "cves", "tool": "osv-scanner + OSV API", "runs": "every push + nightly", "canaries": ["vulnerable dependency"] },
+    { "concern": "cooldown", "tool": "pinned hashes, 7-day cooldown (requirements-dev.txt, package-lock.json)", "runs": "every install" },
+    { "concern": "install-scripts", "tool": "npm ci --ignore-scripts", "runs": "every install" }
+  ]
+}

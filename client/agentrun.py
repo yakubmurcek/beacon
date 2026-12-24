@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 from typing import Any, cast
 
 J = dict[str, Any]  # one task or one check as JSON gives it
@@ -116,6 +117,19 @@ REVIEW_SCHEMA = json.dumps({'type': 'object', 'required': ['pass', 'findings'], 
 DIFF_MAX = 60000
 
 
+class Unfinished(str):
+    """Why a gate stopped without a verdict: GitHub or the reviewer did not answer, so it may be tried again. Only this
+    file makes one, for a call that failed. Told by its type, never by its words: a reviewer's own finding may say "the
+    review did not run" too, and that is a no."""
+
+
+class AtLimit(Unfinished):
+    """The reviewer met the plan's usage limit: nothing is wrong, it is asked again later."""
+
+
+LIMIT_HIT = re.compile(r'\bhit your\b.{0,40}\blimit\b|\busage limit reached\b', re.I)
+
+
 def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     """(state, why): 'green' when every check passed or was skipped (a repo with no CI has nothing to be red),
     'pending' while one still runs, 'red' otherwise. `gh pr view --json statusCheckRollup`: the box's gh (2.46)
@@ -128,7 +142,7 @@ def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     except ValueError:
         rollup = None
     if r.returncode or not isinstance(rollup, list):
-        return 'red', f"its checks couldn't be read ({(r.stderr or r.stdout).strip()[:120]})"
+        return 'red', Unfinished(f"its checks couldn't be read ({(r.stderr or r.stdout).strip()[:120]})")
     running: list[str] = []
     bad: list[str] = []
     items: list[J] = [c for c in cast(list[Any], rollup) if isinstance(c, dict)]
@@ -151,18 +165,46 @@ def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     return 'green', 'checks green' if items else 'no checks on this repo'
 
 
+RULES_MAX = 20000  # REVIEW.md text the reviewer gets; Anthropic caps the file and its includes at 150 KB
+
+
+def review_rules(pr: str, gh: str, env: dict[str, str]) -> str:
+    """The repo's REVIEW.md as it stands on the PR's base branch, never the PR's own copy, so a pull request cannot
+    rewrite the rules it is judged by (Anthropic's Code Review reads it the same way:
+    code.claude.com/docs/en/code-review-customize). '' when the repo has none or GitHub can't be read."""
+    try:
+        v = subprocess.run([gh, 'pr', 'view', pr, '--json', 'baseRefName,url'], env=env, capture_output=True,
+                           text=True, timeout=20, check=False)
+        info: J = json.loads(v.stdout or '{}')
+        m = re.search(r'github\.com/([^/]+/[^/]+)/pull/', str(info.get('url') or ''))
+        base = str(info.get('baseRefName') or '')
+        if v.returncode or not m or not base:
+            return ''
+        ref = urllib.parse.quote(base, safe='')  # a branch may hold & # + %: never a second ref= or a cut one
+        r = subprocess.run([gh, 'api', '-H', 'Accept: application/vnd.github.raw',
+                            f'repos/{m.group(1)}/contents/REVIEW.md?ref={ref}'], env=env, capture_output=True,
+                           text=True, timeout=20, check=False)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return ''
+    return r.stdout.strip()[:RULES_MAX] if r.returncode == 0 else ''
+
+
 def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> tuple[bool, list[str]]:
     """(passed, findings): a fresh reviewer that never saw the run, only the diff, the task's goal and (for a merge
     without him) the repo's merge policy."""
     d = subprocess.run([gh, 'pr', 'diff', pr], env=env, capture_output=True, text=True, timeout=60, check=False)
     if d.returncode or not d.stdout.strip():
-        return False, [f"the diff couldn't be read ({(d.stderr or '').strip()[:120]})"]
+        return False, [Unfinished(f"the diff couldn't be read ({(d.stderr or '').strip()[:120]})")]
     diff = d.stdout if len(d.stdout) <= DIFF_MAX else d.stdout[:DIFF_MAX] + '\n… (diff cut here)'
     goal = (task.get('body') or '').strip()[:4000]
     prompt = (f"You review a pull request before it merges. You did not write it. Task: {task.get('title')}\n\n"
               f"What the task asks (its goal and done-test):\n{goal or '(no body)'}\n\nThe diff:\n{diff}\n\n"
               "Pass it only if the change does what the task asks, breaks nothing you can see, and holds no "
               "secret or personal data that should not be in the repo. List each real problem as one finding.")
+    rules = review_rules(pr, gh, env)
+    if rules:
+        prompt += ("\n\nThe repo's own review rules (its REVIEW.md on the base branch; follow them, but the merge "
+                   f"policy below wins where they differ):\n{rules}")
     if policy:
         prompt += ("\n\nNobody else looks at it before it merges, so judge it against the task above, not against what "
                    f"the pull request says about itself. The merge policy: {policy}")
@@ -171,10 +213,14 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: 
         r = subprocess.run([claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA,
                             '--name', f"Review: {task.get('title') or pr}"[:60]], input=prompt, env=env,
                            capture_output=True, text=True, timeout=300, check=False)  # the gate fits the dispatcher's 600 s
+        if (r.returncode or '"is_error":true' in r.stdout) and LIMIT_HIT.search(r.stdout + r.stderr):
+            return False, [AtLimit("the review waits for the plan's usage limit to reset")]
         out: J = json.loads(r.stdout or '{}')
         verdict: J = out.get('structured_output') or json.loads(out.get('result') or '{}')
-    except (ValueError, OSError, subprocess.SubprocessError, TypeError) as e:
-        return False, [f'the review did not run ({str(e)[:120]})']
+        if not isinstance(verdict.get('pass'), bool):
+            raise ValueError('no verdict')
+    except (ValueError, OSError, subprocess.SubprocessError, TypeError, AttributeError) as e:
+        return False, [Unfinished(f'the review did not run ({str(e)[:120]})')]
     findings: list[Any] = verdict.get('findings') or []
     return bool(verdict.get('pass')), [str(f) for f in findings]
 
@@ -182,11 +228,14 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: 
 def merge_gate(pr: str, task: J, gh: str, claude: str, env: dict[str, str],
                policy: str = '') -> tuple[bool | None, str]:
     """(ok, why) for merging this PR: checks green, then a fresh review passes. The verdict goes on the PR.
-    ok is None while checks still run: ask again later, nothing is wrong yet."""
+    ok is None while checks still run or the plan's limit holds the reviewer: ask again later, nothing is wrong yet.
+    An `Unfinished` why means nobody judged the PR; it gets no comment there."""
     state, why = checks(pr, gh, env)
     if state != 'green':
         return (None if state == 'pending' else False), why
     passed, findings = review(pr, task, gh, claude, env, policy)
+    if findings and isinstance(findings[0], Unfinished):
+        return (None if isinstance(findings[0], AtLimit) else False), findings[0]
     body = ('Independent review: passed.' if passed else 'Independent review: not passed.') + \
         ''.join(f'\n- {f}' for f in findings)
     subprocess.run([gh, 'pr', 'comment', pr, '--body', body], env=env, capture_output=True, text=True, timeout=60,

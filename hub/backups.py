@@ -7,7 +7,8 @@ pipes PROBE to that box over the configured command (an ssh hop, or nothing for 
 back in one JSON round trip. Nothing is copied: every view reads the stamps again (cached MAX_AGE).
 
 A row is green when its job proved a good copy within STALE_H hours, amber when the proof is older, partial or
-not written yet, red when a job reported a failure or something on the Mac has no copy at all.
+not written yet, red when a job reported a failure or something on the Mac has no copy at all. A copy whose disk is
+not connected right now is not counted as a copy, however fresh its stamp is.
 """
 import json
 import logging
@@ -18,7 +19,7 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
-from settings import CONFIG
+from settings import CONFIG, local
 
 log = logging.getLogger('beacon.backups')
 
@@ -122,9 +123,70 @@ def folder_names(folders: list[dict[str, Any]], shown: int = 6) -> str:
     return ', '.join(names[:shown]) + (f' and {more} more' if more > 0 else '')
 
 
+APP_ICONS = {'Voice Memos': '🎙️', 'Notes': '📝', 'Messages': '💬', 'Mail': '✉️', 'Contacts': '👤', 'Reminders': '☑️',
+             'Calendar': '📅', 'Shortcuts': '⚡', 'Safari': '🧭', 'Call history': '📞', 'Wispr Flow': '🎤'}
+FOLDER_ICONS = {'Pictures': '🖼️', 'Downloads': '📥', 'Movies': '🎬', 'Documents': '📄', 'Music': '🎵',
+                'Desktop': '🖥️',
+                'Projects': '🧑‍💻', 'Library': '🧩', 'Applications': '📦'}
+DOTS = "app settings and AI tools' data"
+
+
+def folder_check(f: dict[str, Any], box: str) -> tuple[str, str]:
+    """One folder's proof, counted file by file right after the copy. Files new on the Mac and not on the box are amber;
+    files on both that differ are app or agent state written during the run, so they read as changing, not as a gap.
+    Lines that sum loose files (names in brackets) carry no counts."""
+    if f.get('files') is None:
+        return 'copied, not counted', 'live'
+    n, there = int(f.get('files') or 0), int(f.get('atlas_files') or 0)
+    new, changing = int(f.get('missing') or 0), int(f.get('changed') or 0)
+    if n and not there:
+        return f'✗ not on {box}', 'bad'
+    if new:
+        return f'{new:,} new, not on {box} yet', 'warn'
+    if changing:
+        return f'✓ on {box} · {changing:,} changing', 'live'
+    return f'✓ on {box}', 'good'
+
+
+def folder_line(f: dict[str, Any], name: str, icon: str, box: str) -> dict[str, Any]:
+    check, tone = folder_check(f, box)
+    n = f.get('files')
+    count = f'{int(n):,} file{"s" * (int(n) != 1)}' if n is not None else ''
+    return {'icon': icon, 'name': name, 'size': size(f.get('bytes')), 'count': count, 'check': check, 'tone': tone,
+            'bytes': f.get('bytes')}
+
+
+def biggest(x: dict[str, Any]) -> int:
+    """Sort key, biggest first; a folder counted but not sized (Projects, its own copy) goes first."""
+    b = x.get('bytes')
+    return -(int(b) if b is not None else 1 << 50)
+
+
+def folder_lines(folders: list[dict[str, Any]], box: str) -> list[dict[str, Any]]:
+    """Every folder in the copy, biggest first, as a line with its own count and check; hidden folders as one summed
+    line whose parts come along (drawn folded). Folders with no files are left out of both."""
+    lines: list[dict[str, Any]] = []
+    dots: list[dict[str, Any]] = []
+    for f in sorted(folders, key=biggest):
+        name = str(f.get('name') or '')
+        if not f.get('bytes') and not f.get('files'):
+            continue
+        if name.startswith('.'):
+            dots.append(f)
+            continue
+        icon = '🔑' if name.startswith('(') else FOLDER_ICONS.get(name, '📁')
+        lines.append(folder_line(f, folder_word(name) if name.startswith('(') or name == 'Library' else name, icon, box))
+    if dots:
+        keys = ('bytes', 'files', 'atlas_files', 'missing', 'changed')
+        total = {k: sum(int(d.get(k) or 0) for d in dots) for k in keys}
+        line = folder_line(total, DOTS, '⚙️', box)
+        line['parts'] = [folder_line(d, f'{plain(str(d["name"]))} ({d["name"]})', '•', box) for d in dots]
+        lines.append(line)
+    return sorted(lines, key=biggest)
+
+
 def day(at: float) -> str:
-    t = time.localtime(at)
-    return f'{t.tm_mday} {time.strftime("%b", t)}'
+    return local(at).strftime('%-d %b')
 
 
 # ------------------------------------------------------------ reading the probe
@@ -224,6 +286,11 @@ class Ctx:
     def size_of(self, row: str) -> int | None:
         return self.sizes.get(self.sets.get(row, ''))
 
+    def gone(self, row: str) -> bool:
+        """The box listed its datasets and this row's is not there: its disk is not connected. Not listed = not known."""
+        name = self.sets.get(row)
+        return bool(name) and output(self.p, 'sizes') is not None and name not in self.sizes
+
 
 def mac_report(c: Ctx) -> tuple[dict[str, Any], str | None]:
     raw = text(c.p, 'mac_report')
@@ -252,7 +319,25 @@ def mac_row(c: Ctx, report: dict[str, Any], raw: str | None) -> Row:
     names = folder_names(folders) or 'Desktop, Documents, Pictures, Projects and more'
     if report.get('scope'):
         names = f"{str(report['scope']).capitalize()}: {names}"
-    return {'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [c.box],
+    lines = folder_lines(folders, c.box_name)
+    apps = [folder_line(a, str(a.get('name') or plain(str(a.get('path') or ''))), APP_ICONS.get(str(a.get('name')), '📱'),
+                        c.box_name)
+            for a in cast(list[dict[str, Any]], report.get('apps') or [])]
+    checked = float(report.get('verified_at') or 0) or None
+    if lines and checked:
+        same = sum(x['tone'] in ('good', 'live') for x in lines)
+        names = f'{same} of {len(lines)} folders on {c.box_name} file for file'
+        if not why and same < len(lines):
+            why = 'the rest have new files made after the copy: the next copy takes them'
+        lost = [x['name'] for x in lines if x['tone'] == 'bad']
+        if lost:
+            tone, why = 'bad', f'not on {c.box_name}: ' + ', '.join(lost)
+    code = cast(dict[str, Any], report.get('code') or {})
+    stale = code_words(code)
+    if stale and tone != 'bad':
+        tone, why = 'warn', f'{why}; {stale}' if why else stale
+    return {'icon': '💻', 'name': 'Mac folders', 'what': names, 'where': [c.box], 'folders': lines, 'apps': apps,
+            'checked': checked, 'proof': f'Every folder, Mac against {c.box_name}',
             'bytes': sum(int(f.get('bytes') or 0) for f in folders) or c.size_of('mac'),
             'at': mac_at, 'tone': worst(tone, fresh(mac_at, c.now)), 'why': why,
             'how': 'the Mac copies them every night and says what it sent'}
@@ -304,18 +389,36 @@ def photos_row(c: Ctx) -> Row:
             'how': f'photo library on {c.box_name}; not proven that new photos keep reaching it'}
 
 
+def code_words(code: dict[str, Any]) -> str:
+    """The backup script the Mac ran: not main, or main behind GitHub, means a fix may not have reached it."""
+    if not code:
+        return ''
+    branch, behind = str(code.get('branch') or '?'), int(code.get('behind_main') or 0)
+    if branch != 'main':
+        return f'the copy ran from branch {branch}, not main'
+    return f'the copy ran code {behind} commit{"s" * (behind != 1)} behind GitHub' if behind else ''
+
+
+def repo_lines(rp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Only code that is on the Mac and nowhere else: commits GitHub doesn't have, or repos GitHub couldn't be asked about.
+    Everything else in ~/Projects is in the Mac copy on the box (the Projects folder line proves it)."""
+    def line(name: object, count: str, check: str) -> dict[str, Any]:
+        return {'icon': '🧑\u200d💻', 'name': str(name), 'size': '', 'count': count, 'check': check, 'tone': 'warn'}
+    return ([line(u.get('repo'), f"{int(u.get('commits') or 0):,} commits", 'only on the Mac')
+             for u in cast(list[dict[str, Any]], rp.get('unpushed') or [])] +
+            [line(n, '', 'not checked') for n in cast(list[Any], rp.get('unknown') or [])])
+
+
 def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
     """6. Mac work GitHub doesn't have, folders left to a cloud drive (one copy there), and anything no backup covers."""
     out: list[Row] = []
     rp = cast(dict[str, Any], report.get('repos') or {})
-    counts = [(len(cast(list[Any], rp.get(k) or [])), what) for k, what in
-              (('no_remote', 'with no GitHub'), ('unpushed', 'with unsent commits'), ('uncommitted', 'with unsaved changes'))]
-    bits = [f'{n} {what}' for n, what in counts if n]
-    if bits:
-        total = rp.get('total') or '?'
-        out.append({'icon': '📤', 'name': 'Mac work not on GitHub', 'what': ', '.join(bits) + f' (of {total} repos)',
-                    'where': [c.box], 'bytes': None, 'at': report.get('at'), 'tone': 'warn',
-                    'why': '', 'how': 'the Mac checks every repo each night'})
+    lines = repo_lines(rp)
+    if lines:  # shown only when some code is on the Mac alone
+        n = len(lines)
+        out.append({'icon': '📤', 'name': 'Code only on the Mac', 'what': f'{n} repo{"s" * (n != 1)} GitHub does not have',
+                    'where': [c.box], 'bytes': None, 'at': report.get('at'), 'tone': 'warn', 'folders': lines,
+                    'checked': None, 'proof': 'Not on GitHub', 'why': '', 'how': 'the Mac checks every repo each night'})
     for e in cast(list[dict[str, Any]], report.get('excluded') or []):
         cloud = CLOUD_ONLY.get(str(e.get('path') or ''))
         if cloud and e.get('kind') == 'elsewhere':
@@ -329,11 +432,28 @@ def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
     return out
 
 
+# The dataset that holds each row's copy on the box (the key vault sits inside the repo mirror).
+ON_BOX = {'Mac folders': 'mac', 'Code': 'code', 'Machine setup': 'code', 'Keys and passwords': 'code', 'Photos': 'photos'}
+
+
+def unplugged(c: Ctx, r: Row) -> None:
+    """Take the box out of a row whose disk is not connected: the stamps outlive the disk, the copy does not count."""
+    if c.box not in r['where'] or not c.gone(ON_BOX.get(r['name'], '')):
+        return
+    r['where'] = [w for w in r['where'] if w != c.box]
+    r['tone'] = worst(r['tone'], 'warn')
+    r['why'] = f'the disk with the copy on {c.box_name} is not connected'
+    for line in cast(list[dict[str, Any]], [*(r.get('folders') or []), *(r.get('apps') or [])]):
+        for x in cast(list[dict[str, Any]], [line, *(line.get('parts') or [])]):
+            x['check'], x['tone'] = 'its disk is not connected', 'bad'
+
+
 def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     c = Ctx(p, cfg, now)
     report, raw = mac_report(c)
     out = [mac_row(c, report, raw), *code_rows(c), keys_row(c), photos_row(c), *mac_extra_rows(c, report)]
     for r in out:  # a fresh copy in one place, or only at home, is still not safe
+        unplugged(c, r)
         words, tone = copies(r['where'])
         r['copies'] = words
         if tone == 'warn' and not r['why']:  # the badge already says how many: the note says what is missing
@@ -359,7 +479,11 @@ def item(r: Row, now: float) -> dict[str, Any]:
     chips = [x for x in (size(r.get('bytes')), age) if x]
     places = [{'label': label, 'kind': kind} for label, kind in r['where']]
     return {'icon': r['icon'], 'title': r['name'], 'sub': r['what'], 'places': places, 'copies': r['copies'], 'chips': chips,
-            'note': r['why'] or r['how'], 'tone': r['tone']}
+            'note': r['why'] or r['how'], 'tone': r['tone'],
+            **({'folders': r['folders'], 'apps': r.get('apps') or [], 'proof': r.get('proof') or '',
+                'checked': (f"counted file by file {ago(r['checked'], now)}" if r.get('checked')
+                            else '' if r.get('proof') else 'not counted file by file yet')}
+               if r.get('folders') else {})}
 
 
 class Backups:

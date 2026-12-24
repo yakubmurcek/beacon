@@ -1,7 +1,7 @@
 // AI Rank (http://beacon/rank): the badge, how it moved in 30 days, the live numbers behind it, what went out.
 // Data: GET /api/rank (hub/rank.py), fed hourly by the ai-rank collector. Refreshes every 5 minutes.
 // TIERS, color() and emblem() come from rank-badge.js.
-import { $, ago, api, dayMonth, dayShort, esc, pragueToday, showError, snap } from './shared.js';
+import { $, ago, api, dayMonth, dayShort, esc, keepFresh, pragueToday, showError, snap } from './shared.js';
 import { pname } from './names.js';
 import { color, emblem, fmtN, fmtV, TI, TIERS } from './rank-badge.js';
 
@@ -159,7 +159,7 @@ async function load() {
 
 // paint the last snapshot at once; an old one that no longer fits the page just waits for the fresh data
 try { const kept = snap.get('rank'); if (kept) show(kept); } catch { painted = ''; }
+keepFresh(load, 300000);
 void load();
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => last && render(last), 150); });
-setInterval(() => { if (!document.hidden) void load(); }, 300000);

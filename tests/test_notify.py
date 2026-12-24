@@ -38,15 +38,54 @@ class NotifyTest(unittest.TestCase):
         return self.ok, 'test', None if self.ok else 'down'
 
     def test_urgent_goes_at_once_and_opens_its_link(self):
-        x = self.n.post({'level': 'urgent', 'title': '🔴 devbox down', 'link': '/machines'}, now=at(20, 3))
+        x = self.n.post({'level': 'urgent', 'title': '🔴 devbox down', 'link': '/machines'}, now=at(20, 9))
         self.assertEqual(x['state'], 'pushed')
         self.assertEqual(self.sent, [('urgent', '🔴 devbox down', '', 'http://hub/machines')])
 
-    def test_urgent_breaks_through_at_night_normal_waits(self):
-        self.n.post({'level': 'urgent', 'title': '🔴 box down'}, now=at(20, 3))
+    def test_nothing_rings_at_night_but_what_is_being_lost(self):
+        """2026-12-01: 16 of 58 pushes rang between 23:00 and 7:00, all machine noise he could not act on in bed."""
+        self.n.post({'level': 'urgent', 'title': '🔴 devbox stopped reporting (11 min)', 'key': 'machine:devbox'}, now=at(20, 3))
+        self.n.post({'level': 'urgent', 'title': '🔴 Signed out of the store', 'key': 'store'}, now=at(20, 3, 20))
         self.n.post({'title': 'news'}, now=at(20, 3))
         self.n.flush(at(20, 4))
-        self.assertEqual([(k, t) for k, t, *_ in self.sent], [('urgent', '🔴 box down')])
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(self.n.health(at(20, 7)))  # waiting for the morning is not a dead channel
+        self.n.post({'level': 'urgent', 'title': '🔴 Money is being spent by a loop', 'key': 'wake:spend'}, now=at(20, 4, 30))
+        self.assertEqual([t for _, t, *_ in self.sent], ['🔴 Money is being spent by a loop'])
+        self.sent.clear()
+        self.n.post({'title': '🟢 fixed: devbox stopped reporting (11 min)', 'key': 'machine:devbox:ok'}, now=at(20, 5))
+        self.n.flush(at(20, 8, 1))
+        self.assertEqual([t for _, t, *_ in self.sent], ['🔴 Signed out of the store'])  # the other fixed itself by then
+
+    def loss(self, amount, when):
+        title = f'🔴 A loop is spending money: ${amount} so far'
+        return self.n.post({'level': 'urgent', 'title': title, 'key': 'wake:spend'}, now=when)
+
+    def test_a_loss_that_grew_or_is_back_rings_again_by_day(self):
+        """It was kept for the day as "the same trouble", and after its 🟢 it waited 4 h, while the money went."""
+        self.loss(10, at(20, 9))
+        self.loss(12, at(20, 9, 30))  # the same loss, a bit on
+        self.assertEqual(len(self.sent), 1)
+        self.loss(40, at(20, 10))
+        self.assertEqual([t for _, t, *_ in self.sent][1:], ['🔴 A loop is spending money: $40 so far'])
+        self.loss(41, at(20, 10, 30))
+        self.assertEqual(len(self.sent), 2)
+        self.n.post({'title': '🟢 the loop stopped', 'key': 'wake:spend:ok'}, now=at(20, 11))
+        self.loss(5, at(20, 11, 20))
+        self.assertEqual(len(self.sent), 3)
+
+    def test_a_loss_rings_at_night_no_more_than_before(self):
+        self.loss(10, at(20, 23))
+        self.loss(400, at(21, 1))  # he heard of it: the bigger sum waits for the morning
+        self.n.flush(at(21, 7, 59))
+        self.assertEqual(len(self.sent), 1)
+        self.n.flush(at(21, 8, 1))
+        self.assertEqual(len(self.sent), 2)
+        self.sent.clear()
+        self.loss(10, at(22, 23))
+        self.n.post({'title': '🟢 the loop stopped', 'key': 'wake:spend:ok'}, now=at(22, 23, 30))
+        self.loss(10, at(23, 0, 30))  # back within REPING
+        self.assertEqual(len(self.sent), 1)
 
     def test_normal_waits_for_a_digest_in_waking_hours(self):
         self.n.post({'title': '✍️ Draft written: Acme', 'link': '/outreach#leads?l=acme'}, now=at(20, 9))
@@ -66,7 +105,7 @@ class NotifyTest(unittest.TestCase):
         self.n.flush(at(20, 10, 20))
         self.assertEqual(len(self.sent), 1)
         kind, title, body, link = self.sent[0]
-        self.assertEqual((kind, title, link), ('digest', '📬 7 updates', 'http://hub/inbox'))
+        self.assertEqual((kind, title, link), ('digest', '📬 7 news', 'http://hub/inbox'))
         self.assertIn('and 2 more', body)
 
     def test_repeats_and_keys_count_once(self):
@@ -146,11 +185,88 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         self.assertEqual(self.n.view(now=at(20, 11))['notices'][0]['state'], 'pushed')
 
+    def test_a_failed_web_push_stays_in_the_inbox_and_never_goes_to_telegram(self):
+        import subprocess
+
+        import server
+        import webpush
+        from tasks import Tasks
+        self.assertFalse(any(hasattr(notify, f) for f in ('telegram', 'legacy_bin', 'first_of')))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        saved = {k: getattr(server.Handler, k, None) for k in ('store', 'tasks', 'webpush', 'notify', 'talk')}
+        real_run, real_env = subprocess.run, os.environ.pop('VAPID_PRIVATE_KEY', None)
+        import machines
+        hooks = machines.NOTIFY, machines.PHONE  # start_notify sets both: other tests must not inherit them
+        server.Handler.store = Store(os.path.join(tmp.name, 'u.db'))
+        server.Handler.tasks = Tasks(server.Handler.store)
+        server.Handler.talk = type('Talk', (), {'send': None})()
+
+        def no_subprocess(*a, **k):
+            raise AssertionError(f'no command may carry a push: {a}')
+        subprocess.run = no_subprocess
+        try:
+            server.start_notify(live=True, loops=False)
+            n = server.Handler.notify
+            n.inline = True
+            self.assertIsInstance(server.Handler.webpush, webpush.WebPush)
+            n.post({'level': 'urgent', 'title': '🔴 the home server is offline'}, now=at(20, 10))
+            n.flush(at(20, 10, 20))
+            got = n.view(now=at(20, 11))
+            self.assertEqual(got['notices'][0]['state'], 'held')  # waits in the inbox, tried again next pass
+            self.assertEqual({p['channel'] for p in got['pushes']}, {'webpush'})
+            self.assertFalse(any(p['ok'] for p in got['pushes']))
+            self.assertEqual(got['channel'], 'none')
+            self.assertEqual(machines.PHONE(at(20, 11)), 'phone pings are off: the hub has no push key')  # on /machines
+            self.assertTrue(server.Handler.talk.send('🔇 Beacon talk lost its own voice'))  # talk's alarm: a notice too
+            self.assertEqual(n.view()['notices'][0]['source'], '🗣️ Talk')
+        finally:
+            subprocess.run = real_run
+            machines.NOTIFY, machines.PHONE = hooks
+            if real_env is not None:
+                os.environ['VAPID_PRIVATE_KEY'] = real_env
+            for k, v in saved.items():
+                setattr(server.Handler, k, v)
+
+    def test_a_dead_channel_backs_off_and_is_named(self):
+        self.ok = False
+        with self.assertLogs('beacon.notify', 'WARNING') as logs:
+            self.n.post({'level': 'urgent', 'title': '🔴 login dead'}, now=at(20, 10))  # failure 1
+            self.n.flush(at(20, 10, 0) + 30)  # inside RETRY: no try
+            self.n.flush(at(20, 10, 1))  # failure 2, then wait 2 min
+            self.n.flush(at(20, 10, 2))
+            self.n.flush(at(20, 10, 3))  # failure 3, then wait 4 min
+            self.assertEqual(self.n.health(at(20, 10, 3)),
+                             'phone pings fail: 3 tries in a row, nothing reached the phone for 1 h')
+            for minute in range(4, 60):
+                self.n.flush(at(20, 10, minute))
+        self.assertEqual(len(self.sent), 6)  # 10:00, :01, :03, :07, :15, :31: not one a minute
+        self.assertEqual(len(self.n.view(now=at(20, 11))['pushes']), 6)
+        self.assertEqual(sum('fail' in x for x in logs.output), 1)  # one warning when it went down
+        self.assertEqual(self.n.health(at(20, 11)), 'phone pings fail: 6 tries in a row, nothing reached the phone for 1 h')
+        self.n.flush(at(20, 11, 30))  # past RETRY_MAX: tried again even at its slowest
+        self.assertEqual(len(self.sent), 7)
+        self.ok = True
+        with self.assertLogs('beacon.notify', 'WARNING') as logs:
+            self.n.flush(at(20, 12, 1))
+        self.assertEqual(self.n.view(now=at(20, 13))['notices'][0]['state'], 'pushed')
+        self.assertIn('work again', logs.output[0])
+        self.assertIsNone(self.n.health(at(20, 13)))
+
+    def test_an_urgent_notice_stuck_in_the_inbox_is_named(self):
+        self.ok = False
+        self.n.post({'level': 'urgent', 'title': '🔴 login dead'}, now=at(20, 10))
+        self.assertIsNone(self.n.health(at(20, 10, 30)))  # one failure, half an hour: not yet
+        self.assertEqual(self.n.health(at(20, 12)),
+                         'urgent notices wait in the inbox (1): none reached the phone for 2 h')
+        self.n.off = lambda: 'no phone turned them on in the Beacon app'
+        self.assertEqual(self.n.health(at(20, 12)), 'phone pings are off: no phone turned them on in the Beacon app')
+
     def test_the_same_trouble_buzzes_once_a_day(self):
         self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on devbox'}, now=at(20, 9))
         again = self.n.post({'level': 'urgent', 'title': '🔴 Claude login needs a refresh on cloud, devbox'},
                             now=at(20, 16))
-        self.assertEqual(again['level'], 'normal')  # its urgent slot stays free for a new problem
+        self.assertEqual((again['level'], again['state']), ('urgent', 'kept'))  # on the page, no second ping
         new = self.n.post({'level': 'urgent', 'title': '🔴 cloud is down'}, now=at(20, 16, 1))
         self.assertEqual(new['state'], 'pushed')
 
@@ -197,8 +313,8 @@ class NotifyTest(unittest.TestCase):
                            ('machine:pi-1', '🔴 pi-1 is offline (2 h)'),
                            ('machine:pi-2', '🔴 pi-2 is offline (2 h)'),
                            ('', '🔑 Claude on devbox is signed out')]:
-            x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20 + len(self.sent) // 3, 2 + len(self.sent)))
-            self.assertEqual(x['state'], 'pushed', title)  # an hour apart, three a day: inside the urgent caps
+            x = self.n.post({'level': 'urgent', 'title': title, 'key': key}, now=at(20, 9 + len(self.sent)))
+            self.assertEqual(x['state'], 'pushed', title)  # an hour apart, by day
 
     def test_a_failure_that_fixes_itself_never_pings(self):
         self.n.post({'level': 'urgent', 'title': '🔴 cloud: Beacon is outdated', 'key': 'drift:cloud:Beacon'},
@@ -211,14 +327,15 @@ class NotifyTest(unittest.TestCase):
 
     def test_a_failure_that_stays_rides_the_digest(self):
         self.n.post({'title': 'news'}, now=at(20, 9))
-        self.n.post({'level': 'urgent', 'title': '🔴 devbox: sweep keeps failing', 'key': 'job:devbox:sweep'},
+        self.n.post({'level': 'urgent', 'title': '🔴 devbox: sweep keeps failing', 'key': 'job:devbox:systemd:sweep'},
                     now=at(20, 9))
         got = self.n.flush(at(20, 9, 15))
         self.assertEqual((got['count'], self.sent[0][1]), (1, 'news'))  # the failure is still settling
         self.n.post({'title': 'more news'}, now=at(20, 12, 10))
         got = self.n.flush(at(20, 12, 30))
         self.assertEqual(got['count'], 2)
-        self.assertIn('🔴 devbox: sweep keeps failing', self.sent[1][2])
+        self.assertEqual(self.sent[1][1], '📬 1 broken, 1 news')  # what is inside, so he can leave it
+        self.assertIn('🔴 Sweep keeps failing on devbox', self.sent[1][2])  # a sentence, not a log line
 
     def test_numbered_copies_are_one_trouble(self):
         a = self.n.post({'title': '🔴 task-agent-5 keeps failing', 'key': 'failed-task-agent-5.service'}, now=at(20, 9))

@@ -11,7 +11,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, 'web')
 COLOUR = re.compile(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(\s*\d')
-# tokens.css defines the colours; hub-shell.css carries a copy of the Paper ones for the budget and Lighthouse apps
+# tokens.css defines the colours; hub-shell.css carries a copy of the Night ones for the budget and Lighthouse apps
 COLOUR_HOMES = {'tokens.css', 'hub-shell.css'}
 
 
@@ -48,6 +48,15 @@ class DesignSystem(unittest.TestCase):
                     depth += {'{': 1, '}': -1}.get(ch, 0)
                     self.assertGreaterEqual(depth, 0, f'{os.path.basename(path)}:{n}: a closing brace too many')
             self.assertEqual(depth, 0, f'{os.path.basename(path)}: an unclosed brace')
+
+    def test_the_build_logs_two_marks_have_two_colours(self):
+        """Its legend showed agent time and code changes in one colour: two tokens with the same value (2026-12-23)."""
+        css = dict(sheets())
+        root = tokens(css['tokens.css'], ':root')
+        used = [root[re.search(re.escape(mark) + r' \{[^}]*background: var\((--[\w-]+)\)', css['buildlog.css'])[1]]
+                for mark in ('.bar-key', '.dot-key', '.day-bar span', '.day-bar i')]
+        self.assertEqual((used[0], used[1]), (used[2], used[3]))  # the legend is the chart
+        self.assertNotEqual(used[0], used[1])
 
     def test_no_override_layers(self):
         for name, css in sheets():
@@ -86,6 +95,22 @@ class DesignSystem(unittest.TestCase):
             self.assertIn(f'animation: {name}', css, f'Night backdrop lost its {name} animation')
         with open(os.path.join(WEB, 'hub.js'), encoding='utf-8') as f:
             self.assertIn("canvas.id = 'cyber-bg'", f.read(), 'Night backdrop lost its node network')
+
+    def test_one_theme(self):
+        # the redesign is Night only: a second theme block or a theme switch would bring back two looks to keep apart
+        for name, css in sheets():
+            self.assertNotIn('[data-theme', css, f'{name} styles a second theme')
+        with open(os.path.join(WEB, 'hub.js'), encoding='utf-8') as f:
+            self.assertNotIn('theme-toggle', f.read(), 'the header grew a theme switch again')
+
+    def test_picked_project_colours_reach_pages(self):
+        # a colour the owner picks for a project (config project_colors) is what every page draws it in
+        import sys
+        sys.path.insert(0, ROOT)
+        from hub import settings
+        colours = settings.browser()['project_colors']
+        self.assertTrue(colours, 'config.example.json lost its project_colors example')
+        self.assertFalse([k for k in colours if k.startswith('_')], 'notes in project_colors leak to the pages')
 
 
 if __name__ == '__main__':
