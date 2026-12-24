@@ -14,6 +14,7 @@
 .k-flow { --k: var(--cyan); } .k-tap { --k: var(--warn); } .k-none { --k: var(--bad); }
 .fa-line { fill: none; stroke: var(--k); stroke-width: 1.5; stroke-opacity: .5; }
 .fa-line.k-none { stroke-dasharray: 5 5; }
+.fa-line.lit { stroke-opacity: 1; stroke-width: 2; } .fa-line.dim { stroke-opacity: .2; } .fa-how.dim { color: var(--faint); }
 .fa-lines marker path { fill: none; stroke: var(--k); stroke-width: 1.4; }
 .fa-how { position: absolute; z-index: 1; display: inline-flex; align-items: center; gap: var(--sp-1); height: 24px; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--deep);
   box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; pointer-events: none; }
@@ -31,7 +32,7 @@
 .fa-words { display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
 .fa-node b { font-size: var(--fs-md); font-weight: 600; line-height: 1.3; }
 .fa-node small { color: var(--muted); font-size: var(--fs-md); line-height: 1.3; font-variant-numeric: tabular-nums; }
-.fa-node.bad small { color: var(--bad); }
+.fa-node.bad small, .fa-node.who-stage.bad small.bad { color: var(--bad); }
 .fa-node.big { width: 220px; transform: translate(-50%, -38px); }
 .fa-node.big .au-nc { width: 76px; height: 76px; }
 .fa-node.big .au-dot { left: 4px; top: 4px; }
@@ -72,6 +73,7 @@
 .fa-end { flex: none; color: var(--warn); }
 .fa-line.faint { stroke-opacity: .16; } .fa-line.out { stroke-opacity: .9; } .fa-line.in { stroke-opacity: .6; stroke-dasharray: 4 5; }
 
+@media (min-width: 761px) { .factory-page .au-crumb { font-size: var(--fs-xl); font-weight: 700; } }  /* where he is reads as big as where he came from */
 /* a narrow window: the panel goes under the map, which keeps the width its names and tags need */
 @media (max-width: 1240px) { .fa-body { grid-template-columns: minmax(0, 1fr); } .fa-side { position: static; } }
 @media (max-width: 760px) {

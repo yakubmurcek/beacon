@@ -153,6 +153,13 @@ class FactoryTest(unittest.TestCase):
         for st in DOC['stages']:
             self.assertIn(factory.HEART[st['id']], [i for col in st['cols'] for i in col])
 
+    def test_every_number_says_what_it_counts(self):
+        self.note(factory.DISPATCHER, '🤖 The session carried on after his answer ?1')
+        for pid, p in self.parts().items():
+            if p['n'] is not None and pid != 'copy':  # one count for woken and copied: said once, at `wakes`
+                self.assertTrue(p.get('unit'), pid)
+        self.assertEqual(2, self.parts(journey=Journey(running=2))['workers']['n'], 'those at work, not all there are')
+
     def test_what_the_words_claim_is_in_the_code(self):
         for pid, p in DOC['parts'].items():
             for path, text in p.get('proof', []):

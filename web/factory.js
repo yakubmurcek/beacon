@@ -83,11 +83,11 @@ function node(n, p, side = false) {
   return h('button', { type: 'button', class: `fa-node who-${WHO[n.who] || 'stage'}${side ? ' side' : ''}${p.r > 30 ? ' big' : ''}${n.lamp === 'bad' ? ' bad' : ''}`, 'data-k': n.key,
     'aria-pressed': n.pressed == null ? null : String(n.pressed), style: `left:${p.x}px;top:${p.y}px`, onclick: hand(n.tap) },
   h('span', { class: 'au-nc' }, icon(PART[n.icon], p.r > 30 ? 30 : 22), n.lamp === 'you' ? null : dot(n.lamp)),
-  h('span', { class: 'fa-words' }, h('b', {}, n.title), n.sub ? h('small', {}, n.sub) : null));
+  h('span', { class: 'fa-words' }, h('b', {}, n.title), n.sub ? h('small', {}, n.sub) : null, n.broken ? h('small', { class: 'bad' }, `${n.broken} broken`) : null));
 }
 
 /** How a hand-off happens. @param {any} e */
-const tag = (e) => h('span', { class: `fa-how v-${e.via}` }, icon(SHORT[e.via], 12), e.how);
+const tag = (e) => h('span', { class: `fa-how v-${e.via}${lit(e)}` }, icon(SHORT[e.via], 12), e.how);
 
 /** A layer for the lines under the nodes. */
 function lines(w, hh) {
@@ -96,8 +96,10 @@ function lines(w, hh) {
     s('path', { d: 'M1 1l6 3-6 3' })))));
   return svg;
 }
+/** With a part picked, its own hand-offs stand out and the rest step back. */
+const lit = (e) => (!at.pick || at.view !== 'work' ? '' : e.from === at.pick || e.to === at.pick ? ' lit' : ' dim');
 const kindOf = (e) => (e.via === 'none' ? 'none' : e.via === 'tap' ? 'tap' : 'flow');
-const wire = (d, e) => s('path', { class: `fa-line k-${kindOf(e)}`, d, 'marker-end': `url(#fa-${kindOf(e)})` });
+const wire = (d, e) => s('path', { class: `fa-line k-${kindOf(e)}${lit(e)}`, d, 'marker-end': `url(#fa-${kindOf(e)})` });
 
 const place = (t, x, y, shift) => { t.style.cssText = `left:${x}px;top:${y}px;transform:translate(${shift},-50%)`; };
 
@@ -112,7 +114,7 @@ function drawRing() {
   el.map.append(svg);
   for (const st of data.stages) {
     const [fx, fy] = SPOT[st.id], x = Math.round(fx * w), y = Math.round(fy * (hh - 90)) + 45;
-    const n = node({ ...st, key: st.id, sub: st.head, tap: () => go('work', st.id) }, { x, y, r: STAGE / 2, right: 0, foot: 0 });
+    const n = node({ ...st, key: st.id, sub: st.head, broken: broken([st]).length, tap: () => go('work', st.id) }, { x, y, r: STAGE / 2, right: 0, foot: 0 });
     el.map.append(n);
     at6[st.id] = { x, y, r: STAGE / 2 + 6, right: x + STAGE / 2 + 6, foot: y - STAGE / 2 + n.offsetHeight + 6 };
   }
@@ -177,8 +179,14 @@ function drawFlow(st) {
   for (const e of st.lines) drawLine(st, e, spots, svg);
 }
 
-/** A part's line under its name: its number says most; the full sentence is one tap away. */
-const short = (p) => (p.n == null ? '' : p.n === 0 && p.lamp === 'unknown' ? 'quiet' : num(p.n));
+/** A part's line under its name: its number with what it counts (`unit`, or [fine, broken]); a part without a unit
+ * shows none. The full sentence is one tap away. */
+function short(p) {
+  if (p.n == null || !p.unit) return '';
+  if (p.n === 0 && p.lamp === 'unknown') return 'quiet';
+  const unit = Array.isArray(p.unit) ? p.unit[p.lamp === 'bad' ? 1 : 0] : p.unit;
+  return `${p.n ? num(p.n) : 'none'} ${unit}`;
+}
 
 /** One hand-off. A fan out carries its tags by the targets, a fan in by the sources, so tags never pile up; lines into
  * one part that happen the same way share one tag. */
@@ -256,7 +264,7 @@ function loopSide() {
     h('div', { class: 'au-sh' }, h('div', {}, h('h3', {}, bad.length ? `${bad.length} broken now` : dark ? 'Nothing seen broken' : 'Nothing is broken'), h('p', {}, bad.length ? 'Tap one to see where it sits.' : 'Tap a stage to look inside.'))),
     bad.length ? partRows(bad) : null,
     dark ? h('p', { class: 'fa-calm' }, dot('unknown'), `${dark} of ${data.stages.length} stages with no sign either way`) : null,
-    h('div', { class: 'fa-links' }, more('/journey', PART.again, 'Follow one task'), more('/map', PART.gear, 'Every job behind it')),
+    h('div', { class: 'fa-links' }, more('/journey', PART.again, 'Follow one task in Journeys'), more('/map', PART.gear, 'Every job in Workflows')),
   ];
 }
 
@@ -264,8 +272,8 @@ function stageSide(st) {
   const bad = broken([st]), quiet = st.unknown;
   return [
     h('div', { class: 'au-sh' }, h('div', {}, h('h3', {}, st.title), h('p', {}, st.say))),
-    bad.length ? h('div', { class: 'au-sec' }, cap('Broken now'), partRows(bad)) : h('p', { class: 'fa-calm' }, dot(st.lamp), st.lamp === 'ok' ? 'Nothing is broken here' : 'Nothing says how it does'),
-    quiet ? h('p', { class: 'fa-calm' }, dot('unknown'), `${quiet} with no sign either way`) : null,
+    bad.length ? h('div', { class: 'au-sec' }, cap('Broken now'), partRows(bad)) : h('p', { class: 'fa-calm' }, dot(st.lamp), st.lamp === 'ok' ? 'Nothing is broken here' : 'No live sign from here'),
+    quiet ? h('p', { class: 'fa-calm' }, dot('unknown'), `${quiet} ${quiet === 1 ? 'part' : 'parts'} with no sign either way`) : null,
     h('p', { class: 'au-hint' }, 'Tap any part to see what it does.'),
   ];
 }
@@ -307,15 +315,17 @@ const nowhere = (p) => p.code && !p.code.to.length && !p.code.every && !p.code.d
 function drawPages() {
   const all = pages(), pick = all.find((p) => p.id === at.pick);
   const pill = (p) => h('button', { type: 'button', class: `fa-page${pick && !near(pick, p) ? ' far' : ''}`, 'data-k': p.id, 'data-p': p.path, 'aria-pressed': String(pick === p),
+    onpointerenter: () => { if (!pick && !phone()) pageLines(all, p); }, onpointerleave: () => { if (!pick && !phone()) pageLines(all, null); },
     onclick: hand(() => go('pages', null, pick === p ? null : p.id)) }, dot(p.lamp), h('b', {}, p.label), p.n ? h('em', {}, num(p.n)) : nowhere(p) ? icon(PART.stop, 14, 'fa-end') : null);
   el.map.append(h('div', { class: 'fa-cols' }, GROUPS.map((g) => h('section', {}, h('div', { class: 'au-ch' }, icon(GROUP_ICON[g.key], 14), g.label),
     all.filter((p) => p.group === g.key).map(pill)))));
   if (!phone()) pageLines(all, pick);
 }
 
-/** The links between the pages: all of them faint, or only the picked page's own. */
+/** The links between the pages: all of them faint, or only those of the page he picked or points at. */
 function pageLines(all, pick) {
   const box = el.map.getBoundingClientRect(), svg = lines(box.width, el.map.scrollHeight);
+  el.map.querySelector('.fa-lines')?.remove();
   el.map.prepend(svg);
   const spot = (path) => {
     const r = el.map.querySelector(`[data-p="${path}"]`)?.getBoundingClientRect();

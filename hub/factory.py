@@ -361,8 +361,8 @@ class Reads:
     def p_workers(self) -> Obj | None:
         if self.running is None:
             return None
-        n = len(self.rows(AGENT))
-        return self.off() or self.agents(f'{len(self.running)} of {n} working now', n)
+        n = len(self.running)
+        return self.off() or self.agents(f'{n} of {len(self.rows(AGENT))} working now', n)
 
     def p_sweeper(self) -> Obj:
         return self.agents('Looks every minute')
@@ -505,7 +505,7 @@ class Reads:
                                'ORDER BY at DESC LIMIT 1',
                                (DISPATCHER, self.now - WEEK, '🤖 Resumed after his answer%')).fetchone()
         if last and '):\n⚠️' in last['text']:
-            return lamp('bad', 'The last one ended with a problem', n)
+            return lamp('bad', 'The last one ended with a problem')
         return used(n, f'{count(n, "answer")} this week', 'Not used this week')
 
     def p_own_task(self) -> Obj:
