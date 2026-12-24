@@ -33,7 +33,7 @@
 //     the main tab's pages and the search pill on one line, two rows at most
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
+import { context, launch, MODES, open, PAGES, settled, VIEWS } from './browser.mjs';
 
 const [, , HUB = 'http://127.0.0.1:4829', ...flags] = process.argv;
 const arg = (name) => { const i = flags.indexOf(name); return i < 0 ? null : flags[i + 1]; };
@@ -613,6 +613,7 @@ for (const view of VIEWS) {
     });
     const seen = [];
     for (const path of ONLY) {
+      bodies.length = 0;  // a body that never ends holds up its own page once, not every page after it
       const label = `${path} (${STATE ? STATE + ' data, ' : ''}${view.name}, ${mode.theme}, ${mode.lang})`;
       let m;
       for (let tries = 1; !m; tries++) {  // the page may reload itself mid-measure (an app update after a deploy)
@@ -644,7 +645,7 @@ for (const view of VIEWS) {
         }
         await page.setViewportSize(view.viewport);
         // a second load, as he sees the page all day: fonts cached, nothing held back by font-display: optional
-        await page.reload({ waitUntil: 'networkidle', timeout: 20000 }).catch(() => page.waitForLoadState('load'));
+        await settled(page, (o) => page.reload(o));
         await page.evaluate(() => document.fonts.ready);
         for (const [where, n] of await systemFonts(page)) {
           problems.push(`${label}: ${n} characters in ${where} fall back to a system font, which differs per device; use a web font or another character`);

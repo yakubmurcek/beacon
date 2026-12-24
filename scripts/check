@@ -4,7 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BASE="${CHECK_BASE:-origin/main}"   # what this change is compared with (CI passes the commit before the push)
-FAST="${1:-}"                       # --fast: everything but the test suite (~3 min), for the pre-push hook
+PART="${1:-}"                       # nothing: all of it; or one part, as CI's jobs run them side by side:
+                                    # --fast (all but the two below; also the pre-push hook), --tests, --layout
+case "$PART" in ""|--fast|--tests|--layout) ;; *) echo "usage: scripts/check [--fast|--tests|--layout]"; exit 2 ;; esac
 
 step() { printf '\n› %s\n' "$1"; }
 
@@ -21,38 +23,91 @@ elif ! cmp -s package-lock.json node_modules/.synced 2>/dev/null; then
 fi
 export PATH="$PWD/.venv/bin:$PWD/node_modules/.bin:$PATH"
 
-step "lint: zero tolerance (ruff.toml)"
-ruff check --quiet
+check_tests() {
+  step "tests on every core, with coverage (scripts/run_tests.py, .coveragerc): coverage per area may only go up"
+  python scripts/run_tests.py --coverage
+  python scripts/scores.py coverage
 
-step "quality ratchet: strict rules for new code, old code may not get worse"
-python scripts/ratchet.py
+  step "fail-first: a change's new tests fail on the old code (scripts/fail_first.py)"
+  if git rev-parse -q --verify origin/main >/dev/null; then python scripts/fail_first.py origin/main; fi
+}
 
-step "type errors: pyright (pyrightconfig.json), count per area may only go down"
-python scripts/scores.py types
+check_layout() {
+  step "layout: every page drawn in Chrome, phone + desktop, both looks (scripts/layout_check.py)"
+  # What no static test sees: a stretched header pill, the header moving between pages, sideways scroll, text in a
+  # per-device system font. The driver is pinned in package.json; the browser is the machine's Google Chrome.
+  if [ -z "${CHROME:-}" ] && ! command -v google-chrome >/dev/null; then
+    if [ -n "${CI:-}" ]; then echo "error: CI has no Google Chrome"; exit 1; fi
+    echo "warning: no Google Chrome here (or \$CHROME), layout not checked (CI checks it)"
+  else
+    python3 scripts/layout_check.py
+  fi
+}
 
-step "CI workflows audited (zizmor): pinned actions, no injectable expressions, least permissions"
-zizmor --offline --quiet --min-severity low .github/workflows
+case "$PART" in
+  --tests) check_tests; printf '\n✓ tests passed\n'; exit 0 ;;
+  --layout) check_layout; printf '\n✓ layout passed\n'; exit 0 ;;
+esac
 
-step "copy-paste (jscpd, .jscpd.json)"
-if ! command -v jscpd >/dev/null; then
-  echo "warning: no Node here, copy-paste not checked (CI checks it)"
-elif ! jscpd --config .jscpd.json . >/dev/null; then
-  jscpd --config .jscpd.json --reporters consoleFull .
-  exit 1
-fi
+# What check-ts reads and this branch or working tree changed; without a base to compare with, all of it.
+ts_changed() {
+  local from paths=(ts package.json package-lock.json tsconfig.base.json eslint.config.mjs biome.json knip.json vitest.config.mts scripts/check-ts)
+  from="$(git merge-base "$BASE" HEAD 2>/dev/null)" || { echo unknown; return; }
+  git diff --name-only "$from" -- "${paths[@]}"
+  git ls-files -o --exclude-standard -- "${paths[@]}"
+}
 
-step "types: web/ pages and workers (tsc --checkJs, JSDoc; web/tsconfig*.json)"
-if ! command -v npx >/dev/null; then
-  echo "warning: no Node here, types not checked (CI checks them)"
+check_code() {
+  step "lint: zero tolerance (ruff.toml)"
+  ruff check --quiet
+
+  step "quality ratchet: strict rules for new code, old code may not get worse"
+  python scripts/ratchet.py
+
+  step "type errors: pyright (pyrightconfig.json), count per area may only go down"
+  python scripts/scores.py types
+
+  step "CI workflows audited (zizmor): pinned actions, no injectable expressions, least permissions"
+  zizmor --offline --quiet --min-severity low .github/workflows
+
+  step "copy-paste (jscpd, .jscpd.json)"
+  if ! command -v jscpd >/dev/null; then
+    echo "warning: no Node here, copy-paste not checked (CI checks it)"
+  elif ! jscpd --config .jscpd.json . >/dev/null; then
+    jscpd --config .jscpd.json --reporters consoleFull .
+    exit 1
+  fi
+
+  step "types: web/ pages and workers (tsc --checkJs, JSDoc; web/tsconfig*.json)"
+  if ! command -v npx >/dev/null; then
+    echo "warning: no Node here, types not checked (CI checks them)"
+  else
+    npx -y -p typescript@5.9.3 tsc -p web/tsconfig.json
+    npx -y -p typescript@5.9.3 tsc -p web/tsconfig.workers.json
+  fi
+
+  step "TypeScript workspace (ts/): scripts/check-ts; CI runs it as its own job"
+  if [ -n "${CI:-}" ]; then echo "in CI: its own job"
+  elif ! command -v npm >/dev/null; then echo "warning: no Node here, the TypeScript workspace is not checked (CI checks it)"
+  elif [ -z "$(ts_changed)" ]; then echo "nothing it reads changed on this branch (CI runs it all the same)"
+  else scripts/check-ts --fast >/dev/null || scripts/check-ts --fast
+  fi
+}
+
+# Names and contents of every file git would commit; the same before and after the commit itself.
+files_hash() {
+  { git ls-files -co --exclude-standard -z | sort -zu | xargs -0 sha1sum 2>/dev/null || true; } | git hash-object --stdin
+}
+
+# An agent's turn ends with this check, then its push asks for it again on the same files, while other sessions do the
+# same on one box (10 minutes a push, 2026-12-24). A pass counts for exactly the files it saw; CI never skips.
+SEEN="$(git rev-parse --git-path check-passed)"
+FILES="$(files_hash)"
+if [ -z "${CI:-}" ] && [ "$FILES" = "$(cat "$SEEN" 2>/dev/null)" ]; then
+  step "lint, types, copy-paste: passed already on exactly these files"
 else
-  npx -y -p typescript@5.9.3 tsc -p web/tsconfig.json
-  npx -y -p typescript@5.9.3 tsc -p web/tsconfig.workers.json
-fi
-
-step "TypeScript workspace (ts/): scripts/check-ts; CI runs it as its own job"
-if [ -n "${CI:-}" ]; then echo "in CI: its own job"
-elif ! command -v npm >/dev/null; then echo "warning: no Node here, the TypeScript workspace is not checked (CI checks it)"
-else scripts/check-ts --fast >/dev/null || scripts/check-ts --fast
+  check_code
+  if [ "$FILES" = "$(files_hash)" ]; then echo "$FILES" 2>/dev/null >"$SEEN" || true; fi  # not when files changed meanwhile
 fi
 
 step "the checks themselves were not loosened"
@@ -80,7 +135,7 @@ if [ -z "${STOP_CHECK:-}" ] && git rev-parse -q --verify "$BASE^{commit}" >/dev/
   done
   [ -n "$(git diff --name-only "$BASE" -- ruff.toml ruff.strict.toml biome.json .jscpd.json eslint.config.mjs knip.json vitest.config.mts tsconfig.base.json scripts/check-ts \
       pyrightconfig.json .coveragerc requirements-dev.in requirements-dev.txt uv.toml package.json package-lock.json .npmrc .gitleaksignore .github \
-      scripts/ratchet.py scripts/scores.py scripts/check scripts/fail_first.py scripts/supply-chain scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
+      scripts/ratchet.py scripts/scores.py scripts/check scripts/run_tests.py scripts/fail_first.py scripts/supply-chain scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
     && problems+=("changes a check's configuration")
   python3 scripts/ratchet.py --raised-since "$BASE" || problems+=("loosens quality-baseline.json")
   if [ ${#problems[@]} -gt 0 ] && ! grep -q '^Quality-exception: .\+' <<<"$messages"; then
@@ -98,23 +153,9 @@ if [ -z "${STOP_CHECK:-}" ] && git rev-parse -q --verify "$BASE^{commit}" >/dev/
   fi
 fi
 
-if [ "$FAST" = "--fast" ]; then printf '\n✓ fast check passed (CI runs the tests)\n'; exit 0; fi
+if [ "$PART" = "--fast" ]; then printf '\n✓ fast check passed (CI runs the tests)\n'; exit 0; fi
 
-step "tests, with coverage (.coveragerc): coverage per area may only go up"
-python -m coverage run -m unittest discover -s tests -q
-python scripts/scores.py coverage
-
-step "fail-first: a change's new tests fail on the old code (scripts/fail_first.py)"
-if git rev-parse -q --verify origin/main >/dev/null; then python scripts/fail_first.py origin/main; fi
-
-step "layout: every page drawn in Chrome, phone + desktop, both looks (scripts/layout_check.py)"
-# What no static test sees: a stretched header pill, the header moving between pages, sideways scroll, text in a
-# per-device system font. The driver is pinned in package.json; the browser is the machine's Google Chrome.
-if [ -z "${CHROME:-}" ] && ! command -v google-chrome >/dev/null; then
-  if [ -n "${CI:-}" ]; then echo "error: CI has no Google Chrome"; exit 1; fi
-  echo "warning: no Google Chrome here (or \$CHROME), layout not checked (CI checks it)"
-else
-  python3 scripts/layout_check.py
-fi
+check_tests
+check_layout
 
 printf '\n✓ check passed\n'

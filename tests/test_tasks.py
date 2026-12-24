@@ -232,7 +232,7 @@ class LiveHub:
         devices = {self.OWNER_IP: Caller(self.OWNER, False), self.SERVER_IP: Caller('tagged-devices', True)}
         server.Handler.whois = staticmethod(devices.get)
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True).start()
         self.base = f'http://127.0.0.1:{self.httpd.server_address[1]}'
 
     def tearDown(self):

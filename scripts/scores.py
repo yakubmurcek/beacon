@@ -93,15 +93,23 @@ def type_errors() -> dict[str, float]:
     pyright = shutil.which("pyright")
     if not pyright:
         sys.exit("pyright is not on PATH: run scripts/check, which installs the pinned tools (package-lock.json)")
-    counts: dict[str, float] = {}
-    for area, paths in AREAS.items():
-        proc = subprocess.run([pyright, "--outputjson", *paths],
-                              cwd=ROOT, capture_output=True, text=True, check=False)
-        try:
-            counts[f"pyright {area}"] = int(json.loads(proc.stdout)["summary"]["errorCount"])
-        except (json.JSONDecodeError, KeyError):
-            sys.exit(f"pyright failed to run on {area}:\n{proc.stdout[-1500:]}{proc.stderr[-1500:]}")
-    return counts
+    counts = dict.fromkeys(AREAS, 0)
+    # one run for every area: each run reads the whole hub again
+    proc = subprocess.run([pyright, "--outputjson", *(p for paths in AREAS.values() for p in paths)],
+                          cwd=ROOT, capture_output=True, text=True, check=False)
+    try:
+        report = json.loads(proc.stdout)
+        found = [d["file"] for d in report["generalDiagnostics"] if d["severity"] == "error"]
+        total = int(report["summary"]["errorCount"])
+    except (json.JSONDecodeError, KeyError):
+        sys.exit(f"pyright failed to run:\n{proc.stdout[-1500:]}{proc.stderr[-1500:]}")
+    for path in found:
+        area = area_of(path)
+        if area:
+            counts[area] += 1
+    if sum(counts.values()) != total:
+        sys.exit(f"pyright counts {total} errors, {sum(counts.values())} of them in a known area: see AREAS")
+    return {f"pyright {area}": n for area, n in counts.items()}
 
 
 def judge(now: Mapping[str, float], section: str, update: bool) -> int:

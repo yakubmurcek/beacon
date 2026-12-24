@@ -12,7 +12,7 @@
 // Stable on a busy box: all but the last come from what the page did, not from how long it took, each page has up to
 // TRIES loads to come through clean, and the time limit is far above what a page needs.
 // Usage: node scripts/loading_check.mjs <hub url> [--pages /a,/b]
-import { context, launch, MODES, PAGES, VIEWS } from './browser.mjs';
+import { context, follow, launch, MODES, PAGES, quiet, VIEWS } from './browser.mjs';
 
 const [, , HUB = 'http://127.0.0.1:4829', ...flags] = process.argv;
 const at = flags.indexOf('--pages');
@@ -90,14 +90,14 @@ function judge([again, limits]) {
 }
 
 const LIMITS = { ENOUGH, SHIFT, CODE_KB, FIRST_MS };
-const quiet = (page) => page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});  // Labs keeps one request open for good
+const QUIET_MS = 5000;  // the longest wait for a page to stop asking
 
 /** One load, by a link when the browser is already on a page: what is wrong with it. */
 async function load(page, path, again) {
   if (again) {
     await Promise.all([page.waitForURL(HUB + path + '**', { waitUntil: 'load' }), page.evaluate((to) => { location.href = to; }, path)]);
   } else await page.goto(HUB + path, { waitUntil: 'load' });
-  await quiet(page);
+  await quiet(page, QUIET_MS);
   await page.waitForTimeout(300);
   return page.evaluate(judge, [again && !LIVE_PAGES.has(path), LIMITS]);
 }
@@ -109,7 +109,9 @@ for (const view of VIEWS) {
   const fresh = async () => {
     const ctx = await context(browser, view, MODES[0], {}, auth);
     await ctx.addInitScript(watch);
-    return ctx.newPage();
+    const page = await ctx.newPage();
+    follow(page);
+    return page;
   };
   const tell = (path, how, found) => found.map((f) => `${path} (${view.name}), ${how}: ${f}`);
   // every page for the first time, then every page again from the one before it
@@ -126,7 +128,7 @@ for (const view of VIEWS) {
   await page.context().setExtraHTTPHeaders({});
   for (const path of auth.extraHTTPHeaders ? PRIVATE.filter((p) => ONLY.includes(p)) : []) {
     await page.goto(HUB + path, { waitUntil: 'load' });
-    await quiet(page);
+    await quiet(page, QUIET_MS);
     if (await page.evaluate(() => window.loadWatch.drawn)) problems.push(`${path} (${view.name}), login gone: shows what the browser kept from before (OWN, web/shared.js)`);
   }
   await page.context().close();
