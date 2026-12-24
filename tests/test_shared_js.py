@@ -62,6 +62,27 @@ console.log(JSON.stringify({json.dumps(texts)}.map(markdown))); process.exit(0);
                           f'<p>{a}the <code>run</code> page</a></p>',
                           '<p><code>see [x](https://x.test/a)</code></p>'])
 
+    def test_the_top_projects_and_personal_never_share_a_colour(self):
+        got = self.run_js("""
+window.BEACON.project_colors = { game: 'yellow' };
+const { projectColor } = await import('file://' + shared.replace('shared.js', 'names.js'));
+const slots = { hub: 4, shop: 2 };  // the hub's slot is yellow, which another project was given by hand
+console.log(JSON.stringify(['game', 'hub', 'shop', 'personal'].map((p) => projectColor(p, slots, slots))));
+process.exit(0);""")
+        self.assertEqual(len(set(got)), 4, got)
+
+    def test_a_slot_lent_for_a_day_moves_nobodys_colour(self):
+        lent, held, crowded = self.run_js("""
+window.BEACON.project_colors = { game: 'yellow', club: 'violet' };
+const { projectColor } = await import('file://' + shared.replace('shared.js', 'names.js'));
+const held = { hub: 4, shop: 1 }, lent = { ...held, visitor: 2 };  // Usage lends a free slot to a project of the day
+const all = { a: 1, hub: 2, c: 3, shop: 4, e: 5, f: 6, g: 7, h: 8 };
+const of = (slots, base) => ['hub', 'shop', 'personal'].map((p) => projectColor(p, slots, base));
+console.log(JSON.stringify([of(lent, held), of(held, held), of(all, all)]));
+process.exit(0);""")
+        self.assertEqual(lent, held)
+        self.assertEqual(len(set(crowded)), 3, crowded)  # every slot held: Personal still has its own
+
     def test_the_capture_line_reads_days_times_and_plain_words(self):
         got = self.run_js("""
 const { parseCapture, dueOf } = await import('file://' + shared.replace('shared.js', 'tasks-capture.js'));
