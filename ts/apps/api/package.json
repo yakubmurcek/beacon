@@ -11,7 +11,7 @@
   "dependencies": {
     "@beacon/contracts": "*",
     "@beacon/db": "*",
-    "fastify": "5.12.8"
+    "fastify": "5.12.9"
   },
   "devDependencies": {
     "@types/pg": "8.23.1"
