@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import tempfile
 import unittest
 from unittest import mock
 
@@ -233,6 +234,53 @@ class TasksCliTest(unittest.TestCase):
             parser_names = set(re.findall(r"add_parser\('([\w-]+)'", f.read()))
         self.assertEqual(parser_names - commands - {'hook-ask', 'hook-stop', 'hook-prompt', 'hook-gate', 'hook-name'},
                          set())
+
+
+class HookBasics(unittest.TestCase):
+    """What the session hooks read before they act: the session's last words, and whether he talks to this session."""
+
+    def setUp(self):
+        self.cli = load_cli()
+
+    def test_the_last_reply_is_the_last_text_the_agent_wrote(self):
+        def said(kind, content):
+            return json.dumps({'type': kind, 'message': {'content': content}})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'chat.jsonl')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('\n'.join([said('assistant', 'an older one'),
+                                   said('assistant', [{'type': 'text', 'text': 'Done:'}, {'type': 'text', 'text': 'merged.'}]),
+                                   said('assistant', [{'type': 'tool_use', 'name': 'Bash'}]),
+                                   said('user', 'thanks'), '{a line cut off']))
+            self.assertEqual(self.cli.last_reply(path), 'Done:\nmerged.')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(said('user', 'hello'))
+            self.assertEqual(self.cli.last_reply(path), '')
+            self.assertEqual(self.cli.last_reply(os.path.join(tmp, 'gone.jsonl')), '')
+        self.assertEqual(self.cli.last_reply(None), '')
+
+    def off(self, *processes):
+        """hooks_off() with these processes above it, nearest first, each as `ps` prints it."""
+        answers = [mock.Mock(stdout=p) for p in processes]
+        with mock.patch.dict(os.environ), mock.patch.object(self.cli.subprocess, 'run', side_effect=answers):
+            os.environ.pop('TASKS_HOOKS', None)
+            return self.cli.hooks_off()
+
+    def test_a_one_shot_run_gets_no_hooks_and_a_chat_does(self):
+        self.assertTrue(self.off('40 /bin/sh -c tasks', '30 claude -p do it'))
+        self.assertFalse(self.off('40 /bin/sh -c tasks', '30 claude --print --input-format stream-json'))
+        self.assertFalse(self.off('40 claude --resume abc'))
+        self.assertFalse(self.off('1 /sbin/init'))  # no Claude above it
+        self.assertFalse(self.off(''))  # the process is gone
+        self.assertFalse(self.off('x sh'))  # not a line of ps
+        with mock.patch.object(self.cli.subprocess, 'run', side_effect=OSError), mock.patch.dict(os.environ):
+            os.environ.pop('TASKS_HOOKS', None)
+            self.assertFalse(self.cli.hooks_off())
+
+    def test_the_setting_wins_over_the_processes(self):
+        for value, off in (('0', True), ('1', False)):
+            with mock.patch.dict(os.environ, TASKS_HOOKS=value):
+                self.assertIs(self.cli.hooks_off(), off)
 
 
 if __name__ == '__main__':

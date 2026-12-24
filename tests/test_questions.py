@@ -430,6 +430,10 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_cli('ask', 'Send it?', '-o', 'Send', '--draft', os.path.join(self.tmp.name, 'missing.md'))
 
+    def test_a_draft_can_come_from_stdin(self):
+        with mock.patch('sys.stdin', io.StringIO('Hi,\nJakub')):
+            self.assertEqual(self.cli.read_draft('-'), 'Hi,\nJakub')
+
     def test_ask_then_wait_until_he_answers(self):
         out = self.run_cli('ask', 'Monthly or yearly?', '-o', 'Monthly :: cheaper start', '-o', 'Yearly', '-k', 'tech-choice', '-p', 'budget')
         self.assertTrue(out.startswith('?1  Monthly or yearly?  [budget]  tech-choice  going on with: Monthly\nhttp://beacon/decisions#/q/1'), out)
