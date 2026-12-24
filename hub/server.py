@@ -871,7 +871,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
         except OSError:
-            return self.send_json(502, {'error': 'the sales counter is not answering, nothing was saved'})
+            # not a 502: shared.js reads that as this hub restarting. The act may be in, and its id makes a retry safe.
+            return self.send_json(424, {'error': 'the sales counter did not answer. Tap again, it counts once'})
 
     def post_meetings(self, path):
         """His Done / Skip on a recording, or one suggested task filed from it."""

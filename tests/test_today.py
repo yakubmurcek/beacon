@@ -31,7 +31,7 @@ class Board:
         if self.away:
             raise OSError('away')
         if method == 'POST':
-            self.rows.insert(0, {'id': ID, 'day': DAY, 'at': f'{DAY}T10:00:00Z', **body})
+            self.rows.insert(0, {'day': DAY, 'at': f'{DAY}T10:00:00Z', **body})
         elif method == 'DELETE':
             self.rows = [r for r in self.rows if f"?id={r['id']}" != query]
         return {'ok': True, 'entries': self.rows}
@@ -62,6 +62,16 @@ class Hours(Base):
     def test_a_slice_over_the_full_hour_is_cut_there(self):
         got = hours.per_hour([(at(DAY, 9, 50), at(DAY, 10, 5), {'x': 1})], self.store.tz)
         self.assertEqual({k: round(v['x']) for k, v in got[DAY].items()}, {9: 10, 10: 5})
+
+    def test_time_before_midnight_shows_on_its_own_day_too(self):
+        db = os.path.join(os.path.dirname(self.store.path), 'late.db')
+        corpus(db, [(A, 'user', at('2026-12-12', 23, 40), 'start', '/x/projects/beacon'),
+                    (A, 'assistant', at('2026-12-12', 23, 50), 'ok', '/x/projects/beacon'),
+                    (A, 'user', at('2026-12-13', 0, 2), 'next', '/x/projects/beacon')])
+        h = hours.Hours(self.store, corpus_db=db)
+        own, after = (h.by_hour('2026-12-10', d)['days']['2026-12-12'][23] for d in ('2026-12-12', '2026-12-13'))
+        self.assertEqual({p: round(m) for p, m in own.items()}, {'beacon': 12})
+        self.assertEqual(own, after)
 
     def test_the_hours_fill_in_from_his_sessions_under_the_projects_pillar(self):
         rows = {r['hour']: r for r in self.today.view()['hours']}
@@ -116,7 +126,8 @@ class Pillars(Base):
                            ('hour', {'hour': 24, 'pillar': 'food'}),
                            ('hour', {'hour': True, 'pillar': 'food'}), ('note', {'text': 'x' * 501}),
                            ('sales', {'kind': 'invoiced'}),
-                           ('sales', {'undo': '../x'}), ('mark', {'pillar': 'food', 'on': True, 'date': 'soon'})):
+                           ('sales', {'undo': '../x'}), ('sales', {'kind': 'sent', 'id': '../x'}),
+                           ('mark', {'pillar': 'food', 'on': True, 'date': 'soon'})):
             with self.subTest(what=what, body=body), self.assertRaises(ValueError):
                 self.today.save(what, body)
         with self.assertRaises(LookupError):
@@ -133,7 +144,7 @@ class Diary(Base):
 
 class Sales(Base):
     def test_an_act_goes_to_the_scoreboard_and_makes_the_pillar_done(self):
-        v = self.today.save('sales', {'kind': 'sent', 'note': 'Eva'})
+        v = self.today.save('sales', {'kind': 'sent', 'note': 'Eva', 'id': ID})
         self.assertEqual((v['sales']['day']['sent'], self.pillar('sales', v)['done'][-1]), (1, 'count'))
         self.assertIn(('POST', ''), self.board.asked)
         with self.store.connect() as con:
@@ -147,6 +158,21 @@ class Sales(Base):
         self.assertIsNone(v['sales'])
         with self.assertRaises(OSError):
             self.today.save('sales', {'kind': 'sent'})
+
+    def test_a_silent_counter_is_left_alone_so_his_other_taps_do_not_wait(self):
+        self.board.away = True
+        self.today.view()
+        asked = len(self.board.asked)
+        self.today.save('mark', {'date': DAY, 'pillar': 'food', 'on': True})
+        self.assertEqual(len(self.board.asked), asked)
+        self.board.away = False
+        later = today.time.monotonic() + today.BOARD_REST + 1
+        with mock.patch.object(today.time, 'monotonic', return_value=later):
+            self.assertIsNotNone(self.today.view()['sales'])
+
+    def test_an_act_sent_without_an_id_gets_one(self):
+        self.today.save('sales', {'kind': 'call'})
+        self.assertRegex(self.board.rows[0]['id'], today.ID)
 
     def test_the_call_reaches_the_app_as_its_own_page(self):
         seen = {}

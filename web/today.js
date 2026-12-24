@@ -20,6 +20,13 @@ let date = '';                       // the day shown; '' = today, so a page lef
 let openHour = -1;                   // the hour whose pillars are offered
 let saving = Promise.resolve();      // one tap at a time: a second one waits for the first
 let writes = 0;                      // a read asked for before a tap is no answer after it
+let who = '';                        // what he is typing stays here until it is saved: a repaint must not lose it
+/** @type {Record<string, string>} */
+const notes = {};                    // his line per day, while it is not saved yet
+let logging = false;                 // one outward act at a time, so an impatient second tap is not a second act
+/** @type {{ key: string, id: string } | null} */
+let unsure = null;                   // an act whose answer never came: tapped again it keeps its id and counts once
+let pressed = false, late = false;   // no repaint between a press and its click, or the click hits nothing
 /** @type {any} */
 let data = snap.get('today');
 if (data?.date !== pragueToday()) data = null;   // kept from another day
@@ -34,17 +41,19 @@ const hourWord = (n) => `${String(n).padStart(2, '0')}:00`;
 
 // ------------------------------------------------------------------ saving
 
-/** Saves one tap; the hub answers with the day as it is now. @returns {Promise<boolean>} */
-function save(what, body) {
+/** Saves one tap for the day it was made on; the hub answers with that day as it is now. @returns {Promise<boolean>} */
+function save(what, body, day = data.date) {
   const mine = saving.then(async () => {
     writes += 1;
     try {
-      const got = await api(`/api/today/${what}`, { date: data.date, ...body });
+      const got = await api(`/api/today/${what}`, { date: day, ...body });
       if (got.date === data.date) show(got);
       return true;
     } catch (e) {
       toast(`Not saved: ${e.message}`);
       return false;
+    } finally {
+      if ((date || pragueToday()) !== data.date) void load();  // he moved on meanwhile, and that read was thrown away
     }
   });
   saving = mine.then(() => undefined);
@@ -55,35 +64,68 @@ async function tapPillar(p) {
   const by = p.done.at(-1);
   if (by === 'hour') return toast(`${p.name} is done: you gave it an hour below`);
   if (by === 'count') return toast(`${p.name} is done: it counts from what you logged`);
-  const on = !by;
-  if (await save('mark', { pillar: p.key, on })) toast(on ? `${p.name} done` : `${p.name} not done`, () => void save('mark', { pillar: p.key, on: !on }));
+  const on = !by, day = data.date;
+  if (await save('mark', { pillar: p.key, on }, day)) {
+    const still = !on && data.date === day && pillar(p.key)?.done.at(-1);
+    toast(on ? `${p.name} done` : still ? `${p.name} is still done: ${still === 'hour' ? 'you gave it an hour' : 'it counts from what you logged'}` : `${p.name} not done`,
+      () => void save('mark', { pillar: p.key, on: !on }, day));
+  }
   return undefined;
 }
 
 async function tagHour(hour, key) {
-  const before = data.hours.find((r) => r.hour === hour)?.tag || '';
+  const day = data.date, before = data.hours.find((r) => r.hour === hour)?.tag || '';
   openHour = -1;
-  if (await save('hour', { hour, pillar: key })) {
-    toast(key ? `${hourWord(hour)} was ${pillar(key).name}` : `${hourWord(hour)} cleared`, () => void save('hour', { hour, pillar: before }));
+  if (await save('hour', { hour, pillar: key }, day)) {
+    toast(key ? `${hourWord(hour)} was ${pillar(key).name}` : `${hourWord(hour)} cleared`, () => void save('hour', { hour, pillar: before }, day));
   }
 }
 
 async function logAct(kind, word) {
-  const who = /** @type {HTMLInputElement} */ ($('td-who')).value.trim();
-  if (!(await save('sales', { kind, note: who }))) return;
-  /** @type {HTMLInputElement} */ ($('td-who')).value = '';
-  const last = data.sales?.acts[0];
-  toast(`${word}${who ? `: ${who}` : ''}`, last && (() => void save('sales', { undo: last.id })));
+  if (logging) return;
+  const typed = who, note = typed.trim(), key = `${kind} ${note}`, day = data.date;
+  const id = unsure?.key === key ? unsure.id : newId();
+  logging = true;
+  setWho('');
+  paint();
+  const ok = await save('sales', { kind, note, id }, day);
+  logging = false;
+  unsure = ok ? null : { key, id };
+  if (!ok && !who) setWho(typed);
+  paint();
+  if (ok) toast(`${word}${note ? `: ${note}` : ''}`, () => void save('sales', { undo: id }, day));
+}
+
+function setWho(text) {
+  who = text;
+  const el = /** @type {HTMLInputElement | null} */ ($('td-who'));
+  if (el) el.value = text;
+}
+
+/** A random v4 id; crypto.randomUUID() needs https, and Beacon is plain http on the tailnet. */
+function newId() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  return [...b].map((x) => x.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+
+/** Saves his line of one day; it stays a draft until the hub has it. */
+async function saveNote(day) {
+  const text = notes[day];
+  if (text === undefined || !(await save('note', { text }, day))) return;
+  if (notes[day] === text) delete notes[day];
+  toast('Saved');
 }
 
 // ------------------------------------------------------------------ the parts
 
 function step(by, label, icon, off) {
   return h('button', { type: 'button', class: 'td-step', 'aria-label': label, disabled: off, onclick: () => {
-    const d = new Date(`${data.date}T12:00:00Z`);
+    const d = new Date(`${date || data.today}T12:00:00Z`);  // from the day he asked for, also while it loads
     d.setUTCDate(d.getUTCDate() + by);
     const to = d.toISOString().slice(0, 10);
-    date = to === pragueToday() ? '' : to;
+    date = to >= pragueToday() ? '' : to;
     openHour = -1;
     void load();
   } }, ic(icon));
@@ -159,8 +201,8 @@ function sales() {
   return h('section', { class: 'panel td-sales', id: 'td-sales' },
     h('div', { class: 'td-sec' }, h('h2', null, 'People reached'), x ? h('span', null, `${ACTS.reduce((n, [k]) => n + x.week[k], 0)} in 7 days`) : null),
     x ? null : h('p', { class: 'td-off' }, 'The sales counter is not answering.'),
-    live && x ? h('input', { id: 'td-who', type: 'text', maxlength: 140, placeholder: 'Who? (optional)', 'aria-label': 'Who it was', autocomplete: 'off' }) : null,
-    x ? h('div', { class: 'td-acts' }, ACTS.map(([k, word]) => h('button', { type: 'button', disabled: !live, onclick: () => void logAct(k, word) },
+    live && x ? h('input', { id: 'td-who', type: 'text', value: who, oninput: (e) => { who = e.target.value; }, maxlength: 140, placeholder: 'Who? (optional)', 'aria-label': 'Who it was', autocomplete: 'off' }) : null,
+    x ? h('div', { class: 'td-acts' }, ACTS.map(([k, word]) => h('button', { type: 'button', disabled: !live || logging, onclick: () => void logAct(k, word) },
       h('strong', null, String(x.day[k])), h('span', null, word)))) : null,
     x?.acts.length ? h('ul', null, x.acts.map((a) => h('li', null, h('time', null, clock(new Date(a.at))),
       h('span', null, ACTS.find(([k]) => k === a.kind)?.[1], a.note ? h('b', null, ` ${a.note}`) : null),
@@ -168,9 +210,10 @@ function sales() {
 }
 
 function diary() {
+  const day = data.date;
   const box = h('textarea', { id: 'td-note', rows: 3, maxlength: 500, placeholder: 'What mattered? What gets in the way?', 'aria-label': 'One line about the day',
-    onchange: async (e) => { if (await save('note', { text: e.target.value })) toast('Saved'); } });
-  box.value = data.note;
+    oninput: (e) => { notes[day] = e.target.value; }, onblur: () => { if (!painting) void saveNote(day); } });
+  box.value = notes[day] ?? data.note;
   return h('section', { class: 'panel td-diary', id: 'td-diary' }, h('div', { class: 'td-sec' }, h('h2', null, 'One line about the day')), box,
     data.diary.length ? h('ul', null, data.diary.map((d) => h('li', null, h('time', null, dayLong(d.date)), h('p', null, d.note)))) : null);
 }
@@ -178,30 +221,44 @@ function diary() {
 // ------------------------------------------------------------------ painting
 
 let painted = '';
+let painting = false;                // the old line box losing focus to its new self is not him leaving it
 
 function paint() {
+  if (pressed) { late = true; return; }
   const view = $('view');
   if (!data.pillars.length) {
     view.replaceChildren(emptyState('🎯', 'No pillars are set up yet.', 'Name them in the settings, section "today".'));
     return;
   }
-  const key = JSON.stringify([data, openHour, clock(new Date()).slice(0, 2)]);
+  const key = JSON.stringify([data, openHour, logging, clock(new Date()).slice(0, 2)]);
   if (key === painted) return;
-  const typing = document.activeElement?.id || '', keep = {};
-  for (const id of ['td-who', 'td-note']) if (typing === id) keep[id] = /** @type {any} */ ($(id)).value;
+  const typing = field(), at = typing ? [typing.selectionStart, typing.selectionEnd] : [];
   painted = key;
+  painting = true;
   view.replaceChildren(head(), h('section', { class: 'td-tiles', id: 'td-pillars', 'aria-label': 'Your pillars' }, data.pillars.map(tile)),
     h('div', { class: 'td-cols' }, hours(), h('div', { class: 'td-side' }, sales(), diary())));
-  for (const [id, text] of Object.entries(keep)) {  // what he is typing stays under his cursor
-    const el = /** @type {any} */ ($(id));
-    if (el) { el.value = text; el.focus(); }
-  }
+  const again = typing && /** @type {any} */ ($(typing.id));  // the drafts are in who and notes: only the cursor to put back
+  if (again) { again.focus(); again.setSelectionRange(...at); }
+  painting = false;
 }
 
-function show(got) {
+/** The text field he is typing in. @returns {any} */
+const field = () => (['td-who', 'td-note'].includes(document.activeElement?.id || '') ? document.activeElement : null);
+
+/** @param {boolean} [quiet] a background read: it does not repaint under his typing (an iPhone would drop the keyboard) */
+function show(got, quiet = false) {
+  const same = got.date === data?.date;
   data = got;
   if (got.date === got.today) snap.set('today', got);
-  paint();
+  if (!(quiet && same && field())) paint();
+}
+
+addEventListener('pointerdown', () => { pressed = true; }, true);
+for (const up of ['pointerup', 'pointercancel']) {
+  addEventListener(up, () => setTimeout(() => {   // after the click this press makes
+    pressed = false;
+    if (late) { late = false; paint(); }
+  }), true);
 }
 
 async function load() {
@@ -209,8 +266,9 @@ async function load() {
   try {
     const got = await api(`/api/today${asked ? `?date=${asked}` : ''}`);
     if (asked !== date || before !== writes) return;  // he moved on or tapped meanwhile: a newer answer is coming
-    show(got);
+    show(got, true);
     showError(null);
+    if (!field()) for (const day of Object.keys(notes)) void saveNote(day);  // a line that could not be saved before
   } catch (e) { showError(e); }
 }
 

@@ -199,7 +199,9 @@ class Hours:
         """{'ok', 'days': {date: {hour: {project: minutes}}}} for the days first..last (the Today page)."""
         after = (datetime.date.fromisoformat(last) + datetime.timedelta(days=1)).isoformat()
         lo, hi = (datetime.datetime.fromisoformat(d).replace(tzinfo=self.store.tz).timestamp() for d in (first, after))
-        slices = self.slices(lo, hi)
+        # a day more on both sides: a message after midnight reaches back over it, and a session with one message on each
+        # side is still his, so a day shows the same hours whichever day the page is on
+        slices = self.slices(lo - 86400, hi + 86400)
         days = per_hour(slices or [], self.store.tz)
         return {'ok': slices is not None, 'days': {d: v for d, v in days.items() if first <= d <= last}}
 

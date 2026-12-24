@@ -18,7 +18,8 @@ goal: it shows its share of the logged hours of the last 7 days and has no tap.
   POST /api/today/mark   {date, pillar, on}       a pillar done or not
   POST /api/today/hour   {date, hour, pillar}     whose hour it was; pillar '' takes the tag off
   POST /api/today/note   {date, text}             his line about the day; '' removes it
-  POST /api/today/sales  {kind, note} | {undo}    one outward act now, or one taken back
+  POST /api/today/sales  {kind, note, id} | {undo}  one outward act now, or one taken back; the page makes the id, and
+                                                  the scoreboard counts an id once, so a tap can be sent again safely
 """
 import datetime
 import http.client
@@ -27,6 +28,7 @@ import logging
 import re
 import time
 import urllib.parse
+import uuid
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -55,6 +57,7 @@ WHO_MAX = 140        # the scoreboard's own limit
 KINDS = ('sent', 'call', 'reply')
 BOARD = '/lighthouse/api/scoreboard'
 BOARD_SEC = 6
+BOARD_REST = 50      # seconds a silent scoreboard is not asked again: his other taps must not wait for it
 ID = re.compile(r'[0-9a-f-]{36}')
 
 
@@ -162,6 +165,7 @@ class Today:
     def __init__(self, store: Any, hours: Any, call: Callable[..., Obj] = board) -> None:
         self.store, self.hours, self.call = store, hours, call
         self.cache = SWR()
+        self.rest_until = 0.0
         with store.connect() as con:
             con.executescript(SCHEMA)
 
@@ -184,10 +188,13 @@ class Today:
 
     def acts(self, dates: list[str]) -> list[Obj] | None:
         """The outward acts of these days, newest first; None when the scoreboard does not say."""
+        if time.monotonic() < self.rest_until:
+            return None
         try:
             got = self.call('GET', f'?from={dates[0]}&to={dates[-1]}')
         except (OSError, ValueError) as e:
             log.warning('sales counter: %s', e)
+            self.rest_until = time.monotonic() + BOARD_REST
             return None
         if not isinstance(got.get('entries'), list):
             return None
@@ -297,7 +304,11 @@ class Today:
             return
         if b.get('kind') not in KINDS:
             raise ValueError('kind: ' + ', '.join(KINDS))
-        self.call('POST', '', {'kind': b['kind'], 'note': str(b.get('note') or '').strip()[:WHO_MAX]})
+        act = str(b.get('id') or uuid.uuid4())
+        if not ID.fullmatch(act):
+            raise ValueError('id: not an entry')
+        self.call('POST', '', {'id': act, 'kind': b['kind'], 'note': str(b.get('note') or '').strip()[:WHO_MAX]})
+        self.rest_until = 0.0  # it answers
 
     def save(self, what: str, body: Obj) -> Obj:
         """One tap, then the day it was made on. LookupError for a tap this page does not have."""
