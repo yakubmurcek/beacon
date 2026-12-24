@@ -2,7 +2,8 @@
 # pyright: strict
 """Start a throwaway hub, full of made-up data and then empty, and draw and measure every page each time
 (scripts/layout_check.mjs), and watch it load (scripts/loading_check.mjs); then an answer that
-does not reach the hub (scripts/answer_check.mjs).
+does not reach the hub (scripts/answer_check.mjs). Beside it, on a hub that knows him, what he does start to finish
+(scripts/paths_check.mjs).
 
   python3 scripts/layout_check.py                  # what scripts/check runs
   python3 scripts/layout_check.py --shots DIR      # also keep a picture of every page
@@ -250,13 +251,14 @@ def stop(proc: subprocess.Popen[bytes] | None) -> None:
 
 
 @contextlib.contextmanager
-def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[tuple[str, dict[str, str]]]:
+def throwaway_hub(root: str = ROOT, seed: list[str] | None = None, him: bool = False) -> Generator[tuple[str, dict[str, str]]]:
     """A hub serving `root`'s web/ on a free port with a temporary database; yields (url, env).
 
     seed: arguments for scripts/demo.py (made-up tasks and decisions; --usage adds what collectors send); None starts
     it empty. With --usage the hub restarts after the seed, so its caches and background views (AI jobs, Team, usage
     days) start from the data, and, unless --stale, demo.py --beat keeps the boxes' live reports coming meanwhile.
     root: another checkout (a planted bug's worktree) serves its own pages; the demo data always comes from here.
+    him: the hub knows one device as his (scripts/hub_as_him.py), for a check that does what only he may.
     The env carries offline(): nothing real on this box is read, written or called.
     """
     port = free_port()
@@ -268,6 +270,8 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
                'TASKS_TOKEN': 'layout-check', 'USAGE_TOKEN': 'layout-check', 'HUB': hub, **offline(root, tmp)}
         for k in ('TASKS_OWNER', 'HUB_ALARMS', 'VAPID_PRIVATE_KEY'):
             env.pop(k, None)
+        if him:
+            env.update(TASKS_OWNER='him@example.com', LAYOUT_TMP=tmp)
         seed_brain(env['OUTREACH_BRAIN'], leads=seed is not None)  # made-up leads, never the box's own
         if seed is not None:
             seed_tailnet(tmp)  # a made-up tailnet, never the box's own
@@ -281,7 +285,8 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
         demo = [sys.executable, os.path.join(ROOT, 'scripts', 'demo.py')]
 
         def start() -> None:
-            running['hub'] = subprocess.Popen([sys.executable, os.path.join(root, 'hub', 'server.py')], env=env,
+            server = ('scripts', 'hub_as_him.py') if him else ('hub', 'server.py')
+            running['hub'] = subprocess.Popen([sys.executable, os.path.join(root, *server)], env=env,
                                               cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             wait_up(port, running['hub'])
 
@@ -304,7 +309,7 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
 
 # The data each pass draws the pages with: the longest text agents write and many items, then a hub nobody has used
 # yet (empty states are where a page shows a bare header, "never ago" or a sentence with its number missing).
-STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('empty', None)]
+STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('empty', None), ('his', [])]
 
 
 def main() -> int:
@@ -323,12 +328,16 @@ def main() -> int:
         """Every check on one hub, one after another: they share its data, and the last one changes it."""
         name, seed = state
         checks = [['layout_check.mjs', '--state', name]]
-        if seed is not None:  # how the pages load, on the hub that has something to show
+        if name == 'his':  # what he does, start to finish, on a hub that knows him; every page's look is checked beside it
+            checks = [] if pages else [['paths_check.mjs']]
+        elif seed is not None:  # how the pages load, on the hub that has something to show
             checks.append(['loading_check.mjs'])
             if not pages or '/decisions' in pages:  # last: it answers a card of the made-up data
                 checks.append(['answer_check.mjs'])
+        if not checks:
+            return 0
         bad = 0
-        with throwaway_hub(seed=seed) as (hub, env):
+        with throwaway_hub(seed=seed, him=name == 'his') as (hub, env):
             run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v}}
             for script, *flags in checks:
                 start = time.monotonic()
