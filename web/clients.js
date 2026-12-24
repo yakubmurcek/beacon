@@ -25,6 +25,7 @@ const ICON = {
   backup: ['M12 2l8 3v6c0 5.5-3.5 9.5-8 11-4.5-1.5-8-5.5-8-11V5z', 'm8.5 11.5 2.5 2.5 4.5-5'],
   cert: ['M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2', 'M8 11V7a4 4 0 0 1 8 0v4'],
   disk: ['M5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2', 'M5 13 7.5 5h9L19 13M7 16.5h.01M10.5 16.5h.01'],
+  sort: ['M7 5v14', 'm3.5 15.500 3.500 3.500 3.500-3.500', 'M14 7h7M14 12h5M14 17h3'],
   out: ['M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
 };
 const HEAD = {
@@ -48,6 +49,8 @@ const PART = {
   disk: { icon: 'disk', name: 'Server disk', fill: (n) => n / 100, means: 'full' },
 };
 const PARTS = Object.keys(PART);
+/** A watch's note starts in small letters ("certificate ends in 6 days"). @param {string} t */
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** @param {string} name */
 const icon = (name, size = 18) => s('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8,
@@ -88,11 +91,32 @@ function hero(c) {
   return h('section', { class: `cl-hero s-${tone}` },
     h('span', { class: 'cl-orb', 'aria-hidden': 'true' }, h('i')),
     h('div', { class: 'cl-hello', role: 'status' }, h('h1', {}, h('span', { translate: 'no' }, c.name), ` ${words}`),
-      h('p', {}, c.what, h('span', { class: 'cl-sep' }, '·'), said)),
+      h('p', {}, c.what, h('span', { class: 'cl-sep' }, '·'), said), c.state === 'attention' ? trouble(c) : null),
     h('div', { class: 'cl-acts' },
       c.url ? h('a', { class: 'cl-btn', href: c.url, target: '_blank', rel: 'noopener' }, icon('out', 15), 'Open the app') : null,
       c.machine ? h('a', { class: 'cl-btn', href: `/machines#/m/${encodeURIComponent(c.machine)}` }, icon('disk', 15), 'Its server') : null));
 }
+
+/** What "needs a look" (hub/clients.py verdict): a failed part, a broken step, or a last check that did not finish.
+ * @returns {{ic: string, words: string, to: string, more: number} | null} */
+function worst(c) {
+  const bad = c.checks.filter((k) => !k.ok && k.confirmed && !k.unread);
+  if (bad.length) return { ic: PART[bad[0].part]?.icon || 'job', words: cap(bad[0].note || partName(bad[0].part)), to: '.cl-upkeep', more: bad.length - 1 };
+  const steps = c.steps.filter((x) => x.state === 'bad');
+  if (steps.length) return { ic: 'job', words: [steps[0].title || steps[0].label, steps[0].why].filter(Boolean).join(': '), to: '.cl-flow', more: steps.length - 1 };
+  if (c.runs.error) return { ic: 'job', words: 'Its past checks could not be read', to: '.cl-history', more: 0 };
+  return ['failed', 'cut'].includes(c.runs.list?.[0]?.state) ? { ic: 'job', words: 'The last check did not finish', to: '.cl-history', more: 0 } : null;
+}
+
+/** It said under the headline: one tap goes to where the page shows it. */
+function trouble(c) {
+  const w = worst(c);
+  return w && h('button', { type: 'button', class: 'cl-why', 'data-key': 'trouble', onclick: () => $('view').querySelector(w.to)?.scrollIntoView({ block: 'center', behavior: 'smooth' }) },
+    icon(w.ic, 15), w.words, w.more ? ` · ${num(w.more)} more` : '');
+}
+
+/** A row of marks with its first and last day said under it. */
+const spanned = (marks, from, to) => h('div', { class: 'cl-spanned' }, marks, h('div', { class: 'cl-ends', 'aria-hidden': 'true' }, h('span', {}, from), h('span', {}, to)));
 
 const tile = (label, value, sub, chart, tone = '') => h('div', { class: `cl-tile ${tone}` }, h('span', { class: 'cl-lab' }, label),
   h('b', {}, value), h('small', {}, sub), chart);
@@ -131,21 +155,21 @@ const DAY_SAID = { ok: 'no outage', down: 'was down', unwatched: 'not watched al
 
 /** How long since anyone used it. A long silence is amber: worth a word with the client. */
 function usedTile(c, rows) {
-  const chart = weeks(rows, data.now);
+  const chart = spanned(weeks(rows, data.now), '12 weeks ago', 'now');
   if (c.runs.error) return tile('Last used', '–', c.runs.error === 'not set up' ? 'not shared' : 'could not be read', chart);
   if (!rows.length) return tile('Last used', '–', 'no check yet', chart);
   const day = dayLong(rows[0].at);
   const quiet = daysSince(rows[0].at);
   if (!quiet) return tile('Last used', 'Today', day, chart);
   const silent = quiet > QUIET_DAYS;
-  return tile('Last used', plural(quiet, 'day', 'days'), `since ${day}${silent ? ' · worth a call' : ''}`, chart, silent ? 'warn' : '');
+  return tile('Last used', quiet === 1 ? 'Yesterday' : `${num(quiet)} days ago`, `${day}${silent ? ' · worth a call' : ''}`, chart, silent ? 'warn' : '');
 }
 
 function upTile(c) {
   const pct = c.uptime.pct;
   const month = h('div', { class: 'cl-days', role: 'img', 'aria-label': 'The last 30 days, one mark a day' }, c.uptime.days.map((d) =>
     h('i', { class: `d-${d.state}`, title: `${dayMonth(d.start)}: ${DAY_SAID[d.state]}` })));
-  return tile('Up', pct == null ? '–' : `${num(pct, 2, 0)} %`, c.since ? `watched since ${dayMonth(c.since)}` : 'no history yet', month, pct != null && pct < 99.5 ? 'warn' : '');
+  return tile('Up', pct == null ? '–' : `${num(pct, 2, 0)} %`, c.since ? `watched since ${dayMonth(c.since)}` : 'no history yet', spanned(month, '30 days ago', 'today'), pct != null && pct < 99.5 ? 'warn' : '');
 }
 
 function tiles(c) {
@@ -155,7 +179,7 @@ function tiles(c) {
   const recent = good.slice(0, 12).reverse().map((r) => ({ n: r.findings || 0, label: dayMonth(r.at) }));
   return h('section', { class: 'cl-tiles', 'aria-label': 'In numbers' }, upTile(c), usedTile(c, rows),
     tile('Checks run', c.runs.error ? '–' : num(c.runs.total), 'our own tests included', bars(months(rows, data.now), 'Checks run a month')),
-    tile('Mistakes found', c.runs.error ? '–' : num(found), `in ${plural(good.length, 'check', 'checks')}`, bars(recent, 'Mistakes in the last 12 checks')));
+    tile('Mistakes found', c.runs.error ? '–' : num(found), `in ${plural(good.length, 'check', 'checks')}`, recent.length > 1 ? spanned(bars(recent, 'Mistakes in the last 12 checks'), recent[0].label, recent[recent.length - 1].label) : bars(recent, 'Mistakes in the last 12 checks')));
 }
 
 // ------------------------------------------------------------ the diagram
@@ -299,8 +323,11 @@ function diagram(c) {
 // ------------------------------------------------------------ past checks
 
 /** @type {[string, string, (r: any) => boolean][]} */
+/** Nothing found and nothing left for a person to look at. */
+const clean = (r) => r.state === 'ok' && !r.findings && !r.suspected && !r.unverifiable;
+/** @type {[string, string, (r: any) => boolean][]} */
 const MARKS = [['all', 'All', () => true], ['found', 'Found mistakes', (r) => r.state === 'ok' && r.findings > 0],
-  ['clean', 'Clean', (r) => r.state === 'ok' && !r.findings], ['failed', 'Did not finish', (r) => !['ok', 'running'].includes(r.state)]];
+  ['clean', 'Clean', clean], ['failed', 'Did not finish', (r) => !['ok', 'running'].includes(r.state)]];
 
 function replay(r) {
   run = run?.id === r.id ? null : r;
@@ -316,7 +343,7 @@ function runRow(r, top) {
   return h('li', {}, h('button', { type: 'button', 'data-key': `run-${r.id}`, class: `cl-run s-${tone}`, 'aria-pressed': String(run?.id === r.id), onclick: () => replay(r) },
     h('span', { class: 'cl-date' }, h('b', {}, date(r.at, { day: 'numeric' })), h('small', {}, date(r.at, { month: 'short' }))),
     h('span', { class: 'cl-rt' }, h('b', { translate: 'no' }, r.file), h('small', {}, ok ? `${clock(r.at)} · ${plural(r.items, 'item', 'items')} in ${secs(r.ms)}` : `${clock(r.at)} · ${word}`)),
-    ok ? h('span', { class: 'cl-found' }, h('b', {}, num(r.findings)), h('small', {}, r.findings === 1 ? 'mistake' : 'mistakes'),
+    clean(r) ? h('span', { class: 'cl-tag' }, '✓ Clean') : ok ? h('span', { class: 'cl-found' }, h('b', {}, num(r.findings)), h('small', {}, r.findings === 1 ? 'mistake' : 'mistakes'),
       h('span', { class: 'cl-share', 'aria-hidden': 'true' }, h('i', { style: `width:${share * 100}%` })))
       : h('span', { class: 'cl-tag' }, r.state === 'empty' ? 'Empty' : word)));
 }
@@ -336,7 +363,7 @@ function history(c) {
     h('div', { class: 'cl-ph' }, h('h2', {}, 'Past checks'), h('span', { class: 'cl-now' }, 'Tap one to replay it above.')),
     h('div', { class: 'cl-chips' }, MARKS.map(([id, label, test]) => h('button', { type: 'button', class: 'chip', 'data-key': `mark-${id}`, 'aria-pressed': String(st.mark === id),
       onclick: () => { st.mark = id; st.all = false; redraw(); } }, label, h('b', {}, num(all.filter(test).length)))),
-    h('button', { type: 'button', class: 'chip cl-sort', 'data-key': 'sort', onclick: () => { st.sort = st.sort === 'new' ? 'most' : 'new'; redraw(); } }, st.sort === 'new' ? 'Newest first' : 'Most mistakes first')),
+    h('button', { type: 'button', class: 'chip cl-sort', 'data-key': 'sort', onclick: () => { st.sort = st.sort === 'new' ? 'most' : 'new'; redraw(); } }, icon('sort', 14), st.sort === 'new' ? 'Newest first' : 'Most mistakes first')),
     rows.length ? h('ol', { class: 'cl-runs' }, rows.slice(0, st.all ? rows.length : FIRST).map((r) => runRow(r, top))) : emptyState('🔎', 'None like that.'),
     rows.length > FIRST && !st.all ? h('button', { type: 'button', class: 'cl-btn cl-more', onclick: () => { st.all = true; redraw(); } }, `Show all ${num(rows.length)}`) : null);
 }
@@ -346,7 +373,7 @@ function history(c) {
 /** @param {number|null} share */
 const meter = (share) => (share == null ? dot() : h('span', { class: 'cl-meter', 'aria-hidden': 'true' }, h('i', { style: `width:${share * 100}%` })));
 const line = (tone, ic, name, words, share) => h('li', { class: `s-${tone}` }, h('span', { class: 'cl-ic' }, icon(ic)),
-  h('span', { class: 'cl-ct' }, h('b', {}, name), h('small', {}, words)), meter(share));
+  h('span', { class: 'cl-ct' }, h('b', {}, name), h('small', {}, cap(words))), meter(share));
 
 /** @param {{part: string, ok: boolean, confirmed: boolean, unread: boolean, value: string, note: string}} k @param {boolean} stale */
 function checkRow(k, stale) {

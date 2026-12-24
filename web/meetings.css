@@ -1,22 +1,20 @@
-/* Meetings: a hero line and four counts, chip rows (state, who), then one card per recording: a date block, who and
+/* Meetings: a hero line with one bar of how far they are, chip rows (state, who) with a search, then one card per recording: a date block, who and
    the topic, the status marks (talked through, tasks, done), suggested tasks with one-tap "Make task", and actions. */
 .meetings-page #view { display: grid; gap: var(--sp-5); padding: var(--sp-4) 0 var(--sp-10); }
 
 /* hero */
 .mt-hero { display: grid; gap: var(--sp-4); }
 .mt-h1 { margin: 0; font: 800 clamp(26px, 4.2vw, 42px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: balance; }
-.mt-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
-.mt-kpi { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; padding: 14px var(--sp-4);
-  border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); }
-.mt-kpi b { font: 800 clamp(26px, 3.4vw, 34px)/1.05 var(--display); font-variant-numeric: tabular-nums; }
-.mt-kpi span { color: var(--muted); font-weight: 600; font-size: var(--fs-md); }
-.mt-kpi.warn { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
-.mt-kpi.warn b { color: var(--bad); }
-.mt-kpi.good b { color: var(--good); }
+.mt-way { display: flex; gap: 3px; height: 12px; border-radius: var(--r-pill); overflow: hidden; }
+.mt-way i { min-width: 6px; }
+.mt-way .todo { background: var(--bad); } .mt-way .worked { background: var(--accent); } .mt-way .done { background: var(--good); }
+.mt-sub { margin: 0; color: var(--muted); font-size: var(--fs-md); }
 
 /* filters */
 .mt-chips { display: grid; gap: var(--sp-2); }
 .mt-filters .chip { min-height: 34px; padding: 2px var(--sp-3); font-weight: 600; cursor: pointer; }
+.mt-chiprow { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); align-items: center; justify-content: space-between; }
+.mt-find { flex: 0 1 280px; min-height: 36px; padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--text); font: 500 var(--fs-md)/1 var(--sans); }
 .mt-n { margin-left: 2px; padding: 0 6px; border-radius: var(--r-pill); background: var(--panel-2); color: var(--text); font-size: var(--fs-sm); }
 .chip.on .mt-n { background: color-mix(in srgb, var(--sel-fg) 18%, transparent); color: var(--sel-fg); }
 .mt-dot { display: inline-block; margin-right: 6px; vertical-align: middle; }
@@ -52,11 +50,9 @@
 .mt-status { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .mt-badge { display: inline-flex; align-items: center; padding: 3px var(--sp-2); border-radius: var(--r-pill);
   font: 700 var(--fs-sm)/1.4 var(--sans); background: var(--panel-2); color: var(--text); text-decoration: none; }
-.mt-badge.warn { background: color-mix(in srgb, var(--bad) 13%, var(--panel)); color: var(--bad); }
 .mt-badge.talk { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
 .mt-badge.tasks { background: color-mix(in srgb, var(--good) 16%, var(--panel)); }
 .mt-badge.done { background: color-mix(in srgb, var(--good) 22%, var(--panel)); }
-.mt-badge.none { color: var(--muted); }
 .mt-sline { margin: 0; font-size: var(--fs-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mt-sline a { color: inherit; }
 
@@ -66,6 +62,8 @@
 .mt-sug ul, .mt-tasks ul { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
 .mt-sug li { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-md); line-height: 1.4; }
 .mt-sug li.made .mt-sug-t { color: var(--muted); }
+.mt-sug details { margin-top: var(--sp-2); }
+.mt-sug summary { margin-bottom: var(--sp-2); color: var(--muted); font: 600 var(--fs-sm)/1.6 var(--sans); cursor: pointer; }
 .mt-add { flex: none; min-height: 32px; padding: 2px var(--sp-3); border-radius: var(--r-pill); font-weight: 700; white-space: nowrap; }
 .mt-made { flex: none; color: var(--good); font: 700 var(--fs-sm)/1.6 var(--sans); white-space: nowrap; }
 .mt-nosug { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
@@ -79,15 +77,17 @@
 .mt-actions button { min-height: 36px; }
 .mt-link { font-size: var(--fs-sm); color: var(--muted); }
 .mt-more-s { display: inline-flex; gap: var(--sp-1); }
+.mt-results { display: grid; gap: var(--sp-5); }
+.mt-hits { margin: 0; color: var(--muted); font-size: var(--fs-md); }
 .mt-short { display: grid; gap: var(--sp-3); justify-items: start; }
 .mt-short .mt-list { width: 100%; }
 
 @media (max-width: 860px) {
   .mt-list { grid-template-columns: minmax(0, 1fr); }
-  .mt-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
-  .mt-card { grid-template-columns: 52px minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-3); }
-  .mt-date b { font-size: 22px; }
-  .mt-sug li { flex-direction: column; }
+  .mt-find { flex: 1 1 100%; font-size: 16px; }  /* 16px: iOS zooms into anything smaller */
+  .mt-card { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-3); }  /* the date on its own line: the card's whole width is for the words */
+  .mt-date { flex-direction: row; align-items: baseline; justify-self: start; gap: 6px; padding: 4px var(--sp-3); }
+  .mt-date b { font-size: var(--fs-lg); }
 }
