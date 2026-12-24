@@ -58,6 +58,33 @@ git config core.hooksPath .githooks # once per clone: every push runs `scripts/c
 | Tests and coverage | `coverage run -m unittest discover -s tests` (`.coveragerc`, pinned in `requirements-dev.txt`), then `scripts/scores.py coverage` | runs on `config.example.json` only; line and branch coverage per area (hub, collector, client) in `quality-baseline.json` `at_least`, may only go up; a floor more than half a point behind the measure fails until it is updated |
 | Layout | `scripts/layout_check.py`: a throwaway hub, once full of `scripts/demo.py` data (many items, the longest text agents write) and once empty, every page drawn in Chrome (`playwright-core`, pinned in `package.json`) at 390 px and 1280 px, in Paper and Night, with the shell's run-time states forced (a three-digit Decisions count, its pulse) and every fly-in finished. `node scripts/layout_check.mjs <hub> --pages /team` looks at one page | the shared header has the same boxes on every page; no header pill wider than its text; no sideways scroll; no text in a system font (it differs per device, so wrapping does too); no progress bar that disagrees with its "N of M"; no missing value drawn as a word (`null`, `undefined`, `NaN`). From the AI reviewer's findings (below): no header button on a row of its own; no control stuck under another pinned layer (wherever it is pinned, or at the end of the page); no broken sentence ("never ago", a doubled word, a line starting with "of" with no amount before it); no placeholder longer than its field; no text cut without "…" or running out of its picture; no text under 9 px; no table that is only a header; no button without a name; count chips (`data-total`) add up. The feedback pen's picture, on a page scrolled 500 px, holds every pinned part (the header, the phone's tab bar) where the window shows it. `tests/test_shell_isolation.py` adds the static half: a page's own sheet may not style the shared header's classes by accident |
 
+### What a good test is
+
+A test is worth its run time only if it goes red when the code breaks, and never by chance.
+
+| Rule | Why, and what it looks like here |
+|---|---|
+| It fails when the code is wrong | write it first and see it red, or break the line by hand once. `scripts/fail_first.py` asks it of a PR that changes code and tests: they must fail on the old code |
+| Exact values, not limits | "at most 8 pings" also passes with none: say how many. A cap's test sends more than the cap |
+| Name the thing, not the count | "one phone is left" passes when the wrong phone went: check which one |
+| Through the front door | call the route or the public method with a real database in a temp folder (`LiveHub` in `tests/test_tasks.py`); fake only what is outside: GitHub, the phone, ssh, tailscaled |
+| Nothing from this machine | the clock, process numbers, the home folder and the network are given by the test: `now=`, `mock.patch`, a temp folder, a server on port 0 |
+| No fixed sleep | wait for the event, or look again in a loop with a deadline |
+| Every route says who may read it | `tests/test_auth.py` lists each GET as open or private and asks the private ones, and every kind of POST, as a stranger and with a forged login |
+| Order does not matter | what a test changes for everyone (a cache, a class attribute, the clock) it puts back |
+
+`tests/test_tests.py` fails on the slips a machine can see: a test that checks nothing, an assertion that is true
+whatever the code does, a fixed sleep written in a test or its `setUp`. It is a net, not proof: whoever reviews still asks
+"which break would this catch?". A test that was both green and red on the same code is fixed or taken out of
+the check with a task the same day; it is never run again until green.
+
+Measured on 2026-12-24 by breaking 397 random lines of ten core `hub/` files, one at a time: the tests noticed 291
+(73%), and 329 (83%) once the gaps worth closing had tests. The second number is on the same breaks, so a fresh draw
+will come out a little lower. What still slips through is mostly a length limit off by one, a log line, a tie.
+
+Read for this: [Software Engineering at Google](https://abseil.io/resources/swe-book/html/ch11.html), chapters 11 to 13;
+[Eradicating Non-Determinism in Tests](https://martinfowler.com/articles/nonDeterminism.html).
+
 ### The TypeScript workspace (`ts/apps/`, `ts/packages/`)
 
 Beacon is moving to TypeScript and Postgres in stages ([design note](design/2026-11-ts-migration.md)). Until the
