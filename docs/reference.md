@@ -528,6 +528,10 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
   Between steps > Not started > **Done**. The row taps into the task; its chip into what he opens next: the decision,
   the PR or the session. Chips with counts filter the list; 10 rows, then "Show all".
 - The counts of every open PR, red check and stalled task stay in the API (`counts`, `prs`, `stalled`) for Labs.
+- Doing means someone is on it now (task 2436): after each good GitHub read, a doing task untouched for 3 days, with
+  no open PR named in its body or notes, no merge hold and no linked session at work, goes back to todo with a
+  `↩️` note (`release`). The `claude` tag comes off, so the task agent starts nothing by itself; Hand to agent or a
+  session's `tasks doing` takes it up again. A failed read releases nothing.
 - One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
   read keeps the last one, says "GitHub not read" and retries in a minute.
 - Merge path: `gate` when the repo's default branch has `.agent/automerge.json` and `.github/workflows`, else `none`.
