@@ -459,7 +459,7 @@ What each project's AI team is doing right now, in at most five plain words: the
 coffee machine ("Animating the paywall", "Building our project map"; the owner's spec). Under it the project's sessions
 as dots (green working, amber waiting); a tap lists them, each title opening its task and its state the session
 (`/usage#/session/<id>`). No task labels on the face of a card. Results lead the
-page, Working now follows, Your asks (5 rows, then "Show all") comes last. A card shows for each project with a
+page, Projects now follows (how many work, wait for him, rest), Your asks (5 rows, then "Show all") comes last. A card shows for each project with a
 helper on it, an open Decisions card for him, or work in the last 7 days (his pick 2026-12-15, of ~30 projects);
 the rest show nowhere on Team (no Resting line: "useless"). A card is working (a helper works now), his call (an open card: the
 oldest question as a button straight to it on Decisions, "+N more"; no "Your call" chip, the button says it: "useless", 2026-12-15) or quiet ("Last worked 3 days ago"); an idle
