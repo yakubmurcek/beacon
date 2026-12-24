@@ -1527,6 +1527,17 @@ def check_package(task, conf, claimed, proof, where):
     return True
 
 
+def checker_env(conf, tid):
+    """The checker's environment: no hub at all, so it can't read the fixer's notes."""
+    env = gh_env()
+    for k in ('CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASKS_TOKEN', 'TASKS_URL'):
+        env.pop(k, None)
+    env.update({k: str(v) for k, v in (conf.get('env') or {}).items()})
+    env['_CONF_ENV'] = ' '.join(conf.get('env') or {})
+    env['CTS_AGENT_TASK'] = str(tid)
+    return env
+
+
 def verify(task, conf, claimed, proof, round_no):
     """One fresh checker run: its own worktree, config dir, jail and gate (check mode), no hub, no Bash, and its
     answer is structured. A pass without a new `after-*` shot of its own is not a pass. Returns the verdict dict
@@ -1552,12 +1563,7 @@ def verify(task, conf, claimed, proof, round_no):
                  *conf_flags({**cconf, 'settings': None,  # read-only by default, never the fixer's hooks
                               'mcp_config': cconf['mcp_config'],  # a checker conf without one fails here, before a run
                               'tools': cconf.get('tools') or ['Read', 'Glob', 'Grep', 'ToolSearch']}, where)]
-        env = gh_env()
-        for k in ('CLAUDE_CODE_SESSION_ID', 'GH_TOKEN', 'TASKS_TOKEN', 'TASKS_URL'):
-            env.pop(k, None)  # no hub at all: it can't read the fixer's notes
-        env.update({k: str(v) for k, v in (conf.get('env') or {}).items()})
-        env['_CONF_ENV'] = ' '.join(conf.get('env') or {})
-        env['CTS_AGENT_TASK'] = str(tid)
+        env = checker_env(conf, tid)
         timeout = int(cconf.get('timeout_min') or 35) * 60
         unit = CHECK_UNIT.format(id=tid)
         stop_unit(unit)
