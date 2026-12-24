@@ -4,7 +4,8 @@
 GET  /api/eventscout/way?town=&in=&out= (his login or the token): `in` is the start of the first event there, `out` of
      the last one (the same for one event) -> {"there", "back", "morning" (after a night there, when the evening's ride is
      late or missing): each {"best", "cheapest", "fastest"} or None, "between": what going home for the night costs instead,
-     "stay", "links", "missing": carriers that did not answer}.
+     "over": when the last event counts as over, "at": when the oldest of these prices was read, "stay", "links",
+     "missing": carriers that did not answer}.
 POST /api/eventscout/friend (his login only): {"town", "name", "on"}: somebody he can stay with there -> {"friends"}.
 
 Prices are the carriers' own, asked when he opens a trip (never by a timer), kept CACHE seconds and at most DAILY
@@ -36,7 +37,7 @@ TOWNS: dict[str, Obj] = {k: v for k, v in cast(dict[str, Obj], CONF.get('towns')
 HOME: str = CONF.get('home') or ''
 CURRENCY: str = CONF.get('currency') or 'CZK'
 HOUR = float(CONF.get('hour_worth') or 100)  # what an hour of his is worth when a cheap ride meets a quick one
-CACHE = 3 * 3600
+CACHE = 3600
 DAILY = 300
 TIMEOUT = 8
 STAYS_AT_LEAST = 80          # guest score out of 100 in the booking link
@@ -72,8 +73,12 @@ def rows(v: Any) -> list[Obj]:
     return cast(list[Obj], v or [])
 
 
+def now() -> datetime.datetime:
+    return datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)).replace(tzinfo=None)
+
+
 def today() -> datetime.date:
-    return datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)).date()
+    return now().date()
 
 
 def hours_of(first: str, last: str) -> tuple[datetime.datetime, datetime.datetime]:
@@ -151,8 +156,8 @@ def there(rides: list[Obj], start: datetime.datetime) -> Obj | None:
     return three(near or fit, lambda r: (start - local(r['dep'])).total_seconds() / 3600)
 
 
-def back(rides: list[Obj], end: datetime.datetime) -> Obj | None:
-    over = datetime.datetime.combine(end.date() + datetime.timedelta(days=1), datetime.time(2))  # later is the next morning
+def back(rides: list[Obj], end: datetime.datetime, eve: datetime.date) -> Obj | None:
+    over = datetime.datetime.combine(eve + datetime.timedelta(days=1), datetime.time(2))  # later is the next morning
     fit = [r for r in rides if end + WALK <= local(r['dep']) < over]
     near = [r for r in fit if local(r['dep']) - end <= LINGERS]
     return three(near or fit, lambda r: (local(r['arr']) - end).total_seconds() / 3600)
@@ -250,36 +255,45 @@ class Trips:
         if not 0 <= nights <= 7 or start.date() < today():
             raise ValueError('expected two starts, at most a week apart, not in the past')
         first_end, last_start = hours_of(last, first)[1], hours_of(last, first)[0]
-        legs = {'there': (HOME, town, start.date()), 'back': (town, HOME, end.date())}
+        eve = last_start.date()  # the evening he goes home: an event from 22:00 ends on the next day but is still this evening
+        tomorrow = eve + datetime.timedelta(days=1)
+        legs = {'there': (HOME, town, start.date()), 'back': (town, HOME, eve), 'next': (town, HOME, tomorrow)}
         if nights == 1:
-            legs |= {'home': (town, HOME, start.date()), 'again': (HOME, town, last_start.date())}
-        carriers = [c for c in ('regiojet', 'flixbus') if TOWNS[HOME].get(c) and TOWNS[town].get(c)]
+            legs |= {'home': (town, HOME, start.date()), 'again': (HOME, town, eve)}
+        carriers = [c for c in NAMES if TOWNS[HOME].get(c) and TOWNS[town].get(c)]
         with ThreadPoolExecutor(8) as pool:  # a town without open prices asks nobody and still gets its links
             jobs = {(leg, c): pool.submit(self.rides, c, *where) for leg, where in legs.items() for c in carriers}
             got = {k: j.result() for k, j in jobs.items()}
+        clock = now()
 
-        def leg(name: str) -> list[Obj]:
-            return [r for c in carriers for r in got[name, c] or []]
-        late = back(leg('back'), end)
+        def leg(*names: str) -> list[Obj]:
+            """The rides that have not left yet."""
+            return [r for name in names for c in carriers for r in got[name, c] or [] if local(r['dep']) > clock]
+        late = back(leg('back', 'next'), end, eve)  # RegioJet lists a ride after midnight under the next day
         # nothing goes home any more that evening, or only past midnight: the morning's ride after a night there
-        morning, tomorrow = None, end.date() + datetime.timedelta(days=1)
-        if leg('back') and (not late or (not nights and local(late['best']['arr']).date() > end.date())):
-            rides = [r for c in carriers for r in self.rides(c, town, HOME, tomorrow) or []]
-            morning = back(rides, datetime.datetime.combine(tomorrow, datetime.time(7)))
-        out: Obj = {'there': there(leg('there'), start), 'back': late, 'morning': morning,
-                    'on_sale': {'there': bool(leg('there')), 'back': bool(leg('back'))},
+        morning = None
+        if not late or (not nights and local(late['best']['arr']).date() > eve):
+            morning = back(leg('next'), datetime.datetime.combine(tomorrow, datetime.time(7)), tomorrow)
+        out: Obj = {'there': there(leg('there'), start), 'back': late, 'morning': morning, 'over': f'{end:%Y-%m-%dT%H:%M}',
+                    'at': self.oldest([(c, *where) for where in legs.values() for c in carriers]),
                     'missing': sorted({NAMES[c] for (_, c), r in got.items() if r is None}),
                     'links': {'there': timetable(HOME, town, start - WALK, True),
                               'back': timetable(town, HOME, end + WALK, False)},
                     'between': None, 'friends': self.friends().get(town, [])}
         if nights == 1:
-            home, again = back(leg('home'), first_end), there(leg('again'), last_start)
+            home, again = back(leg('home', 'back'), first_end, start.date()), there(leg('again'), last_start)
             if home and again:
                 out['between'] = {'price': home['best']['price'] + again['best']['price'],
                                   'minutes': home['best']['minutes'] + again['best']['minutes']}
         sleeps = nights + (bool(morning) and not late) or 1
         out['stay'] = stays(town, start.date(), start.date() + datetime.timedelta(days=sleeps))
         return out
+
+    def oldest(self, asked: list[tuple[str, str, str, datetime.date]]) -> str | None:
+        """When the oldest of these prices was read."""
+        with self.lock:
+            ats = [self.kept[k][0] for c, a, b, day in asked if (k := (c, a, b, f'{day}')) in self.kept]
+        return f'{datetime.datetime.fromtimestamp(min(ats), zoneinfo.ZoneInfo(TIMEZONE)):%Y-%m-%dT%H:%M}' if ats else None
 
     def friends(self) -> dict[str, list[str]]:
         try:

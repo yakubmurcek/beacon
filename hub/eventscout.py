@@ -210,19 +210,23 @@ def same_club(a: Obj, b: Obj) -> bool:
     return x == y and a['start'][:10] == b['start'][:10] and a['city'].lower() == b['city'].lower()
 
 
+def name_of(e: Obj) -> tuple[frozenset[str], str]:
+    return frozenset(words(e['title'])), e['city'].lower()
+
+
 class Seen:
     """Every event of earlier lists, to say what is new on this one: same_club() without comparing all with all."""
 
     def __init__(self, events: list[Obj]) -> None:
         self.pages: dict[str, list[Obj]] = {}
         self.days: dict[tuple[str, str], list[Obj]] = {}
-        self.names = {(frozenset(words(e['title'])), e['city'].lower()) for e in events}
+        self.names = {name_of(e) for e in events}
         for e in events:
             self.pages.setdefault(page_of(e['url']), []).append(e)
             self.days.setdefault((e['start'][:10], e['city'].lower()), []).append(e)
 
     def has(self, e: Obj) -> bool:
-        if (frozenset(words(e['title'])), e['city'].lower()) in self.names:  # a site that gives every date its own link
+        if name_of(e) in self.names:  # a site that gives every date its own link
             return True
         near = self.pages.get(page_of(e['url']), []) + self.days.get((e['start'][:10], e['city'].lower()), [])
         return any(same_club(o, e) for o in near)
@@ -458,8 +462,9 @@ class EventScout:
         events: list[Obj] = [{**e, 'hidden': e['club'] in shut, 'signed': e['going_as'] in marks['signed'],
                    'new': e['club'] not in known, 'trip': trip(e['city'])} for e in out if ahead(e, now)]
         said = {r: list(marks[r].values()) for r in ('good', 'poor')}
-        for e in events:
-            e['been'] = next((r for r in said if any(same_club(o, e) for o in said[r])), None)
+        latest = sorted(((o, r) for r, them in said.items() for o in them), key=lambda x: str(x[0]['start']), reverse=True)
+        for e in events:  # his last word counts; a site may give every date its own link
+            e['been'] = next((r for o, r in latest if same_club(o, e) or name_of(o) == name_of(e)), None)
         events.sort(key=lambda e: (-best(e), -e['clients'], e['start']))
         since = f'{datetime.date.fromisoformat(now[:10]) - datetime.timedelta(days=ASK_DAYS)}'
         after = [e for k, e in going.items() if since <= e['start'][:10] < now[:10] and not any(k in marks[r] for r in RESULTS)]

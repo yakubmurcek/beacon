@@ -141,6 +141,20 @@ class Planner(unittest.TestCase):
         self.assertEqual((get.asked, w['there'], w['missing']), ([], None, []))
         self.assertIn('t=Shelbyville&arr=true', w['links']['there'])
 
+    def test_a_ride_that_left_is_no_offer(self):
+        rides = {(True, D1): [rj(f'{D1}T14:00', f'{D1}T16:30', 1), rj(f'{D1}T14:50', f'{D1}T17:10', 90)]}
+        self.assertEqual(self.dep(self.way(Carriers(rides))['there'])['best'], '14:00')
+        with mock.patch.object(trips, 'now', lambda: datetime.datetime(2030, 1, 10, 14, 5)):
+            self.assertEqual(self.dep(self.trips.way(FAR, f'{D1}T18:00', f'{D1}T18:00')['there'])['best'], '14:50')
+
+    def test_a_ride_after_midnight_belongs_to_the_evening(self):
+        nights = {(False, D2): [rj(f'{D2}T00:30', f'{D2}T01:50', 100), rj(f'{D2}T08:00', f'{D2}T11:00', 50)]}
+        w = self.way(Carriers(nights), f'{D1}T21:00')
+        self.assertEqual((self.dep(w['back'])['best'], self.dep(w['morning'])['best']), ('00:30', '08:00'))
+        w = self.way(Carriers(nights), f'{D1}T23:00')  # over at one: the morning's ride, after one night there
+        self.assertEqual((w['back'], self.dep(w['morning'])['best'], w['stay']['nights']), (None, '08:00', 1))
+        self.assertEqual(w['over'], f'{D2}T01:00')
+
     def test_what_is_no_trip_is_refused(self):
         past = f'{trips.today() - datetime.timedelta(days=2)}T18:00'
         for town, first, last in (('Nowhere', D1, D1), ('Springfield', D1, D1), (FAR, D2, D1), (FAR, 'x', 'x'),

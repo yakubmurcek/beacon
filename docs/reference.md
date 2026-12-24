@@ -1256,18 +1256,20 @@ on the device too. An event in a far town names what else is on there the same d
 no one any more counts as a closed door; lifting Going also lifts Signed up. `signup` (needed, form
 link, last day, limited places) is the scout's `registration`; a run from before it was sent says "not known".
 
-**Trips** (`hub/trips.py`, `web/events-map.js`): a map of the towns with events and, for one trip, the ride there and back
-and a bed. Good events (5 or more) two days in a row in a town over 1.5 h away make one trip with a night there; the days
-he goes to come first. `GET /api/eventscout/way?town=&in=&out=` asks RegioJet and FlixBus (the open services their own
-sites use) for that day and picks three rides each way: the best (price plus `hour_worth` per hour away, and 400 on top
-for coming home between two and six), the cheapest and the fastest. A ride arrives 40 minutes before the start and leaves
-40 minutes after the end (two hours after the start; an unknown hour counts as nine to five). When the last ride home is
-past midnight or missing, the morning's ride after a night there is offered; between two days it says what going home
-would cost instead. Carriers without open prices (České dráhy, Leo Express) are links to the timetable. It asks only while
-the page is open (for the trip shown), keeps an answer three hours, and stops at 300 questions a day. Beds: a friend's
-name he saved for the town (`POST /api/eventscout/friend`, his login only, kept in `eventscout/friends.json`, never in the
-repo), the places in settings with the price they had on `stays_seen`, and Booking and Airbnb searches with his dates.
-Nothing is booked here. Towns, places and the map's outline are settings (`events` in `config.example.json`).
+**Trips** (`hub/trips.py`, `web/events-map.js`): a map of the towns with events and, for one trip, the ride there and
+back and a bed. Good events (5 or more) two days in a row in a town over 1.5 h away make one trip with a night there;
+the days he goes to come first. `GET /api/eventscout/way?town=&in=&out=` asks RegioJet and FlixBus (the open services
+their own sites use) for that day and picks three rides each way: the best (price plus `hour_worth` per hour away, and
+400 on top for coming home between two and six), the cheapest and the fastest. A ride arrives 40 minutes before the
+start and leaves 40 minutes after the end (two hours after the start, which the page says; an unknown hour counts as
+nine to five); one that has left is no offer. All events he goes to on one day are one trip. When the last ride home
+is past midnight or missing, the morning's ride after a night there is offered; between two days it says what going
+home would cost instead. Carriers without open prices (České dráhy, Leo Express) are links to the timetable. It asks
+only while the page is open (for the trip shown), keeps an answer an hour, says when the prices were read, and stops
+at 300 questions a day. Beds: a friend's name he saved for the town (`POST /api/eventscout/friend`, his login only,
+kept in `eventscout/friends.json`, never in the repo), the places in settings with the price they had on `stays_seen`,
+and Booking and Airbnb searches with his dates. Nothing is booked here. Towns, places and the map's outline are
+settings (`events` in `config.example.json`).
 
 His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date), Signed up (only on a date
 he goes to) or Not for me (the event and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is

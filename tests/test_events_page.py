@@ -147,6 +147,14 @@ await tap(byId.toast.all((e) => e.tag === 'button')[0]); await rest(); say([sent
                       events=[{'in': 3}] * 9 + [{'in': 4}] * 7)
         self.assertEqual(got, [7, '+3', 7])
 
+    def test_a_club_with_one_date_after_work_stays_and_a_tapped_day_shows_everything(self):
+        events = [{'title': 'Club', 'club': 7, 'in': 3, 'at': '09:00'}, {'title': 'Club', 'club': 7, 'in': 4, 'at': '19:00'},
+                  {'title': 'Lunch', 'club': 8, 'in': 5, 'at': '12:00'}]
+        got = self.js(PAGE + """await tap(key('also:late')); const late = rows().join();
+await tap(key('day:' + events[2].start.slice(0, 10))); say([late, rows().join()]);""", events=events)
+        self.assertIn('Club', got[0])
+        self.assertIn('Lunch', got[1])
+
     def test_after_work_and_free_narrow_the_list_and_are_kept(self):
         events = [{'price': 'free'}, {'price': '390 Kč'}, {'price': 'zdarma', 'at': '09:00', 'in': NEXT_TUESDAY}]
         got = self.js(PAGE + """await tap(key('also:late')); const late = rows(); await tap(key('also:free'));
@@ -199,6 +207,7 @@ def same(dep, arr, price):
 
 
 WAY = {'there': same('2030-01-01T13:00', '2030-01-01T16:20', 400), 'back': same('2030-01-02T21:00', '2030-01-03T00:20', 300),
+       'over': '2030-01-02T19:00', 'at': '2030-01-01T08:05',
        'morning': None, 'between': {'price': 600, 'minutes': 400}, 'friends': [], 'missing': [],
        'links': {'there': 'https://t.example/', 'back': 'https://b.example/'},
        'stay': {'nights': 1, 'booking': 'https://s.example/', 'airbnb': 'https://a.example/',
@@ -236,16 +245,38 @@ say([pills.map((k) => [k.all((e) => e.tag === 'b')[0].text, k.all(cls('ic')).len
         got = self.words(two, friends=['Sam'])
         self.assertIn('about 700 Kč', got)
         self.assertIn('a bed is free', got)
-        self.assertIn('Go home between', self.words(two, between={'price': 100, 'minutes': 60}))
+        got = self.words(two, between={'price': 100, 'minutes': 60})
+        self.assertIn('Go home between', got)
+        self.assertIn('about 800 Kč 7 h 40 m of travel, going home between included', got)  # no bed in a sum that goes home
 
     def test_a_late_ride_home_offers_the_morning(self):
         morning, one = same('2030-01-03T07:40', '2030-01-03T11:00', 200), [{**FAR, 'clients': 7}]
         got = self.words(one, between=None, morning=morning)
         self.assertIn('Home at 0:20. Sleeping there and riding at 7:40 is 500 Kč instead of 300 Kč.', got)
         got = self.words(one, between=None, morning=morning, back=None)
-        self.assertIn('Nothing goes home that evening', got)
+        self.assertIn('No ride home found for that evening', got)
         self.assertIn('about 900 Kč', got)
         self.assertNotIn('night', self.words(one, between=None))
+
+    def test_what_the_numbers_rest_on_is_said(self):
+        got = self.words([{**FAR, 'clients': 7}])
+        self.assertIn('The way home counts with the end at 19:00. Prices from 8:05.', got)
+        self.assertIn('Back Wed 21:00', got)  # the ride's own day, also after midnight
+        no_price = {**WAY['stay'], 'places': []}
+        self.assertIn('without the bed', self.words([{**FAR, 'in': 3}, {**FAR, 'in': 4}], stay=no_price))
+
+    def test_two_events_he_goes_to_on_one_day_are_both_made(self):
+        got = self.js(PAGE + "say(askedWay.map((a) => [a.in === events[1].start, a.out === events[0].start]));", map=MAP, way=WAY,
+                      events=[{**FAR, 'going': True, 'at': '18:00', 'clients': 8},
+                              {**FAR, 'going': True, 'at': '10:00', 'clients': 6}])
+        self.assertEqual(got, [[True, True]])
+
+    def test_a_quarter_is_its_town_and_a_longer_name_is_not(self):
+        cities = ['Far-North', 'Far, Centre', 'Far 7', 'Farnham']
+        got = self.js(PAGE + """const ways = (e) => e.tag === 'button' && e.text.includes('How to get there');
+say(document.getElementById('ev-plan').all(ways).length);""",
+                      map=MAP, way=WAY, events=[{'city': c, 'going': True, 'in': 2 * i + 2} for i, c in enumerate(cities)])
+        self.assertEqual(got, 3)
 
     def test_no_towns_no_map_and_a_card_opens_its_trip(self):
         self.assertTrue(self.js(PAGE + "say(part('trips') === undefined);", events=[FAR]))

@@ -61,6 +61,9 @@ function clubs() {
 /** The date a card stands on: the one he tapped, the chosen day's, the one he goes to, else the next. */
 const onDate = (c) => c.dates.find((e) => e.start === picked.get(c.club)) || c.dates.find((e) => day(e) === st.day)
   || c.dates.find((e) => e.going) || c.dates[0];
+/** After work and Free: a club stays while one of its dates fits, and its row stands on that one. */
+const fits = (e) => (!st.free || isFree(e)) && (!st.late || isAfterWork(e));
+const inList = (c) => { const e = onDate(c); return picked.has(c.club) || fits(e) ? e : c.dates.find(fits) || e; };
 
 // ------------------------------------------------------------------ his taps
 
@@ -178,7 +181,7 @@ const laneOf = (e) => LANES[st.lane !== 'all' ? st.lane : e.job > e.clients ? 'j
 
 /** An event in one line: enough to pass it or open it. The cross is Not for me without opening. */
 function eventRow(c) {
-  const e = onDate(c), open = st.open === c.club;
+  const e = inList(c), open = st.open === c.club;
   return h('div', { class: `ev-item${open ? ' open' : ''}` },
     h('div', { class: 'ev-row' },
       h('button', { type: 'button', class: 'ev-line', 'aria-expanded': String(open), 'data-k': `row:${c.club}`, onclick: () => { st.open = open ? -1 : c.club; paintList(); } },
@@ -266,7 +269,7 @@ const worth = (top) => h('section', { id: 'worth', class: 'ev-block' },
   top.length ? h('div', { class: 'ev-top', 'data-x': 'top' }, top.map(eventCard)) : null);
 
 function pickDay(iso) {
-  Object.assign(st, { day: st.day === iso ? '' : iso, show: 'all', all: false, open: -1 });
+  Object.assign(st, { day: st.day === iso ? '' : iso, show: 'all', all: false, open: -1, late: false, free: false });  // all of that day
   picked.clear();
   paintList();
   if (st.day) $('events').scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -348,11 +351,10 @@ function chosenList(all, open, place) {
 }
 
 function eventsSection(all) {
-  const fits = (c) => { const e = onDate(c); return (!st.free || isFree(e)) && (!st.late || isAfterWork(e)); };
-  const open = all.filter((c) => !c.hidden && fits(c)), place = places(all.filter((c) => !c.hidden));
+  const open = all.filter((c) => !c.hidden && c.dates.some(fits)), place = places(all.filter((c) => !c.hidden));
   if (st.city !== 'all' && !all.some((c) => !c.hidden && (st.city === NEARBY ? isNear(c.dates[0]) : place(c) === st.city))) st.city = 'all';  // the kept town has no event now
   const [title, fit, none] = chosenList(all, open, place);
-  if (st.sort === 'soon') fit.sort((a, b) => onDate(a).start.localeCompare(onDate(b).start));
+  if (st.sort === 'soon') fit.sort((a, b) => inList(a).start.localeCompare(inList(b).start));
   const shown = st.all || fit.length <= FIRST + 3 ? fit : fit.slice(0, FIRST);  // no button for a last few
   return h('section', { id: 'events', class: 'ev-block' },
     h('div', { class: 'ev-sec' }, h('h2', { class: 'ev-h2' }, title),
@@ -399,7 +401,7 @@ function render() {
   if (!data) return;
   if (!$('ev-plan')) $('view').replaceChildren(h('div', { id: 'ev-plan' }), how);
   how.hidden = !data.run;
-  const list = JSON.stringify([pragueToday(), data.list, data.map, data.after, data.marks_ok, data.job, data.runs[0]]), made = JSON.stringify([data.runs, data.run]);
+  const list = JSON.stringify([pragueToday(), Math.floor(Date.now() / 3600e3), data.list, data.map, data.after, data.marks_ok, data.job, data.runs[0]]), made = JSON.stringify([data.runs, data.run]);
   if (list !== painted.list) paintList();
   if (made !== painted.how) paintHow();
   Object.assign(painted, { list, how: made });

@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.test_tasks import LiveHub
 
@@ -314,6 +315,11 @@ class HisMarks(unittest.TestCase):
                          {'02': None, '03': None, '08': 'poor', '15': 'poor'})
         got = self.mark(club(1), 'good', now=after)  # a new answer replaces the old one
         self.assertEqual((got['went'], self.coming(after)['08']['been']), (1, 'good'))
+        later = club(1) | {'start': '2030-01-08T18:00', 'url': 'https://e.org/one-link-a-date'}
+        poor = [('good', club(1)), ('poor', later)]
+        with mock.patch.object(self.es.marks, 'read', return_value=(
+                {**self.es.marks.read()[0], 'good': {}, 'poor': {}} | {k: {'x': e} for k, e in poor}, True)):
+            self.assertEqual(self.coming(after)['15']['been'], 'poor')  # the last answer, also from a date with its own link
         got = self.mark(club(1), 'missed', now=after)
         self.assertEqual((got['after'], got['went'], self.coming(after)['08']['been']), ([], 0, None))
         self.assertEqual(len(self.mark(club(1), 'missed', False, now=after)['after']), 1)  # undo asks again
