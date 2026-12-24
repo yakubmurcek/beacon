@@ -130,7 +130,7 @@ class BrainTest(LiveHub, unittest.TestCase):
         self.assertEqual(rows['note'][3], '/knowledge#/n/knowledge%2Fpricing%20notes.md')
         self.assertEqual(rows['voice'][3], '/knowledge#/call/c1')
         self.assertIn('12 min', rows['voice'][2])
-        self.assertEqual(rows['lead'][2:], ['Brno · drafted', '/outreach#leads?l=weddings-cafe-zluty-s-r-o-', 'weddings'])
+        self.assertEqual(rows['lead'][2:], ['Brno · drafted', '/outreach#leads?l=weddings-cafe-zluty-s-r-o-brno', 'weddings'])
         self.assertEqual(rows['research'][3], '/outreach/doc?p=x')
         self.assertEqual(rows['machine'][2:4], ['home server · needs a look', '/machines#/m/box-one'])
         self.assertEqual(rows['workflow'][3], '/beacon-map#agent-tasks')
@@ -168,6 +168,7 @@ class LeadIdTest(unittest.TestCase):
         # the slugs web/outreach.js leadId makes for these (computed with node): accents drop, ß and ligatures don't
         # fold to letters there, so they turn into dashes here too, or the lead's link opens nothing
         self.assertEqual(find.lead_id('Šťastný', 'Straße Café & Co.'), 'stastny-stra-e-cafe-co-')
+        self.assertEqual(find.lead_id('gyms', '', 'Brno'), 'gyms-brno')  # a scraped firm without a name
         self.assertEqual(find.lead_id('İstanbul', 'ﬁ Ångström'), 'istanbul-angstrom')
 
 if __name__ == '__main__':

@@ -125,6 +125,34 @@ class OutreachTest(unittest.TestCase):
         self.assertEqual(row['moves'], [{'id': 'm', 'label': 'Write'}])
         self.assertEqual(self.o.details(), {'detail': {'gyms/Gym': sections}})
 
+    def test_two_firms_of_one_name_keep_their_own_details(self):
+        rows = [{'project': 'gyms', 'name': 'Gym', 'town': t, 'detail': [{'title': t, 'rows': []}]}
+                for t in ('Rivertown', 'Laketown')]
+        self.o.view = lambda: {'leads': rows, 'projects': []}
+        self.assertEqual(self.o.details()['detail'],
+                         {'gyms/Gym/Rivertown': rows[0]['detail'], 'gyms/Gym/Laketown': rows[1]['detail']})
+
+    def test_a_phone_in_plain_text_can_be_called(self):
+        rows = [('Phone', '+420 111 222 333, +420 444 555 666', 'tel:+420111222333'),
+                ('phone', '111 222 333 / 444 555 666', 'tel:111222333'),
+                ('Phone', '111 222 333 (another listing differs)', 'tel:111222333'), ('Phone', 'not found', None),
+                ('Phone render', '111 222 333', None), ('Reviews', '111222333', None)]  # a check, a count: no number
+        detail = [{'title': 'Firm', 'rows': [{'label': k, 'text': v} for k, v, _ in rows]}]
+        lead = {'name': 'Acme', 'project': 'weddings', 'detail': detail}
+        write(self.brain, REF + 'outreach/leads.json', json.dumps({'leads': [lead]}))
+        lead = next(x for x in self.o.view()['leads'] if x['name'] == 'Acme')
+        self.assertEqual([r.get('url') for r in lead['detail'][0]['rows']], [url for _, _, url in rows])
+
+    def test_plain_numbers_and_chance_words_are_made_even_on_the_way_in(self):
+        firm = {'title': 'Firm', 'rows': [{'label': 'Phone', 'text': '111 222 333'}]}
+        leads = json.dumps({'leads': [
+            {'name': 'Loud Firm', 'project': 'weddings', 'chance': 'High', 'detail': [firm]},
+            {'name': 'Mid Firm', 'project': 'weddings', 'chance': 'Medium'}, {'name': 'Plain Firm', 'project': 'weddings'}]})
+        write(self.brain, REF + 'outreach/leads.json', leads)
+        by = {x['name']: x for x in self.o.page()['leads']}
+        self.assertEqual([by[n]['chance'] for n in ('Loud Firm', 'Mid Firm', 'Plain Firm')], ['high', 'mid', ''])
+        self.assertEqual(by['Loud Firm']['detail'], [{'rows': [{'url': 'tel:111222333', 'text': '111 222 333'}]}])
+
     def test_open_cards_of_a_lead_group_ride_along(self):
         class Cards:
             def list(self, status='open', limit=500):

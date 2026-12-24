@@ -1664,7 +1664,7 @@ def outreach_link(body):
         return ''
     slug = unicodedata.normalize('NFD', f'{lead[:cut].strip()}-{lead[cut + 3:].strip()}'.lower())
     slug = re.sub(r'[^a-z0-9]+', '-', ''.join(c for c in slug if not unicodedata.combining(c)))
-    return '/outreach#leads?l=' + slug  # the page's leadId()
+    return '/outreach#leads?l=' + slug  # the page's findLead()
 
 
 def start_background():
