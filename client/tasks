@@ -1489,7 +1489,7 @@ def project_of(cwd):
 # tohle, tak to musí jít poznat"). A button click comes back as his next prompt with the label as its text.
 BOX_TOOL = 'mcp__ccd_turn__wrap_up'
 # `tasks` where a shell runs it: at the start of a command, also after `VAR=x`, `timeout 60`, `then` or `do`
-RUNS_TASKS = (r'(?:^|[;&|\n(])\s*(?:(?:then|do|else|env|timeout\s+\S+|\w+=(?:"[^"]*"|\'[^\']*\'|\S*))\s+)*'
+RUNS_TASKS = (r'(?:^|[;&|\n(])\s*(?:(?:then|do|else|env|timeout\s+\S+|\w+=(?:"[^"]*"|\'[^\']*\'|[^\s"\'])*)\s+)*'
               r'(?:\S*/)?tasks\s+')
 ASK_CMD = re.compile(RUNS_TASKS + r'(ask|decide)\b')
 LEFT_CMD = re.compile(RUNS_TASKS + r'(note|handoff|add|idea|ask|decide|done)\b')  # what is left, written down
