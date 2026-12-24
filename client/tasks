@@ -80,6 +80,7 @@ if AS_HOOK:
 class _NoSettings:
     """What the gate's rules read when the settings can't be loaded: nobody's repos are his own, no internal tools."""
     OWNER_NAME, OWNER, CONFIG, MACHINES = '', {'github': ''}, {'agent': {}}, {}
+    TIMEZONE = 'UTC'
 
 
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'hub'))
@@ -1124,7 +1125,7 @@ def _written_then_run(seg, written, bodies, depth):
     bare = _unwrapped(_bare(seg))
     to = re.search(r'>>?\s*["\']?([\w./~-]+)', bare)
     text = _said(bare, bodies) if to else ''
-    if text:
+    if to and text:
         written[os.path.basename(to.group(1))] = re.sub(r'\s*>>?\s*\S+\s*$', '', text)
         return [], []
     name = os.path.basename(_script_of(bare)[0] or '')
@@ -1450,7 +1451,7 @@ def _script_of(line):
     return None, None
 
 
-def _line_deletes(part, typed, here, call=_Plain):
+def _line_deletes(part, typed, here, call: '_BashCall | type[_Plain]' = _Plain):
     """One command of the line (lowercased, and as typed) that removes a tree: rm -r, trash, find -delete/-exec rm."""
     if re.match(r'git\s+rm\s', part.lstrip()):
         return None  # `git rm -r` takes tracked files out of the next commit: history keeps them
@@ -1886,10 +1887,13 @@ def _made_file(session):
 
 def made_by(session):
     """The paths this session made itself (remember_made), newest last."""
+    path = _made_file(session)
+    if not path:
+        return ()
     try:
-        with open(_made_file(session), encoding='utf-8') as f:
+        with open(path, encoding='utf-8') as f:
             return tuple(line.rstrip('\n') for line in f if line.startswith('/'))[-400:]
-    except (OSError, TypeError):
+    except OSError:
         return ()
 
 
@@ -1897,9 +1901,10 @@ def remember_made(session, command, cwd):
     """Note what a Bash command is about to make (made_paths), so the session may remove it later unasked.
     A made folder that this or a later command moves something into (filled_paths) is no longer only its own."""
     path = _made_file(session)
+    if not path:
+        return
     try:
-        made = made_paths(command, cwd) if path else []
-        filled = filled_paths(command, cwd) if path else []
+        made, filled = made_paths(command, cwd), filled_paths(command, cwd)
         if not made and not filled:
             return
         folder = os.path.dirname(path)
