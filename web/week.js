@@ -1,7 +1,7 @@
 // Week: what got done, what is still open and what waits on him, on every machine and project, for this week or the
 // week before. Built from the sessions themselves (their last reply's ✅ / ⚠️ / ❓ line), Beacon's tasks, the usage
 // numbers and the machine checks. Reads GET /api/week?back=0|1 (hub/week.py); his login or the token only.
-import { $, api, dayName, dayShort, emptyState, h, num, pragueToday, showError, snap, usd } from './shared.js';
+import { $, api, dayName, dayShort, emptyState, h, keepFresh, num, pragueToday, showError, snap, usd } from './shared.js';
 import { pname, projectColor } from './names.js';
 
 const SHOWN = 2;        // done and open lines a project card shows; the rest fold under More
@@ -63,11 +63,11 @@ function pill(cur, prev, pct) {
 // ------------------------------------------------------------------ hero
 
 function headline(x) {
-  const left = x.needs.waiting.length + x.needs.waiting_more + x.needs.dates.filter((r) => r.late).length;
+  const left = x.on_him || 0;  // the header's number (hub/questions.py on_him); what stopped is counted in its own list
   return h('h1', { class: 'wk-h1' },
     h('span', null, back ? `${num(x.hero.tasks_done)} tasks finished the week before.` : `${num(x.hero.tasks_done)} tasks finished this week.`),
     ' ',
-    h('span', { class: left ? 'wk-h1-warn' : null }, left ? `${num(left)} wait on you.` : 'Nothing waits on you.'));
+    h('span', { class: left ? 'wk-h1-warn' : null }, left ? `${num(left)} ${left === 1 ? 'question waits' : 'questions wait'} on you.` : 'No question waits on you.'));
 }
 
 function periodSwitch() {
@@ -163,7 +163,7 @@ function needs(x) {
     h('h2', null, '⏰ Needs you first'),
     h('div', { class: 'wk-cols' },
       needList('📅 Dates', x.needs.dates, x.needs.dates_more, dueChip, 'No dates this week or the next.'),
-      needList('🙋 Waiting on you', x.needs.waiting, x.needs.waiting_more, () => null, 'No session or task waits on you.')));
+      needList(`🙋 Stopped for you · ${num(x.needs.waiting.length + x.needs.waiting_more)}`, x.needs.waiting, x.needs.waiting_more, () => null, 'No session or task stopped for you.')));
 }
 
 // ------------------------------------------------------------------ machines
@@ -249,7 +249,7 @@ function projects(x) {
 function doNow(x) {
   const r = x.now;
   if (!r) return h('section', { class: 'wk-now' }, h('span', { class: 'wk-now-ic', 'aria-hidden': 'true' }, '🎉'),
-    h('div', null, h('b', null, 'Nothing waits on you right now.'), h('span', null, 'The agents carry on with the open work.')));
+    h('div', null, h('b', null, 'No task or session waits on you right now.'), h('span', null, 'The agents carry on with the open work.')));
   const why = r.kind !== 'task' ? 'A session stopped and waits for you.'
     : r.due ? (r.now ? 'Its date has come.' : 'Its date is coming up.') : 'This task waits on you.';
   const step = r.next ? { ...r, text: r.next } : r;  // a session's own suggested next step, its last line
@@ -276,12 +276,7 @@ function page(x) {
 }
 
 function render() {
-  const view = $('view');
-  if (!data) {
-    view.replaceChildren(h('p', { class: 'wk-loading' }, 'Loading…'));
-    return;
-  }
-  view.replaceChildren(...page(data).filter(Boolean));
+  if (data) $('view').replaceChildren(...page(data).filter(Boolean));
 }
 
 async function load() {
@@ -297,11 +292,10 @@ async function load() {
     data = x;
     render();
   } catch (e) {
-    if (!data) $('view').replaceChildren();
     showError(e);
   }
 }
 
 render();
+keepFresh(load, 60000);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, 60000);

@@ -30,10 +30,12 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any, cast
 
+import jobruns
 import plainwords
 from flows import Registry, as_dict, as_list, step_state, unit_of
 from flows import build as build_flows
 from flows import settings as workflow_settings
+from settings import local
 from tasks import HOLD_TAG
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -139,6 +141,50 @@ def listed_rows(wf: Obj, boxes: dict[str, Obj], names: dict[str, str]) -> list[O
     return rows
 
 
+def own_unit(wf: Obj, boxes: dict[str, Obj], names: dict[str, str]) -> str | None:
+    """The job a workflow's state is read from: its check's unit, else (its check is a command or a person) the job on
+    its machine that carries its own name."""
+    unit = unit_of({}, wf)
+    if unit or wf.get('jobs'):
+        return unit
+    box = boxes.get(names.get(str(wf.get('machine') or ''), str(wf.get('machine') or '')), {})
+    name = str(wf.get('name') or '')
+    return name if any(as_dict(j).get('name') == name for j in as_list(box.get('jobs'))) else None
+
+
+def job_units(doc: Obj, machines: list[Obj], name: str, alias: dict[str, str] | None = None) -> list[Obj] | None:
+    """Every job, as its machine reports it, that a registry workflow is made of: its unit and its `jobs` list, each once.
+    [{'machine', 'name', 'kind', 'status', 'why', 'bad_since'}]; None when the registry has no such workflow."""
+    names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
+    wf = next((w for w in map(as_dict, as_list(doc.get('workflow'))) if str(w.get('name')) == name), None)
+    if wf is None:
+        return None
+    boxes = {str(m.get('machine')): m for m in machines}
+    want = [(str(r['machine']), str(r['name'])) for r in listed_rows(wf, boxes, names)]
+    unit = own_unit(wf, boxes, names)
+    if unit:
+        want.insert(0, (names.get(str(wf.get('machine') or ''), str(wf.get('machine') or '')), unit))
+    out: list[Obj] = []
+    for box, job in dict.fromkeys(want):
+        got = next((as_dict(j) for j in as_list(boxes.get(box, {}).get('jobs')) if as_dict(j).get('name') == job), None)
+        if got:
+            out.append({'machine': box, **{k: got.get(k) for k in ('name', 'kind', 'status', 'why', 'bad_since')}})
+    return out
+
+
+def job_owners(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> dict[tuple[str, str], Obj]:
+    """(machine, job) -> {'name', 'title', 'jobs'}: the registry workflow a machine's job belongs to and how many jobs
+    that workflow has, so Machines counts a failing workflow once, as the Workflows page does. The first one wins."""
+    out: dict[tuple[str, str], Obj] = {}
+    for wf in map(as_dict, as_list(doc.get('workflow'))):
+        name = str(wf.get('name') or '')
+        units = (job_units(doc, machines, name, alias) or []) if name else []
+        owner: Obj = {'name': name, 'title': str(wf.get('title') or name), 'jobs': len(units)}
+        for u in units:
+            out.setdefault((str(u['machine']), str(u['name'])), owner)
+    return out
+
+
 def settled(row: Obj, boxes: dict[str, Obj]) -> Obj:
     """A job the box reports as 'never' (not due yet) or 'unknown' is no alarm; flows.step_state says 'missing'."""
     if row['status'] != 'missing':
@@ -184,8 +230,9 @@ def registry_stars(doc: Obj, machines: list[Obj], claimed: set[str], alias: dict
         area.append(settled(job_row(unit or name, step_state({'workflow': name}, wf, boxes, names)), boxes))
     for area, rows in sorted(areas.items()):
         out.append({'id': f'jobs-{area}', 'area': AUTO_AREA, 'title': f'{area.capitalize()} jobs',
-                    'what': f'{len(rows)} background jobs from the machine registry in "{area}", each with its live state.',
-                    'auto': 'area', 'link': '/machines#/flows', 'parts': [], 'code': [], 'jobs': [r['name'] for r in rows],
+                    'what': f'What runs by itself in "{area}": {len(rows)}, each with its live state.',
+                    'auto': 'area', 'link': f"/map#{urllib.parse.quote(area, safe='')}", 'parts': [], 'code': [],
+                    'jobs': [r['name'] for r in rows],
                     'state': worst(rows), 'jobs_live': rows, 'jobs_missing': []})
     return out
 
@@ -288,13 +335,22 @@ def handoffs(doc: Obj) -> list[list[str]]:
     return found
 
 
+def failing_words(live: Obj) -> str | None:
+    """Why a job is failing, in one readable sentence (hub/jobruns.py); its log is one call away (/api/job-runs)."""
+    if live['state'] not in ('bad', 'missing', 'down') or not live.get('why'):
+        return None
+    if live['state'] == 'bad':
+        return jobruns.plain(live['why'])
+    return str(live['why'])
+
+
 def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = None) -> Obj:
     """GET /api/automations: {'areas': [{id, count, bad, running}], 'jobs': [...], 'handoffs': [[from, to]]}.
     A job: name, title, area, machine (Beacon's name), role, what (purpose), why, steps and gives (hub/plainwords.py: how
     it works and what the owner gets, never code), raw (the registry's own trigger, parts and outputs, for the folded
-    technical details), flow (the pipeline it is a step of, or None), when (its trigger in words), state
-    (ok | running | bad | down: its machine is off | missing | asleep | unwatched | off), last_run, next_run,
-    fail (why it is failing)."""
+    technical details), code (where the registry says it is set up), units (the machine jobs it is made of), flow (the
+    pipeline it is a step of, or None), when (its trigger in words), state (ok | running | bad | down: its machine is off
+    | missing | asleep | unwatched | off), last_run, next_run, fail (why it is failing)."""
     names = alias if alias is not None else {str(k): str(v) for k, v in as_dict(workflow_settings().get('machines')).items()}
     boxes = {str(m.get('machine')): m for m in machines}
     jobs: list[Obj] = []
@@ -304,7 +360,8 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
         name = str(wf.get('name') or '')
         if not name:
             continue
-        unit = unit_of({}, wf)
+        unit = own_unit(wf, boxes, names)
+        rows: list[Obj] = []
         if wf.get('jobs') and not unit:  # its job names live in `jobs`: the worst of them, the newest run
             rows = [settled(r, boxes) for r in listed_rows(wf, boxes, names)]
             state = {'bad': 'bad', 'missing': 'missing', 'ok': 'ok', 'unwatched': 'unwatched'}[worst(rows)]
@@ -313,12 +370,13 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
                          'next_run': min((r['next_run'] for r in rows if r['next_run']), default=None),
                          'why': next((r['why'] for r in rows if r['status'] in ('bad', 'missing') and r['why']), None)}
         else:
-            live = step_state({'workflow': name}, wf, boxes, names)
+            live = step_state({'workflow': name, 'unit': unit}, wf, boxes, names)
             if live['state'] == 'missing':
                 live = dict(live, state=settled({'name': unit, 'machine': live['machine'], 'status': 'missing'}, boxes)['status'])
         reg_machine = str(wf.get('machine') or '')
         box = boxes.get(str(live.get('machine') or ''))
-        if live['state'] == 'bad' and box is not None and not box.get('online'):
+        if box is not None and not box.get('online') and (live['state'] == 'bad' or (
+                live['state'] in ('unwatched', 'missing') and unit and box.get('state') == 'bad')):
             live = dict(live, state='down')  # its machine is off: one cause, shown on the machine, not a job failure
         jobs.append({'name': name, 'title': str(wf.get('title') or name), 'area': str(wf.get('area') or 'other'),
                      'machine': live.get('machine') or names.get(reg_machine, reg_machine) or None,
@@ -326,12 +384,15 @@ def automations(doc: Obj, machines: list[Obj], alias: dict[str, str] | None = No
                      'what': plainwords.you(wf.get('purpose')), 'why': plainwords.you(wf.get('why')),
                      'steps': plainwords.steps(as_list(wf.get('parts')), tuple(sorted({*boxes, *names}))),
                      'gives': plainwords.gives(wf.get('outputs')), 'flow': flow_of.get(name),
+                     'code': str(wf.get('installed_by') or ''),
+                     'units': [{'machine': r['machine'], 'name': r['name']} for r in rows]
+                     or ([{'machine': live.get('machine'), 'name': unit}] if unit else []),
                      'raw': {'trigger': str(wf.get('trigger') or ''), 'parts': [str(p) for p in as_list(wf.get('parts'))],
                              'outputs': str(wf.get('outputs') or '')},
                      'when': plain_when(wf.get('trigger')),
                      'state': 'off' if str(wf.get('state') or '') == 'off' else str(live['state']),
                      'last_run': live.get('last_run'), 'next_run': live.get('next_run'),
-                     'fail': live.get('why') if live['state'] in ('bad', 'missing', 'down') else None})
+                     'fail': failing_words(live)})
     known = {j['name'] for j in jobs}
     lines = [e for e in handoffs(doc) if e[0] in known and e[1] in known]
     areas: dict[str, Obj] = {}
@@ -350,6 +411,8 @@ class FeatureMap:
         self.store, self.machines, self.loose, self.ux = store, machines, loose, ux
         self.units, self.path = units, path
         self.registry: Any = Registry()  # the owner's workflow registry (hub/flows.py); tests swap it
+        if machines:
+            machines.owners = self.owners  # Machines names each job's workflow
 
     # ------------------------------------------------------------ reads
 
@@ -485,11 +548,31 @@ class FeatureMap:
         """GET /api/automations (the Workflows page): read live, a registry that does not read says why."""
         try:
             out = automations(self.registry.read(), self.machine_list())
+            import safety  # here, not on top: it reads the worker units through this module
+            setup = os.path.dirname(os.path.dirname(self.units())) if self.units() else ''
+            for j in out['jobs']:  # its queue, repeats, retries and hard limits, read from its own files now
+                j['safety'] = safety.view(j['name'], setup, self.store)
         except Exception as e:  # a hand edit in the registry must not take the page down
             print(f'featuremap: automations: {type(e).__name__}: {e}', file=sys.stderr)
             return {'areas': [], 'jobs': [], 'handoffs': [], 'roles': ROLE_ORDER,
                     'error': f'the workflow registry did not read ({type(e).__name__})'}
         return dict(out, error=getattr(self.registry, 'error', None), read_at=time.time())
+
+    def owners(self, machines: list[Obj]) -> dict[tuple[str, str], Obj]:
+        """job_owners() of the registry as it reads now; an unreadable registry leaves every job on its own."""
+        try:
+            return job_owners(self.registry.read(), machines)
+        except Exception as e:  # a hand edit in the registry must not take the Machines page down
+            print(f'featuremap: owners: {type(e).__name__}: {e}', file=sys.stderr)
+            return {}
+
+    def job_runs(self, name: str, run_id: str | None = None) -> Obj | None:
+        """GET /api/job-runs and /api/job-runs/log (hub/jobruns.py): a registry job's last runs, or one run's log."""
+        units = job_units(self.registry.read(), self.machine_list(), name)
+        store = getattr(self.machines, 'runs', None)
+        if units is None or store is None:
+            return None
+        return store.log(units, run_id) if run_id is not None else store.view(name, units)
 
     def labs(self) -> Obj:
         """Labs source `beacon_map`: every feature, its state and when he last had it on screen."""
@@ -500,7 +583,7 @@ class FeatureMap:
                   'sub': {'ok': 'its jobs run', 'bad': 'something is failing or stuck', 'warn': 'its job runs, but work piles up',
                           'missing': 'a job of it is gone',
                           'unwatched': 'no live check yet'}[f['state']]
-                         + (' · last on your screen ' + time.strftime('%d %b', time.localtime(f['used']['last_seen']))
+                         + (' · last on your screen ' + local(f['used']['last_seen']).strftime('%d %b')
                             if f['used']['last_seen'] else ' · not used yet' if f['used']['measured'] else ' · use not measured'),
                   'tone': tone[f['state']]} for f in v['features']]
         return {'kind': 'items', 'count': len(items), 'items': items}

@@ -20,7 +20,7 @@ class Stub:
 
 
 SERVICES = ('outcomes', 'studio', 'rank', 'aijobs', 'endings', 'machines', 'names', 'outreach', 'labs', 'rules', 'buildlog',
-            'knowledge', 'week')
+            'knowledge', 'week', 'journey')
 AGENT = {'Authorization': 'Bearer tok'}
 PATHS = [
     '/api/outcomes', '/api/team', '/api/live', '/api/rank', '/api/ai', '/api/endings', '/api/endings/missed',
@@ -31,7 +31,8 @@ PATHS = [
     '/api/tasks/auth', '/api/tasks/999', '/api/questions/file/nope.png',
     '/api/questions',
     '/api/rules', '/api/gate/approval', '/api/gate/log', '/api/buildlog', '/api/buildlog/game',
-    '/api/buildlog/session', '/api/buildlog/zzz', '/api/week', '/buildlog/img/x.png', '/api/nothing', '/', '/outreach/doc?p=x.md',
+    '/api/buildlog/session', '/api/buildlog/zzz', '/api/week', '/api/journey', '/api/journey/7', '/api/journey/x',
+    '/buildlog/img/x.png', '/api/nothing', '/', '/outreach/doc?p=x.md',
 ]
 # path -> status (no services: anonymous, token; every service: anonymous, token), read from the router
 # before it became a table.
@@ -76,6 +77,9 @@ STATUS = {
     '/api/buildlog/zzz': (401, 404, 401, 404),
     '/buildlog/img/x.png': (401, 404, 401, 200),
     '/api/week': (404, 404, 401, 200),
+    '/api/journey': (404, 404, 200, 200),
+    '/api/journey/7': (404, 404, 200, 200),
+    '/api/journey/x': (404, 404, 404, 404),
     '/api/nothing': (404, 404, 404, 404),
     '/': (200, 200, 200, 200),
     '/outreach/doc?p=x.md': (404, 404, 404, 404),
@@ -148,6 +152,10 @@ class SessionTextTest(LiveHub, unittest.TestCase):
             # the build he just read is the cached one: a stranger still gets it without his words, and he with them
             self.assertNotIn('secret', json.dumps(self.call(path, headers=self.others[0])[1]))
             self.assertIn('my secret plan', json.dumps(self.call(path, headers=self.me())[1]))
+            # a page takes the last build at once (X-Stale-Ok): the same rule there
+            page = {'X-Stale-Ok': '1'}
+            self.assertNotIn('secret', json.dumps(self.call(path, headers={**self.others[0], **page})[1]))
+            self.assertIn('my secret plan', json.dumps(self.call(path, headers={**self.me(), **page})[1]))
 
     def test_a_name_written_from_his_prompt_goes_with_it_but_a_task_title_stays(self):
         class Names:

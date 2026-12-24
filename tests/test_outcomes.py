@@ -1,5 +1,7 @@
 import os
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
+import json
+import subprocess
 import sys
 import unittest
 
@@ -25,6 +27,19 @@ class OutcomesTest(unittest.TestCase):
         s["bank"]["through"] = "2026-09-02"
         s.update(over)
         return s
+
+    def test_every_page_shows_the_same_number_while_a_platform_is_late(self):
+        """web/outcomes.js: the Tasks board said "0 new users" beside Team's 19, Roblox reporting days late."""
+        late = {"ok": False, "age": "Roblox reports 3 days late", "last": {"value": 19}}
+        zero = {"ok": True, "age": "through 21 Dec"}
+        cards = [{"value": 0, "parts": [late, zero]}, {"value": 4, "parts": [late]}, {"value": None, "parts": [zero]},
+                 {"value": 0, "parts": [late, {"ok": True, "age": "read 1 h ago"}]}]
+        js = ("const [file, cards] = process.argv.slice(1); const o = await import('file://' + file);"
+              "console.log(JSON.stringify(JSON.parse(cards).map(o.shownValue)));")
+        page = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "outcomes.js")
+        got = subprocess.run(["node", "--no-warnings", "--input-type=module", "-e", js, page, json.dumps(cards)],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(got), [19, 4, None, 0])
 
     def test_periods_are_calendar_today_week_month(self):
         p = outcomes.periods("2026-11-22")  # a Sunday

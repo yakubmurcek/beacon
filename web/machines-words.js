@@ -106,3 +106,95 @@ export function shortRole(m) {
   const words = pick.split(/\s+/).slice(0, 3).join(' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+// ---- a job in a few words: its name, what broke, how often it runs (the panel and the Jobs tab show nothing longer)
+
+const WORDS = { ai: 'AI', tv: 'TV', api: 'API', github: 'GitHub', ci: 'CI', ui: 'UI', pc: 'PC', vram: 'VRAM', ram: 'RAM', rgb: 'RGB', mcp: 'MCP', ios: 'iOS', mac: 'Mac', x: 'X' };
+
+/** A job's name in words: its label when it has one, else its unit's own name: "app-store-metrics" -> "App store metrics",
+ * "quiet@pause" -> "Quiet · pause", "com.me.mac-backup" -> "Mac backup". @param {any} j */
+export function jobName(j) {
+  if (j.title) return j.title;
+  const [unit, copy] = String(j.name || '').replace(/^com\.[\w-]+\./i, '').split('@');
+  const say = (/** @type {string} */ t) => t.replace(/[-_.]+/g, ' ').trim().split(/\s+/).map((w) => WORDS[w.toLowerCase()] || w).join(' ');
+  const name = say(unit);
+  return name.charAt(0).toUpperCase() + name.slice(1) + (copy ? ` · ${say(copy)}` : '');
+}
+
+/** @type {[RegExp, string][]} what a log line means, first match wins */
+const REASON = [
+  [/no such pool|dataset does not exist|not a mounted|pool missing|not mounted/i, 'Its disk is missing'],
+  [/no space left|disk (is )?full/i, 'Disk full'],
+  [/\b(HTTP|status|error):? 40[13]\b|unauthori[sz]ed|forbidden|(token|session|login|sign-?in|credential)s? (has |have |is )?expired|not (signed|logged) in|login required/i, 'Sign-in refused'],
+  [/browser has been closed|page crashed/i, 'Browser closed early'],
+  [/did not start/i, 'Did not start'],
+  [/no longer running/i, 'Stopped running'],
+  [/no longer (scheduled|there)/i, 'Off the schedule'],
+  [/timed? ?out|timeout|deadline exceeded/i, 'Took too long'],
+  [/refused|unreachable|could not resolve|no route|connection (closed|reset)|network is (down|unreachable)/i, 'No connection'],
+  [/actor run did not succeed|\b(HTTP|status|error):? 50[0-4]\b|service unavailable/i, 'Outside service failed'],
+  [/failed to download|expected results but/i, 'Download failed'],
+  [/still reports|no answer|not answering|did not answer/i, 'No answer'],
+  [/(?:\b(?:canaries|check|checks|tests?)\b.*\b(?:red|failed)\b)|(?:\bred$)/i, 'Its checks are red'],
+  [/(exit code|ended with error|last result|status) \w+$/i, 'Stopped with an error'],
+  [/^[^[\]{}]{0,60}\bfailed\.?$/i, 'One step failed'],
+];
+
+/** What broke in two to four plain words; the log line itself is a tap away. A line no rule knows is never dressed up
+ * as a reason: it says there is none. @param {any} j a job of /api/machines */
+export function reason(j) {
+  if (j.plain) return j.plain;
+  const why = String(j.why || '').trim();
+  if (!why) return 'No reason given';
+  const some = why.match(/\b(\d+ of \d+ \p{L}+)\b.*\bnot\b/u);  // "1 of 14 mails … are not in the corpus"
+  if (some) return `${some[1]} missing`;
+  const said = why.match(/^(\p{Lu}[\p{L} ']{3,60})(,[\p{L} ']+)?\.$/u);  // the hub's own plain sentence, cut at its comma
+  return REASON.find(([re]) => re.test(why))?.[1] || said?.[1] || (/^[\p{L} ',]{3,44}$/u.test(why) ? why : 'No clear reason');
+}
+
+/** Failing jobs as he counts them: the jobs of one workflow are one, as on the Workflows page; the newest break leads.
+ * @param {{j: any, m: string}[]} pairs @returns {{j: any, m: string, all: {j: any, m: string}[]}[]} */
+export function byWorkflow(pairs) {
+  /** @type {Map<string, {j: any, m: string}[]>} */
+  const sets = new Map();
+  for (const x of pairs) {
+    const key = x.j.flow_title ? `flow ${x.j.flow}` : `job ${x.m} ${x.j.name}`;
+    sets.set(key, [...(sets.get(key) || []), x]);
+  }
+  return [...sets.values()].map((all) => {
+    all.sort((a, b) => (b.j.bad_since || 0) - (a.j.bad_since || 0));
+    return { ...all[0], all };
+  });
+}
+
+/** What broke in a line of byWorkflow(): one reason, or each job with its own. @param {{all: {j: any}[]}} x */
+export const reasons = (x) => (x.all.length === 1 ? reason(x.all[0].j) : x.all.map(({ j }) => `${jobName(j)}: ${reason(j)}`).join(' · '));
+
+/** "daily", "hourly", "every 15 min", "always on"; '' when nothing says it. @param {any} j */
+export function cadence(j) {
+  if (j.kind === 'daemon' || j.desc === 'always on') return 'always on';
+  const every = String(j.desc || '').match(/^every (\d+) s$/);
+  const sec = every ? Number(every[1]) : j.next_run && j.last_run && j.next_run > j.last_run ? j.next_run - j.last_run : 0;
+  if (!sec) return '';
+  if (Math.abs(sec - DAY) < 1800) return 'daily';  // timers drift a little: 3590 s reads "hourly"
+  if (Math.abs(sec - 3600) < 120) return 'hourly';
+  return `every ${sec >= 3300 && sec < 2 * DAY ? `${Math.round(sec / 3600)} h` : span(sec)}`;
+}
+
+/** What needs a look on a box beyond its failing jobs and its full disk (each has its own place in the panel), as a
+ * short name and a short why: "telegram-alarm is an old copy (missing changes from 557 h ago)" -> "telegram-alarm",
+ * "23 d behind". A line no rule knows keeps its own words. @param {any} m @returns {{what: string, why: string, text: string}[]} */
+export function otherProblems(m) {
+  const bad = (m.jobs || []).map((/** @type {any} */ j) => `${j.name} `);
+  const aboutJob = (/** @type {string} */ p) => bad.some((/** @type {string} */ n) => p.startsWith(n))
+    && /(keeps failing|failed on its one run|did not run when it should have|is no longer \w+)$/.test(p);
+  return (m.problems || []).filter((/** @type {string} */ p) => !aboutJob(p) && !/\b\d{1,3}% full$/.test(p) && !/^(offline|stopped reporting)$/.test(p))
+    .map((/** @type {string} */ text) => {
+      const at = text.search(/ is (?:an old copy|outdated)/), hours = text.match(/\b(\d{1,6}) h\b/);
+      if (at > 0 && hours) return { what: text.slice(0, at), why: `${span(Number(hours[1]) * 3600)} behind`, text };
+      const tool = text.match(/^(\S+) ([\d.]+) is outdated \(newest here ([\d.]+)\)/);
+      if (tool) return { what: `${tool[1].charAt(0).toUpperCase()}${tool[1].slice(1)} ${tool[2]}`, why: `${tool[3]} is out`, text };
+      if (/post no cards/.test(text)) return { what: 'Session cards', why: 'Not arriving', text };
+      return { what: text, why: '', text };
+    });
+}

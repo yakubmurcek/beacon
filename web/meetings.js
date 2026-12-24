@@ -2,7 +2,7 @@
 // Claude, tasks made, or marked done. Each card says who it was with, the topic in one line, and suggests tasks
 // (the digest's follow-ups and Wispr's next steps) that one tap files. Reads GET /api/meetings (hub/meetings.py).
 // Every line on the page is one whole phrase, so the Czech switch can swap it (web/i18n-cs.js).
-import { $, api, clock, copyText, date, dayName, emptyState, h, num, showError, snap, toast } from './shared.js';
+import { $, api, clock, copyText, date, dayName, emptyState, h, keepFresh, num, showError, snap, toast } from './shared.js';
 import { projectHue } from './names.js';
 
 /** @type {any} */
@@ -215,12 +215,7 @@ function page(x) {
 }
 
 function render() {
-  const view = $('view');
-  if (!data) {
-    view.replaceChildren(h('p', { class: 'mt-loading' }, 'Loading…'));
-    return;
-  }
-  view.replaceChildren(...page(data).filter(Boolean));
+  if (data) $('view').replaceChildren(...page(data).filter(Boolean));
 }
 
 async function load(force = false) {
@@ -234,11 +229,10 @@ async function load(force = false) {
     data = x;
     render();
   } catch (e) {
-    if (!data) $('view').replaceChildren();
     showError(e);
   }
 }
 
 render();
+keepFresh(load, 60000);
 void load();
-setInterval(() => { if (!document.hidden) void load(); }, 60000);

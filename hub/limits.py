@@ -8,7 +8,8 @@ file at the moment the page asks (the repo's `.agent/automerge.json`, `client/ta
 so changing the job changes the page.
 
 GET /api/machines carries them as `limits`: [{"id", "icon", "title", "rule", "state": "open"|"closed"|"info"|"broken", "now",
-"source"}]; the Jobs tab draws them on top. The merge gate's switches (the kill switch, a reverted merge, the merges
+"source"}]; the Jobs tab draws them on top. A job's own panel on
+Workflows shows its hard limits too (hub/safety.py). The merge gate's switches (the kill switch, a reverted merge, the merges
 of the last 24 h) live in its state on its own box: that box's collector sends them with every push
 (collector/host.py `gate`), and only a report under 15 minutes old lets the card say "Merging" or "Switched off";
 without one it says "inside merge hours" and that the switches are not reported. Only
@@ -202,10 +203,10 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
 def phone_pings(hour: int, _ctx: Ctx) -> list[Limit]:
     c = constants(NOTIFY)
     lo, hi = need(c.get('WAKE'), 'digest hours')
-    state, now = now_words(notify_awake((lo, hi), hour), 'Digests go out', 'Digests wait', hi, lo)
+    state, now = now_words(notify_awake((lo, hi), hour), 'Pings go out', 'Pings wait', hi, lo)
     return [{'id': 'phone', 'icon': '📱', 'title': 'Phone pings',
-            'rule': f'Quiet digests only {hhmm(lo)} to {hhmm(hi)}, at most {need(c.get("DAY_CAP"), "pushes a day")} '
-                    'a day · urgent any time',
+            'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, urgent ones too · digests at most {need(c.get("DAY_CAP"), "pushes a day")} '
+                    'a day',
             'state': state, 'now': now, 'source': 'hub/notify.py'}]
 
 

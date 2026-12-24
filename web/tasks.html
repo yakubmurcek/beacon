@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="hub.css">
   <script src="hub.js" defer></script>
   <script src="/config.js"></script>
+  <script type="module" blocking="render" src="tasks.js"></script>
 </head>
 <body class="tasks-page">
   <header class="top">
@@ -32,9 +33,9 @@
 
   <main class="wrap tk-main" id="main">
     <p class="error" id="error" hidden></p>
-    <div class="tk tk-first" id="board">
+    <div class="tk" id="board">
       <section class="tk-col" aria-label="Your tasks">
-        <div class="tk-head" id="tk-head"></div>
+        <div class="tk-head" id="tk-head"><div class="sk sk-head" aria-hidden="true"><i></i></div></div>
         <form class="tk-add" id="capture" autocomplete="off">
           <svg class="tk-add-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           <textarea id="capture-text" rows="1" placeholder="Add a task…  #project  !1  tomorrow" aria-label="New task" enterkeyhint="done"></textarea>
@@ -42,9 +43,9 @@
           <button type="submit" class="tk-add-go" aria-label="Add">Add</button>
           <kbd class="tk-kbd" aria-hidden="true">N</kbd>
         </form>
-        <div class="tk-scroll" id="view" aria-live="polite"></div>
+        <div class="tk-scroll" id="view" aria-live="polite"><div class="sk sk-rows" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
       </section>
-      <aside class="tk-side" id="tk-side" aria-label="Your numbers"></aside>
+      <aside class="tk-side" id="tk-side" aria-label="Your numbers"><div class="sk sk-rows tall" aria-hidden="true"><i></i><i></i><i></i><i></i></div></aside>
       <aside class="tk-panel" id="tk-panel" aria-label="Task" hidden></aside>
     </div>
     <datalist id="project-list"></datalist>
@@ -52,6 +53,5 @@
 
   <div class="toast" id="toast" hidden></div>
   <div class="menu" id="menu" hidden></div>
-  <script type="module" src="tasks.js"></script>
 </body>
 </html>

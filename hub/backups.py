@@ -7,7 +7,8 @@ pipes PROBE to that box over the configured command (an ssh hop, or nothing for 
 back in one JSON round trip. Nothing is copied: every view reads the stamps again (cached MAX_AGE).
 
 A row is green when its job proved a good copy within STALE_H hours, amber when the proof is older, partial or
-not written yet, red when a job reported a failure or something on the Mac has no copy at all.
+not written yet, red when a job reported a failure or something on the Mac has no copy at all. A copy whose disk is
+not connected right now is not counted as a copy, however fresh its stamp is.
 """
 import json
 import logging
@@ -18,7 +19,7 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
-from settings import CONFIG
+from settings import CONFIG, local
 
 log = logging.getLogger('beacon.backups')
 
@@ -185,8 +186,7 @@ def folder_lines(folders: list[dict[str, Any]], box: str) -> list[dict[str, Any]
 
 
 def day(at: float) -> str:
-    t = time.localtime(at)
-    return f'{t.tm_mday} {time.strftime("%b", t)}'
+    return local(at).strftime('%-d %b')
 
 
 # ------------------------------------------------------------ reading the probe
@@ -285,6 +285,11 @@ class Ctx:
 
     def size_of(self, row: str) -> int | None:
         return self.sizes.get(self.sets.get(row, ''))
+
+    def gone(self, row: str) -> bool:
+        """The box listed its datasets and this row's is not there: its disk is not connected. Not listed = not known."""
+        name = self.sets.get(row)
+        return bool(name) and output(self.p, 'sizes') is not None and name not in self.sizes
 
 
 def mac_report(c: Ctx) -> tuple[dict[str, Any], str | None]:
@@ -427,11 +432,28 @@ def mac_extra_rows(c: Ctx, report: dict[str, Any]) -> list[Row]:
     return out
 
 
+# The dataset that holds each row's copy on the box (the key vault sits inside the repo mirror).
+ON_BOX = {'Mac folders': 'mac', 'Code': 'code', 'Machine setup': 'code', 'Keys and passwords': 'code', 'Photos': 'photos'}
+
+
+def unplugged(c: Ctx, r: Row) -> None:
+    """Take the box out of a row whose disk is not connected: the stamps outlive the disk, the copy does not count."""
+    if c.box not in r['where'] or not c.gone(ON_BOX.get(r['name'], '')):
+        return
+    r['where'] = [w for w in r['where'] if w != c.box]
+    r['tone'] = worst(r['tone'], 'warn')
+    r['why'] = f'the disk with the copy on {c.box_name} is not connected'
+    for line in cast(list[dict[str, Any]], [*(r.get('folders') or []), *(r.get('apps') or [])]):
+        for x in cast(list[dict[str, Any]], [line, *(line.get('parts') or [])]):
+            x['check'], x['tone'] = 'its disk is not connected', 'bad'
+
+
 def rows(p: Probe, cfg: dict[str, Any], now: float) -> list[Row]:
     c = Ctx(p, cfg, now)
     report, raw = mac_report(c)
     out = [mac_row(c, report, raw), *code_rows(c), keys_row(c), photos_row(c), *mac_extra_rows(c, report)]
     for r in out:  # a fresh copy in one place, or only at home, is still not safe
+        unplugged(c, r)
         words, tone = copies(r['where'])
         r['copies'] = words
         if tone == 'warn' and not r['why']:  # the badge already says how many: the note says what is missing

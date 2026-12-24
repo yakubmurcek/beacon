@@ -6,8 +6,11 @@ Read once from a JSON file, the first that exists of:
 Each top-level section of that file replaces the same section of config.example.json (committed, generic),
 so a deployment lists only what differs and a fresh clone runs on the example alone.
 """
+import datetime
 import json
 import os
+import time
+import zoneinfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLE = os.path.join(ROOT, 'config.example.json')
@@ -43,6 +46,12 @@ APPS = CONFIG['apps']
 PROJECT_NAMES = CONFIG['project_names']
 # The hub's days and clock times: one IANA zone for every page, collector and report (USAGE_TZ overrides it).
 TIMEZONE = os.environ.get('USAGE_TZ') or CONFIG['timezone']
+
+
+def local(at: float | None = None) -> datetime.datetime:
+    """That moment (or now) on the owner's clock. The server itself runs on UTC, so time.localtime, date.today and
+    their kin show him the wrong hour or day: tests/test_local_time.py keeps them out of hub/."""
+    return datetime.datetime.fromtimestamp(time.time() if at is None else at, zoneinfo.ZoneInfo(TIMEZONE))
 
 
 def p(key):
