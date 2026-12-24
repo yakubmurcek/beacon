@@ -73,7 +73,7 @@ def problems(base: str) -> list[str]:
         try:
             git('checkout', head, '--', *[p for _, p in rows if p.startswith('tests/')], cwd=old)
             # The first that fails on the old code and passes on the change settles it; smallest first, so the usual
-            # case costs seconds and CI's 30-minute job keeps room (the biggest file takes ~2.5 minutes a run).
+            # case costs seconds and CI's 30-minute job keeps room (the biggest file takes ~2 minutes a run).
             for t in sorted(tests, key=lambda p: os.path.getsize(os.path.join(ROOT, p))):
                 rc, ran = run_file(old, os.path.basename(t))
                 if rc == -1:

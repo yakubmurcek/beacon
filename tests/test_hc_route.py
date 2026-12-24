@@ -47,6 +47,7 @@ class HcRouteTest(unittest.TestCase):
         with mock.patch.object(self.d, 'hc', side_effect=self.fake_hc), \
                 mock.patch.object(self.d, 'hc_screen', side_effect=lambda t: self.screen), \
                 mock.patch.object(self.d, 'claim', return_value=claimed) as claim, \
+                mock.patch.object(self.d, 'close_holder'), \
                 mock.patch.object(self.d, 'note') as note, mock.patch.object(self.d, 'watchdog') as dog:
             took = self.d.asker_takes(self.q, None, time.time(), False)
         return took, claim, note, dog
