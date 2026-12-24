@@ -1,38 +1,41 @@
-// Outreach: every lead and business we researched or scraped (Leads), and every research report (Research).
+// Outreach: who to reach (Leads) and every research report (Research), drawn as the 2026-12-21 design boards.
+// Leads: the funnel on top (a tap filters the list), the list on the left, and on the right either the overview
+// (up next, never contacted, sends to OK, where the leads are, kept fresh by) or one lead's detail.
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
-import { $, clock, copyText, dayMonth, h, isoDay, pragueToday, showError, snap } from './shared.js';
+import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
-const STEP = { leads: 25, research: 30 };
-const STATUS = [  // order, colour and plain word for each lead status (the legend under the bar says the same)
-  ['client', 'var(--good)', 'Client'],
-  ['meeting', '#1c5cab', 'Meeting'],
-  ['replied', 'var(--s1)', 'Replied'],
-  ['sent', 'var(--s7)', 'Sent'],
-  ['drafted', 'var(--accent)', 'Draft'],
-  ['not contacted', 'var(--dim)', 'Not contacted'],
-  ['rejected', 'var(--bad)', 'Rejected'],
-  ['dropped', '#8f8676', 'Dropped'],
-];
-// the band across the top of a card: where this lead stands, said as what it means for him
+const STEP = 40;   // lead rows drawn before "Show more"
+
+// ------------------------------------------------------------ words, colours, icons
+
+// the funnel: five stages a lead moves through, plus the dropped ones on the side
+const STAGES = [['new', 'Found', 'var(--faint)'], ['ready', 'Ready to send', 'var(--accent)'], ['sent', 'Sent', 'var(--violet)'],
+  ['talk', 'Talking', 'var(--warn)'], ['won', 'Client', 'var(--good)']];
+const DROPPED = ['out', 'Dropped', 'var(--bad)'];
+const SWORD = Object.fromEntries([...STAGES, DROPPED].map(([k, w]) => [k, w]));
+const SCOL = Object.fromEntries([...STAGES, DROPPED].map(([k, , c]) => [k, c]));
+const ORDER5 = STAGES.map(([k]) => k);
+// the files' own words for where a lead stands -> the funnel stage it sits in
+const TO_STAGE = { 'not contacted': 'new', drafted: 'ready', 'in progress': 'ready', sent: 'sent', replied: 'talk', meeting: 'talk',
+  client: 'won', rejected: 'out', dropped: 'out' };
+const adClosed = (r) => r.ad === 'closed' && ['drafted', 'not contacted'].includes(r.status);
+const stageOf = (r) => adClosed(r) ? 'out' : TO_STAGE[r.status] || 'new';  // nothing to send to a closed ad
+// the State filter and the detail's stage line: where a lead stands, said as what it means for him
 const BAND = { client: ['star', 'Client'], meeting: ['user', 'Meeting set'], replied: ['mail', 'They replied'],
   sent: ['check', 'Sent, waiting for a reply'], drafted: ['send', 'Draft ready to send'],
   'not contacted': ['user', 'Not contacted yet'], rejected: ['x', 'Rejected'], dropped: ['x', 'Dropped'] };
-function bandOf(r) {  // [icon, word, colour]: the band and the State filter say the same
-  const closed = r.ad === 'closed' && ['drafted', 'not contacted'].includes(r.status);
-  if (closed) return ['x', r.status === 'drafted' ? "Ad closed: don't send" : 'Ad closed: skip it', 'var(--bad)'];
-  const [icn, word] = BAND[r.status] || ['target', SWORD[r.status] || r.status];
-  // sent says when, so a sent card never reads like a draft waiting on him
-  const when = r.status === 'sent' && r.touched ? word.replace('Sent', `Sent ${fmtDate(r.touched)}`) : word;
-  return [icn, when, SCOLOR[r.status] || 'var(--dim)'];
+function bandWord(r) {
+  if (adClosed(r)) return r.status === 'drafted' ? "Ad closed: don't send" : 'Ad closed: skip it';
+  const word = (BAND[r.status] || [0, r.status ? r.status[0].toUpperCase() + r.status.slice(1) : 'Not contacted yet'])[1];
+  return r.status === 'sent' && r.touched ? word.replace('Sent', `Sent ${fmtDate(r.touched)}`) : word;
 }
-function band(r) {
-  const [icn, word, col] = bandOf(r);
-  return h('div', { class: 'band', style: `--sc:${col}` }, ic(icn), word);
-}
-const SCOLOR = Object.fromEntries(STATUS.map(([k, c]) => [k, c]));
-const SWORD = Object.fromEntries(STATUS.map(([k, , w]) => [k, w]));
 const CHANCE = { high: ['High', 'var(--good)'], mid: ['Medium', 'var(--accent)'], low: ['Low', 'var(--dim)'] };
+const AI = { native: [3, 'AI-native'], daily: [2, 'AI daily'], mentioned: [1, 'AI mentioned'], none: [0, 'No AI'] };
+// one colour per project, the same on Leads and Research
+const PCOL = ['var(--teal)', 'var(--violet)', 'var(--yellow)', 'var(--orange)', 'var(--lime)', 'var(--pink)', 'var(--blue)', 'var(--sky)',
+  'var(--green)', 'var(--rose)', 'var(--cyan)'];
+
 const ICONS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
@@ -65,56 +68,64 @@ const ICONS = {
   sort: '<path d="M7 4v16M3 16l4 4 4-4"/><path d="M17 20V4M13 8l4-4 4 4"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
+  flag: '<path d="M4 21V4h11l-1.5 4L15 12H4"/>',
+  bars: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+  tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12 19 6"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/>',
 };
-const ic = (name, cls) => h('span', { class: 'ic' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true',
+const ic = (name, cls) => h('span', { class: `ic${cls ? ` ${cls}` : ''}`, 'aria-hidden': 'true',
   html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>` });
 /** @type {[RegExp, string][]} */
-const SECTION_IC = [[/mail/i, 'mail'], [/application/i, 'file'], [/found/i, 'target'], [/role/i, 'briefcase'], [/contact/i, 'user'], [/source/i, 'link'],
-  [/website/i, 'globe'], [/review/i, 'star'], [/ads/i, 'megaphone'], [/walk/i, 'door'], [/./, 'building']];
+const SECTION_IC = [[/mail/i, 'mail'], [/application/i, 'file'], [/found by|history/i, 'clock'], [/found/i, 'target'], [/role/i, 'briefcase'],
+  [/contact|reach/i, 'user'], [/source|comes from/i, 'link'], [/website|site/i, 'globe'], [/review/i, 'star'], [/ads/i, 'megaphone'],
+  [/walk/i, 'door'], [/question/i, 'inbox'], [/offer|plan/i, 'check'], [/number/i, 'bars']];
+const sectionIc = (title) => ic((SECTION_IC.find(([re]) => re.test(title || '')) || [0, 'building'])[1]);
 /** @type {[RegExp, string][]} */
-const LABEL_IC = [[/^(person|decision maker|contact)/i, 'user'], [/mail/i, 'mail'], [/phone|tel/i, 'phone'], [/found on|source/i, 'link'],
+const LABEL_IC = [[/^(person|decision maker|contact|who)/i, 'user'], [/mail/i, 'mail'], [/phone|tel/i, 'phone'], [/found on|source/i, 'link'],
   [/web|site|domain/i, 'globe'], [/career|role|hiring/i, 'briefcase'], [/where|address|seat|town|branch/i, 'pin'],
   [/rating|review|google|maps/i, 'star'], [/ads?\b|meta/i, 'megaphone'], [/what|kind|legal|name|form|founded|size|employ|revenue|profit|ico/i, 'building'],
-  [/date|cv|status|draft/i, 'file'], [/note/i, 'file']];
-const labelIc = (label) => { const m = LABEL_IC.find(([re]) => re.test(label || '')); return m ? ic(m[1]) : null; };
+  [/date|cv|status|draft|checked/i, 'clock'], [/note/i, 'file']];
+const labelIc = (label) => ic((LABEL_IC.find(([re]) => re.test(label || '')) || [0, 'tag'])[1]);
 const domainOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const initials = (name) => String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-function avatar(name, url, big) {  // the firm's own logo when its site has one, else its initials in the group's colour
-  const box = h('span', { class: 'av' + (big ? ' big' : '') }, h('b', null, initials(name)));
+function avatar(name, url, cls) {  // the firm's own logo when its site has one, else its initials in its group's colour
+  const box = h('span', { class: `la${cls ? ` ${cls}` : ''}` }, h('b', null, initials(name)));
   const d = domainOf(url);
   if (d) {
-    const img = h('img', { src: '/outreach/logo?d=' + encodeURIComponent(d), alt: '', loading: 'lazy' });
+    const img = h('img', { src: `/outreach/logo?d=${encodeURIComponent(d)}`, alt: '', loading: 'lazy' });
     img.onload = () => { if (img.naturalWidth > 8) box.classList.add('has-logo'); };
     img.onerror = () => img.remove();
     box.append(img);
   }
   return box;
 }
-const meter = (level) => {  // chance as three bars: high fills three, medium two, low one
-  const n = { high: 3, mid: 2, low: 1 }[level] || 0;
-  return h('span', { class: 'meter', style: `--cc:${(CHANCE[level] || [])[1] || 'var(--dim)'}` }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' })));
-};
-// how much AI a role asks for, read from its ad: three bars like the chance, in their own colour
-const AI = { native: [3, 'AI-native'], daily: [2, 'AI daily'], mentioned: [1, 'AI mentioned'], none: [0, 'No AI'] };
-const aiChip = (level) => {
+const bars3 = (n, col) => h('span', { class: 'meter', style: `--cc:${col}` }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' })));
+const meter = (level) => bars3({ high: 3, mid: 2, low: 1 }[level] || 0, (CHANCE[level] || [])[1] || 'var(--dim)');  // chance as three bars
+const aiChip = (level) => {  // how much AI a role asks for, read from its ad
   const [n, word] = AI[level] || [0, level];
-  return h('span', { class: 'aichip lv' + n }, ic('spark'),
-    h('span', { class: 'meter', style: '--cc:var(--cyan)' }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' }))), word);
+  return h('span', { class: `aichip lv${n}` }, ic('spark'), bars3(n, 'var(--cyan)'), word);
 };
-// a picture for each filter value and the card's own lines: a pin for a place, a laptop for IT, a graph for business
 const fieldIc = (v) => /\bIT\b|software|dev/i.test(v || '') ? 'laptop' : /econom|business|financ|sales/i.test(v || '') ? 'chart'
   : /engineer|tech|research|science/i.test(v || '') ? 'gear' : 'shapes';
 const placeIc = (v) => /remote|home/i.test(v || '') ? 'home' : /elsewhere|abroad|other/i.test(v || '') ? 'map' : 'pin';
+const FACET_IC = { State: 'send', Posted: 'clock', Age: 'clock', AI: 'spark', Where: 'pin', Field: 'briefcase', 'Open role': 'briefcase', Chance: 'target', Type: 'building', Town: 'pin' };
 function valueGlyph(k, v) {
   if (k === 'State') {
     const hit = Object.entries(BAND).find(([, x]) => x[1] === v);
     const closed = /closed/i.test(v);
-    return h('span', { class: 'stglyph', style: `--sc:${closed ? 'var(--bad)' : SCOLOR[(hit || [])[0]] || 'var(--dim)'}` }, ic(closed ? 'x' : hit ? hit[1][0] : 'target'));
+    return h('span', { class: 'stglyph', style: `--sc:${closed ? 'var(--bad)' : SCOL[TO_STAGE[(hit || [])[0]] || 'new']}` }, ic(closed ? 'x' : hit ? hit[1][0] : 'target'));
   }
   if (k === 'Chance') { const lv = { High: 'high', Medium: 'mid', Low: 'low' }[v.split(' ')[0]]; return lv ? meter(lv) : null; }
   if (k === 'AI') {
     const lv = Object.keys(AI).find((x) => AI[x][1] === v);
-    return lv ? h('span', { class: 'aiglyph' }, ic('spark'), h('span', { class: 'meter', style: '--cc:var(--cyan)' }, [1, 2, 3].map((i) => h('i', { class: i <= AI[lv][0] ? 'on' : '' })))) : ic('spark');
+    return lv ? h('span', { class: 'aiglyph' }, ic('spark'), bars3(AI[lv][0], 'var(--cyan)')) : ic('spark');
   }
   if (k === 'Field') return ic(fieldIc(v));
   if (k === 'Where' || k === 'Town') return ic(placeIc(v));
@@ -122,29 +133,23 @@ function valueGlyph(k, v) {
   if (k === 'Open role') return ic(/no /i.test(v) ? 'x' : 'briefcase');
   return ic(FACET_IC[k] || 'target');
 }
-const chanceChip = (level) => h('span', { class: 'chance' }, meter(level), (CHANCE[level] || [level])[0] + ' chance');
-
-const KIND = { research: 'Research', plan: 'Plan', draft: 'Draft', notes: 'Notes', other: 'Page' };
-const PCOL = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#4a3aa7', '#008300', '#e34948', '#0e8a96', '#9a6b2f'];
 
 let data = null;
-const st = { view: 'leads', project: '', q: '', status: '', lead: '', facets: {}, sort: '', shown: { ...STEP }, allChips: false, needsOpen: false };
-const CHIPS = 8;  // project chips shown before "+ N more"
+const st = { view: 'leads', project: '', q: '', stage: '', lead: '', facets: {}, sort: '', shown: STEP, filters: false, up: 0,
+  openFacet: '', moving: null, kind: 'all', open: {} };
 
+const daysAgo = (d) => Math.round((Date.parse(`${pragueToday()}T12:00:00Z`) - Date.parse(`${String(d).slice(0, 10)}T12:00:00Z`)) / 864e5);
 const fmtDate = (d) => {  // a YYYY-MM-DD day (or the start of an ISO time) as today / yesterday / 3 days ago / 1 Dec
   if (!d) return '';
-  const day = String(d).slice(0, 10);
-  const days = Math.round((Date.parse(pragueToday() + 'T12:00:00Z') - Date.parse(day + 'T12:00:00Z')) / 864e5);
+  const days = daysAgo(d);
   if (days <= 0) return 'today';
   if (days === 1) return 'yesterday';
-  if (days < 7) return days + ' days ago';
-  return dayMonth(day);
+  if (days < 7) return `${days} days ago`;
+  return dayMonth(String(d).slice(0, 10));
 };
+const ageOfDay = (d) => (!d ? '' : daysAgo(d) <= 0 ? 'today' : `${daysAgo(d)} d`);  // the list's short age
 const pname = (id) => (data.projects.find((p) => p.id === id) || {}).name || id;
-const pcolor = (id) => {  // a fixed colour per project: the first ten from the palette, then spread round the wheel
-  const i = Math.max(0, data.projects.findIndex((p) => p.id === id));
-  return i < PCOL.length ? PCOL[i] : `hsl(${Math.round((i * 137.5) % 360)} 55% 42%)`;
-};
+const pcolor = (id) => PCOL[Math.max(0, data.projects.findIndex((p) => p.id === id)) % PCOL.length];
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 function readHash() {
@@ -152,7 +157,7 @@ function readHash() {
   st.view = v === 'research' ? 'research' : 'leads';
   const p = new URLSearchParams(qs || '');
   st.project = p.get('p') || '';
-  st.status = p.get('s') || '';
+  st.stage = p.get('g') || TO_STAGE[p.get('s') || ''] || '';  // s: the old status filter, read as its stage
   st.lead = p.get('l') || '';
   st.sort = p.get('o') || '';
   st.facets = Object.fromEntries((p.get('f') || '').split('|').filter(Boolean).map((x) => x.split('~')));
@@ -160,69 +165,34 @@ function readHash() {
 function writeHash() {
   const p = new URLSearchParams();
   if (st.project) p.set('p', st.project);
-  if (st.status) p.set('s', st.status);
-  const f = Object.entries(st.facets).filter(([, v]) => v).map(([k, v]) => k + '~' + v).join('|');
-  if (f) p.set('f', f);
-  if (st.sort) p.set('o', st.sort);
-  if (st.lead) p.set('l', st.lead);
-  const h = '#' + st.view + (p.toString() ? '?' + p : '');
-  if (location.hash !== h) history.replaceState(null, '', h);
+  if (st.view === 'leads') {
+    if (st.stage) p.set('g', st.stage);
+    const f = Object.entries(st.facets).filter(([, v]) => v).map(([k, v]) => `${k}~${v}`).join('|');
+    if (f) p.set('f', f);
+    if (st.sort) p.set('o', st.sort);
+    if (st.lead) p.set('l', st.lead);
+  }
+  const want = `#${st.view}${p.toString() ? `?${p}` : ''}`;
+  if (location.hash !== want) history.replaceState(null, '', want);
 }
 
-// Every state these rows are in: the known ones in their order, then any a list's reader came up with
-// ("in progress"), so the bar and the chips always add up to the number of rows.
-function statesOf(rows) {
-  const extra = [...new Set(rows.map((r) => r.status))].filter((k) => k && !(k in SWORD)).sort((a, b) => a.localeCompare(b));
-  return [...STATUS, ...extra.map((k) => [k, 'var(--dim)', `${k[0].toUpperCase()}${k.slice(1)}`])]
-    .map(([k, c, w]) => ({ k, c, w, n: rows.filter((r) => r.status === k).length })).filter((x) => x.n);
+// ------------------------------------------------------------ leads: filters (stage, project, search, facets, sort)
+
+const leadId = (r) => norm(`${r.project}-${r.name}`).replace(/[^a-z0-9]+/g, '-');
+const inProject = (r) => !st.project || r.project === st.project;
+const counts = () => {
+  const n = { new: 0, ready: 0, sent: 0, talk: 0, won: 0, out: 0 };
+  for (const r of data.leads) if (inProject(r)) n[stageOf(r)]++;
+  return n;
+};
+function stageNow() {  // the stage shown: the one picked, else the first one with something to act on
+  if (st.stage) return st.stage;
+  const n = counts();
+  return ['ready', 'talk', 'sent', 'won', 'new', 'out'].find((k) => n[k]) || 'ready';
 }
-
-function statusBar(rows, big) {
-  const n = rows.length || 1;
-  const states = statesOf(rows);
-  const say = (x) => `${x.n} ${x.w}`;
-  return h('div', { class: 'sbar' + (big ? ' big' : ''), role: 'img', 'aria-label': states.map(say).join(', ') },
-    states.map((x) => h('i', { style: `flex:${x.n / n};background:${x.c}`, title: say(x) })));
-}
-
-function legend(rows) {
-  // data-total: the layout check adds the chips up against it
-  return h('div', { class: 'legend', 'data-total': String(rows.filter((r) => r.status).length) }, statesOf(rows).map((x) =>
-    h('button', { type: 'button', class: 'lg' + (st.status === x.k ? ' on' : ''), onclick: () => { st.status = st.status === x.k ? '' : x.k; st.shown.leads = STEP.leads; render(); } },
-      h('i', { style: `background:${x.c}` }), x.w, h('b', null, String(x.n)))));
-}
-
-function chips(items, current, onpick, total) {
-  const fold = !st.allChips && items.length > CHIPS + 4;  // a short list shows whole
-  const rest = items.length - CHIPS;
-  if (fold) items = items.filter((x, i) => i < CHIPS || x[0] === current);
-  return h('div', { class: 'chips', role: 'tablist' },
-    h('button', { type: 'button', class: 'chip' + (current ? '' : ' on'), onclick: () => onpick('') }, 'All ', h('b', null, String(total))),
-    items.map(([id, n]) => h('button', { type: 'button', class: 'chip' + (current === id ? ' on' : ''), onclick: () => onpick(id) },
-      h('i', { class: 'dot', style: `background:${pcolor(id)}` }), pname(id), ' ', h('b', null, String(n)))),
-    fold ? h('button', { type: 'button', class: 'chip more-chips', onclick: () => { st.allChips = true; render(); } }, `+ ${rest} more`) : null);
-}
-
-function search(placeholder) {
-  const inp = h('input', { type: 'search', id: 'q', placeholder, value: st.q, autocomplete: 'off', 'aria-label': placeholder });
-  inp.addEventListener('input', () => { st.q = inp.value; st.shown = { ...STEP }; renderList(); if (st.view === 'leads') refreshFacets(); });
-  return inp;
-}
-
-function more(total, key) {
-  if (st.shown[key] >= total) return null;
-  return h('button', { type: 'button', class: 'more', onclick: () => { st.shown[key] += STEP[key] * 2; renderList(); } },
-    `Show more (${total - st.shown[key]} left)`);
-}
-
-// ------------------------------------------------------------ leads
-
-const SRANK = Object.fromEntries(STATUS.map(([k], i) => [k, i]));
-// filters: what a list's reader tags each lead with (r.facets), plus chance, type and town where they split the group
-const FACET_IC = { State: 'send', Posted: 'clock', Age: 'clock', AI: 'spark', Where: 'pin', Field: 'briefcase', 'Open role': 'briefcase', Chance: 'target', Type: 'building', Town: 'pin' };
 function facetsOf(r) {
-  const f = { State: [bandOf(r)[1]], ...(r.facets || {}) };
-  if (r.chance && !f.Chance) f.Chance = [(CHANCE[r.chance] || [r.chance])[0] + ' chance'];
+  const f = { State: [bandWord(r)], ...(r.facets || {}) };
+  if (r.chance && !f.Chance) f.Chance = [`${(CHANCE[r.chance] || [r.chance])[0]} chance`];
   if (r.segment && !f.Type) f.Type = [r.segment];
   const town = (r.town || '').split(/[·,]/)[0].trim();
   if (town && !f.Where && !f.Town) f.Town = [town];
@@ -230,22 +200,19 @@ function facetsOf(r) {
   else if (r.touched && !f.Age) f.Age = [ageOf(r.touched)];
   return f;
 }
-// a job's ad: how long ago it went up
 const POSTED = ['This week', 'This month', '1-3 months', 'Older', 'Date unknown'];
 function postedAge(when) {
   const days = (Date.now() - +new Date(when)) / 864e5;
   return POSTED[days < 7 ? 0 : days < 31 ? 1 : days < 92 ? 2 : 3];
 }
-// how long since anything happened on the lead (found, posted, written): newest first in the filter
 const AGES = ['Today', 'This week', 'This month', 'Older'];
 function ageOf(when) {
   const days = (Date.now() - +new Date(when)) / 864e5;
   return AGES[days < 1 ? 0 : days < 7 ? 1 : days < 31 ? 2 : 3];
 }
-// filters with a natural order show it (best or newest first); the rest go by how many leads they hold
 const ORDER = {
   get Age() { return AGES; }, get Posted() { return POSTED; },
-  get State() { return [...STATUS.map(([k]) => (BAND[k] || [0, SWORD[k]])[1]), "Ad closed: don't send", 'Ad closed: skip it']; },
+  get State() { return [...Object.values(BAND).map((x) => x[1]), "Ad closed: don't send", 'Ad closed: skip it']; },
   get AI() { return [...Object.values(AI).map((x) => x[1]), 'Not rated']; }, Chance: ['High chance', 'Medium chance', 'Low chance'] };
 function facetList(rows) {  // [name, [[value, count]...]] for filters that split these rows into 2-14 useful parts
   const out = {};
@@ -257,23 +224,15 @@ function facetList(rows) {  // [name, [[value, count]...]] for filters that spli
     .filter(([k, vals]) => st.facets[k] || (vals.length >= 2 && vals.length <= 14 && vals[0][1] < rows.length));
 }
 const facetOk = (r, skip) => Object.entries(st.facets).every(([k, v]) => k === skip || !v || [].concat(facetsOf(r)[k] || []).includes(v));
-
 function baseRows() {
-  const q = norm(st.q).trim();
-  return data.leads.filter((r) => (!st.project || r.project === st.project) && (!st.status || r.status === st.status) &&
-    (!q || norm([r.name, r.town, r.segment, r.know, r.next].join(' ')).includes(q)));
+  const q = norm(st.q).trim(), g = stageNow();
+  return data.leads.filter((r) => inProject(r) && (!!q || stageOf(r) === g) &&  // a search looks in every stage
+    (!q || norm([r.name, r.town, r.segment, r.know, r.next, r.person].join(' ')).includes(q)));
 }
-function leadRows() {
-  const rows = baseRows().filter((r) => facetOk(r));
-  const by = (SORTS.find(([k]) => k === st.sort) || [])[2];
-  if (by) rows.sort((a, b) => by(a, b) || (b.touched || '').localeCompare(a.touched || ''));
-  // one group: the threads in motion first (a sent or drafted one above the not-yet-contacted), newest first within
-  else if (st.project) rows.sort((a, b) => (SRANK[a.status] ?? 99) - (SRANK[b.status] ?? 99) || (b.touched || '').localeCompare(a.touched || ''));
-  return rows;
-}
-// how a list can be ordered; a choice shows only when some row has what it sorts by
+const STATUS_RANK = ['client', 'meeting', 'replied', 'sent', 'drafted', 'in progress', 'not contacted', 'rejected', 'dropped'];
 const dated = (x) => (x && x !== 'unknown' ? x : '');
 const CRANK = (r) => ({ high: 3, mid: 2, low: 1 })[r.chance] || 0;
+const mailOf = (r) => ((r.detail || []).find((x) => x.mail) || {}).mail;
 /** @type {[string, string, ((a: any, b: any) => number) | null, (rows: any[]) => boolean][]} */  // rows are free-form JSON from /api/outreach
 const SORTS = [
   ['', 'Next move first', null, () => true],
@@ -282,16 +241,25 @@ const SORTS = [
   ['chance', 'Best chance', (a, b) => CRANK(b) - CRANK(a), (rows) => rows.some((r) => r.chance)],
   ['ai', 'Most AI', (a, b) => ((AI[b.ai] || [-1])[0]) - ((AI[a.ai] || [-1])[0]), (rows) => rows.some((r) => r.ai)],
 ];
+function leadRows() {
+  const rows = baseRows().filter((r) => facetOk(r));
+  const by = (SORTS.find(([k]) => k === st.sort) || [])[2];
+  if (by) rows.sort((a, b) => by(a, b) || (b.touched || '').localeCompare(a.touched || ''));
+  // next move first: a written mail before an idea, a firm with a chance before one without, the newest within
+  else rows.sort((a, b) => STATUS_RANK.indexOf(a.status) - STATUS_RANK.indexOf(b.status) || Number(!!mailOf(b)) - Number(!!mailOf(a))
+    || CRANK(b) - CRANK(a) || (b.touched || '').localeCompare(a.touched || ''));
+  return rows;
+}
 const optOn = (key, v) => key === '_sort' ? (st.sort || '_default') === v : (st.facets[key] || '') === v;
-// filters as one compact row of dropdowns, each showing what is picked; a tap opens its options with counts
+// a filter: one compact dropdown showing what is picked; a tap opens its options with counts
 function fselect(key, label, icon, current, glyph, options, pick) {
   const open = st.openFacet === key;
-  const btn = h('button', { type: 'button', class: 'fbtn' + (current ? ' on' : '') + (open ? ' open' : ''), 'aria-expanded': String(open),
+  const btn = h('button', { type: 'button', class: `fbtn${current ? ' on' : ''}${open ? ' open' : ''}`, 'aria-expanded': String(open),
     onclick: (e) => { e.stopPropagation(); st.openFacet = open ? '' : key; refreshFacets(); } },
   ic(icon), h('span', { class: 'fl' }, label), current ? h('span', { class: 'fval' }, glyph, current) : h('span', { class: 'fany' }, 'All'), ic('down'));
   const pop = open ? h('div', { class: 'fpop', role: 'listbox', onclick: (e) => e.stopPropagation() },
-    options.map(([v, word, g, n, off]) => h('button', { type: 'button', class: 'fopt' + (optOn(key, v) ? ' on' : ''), disabled: !!off,
-      onclick: () => { st.openFacet = ''; pick(v); st.shown = { ...STEP }; renderList(); refreshFacets(); } },
+    options.map(([v, word, g, n, off]) => h('button', { type: 'button', class: `fopt${optOn(key, v) ? ' on' : ''}`, disabled: !!off,
+      onclick: () => { st.openFacet = ''; pick(v); st.shown = STEP; renderList(); refreshFacets(); } },
     g || h('span', { class: 'ic' }), h('span', { class: 'fw' }, word), n == null ? null : h('b', null, String(n))))) : null;
   if (pop) requestAnimationFrame(() => {  // keep the open list on screen near the right edge
     const r = pop.getBoundingClientRect(), over = r.right - (window.innerWidth - 12);
@@ -299,9 +267,10 @@ function fselect(key, label, icon, current, glyph, options, pick) {
   });
   return h('div', { class: 'fsel' }, btn, pop);
 }
+const activeFilters = () => Object.values(st.facets).filter(Boolean).length + (st.sort ? 1 : 0);
 function facetBar() {
+  if (!st.filters && !activeFilters()) return h('div', { class: 'facets', hidden: true });
   const base = baseRows();
-  if (!base.length) return null;
   const list = facetList(base);
   const sorts = SORTS.filter(([, , , show]) => show(base));
   const sortWord = (sorts.find(([k]) => k === st.sort) || sorts[0])[1];
@@ -318,211 +287,141 @@ function facetBar() {
         })],
         (v) => { st.facets = { ...st.facets, [k]: v }; });
     }),
-    Object.values(st.facets).some(Boolean) || st.sort ? h('button', { type: 'button', class: 'fclear',
-      onclick: () => { st.facets = {}; st.sort = ''; st.openFacet = ''; st.shown = { ...STEP }; renderList(); refreshFacets(); } }, ic('x'), 'Clear') : null);
+    activeFilters() ? h('button', { type: 'button', class: 'fclear',
+      onclick: () => { st.facets = {}; st.sort = ''; st.openFacet = ''; st.shown = STEP; renderList(); refreshFacets(); } }, ic('x'), 'Clear') : null);
 }
 document.addEventListener('click', () => { if (st.openFacet) { st.openFacet = ''; refreshFacets(); } });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.openFacet) { st.openFacet = ''; refreshFacets(); } });
+document.addEventListener('keydown', (e) => {  // one Escape closes the dropdown only, the open lead stays
+  if (e.key === 'Escape' && st.openFacet) { e.stopPropagation(); st.openFacet = ''; refreshFacets(); }
+});
+function filterToggle() {
+  const n = activeFilters();
+  return h('button', { type: 'button', class: `ftog${st.filters || n ? ' on' : ''}`, 'aria-expanded': String(st.filters || !!n),
+    onclick: () => { st.filters = !st.filters; refreshFacets(); } }, ic('filter'), n ? h('b', null, String(n)) : 'Filter');
+}
 function refreshFacets() {
   const old = document.querySelector('.facets');
-  const nu = facetBar();
-  if (old && nu) old.replaceWith(nu);
+  if (old) old.replaceWith(facetBar());
+  const t = document.querySelector('.ftog');
+  if (t) t.replaceWith(filterToggle());
   writeHash();
 }
 
-// the open roles of a lead, those in the chosen field first (a firm hiring a developer and a sales assistant shows
-// only the developer under IT)
-function openRoles(r) {
-  const rows = ((r.detail || []).find((x) => /open roles/i.test(x.title || '')) || { rows: [] }).rows;
-  const f = st.facets.Field, a = st.facets.AI;
-  return rows.filter((x) => x.live !== 'closed' && (!f || !x.field || x.field === f) && (!a || !x.ai || (AI[x.ai] || [])[1] === a));
-}
-const bestAi = (rows) => rows.map((x) => x.ai).filter((x) => AI[x]).sort((a, b) => AI[b][0] - AI[a][0])[0] || '';
+// ------------------------------------------------------------ leads: the page
 
-function leadCard(r) {
-  const src = r.source || {};
-  const links = [];
-  if (src.url) links.push(h('a', { href: src.url, target: '_blank', rel: 'noopener' }, src.label || 'Source'));
-  else if (src.link) links.push(h('a', { href: src.link }, src.label || 'Source'));
-  if (src.url && src.link) links.push(h('a', { href: src.link, class: 'sub' }, src.path_label || 'notes'));
-  if (r.web) links.push(h('a', { href: r.web, target: '_blank', rel: 'noopener', class: 'sub' }, r.web.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')));
-  const matching = openRoles(r);
-  const roles = matching.length;
-  const filtered = st.facets.Field || st.facets.AI;
-  const segment = filtered && matching.length ? matching[0].text : r.segment;
-  const ai = filtered ? bestAi(matching) || r.ai : r.ai;
-  // a written draft is the next step itself: the state says it, so the card drops the 'Next' line
-  const mail = (r.detail || []).some((x) => x.mail) && r.status === 'drafted';
-  return h('article', { class: 'lead', style: `--c:${pcolor(r.project)}`, tabindex: '0', role: 'button', 'aria-label': `${r.name}: open the detail`,
-    onclick: (e) => { if (!e.target.closest('a')) openLead(r); },
-    onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) openLead(r); } },
-    band(r),
-    h('div', { class: 'lead-top' },
-      avatar(r.name, r.web),
-      h('div', { class: 'lead-id' },
-        h('h3', null, r.name),
-        h('div', { class: 'where' },
-          st.project && !r.group ? null : h('span', null, ic('building'), r.group || pname(r.project)),
-          segment ? h('span', null, ic((r.facets || {}).Field ? fieldIc((openRoles(r).find((x) => x.text.startsWith(segment)) || matching[0] || {}).field || ((r.facets || {}).Field || [])[0]) : 'briefcase'), segment) : null,
-          r.town ? h('span', null, ic(placeIc(r.town)), r.town) : null)),
-    ),
-    r.chance || r.person || roles || r.ai || r.posted ? h('div', { class: 'badges' },
-      r.chance ? chanceChip(r.chance) : null,
-      ai ? aiChip(ai) : null,
-      roles ? h('span', { class: 'bdg' }, ic('briefcase'), (roles === 1 ? '1 open role' : roles + ' open roles') + (filtered ? ' that match' : '')) : null,
-      r.person && !/^not found$/i.test(r.person) ? h('span', { class: 'bdg' }, ic('user'), r.person) : null,
-      r.posted && r.posted !== 'unknown' ? h('span', { class: 'bdg' + (postedAge(r.posted) === POSTED[0] ? ' fresh' : ''), title: r.posted }, ic('clock'), 'Posted ' + fmtDate(r.posted)) : null) : null,
-    r.know ? h('p', { class: 'know' }, r.know) : null,
-    movesFor(r, 'card'),
-    // the move buttons are the answer to 'Next', so a card with them drops the line (the detail keeps it)
-    mail || r.ad === 'closed' || (r.moves || []).length || (r.agent && r.agent.status !== 'done') ? null : h('div', { class: 'next' + (r.next ? '' : ' none') }, h('span', null, 'Next'), r.next || (r.status === 'dropped' ? 'Nothing: dropped' : 'Not decided yet')),
-    h('div', { class: 'foot' }, h('span', { class: 'links' }, links), r.touched ? h('span', { class: 'when', title: r.touched }, fmtDate(r.touched)) : null));
+const pick = (patch) => { Object.assign(st, { shown: STEP, facets: {}, sort: '', openFacet: '', lead: '' }, patch); render(); };
+
+function funnel() {
+  const n = counts(), g = stageNow();
+  const max = Math.log(Math.max(...Object.values(n)) + 1) || 1;
+  return h('div', { class: 'fun', role: 'tablist', 'aria-label': 'Stages' },
+    STAGES.map(([k, word, col], i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === k), class: `fs${g === k ? ' on' : ''}`,
+      style: `--sc:${col};--i:${i};--w:${Math.round(14 + 86 * Math.log(n[k] + 1) / max)}`, onclick: () => pick({ stage: k }) },
+    h('b', null, String(n[k])), h('span', null, word), h('i'))),
+    h('button', { type: 'button', class: `fout${g === 'out' ? ' on' : ''}`, onclick: () => pick({ stage: 'out' }) }, `${n.out} dropped`));
 }
 
-// ------------------------------------------------------------ one lead, everything we know (a tap on its card)
-
-const leadId = (r) => norm(r.project + '-' + r.name).replace(/[^a-z0-9]+/g, '-');
-function openLead(r, quiet) {
-  closeLead(true);
-  st.lead = leadId(r);
-  if (!quiet) writeHash();
-  const close = () => { closeLead(); };
-  const ext = (url) => /^https?:/.test(url) ? { target: '_blank', rel: 'noopener' } : {};
-  const link = (text, url) => url ? h('a', { href: url, ...ext(url) }, text) : text;
-  const det = r.detail || [];
-  const rows = det.flatMap((x) => x.rows || []);
-  // the moves a tap away: write, call, open the site or the careers page
-  const email = rows.find((x) => /^mailto:/.test(x.url || ''));
-  const phone = rows.find((x) => /^tel:/.test(x.url || ''));
-  const careers = rows.find((x) => /career/i.test(x.label || '') && x.url);
-  const tiles = [
-    email && ['mail', 'Write', email.text, email.url],
-    phone && ['phone', 'Call', phone.text.split(/[,(]/)[0], phone.url],
-    r.web && ['globe', 'Website', domainOf(r.web), r.web],
-    careers && ['briefcase', 'Careers', domainOf(careers.url), careers.url],
-  ].filter(Boolean);
-  const section = (sec) => {
-    const icon = (SECTION_IC.find(([re]) => re.test(sec.title || '')) || [])[1];
-    const head = h('h4', null, ic(icon), sec.title);
-    if (/open roles/i.test(sec.title || '')) {  // open roles: one card each, with how well it fits
-      const keep = new Set(openRoles(r));
-      const sorted = [...sec.rows].sort((a, b) => Number(keep.has(b)) - Number(keep.has(a)) || ((AI[b.ai] || [0])[0] - (AI[a.ai] || [0])[0]));
-      return h('section', { class: 'ld-sec' }, head, h('div', { class: 'roles' }, sorted.map((x) => h(x.url ? 'a' : 'div', { class: 'role' + (keep.has(x) ? '' : ' other'), ...(x.url ? { href: x.url, ...ext(x.url) } : {}) },
-        h('span', { class: 'role-t' }, x.text),
-        h('span', { class: 'role-m' }, x.field ? h('span', { class: 'fld' }, x.field) : null, x.ai ? aiChip(x.ai) : null, x.fit ? h('span', { class: 'fitm' }, meter(x.fit), 'fit') : null,
-          x.live === 'closed' ? h('span', { class: 'adclosed' }, ic('x'), 'Closed' + (x.closed_since ? ' ' + fmtDate(x.closed_since) : '')) : null,
-          x.live === 'open' && x.checked ? h('span', { class: 'checked', title: 'The morning ad check found it still open' }, ic('refresh'), 'Open, checked ' + fmtDate(x.checked)) : null,
-          x.posted ? h('span', { class: 'posted' + (postedAge(x.posted) === POSTED[0] ? ' fresh' : ''), title: x.posted }, ic('clock'), 'Posted ' + fmtDate(x.posted)) : null, x.note || ''),
-        x.ai_quote ? h('span', { class: 'role-q' }, x.ai_quote) : null,
-        x.url ? ic('arrow', 'go') : null))));
-    }
-    if (sec.rows.every((x) => x.url && !x.label)) {  // sources: chips with each site's own icon
-      return h('section', { class: 'ld-sec' }, head, h('div', { class: 'srcs' }, sec.rows.map((x) =>
-        h('a', { class: 'src', href: x.url, ...ext(x.url) }, avatar(domainOf(x.url), x.url), domainOf(x.url) || x.text))));
-    }
-    return h('section', { class: 'ld-sec' }, head,
-      h('dl', null, sec.rows.map((x) => h('div', { class: 'ld-row' + (x.label ? '' : ' nolabel') },
-        x.label ? h('dt', null, labelIc(x.label), x.label) : null,
-        h('dd', null, link(x.text, x.url), x.note ? h('small', null, x.note) : null)))));
-  };
-  const src = r.source || {};
-  const panel = h('div', { class: 'drawer-panel lead-detail', role: 'dialog', 'aria-modal': 'true', 'aria-label': r.name, tabindex: '-1', style: `--c:${pcolor(r.project)}` },
-    h('header', { class: 'ld-hero' },
-      h('button', { type: 'button', class: 'ld-close', 'aria-label': 'Close', onclick: close }, ic('x')),
-      avatar(r.name, r.web, true),
-      h('h2', null, r.name),
-      h('div', { class: 'where' }, [r.segment, r.town].filter(Boolean).map((x, i) => h('span', null, i ? ic('pin') : ic('briefcase'), x))),
-      h('div', { class: 'tags' },
-        h('span', { class: 'st', style: `--sc:${SCOLOR[r.status] || 'var(--dim)'}` }, SWORD[r.status] || r.status),
-        r.chance ? chanceChip(r.chance) : null,
-        r.ai ? aiChip(r.ai) : null,
-        h('span', { class: 'grp' }, h('i', { class: 'dot', style: `background:${pcolor(r.project)}` }), r.group || pname(r.project)),
-        r.touched ? h('span', { class: 'when' }, fmtDate(r.touched)) : null)),
-    tiles.length ? h('div', { class: 'tiles' }, tiles.map(([icn, k, v, url]) => h('a', { class: 'tile', href: url, ...ext(url) }, ic(icn), h('b', null, k), h('small', null, v)))) : null,
-    h('div', { class: 'ld-act' },
-      h('div', { class: 'ld-moves' }, movesFor(r, 'detail')),
-      h('div', { class: 'ld-next' + (r.next ? '' : ' none') }, ic('send'), h('div', null, h('span', null, 'Next'), r.next || (r.status === 'dropped' ? 'Nothing: dropped' : 'Not decided yet')))),
-    r.ai && r.ai_why ? h('div', { class: 'ld-why ld-ai' }, ic('spark'), h('div', null, h('b', null, `AI in this job: ${AI[r.ai][1]}`), h('p', null, r.ai_why))) : null,
-    ...det.filter((x) => x.mail).map((sec) => mailBlock(sec.title, sec.mail, r)),
-    r.chance_why ? h('div', { class: 'ld-why' }, ic('target'), h('div', null, h('b', null, `Why the chance is ${(CHANCE[r.chance] || [r.chance])[0].toLowerCase()}`), h('p', null, r.chance_why))) : null,
-    r.know && !det.length ? h('p', { class: 'know' }, r.know) : null,
-    h('div', { class: 'ld-grid' }, det.filter((x) => !x.mail && (x.rows || []).length).map(section)),
-    src.url || src.link ? h('div', { class: 'ld-links' },
-      src.url ? link(src.label || 'Source', src.url) : null,
-      src.link ? link(src.url ? (src.path_label || 'Notes') : (src.label || 'Notes'), src.link) : null) : null);
-  const box = h('div', { class: 'drawer', id: 'lead-drawer' }, h('div', { class: 'drawer-backdrop', onclick: close }), panel);
-  document.body.append(box);
-  panel.focus();
+function leadRow(r, i) {
+  const id = leadId(r), g = stageOf(r);
+  const busy = r.agent && r.agent.status !== 'done';
+  const next = busy ? (r.agent.waiting ? 'An agent needs you' : 'An agent is on it') : g === 'new' ? '' : r.next;
+  return h('button', { type: 'button', class: `lr${st.lead === id ? ' on' : ''}`, 'data-id': id,
+    style: `--pc:${pcolor(r.project)};--i:${Math.min(i, 16)}`, onclick: () => { if (st.lead === id) closeLead(); else openLead(r); } },
+  avatar(r.name, r.web),
+  h('span', { class: 'lb' },
+    h('span', { class: 'ln' }, r.name),
+    h('span', { class: 'ls' }, [r.town, r.segment].filter(Boolean).join(' · ') || r.group || pname(r.project)),
+    next ? h('span', { class: `lx${busy ? ' busy' : ''}` }, h('em', null, busy ? 'Agent' : 'Next'), next) : null),
+  h('span', { class: 'lage', title: r.touched || '' }, ageOfDay(r.touched)));
 }
 
-// a mail ready to go: who, subject, the text as he will send it, and one tap to send or copy it
-function mailBlock(title, m, r) {
-  const text = (m.body || '').replace(/\*\*([^*]+)\*\*/g, '$1');
-  const formUrl = ((m.where || '').match(/https?:\/\/\S+/) || [])[0];
-  const copy = h('button', { type: 'button' }, ic('copy'), 'Copy text');
-  copy.onclick = async () => {
-    const ok = await copyText((m.subject ? m.subject + '\n\n' : '') + text);
-    copy.lastChild.textContent = ok ? 'Copied' : 'Copy failed';
-    setTimeout(() => { copy.lastChild.textContent = 'Copy text'; }, 1800);
-  };
-  const mailto = m.to ? 'mailto:' + m.to.split(/[\s;,]/)[0] + '?subject=' + encodeURIComponent(m.subject || '') + '&body=' + encodeURIComponent(text) : '';
-  const meta = [['To', m.to], ['Subject', m.subject], ['Attach', (m.attach || '').split('/').pop()], ['Send via', formUrl ? null : m.where]].filter(([, v]) => v);
-  return h('section', { class: 'ld-sec ld-mail' },
-    h('h4', null, ic('mail'), title),
-    h('div', { class: 'mail' },
-      meta.length ? h('dl', { class: 'mail-meta' }, meta.map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v)))) : null,
-      h('div', { class: 'mail-body' }, text)),
-    h('div', { class: 'mail-acts' },
-      mailto ? h('button', { type: 'button', class: 'primary', onclick: () => { location.href = mailto; } }, ic('send'), 'Open in Mail') : null,
-      formUrl ? h('button', { type: 'button', class: 'primary', onclick: () => open(formUrl, '_blank', 'noopener') }, ic('send'), 'Open the form') : null,
-      copy),
-    r ? h('div', { class: 'mail-edit' }, movesFor(r, 'mail')) : null);
+function renderList() {
+  const box = $('list');
+  if (!box) return;
+  const rows = leadRows();
+  const note = $('lnote');
+  if (note) note.textContent = rows.length === 1 ? '1 firm' : `${rows.length} firms`;
+  box.replaceChildren(...(rows.length ? rows.slice(0, st.shown).map(leadRow)
+    : [h('p', { class: 'none' }, st.q || activeFilters() ? 'No lead matches.' : `Nothing here${st.project ? ` for ${pname(st.project)}` : ''}.`)]));
+  if (rows.length > st.shown) box.append(h('button', { type: 'button', class: 'lmore', onclick: () => { st.shown += STEP * 2; renderList(); } },
+    `Show more (${rows.length - st.shown} left)`));
 }
 
-function closeLead(keepHash) {
-  const d = document.getElementById('lead-drawer');
-  if (d) d.remove();
-  if (!keepHash && st.lead) { st.lead = ''; writeHash(); }
-}
-addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLead(); });
-
-const pickProject = (id) => { st.project = id; st.status = ''; st.facets = {}; st.shown = { ...STEP }; render(); };
-function projectCards() {  // the cards are the project filter (no second chip row): All first, then each group
-  const ps = data.projects.filter((p) => p.leads);
-  const asks = {};
-  for (const q of data.waiting || []) asks[q.project] = (asks[q.project] || 0) + 1;
-  const all = data.leads, allMoving = all.filter((r) => !['not contacted', 'dropped', 'rejected'].includes(r.status)).length;
-  const allCard = h('button', { type: 'button', class: `pcard${st.project ? '' : ' on'}`, style: '--c:var(--accent)', onclick: () => pickProject('') },
-    h('span', { class: 'pn' }, 'All projects'),
-    h('span', { class: 'big' }, String(all.length)),
-    statusBar(all),
-    h('span', { class: 'ps' }, `${allMoving} moving`, h('em', null, `${ps.length} projects`)));
-  return h('div', { class: 'pcards' }, allCard, ps.map((p) => {
-    const rows = data.leads.filter((r) => r.project === p.id);
-    const moving = rows.filter((r) => !['not contacted', 'dropped', 'rejected'].includes(r.status)).length;
-    return h('button', { type: 'button', class: 'pcard' + (st.project === p.id ? ' on' : ''), style: `--c:${pcolor(p.id)}`,
-      onclick: () => pickProject(st.project === p.id ? '' : p.id) },
-      asks[p.id] ? h('span', { class: 'pask' }, `${asks[p.id]} need you`) : null,
-      h('span', { class: 'pn' }, p.name),
-      h('span', { class: 'big' }, String(p.leads)),
-      statusBar(rows),
-      h('span', { class: 'ps' }, moving ? `${moving} in motion` : 'not contacted', h('em', null, fmtDate(p.touched))));
-  }));
+function leftColumn() {
+  const inp = h('input', { type: 'search', id: 'q', placeholder: 'Search leads', value: st.q, autocomplete: 'off', 'aria-label': 'Search leads' });
+  inp.addEventListener('input', () => { st.q = inp.value; st.shown = STEP; renderList(); refreshFacets(); });
+  return h('section', { class: 'tcol' },
+    h('div', { class: 'lhead' },
+      h('label', { class: 'lsearch' }, ic('search'), inp),
+      filterToggle(),
+      st.project ? h('button', { type: 'button', class: 'fchip', style: `--pc:${pcolor(st.project)}`, title: 'Show every project',
+        onclick: () => pick({ project: '' }) }, h('i'), pname(st.project), h('span', null, '✕')) : null,
+      h('span', { class: 'lnote', id: 'lnote' })),
+    facetBar(),
+    h('div', { class: 'tscroll' }, h('div', { class: 'list', id: 'list' })));
 }
 
-function needsYou() {  // open decision cards a lead group waits on: one button, the list opens under it
+// Up next: the one lead to act on now. Ready, the mail written and a way to reach them first.
+const rowsOf = (r) => (r.detail || []).flatMap((x) => x.rows || []);
+const emailOf = (r) => { const m = mailOf(r); if (m && m.to) return m.to.split(/[\s;,]/)[0]; const x = rowsOf(r).find((y) => /^mailto:/.test(y.url || '')); return x ? x.url.slice(7) : ''; };
+const phoneOf = (r) => { const x = rowsOf(r).find((y) => /^tel:/.test(y.url || '')); return x ? x.text.split(/[,(]/)[0].trim() : ''; };
+function upNext() {
+  const cand = data.leads.filter((r) => inProject(r) && stageOf(r) === 'ready' && !/do not send|don't send/i.test(r.next || '') && !(r.agent && r.agent.status !== 'done'))
+    .map((r) => [r, Number(!!mailOf(r)) * 2 + Number(!!(emailOf(r) || phoneOf(r))) + CRANK(r) / 10]).sort((a, b) => b[1] - a[1]).map(([r]) => r);
+  if (!cand.length) return null;
+  const at = st.up % cand.length, u = cand[at];
+  const mail = mailOf(u), email = emailOf(u), phone = phoneOf(u);
+  const line = mail ? (email ? `Mail is written · send it to ${email}` : 'Mail is written · find where to send it') : (u.next || 'Write the first message');
+  const go = mail ? h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u, false, 'mail') }, 'Send the mail')
+    : phone ? h('a', { class: 'btn pri', href: `tel:${phone.replace(/\s/g, '')}` }, `Call ${phone}`)
+      : h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u) }, 'Write it');
+  const group = u.group || pname(u.project);
+  return h('div', { class: 'upn', style: `--pc:${pcolor(u.project)}` },
+    h('div', { class: 'upt' }, h('span', { class: 'pchip' }, h('span', { class: 'pav' }, initials(group)), group),
+      h('span', { class: 'upl' }, 'Up next'), h('span', { class: 'upc' }, `${at + 1} of ${cand.length}`)),
+    h('div', { class: 'upb' },
+      h('div', { class: 'upm' }, h('h2', null, u.name), h('div', { class: 'upw' }, h('i', { class: 'upi' }), h('span', null, line))),
+      h('div', { class: 'upa' }, go,
+        h('button', { type: 'button', class: 'btn', onclick: () => openLead(u) }, 'Open'),
+        cand.length > 1 ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { st.up++; renderSide(); } }, 'Skip') : null)));
+}
+
+function neverTile() {  // how much of the list nobody has written to yet, the stages as one bar
+  const n = counts(), all = Object.values(n).reduce((a, b) => a + b, 0) || 1, g = stageNow();
+  const segs = ['won', 'talk', 'sent', 'ready', 'new', 'out'].map((k) => ({ k, word: SWORD[k], col: SCOL[k], n: n[k] }));
+  return h('div', { class: 'tile wide' },
+    h('div', { class: 'tline' }, h('span', { class: 'big bad' }, `${Math.round(100 * (n.new + n.ready) / all)}%`),
+      h('span', { class: 'tsub' }, `of ${all} firms never contacted`)),
+    h('div', { class: 'sbar2', role: 'img', 'aria-label': segs.map((x) => `${x.n} ${x.word}`).join(', ') },
+      segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
+        title: `${x.word}: ${x.n}`, 'aria-label': `${x.word}: ${x.n}`, onclick: () => pick({ stage: x.k }) }))),
+    h('div', { class: 'slg', 'data-total': String(segs.reduce((a, x) => a + x.n, 0)) }, segs.map((x) => h('button', { type: 'button', class: `slb${g === x.k ? ' on' : ''}`, style: `--sc:${x.col}`,
+      onclick: () => pick({ stage: x.k }) }, h('i'), x.word, h('b', null, String(x.n))))));
+}
+
+function waitTile() {  // open decision cards these lead groups wait on him for
   const rows = (data.waiting || []).filter((q) => !st.project || q.project === st.project);
-  if (!rows.length) return null;
-  return h('details', { class: 'needs', open: st.needsOpen || null, ontoggle: (e) => { st.needsOpen = e.target.open; } },
-    h('summary', null, h('i', { class: 'dot' }), `${rows.length} need you`),
-    h('div', { class: 'needs-pop' },
-      rows.map((q) => h('a', { class: 'wait', href: `/decisions#/q/${q.id}`, style: `--c:${pcolor(q.project)}` },
-        h('span', { class: 'wq' }, q.question),
-        h('span', { class: 'wp' }, pname(q.project)))),
-      h('a', { class: 'needs-all', href: '/decisions' }, 'Open in Decisions', ic('arrow'))));
+  return h('div', { class: 'tile' },
+    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Sends to OK'), h('a', { class: 'tlink', href: '/decisions' }, 'Decisions', ic('arrow'))),
+    h('div', { class: 'tline' }, h('span', { class: `big ${rows.length ? 'warn' : 'good'}` }, String(rows.length)),
+      h('span', { class: 'tsub' }, rows.length ? (rows.length === 1 ? 'send needs your OK' : 'sends need your OK') : 'nothing waits on you')),
+    rows.length ? h('div', { class: 'wl' }, rows.slice(0, 3).map((q) => h('a', { class: 'wq', href: `/decisions#/q/${q.id}`, style: `--pc:${pcolor(q.project)}` },
+      h('i'), h('span', null, q.question), ic('arrow'))),
+    rows.length > 3 ? h('a', { class: 'wmore', href: '/decisions' }, `+ ${rows.length - 3} more`) : null) : null);
 }
 
-// the jobs that keep this list fresh, with when they last ran and run next: nothing here updates unseen
+function whereTile() {  // leads per project: the bars are the project filter
+  const ps = data.projects.filter((p) => p.leads).sort((a, b) => b.leads - a.leads);
+  const max = Math.max(1, ...ps.map((p) => p.leads));
+  return h('div', { class: 'tile' },
+    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Where the leads are'),
+      h('span', { class: 'tnote' }, st.project ? 'Tap again for all' : 'Tap one to filter')),
+    h('div', { class: 'pbs' }, ps.map((p) => h('button', { type: 'button', class: `pb${st.project === p.id ? ' on' : st.project ? ' dim' : ''}`,
+      style: `--pc:${pcolor(p.id)}`, onclick: () => pick({ project: st.project === p.id ? '' : p.id }) },
+    h('span', null, p.name), h('span', { class: 'pbar' }, h('i', { style: `width:${Math.max(3, Math.round(100 * p.leads / max))}%` })), h('b', null, String(p.leads))))));
+}
+
+// the jobs that keep these lists fresh, each with its day (the hour it ran) and when it runs next: nothing updates unseen
 const when = (t, ahead) => {
   if (!t) return ahead ? 'not scheduled' : 'never seen';
   const mins = Math.round(Math.abs(Date.now() / 1000 - t) / 60);
@@ -531,28 +430,249 @@ const when = (t, ahead) => {
   return k === pragueToday() ? `today ${hm}` : k === pragueToday(1) ? `tomorrow ${hm}` : k === pragueToday(-1) ? `yesterday ${hm}` : dayMonth(t);
 };
 const FEED_WORD = { ok: ['OK', 'var(--good)'], running: ['Running now', 'var(--accent)'], failed: ['Failed', 'var(--bad)'],
-  overdue: ['Overdue', 'var(--warn)'], gone: ['Gone', 'var(--bad)'], never: ['Never ran', 'var(--dim)'], unknown: ['Not seen on any machine', 'var(--dim)'] };
-function feedStrip() {
-  const rows = (data.feeds || []).filter((f) => f.project === st.project);
+  overdue: ['Overdue', 'var(--warn)'], gone: ['Gone', 'var(--bad)'], never: ['Never ran', 'var(--dim)'], unknown: ['Not seen', 'var(--dim)'] };
+const feedIc = (job) => /scout|find|search/i.test(job) ? 'radar' : /check|watch/i.test(job) ? 'eye' : /mail|sent/i.test(job) ? 'mail' : 'refresh';
+const hourOf = (t) => Number(clock(t).slice(0, 2));
+function feedsTile() {
+  const rows = (data.feeds || []).filter((f) => !st.project || f.project === st.project);
   if (!rows.length) return null;
-  const newest = Math.max(...rows.map((f) => f.last_run || 0));
-  return h('section', { class: 'feeds' },
-    h('div', { class: 'feeds-h' }, ic('refresh'), h('b', null, 'Kept fresh by'), newest ? h('span', null, `updated ${when(newest)}`) : null,
-      h('a', { href: '/machines#/jobs' }, 'All jobs', ic('arrow'))),
-    h('div', { class: 'feeds-l' }, rows.map((f) => {
+  const ok = rows.filter((f) => ['ok', 'running'].includes(f.status)).length;
+  const now = hourOf(Date.now() / 1000);
+  return h('div', { class: 'tile wide' },
+    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Kept fresh by'),
+      h('span', { class: 'tnote' }, h('b', { class: ok === rows.length ? 'good' : 'warn' }, String(ok)), ` of ${rows.length} healthy`),
+      h('a', { class: 'tlink', href: '/machines#/jobs' }, 'All jobs', ic('arrow'))),
+    h('div', { class: 'fgrid' }, rows.map((f) => {
       const [word, col] = FEED_WORD[f.status] || [f.status || 'Unknown', 'var(--dim)'];
-      return h('a', { class: 'feed', style: `--fc:${col}`, href: f.machine ? `/machines#/m/${encodeURIComponent(f.machine)}` : '/machines#/jobs', title: f.job },
-        h('span', { class: 'feed-t' }, h('i'), f.job.replace(/-/g, ' '), h('em', null, word)),
-        h('span', { class: 'feed-w' }, f.what),
-        h('span', { class: 'feed-r' }, ic('clock'), `Ran ${when(f.last_run)}`, h('span', null, '·'), `next ${when(f.next_run, true)}`));
+      const ran = f.last_run ? hourOf(f.last_run) : -1;
+      return h('a', { class: 'fnd', style: `--fc:${col}`, href: f.machine ? `/machines#/m/${encodeURIComponent(f.machine)}` : '/machines#/jobs', title: f.what },
+        h('div', { class: 'fh' }, h('span', { class: 'fic' }, ic(feedIc(f.job))), h('b', null, f.job.replace(/-/g, ' ')),
+          h('span', { class: 'fst' }, word), h('i', { class: 'fok' })),
+        h('span', { class: 'fwhat' }, f.what),
+        h('div', { class: 'day', 'aria-hidden': 'true' }, Array.from({ length: 24 }, (_, i) => h('span', { class: (i === ran ? 'run' : '') + (i === now ? ' now' : '') }))),
+        h('div', { class: 'fwhen' }, h('span', null, `Ran ${when(f.last_run)}`), h('span', null, `next ${when(f.next_run, true)}`)));
     })));
+}
+
+function overview() {
+  return h('aside', { class: 'side2' }, upNext(), neverTile(), waitTile(), whereTile(), feedsTile());
+}
+function renderSide() {
+  const slot = $('side');
+  if (!slot) return;
+  const r = st.lead && data.leads.find((x) => leadId(x) === st.lead);
+  slot.replaceChildren(r ? leadPanel(r) : overview());
+  document.body.classList.toggle('lead-open', !!r);
+  for (const x of document.querySelectorAll('.lr')) x.classList.toggle('on', x.getAttribute('data-id') === st.lead);
+}
+
+function renderLeads(v) {
+  v.append(h('div', { class: 'bzw' },
+    h('div', { class: 'bhead' }, h('h1', null, 'Who to reach'), funnel()),
+    h('div', { class: 'bz', onclick: (e) => { if (st.lead && !e.target.closest('button, a, input, textarea, label, .lpanel, .facets')) closeLead(); } },
+      leftColumn(), h('div', { class: 'sideslot', id: 'side' }))));
+  renderList();
+  renderSide();
+}
+
+// ------------------------------------------------------------ one lead, everything we know
+
+function openLead(r, quiet, focus) {
+  st.lead = leadId(r);
+  if (stageOf(r) !== stageNow() || !inProject(r)) {  // a lead opened from a link or Up next shows in its own list
+    st.stage = stageOf(r);
+    if (!inProject(r)) st.project = '';
+    render();
+  } else renderSide();
+  if (!quiet) writeHash();
+  const panel = document.querySelector('.lpanel .dscroll');
+  if (panel) {
+    panel.scrollTop = 0;
+    const at = focus && panel.querySelector(`[data-kind="${focus}"]`);
+    if (at) requestAnimationFrame(() => at.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+  const row = document.querySelector(`.lr[data-id="${st.lead}"]`);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+}
+function closeLead() {
+  if (!st.lead) return;
+  st.lead = '';
+  writeHash();
+  renderSide();
+}
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !st.openFacet && st.lead) closeLead(); });
+
+// the open roles of a lead, those in the chosen field first
+function openRoles(r) {
+  const rows = ((r.detail || []).find((x) => /open roles/i.test(x.title || '')) || { rows: [] }).rows;
+  const f = st.facets.Field, a = st.facets.AI;
+  return rows.filter((x) => x.live !== 'closed' && (!f || !x.field || x.field === f) && (!a || !x.ai || (AI[x.ai] || [])[1] === a));
+}
+
+// what kind of section a lead file holds, so each gets the shape that reads best
+function kindOf(sec) {
+  const t = sec.title || '', rows = sec.rows || [];
+  if (sec.mail) return 'mail';
+  if (/open roles/i.test(t) || rows.some((x) => x.fit || x.field || x.ai)) return 'roles';
+  if (/(?:^sources)|(?:comes from)/i.test(t) || (rows.length && rows.every((x) => x.url && !x.label))) return 'links';
+  if (/loses? them/i.test(t)) return 'loss';
+  if (/walk-in check/i.test(t) || (rows.length && rows.every((x) => /^G\d$/.test(x.label || '')))) return 'gates';
+  if (/not to offer|don.t offer/i.test(t)) return 'cross';
+  if (/question/i.test(t)) return 'ask';
+  if (/in numbers/i.test(t)) return 'stats';
+  if (/^what we found/i.test(t)) return 'cells';
+  if (/plan|offer/i.test(t)) return 'check';
+  if (/found by|so far|history|how to/i.test(t) || (rows.length > 1 && rows.every((x) => /^\d/.test(x.label || '')))) return 'steps';
+  return 'facts';
+}
+const ext = (url) => /^https?:/.test(url) ? { target: '_blank', rel: 'noopener' } : {};
+const linked = (text, url) => url ? h('a', { href: url, ...ext(url) }, text) : text;
+const gate = (text) => /^pass/i.test(text) ? 'good' : /^fail/i.test(text) ? 'bad' : 'mid';
+const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+function step(x, i) {  // a numbered step: "2 · Head office phone" reads as 2, its title, then what to do
+  const m = (x.label || '').match(/^(\d+)\s*·\s*(.*)$/);
+  const short = !m && x.label && x.label.length <= 8;
+  const [tn, head, body] = m ? [m[1], m[2] || x.text, m[2] ? x.text : ''] : short ? [x.label, x.text, ''] : [String(i + 1), x.label || x.text, x.label ? x.text : ''];
+  return h('div', { class: 'tr2' }, h('span', { class: 'tn' }, tn),
+    h('div', null, h('b', null, head), body ? h('span', null, linked(body, x.url)) : null, x.note ? h('em', null, x.note) : null));
+}
+const SHAPES = {
+  facts: (rows) => h('div', { class: 'kv' }, rows.map((x) => h('div', { class: 'kvr' }, h('span', { class: 'kic' }, labelIc(x.label)),
+    h('div', null, x.label ? h('small', null, x.label) : null, x.url ? h('a', { href: x.url, ...ext(x.url) }, x.text) : h('span', null, x.text),
+      x.note ? h('em', null, x.note) : null)))),
+  steps: (rows) => h('div', { class: 'tl' }, rows.map(step)),
+  check: (rows) => h('div', { class: 'ck' }, rows.map((x) => h('div', { class: 'ckr' }, h('span', { class: 'cki' }, ic('check')),
+    h('div', null, x.label ? h('small', null, x.label) : null, h('b', null, x.text), x.note ? h('span', null, x.note) : null)))),
+  cross: (rows) => h('div', { class: 'ck' }, rows.map((x) => h('div', { class: 'ckr no' }, h('span', { class: 'cki' }, ic('ban')),
+    h('div', null, h('b', null, [x.label, x.text].filter(Boolean).join(': ')), x.note ? h('span', null, x.note) : null)))),
+  ask: (rows) => h('div', { class: 'qs2' }, rows.map((x) => h('div', { class: 'q2' }, h('i', null, '?'), h('span', null, [x.label, x.text].filter(Boolean).join(': '))))),
+  links: (rows) => h('div', { class: 'lk' }, rows.map((x) => h(x.url ? 'a' : 'div', { class: 'lkc', ...(x.url ? { href: x.url, ...ext(x.url) } : {}) },
+    ic(x.url ? 'link' : 'file'), h('span', null, x.label ? h('b', null, `${x.label} `) : null, x.label || !x.url ? x.text : domainOf(x.url) || x.text)))),
+  gates: (rows) => h('div', { class: 'gts' }, rows.map((x) => h('div', { class: `gt ${gate(x.text)}` }, h('b', null, x.label), h('span', null, x.text)))),
+  loss: (rows) => h('div', { class: 'ls2' }, rows.map((x) => h('div', { class: 'lsc' }, ic('alert'),
+    h('div', null, h('b', null, cap(x.label || x.text)), x.label && x.text ? h('span', null, x.text) : null)))),
+  stats: (rows) => h('div', { class: 'stt' }, rows.map((x) => h('div', { class: 'st1' }, h('small', null, x.label),
+    h('b', { class: x.text.length > 26 ? 'sm' : '' }, x.text), x.note ? h('span', null, x.note) : null))),
+  cells: (rows) => h('div', { class: 'cells' }, rows.map((x) => h('div', { class: 'cell' }, x.label ? h('span', { class: 'cl' }, x.label) : null,
+    h('span', { class: 'cx' }, x.text), x.note ? h('span', { class: 'cn' }, x.note) : null))),
+};
+function roleMeta(x) {
+  const bits = [x.field ? h('span', { class: 'fld' }, x.field) : null, x.ai ? aiChip(x.ai) : null, x.fit ? h('span', { class: 'fitm' }, meter(x.fit), 'fit') : null,
+    x.live === 'closed' ? h('span', { class: 'adclosed' }, ic('x'), `Closed${x.closed_since ? ` ${fmtDate(x.closed_since)}` : ''}`) : null,
+    x.live === 'open' && x.checked ? h('span', { class: 'checked', title: 'The morning ad check found it still open' }, ic('refresh'), `Open, checked ${fmtDate(x.checked)}`) : null,
+    x.posted ? h('span', { class: `posted${postedAge(x.posted) === POSTED[0] ? ' fresh' : ''}`, title: x.posted }, ic('clock'), `Posted ${fmtDate(x.posted)}`) : null,
+    x.note ? h('span', null, x.note) : null].filter(Boolean);
+  return bits.length ? h('span', { class: 'role-m' }, bits) : null;
+}
+function rolesShape(r, sec) {  // open roles: one card each, with how well it fits
+  const keep = new Set(openRoles(r));
+  const sorted = [...sec.rows].sort((a, b) => Number(keep.has(b)) - Number(keep.has(a)) || ((AI[b.ai] || [0])[0] - (AI[a.ai] || [0])[0]));
+  return h('div', { class: 'rl' }, sorted.map((x) => h(x.url ? 'a' : 'div', { class: `rlc${keep.has(x) || !x.live ? '' : ' other'}`, ...(x.url ? { href: x.url, ...ext(x.url) } : {}) },
+    h('span', { class: 'kic' }, ic(x.field ? fieldIc(x.field) : 'briefcase')),
+    h('div', { class: 'rlb' }, h('b', null, x.label ? `${x.label}: ${x.text}` : x.text), roleMeta(x), x.ai_quote ? h('span', { class: 'role-q' }, x.ai_quote) : null),
+    x.url ? ic('arrow', 'go') : null)));
+}
+
+// a mail ready to go: who, subject, the text as he will send it, and one tap to send or copy it
+function mailShape(m, r) {
+  const text = (m.body || '').replace(/\*\*([^*]+)\*\*/g, '$1');
+  const formUrl = ((m.where || '').match(/https?:\/\/\S+/) || [])[0];
+  const copy = h('button', { type: 'button', class: 'btn sm pri' }, ic('copy'), h('span', null, 'Copy'));
+  copy.onclick = async () => {
+    const ok = await copyText((m.subject ? `${m.subject}\n\n` : '') + text);
+    copy.lastChild.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => { copy.lastChild.textContent = 'Copy'; }, 1800);
+  };
+  const to = m.to ? m.to.split(/[\s;,]/)[0] : '';
+  const mailto = to ? `mailto:${to}?subject=${encodeURIComponent(m.subject || '')}&body=${encodeURIComponent(text)}` : '';
+  const meta = [['To', m.to], ['Attach', (m.attach || '').split('/').pop()]].filter(([, v]) => v);
+  return h('div', { class: 'mail2' },
+    h('div', { class: 'mfrom' }, h('i', null, ic('send')), h('span', null, h('b', null, 'You'), ' → ', r.name), copy),
+    m.subject ? h('b', { class: 'msub' }, m.subject) : null,
+    meta.length ? h('div', { class: 'mmeta' }, meta.map(([k, v]) => h('span', null, h('small', null, k), v))) : null,
+    m.where && !formUrl ? h('span', { class: 'mw' }, m.where) : null,
+    h('p', { class: 'mail-body' }, text),
+    mailto || formUrl ? h('div', { class: 'mail-acts' },
+      mailto ? h('a', { class: 'btn sm pri', href: mailto }, ic('send'), 'Open in Mail') : null,
+      formUrl ? h('a', { class: 'btn sm pri', href: formUrl, target: '_blank', rel: 'noopener' }, ic('send'), 'Open the form') : null) : null,
+    h('div', { class: 'mail-edit' }, movesFor(r, 'mail')));
+}
+
+function heroOf(r) {
+  const email = emailOf(r), phone = phoneOf(r);
+  const careers = rowsOf(r).find((x) => /career/i.test(x.label || '') && x.url);
+  return h('div', { class: 'lhero' },
+    avatar(r.name, r.web, 'big2'),
+    h('div', { class: 'lhid' }, h('h2', null, r.name),
+      h('div', { class: 'fi2' }, [[r.town, 'pin'], [r.segment, 'tag'], [r.group || pname(r.project), 'building']].filter(([t]) => t)
+        .map(([t, icn]) => h('span', null, ic(icn), t)))),
+    h('div', { class: 'acts2' },
+      phone ? h('a', { class: 'ab', href: `tel:${phone.replace(/\s/g, '')}` }, ic('phone'), phone) : null,
+      email ? h('a', { class: 'ab', href: `mailto:${email}` }, ic('mail'), 'E-mail') : null,
+      r.web ? h('a', { class: 'ab', href: r.web, target: '_blank', rel: 'noopener' }, ic('globe'), domainOf(r.web).slice(0, 30) || 'Website') : null,
+      careers ? h('a', { class: 'ab', href: careers.url, ...ext(careers.url) }, ic('briefcase'), 'Careers') : null),
+    h('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: () => closeLead() }, ic('x')));
+}
+function signals(r, secs) {  // the stage with its progress, then up to four facts at a glance
+  const g = stageOf(r), at = ORDER5.indexOf(g);
+  const person = r.person && !/^not found$/i.test(r.person) ? r.person : '';
+  const sigs = [
+    person && ['user', 'Contact', person, ''],
+    r.chance && ['target', 'Chance', h('span', { class: 'sgv' }, meter(r.chance), (CHANCE[r.chance] || [r.chance])[0]), ''],
+    r.ai && ['spark', 'AI', (AI[r.ai] || [0, r.ai])[1], ''],
+    mailOf(r) && ['mail', 'Mail', 'Drafted', 'ok'],
+    !r.chance && secs.length > 1 && ['layers', 'Research', `${secs.length} sections`, ''],
+    ['clock', 'Touched', r.touched ? fmtDate(r.touched) : 'never', ''],
+  ].filter(Boolean).slice(0, 4);
+  return h('div', { class: 'sig' },
+    h('div', { class: 'sg stage', style: `--sc:${SCOL[g]}` }, h('div', { class: 'lab' }, ic('flag'), 'Stage'), h('b', { class: 'sc' }, bandWord(r)),
+      h('div', { class: 'stg' }, ORDER5.map((_k, j) => h('i', { class: at < 0 ? '' : j < at ? 'on' : j === at ? 'now' : '' })))),
+    sigs.map(([icn, label, v, cls]) => h('div', { class: 'sg' }, h('div', { class: 'lab' }, ic(icn), label), h('b', { class: cls }, v))));
+}
+function knowOf(r) {  // what we know: short findings as cards, a longer note as a quote
+  if (!r.know) return null;
+  const parts = r.know.replace(/^[a-z ]{2,12}:\s*/i, '').split(/;\s*/).map((t) => t.trim()).filter(Boolean);
+  const src = r.source || {};
+  if (parts.length >= 2 && parts.every((t) => t.length <= 70)) return h('div', { class: 'sec' }, h('div', { class: 'lab' }, 'What we found'),
+    h('div', { class: 'ls2' }, parts.map((t) => h('div', { class: 'lsc' }, ic('alert'), h('div', null, h('b', null, cap(t)))))));
+  return h('div', { class: 'sec' }, h('div', { class: 'lab' }, 'What we know'), h('div', { class: 'kq' }, r.know),
+    src.label && !src.url && !src.link ? h('span', { class: 'srcl' }, src.label) : null);
+}
+function leadPanel(r) {
+  const secs = (details ? r.detail || [] : []).filter((x) => x.mail || (x.rows || []).length).map((x, j) => ({ ...x, kind: kindOf(x), id: `ls${j}` }));
+  const stats = secs.find((x) => x.kind === 'stats'), cells = secs.find((x) => x.kind === 'cells');
+  const hi = [...(stats ? stats.rows.slice(0, 2).map((x) => ({ t: x.text, s: x.label, tc: 'var(--accent)' })) : []),
+    ...(cells ? cells.rows.filter((x) => x.note).slice(0, 1).map((x) => ({ t: x.note, s: x.label, tc: 'var(--good)' })) : [])];
+  const src = r.source || {};
+  const srcLinks = [src.url && [src.label || 'Source', src.url], src.link && [src.url ? (src.path_label || 'Notes') : (src.label || 'Notes'), src.link]].filter(Boolean);
+  const why = (icon, title, text) => h('div', { class: 'sec' }, h('div', { class: 'lab' }, ic(icon), title), h('div', { class: 'kq' }, text));
+  return h('aside', { class: 'lpanel', style: `--pc:${pcolor(r.project)}`, 'aria-label': r.name },
+    h('div', { class: 'dscroll' },
+      heroOf(r),
+      signals(r, secs),
+      h('div', { class: 'nbox' }, h('span', { class: 'ni' }, ic('arrow')),
+        h('div', null, h('div', { class: 'lab' }, 'Next step'), h('p', null, r.next || (stageOf(r) === 'out' ? 'Nothing: dropped' : 'No step set yet')),
+          h('div', { class: 'ld-moves' }, movesFor(r, 'detail')))),
+      hi.length ? h('div', { class: 'his' }, hi.map((x) => h('div', { class: 'hi', style: `--tc:${x.tc}` }, ic('spark'), h('b', null, x.t), h('span', null, x.s)))) : null,
+      knowOf(r),
+      r.ai && r.ai_why ? why('spark', `AI in this job: ${(AI[r.ai] || [0, r.ai])[1]}`, r.ai_why) : null,
+      r.chance_why ? why('target', `Why the chance is ${(CHANCE[r.chance] || [r.chance])[0].toLowerCase()}`, r.chance_why) : null,
+      secs.length > 2 ? h('nav', { class: 'snav', 'aria-label': 'Sections' }, secs.map((x) => h('button', { type: 'button',
+        onclick: () => { const el = document.getElementById(x.id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+      sectionIc(x.title), x.title))) : null,
+      secs.map((x) => h('section', { class: 'lsec', id: x.id, 'data-kind': x.kind },
+        h('h3', null, h('span', { class: 'hic' }, sectionIc(x.title)), x.title, (x.rows || []).length > 1 ? h('em', null, String(x.rows.length)) : null),
+        x.kind === 'mail' ? mailShape(x.mail, r) : x.kind === 'roles' ? rolesShape(r, x) : SHAPES[x.kind](x.rows)))),
+    h('div', { class: 'acts' },
+      srcLinks.map(([t, u]) => h('a', { class: 'btn sm', href: u, ...ext(u) }, ic('link'), t)),
+      h('button', { type: 'button', class: 'btn sm back', onclick: () => closeLead() }, 'Back to overview')));
 }
 
 // ------------------------------------------------------------ next moves
 // What the data says to do next (the list's reader offers them: no draft -> Write the draft, closed ad -> Drop it…).
-// A tap asks once, with room for a note; the hub then files it for the task agent, and the card shows that agent
+// A tap asks once, with room for a note; the hub then files it for the task agent, and the lead shows that agent
 // live (queued, working with its session, needs you, done) instead of the buttons.
-const leadKey = (r) => r.project + ' / ' + r.name;
+const leadKey = (r) => `${r.project} / ${r.name}`;
 function agentLine(a) {
   const link = `/#/task/${a.task}`;
   if (a.waiting) return h('a', { class: 'agent wait', href: link }, ic('bot'), h('span', null, h('b', null, 'Needs you'), a.note.replace(/^⏳\s*(Needs you:)?\s*/, '')), ic('arrow'));
@@ -565,49 +685,51 @@ function agentLine(a) {
   if (a.handed) return h('a', { class: 'agent queued', href: link }, ic('bot'), h('span', null, h('b', null, 'Queued'), 'the agent starts within a minute'), ic('arrow'));
   return h('a', { class: 'agent wait', href: link }, ic('bot'), h('span', null, h('b', null, 'Back with you'), a.note || a.title), ic('arrow'));
 }
+function moveAsk(r, open) {
+  const note = h('textarea', { class: 'mv-note', rows: '2', placeholder: open.ask || 'Anything the agent should know? (optional)',
+    oninput: (e) => { st.moving.note = e.target.value; } });
+  note.value = st.moving.note || '';
+  const go = h('button', { type: 'button', class: 'mv go' }, ic('bot'), 'Hand to the agent');
+  go.onclick = async (e) => {
+    e.stopPropagation(); go.disabled = true; go.lastChild.textContent = 'Handing over…';
+    try {
+      const res = await fetch('/api/outreach/move', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project: r.project, name: r.name, move: open.id,
+          note: (st.moving.quote ? `Change this part of the draft:\n> ${st.moving.quote.replace(/\n/g, '\n> ')}\n\n` : '') + note.value }) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || `The hub answered ${res.status}`);
+      st.moving = null; painted = ''; await load(); rerender();
+    } catch (err) { go.disabled = false; go.lastChild.textContent = 'Try again'; go.title = err.message; showError(err); }
+  };
+  return h('div', { class: 'mv-ask', onclick: (e) => e.stopPropagation() },
+    h('div', { class: 'mv-q' }, ic(open.icon || 'bot'), h('b', null, st.moving.quote ? 'Change this part' : open.label), h('span', null, 'An agent does it now and shows here; nothing is sent.')),
+    st.moving.quote ? h('blockquote', { class: 'mv-quote' }, st.moving.quote) : null,
+    note, h('div', { class: 'mv-row' }, go, h('button', { type: 'button', class: 'mv ghost', onclick: () => { st.moving = null; rerender(); } }, 'Cancel')));
+}
 function movesFor(r, where) {
-  if (r.agent && r.agent.status !== 'done') return agentLine(r.agent);
+  if (r.agent && r.agent.status !== 'done') return where === 'mail' ? null : agentLine(r.agent);
   // a move the agent just finished stays hidden until the lead's files show its result
   const moves = (r.moves || []).filter((m) => !(r.agent && r.agent.fresh && r.agent.move === m.id) && (where !== 'mail' || m.id === 'rewrite')
     && !(where === 'detail' && m.id === 'rewrite' && (r.detail || []).some((x) => x.mail)));  // the draft's own box offers it
-  const done = r.agent ? agentLine(r.agent) : null;
+  const done = r.agent && where !== 'mail' ? agentLine(r.agent) : null;
   if (!moves.length) return done;
   const open = st.moving && st.moving.key === leadKey(r) && st.moving.where === where ? moves.find((m) => m.id === st.moving.move) : null;
-  if (open) {
-    const note = h('textarea', { class: 'mv-note', rows: '2', placeholder: open.ask || 'Anything the agent should know? (optional)',
-      oninput: (e) => { st.moving.note = e.target.value; } });
-    note.value = st.moving.note || '';
-    const go = h('button', { type: 'button', class: 'mv go' }, ic('bot'), 'Hand to the agent');
-    go.onclick = async (e) => {
-      e.stopPropagation(); go.disabled = true; go.lastChild.textContent = 'Handing over…';
-      try {
-        const res = await fetch('/api/outreach/move', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ project: r.project, name: r.name, move: open.id,
-            note: (st.moving.quote ? `Change this part of the draft:\n> ${st.moving.quote.replace(/\n/g, '\n> ')}\n\n` : '') + note.value }) });
-        const out = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(out.error || 'The hub answered ' + res.status);
-        st.moving = null; painted = ''; await load(); rerender();
-      } catch (err) { go.disabled = false; go.lastChild.textContent = 'Try again'; go.title = err.message; showError(err); }
-    };
-    return h('div', { class: 'mv-ask', onclick: (e) => e.stopPropagation() },
-      h('div', { class: 'mv-q' }, ic(open.icon || 'bot'), h('b', null, st.moving.quote ? 'Change this part' : open.label), h('span', null, 'An agent does it now and shows here; nothing is sent.')),
-      st.moving.quote ? h('blockquote', { class: 'mv-quote' }, st.moving.quote) : null,
-      note, h('div', { class: 'mv-row' }, go, h('button', { type: 'button', class: 'mv ghost', onclick: () => { st.moving = null; rerender(); } }, 'Cancel')));
-  }
+  if (open) return moveAsk(r, open);
   return h('div', { class: 'moves', onclick: (e) => e.stopPropagation() }, done,
-    moves.map((m) => h('button', { type: 'button', class: 'mv' + (m.primary ? ' go' : ''),
+    moves.map((m) => h('button', { type: 'button', class: `mv${m.primary ? ' go' : ''}`,
       onclick: () => { st.moving = { key: leadKey(r), move: m.id, where }; rerender(); } }, ic(m.icon || 'bot'),
-      where === 'mail' ? 'Change something…' : m.label)),
+    where === 'mail' ? 'Change something…' : m.label)),
     where === 'mail' ? h('span', { class: 'mv-hint' }, 'or select a part of the text') : null);
 }
-function rerender() {
+function rerender() {  // the list and an open lead's moves, keeping the panel's scroll
+  if (st.view !== 'leads') return;
   renderList();
-  const d = document.getElementById('lead-drawer');
+  const d = document.querySelector('.lpanel');
   const r = d && st.lead && data.leads.find((x) => leadId(x) === st.lead);
-  if (!r) return;
+  if (!r) { renderSide(); return; }
   const slot = d.querySelector('.ld-moves');
   if (slot) slot.replaceChildren(movesFor(r, 'detail') || '');
-  d.querySelectorAll('.mail-edit').forEach((x) => x.replaceChildren(movesFor(r, 'mail') || ''));
+  for (const x of d.querySelectorAll('.mail-edit')) x.replaceChildren(movesFor(r, 'mail') || '');
   const ask = /** @type {HTMLElement | null} */ (d.querySelector('.mail-edit .mv-note'));
   if (ask && st.moving && st.moving.where === 'mail' && st.moving.focus) { st.moving.focus = false; ask.focus(); ask.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 }
@@ -636,85 +758,69 @@ function keepWatching() {  // while an agent works a lead, the page refreshes it
   if (!busy && polling) { clearInterval(polling); polling = 0; }
 }
 
-function renderLeads(v) {
-  const all = data.leads;
-  const moving = all.filter((r) => !['not contacted', 'dropped', 'rejected'].includes(r.status)).length;
-  const pick = st.project ? all.filter((r) => r.project === st.project) : all;
-  // append() writes a null as the text "null": the strips that may be absent are dropped first
-  v.append(...[
-    h('section', { class: 'hero' },
-      h('div', { class: 'kpis' },
-        h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(all.length)), h('span', { class: 'k' }, 'businesses researched')),
-        h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(moving)), h('span', { class: 'k' }, 'drafted or contacted')),
-        h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(data.projects.filter((p) => p.leads).length)), h('span', { class: 'k' }, 'projects'))),
-      h('div', { class: 'stack' }, statusBar(pick, true), legend(pick)),
-      needsYou()),
-    feedStrip(),
-    projectCards(),
-    h('div', { class: 'filters' }, search('Search a name, town, what we know…')),
-    facetBar() || h('div', { class: 'facets', hidden: true }),
-    h('div', { id: 'list' })].filter(Boolean));
-  renderList();
-}
+// ------------------------------------------------------------ research: the library
 
-// ------------------------------------------------------------ research
-
-function researchRows() {
-  const q = norm(st.q).trim();
-  return data.research.filter((r) => (!st.project || r.project === st.project) &&
-    (!q || norm([r.title, pname(r.project), r.kind].join(' ')).includes(q)));
-}
-
-function researchRow(r) {
+const KINDS = [['all', 'All'], ['research', 'Research'], ['plan', 'Plans'], ['report', 'Reports'], ['other', 'Other']];
+const kindGroup = (k) => /research/i.test(k || '') ? 'research' : /plan|course|concept|study|interview|prep/i.test(k || '') ? 'plan'
+  : /report|result|chart/i.test(k || '') ? 'report' : 'other';
+const KIND_IC = { research: 'search', plan: 'flag', report: 'bars', other: 'file' };
+const ofKind = () => data.research.filter((r) => st.kind === 'all' || kindGroup(r.kind) === st.kind);
+function docCard(r, i, big) {
   const art = r.where === 'artifact';
-  return h('a', { class: 'doc-row', href: r.link, ...(art || /^https?:/.test(r.link) ? { target: '_blank', rel: 'noopener' } : {}), style: `--c:${pcolor(r.project)}` },
-    h('span', { class: 'ic ' + (art ? 'art' : 'file'), title: art ? 'Claude artifact' : 'File' }, art ? '◆' : '¶'),
-    h('span', { class: 'dt' },
-      h('span', { class: 'tt' }, r.title),
-      h('span', { class: 'mt' }, [st.project ? null : pname(r.project), KIND[r.kind] || r.kind, art ? 'Artifact' : (/github\.com/.test(r.link) ? 'GitHub' : 'File')].filter(Boolean).join(' · '))),
-    h('span', { class: 'when', title: r.date || '' }, fmtDate(r.date)));
+  return h('a', { class: `cv${big ? ' big' : ''}`, href: r.link, ...(art || /^https?:/.test(r.link) ? { target: '_blank', rel: 'noopener' } : {}),
+    style: `--pc:${pcolor(r.project)};--i:${Math.min(i, 12)}`, title: `${r.title} · ${r.kind || 'page'} · ${art ? 'Claude artifact' : 'file'}` },
+  h('span', { class: 'ki' }, ic(KIND_IC[kindGroup(r.kind)])), h('h3', null, r.title),
+  h('span', { class: 'cm' }, h('i'), h('span', { class: 'cp' }, pname(r.project)), h('span', null, '·'), r.date ? dayMonth(r.date) : 'no date'));
 }
-
 function renderResearch(v) {
   const all = data.research;
-  const byP = {};
-  for (const r of all) byP[r.project] = (byP[r.project] || 0) + 1;
-  const arts = all.filter((r) => r.where === 'artifact').length;
-  const month = all.filter((r) => r.date && Date.now() - +new Date(r.date + 'T12:00') < 30 * 864e5).length;
-  v.append(
-    h('section', { class: 'hero' },
-      h('div', { class: 'kpis' },
-        h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(all.length)), h('span', { class: 'k' }, 'reports and pages')),
-        h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(arts)), h('span', { class: 'k' }, 'Claude artifacts')),
-        h('div', { class: 'kpi' }, h('span', { class: 'v' }, String(month)), h('span', { class: 'k' }, 'in the last 30 days')))),
-    h('div', { class: 'filters' },
-      chips(data.projects.filter((p) => byP[p.id]).map((p) => [p.id, byP[p.id]]).sort((a, b) => b[1] - a[1]), st.project,
-        (id) => { st.project = id; st.shown = { ...STEP }; render(); }, all.length),
-      search('Search a title…')),
-    h('div', { id: 'list' }));
-  renderList();
+  const month = all.filter((r) => r.date && Date.now() - +new Date(`${r.date}T12:00`) < 30 * 864e5).length;
+  const inp = h('input', { type: 'search', id: 'q', placeholder: 'Find a report… try a project, a town or a topic', value: st.q, autocomplete: 'off', 'aria-label': 'Find a report' });
+  inp.addEventListener('input', () => { st.q = inp.value; renderShelves(); });
+  v.append(h('div', { class: 'rs-page' },
+    h('div', { class: 'bhead' }, h('h1', null, 'Library'),
+      h('div', { class: 'bmeta' }, h('b', null, String(all.length)), ' reports and pages · ', h('b', { class: 'acc' }, String(month)), ' this month')),
+    h('div', { class: 'rbar' },
+      h('label', { class: 'rsearch' }, ic('search'), inp),
+      h('div', { class: 'kseg', role: 'tablist' }, KINDS.map(([k, word]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(st.kind === k),
+        class: st.kind === k ? 'on' : '', onclick: () => { st.kind = k; render(); } },
+      word, h('b', null, String(all.filter((r) => k === 'all' || kindGroup(r.kind) === k).length)))))),
+    h('div', { class: 'rscroll', id: 'shelves' })));
+  renderShelves();
+}
+function shelf(p, rs) {
+  const open = st.open[p] || st.project === p;
+  const toggle = st.project === p ? h('button', { type: 'button', onclick: () => { st.project = ''; render(); } }, 'All projects')
+    : rs.length > 6 ? h('button', { type: 'button', onclick: () => { st.open = { ...st.open, [p]: !open }; renderShelves(); } }, open ? 'Show less' : `All ${rs.length} →`) : null;
+  return h('div', { class: 'shelf', style: `--pc:${pcolor(p)}` },
+    h('div', { class: 'sh' }, h('span', { class: 'pav' }, initials(pname(p))), h('h2', null, pname(p)), h('em', null, rs.length === 1 ? '1 page' : `${rs.length} pages`), toggle),
+    h('div', { class: 'row6' }, (open ? rs : rs.slice(0, 6)).map((r, i) => docCard(r, i))));
+}
+function renderShelves() {
+  const box = $('shelves');
+  if (!box) return;
+  const byK = ofKind();
+  const q = norm(st.q).trim();
+  if (q) {
+    const hits = byK.filter((r) => (!st.project || r.project === st.project) && norm([r.title, pname(r.project), r.kind].join(' ')).includes(q));
+    box.replaceChildren(h('div', { class: 'hitn' }, h('b', null, String(hits.length)), hits.length === 1 ? ' match' : ' matches'),
+      hits.length ? h('div', { class: 'row6' }, hits.map((r, i) => docCard(r, i))) : h('p', { class: 'none' }, 'Nothing matches.'));
+    return;
+  }
+  const groups = {};
+  for (const r of byK) {
+    groups[r.project] = groups[r.project] || [];
+    groups[r.project].push(r);
+  }
+  const shelves = Object.entries(groups).filter(([p]) => !st.project || p === st.project).sort((a, b) => b[1].length - a[1].length);
+  box.replaceChildren(...[
+    st.project || !byK.length ? null : h('div', { class: 'shelf' }, h('div', { class: 'sh' }, h('h2', null, 'Latest'), h('em', null, 'the newest four')),
+      h('div', { class: 'latest' }, byK.slice(0, 4).map((r, i) => docCard(r, i, true)))),
+    ...shelves.map(([p, rs]) => shelf(p, rs)),
+    shelves.length ? null : h('p', { class: 'none' }, 'Nothing here yet.')].filter(Boolean));
 }
 
-function renderList() {
-  const box = $('list');
-  if (!box) return;
-  box.replaceChildren();
-  if (st.view === 'leads') {
-    const rows = leadRows();
-    box.className = 'leads';
-    if (!rows.length) return box.append(h('p', { class: 'empty' }, 'No lead matches.'));
-    box.append(...rows.slice(0, st.shown.leads).map(leadCard));
-    const m = more(rows.length, 'leads');
-    if (m) box.append(m);
-  } else {
-    const rows = researchRows();
-    box.className = 'docs';
-    if (!rows.length) return box.append(h('p', { class: 'empty' }, 'Nothing matches.'));
-    box.append(...rows.slice(0, st.shown.research).map(researchRow));
-    const m = more(rows.length, 'research');
-    if (m) box.append(m);
-  }
-}
+// ------------------------------------------------------------ the page
 
 // the header's Business row (scripts/nav.py) holds Leads and Research of this page next to Money: it is the view switch
 /** @returns {[HTMLAnchorElement, string][]} */
@@ -731,36 +837,63 @@ function viewTabs() {
     c.textContent = n;
   }
 }
+function fitHeight() {  // the Leads board fills the window under the header; its columns scroll on their own
+  const top = document.querySelector('.top');
+  document.documentElement.style.setProperty('--top-h', `${top ? top.getBoundingClientRect().height : 64}px`);
+}
+addEventListener('resize', fitHeight);
 
 function render() {
   if (!data) return;
   writeHash();
   viewTabs();
+  fitHeight();
+  document.body.classList.toggle('leads-view', st.view === 'leads');
   const v = $('view');
   const keepFocus = document.activeElement && document.activeElement.id === 'q';
+  const scrolls = [...v.querySelectorAll('.tscroll, .dscroll, .side2')].map((x) => x.scrollTop);
   v.replaceChildren();
-  (st.view === 'leads' ? renderLeads : renderResearch)(v);
+  if (st.view === 'leads') {
+    const want = st.lead && data.leads.find((r) => leadId(r) === st.lead);
+    if (want && !st.stage) st.stage = stageOf(want);  // a link to a lead opens its stage
+    if (st.lead && !want) st.lead = '';
+    renderLeads(v);
+  } else renderResearch(v);
+  [...v.querySelectorAll('.tscroll, .dscroll, .side2')].forEach((x, i) => { x.scrollTop = scrolls[i] || 0; });
   if (keepFocus) { const q = /** @type {HTMLInputElement} */ ($('q')); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
-  const want = st.lead && data.leads.find((r) => leadId(r) === st.lead);
-  if (want && !document.getElementById('lead-drawer')) openLead(want, true);
-  else if (!want) closeLead(true);
+}
+
+// What a tap on a lead opens, loaded behind the list (it is over half of the data): '<project>/<name>' -> its sections.
+let details = null;
+const detailKey = (r) => `${r.project}/${r.name}`;
+function withDetails(d) {
+  if (details) for (const r of d.leads) if (details[detailKey(r)]) r.detail = details[detailKey(r)];
+}
+async function loadDetails() {
+  try {
+    const got = (await api('/api/outreach?part=detail')).detail;
+    const open = st.lead && data.leads.find((r) => leadId(r) === st.lead);
+    const redraw = open && JSON.stringify(got[detailKey(open)]) !== JSON.stringify(details?.[detailKey(open)]);
+    details = got;
+    withDetails(data);
+    if (redraw && !st.moving) renderSide();
+  } catch { /* the list stands without them; the next load asks again */ }
 }
 
 async function load() {
   try {
-    const r = await fetch('/api/outreach', { cache: 'no-store' });
-    if (!r.ok) throw new Error('The hub answered ' + r.status);
-    const d = await r.json();
+    const d = await api('/api/outreach?part=list');
+    void loadDetails();
     $('error').hidden = true;
     const s = JSON.stringify(d);
     if (s === painted) { keepWatching(); return; }
-    if (st.moving) { data = d; painted = s; snap.set('outreach', d); keepWatching(); return; }  // he is typing a note: redraw after
+    if (st.moving) { data = d; painted = s; snap.set('outreach', d); withDetails(d); keepWatching(); return; }  // he is typing a note: redraw after
     painted = s;
     data = d;
     snap.set('outreach', d);
+    withDetails(d);
     try { localStorage.removeItem('outreach.snap'); } catch { /* blocked */ }  // the key before shared.js's snap
     render();
-    rerender();  // an open lead detail shows the fresh agent state too
     keepWatching();
   } catch (e) {
     if (!data) showError(e);
@@ -769,16 +902,13 @@ async function load() {
 
 readHash();
 data = snap.get('outreach');
-if (!data) try { data = JSON.parse(localStorage.getItem('outreach.snap')); } catch { data = null; }
 try { render(); painted = data ? JSON.stringify(data) : ''; } catch { data = null; painted = ''; }  // a snapshot that no longer fits waits for fresh data
+keepFresh(load, 60000, () => !st.moving);
 void load();
-viewLinks().forEach(([a, v]) => a.addEventListener('click', (e) => {
+for (const [a, v] of viewLinks()) a.addEventListener('click', (e) => {
   e.preventDefault();
   if (st.view === v) return;
-  st.view = v; st.project = ''; st.status = ''; st.q = ''; st.shown = { ...STEP };
+  st.view = v; st.project = ''; st.stage = ''; st.lead = ''; st.q = ''; st.shown = STEP;
   render(); scrollTo(0, 0);
-}));
-// phones: Outreach is the last Home tab, scrolled into sight once the header has its theme button
-addEventListener('load', () => { const t = document.querySelector('.top .tabs'); if (t) t.scrollLeft = t.scrollWidth; });
+});
 addEventListener('hashchange', () => { readHash(); render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });

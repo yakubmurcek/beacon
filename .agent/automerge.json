@@ -4,7 +4,7 @@
   "types": [
     "*"
   ],
-  "per_day": 5,
+  "per_day": 100,
   "max_lines": 400,
   "max_files": 30,
   "hours": [
@@ -24,6 +24,7 @@
     "^\\.githooks/",
     "(^|/)CLAUDE\\.md$",
     "(^|/)AGENTS\\.md$",
+    "(^|/)REVIEW\\.md$",
     "^scripts/check",
     "^scripts/ratchet",
     "^scripts/scores\\.py$",

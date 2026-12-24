@@ -463,6 +463,7 @@ class MailCards(unittest.TestCase):
             (self.ME, ['hello@bluebird.example'], days_ago(9), 'Hi', 'Sent Messages', 't1'),
             (self.ME, ['hello@bluebird.example'], days_ago(8), 'Unsent', 'Drafts', 't1'),
             ('hello@bluebird.example', [self.ME], days_ago(8, 10), 'Automatic reply: Hi', 'INBOX', 't1'),
+            ('hello@bluebird.example', [self.ME], days_ago(8, 9), 'Autoreply: Hi', 'INBOX', 't1'),
             ('noreply@bluebird.example', [self.ME], days_ago(7), 'Your password', 'INBOX', 't9'),
             ('dana@bluebird.example', [self.ME], days_ago(6), 'Party invite', 'INBOX', 't7'),
             ('office@riverside.example', [self.ME], days_ago(6), 'Our newsletter', 'INBOX', 't8'),

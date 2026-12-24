@@ -345,6 +345,17 @@ CREATE TABLE public.names_snapshot (
 
 
 --
+-- Name: meeting_marks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.meeting_marks (
+    base text NOT NULL,
+    state text NOT NULL,
+    at double precision NOT NULL
+);
+
+
+--
 -- Name: notices; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -983,6 +994,14 @@ ALTER TABLE ONLY public.machines
 
 ALTER TABLE ONLY public.names_snapshot
     ADD CONSTRAINT names_snapshot_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: meeting_marks meeting_marks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.meeting_marks
+    ADD CONSTRAINT meeting_marks_pkey PRIMARY KEY (base);
 
 
 --

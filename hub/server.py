@@ -13,6 +13,7 @@ so only tailnet devices can reach it. Writes need the bearer token; reads don't.
   TASKS_TOKEN   bearer token agents and scripts write tasks with
 """
 import gzip
+import hashlib
 import hmac
 import importlib
 import json
@@ -30,6 +31,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import apps
+import assets
+import featuremap
 import voicedesk
 from aijobs import AIJobs
 from backups import Backups
@@ -38,14 +41,18 @@ from buildlog import BuildLog
 from cardrules import CardRules
 from desk import Desk
 from endings import Endings
+from eventscout import EventScout
 from featuremap import FeatureMap
 from feedback import Feedback
-from find import find
+from find import brain, find
+from jobruns import JobRuns
+from journey import Journey
 from knowledge import Knowledge
 from labs import Labs
 from logins import Logins
 from loose import Loose
 from machines import Machines
+from meetings import Meetings
 from moves import Moves
 from names import Names
 from narrate import Narrator
@@ -58,8 +65,8 @@ from rank import Rank
 from routes import ROUTES
 from rules import Rules
 from settings import CONFIG, HUB, OWNER_ID, OWNER_NAME, TIMEZONE
-from settings import browser as browser_settings
 from settings import path as settings_path
+from shownotes import ShowNotes
 from steamhits import SteamHits
 from storage import Storage
 from store import Store, parse_filter
@@ -79,29 +86,33 @@ WEB = os.path.join(ROOT, 'web')
 log = logging.getLogger('beacon.server')
 
 
-_ASSET_REF = re.compile(r'((?:href|src)=")([\w-]+\.(?:css|js))(")')
+FOREVER = 'public, max-age=31536000, immutable'  # a file whose link names its version
 _STATIC = {}  # (path, etag, gzip) -> body: read and compressed once per version of the file
 
 
-def asset_version(name):
-    """A short version for a web/ file, from its size and change time: changes whenever the file does."""
-    try:
-        st = os.stat(os.path.join(WEB, name))
-    except OSError:
-        return ''
-    return f'{(st.st_mtime_ns ^ st.st_size) & 0xffffffff:08x}'
+def open_brain(loops):
+    """Knowledge, and the part of it for a shared screen. A live hub reads the notes in ahead, so the first question is quick."""
+    knowledge = Knowledge(machines=Handler.machines)
+    if loops:
+        knowledge.warm()
+    return knowledge, ShowNotes(knowledge.show_list, knowledge.brain)
 
 
 # page path -> its file in web/
 PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 'index.html', '/machines': 'machines.html',
-              '/team': 'team.html', '/knowledge': 'knowledge.html', '/rank': 'rank.html',
+              '/team': 'team.html', '/knowledge': 'knowledge.html', '/notes-only': 'notes-only.html', '/rank': 'rank.html',
               '/ai': 'ai.html',  # every job that runs a model by itself, its model, effort and cost
               '/power': 'power.html', '/outreach': 'outreach.html',  # every lead and research report
               '/buildlog': 'buildlog.html', '/labs': 'labs.html',  # Labs: ask in words, the answer drawn as live cards
               '/usage-map': 'usage-map.html',  # how he uses Beacon itself (hub/ux.py, task 2496)
-              '/map': 'map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
+              '/map': 'map.html',  # Workflows: every automation by group, its hand-offs and state (hub/featuremap.py)
+              '/beacon-map': 'beacon-map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
-              '/week': 'week.html'}  # done, open and waiting on him, from the sessions themselves
+              '/journey': 'journey.html',  # what the agents do now, what waits on him, any task's journey (hub/journey.py)
+              '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
+              '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
+              '/meetings': 'meetings.html',  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
+              '/clients': 'clients.html'}  # each app a client pays for: up or not, its parts, past runs (hub/clients.py)
 
 BRIEF_BODY, BRIEF_NOTE = 320, 240
 PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
@@ -134,22 +145,25 @@ def brief(rows):
     return out
 
 
-def assets_changed():
-    """When any CSS or JS file in web/ last changed."""
-    with os.scandir(WEB) as it:
-        return max((e.stat().st_mtime_ns for e in it if e.name.endswith(('.css', '.js'))), default=0)
+LONG = ('body', 'last_note', 'sessions', 'next_step')
 
 
-def static_body(full, etag, ctype, gz):
-    """The bytes to send for a web/ file: a page gets its CSS and JS links versioned, text is gzipped when asked."""
+def rows_only(rows):
+    """?brief=rows: a list the page only counts or names (Tasks' closed ones), without the texts: a third of brief()."""
+    return [{k: v for k, v in t.items() if k not in LONG} for t in rows]
+
+
+def static_body(full, etag, ctype, gz, own=False):
+    """The bytes to send for a web/ file: a page gets its CSS and JS versioned (hub/assets.py), text is gzipped when asked."""
     key = (full, etag, gz)
     body = _STATIC.get(key)
     if body is None:
         with open(full, 'rb') as f:
             body = f.read()
         if ctype == 'text/html':
-            body = _ASSET_REF.sub(lambda m: f'{m.group(1)}{m.group(2)}?v={asset_version(m.group(2))}{m.group(3)}',
-                                  body.decode('utf-8')).encode('utf-8')
+            body = assets.page(body.decode('utf-8')).encode('utf-8')
+            if own:  # his login: the page may draw the login-only data it kept (web/shared.js snap)
+                body = body.replace(b'<html lang="en"', b'<html lang="en" data-own', 1)
         if gz and (ctype.startswith('text/') or ctype in ('application/javascript', 'image/svg+xml')) and len(body) > 1400:
             body = gzip.compress(body, 6)
         if len(_STATIC) > 400:
@@ -167,6 +181,7 @@ CA_CERT = os.environ.get('HUB_CA_CERT', '')
 MCP_KEY = os.environ.get('BEACON_MCP_KEY', '')
 TASK_BODY_MAX = 1024 * 1024
 CACHE = SWR()  # the slow reads (usage days, meta, power): see hub/swr.py
+PAGE_STALE = 7 * 86400  # how old a build a page may show until the new one is ready (web/load.js asks again)
 # Today's numbers are served at most a minute old (older ones wait for a rebuild); a past day hardly changes.
 FRESH = lambda today: dict(fresh=15, stale=60) if today else dict(fresh=300, stale=3600)  # noqa: E731
 TASK_PATH = re.compile(r'^/api/tasks/(\d+)(?:/(comments|sessions))?$')
@@ -189,7 +204,7 @@ UX_BODY_MAX = 256 * 1024  # one batch of the pages' usage events (hub/ux.py)
 QUESTION_BODY_MAX = 24 * 1024 * 1024  # an ask may carry up to 4 screenshots (base64)
 
 class Handler(BaseHTTPRequestHandler):
-    store = None
+    store: Store  # set in main()
     tasks = None
     questions = None
     machines = None
@@ -202,10 +217,14 @@ class Handler(BaseHTTPRequestHandler):
     backups: Backups  # Handler.labs.backups, set in main()
     storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
+    journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
+    meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
+    eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
     loose: Loose  # set in main(), like logins
-    knowledge = None
+    knowledge: Knowledge | None = None
+    shown: ShowNotes | None = None  # the notes for a shared screen (hub/shownotes.py)
     rules = None
     endings = None
     server_version = 'agent-usage'
@@ -225,21 +244,45 @@ class Handler(BaseHTTPRequestHandler):
             return
         sys.stderr.write('%s %s\n' % (self.address_string(), fmt % args))
 
-    def send_json(self, code, obj):
+    def send_json(self, code, obj, stale=False):
+        """An API answer. A read carries an ETag and is asked again every time (no-cache), so a poll that finds nothing
+        new costs a 304, and a login is still checked on each read. `stale`: a newer answer is being built (send_cached)."""
         body = json.dumps(obj, separators=(',', ':'), ensure_ascii=False).encode()  # UTF-8 as is: Czech and emoji cost 2-4 bytes, not 6-12
+        etag = f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"' if code == 200 and self.command in ('GET', 'HEAD') else ''
+        if etag and self.headers.get('If-None-Match') == etag:  # the browser holds this very answer: nothing to send again
+            self.send_response(304)
+            self.send_header('ETag', etag)
+            self.send_header('X-Stale', '1' if stale else '0')  # said either way: a browser keeps the held answer's old headers
+            self.send_header('Cache-Control', 'private, no-cache')
+            self.end_headers()
+            return
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('X-Content-Type-Options', 'nosniff')  # a browser never sniffs an echoed value into HTML
+        if stale:
+            self.send_header('X-Stale', '1')
         if len(body) > 1400 and 'gzip' in self.headers.get('Accept-Encoding', ''):
             body = gzip.compress(body, 5)
             self.send_header('Content-Encoding', 'gzip')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
+        if etag:
+            self.send_header('ETag', etag)
+            self.send_header('Vary', 'Accept-Encoding')
+        self.send_header('Cache-Control', 'private, no-cache' if etag else 'no-store')
         self.end_headers()
         if not self.head:
             # NOSONAR(pythonsecurity:S5131) on the next line: json.dumps output served as application/json with nosniff, never
             # rendered as HTML
             self.wfile.write(body)  # NOSONAR
+
+    def send_cached(self, key, build, fresh=15, stale=0):
+        """A read that takes the hub long to build. A page (it sends X-Stale-Ok: web/shared.js api()) gets the last build at
+        once, however old, marked stale when a newer one is on its way, and asks again. Anyone else gets one at most
+        `stale` seconds old, built while they wait when there is none."""
+        if self.headers.get('X-Stale-Ok') == '1':
+            val, old = CACHE.look(key, build, fresh=fresh, stale=PAGE_STALE)
+            return self.send_json(200, val, stale=old)
+        return self.send_json(200, CACHE.get(key, build, fresh=fresh, stale=stale) if stale else build())
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -300,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
         """The power meter takes 0.5 s: its last answer at once, a fresh one behind it."""
         path = '/api/data' + ('?' + query if query else '')
         try:
-            return self.send_json(200, CACHE.get(('power', path), lambda: apps.fetch_json(apps.url('power'), path), fresh=20, stale=60))
+            return self.send_cached(('power', path), lambda: apps.fetch_json(apps.url('power'), path), fresh=20, stale=60)
         except apps.NET_ERRORS:
             return self.send_json(502, {'error': 'the power meter is not answering'})
 
@@ -343,13 +386,13 @@ class Handler(BaseHTTPRequestHandler):
     def get_day(self, path, q):
         """0.7 s to build: the last build at once, a fresh one behind it."""
         date, filt = q.get('date') or self.store.today(), parse_filter(q)
-        return self.send_json(200, CACHE.get(('day', date, filt), lambda: self.titled(self.store.day(date, filt)),
-                                             **FRESH(date >= self.store.today())))
+        return self.send_cached(('day', date, filt), lambda: self.titled(self.store.day(date, filt)),
+                                **FRESH(date >= self.store.today()))
 
     def get_range(self, path, q):
         a, b, filt = q['from'], q['to'], parse_filter(q)
-        return self.send_json(200, CACHE.get(('range', a, b, filt), lambda: self.titled(self.store.range(a, b, filt)),
-                                             **FRESH(b >= self.store.today())))
+        return self.send_cached(('range', a, b, filt), lambda: self.titled(self.store.range(a, b, filt)),
+                                **FRESH(b >= self.store.today()))
 
     def get_session(self, path, q):
         s = self.store.session(q.get('machine'), q['session'])
@@ -360,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
         back = 1 if q.get('back') == '1' else 0
-        return self.send_json(200, CACHE.get(('week', back), lambda: self.week.view(back), fresh=60, stale=900))
+        return self.send_cached(('week', back), lambda: self.week.view(back), fresh=60, stale=900)
 
     def get_talk_mirror(self, path, q):
         """A speaker box's talk, live for an open Labs page (long poll, his login or the token only)."""
@@ -405,6 +448,22 @@ class Handler(BaseHTTPRequestHandler):
                                                               int(q.get('limit') or 200)))
 
     # ------------------------------------------------------------ knowledge
+
+    def get_shown(self, path, q):
+        """/notes-only: the notes on his show list and nothing else (hub/shownotes.py), behind the same login as
+        Knowledge: the page is for his own screen while someone else can see it."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        view = SHOWN_VIEWS.get(path[len('/api/shown/'):])
+        if not view or not self.shown:
+            return self.send_json(404, {'error': 'not found'})
+        try:
+            x = view(self.shown, q)
+        except (LookupError, OSError, ValueError, subprocess.SubprocessError) as e:
+            log.warning('notes only: %s: %s', type(e).__name__, e)
+            # a 503 would read as a restarting hub
+            return self.send_json(500, {'error': 'The notes are not ready. Try again in a minute.'})
+        return self.send_json(200, x) if x else self.send_json(404, {'error': 'not found'})
 
     def get_knowledge(self, path, q):
         """/knowledge: his mail, messages, chats, calls and notes. Only he (his tailnet login) or an
@@ -620,7 +679,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_task_list(self, path, q):
         rows = self.tasks.list(q.get('status') or 'open', q.get('project'), q.get('q'), q.get('due'),
                                q.get('stale') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
-        return self.send_json(200, {'tasks': brief(rows) if q.get('brief') in ('1', 'true') else rows,
+        short = {'1': brief, 'true': brief, 'rows': rows_only}.get(q.get('brief') or '', list)
+        return self.send_json(200, {'tasks': short(rows),
                                     'agent_pickup': self.tasks.last_pickup()})
 
     def get_task_auth(self, path, q):
@@ -764,6 +824,44 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {'error': f'bad request: {e}'})
         return self.send_json(201, {'task': t['id'], 'title': t['title']})
 
+    def get_journey(self, path, q):
+        """The Journey page: the board, or one task's timeline (hub/journey.py)."""
+        tid = path.removeprefix('/api/journey').strip('/')
+        if not tid:
+            return self.send_json(200, CACHE.get('journey', self.journey.board, fresh=10, stale=60))
+        got = self.journey.one(int(tid)) if tid.isdigit() else None
+        return self.send_json(404, {'error': 'not found'}) if got is None else self.send_json(200, got)
+
+    def get_meetings(self, path, q):
+        """The Meetings page (hub/meetings.py): what was said in his meetings, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.meetings.view())  # the slow part, the corpus search, is cached inside
+
+    def get_clients(self, path, q):
+        """The Clients page (hub/clients.py): file names of a client's jobs, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.labs.clients.view())
+
+    def post_meetings(self, path):
+        """His Done / Skip on a recording, or one suggested task filed from it."""
+        who, body = self.writer_body()
+        if not who or body is None:
+            return None
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he marks his meetings'})
+        try:
+            if path == '/api/meetings/task':
+                t = self.meetings.make_task(str(body.get('base') or ''), str(body.get('text') or ''),
+                                            body.get('project') or None)
+                out = {'task': t['id'], 'title': t['title']}
+            else:
+                out = self.meetings.mark(str(body.get('base') or ''), str(body.get('state') or ''))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        return self.send_json(201 if path == '/api/meetings/task' else 200, out)
+
     def post_notify(self, path):
         """A notice from any sender (agents and boxes with the task token), or his read marks on the inbox."""
         who, body = self.writer_body(64 * 1024)
@@ -771,7 +869,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             if path == '/api/notify/read':
-                return self.send_json(200, self.notify.read(body.get('ids'), bool(body.get('all'))))
+                return self.send_json(200, self.notify.done(body))
             if path in ('/api/notify/subscribe', '/api/notify/test'):
                 if who != 'owner' or not self.webpush.ready():
                     return self.send_json(403 if who != 'owner' else 503,
@@ -888,7 +986,11 @@ class Handler(BaseHTTPRequestHandler):
             q.get('status') or 'open', q.get('project'), q.get('kind'), q.get('q'), since(q),
             True if task in ('true', 'any') else int(task) if task else None,  # task=1 is task #1
             q.get('pending') in ('1', 'true'), int(q.get('limit') or 500), q.get('session'))
-        return self.send_json(200, {'questions': self.rules.annotate(rows) if self.rules else rows})
+        on_him = self.questions.on_him()['count']  # the header's number, whatever this list was narrowed to
+        if q.get('brief') in ('1', 'true'):  # the header's count on every page: which cards wait, and what the newest asks
+            return self.send_json(200, {'questions': [{k: x.get(k) for k in ('id', 'question', 'later_until')} for x in rows],
+                                        'on_him': on_him})
+        return self.send_json(200, {'questions': self.rules.annotate(rows) if self.rules else rows, 'on_him': on_him})
 
     def get_question(self, path, q):
         m = QUESTION_PATH.match(path)
@@ -959,6 +1061,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.featuremap.view())
 
+    def get_job_runs(self, path, q):
+        """A job's last runs, or one run's log (hub/jobruns.py): private text, so his login or the token."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None)
+        return self.send_json(200 if got else 404, got or {'error': 'no such job or run'})
+
     def get_ux(self, path, q):
         """The Usage map page: his own use of Beacon, counted (his login or the agents' token)."""
         if not self.task_writer():
@@ -985,6 +1094,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, hits.save(body))
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def get_eventscout(self, path, q):
+        """The networking scout's runs: they say where he plans to be, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.eventscout.view(q.get('run')))
+
+    def post_eventscout(self, path):
+        """One finished run from the scout's job: the token only, no page writes here."""
+        who, body = self.writer_body()
+        if not who:
+            return None
+        if who != 'agent':
+            return self.send_json(403, {'error': 'forbidden: only the scout job posts its runs'})
+        try:
+            return self.send_json(200, self.eventscout.save(body))
+        except (ValueError, TypeError) as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def post_eventscout_mark(self, path):
+        """His Going or Not for me on one event."""
+        who, body = self.writer_body()
+        if not who:
+            return None
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he marks his events'})
+        try:
+            return self.send_json(200, self.eventscout.mark(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        except OSError as e:
+            log.warning('event marks: %s', e)
+            return self.send_json(500, {'error': 'the mark could not be saved'})
 
     def post_xfeed(self, path):
         who, body = self.writer_body()
@@ -1074,7 +1216,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.head:
             self.wfile.write(body)
 
-    def send_generated(self, page):
+    def send_generated(self, page, query=''):
         """The agents' CLI and the settings it reads (boxes without a GitHub login refresh from here), and the
         deployment's names every page reads first (/config.js). True when the page was one of them."""
         if page in CLI_FILES:
@@ -1086,8 +1228,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_bytes(f.read(), 'application/json' if got.endswith('.json') else 'text/x-python; charset=utf-8')
             return True
         if page == '/config.js':
-            body = ('window.BEACON = ' + json.dumps(browser_settings(), ensure_ascii=False) + ';\n').encode()
-            self.send_bytes(body, 'application/javascript; charset=utf-8')
+            self.send_bytes(assets.config_js(), 'application/javascript; charset=utf-8',
+                            FOREVER if query == f'v={assets.config_version()}' else 'no-cache')
             return True
         return False
 
@@ -1106,7 +1248,7 @@ class Handler(BaseHTTPRequestHandler):
         if page in MOVED:
             to, code = MOVED[page]
             return self.redirect(to() if callable(to) else to, code)
-        if self.send_generated(page):
+        if self.send_generated(page, query):
             return None
         if path != page and page != '/':  # /decisions/ would load its files from /decisions/...
             return self.redirect(page + ('?' + query if query else ''), 302)
@@ -1123,10 +1265,11 @@ class Handler(BaseHTTPRequestHandler):
         round trip per file."""
         st = os.stat(full)
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        own = full.endswith('.html') and bool(self.task_writer())
         if full.endswith('.html'):  # its links carry the versions of its CSS and JS: a change to any of them is a new page
-            etag = etag[:-1] + f'-{assets_changed():x}"'
+            etag = etag[:-1] + f'-{assets.changed():x}-{assets.config_version()}{"-own" if own else ""}"'
         versioned = 'v=' in (query or '')
-        cache = 'public, max-age=31536000, immutable' if versioned or rel.startswith('fonts/') else 'no-cache'
+        cache = FOREVER if versioned or rel.startswith('fonts/') else 'no-cache'
         if self.headers.get('If-None-Match') == etag:
             self.send_response(304)
             self.send_header('ETag', etag)
@@ -1134,7 +1277,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         ctype = mimetypes.guess_type(full)[0] or 'application/octet-stream'
-        body = static_body(full, etag, ctype, 'gzip' in self.headers.get('Accept-Encoding', ''))
+        body = static_body(full, etag, ctype, 'gzip' in self.headers.get('Accept-Encoding', ''), own)
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         if ctype.startswith('text/') or ctype in ('application/javascript', 'image/svg+xml'):
@@ -1188,7 +1331,8 @@ class Handler(BaseHTTPRequestHandler):
             self.endings.saw(machine, self.store.clean_live(body['live'].get('sessions') or []))
         if body.get('names') and getattr(self, 'titles', None):
             self.titles.save(machine, body['names'])
-        return self.send_json(200, {'ok': True, 'stored': n})
+        kept = bool(getattr(self.machines, 'runs', None))  # the collector sends its job runs again until this says so
+        return self.send_json(200, {'ok': True, 'stored': n, **({'job_runs': True} if kept else {})})
 
     def post_gate_log(self, path):
         """The approval hook's log, append-only and capped: a writer, or one of his tagged servers (a hook there
@@ -1228,6 +1372,23 @@ def _view(service, method):
     return lambda h, path, q: h.send_json(200, getattr(getattr(h, service), method)())
 
 
+def _slow(service, method, fresh=15):
+    """_view() for a view that takes long to build: a page never waits on it (send_cached)."""
+    def answer(h, path, q):
+        svc = getattr(h, service)
+        return h.send_cached((path, svc), getattr(svc, method), fresh)
+    return answer
+
+
+def get_brain(h, path, q):
+    """Everything ⌘K draws and searches (hub/find.py brain): notes and calls only for him, as on /knowledge.
+    Built at most every 30 s per audience; a source that is down leaves its kind out."""
+    him = bool(h.knowledge and h.task_writer())
+    return h.send_json(200, CACHE.get(('brain', him), lambda: brain(
+        h.tasks, h.questions, knowledge=h.knowledge if him else None, outreach=getattr(h, 'outreach', None),
+        machines=getattr(h, 'machines', None), features=featuremap.load), fresh=30, stale=300))
+
+
 def post_desk(h, path):
     """The desk (hub/desk.py): his switch flips from the page, and answers from the box, which writes with the
     agents' token. Both are logged under their own channel; a desk answer is never his approval at the gate."""
@@ -1258,6 +1419,11 @@ KNOWLEDGE_VIEWS = {
     'note': lambda k, q: k.note(q['path']),
     'gbrain': lambda k, q: k.gbrain_page(q['slug']),
 }
+SHOWN_VIEWS = {
+    'overview': lambda s, q: {**s.overview(), 'timezone': TIMEZONE},
+    'search': lambda s, q: s.search(q.get('q') or '?'),
+    'note': lambda s, q: s.note(q.get('id') or ''),
+}
 KNOWLEDGE_LOOKUPS = ('thread', 'call', 'note', 'gbrain')
 # Exact paths: (the Handler attribute that must be set on this box, or None; the handler).
 GET_ROUTES = {
@@ -1268,9 +1434,12 @@ GET_ROUTES = {
         200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
     '/api/team/icon': (None, Handler.get_team_icon),
     '/api/live': (None, Handler.get_live),
-    '/api/rank': ('rank', _view('rank', 'get')),  # AI Rank: http://beacon/rank and the Home tile
-    '/api/ai': ('aijobs', _view('aijobs', 'view')),  # AI jobs: http://beacon/ai
+    '/api/rank': ('rank', _slow('rank', 'get', 300)),  # AI Rank: http://beacon/rank and the Home tile
+    '/api/ai': ('aijobs', _slow('aijobs', 'view', 60)),  # AI jobs: http://beacon/ai
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
+    '/api/clients': ('labs', Handler.get_clients),  # the apps clients pay for (hub/clients.py)
+    '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
+    '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
         200, {'endings': h.endings.feed(q.get('status') == 'all', int(q.get('limit') or 200))})),
@@ -1280,22 +1449,29 @@ GET_ROUTES = {
     '/api/endings/missed': ('endings', lambda h, path, q: h.send_json(
         200, {'missed': h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))})),
     # 0.2 s to build: served from the last build, rebuilt behind it
-    '/api/meta': (None, lambda h, path, q: h.send_json(200, CACHE.get('meta', h.store.meta, fresh=10, stale=60))),
-    '/api/machines': ('machines', _view('machines', 'api')),
-    '/api/backups': ('backups', _view('backups', 'view')),  # is everything backed up (the Backups tab on Machines)
-    '/api/storage': ('storage', _view('storage', 'view')),  # where his data lives, disk by disk (the Storage tab on Machines)
+    '/api/meta': (None, lambda h, path, q: h.send_cached('meta', h.store.meta, fresh=10, stale=60)),
+    '/api/machines': ('machines', _slow('machines', 'api')),
+    '/api/backups': ('backups', _slow('backups', 'view', 60)),  # is everything backed up (the Backups tab on Machines)
+    '/api/storage': ('storage', _slow('storage', 'view', 60)),  # where his data lives, disk by disk (the Storage tab on Machines)
     '/api/logins': ('logins', Handler.get_logins),  # Claude sign-ins per box, and signing one in again
     # what a collector reports and which copies to update
     '/api/freshness': ('machines', lambda h, path, q: h.send_json(200, h.machines.freshness_for(q.get('machine') or ''))),
     '/api/names': ('names', _view('names', 'view')),
     '/api/ux': ('ux', Handler.get_ux),  # how he uses Beacon (hub/ux.py)
     '/api/map': ('featuremap', Handler.get_map),  # the Beacon map: every feature, live (hub/featuremap.py)
+    '/api/automations': ('featuremap', _slow('featuremap', 'automations')),  # the Workflows page (hub/featuremap.py)
+    '/api/job-runs': ('featuremap', Handler.get_job_runs),
+    # no repair agent in this hub: the Workflows page asks all the same
+    '/api/repairs': (None, lambda h, path, q: h.send_json(200, {'on': False, 'jobs': {}})),
+    '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
+    '/api/eventscout': ('eventscout', Handler.get_eventscout),  # the networking scout's runs (hub/eventscout.py)
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
-    '/api/outreach': ('outreach', _view('outreach', 'view')),  # every lead and research report
+    '/api/outreach': ('outreach', lambda h, path, q: h.send_json(  # every lead and research report
+        200, getattr(h.outreach, {'list': 'page', 'detail': 'details'}.get(q.get('part') or '', 'view'))())),
     '/api/moves': ('moves', Handler.get_moves),  # a page's next moves, one tap from the agent (task 1960)
     '/outreach/doc': ('outreach', lambda h, path, q: h.send_doc(q.get('p', ''))),  # one research file, read-only
     '/outreach/logo': (None, Handler.get_outreach_logo),
@@ -1305,6 +1481,7 @@ GET_ROUTES = {
     '/api/session': (None, Handler.get_session),
     '/api/find': (None, lambda h, path, q: h.send_json(200, find(  # ⌘K: tasks, decisions and, for him, notes
         q.get('q') or '', h.tasks, h.questions, h.knowledge if h.knowledge and h.task_writer() else None))),
+    '/api/brain': (None, get_brain),  # ⌘K's constellation: everything it searches, one light list
     # no server-to-client stream: every answer comes back on its POST
     '/mcp': (None, lambda h, path, q: h.send_json(405, {'error': 'POST only'})),
     '/api/labs/views': (None, Handler.get_labs_views),
@@ -1314,6 +1491,8 @@ GET_ROUTES = {
     '/api/gate/log': (None, Handler.get_gate_log),
     '/api/tasks': (None, Handler.get_task_list),
     '/api/tasks/projects': (None, lambda h, path, q: h.send_json(200, {'projects': h.tasks.projects()})),
+    '/api/tasks/flow': (None, lambda h, path, q: h.send_json(
+        200, {'days': h.tasks.flow(int(q.get('days') or 14))})),
     '/api/tasks/auth': (None, Handler.get_task_auth),
     '/api/questions': (None, Handler.get_question_list),
     # his rules about cards, today's 👎 lessons against the cap, what was held back
@@ -1327,7 +1506,9 @@ GET_ROUTES = {
 GET_PREFIXES = (
     ('/api/buildlog', ('buildlog', Handler.get_buildlog)),
     ('/api/knowledge/', (None, Handler.get_knowledge)),
+    ('/api/shown/', (None, Handler.get_shown)),
     ('/mcp/', GET_ROUTES['/mcp']),
+    ('/api/journey/', GET_ROUTES['/api/journey']),
     ('/api/tasks', (None, Handler.get_task)),
     ('/api/questions/file/', (None, Handler.get_question_file)),
     ('/api/questions', (None, Handler.get_question)),
@@ -1383,6 +1564,8 @@ TALK_ACTIONS = {
 # set on this box answers 404. Every handler checks its own caller: a writer, a collector, or the MCP key.
 POST_ROUTES = {
     '/api/outreach/move': (None, Handler.post_outreach_move),
+    '/api/meetings/mark': ('meetings', Handler.post_meetings),  # his Done / Skip on a recording
+    '/api/meetings/task': ('meetings', Handler.post_meetings),  # one suggested task filed from a recording
     '/api/moves': ('moves', Handler.post_moves),
     '/api/feedback': ('feedback', Handler.post_feedback),
     '/mcp': (None, Handler.post_mcp),
@@ -1391,6 +1574,8 @@ POST_ROUTES = {
     '/api/ux': ('ux', Handler.post_ux),
     '/api/ux/agent': ('ux', Handler.post_ux_agent),  # an agent opens a page in his Chrome
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
+    '/api/eventscout': ('eventscout', Handler.post_eventscout),
+    '/api/eventscout/mark': ('eventscout', Handler.post_eventscout_mark),  # his Going / Not for me
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
@@ -1436,6 +1621,7 @@ def start_notify(live, loops=True):
     def off():
         return 'the hub has no push key' if not wp.ready() else '' if wp.count() else 'no phone turned them on in the Beacon app'
     notices = notify_mod.Notify(Handler.store, send, TIMEZONE, base, name, off)
+    notices.known = lambda: inbox_knows(Handler.store)
     Handler.notify = notices
     machines_mod.PHONE = notices.health  # a dead push channel shows on the hub's own card (and the wall TV)
     machines_mod.NOTIFY = lambda text, key, quiet: bool(
@@ -1445,6 +1631,22 @@ def start_notify(live, loops=True):
         Handler.talk.send = lambda text: bool(notices.post(notify_mod.from_alarm(text, 'talk-voice', False, '🗣️ Talk')))
         if loops:
             notices.watch()
+
+
+def inbox_knows(store):
+    """What the inbox reads besides its notices (hub/inbox.py): open alarms, tasks, open cards and PRs, the jobs' names."""
+    import inbox
+    h = Handler
+    try:
+        registry = h.featuremap.registry.read() if hasattr(h, 'featuremap') else {}
+        with store.connect() as con:
+            loose = h.loose if hasattr(h, 'loose') else None
+            if loose is None or loose.error:  # after a failed read its list is an old one
+                return inbox.look(con, None, registry)
+            return inbox.look(con, loose.prs, registry, loose.read_at)
+    except Exception:  # the inbox still opens, only its entries close by themselves less well
+        log.exception('the inbox could not read what else the hub knows')
+        return inbox.Known()
 
 
 def outreach_done(tasks, notices, then=None):
@@ -1489,11 +1691,16 @@ def start_background():
     importlib.import_module('jobsearch.story').start(ask_haiku, OWNER_NAME)  # job-search cards: each mail thread as a story
 
     def warm():
+        # what every machine reported, and the pages drawn from it, do not wait for the usage history
+        for service, method in (('machines', 'api'), ('featuremap', 'automations')):
+            svc = getattr(Handler, service)
+            CACHE.warm((f'/api/{method if service == "featuremap" else service}', svc), getattr(svc, method))
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
         Handler.store.warm()
         CACHE.get('meta', Handler.store.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
+    Handler.store.warming = True  # already for a page that comes before the thread below gets to it
     threading.Thread(target=warm, daemon=True).start()
 
 
@@ -1517,7 +1724,7 @@ def main():
     Handler.progress = Progress(Handler.store, background=loops)
     Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops,
                             questions=Handler.questions)
-    Handler.machines = Machines(Handler.store)
+    Handler.machines = Machines(Handler.store, runs=JobRuns(os.path.join(os.path.dirname(os.path.abspath(db)), 'job-runs')))
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.ux = Ux(Handler.store, moved={k: v[0] for k, v in MOVED.items() if isinstance(v[0], str)})  # task 2496
@@ -1526,7 +1733,7 @@ def main():
     Handler.xfeed = XFeed(Handler.store)
     Handler.outreach = Outreach(questions=Handler.questions, machines=Handler.machines, tasks=Handler.tasks,
                                 live=Handler.store.live_now).use_job_search()
-    Handler.knowledge = Knowledge()
+    Handler.knowledge, Handler.shown = open_brain(loops)
     Handler.rank = Rank(Handler.store)
     Handler.outcomes = Outcomes(Handler.store)
     Handler.buildlog = BuildLog(Handler.store, Handler.titles)
@@ -1542,9 +1749,13 @@ def main():
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
     Handler.labs.ux = Handler.ux  # its beacon_use source
     Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
-    Handler.backups = Handler.labs.backups  # one reader, one cache: Labs and the Machines tab show the same rows
-    Handler.storage = Handler.labs.storage
-    Handler.week = Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines)
+    Handler.eventscout = Handler.labs.eventscout = EventScout(os.path.join(os.path.dirname(db), 'eventscout'), Handler.machines)
+    # one reader, one cache: Labs and the Machines tab show the same rows
+    Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
+    Handler.week, Handler.meetings, Handler.journey = (
+        Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines, questions=Handler.questions),
+        Meetings(Handler.store, Handler.tasks),
+        Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)

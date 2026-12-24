@@ -14,7 +14,7 @@ const AGENT_COLORS = { 'Claude Code': 2, Codex: 1, Antigravity: 3, OpenCode: 4, 
 const agentColor = (a) => slotColor(AGENT_COLORS[a]);
 
 // Who drove the tokens (hub/store.py aggregate()), from most hands-on to most autonomous.
-const LAYERS = [
+export const LAYERS = [
   { key: 'tokens_unattended', label: 'Unattended (nobody typed it)', color: 'var(--s1)' },
   { key: 'tokens_subagent', label: 'Subagents', color: 'var(--s7)' },
   { key: 'tokens_solo', label: 'Agent alone', color: 'var(--s3)' },
@@ -46,11 +46,13 @@ function foldSeries(buckets) {
     return { series: agents.map((a) => ({ label: a, color: agentColor(a), values: buckets.map((x) => x[key][a] || 0) })), ...fmts };
   }
   const key = cost ? 'cost_by_project' : 'active_by_project';
-  const colored = Object.keys(state.colors).sort((a, b) => state.colors[a] - state.colors[b])
+  // Usage's slots, then the projects he gave a colour himself (config project_colors), so a chart never greys one out
+  const picked = Object.keys(window.BEACON?.project_colors || {}).filter((p) => !p.startsWith('_') && !state.colors[p]);
+  const colored = [...Object.keys(state.colors).sort((a, b) => state.colors[a] - state.colors[b]), ...picked]
     .filter((p) => buckets.some((x) => x[key][p]));
   /** @type {{label: string, color: string, values: number[], detail?: (i: number) => string}[]} */
   const series = colored.map((p) => ({ label: pname(p), color: projectColor(p), values: buckets.map((x) => x[key][p] || 0) }));
-  const rest = buckets.map((x) => Object.entries(x[key]).filter(([p]) => !state.colors[p] && x[key][p] > 0).sort((a, b) => b[1] - a[1]));
+  const rest = buckets.map((x) => Object.entries(x[key]).filter(([p]) => !colored.includes(p) && x[key][p] > 0).sort((a, b) => b[1] - a[1]));
   const other = rest.map((r) => sum(r.map(([, v]) => v)));
   // The tooltip names what is inside the gray, which in a long view is often most of it.
   const detail = (i) => (rest[i].length ? rest[i].slice(0, 3).map(([p]) => p).join(', ') + (rest[i].length > 3 ? ` +${rest[i].length - 3}` : '') : '');
@@ -313,8 +315,8 @@ export function renderHours(d) {
   for (const x of d.days) if (!state.meta.first_date || x.date >= state.meta.first_date) counts[weekday(x.date)]++;
   const level = levels(d.hours.flat());
   const labelW = 34, top = 16, gap = 2;
-  const cw = Math.max(8, Math.min(56, Math.floor((el.clientWidth - labelW) / 24) - gap));
-  const ch = Math.min(20, Math.max(12, cw * 0.5));
+  const cw = Math.max(8, (el.clientWidth - labelW) / 24 - gap);
+  const ch = Math.min(22, Math.max(12, cw * 0.5));
   const W = labelW + 24 * (cw + gap), H = top + 7 * (ch + gap);
   const svg = s('svg', { width: W, height: H, role: 'group', 'aria-label': 'Active minutes by weekday and hour' });
   for (let hr = 0; hr < 24; hr += 3) svg.append(svgText({ x: labelW + hr * (cw + gap), y: 11 }, String(hr).padStart(2, '0')));
@@ -325,7 +327,7 @@ export function renderHours(d) {
         tipRow('var(--q4)', fmtMin(m), counts[wd] === 1 ? `active that ${WEEKDAY_NAMES[wd]}` : counts[wd] ? `active across ${counts[wd]} ${WEEKDAY_NAMES[wd]}s` : 'active'),
         counts[wd] > 1 && m > 0 ? h('div', { class: 'muted' }, `${fmtMin(m / counts[wd])} on an average ${WEEKDAY_NAMES[wd]}`) : null];
       svg.append(s('rect', {
-        class: 'cell', x: labelW + hr * (cw + gap), y: top + wd * (ch + gap), width: cw, height: ch, rx: 2,
+        class: 'cell', x: labelW + hr * (cw + gap), y: top + wd * (ch + gap), width: cw, height: ch, rx: 3,
         style: `fill:var(--q${level(m)});cursor:default`, tabindex: 0, role: 'img',
         'aria-label': `${WEEKDAY_NAMES[wd]} ${String(hr).padStart(2, '0')}:00: ${fmtMin(m)} active`,
         onmouseenter: (e) => showTip(e, tip()), onmousemove: moveTip, onmouseleave: hideTip,

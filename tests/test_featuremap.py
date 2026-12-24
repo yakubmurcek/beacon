@@ -195,6 +195,136 @@ kind = "store"
                     self.assertIn(e[1], nodes)
 
 
+class Automations(unittest.TestCase):
+    """The Workflows page (GET /api/automations): a star per registry workflow, grouped by area, lines only for real
+    hand-offs, every word from the registry and every state from the machines."""
+    REG = '''
+[[workflow]]
+name = "chats-push"
+title = "Chats to corpus"
+area = "brain"
+machine = "laptop"
+purpose = "Copies chats to the corpus hub; corpus-intake files them."
+trigger = "launchd every 5 min + at login"
+check = { type = "launchd", label = "com.x.chats" }
+
+[[workflow]]
+name = "corpus-intake"
+title = "Corpus intake"
+area = "brain"
+machine = "server"
+purpose = "Files every new chat."
+check = { type = "systemd", unit = "intake.service" }
+
+[[workflow]]
+name = "nightly-backup"
+title = "Database backup"
+area = "backup"
+machine = "server"
+purpose = "Copies the database."
+check = { type = "systemd", unit = "nightly.service" }
+
+[[workflow]]
+name = "disk-watch"
+title = "Disk space watch"
+area = "watch"
+machine = "server"
+purpose = "Alarms when a disk is nearly full."
+state = "off"
+check = { type = "manual" }
+
+[[workflow]]
+name = "tv-page"
+title = "TV wall"
+area = "home"
+kind = "service"
+machine = "server"
+purpose = "Serves the wall page."
+check = { type = "manual" }
+
+[[workflow]]
+name = "remote"
+title = "Remote control"
+area = "home"
+machine = "server"
+check = { type = "manual" }
+jobs = ["server:Remote control*"]
+
+[[pipeline]]
+name = "p"
+title = "P"
+
+[[pipeline.step]]
+id = "a"
+workflow = "nightly-backup"
+next = ["cloud"]
+
+[[pipeline.step]]
+id = "cloud"
+kind = "service"
+next = ["b"]
+
+[[pipeline.step]]
+id = "b"
+workflow = "disk-watch"
+'''
+
+    def view(self):
+        import tomllib
+        chats = {'name': 'com.x.chats', 'status': 'running', 'last_run': 5}
+        boxes = [{'machine': 'mac', 'online': True, 'state': 'ok', 'jobs': [chats]},
+                 {'machine': 'server', 'online': True, 'state': 'ok', 'jobs': [
+                     {'name': 'intake', 'status': 'ok', 'last_run': 7, 'next_run': 9},
+                     {'name': 'nightly', 'status': 'failed', 'why': 'disk full'},
+                     {'name': 'Remote control a', 'status': 'ok', 'last_run': 3}]}]
+        return featuremap.automations(tomllib.loads(self.REG), boxes, {'laptop': 'mac'})
+
+    def test_every_workflow_is_a_star_in_its_area(self):
+        v = self.view()
+        jobs = {j['name']: j for j in v['jobs']}
+        self.assertEqual(set(jobs), {'chats-push', 'corpus-intake', 'nightly-backup', 'disk-watch', 'tv-page', 'remote'})
+        self.assertEqual([(a['id'], a['count'], a['bad']) for a in v['areas']],
+                         [('brain', 2, 0), ('home', 2, 0), ('backup', 1, 1), ('watch', 1, 0)])
+        self.assertEqual(jobs['chats-push']['machine'], 'mac')        # Beacon's name for the box
+        self.assertEqual(jobs['chats-push']['when'], 'Every 5 min + at login')  # no scheduler names
+        self.assertEqual([featuremap.plain_when(x) for x in ('launchd KeepAlive', 'Scheduled task every 5 min + boot (SYSTEM)')],
+                         ['Always running', 'Every 5 min + boot'])  # no scheduler words either
+
+    def test_states_come_from_the_machines(self):
+        jobs = {j['name']: j for j in self.view()['jobs']}
+        self.assertEqual(jobs['chats-push']['state'], 'running')
+        self.assertEqual((jobs['nightly-backup']['state'], jobs['nightly-backup']['fail']), ('bad', 'The disk is full.'))
+        self.assertEqual(jobs['disk-watch']['state'], 'off')          # off on purpose: said, no alarm
+        self.assertEqual(jobs['tv-page']['state'], 'unwatched')       # nothing reports it
+        self.assertEqual((jobs['remote']['state'], jobs['remote']['last_run']), ('ok', 3))  # by its `jobs` names
+
+    def test_a_job_says_where_it_is_set_up_and_which_units_it_is(self):
+        jobs = {j['name']: j for j in self.view()['jobs']}
+        self.assertEqual(jobs['nightly-backup']['units'], [{'machine': 'server', 'name': 'nightly'}])
+        self.assertEqual(jobs['tv-page']['units'], [])
+        self.assertTrue(all(isinstance(j['code'], str) for j in jobs.values()))
+
+    def test_a_job_on_a_machine_that_is_off_is_down_not_broken(self):
+        import tomllib
+        boxes = [{'machine': 'mac', 'online': True, 'state': 'ok', 'jobs': []},
+                 {'machine': 'server', 'online': False, 'state': 'bad',
+                  'jobs': [{'name': 'intake', 'status': 'ok', 'last_run': 7}]}]
+        jobs = {j['name']: j for j in featuremap.automations(tomllib.loads(self.REG), boxes, {'laptop': 'mac'})['jobs']}
+        self.assertEqual(jobs['corpus-intake']['state'], 'down')     # one cause, its machine; no red star per job
+        self.assertTrue(jobs['corpus-intake']['fail'])
+
+    def test_lines_are_real_handoffs(self):
+        lines = self.view()['handoffs']
+        self.assertIn(['chats-push', 'corpus-intake'], lines)        # named in its purpose
+        self.assertIn(['nightly-backup', 'disk-watch'], lines)       # a pipeline, through a step that is no job
+        self.assertEqual(len(lines), 2)                              # nothing made up
+
+    def test_roles_are_the_cards_columns(self):
+        jobs = {j['name']: j['role'] for j in self.view()['jobs']}
+        self.assertEqual(jobs, {'chats-push': 'collects', 'corpus-intake': 'collects', 'nightly-backup': 'keeps',
+                                'disk-watch': 'tells', 'tv-page': 'serves', 'remote': 'works'})
+
+
 class Readers(unittest.TestCase):
     TEXT = ("MAX_RUNS_A_DAY = int(os.environ.get('TASK_AGENT_MAX_RUNS', '15'))  # a guard\n"
             "TIMEOUT = int(os.environ.get('TASK_AGENT_TIMEOUT', str(80 * 60)))\n"

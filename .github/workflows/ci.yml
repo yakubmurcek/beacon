@@ -16,6 +16,9 @@ jobs:
     name: check (tools, lint, ratchets, types, copy-paste, tests, coverage, layout)
     runs-on: ubuntu-latest
     timeout-minutes: 30  # ~13 min today; fail-first can add ~5 when the real failing test is in the biggest file
+    permissions:
+      contents: read
+      pull-requests: read  # the PR description, for the exception line
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -32,6 +35,8 @@ jobs:
       - run: scripts/check
         env:
           CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHECK_PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
 
   check-ts:
     name: check-ts (TypeScript workspace - types, lint, format, dead code, tests, coverage, build)

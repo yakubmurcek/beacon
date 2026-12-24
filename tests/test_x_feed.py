@@ -2,6 +2,7 @@
 
 Accounts and posts are made up; the row shape is the Apify actor's documented sample."""
 import importlib
+import json
 import os
 import sys
 import tempfile
@@ -171,6 +172,30 @@ class Credit(unittest.TestCase):
                              (403, '{"error": {"type": "insufficient-permissions"}}')]:
             with self.assertRaises(RuntimeError):
                 self.fails(status, text)
+
+
+class FailedRun(unittest.TestCase):
+    ANSWER = '{"error": {"type": "run-failed", "message": "Actor run did not succeed (run ID: abc123, status: FAILED)"}}'
+
+    def test_the_reason_is_what_the_run_said(self):
+        said = json.dumps({'data': {'statusMessage': 'Discontinued (410 Gone).'}}).encode()
+        with mock.patch.object(xf, 'request', side_effect=[xf.HttpError(400, self.ANSWER), said]) as req, \
+                self.assertRaisesRegex(xf.RunFailed, r'^Discontinued \(410 Gone\)\.$'):
+            xf.run_actor(['q'], 't', 0.01)
+        self.assertTrue(req.call_args.args[0].endswith('/abc123'))
+        self.assertIsNone(req.call_args.args[1])  # a read, never a new run
+
+    def test_the_wall_hears_it_and_the_job_still_fails(self):
+        sent = []
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(xf, 'STATE', os.path.join(d, 'state.json')), \
+                mock.patch.object(xf, 'settings', return_value={'handles': ['a']}), \
+                mock.patch.object(xf, 'secret', return_value='t'), \
+                mock.patch.object(xf, 'run_actor', side_effect=xf.RunFailed('Discontinued')), \
+                mock.patch.object(xf, 'request', side_effect=lambda url, body, *_: sent.append(json.loads(body)) or b''), \
+                self.assertRaisesRegex(SystemExit, 'no new posts: Discontinued'):
+            xf.main([])
+        self.assertEqual([b['status'] for b in sent], ['no new posts: Discontinued'])
 
 
 class Hub(unittest.TestCase):

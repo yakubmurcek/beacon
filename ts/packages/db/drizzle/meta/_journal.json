@@ -47,8 +47,15 @@
     {
       "idx": 6,
       "version": "7",
-      "when": 1797364315970,
-      "tag": "0006_gray_captain_america",
+      "when": 1797948394675,
+      "tag": "0006_strong_mindworm",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798137266700,
+      "tag": "0007_dapper_doorman",
       "breakpoints": true
     }
   ]

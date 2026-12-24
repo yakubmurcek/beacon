@@ -73,6 +73,36 @@ class TasksStoreTest(unittest.TestCase):
         self.assertIsNone(self.tasks.update(t['id'], {'status': 'todo'})['closed_at'])
         self.assertIsNone(self.tasks.update(999, {'status': 'done'}))
 
+    def test_of_many_claims_at_once_one_wins(self):
+        tid, won = self.tasks.create({'title': 'x'})['id'], []
+        gate = threading.Barrier(8)
+        def claim(i):
+            gate.wait()
+            try:
+                self.tasks.update(tid, {'status': 'doing', 'if_status': 'todo'})
+                won.append(i)
+            except ValueError as e:
+                self.assertIn('if_status', str(e))
+        threads = [threading.Thread(target=claim, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual((len(won), self.tasks.get(tid)['status']), (1, 'doing'))
+        self.tasks.update(tid, {'status': 'todo'})  # a plain change asks for nothing
+        self.assertEqual(self.tasks.get(tid)['status'], 'todo')
+
+    def test_the_same_claim_sent_again_is_still_its_own(self):
+        tid = self.tasks.create({'title': 'x'})['id']
+        mine = {'status': 'doing', 'if_status': 'todo', 'claim': 'Claude Code:a'}
+        self.tasks.update(tid, mine)
+        self.assertEqual(self.tasks.update(tid, mine)['status'], 'doing')  # the first answer was lost on the way
+        with self.assertRaises(ValueError):
+            self.tasks.update(tid, dict(mine, claim='Claude Code:b'))
+        self.tasks.update(tid, {'status': 'done'})
+        with self.assertRaises(ValueError):  # over since: not its own any more
+            self.tasks.update(tid, mine)
+
     def test_the_list_is_open_tasks_with_newest_activity_first(self):
         a = self.tasks.create({'title': 'a'})
         self.tasks.create({'title': 'b'})
@@ -152,6 +182,35 @@ class TasksStoreTest(unittest.TestCase):
         self.tasks.update(d['id'], {'status': 'done'})
         self.assertEqual(self.tasks.projects(), [{'project': 'clean-the-snow', 'open': 2}, {'project': 'weddings', 'open': 0}])
 
+    def test_flow_counts_new_and_done_per_local_day(self):
+        def noon(days):
+            return datetime.datetime.combine(datetime.date.fromisoformat(self.today(days)), datetime.time(12),
+                                             tzinfo=self.store.tz).timestamp()
+        old = self.tasks.create({'title': 'filed long ago', 'created_at': noon(-30)})
+        self.tasks.create({'title': 'filed three days ago', 'created_at': noon(-3)})
+        gone = self.tasks.create({'title': 'filed and dropped today'})
+        self.tasks.update(gone['id'], {'status': 'dropped'})  # filed today, but a drop is not work done
+        self.tasks.update(old['id'], {'status': 'done'})        # done today, filed outside the window
+        days = self.tasks.flow(14)
+        self.assertEqual(len(days), 14)
+        self.assertEqual(days[-1], {'day': self.today(), 'new': 1, 'done': 1})
+        self.assertEqual(days[-4], {'day': self.today(-3), 'new': 1, 'done': 0})
+        self.assertEqual(sum(d['new'] for d in days), 2)
+        self.assertEqual(len(self.tasks.flow(500)), 90)  # capped
+
+
+class ProjectColorsTest(unittest.TestCase):
+    def test_pages_get_each_projects_one_colour_without_the_note(self):
+        import settings
+        colors = settings.browser()['project_colors']
+        self.assertNotIn('_about', colors)
+        palette = {'cyan', 'violet', 'pink', 'yellow', 'blue', 'green', 'orange', 'lime', 'teal', 'sky', 'rose'}
+        self.assertTrue(colors and set(colors.values()) <= palette, colors)
+        with open(os.path.join(ROOT, 'web', 'tokens.css'), encoding='utf-8') as f:
+            tokens = f.read()
+        for name in palette:  # names.js PALETTE: each name is a colour token
+            self.assertIn(f'--{name}:', tokens)
+
 
 class LiveHub:
     """A real hub server on a free port, with a temporary database. tailscaled is faked: OWNER_IP is the
@@ -211,6 +270,8 @@ class TasksServerTest(LiveHub, unittest.TestCase):
         self.assertEqual(full['tasks'][0]['body'], body)
         self.assertEqual(len(short['tasks'][0]['body']), 320)
         self.assertTrue(short['tasks'][0]['has_done_test'])
+        row = self.call('/api/tasks?brief=rows')[1]['tasks'][0]
+        self.assertEqual((row['title'], {'body', 'sessions', 'last_note'} & set(row)), ('long one', set()))
 
     def test_writes_need_the_owner_or_the_token(self):
         self.assertEqual(self.call('/api/tasks', {'title': 'x'})[0], 401)
@@ -312,7 +373,9 @@ class TasksServerTest(LiveHub, unittest.TestCase):
                                 ('beacon', '/usage', 'index.html'), ('usage', '/tasks', 'tasks.html'),
                                 ('beacon', '/decisions', 'questions.html'), ('beacon', '/team', 'team.html')):
             _, page = self.call(path, headers={'Host': host})
-            with open(os.path.join(web, rel), 'rb') as f:  # as they are, apart from the versions on their CSS and JS links
+            # as they are, apart from the versions on their CSS and JS links and the list of their modules (hub/assets.py)
+            page = re.sub(rb'<script type="importmap">.*?</script>\s*|<link rel="modulepreload"[^>]*>\s*', b'', page)
+            with open(os.path.join(web, rel), 'rb') as f:
                 self.assertEqual(re.sub(rb'\?v=\w+"', b'"', page), re.sub(rb'\?v=\w+"', b'"', f.read()), f'{host}{path}')
 
     def test_the_list_says_when_the_agent_last_picked_a_task_up(self):

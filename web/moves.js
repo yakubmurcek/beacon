@@ -2,7 +2,7 @@
 // The hub offers them (hub/moves.py: broken jobs -> Fix it, cards waiting for days -> Re-check them…). A tap asks
 // once, with room for a note; the hub files it for the task agent and the row shows that agent live (queued,
 // working with its session, needs you, done) instead of the button. Nothing to do: nothing drawn.
-import { h } from './shared.js';
+import { h, keepFresh, snap } from './shared.js';
 
 const ICONS = {
   bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="12" cy="3" r="1"/><path d="M9 13h.01M15 13h.01"/><path d="M9.5 17h5"/>',
@@ -43,8 +43,9 @@ export function mountMoves(page) {
   if (!main) return;
   const box = h('section', { class: 'next-moves', 'aria-label': 'Next moves', hidden: true });
   main.prepend(box);
+  const KEPT = `moves.${page}`;
   /** @type {{ moves: any[] }} */
-  let data = { moves: [] };
+  let data = snap.get(KEPT) || { moves: [] };
   /** @type {{ id: string, note: string } | null} */
   let asking = null;
   let busy = false;
@@ -52,10 +53,15 @@ export function mountMoves(page) {
   async function load() {
     if (busy || asking || document.hidden) return;
     try {
-      const r = await fetch(`/api/moves?page=${encodeURIComponent(page)}`, { cache: 'no-store' });
+      const r = await fetch(`/api/moves?page=${encodeURIComponent(page)}`, { cache: 'no-cache' });
+      if (r.status === 401) { snap.forget(); data = { moves: [] }; draw(); }
       if (!r.ok) return;  // not his login, or an older hub: the page simply has no row
-      data = await r.json();
-      draw();
+      const got = await r.json();
+      const first = !snap.get(KEPT);
+      snap.set(KEPT, got);
+      if (JSON.stringify(got) === JSON.stringify(data)) return;
+      data = got;
+      if (!first) draw();  // his first visit ever: the row waits for the next one, now it would push the page down
     } catch { /* offline: keep the last row */ }
   }
 
@@ -99,7 +105,7 @@ export function mountMoves(page) {
         ic(m.icon), h('span', { class: 'nm-l' }, m.label), m.why ? h('span', { class: 'nm-why' }, m.why) : null))));
   }
 
+  try { draw(); } catch { data = { moves: [] }; }
+  keepFresh(load, POLL);
   void load();
-  setInterval(load, POLL);
-  document.addEventListener('visibilitychange', load);
 }

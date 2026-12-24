@@ -17,7 +17,7 @@ open tasks and when it was last worked on. Built from:
 Machine: a kind rule first (`registry.machine_rules`: unreal/godot -> the games PC, ios -> the Mac), else the machine
 most of its sessions ran on, else `registry.default_machine`.
 
-  python3 hub/registry.py [--until 2026-11-30] [--out PATH] [--prompt]
+  python3 hub/registry.py [--until 2026-11-30] [--out NAME] [--prompt]
 The output (default settings `registry.path`) holds personal project names: it lives outside the repo.
 """
 import argparse
@@ -338,12 +338,12 @@ def hub_tasks(url: str) -> list[dict[str, Any]]:
 def day(ts: Any) -> str:
     """YYYY-MM-DD of an epoch or ISO time, '' for none."""
     if isinstance(ts, (int, float)):
-        return datetime.datetime.fromtimestamp(ts, datetime.UTC).date().isoformat()
+        return settings.local(ts).date().isoformat()
     return str(ts or '')[:10]
 
 
 def gather(cfg: dict[str, Any], until: str | None) -> dict[str, Any]:
-    now = until or datetime.date.today().isoformat()
+    now = until or settings.local().date().isoformat()
     since = (datetime.date.fromisoformat(now) - datetime.timedelta(days=180)).isoformat()
     sources: dict[str, str] = {}
     repos: dict[str, list[dict[str, Any]]] = {}
@@ -367,20 +367,33 @@ def gather(cfg: dict[str, Any], until: str | None) -> dict[str, Any]:
     return reg
 
 
+def out_path(cfg: dict[str, Any], name: str | None) -> str:
+    """Where the registry is written: the settings' path, or `name` in the same folder ('' = it points elsewhere)."""
+    live = os.path.realpath(os.path.expanduser(str(cfg.get('path') or '~/.local/share/beacon/registry.json')))
+    if not name:
+        return live
+    folder = os.path.dirname(live)
+    path = os.path.realpath(os.path.join(folder, name))
+    return path if path.startswith(folder + os.sep) else ''
+
+
 def main(argv: list[str] | None = None) -> int:
     cfg = cast(dict[str, Any], settings.CONFIG.get('registry') or {})
     ap = argparse.ArgumentParser(description=(__doc__ or '').split('\n')[0])
     ap.add_argument('--until', help='only data before this day (YYYY-MM-DD): a registry that has not seen a test set')
-    ap.add_argument('--out', default=os.path.expanduser(str(cfg.get('path') or '~/.local/share/beacon/registry.json')))
+    ap.add_argument('--out', help='another file name in the same folder (default: the live registry)')
     ap.add_argument('--prompt', action='store_true', help='print the model-facing lines too')
     a = ap.parse_args(argv)
+    out = out_path(cfg, a.out)
+    if not out:
+        ap.error('--out is a file name in the registry folder, not a path outside it')
     reg = gather(cfg, a.until)
-    os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    with open(a.out, 'w', encoding='utf-8') as f:
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, 'w', encoding='utf-8') as f:
         json.dump(reg, f, ensure_ascii=False, indent=1)
     active = sum(p['active'] for p in reg['projects'])
     seen = '; '.join(f'{k} {v}' for k, v in reg['sources'].items())
-    print(f"{a.out}: {len(reg['projects'])} projects, {active} active; {seen}")
+    print(f"{out}: {len(reg['projects'])} projects, {active} active; {seen}")
     if a.prompt:
         print(prompt_text(reg))
     return 0

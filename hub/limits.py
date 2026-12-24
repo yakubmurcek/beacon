@@ -8,7 +8,8 @@ file at the moment the page asks (the repo's `.agent/automerge.json`, `client/ta
 so changing the job changes the page.
 
 GET /api/machines carries them as `limits`: [{"id", "icon", "title", "rule", "state": "open"|"closed"|"info"|"broken", "now",
-"source"}]; the Jobs tab draws them on top. The merge gate's switches (the kill switch, a reverted merge, the merges
+"source"}]; the Jobs tab draws them on top. A job's own panel on
+Workflows shows its hard limits too (hub/safety.py). The merge gate's switches (the kill switch, a reverted merge, the merges
 of the last 24 h) live in its state on its own box: that box's collector sends them with every push
 (collector/host.py `gate`), and only a report under 15 minutes old lets the card say "Merging" or "Switched off";
 without one it says "inside merge hours" and that the switches are not reported. Only
@@ -26,7 +27,7 @@ from datetime import datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from settings import TIMEZONE
+from settings import CONFIG, TIMEZONE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
@@ -35,6 +36,8 @@ NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
+# The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
+BRAIN_EMBED = os.path.expanduser(CONFIG['paths'].get('brain_embed') or '~/.gbrain/embed.py')
 
 Limit = dict[str, str]
 Ctx = dict[str, Any]
@@ -43,6 +46,7 @@ GATE_FRESH = 15 * 60  # the gate's box reports every minute: older than this, it
 # The names (functions or constants) whose hour windows and daily caps this module shows; the test reads it.
 COVERS: dict[str, set[str]] = {
     'task-agent': {'merge_hours', 'automerge_repo', 'merge_round', 'quiet_now', 'QUIET', 'MAX_RUNS_A_DAY',
+                   'working_days_since',
                    'RETRIES_A_DAY', 'DAILY_USD', 'weekly'},
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
@@ -163,9 +167,15 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
     lo, hi = need(rules.get('hours') or default_hours, 'merge hours')
     cap = need(rules.get('per_day', default_cap), 'merges a day')
     state, now = gate_now(merge_open(lo, hi, hour), lo, hi, cap, str(rules.get('repo') or ''), ctx)
+    deps = rules.get('dependabot')
+    deps = ('Dependabot patch updates merge too, minors and majors wait for you'
+            if isinstance(deps, dict) and cast(dict[str, Any], deps).get('merge') == 'patch'
+            else 'Dependabot updates wait for you')
     return [{'id': 'merge-gate', 'icon': '🔀', 'title': 'Agent PRs merge by themselves',
             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
-                    'one reverted merge stops it for good',
+                    f'one reverted merge stops it for good · nothing merges while main is red · {deps} · '
+                    'a green PR left open over '
+                    f"{need(constants(TASK_AGENT).get('STUCK_DAYS'), 'stuck days')} working day shows as stuck",
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 
 
@@ -193,10 +203,10 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
 def phone_pings(hour: int, _ctx: Ctx) -> list[Limit]:
     c = constants(NOTIFY)
     lo, hi = need(c.get('WAKE'), 'digest hours')
-    state, now = now_words(notify_awake((lo, hi), hour), 'Digests go out', 'Digests wait', hi, lo)
+    state, now = now_words(notify_awake((lo, hi), hour), 'Pings go out', 'Pings wait', hi, lo)
     return [{'id': 'phone', 'icon': '📱', 'title': 'Phone pings',
-            'rule': f'Quiet digests only {hhmm(lo)} to {hhmm(hi)}, at most {need(c.get("DAY_CAP"), "pushes a day")} '
-                    'a day · urgent any time',
+            'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, urgent ones too · digests at most {need(c.get("DAY_CAP"), "pushes a day")} '
+                    'a day',
             'state': state, 'now': now, 'source': 'hub/notify.py'}]
 
 
@@ -236,11 +246,23 @@ def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
              'state': 'info', 'now': '', 'source': 'jobsearch/scout.py'}]
 
 
+def brain_embed(_hour: int, _ctx: Ctx) -> list[Limit]:
+    """The nightly job that pays for search by meaning: its cap a run, from the script the box runs."""
+    if not os.path.exists(BRAIN_EMBED):  # a deployment without that index
+        return []
+    cap = need(constants(BRAIN_EMBED).get('DAILY_TOKENS'), 'tokens a night')
+    return [{'id': 'brain-embed', 'icon': '🧠', 'title': 'Brain search by meaning',
+             'rule': f'Once a night, at most {cap / 1e6:g} million tokens of new text (the rest waits for the next night) · '
+                     'an empty OpenAI credit pauses it, search by words keeps working',
+             'state': 'info', 'now': '', 'source': os.path.basename(BRAIN_EMBED)}]
+
+
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
-    ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout))
+    ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
+    ('brain-embed', 'Brain search by meaning', brain_embed))
 
 
 def view(now: float | None = None, gate: dict[str, Any] | None = None, gate_seen: float | None = None) -> list[Limit]:

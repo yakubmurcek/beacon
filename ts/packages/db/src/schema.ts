@@ -438,6 +438,12 @@ export const deskFeatures = pgTable("desk_features", {
   updatedAt: doublePrecision("updated_at").notNull(),
 });
 
+export const meetingMarks = pgTable("meeting_marks", {
+  base: text("base").primaryKey(),
+  state: text("state").notNull(),
+  at: doublePrecision("at").notNull(),
+});
+
 export const talkUsage = pgTable(
   "talk_usage",
   {
@@ -570,6 +576,7 @@ export const tables = [
   steamhitsSnapshot,
   xfeedSnapshot,
   deskFeatures,
+  meetingMarks,
   rankDays,
   rankReleases,
   rankMeta,
