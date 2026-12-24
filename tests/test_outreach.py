@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hub"))
-from outreach import Outreach, lead_id, logo, render_md  # noqa: E402
+from outreach import Outreach, logo, render_md  # noqa: E402
 
 REF = "knowledge/reference/"
 FIT = "gyms-fit-life-rivertown"
@@ -200,7 +200,8 @@ class OutreachTest(unittest.TestCase):
         leads = [x for x in self.o.view()["leads"] if x["project"] == "gyms"]
         self.assertEqual(len({x["id"] for x in leads}), 5)
         self.o.move("gyms-fit-newtown", "draft")
-        on = lambda: [(x["name"], x["town"]) for x in self.o.view()["leads"] if x.get("agent")]  # noqa: E731
+        def on():
+            return [(x["name"], x["town"]) for x in self.o.view()["leads"] if x.get("agent")]
         self.assertEqual(on(), [("Fit", "Newtown")])
         # a task from before marks had a town: on its lead while only one has the name, on none of two
         bodies[:] = ["Outreach lead: gyms / Solo\nBeacon move: draft", "Outreach lead: gyms / Fit\nBeacon move: draft"]
@@ -227,7 +228,7 @@ class OutreachTest(unittest.TestCase):
 
     def test_a_folded_leads_id_is_the_one_its_task_links_to(self):
         river = next(x for x in self.o.view()["leads"] if x["name"] == "River Gym")
-        self.assertEqual((river["project"], river["id"]), ("single", lead_id("river-gym / River Gym / Rivertown")))
+        self.assertEqual((river["project"], river["id"]), ("single", "river-gym-river-gym-rivertown"))
 
     def test_only_the_same_firm_is_a_duplicate(self):
         rows = [("Čáp", "Brno"), ("Šáp", "Brno"), ("Fit", "Ústí nad Labem"), ("Fit", "Ústí nad Orlicí")]
