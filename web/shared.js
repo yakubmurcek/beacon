@@ -143,6 +143,12 @@ export function usd(n) {
   return '$' + new Intl.NumberFormat('en-US').format(Math.round(n));
 }
 
+/** An amount in a currency of the settings, its sign after it: 1,277 Kč */
+export function money(n, currency) {
+  const sign = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).formatToParts(1).find((p) => p.type === 'currency');
+  return `${num(n)} ${sign?.value}`;
+}
+
 export function pragueToday(offset = 0) {
   // Today in the hub's timezone, then whole calendar days on from it (24 h steps would skip a day at a clock change).
   const d = new Date(isoDay(new Date()) + 'T12:00:00Z');

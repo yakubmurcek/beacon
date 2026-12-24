@@ -20,13 +20,13 @@ import os
 import threading
 import time
 import urllib.parse
-import zoneinfo
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
 from eventscout import whole
-from settings import CONFIG, TIMEZONE
+from settings import CONFIG
+from settings import local as his_clock
 
 log = logging.getLogger('beacon.trips')
 Obj = dict[str, Any]
@@ -74,7 +74,7 @@ def rows(v: Any) -> list[Obj]:
 
 
 def now() -> datetime.datetime:
-    return datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)).replace(tzinfo=None)
+    return his_clock().replace(tzinfo=None)
 
 
 def today() -> datetime.date:
@@ -157,7 +157,7 @@ def there(rides: list[Obj], start: datetime.datetime) -> Obj | None:
 
 
 def back(rides: list[Obj], end: datetime.datetime, eve: datetime.date) -> Obj | None:
-    over = datetime.datetime.combine(eve + datetime.timedelta(days=1), datetime.time(2))  # later is the next morning
+    over = local(f'{eve + datetime.timedelta(days=1)}T02:00')  # later is the next morning
     fit = [r for r in rides if end + WALK <= local(r['dep']) < over]
     near = [r for r in fit if local(r['dep']) - end <= LINGERS]
     return three(near or fit, lambda r: (local(r['arr']) - end).total_seconds() / 3600)
@@ -273,7 +273,7 @@ class Trips:
         # nothing goes home any more that evening, or only past midnight: the morning's ride after a night there
         morning = None
         if not late or (not nights and local(late['best']['arr']).date() > eve):
-            morning = back(leg('next'), datetime.datetime.combine(tomorrow, datetime.time(7)), tomorrow)
+            morning = back(leg('next'), local(f'{tomorrow}T07:00'), tomorrow)
         out: Obj = {'there': there(leg('there'), start), 'back': late, 'morning': morning, 'over': f'{end:%Y-%m-%dT%H:%M}',
                     'at': self.oldest([(c, *where) for where in legs.values() for c in carriers]),
                     'missing': sorted({NAMES[c] for (_, c), r in got.items() if r is None}),
@@ -293,7 +293,7 @@ class Trips:
         """When the oldest of these prices was read."""
         with self.lock:
             ats = [self.kept[k][0] for c, a, b, day in asked if (k := (c, a, b, f'{day}')) in self.kept]
-        return f'{datetime.datetime.fromtimestamp(min(ats), zoneinfo.ZoneInfo(TIMEZONE)):%Y-%m-%dT%H:%M}' if ats else None
+        return f'{his_clock(min(ats)):%Y-%m-%dT%H:%M}' if ats else None
 
     def friends(self) -> dict[str, list[str]]:
         try:

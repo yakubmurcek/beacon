@@ -1,7 +1,7 @@
 // "Trips" on /events: a map of the towns with events, and for the chosen trip the train or bus there and back, what it
 // costs and where to sleep. Good events on days in a row in one far town make one trip. Rides and prices come from
 // GET /api/eventscout/way (hub/trips.py) when a trip is opened; every ride and bed is a link, nothing is booked here.
-import { $, api, date, dayShort, h, num, toast } from './shared.js';
+import { $, api, date, dayShort, h, money, num, toast } from './shared.js';
 import { ic, plural } from './events-how.js';
 import { day, hour } from './events-one.js';
 
@@ -24,11 +24,6 @@ const keyOf = (t) => `${t.town}|${t.events[0].start}|${t.events.at(-1).start}|${
 const time = (iso) => iso.slice(11).replace(/^0/, '');
 const lasts = (min) => [Math.floor(min / 60) ? `${Math.floor(min / 60)} h` : '', min % 60 ? `${min % 60} m` : ''].filter(Boolean).join(' ');
 const out = (href, ...kids) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, kids, ic('out'));
-
-function money(n, map) {
-  const sign = new Intl.NumberFormat('en', { style: 'currency', currency: map.currency, currencyDisplay: 'narrowSymbol' }).formatToParts(1).find((p) => p.type === 'currency');
-  return `${num(n)} ${sign?.value}`;
-}
 
 /** The map's name of an event's town: "Town 7", "Town-Quarter" and "Town (place)" are the town, as in the hub's trip(). */
 export function townOf(e, map) {
@@ -143,7 +138,7 @@ function rideRow(word, iso, leg, map, link) {
   return h('div', { class: 'tr-leg' }, ic(r.kind === 'train' ? 'train' : 'bus'),
     h('div', null, h('b', null, `${word} ${weekday(r.dep)} ${time(r.dep)} to ${time(r.arr)}`), h('small', null, `${r.carrier} ${r.kind} · ${lasts(r.minutes)}${stops}`),
       r.from ? h('small', null, `${r.from} to ${r.to}`) : null),
-    out(r.link, money(r.price, map)));
+    out(r.link, money(r.price, map.currency)));
 }
 
 const cheapestBed = (way) => (way.friends.length ? 0 : way.stay.places[0]?.price ?? null);
@@ -158,12 +153,12 @@ function staying(t, way, map) {
 function verdict(t, way, map) {
   const bed = cheapestBed(way), late = way.back?.[pick], sleep = staying(t, way, map);
   if (sleep != null) {
-    return `${sleep ? 'Stay the night' : 'Go home between'}: a bed is ${bed ? `about ${money(bed, map)}` : 'free'}, going home and back is ${money(way.between.price, map)} and ${lasts(way.between.minutes)} of travel.`;
+    return `${sleep ? 'Stay the night' : 'Go home between'}: a bed is ${bed ? `about ${money(bed, map.currency)}` : 'free'}, going home and back is ${money(way.between.price, map.currency)} and ${lasts(way.between.minutes)} of travel.`;
   }
   if (!way.back && way.morning) return 'No ride home found for that evening, so this counts with a night. The timetable may have one.';
   if (way.morning && late && bed != null) {
     const all = bed + way.morning[pick].price;
-    return `Home at ${time(late.arr)}. Sleeping there and riding at ${time(way.morning[pick].dep)} is ${money(all, map)} instead of ${money(late.price, map)}.`;
+    return `Home at ${time(late.arr)}. Sleeping there and riding at ${time(way.morning[pick].dep)} is ${money(all, map.currency)} instead of ${money(late.price, map.currency)}.`;
   }
   return '';
 }
@@ -194,7 +189,7 @@ function sleepPart(t, way, map, paint) {
       way.friends.map((name) => h('span', { class: 'tr-bed friend' }, h('b', null, name), h('small', null, 'friend, free'),
         h('button', { type: 'button', 'aria-label': `Remove ${name}`, onclick: () => void friend(t.town, name, false, paint) }, ic('cross')))),
       stay.places.map((p) => h('a', { class: 'tr-bed', href: p.link, target: '_blank', rel: 'noopener noreferrer' }, h('b', null, p.name),
-        h('small', null, `${p.kind === 'bed' ? 'bed' : 'own room'} · about ${money(p.price, map)} · rated ${p.score}`))),
+        h('small', null, `${p.kind === 'bed' ? 'bed' : 'own room'} · about ${money(p.price, map.currency)} · rated ${p.score}`))),
       h('div', { class: 'tr-more' }, out(stay.booking, 'Cheapest on Booking'), out(stay.airbnb, 'Airbnb'), friendForm(t.town, paint))));
 }
 
@@ -212,7 +207,7 @@ function rides(t, way, map, paint) {
   const differ = Object.keys(WAYS).filter((w) => w === 'best' || legs.some((l) => JSON.stringify(l[w]) !== JSON.stringify(l.best)));
   if (!differ.includes(pick)) pick = 'best';
   const first = day(t.events[0]), last = day(t.events.at(-1));
-  return [h('div', { class: 'tr-sum' }, sum ? h('p', null, h('b', null, `about ${money(sum.sum, map)}`), h('span', null, `${lasts(sum.min)} of travel${sum.with}`)) : null,
+  return [h('div', { class: 'tr-sum' }, sum ? h('p', null, h('b', null, `about ${money(sum.sum, map.currency)}`), h('span', null, `${lasts(sum.min)} of travel${sum.with}`)) : null,
     legs.length && differ.length > 1 ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Which ride' }, differ.map((w) => h('button', { type: 'button', class: w === pick ? 'on' : '', 'aria-pressed': String(w === pick), 'data-k': `ride:${w}`, onclick: () => { pick = w; paint(); } }, WAYS[w]))) : null),
   rideRow('There', first, way.there, map, { town: t.town, href: way.links.there }),
   rideRow('Back', last, way.back || way.morning, map, { town: t.town, href: way.links.back }),
