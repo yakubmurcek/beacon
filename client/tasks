@@ -86,7 +86,7 @@ class _NoSettings:
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'hub'))
 SETTINGS_ERROR = None
 try:
-    import settings  # noqa: E402  (hub/settings.py: the deployment's names)
+    import settings  # hub/settings.py: the deployment's names
 except (ImportError, OSError, ValueError, LookupError, TypeError) as e:  # a lone copy of this file, or settings that do not parse
     if not AS_HOOK:
         raise
