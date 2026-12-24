@@ -4,7 +4,7 @@
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
 import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
-import { onHold, unsent } from './unsent.js';
+import { JOBS, onHold, unsent } from './unsent.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
 const STEP = 40;   // lead rows drawn before "Show more"
 
@@ -387,11 +387,12 @@ function upNext() {
         cand.length > 1 ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { st.up++; renderSide(); } }, 'Skip') : null)));
 }
 
-function unsentTile() {  // finished pitches that never went out, the longest wait first; a big group (job applications) is one line
+function unsentTile() {  // finished pitches that never went out, the longest wait first; job applications are one line
   const u = unsent(data.leads.filter(inProject), daysAgo);
-  if (!u.count && !u.groups.length) return null;
+  if (st.project === JOBS || !(u.count || u.held || u.jobs)) return null;  // the job search has its own Ready list
   const wait = (d) => d === null ? '' : d === 0 ? 'today' : d === 1 ? '1 day' : `${d} days`;
-  const sub = u.count ? `${u.count === 1 ? 'pitch is' : 'pitches are'} finished and not sent${u.days ? ` · the oldest waits ${wait(u.days)}` : ''}` : 'client pitches wait to go out';
+  const sub = [`${u.count === 1 ? 'pitch is' : 'pitches are'} finished and not sent`, u.days ? `the oldest last moved ${wait(u.days)} ago` : '',
+    u.held ? `${u.held} more on hold` : ''].filter(Boolean).join(' · ');
   return h('section', { class: 'tile wide uns', 'aria-label': 'Finished, not sent' },
     h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Finished, not sent')),
     h('div', { class: 'tline' }, h('span', { class: `big ${u.count ? 'bad' : 'good'}` }, String(u.count)), h('span', { class: 'tsub' }, sub)),
@@ -400,9 +401,9 @@ function unsentTile() {  // finished pitches that never went out, the longest wa
         avatar(r.name, r.web),
         h('span', { class: 'lb' }, h('span', { class: 'ln' }, r.name), h('span', { class: 'unx' }, r.next || 'No next step written: decide to send it or drop it')),
         h('span', { class: `und${(days || 0) >= 14 ? ' late' : ''}` }, wait(days)))),
-      u.groups.map((g) => h('button', { type: 'button', class: 'unr ung', style: `--pc:${pcolor(g.project)}`, onclick: () => pick({ project: g.project, stage: 'ready' }) },
-        h('span', { class: 'lb' }, h('span', { class: 'ln' }, `${pname(g.project)}: ${g.n} more drafts not sent`)),
-        h('span', { class: 'und' }, wait(g.days))))));
+      u.jobs ? h('button', { type: 'button', class: 'unr ung', onclick: () => pick({ project: JOBS, stage: 'ready' }) },
+        h('span', { class: 'lb' }, h('span', { class: 'ln' }, `${pname(JOBS)}: ${u.jobs} application${u.jobs === 1 ? '' : 's'} not sent`)),
+        h('span', { class: 'und' }, wait(u.jobDays))) : null));
 }
 
 function neverTile() {  // how much of the list nobody has written to yet, the stages as one bar

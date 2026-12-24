@@ -124,6 +124,7 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .side2 > :nth-child(3) { animation-delay: 120ms; }
 .side2 > :nth-child(4) { animation-delay: 180ms; }
 .side2 > :nth-child(5) { animation-delay: 240ms; }
+.side2 > :nth-child(6) { animation-delay: 300ms; }
 .thead { display: flex; align-items: baseline; gap: var(--sp-3); }
 .tnote { margin-left: auto; font-size: var(--fs-sm); color: var(--faint); }
 .tnote b { font-weight: 700; }

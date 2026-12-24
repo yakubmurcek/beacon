@@ -1073,9 +1073,9 @@ A `detail` row is `{label?, text, url?, path?}` (`path` opens a file in the page
 body}`, plus `firm` and `where`, the firm and the form or site to send it through) draws as the mail itself, with a
 send link and a Copy text button.
 
-**Finished, not sent** is the first tile: every lead with status `drafted` (not on hold, ad still open), the longest wait
-first, with its next step. A group with more than five of them is one line, so job applications never bury the client
-pitches. Rules in `web/unsent.js`, tests in `tests/test_unsent.py`.
+**Finished, not sent** is the first tile: every lead with status `drafted` whose ad is still open, the longest since it last
+moved (`touched`) first, with its next step. A next step saying "do not send" or "on hold" is only counted as held. The job
+search's applications are one line, so they never bury the client pitches. Rules in `web/unsent.js`, tests in `tests/test_unsent.py`.
 
 Sort: next move first, newest ad, recently active, best chance, most AI. The filters and sort live in the URL hash,
 so a filtered view is a link.
