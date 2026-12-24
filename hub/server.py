@@ -49,6 +49,7 @@ from jobruns import JobRuns
 from journey import Journey
 from knowledge import Knowledge
 from labs import Labs
+from leftovers import Leftovers
 from logins import Logins
 from loose import Loose
 from machines import Machines
@@ -222,6 +223,8 @@ class Handler(BaseHTTPRequestHandler):
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
+    leftovers: Leftovers  # set in main()
+    outreach: Outreach
     loose: Loose  # set in main(), like logins
     knowledge: Knowledge | None = None
     shown: ShowNotes | None = None  # the notes for a shared screen (hub/shownotes.py)
@@ -999,6 +1002,16 @@ class Handler(BaseHTTPRequestHandler):
             self.rules.annotate([x])  # which rule answered it, for its own page
         return self.send_json(200, x) if x else self.send_json(404, {'error': 'not found'})
 
+    def post_leftovers(self, path):
+        who, body = self.writer_body(8 * 1024)
+        if not who:
+            return
+        try:
+            out = self.leftovers.post(path.rsplit('/', 1)[1], body or {})
+            return self.send_json(200, out) if out else self.send_json(404, {'error': 'not found'})
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
     def post_endings(self, path):
         who, body = self.writer_body(64 * 1024)
         if not who:
@@ -1416,6 +1429,7 @@ KNOWLEDGE_LOOKUPS = ('thread', 'call', 'note', 'gbrain')
 GET_ROUTES = {
     '/ca.crt': (None, lambda h, path, q: h.send_ca()),  # the authority behind https://<hub>, for his devices
     '/api/outcomes': ('outcomes', _view('outcomes', 'view')),  # the results strip on top of Team
+    '/api/leftovers': ('leftovers', _view('leftovers', 'view')),  # old outputs offered in chat (task 2763)
     '/api/loose': ('loose', _view('loose', 'view')),  # loose ends on top of Team
     '/api/team': (None, lambda h, path, q: h.send_json(  # what each project's AI team does, in plain words
         200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
@@ -1577,6 +1591,7 @@ POST_PREFIXES = (
     ('/api/questions', (None, Handler.post_questions)),
     ('/api/rules/', ('rules', Handler.post_rules)),
     ('/api/endings', ('endings', Handler.post_endings)),
+    ('/api/leftovers/', ('leftovers', Handler.post_leftovers)),
     ('/api/labs/', (None, Handler.post_labs)),
     ('/api/logins/', ('logins', Handler.post_logins)),
     ('/api/talk/', (None, Handler.post_talk)),
@@ -1673,6 +1688,7 @@ def start_background():
     Handler.machines.watch()  # alarms only where HUB_ALARMS=1 (the live hub)
     Handler.logins.watch()  # the Claude sign-ins' end dates; the notice only where HUB_ALARMS=1
     threading.Thread(target=Handler.questions.harvest_open, daemon=True).start()
+    Handler.leftovers.kick()  # the pool is there before the first new chat asks
     Handler.loose.kick()  # the open PRs from GitHub, so Team's loose ends are there on the first load
     importlib.import_module('jobsearch.story').start(ask_haiku, OWNER_NAME)  # job-search cards: each mail thread as a story
 
@@ -1731,7 +1747,9 @@ def main():
                                   CONFIG['paths'].get('card_rules', '~/.config/beacon/card-rules.md'))
     Handler.questions.cardrules = Handler.labs.cardrules = Handler.cardrules
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
-    Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
+    Handler.desk, Handler.leftovers = (  # the button box's switches and hands queue; old outputs offered in chat
+        Desk(Handler.store, Handler.questions, Handler.endings),
+        Leftovers(Handler.store, Handler.outreach, Handler.endings))
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
     Handler.labs.ux = Handler.ux  # its beacon_use source
     Handler.labs.featuremap = Handler.featuremap  # its beacon_map source

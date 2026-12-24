@@ -239,6 +239,13 @@
     "skip": [],
     "extra": {}
   },
+  "leftovers": {
+    "_about": "One old output offered in each new chat (hub/leftovers.py). on: true starts it. daily: offers a day. trial_days: it stops by itself after this many days (0 = no end), or after a first week with under 3 answers. last: projects offered only after all others (your own tools).",
+    "on": false,
+    "last": [],
+    "daily": 3,
+    "trial_days": 14
+  },
   "week": {
     "_about": "The Week page (hub/week.py, http://beacon/week): what got done, what is open and what waits on the owner, from the agents' own session transcripts. corpus_db: the ai-corpus SQLite on the hub's box, read-only (empty = corpus.db in paths.corpus; CORPUS_DB overrides). automation_markers: a session whose first typed message starts with one of these is an agent run, not one he drove (one he drove also has 2+ messages in the week).",
     "corpus_db": "",
