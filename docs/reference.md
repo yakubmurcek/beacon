@@ -289,9 +289,24 @@ the assistant's settings is `https://<public host>/mcp/<key>`. Both tools only r
 prompt snippets) answer only his tailnet login or `Authorization: Bearer $TASKS_TOKEN`, like Knowledge; any other
 tailnet device, one of the tailnet's tagged servers included, gets a 401, so a script reading them sends the token.
 `/api/day` and `/api/range` stay open for the numbers, but for such a caller every session's `first_prompt` is
-`null` and a name written from it is left out (a linked task's title stays). Still open to the whole tailnet:
-`/api/live` (the wall reads it), with each running session's name, step and the first 300 characters of its last prompt, and
-`/api/team`, whose rows can carry the first 160 characters of a prompt when a session has no other text.
+`null` and a name written from it is left out (a linked task's title stays).
+
+**Live sessions, cards and AI jobs without their words (task 2089).** For a caller who is not him and sends no
+token, these reads answer as before, minus what a session said or was told. (Decision cards on `/api/questions` and
+`/api/team`, whose rows can carry the first 160 characters of a prompt when a session has no other text, are still
+open as they were.)
+
+| Read | Left out |
+|---|---|
+| `/api/live`, the `live` strip of `/api/meta` | `prompt`, `doing` (but `Using StructuredOutput`), `steps` (empty), `now`, and `title` unless it is a task's |
+| `/api/tasks/<id>` | each linked session's `title`, `doing`, `steps` (its state and machine stay) |
+| `/api/endings`, `/api/endings/missed` | each card's `title`, `line`, `next`, `actions`, `acted` |
+| `/api/ai` | the name and key of a job known only by a prompt (`linked: false`): the name of its kind and a hash |
+| `/api/outreach` | `doing` of the session working a lead |
+
+So a server-side reader that shows or matches those words sends `Authorization: Bearer $TASKS_TOKEN`: the wall
+(Lighthouse) and `client/endings-backstop` do. One that only counts sessions or checks the hub is alive (hub-watch,
+the deck, the public site's counter of running agents) needs nothing.
 
 ## What gets read
 
