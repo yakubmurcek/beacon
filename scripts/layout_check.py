@@ -200,11 +200,16 @@ def seed_client(tmp: str) -> dict[str, object]:
                                  'runs': ['cat', at['client-runs.json']]}}}
 
 
+def unprobed(part: dict[str, object]) -> dict[str, object]:
+    return {k: v for k, v in part.items() if k != 'node_exporter'}
+
+
 def settings(root: str, tmp: str) -> str:
     """A copy of `root`'s config.example.json with every `paths` entry (the brain, the corpus, the card rules ...)
-    pointed at a missing file in tmp, so no example path that exists on this box is read; returns its path."""
+    pointed at a missing file in tmp, so no example path that exists on this box is read, and without the machines'
+    node_exporter addresses (a box on this network may answer to an example name); returns its path."""
     with open(os.path.join(root, 'config.example.json'), encoding='utf-8') as f:
-        config = json.load(f)
+        config = json.load(f, object_hook=unprobed)
     config['paths'] = {k: os.path.join(tmp, 'no-' + k.replace('_', '-')) for k in config.get('paths', {})
                        if not k.startswith('_')}
     path = os.path.join(tmp, 'config.json')
