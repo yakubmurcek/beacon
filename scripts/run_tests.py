@@ -4,7 +4,8 @@
 
 `python -m unittest discover -s tests` runs the same tests one after another (6 minutes in CI on 2026-12-24, mostly
 waiting on small hubs and stub programs). This finds the tests the same way, so a new file joins by itself, and fails
-when fewer ran than it found. The pieces go out biggest class first; a worker that dies is a failure, not a gap.
+when fewer ran than it found. The pieces go out biggest class first; a worker that dies is a failure, not a gap. A class
+that holds something to a time limit says `run_alone = True`: it runs last, with nothing beside it.
 
     scripts/run_tests.py                 # all tests
     scripts/run_tests.py --coverage      # and leaves .coverage behind (scripts/check, scripts/scores.py coverage)
@@ -49,17 +50,22 @@ def each(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
             yield t
 
 
-def pieces(folder: str = TESTS) -> list[list[str]]:
-    """Every test's id, in pieces of one class each, the class with the most tests first."""
+def pieces(folder: str = TESTS) -> tuple[list[list[str]], list[list[str]]]:
+    """Every test's id, in pieces of one class each, the class with the most tests first; those that run alone apart."""
     loader = unittest.TestLoader()
     suite = loader.discover(folder)
     if loader.errors:  # a file that does not import
         sys.exit("\n".join(map(str, loader.errors)))
-    classes: dict[str, list[str]] = {}
+    beside: dict[str, list[str]] = {}
+    alone: dict[str, list[str]] = {}
     for t in each(suite):
+        classes = alone if getattr(t, "run_alone", False) else beside
         classes.setdefault(t.id().rpartition(".")[0], []).append(t.id())
-    ordered = sorted(classes.values(), key=len, reverse=True)
-    return [ids[i:i + PIECE] for ids in ordered for i in range(0, len(ids), PIECE)]
+
+    def cut(classes: dict[str, list[str]]) -> list[list[str]]:
+        ordered = sorted(classes.values(), key=len, reverse=True)
+        return [ids[i:i + PIECE] for ids in ordered for i in range(0, len(ids), PIECE)]
+    return cut(beside), cut(alone)
 
 
 def work(orders: int, answers: int) -> None:
@@ -108,6 +114,19 @@ def drive(todo: queue.SimpleQueue[list[str]], done: list[Piece], coverage: bool)
                           report=f"a test process ended with exit code {proc.returncode}"))
 
 
+def run_all(todo: list[list[str]], jobs: int, coverage: bool) -> list[Piece]:
+    orders: queue.SimpleQueue[list[str]] = queue.SimpleQueue()
+    for ids in todo:
+        orders.put(ids)
+    done: list[Piece] = []
+    drivers = [threading.Thread(target=drive, args=(orders, done, coverage)) for _ in range(min(jobs, len(todo)))]
+    for d in drivers:
+        d.start()
+    for d in drivers:
+        d.join()
+    return done
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--coverage", action="store_true", help="measure coverage into .coverage")
@@ -118,20 +137,12 @@ def main() -> int:
         work(*args.worker)
         return 0
     start = time.monotonic()
-    found = pieces()
-    todo: queue.SimpleQueue[list[str]] = queue.SimpleQueue()
-    for ids in found:
-        todo.put(ids)
+    beside, alone = pieces()
     if args.coverage:
         subprocess.run([sys.executable, "-m", "coverage", "erase"], cwd=ROOT, check=True)
-    done: list[Piece] = []
     jobs = int(os.environ.get("TEST_JOBS") or os.cpu_count() or 1)
-    drivers = [threading.Thread(target=drive, args=(todo, done, args.coverage)) for _ in range(jobs)]
-    for d in drivers:
-        d.start()
-    for d in drivers:
-        d.join()
-    if args.coverage:
+    done = run_all(beside, jobs, args.coverage) + run_all(alone, 1, args.coverage)
+    if args.coverage and done:
         subprocess.run([sys.executable, "-m", "coverage", "combine", "--quiet"], cwd=ROOT, check=True)
 
     sys.stdout.flush()
@@ -143,7 +154,7 @@ def main() -> int:
         took[p["name"]] = took.get(p["name"], 0) + p["seconds"]
     slowest = sorted(took.items(), key=lambda kv: kv[1], reverse=True)[:SLOWEST]
     print("slowest classes: " + ", ".join(f"{name} {seconds:.0f} s" for name, seconds in slowest))
-    wanted, ran = sum(map(len, found)), sum(p["ran"] for p in done)
+    wanted, ran = sum(map(len, beside + alone)), sum(p["ran"] for p in done)
     failed = sum(not p["ok"] for p in done)
     print(f"Ran {ran} of {wanted} tests in {time.monotonic() - start:.0f} s on {jobs} workers "
           f"({sum(p['skipped'] for p in done)} skipped)")
