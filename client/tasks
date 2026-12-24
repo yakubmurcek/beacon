@@ -3656,7 +3656,9 @@ def _task_news_one(tid, extra, sid, seen, read, own):
     # a task it never took (asking on it with --task): only the questions others have open with him count
     since = seen.get(key, {}).get('at', mine.get('linked_at') or time.time())
     told = set(seen.get(key, {}).get('q', []))
-    notes = [c for c in t.get('comments') or [] if (c.get('at') or 0) > since and me not in (c.get('author') or '')]
+    # (session <me>, …): the launcher's own note that it started this very run
+    notes = [c for c in t.get('comments') or [] if (c.get('at') or 0) > since and me not in (c.get('author') or '')
+             and f'(session {me},' not in (c.get('text') or '')]
     if any(_is_answer_note(c) for c in notes):  # his answers to this session's own cards are no news to it
         own = own if own is not None else _own_questions(sid, read)
         notes = [c for c in notes if not (_is_answer_note(c) and _names_question(c['text'], own))]

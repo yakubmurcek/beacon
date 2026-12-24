@@ -72,6 +72,13 @@ class TaskNews(unittest.TestCase):
         with mock.patch.object(self.cli, 'quick', side_effect=self.hub):
             return self.cli.task_news(sid)
 
+    def test_the_launchers_note_about_this_run_is_no_news_to_it(self):
+        self.hub.open = []
+        for sid, heard in ((B, False), (A, True)):
+            self.hub.task['comments'] = [{'id': 5, 'at': 9e9, 'author': 'task-agent',
+                                          'text': f'🤖 Picked up by the agent on box (session {B[:8]}, w1).'}]
+            self.assertEqual('Picked up' in self.news(sid), heard)
+
     def test_the_other_sessions_open_question_and_its_note_reach_this_one_once(self):
         first = self.news()
         self.assertIn('?1251', first)  # B is told A already has a question open with him
