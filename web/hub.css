@@ -135,6 +135,7 @@
   .apps .app { padding: 0 6px; }
   .top .sys a { padding: 0 6px; }
 }
+@media (min-width: 901px) and (max-width: 960px) { .top .sys a { font-size: var(--fs-sm); } }  /* Team has seven */
 
 @media (max-width: 900px) {
   /* phones and tablets: the header scrolls away; the main tabs move to a bottom tab bar under the thumb */
