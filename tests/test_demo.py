@@ -70,7 +70,7 @@ class TestDemoData(unittest.TestCase):
                 self.assertFalse(machines[box]['online'], box)
                 self.assertTrue(machines[box]['jobs'], box)  # the last scan's jobs stay, none of them "gone"
                 self.assertNotIn('gone', {j['status'] for j in machines[box]['jobs']}, box)
-            self.assertIn('photo-sync keeps failing', machines[demo.box_of(demo.FAILS)]['problems'])
+            self.assertEqual(machines[demo.box_of(demo.FAILS)]['failing'], 1)  # said on its job, once
             self.assertEqual(len(get('/api/notify')['notices']), len(demo.notices(stale=True)))
             self.assertFalse(any(m['sessions'] for m in get('/api/live')['machines']))
             self.assertTrue(get('/api/outcomes')['stale'])

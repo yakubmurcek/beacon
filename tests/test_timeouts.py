@@ -66,7 +66,7 @@ class HungHelperTest(unittest.TestCase):
         self.state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.bin, True)
         self.addCleanup(shutil.rmtree, self.state, True)
-        for name in ('systemctl', 'telegram-alarm'):
+        for name in ('systemctl', 'notify'):
             path = os.path.join(self.bin, name)
             with open(path, 'w') as f:
                 # no exec: the sleep is a grandchild that keeps the pipes open past the kill; its PID goes to a file
@@ -76,7 +76,7 @@ class HungHelperTest(unittest.TestCase):
         self.d.SYSTEMCTL_TIMEOUT = self.d.TELL_TIMEOUT = 0.5
         self.d.STATE = self.state
         self.d.BRAKE = os.path.join(self.state, 'brake.json')
-        self.d.TELL = os.path.join(self.bin, 'telegram-alarm')
+        self.d.TELL = os.path.join(self.bin, 'notify')
         path = mock.patch.dict(os.environ, {'PATH': self.bin + os.pathsep + os.environ.get('PATH', '')})
         path.start()
         self.addCleanup(path.stop)

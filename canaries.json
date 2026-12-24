@@ -171,8 +171,8 @@
    "expect": "a missing value is shown as a word",
    "file": "web/outreach.js",
    "replace": [
-    "    h('div', { id: 'list' })].filter(Boolean));",
-    "    h('div', { id: 'list' })]);"
+    "`${Math.round(100 * (n.new + n.ready) / all)}%`",
+    "`${Math.round(100 * (n.fresh + n.ready) / all)}%`"
    ]
   },
   {
@@ -181,10 +181,7 @@
    "run": "layout",
    "expect": "the header breaks onto a second row",
    "file": "web/hub.css",
-   "replace": [
-    "  .apps .app { gap: 6px; padding: 0 var(--sp-2); }",
-    "  .apps .app { gap: 6px; padding: 0 var(--sp-5); }"
-   ],
+   "append": "\n@media (min-width: 1161px) { .apps .app { padding: 0 36px; } }\n",
    "pages": "/team,/machines"
   },
   {
@@ -213,10 +210,10 @@
    "check": "layout check (Chrome)",
    "run": "layout",
    "expect": "a placeholder is longer than its field",
-   "file": "web/i18n-cs.js",
+   "file": "web/labs.html",
    "replace": [
-    "'Zeptej se na studio'",
-    "'Zeptej se na cokoli o svém studiu a o všem kolem'"
+    "placeholder=\"Ask about your studio\"",
+    "placeholder=\"Ask anything about your studio and everything around it, at any length\""
    ],
    "pages": "/labs"
   },
@@ -266,34 +263,22 @@
    "expect": "count chips do not add up",
    "file": "web/outreach.js",
    "replace": [
-    "x.w, h('b', null, String(x.n)))));",
-    "x.w, h('b', null, String(x.n + 1)))));"
+    "x.word, h('b', null, String(x.n))))));",
+    "x.word, h('b', null, String(x.n + 1))))));"
    ],
    "pages": "/outreach"
-  },
-  {
-   "name": "English line left in Czech",
-   "check": "layout check (Chrome)",
-   "run": "layout",
-   "expect": "English left in the Czech look",
-   "file": "web/i18n-cs.js",
-   "replace": [
-    "    'The agents have it.': 'Agenti to mají.',\n",
-    ""
-   ],
-   "pages": "/tasks"
   },
   {
    "name": "picture mostly empty",
    "check": "layout check (Chrome)",
    "run": "layout",
    "expect": "a picture leaves most of its height empty",
-   "file": "web/machines.js",
+   "file": "web/rank.js",
    "replace": [
-    "const flat = ring.length <= 2;",
-    "const flat = false;"
+    "<text x=\"${x(i)}\" y=\"${H - 6}\"",
+    "<text x=\"${x(i)}\" y=\"${T + 30}\""
    ],
-   "pages": "/machines"
+   "pages": "/rank"
   },
   {
    "name": "button too small to tap",
@@ -302,8 +287,8 @@
    "expect": "a button is too small to tap on a phone",
    "file": "web/machines.css",
    "replace": [
-    "  .map-refresh::after, .map-sheet .x::after {",
-    "  .map-sheet .x::after {"
+    "margin-top: var(--sp-4); height: 40px; }",
+    "margin-top: var(--sp-4); }"
    ],
    "pages": "/machines"
   },

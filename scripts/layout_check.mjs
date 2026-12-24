@@ -12,14 +12,13 @@
 //   - a progress bar that disagrees with the "3 of 9" counter beside it (the Decisions bar sat at 57% on
 //     "1 of 9": it counted answered cards while the counter said where he was, 2026-11-24)
 // and what the AI UI reviewer (scripts/ui_review.py) kept finding by eye, each now a rule (task 2000, 2026-11-29):
-//   - a header button pushed onto a second row (the CZ / EN button at 1280 px on the System pages)
+//   - a header button pushed onto a second row (a header button at 1280 px on the System pages)
 //   - a control that stays under another pinned layer wherever he scrolls (the feedback button on Decisions' Next)
 //   - a broken sentence: "never ago", a doubled word ("před před"), a line that starts with "of" (its amount missing)
 //   - a placeholder longer than its field, text cut with no "…", a drawn label running out of its picture
 //   - text drawn smaller than 9 px
 //   - a table that shows its header and nothing else: no rows, no word that it is empty
 //   - a button with no name: no text, no label for a screen reader
-//   - in Czech, one of the hub's own English lines left as written (no entry in web/i18n-cs.js)
 //   - count chips that do not add up to the list they split (Outreach: a lead in a state with no chip)
 // and what the /machines polish pass found (2026-12-01):
 //   - a picture that leaves most of its height empty (the Machines map: three dots on a line in a 460 px card)
@@ -28,6 +27,10 @@
 // and what the feedback pen's picture got wrong (task 1964):
 //   - a pinned part (the header, the phone's tab bar) drawn somewhere else than the page shows it once he has
 //     scrolled (the header was missing from the picture in the night theme)
+// and what the header did on wide screens (2026-12-13: buttons on a third row at 1440 px and wider, while 1280 px,
+// the one desktop width drawn, was fine; task 2466):
+//   - the header measured at every common desktop width (HEADER_WIDTHS), not only 1280: the logo, the main tabs,
+//     the main tab's pages and the search pill on one line, two rows at most
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
@@ -39,6 +42,8 @@ const STATE = arg('--state');
 const ONLY = (arg('--pages') || process.env.LAYOUT_PAGES)?.split(',') || PAGES;  // --pages /team,/power: a quick look at one page while fixing it
 const PEN_PAGE = '/tasks';  // the pen's picture is checked on one page: its copy is made by the shell, the same everywhere
 const COUNT = '188';  // a three-digit count: the widest the badge gets
+// desktop widths the header is measured at: both ends of each step in web/hub.css, small laptops to a 1920 screen
+const HEADER_WIDTHS = [901, 960, 1024, 1160, 1161, 1240, 1241, 1280, 1366, 1400, 1401, 1440, 1536, 1680, 1920];
 const TAPS = ['/machines'];  // pages whose every button takes a finger's tap on a phone (add a page once it passes)
 const FINGER = 40;  // px: a tap area at least this wide and high (Apple asks 44, the visible part may be smaller)
 // the classes the shell adds at run time (the badge's pulse after a new decision): forced on, as they happen live
@@ -100,9 +105,28 @@ function measure([count, live]) {
   return { header, pills, bars, leaks, overflow: document.documentElement.scrollWidth - innerWidth };
 }
 
+// Runs in the page: the header at this width. The logo, the main tabs, the main tab's pages and the search pill share
+// one line; the page's own views and tools may take a second; never a third.
+function headerRows() {
+  const row = document.querySelector('.top .top-row');
+  if (!row) return [];
+  const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkVisibilityCSS: true });
+  const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+  const kids = [...row.children].filter((el) => shown(el) && el.getBoundingClientRect().height > 0);
+  const name = (el) => (el.getAttribute('class') || el.localName).split(/\s+/)[0];
+  const out = [];
+  const logo = kids.filter((el) => el.matches('.brand, .apps, .sys, .cmdk-btn'));
+  const off = logo.filter((el) => Math.abs(mid(el) - mid(logo[0])) >= 14).map(name);
+  if (off.length) out.push(`${off.join(', ')} below the logo's line`);
+  const lines = [];
+  for (const el of kids) { const y = mid(el); if (!lines.some((l) => Math.abs(l - y) < 14)) lines.push(y); }
+  if (lines.length > 2) out.push(`${lines.length} rows`);
+  return out;
+}
+
 // Runs in the page: what the AI reviewer used to find by eye. Each list holds one line per problem.
 function inspect([finger]) {
-  const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [], foreign: [],
+  const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [],
     empty: [], taps: [] };
   const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const said = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
@@ -115,7 +139,7 @@ function inspect([finger]) {
     return null;
   };
 
-  // the header's round buttons (feedback, theme, CZ / EN) sit on the logo's line, or beside the page's own tools
+  // the header's round buttons (feedback, theme) sit on the logo's line, or beside the page's own tools
   // when those wrap; never on a row of their own
   if (innerWidth > 900) {
     const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
@@ -142,6 +166,22 @@ function inspect([finger]) {
     }
   };
   stuck('wherever the page is scrolled', (el) => pinned(el) && getComputedStyle(pinned(el)).position === 'fixed');
+  // the feedback pen lies on nothing he could tap before he scrolls (it sat on Journeys' next arrow, 2026-12-23)
+  const bubble = document.querySelector('.fb-toggle'), bar = document.querySelector('.apps');
+  const spot = bubble?.getBoundingClientRect(), dock = bar?.getBoundingClientRect();
+  if (spot && !(dock && getComputedStyle(bar).position === 'fixed' && spot.top >= dock.top)) {
+    for (const el of document.querySelectorAll(CONTROLS)) {
+      const r = el.getBoundingClientRect();
+      if (el !== bubble && shown(el) && !pinned(el) && r.right > spot.left && r.left < spot.right && r.bottom > spot.top && r.top < spot.bottom) {
+        out.covered.push(`${name(el)} sits under the feedback pen`);
+      }
+    }
+  }
+  // a decision's top line: the ⋯ beside the age and 👎, never alone on a second line
+  for (const more of document.querySelectorAll('.dtop .qmore-btn')) {
+    const age = more.closest('.dtop')?.querySelector('.dage');
+    if (age && shown(more) && more.getBoundingClientRect().top >= age.getBoundingClientRect().bottom) out.rows.push(name(more));
+  }
   const y = scrollY;
   scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
   // (a layer pinned to the top lets go of what is under it as soon as he scrolls back up)
@@ -207,19 +247,6 @@ function inspect([finger]) {
     const px = Number.parseFloat(cs.fontSize) * scale;
     // (one letter is a mark, like the tier's initial in the rank badge, not text to read)
     if (px >= 1 && px < 9 && /[\p{L}\d]{2}/u.test(t)) out.tiny.push(`"${t.slice(0, 40)}" in ${where} is drawn at ${px.toFixed(1)}px`);
-    // Czech: a line the word list has no entry for (the script keeps only the hub's own lines, see ownLines)
-    if (window.hubT?.has && /[A-Za-z]{3}/.test(t) && t.length <= 600 && !el.closest('code, pre, textarea, [contenteditable], [translate="no"]')
-      && !window.hubT.has(t)) {
-      // a run of parts is judged part by part: one Czech part must not hide an English one beside it
-      for (const part of t.includes(' · ') ? t.split(' · ') : [t]) if (!window.hubT.has(part)) out.foreign.push([part, where]);
-    }
-  }
-  for (const el of document.querySelectorAll('[placeholder], [title], [aria-label]')) {
-    if (!shown(el) || !window.hubT?.has) continue;
-    for (const a of ['placeholder', 'title', 'aria-label']) {
-      const v = (el.getAttribute(a) || '').trim().replace(/\s+/g, ' ');
-      if (/[A-Za-z]{3}/.test(v) && !window.hubT.has(v)) out.foreign.push([v, `${el.localName}[${a}]`]);
-    }
   }
 
   // a placeholder longer than its field
@@ -426,14 +453,6 @@ function jsonPart(body) {
   return from < 0 || to < from ? body : body.slice(from, to + 1);
 }
 
-// Every Czech line web/i18n-cs.js holds: the right-hand side of each exact entry, read as strings (never run).
-function czechLines() {
-  const src = readFileSync(new URL('../web/i18n-cs.js', import.meta.url), 'utf8');
-  const body = src.slice(src.indexOf('\n  exact: {'), src.indexOf('\n  patterns: {'));  // the header comment names both too
-  const words = jsStrings(body).map((w) => w.replace(/\\(['"`\\])/g, '$1'));
-  return new Set(words.filter((_, k) => k % 2 === 1));
-}
-
 // The hub's own English lines: every string the pages' and the hub's sources hold, to tell them from what agents wrote
 // (a task title stays as written). A template's ${...} or {...} matches anything, but then three whole words must be
 // fixed around it.
@@ -450,7 +469,7 @@ function ownLines() {
   };
   const web = new URL('../web/', import.meta.url);
   for (const file of readdirSync(web)) {
-    if (file === 'i18n-cs.js' || !/\.(js|html)$/.test(file)) continue;
+    if (!/\.(js|html)$/.test(file)) continue;
     const src = readFileSync(new URL(file, web), 'utf8');
     if (file.endsWith('.html')) {
       for (const m of withoutCode(src).matchAll(/>([^<>]+)<|(?:placeholder|title|aria-label)="([^"]+)"/g)) add(m[1] || m[2]);
@@ -468,19 +487,9 @@ function ownLines() {
     const code = pythonCode(readFileSync(new URL(file, hub), 'utf8'));
     for (const [text, formatted] of pyStrings(code)) add(text, formatted ? fHoles : (t) => [t]);
   }
-  // a line that is itself one of the Czech words (the voice desk speaks Czech from hub/) is a translation, not English
-  const czech = czechLines();
-  return (text) => !czech.has(text) && (exact.has(text) || loose.some((re) => re.test(text)));
+  return (text) => exact.has(text) || loose.some((re) => re.test(text));
 }
 
-// Also the hub's own: plain English nobody stored. A line put together in the page ("3 this week") matches no one
-// string in the sources, so: several ASCII words, one of them an everyday English one, and not part of anything the
-// hub's API sent (what agents wrote: task titles, questions, session names).
-// (no "to", "on", "no", "by", "a", "do": Czech has them too)
-const EVERYDAY = /\b(the|this|that|is|are|was|not|yet|of|in|for|with|from|ago|last|next|never|every|all|and|or|has|have|when|week|day|days|read|sent|before|since|until)\b/i;
-function madeUpHere(text, data) {
-  return /^[\x20-\x7E…·–—’“”]+$/.test(text) && text.split(' ').length > 1 && EVERYDAY.test(text) && !fromData(text, data);
-}
 // Part of something the hub's API sent, or holding it: what agents wrote. What the hub sent in its own words
 // ("never read") is not an agent's text and stays a suspect.
 const ownMemo = new Map();
@@ -576,10 +585,14 @@ const SAYS = {
   tables: 'a table shows only its header',
   unnamed: 'a button has no name',
   sums: 'count chips do not add up',
-  foreign: 'English left in the Czech look (add its line to web/i18n-cs.js)',
   empty: 'a picture leaves most of its height empty (fit it to what it draws)',
   taps: 'a button is too small to tap on a phone (give it a bigger tap area)',
 };
+// The feature map (web/ux-map.json, task 2496): every part it names must still exist on its page. A part that only
+// shows in some state (a drawer, a hash view, an empty list) says so in its "when" and is not required here.
+const UXMAP = JSON.parse(readFileSync(new URL('../web/ux-map.json', import.meta.url), 'utf8')).parts || [];
+const uxFound = new Set();
+const uxOn = (path) => UXMAP.filter((p) => p.page === 'shell' || '/' + p.page === path);
 const own = ownLines();
 if (!LIVE.length) throw new Error('no run-time badge class found in web/hub.js: update LIVE in this script');
 const browser = await launch();
@@ -609,6 +622,8 @@ for (const view of VIEWS) {
         }
       }
       seen.push([path, m.header]);
+      for (const id of await page.evaluate((ps) => ps.filter((p) => { try { return document.querySelector(p.selector); } catch { return false; } })
+        .map((p) => p.id), uxOn(path))) uxFound.add(id);
       for (const p of m.pills) problems.push(`${label}: a header pill is stretched: ${p}`);
       for (const l of m.leaks) problems.push(`${label}: a missing value is shown as a word: ${l}`);
       for (const b of m.bars) problems.push(`${label}: a progress bar disagrees with its counter: ${b}`);
@@ -618,11 +633,16 @@ for (const view of VIEWS) {
       for (const [k, list] of Object.entries(seenBy)) {
         for (const x of list) {
           if (k === 'twice') { if (!fromData(x[0], data)) problems.push(`${label}: ${SAYS.words}: ${x[1]}`); }  // "bye bye" in a task title is his
-          else if (k !== 'foreign') problems.push(`${label}: ${SAYS[k]}: ${x}`);
-          else if (own(x[0]) || madeUpHere(x[0], data)) problems.push(`${label}: ${SAYS[k]}: "${x[0].slice(0, 70)}" in ${x[1]}`);
+          else problems.push(`${label}: ${SAYS[k]}: ${x}`);
         }
       }
-      if (view.name === 'desktop' && mode.theme === 'paper') {
+      if (view.name === 'desktop') {
+        for (const w of HEADER_WIDTHS) {
+          await page.setViewportSize({ width: w, height: view.viewport.height });
+          await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+          for (const x of await page.evaluate(headerRows)) problems.push(`${label} at ${w}px: ${SAYS.rows}: ${x}`);
+        }
+        await page.setViewportSize(view.viewport);
         // a second load, as he sees the page all day: fonts cached, nothing held back by font-display: optional
         await page.reload({ waitUntil: 'networkidle', timeout: 20000 }).catch(() => page.waitForLoadState('load'));
         await page.evaluate(() => document.fonts.ready);
@@ -659,6 +679,11 @@ for (const view of VIEWS) {
   }
 }
 await browser.close();
+if (STATE !== 'empty') {  // the full data draws every part a page has; the empty hub may rightly lack lists and cards
+  for (const p of UXMAP.filter((x) => !x.when && !uxFound.has(x.id) && (x.page === 'shell' || ONLY.includes('/' + x.page)))) {
+    problems.push(`web/ux-map.json: "${p.id}" (${p.label}) matches nothing on its page: its selector ${p.selector} is stale; fix it or say "when" it shows`);
+  }
+}
 if (problems.length) {
   console.log([...new Set(problems)].join('\n'));
   console.log(`\n${problems.length} layout problem(s). Fix the page; the header's own look lives in web/hub.css.`);

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # pyright: strict
 """Start a throwaway hub, full of made-up data and then empty, and draw and measure every page each time
-(scripts/layout_check.mjs).
+(scripts/layout_check.mjs), and watch it load (scripts/loading_check.mjs); then an answer that
+does not reach the hub (scripts/answer_check.mjs).
 
   python3 scripts/layout_check.py                  # what scripts/check runs
   python3 scripts/layout_check.py --shots DIR      # also keep a picture of every page
@@ -71,7 +72,7 @@ def wait_up(port: int, proc: subprocess.Popen[bytes], seconds: float = 20) -> No
 # Programs the hub runs that reach outside this box (a box over ssh, the tailnet, GitHub, the phone, the key store,
 # the model): a throwaway hub finds stubs first on its PATH. Each logs its call to STUB_LOG and answers like a box
 # that is away; tailscale answers with the made-up tailnet in TAILNET (seed_tailnet), else "no devices".
-STUBS = ('ssh', 'tailscale', 'gh', 'telegram-alarm', 'secrets', 'claude')
+STUBS = ('ssh', 'tailscale', 'gh', 'notify', 'telegram-alarm', 'secrets', 'claude')
 STUB_LOG = 'stub-calls.log'
 TAILNET = 'tailnet.json'
 
@@ -95,7 +96,6 @@ def stubs(tmp: str) -> str:
 # the box the check runs on (a box with no tailnet drew another map than one with fourteen boxes): the example
 # settings' always-on machines and more, a long name, asleep, offline, relayed and expiring ones. An empty hub sees
 # no tailnet: its map is the hub and its two always-on boxes on one line.
-# (No box named like one of the page's own words, "phone" or "laptop": the Czech check would take its name for English.)
 TAILNET_EXTRA = ['gamer', 'nas', 'tv', 'tablet', 'printer', 'build-runner-01', 'living-room-media-server']
 
 
@@ -119,6 +119,84 @@ def seed_tailnet(tmp: str) -> None:
     names = [n for n, m in conf['machines'].items() if n != hub and m.get('always_on')] + TAILNET_EXTRA
     with open(os.path.join(tmp, TAILNET), 'w', encoding='utf-8') as f:
         json.dump({'Self': node(0, hub), 'Peer': {f'peer{i}': node(i, n) for i, n in enumerate(names, 1)}}, f)
+
+
+# A made-up client app for the full pass (/clients): its diagram, its watch and its run log, with a long file name, a
+# failed run, a certificate about to end and a closed outage. An empty hub has no client app: the page says so.
+CLIENT_FLOW = """
+[[pipeline]]
+name = "client-shop"
+title = "Client shop"
+why = "A made-up client app."
+[[pipeline.step]]
+id = "upload"
+title = "Client sends a file"
+label = "The client opens the site and picks a workbook"
+kind = "client"
+next = ["app"]
+[[pipeline.step]]
+id = "app"
+title = "The app"
+label = "The web app takes the file and hands it to the checks"
+kind = "service"
+part = "app"
+breaks = "Nobody can send anything until it is back."
+next = ["checks"]
+[[pipeline.step]]
+id = "checks"
+title = "Every check that runs over the whole workbook"
+label = "The checks go through every line"
+kind = "job"
+part = "runs"
+next = ["report"]
+[[pipeline.step]]
+id = "rules"
+title = "Their rules"
+label = "The rules the client keeps in the app"
+kind = "store"
+part = "data"
+next = ["checks", "backup"]
+[[pipeline.step]]
+id = "backup"
+title = "Backup"
+label = "A nightly copy of the rules"
+kind = "job"
+part = "backup"
+next = []
+[[pipeline.step]]
+id = "report"
+title = "Client gets a report"
+label = "A page and a workbook with every mistake"
+kind = "client"
+next = []
+"""
+
+
+def seed_client(tmp: str) -> dict[str, object]:
+    """Writes the client app's files into tmp; returns the settings that point the hub at them."""
+    now = time.time()
+    states = ['ok', 'ok', 'failed', 'ok', 'empty', 'ok', 'cut', 'ok', 'ok', 'ok', 'ok', 'ok']
+    runs = [{'id': i, 'at': time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(now - (i * 9 + 1) * 86400)),
+             'file': f'budget-{i}.xlsx' if i % 3 else 'A very long workbook name nobody shortened, version 12 final (2).xlsx',
+             'items': 1200 + i, 'findings': i * 7 % 23, 'suspected': i, 'unverifiable': 1, 'ms': 900 + i * 400, 'state': state,
+             'error': 'The workbook has no sheet with a budget' if state == 'failed' else None} for i, state in enumerate(states)]
+    good = {'ok': True, 'confirmed': False, 'note': ''}
+    status = {'at': now, 'since': now - 20 * 86400,
+              'checks': {'app': {**good, 'value': ''}, 'disk': {**good, 'value': '62 %'}, 'backup': {**good, 'value': '9 h'},
+                         'cert': {'ok': False, 'confirmed': True, 'value': '6 days',
+                                  'note': 'certificate ends in 6 days and did not renew'}},
+              'outages': [{'start': now - 5 * 86400, 'end': now - 5 * 86400 + 2400, 'part': 'app', 'note': 'no answer'}]}
+    files = {'client-status.json': json.dumps(status), 'client-flow.toml': CLIENT_FLOW,
+             'client-runs.json': json.dumps({'total': len(runs), 'rules': {'active': 9, 'total': 11}, 'runs': runs})}
+    at = {name: os.path.join(tmp, name) for name in files}
+    for name, text in files.items():
+        with open(at[name], 'w', encoding='utf-8') as f:
+            f.write(text)
+    return {'workflows': {'registry': at['client-flow.toml']},
+            'clients': {'shop': {'name': 'Example shop', 'what': 'Finds mistakes in workbooks', 'url': 'https://shop.example.com',
+                                 'machine': 'server', 'pipeline': 'client-shop',
+                                 'status': ['cat', at['client-status.json']],
+                                 'runs': ['cat', at['client-runs.json']]}}}
 
 
 def settings(root: str, tmp: str) -> str:
@@ -187,6 +265,10 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
         seed_brain(env['OUTREACH_BRAIN'], leads=seed is not None)  # made-up leads, never the box's own
         if seed is not None:
             seed_tailnet(tmp)  # a made-up tailnet, never the box's own
+            with open(env['BEACON_CONFIG'], encoding='utf-8') as f:
+                config = json.load(f)
+            with open(env['BEACON_CONFIG'], 'w', encoding='utf-8') as f:
+                json.dump({**config, **seed_client(tmp)}, f)
         chrome = shutil.which('google-chrome')
         if 'CHROME' not in env and chrome:
             env['CHROME'] = chrome
@@ -228,7 +310,7 @@ def main() -> int:
     # handed over in the environment, so the browser's command line holds only fixed words
     pages = [p.strip() for p in (args.pages or '').split(',') if p.strip()]
     for p in pages:
-        if not re.fullmatch(r'/[a-z]+', p):
+        if not re.fullmatch(r'/[a-z-]+', p):
             parser.error(f'not a page: {p!r} (write /team,/power)')
     chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '', 'LAYOUT_PAGES': ','.join(pages)}
     for name, seed in STATES:
@@ -236,6 +318,12 @@ def main() -> int:
             run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v}}
             code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name],
                                   env=run_env, cwd=ROOT, check=False).returncode
+            if seed is not None:  # how the pages load, on the hub that has something to show
+                code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'loading_check.mjs'), hub],
+                                      env=run_env, cwd=ROOT, check=False).returncode or code
+                if not pages or '/decisions' in pages:  # last: it answers a card of the made-up data
+                    code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'answer_check.mjs'), hub],
+                                          env=run_env, cwd=ROOT, check=False).returncode or code
         worst = worst or (1 if code else 0)  # a run killed by a signal has a negative code: red too
     return worst
 

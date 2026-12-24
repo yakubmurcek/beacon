@@ -635,6 +635,9 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
     def test_a_look_question_from_elsewhere_is_marked_on_its_card(self):
         q = self.server.Handler.questions.create({'question': 'Merge the redesign?', 'options': ['Yes'], 'project': 'x'})
         self.assertTrue(q['needs_see'])
+        self.assertFalse(self.server.Handler.questions.create({'question': 'Merge the redesign?', 'options': ['Yes'],
+                                                               'context': 'https://github.com/o/r/pull/7',
+                                                               'project': 'y'})['needs_see'])  # its link is there
         self.assertFalse(self.server.Handler.questions.create({'question': 'Renew OpenCode Go?', 'options': ['Yes'],
                                                                'project': 'x'})['needs_see'])
         with self.assertRaises(ValueError):
@@ -1166,7 +1169,7 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         for text in ("I'll fix it now.", "Tomorrow's picks will show whether it worked.",
                      "When the reminder comes tomorrow, write it here and I'll read the log.",
                      "Tell me and I'll start the import tonight.", 'Run `tomorrow I\'ll check` in the shell.',
-                     'The scout runs every night at 01:00.', "If it fails tonight, I'll get a Telegram alarm.",
+                     'The scout runs every night at 01:00.', "If it fails tonight, I'll get a phone alarm.",
                      "I'll fix the Monday bug now.", "Next step: reply and I'll make the change tonight.",
                      'Napiš mi a zítra to zkontroluju.'):
             self.assertFalse(cli.later_promise(text), text)
@@ -1304,6 +1307,27 @@ class BadQuestionsTest(LiveHub, unittest.TestCase):
                                                  'context': '- 🚀 another page'}, self.AGENT)
         self.assertEqual(code, 400)
         self.assertIn('the same words as 1 open card', out['error'])
+
+    def test_a_strict_ask_must_fit_the_cards_shape(self):
+        """The card shows one line of why under the title and folds the rest (2026-12-21: "we should constrain it")."""
+        ask = {'question': 'Put the page live?', 'options': ['Yes', 'No'], 'strict': True}
+        code, out = self.call('/api/questions', {**ask, 'context': '- 🎙️ ' + 'a very long reason ' * 12}, self.AGENT)
+        self.assertEqual(code, 400)
+        self.assertIn('a long first line', out['error'])
+        many = '\n'.join(f'- 🧩 point {i}' for i in range(6))
+        code, out = self.call('/api/questions', {**ask, 'context': many}, self.AGENT)
+        self.assertEqual(code, 400)
+        self.assertIn('too much context (6 lines)', out['error'])
+        # The agent's own notes below a --- line are not his to read: they do not count.
+        fits = '- 🎙️ Built and checked; it waits for you because it adds a table\n- ↩️ One revert takes it out\n---\n' + many
+        code, q = self.call('/api/questions', {**ask, 'context': fits}, self.AGENT)
+        self.assertEqual((code, q['lint']), (201, []))
+
+    def test_a_non_strict_long_card_logs_no_shape_lint(self):
+        """Endings, note asks and box cards write long contexts on purpose: kept, and not in the bad-card log."""
+        code, q = self.call('/api/questions', {'question': 'Which plan?', 'options': ['Monthly', 'Yearly'],
+                                               'context': 'A long recap. ' * 80}, self.AGENT)
+        self.assertEqual((code, q['lint']), (201, []))
 
     def test_a_refused_ask_outside_any_task_files_no_task(self):
         before = len(self.call('/api/tasks')[1]['tasks'])

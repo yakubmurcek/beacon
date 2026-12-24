@@ -106,10 +106,12 @@ def codex_request(text):
     return body or text
 
 
-def fold(text):
+def fold(text: str | None) -> str | None:
     """Lowercase without accents, for search."""
     if text is None:
         return None
+    if text.isascii():  # nothing to strip: twenty times faster, and most text is
+        return text.casefold()
     return ''.join(c for c in unicodedata.normalize('NFKD', text.casefold()) if not unicodedata.combining(c))
 
 
@@ -206,6 +208,7 @@ def not_human(text):
 
 
 CACHE_MAX = 4000        # day aggregates kept (days x filter combinations)
+WARM_STEP = 30          # days read at once while warming up
 PALETTE_SIZE = 7        # projects with their own color; the rest are "Other"
 TOKEN_FIELDS = ('input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h', 'reasoning')
 TABLES = ('model', 'project', 'machine', 'agent')
@@ -291,6 +294,7 @@ class Store:
         self._cache = collections.OrderedDict()
         self._gen = collections.Counter()  # bumped per date on ingest; a stale build is not cached
         self._lock = threading.Lock()
+        self.warming = False  # the usage history is being read in after a start (ranked)
         self.on_live = None  # set by tasks.Tasks: settles waiting sessions whose tasks are all closed
         with self.connect() as con:
             if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'events'").fetchone() and 'effort' not in [
@@ -505,9 +509,17 @@ class Store:
         return out
 
     def warm(self, days=800):
-        """Fill the cache for recent history so the first year view is fast."""
-        today = datetime.date.fromisoformat(self.today())
-        self.day_aggs([(today - datetime.timedelta(days=i)).isoformat() for i in range(days)])
+        """Fill the cache for recent history so the first year view is fast: newest first and WARM_STEP days at a time,
+        so a page that comes meanwhile finds the days it needs. In one go it held every event in memory and gave
+        nothing back until the end, and the first /api/meta read the same year beside it (112 s, 2026-12-23)."""
+        self.warming = True
+        try:
+            today = datetime.date.fromisoformat(self.today())
+            dates = [(today - datetime.timedelta(days=i)).isoformat() for i in range(days)]
+            for i in range(0, days, WARM_STEP):
+                self.day_aggs(dates[i:i + WARM_STEP])
+        finally:
+            self.warming = False
 
     # ------------------------------------------------------------ reads
 
@@ -516,20 +528,41 @@ class Store:
             machines = [dict(r, counts=json.loads(r['counts'] or '{}'))
                         for r in con.execute('SELECT * FROM machines ORDER BY name')]
             lo, hi, n = con.execute('SELECT min(ts), max(ts), count(*) FROM events').fetchone()
+        slots, options = self.ranked()
+        return {
+            'today': self.today(), 'tz': str(self.tz), 'now': time.time(), 'machines': machines,
+            'first_date': self.local_date(lo) if lo else None,
+            'last_date': self.local_date(hi) if hi else None, 'events': n,
+            'palette': slots, 'options': options,
+            'live': self.live(),
+        }
+
+    def ranked(self):
+        """(color slot per top project of the last 30 days, every filter's choices of the last year, most active first).
+        Active minutes take a year of history: while that is still being read in after a start, the slots as last given
+        and the choices by their number of events, straight from the database, so the first visitor never waits for it."""
         today = datetime.date.fromisoformat(self.today())
+        if self.warming:
+            since, _ = self.day_bounds((today - datetime.timedelta(days=364)).isoformat())
+            sessions, count = {}, collections.Counter()
+            with self.connect() as con:
+                slots = dict(con.execute('SELECT project, slot FROM palette').fetchall())
+                for r in con.execute('SELECT agent, machine, session, project, count(*) AS n FROM events WHERE ts >= ? '
+                                     'GROUP BY agent, machine, session, project', (since,)):
+                    at = sessions.setdefault((r['agent'], r['machine'], r['session']), {})
+                    if r['project']:
+                        at[r['project']] = r['n']
+            for (agent, machine, _), projects in sessions.items():
+                n = sum(projects.values())
+                count.update({('agent', agent): n, ('machine', machine): n, ('project', main_project(projects)): n})
+            return slots, {k: [name for (key, name), _ in count.most_common() if key == k] for k in FILTER_KEYS}
         last = lambda n: merge(self.day_aggs([(today - datetime.timedelta(days=i)).isoformat() for i in range(n)]).values())
         recent, year = last(30), last(365)
         by_active = lambda agg, k: [name for name, b in sorted(agg['tables'][k].items(),
                                                                 key=lambda x: (-x[1]['active_min'], x[0]))]
-        return {
-            'today': today.isoformat(), 'tz': str(self.tz), 'now': time.time(), 'machines': machines,
-            'first_date': self.local_date(lo) if lo else None,
-            'last_date': self.local_date(hi) if hi else None, 'events': n,
-            # Top projects of the last 30 days keep one color in every view, whatever the filter.
-            'palette': self.palette([p for p in by_active(recent, 'project') if not p.startswith('(')][:PALETTE_SIZE]),
-            'options': {k: by_active(year, k) for k in FILTER_KEYS},
-            'live': self.live(),
-        }
+        # Top projects of the last 30 days keep one color in every view, whatever the filter.
+        return (self.palette([p for p in by_active(recent, 'project') if not p.startswith('(')][:PALETTE_SIZE]),
+                {k: by_active(year, k) for k in FILTER_KEYS})
 
     def palette(self, top):
         """Color slot per top project, remembered so a reshuffle of the ranking doesn't recolor them:

@@ -1,29 +1,64 @@
 // What the hub's pages share (tasks.js, questions.js): elements, time, markdown, the API, toast
 // and menu. Loaded first; each page's script builds on these globals. Plain JS, no build.
 
+import { watching } from './load.js';
+
+export { keepFresh, shape, shapeOff } from './load.js';
+
 export const $ = (id) => document.getElementById(id);
 
 // The last data a page showed, kept in this browser, so the next load paints at once and refreshes
 // behind it instead of showing an empty page first. Storage can be full or blocked: then no snapshot.
 export const snap = {
-  get(k) { try { return JSON.parse(localStorage.getItem('hub.snap.' + k)); } catch { return null; } },
-  set(k, v) { snapPut('hub.snap.' + k, JSON.stringify(v)); },
-};
-// iPhone Safari keeps ~5 MB a site and every page snapshots: when it is full, the biggest other
-// snapshots go (that page loads from the hub once) and the page in front keeps its instant paint.
-function snapPut(key, text) {
-  for (let i = 0; i < 4; i++) {
-    // Sonar S8475 (NOSONAR below): a fixed hub.snap.* key holding the page's own API JSON; read back only via JSON.parse and drawn with the same escaping as fresh data
-    try { localStorage.setItem(key, text); return; } catch { /* full, or blocked */ }  // NOSONAR
-    let big = null, size = 0;
+  get(k) {
     try {
-      for (let j = 0; j < localStorage.length; j++) {
-        const k = localStorage.key(j), n = k !== key && k.startsWith('hub.snap.') ? localStorage.getItem(k).length : 0;
-        if (n > size) { big = k; size = n; }
-      }
+      const v = JSON.parse(localStorage.getItem(SNAP + k));
+      ownShown ||= v !== null && ownPage(k);
+      return v;
+    } catch { return null; }
+  },
+  set(k, v) { ownShown ||= ownPage(k); snapPut(SNAP + k, JSON.stringify(v)); },
+  /** What only his login may read leaves this browser. */
+  forget() {
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith(SNAP) && OWN.test(k.slice(SNAP.length))) localStorage.removeItem(k); } catch { /* blocked */ }
+  },
+};
+const SNAP = 'hub.snap.', SNAP_AT = 'hub.snapAt';  // SNAP_AT: when each snapshot was last written, by key
+// Kept answers the hub gives only to his login (tests/test_shared_js.py fails when one is missing here).
+const OWN = /^(beacon-map$|usage-map$|events$|meetings$|clients$|logins$|week|kn\.|buildlog\.|moves\.)/;
+const ownPage = (k) => OWN.test(k) && !/^(logins$|moves\.)/.test(k);  // these two are only a part of an open page
+let ownShown = false;  // this page shows such an answer
+if (document.documentElement.dataset?.own === undefined) snap.forget();  // the hub marks a page his login opened (server.py static_body)
+
+/** A read was refused, his login is gone: the kept answers go, and a page that shows one starts again without it. */
+export function signedOut() {
+  snap.forget();
+  if (ownShown) location.reload();
+  ownShown = false;
+}
+// iPhone Safari keeps ~5 MB a site and every page snapshots: when it is full, the page he has not opened for longest
+// gives its place (that page loads from the hub once) and the page in front keeps its instant paint.
+function snapPut(key, text) {
+  /** @type {Record<string, number>} */
+  let at = {};
+  try {
+    if (localStorage.getItem(key) === text) return;  // nothing new: no write
+    at = JSON.parse(localStorage.getItem(SNAP_AT) || '{}');
+  } catch { /* blocked, or not ours: the write below says so */ }
+  for (let i = 0; i < 12; i++) {
+    // Sonar S8475 (NOSONAR below): a fixed hub.snap.* key holding the page's own API JSON; read back only via JSON.parse and drawn with the same escaping as fresh data
+    try {
+      localStorage.setItem(key, text);  // NOSONAR
+      localStorage.setItem(SNAP_AT, JSON.stringify({ ...at, [key]: Date.now() }));
+      return;
+    } catch { /* full, or blocked */ }
+    try {
+      const old = Object.keys(localStorage).filter((k) => k !== key && k.startsWith(SNAP)).sort((x, y) => (at[x] || 0) - (at[y] || 0))[0];
+      localStorage.removeItem(key);
+      if (!old) return;
+      localStorage.removeItem(old);
+      delete at[old];
     } catch { return; }  // storage blocked: no snapshots at all
-    if (!big) return;
-    try { localStorage.removeItem(key); localStorage.removeItem(big); } catch { return; }
   }
 }
 export function setDecisionsBadge(n) {  // the shell's Decisions count (hub.js keeps it fresh between answers)
@@ -32,6 +67,10 @@ export function setDecisionsBadge(n) {  // the shell's Decisions count (hub.js k
   try { localStorage.setItem('hub.decisionsOpen', String(n)); } catch { /* blocked */ }
 }
 export const DAY = 86400;
+
+/** Questions Labs answers well, offered where he can ask (Labs, ⌘K) before he has saved views of his own. */
+export const ASK_STARTERS = ['What needs me right now?', 'Are my machines OK?', 'How much did my agents do this week?',
+  'How are my users and money doing?'];
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -48,6 +87,9 @@ export function h(tag, attrs, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
   return el;
 }
+/** A picture that does not load shows nothing, never the browser's broken icon. `gone` is what goes with it. @param {any} attrs @param {(img: any) => any} [gone] */
+export const picture = (attrs, gone = (img) => img) => h('img', { ...attrs, onerror: (e) => { gone(e.currentTarget).hidden = true; } });
+
 /** An empty state that says what to do: an icon, what is (not) there, and the next move (a link, a button or a line).
  * A bare grey sentence on a blank page reads as broken (his notes: plain text = unfinished).
  * @param {string} icon an emoji  @param {string} text  @param {...any} next */
@@ -60,12 +102,11 @@ export const s = (tag, attrs, ...kids) => h(tag, { ...attrs, svg: true }, ...kid
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// Dates, times, numbers and money: every page writes them through these, in the hub's language
-// (window.hubLocale, set before any module loads; the CZ/EN switch reloads the page) and time zone
+// Dates, times, numbers and money: every page writes them through these, in English (en-GB) and the hub's time zone
 // (settings `timezone`). A timestamp is seconds and shows in the hub's zone; a 'YYYY-MM-DD' day is
 // a calendar day and shows as that day wherever the browser is. tests/test_formats.py keeps every
 // other module off Intl and toLocale*String.
-const locale = () => window.hubLocale || 'en-GB';
+const locale = () => 'en-GB';
 const asDate = (t) => (typeof t === 'number' ? new Date(t * 1000) : t instanceof Date ? t : new Date(`${t}T12:00:00Z`));
 /** A date or time in the hub's language: `opts` are Intl.DateTimeFormat options. */
 export function date(t, opts) {
@@ -182,9 +223,32 @@ function hubApiUrl(path) {
   return u.href;
 }
 
-export async function api(path, body) {
+/** Reads under way, by path: two parts of a page that ask for the same thing at once share one answer. */
+const asking = new Map();
+export function api(path, body) {
+  if (body !== undefined) {  // a write: a read from before it is no answer after it
+    asking.clear();
+    return ask(path, body).finally(() => asking.clear());
+  }
+  if (!asking.has(path)) {
+    const got = ask(path).finally(() => { if (asking.get(path) === got) asking.delete(path); });
+    asking.set(path, got);
+  }
+  return asking.get(path);
+}
+
+function refused(read) {
+  if (read) {
+    signedOut();
+    return new Error('Only you can read this: open it as http://beacon on your own tailnet login.');
+  }
+  return new Error('Not allowed to write here: open this page through its tailnet name (http://beacon) on your own tailnet login.');
+}
+
+async function ask(path, body = undefined) {
   /** @type {RequestInit} */
-  const opts = body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  // a read is asked again every time, but an answer the browser already holds costs a 304; X-Stale-Ok: hub/server.py send_cached
+  const opts = body === undefined ? { cache: 'no-cache', headers: watching() ? { 'X-Stale-Ok': '1' } : {} } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   // A deploy restarts the hub for a few seconds and the proxy answers 502 meanwhile: reads wait it out quietly.
   const url = hubApiUrl(path);
   let r;
@@ -198,8 +262,9 @@ export async function api(path, body) {
     }
     await new Promise((ok) => setTimeout(ok, 1500));
   }
+  if (r.headers.get('X-Stale') === '1') dispatchEvent(new Event('hub:stale'));  // keepFresh() asks again soon
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401) throw new Error('Not allowed to write here: open this page through its tailnet name (http://beacon) on your own tailnet login.');
+  if (r.status === 401) throw refused(body === undefined);
   if (r.status >= 502 && r.status <= 504) throw new Error('Hub is restarting. Back in a moment.');
   if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
   return data;

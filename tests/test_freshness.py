@@ -83,6 +83,7 @@ class Check(unittest.TestCase):
         # A copy matching no version (a hand edit) counts from the oldest version read.
         [p] = freshness.check('gamer', {'files': [{'name': 'tasks CLI', 'sha256': 'edited'}]}, src, NOW)
         self.assertEqual(p['since'], NOW - 3 * DAY)
+        self.assertEqual(p['text'], 'tasks CLI is not a version from main (edited there, or installed from a branch)')
         # No readable history: the latest change, as before.
         bare = Fake(files={'client/tasks': ('v3', NOW - 3600)})
         self.assertEqual(freshness.check('gamer', {'files': [{'name': 'tasks CLI', 'sha256': 'v1'}]}, bare, NOW), [])
@@ -147,6 +148,16 @@ class Hooks(unittest.TestCase):
                         + [('devbox', 'backstop', NOW)] * 5 + [('devbox', 'hook', NOW)] + [('laptop', 'backstop', NOW)])
         self.assertEqual(list(freshness.deaf_hooks(con, NOW)), ['gamer'])
         self.assertEqual(freshness.deaf_hooks(sqlite3.connect(':memory:'), NOW), {})
+
+    def test_sessions_of_background_jobs_are_not_dead_hooks(self):
+        con = sqlite3.connect(':memory:')
+        con.row_factory = sqlite3.Row
+        con.execute('CREATE TABLE endings (session_id TEXT, machine TEXT, source TEXT, created_at REAL, title TEXT)')
+        con.execute('CREATE TABLE job_runs (session TEXT)')
+        con.executemany('INSERT INTO endings VALUES (?, ?, ?, ?, ?)',
+                        [(f'Claude Code:{m}{i}', m, 'backstop', NOW, 'Judge') for m in ('devbox', 'gamer') for i in range(8)])
+        con.executemany('INSERT INTO job_runs VALUES (?)', [(f'Claude Code:devbox{i}',) for i in range(3)] + [(None,)])
+        self.assertEqual(list(freshness.deaf_hooks(con, NOW)), ['gamer'])
 
 
 class OnTheMachinesPage(Box):

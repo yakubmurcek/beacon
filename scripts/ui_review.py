@@ -3,7 +3,7 @@
 """The AI UI reviewer: finds wrong-looking things on every page that no rule names yet.
 
 Draws every page of a throwaway hub (scripts/layout_check.py's) in its data states with scripts/ui_states.mjs
-(STATES: empty and full in the light English and dark Czech looks, normal, and stale on the pages that read the
+(STATES: empty and full in the light and dark looks, normal, and stale on the pages that read the
 collectors), plus the moments a tap opens. Then one model call per page, state and look reads the phone and desktop
 pictures with the page's text against the brief in .claude/agents/ui-reviewer.md, and answers findings as JSON.
 
@@ -47,10 +47,10 @@ STATE_DIR = Path(os.environ.get('QUALITY_STATE', os.path.expanduser('~/.local/st
 # (only the pages that read them); full: many items and the longest text agents write.
 STALE_PAGES = '/team,/inbox,/usage,/machines,/ai,/buildlog,/rank'
 STATES: list[tuple[str, list[str] | None, list[str]]] = [
-    ('empty', None, ['--looks', 'paper-en,cyber-cs']),
-    ('normal', ['--usage'], ['--looks', 'paper-en']),
-    ('stale', ['--usage', '--stale'], ['--looks', 'paper-en', '--pages', STALE_PAGES]),
-    ('full', ['--many', '--long', '--usage'], ['--looks', 'paper-en,cyber-cs', '--moments', '--probe']),
+    ('empty', None, ['--looks', 'night-en']),
+    ('normal', ['--usage'], ['--looks', 'night-en']),
+    ('stale', ['--usage', '--stale'], ['--looks', 'night-en', '--pages', STALE_PAGES]),
+    ('full', ['--many', '--long', '--usage'], ['--looks', 'night-en', '--moments', '--probe']),
 ]
 Finding = dict[str, Any]
 

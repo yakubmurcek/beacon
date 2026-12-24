@@ -1,11 +1,13 @@
 """Machines and background jobs: what the hub shows at /api/machines and when it tells him."""
 import json
 import os
+
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub')]
@@ -62,6 +64,23 @@ class Box(unittest.TestCase):
 
     def keys(self):
         return [k for k, _ in self.sent]
+
+
+class PhoneDown(Box):
+    def test_a_dead_push_channel_shows_on_the_hubs_card(self):
+        hub = machines.HUB_MACHINE
+        self.push(hub, [])
+        old = machines.PHONE
+        machines.PHONE = lambda now: 'phone pings are off: the hub has no push key'
+        try:
+            card = next(m for m in self.m.view()['machines'] if m['machine'] == hub)
+            self.assertIn('phone pings are off: the hub has no push key', card['problems'])
+            self.assertEqual(card['state'], 'warn')
+            machines.PHONE = lambda now: None
+            card = next(m for m in self.m.view()['machines'] if m['machine'] == hub)
+            self.assertEqual(card['problems'], [])
+        finally:
+            machines.PHONE = old
 
 
 class StuckUpdate(Box):
@@ -143,6 +162,17 @@ class Alarms(Box):
         self.push('gamer', [job('sync')], disks=[dict(c, free=500), d])  # D: at 89%: not full, not roomy
         self.m.tick(send=self.send)
         self.assertEqual(self.sent, [('machine:gamer:disk:ok', '🟢 fixed: gamer: disk C: 96% full')])
+
+    def test_a_full_usb_disk_shows_but_never_alarms(self):
+        self.baseline()
+        usb = {'mount': '/mnt/red', 'size': 1000, 'free': 5, 'external': True, 'ro': True}
+        self.push('devbox', [job('sync')], disks=[{'mount': '/', 'size': 1000, 'free': 500}, usb])
+        self.m.tick(send=self.send)
+        self.assertEqual(self.sent, [])
+        box = next(m for m in self.m.view()['machines'] if m['machine'] == 'devbox')
+        self.assertEqual(box['problems'], [])
+        self.assertEqual([(d['label'], d.get('external'), d.get('ro')) for d in box['stats']['disks']],
+                         [('Main disk', None, None), ('Disk red', True, True)])
 
     def test_a_disk_watch_that_moved_away_watches_nothing_here(self):
         self.baseline()
@@ -428,6 +458,32 @@ class View(Box):
         pi = next(x for x in self.m.view()['machines'] if x['machine'] == 'pi')
         self.assertEqual((pi['state'], pi['problems']), ('bad', ['offline']))
 
+    def test_a_silent_machines_jobs_are_not_called_fine(self):
+        # a Pi 18 days gone still showed its jobs ok, with a next run in the past (2026-12-22)
+        self.push('devbox', [job('sync', next_run=time.time() + 60), job('watch', 'running', kind='daemon'),
+                             job('copy', 'failed')])
+        self.age('hosts', 3 * 86400)
+        self.age('live', 3 * 86400)
+        box = next(x for x in self.m.view()['machines'] if x['machine'] == 'devbox')
+        by = {j['name']: j for j in box['jobs']}
+        self.assertEqual([(by[n]['status'], by[n]['next_run']) for n in ('sync', 'watch')], [('unknown', None)] * 2)
+        self.assertEqual(by['sync']['why'], 'not known: the machine has not reported for 3 days')
+        self.assertEqual(by['copy']['status'], 'failed', 'what was broken stays broken')
+
+    def test_a_laptop_asleep_for_an_hour_keeps_its_last_states(self):
+        self.push('laptop', [job('sync')])
+        self.age('hosts', 3600)
+        self.age('live', 3600)
+        box = next(x for x in self.m.view()['machines'] if x['machine'] == 'laptop')
+        self.assertEqual(box['jobs'][0]['status'], 'ok')
+
+    def test_a_one_off_that_failed_weeks_ago_is_listed_not_a_problem(self):
+        for days, state in ((20, 'ok'), (2, 'bad')):
+            self.push('gamer', [job('train', 'failed', kind='schtask', last_run=time.time() - days * 86400)])
+            box = next(x for x in self.m.view()['machines'] if x['machine'] == 'gamer')
+            self.assertEqual((box['state'], box['jobs'][0]['status']), (state, 'failed'))
+            self.assertEqual(len(box['problems']), 0 if state == 'ok' else 1)
+
 
 class Collector(unittest.TestCase):
     def test_report_has_stats_and_caches_jobs(self):
@@ -435,7 +491,7 @@ class Collector(unittest.TestCase):
             path = os.path.join(d, 'c.json')
             calls = []
             real = host.scan_jobs
-            host.scan_jobs = lambda: calls.append(1) or [job('x')]
+            host.scan_jobs = lambda cache: calls.append(1) or [job('x')]
             try:
                 r = host.report(path, now=1000)
                 host.report(path, now=1010)
@@ -458,6 +514,90 @@ class Collector(unittest.TestCase):
         finally:
             host.run = real
         self.assertEqual(got, {'Train': 'failed', 'Killed': 'unknown', 'Cut': 'failed', 'Updater': 'unknown'})
+
+    def test_a_cron_line_calling_notify_is_alarmed(self):
+        tab = ('MAILTO=x\n'
+               '0 3 * * * backup.sh || notify --from Backup "failed"\n'
+               '5 3 * * * sync.sh || /usr/local/bin/telegram-alarm "sync failed"\n'
+               '9 3 * * * run.sh || systemctl start alarm@run.service\n'
+               '0 4 * * * notify-send hi\n'
+               '0 5 * * * fetch.sh --notify\n'
+               '1 5 * * * run.sh || $HOME/bin/telegram-alarm.sh "run failed"\n'
+               '2 5 * * * cp a.txt /srv/notify/ && ls notify\n')
+        real = host.run
+        host.run = lambda cmd, *a, **k: tab if cmd == ['crontab', '-l'] else ''
+        try:
+            got = [j['alarm'] for j in host.cron_jobs()]
+        finally:
+            host.run = real
+        self.assertEqual(got, [True, True, True, False, False, True, False])
+
+    def test_the_hub_alarm_falls_back_to_the_notify_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('notify', 'telegram-alarm'):
+                with open(os.path.join(d, name), 'w') as f:
+                    f.write('#!/bin/sh\n')
+                os.chmod(os.path.join(d, name), 0o700)
+            path, dirs = os.environ.get('PATH', ''), machines.ALARM_DIRS
+            os.environ['PATH'], machines.ALARM_DIRS = d, ()  # this box's own notify must not answer
+            try:
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'notify'))
+                os.remove(os.path.join(d, 'notify'))
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'telegram-alarm'))  # the old name still works
+                os.remove(os.path.join(d, 'telegram-alarm'))
+                self.assertIsNone(machines.alarm_bin())
+                machines.ALARM_DIRS = (d,)  # off PATH, found in a known folder
+                os.environ['PATH'] = ''
+                with open(os.path.join(d, 'notify'), 'w') as f:
+                    f.write('#!/bin/sh\n')
+                os.chmod(os.path.join(d, 'notify'), 0o700)
+                self.assertEqual(machines.alarm_bin(), os.path.join(d, 'notify'))
+            finally:
+                os.environ['PATH'], machines.ALARM_DIRS = path, dirs
+        self.assertFalse(hasattr(machines, 'telegram'))
+
+    def test_a_timer_systemd_skipped_by_its_own_condition_is_not_broken(self):
+        # a package's timer for hardware this box has not (2026-12-22: ten of them read "failed: its timer is stopped")
+        def scan(condition):
+            info = {'x.service': {'Id': 'x.service', 'ActiveState': 'inactive', 'Result': 'success'},
+                    'x.timer': {'Id': 'x.timer', 'ActiveState': 'inactive', 'UnitFileState': 'enabled',
+                                'ConditionResult': condition}}
+            timers = json.dumps([{'unit': 'x.timer', 'activates': 'x.service', 'next': None, 'last': None}])
+            with mock.patch.object(host, 'run', lambda cmd, **k: timers if 'list-timers' in cmd else ''), \
+                    mock.patch.object(host, 'show', lambda units: {u: info[u] for u in units}):
+                return host.linux_jobs()[0]
+        self.assertEqual((scan('no')['state'], scan('no')['why']), ('never', 'not needed on this machine'))
+        self.assertEqual(scan('yes')['state'], 'failed', 'a timer someone stopped still is')
+
+    def test_a_compose_app_whose_container_restarts_forever_is_broken(self):
+        # `docker compose up` stays active over a crash loop: a photo app read "ok" through 7,500 restarts (2026-12-22)
+        self.assertEqual(host.crash_loop([('db', 0, 9e5, 'healthy'), ('web', 7511, 40, '')]),
+                         'its web container keeps restarting (7511 times)')
+        self.assertIn('web', host.crash_loop([('web', 5, None, '')]), 'caught between two starts')
+        self.assertIsNone(host.crash_loop([('web', 7511, 7200, '')]), 'up for two hours: it recovered')
+        self.assertIsNone(host.crash_loop([('web', 1, 40, 'starting')]))
+        self.assertIn('health check', host.crash_loop([('web', 0, 7200, 'unhealthy')]))
+
+    def test_a_launchd_job_ran_when_its_counter_moved(self):
+        # a job that writes no log read "last run 44 days ago" while it ran every minute (2026-12-22)
+        count, cache = [5], {}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'x.plist')
+            label = host.settings.OWNER['launchd_prefix'] + 'x'
+            with open(path, 'wb') as f:
+                host.plistlib.dump({'Label': label, 'ProgramArguments': ['true'], 'StartInterval': 60}, f)
+
+            def run(cmd, **k):
+                return (f'PID\tStatus\tLabel\n-\t0\t{label}\n' if cmd[:2] == ['launchctl', 'list']
+                        else f'\truns = {count[0]}\n' if cmd[0] == 'launchctl' else '')
+            with mock.patch.object(host, 'run', run), mock.patch.object(host.glob, 'glob', lambda p: [path]), \
+                    mock.patch.object(host.os, 'getuid', lambda: 501, create=True):
+                self.assertIsNone(host.mac_jobs(cache)[0]['last_run'], 'not known yet: said, not guessed')
+                count[0] = 6
+                first = host.mac_jobs(cache)[0]['last_run']
+                self.assertAlmostEqual(first, time.time(), delta=5)
+                self.assertEqual(host.mac_jobs(cache)[0]['last_run'], first, 'and it stays until the next run')
+        self.assertEqual([r['ok'] for r in cache['runs_out'][label]], [True])
 
     def test_service_state(self):
         self.assertEqual(host.service_state({'ActiveState': 'failed', 'Result': 'exit-code'}), 'failed')
@@ -521,6 +661,26 @@ class Disks(unittest.TestCase):
                           ('/srv/data/.zfs/snapshot/snap', 'tank'), ('/mnt/root', 'rpool')])
         self.assertNotIn('pool', rows[0])
 
+    def test_the_collector_reports_usb_disks_marked_external(self):
+        """An exFAT or NTFS USB disk is reported, marked external, and read-only when mounted so; vfat (/boot/efi) is not."""
+        mounts = ('/dev/sda5 / ext4 rw,relatime 0 0\n'
+                  '/dev/sda1 /boot/efi vfat rw 0 0\n'
+                  '/dev/sdj1 /mnt/red exfat ro,relatime,fmask=0022 0 0\n'
+                  '/dev/sdk1 /mnt/t7 exfat rw,relatime 0 0\n'
+                  '/dev/sdm1 /mnt/win fuseblk rw,user_id=0 0 0\n')
+        usage = __import__('collections').namedtuple('usage', 'total used free')
+        old = host.WIN, host.MAC, host.shutil.disk_usage
+        host.WIN = host.MAC = False
+        host.shutil.disk_usage = lambda mnt: usage(100 * GB, 40 * GB, 60 * GB)
+        host.open = lambda path, *a, **k: __import__('io').StringIO(mounts)
+        try:
+            rows = host.disks()
+        finally:
+            host.WIN, host.MAC, host.shutil.disk_usage = old
+            del host.open
+        self.assertEqual([(d['mount'], d.get('external'), d.get('ro')) for d in rows],
+                         [('/', None, None), ('/mnt/red', True, True), ('/mnt/t7', True, None), ('/mnt/win', True, None)])
+
     def test_two_full_disks_stay_two(self):
         """Two nearly full drives free about the same few MB: each keeps its own meter, its own size (a free-space
         match within 64 MB merged them into one made-up disk)."""
@@ -557,10 +717,13 @@ class Disks(unittest.TestCase):
             [{'mount': '/System/Volumes/Data', 'size': 100 * GB, 'free': 6 * GB}])}), ['main disk 94% full'])
 
     def test_the_card_reads_the_hubs_disk(self):
-        """web/machines.js draws a disk's % and colour from the hub's own fields, never a formula of its own."""
-        page = (ROOT_WEB / 'machines.js').read_text()
-        self.assertIn('meter(d.label, d.size - d.free, d.size', page)
-        self.assertNotIn('Disk ${d.mount}`, d.size', page)
+        """web/machines-panel.js draws a disk's %, colour and name from the hub's own fields, never a mount path."""
+        page = (ROOT_WEB / 'machines-panel.js').read_text()
+        self.assertIn('d.pct ?? pct(d.size - d.free, d.size)', page)
+        self.assertIn("tile('Disk', 'disk', d ? diskP(d) : null, ", page)
+        self.assertIn("'.14s', d?.state)", page)
+        self.assertIn("h('b', {}, d.label)", page)
+        self.assertNotIn('d.mount', page)
 
 
 ROOT_WEB = __import__('pathlib').Path(ROOT) / 'web'
@@ -591,7 +754,7 @@ class PlainWords(unittest.TestCase):
             self.assertEqual(machines.plain_why(raw), said, raw)
         long = machines.plain_why('tasks: refused: title: "(". Title = the outcome with a result anyone can check, '
                                   'readable on any day: "Snow Game: 5 players from 3 clips". No (…)')
-        self.assertLessEqual(len(long), machines.WHY_MAX + 1)
+        self.assertLessEqual(len(long), machines.jobruns.WHY_MAX + 1)
         self.assertTrue(long.endswith('…'))
 
     def test_versions_in_words(self):
@@ -652,6 +815,30 @@ class Api(Box):
         self.assertEqual([g == 'ai' for g in groups], [bool(j.get('ai')) for j in jobs])
         self.assertEqual(groups.count('ai'), 28)
 
+    def test_a_job_carries_its_workflow(self):
+        """`flow` is what /api/job-runs answers by; `flow_title` only where the workflow has more jobs than one."""
+        self.m.owners = lambda ms: {('devbox', 'job-1'): {'name': 'copy', 'title': 'The copy', 'jobs': 2},
+                                    ('devbox', 'job-2'): {'name': 'alone', 'title': 'Alone', 'jobs': 1}}
+        jobs = {j['name']: j for m in self.view()['machines'] if m['machine'] == 'devbox' for j in m['jobs']}
+        self.assertEqual([jobs['job-1'].get(k) for k in ('flow', 'flow_title')], ['copy', 'The copy'])
+        self.assertEqual([jobs['job-2'].get(k) for k in ('flow', 'flow_title')], ['alone', None])
+        self.assertNotIn('flow', jobs['job-3'])
+
+    def test_a_failing_workflow_counts_once(self):
+        """Machines said 21 failing and Workflows 17 on one evening: two jobs of one workflow were two failures here."""
+        photos = {'flow': 'photos', 'flow_title': 'Photos'}
+        pairs = [{'m': 'devbox', 'j': {'name': 'pause', 'bad_since': 1, 'why': 'disk full', **photos}},
+                 {'m': 'cloud', 'j': {'name': 'resume', 'bad_since': 2, 'why': 'HTTP 401', **photos}},
+                 {'m': 'devbox', 'j': {'name': 'x', 'flow': 'x', 'why': 'disk full'}},
+                 {'m': 'cloud', 'j': {'name': 'x', 'why': 'disk full'}}]
+        js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(w.byWorkflow(JSON.parse(input)).map((x) => [x.j.name, x.all.length, w.reasons(x)])));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(pairs)],
+                                      capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [['resume', 2, 'Resume: Sign-in refused · Pause: Disk full'],
+                                           ['x', 1, 'Disk full'], ['x', 1, 'Disk full']])
+
     def test_a_box_with_110_jobs_stays_small(self):
         self.assertLess(len(json.dumps(self.view())), 30_000)
 
@@ -670,6 +857,134 @@ class Api(Box):
         self.assertEqual((step['machine'], step['job'], step['state']), ('devbox', 'job-1', 'ok'))
         # flows reads `online` from the page's machine entries to spot a silent always-on box: it must stay there
         self.assertTrue(all('online' in m for m in api['machines']))
+
+
+class MapWords(unittest.TestCase):
+    """What the map writes under a box's name (web/machines-words.js detail), on a made-up view."""
+
+    def test_the_map_says_a_word_or_a_number_under_a_name(self):
+        """'nightly-check keeps fail…' under a box was a problem sentence cut short; the sheet has it whole."""
+        now = 1_800_000_000
+        ts = {'online': True, 'last_seen': None, 'os': 'linux', 'ip': '100.64.0.1', 'relay': 'Frankfurt',
+              'direct': False, 'key_expiry': None}
+        view = [
+            {'machine': 'cloud', 'online': True, 'state': 'ok', 'problems': [], 'tailscale': dict(ts, direct=True)},
+            {'machine': 'devbox', 'online': True, 'state': 'bad', 'problems': ['a', 'b'], 'tailscale': ts},
+            {'machine': 'gamer', 'online': True, 'state': 'warn', 'problems': ['a'], 'tailscale': dict(ts, relay=None)},
+            {'machine': 'laptop', 'online': False, 'state': 'asleep', 'problems': [], 'seen_at': now - 5 * 3600,
+             'tailscale': dict(ts, online=False, last_seen=now - 5 * 3600)},
+            {'machine': 'pi', 'online': False, 'state': 'offline', 'problems': [], 'tailscale': None},
+        ]
+        js = ("const [words, input, now] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(JSON.parse(input).map((m) => w.detail(m, Number(now)))));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(view), str(now)],
+                                      capture_output=True, text=True, check=True).stdout
+        details = json.loads(out)
+        self.assertIn('2 problems', details)
+        self.assertIn('asleep · 5 h', details)
+        for d in details:
+            self.assertLessEqual(len(d), 16, d)
+
+    @staticmethod
+    def words(call, value):
+        """What web/machines-words.js answers for each item of `value`: `call` is JS over (w, x)."""
+        js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
+              f"console.log(JSON.stringify(JSON.parse(input).map((x) => {call})));")
+        return json.loads(machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                                   str(ROOT_WEB / 'machines-words.js'), json.dumps(value)],
+                                                  capture_output=True, text=True, check=True).stdout)
+
+    def test_a_job_is_a_name_and_a_reason_in_a_few_words(self):
+        """The panel's rows were four lines of unit names and raw log text; now a name and what broke, in words."""
+        self.assertEqual(self.words('w.jobName(x)', [
+            {'name': 'nightly-check'}, {'name': 'quiet@pause'}, {'name': 'com.example.mac-backup'}, {'name': 'ai_feed'},
+            {'name': 'x', 'title': 'Morning mail'}]), ['Nightly check', 'Quiet · pause', 'Mac backup', 'AI feed', 'Morning mail'])
+        logs = {"cannot open 'tank/mac': dataset does not exist": 'Its disk is missing',
+                'write failed: No space left on device': 'Disk full',
+                'HTTP 401 from the api': 'Sign-in refused',
+                'took 401 s, then the socket timed out': 'Took too long',
+                'last exit code 1': 'Stopped with an error',
+                'ended with error 2': 'Stopped with an error',
+                'mail check failed: 1 of 14 mails are not in the archive': '1 of 14 mails missing',
+                'Its push to the git server did not go through.': 'Its push to the git server did not go through',
+                'quiet: pause copy failed': 'One step failed', '': 'No reason given',
+                'The disk it writes to is not connected.': 'The disk it writes to is not connected',
+                'Its timer is stopped, so it will not run again.': 'Its timer is stopped',
+                'What it asks for is not published yet.': 'What it asks for is not published yet',
+                '[12:34:0101/1.2:INFO:a/b.cc:212] Garbage collection for': 'No clear reason'}
+        said = self.words('w.reason(x)', [{'why': w} for w in logs])
+        self.assertEqual(said, list(logs.values()))
+        said = self.words('w.reason(x)', [{'why': 'exit code 1', 'plain': 'The disk is unplugged'}])
+        self.assertEqual(said, ['The disk is unplugged'])
+
+    def test_how_often_a_job_runs_in_a_word(self):
+        self.assertEqual(self.words('w.cadence(x)', [
+            {'kind': 'daemon'}, {'desc': 'every 900 s'}, {'desc': 'every 3590 s'},
+            {'last_run': 1000, 'next_run': 1000 + 86400 + 40}, {}]),
+            ['always on', 'every 15 min', 'hourly', 'daily', ''])
+
+    def test_a_failing_job_is_not_a_problem_line_too(self):
+        """A failing job stood in the panel twice: as its own row and as a line of the machine's problems."""
+        box = {'jobs': [{'name': 'nightly-check'}], 'problems': [
+            'nightly-check keeps failing', 'main disk 97% full', 'offline',
+            'pager is an old copy (missing changes from 50 h ago)', 'fan stuck']}
+        said = [(p['what'], p['why']) for p in self.words('w.otherProblems(x)', [box])[0]]
+        self.assertEqual(said, [('pager', '2 d behind'), ('fan stuck', '')])
+
+    def test_the_network_card_gets_a_logo_and_a_short_role(self):
+        """The Network map's card: an OS logo per box and its role in a few words (web/machines-words.js)."""
+        view = [
+            {'machine': 'devbox', 'role': 'home server: dev, previews, agents', 'versions': {'os': 'Ubuntu 24.04'}},
+            {'machine': 'cloud', 'role': 'VPS: the hub', 'versions': {}},
+            {'machine': 'pi', 'role': 'Pi: wall TV (beacon-tv)'},
+            {'machine': 'laptop', 'role': 'laptop: iOS builds, the browser'},
+            {'machine': 'gamer', 'role': 'Windows PC: heavy compute'},
+            {'machine': 'phone', 'role': None, 'tailscale': {'os': 'iOS'}},
+            {'machine': 'tab', 'role': None, 'tailscale': {'os': 'android'}},
+        ]
+        js = ("const [words, input] = process.argv.slice(1); const w = await import('file://' + words);"
+              "console.log(JSON.stringify(JSON.parse(input).map((m) => [w.osOf(m), w.shortRole(m)])));")
+        out = machines.subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                                       str(ROOT_WEB / 'machines-words.js'), json.dumps(view)],
+                                      capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [['ubuntu', 'Home server'], ['ubuntu', 'The hub'], ['raspberrypi', 'Wall TV'],
+                                           ['apple', 'Laptop'], ['windows', 'Windows PC'], ['apple', ''], ['android', '']])
+
+
+class Links(unittest.TestCase):
+    """What flows between two machines, read from the workflow registry (hub/flows.py links): the Network map's labels."""
+    REG = '''
+[[workflow]]
+name = "corpus-push"
+title = "Chats to corpus"
+machine = "mac"
+purpose = "Copies chats from the Mac to the corpus on cloud."
+[[workflow]]
+name = "corpus-sessions"
+title = "Sessions to corpus"
+machine = "devbox"
+outputs = "corpus intake on cloud"
+[[workflow]]
+name = "files"
+title = "Files: Mac to devbox"
+machine = "mac"
+parts = ["rsync to devbox"]
+[[workflow]]
+name = "alone"
+title = "Alone"
+machine = "cloud"
+purpose = "Talks to nobody."
+'''
+
+    def test_pairs_and_their_word(self):
+        import tomllib
+
+        import flows
+        got = flows.links(tomllib.loads(self.REG), {'mac': 'laptop'})
+        self.assertEqual([(x['a'], x['b'], x['label']) for x in got],
+                         [('cloud', 'devbox', 'Sessions'), ('cloud', 'laptop', 'Chats'), ('devbox', 'laptop', 'Files')])
+        self.assertEqual(got[1]['workflows'], ['Chats to corpus'])
 
 
 if __name__ == '__main__':

@@ -42,7 +42,7 @@ DUE_AHEAD = 7      # days past the week's end a due date still counts as coming 
 LINE_MAX = 220
 PREFIX = 'Claude Code:'
 
-# The outcome mark that opens a last reply (README "Endings"); ⚠ with or without its emoji variation selector.
+# The outcome mark that opens a last reply (docs/reference.md "Endings"); ⚠ with or without its emoji variation selector.
 MARKS = (('done', ('✅', '🟢')), ('needs', ('❓', '❗')), ('stuck', ('⚠', '❌', '🔴', '🛑')))
 MD_LINK = re.compile(r'\[([^\]]+)\]\([^)]*\)')
 MD_NOISE = re.compile(r'\*\*|__|`|^#+\s*|^>\s*')
@@ -123,7 +123,7 @@ def outcome(reply: str) -> tuple[str, str]:
 
 
 def next_step(reply: str, tail: str) -> str | None:
-    """The reply's last line: its suggested next step (README "Endings"), when the reply has more than one line."""
+    """The reply's last line: its suggested next step (docs/reference.md "Endings"), when the reply has more than one line."""
     lines = [x for x in (first_line(raw) for raw in (tail or '').splitlines()) if x]
     if not lines or lines[-1] == first_line(reply):
         return None
@@ -196,8 +196,9 @@ def driven(t: dict[str, Any]) -> bool:
 
 class Week:
     def __init__(self, store: Any, tasks: Any = None, labs: Any = None, machines: Any = None,
-                 corpus_db: str | None = None) -> None:
+                 corpus_db: str | None = None, questions: Any = None) -> None:
         self.store, self.tasks, self.labs, self.machines = store, tasks, labs, machines
+        self.questions = questions
         self.db: str = corpus_db or cast(str, settings.corpus_db())
 
     def view(self, back: int = 0) -> dict[str, Any]:
@@ -214,6 +215,7 @@ class Week:
                 'corpus': {'ok': threads is not None},
                 'hero': self.hero(ss, threads or [], tasks, dates, back),
                 'needs': needs,
+                'on_him': self.questions.on_him()['count'] if self.questions else 0,
                 'now': self.do_now(needs),
                 'machines': self.machine_rows(),
                 'projects': projects,

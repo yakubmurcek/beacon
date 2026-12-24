@@ -10,7 +10,6 @@
   "ignore": [
     "**/tests/**",
     "**/vendor/**",
-    "web/i18n-cs.js",
     "**/__pycache__/**",
     "**/node_modules/**",
     "**/.venv/**",

@@ -1,0 +1,2009 @@
+{
+ "_about": "Every named part of every Beacon page (task 2496). web/ux.js counts his taps and screen time by these; hub/ux.py and the Usage map page read the labels. Checked by tests/test_ux_map.py and scripts/layout_check.mjs. \"when\": the part only shows in some state.",
+ "pages": {
+  "team": {
+   "label": "Results",
+   "href": "/team"
+  },
+  "journey": {
+   "label": "Journeys",
+   "href": "/journey"
+  },
+  "week": {
+   "label": "Week",
+   "href": "/week"
+  },
+  "buildlog": {
+   "label": "Build log",
+   "href": "/buildlog"
+  },
+  "today": {
+   "label": "Today",
+   "href": "/lighthouse/today"
+  },
+  "wall": {
+   "label": "Wall",
+   "href": "/lighthouse/dashboard"
+  },
+  "tasks": {
+   "label": "Tasks",
+   "href": "/tasks"
+  },
+  "decisions": {
+   "label": "Decisions",
+   "href": "/decisions"
+  },
+  "inbox": {
+   "label": "Inbox",
+   "href": "/inbox"
+  },
+  "outreach": {
+   "label": "Leads",
+   "href": "/outreach#leads"
+  },
+  "research": {
+   "label": "Research",
+   "href": "/outreach#research"
+  },
+  "money": {
+   "label": "Money",
+   "href": "/budget"
+  },
+  "knowledge": {
+   "label": "Knowledge",
+   "href": "/knowledge"
+  },
+  "clients": {
+   "label": "Clients",
+   "href": "/clients"
+  },
+  "meetings": {
+   "label": "Meetings",
+   "href": "/meetings"
+  },
+  "events": {
+   "label": "Events",
+   "href": "/events"
+  },
+  "usage": {
+   "label": "Usage",
+   "href": "/usage"
+  },
+  "ai": {
+   "label": "AI jobs",
+   "href": "/ai"
+  },
+  "machines": {
+   "label": "Machines",
+   "href": "/machines"
+  },
+  "power": {
+   "label": "Power",
+   "href": "/power"
+  },
+  "labs": {
+   "label": "Labs",
+   "href": "/labs"
+  },
+  "usage-map": {
+   "label": "Usage map",
+   "href": "/usage-map"
+  },
+  "rank": {
+   "label": "AI Rank",
+   "href": "/rank"
+  },
+  "map": {
+   "label": "Workflows",
+   "href": "/map"
+  },
+  "beacon-map": {
+   "label": "Beacon map",
+   "href": "/beacon-map"
+  }
+ },
+ "parts": [
+  {
+   "id": "shell.brand",
+   "page": "shell",
+   "label": "Beacon logo (home link)",
+   "kind": "control",
+   "selector": ".top a.brand"
+  },
+  {
+   "id": "shell.main-tabs",
+   "page": "shell",
+   "label": "Main tabs (Team, Tasks, Decisions, Business, Knowledge, System)",
+   "kind": "nav",
+   "selector": "nav.apps"
+  },
+  {
+   "id": "shell.group-row",
+   "page": "shell",
+   "label": "Second row of page links in a section",
+   "kind": "nav",
+   "selector": "nav.sys",
+   "when": "only on pages whose section has more than one page (not tasks, decisions)"
+  },
+  {
+   "id": "shell.search-button",
+   "page": "shell",
+   "label": "Search button (⌘K)",
+   "kind": "control",
+   "selector": ".cmdk-btn"
+  },
+  {
+   "id": "shell.search-box",
+   "page": "shell",
+   "label": "Search box",
+   "kind": "view",
+   "selector": "dialog.cmdk",
+   "when": "open after ⌘K or the search button"
+  },
+  {
+   "id": "shell.feedback-pen",
+   "page": "shell",
+   "label": "Feedback button",
+   "kind": "control",
+   "selector": ".fb-toggle"
+  },
+  {
+   "id": "shell.feedback-sketch",
+   "page": "shell",
+   "label": "Feedback drawing screen",
+   "kind": "form",
+   "selector": ".fb",
+   "when": "open after tapping the feedback button"
+  },
+  {
+   "id": "shell.new-decision",
+   "page": "shell",
+   "label": "New decision pill",
+   "kind": "control",
+   "selector": ".new-decision",
+   "when": "only when a new decision came in; never on the Decisions page"
+  },
+  {
+   "id": "shell.next-moves",
+   "page": "shell",
+   "label": "Next moves row",
+   "kind": "list",
+   "selector": "section.next-moves",
+   "when": "only on tasks, decisions, machines, ai, knowledge and labs, and only when the hub offers moves"
+  },
+  {
+   "id": "team.rank-chip",
+   "page": "team",
+   "label": "AI Rank badge",
+   "kind": "control",
+   "selector": "#rank-chip",
+   "when": "hidden until the rank loads"
+  },
+  {
+   "id": "team.your-asks",
+   "page": "team",
+   "label": "Your asks",
+   "kind": "list",
+   "selector": "#loose",
+   "when": "hidden when there are none"
+  },
+  {
+   "id": "team.asks-filter",
+   "page": "team",
+   "label": "Your asks filter",
+   "kind": "filters",
+   "selector": "#loose nav.chips"
+  },
+  {
+   "id": "team.results",
+   "page": "team",
+   "label": "Results",
+   "kind": "card",
+   "selector": "#results"
+  },
+  {
+   "id": "team.results-period",
+   "page": "team",
+   "label": "Results period switch",
+   "kind": "filters",
+   "selector": "#results nav.period"
+  },
+  {
+   "id": "team.result-cards",
+   "page": "team",
+   "label": "Result number cards",
+   "kind": "list",
+   "selector": ".res-grid"
+  },
+  {
+   "id": "team.result-detail",
+   "page": "team",
+   "label": "Result card breakdown",
+   "kind": "card",
+   "selector": ".res-detail",
+   "when": "after tapping a result card"
+  },
+  {
+   "id": "team.working-now",
+   "page": "team",
+   "label": "Working now",
+   "kind": "card",
+   "selector": "section.studio"
+  },
+  {
+   "id": "team.helper-card",
+   "page": "team",
+   "label": "One project being worked on",
+   "kind": "card",
+   "selector": "article.node",
+   "when": "only while an agent works on a project"
+  },
+  {
+   "id": "team.job-progress",
+   "page": "team",
+   "label": "Job progress bar",
+   "kind": "card",
+   "selector": ".job",
+   "when": "only when a running job has a plan"
+  },
+  {
+   "id": "week.summary",
+   "page": "week",
+   "label": "Week summary",
+   "kind": "card",
+   "selector": "section.wk-hero"
+  },
+  {
+   "id": "week.week-switch",
+   "page": "week",
+   "label": "This week / the week before switch",
+   "kind": "filters",
+   "selector": ".wk-period"
+  },
+  {
+   "id": "week.numbers",
+   "page": "week",
+   "label": "Week in numbers",
+   "kind": "card",
+   "selector": ".wk-kpis"
+  },
+  {
+   "id": "week.day-bars",
+   "page": "week",
+   "label": "Spend per day bars",
+   "kind": "card",
+   "selector": "figure.wk-strip"
+  },
+  {
+   "id": "week.session-endings",
+   "page": "week",
+   "label": "How sessions ended",
+   "kind": "card",
+   "selector": ".wk-ends",
+   "when": "only when sessions ended this week"
+  },
+  {
+   "id": "week.needs-you",
+   "page": "week",
+   "label": "Needs you first",
+   "kind": "list",
+   "selector": "section.wk-need"
+  },
+  {
+   "id": "week.do-now",
+   "page": "week",
+   "label": "Do this now",
+   "kind": "card",
+   "selector": "section.wk-now"
+  },
+  {
+   "id": "week.machines",
+   "page": "week",
+   "label": "Machines now",
+   "kind": "list",
+   "selector": ".wk-mach",
+   "when": "only when machines report"
+  },
+  {
+   "id": "week.projects",
+   "page": "week",
+   "label": "Projects",
+   "kind": "list",
+   "selector": ".wk-grid"
+  },
+  {
+   "id": "week.project-card",
+   "page": "week",
+   "label": "One project card",
+   "kind": "card",
+   "selector": "article.wk-p"
+  },
+  {
+   "id": "week.expand-all",
+   "page": "week",
+   "label": "Expand all button",
+   "kind": "control",
+   "selector": ".wk-tools .wk-btn"
+  },
+  {
+   "id": "week.gaps",
+   "page": "week",
+   "label": "What the tasks miss",
+   "kind": "card",
+   "selector": "footer.wk-foot"
+  },
+  {
+   "id": "buildlog.games",
+   "page": "buildlog",
+   "label": "Game picker",
+   "kind": "nav",
+   "selector": "nav.games",
+   "when": "only when the build log service answers"
+  },
+  {
+   "id": "buildlog.game-title",
+   "page": "buildlog",
+   "label": "Game title",
+   "kind": "card",
+   "selector": ".game-head",
+   "when": "only when the build log service answers"
+  },
+  {
+   "id": "buildlog.game-numbers",
+   "page": "buildlog",
+   "label": "Game numbers",
+   "kind": "card",
+   "selector": "#view > section.tiles",
+   "when": "game view and session view"
+  },
+  {
+   "id": "buildlog.every-day",
+   "page": "buildlog",
+   "label": "Every day strip",
+   "kind": "card",
+   "selector": ".strip-panel",
+   "when": "only when the build log service answers"
+  },
+  {
+   "id": "buildlog.days",
+   "page": "buildlog",
+   "label": "Day by day log",
+   "kind": "list",
+   "selector": "section.days",
+   "when": "only when the build log service answers"
+  },
+  {
+   "id": "buildlog.day",
+   "page": "buildlog",
+   "label": "One day",
+   "kind": "card",
+   "selector": "article.day",
+   "when": "only when the build log service answers"
+  },
+  {
+   "id": "buildlog.changes",
+   "page": "buildlog",
+   "label": "Changes that day",
+   "kind": "list",
+   "selector": "details.changes",
+   "when": "folded until opened"
+  },
+  {
+   "id": "buildlog.older",
+   "page": "buildlog",
+   "label": "Show older days button",
+   "kind": "control",
+   "selector": "button.older",
+   "when": "only when there are more days"
+  },
+  {
+   "id": "buildlog.session-head",
+   "page": "buildlog",
+   "label": "Session header",
+   "kind": "card",
+   "selector": ".sess-head",
+   "when": "#/<game>/s/<machine>/<id>"
+  },
+  {
+   "id": "buildlog.turn",
+   "page": "buildlog",
+   "label": "One back-and-forth in a session",
+   "kind": "card",
+   "selector": "section.turn",
+   "when": "session view"
+  },
+  {
+   "id": "buildlog.pages-made",
+   "page": "buildlog",
+   "label": "Pages it made",
+   "kind": "list",
+   "selector": "section.panel.links",
+   "when": "session view, only when it made pages"
+  },
+  {
+   "id": "buildlog.back",
+   "page": "buildlog",
+   "label": "Back to the game",
+   "kind": "control",
+   "selector": "a.back",
+   "when": "session view"
+  },
+  {
+   "id": "buildlog.lightbox",
+   "page": "buildlog",
+   "label": "Screenshot viewer",
+   "kind": "view",
+   "selector": "#lightbox",
+   "when": "open after tapping a screenshot"
+  },
+  {
+   "id": "tasks.search",
+   "page": "tasks",
+   "label": "Task search",
+   "kind": "control",
+   "selector": "#task-search",
+   "when": "#/search/<words>"
+  },
+  {
+   "id": "tasks.add",
+   "page": "tasks",
+   "label": "Add task form",
+   "kind": "form",
+   "selector": "#capture"
+  },
+  {
+   "id": "tasks.goal",
+   "page": "tasks",
+   "label": "Today's goal",
+   "kind": "card",
+   "selector": ".tk-goal",
+   "when": "#/now; a line to type in when no goal is set"
+  },
+  {
+   "id": "tasks.your-week",
+   "page": "tasks",
+   "label": "Your week",
+   "kind": "card",
+   "selector": ".tk-week",
+   "when": "#/now, on a hub that counts the days"
+  },
+  {
+   "id": "tasks.waiting",
+   "page": "tasks",
+   "label": "Waiting on you, by project",
+   "kind": "filters",
+   "selector": ".tk-legend",
+   "when": "#/now"
+  },
+  {
+   "id": "tasks.your-move",
+   "page": "tasks",
+   "label": "Up next card",
+   "kind": "card",
+   "selector": ".tk-hero",
+   "when": "#/now, when something is on him"
+  },
+  {
+   "id": "tasks.agents-on-it",
+   "page": "tasks",
+   "label": "Agents on it",
+   "kind": "card",
+   "selector": ".tk-dots",
+   "when": "#/now, when agents hold tasks"
+  },
+  {
+   "id": "tasks.jump-links",
+   "page": "tasks",
+   "label": "Shortcut links",
+   "kind": "nav",
+   "selector": "nav.tk-jumps",
+   "when": "#/now"
+  },
+  {
+   "id": "tasks.task-row",
+   "page": "tasks",
+   "label": "A task in a list",
+   "kind": "list",
+   "selector": ".tk-row, li.task",
+   "when": "only on a view that lists tasks"
+  },
+  {
+   "id": "tasks.projects-bar",
+   "page": "tasks",
+   "label": "Project chips and sort",
+   "kind": "filters",
+   "selector": ".backlog-bar",
+   "when": "#/backlog"
+  },
+  {
+   "id": "tasks.project-block",
+   "page": "tasks",
+   "label": "One project's tasks",
+   "kind": "card",
+   "selector": ".proj-block",
+   "when": "#/backlog"
+  },
+  {
+   "id": "tasks.agent-sessions",
+   "page": "tasks",
+   "label": "Agent work in a project",
+   "kind": "list",
+   "selector": ".work-list",
+   "when": "#/backlog/<project>"
+  },
+  {
+   "id": "tasks.cleanup-piles",
+   "page": "tasks",
+   "label": "Clean up piles",
+   "kind": "filters",
+   "selector": "#view > .chips",
+   "when": "#/triage"
+  },
+  {
+   "id": "tasks.cleanup-card",
+   "page": "tasks",
+   "label": "Clean up card",
+   "kind": "card",
+   "selector": ".hero.triage",
+   "when": "#/triage"
+  },
+  {
+   "id": "tasks.clear-project",
+   "page": "tasks",
+   "label": "Clear a whole project",
+   "kind": "list",
+   "selector": ".stale-projects",
+   "when": "#/triage"
+  },
+  {
+   "id": "tasks.task-page",
+   "page": "tasks",
+   "label": "Task editor",
+   "kind": "card",
+   "selector": "article.detail",
+   "when": "#/task/<id>/edit"
+  },
+  {
+   "id": "tasks.working-now",
+   "page": "tasks",
+   "label": "Working on it now",
+   "kind": "card",
+   "selector": ".live-run",
+   "when": "a task's panel or editor, while an agent works it"
+  },
+  {
+   "id": "tasks.hand-to-agent",
+   "page": "tasks",
+   "label": "Hand to agent bar",
+   "kind": "control",
+   "selector": ".agent-bar",
+   "when": "#/task/<id>/edit"
+  },
+  {
+   "id": "tasks.notes-runs",
+   "page": "tasks",
+   "label": "Notes and agent runs",
+   "kind": "list",
+   "selector": "details.fold",
+   "when": "#/task/<id>/edit, folded"
+  },
+  {
+   "id": "tasks.closed",
+   "page": "tasks",
+   "label": "Closed tasks found",
+   "kind": "list",
+   "selector": "section.closed",
+   "when": "#/search/<words>"
+  },
+  {
+   "id": "tasks.menu",
+   "page": "tasks",
+   "label": "Task menu",
+   "kind": "control",
+   "selector": "#menu",
+   "when": "open after tapping ···"
+  },
+  {
+   "id": "tasks.toast",
+   "page": "tasks",
+   "label": "Undo message",
+   "kind": "control",
+   "selector": "#toast",
+   "when": "for a few seconds after a change"
+  },
+  {
+   "id": "tasks.panel",
+   "page": "tasks",
+   "label": "Task panel",
+   "kind": "card",
+   "selector": "#tk-panel",
+   "when": "#/task/<id>, after tapping a task"
+  },
+  {
+   "id": "tasks.flow",
+   "page": "tasks",
+   "label": "Done vs new",
+   "kind": "card",
+   "selector": ".tk-bars",
+   "when": "#/now, on a hub that counts the days"
+  },
+  {
+   "id": "decisions.views-tabs",
+   "page": "decisions",
+   "label": "Your call / History / Learned tabs",
+   "kind": "nav",
+   "selector": "#tabs",
+   "when": "#/log and #/learned"
+  },
+  {
+   "id": "decisions.search",
+   "page": "decisions",
+   "label": "Decision search",
+   "kind": "control",
+   "selector": "#search",
+   "when": "#/log and #/learned"
+  },
+  {
+   "id": "decisions.new-here",
+   "page": "decisions",
+   "label": "New decisions pill",
+   "kind": "control",
+   "selector": ".new-here",
+   "when": "#/ when new cards came in"
+  },
+  {
+   "id": "decisions.filter-chips",
+   "page": "decisions",
+   "label": "Paused filter",
+   "kind": "filters",
+   "selector": ".qpaused",
+   "when": "#/ when an agent paused its work for a card"
+  },
+  {
+   "id": "decisions.projects",
+   "page": "decisions",
+   "label": "Project bar and chips",
+   "kind": "filters",
+   "selector": ".qtile .lgx",
+   "when": "#/ when cards come from two projects or more"
+  },
+  {
+   "id": "decisions.deck",
+   "page": "decisions",
+   "label": "Decision card with its pile",
+   "kind": "card",
+   "selector": ".deck3",
+   "when": "#/"
+  },
+  {
+   "id": "decisions.answers",
+   "page": "decisions",
+   "label": "Answer options",
+   "kind": "control",
+   "selector": ".dcard .dopts"
+  },
+  {
+   "id": "decisions.own-answer",
+   "page": "decisions",
+   "label": "Own answer box",
+   "kind": "form",
+   "selector": ".dcard .own"
+  },
+  {
+   "id": "decisions.steps",
+   "page": "decisions",
+   "label": "Do this steps",
+   "kind": "list",
+   "selector": ".steps-wrap",
+   "when": "only on cards with steps"
+  },
+  {
+   "id": "decisions.flag",
+   "page": "decisions",
+   "label": "Makes no sense button",
+   "kind": "control",
+   "selector": ".qflag"
+  },
+  {
+   "id": "decisions.deck-actions",
+   "page": "decisions",
+   "label": "Details / Later / Not needed",
+   "kind": "control",
+   "selector": ".dcard .dbtns",
+   "when": "#/"
+  },
+  {
+   "id": "decisions.next",
+   "page": "decisions",
+   "label": "Next list (Newest / Waiting longest)",
+   "kind": "list",
+   "selector": ".qside2 .queue",
+   "when": "#/"
+  },
+  {
+   "id": "decisions.week",
+   "page": "decisions",
+   "label": "This week and my-pick share",
+   "kind": "card",
+   "selector": ".foot2",
+   "when": "#/ once this week's answers loaded"
+  },
+  {
+   "id": "decisions.links",
+   "page": "decisions",
+   "label": "Put off and finished links",
+   "kind": "nav",
+   "selector": "p.hub-links",
+   "when": "#/ when cards are put off or sessions finished"
+  },
+  {
+   "id": "decisions.all-clear",
+   "page": "decisions",
+   "label": "All clear",
+   "kind": "card",
+   "selector": ".allclear",
+   "when": "#/ when nothing waits"
+  },
+  {
+   "id": "decisions.finished",
+   "page": "decisions",
+   "label": "Finished lately",
+   "kind": "list",
+   "selector": "section.feed",
+   "when": "#/finished"
+  },
+  {
+   "id": "decisions.finished-card",
+   "page": "decisions",
+   "label": "Finished session card",
+   "kind": "card",
+   "selector": "article.ecard",
+   "when": "#/finished"
+  },
+  {
+   "id": "decisions.history",
+   "page": "decisions",
+   "label": "What you decided",
+   "kind": "list",
+   "selector": "#view > section.group:not(.for-you) > ul.history",
+   "when": "#/log and #/search/<words>"
+  },
+  {
+   "id": "decisions.learned-numbers",
+   "page": "decisions",
+   "label": "What the agents learned, in numbers",
+   "kind": "card",
+   "selector": ".ltiles",
+   "when": "#/learned"
+  },
+  {
+   "id": "decisions.week-chart",
+   "page": "decisions",
+   "label": "Answered by you vs by rules chart",
+   "kind": "card",
+   "selector": "figure.wchart",
+   "when": "#/learned"
+  },
+  {
+   "id": "decisions.nightly-review",
+   "page": "decisions",
+   "label": "Nightly review line",
+   "kind": "card",
+   "selector": ".sweep-line",
+   "when": "#/learned"
+  },
+  {
+   "id": "decisions.decided-for-you",
+   "page": "decisions",
+   "label": "Decided for you",
+   "kind": "list",
+   "selector": "section.for-you",
+   "when": "#/learned"
+  },
+  {
+   "id": "decisions.rule",
+   "page": "decisions",
+   "label": "A rule card",
+   "kind": "card",
+   "selector": "article.qcard.rule",
+   "when": "#/learned"
+  },
+  {
+   "id": "decisions.still-asked",
+   "page": "decisions",
+   "label": "Still asked to you",
+   "kind": "list",
+   "selector": "section.still",
+   "when": "#/learned"
+  },
+  {
+   "id": "decisions.menu",
+   "page": "decisions",
+   "label": "Card menu",
+   "kind": "control",
+   "selector": "#menu",
+   "when": "open after tapping ···"
+  },
+  {
+   "id": "decisions.toast",
+   "page": "decisions",
+   "label": "Undo message",
+   "kind": "control",
+   "selector": "#toast",
+   "when": "for a few seconds after an answer"
+  },
+  {
+   "id": "inbox.phone-pings",
+   "page": "inbox",
+   "label": "Phone pings switch",
+   "kind": "card",
+   "selector": ".in-here",
+   "when": "only when phone pings are set up"
+  },
+  {
+   "id": "inbox.this-week",
+   "page": "inbox",
+   "label": "This week chart and rules",
+   "kind": "card",
+   "selector": ".in-phone"
+  },
+  {
+   "id": "inbox.filters",
+   "page": "inbox",
+   "label": "Inbox tabs",
+   "kind": "filters",
+   "selector": ".in-tabs"
+  },
+  {
+   "id": "inbox.list",
+   "page": "inbox",
+   "label": "Notices",
+   "kind": "list",
+   "selector": ".in-list, .in-boxes",
+   "when": "only when the tab has notices"
+  },
+  {
+   "id": "inbox.notice",
+   "page": "inbox",
+   "label": "One notice",
+   "kind": "card",
+   "selector": "article.in-row",
+   "when": "only when the tab has notices"
+  },
+  {
+   "id": "inbox.panel",
+   "page": "inbox",
+   "label": "One notice, opened",
+   "kind": "card",
+   "selector": "#drawer",
+   "when": "only when a notice is open"
+  },
+  {
+   "id": "outreach.summary",
+   "page": "outreach",
+   "label": "Summary numbers",
+   "kind": "card",
+   "selector": "#view > section.hero",
+   "when": "#leads and #research"
+  },
+  {
+   "id": "outreach.status-legend",
+   "page": "outreach",
+   "label": "Status filter",
+   "kind": "filters",
+   "selector": "section.hero .legend",
+   "when": "#leads"
+  },
+  {
+   "id": "outreach.waiting",
+   "page": "outreach",
+   "label": "Needs you button",
+   "kind": "list",
+   "selector": "section.hero .needs",
+   "when": "#leads, only when decisions wait"
+  },
+  {
+   "id": "outreach.feeds",
+   "page": "outreach",
+   "label": "Kept fresh by",
+   "kind": "card",
+   "selector": "section.feeds",
+   "when": "#leads"
+  },
+  {
+   "id": "outreach.projects",
+   "page": "outreach",
+   "label": "Project cards",
+   "kind": "filters",
+   "selector": ".pcards",
+   "when": "#leads"
+  },
+  {
+   "id": "outreach.filters",
+   "page": "outreach",
+   "label": "Search",
+   "kind": "filters",
+   "selector": "#view > .filters",
+   "when": "#leads and #research"
+  },
+  {
+   "id": "outreach.facets",
+   "page": "outreach",
+   "label": "More filters",
+   "kind": "filters",
+   "selector": ".facets",
+   "when": "#leads"
+  },
+  {
+   "id": "outreach.leads",
+   "page": "outreach",
+   "label": "Lead cards",
+   "kind": "list",
+   "selector": "#list.leads",
+   "when": "#leads"
+  },
+  {
+   "id": "outreach.lead",
+   "page": "outreach",
+   "label": "One lead",
+   "kind": "card",
+   "selector": "article.lead",
+   "when": "#leads"
+  },
+  {
+   "id": "outreach.lead-moves",
+   "page": "outreach",
+   "label": "Agent moves on a lead",
+   "kind": "control",
+   "selector": ".moves",
+   "when": "#leads, on a lead card or its detail"
+  },
+  {
+   "id": "outreach.lead-detail",
+   "page": "outreach",
+   "label": "Lead detail",
+   "kind": "view",
+   "selector": "#lead-drawer",
+   "when": "open after tapping a lead"
+  },
+  {
+   "id": "outreach.mail-draft",
+   "page": "outreach",
+   "label": "Mail draft",
+   "kind": "card",
+   "selector": ".ld-mail",
+   "when": "in the lead detail, when a draft exists"
+  },
+  {
+   "id": "outreach.change-part",
+   "page": "outreach",
+   "label": "Change this part chip",
+   "kind": "control",
+   "selector": ".sel-chip",
+   "when": "after selecting text in a draft"
+  },
+  {
+   "id": "research.list",
+   "page": "research",
+   "label": "Research list",
+   "kind": "list",
+   "selector": "#list.docs",
+   "when": "#research"
+  },
+  {
+   "id": "knowledge.views",
+   "page": "knowledge",
+   "label": "Home / Graph / Notes / Calls tabs",
+   "kind": "nav",
+   "selector": "#views"
+  },
+  {
+   "id": "knowledge.search",
+   "page": "knowledge",
+   "label": "Search everything",
+   "kind": "form",
+   "selector": "#form"
+  },
+  {
+   "id": "knowledge.graph",
+   "page": "knowledge",
+   "label": "Brain graph",
+   "kind": "card",
+   "selector": "section.kn-graph",
+   "when": "#/graph"
+  },
+  {
+   "id": "knowledge.graph-legend",
+   "page": "knowledge",
+   "label": "Graph groups and Fit",
+   "kind": "filters",
+   "selector": ".kn-legend",
+   "when": "#/graph"
+  },
+  {
+   "id": "knowledge.graph-pick",
+   "page": "knowledge",
+   "label": "Picked note in the graph",
+   "kind": "card",
+   "selector": ".kn-pick",
+   "when": "after tapping a dot in the graph"
+  },
+  {
+   "id": "knowledge.flow",
+   "page": "knowledge",
+   "label": "How search works",
+   "kind": "card",
+   "selector": "details.kn-flow",
+   "when": "#/ with no search"
+  },
+  {
+   "id": "knowledge.asked",
+   "page": "knowledge",
+   "label": "Asked lately",
+   "kind": "nav",
+   "selector": ".kn-asked",
+   "when": "#/ after a first question on this device"
+  },
+  {
+   "id": "knowledge.sources",
+   "page": "knowledge",
+   "label": "Source tiles",
+   "kind": "nav",
+   "selector": ".kn-tiles",
+   "when": "#/ with no search"
+  },
+  {
+   "id": "knowledge.notes",
+   "page": "knowledge",
+   "label": "Notes list",
+   "kind": "list",
+   "selector": ".note-grid",
+   "when": "#/notes (and the latest few on #/)"
+  },
+  {
+   "id": "knowledge.calls",
+   "page": "knowledge",
+   "label": "Calls list",
+   "kind": "list",
+   "selector": ".call-list",
+   "when": "#/calls (and the latest few on #/)"
+  },
+  {
+   "id": "knowledge.where-chips",
+   "page": "knowledge",
+   "label": "Where to search chips",
+   "kind": "filters",
+   "selector": "nav.kn-chips[aria-label=\"Where to search\"]",
+   "when": "search results"
+  },
+  {
+   "id": "knowledge.note-sections",
+   "page": "knowledge",
+   "label": "Note section chips",
+   "kind": "filters",
+   "selector": "nav.kn-chips:not([aria-label])",
+   "when": "#/notes"
+  },
+  {
+   "id": "knowledge.results",
+   "page": "knowledge",
+   "label": "Search results by source",
+   "kind": "list",
+   "selector": "section.kn-lane",
+   "when": "search results"
+  },
+  {
+   "id": "knowledge.reader",
+   "page": "knowledge",
+   "label": "Open note, call or thread",
+   "kind": "view",
+   "selector": "section.doc",
+   "when": "#/n/…, #/g/…, #/call/…, #/t/…"
+  },
+  {
+   "id": "knowledge.call-summary",
+   "page": "knowledge",
+   "label": "Call summary",
+   "kind": "card",
+   "selector": "section.digest",
+   "when": "#/call/<id>"
+  },
+  {
+   "id": "knowledge.transcript",
+   "page": "knowledge",
+   "label": "Call transcript",
+   "kind": "list",
+   "selector": ".transcript",
+   "when": "#/call/<id>"
+  },
+  {
+   "id": "clients.state",
+   "page": "clients",
+   "label": "Up or down, in one line",
+   "kind": "card",
+   "selector": ".cl-hero",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.numbers",
+   "page": "clients",
+   "label": "Up time, last use, checks and mistakes",
+   "kind": "card",
+   "selector": ".cl-tiles",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.flow",
+   "page": "clients",
+   "label": "Live diagram, tap a part",
+   "kind": "control",
+   "selector": ".cl-board",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.runs",
+   "page": "clients",
+   "label": "Past checks, tap to replay",
+   "kind": "list",
+   "selector": ".cl-history",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.upkeep",
+   "page": "clients",
+   "label": "Certificate, backup, disk and rules",
+   "kind": "card",
+   "selector": ".cl-upkeep",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "clients.outages",
+   "page": "clients",
+   "label": "Outages",
+   "kind": "list",
+   "selector": ".cl-outages",
+   "when": "a client app in the settings"
+  },
+  {
+   "id": "tasks.journey",
+   "page": "tasks",
+   "label": "Replay its journey",
+   "kind": "control",
+   "selector": ".tk-journey",
+   "when": "a task an agent worked on"
+  },
+  {
+   "id": "journey.now",
+   "page": "journey",
+   "label": "Workers, waiting, finished",
+   "kind": "card",
+   "selector": ".jr-stats"
+  },
+  {
+   "id": "journey.tasks",
+   "page": "journey",
+   "label": "Now: running and waiting tasks",
+   "kind": "list",
+   "selector": "#jr-now"
+  },
+  {
+   "id": "journey.timeline",
+   "page": "journey",
+   "label": "One task from ask to live",
+   "kind": "card",
+   "selector": ".jr-hero"
+  },
+  {
+   "id": "journey.play",
+   "page": "journey",
+   "label": "Play, step back and forward",
+   "kind": "control",
+   "selector": ".jr-ctl",
+   "when": "a task an agent worked on"
+  },
+  {
+   "id": "journey.recent",
+   "page": "journey",
+   "label": "Finished lately",
+   "kind": "list",
+   "selector": "#jr-recent .jr-items",
+   "when": "an agent finished a task lately"
+  },
+  {
+   "id": "journey.guards",
+   "page": "journey",
+   "label": "Limits",
+   "kind": "card",
+   "selector": ".jr-ggrid"
+  },
+  {
+   "id": "journey.names",
+   "page": "journey",
+   "label": "Names hidden or shown",
+   "kind": "control",
+   "selector": "#jr-eye"
+  },
+  {
+   "id": "meetings.summary",
+   "page": "meetings",
+   "label": "Not dealt with yet, with counts",
+   "kind": "card",
+   "selector": "section.mt-hero", "when": "the recordings open for the owner's login only"
+  },
+  {
+   "id": "meetings.filters",
+   "page": "meetings",
+   "label": "State and who chips",
+   "kind": "filters",
+   "selector": ".mt-chips", "when": "the recordings open for the owner's login only"
+  },
+  {
+   "id": "meetings.list",
+   "page": "meetings",
+   "label": "Recordings list",
+   "kind": "list",
+   "selector": ".mt-list", "when": "the recordings open for the owner's login only"
+  },
+  {
+   "id": "meetings.suggested",
+   "page": "meetings",
+   "label": "Suggested tasks and Make task",
+   "kind": "control",
+   "selector": ".mt-sug",
+   "when": "a recording with a summary"
+  },
+  {
+   "id": "meetings.actions",
+   "page": "meetings",
+   "label": "Done, Skip and Talk it through buttons",
+   "kind": "control",
+   "selector": ".mt-actions", "when": "the recordings open for the owner's login only"
+  },
+  {
+   "id": "meetings.fresh",
+   "page": "meetings",
+   "label": "Kept fresh by the Wispr sync",
+   "kind": "card",
+   "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
+  },
+  {
+   "id": "events.worth",
+   "page": "events",
+   "label": "Worth going",
+   "kind": "list",
+   "selector": "#worth",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.weeks",
+   "page": "events",
+   "label": "Six-week calendar",
+   "kind": "card",
+   "selector": "#weeks",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.filters",
+   "page": "events",
+   "label": "City, Going, Hidden",
+   "kind": "filters",
+   "selector": ".ev-chips",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.list",
+   "page": "events",
+   "label": "Every event",
+   "kind": "list",
+   "selector": ".ev-list",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.actions",
+   "page": "events",
+   "label": "Going, Calendar, Not for me",
+   "kind": "control",
+   "selector": ".ev-act",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.how",
+   "page": "events",
+   "label": "How this list was made",
+   "kind": "control",
+   "selector": ".ev-how summary",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
+   "id": "events.replay",
+   "page": "events",
+   "label": "Replay of the run",
+   "kind": "card",
+   "selector": "#replay",
+   "when": "with 'How this list was made' open, for the owner's login only"
+  },
+  {
+   "id": "events.play",
+   "page": "events",
+   "label": "Play and pause",
+   "kind": "control",
+   "selector": ".ev-play",
+   "when": "with 'How this list was made' open, for the owner's login only"
+  },
+  {
+   "id": "events.scrub",
+   "page": "events",
+   "label": "Move through the run",
+   "kind": "control",
+   "selector": ".ev-slider",
+   "when": "with 'How this list was made' open, for the owner's login only"
+  },
+  {
+   "id": "events.flow",
+   "page": "events",
+   "label": "How many events each step kept",
+   "kind": "card",
+   "selector": ".ev-flow",
+   "when": "with 'How this list was made' open, for the owner's login only"
+  },
+  {
+   "id": "events.two",
+   "page": "events",
+   "label": "Who found what",
+   "kind": "card",
+   "selector": "#two",
+   "when": "with 'How this list was made' open, for the owner's login only"
+  },
+  {
+   "id": "events.past",
+   "page": "events",
+   "label": "Past runs",
+   "kind": "list",
+   "selector": ".ev-runs",
+   "when": "with 'How this list was made' open, for the owner's login only"
+  },
+  {
+   "id": "usage.period-tabs",
+   "page": "usage",
+   "label": "Day / 7 days / 30 days / Year tabs",
+   "kind": "nav",
+   "selector": "#view-tabs"
+  },
+  {
+   "id": "usage.date-nav",
+   "page": "usage",
+   "label": "Date picker and arrows",
+   "kind": "control",
+   "selector": ".datenav"
+  },
+  {
+   "id": "usage.machine-chips",
+   "page": "usage",
+   "label": "Machine sync chips",
+   "kind": "filters",
+   "selector": "#machines"
+  },
+  {
+   "id": "usage.welcome",
+   "page": "usage",
+   "label": "No data yet help",
+   "kind": "card",
+   "selector": "#welcome",
+   "when": "only before the first push"
+  },
+  {
+   "id": "usage.live",
+   "page": "usage",
+   "label": "Running now",
+   "kind": "card",
+   "selector": "#live",
+   "when": "only when machines report"
+  },
+  {
+   "id": "usage.filters",
+   "page": "usage",
+   "label": "Agent / machine / project filters",
+   "kind": "filters",
+   "selector": "#filters"
+  },
+  {
+   "id": "usage.numbers",
+   "page": "usage",
+   "label": "Headline numbers",
+   "kind": "card",
+   "selector": "#kpis"
+  },
+  {
+   "id": "usage.timeline",
+   "page": "usage",
+   "label": "Timeline",
+   "kind": "card",
+   "selector": "#timeline-panel",
+   "when": "#/day only"
+  },
+  {
+   "id": "usage.pace",
+   "page": "usage",
+   "label": "API value through the day",
+   "kind": "card",
+   "selector": "#pace-panel",
+   "when": "always hidden today: web/usage-render.js:14 hides it and renderPace is never called"
+  },
+  {
+   "id": "usage.per-day",
+   "page": "usage",
+   "label": "Per day chart",
+   "kind": "card",
+   "selector": "#trend-panel",
+   "when": "#/7, #/30, #/365"
+  },
+  {
+   "id": "usage.year",
+   "page": "usage",
+   "label": "Year calendar",
+   "kind": "card",
+   "selector": "#calendar-panel",
+   "when": "#/365 only"
+  },
+  {
+   "id": "usage.hours",
+   "page": "usage",
+   "label": "When agents run",
+   "kind": "card",
+   "selector": "#hours-panel",
+   "when": "#/7, #/30, #/365"
+  },
+  {
+   "id": "usage.projects",
+   "page": "usage",
+   "label": "Projects",
+   "kind": "list",
+   "selector": "section.panel:has(#projects)"
+  },
+  {
+   "id": "usage.machines",
+   "page": "usage",
+   "label": "Machines",
+   "kind": "list",
+   "selector": "section.panel:has(#agents)"
+  },
+  {
+   "id": "usage.models",
+   "page": "usage",
+   "label": "Models",
+   "kind": "list",
+   "selector": "section.panel:has(#models)"
+  },
+  {
+   "id": "usage.sessions",
+   "page": "usage",
+   "label": "Sessions",
+   "kind": "list",
+   "selector": "#sessions-panel"
+  },
+  {
+   "id": "usage.session-drawer",
+   "page": "usage",
+   "label": "Session detail",
+   "kind": "view",
+   "selector": "#drawer",
+   "when": "#/session/<id> or after tapping a session"
+  },
+  {
+   "id": "ai.summary",
+   "page": "ai",
+   "label": "AI jobs this week",
+   "kind": "card",
+   "selector": "section.hero"
+  },
+  {
+   "id": "ai.where-it-goes",
+   "page": "ai",
+   "label": "Where it goes",
+   "kind": "list",
+   "selector": "section.panel:has(> .jobs)"
+  },
+  {
+   "id": "ai.job",
+   "page": "ai",
+   "label": "One AI job",
+   "kind": "card",
+   "selector": "article.job",
+   "when": "only when a job ran this week"
+  },
+  {
+   "id": "ai.show-more",
+   "page": "ai",
+   "label": "Show more jobs button",
+   "kind": "control",
+   "selector": "#more",
+   "when": "only when there are more jobs"
+  },
+  {
+   "id": "ai.unpriced-idle",
+   "page": "ai",
+   "label": "Not measured and idle jobs",
+   "kind": "list",
+   "selector": "section.panel:has(> .mini)",
+   "when": "only when such jobs exist"
+  },
+  {
+   "id": "machines.views-tabs",
+   "page": "machines",
+   "label": "Overview / Jobs / Backups / Storage / Names / Desk tabs",
+   "kind": "nav",
+   "selector": "#tabs"
+  },
+  {
+   "id": "machines.search",
+   "page": "machines",
+   "label": "Machine and job search",
+   "kind": "control",
+   "selector": "#search"
+  },
+  {
+   "id": "machines.sign-ins",
+   "page": "machines",
+   "label": "Claude sign-ins",
+   "kind": "card",
+   "selector": "#logins",
+   "when": "#/ when a machine has a Claude sign-in"
+  },
+  {
+   "id": "machines.map",
+   "page": "machines",
+   "label": "Network map",
+   "kind": "card",
+   "selector": "#network",
+   "when": "#/"
+  },
+  {
+   "id": "machines.map-sheet",
+   "page": "machines",
+   "label": "Machine details on the map",
+   "kind": "card",
+   "selector": ".net-panel",
+   "when": "#/ after tapping a machine on the map"
+  },
+  {
+   "id": "machines.uptime",
+   "page": "machines",
+   "label": "Uptime",
+   "kind": "card",
+   "selector": ".net-panel .np-days",
+   "when": "#/ after tapping a machine that has an uptime probe"
+  },
+  {
+   "id": "machines.machine",
+   "page": "machines",
+   "label": "Machine card on the map",
+   "kind": "card",
+   "selector": ".net-node",
+   "when": "#/"
+  },
+  {
+   "id": "machines.devices",
+   "page": "machines",
+   "label": "Other devices",
+   "kind": "list",
+   "selector": ".net-more",
+   "when": "#/ when the tailnet has devices that run nothing"
+  },
+  {
+   "id": "machines.workflows",
+   "page": "machines",
+   "label": "Workflows",
+   "kind": "list",
+   "selector": ".panel.wf-list",
+   "when": "#/flows"
+  },
+  {
+   "id": "machines.workflow",
+   "page": "machines",
+   "label": "One workflow",
+   "kind": "view",
+   "selector": ".panel.wf",
+   "when": "#/flow/<name>"
+  },
+  {
+   "id": "machines.job-limits",
+   "page": "machines",
+   "label": "When the jobs may act",
+   "kind": "list",
+   "selector": "#limits",
+   "when": "#/jobs"
+  },
+  {
+   "id": "machines.jobs",
+   "page": "machines",
+   "label": "Jobs that run by themselves",
+   "kind": "list",
+   "selector": ".panel.jobs",
+   "when": "#/jobs"
+  },
+  {
+   "id": "machines.backup-verdict",
+   "page": "machines",
+   "label": "Backup verdict",
+   "kind": "card",
+   "selector": ".bk-verdict",
+   "when": "#/backups"
+  },
+  {
+   "id": "machines.backups",
+   "page": "machines",
+   "label": "What is backed up, and where",
+   "kind": "list",
+   "selector": ".bk-rows",
+   "when": "#/backups"
+  },
+  {
+   "id": "machines.names-to-decide",
+   "page": "machines",
+   "label": "Names to decide",
+   "kind": "list",
+   "selector": ".nm-flags",
+   "when": "#/names, only when there are some"
+  },
+  {
+   "id": "machines.name-groups",
+   "page": "machines",
+   "label": "Tailnet names by state",
+   "kind": "list",
+   "selector": ".jobgroup",
+   "when": "#/names"
+  },
+  {
+   "id": "machines.desk",
+   "page": "machines",
+   "label": "Desk button",
+   "kind": "card",
+   "selector": ".desk-head",
+   "when": "#/desk"
+  },
+  {
+   "id": "machines.desk-features",
+   "page": "machines",
+   "label": "Desk button features",
+   "kind": "list",
+   "selector": ".desk-bundle",
+   "when": "#/desk"
+  },
+  {
+   "id": "power.numbers",
+   "page": "power",
+   "label": "Power numbers",
+   "kind": "card",
+   "selector": "main > section.tiles"
+  },
+  {
+   "id": "power.range",
+   "page": "power",
+   "label": "24 h / 7 d / 30 d switch",
+   "kind": "filters",
+   "selector": "#seg"
+  },
+  {
+   "id": "power.watts",
+   "page": "power",
+   "label": "PC watts chart",
+   "kind": "card",
+   "selector": "section.panel:has(#chart)"
+  },
+  {
+   "id": "power.per-day",
+   "page": "power",
+   "label": "Per day chart",
+   "kind": "card",
+   "selector": "section.panel:has(#days)"
+  },
+  {
+   "id": "power.plugs",
+   "page": "power",
+   "label": "Plugs",
+   "kind": "list",
+   "selector": "section.panel:has(#plugs)"
+  },
+  {
+   "id": "power.apps",
+   "page": "power",
+   "label": "What used it",
+   "kind": "list",
+   "selector": "section.panel:has(#apps)"
+  },
+  {
+   "id": "power.prices",
+   "page": "power",
+   "label": "Prices and how it is counted",
+   "kind": "card",
+   "selector": "#tariff"
+  },
+  {
+   "id": "labs.experiments",
+   "page": "labs",
+   "label": "Experiments row",
+   "kind": "nav",
+   "selector": ".lab-exps"
+  },
+  {
+   "id": "labs.intro",
+   "page": "labs",
+   "label": "Ask Beacon intro",
+   "kind": "card",
+   "selector": "#hello",
+   "when": "before the first question"
+  },
+  {
+   "id": "labs.saved-views",
+   "page": "labs",
+   "label": "Your views",
+   "kind": "list",
+   "selector": "#views",
+   "when": "only once something was asked before"
+  },
+  {
+   "id": "labs.starters",
+   "page": "labs",
+   "label": "Try asking",
+   "kind": "list",
+   "selector": "#starters"
+  },
+  {
+   "id": "labs.thread",
+   "page": "labs",
+   "label": "Answers",
+   "kind": "list",
+   "selector": "#thread"
+  },
+  {
+   "id": "labs.answer",
+   "page": "labs",
+   "label": "One answer",
+   "kind": "card",
+   "selector": "article.lab-turn",
+   "when": "only after a question was asked"
+  },
+  {
+   "id": "labs.confirm",
+   "page": "labs",
+   "label": "Yes / No card",
+   "kind": "card",
+   "selector": ".lc-act",
+   "when": "when an answer proposes an action"
+  },
+  {
+   "id": "labs.follow-ups",
+   "page": "labs",
+   "label": "Follow-up questions",
+   "kind": "list",
+   "selector": ".lc-suggest",
+   "when": "under an answer"
+  },
+  {
+   "id": "labs.composer",
+   "page": "labs",
+   "label": "Question box",
+   "kind": "form",
+   "selector": "#composer"
+  },
+  {
+   "id": "labs.mic",
+   "page": "labs",
+   "label": "Talk button",
+   "kind": "control",
+   "selector": "#mic"
+  },
+  {
+   "id": "labs.heard",
+   "page": "labs",
+   "label": "What it heard",
+   "kind": "card",
+   "selector": "#heard",
+   "when": "during a talk"
+  },
+  {
+   "id": "labs.talk-orb",
+   "page": "labs",
+   "label": "Big talk button",
+   "kind": "control",
+   "selector": ".lab-orb:not(.lab-hear)",
+   "when": "?talk or ?listen=wake, before the first tap"
+  },
+  {
+   "id": "labs.tap-to-hear",
+   "page": "labs",
+   "label": "Tap to hear button",
+   "kind": "control",
+   "selector": ".lab-hear",
+   "when": "when the browser blocked the voice"
+  },
+  {
+   "id": "rank.summary",
+   "page": "rank",
+   "label": "Your rank",
+   "kind": "card",
+   "selector": "section.hero"
+  },
+  {
+   "id": "rank.chart",
+   "page": "rank",
+   "label": "Last 30 days chart",
+   "kind": "card",
+   "selector": ".chart-panel"
+  },
+  {
+   "id": "rank.signals",
+   "page": "rank",
+   "label": "What counts toward the rank",
+   "kind": "list",
+   "selector": "section.signals"
+  },
+  {
+   "id": "rank.ladder",
+   "page": "rank",
+   "label": "The ladder",
+   "kind": "list",
+   "selector": "section.panel:has(.ladder)"
+  },
+  {
+   "id": "rank.shipped",
+   "page": "rank",
+   "label": "What went out",
+   "kind": "list",
+   "selector": "section.panel:has(.ship)",
+   "when": "only when something went out"
+  },
+  {
+   "id": "rank.sources",
+   "page": "rank",
+   "label": "Where the numbers come from",
+   "kind": "card",
+   "selector": "p.sources"
+  },
+  {
+   "id": "usage-map.health",
+   "page": "usage-map",
+   "label": "Is collecting working",
+   "kind": "card",
+   "selector": ".usemap-page .health"
+  },
+  {
+   "id": "usage-map.pickers",
+   "page": "usage-map",
+   "label": "Phone, desktop and range switches",
+   "kind": "filters",
+   "selector": ".usemap-page .pickers"
+  },
+  {
+   "id": "usage-map.tiles",
+   "page": "usage-map",
+   "label": "Headline numbers",
+   "kind": "card",
+   "selector": ".usemap-page .tiles"
+  },
+  {
+   "id": "usage-map.pages",
+   "page": "usage-map",
+   "label": "Pages you open",
+   "kind": "list",
+   "selector": ".usemap-page .pgs",
+   "when": "once a page was opened in the range"
+  },
+  {
+   "id": "usage-map.parts",
+   "page": "usage-map",
+   "label": "Every part of every page",
+   "kind": "list",
+   "selector": ".usemap-page .pg-parts"
+  },
+  {
+   "id": "usage.usemap-link",
+   "page": "usage",
+   "label": "Link to how you use Beacon",
+   "kind": "control",
+   "selector": "a.usemap-badge"
+  },
+  {
+   "id": "beacon-map.sky",
+   "page": "beacon-map",
+   "label": "The sky of everything Beacon does",
+   "kind": "card",
+   "selector": ".map-page .map-sky"
+  },
+  {
+   "id": "beacon-map.star",
+   "page": "beacon-map",
+   "label": "A star (one thing Beacon does)",
+   "kind": "control",
+   "selector": ".map-page .map-star"
+  },
+  {
+   "id": "beacon-map.flow",
+   "page": "beacon-map",
+   "label": "A feature's flow diagram",
+   "kind": "card",
+   "selector": ".map-page .map-space",
+   "when": "open after tapping a star"
+  },
+  {
+   "id": "beacon-map.knobs",
+   "page": "beacon-map",
+   "label": "Knobs as they really run",
+   "kind": "card",
+   "selector": ".map-page .map-knobs",
+   "when": "open after tapping a star"
+  },
+  {
+   "id": "beacon-map.watched",
+   "page": "beacon-map",
+   "label": "Watched by",
+   "kind": "list",
+   "selector": ".map-page .map-watch",
+   "when": "open after tapping a star"
+  },
+  {
+   "id": "beacon-map.underneath",
+   "page": "beacon-map",
+   "label": "Code and jobs underneath",
+   "kind": "card",
+   "selector": ".map-page .map-under",
+   "when": "open after tapping a star"
+  },
+  {
+   "id": "beacon-map.back",
+   "page": "beacon-map",
+   "label": "Back to all of Beacon",
+   "kind": "control",
+   "selector": ".map-page .map-back",
+   "when": "open after tapping a star"
+  },
+  {
+   "id": "map.sky",
+   "page": "map",
+   "label": "Automations by group",
+   "kind": "card",
+   "selector": ".auto-page .au-sky",
+   "when": "on a computer"
+  },
+  {
+   "id": "map.group",
+   "page": "map",
+   "label": "A group of automations",
+   "kind": "control",
+   "selector": ".auto-page .au-group",
+   "when": "on a computer (a phone gets a tile per group)"
+  },
+  {
+   "id": "map.list",
+   "page": "map",
+   "label": "The jobs of a group",
+   "kind": "list",
+   "selector": ".auto-page .au-side",
+   "when": "#/<group>"
+  },
+  {
+   "id": "map.switch",
+   "page": "map",
+   "label": "Stars / Cards switch",
+   "kind": "control",
+   "selector": ".auto-page .au-switch",
+   "when": "#/<group>"
+  },
+  {
+   "id": "map.cards",
+   "page": "map",
+   "label": "A group as cards by what they do",
+   "kind": "card",
+   "selector": ".auto-page .au-cards",
+   "when": "#/<group> on Cards"
+  },
+  {
+   "id": "map.job",
+   "page": "map",
+   "label": "One automation",
+   "kind": "card",
+   "selector": ".auto-page .au-job",
+   "when": "#/<group>/<job>"
+  }
+ ]
+}
