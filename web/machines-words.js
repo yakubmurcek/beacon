@@ -103,8 +103,8 @@ export function shortRole(m) {
   const [head, rest] = role.includes(':') ? [role.slice(0, role.indexOf(':')), role.slice(role.indexOf(':') + 1)] : [role, ''];
   const first = (rest.split(',')[0] || '').trim();
   const pick = head.trim().length > 3 && !/^(pi|box|vps|server|pc)$/i.test(head.trim()) ? head.trim() : first || head.trim();
-  const words = pick.split(/\s+/).slice(0, 3).join(' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  const words = pick.split(/\s+/).slice(0, 3).map((w) => WORDS[w.toLowerCase()] || w).join(' ');
+  return /^i[A-Z]/.test(words) ? words : words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 // ---- a job in a few words: its name, what broke, how often it runs (the panel and the Jobs tab show nothing longer)

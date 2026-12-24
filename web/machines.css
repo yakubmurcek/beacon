@@ -2,7 +2,7 @@
 .machines-page #view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding: var(--sp-4) 0 var(--sp-8); }
 .machines-page .panel { border-radius: var(--r-xl); border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 72%, transparent); padding: var(--sp-5); }
 .machines-page .panel-head { margin-bottom: var(--sp-3); }
-.machines-page .panel-head h2 { font: 700 var(--fs-xs)/1.2 var(--sans); letter-spacing: .14em; color: var(--quiet); }
+.machines-page .panel-head h2 { font: 700 var(--fs-sm)/1.2 var(--sans); letter-spacing: .14em; color: var(--quiet); }
 .sum { font-size: var(--fs-md); color: var(--muted); }
 .sum strong { color: var(--text); }
 .bad-t { color: var(--bad); }
@@ -21,13 +21,11 @@ body.net-view #view { padding-bottom: 0; }
 .net { scroll-margin-top: 132px; display: flex; flex-direction: column; min-height: calc(100vh - 288px); min-height: calc(100dvh - 288px); }
 .net-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-2); }
 .net-title { display: flex; align-items: baseline; gap: var(--sp-3); }
-.net-title h2 { margin: 0; font: 700 var(--fs-xl)/1.2 var(--display); color: var(--text); letter-spacing: 0; text-transform: none; }
+.net-title h1 { margin: 0; font: 700 var(--fs-xl)/1.2 var(--display); color: var(--text); letter-spacing: 0; text-transform: none; }
 .net-title span { color: var(--muted); font-size: var(--fs-md); }
 .net-legend { display: flex; gap: var(--sp-4); align-items: center; color: var(--muted); font-size: var(--fs-sm); flex-wrap: wrap; }
 .net-legend > span { display: flex; align-items: center; gap: var(--sp-2); }
 .lg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
-.lg-bar { width: 18px; height: 4px; border-radius: var(--r-xs); background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent), var(--accent));
-  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent); }
 .lg-off { width: 16px; border-top: 2px dashed var(--dim); }
 .net-refresh { display: inline-flex; align-items: center; gap: var(--sp-2); height: 32px; padding: 0 var(--sp-3); border-radius: var(--r-pill);
   border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
@@ -53,6 +51,8 @@ body.net-view #view { padding-bottom: 0; }
 .up-pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .up-pct.bad-t { color: var(--bad); font-weight: 600; }
 .up-pct.warn-t { color: var(--warn); }
+.up-axis { padding-top: 0; border-top: 0; color: var(--quiet); }
+.up-axis > span { display: flex; justify-content: space-between; }
 
 .net-stage { position: relative; flex: 1 1 auto; min-height: 520px; overflow: hidden; user-select: none; -webkit-tap-highlight-color: transparent; }
 .net-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -71,13 +71,12 @@ body.net-view #view { padding-bottom: 0; }
 .net-glow { position: absolute; width: 300px; height: 180px; border-radius: 50%; pointer-events: none;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 13%, transparent), transparent); }
 .net-lbl { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: var(--sp-1); padding: 1px var(--sp-2);
-  border-radius: var(--r-sm); background: var(--panel); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  border-radius: var(--r-sm); background: var(--panel); font-size: var(--fs-sm); font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
   color: var(--faint); white-space: nowrap; transition: color .25s ease; animation: net-fade .5s 1.2s var(--ease) backwards; }
 .net-lbl.start { transform: translateY(-50%); }
-.net-lbl.bad { color: var(--bad); }
 .net-lbl svg { color: var(--faint); }
 
-/* a box: its logo, name, role, two thin bars; the count of what is broken on the right corner */
+/* a box: its logo, name, role, RAM and disk with their numbers; what is broken, in words, on the right corner */
 .net-node { position: absolute; height: 72px; box-sizing: border-box; padding: 0 var(--sp-4); display: flex; gap: var(--sp-3); align-items: center;
   text-align: left; font: inherit; color: var(--text); cursor: pointer; border-radius: var(--r-lg);
   border: 1px solid color-mix(in srgb, var(--text) 10%, transparent); background: var(--panel); box-shadow: var(--shadow-card);
@@ -91,7 +90,6 @@ body.net-view #view { padding-bottom: 0; }
 .net-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .net-node.k-main { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 14px 34px -18px color-mix(in srgb, var(--accent) 45%, transparent); }
 .net-node.off { border: 1px dashed var(--line-strong); background: var(--bg); box-shadow: none; }
-.net-node.off .net-chip, .net-node.off .net-txt { opacity: .7; }
 .net-node.miss { opacity: .3; }
 .net-plane.hovering .net-node:not(.hot) { filter: saturate(.8) brightness(.85); }
 .net-node.on { border-color: var(--accent); opacity: 1;
@@ -103,17 +101,19 @@ body.net-view #view { padding-bottom: 0; }
 .net-node.on .net-chip { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); color: var(--accent); animation: net-chippop .55s cubic-bezier(.3, 1.5, .5, 1); }
 .net-node.off .net-chip { background: var(--raise); color: var(--quiet); }
 .net-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.net-txt b { font-weight: 700; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.net-txt small { font-size: var(--fs-sm); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net-txt b { font-weight: 700; font-size: var(--fs-md); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net-txt small { font-size: var(--fs-sm); line-height: 1.2; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .net-node.off .net-txt b { color: var(--faint); }
 .net-node.off .net-txt small { color: var(--quiet); }
 .net-node.off .net-txt small.bad-t { color: var(--bad); }
-.net-bars { display: flex; gap: var(--sp-3); margin-top: var(--sp-1); width: 100%; max-width: 124px; }
-.nb { flex: 1; display: flex; align-items: center; gap: var(--sp-1); color: var(--quiet); --tone: var(--accent); }
+.net-bars { display: flex; gap: var(--sp-3); width: 100%; max-width: 220px; }
+.nb { flex: 1; display: flex; flex-direction: column; gap: 2px; color: var(--quiet); --tone: var(--accent); }
+.nb-w { font-size: var(--fs-sm); line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nb.t-warn .nb-w, .nb.t-bad .nb-w { color: var(--tone); font-weight: 600; }
 .nb.none { visibility: hidden; }
 .nb.t-warn { --tone: var(--warn); }
 .nb.t-bad { --tone: var(--bad); }
-.nb-track { flex: 1; height: 4px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden; }
+.nb-track { height: 4px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden; }
 .nb-track i { display: block; height: 100%; border-radius: var(--r-xs); background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 35%, transparent), var(--tone));
   box-shadow: 0 0 8px color-mix(in srgb, var(--tone) 55%, transparent); animation: net-bar 1.2s var(--ease) backwards; animation-delay: calc(var(--dl) + .3s); }
 .net-badge { position: absolute; right: 14px; top: 0; transform: translateY(-50%); min-width: 20px; height: 20px; padding: 0 var(--sp-2); box-sizing: border-box;
@@ -330,7 +330,8 @@ button.np-days:hover i { filter: brightness(1.15); }
   .net { min-height: 0; }
   .net-legend > span { display: none; }
   .up-row { grid-template-columns: 76px minmax(0, 1fr) 64px; gap: var(--sp-2); }
-  .net-refresh { height: var(--sp-10); }  /* a finger needs 40 px */
+  .up-row:not(.up-axis) { min-height: 44px; padding: 0; }
+  .net-refresh { height: 44px; }  /* a finger needs 44 px */
   .net-stage { min-height: 0; overflow: visible; overflow-x: clip; }
   .net-plane.phone { position: relative; transition: none; }
   .net-plane.phone .net-node { left: 0 !important; }
@@ -339,10 +340,10 @@ button.np-days:hover i { filter: brightness(1.15); }
     padding-bottom: calc(var(--sp-6) + env(safe-area-inset-bottom)); background: var(--panel); box-shadow: var(--shadow-sheet);
     animation: net-sheet .45s cubic-bezier(.2, .9, .3, 1) backwards; z-index: 40; }
   .net-panel.out { animation: net-sheet-out .32s cubic-bezier(.4, 0, .6, 1) forwards; }
-  .net-panel .np-close, .net-panel .np-back { height: 40px; }
-  .net-panel .np-close { width: 40px; }
-  .mp-link, .lg-btn { height: 40px; }
-  .net-more { position: relative; left: auto; bottom: auto; margin-top: var(--sp-4); height: 40px; }
+  .net-panel .np-close, .net-panel .np-back { height: 44px; }
+  .net-panel .np-close { width: 44px; }
+  .mp-link { height: 44px; }
+  .net-more { position: relative; left: auto; bottom: auto; margin-top: var(--sp-4); height: 44px; }
   @keyframes net-sheet { from { transform: translateY(100%); } }
   @keyframes net-sheet-out { to { transform: translateY(100%); } }
 }
@@ -394,7 +395,7 @@ main .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--st)
 
 /* Claude sign-ins: a tile per machine over the map, a ring of the days left round its logo; a sign-in under way widens its tile */
 .logins { margin-top: var(--sp-4); }
-.logins h2 { margin: 0 0 var(--sp-2); font: 700 var(--fs-xs)/1.2 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); }
+.logins h2 { margin: 0 0 var(--sp-2); font: 700 var(--fs-sm)/1.2 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); }
 .logins ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .lg { --st: var(--dim); display: flex; align-items: center; gap: var(--sp-3); box-sizing: border-box; min-width: 200px; min-height: 56px; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-2);
   border-radius: var(--r-lg); border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 72%, transparent); }
@@ -430,8 +431,9 @@ main .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--st)
   .lg.open, .lg.st-warn, .lg.st-bad { grid-column: 1 / -1; }
   .lg-txt { flex: 1 1 0; max-width: none; }
   .lg-err { flex: 1 1 100%; max-width: none; white-space: normal; }
-  .login-code { height: 40px; }
-  .lg-btn.quiet { width: 40px; margin-right: calc(-1 * var(--sp-2)); }
+  .login-code { height: 44px; }
+  .lg-btn { height: 44px; }
+  .lg-btn.quiet { width: 44px; margin-right: calc(-1 * var(--sp-2)); }
 }
 
 /* the desk (#/desk): what waits on his hands, the week's desk answers, one switch per feature */
@@ -632,3 +634,7 @@ details.wf-node > .wf-top { cursor: pointer; }
   .st-table td { border: 0; padding: 2px 0; }
   .st-table td::before { content: attr(data-l) ': '; color: var(--muted); }
 }
+
+/* the number on Jobs is what fails, not how many jobs there are */
+.top .tabs [data-view="jobs"] .count { color: var(--bad); opacity: 1; }
+.top .tabs .on[data-view="jobs"] .count { color: inherit; }
