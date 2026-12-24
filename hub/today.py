@@ -105,7 +105,7 @@ def board(method: str, query: str = '', body: Obj | None = None) -> Obj:
     try:
         # it takes writes from its own page only; the hub has already checked that the caller is him
         conn.request(method, BOARD + query, body=json.dumps(body) if body is not None else None,
-                     headers={'Host': base.netloc, 'X-Hub-Host': base.netloc, 'Origin': f'http://{base.netloc}',
+                     headers={'Host': base.netloc, 'X-Hub-Host': base.netloc, 'Origin': f'{base.scheme}://{base.netloc}',
                               'Content-Type': 'application/json', 'Accept': 'application/json'})
         res = conn.getresponse()
         got = as_dict(json.loads(res.read()))
