@@ -44,12 +44,15 @@ export const scoreBar = (word, n) => h('div', { class: `ev-score${n >= GOOD ? ' 
 
 const mark = (cls, icon, text) => h('span', { class: `ev-mark ${cls}` }, ic(icon), text);
 
+/** The last day to sign up is over. */
+export const isLate = (e) => Boolean(e.signup?.deadline) && daysTo(e.signup.deadline) < 0;
+
 /** How long the door stays open: the last day to sign up, and a cap on places. Nothing once he is signed up. */
 function doorMarks(e) {
   const last = e.signup?.deadline;
   if (e.signed || e.access === 'closed' || e.access === 'waitlist') return [];
   const left = last ? daysTo(last) : 0;
-  if (left < 0) return [mark('bad', 'ban', `Sign-up ended ${dayShort(last)}`)];
+  if (isLate(e)) return [mark('bad', 'ban', `Sign-up ended ${dayShort(last)}`)];
   return [last ? mark(left <= SOON ? 'warn' : '', 'clock', `Sign up by ${dayShort(last)}`) : null,
     e.signup?.limited ? mark('', 'people', 'Limited places') : null];
 }
@@ -77,9 +80,11 @@ export const metaOf = (e) => h('p', { class: 'ev-meta' }, h('span', null, ic('pi
 
 /** What could keep him out, in two or three words: a row has no marks. */
 function doorWords(e) {
+  if (e.signed) return '';
   if (e.access === 'closed') return 'write first';
   if (e.access === 'waitlist') return 'full';
-  return e.signup?.deadline ? `sign up by ${dayShort(e.signup.deadline)}` : '';
+  if (!e.signup?.deadline) return '';
+  return isLate(e) ? 'sign-up ended' : `sign up by ${dayShort(e.signup.deadline)}`;
 }
 
 /** The same facts for a one-line row, with how many dates a club has. */

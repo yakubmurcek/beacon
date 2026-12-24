@@ -243,19 +243,30 @@ class HisMarks(unittest.TestCase):
         self.assertEqual(self.flagged('signed', later), ['03'])
         self.mark(moved, 'signed', on=False, now=later)
         self.assertEqual((self.flagged('signed', later), self.flagged('going', later)), ([], ['03']))
+        self.mark(moved, 'signed', now=later)
+        self.mark(moved, 'going', on=False, now=later)
+        self.mark(moved, 'going', now=later)
+        self.assertEqual(self.flagged('signed', later), [])  # he cancelled: going again starts with signing up
+
+    def test_a_form_that_takes_no_one_is_a_closed_door(self):
+        shut = {'required': True, 'closed': True}
+        self.es.save(run(events=[ev(1, registration=shut), ev(2, registration=shut, access='waitlist'), ev(3)]))
+        self.assertEqual([e['access'] for e in self.coming().values()], ['closed', 'waitlist', 'open'])
 
     def test_new_is_what_no_list_of_an_earlier_week_had(self):
         self.assertEqual(self.flagged('new'), [])  # the first list has nothing to be newer than
         self.es.save(run(at='2030-01-07T07:20:00', events=[
-            club(15), club(22, series=0), ev(20), ev(21, url='http://www.example.com/2/', title='Meetup 2')]))
+            club(15), club(22, series=0), ev(20), ev(21, url='http://www.example.com/2/', title='Meetup 2'),
+            ev(22, title='Meetup 3')]))  # its next date under a link of its own
         now = '2030-01-07T09:00'
         self.assertEqual(self.flagged('new', now), ['20'])  # a new date of a known club is not a new event
         self.es.save(run(at='2030-01-08T07:20:00', events=[ev(20), ev(23)]))  # a second run the next day
         self.assertEqual(self.flagged('new', now), ['20', '23'])
 
     def test_the_way_there_comes_from_the_settings(self):
-        self.es.save(run(events=[ev(1, city='Springfield'), ev(2, city='shelbyville (Old Town)'), ev(3, city='Nowhere')]))
-        self.assertEqual({d: e['trip'] for d, e in self.coming().items()}, {'01': 0, '02': 1, '03': None})
+        towns = ['Springfield', 'shelbyville (Old Town)', 'Nowhere', 'Capital City 7', 'Springfielder']
+        self.es.save(run(events=[ev(i, city=t) for i, t in enumerate(towns, 1)]))
+        self.assertEqual({d: e['trip'] for d, e in self.coming().items()}, {'01': 0, '02': 1, '03': None, '04': 3.5, '05': None})
 
     def test_what_signing_up_takes_is_checked_and_kept_with_the_mark(self):
         full = {'required': True, 'limited': True, 'url': 'https://example.com/form', 'deadline': '2030-01-02', 'closed': False}

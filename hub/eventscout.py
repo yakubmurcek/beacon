@@ -87,9 +87,8 @@ def epoch(at: str) -> float:
     return datetime.datetime.fromisoformat(at).replace(tzinfo=zoneinfo.ZoneInfo(TIMEZONE)).timestamp()
 
 
-def signup(raw: object) -> Obj:
+def signup(r: Obj) -> Obj:
     """What it takes to get in, as far as the scout could tell: None is "not known", never "no"."""
-    r = obj(raw)
     url, deadline = line(r.get('url'), 2000), str(r.get('deadline') or '')
     try:
         deadline = datetime.date.fromisoformat(deadline).isoformat()
@@ -107,15 +106,18 @@ def event(raw: object, i: int) -> Obj:
     if not title or not WEB.match(url):
         raise ValueError(f'event {i} has no title or link')
     datetime.datetime.fromisoformat(start)
-    series = e.get('series')
+    series, needs = e.get('series'), obj(e.get('registration') or e.get('signup'))  # the job's word, or a kept mark's
+    access = e['access'] if e.get('access') in ACCESS else 'unknown'
+    if needs.get('closed') is True and access != 'waitlist':  # the form takes no one any more: only the organizer can
+        access = 'closed'
     return {'title': title, 'url': url, 'start': start, 'city': line(e.get('city'), 80) or '?',
             'price': line(e.get('price'), 120),
             'why': line(e.get('why')), 'clients': score(e.get('clients')), 'job': score(e.get('job')),
-            'access': e['access'] if e.get('access') in ACCESS else 'unknown', 'note': line(e.get('access_note')),
+            'access': access, 'note': line(e.get('access_note')),
             'link': e['link'] if e.get('link') in LINKS else 'unknown',
             'found_by': [k for k in FOUND if k in rows(e.get('found_by'))],
             'remembered': e.get('remembered') is True,
-            'signup': signup(e.get('registration') or e.get('signup')),  # the job's word, and a kept mark's
+            'signup': signup(needs),
             'series': series if isinstance(series, int) and not isinstance(series, bool) and 0 <= series < i else None}
 
 
@@ -208,18 +210,22 @@ class Seen:
     def __init__(self, events: list[Obj]) -> None:
         self.pages: dict[str, list[Obj]] = {}
         self.days: dict[tuple[str, str], list[Obj]] = {}
+        self.names = {(frozenset(words(e['title'])), e['city'].lower()) for e in events}
         for e in events:
             self.pages.setdefault(page_of(e['url']), []).append(e)
             self.days.setdefault((e['start'][:10], e['city'].lower()), []).append(e)
 
     def has(self, e: Obj) -> bool:
+        if (frozenset(words(e['title'])), e['city'].lower()) in self.names:  # a site that gives every date its own link
+            return True
         near = self.pages.get(page_of(e['url']), []) + self.days.get((e['start'][:10], e['city'].lower()), [])
         return any(same_club(o, e) for o in near)
 
 
 def trip(city: str) -> float | None:
-    """Hours one way to a town (settings `events.trips`), None when nobody said: "Town (quarter)" is the town."""
-    return TRIPS.get(city.partition('(')[0].strip().lower())
+    """Hours one way to a town (settings `events.trips`), None when nobody said: "Town 7" and "Town (quarter)" are the town."""
+    name = city.strip().lower()
+    return next((h for town, h in TRIPS.items() if re.match(re.escape(town) + r'(?!\w)', name)), None)
 
 
 def ahead(e: Obj, now: str) -> bool:
@@ -305,9 +311,9 @@ class Marks:
             marks, readable = self.read()
             if not readable:  # what was in it is kept for a look, not written over
                 os.replace(self.path, f'{self.path}.broken-{datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)):%Y%m%d%H%M%S}')
-            if mark != 'hidden':  # one date, not the club
-                marks[mark] = {k: e for k, e in marks[mark].items()
-                               if k not in (key_of(chosen), chosen['going_as'])}
+            if mark != 'hidden':  # one date, not the club; not going any more is not signed up any more
+                for m in (mark, 'signed'):
+                    marks[m] = {k: e for k, e in marks[m].items() if k not in (key_of(chosen), chosen['going_as'])}
             else:
                 marks[mark] = {k: e for k, e in marks[mark].items() if not any(same_club(e, c) for c in club)}
             if on:
@@ -364,6 +370,11 @@ class EventScout:
                             'last_run': j.get('last_run'), 'next_run': j.get('next_run')}
         return None
 
+    @staticmethod
+    def earlier(runs: list[Obj], run: Obj) -> list[Obj]:
+        """The lists of the weeks before this one."""
+        return [r for r in runs if not r['failed'] and float(r['at']) <= float(run['at']) - NEW_AFTER]
+
     def coming(self, runs: list[Obj], now: str | None = None) -> Obj:
         """The newest list's events still ahead, best first, each with his marks and its `club`: the dates of one club
         share the number. A date he goes to stays even when the newest list no longer has it (`gone`). `new` is a club
@@ -386,10 +397,10 @@ class EventScout:
         out += [{**e, 'club': len(listed) + i, 'going': True, 'going_as': k, 'gone': True}
                 for i, (k, e) in enumerate(moved.items())]
         shut = {e['club'] for e in out if any(same_club(h, e) for h in hidden)}
-        before = [r for r in runs if not r['failed'] and r['at'] <= run['at'] - NEW_AFTER] if run else []
+        before = self.earlier(runs, run) if run else []
         seen = Seen([e for r in before for e in r['events']])
         known = {e['club'] for e in out if e['gone'] or not before or seen.has(e)}
-        events = [{**e, 'hidden': e['club'] in shut, 'signed': e['going_as'] in marks['signed'],
+        events: list[Obj] = [{**e, 'hidden': e['club'] in shut, 'signed': e['going_as'] in marks['signed'],
                    'new': e['club'] not in known, 'trip': trip(e['city'])} for e in out if ahead(e, now)]
         events.sort(key=lambda e: (-best(e), -e['clients'], e['start']))
         return {'list': {'at': run['at'] if run else None, 'events': events}, 'marks_ok': readable}

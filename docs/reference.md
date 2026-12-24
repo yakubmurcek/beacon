@@ -1248,10 +1248,11 @@ kept, which scout found what, and past runs. An event that may not admit him kee
 block. What is over is left out.
 
 What the page is for, top down: **Your plan** (what he marked Going, soonest first, with the one step left: Sign up,
-then "I signed up"), **Worth going** (the best three he has not decided on), six weeks at a glance, and the rest as
-one-line rows that unfold. Clients / Job / Both orders the whole page by that score; it, the order and the town filter
+then "I signed up"), **Worth going** (the best three he has not decided on), six weeks at a glance, and the whole
+list as one-line rows that unfold. Clients / Job / Both orders the whole page by that score; it, the order and the town filter
 are kept on the device. `trip` is the hours one way (settings `events.trips`): shown on each event, breaks ties, and
-feeds the Near filter (1.5 h or less). `new` is a club no list at least three days older had. `signup` (needed, form
+feeds the Near filter (1.5 h or less). `new` is a club no list at least three days older had. A form that takes
+no one any more counts as a closed door; lifting Going also lifts Signed up. `signup` (needed, form
 link, last day, limited places) is the scout's `registration`; a run from before it was sent says "not known".
 
 His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date), Signed up (only on a date
