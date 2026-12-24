@@ -804,10 +804,11 @@ Loose ends, every run, quietly (a task note, no push):
   and a full day after it: the script's errors at most max(2, 5 %) of the day before → done with both numbers, else
   `📈 Po vydání chyba pořád padá` and back to the agent. That pass and that hand-back each start a new attempt count.
 - **Its guardrails** (task 1744, 2026-11-21): at most 2 fix attempts per bug (counted from the task's notes;
-  his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a $25
-  day cap at API prices, his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
-  a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch, also ends a run
-  going). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
+  his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a cap
+  of 30 runs in 24 h and $100 a day at API prices for all workers together (past either no new
+  run starts, the ones going finish; a tapped-moves instance counts its own), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
+  a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch: the agent
+  runs going end within 15 seconds, a regression suite that is playing plays out and nothing starts after it; `TASK_AGENT_STOP_DIR` lets another instance, task-agent-moves, obey the same stop). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
   him, no fix); its `suite` runs right before the fixer and after its claimed fix (worse = rejected); its `lock`
   re-checks Studio's Team Create before the checker. `task-agent scorecard` (per bug: runs, minutes, cost, verdict,
   his answer; Mondays a Czech summary); a report he leaves unanswered is recalled after 2 days, closed after 7.

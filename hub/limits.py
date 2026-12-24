@@ -193,7 +193,7 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
              'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
              'state': state, 'now': now, 'source': 'client/task-agent'},
             {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
-             'rule': f'At most {need(cap, "runs a day")} runs in 24 h · stops for the day past '
+             'rule': f'At most {need(cap, "runs a day")} runs in 24 h, all workers together · stops for the day past '
                      f'{need(usd, "work a day"):g} USD of work at API prices · a run that could not start is tried again at most '
                      f'{retries} times in 24 h · its machine may set its own caps',
              'state': 'info', 'now': (f'Weekly scorecard: {days[int(week.group(1))]} from {hhmm(week.group(2))}'

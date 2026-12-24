@@ -158,7 +158,9 @@ ROUTE_BUSY_MAX = int(os.environ.get('TASK_AGENT_ROUTE_BUSY_MAX', str(60 * 60)))
 # A task this new may be its filer's own work (filed, then marked doing a second later): it gets
 # that long to claim it before the router hands it out (2026-11-01: routed to the agent 1 s after filing).
 ROUTE_GRACE = int(os.environ.get('TASK_AGENT_ROUTE_GRACE', str(5 * 60)))
-MAX_RUNS_A_DAY = int(os.environ.get('TASK_AGENT_MAX_RUNS', '15'))  # a guard on the plan's quota
+# A guard on the plan's quota, for all workers of this box together (a tapped-moves instance counts only its own).
+# 2026-12-24: 30 and DAILY_USD 100, his call to have a limit again; December's busiest day was 20 runs and 76 USD.
+MAX_RUNS_A_DAY = int(os.environ.get('TASK_AGENT_MAX_RUNS', '30'))
 STATE = os.environ.get('TASK_AGENT_STATE', os.path.expanduser('~/.local/state/task-agent'))
 # Every instance's state folder on this box (a glob): their run locks say who is mid-run.
 SIBLINGS = os.environ.get('TASK_AGENT_SIBLINGS', os.path.join(os.path.dirname(STATE.rstrip('/')), 'task-agent*'))
@@ -190,6 +192,9 @@ TAPPED_ONLY = os.environ.get('TASK_AGENT_TAPPED') == '1'
 SHARD = tuple(int(x) for x in os.environ.get('TASK_AGENT_SHARD', '0/1').split('/', 1))
 # Where the pause and the kill switch live: the first worker's state folder, so one `pause` or `stop` holds them all.
 CONTROL = os.environ.get('TASK_AGENT_CONTROL', STATE)
+# Another instance's folder whose `stop` holds this one too. task-agent-moves has it: its own pause, breaker and PR
+# records stay its own (sharing CONTROL would let its PRs merge by themselves), only his stop reaches it.
+STOP_DIR = os.environ.get('TASK_AGENT_STOP_DIR', CONTROL)
 WORKER = os.path.basename(STATE.rstrip('/')) or 'task-agent'  # named in its pickups: its own lock tells if it's live
 OWN_PICKUP = re.compile(r', ([\w.-]+)\)')
 SERIAL = {x.strip() for x in os.environ.get('TASK_AGENT_SERIAL', '').split(',') if x.strip()}
@@ -459,9 +464,23 @@ def route(task):
     return d['route']
 
 
-def runs_today():
-    """Agent runs in the last 24 h (a small log on this box), to stay inside MAX_RUNS_A_DAY."""
-    path = os.path.join(STATE, 'runs')
+def counted_states():
+    """The state folders whose runs count towards this instance's caps: every worker's for the general agent (12
+    workers each with a cap of its own would be 12 caps), only its own for tapped moves (task-agent-moves), so neither
+    uses up the other's day."""
+    if TAPPED_ONLY:
+        return [STATE]
+    return [STATE, *(d for d in sibling_states() if re.search(r'-\d+$', d) or os.path.realpath(d) == os.path.realpath(CONTROL))]
+
+
+def sibling_states():
+    """The state folders of this box's other instances."""
+    return [d for d in sorted(glob.glob(SIBLINGS)) if os.path.isdir(d) and os.path.realpath(d) != os.path.realpath(STATE)]
+
+
+def runs_today(state=None):
+    """One instance's agent runs in the last 24 h (a small log in its state folder)."""
+    path = os.path.join(state or STATE, 'runs')
     try:
         with open(path) as f:
             words = f.read().split()
@@ -840,6 +859,10 @@ class Stalled(subprocess.TimeoutExpired):
     """The run wrote nothing to its transcript for STALL seconds of time it could work."""
 
 
+class Halted(subprocess.TimeoutExpired):
+    """His stop ended the run."""
+
+
 def transcripts(home, sid):
     """The session's own transcript and its subagents' under the Claude config dir `home`."""
     return [*glob.glob(os.path.join(home, 'projects', '*', f'{sid}.jsonl')),
@@ -880,15 +903,21 @@ def kill_group(p):
 
 
 def wait_timed(p, cmd, timeout, unit, alive, stall):
-    """run_timed's wait: the finished run, or TimeoutExpired / Stalled."""
+    """run_timed's wait: the finished run, or TimeoutExpired / Stalled / Halted."""
     used, last = 0.0, time.monotonic()
     idle, seen = 0.0, None
     poll = min(15.0, stall / 2) if alive and stall else 15.0
     while True:
         try:
             out, err = p.communicate(timeout=max(0.2, min(poll, timeout - used)))
+            if p.returncode and halted():  # his stop ended its jailed unit first
+                raise Halted(cmd, used)
             return subprocess.CompletedProcess(cmd, p.returncode, out, err)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
+            if isinstance(e, Halted):
+                raise
+            if halted():
+                raise Halted(cmd, used) from None
             now = time.monotonic()
             if not held(unit):
                 used += now - last
@@ -1067,7 +1096,8 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
     try:
         r = run_timed(cmd, timeout, unit, alive=lambda: transcript_mtime(home, sid), stall=STALL, cwd=where, env=env)
     except subprocess.TimeoutExpired as e:
-        return None, (f'stalled: nothing happened for {STALL // 60} min, stopped' if isinstance(e, Stalled)
+        return None, ('the agent was stopped' if isinstance(e, Halted)
+                      else f'stalled: nothing happened for {STALL // 60} min, stopped' if isinstance(e, Stalled)
                       else f'stopped after {timeout // 60} min')
     finally:  # only the systemd-run client dies with the timeout: the jailed claude would run on
         if unit:
@@ -1215,7 +1245,11 @@ def claim_and_run(task, where, repo, conf, base):
         return 0
     sid = str(uuid.uuid4())
     claimed = time.time()
-    log_run()
+    if not take_slot():
+        print(f'task-agent: #{tid} waits: the agent was stopped or the day filled up while it got ready', file=sys.stderr)
+        if repo:
+            git('worktree', 'remove', '--force', where, cwd=repo)
+        return 0
     claim(tid, claimed, where, repo, sid)
     try:
         code = finish(task, sid, claimed, where, repo, conf, base)
@@ -1229,6 +1263,24 @@ def claim_and_run(task, where, repo, conf, base):
     write_ids(ON, read_ids(ON) - {tid})  # it ended by itself: nothing for sweep_orphans() to pick up
     forget_claim()
     return code
+
+
+def day_full():
+    """The day's runs are used up (of every worker together, see counted_states)."""
+    return sum(len(runs_today(d)) for d in counted_states()) >= MAX_RUNS_A_DAY
+
+
+def take_slot():
+    """Count this run as one of the day's, or False when it may not start any more: getting ready took minutes (a stop
+    came), or another worker took the day's last run (twelve look in the same second, so one at a time here). A run
+    started by hand (--id) always may."""
+    os.makedirs(CONTROL, exist_ok=True)
+    with open(os.path.join(CONTROL, 'slot.lock'), 'a') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        if not THIS_RUN['by_hand'] and (stopped() or day_full() or spent_today() >= DAILY_USD):
+            return False
+        log_run()
+        return True
 
 
 def still_free(tid):
@@ -1658,7 +1710,8 @@ def verify(task, conf, claimed, proof, round_no):
             whole = json.loads(r.stdout)
             said = whole.get('structured_output')
         except subprocess.TimeoutExpired as e:
-            said = {'verdict': 'cant_verify', 'saw': '', 'why': f'kontrola se zasekla: {STALL // 60} min se nic nedělo'
+            said = {'verdict': 'cant_verify', 'saw': '', 'why': 'agent byl zastaven' if isinstance(e, Halted)
+                    else f'kontrola se zasekla: {STALL // 60} min se nic nedělo'
                     if isinstance(e, Stalled) else f'kontrola nestihla doběhnout za {timeout // 60} min'}
         except (ValueError, AttributeError):
             said = {'verdict': 'cant_verify', 'saw': '', 'why': 'kontrola neodevzdala výsledek'}
@@ -1699,6 +1752,8 @@ def checked(task, conf, claimed, proof, round_no, base):
     against the baseline taken right before the fix (worse = rejected without spending a checker run), then the
     fresh checker itself."""
     gone = {'verdict': 'cant_verify', 'saw': '', 'photos': [], 'round': round_no}
+    if halted():
+        return dict(gone, why='agent byl zastaven')
     if not lock_ok(conf):
         return dict(gone, why='v testovací kopii celou dobu editoval někdo jiný (Team Create), kontrola neběžela')
     after, note_line = None, ''
@@ -1773,8 +1828,10 @@ def refix(task, conf, claimed):
     """The fixer's one retry after a reject: a fresh run on the same task (it reads the reject note first). Returns
     (out, err, sid, its notes, task, asked, left) or None when it could not start."""
     tid = task['id']
+    if halted():
+        return None
     if any(c['author'] in HIS and c['at'] >= claimed for c in cli.call(f'/api/tasks/{tid}', auth=False)['comments']):
-        return None  # he answered meanwhile: his word, not a second try, decides what happens next
+        return None  #  answered meanwhile: his word, not a second try, decides what happens next
     try:
         where, repo = workdir(task)
     except (Exception, SystemExit):
@@ -1873,6 +1930,7 @@ def writes_line(writes):
 
 
 CZ_WHY = [(re.compile(r'^stopped after (\d+) min'), r'zastaven po \1 min'),
+    (re.compile(r'^the agent was stopped$'), 'agent byl zastaven'),
           (re.compile(r'^stalled: nothing happened for (\d+) min, stopped'), r'zasekl se: \1 min se nic nedělo, zastaven'),
           (re.compile(r'^it ended without a note on the task'), 'skončil bez jediné poznámky na úkolu'),
           (re.compile(r'^it ended without a PR, a question or closing the task'), 'skončil bez otázky a bez uzavření úkolu'),
@@ -2086,10 +2144,12 @@ def tell(task, text, hint='', icon='🤖', sender='', photos=(), limit=TELL_CHAR
 # docs/research/independent-checker-2026-11-21.md "Guardrails". Only repo runs (a `.claude/agent/task-agent.json`)
 # use them; the kill switch and the spend cap stop every run.
 MAX_ATTEMPTS = 2  # fix attempts per bug (a run and its after-reject retry are 2); each reply of his allows 2 more
-DAILY_USD = float(os.environ.get('TASK_AGENT_DAILY_USD', '25'))  # API-price estimate of the day's runs (8 runs ~$1-3)
+# API-price estimate of the day's runs, counted like MAX_RUNS_A_DAY
+DAILY_USD = float(os.environ.get('TASK_AGENT_DAILY_USD', '100'))
 # His plan's weekly quota: past this the agent leaves the rest to him.
 WEEK_PCT = float(os.environ.get('TASK_AGENT_WEEK_PCT', '90'))
 FAILS_IN_A_ROW = 3  # failed runs in a row before it pauses itself (circuit breaker)
+BREAKER = 'circuit breaker'  # who stopped it, in the `stopped` file, when nobody did
 USAGE = os.environ.get('TASK_AGENT_USAGE', '/var/lib/claude-usage/usage.json')  # the claude-usage poller's snapshot
 REMIND_DAYS, CLOSE_DAYS = 2, 7  # an unanswered report: one reminder, then closed with a note
 STOP_WORDS = {'stop', 'stop agent', 'agent stop', 'zastav', 'zastav agenta', 'stůj', 'stuj'}
@@ -2108,26 +2168,43 @@ CRITERIA_HEAD = re.compile(r'^#{1,4}\s*(hotovo když|done when)\b.*$', re.I | re
 
 def stopped():
     """The kill switch (his `stop` answer, or `task-agent stop`) or the circuit breaker: why the agent is stopped, or ''."""
-    try:
-        with open(os.path.join(CONTROL, 'stopped')) as f:
+    for d in dict.fromkeys((CONTROL, STOP_DIR)):
+        with contextlib.suppress(OSError), open(os.path.join(d, 'stopped')) as f:
             return f.read().strip() or 'stopped'
-    except OSError:
-        return ''
+    return ''
+
+
+THIS_RUN = {'by_hand': False}  # `--id`: he started this one himself
+STARTED = time.time()  # one process works one task: its fixer and its checker
+
+
+def halted():
+    """His stop came while this process works its task: the run ends. The breaker's own stop only holds new runs, the
+    other workers' are healthy; a stop from before was known when the task was started by hand (--id)."""
+    for d in dict.fromkeys((CONTROL, STOP_DIR)):
+        path = os.path.join(d, 'stopped')
+        with contextlib.suppress(OSError), open(path) as f:
+            if f' {BREAKER}: ' not in f.read()[:40] and os.path.getmtime(path) >= STARTED:
+                return True
+    return False
 
 
 def stop_agent(why, by=OWNER):
-    """No new runs until `start`. Runs going now are stopped too (their task goes back with what they changed)."""
+    """No new runs until `start`. After his own stop the runs going now end too, in every instance that reads this
+    folder (`halted`; their task goes back with what they changed)."""
     os.makedirs(CONTROL, exist_ok=True)
     with open(os.path.join(CONTROL, 'stopped'), 'w') as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {by}: {why}\n")
-    stop_leftover_jails()
+    if by != BREAKER:  # the breaker only holds new runs: another worker's jailed run is healthy
+        stop_leftover_jails()
 
 
 def start_agent():
-    with contextlib.suppress(FileNotFoundError):
-        os.remove(os.path.join(CONTROL, 'stopped'))
-    with contextlib.suppress(FileNotFoundError):
-        os.remove(os.path.join(CONTROL, 'streak'))
+    """Every instance of this box runs again, one stopped by its own breaker (task-agent-moves) too."""
+    for d in dict.fromkeys((CONTROL, STOP_DIR, STATE, *sibling_states())):
+        for name in ('stopped', 'streak'):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(os.path.join(d, name))
 
 
 def prague_day(at=None):
@@ -2177,9 +2254,9 @@ def spend(tid, kind, sid, usd, minutes):
     score(tid, runs=1, minutes=minutes, usd=usd)
 
 
-def ledger():
+def ledger(state=None):
     rows = []
-    with contextlib.suppress(OSError), open(os.path.join(STATE, 'spend.jsonl'), errors='replace') as f:
+    with contextlib.suppress(OSError), open(os.path.join(state or STATE, 'spend.jsonl'), errors='replace') as f:
         for x in f:
             with contextlib.suppress(ValueError):  # a torn line (a crash mid-write) never empties the day's spend
                 rows.append(json.loads(x))
@@ -2188,7 +2265,8 @@ def ledger():
 
 def spent_today():
     today = prague_day()
-    return sum(float(r.get('usd') or 0) for r in ledger() if prague_day(r.get('at') or 0) == today)
+    rows = [r for d in counted_states() for r in ledger(d)]
+    return sum(float(r.get('usd') or 0) for r in rows if prague_day(r.get('at') or 0) == today)
 
 
 def money_stop():
@@ -2243,7 +2321,7 @@ def outcome(task, ok, why=''):
         json.dump(fails, f, ensure_ascii=False)
     if len(fails) >= FAILS_IN_A_ROW and not stopped():
         which = ', '.join(f"#{x['task']} ({x['why']})" for x in fails[-FAILS_IN_A_ROW:])
-        stop_agent(f'{FAILS_IN_A_ROW} failed runs in a row: {which}', 'circuit breaker')
+        stop_agent(f'{FAILS_IN_A_ROW} failed runs in a row: {which}', BREAKER)
         conf = agent_conf(os.path.join(PROJECTS, task['project'])) or {}
         tell(task, f'⏸️ Agent se sám zastavil: {FAILS_IN_A_ROW} neúspěšné běhy po sobě ({which}).',
              'Napiš start, až to bude zase v pořádku.', sender=conf.get('from', ''), limit=None)
@@ -3900,6 +3978,8 @@ def land_move(pr, task, env):
         return None
     if move_tries(pr, not ok and isinstance(why, agentrun.Unfinished)):
         return None
+    if ok and stopped():  # the kill switch came while it reviewed
+        return None
     return merge_pr(pr, head, env) if ok else why
 
 
@@ -4196,6 +4276,7 @@ def pause(cmd):
 
 
 def run(a):
+    THIS_RUN['by_hand'] = bool(a.id)
     if not a.dry_run:
         step('held messages', flush_held)  # the night's messages first, in the order they were held
     if not a.dry_run and not a.id:
@@ -4263,7 +4344,7 @@ def held_back():
         if ONLY:
             step('cap notice', cap_notice, why)
         return True
-    if len(runs_today()) >= MAX_RUNS_A_DAY:
+    if day_full():
         if ONLY:
             step('cap notice', cap_notice)
         return True  # the day's runs are used up; the queue waits

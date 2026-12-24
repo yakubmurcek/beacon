@@ -152,13 +152,16 @@ def tasks_again(_job: Job) -> str:
 
 def tasks_limit(job: Job) -> str:
     text, env = limits.source_text(limits.TASK_AGENT), job.env('task-agent')
-    proof(text, 'if len(runs_today()) >= MAX_RUNS_A_DAY:', 'if spent >= DAILY_USD:', 'week >= WEEK_PCT:')
+    proof(text, 'sum(len(runs_today(d)) for d in counted_states()) >= MAX_RUNS_A_DAY', 'if spent >= DAILY_USD:',
+          'week >= WEEK_PCT:')
     usd = float(env.get('TASK_AGENT_RUN_USD') or guards.run_limits()['usd'])
     day = [words for n, words in ((number(text, 'MAX_RUNS_A_DAY', env), '{:g} runs a day'),
                                   (number(text, 'DAILY_USD', env), '${:g} of work a day')) if n < guards.NO_CAP
            for words in [words.format(n)]]
+    whose = '' if not day or env.get('TASK_AGENT_TAPPED') == '1' else ' for all workers together'
     week = number(text, 'WEEK_PCT', env)
-    return (f"{number(text, 'TIMEOUT', env) / 60:g} min and ${usd:g} of work a run, {' and '.join(day) or 'no daily limit'}. "
+    caps = (' and '.join(day) or 'no daily limit') + whose
+    return (f"{number(text, 'TIMEOUT', env) / 60:g} min and ${usd:g} of work a run, {caps}. "
             f"Stops when {'the' if week >= 100 else f'{week:g}% of the'} week's plan is used up")
 
 

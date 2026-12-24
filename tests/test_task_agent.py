@@ -526,6 +526,99 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.main([])
         self.assertEqual(self.tasks.get(t2['id'])['status'], 'todo')  # waits for tomorrow
 
+    def worker_beside(self, name):
+        """Another instance's state folder on this box, next to this one's."""
+        state = os.environ['TASK_AGENT_STATE']
+        self.agent.SIBLINGS = state + '*'
+        os.makedirs(state + name, exist_ok=True)
+        return state + name
+
+    def test_the_day_caps_count_every_worker_but_a_tap_counts_its_own(self):
+        other = self.worker_beside('-2')
+        with open(os.path.join(other, 'runs'), 'w') as f:
+            f.write(f'{time.time() - 60:.0f}\n{time.time() - 50:.0f}\n{time.time() - 2 * 86400:.0f}')
+        with open(os.path.join(other, 'spend.jsonl'), 'w') as f:
+            f.write(json.dumps({'at': time.time(), 'usd': 70}) + '\n')
+        self.agent.spend(self.tasks.create({'title': 'x'})['id'], 'fixer', 'sid', 40, 1)
+        self.agent.DAILY_USD, self.agent.MAX_RUNS_A_DAY = 200, 3
+        self.assertFalse(self.agent.held_back())
+        self.agent.log_run()  # the third in 24 h, two of them the other worker's
+        self.assertTrue(self.agent.held_back())
+        self.assertAlmostEqual(self.agent.spent_today(), 110)
+        self.agent.DAILY_USD = 100
+        self.assertIn('110.00', self.agent.money_stop())
+        self.agent.TAPPED_ONLY = True
+        self.assertAlmostEqual(self.agent.spent_today(), 40)
+        self.assertFalse(self.agent.held_back())
+
+    def test_tapped_moves_never_use_up_the_workers_day(self):
+        moves = self.worker_beside('-moves')
+        with open(os.path.join(moves, 'runs'), 'w') as f:
+            f.write('\n'.join([f'{time.time() - 60:.0f}'] * 50))
+        self.assertFalse(self.agent.day_full())
+
+    def test_a_task_that_got_ready_after_a_stop_or_the_days_last_run_stays_queued(self):
+        t = self.hand('Fix login', 'close')
+        ready = self.agent.get_ready
+        def cap(n):
+            self.agent.MAX_RUNS_A_DAY = n
+        for block, clear in ((lambda: self.agent.stop_agent('3 failed', self.agent.BREAKER), self.agent.start_agent),
+                             (lambda: cap(0), lambda: cap(30))):
+            def late(*a, block=block):  # it passed every gate, then the repo was cloned and its machine woken
+                block()
+                return ready(*a)
+            with unittest.mock.patch.object(self.agent, 'get_ready', late):
+                self.assertEqual(self.agent.main([]), 0)
+            self.assertFalse(os.path.exists(self.seen))
+            self.assertEqual((self.tasks.get(t['id'])['status'], self.tasks.get(t['id'])['tags']), ('todo', ['claude']))
+            self.assertEqual(self.agent.runs_today(), [])
+            clear()
+        self.agent.main([])
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'done')
+
+    def test_the_breaker_leaves_live_jails_alone(self):
+        with unittest.mock.patch.object(self.agent, 'stop_leftover_jails') as jails:
+            self.agent.stop_agent('3 failed', self.agent.BREAKER)
+            jails.assert_not_called()
+            self.agent.stop_agent('enough')
+            jails.assert_called_once()
+
+    def test_his_stop_reaches_the_tapped_moves_too(self):
+        main = self.worker_beside('-main')
+        self.agent.STOP_DIR = main
+        self.assertFalse(self.agent.held_back())
+        with open(os.path.join(main, 'stopped'), 'w') as f:
+            f.write('2026-12-24 12:00 him: enough\n')
+        self.assertTrue(self.agent.held_back())
+        self.agent.start_agent()
+        self.assertFalse(self.agent.held_back())
+
+    def test_start_also_lifts_the_breaker_of_another_instance(self):
+        moves = self.worker_beside('-moves')
+        for name in ('stopped', 'streak'):
+            with open(os.path.join(moves, name), 'w') as f:
+                f.write('x')
+        self.agent.start_agent()
+        self.assertEqual(os.listdir(moves), [])
+
+    def test_his_stop_ends_a_run_going_and_the_breaker_does_not(self):
+        self.agent.STARTED = time.time() - 60
+        def stop_soon(*a):
+            threading.Timer(0.5, self.agent.stop_agent, a).start()
+        stop_soon('enough')
+        began = time.time()
+        with self.assertRaises(self.agent.Halted):
+            self.agent.run_timed(['sleep', '30'], 60, alive=time.time, stall=2)
+        self.assertLess(time.time() - began, 15)
+        self.agent.start_agent()
+        stop_soon('circuit breaker false alarm')  # his words, not the breaker's; its unit ended with an error first
+        with self.assertRaises(self.agent.Halted):
+            self.agent.run_timed(['sh', '-c', 'sleep 1; exit 143'], 60)
+        self.agent.start_agent()
+        stop_soon('3 failed runs', self.agent.BREAKER)
+        self.assertEqual(self.agent.run_timed(['sleep', '3'], 60, alive=time.time, stall=2).returncode, 0)
+        self.assertTrue(self.agent.stopped())
+
     def test_a_question_from_the_agent_reaches_his_phone_with_how_to_answer(self):
         self.hand('Pick a plan', 'ask')
         self.agent.main([])
@@ -2258,20 +2351,20 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.agent.ONLY = [('app', 'discord')]
         self.agent.weekly = lambda: None  # on a Monday the weekly summary is a second message (g7 tests it)
         t = self.conf_run()
-        self.agent.spend(999, 'fixer', 'x', 30.0, 10)
+        self.agent.spend(999, 'fixer', 'x', 120.0, 10)
         self.agent.main([])
         self.agent.main([])
         self.assertFalse(os.path.exists(self.seen))
         self.assertEqual(len(self.messages()), 1)
-        self.assertIn('rozpočet agenta je vyčerpaný ($30.00 z $25', self.messages()[0])
+        self.assertIn('rozpočet agenta je vyčerpaný ($120.00 z $100', self.messages()[0])
         self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
 
     def test_g2_a_torn_line_in_the_ledger_never_lifts_the_cap(self):
         """One half-written line read as an empty ledger: nothing spent, so no cap, from then on."""
-        self.agent.spend(1, 'fixer', 'x', 30.0, 10)
+        self.agent.spend(1, 'fixer', 'x', 120.0, 10)
         with open(os.path.join(self.agent.STATE, 'spend.jsonl'), 'a') as f:
             f.write('{"at": 17\n')
-        self.assertIn('$30.00', self.agent.money_stop())
+        self.assertIn('$120.00', self.agent.money_stop())
 
     def test_g2_a_timed_out_runs_subagents_count_as_spent(self):
         home = os.path.join(self.dir.name, 'home')

@@ -78,7 +78,7 @@ class Safety(unittest.TestCase):
         self.assertIn('1 waiting, 1 for later', self.rows('task-agent')['queue']['text'])
 
     def test_the_boxs_own_values_win(self):
-        self.assertIn('15 runs a day', self.rows('task-agent')['limit']['text'])
+        self.assertIn('30 runs a day', self.rows('task-agent')['limit']['text'])
         self.put('apps/task-agent/task-agent-2.service', '[Service]\nEnvironment=TASK_AGENT_SHARD=1/2\n'
                  'Environment=TASK_AGENT_MAX_RUNS=100000\n'
                  'Environment=TASK_AGENT_DAILY_USD=100000\nEnvironment=TASK_AGENT_TIMEOUT=600\n')
