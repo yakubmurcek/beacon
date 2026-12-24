@@ -1,8 +1,10 @@
-// Events (/events): where to go in the next weeks and what it takes. The best three, six weeks at a glance, the whole
-// list, and folded at the foot how the list was made (events-how.js). Reads GET /api/eventscout and saves Going and
-// Not for me with POST /api/eventscout/mark (hub/eventscout.py); signing up and the calendar stay his own clicks.
+// Events (/events): where to go in the next weeks and what it takes. What he goes to and its next step, the best three
+// others, six weeks at a glance, the rest as one-line rows, and folded at the foot how the list was made
+// (events-how.js). events-one.js words one event. Reads GET /api/eventscout and saves Going, Signed up and Not for me
+// with POST /api/eventscout/mark (hub/eventscout.py); signing up and the calendar stay his own clicks.
 import { $, ago, api, date, dayLong, dayShort, emptyState, h, num, pragueToday, showError, snap, toast } from './shared.js';
-import { best, howParts, ic, isPlaying, pausePlay, plural } from './events-how.js';
+import { howParts, ic, isPlaying, pausePlay, plural } from './events-how.js';
+import { GOOD, calendarLink, countdown, dateBox, day, formOf, isNear, marksOf, metaOf, rowWords, scoreBar } from './events-one.js';
 
 /** @type {any} */
 let data = snap.get('events');
@@ -12,20 +14,36 @@ let old = /** @type {any} */ (null);               // a past run opened in the f
 let saved = 0;                                     // marks saved so far: an answer asked for before one is stale
 let saving = Promise.resolve(false);  // the tap being saved; the next one waits for it
 let waiting = 0;
-const st = { show: 'all', city: 'all', sort: 'best', day: '', all: false };
+const NEARBY = '~near';                            // the Near filter among the towns
+const LANES = { all: 'Both', clients: 'Clients', job: 'Job' };
+const st = { show: 'all', day: '', all: false, open: -1, ...kept() };  // `open`: the club whose row is unfolded
 const picked = new Map();                          // club -> the start of the date chosen on its card
-const FIRST = 8;                                   // event cards drawn before "Show all"
+const FIRST = 12;                                  // rows drawn before "Show all"
 const WEEKS = 6;
-const GOOD = 6;                                    // the scout's own bar for the phone
+const ROW_PRICE = 16;                              // a longer price is cut in a phone's row, so the open row repeats it
 const DAY_MARKS = 7;  // what a day of the calendar has room for
-const HOURS = 2;                                   // no event says when it ends: the calendar draft takes this long
 
-const day = (e) => e.start.slice(0, 10);
-const hour = (e) => (!e.start.includes('T') || e.start.includes('T00:00') ? '' : e.start.slice(11, 16));
+/** What he is after, the order and the town stay as he left them on this device. */
+function kept() {
+  const k = snap.get('events-view') || {};
+  return { lane: Object.hasOwn(LANES, k.lane) ? k.lane : 'all', sort: k.sort === 'soon' ? 'soon' : 'best', city: typeof k.city === 'string' ? k.city : 'all' };
+}
+
+function choose(change) {
+  Object.assign(st, change);
+  snap.set('events-view', { lane: st.lane, sort: st.sort, city: st.city });
+  paintList();
+}
+
+/** How good an event is for what he is after now. */
+const rank = (e) => (st.lane === 'all' ? Math.max(e.clients, e.job) : e[st.lane]);
+const FAR = 99;  // a town nobody measured goes after the measured ones
+/** Better first; of two as good, the one that takes less of his day, then the sooner one. */
+const better = (a, b) => rank(b) - rank(a) || (a.trip ?? FAR) - (b.trip ?? FAR) || a.start.localeCompare(b.start);
 
 // ------------------------------------------------------------------ the list as cards: a club's dates share one
 
-/** @returns {{club: number, dates: any[], hidden: boolean}[]} best first, as the hub sorted them */
+/** @returns {{club: number, dates: any[], hidden: boolean}[]} best first */
 function clubs() {
   const by = new Map(), today = pragueToday();
   for (const e of data.list.events) {
@@ -34,7 +52,7 @@ function clubs() {
     by.get(e.club).dates.push(e);
   }
   for (const c of by.values()) c.dates.sort((a, b) => a.start.localeCompare(b.start));
-  return [...by.values()];
+  return [...by.values()].sort((a, b) => better(a.dates[0], b.dates[0]));
 }
 
 /** The date a card stands on: the one he tapped, the chosen day's, the one he goes to, else the next. */
@@ -71,36 +89,17 @@ async function going(c, e) {
   if (await save(e, 'going', on)) toast(on ? `Going on ${dayLong(day(e))}` : 'Not going', () => void save(e, 'going', !on));
 }
 
+async function signed(e) {
+  const on = !e.signed;
+  if (await save(e, 'signed', on)) toast(on ? 'Signed up' : 'Not signed up', () => void save(e, 'signed', !on));
+}
+
 async function hide(c, e) {
   const more = c.dates.length > 1 ? ` with its ${plural(c.dates.length - 1, 'other date')}` : '';
   if (await save(e, 'hidden', true)) toast(`Hidden${more}`, () => void save(e, 'hidden', false));
 }
 
-/** Google Calendar's own form, filled in: nothing is in the calendar until he saves it there. */
-function calendarLink(e) {
-  const flat = (/** @type {Date} */ d) => d.toISOString().slice(0, 19).replaceAll(/[-:]/g, '');
-  const from = new Date(`${day(e)}T${hour(e) || '00:00'}:00Z`);  // wall-clock time; `ctz` says whose
-  const dates = hour(e) ? `${flat(from)}/${flat(new Date(+from + HOURS * 3600e3))}`
-    : `${flat(from).slice(0, 8)}/${flat(new Date(+from + 86400e3)).slice(0, 8)}`;
-  const details = [e.url, e.price, e.note, hour(e) ? 'End time not known.' : ''].filter(Boolean).join('\n');
-  return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: e.title, dates,
-    ctz: window.BEACON.timezone, location: e.city === '?' ? '' : e.city, details })}`;
-}
-
 // ------------------------------------------------------------------ one event
-
-const scoreBar = (word, n) => h('div', { class: `ev-score${n >= GOOD ? ' hi' : ''}` }, h('span', null, word),
-  h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${n * 10}%` })), h('b', null, String(n)));
-
-function warningsOf(e) {
-  const mark = (cls, icon, text) => h('span', { class: `ev-mark ${cls}` }, ic(icon), text);
-  return [
-    e.gone ? mark('bad', 'alert', 'Not on the new list, check its page') : null,
-    e.access === 'closed' ? mark('warn', 'alert', 'Write to the organizer first') : null,
-    e.access === 'waitlist' ? mark('warn', 'alert', 'Full, join the waitlist') : null,
-    e.link === 'dead' ? mark('bad', 'ban', 'Its page is gone') : null,
-  ].filter(Boolean);
-}
 
 /** A club's dates; the chosen one is what Going and Calendar are about. */
 function datePills(c, e) {
@@ -111,28 +110,88 @@ function datePills(c, e) {
     onclick: () => { picked.set(c.club, o.start); paintList(); } }, o.going ? ic('check') : null, dayShort(day(o)))));
 }
 
-function actions(c, e) {
+const pageLink = (e) => h('a', { href: e.url, target: '_blank', rel: 'noopener noreferrer' }, ic('out'), 'Its page');
+
+function actions(c, e, page = false) {
   if (c.hidden) return h('div', { class: 'ev-act' }, h('button', { type: 'button', onclick: () => void save(e, 'hidden', false) }, ic('eye'), 'Show again'));
   return h('div', { class: 'ev-act' },
     h('button', { type: 'button', class: `ev-go${e.going ? ' on' : ''}`, 'aria-pressed': String(e.going), 'data-k': `go:${c.club}`, onclick: () => void going(c, e) }, ic('check'), 'Going'),
     h('a', { class: 'ev-cal', href: calendarLink(e), target: '_blank', rel: 'noopener noreferrer', title: 'Opens a filled-in Google Calendar event' }, ic('calendar'), 'Calendar'),
-    h('button', { type: 'button', class: 'ev-no', onclick: () => void hide(c, e) }, ic('cross'), 'Not for me'));
+    page ? pageLink(e)  // a row has its own cross
+      : h('button', { type: 'button', class: 'ev-no', onclick: () => void hide(c, e) }, ic('cross'), 'Not for me'));
 }
 
-function eventCard(c, big = false) {
-  const e = onDate(c), marks = warningsOf(e);
-  return h('article', { class: `ev-card${big ? ' big' : ''}${e.going ? ' going' : ''}` },
-    h('div', { class: 'ev-date' }, h('span', null, date(day(e), { month: 'short' })), h('b', null, date(day(e), { day: 'numeric' })),
-      h('small', null, `${date(day(e), { weekday: 'short' })} ${hour(e)}`)),
-    h('div', { class: 'ev-body' },
-      h('h3', null, h('a', { href: e.url, target: '_blank', rel: 'noopener noreferrer' }, e.title, ic('out'))),
-      h('p', { class: 'ev-meta' }, h('span', null, ic('pin'), e.city), e.price ? h('span', null, ic('ticket'), e.price) : null),
-      e.why ? h('p', { class: 'ev-why' }, ic('people'), h('span', null, e.why)) : null,
-      e.note ? h('p', { class: 'ev-note' }, e.note) : null,
-      datePills(c, e),
+/** Who will be there, what to know, its dates and marks. */
+function facts(c, e) {
+  const marks = marksOf(e);
+  return [e.why ? h('p', { class: 'ev-why' }, ic('people'), h('span', null, e.why)) : null,
+    e.note ? h('p', { class: 'ev-note' }, e.note) : null,
+    datePills(c, e),
+    marks.length ? h('div', { class: 'ev-marks' }, marks) : null];
+}
+
+const scores = (e) => h('div', { class: 'ev-scores' }, scoreBar('Clients', e.clients), scoreBar('Job', e.job));
+
+function eventCard(c) {
+  const e = onDate(c);
+  return h('article', { class: 'ev-card big' }, dateBox(e),
+    h('div', { class: 'ev-body' }, h('h3', null, h('a', { href: e.url, target: '_blank', rel: 'noopener noreferrer' }, e.title, ic('out'))), metaOf(e), facts(c, e)),
+    scores(e), actions(c, e));
+}
+
+/** What an unfolded row adds to its line: nothing the line already says. */
+function rowMore(c) {
+  const e = onDate(c);
+  return h('div', { class: 'ev-open' }, h('div', { class: 'ev-body' }, e.price.length > ROW_PRICE ? h('p', { class: 'ev-meta' }, h('span', null, ic('ticket'), e.price)) : null, facts(c, e)),
+    scores(e), actions(c, e, true));
+}
+
+/** The word under a row's score: which of the two it is. */
+const laneOf = (e) => LANES[st.lane !== 'all' ? st.lane : e.job > e.clients ? 'job' : 'clients'];
+
+/** An event in one line: enough to pass it or open it. The cross is Not for me without opening. */
+function eventRow(c) {
+  const e = onDate(c), open = st.open === c.club;
+  return h('div', { class: `ev-item${open ? ' open' : ''}` },
+    h('div', { class: 'ev-row' },
+      h('button', { type: 'button', class: 'ev-line', 'aria-expanded': String(open), 'data-k': `row:${c.club}`, onclick: () => { st.open = open ? -1 : c.club; paintList(); } },
+        h('span', { class: 'ev-when' }, h('b', null, dayShort(day(e))), h('small', null, date(day(e), { weekday: 'short' }))),
+        h('span', { class: 'ev-what' }, h('b', null, e.going ? h('i', { class: 'ev-new yes' }, 'Going') : e.new ? h('i', { class: 'ev-new' }, 'New') : null, e.title), h('small', null, rowWords(c, e))),
+        h('span', { class: `ev-rank${rank(e) >= GOOD ? ' hi' : ''}` }, h('b', null, String(rank(e))), h('small', null, laneOf(e)))),
+      c.hidden ? null : h('button', { type: 'button', class: 'ev-x', title: 'Not for me', 'aria-label': `Not for me: ${e.title}`, onclick: () => void hide(c, e) }, ic('cross'))),
+    open ? rowMore(c) : null);
+}
+
+// ------------------------------------------------------------------ what he goes to, and the next step to get in
+
+const isIn = (e) => e.signed || e.signup?.required === false;
+const DOOR = { closed: 'Write to them', waitlist: 'Join the waitlist' };
+
+function nextStep(e) {
+  const key = `signed:${e.url}${e.start}`;
+  if (e.signed) return h('button', { type: 'button', class: 'ev-go on', 'aria-pressed': 'true', 'data-k': key, onclick: () => void signed(e) }, ic('check'), 'Signed up');
+  if (isIn(e)) return h('span', { class: 'ev-mark good' }, ic('door'), 'Just come');
+  return [
+    h('a', { class: 'ev-do', href: formOf(e), target: '_blank', rel: 'noopener noreferrer' }, ic('out'), DOOR[e.access] || 'Sign up'),
+    h('button', { type: 'button', 'aria-pressed': 'false', 'data-k': key, onclick: () => void signed(e) }, ic('check'), 'I signed up')];
+}
+
+function planCard(c, e) {
+  const marks = marksOf({ ...e, new: false });
+  return h('article', { class: `ev-card plan ${isIn(e) ? 'going' : 'todo'}` }, dateBox(e),
+    h('div', { class: 'ev-body' }, h('p', { class: 'ev-in' }, countdown(day(e))),
+      h('h3', null, h('a', { href: e.url, target: '_blank', rel: 'noopener noreferrer' }, e.title, ic('out'))), metaOf(e),
       marks.length ? h('div', { class: 'ev-marks' }, marks) : null),
-    h('div', { class: 'ev-scores' }, scoreBar('Clients', e.clients), scoreBar('Job', e.job)),
-    actions(c, e));
+    h('div', { class: 'ev-act' }, nextStep(e),
+      h('a', { href: calendarLink(e), target: '_blank', rel: 'noopener noreferrer', title: 'Opens a filled-in Google Calendar event' }, ic('calendar'), 'Calendar')),
+    h('button', { type: 'button', class: 'ev-x', title: 'Not going', 'aria-label': `Not going: ${e.title}`, onclick: () => void going(c, e) }, ic('cross')));
+}
+
+function plan(all) {
+  const mine = all.filter((c) => !c.hidden).flatMap((c) => c.dates.filter((e) => e.going).map((e) => ({ c, e })))
+    .sort((a, b) => a.e.start.localeCompare(b.e.start));
+  return mine.length ? h('section', { id: 'plan', class: 'ev-block' }, h('h2', { class: 'ev-h2' }, 'Your plan'),
+    h('div', { class: 'ev-list' }, mine.map(({ c, e }) => planCard(c, e)))) : null;
 }
 
 // ------------------------------------------------------------------ the page, top to bottom
@@ -156,13 +215,20 @@ function head(x) {
     x.marks_ok ? null : h('p', { class: 'ev-status bad' }, ic('alert'), 'Your marks could not be read. New ones will save.'));
 }
 
-const topThree = (all) => all.filter((c) => !c.hidden && c.dates.some((e) => e.link !== 'dead' && !e.gone)).slice(0, 3);
+/** The best three he has not decided on. */
+const topThree = (all) => all.filter((c) => !c.hidden && !isGoing(c) && c.dates.some((e) => e.link !== 'dead' && !e.gone)).slice(0, 3);
 
-const worth = (top) => (top.length ? h('section', { id: 'worth', class: 'ev-block' }, h('h2', { class: 'ev-h2' }, 'Worth going'),
-  h('div', { class: 'ev-top' }, top.map((c) => eventCard(c, true)))) : null);
+/** Buttons for one choice of a few, kept for his next visit. */
+const seg = (label, options, now, key) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map(([v, word]) =>
+  h('button', { type: 'button', class: now === v ? 'on' : null, 'aria-pressed': String(now === v), 'data-k': `${key}:${v}`, onclick: () => choose({ [key]: v }) }, word)));
+
+/** The best three for what he is after: the choice beside them orders the whole page. */
+const worth = (top) => h('section', { id: 'worth', class: 'ev-block' },
+  h('div', { class: 'ev-sec' }, h('h2', { class: 'ev-h2' }, 'Worth going'), seg('Looking for', Object.entries(LANES), st.lane, 'lane')),
+  top.length ? h('div', { class: 'ev-top' }, top.map(eventCard)) : null);
 
 function pickDay(iso) {
-  Object.assign(st, { day: st.day === iso ? '' : iso, show: 'all', city: 'all', all: false });
+  Object.assign(st, { day: st.day === iso ? '' : iso, show: 'all', all: false, open: -1 });
   picked.clear();
   paintList();
   if (st.day) $('events').scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -170,12 +236,12 @@ function pickDay(iso) {
 
 function dayMark(e) {
   if (e.going) return ic('check');
-  return h('i', { class: best(e) >= GOOD ? 's3' : best(e) >= 4 ? 's2' : 's1' });
+  return h('i', { class: rank(e) >= GOOD ? 's3' : rank(e) >= 4 ? 's2' : 's1' });
 }
 
 /** A day's marks, best at the bottom; a full day shows its best ones and how many more there are. */
 function dayMarks(events) {
-  const sorted = [...events].sort((p, q) => Number(Boolean(q.going)) - Number(Boolean(p.going)) || best(q) - best(p));
+  const sorted = [...events].sort((p, q) => Number(Boolean(q.going)) - Number(Boolean(p.going)) || rank(q) - rank(p));
   const shown = sorted.length > DAY_MARKS ? sorted.slice(0, DAY_MARKS - 1) : sorted, more = sorted.length - shown.length;
   return h('span', { class: 'ev-dots' }, shown.map(dayMark), more ? h('small', null, `+${more}`) : null);
 }
@@ -186,7 +252,7 @@ function dayCell(iso, events, today) {
   if (!events.length) return h('div', { class: `ev-day${when}` }, n);
   const goes = events.some((e) => e.going), on = st.day === iso;
   return h('button', { type: 'button', class: `ev-day has${on ? ' on' : ''}${goes ? ' going' : ''}${when}`, 'aria-pressed': String(on), 'data-k': `day:${iso}`,
-    title: events.map((e) => `${best(e)}/10 ${e.title}`).join('\n'), 'aria-label': `${dayLong(iso)}: ${plural(events.length, 'event')}${goes ? ', going' : ''}`,
+    title: events.map((e) => `${rank(e)}/10 ${e.title}`).join('\n'), 'aria-label': `${dayLong(iso)}: ${plural(events.length, 'event')}${goes ? ', going' : ''}`,
     onclick: () => pickDay(iso) }, n, dayMarks(events));
 }
 
@@ -209,45 +275,47 @@ function places(list) {
 }
 
 const isGoing = (c) => c.dates.some((e) => e.going);
+const isNew = (c) => c.dates.some((e) => e.new);
 
 function chips(open, hidden, place) {
   const chip = (key, on, label, icon, n, then) => h('button', { type: 'button', class: `chip${on ? ' on' : ''}`, 'aria-pressed': String(on), 'data-k': key,
-    onclick: () => { Object.assign(st, { show: 'all', city: 'all', day: '', all: false }, on ? {} : then); paintList(); } },
+    onclick: () => choose({ show: 'all', city: 'all', day: '', all: false, open: -1, ...(on ? {} : then) }) },
   icon ? ic(icon) : null, label, n == null ? null : h('b', null, num(n)));
-  const count = new Map(), mine = open.filter(isGoing).length, plain = st.show === 'all' && !st.day;
+  const count = new Map(), plain = st.show === 'all' && !st.day, near = open.filter((c) => isNear(c.dates[0])).length, fresh = open.filter(isNew).length;
   for (const c of open) count.set(place(c), (count.get(place(c)) || 0) + 1);
   const cities = [...count].sort(([a, x], [b, y]) => Number(a === 'Elsewhere') - Number(b === 'Elsewhere') || y - x || a.localeCompare(b));
   return h('div', { class: 'ev-chips' },
     h('div', { class: 'filters', role: 'group', 'aria-label': 'Where' }, chip('city:all', plain && st.city === 'all', 'All', 'pin', open.length, {}),
+      near ? chip(`city:${NEARBY}`, plain && st.city === NEARBY, 'Near', 'home', near, { city: NEARBY }) : null,
       cities.map(([c, n]) => chip(`city:${c}`, plain && st.city === c, c, null, n, { city: c }))),
     h('div', { class: 'filters', role: 'group', 'aria-label': 'Mine' },
       st.day ? chip('day', true, dayLong(st.day), 'cross', null, {}) : null,
-      chip('show:going', st.show === 'going', 'Going', 'check', mine, { show: 'going' }),
+      fresh ? chip('show:new', st.show === 'new', 'New', 'spark', fresh, { show: 'new' }) : null,
       hidden.length || st.show === 'hidden' ? chip('show:hidden', st.show === 'hidden', 'Hidden', 'eye', hidden.length, { show: 'hidden' }) : null));
 }
 
-/** What the list shows now: its title, its cards, and the words when there are none. */
+/** What the list shows now: its title, its events, and the words when there are none. */
 function chosenList(all, top, place) {
   const open = all.filter((c) => !c.hidden);
-  if (st.show === 'going') return ['Going', open.filter(isGoing), 'Nothing marked Going yet.'];
+  if (st.show === 'new') return ['New this week', open.filter(isNew), 'Nothing new.'];
   if (st.show === 'hidden') return ['Hidden', all.filter((c) => c.hidden), 'Nothing hidden.'];
   if (st.day) return [dayLong(st.day), open.filter((c) => c.dates.some((e) => day(e) === st.day)), 'Nothing left on this day.'];
+  if (st.city === NEARBY) return ['Near', open.filter((c) => isNear(c.dates[0])), 'Nothing near.'];
   if (st.city !== 'all') return [st.city, open.filter((c) => place(c) === st.city), 'Nothing left here.'];
-  return ['More events', open.filter((c) => !top.includes(c)), 'No more events.'];  // the best three stand on top already
+  return ['More events', open.filter((c) => !top.includes(c) && !isGoing(c)), 'No more events.'];  // those stand on top already
 }
 
 function eventsSection(all, top) {
   const open = all.filter((c) => !c.hidden), place = places(open);
+  if (st.city !== 'all' && !open.some((c) => (st.city === NEARBY ? isNear(c.dates[0]) : place(c) === st.city))) st.city = 'all';  // the kept town has no event now
   const [title, fit, none] = chosenList(all, top, place);
   if (st.sort === 'soon') fit.sort((a, b) => onDate(a).start.localeCompare(onDate(b).start));
-  const shown = st.all ? fit : fit.slice(0, FIRST);
+  const shown = st.all || fit.length <= FIRST + 3 ? fit : fit.slice(0, FIRST);  // no button for a last few
   return h('section', { id: 'events', class: 'ev-block' },
     h('div', { class: 'ev-sec' }, h('h2', { class: 'ev-h2' }, title),
-      h('div', { class: 'seg', role: 'group', 'aria-label': 'Order' }, [['best', 'Best'], ['soon', 'Soonest']].map(([v, label]) =>
-        h('button', { type: 'button', class: st.sort === v ? 'on' : null, 'aria-pressed': String(st.sort === v), 'data-k': `sort:${v}`,
-          onclick: () => { st.sort = v; paintList(); } }, label)))),
+      seg('Order', [['best', 'Best'], ['soon', 'Soonest']], st.sort, 'sort')),
     chips(open, all.filter((c) => c.hidden), place),
-    fit.length ? h('div', { class: 'ev-list' }, shown.map((c) => eventCard(c))) : h('p', { class: 'ev-none' }, none),
+    fit.length ? h('div', { class: 'panel ev-rows' }, shown.map(eventRow)) : h('p', { class: 'ev-none' }, none),
     fit.length > shown.length ? h('button', { type: 'button', class: 'ev-more', onclick: () => { st.all = true; paintList(); } }, `Show all ${num(fit.length)}`) : null);
 }
 
@@ -256,7 +324,7 @@ function eventsSection(all, top) {
 /** A tap repaints the list only: the folded replay keeps its place, and the tapped button keeps the focus. */
 function paintList() {
   const key = document.activeElement?.getAttribute('data-k'), all = clubs(), top = topThree(all), box = $('ev-plan');
-  const parts = all.length ? [head(data), worth(top), calendar(all), eventsSection(all, top)]
+  const parts = all.length ? [head(data), plan(all), worth(top), calendar(all), eventsSection(all, top)]
     : [head(data), emptyState('🎟️', data.list.at ? 'Nothing ahead on this list.' : 'No list yet.', 'A new one comes every Monday morning.')];
   box.replaceChildren(...parts.filter((el) => el !== null));
   if (key) /** @type {HTMLElement | null} */ (box.querySelector(`[data-k="${CSS.escape(key)}"]`))?.focus({ preventScroll: true });

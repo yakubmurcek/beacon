@@ -1247,8 +1247,15 @@ The folded part shows the replay (each mark is one action from the scouts' own t
 kept, which scout found what, and past runs. An event that may not admit him keeps its place with a warning, never a
 block. What is over is left out.
 
-His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date) or Not for me (the event
-and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
+What the page is for, top down: **Your plan** (what he marked Going, soonest first, with the one step left: Sign up,
+then "I signed up"), **Worth going** (the best three he has not decided on), six weeks at a glance, and the rest as
+one-line rows that unfold. Clients / Job / Both orders the whole page by that score; it, the order and the town filter
+are kept on the device. `trip` is the hours one way (settings `events.trips`): shown on each event, breaks ties, and
+feeds the Near filter (1.5 h or less). `new` is a club no list at least three days older had. `signup` (needed, form
+link, last day, limited places) is the scout's `registration`; a run from before it was sent says "not known".
+
+His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date), Signed up (only on a date
+he goes to) or Not for me (the event and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
 matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
 when its link, hour or dates change. A date he goes to that the newest list lost still shows, with a warning. A broken
 marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
@@ -1266,7 +1273,7 @@ turns red.
 Runs are JSON files in `eventscout/` next to the hub's database, no table; the
 same `at` again replaces its run. `GET /api/eventscout[?run=<id>]` needs his login or the token: it says where he plans
 to be. A newest run older than 8 days shows as a missed week. Labs reads the same list (`networking_events`).
-Code: `hub/eventscout.py`, `web/events.*`, `web/events-how.js`.
+Code: `hub/eventscout.py`, `web/events.*`, `web/events-one.js`, `web/events-how.js`.
 
 ## Clients: http://beacon/clients (task 2713)
 

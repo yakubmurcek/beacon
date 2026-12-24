@@ -168,8 +168,8 @@
    "jobs": []
   },
   {"id": "events", "area": "business", "title": "Events worth going to, found every week",
-   "what": "The best events of the next weeks, a six-week calendar, and Going or Not for me on each. How the list was made is folded under it.",
-   "parts": ["events.worth", "events.weeks", "events.list", "events.how"], "code": ["hub/eventscout.py"], "jobs": ["event-scout"]},
+   "what": "The best events of the next weeks, for clients or for a job, a six-week calendar, and your plan: what you go to and whether you signed up. How the list was made is folded under it.",
+   "parts": ["events.plan", "events.worth", "events.weeks", "events.list", "events.how"], "code": ["hub/eventscout.py"], "jobs": ["event-scout"]},
   {"id": "job-search", "area": "business", "title": "Job search from your real mail",
    "what": "Every night new openings are found and rated; each application's card follows your real mail (who wrote last), and dead ads are dropped.",
    "parts": ["outreach.leads", "outreach.lead"],

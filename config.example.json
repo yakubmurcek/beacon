@@ -280,6 +280,10 @@
   "clients": {
     "_about": "Client apps on the Clients page (hub/clients.py, http://beacon/clients), one block per app: {\"shop\": {name, what, url, project, machine, pipeline: a [[pipeline]] name in the workflow registry (the diagram), status: a command printing the app's watch as JSON, runs: a command printing its run log as JSON}}. The JSON shapes are in hub/clients.py. Empty = the page says none is set up."
   },
+  "events": {
+    "_about": "The Events page (hub/eventscout.py). trips: hours one way from the owner's home to each town (0 = the home town), shown on each event, used for the Near filter and to break ties. A town that is not listed shows no travel time.",
+    "trips": {"Springfield": 0, "Shelbyville": 1, "Capital City": 3.5}
+  },
   "job_search": {
     "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. Empty = no job search on the page. examples/job-search is a worked example to copy; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",
     "data": ""

@@ -1267,6 +1267,22 @@
    "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
   },
   {
+   "id": "events.plan",
+   "page": "events",
+   "label": "Your plan",
+   "kind": "list",
+   "selector": "#plan",
+   "when": "with an event marked Going, for the owner's login only"
+  },
+  {
+   "id": "events.lane",
+   "page": "events",
+   "label": "Both, Clients, Job",
+   "kind": "control",
+   "selector": "#worth .seg",
+   "when": "with a list in, open for the owner's login only"
+  },
+  {
    "id": "events.worth",
    "page": "events",
    "label": "Worth going",
@@ -1285,7 +1301,7 @@
   {
    "id": "events.filters",
    "page": "events",
-   "label": "City, Going, Hidden",
+   "label": "Town, Near, New, Hidden",
    "kind": "filters",
    "selector": ".ev-chips",
    "when": "with a list in, open for the owner's login only"
@@ -1295,7 +1311,7 @@
    "page": "events",
    "label": "Every event",
    "kind": "list",
-   "selector": ".ev-list",
+   "selector": ".ev-rows",
    "when": "with a list in, open for the owner's login only"
   },
   {

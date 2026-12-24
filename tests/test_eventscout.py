@@ -231,6 +231,44 @@ class HisMarks(unittest.TestCase):
         self.mark(ev(1, url=CLUB), 'hidden')
         self.assertEqual(self.flagged('hidden'), ['01'])
 
+    def test_signed_up_hangs_on_going_and_survives_a_moved_hour(self):
+        with self.assertRaisesRegex(ValueError, 'Going first'):
+            self.mark(ev(3), 'signed')
+        self.mark(ev(3), 'going')
+        self.mark(ev(3), 'signed')
+        self.assertEqual(self.flagged('signed'), ['03'])
+        later = '2030-01-01T20:00'
+        moved = ev(3, start='2030-01-03T17:30:00')
+        self.es.save(run(at='2030-01-01T07:20:00', events=[moved, ev(4)]))
+        self.assertEqual(self.flagged('signed', later), ['03'])
+        self.mark(moved, 'signed', on=False, now=later)
+        self.assertEqual((self.flagged('signed', later), self.flagged('going', later)), ([], ['03']))
+
+    def test_new_is_what_no_list_of_an_earlier_week_had(self):
+        self.assertEqual(self.flagged('new'), [])  # the first list has nothing to be newer than
+        self.es.save(run(at='2030-01-07T07:20:00', events=[
+            club(15), club(22, series=0), ev(20), ev(21, url='http://www.example.com/2/', title='Meetup 2')]))
+        now = '2030-01-07T09:00'
+        self.assertEqual(self.flagged('new', now), ['20'])  # a new date of a known club is not a new event
+        self.es.save(run(at='2030-01-08T07:20:00', events=[ev(20), ev(23)]))  # a second run the next day
+        self.assertEqual(self.flagged('new', now), ['20', '23'])
+
+    def test_the_way_there_comes_from_the_settings(self):
+        self.es.save(run(events=[ev(1, city='Springfield'), ev(2, city='shelbyville (Old Town)'), ev(3, city='Nowhere')]))
+        self.assertEqual({d: e['trip'] for d, e in self.coming().items()}, {'01': 0, '02': 1, '03': None})
+
+    def test_what_signing_up_takes_is_checked_and_kept_with_the_mark(self):
+        full = {'required': True, 'limited': True, 'url': 'https://example.com/form', 'deadline': '2030-01-02', 'closed': False}
+        odd = {'required': 'x', 'url': 'javascript:x', 'deadline': 'soon'}
+        self.es.save(run(events=[ev(1, registration=full), ev(2, registration=odd), ev(3)]))
+        got = self.coming()
+        want = {'required': True, 'limited': True, 'url': 'https://example.com/form', 'deadline': '2030-01-02'}
+        none = {'required': None, 'limited': False, 'url': '', 'deadline': None}
+        self.assertEqual([got[d]['signup'] for d in ('01', '02', '03')], [want, none, none])
+        self.mark(ev(1), 'going')
+        self.es.save(run(at='2030-01-01T07:20:00', events=[ev(4)]))  # the new list lost it
+        self.assertEqual(self.coming('2030-01-01T08:00')['01']['signup'], want)
+
     def test_a_date_he_goes_to_stays_when_the_new_list_lost_it(self):
         self.mark(ev(3), 'going')
         self.es.save(run(at='2030-01-01T07:20:00', events=[ev(4)]))

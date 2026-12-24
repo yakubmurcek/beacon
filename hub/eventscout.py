@@ -15,11 +15,13 @@ POST /api/eventscout (TASKS_TOKEN): one run, {"at": local ISO time, "events": [.
 GET  /api/eventscout[?run=<id>]: {"list": {"at", "events": [...]} (the newest list's events still ahead, with his marks),
      "runs": [numbers per run, newest first], "run": one whole run (the newest that brought a list, or the asked one),
      "job": the job's live state, "marks_ok": bool}. It says where he plans to be: his login or the token only.
-POST /api/eventscout/mark (his login only): {"url", "start", "mark": "going" | "hidden", "on": bool} -> {"list", "marks_ok"}.
+POST /api/eventscout/mark (his login only): {"url", "start", "mark": "going" | "hidden" | "signed", "on": bool}
+    -> {"list", "marks_ok"}.
      Going is one date; hidden ("Not for me") is the event and every date of its club, on later lists too.
 
 Runs are JSON files in the hub's data folder (`eventscout/<id>.json`), no table: a run is written once and read whole.
-His marks are `eventscout/marks.json`: {"going" | "hidden": {"<url>|<start>": the event as it was when he marked it}}.
+His marks are `eventscout/marks.json`: {"going" | "hidden" | "signed": {"<url>|<start>": the event as it was
+when he marked it}}.
 """
 import datetime
 import json
@@ -32,7 +34,7 @@ import zoneinfo
 from collections import Counter
 from typing import Any, cast
 
-from settings import TIMEZONE
+from settings import CONFIG, TIMEZONE
 
 log = logging.getLogger('beacon.eventscout')
 Obj = dict[str, Any]
@@ -47,10 +49,13 @@ LINKS = ('ok', 'blocked', 'dead', 'unknown')
 AGENTS = ('a', 'b', 'lead')
 FOUND = ('a', 'b', 'c')     # who found an event: the two scouts, and code on the known sites
 KINDS = ('search', 'open', 'read')
-MARKS = ('going', 'hidden')
+MARKS = ('going', 'hidden', 'signed')
+NEW_AFTER = 3 * 86400        # a list this much older is "last week's"; a second run of the same days is not
 EVENT = ('title', 'url', 'start', 'city', 'price', 'why', 'clients', 'job', 'access', 'note', 'link',
-         'found_by')  # what is kept with a mark
+         'found_by', 'signup')  # what is kept with a mark
 TRACKING = re.compile(r'(?:utm_\w+|fbclid|gclid|ref)=')
+# hours one way from home to a town, for the Events page
+TRIPS: dict[str, float] = {k.lower(): float(v) for k, v in cast(Obj, CONFIG).get('events', {}).get('trips', {}).items()}
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 
 
@@ -82,6 +87,19 @@ def epoch(at: str) -> float:
     return datetime.datetime.fromisoformat(at).replace(tzinfo=zoneinfo.ZoneInfo(TIMEZONE)).timestamp()
 
 
+def signup(raw: object) -> Obj:
+    """What it takes to get in, as far as the scout could tell: None is "not known", never "no"."""
+    r = obj(raw)
+    url, deadline = line(r.get('url'), 2000), str(r.get('deadline') or '')
+    try:
+        deadline = datetime.date.fromisoformat(deadline).isoformat()
+    except ValueError:
+        deadline = ''
+    needed = r.get('required')
+    return {'required': needed if isinstance(needed, bool) else None, 'limited': r.get('limited') is True,
+            'url': url if WEB.match(url) else '', 'deadline': deadline or None}
+
+
 def event(raw: object, i: int) -> Obj:
     """One event in the shape the page relies on; ValueError when it is no event."""
     e = obj(raw)
@@ -97,6 +115,7 @@ def event(raw: object, i: int) -> Obj:
             'link': e['link'] if e.get('link') in LINKS else 'unknown',
             'found_by': [k for k in FOUND if k in rows(e.get('found_by'))],
             'remembered': e.get('remembered') is True,
+            'signup': signup(e.get('registration') or e.get('signup')),  # the job's word, and a kept mark's
             'series': series if isinstance(series, int) and not isinstance(series, bool) and 0 <= series < i else None}
 
 
@@ -183,6 +202,26 @@ def same_club(a: Obj, b: Obj) -> bool:
     return x == y and a['start'][:10] == b['start'][:10] and a['city'].lower() == b['city'].lower()
 
 
+class Seen:
+    """Every event of earlier lists, to say what is new on this one: same_club() without comparing all with all."""
+
+    def __init__(self, events: list[Obj]) -> None:
+        self.pages: dict[str, list[Obj]] = {}
+        self.days: dict[tuple[str, str], list[Obj]] = {}
+        for e in events:
+            self.pages.setdefault(page_of(e['url']), []).append(e)
+            self.days.setdefault((e['start'][:10], e['city'].lower()), []).append(e)
+
+    def has(self, e: Obj) -> bool:
+        near = self.pages.get(page_of(e['url']), []) + self.days.get((e['start'][:10], e['city'].lower()), [])
+        return any(same_club(o, e) for o in near)
+
+
+def trip(city: str) -> float | None:
+    """Hours one way to a town (settings `events.trips`), None when nobody said: "Town (quarter)" is the town."""
+    return TRIPS.get(city.partition('(')[0].strip().lower())
+
+
 def ahead(e: Obj, now: str) -> bool:
     """Not over: it has not begun yet, or its hour is unknown and its day is not over. One he is going to stays all day."""
     if e['going'] or len(e['start']) < 16 or e['start'][11:16] == '00:00':
@@ -266,13 +305,15 @@ class Marks:
             marks, readable = self.read()
             if not readable:  # what was in it is kept for a look, not written over
                 os.replace(self.path, f'{self.path}.broken-{datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)):%Y%m%d%H%M%S}')
-            if mark == 'going':
+            if mark != 'hidden':  # one date, not the club
                 marks[mark] = {k: e for k, e in marks[mark].items()
                                if k not in (key_of(chosen), chosen['going_as'])}
             else:
                 marks[mark] = {k: e for k, e in marks[mark].items() if not any(same_club(e, c) for c in club)}
             if on:
-                marks[mark][key_of(chosen)] = {k: v for k, v in chosen.items() if k in EVENT}
+                # "signed up" hangs on the Going mark, so it is kept under the same key
+                key = chosen['going_as'] if mark == 'signed' else key_of(chosen)
+                marks[mark][key] = {k: v for k, v in chosen.items() if k in EVENT}
             whole(self.path, marks)
 
 
@@ -325,7 +366,8 @@ class EventScout:
 
     def coming(self, runs: list[Obj], now: str | None = None) -> Obj:
         """The newest list's events still ahead, best first, each with his marks and its `club`: the dates of one club
-        share the number. A date he goes to stays even when the newest list no longer has it (`gone`)."""
+        share the number. A date he goes to stays even when the newest list no longer has it (`gone`). `new` is a club
+        that no list of an earlier week had, `trip` the hours one way."""
         now = now or f'{datetime.datetime.now(zoneinfo.ZoneInfo(TIMEZONE)):%Y-%m-%dT%H:%M}'
         run = next((r for r in runs if not r['failed']), None)
         marks, readable = self.marks.read()
@@ -344,7 +386,11 @@ class EventScout:
         out += [{**e, 'club': len(listed) + i, 'going': True, 'going_as': k, 'gone': True}
                 for i, (k, e) in enumerate(moved.items())]
         shut = {e['club'] for e in out if any(same_club(h, e) for h in hidden)}
-        events = [{**e, 'hidden': e['club'] in shut} for e in out if ahead(e, now)]
+        before = [r for r in runs if not r['failed'] and r['at'] <= run['at'] - NEW_AFTER] if run else []
+        seen = Seen([e for r in before for e in r['events']])
+        known = {e['club'] for e in out if e['gone'] or not before or seen.has(e)}
+        events = [{**e, 'hidden': e['club'] in shut, 'signed': e['going_as'] in marks['signed'],
+                   'new': e['club'] not in known, 'trip': trip(e['city'])} for e in out if ahead(e, now)]
         events.sort(key=lambda e: (-best(e), -e['clients'], e['start']))
         return {'list': {'at': run['at'] if run else None, 'events': events}, 'marks_ok': readable}
 
@@ -353,12 +399,14 @@ class EventScout:
         b = obj(body)
         mark, on, key = b.get('mark'), b.get('on'), f"{b.get('url')}|{b.get('start')}"
         if mark not in MARKS or not isinstance(on, bool):
-            raise ValueError('expected {"url", "start", "mark": "going" or "hidden", "on": true or false}')
+            raise ValueError('expected {"url", "start", "mark": "going", "hidden" or "signed", "on": true or false}')
         runs = self.runs()
         events = self.coming(runs, now)['list']['events']
         chosen = next((e for e in events if key_of(e) == key), None)
         if not chosen:
             raise ValueError('this event is not on the list any more')
+        if mark == 'signed' and not chosen['going']:
+            raise ValueError('mark it Going first')
         self.marks.change(str(mark), on, chosen, [e for e in events if e['club'] == chosen['club']])
         return self.coming(runs, now)
 
