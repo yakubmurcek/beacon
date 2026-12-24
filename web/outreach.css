@@ -175,6 +175,15 @@ nav.sys .count { margin-left: 6px; font-weight: 600; font-size: var(--fs-sm); op
 .wq span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wq .ic { width: 12px; height: 12px; color: var(--quiet); }
 .wq:hover { background: var(--hover); color: var(--text); }
+/* finished, not sent: one row per pitch, its next step in full and how long it has waited */
+.unl { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
+.unr { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 44px; padding: var(--sp-2); border: 0; border-radius: var(--r-md);
+  background: none; color: var(--body); font: inherit; text-align: left; cursor: pointer; }
+.unr:hover { background: var(--hover); }
+.unx { font-size: var(--fs-sm); line-height: 1.35; color: var(--body); }
+.und { flex: none; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--faint); }
+.und.late { font-weight: 700; color: var(--bad); }
+.ung { border-top: 1px solid var(--line); border-radius: 0; }
 .wmore { padding: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); color: var(--faint); text-decoration: none; }
 
 /* where the leads are: one bar per project, a tap filters */
@@ -552,6 +561,7 @@ a.rlc:hover { border-color: color-mix(in srgb, var(--pc) 50%, var(--line)); }
   .bz > *, .side2 > *, .tcol > * { flex-shrink: 0; }
   .sideslot, .side2 { display: contents; }
   .upn { order: -1; }
+  .uns { order: -2; }
   .tcol { overflow: visible; }
   .tscroll { flex: none; overflow: visible; margin: 0; padding: 0; mask-image: none; }
   .lr { padding: var(--sp-3) var(--sp-2); gap: var(--sp-3); }
