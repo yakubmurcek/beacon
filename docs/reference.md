@@ -306,9 +306,9 @@ prompt marked `[mid-run]`, shown as `↪`. API keys and tokens pasted into promp
 
 ## What it shows
 
-- **Top of every view**: four numbers (API value, agent time, projects or active days, sessions)
-  against the usual; the detail (cache savings, $/hour, hands-off share, peak) sits in each
-  tile's tooltip. The period's busiest projects without a fixed color borrow a free one, so the top is never gray.
+- **Top of every view**: five numbers (tokens, API value, agent time, projects or active days,
+  sessions), all but a single day's tokens against the usual; the detail (cache savings, $/hour,
+  hands-off share, peak) sits in each tile's tooltip. The period's busiest projects without a fixed color borrow a free one, so the top is never gray.
 - **Lower cards** (every view): *Projects* as a butterfly, agent time to the left and API value
   to the right (per-day sparkline under the name on 7/30/year); *Machines*, one bar each cut into
   the projects it worked on (agent chips when more than one ran); *Models*, a ring of calls with the
