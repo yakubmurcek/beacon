@@ -69,6 +69,7 @@ A test is worth its run time only if it goes red when the code breaks, and never
 | Name the thing, not the count | "one phone is left" passes when the wrong phone went: check which one |
 | Through the front door | call the route or the public method with a real database in a temp folder (`LiveHub` in `tests/test_tasks.py`); fake only what is outside: GitHub, the phone, ssh, tailscaled |
 | Nothing from this machine | the clock, process numbers, the home folder and the network are given by the test: `now=`, `mock.patch`, a temp folder, a server on port 0 |
+| The whole path first | for a page or a flow, a test in a real browser on a throwaway hub (`scripts/answer_check.mjs`) is worth more than ten of its parts: it is the hardest to fool |
 | No fixed sleep | wait for the event, or look again in a loop with a deadline |
 | Every route says who may read it | `tests/test_auth.py` lists each GET as open or private and asks the private ones, and every kind of POST, as a stranger and with a forged login |
 | Order does not matter | what a test changes for everyone (a cache, a class attribute, the clock) it puts back |
@@ -82,7 +83,12 @@ Measured on 2026-12-24 by breaking 397 random lines of ten core `hub/` files, on
 (73%), and 329 (83%) once the gaps worth closing had tests. The second number is on the same breaks, so a fresh draw
 will come out a little lower. What still slips through is mostly a length limit off by one, a log line, a tie.
 
-Read for this: [Software Engineering at Google](https://abseil.io/resources/swe-book/html/ch11.html), chapters 11 to 13;
+Read for this (2026-12-24): how teams whose agents write the code check it,
+[the Claude Code team](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/) ("If you have to focus
+on one test type, pick end-to-end"; "If a change can modify the check that judges it, the check is broken"),
+[Stripe](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents) and
+[StrongDM](https://factory.strongdm.ai/); and the classics,
+[Software Engineering at Google](https://abseil.io/resources/swe-book/html/ch11.html), chapters 11 to 13, and
 [Eradicating Non-Determinism in Tests](https://martinfowler.com/articles/nonDeterminism.html).
 
 ### The TypeScript workspace (`ts/apps/`, `ts/packages/`)
