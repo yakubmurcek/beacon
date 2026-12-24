@@ -13,6 +13,7 @@ const ICONS = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   expand: '<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/>',
   hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+  prev: '<path d="M19 12H5"/><path d="m11 18-6-6 6-6"/>',
   send: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
   learned: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>',
@@ -37,7 +38,7 @@ function answers(q, todo, onAnswer) {
   return choices.map((c, i) => {
     const mine = c.label === q.default_answer;
     return h('button', { class: `dopt${mine ? ' sug' : ''}`, style: `--i:${i}`, onclick: () => onAnswer(c.label) },
-      mine && choices.length > 1 && h('span', { class: 'sugt' }, 'MY PICK'),
+      mine && choices.length > 1 && h('span', { class: 'sugt' }, 'SUGGESTED'),
       h('span', { class: 'ol' }, todo && mine ? `✓ ${optionLabel(c)}` : optionLabel(c)),
       c.detail && !mine && h('span', { class: 'od' }, c.detail),
       i < 9 && h('kbd', { class: 'num', 'aria-hidden': 'true' }, String(i + 1)));
@@ -114,12 +115,12 @@ export function deckCard(q, o) {
     mediaBlock(q, o.open && hasMore && detailsBox(q, shape)),
     opts.length > 0 && h('div', { class: 'dopts', style: `--n:${opts.length > 3 ? 2 : opts.length}` }, opts),
     shape.pickWhy && h('p', { class: 'bc' }, h('b', {}, 'Why: '), shape.pickWhy),
-    q.gate_blocking && !q.blocking && h('p', { class: 'gate-note', title: `Approval gate, not on yet: ${q.blocking_reason}` }, '🛡️ Once the approval gate is on, the agent waits for this one'),
+
     h('div', { class: 'dfoot' },
       ownAnswer(q.id, opts.length > 0, o.onAnswer),
       h('div', { class: 'dbtns' },
         hasMore && h('button', { class: 'hb', 'aria-expanded': String(!!o.open), onclick: () => o.onDetails(!o.open) }, o.open ? 'Hide details' : 'Details'),
-        h('button', { class: 'hb', title: 'Later: back in 5 hours (↓)', onclick: o.onLater }, 'Later'),
+        h('button', { class: 'hb', title: 'Later: back in 5 hours (↓)', onclick: o.onLater }, 'Later', h('span', { class: 'hbt' }, '5 h')),
         h('button', { class: 'hb', title: 'Not needed: the card goes', onclick: o.onDismiss }, 'Not needed'))),
   ].filter(Boolean));
   return el;

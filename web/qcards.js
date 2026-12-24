@@ -510,7 +510,6 @@ export function qCard(q, { focus = false, onChange = () => {}, href = `#/q/${q.i
     opts.length > 0 && h('div', { class: 'opts' }, opts),
     h('div', { class: 'answer-own' }, own, send),
     // No "remember" checkbox (2026-11-22): rules come from his repeated answers, proposed with the evidence.
-    q.gate_blocking && !q.blocking && h('p', { class: 'gate-note', title: `Approval gate, not on yet: ${q.blocking_reason}` }, '🛡️ Once the approval gate is on, the agent waits for this one'),
     foot && h('div', { class: 'qfoot' },
       h('button', { class: 'skip', onclick: () => dismissQuestion(q, onChange) }, 'Not needed')),
   ].filter(Boolean));
