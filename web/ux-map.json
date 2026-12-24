@@ -1299,6 +1299,14 @@
    "when": "with a list in, open for the owner's login only"
   },
   {
+   "id": "events.trips",
+   "page": "events",
+   "label": "Trips: map, rides, beds",
+   "kind": "card",
+   "selector": "#trips",
+   "when": "with towns in the settings and an event outside home, for the owner's login only"
+  },
+  {
    "id": "events.weeks",
    "page": "events",
    "label": "Six-week calendar",

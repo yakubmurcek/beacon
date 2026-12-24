@@ -282,7 +282,17 @@
   },
   "events": {
     "_about": "The Events page (hub/eventscout.py). trips: hours one way from the owner's home to each town (0 = the home town), shown on each event, used for the Near filter and to break ties. A town that is not listed shows no travel time.",
-    "trips": {"Springfield": 0, "Shelbyville": 1, "Capital City": 3.5}
+    "trips": {"Springfield": 0, "Shelbyville": 1, "Capital City": 3.5},
+    "_trips_about": "The map and rides on the Events page (hub/trips.py). home: the town rides start from. towns: [lat, lon] of each, the carriers' own ids of the town (regiojet from its consts/locations, flixbus from its cities autocomplete; none = links to the timetable only) and stays: places seen on stays_seen, the best value first, kind bed or room, price a night. outline: [lat, lon] points of the land drawn under the towns. hour_worth: what an hour of travel is worth, in currency, when a cheap ride meets a quick one. No towns = no map.",
+    "home": "Springfield",
+    "currency": "CZK",
+    "hour_worth": 100,
+    "towns": {
+      "Springfield": {"at": [50.0, 18.0], "regiojet": 1, "flixbus": "home"},
+      "Shelbyville": {"at": [49.8, 17.0]},
+      "Capital City": {"at": [50.1, 14.0], "regiojet": 2, "flixbus": "capital", "stays_seen": "2026-12-24", "stays": [{"name": "Moe's Hostel", "kind": "bed", "price": 300, "score": 8.6}]}
+    },
+    "outline": [[50.8, 14.5], [50.2, 18.4], [49.2, 18.0], [48.7, 14.8], [50.2, 12.4]]
   },
   "job_search": {
     "_about": "The job search (jobsearch/, its README): the data folder holding profile.toml and the files the scout, the ad check and the Outreach cards share. Relative = from the repo root. Empty = no job search on the page. examples/job-search is a worked example to copy; a deployment points this at its own private folder (JOB_SEARCH_DATA overrides).",

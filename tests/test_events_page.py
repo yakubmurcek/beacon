@@ -52,10 +52,14 @@ const events = (input.events || []).map((e, i) => ({ url: `https://e.org/${i}`, 
     new: false, trip: null,
   signup: { required: null, limited: false, url: '', deadline: null }, ...e, start: `${on(e.in ?? 3)}T${e.at || '18:00'}` }));
 for (const e of events) if (e.last != null) e.signup.deadline = on(e.last);
-const over = (input.after || []).map((e) => ({ url: 'https://e.org/past', title: 'Past', city: 'Town', price: '', start: `${on(-1)}T18:00`, ...e }));
+const over = (input.after || []).map((e) => (
+  { url: 'https://e.org/past', title: 'Past', city: 'Town', price: '', start: `${on(-1)}T18:00`, ...e }));
 const answer = () => ({ list: { at: Date.now() / 1000, events }, marks_ok: true, runs: [], run: null, job: null,
-  late_days: 8, after: over, went: input.went || 0 });
+  late_days: 8, after: over, went: input.went || 0, map: input.map });
+const askedWay = [];
 global.fetch = async (url, o) => {
+  if (String(url).includes('/way?')) { askedWay.push(Object.fromEntries(new URL(url, 'http://hub').searchParams));
+    return new Response(JSON.stringify(input.way), { status: 200 }); }
   if (o?.body) { const b = JSON.parse(o.body); sent.push([b.mark, b.on]);
     const e = events.find((x) => x.url === b.url); if (e) e[b.mark] = b.on; else over.splice(0); }
   return new Response(JSON.stringify(answer()), { status: 200 });
@@ -180,6 +184,75 @@ RUN = {'failed': None, 'trial': False, 'missing': [], 'sources': [], 'dropped': 
        'new': 0, 'remembered': 0, 'found': 0, 'known': 0, 'only_a': 0, 'only_b': 0, 'both': 0, 'shut': 0,
            'picked': 0, 'sent': 0, 'sites': 0,
        'steps': 0, 'seconds': 0, 'tokens': 0, 'cost': None}
+
+
+MAP = {'home': 'Home', 'currency': 'CZK', 'hour_worth': 100, 'outline': [[50, 14], [50, 18], [49, 16]],
+       'towns': {'Home': {'at': [50, 18], 'ways': False},
+                 'Far': {'at': [50, 14], 'ways': True}, 'Near': {'at': [49.8, 17], 'ways': True}}}
+
+
+def same(dep, arr, price):
+    """One ride that is the best, the cheapest and the fastest."""
+    r = {'carrier': 'RegioJet', 'kind': 'train', 'dep': dep, 'arr': arr, 'minutes': 200, 'price': price, 'changes': 0,
+         'from': 'A', 'to': 'B', 'link': 'https://ride.example/'}
+    return {'best': r, 'cheapest': r, 'fastest': r}
+
+
+WAY = {'there': same('2030-01-01T13:00', '2030-01-01T16:20', 400), 'back': same('2030-01-02T21:00', '2030-01-03T00:20', 300),
+       'morning': None, 'between': {'price': 600, 'minutes': 400}, 'friends': [], 'missing': [],
+       'links': {'there': 'https://t.example/', 'back': 'https://b.example/'},
+       'stay': {'nights': 1, 'booking': 'https://s.example/', 'airbnb': 'https://a.example/',
+                'places': [{'name': 'Hostel', 'kind': 'bed', 'price': 300, 'score': 8.6, 'link': 'https://h.example/'}]}}
+
+
+FAR = {'city': 'Far', 'trip': 3.5}
+
+
+class TripsOnTheMap(Node):
+    def words(self, events, **way):
+        return self.js(PAGE + "say(part('trips').text.replace(/\\s+/g, ' '));", map=MAP, way={**WAY, **way}, events=events)
+
+    def test_two_good_days_in_a_row_far_away_are_one_trip_near_ones_are_not(self):
+        near = {'city': 'Near', 'trip': 1, 'clients': 6}
+        events = [{**FAR, 'in': 2}, {**FAR, 'in': 3, 'clients': 6}, {**FAR, 'in': 4, 'clients': 6},
+                  {**near, 'in': 3}, {**near, 'in': 4}]
+        got = self.js(PAGE + """const pills = part('trips').all(cls('tr-pills'))[0].kids;
+say([pills.map((k) => [k.all((e) => e.tag === 'b')[0].text, k.all(cls('ic')).length]),
+     askedWay.map((a) => [a.town, a.in === events[1].start, a.out === events[2].start])]);""",
+                      map=MAP, way=WAY, events=events)
+        self.assertEqual(got, [[['Far', 1], ['Near', 0], ['Near', 0]], [['Far', True, True]]])  # the bed icon marks the night
+
+    def test_the_days_he_goes_to_are_the_trip(self):
+        going = {**FAR, 'going': True, 'clients': 2}
+        got = self.js(PAGE + "say(askedWay.map((a) => [a.in === events[0].start, a.out === events[1].start]));", map=MAP, way=WAY,
+                      events=[{**going, 'in': 2}, {**going, 'in': 3}, {**FAR, 'in': 4, 'clients': 9}])
+        self.assertEqual(got, [[True, True]])
+
+    def test_a_night_there_is_weighed_against_going_home(self):
+        two = [{**FAR, 'in': 3}, {**FAR, 'in': 4}]
+        got = self.words(two)
+        self.assertIn('about 1,000 Kč', got)  # 400 there, 300 back, 300 for the bed
+        self.assertIn('Stay the night: a bed is about 300 Kč, going home and back is 600 Kč and 6 h 40 m of travel.', got)
+        got = self.words(two, friends=['Sam'])
+        self.assertIn('about 700 Kč', got)
+        self.assertIn('a bed is free', got)
+        self.assertIn('Go home between', self.words(two, between={'price': 100, 'minutes': 60}))
+
+    def test_a_late_ride_home_offers_the_morning(self):
+        morning, one = same('2030-01-03T07:40', '2030-01-03T11:00', 200), [{**FAR, 'clients': 7}]
+        got = self.words(one, between=None, morning=morning)
+        self.assertIn('Home at 0:20. Sleeping there and riding at 7:40 is 500 Kč instead of 300 Kč.', got)
+        got = self.words(one, between=None, morning=morning, back=None)
+        self.assertIn('Nothing goes home that evening', got)
+        self.assertIn('about 900 Kč', got)
+        self.assertNotIn('night', self.words(one, between=None))
+
+    def test_no_towns_no_map_and_a_card_opens_its_trip(self):
+        self.assertTrue(self.js(PAGE + "say(part('trips') === undefined);", events=[FAR]))
+        got = self.js(PAGE + """await tap(part('worth').all((e) => e.tag === 'button' && e.text.includes('How to get there'))[1]);
+say([askedWay.map((a) => a.in === events[1].start), part('trips').all(cls('tr-pills'))[0].kids.length]);""",
+                      map=MAP, way=WAY, events=[{**FAR, 'clients': 8}, {**FAR, 'in': 9, 'clients': 5}])
+        self.assertEqual(got, [[False, True], 2])
 
 
 class HowItWasMade(Node):

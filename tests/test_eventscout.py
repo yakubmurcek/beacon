@@ -310,7 +310,8 @@ class HisMarks(unittest.TestCase):
         self.assertEqual(([e['title'] for e in view['after']], view['went']), (['Breakfast club, room 2'], 0))
         got = self.mark(club(1), 'poor', now=after)
         self.assertEqual((got['after'], got['went']), ([], 1))
-        self.assertEqual({e['start'][8:10]: e['been'] for e in got['list']['events']}, {'02': None, '03': None, '08': 'poor', '15': 'poor'})
+        self.assertEqual({e['start'][8:10]: e['been'] for e in got['list']['events']},
+                         {'02': None, '03': None, '08': 'poor', '15': 'poor'})
         got = self.mark(club(1), 'good', now=after)  # a new answer replaces the old one
         self.assertEqual((got['went'], self.coming(after)['08']['been']), (1, 'good'))
         got = self.mark(club(1), 'missed', now=after)
@@ -325,7 +326,7 @@ class HisMarks(unittest.TestCase):
         lines = raw.decode().replace('\r\n ', '').split('\r\n')
         self.assertIn('SUMMARY:' + name.replace(';', '\\;').replace(',', '\\,').replace('\n', '\\n'), lines)
         self.assertEqual(lines.count('END:VEVENT'), 1)
-        self.assertEqual([x for x in lines if x.startswith('TRIGGER')], ['TRIGGER:-P1D', 'TRIGGER:-PT270M'])  # 3.5 h there and an hour
+        self.assertEqual([x for x in lines if x.startswith('TRIGGER')], ['TRIGGER:-P1D', 'TRIGGER:-PT270M'])  # 3.5 h and 1
         start, end = (next(x for x in lines if x.startswith(k)).split(':')[1] for k in ('DTSTART', 'DTEND'))
         self.assertRegex(start, r'^20300103T\d{6}Z$')
         self.assertEqual(int(end[9:11]) - int(start[9:11]), 2)
@@ -365,6 +366,7 @@ class Routes(LiveHub, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.server.Handler.eventscout = EventScout(os.path.join(self.tmp.name, 'eventscout'))
+        self.server.Handler.trips = importlib.import_module('trips').Trips(self.tmp.name)
 
     def test_only_the_token_writes_and_only_he_or_the_token_reads(self):
         self.assertEqual(self.call('/api/eventscout', RUN)[0], 401)

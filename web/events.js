@@ -4,6 +4,7 @@
 // with POST /api/eventscout/mark (hub/eventscout.py); signing up and his calendar stay his own clicks.
 import { $, ago, api, date, dayLong, dayShort, emptyState, h, num, pragueToday, showError, snap, toast } from './shared.js';
 import { howParts, ic, isPlaying, pausePlay, plural } from './events-how.js';
+import { openTrip, townOf, trips } from './events-map.js';
 import { GOOD, calendarLink, countdown, dateBox, day, formOf, hour, isAfterWork, isFree, isLate, isNear, marksOf, metaOf, rowWords, scoreBar } from './events-one.js';
 
 /** @type {any} */
@@ -141,13 +142,19 @@ function alsoThere(e) {
     h('span', null, h('b', null, 'Same day there: '), [hour(o), o.title].filter(Boolean).join(' '), more ? `, +${more}` : ''));
 }
 
+/** Opens the rides to it on the map. */
+function wayThere(e) {
+  const town = townOf(e, data.map);
+  return town && town !== data.map.home ? h('button', { type: 'button', class: 'ev-also', onclick: () => openTrip(e, data.map, paintList) }, ic('train'), h('b', null, 'How to get there')) : null;
+}
+
 /** Who will be there, what to know, its dates and marks. */
 function facts(c, e, at) {
   const marks = marksOf(e);
   return [e.why ? h('p', { class: 'ev-why' }, ic('people'), h('span', null, e.why)) : null,
     e.note ? h('p', { class: 'ev-note' }, e.note) : null,
     datePills(c, e, at),
-    marks.length ? h('div', { class: 'ev-marks' }, marks) : null, alsoThere(e)];
+    marks.length ? h('div', { class: 'ev-marks' }, marks) : null, alsoThere(e), wayThere(e)];
 }
 
 const scores = (e) => h('div', { class: 'ev-scores' }, scoreBar('Clients', e.clients), scoreBar('Job', e.job));
@@ -202,7 +209,7 @@ function planCard(c, e) {
   return h('article', { class: `ev-card plan ${isIn(e) ? 'going' : 'todo'}` }, dateBox(e),
     h('div', { class: 'ev-body' }, h('p', { class: 'ev-in' }, countdown(day(e))),
       h('h3', null, h('a', { href: e.url, target: '_blank', rel: 'noopener noreferrer' }, e.title, ic('out'))), metaOf(e),
-      marks.length ? h('div', { class: 'ev-marks' }, marks) : null, alsoThere(e)),
+      marks.length ? h('div', { class: 'ev-marks' }, marks) : null, alsoThere(e), wayThere(e)),
     h('div', { class: 'ev-act' }, nextStep(e),
       h('a', { href: calendarLink(e), target: '_blank', rel: 'noopener noreferrer', title: 'Adds it to your calendar, with alerts' }, ic('calendar'), 'Calendar')),
     h('button', { type: 'button', class: 'ev-x', title: 'Not going', 'aria-label': `Not going: ${e.title}`, 'data-k': `off:${e.url}${e.start}`, onclick: () => void going(c, e) }, ic('cross')));
@@ -360,7 +367,7 @@ function eventsSection(all) {
 /** A tap repaints the list only: the folded replay keeps its place, and the tapped button keeps the focus. */
 function paintList() {
   const key = document.activeElement?.getAttribute('data-k'), all = clubs(), top = topThree(all), box = $('ev-plan');
-  const parts = all.length ? [head(data), after(), plan(all), worth(top), calendar(all), eventsSection(all)]
+  const parts = all.length ? [head(data), after(), plan(all), worth(top), trips(all, data.map, rank, paintList), calendar(all), eventsSection(all)]
     : [head(data), after(), emptyState('🎟️', data.list.at ? 'Nothing ahead on this list.' : 'No list yet.', 'A new one comes every Monday morning.')];
   const were = new Map([...box.querySelectorAll('[data-x]')].map((el) => [el.getAttribute('data-x'), el.scrollLeft]));  // rows that swipe sideways stay put
   box.replaceChildren(...parts.filter((el) => el !== null));
@@ -392,7 +399,7 @@ function render() {
   if (!data) return;
   if (!$('ev-plan')) $('view').replaceChildren(h('div', { id: 'ev-plan' }), how);
   how.hidden = !data.run;
-  const list = JSON.stringify([pragueToday(), data.list, data.after, data.marks_ok, data.job, data.runs[0]]), made = JSON.stringify([data.runs, data.run]);
+  const list = JSON.stringify([pragueToday(), data.list, data.map, data.after, data.marks_ok, data.job, data.runs[0]]), made = JSON.stringify([data.runs, data.run]);
   if (list !== painted.list) paintList();
   if (made !== painted.how) paintHow();
   Object.assign(painted, { list, how: made });
