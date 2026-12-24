@@ -294,13 +294,19 @@ def page_texts(web: str = WEB, server: str = SERVER, ux_map: str = UX_MAP) -> li
     pages = cast(dict[str, Obj], json.loads(read(ux_map) or '{}').get('pages') or {})
     files = page_files(read(server))
     out: list[Obj] = []
-    for pid, p in pages.items():
-        html = files.get(str(p.get('href')))
-        if not html:
-            continue
+    shown: set[str] = set()
+
+    def add(pid: str, label: object, href: object, html: str) -> None:
+        shown.add(html)
         entries = [e for e in ENTRY.findall(read(os.path.join(web, html))) if e != 'hub.js']
-        out.append({'id': pid, 'label': p.get('label') or pid, 'href': p.get('href'),
-                    'text': '\n'.join(closure(e, web) for e in entries)})
+        out.append({'id': pid, 'label': label, 'href': href, 'text': '\n'.join(closure(e, web) for e in entries)})
+    for pid, p in pages.items():
+        html = files.get(str(p.get('href')).partition('#')[0])  # a view of a page (/outreach#leads) runs the page's code
+        if html:
+            add(pid, p.get('label') or pid, p.get('href'), html)
+    for href, html in files.items():  # a page the usage map leaves out (/notes-only) reads data all the same
+        if html not in shown:
+            add(href.strip('/'), href.strip('/').replace('-', ' ').capitalize(), href, html)
     out.append({'id': 'shell', 'label': 'Every page', 'href': '', 'text': closure('hub.js', web)})
     return out
 
