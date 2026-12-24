@@ -1,10 +1,12 @@
 """The Events page (web/events*.js) in node on a small stand-in for the browser: what it draws
 from a list and after his taps."""
+import datetime
 import json
 import subprocess
 import unittest
 from pathlib import Path
 
+NEXT_TUESDAY = (1 - datetime.datetime.now(datetime.UTC).weekday()) % 7 or 7
 WEB = Path(__file__).resolve().parent.parent / 'web'
 BROWSER = r"""
 const [web, given] = process.argv.slice(1), input = JSON.parse(given);
@@ -48,13 +50,14 @@ const events = (input.events || []).map((e, i) => ({ url: `https://e.org/${i}`, 
   price: 'free', why: '', note: '',
   clients: 5, job: 1, access: 'open', link: 'ok', club: i, going: false, signed: false, hidden: false, gone: false,
     new: false, trip: null,
-  signup: { required: null, limited: false, url: '', deadline: null }, ...e, start: `${on(e.in ?? 3)}T18:00` }));
+  signup: { required: null, limited: false, url: '', deadline: null }, ...e, start: `${on(e.in ?? 3)}T${e.at || '18:00'}` }));
 for (const e of events) if (e.last != null) e.signup.deadline = on(e.last);
+const over = (input.after || []).map((e) => ({ url: 'https://e.org/past', title: 'Past', city: 'Town', price: '', start: `${on(-1)}T18:00`, ...e }));
 const answer = () => ({ list: { at: Date.now() / 1000, events }, marks_ok: true, runs: [], run: null, job: null,
-  late_days: 8 });
+  late_days: 8, after: over, went: input.went || 0 });
 global.fetch = async (url, o) => {
   if (o?.body) { const b = JSON.parse(o.body); sent.push([b.mark, b.on]);
-    events.find((e) => e.url === b.url)[b.mark] = b.on; }
+    const e = events.find((x) => x.url === b.url); if (e) e[b.mark] = b.on; else over.splice(0); }
   return new Response(JSON.stringify(answer()), { status: 200 });
 };
 const rest = () => new Promise((ok) => setTimeout(ok, 20));
@@ -139,6 +142,30 @@ await tap(byId.toast.all((e) => e.tag === 'button')[0]); await rest(); say([sent
             d(3).at(-1).text, d(4).length]);""",
                       events=[{'in': 3}] * 9 + [{'in': 4}] * 7)
         self.assertEqual(got, [7, '+3', 7])
+
+    def test_after_work_and_free_narrow_the_list_and_are_kept(self):
+        events = [{'price': 'free'}, {'price': '390 Kč'}, {'price': 'zdarma', 'at': '09:00', 'in': NEXT_TUESDAY}]
+        got = self.js(PAGE + """await tap(key('also:late')); const late = rows(); await tap(key('also:free'));
+say([late, rows(), kept[Object.keys(kept).find((k) => k.endsWith('events-view'))]]);""", events=events)
+        self.assertEqual(got[:2], [['Event 0', 'Event 1'], ['Event 0']])
+        self.assertTrue(json.loads(got[2])['late'] and json.loads(got[2])['free'])
+
+    def test_a_far_town_names_what_else_is_on_that_day(self):
+        far = {'trip': 3.5, 'city': 'Far'}
+        for other, trip, shown in ({}, 3.5, True), ({'in': 4}, 3.5, False), ({'clients': 1}, 3.5, False), ({}, 0.5, False):
+            got = self.js(PAGE + "say(part('plan').text.includes('Same day there'));",
+                          events=[{**far, 'trip': trip, 'going': True}, {**far, 'trip': trip, **other}])
+            self.assertEqual(got, shown)
+
+    def test_he_says_how_it_was_once(self):
+        got = self.js(PAGE + """const asked = part('after').text.includes('Past');
+await tap(part('after').all((e) => e.tag === 'button')[0]); say([asked, sent, part('after') === undefined]);""",
+                      events=[{}], after=[{}])
+        self.assertEqual(got, [True, [['good', True]], True])
+
+    def test_a_club_that_was_not_worth_it_leaves_the_top(self):
+        got = self.js(PAGE + "say([titles(part('worth')), rows().length]);", events=[{'been': 'poor', 'clients': 9}, {}])
+        self.assertEqual(got, [['Event 1'], 2])
 
     def test_a_list_kept_by_the_older_page_still_draws(self):
         got = self.js("""for (const e of events) for (const k of ['signup', 'trip', 'new', 'signed']) delete e[k];

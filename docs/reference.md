@@ -1251,7 +1251,8 @@ What the page is for, top down: **Your plan** (what he marked Going, soonest fir
 then "I signed up"), **Worth going** (the best three he has not decided on), six weeks at a glance, and the whole
 list as one-line rows that unfold. Clients / Job / Both orders the whole page by that score; it, the order and the town filter
 are kept on the device. `trip` is the hours one way (settings `events.trips`): shown on each event, breaks ties, and
-feeds the Near filter (1.5 h or less). `new` is a club no list at least three days older had. A form that takes
+feeds the Near filter (1.5 h or less). After work (16:00 or later, or a weekend) and Free narrow any other choice and stay
+on the device too. An event in a far town names what else is on there the same day. `new` is a club no list at least three days older had. A form that takes
 no one any more counts as a closed door; lifting Going also lifts Signed up. `signup` (needed, form
 link, last day, limited places) is the scout's `registration`; a run from before it was sent says "not known".
 
@@ -1259,8 +1260,11 @@ His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Goi
 he goes to) or Not for me (the event and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
 matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
 when its link, hour or dates change. A date he goes to that the newest list lost still shows, with a warning. A broken
-marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
-form; the page signs him up nowhere. The scout itself files the decision card for a strong event that needs a
+marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar is a file
+(`GET /api/eventscout/event.ics?url=&start=`) his own calendar app opens, with alerts a day before and when it is time to
+leave; the page signs him up nowhere. Once an event he went to is over, **How was it?** asks for 14 days: Good room, Not
+worth it or Didn't go (marks `good`, `poor`, `missed`); the club's next dates carry the answer, and one not worth it leaves
+the best three. The scout itself files the decision card for a strong event that needs a
 registration, so the page does not repeat it.
 
 What the scout does when something fails (its own code, outside this repo): a scout that hangs is stopped after 35

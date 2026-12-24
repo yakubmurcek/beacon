@@ -6,10 +6,13 @@ import { ic, plural } from './events-how.js';
 export const GOOD = 6;                             // the scout's own bar for the phone
 const NEAR = 1.5;                                  // hours one way that still leave a day for work
 const SOON = 7;                                    // days before a sign-up ends when its mark turns to a warning
-const HOURS = 2;                                   // no event says when it ends: the calendar draft takes this long
+const WORK_ENDS = '16:00';
 
 export const day = (e) => e.start.slice(0, 10);
 export const hour = (e) => (!e.start.includes('T') || e.start.includes('T00:00') ? '' : e.start.slice(11, 16));
+/** After a working day or on a weekend; an unknown hour is not a yes. */
+export const isAfterWork = (e) => hour(e) >= WORK_ENDS || [0, 6].includes(new Date(`${day(e)}T12:00:00Z`).getUTCDay());
+export const isFree = (e) => /^(free|zdarma)/i.test(e.price);
 export const isNear = (e) => e.trip != null && e.trip <= NEAR;
 
 const daysTo = (iso) => Math.round((Date.parse(iso) - Date.parse(pragueToday())) / 86400e3);
@@ -28,16 +31,8 @@ export function tripWords(e) {
 /** Where its sign-up form is: the scout's link to it, else the event's own page. */
 export const formOf = (e) => e.signup?.url || e.url;
 
-/** Google Calendar's own form, filled in: nothing is in the calendar until he saves it there. */
-export function calendarLink(e) {
-  const flat = (/** @type {Date} */ d) => d.toISOString().slice(0, 19).replaceAll(/[-:]/g, '');
-  const from = new Date(`${day(e)}T${hour(e) || '00:00'}:00Z`);  // wall-clock time; `ctz` says whose
-  const dates = hour(e) ? `${flat(from)}/${flat(new Date(+from + HOURS * 3600e3))}`
-    : `${flat(from).slice(0, 8)}/${flat(new Date(+from + 86400e3)).slice(0, 8)}`;
-  const details = [e.url, e.price, e.note, hour(e) ? 'End time not known.' : ''].filter(Boolean).join('\n');
-  return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: e.title, dates,
-    ctz: window.BEACON.timezone, location: e.city === '?' ? '' : e.city, details })}`;
-}
+/** The event for his calendar app, with alerts (hub/eventscout.py calendar_file). */
+export const calendarLink = (e) => `/api/eventscout/event.ics?${new URLSearchParams({ url: e.url, start: e.start })}`;
 
 export const scoreBar = (word, n) => h('div', { class: `ev-score${n >= GOOD ? ' hi' : ''}` }, h('span', null, word),
   h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${n * 10}%` })), h('b', null, String(n)));
@@ -60,6 +55,8 @@ function doorMarks(e) {
 export function marksOf(e) {
   return [
     e.new ? mark('new', 'spark', 'New') : null,
+    e.been === 'good' ? mark('good', 'check', 'Good last time') : null,
+    e.been === 'poor' ? mark('warn', 'ban', 'Not worth it last time') : null,
     e.gone ? mark('bad', 'alert', 'Not on the new list, check its page') : null,
     e.access === 'closed' ? mark('warn', 'alert', 'Write to the organizer first') : null,
     e.access === 'waitlist' ? mark('warn', 'alert', 'Full, join the waitlist') : null,

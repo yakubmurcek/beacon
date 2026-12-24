@@ -163,6 +163,10 @@ a.ev-status:hover { color: var(--text); }
 .todo .ev-in { color: var(--accent-ink); }
 .ev-act .ev-do { border-color: var(--accent); background: var(--accent); color: var(--on-series); }
 
+.ev-also { display: flex; align-items: flex-start; gap: 6px; padding: 0; border: 0; background: none; color: var(--muted); font: 500 var(--fs-sm)/1.35 var(--sans); text-align: left; }
+.ev-also:hover { color: var(--text); }
+.ev-also .ic { width: 14px; height: 14px; margin-top: 1px; color: var(--accent-ink); }
+
 /* the list in lines: one event a row, its card under it when open */
 .ev-rows { overflow: hidden; padding: 0; }
 .ev-item + .ev-item { border-top: 1px solid var(--line); }
@@ -299,6 +303,14 @@ a.ev-status:hover { color: var(--text); }
   .ev-act { grid-column: 1 / -1; }
   .ev-act button, .ev-act a { min-height: 40px; }
   .ev-pill, .ev-chips .chip, .ev-sec .seg button { min-height: 36px; }
+  /* sideways rows: the calendar and the list start a screen sooner */
+  .ev-top { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 88%; margin: 0 calc(-1 * var(--sp-4)); padding: 0 var(--sp-4); overflow-x: auto;
+    scroll-snap-type: x mandatory; scroll-padding: 0 var(--sp-4); scrollbar-width: none; }
+  .ev-top > * { scroll-snap-align: start; }
+  .ev-chips { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .ev-chips .filters { flex-wrap: nowrap; margin: 0 calc(-1 * var(--sp-4)); padding: 0 var(--sp-4); overflow-x: auto; scrollbar-width: none; }
+  .ev-chips .chip { flex: none; }
+  .ev-also { min-height: 32px; }
   .ev-open { grid-template-columns: minmax(0, 1fr); padding: 0 var(--sp-3) var(--sp-4) calc(52px + var(--sp-2) + var(--sp-3)); }
   .ev-line { grid-template-columns: 52px minmax(0, 1fr) 44px; gap: var(--sp-2); padding-left: var(--sp-3); }
   .ev-what b { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

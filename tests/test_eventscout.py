@@ -4,6 +4,7 @@ import datetime
 import importlib
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -12,7 +13,8 @@ from tests.test_tasks import LiveHub
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-EventScout = importlib.import_module('eventscout').EventScout
+eventscout = importlib.import_module('eventscout')
+EventScout, calendar_file = eventscout.EventScout, eventscout.calendar_file
 
 
 def ev(n=1, **more):
@@ -58,6 +60,7 @@ class Runs(unittest.TestCase):
 
     def test_no_run_yet_is_an_answer(self):
         self.assertEqual(self.es.view(), {'list': {'at': None, 'events': []}, 'marks_ok': True,
+                                          'after': [], 'went': 0,
                                           'runs': [], 'run': None, 'job': None, 'late_days': 8})
         self.assertEqual(self.es.items()['items'], [])
 
@@ -298,6 +301,44 @@ class HisMarks(unittest.TestCase):
     def test_a_club_whose_first_date_is_over_still_shows(self):
         self.assertEqual([i['title'] for i in self.es.items(datetime.date(2030, 1, 4))['items']], ['Breakfast club, room 1'])
 
+    def test_how_it_was_is_asked_once_and_stays_with_the_club(self):
+        self.mark(club(1), 'going')
+        self.assertRaises(ValueError, self.mark, club(1), 'good', now='2030-01-01T23:00')  # its day is not over
+        after = '2030-01-02T09:00'
+        self.assertRaises(ValueError, self.mark, ev(9), 'good', now=after)  # he never went there
+        view = self.es.coming(self.es.runs(), after)
+        self.assertEqual(([e['title'] for e in view['after']], view['went']), (['Breakfast club, room 2'], 0))
+        got = self.mark(club(1), 'poor', now=after)
+        self.assertEqual((got['after'], got['went']), ([], 1))
+        self.assertEqual({e['start'][8:10]: e['been'] for e in got['list']['events']}, {'02': None, '03': None, '08': 'poor', '15': 'poor'})
+        got = self.mark(club(1), 'good', now=after)  # a new answer replaces the old one
+        self.assertEqual((got['went'], self.coming(after)['08']['been']), (1, 'good'))
+        got = self.mark(club(1), 'missed', now=after)
+        self.assertEqual((got['after'], got['went'], self.coming(after)['08']['been']), ([], 0, None))
+        self.assertEqual(len(self.mark(club(1), 'missed', False, now=after)['after']), 1)  # undo asks again
+        self.assertEqual(self.es.coming(self.es.runs(), '2030-01-16T09:00')['after'], [])  # not for ever
+
+    def test_the_calendar_file_has_alerts_and_survives_odd_text(self):
+        name = 'Žluťoučký kůň; oběd, a ještě něco opravdu dlouhého na konec\nEND:VEVENT'
+        raw = self.es_file(title=name, start='2030-01-03T18:00', city='Capital City')
+        self.assertTrue(all(len(line) <= 75 for line in raw.split(b'\r\n')))
+        lines = raw.decode().replace('\r\n ', '').split('\r\n')
+        self.assertIn('SUMMARY:' + name.replace(';', '\\;').replace(',', '\\,').replace('\n', '\\n'), lines)
+        self.assertEqual(lines.count('END:VEVENT'), 1)
+        self.assertEqual([x for x in lines if x.startswith('TRIGGER')], ['TRIGGER:-P1D', 'TRIGGER:-PT270M'])  # 3.5 h there and an hour
+        start, end = (next(x for x in lines if x.startswith(k)).split(':')[1] for k in ('DTSTART', 'DTEND'))
+        self.assertRegex(start, r'^20300103T\d{6}Z$')
+        self.assertEqual(int(end[9:11]) - int(start[9:11]), 2)
+
+    def test_without_an_hour_the_calendar_takes_the_whole_day(self):
+        for start in ('2030-01-03', '2030-01-03T00:00:00'):
+            text = self.es_file(start=start).decode()
+            self.assertIn('DTSTART;VALUE=DATE:20300103\r\nDTEND;VALUE=DATE:20300104', text)
+            self.assertEqual(re.findall(r'TRIGGER:(\S+)', text), ['-PT15H'])
+
+    def es_file(self, **more):
+        return calendar_file({**ev(3), 'note': '', **more})
+
     def test_a_broken_marks_file_never_breaks_the_page_and_is_kept(self):
         path = os.path.join(self.folder, 'marks.json')
         for text in ('{"going":', '[]', '{"going": {"x": 3}}'):
@@ -343,6 +384,14 @@ class Routes(LiveHub, unittest.TestCase):
         code, got = self.call(path, body, self.me())
         self.assertEqual((code, [e['url'] for e in got['list']['events'] if e['going']]), (200, ['https://example.com/3']))
         self.assertEqual(self.call(path, {**body, 'mark': 'x'}, self.me())[0], 400)
+
+    def test_the_calendar_file_is_for_his_login_and_a_listed_event(self):
+        self.call('/api/eventscout', RUN, TOKEN)
+        path = '/api/eventscout/event.ics?url=https%3A%2F%2Fexample.com%2F3&start='
+        self.assertEqual(self.call(path + ev(3)['start'])[0], 401)
+        code, body = self.call(path + ev(3)['start'], headers=self.me())
+        self.assertEqual((code, body[:15]), (200, b'BEGIN:VCALENDAR'))
+        self.assertEqual(self.call(path + 'x', headers=self.me())[0], 404)
 
     def test_bad_input_is_a_400(self):
         for body in ({'at': 'x'}, run(events=[3]), run(trace={'agents': [{**agent('a', 0, 1), 'tokens_out': [1]}]})):

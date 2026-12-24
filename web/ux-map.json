@@ -1267,6 +1267,14 @@
    "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
   },
   {
+   "id": "events.after",
+   "page": "events",
+   "label": "How was it?",
+   "kind": "list",
+   "selector": "#after",
+   "when": "after an event marked Going, for the owner's login only"
+  },
+  {
    "id": "events.plan",
    "page": "events",
    "label": "Your plan",
@@ -1301,7 +1309,7 @@
   {
    "id": "events.filters",
    "page": "events",
-   "label": "Town, Near, New, Hidden",
+   "label": "Town, Near, After work, Free, New, Hidden",
    "kind": "filters",
    "selector": ".ev-chips",
    "when": "with a list in, open for the owner's login only"

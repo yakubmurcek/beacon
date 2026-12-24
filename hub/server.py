@@ -1088,6 +1088,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.eventscout.view(q.get('run')))
 
+    def get_event_file(self, path, q):
+        """One event for his calendar app; the link is a plain download, so his login comes with it."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        body = self.eventscout.calendar(q.get('url') or '', q.get('start') or '')
+        if body is None:
+            return self.send_json(404, {'error': 'this event is not on the list any more'})
+        return self.send_bytes(body, 'text/calendar; charset=utf-8', cache='private, no-store')
+
     def post_eventscout(self, path):
         """One finished run from the scout's job: the token only, no page writes here."""
         who, body = self.writer_body()
@@ -1453,6 +1462,7 @@ GET_ROUTES = {
     '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/eventscout': ('eventscout', Handler.get_eventscout),  # the networking scout's runs (hub/eventscout.py)
+    '/api/eventscout/event.ics': ('eventscout', Handler.get_event_file),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
