@@ -174,8 +174,8 @@ def page_path(url: str, moved: dict[str, str] | None = None) -> str:
     """A page's path as web/ux.js names it without its hash: "http://beacon/machines/#x" -> "/machines"; the bare
     name is the tasks, and an old path the hub redirects (`moved`: hub/server.py MOVED) is the page it lands on."""
     url = url.strip()
-    path = urllib.parse.urlsplit(url if url.startswith('/') or '//' in url else 'http://' + url).path
-    page = '/' + re.sub(r'/+$', '', path).lstrip('/') if path.strip('/') else '/'
+    path = urllib.parse.urlsplit(url if url.startswith('/') or '//' in url else '//' + url).path
+    page = '/' + path.strip('/')
     page = (moved or {}).get(page, page)
     return HOME if page == '/' else page
 
