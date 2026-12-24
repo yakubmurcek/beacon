@@ -17,6 +17,7 @@ const picked = new Map();                          // club -> the start of the d
 const FIRST = 8;                                   // event cards drawn before "Show all"
 const WEEKS = 6;
 const GOOD = 6;                                    // the scout's own bar for the phone
+const DAY_MARKS = 7;  // what a day of the calendar has room for
 const HOURS = 2;                                   // no event says when it ends: the calendar draft takes this long
 
 const day = (e) => e.start.slice(0, 10);
@@ -172,6 +173,13 @@ function dayMark(e) {
   return h('i', { class: best(e) >= GOOD ? 's3' : best(e) >= 4 ? 's2' : 's1' });
 }
 
+/** A day's marks, best at the bottom; a full day shows its best ones and how many more there are. */
+function dayMarks(events) {
+  const sorted = [...events].sort((p, q) => Number(Boolean(q.going)) - Number(Boolean(p.going)) || best(q) - best(p));
+  const shown = sorted.length > DAY_MARKS ? sorted.slice(0, DAY_MARKS - 1) : sorted, more = sorted.length - shown.length;
+  return h('span', { class: 'ev-dots' }, shown.map(dayMark), more ? h('small', null, `+${more}`) : null);
+}
+
 /** One day of the calendar: a mark per event, brighter for a better score, a tick where he goes. */
 function dayCell(iso, events, today) {
   const n = h('span', null, date(iso, { day: 'numeric' })), when = `${iso < today ? ' past' : ''}${iso === today ? ' today' : ''}`;
@@ -179,7 +187,7 @@ function dayCell(iso, events, today) {
   const goes = events.some((e) => e.going), on = st.day === iso;
   return h('button', { type: 'button', class: `ev-day has${on ? ' on' : ''}${goes ? ' going' : ''}${when}`, 'aria-pressed': String(on), 'data-k': `day:${iso}`,
     title: events.map((e) => `${best(e)}/10 ${e.title}`).join('\n'), 'aria-label': `${dayLong(iso)}: ${plural(events.length, 'event')}${goes ? ', going' : ''}`,
-    onclick: () => pickDay(iso) }, n, h('span', { class: 'ev-dots' }, events.map(dayMark)));
+    onclick: () => pickDay(iso) }, n, dayMarks(events));
 }
 
 function calendar(all) {

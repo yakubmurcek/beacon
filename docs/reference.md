@@ -1241,6 +1241,8 @@ folded at the foot "How this list was made" (one weekly run). The scout is a job
 events apart from each other, a third merges and scores them, plain code checks links, remembers and picks. When it is
 done it posts the run to `POST /api/eventscout` (the tasks token only); a failed run is posted too, with its reason.
 Each model try comes with it: how long, its cost at list price, how it ended.
+Since 2026-12-23 plain code reads the known event sites first, the scouts look beyond them, and every collected event is
+either on the list or left out with a reason; the page names each site, what it gave and the ones that would not open.
 The folded part shows the replay (each mark is one action from the scouts' own transcripts), how many events each step
 kept, which scout found what, and past runs. An event that may not admit him keeps its place with a warning, never a
 block. What is over is left out.

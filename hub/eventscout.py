@@ -1,12 +1,15 @@
 # pyright: strict
 """Events worth going to, at http://beacon/events: the networking scout's newest list, his marks on it, and each weekly run.
 
-The scout is a weekly job on the home server (outside this repo): two model runs look for in-person events apart from
-each other, a third merges and scores them, and plain code checks the links, remembers last run's events and picks the
-best new ones for the phone. When it is done it posts the run here.
+The scout is a weekly job on the home server (outside this repo): plain code reads the known event sites, two model runs
+look beyond them apart from each other, a third merges and scores everything, and plain code checks the links, remembers
+last run's events and picks the best new ones for the phone. When it is done it posts the run here.
 
 POST /api/eventscout (TASKS_TOKEN): one run, {"at": local ISO time, "events": [...], "trace": {"agents": [...]},
-     "found": {"a": 14, "b": 18}, "missing": [], "picks": [...], "sent": [...], "pinged": bool, "failed": reason | null,
+     "found": {"a": 14, "b": 18, "c": 90 (by code, on the known sites)}, "missing": [],
+     "sources": [{"name", "events", "problem": "" | why it could not be read}] (the known sites),
+     "dropped": [{"title", "url", "why"}] (collected, then left out), "unjudged": [same] (the merge never answered for them),
+     "picks": [...], "sent": [...], "pinged": bool, "failed": reason | null,
      "tries": [{"name": "a", "try": 1, "seconds": 600, "cost": 1.6 | null (list price, $), "result": "ok" | why not}]}.
      The same `at` again replaces that run, so a retry never makes a double.
 GET  /api/eventscout[?run=<id>]: {"list": {"at", "events": [...]} (the newest list's events still ahead, with his marks),
@@ -42,6 +45,7 @@ WEB = re.compile(r'https?://[^\s/]', re.IGNORECASE)  # http(s) only, so a row's 
 ACCESS = ('open', 'waitlist', 'closed', 'unknown')
 LINKS = ('ok', 'blocked', 'dead', 'unknown')
 AGENTS = ('a', 'b', 'lead')
+FOUND = ('a', 'b', 'c')     # who found an event: the two scouts, and code on the known sites
 KINDS = ('search', 'open', 'read')
 MARKS = ('going', 'hidden')
 EVENT = ('title', 'url', 'start', 'city', 'price', 'why', 'clients', 'job', 'access', 'note', 'link',
@@ -91,7 +95,7 @@ def event(raw: object, i: int) -> Obj:
             'why': line(e.get('why')), 'clients': score(e.get('clients')), 'job': score(e.get('job')),
             'access': e['access'] if e.get('access') in ACCESS else 'unknown', 'note': line(e.get('access_note')),
             'link': e['link'] if e.get('link') in LINKS else 'unknown',
-            'found_by': [k for k in ('a', 'b') if k in rows(e.get('found_by'))],
+            'found_by': [k for k in FOUND if k in rows(e.get('found_by'))],
             'remembered': e.get('remembered') is True,
             'series': series if isinstance(series, int) and not isinstance(series, bool) and 0 <= series < i else None}
 
@@ -122,6 +126,20 @@ def attempt(raw: object) -> Obj | None:
             'cost': float(cost) if isinstance(cost, (int, float)) else None, 'result': line(t.get('result'), 80)}
 
 
+def site(raw: object) -> Obj | None:
+    """One known site as code read it: how many events of these weeks it gave, or why it could not be read."""
+    s = obj(raw)
+    name = line(s.get('name'), 60)
+    return {'name': name, 'events': int(s.get('events') or 0), 'problem': line(s.get('problem'), 120)} if name else None
+
+
+def left_out(raw: object) -> Obj | None:
+    """An event that was collected and is not on the list, with the reason."""
+    e = obj(raw)
+    title, url = line(e.get('title')), line(e.get('url'), 2000)
+    return {'title': title, 'url': url if WEB.match(url) else '', 'why': line(e.get('why'), 160)} if title else None
+
+
 def normal(body: object) -> Obj:
     b = obj(body)
     at = str(b.get('at') or '')
@@ -130,7 +148,10 @@ def normal(body: object) -> Obj:
     found = obj(b.get('found'))
     return {'id': at.replace(':', '-'), 'at': epoch(at), 'failed': line(b.get('failed')) or None,
             'events': [event(e, i) for i, e in enumerate(rows(b['events']))],
-            'found': {k: int(found[k]) for k in ('a', 'b') if isinstance(found.get(k), int)},
+            'found': {k: int(found[k]) for k in FOUND if isinstance(found.get(k), int)},
+            'sources': [s for s in map(site, rows(b.get('sources'))) if s],
+            'dropped': [e for e in map(left_out, rows(b.get('dropped'))) if e],
+            'unjudged': [e for e in map(left_out, rows(b.get('unjudged'))) if e],
             'missing': [k for k in ('a', 'b') if k in rows(b.get('missing'))],
             'trial': b.get('pinged') is False,
             'picks': [str(p) for p in rows(b.get('picks'))], 'sent': [str(p) for p in rows(b.get('sent'))],
@@ -177,14 +198,15 @@ def numbers(run: Obj) -> Obj:
     """The run in numbers: the one place they are counted, for the page, its history and Labs."""
     events: list[Obj] = run['events']
     new = [e for e in events if not e['remembered']]
-    by = Counter('both' if len(e['found_by']) == 2 else ''.join(e['found_by']) for e in new)
+    # an event of a known site counts there, also when a scout met it again: the scouts' own numbers are what they add
+    by = Counter('c' if 'c' in e['found_by'] else 'both' if len(e['found_by']) == 2 else ''.join(e['found_by']) for e in new)
     scouts = [a for a in run['agents'] if a['name'] != 'lead']
     span = max((a['end'] for a in run['agents']), default=0) - min((a['start'] for a in run['agents']), default=0)
     links = Counter(e['link'] for e in events)
     return {'id': run['id'], 'at': run['at'], 'failed': run['failed'], 'trial': run['trial'], 'missing': run['missing'],
             'events': len(events), 'new': len(new), 'remembered': len(events) - len(new),
             'found': sum(run['found'].values()) or sum(len(e['found_by']) for e in new), 'found_by': run['found'],
-            'only_a': by['a'], 'only_b': by['b'], 'both': by['both'], 'links': {k: links[k] for k in LINKS},
+            'known': by['c'], 'only_a': by['a'], 'only_b': by['b'], 'both': by['both'], 'links': {k: links[k] for k in LINKS},
             'shut': sum(e['access'] in ('closed', 'waitlist') for e in events),
             'picked': len(run['picks']), 'sent': len(run['sent']),
             'sites': len({s for a in scouts for s in a['sites']}), 'steps': sum(len(a['steps']) for a in scouts),
@@ -201,7 +223,8 @@ def shown(run: Obj) -> Obj:
     end = max([a['end'] for a in run['agents']], default=zero)
     lanes = [{**a, 'start': round(a['start'] - zero, 1), 'end': round(a['end'] - zero, 1),
               'steps': [[round(t - zero, 1), kind, what] for t, kind, what in a['steps']]} for a in run['agents']]
-    return {**numbers(run), 'events_list': events, 'agents': lanes, 'tries': run['tries'],
+    return {**numbers(run), **{k: run[k] for k in ('sources', 'dropped', 'unjudged', 'tries')},
+            'events_list': events, 'agents': lanes,
             'code': [round(end - zero, 1), round(max(end, run['at']) - zero, 1)]}  # from the last model run to the finished list
 
 

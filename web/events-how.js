@@ -71,7 +71,10 @@ function failedTries(run) {
 function troubles(run, back) {
   const out = failedTries(run);
   const say = (what, then) => out.unshift(h('p', { class: 'ev-warn' }, ic('alert'), h('span', null, h('b', null, what), ' ', then)));
-  if (!run.failed && run.missing.length) say(`${WHO[run.missing[0]]} brought no list.`, 'This one is from the other scout.');
+  if (!run.failed && run.missing.length) {
+    const both = run.missing.length > 1;
+    say(both ? 'Neither scout brought a list.' : `${WHO[run.missing[0]]} brought no list.`, both ? 'This one is from the known sites only.' : 'This one is without it.');
+  }
   if (run.failed) say('This run failed.', run.failed);
   if (back) out.unshift(h('p', { class: 'ev-old' }, ic('calendar'), h('span', null, `Run of ${dayLong(run.at)}`), h('button', { type: 'button', onclick: back }, 'Newest run')));
   return out;
@@ -167,6 +170,12 @@ function togglePlay() {
   player.draw();
 }
 
+/** Where a scout looks: beyond the known sites when code read those, else the source list from its own end. */
+function beat(run, name) {
+  if (run.sources.length) return name === 'a' ? 'new places, Ostrava first' : 'new places, Praha first';
+  return name === 'a' ? 'known sources, top down' : 'the same list, bottom up';
+}
+
 function replay(run) {
   const scouts = run.agents.filter((a) => a.name !== 'lead').sort((a, b) => a.name.localeCompare(b.name));
   if (!scouts.length) {
@@ -198,7 +207,7 @@ function replay(run) {
       fact('read', count('read'), 'reads and notes'), fact('', run.sites, 'different sites')),
     box, ui.slider,
     h('div', { class: 'ev-feeds' }, feeds.map((f) => h('div', { class: `ev-feed w-${f.a.name}` },
-      h('h3', null, badge(f.a.name), WHO[f.a.name], h('small', null, f.a.name === 'a' ? 'known sources, top down' : 'the same list, bottom up')), f.list))),
+      h('h3', null, badge(f.a.name), WHO[f.a.name], h('small', null, beat(run, f.a.name))), f.list))),
     h('p', { class: 'note' }, `${dayLong(run.at, true)} · ${mmss(player.end)} min · ${models} · ${num(run.tokens)} tokens written${run.cost ? ` · ${usd(run.cost)} at list price` : ''}`));
 }
 
@@ -224,10 +233,10 @@ function flow(run) {
   const scouts = run.agents.filter((a) => a.name !== 'lead'), merge = run.agents.find((a) => a.name === 'lead');
   const t1 = Math.max(0, ...scouts.map((a) => a.end)), t2 = merge ? merge.end : t1, [from, to] = run.code;
   const code = (part) => from + (to - from) * part;
-  const { ok, dead, blocked, unknown } = run.links, tried = ok + dead + blocked, { a, b } = run.found_by, phone = run.sent || run.picked;
+  const { ok, dead, blocked, unknown } = run.links, tried = ok + dead + blocked, { a, b, c } = run.found_by, phone = run.sent || run.picked;
   return h('section', { class: 'ev-flow', 'aria-label': 'How many events each step kept' },
     h('div', { class: 'ev-side ai' }, h('h2', null, ic('spark'), 'Found and scored'), h('div', { class: 'ev-stages' },
-      stage(t1, 'search', run.found, 'found, doubles included', a && b ? bar([['a', a, 'by scout A'], ['b', b, 'by scout B']]) : bar([['new', run.found, 'found']])),
+      stage(t1, 'search', run.found, 'found, doubles included', a || b || c ? bar([['known', c ?? 0, 'on known sites, by code'], ['a', a ?? 0, 'by scout A'], ['b', b ?? 0, 'by scout B']]) : bar([['new', run.found, 'found']])),
       stage(t2, 'merge', run.new, 'left without doubles', bar([['new', run.new, 'left'], ['rest', Math.max(0, run.found - run.new), 'doubles or dropped']])))),
     h('div', { class: 'ev-side code' }, h('h2', null, ic('gear'), 'Checked and picked'), h('div', { class: 'ev-stages' }, ...(tried ? [
       stage(code(0.05), 'memory', run.remembered, 'added from the last run', bar([['rem', run.remembered, 'remembered'], ['rest', run.new, 'found now']])),
@@ -238,13 +247,32 @@ function flow(run) {
     tried ? null : h('p', { class: 'ev-p' }, 'An older run: link checks and memory came after it.')));
 }
 
+// ------------------------------------------------------------------ the known sites, and what was left out
+
+const outLink = (e) => (e.url ? h('a', { href: e.url, target: '_blank', rel: 'noopener' }, e.title) : e.title);
+
+/** The sites code reads every week: what each gave, the ones it could not read first. */
+function knownSites(run) {
+  if (!run.sources.length) return null;
+  const bad = run.sources.filter((x) => x.problem), good = run.sources.filter((x) => !x.problem).sort((p, q) => q.events - p.events);
+  const chip = (x) => h('li', { class: x.problem ? 'bad' : x.events ? '' : 'none' }, ic(x.problem ? 'alert' : 'check'), h('span', null, x.name),
+    h('b', null, x.problem || num(x.events)));
+  const left = [...run.unjudged.map((e) => ({ ...e, why: 'not scored' })), ...run.dropped];
+  return h('section', { id: 'sites', class: 'panel ev-sites' }, h('h2', { class: 'ev-h2' }, 'Known sites'),
+    h('p', { class: 'ev-p' }, bad.length ? `${num(good.length)} of ${num(run.sources.length)} read, ${num(bad.length)} would not open.` : `All ${num(good.length)} read, every week the same way.`),
+    h('ul', { class: 'ev-sitelist' }, [...bad, ...good].map(chip)),
+    left.length ? h('details', { class: 'ev-left' }, h('summary', null, ic('chevron'), `${plural(left.length, 'event')} left out, and why`),
+      h('ul', null, left.map((e) => h('li', null, h('span', null, outLink(e)), h('small', null, e.why))))) : null);
+}
+
 // ------------------------------------------------------------------ which scout saw what, and the past runs
 
 function twoScouts(run) {
   const { only_a: a, only_b: b, both } = run, circle = (cls, x) => s('circle', { class: cls, cx: x, cy: 100, r: 86 });
   const part = (x, n, word) => [s('text', { class: 'n', x, y: 104 }, String(n)), s('text', { class: 'w', x, y: 126 }, word)];
-  const lone = run.events_list.filter((e) => !e.remembered && e.series == null && e.found_by.length === 1).sort((p, q) => best(q) - best(p)).slice(0, 4);
-  return h('section', { id: 'two', class: 'panel ev-two' }, h('h2', { class: 'ev-h2' }, 'Who found what'),
+  const lone = run.events_list.filter((e) => !e.remembered && e.series == null && e.found_by.length === 1 && e.found_by[0] !== 'c').sort((p, q) => best(q) - best(p)).slice(0, 4);
+  return h('section', { id: 'two', class: 'panel ev-two' }, h('h2', { class: 'ev-h2' }, run.known ? 'What the scouts added' : 'Who found what'),
+    run.known ? h('p', { class: 'ev-p' }, `On top of ${plural(run.known, 'event')} from the known sites.`) : null,
     h('div', { class: 'ev-venn' },
       s('svg', { viewBox: '0 0 360 200', role: 'img', 'aria-label': `Only scout A found ${a}, both ${both}, only scout B ${b}` },
         circle('w-a', 128), circle('w-b', 232), ...part(84, a, 'only A'), ...part(180, both, 'both'), ...part(276, b, 'only B')),
@@ -261,7 +289,7 @@ function runRow(r, run, most, runs, pick) {
   return h('button', { type: 'button', class: `ev-run${run.id === r.id ? ' on' : ''}${r.failed ? ' failed' : ''}`, 'aria-pressed': String(run.id === r.id), onclick: () => pick(r.id) },
     h('span', { class: 'd' }, dayShort(r.at), hourOf(r, runs)),
     h('span', { class: 'b' }, r.failed ? 'Failed' : h('span', { style: `width:${(100 * r.events) / most}%` },
-      bar([['a', r.only_a, 'only scout A'], ['mix', r.both, 'both scouts'], ['b', r.only_b, 'only scout B'], ['rest', r.remembered, 'remembered']]))),
+      bar([['known', r.known, 'known sites'], ['a', r.only_a, 'only scout A'], ['mix', r.both, 'both scouts'], ['b', r.only_b, 'only scout B'], ['rest', r.remembered, 'remembered']]))),
     h('span', { class: 'n' }, word));
 }
 
@@ -269,7 +297,7 @@ function pastRuns(x, run, pick) {
   const most = Math.max(1, ...x.runs.map((r) => r.events));
   return h('section', { id: 'past', class: 'panel ev-past' }, h('h2', { class: 'ev-h2' }, 'Past runs'), h('p', { class: 'ev-p' }, 'Tap one to open it.'),
     h('div', { class: 'ev-runs' }, x.runs.slice(0, 12).map((r) => runRow(r, run, most, x.runs, pick))),
-    h('p', { class: 'ev-keys' }, [['a', 'only A'], ['mix', 'both'], ['b', 'only B'], ['rest', 'remembered']].map(([cls, word]) => h('span', null, h('i', { class: cls }), word))));
+    h('p', { class: 'ev-keys' }, [['known', 'known sites'], ['a', 'only A'], ['mix', 'both'], ['b', 'only B'], ['rest', 'remembered']].map(([cls, word]) => h('span', null, h('i', { class: cls }), word))));
 }
 
 /** The whole section's inside. `pick(id)` opens a past run here, '' goes back to the newest; the list above stays. */
@@ -278,7 +306,7 @@ export function howParts(x, run, isOld, pick) {
   player.draw = () => {};
   const past = pastRuns(x, run, pick), notes = troubles(run, isOld ? () => pick('') : null);
   if (run.failed) return [...notes, run.agents.length ? replay(run) : null, past].filter((el) => el !== null);
-  return [...notes, replay(run), flow(run), h('div', { class: 'ev-pair' }, twoScouts(run), past)];
+  return [...notes, replay(run), flow(run), knownSites(run), h('div', { class: 'ev-pair' }, twoScouts(run), past)].filter((el) => el !== null);
 }
 
 export const isPlaying = () => player.frame !== 0;

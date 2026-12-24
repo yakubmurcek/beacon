@@ -79,6 +79,24 @@ class Runs(unittest.TestCase):
         self.assertEqual(r['code'][0], 900.0)
         self.assertGreaterEqual(r['code'][1], r['code'][0])
 
+    def test_the_known_sites_count_apart_from_what_the_scouts_added(self):
+        luma, broken = {'name': 'luma.com', 'events': 4, 'problem': ''}, {'name': 'x.cz', 'problem': 'bot check'}
+        self.es.save(run(found={'a': 2, 'b': 2, 'c': 5}, sources=[luma, broken, {'events': 1}, 7],
+                         events=[ev(1, found_by=['c']), ev(2, found_by=['a', 'c']), ev(3, found_by=['a', 'b']), ev(4)],
+                         dropped=[{'title': 'Salsa', 'url': 'javascript:alert(1)', 'why': 'a dance class'}, {}],
+                         unjudged=[{'title': 'Mixer', 'url': 'https://e.cz'}]))
+        view = self.es.view()
+        n, r = view['runs'][0], view['run']
+        self.assertEqual([n[k] for k in ('known', 'only_a', 'both', 'only_b', 'new', 'found')], [2, 1, 1, 0, 4, 9])
+        self.assertEqual(r['sources'], [luma, {**broken, 'events': 0}])
+        self.assertEqual(r['dropped'], [{'title': 'Salsa', 'url': '', 'why': 'a dance class'}])
+        self.assertEqual(r['unjudged'], [{'title': 'Mixer', 'url': 'https://e.cz', 'why': ''}])
+
+    def test_a_run_from_before_the_known_sites_still_reads(self):
+        self.es.save(run())
+        view = self.es.view()
+        self.assertEqual((view['runs'][0]['known'], view['run']['sources'], view['run']['dropped']), (0, [], []))
+
     def test_every_try_is_kept_with_its_cost(self):
         tries = [{'name': 'a', 'try': 1, 'seconds': 2100, 'cost': None, 'result': 'took too long'},
                  {'name': 'a', 'try': 2, 'seconds': 600, 'cost': 1.5, 'result': 'ok'},

@@ -76,6 +76,7 @@ a.ev-status:hover { color: var(--text); }
 .ev-split i { flex-basis: 0; min-width: 3px; background: var(--line-strong); }
 .ev-split .a, .ev-keys .a { background: var(--who-a); } .ev-split .b, .ev-keys .b { background: var(--who-b); }
 .ev-split .mix, .ev-keys .mix { background: linear-gradient(90deg, var(--who-a), var(--who-b)); }
+.ev-split .known, .ev-keys .known { background: var(--who-code); }
 .ev-split .new { background: var(--who-lead); } .ev-split .rem, .ev-split .ok { background: var(--who-code); }
 .ev-split .warn { background: var(--warn); } .ev-split .dead { background: var(--bad); }
 .ev-split .rest, .ev-keys .rest { background: var(--line-strong); }
@@ -177,6 +178,7 @@ a.ev-status:hover { color: var(--text); }
 .ev-dots .s2 { background: color-mix(in srgb, var(--accent) 50%, var(--panel-2)); }
 .ev-dots .s3 { background: var(--accent); }
 .ev-dots .ic { width: 14px; height: 14px; color: var(--good); }
+.ev-dots small { color: var(--muted); font: 600 var(--fs-xs)/1 var(--sans); }
 
 /* over the feedback pen, so Undo stays tappable */
 .events-page .toast { position: fixed; left: 50%; bottom: var(--sp-4); translate: -50% 0; z-index: 46; display: flex; align-items: center; gap: var(--sp-3);
@@ -193,6 +195,27 @@ a.ev-status:hover { color: var(--text); }
 .ev-how summary .ic { transition: transform var(--t) var(--ease); }
 .ev-how[open] summary .ic { transform: rotate(90deg); }
 .ev-how-in { margin-top: var(--sp-4); }
+
+/* the known sites */
+.ev-sites { padding: var(--sp-5); }
+.ev-sitelist { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--sp-2); margin: var(--sp-4) 0 0; padding: 0; list-style: none; }
+.ev-sitelist li { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 36px; padding: 0 var(--sp-3); border-radius: var(--r-md);
+  background: var(--panel-2); font-size: var(--fs-sm); }
+.ev-sitelist li .ic { width: 14px; height: 14px; color: var(--good); }
+.ev-sitelist li span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-sitelist li b { font-variant-numeric: tabular-nums; }
+.ev-sitelist .none { color: var(--muted); }
+.ev-sitelist .bad .ic, .ev-sitelist .bad b { color: var(--warn); }
+.ev-left { margin-top: var(--sp-4); }
+.ev-left summary { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 32px; color: var(--muted); font: 600 var(--fs-sm)/1.2 var(--sans);
+  cursor: pointer; list-style: none; }
+.ev-left summary::-webkit-details-marker { display: none; }
+.ev-left summary .ic { transition: transform var(--t) var(--ease); }
+.ev-left[open] summary .ic { transform: rotate(90deg); }
+.ev-left ul { display: grid; gap: var(--sp-2); margin: var(--sp-3) 0 0; padding: 0; list-style: none; }
+.ev-left li { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-3); font-size: var(--fs-sm); line-height: 1.35; }
+.ev-left li span { overflow-wrap: anywhere; }
+.ev-left small { color: var(--muted); font-size: inherit; }
 
 /* who found what, and the past runs */
 .ev-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--gap); }
@@ -244,7 +267,9 @@ a.ev-status:hover { color: var(--text); }
   .ev-weeks { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: var(--sp-3); }
   .ev-week { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; }
   .ev-week h3 { margin: 0; font-size: var(--fs-xs); }
-  .ev-day { height: 44px; padding: var(--sp-1) 0; gap: 2px; }
+  .ev-day { height: auto; min-height: 44px; padding: var(--sp-1) 0; gap: 2px; }
+  .ev-sitelist { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ev-sitelist li { padding: 0 var(--sp-2); font-size: var(--fs-xs); }
   .ev-dots { flex-flow: row wrap; align-content: center; justify-content: center; gap: 2px; padding: 0 var(--sp-1); }
   .ev-dots i { width: 7px; height: 7px; }
   .ev-dots .ic { width: 12px; height: 12px; }
