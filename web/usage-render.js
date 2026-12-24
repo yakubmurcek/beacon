@@ -28,8 +28,7 @@ export function render() {
 
 // A delta as a small colored pill: ▲ 75% (the comparison is in its tooltip).
 function pill(cur, base, label) {
-  if (base == null || cur == null) return null;
-  if (!base) return cur ? h('span', { class: 'pill new', title: `nothing ${label}` }, 'new') : null;
+  if (!base || cur == null) return null;  // nothing to compare with: no pill ("new" on all four tiles said nothing)
   const r = cur / base;
   if (Math.abs(r - 1) < 0.03) return h('span', { class: 'pill same', title: `about the same as ${label}` }, '≈ usual');
   const txt = r >= 10 ? '10×+' : r >= 2 ? `${r.toFixed(1)}×` : `${Math.round(Math.abs(r - 1) * 100)}%`;
@@ -89,31 +88,34 @@ function oneStop(row) {
   return row;
 }
 // Projects as bubbles, area ∝ agent time; the top three are named underneath.
-function bubblesPic(rows) {
-  const top = rows.slice(0, 9), max = Math.max(1, ...top.map((r) => r.active_min));
-  const total = rows.reduce((a, r) => a + r.active_min, 0) || 1;
-  const pct = (m) => `${Math.round((m / total) * 100)}% of agent time`;
+/** @param {any[]} rows the projects to draw @param {number} all minutes of every row, the ones outside any project too */
+function bubblesPic(rows, all) {
+  const max = Math.max(1, ...rows.map((r) => r.active_min));
+  const size = (r) => Math.round(10 + 34 * Math.sqrt(r.active_min / max));
+  const top = rows.slice(0, 7).filter((r) => size(r) >= 24);  // smaller ones can't hold their initials: they join the +N
+  const pct = (m) => `${Math.round((m / (all || 1)) * 100)}% of agent time`;
   const rest = rows.slice(top.length);
   return h('div', { class: 'bubbles-wrap' }, oneStop(h('div', { class: 'bubbles' }, top.map((r) => {
-    const d = Math.round(10 + 34 * Math.sqrt(r.active_min / max));
-    return h('i', { class: 'av', style: `width:${d}px;height:${d}px;--c:${projectColor(r.name)};font-size:${Math.round(d * 0.32)}px`, 'aria-label': `${pname(r.name)}: ${fmtMin(r.active_min)}`,
-      ...tipOn(() => [h('b', null, pname(r.name)), h('div', null, `${fmtMin(r.active_min)} · ${pct(r.active_min)}`)]) }, d >= 24 ? initials(r.name) : null);
+    const d = size(r);
+    return h('i', { class: 'av', style: `width:${d}px;height:${d}px;--c:${projectColor(r.name)};font-size:${Math.max(12, Math.round(d * 0.32))}px`, 'aria-label': `${pname(r.name)}: ${fmtMin(r.active_min)}`,
+      ...tipOn(() => [h('b', null, pname(r.name)), h('div', null, `${fmtMin(r.active_min)} · ${pct(r.active_min)}`)]) }, initials(r.name));
   }), rest.length ? h('em', tipOn(() => [h('b', null, `${rest.length} more`),
     ...rest.slice(0, 12).map((r) => tipRow(projectColor(r.name), fmtMin(r.active_min), pname(r.name))),
     rest.length > 12 ? h('div', null, `+${rest.length - 12} smaller`) : null]), `+${rest.length}`) : null)),
   h('div', { class: 'bubbles-k' }, top.slice(0, 3).map((r) => h('span', null, h('i', { style: `background:${projectColor(r.name)}` }), pname(r.name)))));
 }
 // Sessions as dots: filled = you typed something, ring = it ran on its own; color = project. Batches count once.
+const typed = (x) => x.prompts > 0 && !(x.first_prompt || '').startsWith('[scheduled]');
 function dotsPic(sessions) {
   const seen = new Set(), dots = [];
   for (const x of sessions) {
     const k = x.first_prompt ? `${x.project}|${x.first_prompt.slice(0, 60)}` : x.key;
     if (seen.has(k)) continue;
     seen.add(k);
-    dots.push({ asked: x.prompts > 0 && !(x.first_prompt || '').startsWith('[scheduled]'), color: projectColor(x.project), x });
+    dots.push({ asked: typed(x), color: projectColor(x.project), x });
   }
   const shown = dots.slice(0, 84);
-  const asked = dots.filter((d) => d.asked).length;
+  const asked = sessions.filter(typed).length;  // sessions, not dots: the two add up to the tile's number
   const why = () => [h('b', null, `${dots.length} dots for ${count(sessions.length, 'session')}`),
     h('div', null, 'Sessions with the same first prompt in one project (a batch run) share one dot.'),
     h('div', null, 'Filled: you typed to it. Ring: it started on its own. Color: its project.')];
@@ -122,7 +124,7 @@ function dotsPic(sessions) {
     ...tipOn(() => [h('b', null, sessName(d.x)), tipRow(d.color, clock(d.x.start), pname(d.x.project)),
       h('div', { class: 'tip-detail' }, d.asked ? 'you asked' : 'ran on its own')]) })))),
   h('div', { class: 'dots-k', ...tipOn(why) }, h('span', null, h('i', { class: 'on' }), `${asked} you asked`),
-    h('span', null, h('i', { class: 'off' }), `${dots.length - asked} on their own`), h('span', { class: 'q' }, 'color = project')));
+    h('span', null, h('i', { class: 'off' }), `${sessions.length - asked} on their own`)));
 }
 
 function renderKpis(d) {
@@ -147,7 +149,8 @@ function renderKpis(d) {
   // Minutes with an agent running, per hour (a day), or per day (a range).
   const perHourMin = day ? minutesPerHour(d.concurrency, d.start) : null;
   const [nowHr, nowMin] = clock(Date.now() / 1000).split(':').map(Number);
-  const projects = d.by_project.filter((p) => p.active_min > 0).sort((a, b) => b.active_min - a.active_min);
+  // the bubbles are the projects the tile counts: work outside any project ("(home)") is in neither
+  const projects = d.by_project.filter((p) => p.active_min > 0 && !p.name.startsWith('(')).sort((a, b) => b.active_min - a.active_min);
   const sessTitle = [`${count(t.prompts, 'prompt')} · ${count(t.calls, 'model call')}.`,
     t.hands_off != null ? `Hands-off: ${fmtShare(t.hands_off)} of ${fmtTok(layerTotal(t))} tokens ran without you driving (${count(t.asks, 'ask')}, ${count(t.nudges, 'nudge')}, ${num(t.steers)} mid-run).` : null,
     day && t.peak ? `Peak: ${t.peak} agents at once at ${clock(t.peak_ts)}.` : null, 'A batch of identical runs is one dot.'].filter(Boolean).join('\n');
@@ -160,7 +163,7 @@ function renderKpis(d) {
       day ? hoursPic(perHourMin, d.is_today ? nowHr + nowMin / 60 : null)
         : columnsPic(buckets.map((x) => x.active_min || 0), 'var(--s3)', buckets.map((x) => `${blabel(x)} · ${fmtMin(x.active_min)}`)),
       'Minutes with at least one agent working.'),
-    tile('folder', 'Projects', num(t.projects), pill(t.projects, base?.projects, baseLabel), bubblesPic(projects),
+    tile('folder', 'Projects', num(t.projects), pill(t.projects, base?.projects, baseLabel), bubblesPic(projects, d.by_project.reduce((a, p) => a + p.active_min, 0)),
       projects[0] ? `Bubble size = agent time. Most: ${pname(projects[0].name)}.` : null),
     tile('chat', 'Sessions', num(t.sessions), pill(t.sessions, base?.sessions, baseLabel), dotsPic(d.sessions), sessTitle),
   ];
