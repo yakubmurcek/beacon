@@ -957,7 +957,7 @@ class MapWords(unittest.TestCase):
             ['Hung', 'Keeps restarting', 'Fails its health check'])
 
     def test_a_machine_shop_is_no_mac(self):
-        self.assertEqual(self.words('w.osOf(x)', [{'role': r} for r in ('build machine', 'MacBook: iOS builds', 'Mac mini')]),
+        self.assertEqual(self.words('w.osOf(x)', [{'role': r} for r in ('build machine', 'Mac laptop: iOS builds', 'Mac mini')]),
                          ['ubuntu', 'apple', 'apple'])
 
     def test_a_failing_job_is_not_a_problem_line_too(self):

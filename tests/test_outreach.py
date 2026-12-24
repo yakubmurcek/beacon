@@ -200,7 +200,9 @@ class OutreachTest(unittest.TestCase):
         leads = [x for x in self.o.view()["leads"] if x["project"] == "gyms"]
         self.assertEqual(len({x["id"] for x in leads}), 5)
         self.o.move("gyms-fit-newtown", "draft")
-        on = lambda: [(x["name"], x["town"]) for x in self.o.view()["leads"] if x.get("agent")]  # noqa: E731
+
+        def on():
+            return [(x["name"], x["town"]) for x in self.o.view()["leads"] if x.get("agent")]
         self.assertEqual(on(), [("Fit", "Newtown")])
         # a task from before marks had a town: on its lead while only one has the name, on none of two
         bodies[:] = ["Outreach lead: gyms / Solo\nBeacon move: draft", "Outreach lead: gyms / Fit\nBeacon move: draft"]
