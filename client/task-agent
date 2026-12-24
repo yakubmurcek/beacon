@@ -8,9 +8,9 @@ never starts a second run while one is going, so one task at a time:
      or closed on GitHub moves its task (done, or back to him), checked every 10 minutes;
   0. route every new task (filed since ROUTE_SINCE and 5 minutes old, mostly by Claude sessions): one cheap
      tool-less model call says agent (it gets the `claude` tag), his (a note says why), or ask
-     (one question for him on Telegram). The Hand to agent button still works by hand;
+     (one question for him on Decisions). The Hand to agent button still works by hand;
   1. take the most urgent open `todo` task tagged `claude` (parked ones wait, and so does one
-     whose body says `Not before YYYY-MM-DD` until that day; at most MAX_RUNS_A_DAY runs in 24 h);
+     whose body says `Not before YYYY-MM-DD[THH:MM]` until then; at most MAX_RUNS_A_DAY runs in 24 h);
   2. claim it: status `doing`, a note, and the session id it is about to run under, linked, so
      the task page shows the agent live (state and what it is doing, from /api/live);
   3. gather what he typed in the sessions linked to it (the one that filed it) from the hub, which
@@ -20,16 +20,15 @@ never starts a second run while one is going, so one task at a time:
      with no Done-test gets one written first (or a question), the repo's check, a docs pass and
      an independent review by a fresh subagent come before any PR, and it stops at an open PR
      noted on the task, closes work that needs no code, or notes what it needs from him;
-  5. report back: one Telegram message (telegram-alarm, the Hermes bot) that starts with the
-     task number and says what a reply does. A task whose agent asked him something (a `⏳`
+  5. report back: one message to his Beacon inbox (the `notify` command, a phone push) that starts
+     with the task and says what an answer does. A task whose agent asked him something (a `⏳`
      note), or whose run ended without a word on the task, goes back to `todo` without the tag,
      so it is never retried blind: his reply (`reply` below) hands it back.
 
   task-agent              route new tasks, then work the next one (exits 0 when none is waiting)
-  task-agent reply ID TEXT   his Telegram reply, passed on by Hermes: `merge`, `drop`, `mine`,
+  task-agent reply ID TEXT   his answer to a task's question on http://beacon/decisions, passed on by
+                             answer-dispatcher (`--noted`: answered on the task): `merge`, `drop`, `mine`,
                              or an answer / change request (noted, and the task goes back to the agent).
-                             His answer to a task's question on http://beacon/decisions comes the same
-                             way, from answer-dispatcher (`reply --noted`: answered on the task).
   task-agent --dry-run    show the queue, the task it would take and the prompt
   task-agent sync-prs     only the PR check: a merged PR closes its task (own timer, any mode)
   task-agent pause|resume   stop / restart everything autonomous (routing and runs); the PR check,
@@ -42,15 +41,16 @@ pause doesn't apply (stop the timer to stop it). Today: clean-the-snow:discord, 
 A repo with `.claude/agent/task-agent.json` brings its own run: a preflight before the claim (a failure leaves the
 task queued), its own brief instead of the default one (his global core rules are appended
 to it), its own MCP servers and settings (hooks), env, a folder for proof
-images that go to Telegram as photos, and the Telegram header (`from`). Its `checker` (task 1744, 2026-11-21): when
+images that go with its report (`--photo`), and the message's header (`from`). Its `checker` (task 1744, 2026-11-21): when
 the run claims a fix that works (its last note `⏳ … Otestuj`) and changed the game, a FRESH run that never saw the
 fixer's session verifies it from evidence only (the report, the fixer's shots, the real diff from the Studio gate's
 log) in its own Play, and can reject it: a reject goes back to the fixer once, then the report says `neověřeno`.
 
 Guardrails on a repo's own run (task 1744, 2026-11-21): at most 2 fix attempts per bug (then straight to him
 with what was tried), a daily cost cap and his plan's quota, a circuit breaker (3 failed runs in a row stop it) and a
-kill switch (`stop` / `start` on Telegram, or `task-agent stop|start`), the frozen "Hotovo když" every fix is judged
-against (none = a question for him, no fix), the project's regression suite right before the fix and after it, a
+kill switch (`stop` / `start` as his answer to any of its cards, or `task-agent stop|start`), the frozen
+"Hotovo když" every fix is judged against (none = a question for him, no fix), the project's regression suite
+right before the fix and after it, a
 Team Create lock before the checker, a scorecard with a weekly Czech summary (`task-agent scorecard`), and a report
 he leaves unanswered is recalled after 2 days and closed after 7.
 
@@ -91,12 +91,15 @@ _spec.loader.exec_module(cli)
 TAG = 'claude'
 AUTO = 'auto'  # an agent proposed it on its own: the router never routes it; only his `claude` tag starts it (2026-11-21)
 WAITS = ('parked', 'needs-spec')  # needs-spec: open questions left, not ready to work
-NOT_BEFORE = re.compile(r'not before:?\**\s*(\d{4}-\d{2}-\d{2})', re.I)
 ME = 'task-agent'
 # After a failed preflight (Studio's PC off), that product's tasks step aside this long so the queue isn't stuck behind
 # them; the repo's own `preflight_backoff_min` still spaces the retries (review 2026-11-28).
 PREFLIGHT_WAIT = int(os.environ.get('TASK_AGENT_PREFLIGHT_WAIT', str(15 * 60)))
 OWNER, OWNER_NAME = settings.OWNER_ID, settings.OWNER_NAME  # his notes carry OWNER as their author
+# His answers from the Decisions page, applied here (`reply`): the hub refuses an agent signing as OWNER, so they carry
+# a name of their own, and every "his word" check reads both.
+RELAY = 'decisions-reply'  # its own name: the hub's 'decisions' notes (🧹 stale, 👎, ✅ He decided) are not his word
+HIS = (OWNER, RELAY)
 AGENT = settings.CONFIG['agent']
 PROJECTS = os.environ.get('TASK_AGENT_PROJECTS', settings.p('projects'))
 WORK = os.environ.get('TASK_AGENT_WORK', settings.p('work'))
@@ -104,8 +107,8 @@ GITHUB = os.environ.get('TASK_AGENT_GITHUB', settings.OWNER['github'])
 TIMEOUT = int(os.environ.get('TASK_AGENT_TIMEOUT', str(80 * 60)))
 CLAUDE = os.environ.get('TASK_AGENT_CLAUDE') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude')
 MACHINE = os.environ.get('TASK_AGENT_MACHINE') or os.uname().nodename.split('.')[0]
-TELL = os.environ.get('TASK_AGENT_TELL', 'telegram-alarm')  # tests swap in `true`
-TELL_CHARS = 200  # the most of an agent's words that go to Telegram
+TELL = os.environ.get('TASK_AGENT_TELL') or shutil.which('notify') or 'telegram-alarm'  # Beacon's inbox; tests swap in `true`
+TELL_CHARS = 200  # the most of an agent's words that go to his phone
 DONE_TEST = re.compile(r'^#{1,4}\s*done[- ]test', re.I | re.M)
 SCHEDULED, SELF = '[scheduled]', 'You are the task agent'  # loop fires and this agent's own prompts
 ONLY = [tuple((x.strip().split(':', 1) + [''])[:2]) for x in os.environ.get('TASK_AGENT_ONLY', '').split(',') if x.strip()]
@@ -119,7 +122,7 @@ JAIL_UNIT = 'cts-agent-{id}'  # a jailed run's transient unit: a fixed name, so 
 SOCK_DIR = os.environ.get('TASK_AGENT_SOCK_DIR', '/run/cts-tasks')
 JAIL_SOCK = '/run/cts-tasks.sock'
 JAIL_TASKS = os.path.join(HERE, 'tasks-jail')
-QUIET = (22, 8)  # local hours (settings.TIMEZONE) in which a repo run's (scoped mode's) Telegram waits for the morning
+QUIET = (22, 8)  # local hours (settings.TIMEZONE) in which a repo run's (scoped mode's) message waits for the morning
 RETRIES_A_DAY = 4  # a run that could not start (retry=true) is queued again at most this often in 24 h
 PROMPTS, PROMPT_CHARS, CONTEXT_CHARS = 15, 800, 8000  # what of a linked session goes into the prompt
 GH = os.environ.get('TASK_AGENT_GH') or shutil.which('gh') or '/usr/bin/gh'
@@ -127,7 +130,7 @@ PR_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
 PICKUP = '🤖 Picked up by the agent'
 SYNC_EVERY = int(os.environ.get('TASK_AGENT_SYNC_EVERY', str(10 * 60)))  # how often PRs on doing tasks are checked
 # The worker's final answer: the line for his phone, apart from whatever ending his setup asks a
-# session for (a `⏳ Needs you` block's last line went to Telegram as is, 2026-10-31).
+# session for (a `⏳ Needs you` block's last line went to his phone as is, 2026-10-31).
 # Its `lesson`: what a later run on the same product should know, kept in that product's memory (see `remember`).
 LESSON = {'type': 'string', 'description': 'optional: ONE sentence a later agent run on this same product must know, '
           'learned in this run and not already in "What earlier runs on this product left you" (a trap you hit, a '
@@ -147,6 +150,10 @@ ROUTER = 'task-router'
 ROUTE_SINCE = float(os.environ.get('TASK_AGENT_ROUTE_SINCE', '1791403200'))  # 2026-10-07 22:00 local time
 ROUTE_MODEL = os.environ.get('TASK_AGENT_ROUTE_MODEL', 'sonnet')
 ROUTE_PER_RUN = 5
+# A task whose own session is still at work is most likely being done right there: two tasks were built twice at once
+# because the router handed them out 6 minutes after a live session had filed them (2026-12-15). It waits this long
+# at most, so a session busy with something else never keeps a task from the agent for good.
+ROUTE_BUSY_MAX = int(os.environ.get('TASK_AGENT_ROUTE_BUSY_MAX', str(60 * 60)))
 # A task this new may be its filer's own work (filed, then marked doing a second later): it gets
 # that long to claim it before the router hands it out (2026-11-01: routed to the agent 1 s after filing).
 ROUTE_GRACE = int(os.environ.get('TASK_AGENT_ROUTE_GRACE', str(5 * 60)))
@@ -159,7 +166,7 @@ ROUTE_SCHEMA = json.dumps({'type': 'object', 'required': ['route', 'why'], 'prop
     'why': {'type': 'string', 'description': 'one short sentence'},
     'question': {'type': 'string', 'description': 'with route=ask: the one question for him'}}})
 
-# His Telegram replies (through Hermes: `task-agent reply ID "text"`).
+# His answers (`task-agent reply ID "text"`, from answer-dispatcher).
 MERGE = {'merge', 'merge it', 'yes merge', 'ok merge', 'merge pls', 'merge please', 'ship it', 'mergni', 'mergni to'}
 DROP = {'drop', 'drop it', 'cancel', 'forget it', 'zahod', 'zahoď'}  # not 'no': that answers a question
 MINE = {'mine', 'i do it', "i'll do it", 'ill do it', 'me', 'udělám', 'udelam', 'já', 'ja'}
@@ -201,10 +208,37 @@ def tapped(t):
 
 def queue():
     tasks = cli.call('/api/tasks?status=todo&limit=2000', auth=False)['tasks']
-    today = time.strftime('%Y-%m-%d')
     ready = [t for t in tasks if TAG in t['tags'] and allowed(t) and my_share(t) and not any(w in t['tags'] for w in WAITS)
-             and not any(d > today for d in NOT_BEFORE.findall(t.get('body') or ''))]
+             and not cli.not_yet(t.get('body'))]  # `Not before` a day or a minute (task 2455)
     return sorted(ready, key=lambda t: (not tapped(t), t.get('priority') or 5, (t.get('due') or '9999')[:16], t['created_at']))
+
+
+CLAIM_WAITS = (15, 60, 180)  # the hub gave no answer: the claim may have landed, so it is asked again, not dropped
+
+
+def claim(tid, claimed, where, repo, sid):
+    """Marks the task doing only if it is still todo, both in one write on the hub, so of two that reach for it at the
+    same moment one gets it. The other one tidies up and ends; the timer starts it again on the next task. The session
+    id is the claim's own: a claim that landed but whose answer was lost is sent again and found to be its own."""
+    waits = iter(CLAIM_WAITS)
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, LAST_CLAIM), 'w') as f:
+        json.dump([tid, sid], f)
+    while True:
+        try:
+            return cli.call(f'/api/tasks/{tid}', {'status': 'doing', 'if_status': 'todo', 'claim': f'Claude Code:{sid}'})
+        except SystemExit as e:
+            wait = next(waits, None)
+            if 'if_status' in str(e):
+                break
+            if wait is None or not str(e.code).startswith('tasks: hub '):  # unreachable or a server error, not a refusal
+                raise
+            time.sleep(wait)
+    print(f'task-agent: #{tid} was taken by someone else a moment ago', file=sys.stderr)
+    unlog_run(claimed)
+    if repo:
+        git('worktree', 'remove', '--force', where, cwd=repo)
+    raise SystemExit(0)
 
 
 def note(tid, text, author=ME):
@@ -234,7 +268,7 @@ def to_route():
     fresh = [t for t in tasks if ROUTE_SINCE <= t['created_at'] <= time.time() - ROUTE_GRACE
              and TAG not in t['tags'] and AUTO not in t['tags'] and not any(w in t['tags'] for w in WAITS)
              and t['id'] not in routed]
-    out, seen = [], set()
+    out, seen, tries = [], set(), route_tries()
     for t in sorted(fresh, key=lambda t: t['created_at']):
         if (t.get('last_note') or {}).get('author') == ROUTER:
             seen.add(t['id'])
@@ -243,12 +277,73 @@ def to_route():
         if any(c['author'] == ROUTER for c in full['comments']):
             seen.add(t['id'])
             continue
+        if taken_elsewhere(full) or too_soon(full, tries):
+            continue  # not remembered as routed: looked at again next minute
         out.append(dict(t, comments=full['comments']))
         if len(out) >= ROUTE_PER_RUN:
             break
     if seen:
         write_ids('routed', routed | seen)
     return out
+
+
+# Trying again: each pause longer than the one before, then the task is his with the reason (the same pauses as the
+# hub's own jobs). A task the router has handed out once is never routed again: its first failed run is his.
+# 13 of 81 failed runs in 30 days were worked again within 20 minutes, without a word from him.
+AGAIN = (5 * 60, 20 * 60)
+FAILED_RUN = ('⚠️ The agent stopped', "⚠️ The agent's run died")
+
+
+def failed_runs(comments):
+    """When the agent's runs on this task failed since the owner's last word on it."""
+    return [c['at'] for c in comments[phase_start(comments):] if c['author'] == ME and c['text'].startswith(FAILED_RUN)]
+
+
+def route_tries():
+    """{task id: [when the router's model gave no answer]}, kept on this box."""
+    try:
+        with open(os.path.join(STATE, 'route-tries.json')) as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def no_answer(tid):
+    """Notes one more routing call without an answer; how many there were."""
+    tries = {k: v for k, v in route_tries().items() if v and v[-1] > time.time() - 7 * 86400}
+    tries[str(tid)] = [*tries.get(str(tid), []), time.time()]
+    os.makedirs(STATE, exist_ok=True)
+    path = os.path.join(STATE, 'route-tries.json')
+    with open(path + '.tmp', 'w') as f:
+        json.dump(tries, f)
+    os.replace(path + '.tmp', path)
+    return len(tries[str(tid)])
+
+
+def too_soon(full, tries):
+    """A run or a routing call on this task just failed: its pause is not over yet."""
+    return any(at and time.time() - at[-1] < AGAIN[min(len(at), len(AGAIN)) - 1]
+               for at in (failed_runs(full['comments']), tries.get(str(full['id']))))
+
+
+def taken_elsewhere(full):
+    """Someone is on this task already: a session linked to it is mid-turn (it filed the task and builds it), or a
+    question about it waits for him (his answer starts the session that asked)."""
+    if (time.time() - full['created_at'] < ROUTE_BUSY_MAX
+            and any(s.get('state') == 'working' for s in full.get('sessions') or [])):
+        return True
+    return bool(open_questions(full['id']))
+
+
+def open_questions(tid):
+    """The questions on this task that still wait for him."""
+    return questions(tid, 'open')
+
+
+def questions(tid, status):
+    got = cli.call(f'/api/questions?status={status}&task={tid}', auth=False).get('questions') or []
+    return [q for q in got if q.get('task_id') == tid]  # an older hub reads task=1 as "any task"
 
 
 def read_ids(name):
@@ -282,6 +377,8 @@ route = "agent" when the agent can finish it alone and the result is clear enoug
 route = "human" when it needs his hands, his accounts, his decision or his voice.
 route = "ask" only when the agent could do it but what he wants is unclear: give the one question
 that would make it clear.
+Never ask him why a pull request was closed or not merged: he does not handle git, other agents close them, and
+the reason (when there is one) is in the notes. Decide from the notes: work that lives on elsewhere is "human".
 
 Task #{task['id']} [{task['project']}]: {task['title']}
 
@@ -291,25 +388,50 @@ Task #{task['id']} [{task['project']}]: {task['title']}
 
 
 def decide(task, context):
+    if limited():
+        return None  # an earlier task of this pass met the plan's limit
     cmd = [CLAUDE, '-p', route_prompt(task, context), '--model', ROUTE_MODEL, '--effort', 'low', '--tools', '',
            '--system-prompt', 'You route tasks. Answer only with the JSON asked for.',
            '--setting-sources', '', '--strict-mcp-config', '--output-format', 'json', '--json-schema', ROUTE_SCHEMA,
            '--name', f"Route: {task['title']}"[:60]]  # a readable name in --resume and the usage page
     try:
         r = subprocess.run(cmd, cwd=WORK if os.path.isdir(WORK) else None, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if (r.returncode or '"is_error":true' in r.stdout) and LIMIT_HIT.search(r.stdout + r.stderr):
+        hold_until(limit_reset(r.stdout + r.stderr, NOW()))
+        return None
+    try:
         out = json.loads(r.stdout)
         out = out.get('structured_output') if isinstance(out, dict) else None
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except ValueError:
         return None
     return out if isinstance(out, dict) and out.get('route') in ('agent', 'human', 'ask') else None
 
 
+# "Why did you close PR 124?" went to him five times in one day; an agent had closed them all (2026-12-22, and on
+# 2026-12-14 he answered such a card with "I don't close anything").
+WHY_CLOSED = re.compile(r'\b(why|did you|you)\b.{0,60}\bclosed?\b|\bclosed (it )?on purpose\b', re.I | re.S)
+
+
 def route(task):
     tid = task['id']
-    d = decide(task, origin(task))
+    if len(failed_runs(task.get('comments') or [])) > len(AGAIN):
+        d = {'route': 'human', 'why': f'{len(AGAIN) + 1} runs in a row ended without a result, the notes say why. '
+                                      'A reply with more detail hands it back to the agent.'}
+    else:
+        d = decide(task, origin(task))
     if not d:
-        return None  # no answer this time: tried again next minute
+        if limited() or no_answer(tid) <= len(AGAIN):
+            return None  # the plan's limit costs no try; else tried again after a pause (too_soon)
+        d = {'route': 'human', 'why': f'the router got no answer {len(AGAIN) + 1} times, so nobody has it yet. '
+                                      'Hand it to the agent with the claude tag.'}
+        tell(task, f"I could not decide who does this: {d['why']}", icon='🧭')
     why = d.get('why', '').strip()
+    if d['route'] == 'ask' and re.search(r'\bPRs?\b|pull request', d.get('question') or '', re.I) \
+            and WHY_CLOSED.search(d['question']):
+        d = {'route': 'human'}
+        why = f'{why} (A question about a closed PR is not his to answer, so it was not asked.)'.strip()
     if d['route'] == 'agent':
         note(tid, f'🧭 To the agent: {why}', ROUTER)
         cli.call(f'/api/tasks/{tid}', {'tags': [*task['tags'], TAG]})
@@ -550,6 +672,8 @@ Task #{task['id']} [{task['project']}]: {task['title']}
 Read it in full first: `tasks show {task['id']}` (body and every note). You are in {where}, a fresh worktree
 of the repo made for this run.{'' if conf.get('proof_from') else f' Proof images go in {proof}.'}
 {said}{memory_block(task['project'])}
+Before anything else, open (Skill tool) every skill that your rules or the skill list name for this
+kind of work. The steps below set the order of the work; they do not replace them.
 {brief.replace('{id}', str(task['id'])).replace('{proof}', proof)}
 {frozen_for_fixer(task, conf)}
 If you can't start the work at all (Studio busy with someone else's Play, the machine or Studio not ready, the
@@ -585,6 +709,8 @@ Read it in full first: `tasks show {task['id']}` (body and every note).
 {said}{memory_block(task['project'])}{spec}
 You were handed this task, it is marked doing, and this session is linked to it so its page shows
 you live. Work the way a senior engineer ships, in this order; no step is optional:
+0. Before anything else, open (Skill tool) every skill that your rules or the skill list name for this
+   kind of work. This brief sets the order of the work; it does not replace them.
 1. No Done-test on the task yet: write one first (`tasks note`), checkable.
 2. A branch off fresh origin (the repo's base: `dev` where it has one, else `main`). Follow the
    repo's own CLAUDE.md, patterns and tools; the smallest change that meets the Done-test.
@@ -812,6 +938,9 @@ class TaskProxy:
             with contextlib.redirect_stdout(buf):  # the client's own layout (the main thread prints nothing meanwhile)
                 cli.show(t)
             return buf.getvalue().rstrip('\n')
+        # A jailed run's own PRs are labelled by the agent (label_prs), never handed over by the run itself.
+        if text and READY.search(text):
+            raise PermissionError('a run cannot hand a PR to the merge gate')
         if cmd == 'note':
             if not (text or '').strip():
                 raise PermissionError('an empty note')
@@ -977,7 +1106,7 @@ def work(task, dry=False):
             return give_up(task, full, conf)
         if conf.get('criteria_dir') and not criteria(task, conf, full):
             git('worktree', 'remove', '--force', where, cwd=repo)
-            return needs_spec(task, full, conf)
+            return needs_spec(task, full, conf) if REPORT_TAGS & set(full['tags']) else no_done_test(task, full)
     if conf and conf.get('preflight'):
         # Before the claim: a busy or sleeping machine leaves the task queued for the next run, never handed back.
         # After a failure it waits `preflight_backoff_min` (the preflight may open apps on another machine).
@@ -1014,19 +1143,39 @@ def work(task, dry=False):
         print(f'task-agent: #{tid} waits: the Claude login expires before a jailed run would end', file=sys.stderr)
         git('worktree', 'remove', '--force', where, cwd=repo)
         return 0
+    return claim_and_run(task, where, repo, conf, base)
+
+
+def claim_and_run(task, where, repo, conf, base):
+    """Everything is ready: the task is claimed and worked, unless someone took it meanwhile."""
+    tid = task['id']
+    if not still_free(tid):  # a session took it (or he closed it) while the worktree, preflight or suite was running
+        print(f'task-agent: #{tid} was taken while it got ready', file=sys.stderr)
+        if repo:
+            git('worktree', 'remove', '--force', where, cwd=repo)
+        return 0
     sid = str(uuid.uuid4())
     claimed = time.time()
     log_run()
-    cli.call(f'/api/tasks/{tid}', {'status': 'doing'})
+    claim(tid, claimed, where, repo, sid)
     try:
-        return finish(task, sid, claimed, where, repo, conf, base)
+        code = finish(task, sid, claimed, where, repo, conf, base)
     except (Exception, SystemExit) as e:  # never leave it doing with nobody on it
         why = str(e).strip() or type(e).__name__
         print(f'task-agent: #{tid} failed: {why}', file=sys.stderr)
         try:
-            return give_back(task, f'the run broke off ({why[:200]})', '', conf, claimed)
+            code = give_back(task, f'the run broke off ({why[:200]})', '', conf, claimed)
         except (Exception, SystemExit):
-            return 1  # the hub is gone too: the orphan sweep gives it back on a later run
+            return 1  # the hub is gone too: the marks stay, so the orphan sweep gives it back on a later run
+    write_ids(ON, read_ids(ON) - {tid})  # it ended by itself: nothing for sweep_orphans() to pick up
+    forget_claim()
+    return code
+
+
+def still_free(tid):
+    """The task as it is now, not as the queue read it minutes ago: still todo and still handed to the agent."""
+    now = cli.call(f'/api/tasks/{tid}', auth=False)
+    return now['status'] == 'todo' and TAG in now['tags'] and not any(w in now['tags'] for w in WAITS)
 
 
 def finish(task, sid, claimed, where, repo, conf=None, base=None):
@@ -1050,13 +1199,14 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
     # What the task shows decides, not how the process ended: a PR opened, a question asked or the
     # task closed stands even if the run errored after it; anything else would sit doing with
     # nobody on it, so it goes back.
-    if not (run['asked'] or run.get('waiting') or run['opened'] or run['after']['status'] in ('done', 'dropped')):
-        why = run['err'] or ('it ended without a note on the task' if not run['said']
-                             else 'it ended without a PR, a question or closing the task')
-        remember(task, f'given back: {why[:120]}', *run.get('earlier_outs', []), run['out'])
-        return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
+    # awaiting-merge: it said done while its PR is open; the hub holds it doing until the merge (hub/loose.py)
+    held = 'awaiting-merge' in (run['after'].get('tags') or [])
+    if not (run['asked'] or run.get('waiting') or run['opened'] or held or run['after']['status'] in ('done', 'dropped')):
+        return left_nothing(task, run, conf, claimed)
     if run['left']:
         note(task['id'], f"⚠️ {run['left']}")
+    if run['opened']:
+        step('agent label', label_prs, task, run, claimed, sid, run['sid'])
     if conf:
         check, good = run['check'], not run['check'] or run['check']['verdict'] == 'pass'
         outcome(task, good, '' if good else f"kontrola: {check['verdict']}")
@@ -1067,6 +1217,16 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
     return 0
 
 
+def left_nothing(task, run, conf, claimed):
+    """The run ended with nothing on the task: it waits for the plan's limit, or goes back to him."""
+    if run['err'] and LIMIT_HIT.search(run['err']):
+        return wait_for_limit(task, run, claimed)
+    why = run['err'] or ('it ended without a note on the task' if not run['said']
+                         else 'it ended without a PR, a question or closing the task')
+    remember(task, f'given back: {why[:120]}', *run.get('earlier_outs', []), run['out'])
+    return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
+
+
 def start_run(task, sid, claimed, where, repo, conf):
     """Link the session, note the pickup, run the agent and tidy its worktree: the run's raw results."""
     tid = task['id']
@@ -1074,6 +1234,7 @@ def start_run(task, sid, claimed, where, repo, conf):
         score(tid, title=task['title'])
     cli.call(f'/api/tasks/{tid}/sessions', {'session_id': f'Claude Code:{sid}'})
     context = origin(task, own={f'Claude Code:{sid}'})
+    write_ids(ON, read_ids(ON) | {tid})
     note(tid, f'{PICKUP} on {MACHINE} (session {sid[:8]}, {WORKER})'
               + (', with what he said in the session it came from.' if context else '.'))
     proof = proof_dir(tid, claimed) if conf else None
@@ -1088,10 +1249,81 @@ def task_outcome(tid, claimed, sid, conf):
     after = cli.call(f'/api/tasks/{tid}', auth=False)
     said = [c for c in after['comments'] if c['at'] >= claimed and c['author'] != ME]
     mine = [c for c in said if c['author'] == f'Claude Code {sid[:8]}'] if conf else said
+    opened = after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)
+    if after['status'] == 'doing' and not opened and not (mine and mine[-1]['text'].startswith(('⏳', WAITING))):
+        # Asked with a card (`tasks ask`) instead of a ⏳ note: the same question, never "stopped short" beside it.
+        cards = [q for q in open_questions(tid) if q['created_at'] >= claimed]
+        mine = mine + [{'text': f"⏳ {q['question']}", 'at': q['created_at'], 'author': f'Claude Code {sid[:8]}'} for q in cards[:1]]
     return {'after': after, 'said': said, 'mine': mine,
             'asked': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith('⏳'),
             'waiting': after['status'] == 'doing' and bool(mine) and mine[-1]['text'].startswith(WAITING),
-            'opened': after['status'] == 'doing' and any(PR_URL.search(c['text']) for c in said)}
+            'opened': opened}
+
+
+LABELLED = 'agent-labelled.json'  # in CONTROL: {pr url: {head: the head an unattended run left, task: its task}}
+
+
+def label_prs(task, run, claimed, *sids):
+    """Mark the PRs this unattended run opened with AGENT_LABEL, the only PRs `automerge` may merge without him (his
+    login is the agents' login, so the author can't tell a PR a session left for his look). Only a PR named in a note
+    the run's own session wrote, in the task's own repo, still open, and opened after the claim or labelled by an
+    earlier run on the same task (rework). The head it left is recorded in CONTROL: a later push by anyone else holds
+    the PR, and a run on another task that only names it never re-records it."""
+    authors = {f'Claude Code {s[:8]}' for s in sids if s}
+    urls = dict.fromkeys(m.group(0) for c in run['said'] if c.get('author') in authors for m in PR_URL.finditer(c['text']))
+    env = None
+    for url in urls:
+        slug, n = url.split('github.com/', 1)[1].split('/pull/')
+        if slug.rsplit('/', 1)[-1].lower() != str(task['project']).lower():
+            continue
+        env = env or gh_env()
+        step(f'agent label {url}', label_one, url, slug, n, claimed, env, task.get('id'))
+
+
+def label_one(url, slug, n, claimed, env, tid=None):
+    pr = gh_json(['api', f'repos/{slug}/pulls/{n}'], env) or {}
+    made = datetime.datetime.fromisoformat(str(pr.get('created_at') or '1970-01-01T00:00:00Z').replace('Z', '+00:00'))
+    had = AGENT_LABEL in [x.get('name') for x in pr.get('labels') or []]
+    if pr.get('state') != 'open' or not (had or made.timestamp() >= claimed):
+        return
+    os.makedirs(CONTROL, exist_ok=True)  # shared by every worker and by sync-prs (each worker has its own STATE)
+    with open(os.path.join(CONTROL, LABELLED), 'a+') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)  # twelve workers may finish at once
+        f.seek(0)
+        try:
+            heads = json.loads(f.read() or '{}')
+        except ValueError:
+            heads = {}
+        before = heads.get(url)
+        # A labelled PR is re-recorded only by a rework run on the task that opened it: a run on another task that
+        # merely names it would bless whatever a session pushed to it since.
+        if had and not (isinstance(before, dict) and tid is not None and before.get('task') == tid):
+            return
+        old = before.get('head') if isinstance(before, dict) else None
+        if had and not only_since(slug, old, (pr.get('head') or {}).get('sha'), claimed, env):
+            return  # someone pushed to it between the runs: the rework does not bless that push
+        if not had:
+            r = subprocess.run([GH, 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f',
+                                f'labels[]={AGENT_LABEL}'], env=env, capture_output=True, text=True, timeout=60,
+                               check=False)
+            if r.returncode:
+                raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+        heads[url] = {'head': (pr.get('head') or {}).get('sha'), 'task': tid}
+        f.seek(0)
+        f.truncate()
+        json.dump(heads, f)
+
+
+def only_since(slug, old, new, claimed, env):
+    """Whether every commit from `old` to `new` was made after this run claimed its task (its own rework pushes)."""
+    if not old or not new:
+        return False
+    if old == new:
+        return True
+    cmp = gh_json(['api', f'repos/{slug}/compare/{old}...{new}'], env) or {}
+    stamps = [((c.get('commit') or {}).get('committer') or {}).get('date') for c in cmp.get('commits') or []]
+    return cmp.get('status') == 'ahead' and bool(stamps) and all(
+        s and datetime.datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp() >= claimed for s in stamps)
 
 
 def check_the_fix(task, conf, claimed, base, run):
@@ -1459,7 +1691,7 @@ def refix(task, conf, claimed):
     """The fixer's one retry after a reject: a fresh run on the same task (it reads the reject note first). Returns
     (out, err, sid, its notes, task, asked, left) or None when it could not start."""
     tid = task['id']
-    if any(c['author'] == OWNER and c['at'] >= claimed for c in cli.call(f'/api/tasks/{tid}', auth=False)['comments']):
+    if any(c['author'] in HIS and c['at'] >= claimed for c in cli.call(f'/api/tasks/{tid}', auth=False)['comments']):
         return None  # he answered meanwhile: his word, not a second try, decides what happens next
     try:
         where, repo = workdir(task)
@@ -1577,6 +1809,90 @@ def wants_retry(out):
     return isinstance(said, dict) and said.get('retry') is True
 
 
+# The plan's own limit ("You've hit your 5-hour limit · resets 6pm (Europe/Prague)"): not a failed run. A task that
+# met it went back to him and never ran again (2026-12-15); now it stays in the queue and every worker waits.
+LIMIT_HIT = re.compile(r"\bhit your\b.{0,40}\blimit\b|\busage limit reached\b", re.I)
+LIMIT_RESET = re.compile(r'\bresets\s+(?:(?P<mon>[A-Z][a-z]{2})[a-z]*\s+(?P<day>\d{1,2})(?:,|\s+at)?\s+)?(?:at\s+)?'
+                         r'(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>am|pm)\b', re.I)
+LIMIT_NOTE = "⏸️ The plan's usage limit was reached mid-run"
+LIMIT_WAIT = 30 * 60  # no readable reset time: look again after this
+LIMIT_ZONE = re.compile(r'\bresets\b[^()\n]{0,40}\(([\w+-]+(?:/[\w+-]+)*)\)', re.I)
+JUST_NOW, SOON = 2 * 3600, 5 * 60  # a clock time that passed this recently is that reset, not tomorrow's
+LIMIT_FAR = 8 * 86400  # no limit of the plan is longer than a week: a date beyond it was misread
+LIMIT_TRIES = 3  # a task that meets the limit this often since his last word is his
+
+
+def limit_zone(text):
+    """The zone the message names in brackets, else the owner's."""
+    m = LIMIT_ZONE.search(text)
+    with contextlib.suppress(KeyError, ValueError, OSError):
+        return zoneinfo.ZoneInfo(m.group(1) if m else settings.TIMEZONE)
+    return zoneinfo.ZoneInfo(settings.TIMEZONE)
+
+
+def limit_reset(text, now):
+    """When the limit named in this message lifts (epoch), LIMIT_WAIT from now when it does not say."""
+    m = LIMIT_RESET.search(text or '')
+    if not m or not 1 <= int(m['h']) <= 12:
+        return now + LIMIT_WAIT
+    here = datetime.datetime.fromtimestamp(now, limit_zone(text))
+    at = here.replace(hour=int(m['h']) % 12 + (12 if m['ap'].lower() == 'pm' else 0), minute=int(m['m'] or 0),
+                      second=0, microsecond=0)
+    try:
+        if m['mon']:
+            at = at.replace(month=time.strptime(m['mon'].title(), '%b').tm_mon, day=int(m['day']))
+            if at < here - datetime.timedelta(days=1):
+                at = at.replace(year=at.year + 1)
+        elif now - at.timestamp() > JUST_NOW:
+            at += datetime.timedelta(days=1)
+    except ValueError:
+        return now + LIMIT_WAIT
+    if at.timestamp() - now > LIMIT_FAR:
+        return now + LIMIT_WAIT
+    return at.timestamp() + 60 if at.timestamp() > now else now + SOON  # a minute after, never into the old limit
+
+
+def limited():
+    """The plan's limit was hit and has not lifted yet (every worker of this box reads the same file)."""
+    try:
+        with open(os.path.join(CONTROL, 'limit-until')) as f:
+            return NOW() < float(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return False
+
+
+def hold_until(until):
+    """No worker of this box starts or routes anything before this moment."""
+    os.makedirs(CONTROL, exist_ok=True)
+    tmp = os.path.join(CONTROL, f'limit-until.{os.getpid()}')
+    with open(tmp, 'w') as f:
+        f.write(f'{until:.0f}')
+    os.replace(tmp, os.path.join(CONTROL, 'limit-until'))
+
+
+def wait_for_limit(task, run, claimed):
+    """The run met the plan's limit: its task stays in the queue, nobody is messaged, nothing starts before the reset.
+    The LIMIT_TRIES-th time since his last word it is his: a task too big for what is left would start over forever."""
+    until = limit_reset(run['err'], NOW())
+    hold_until(until)
+    tid, after = task['id'], run['after']
+    left = f" ({run['left']})" if run.get('left') else ''
+    notes = after['comments'][phase_start(after['comments']):]
+    met = 1 + sum(c['author'] == ME and c['text'].startswith(LIMIT_NOTE) for c in notes)
+    his = met >= LIMIT_TRIES
+    tags = [t for t in after['tags'] if t != TAG] + ([] if his else [TAG])
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})  # before the note: a stop in between strands nothing
+    unlog_run(claimed)
+    if his:
+        why = f"it met the plan's usage limit {met} times and started over each time"
+        note(tid, f'🧭 Yours: {why}{left}. Split it into smaller tasks, or hand it back with the claude tag.', ROUTER)
+        tell(task, f'I stopped trying: {why}.', 'Split it into smaller tasks, or hand it back to me.')
+        return 1
+    when = datetime.datetime.fromtimestamp(until, zoneinfo.ZoneInfo(settings.TIMEZONE)).strftime('%Y-%m-%d %H:%M')
+    note(tid, f'{LIMIT_NOTE}. The task keeps its place and starts again after {when}.{left}')
+    return 0
+
+
 def requeue(task, after, claimed, words):
     """A run that could not start goes back in the queue with its tags, quietly, and is not counted as one of the
     day's runs; the preflight's backoff applies before the next try. False once it has done so RETRIES_A_DAY times
@@ -1648,15 +1964,15 @@ def give_back(task, why, words='', conf=None, since=None, cz=None):
 
 
 def tell(task, text, hint='', icon='🤖', sender='', photos=(), limit=TELL_CHARS, quiet=False):
-    """One Telegram message. It starts with the task number, which is how Hermes knows what a
-    reply to it is about (it sees the replied-to text). Proof photos go first, each captioned with
-    the task number (a repo run's: also what it shows), then the message. A repo run's message (or
+    """One message to his Beacon inbox (TELL, the `notify` command). It starts with the task (its number
+    once let the retired Hermes bot route a Telegram reply; his answers now come from Decisions).
+    Proof photos go first, each captioned with the task number (a repo run's: also what it shows), then the
+    message. A repo run's message (or
     any in scoped mode) waits out the night (QUIET)."""
     if limit and len(text) > limit:  # he reads it on a phone; the full text is on the task
         text = short(text, limit)
     # Line 1 is what a lock-screen notification shows: the project's emoji and the task in words; its
-    # number only at the end of that line as "(#N)", which Hermes routes a reply by (SOUL.md). Not at the
-    # message's end: Hermes quotes only the first 500 chars of a replied-to message. 2026-11-22.
+    # number only at the end of that line as "(#N)", so the inbox line still names the task (2026-11-22).
     if sender and icon == '🤖':
         icon = sender.split(' ', 1)[0]
     msg = f"{icon} {task['title'][:60]} (#{task['id']})\n{text}" + (f'\n{hint}' if hint else '')
@@ -1698,7 +2014,7 @@ CRITERIA_HEAD = re.compile(r'^#{1,4}\s*(hotovo když|done when)\b.*$', re.I | re
 
 
 def stopped():
-    """The kill switch (his `stop` on Telegram) or the circuit breaker: why the agent is stopped, or ''."""
+    """The kill switch (his `stop` answer, or `task-agent stop`) or the circuit breaker: why the agent is stopped, or ''."""
     try:
         with open(os.path.join(CONTROL, 'stopped')) as f:
             return f.read().strip() or 'stopped'
@@ -1843,7 +2159,7 @@ def outcome(task, ok, why=''):
 def phase_start(comments):
     """Index of the first note after the newest reset: his word, the stale close, the checker's pass (LIVE_OK: the
     OK run starts fresh) or the live stats' hand-back (HANDED_BACK: the fix did not hold after a publish)."""
-    return max([i + 1 for i, c in enumerate(comments) if c['author'] == OWNER
+    return max([i + 1 for i, c in enumerate(comments) if c['author'] in HIS
                 or (c['author'] == ME and c['text'].startswith((STALE, LIVE_OK)))
                 or c['text'].startswith(HANDED_BACK)] or [0])
 
@@ -1858,7 +2174,7 @@ def attempts(comments):
             continue
         if c['text'].startswith(PICKUP) or c['text'].startswith('🔁'):
             n += 1
-        elif c['text'].startswith('↩️ Agent nemohl začít'):
+        elif c['text'].startswith(('↩️ Agent nemohl začít', LIMIT_NOTE)):
             n -= 1
     return max(n, 0)
 
@@ -1912,8 +2228,8 @@ def criteria(task, conf, full=None):
             block += '\n' + OUT_OF_RUN
     else:  # a vague report he was asked about (needs_spec, the watcher's question): his answer is the definition
         notes = (full or {}).get('comments') or []
-        asked = [i for i, c in enumerate(notes) if SPEC_ASK in c['text'] and c['author'] != OWNER]
-        his = [c['text'].strip() for c in notes[asked[-1] + 1:] if c['author'] == OWNER] if asked else []
+        asked = [i for i, c in enumerate(notes) if SPEC_ASK in c['text'] and c['author'] not in HIS]
+        his = [c['text'].strip() for c in notes[asked[-1] + 1:] if c['author'] in HIS] if asked else []
         if not his:
             return ''
         block = '\n'.join(['## Hotovo když (z odpovědi vlastníka)', *[f'- {x}' for x in his],
@@ -1946,6 +2262,24 @@ def spec_card(task, full):
     }
 
 
+# A player bug report (the Discord and stats watchers tag what they file): only it gets the "what should the player
+# see?" question. 2026-11-30: tasks handed over in bulk got it too (a refund due in January, a trailer clip, an advent
+# calendar, a TikTok account): 12 blocking cards in one burst, each with one nonsense button "Už se neděje: <title>".
+REPORT_TAGS = {'discord', 'stats', 'playtest', 'bug'}  # playtest: items from his recorded play calls
+
+
+def no_done_test(task, full):
+    """Not a player bug and no Done-test (filed before every task had one): no bug question, no card. It goes back to
+    his list quietly; whoever works it next writes its Done-test first (the tasks skill template)."""
+    tid = task['id']
+    tags = [t for t in full['tags'] if t not in (TAG, 'needs-spec')]
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
+    # Signed as the router's call, so the router leaves it be: a fresh "⏳" ask would be the same card by another door.
+    note(tid, '🧭 Yours: no player bug report and no ## Done-test, so the game agent cannot tell when it is done. '
+              'Back on the list, no card: whoever picks it up writes the Done-test first.', ROUTER)
+    return 0
+
+
 def needs_spec(task, full, conf):  # conf: same signature as the other outcomes
     """A bug with no "Hotovo když": nobody can say when it is fixed, so no autonomous fix: a question for him."""
     tid = task['id']
@@ -1955,7 +2289,7 @@ def needs_spec(task, full, conf):  # conf: same signature as the other outcomes
     # Not a ⏳ note (that card would carry only the task's title): the note is the task's history, and his answer
     # after it is the spec (criteria() looks for SPEC_ASK).
     note(tid, f"❓ {SPEC_ASK} Zeptal jsem se na Decisions (?{q['id']}): co má hráč vidět, až to bude hotové.")
-    # The ⏳ note is already his Decisions card (hub/questions.py): no Telegram buzz on top, four of those in four
+    # The ⏳ note is already his Decisions card (hub/questions.py): no phone buzz on top, four of those in four
     # minutes were the spam he named (2026-11-22). His answer there hands the task back to this agent.
     return 0
 
@@ -2064,7 +2398,7 @@ def week_summary(card, since):
 
 
 def weekly():
-    """Mondays from 9:00 local time, once a week: the scorecard's last 7 days on Telegram, in Czech."""
+    """Mondays from 9:00 local time, once a week: the scorecard's last 7 days to his inbox, in Czech."""
     now = datetime.datetime.fromtimestamp(NOW(), zoneinfo.ZoneInfo(settings.TIMEZONE))
     if now.weekday() != 0 or now.hour < 9:
         return
@@ -2160,7 +2494,7 @@ def seed_scorecard():
         checks = [c['text'].splitlines()[0] for c in full['comments'] if c['author'] == ME and c['text'].startswith('🔎 Nezávislá')]
         if checks:
             row['verdict'] = 'ověřeno' if '✅' in checks[-1] else 'neověřeno'
-        his = [c['text'] for c in full['comments'] if c['author'] == OWNER]
+        his = [c['text'] for c in full['comments'] if c['author'] in HIS]
         if his:
             word = ' '.join(his[-1].lower().strip(' .!?').split())
             row['outcome'] = 'přijato' if word in OK_WORDS else 'zamítnuto' if word in DROP else None
@@ -2241,7 +2575,7 @@ def flush_held():
 
 
 def cap_notice(why=None):
-    """Scoped mode, the day's runs (or its budget) used up while a task waits: one Telegram a day says so."""
+    """Scoped mode, the day's runs (or its budget) used up while a task waits: one message a day says so."""
     ready = queue()
     if not ready:
         return
@@ -2281,21 +2615,95 @@ def sweep_orphans():
         sweep_dead_pickups(own=False)
 
 
+ON = 'on'  # the task this worker's run holds, written at the pickup and emptied when the run ends by itself
+
+
+def cut_off(full):
+    """The task a run left in ON stands where the run stopped: since the pickup nobody handed in a PR, asked him
+    something that still counts (a card taken back unanswered wakes nobody) or wrote how the run ended. A run that
+    had noted its progress counts too: the pickup is not the last word then, so the task stayed "in
+    progress" for good (2026-12-23)."""
+    pickups = [i for i, c in enumerate(full['comments']) if c['author'] == ME and c['text'].startswith(PICKUP)]
+    since = full['comments'][pickups[-1] + 1:] if pickups else []
+    if not pickups or any(c['author'] == ME or c['text'].startswith(WAITING) or PR_URL.search(c['text']) for c in since):
+        return False
+    cards = [q['status'] for q in questions(full['id'], 'all') if q['created_at'] >= full['comments'][pickups[-1]]['at']]
+    return set(cards) <= {'withdrawn'} and (bool(cards) or not any(c['text'].startswith('⏳') for c in since))
+
+
+def asked_since(full):
+    """The run asked him with a card before it was cut off, and the card still waits: his answer starts the work again."""
+    picked = max((c['at'] for c in full['comments'] if c['author'] == ME and c['text'].startswith(PICKUP)), default=0)
+    return any(q['created_at'] >= picked for q in open_questions(full['id']))
+
+
+LAST_CLAIM = 'claim'  # the last claim this worker sent: [task, session]
+
+
+def lost_claim(own):
+    """The last claim this worker sent, [task, session]: it may have landed with the hub gone before the pickup note."""
+    try:
+        with open(os.path.join(STATE, LAST_CLAIM)) as f:
+            return json.load(f) if own else [0, '']
+    except (OSError, ValueError):
+        return [0, '']
+
+
+def forget_claim():
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(STATE, LAST_CLAIM))
+
+
+def never_picked_up(full, sid):
+    """The claim landed (its session is the newest one linked: nobody took the task since) and no pickup note names
+    it: nobody works on the task."""
+    return (full['sessions'][-1:] != [] and full['sessions'][-1]['session_id'] == f'Claude Code:{sid}'
+            and not any(c['author'] == ME and f'session {sid[:8]}' in c['text'] for c in full['comments']))
+
+
+def pickup_is_last(t, own):
+    """The pickup (or a fix's check) is the task's last word, and it is this worker's to sweep."""
+    n = t.get('last_note') or {}
+    text = n.get('text', '')
+    mid_check = text.startswith(('🔎', '🔁'))  # it died while its fix was being checked
+    if n.get('author') != ME or not (text.startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
+        return False
+    named = OWN_PICKUP.search(text.split('\n', 1)[0]) if not mid_check else None
+    return bool(named and named.group(1) == WORKER) if own else not named
+
+
+def taken_over(full):
+    """Another session took the task after this worker's last pickup (`tasks start` links it): it is that one's now.
+    A fix sent back by the checker runs in a second session of the worker's own, named in its later note (`refix`)."""
+    mine = [c for c in full['comments'] if c['author'] == ME]
+    starts = [i for i, c in enumerate(mine) if c['text'].startswith(PICKUP)]
+    if not starts:
+        return False
+    named = '\n'.join(c['text'] for c in mine[starts[-1]:])
+    since = [s['session_id'].split(':')[-1][:8] for s in full['sessions'] if s['linked_at'] > mine[starts[-1]]['at']]
+    return any(f'session {sid}' not in named for sid in since)
+
+
 def sweep_dead_pickups(own=False):
     """`own`: only pickups this worker named itself in (2026-11-28, parallel workers: waiting for every sibling to be
     idle starved the sweep); else the unnamed ones (older pickups, a check's notes), only while all siblings are idle."""
+    held = read_ids(ON) if own else set()
+    lost_id, lost_sid = lost_claim(own)
+    waits = set()  # cut off after asking him: looked at again until the card is answered or taken back
     for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
         n = t.get('last_note') or {}
-        text = n.get('text', '')
-        mid_check = text.startswith(('🔎', '🔁'))  # it died while its fix was being checked
-        if not allowed(t) or n.get('author') != ME or not (text.startswith(f'{PICKUP} on {MACHINE} ') or mid_check):
-            continue
-        named = OWN_PICKUP.search(text.split('\n', 1)[0]) if not mid_check else None
-        if (not named or named.group(1) != WORKER) if own else bool(named):
+        last = pickup_is_last(t, own)
+        if not allowed(t) or not (t['id'] in held or t['id'] == lost_id or last):
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
+        lost = t['id'] == lost_id and never_picked_up(full, lost_sid)
+        if not lost and (taken_over(full) or asked_since(full)):
+            waits |= {t['id']} & held if not taken_over(full) else set()
+            continue
+        if not (last or lost or (t['id'] in held and cut_off(full))):
+            continue
         died = sum(1 for c in full['comments'] if c['author'] == ME and c['text'].startswith('⚠️ The agent\'s run died'))
-        again = (died == 0 and time.time() - n['at'] < 86400 and TAG in full['tags']
+        again = (died == 0 and time.time() - (t['updated_at'] if lost else n['at']) < 86400 and TAG in full['tags']
                  and not any(w in full['tags'] for w in WAITS))
         tags = full['tags'] if again else [x for x in full['tags'] if x != TAG]
         cli.call(f"/api/tasks/{t['id']}", {'status': 'todo', 'tags': tags})
@@ -2303,6 +2711,9 @@ def sweep_dead_pickups(own=False):
              + ('It goes back in the queue for one more try.' if again
                 else 'Back with you: a reply with more detail hands it back to the agent.'))
         print(f"task-agent: #{t['id']} was left mid-run; {'queued again' if again else 'given back'}", file=sys.stderr)
+    if own:
+        write_ids(ON, waits)
+        forget_claim()  # handled: kept, it would take the task from whoever works on it next
 
 
 # ------------------------------------------------------------------ merges below the autonomy line
@@ -2315,7 +2726,23 @@ ROLLBACK = ('Rollback: Vercel instant rollback to the previous production deploy
             'commit (merged by the agent under the autonomy line, 2026-11-28).')
 
 
+# Set on a PR an unattended run opened, or by `tasks ready` from a session; only these merge alone.
+AGENT_LABEL = 'agent-run'
+# A session's hand-off (`tasks ready`): the head it checked. The newest one naming the PR on its doing task counts.
+READY = re.compile(r'Ready for the merge gate: (https://github\.com/[\w.-]+/[\w.-]+/pull/\d+) at ([0-9a-f]{40})\b')
+# What the fresh reviewer holds whatever the rules file says (the studio rule: these wait for his OK).
+MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not passed (a finding each) when the change '
+                'touches sign-in or auth, keys, tokens or secrets, a check or its configuration, the merge or approval '
+                'machinery, the database shape (tables, columns, indexes, views, triggers, migrations), deletes or '
+                'rewrites stored data or shortens how long it is kept, money, or sends anything to other people; or when '
+                'it does more or less than the task asks; or when a behaviour change comes with no test that fails '
+                'without it, a test asserts nothing real (only that code runs, a mock checking a mock, a copy of an '
+                'existing test), or it adds far more tests than the change needs.')
+
+
 def automerge_rules(repo_dir):
+    """The rules file in a local checkout, read only to learn which repo has one (`repo_slug`); the rules that
+    apply are always the base branch's copy on GitHub (`github_rules`)."""
     for name in AUTOMERGE_FILES:
         try:
             with open(os.path.join(repo_dir, name)) as f:
@@ -2326,9 +2753,56 @@ def automerge_rules(repo_dir):
     return None
 
 
+def repo_slug(repo_dir):
+    """`owner/name` of a checkout's GitHub origin, else None."""
+    r = subprocess.run(['git', '-C', repo_dir, 'remote', 'get-url', 'origin'], capture_output=True, text=True,
+                       timeout=30, check=False)
+    m = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$', r.stdout.strip()) if r.returncode == 0 else None
+    return m.group(1) if m else None
+
+
+def rules_at(slug, env, ref=None):
+    """The rules file at `ref` (default branch when None) on GitHub, parsed; None when absent or unreadable."""
+    for name in AUTOMERGE_FILES:
+        r = subprocess.run([GH, 'api', '-H', 'Accept: application/vnd.github.raw',
+                            f"repos/{slug}/contents/{name}" + (f'?ref={ref}' if ref else '')],
+                           env=env, capture_output=True, text=True, timeout=60, check=False)
+        if r.returncode:
+            continue
+        try:
+            return json.loads(r.stdout)
+        except ValueError:
+            return None
+    return None
+
+
+def github_rules(slug, env):
+    """The rules on GitHub, never a folder's copy: a worktree, another session's checkout or an unmerged branch with
+    looser rules changes nothing. The default branch's copy, and only when the `base` branch (where the agents' PRs
+    merge) holds the same one: where they differ, an agent's merge could have loosened them, so nothing merges. None
+    when absent or for another repo."""
+    rules = rules_at(slug, env)
+    if not (isinstance(rules, dict) and str(rules.get('repo') or '').lower() == slug.lower()):
+        return None
+    return rules if rules_at(slug, env, rules.get('base', 'main')) == rules else None
+
+
+def automerge_repos():
+    """GitHub slugs of the repos with a rules file in some checkout under PROJECTS, each once (worktrees collapse)."""
+    slugs = {}
+    for repo_dir in sorted(glob.glob(os.path.join(PROJECTS, '*', ''))):
+        if automerge_rules(repo_dir):
+            slug = repo_slug(repo_dir)
+            if slug:
+                slugs.setdefault(slug.lower(), slug)
+    return list(slugs.values())
+
+
 TESTS = re.compile(r'(\.test\.|\.spec\.|(^|/)(tests?|e2e|__tests__)/)', re.I)
 # Added lines that switch a test off or narrow a run: `.skip(`, `.only(`, `xit(`, `xdescribe(`, `.todo(`.
-SILENCED = re.compile(r'^\+.*(\.(skip|only|todo|fixme)\(|\bx(it|describe|test)\()', re.M)
+SILENCED = re.compile(r'^\+.*(\.(skip|skipIf|skipUnless|only|todo|fixme)\(|\bx(it|describe|test)\(|skipTest\(|expectedFailure'
+                      r'|@skip\w*|mark\.(skip|xfail))', re.M)
+BREAKING = re.compile(r'BREAKING[ -]CHANGE')  # the conventional-commit marker, in a title, body or commit
 TITLE = re.compile(r'^(\w+)(\([^)]*\))?(!)?: ')
 
 
@@ -2351,31 +2825,56 @@ def weakens_tests(files):
 
 
 def merge_hours(rules):
-    """Inside the repo's merge hours (local weekdays): someone is around when a merge breaks something."""
+    """Inside the repo's merge hours, any day of the week: someone is around when a merge breaks something (he works
+    weekends too, his call 2026-12-13; Spotify's weekdays-only rule fit a team with weekends off)."""
     now = datetime.datetime.fromtimestamp(NOW(), zoneinfo.ZoneInfo(settings.TIMEZONE))
     lo, hi = rules.get('hours', [9, 17])
-    return now.weekday() < 5 and lo <= now.hour < hi
+    return lo <= now.hour < hi
 
 
 def below_line(pr, rules):
-    """Why this PR may not merge on its own ('' = it may), from the PR alone: its title's kind (a breaking `!` never),
-    a draft, its base (only the production branch, which carries the required checks), its author (only the
-    agents' login, never a fork: the repo may be public)."""
+    """Why this PR may not merge on its own ('' = it may), from the PR alone: its title's kind (a breaking `!` or a
+    BREAKING CHANGE never), a draft, its base (only the production branch, which carries the required checks), its
+    author (only the agents' login, never a fork: the repo may be public) and the label only this script sets on a
+    PR its unattended run opened (his login is the agents' login: a PR a session left open for his look has none)."""
     kind = TITLE.match(pr.get('title') or '')
-    if not kind or kind.group(1) not in rules.get('types', []) or kind.group(3):
+    if '*' in rules.get('types', []):  # a repo whose titles are plain words (Beacon): any kind but a breaking `!`
+        if kind and kind.group(3):
+            return f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"
+    elif not kind or kind.group(1) not in rules.get('types', []) or kind.group(3):
         return f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"
+    if BREAKING.search(pr.get('title') or '') or BREAKING.search(pr.get('body') or ''):
+        return 'it says BREAKING CHANGE'
     if pr.get('isDraft'):
         return 'a draft'
     if pr.get('baseRefName') != rules.get('base', 'main'):
         return f"its base is {pr.get('baseRefName')}, not {rules.get('base', 'main')}"
     if pr.get('isCrossRepository') or ((pr.get('author') or {}).get('login') not in rules.get('authors', [])):
         return 'not the agents\' own PR'
+    if AGENT_LABEL not in [x.get('name') for x in pr.get('labels') or []]:
+        return f'no {AGENT_LABEL} label: not handed to the gate (an unattended run, or `tasks ready`)'
+    return ''
+
+
+def commits_problem(commits):
+    """Why the PR's commits keep it his ('' = none): a `Quality-exception:` line (a check loosened with CI green)
+    or a BREAKING CHANGE footer."""
+    if len(commits) >= PR_COMMITS_MAX:
+        return f'{len(commits)} commits: more than can be read'
+    for c in commits:
+        msg = (c.get('commit') or {}).get('message') or ''
+        if re.search(r'^Quality-exception:', msg, re.M):
+            return 'a commit carries Quality-exception: (a check was loosened)'
+        if re.search(r'^Fail-first-exception:', msg, re.M):
+            return 'a commit carries Fail-first-exception: (its tests need not fail on the old code)'
+        if BREAKING.search(msg):
+            return 'a commit says BREAKING CHANGE'
     return ''
 
 
 def files_problem(files, rules):
     """Why the PR's files keep it his ('' = none): a denied path (old or new name, any case), too many lines, more
-    files than were listed, or a weakened test."""
+    files than were listed, a file without a readable diff, a weakened test, or an added line `deny_patch` names."""
     deny = [re.compile(pat, re.I) for pat in rules.get('deny_paths', [])]
     hit = [x for f in files for x in paths_of(f) if any(d.search(x) for d in deny)]
     if hit:
@@ -2383,8 +2882,244 @@ def files_problem(files, rules):
     if sum(f.get('additions', 0) + f.get('deletions', 0) for f in files) > rules.get('max_lines', 400) \
             or len(files) > rules.get('max_files', 30):
         return 'too big to merge on its own'
+    # No patch (binary, or a diff too big for GitHub to render): what it adds can't be read, so it can't be judged.
+    blind = [f['filename'] for f in files if f.get('patch') is None
+             and not (f.get('status') == 'renamed' and not f.get('additions') and not f.get('deletions'))]
+    if blind:
+        return f'no readable diff for {blind[0]}'
+    # A new module named like the standard library's (`json.py` next to a script) replaces it for that script.
+    shadow = [f['filename'] for f in files if f.get('status') in ('added', 'renamed', 'copied')
+              and f['filename'].endswith('.py') and any(  # a module, or a package folder (`hub/json/__init__.py`)
+                  part.removesuffix('.py') in sys.stdlib_module_names for part in f['filename'].split('/'))]
+    if shadow:
+        return f'{shadow[0]} shadows a standard library module'
     weak = weakens_tests(files)
-    return f'it weakens {weak[0]}' if weak else ''
+    if weak:
+        return f'it weakens {weak[0]}'
+    # Added lines that keep it his (`deny_patch`): a schema change, a data delete, a key. Not in tests, which never
+    # run against live data (a temp folder's rmtree, a fake token); a test that weakens a check is caught above.
+    for pat in rules.get('deny_patch', []):
+        rx = re.compile(pat, re.I)
+        for f in files:
+            if TESTS.search(f['filename']):
+                continue
+            hit = next((x for x in (f.get('patch') or '').splitlines() if x.startswith('+') and rx.search(x)), None)
+            if hit:
+                return f"it adds {hit[1:].strip()[:60]!r} in {f['filename']}"
+    # Removed lines that keep it his (`deny_removed`): a key check or a token taken out.
+    for pat in rules.get('deny_removed', []):
+        rx = re.compile(pat, re.I)
+        for f in files:
+            if TESTS.search(f['filename']):
+                continue
+            hit = next((x for x in (f.get('patch') or '').splitlines() if x.startswith('-') and rx.search(x)), None)
+            if hit:
+                return f"it removes {hit[1:].strip()[:60]!r} in {f['filename']}"
+    return ''
+
+
+# Dependabot patch updates merge through the gate with no task and no review, in a repo whose rules turn it on
+# (`"dependabot": {"merge": "patch"}`, off by default: its deny list keeps manifests and lockfiles his until he merges
+# that line). Repo workflow standard 2026-12-17: patches below the autonomy line, minors and majors his. Read from a
+# real Dependabot PR (flashletter #139): author `app/dependabot`, a `dependabot/` branch, single-parent commits by
+# `dependabot[bot]` with GitHub's verified signature, and per bumped package a `- dependency-name:` line with its
+# `update-type: version-update:semver-<kind>` line. GitHub's documented auto-merge (dependabot/fetch-metadata) trusts
+# the same commit metadata. To build: the patch level read from the diff's own versions, not the message.
+DEPENDABOT = 'app/dependabot'
+DEPS_TITLE = re.compile(r'^build\(deps(-dev)?\): ')
+DEPS_FILES = re.compile(r'(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|uv\.lock|'
+                        r'poetry\.lock|pyproject\.toml|requirements[\w.-]*\.(txt|in)|Gemfile(\.lock)?|go\.(mod|sum)|'
+                        r'Cargo\.(toml|lock)|Package\.(swift|resolved))$')
+UPDATE_TYPE = re.compile(r'^\s*update-type:\s*version-update:semver-(\S+)', re.M)
+DEP_NAME = re.compile(r'^\s*- dependency-name:', re.M)
+DEP_NAMES = re.compile(r'^\s*- dependency-name:\s*(\S+)', re.M)
+# A manifest line a version bump may change, per manifest: `"name": "^1.2.3",` (package.json), `name==1.2.3` or
+# `"name>=1.2.3",` (requirements, pyproject). Other manifests (Gemfile, Cargo.toml, go.mod, Package.swift) wait for him.
+VERSION_LINE = {
+    'package.json': re.compile(r'^\s*"(?P<name>[^"]+)":\s*"[~^]?[\w.+-]+",?\s*$'),
+    'requirements': re.compile(r'^\s*"?(?P<name>[A-Za-z0-9][\w.-]*)(\[[\w,.-]+\])?\s*(==|>=|~=|<=|>|<)\s*[\w.*+-]+'
+                               r'(\s*,\s*(==|>=|~=|<=|>|<|!=)\s*[\w.*+-]+)*"?,?\s*$'),
+}
+LOCKFILE = re.compile(r'(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.lock|poetry\.lock)$')
+REGISTRY_URL = re.compile(r'https?://[^\s"\']+')
+REGISTRIES = ('https://registry.npmjs.org/', 'https://registry.yarnpkg.com/', 'https://files.pythonhosted.org/',
+              'https://pypi.org/')
+
+
+def is_dependabot(pr):
+    return (pr.get('author') or {}).get('login') == DEPENDABOT
+
+
+def dependabot_on(rules):
+    d = rules.get('dependabot')
+    return isinstance(d, dict) and d.get('merge') == 'patch'
+
+
+def dependabot_problem(pr, files, commits, rules):
+    """Why this Dependabot PR waits for him ('' = it merges alone): the repo turned it on; its own non-fork PR on a
+    `dependabot/` branch into the base with a `build(deps)` title; only manifests and lockfiles (the deny list's
+    manifest entries give way, every other file rule holds: size, a readable diff, added and removed lines); every
+    commit Dependabot's own, signed and not a merge (a merge could carry any edit: GitHub's conflict editor also
+    commits as web-flow, so a PR behind its base is rebased by Dependabot instead); every update a semver patch."""
+    if not dependabot_on(rules):
+        return 'Dependabot merges are off in this repo (no "dependabot" line in its rules)'
+    other = [name for f in files for name in paths_of(f) if not DEPS_FILES.search(name)]
+    own = rules['dependabot']
+    return (dependabot_pr_problem(pr, rules)
+            or (f'it touches {other[0]}: only manifests and lockfiles merge alone' if other else '')
+            or files_problem(files, {**rules, 'deny_paths': [],
+                                     **{k: own[k] for k in ('max_lines', 'max_files') if k in own}})
+            or commits_problem(commits)
+            or next((x for x in map(dependabot_commit_problem, commits) if x), '')
+            or dependabot_diff_problem(files, commits))
+
+
+def dependabot_diff_problem(files, commits):
+    """What the diff itself does beyond bumping the named packages ('' = nothing): the commit metadata can be
+    written by anyone with push access, the diff can't lie. A manifest may change only the version of a package its
+    commits name; a lockfile may point only at the public registries."""
+    names = {n.strip('\'"') for c in commits for n in DEP_NAMES.findall((c.get('commit') or {}).get('message') or '')}
+    for f in files:
+        base = f['filename'].rsplit('/', 1)[-1]
+        changed = [x[1:] for x in (f.get('patch') or '').splitlines() if x[:1] in '+-' and not x.startswith(('+++', '---'))]
+        if LOCKFILE.search(f['filename']):
+            bad = [u for x in changed for u in REGISTRY_URL.findall(x) if not u.startswith(REGISTRIES)]
+            if bad:
+                return f"{f['filename']} resolves from {bad[0][:60]}: only the public registries merge alone"
+            continue
+        kind = 'package.json' if base == 'package.json' else 'requirements' \
+            if re.match(r'requirements[\w.-]*\.(txt|in)$|pyproject\.toml$', base) else None
+        if kind is None:
+            return f"{f['filename']}: only package.json, requirements, pyproject and lockfiles merge alone"
+        for x in changed:
+            m = VERSION_LINE[kind].match(x)
+            if x.strip() and (not m or m.group('name').lower() not in {n.lower() for n in names}):
+                return f"{f['filename']} changes more than a named package's version: {x.strip()[:60]!r}"
+    return ''
+
+
+def dependabot_pr_problem(pr, rules):
+    checks = [
+        (pr.get('isCrossRepository') or pr.get('isDraft'), 'a fork or a draft'),
+        (not str(pr.get('headRefName') or '').startswith('dependabot/'), 'not on a dependabot/ branch'),
+        (pr.get('baseRefName') != rules.get('base', 'main'),
+         f"its base is {pr.get('baseRefName')}, not {rules.get('base', 'main')}"),
+        (not DEPS_TITLE.match(pr.get('title') or ''), f"its kind ({(pr.get('title') or '')[:40]}) is his to merge"),
+    ]
+    return next((why for bad, why in checks if bad), '')
+
+
+def dependabot_commit_problem(c):
+    sha, msg = str(c.get('sha'))[:7], (c.get('commit') or {}).get('message') or ''
+    kinds = UPDATE_TYPE.findall(msg)
+    checks = [
+        (len(c.get('parents') or []) != 1, f'commit {sha} is a merge: Dependabot rebases instead'),
+        ((c.get('author') or {}).get('login') != 'dependabot[bot]'
+         or ((c.get('commit') or {}).get('verification') or {}).get('verified') is not True,
+         f"commit {sha} is not Dependabot's own"),
+        (not kinds or len(kinds) != len(DEP_NAME.findall(msg)), f'commit {sha} does not say the kind of every update'),
+        (set(kinds) != {'patch'}, f"a {'/'.join(sorted(set(kinds) - {'patch'}))} update: minors and majors are his"),
+    ]
+    return next((why for bad, why in checks if bad), '')
+
+
+def all_green(checks, need):
+    """At least `need` passed checks and none other than passed, skipped or neutral: a skipped one never counts
+    toward `need` (a job skipped for Dependabot, `if: github.actor != ...`, ran no test)."""
+    ok = ('SUCCESS', 'SKIPPED', 'NEUTRAL')
+    passed = [c for c in checks if (c.get('conclusion') or c.get('state')) == 'SUCCESS']
+    return len(passed) >= need and all((c.get('conclusion') or c.get('state')) in ok for c in checks)
+
+
+def rollup(pr, env):
+    return (gh_json(['pr', 'view', pr['url'], '--json', 'statusCheckRollup'], env) or {}).get('statusCheckRollup') or []
+
+
+def dependabot_current(pr, rules, env, tried):
+    """True when the branch has every commit of its base. Else, once per head, `@dependabot rebase` (Dependabot's
+    documented command): its rebased commits stay its own, where GitHub's update-branch would add a merge."""
+    cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{pr['baseRefName']}...{pr['headRefOid']}"], env) or {}
+    if not cmp.get('behind_by'):
+        return True
+    if tried.get(pr['url'] + '#rebase') != pr['headRefOid']:
+        tried[pr['url'] + '#rebase'] = pr['headRefOid']
+        subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', '@dependabot rebase'], env=env,
+                       capture_output=True, timeout=60, check=False)
+    return False
+
+
+def merge_dependabot(pr, rules, env, tried):
+    """A Dependabot patch: up to date, every check green, then the squash merge of exactly that head. No review:
+    the checks are the test (his rule: patches only)."""
+    if tried.get(pr['url']) == pr['headRefOid'] or not dependabot_current(pr, rules, env, tried):
+        return False
+    if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
+        return False
+    r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
+                        pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:
+        print(f"task-agent: auto-merge {pr['url']} failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
+        fails = tried.get(pr['url'] + '#fails') or {}
+        fails = {pr['headRefOid']: fails.get(pr['headRefOid'], 0) + 1}
+        tried[pr['url'] + '#fails'] = fails
+        if fails[pr['headRefOid']] >= 3:  # a merge GitHub keeps refusing: the stuck notice names it
+            tried[pr['url']] = pr['headRefOid']
+        return False
+    tried[pr['url']] = pr['headRefOid']
+    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env,
+                   capture_output=True, timeout=60, check=False)
+    return {}
+
+
+# A main whose checks failed with nothing merged (a clock, an outside service, an expired key: the nightly run
+# catches those) pauses every merge into it and alarms once per head: that cause is fixed first (the standard).
+RED = ('failure', 'timed_out', 'startup_failure')
+# GitHub's own Dependabot updater job lands on main's newest commit too. It opens PRs and tests nothing on main, so its
+# failure says nothing about main's code (flashletter stood still for days on one, 2026-12-19).
+NOT_A_CHECK = ('github-actions', 'Dependabot')  # (app slug, run name)
+
+
+def main_red(rules, env):
+    """The failed checks on the newest commit of the base ('' = none failed): check runs (all pages, GitHub's
+    `filter=latest` drops re-runs; the newest per app, suite and name) and commit statuses (a Vercel deploy). A
+    cancelled or running one never reads as red."""
+    ref = f"repos/{rules['repo']}/commits/{rules.get('base', 'main')}"
+    r = subprocess.run([GH, 'api', '--paginate', '--jq', '.check_runs[] | tojson', f'{ref}/check-runs?per_page=100'],
+                       env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:  # gh 2.46 has no --slurp: one run per line
+        raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+    latest = {}
+    for run in (json.loads(line) for line in r.stdout.splitlines() if line.strip()):
+        key = ((run.get('app') or {}).get('id'), (run.get('check_suite') or {}).get('id'), run.get('name'))
+        if run.get('status') == 'completed' and run.get('id', 0) >= latest.get(key, {}).get('id', 0):
+            latest[key] = run
+    red = {run.get('name') for run in latest.values() if run.get('conclusion') in RED
+           and ((run.get('app') or {}).get('slug'), run.get('name')) != NOT_A_CHECK}
+    status = gh_json(['api', f'{ref}/status?per_page=100'], env) or {}
+    red |= {s.get('context') for s in status.get('statuses') or [] if s.get('state') in ('failure', 'error')}
+    return ', '.join(sorted(str(n) for n in red))
+
+
+UNREAD_ALARM = 3  # passes in a row main's checks could not be read before it alarms
+
+
+def red_alarm(rules, log, red, env):
+    """Once per red head: one notice, held through the quiet hours. A green main clears the record, so the next red
+    one alarms again."""
+    seen = log.setdefault('_red', {})
+    if not red:
+        seen.pop(rules['repo'], None)
+        return
+    try:
+        head = (gh_json(['api', f"repos/{rules['repo']}/commits/{rules.get('base', 'main')}"], env) or {}).get('sha', '')
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        head = ''
+    key = head or red
+    if seen.get(rules['repo']) == key:
+        return
+    seen[rules['repo']] = key
+    deliver([['--key', f"main-red-{rules['repo']}", f"🔴 {rules['repo'].rsplit('/', 1)[-1]}: main is red ({red}). "
+              'Merges into it are paused until it is green again; fix that cause first.']], hold=True)
 
 
 def pr_files(pr, rules, env):
@@ -2397,9 +3132,16 @@ def pr_files(pr, rules, env):
     return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
 
 
-def check_count(pr, env):
-    got = gh_json(['pr', 'view', pr['url'], '--json', 'statusCheckRollup'], env) or {}
-    return len(got.get('statusCheckRollup') or [])
+PR_COMMITS_MAX = 250  # GitHub lists no more of a PR's commits: a longer PR can't be read whole
+
+
+def pr_commits(pr, rules, env):
+    n = pr['url'].rsplit('/', 1)[-1]
+    r = subprocess.run([GH, 'api', '--paginate', '--jq', '.[] | tojson', f"repos/{rules['repo']}/pulls/{n}/commits?per_page=100"],
+                       env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+    return [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
 
 
 def merged_today(rules):
@@ -2420,20 +3162,53 @@ def gh_json(args, env):
 
 
 def task_of(url):
-    """The doing task whose notes carry this PR (the review reads its goal), else one made from the PR itself."""
-    for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
-        if url in ((t.get('last_note') or {}).get('text') or ''):
+    """The doing task whose notes carry this PR (the review reads its goal): its newest note first, else any note."""
+    doing = cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']
+    for t in doing:
+        if names(url, (t.get('last_note') or {}).get('text')):
             return cli.call(f"/api/tasks/{t['id']}", auth=False)
+    repo = url.split('/pull/')[0].rsplit('/', 1)[-1]
+    for t in doing:
+        if t.get('project') != repo:
+            continue
+        full = cli.call(f"/api/tasks/{t['id']}", auth=False)
+        if any(names(url, c.get('text')) for c in full.get('comments') or []):
+            return full
     return None
 
 
+GATE_TRIES = 3  # passes (10 min apart) a head gets when GitHub or the reviewer did not answer; then it is his. A review that
+# ran and said no is final for its head
+
+
+def tries_used(pr, tried):
+    """Counts one try that an outage may have spoiled, on this head; True once it was the last one."""
+    fails = tried.get(pr['url'] + '#fails') or {}
+    n = fails.get(pr['headRefOid'], 0) + 1
+    tried[pr['url'] + '#fails'] = {pr['headRefOid']: n}
+    return n >= GATE_TRIES
+
+
+def names(url, text):
+    """This exact PR in a note (`/pull/4` is not `/pull/47`)."""
+    return url in PR_URL.findall(text or '')
+
+
 def up_to_date(pr, repo, env):
-    """True when the PR's branch has every commit of its base; else asks GitHub to bring it up to date (its checks
-    then run again on the new head, and the next pass looks again)."""
+    """True when the PR's branch has every commit of its base; else asks GitHub to bring it up to date, pinned to the
+    head this pass read (its checks then run again on the new head, and the next pass looks again). The REST call,
+    which every gh has: `gh pr update-branch` came in gh 2.47 and the gate's box runs Ubuntu's 2.46, so every PR
+    behind its base waited forever, silently (2026-12-13). A refusal is printed now."""
     cmp = gh_json(['api', f"repos/{repo}/compare/{pr['baseRefName']}...{pr['headRefOid']}"], env)
     if not cmp.get('behind_by'):
         return True
-    subprocess.run([GH, 'pr', 'update-branch', pr['url']], env=env, capture_output=True, text=True, timeout=120, check=False)
+    n = pr['url'].rstrip('/').rsplit('/', 1)[-1]
+    r = subprocess.run([GH, 'api', '-X', 'PUT', f'repos/{repo}/pulls/{n}/update-branch',
+                        '-f', f"expected_head_sha={pr['headRefOid']}"],
+                       env=env, capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode:
+        print(f"task-agent: auto-merge {pr['url']} not brought up to date: {(r.stderr or r.stdout).strip()[:200]}",
+              file=sys.stderr)
     return False
 
 
@@ -2442,19 +3217,30 @@ def automerge_one(pr, rules, env, tried):
     exactly the head that was checked and reviewed."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
-    if check_count(pr, env) < rules.get('min_checks', 1):
-        return False  # none yet (just pushed) or none at all: never read as green
+    if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
+        return False  # running, failed, or too few passed (a skipped one never counts): never read as green
     task = task_of(pr['url'])
-    ok, why = agentrun.merge_gate(pr['url'], task or {'title': pr['title'], 'body': pr.get('body') or ''}, GH, CLAUDE, env)
+    if not task:  # never reviewed against the PR's own (agent-written) body
+        tried[pr['url']] = pr['headRefOid']
+        print(f"task-agent: auto-merge {pr['url']} held: no doing task names it", file=sys.stderr)
+        return False
+    policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
+    passed = tried.get(pr['url'] + '#passed') == pr['headRefOid']  # reviewed before, only GitHub refused the merge
+    ok, why = (True, '') if passed else agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
     if ok is None:
-        return False  # checks still run
-    tried[pr['url']] = pr['headRefOid']
+        return False  # checks still run, or the reviewer waits for the plan's limit: costs no try
     if not ok:
+        if not isinstance(why, agentrun.Unfinished) or tries_used(pr, tried):
+            tried[pr['url']] = pr['headRefOid']
         print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
         return False
+    tried[pr['url'] + '#passed'] = pr['headRefOid']
     if stopped():
         return False  # the kill switch came while it reviewed
-    subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
+    if tries_used(pr, tried):  # counted before the call, so a merge that hangs counts too
+        tried[pr['url']] = pr['headRefOid']
+    if not passed:
+        subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
@@ -2463,17 +3249,31 @@ def automerge_one(pr, rules, env, tried):
     return task or {}
 
 
-def merged_bookkeeping(pr, task):
+def merged_bookkeeping(pr, task, rules=None):
     """The merged PR's task: a note with the rollback, then done. A hub blip here never loses the merge's record."""
     if task:
         note(task['id'], f"✅ Merged {pr['url']} by itself: below the autonomy line, every check green on current main, "
-                         'an independent review passed. ' + ROLLBACK)
+                         'an independent review passed. ' + ((rules or {}).get('rollback') or ROLLBACK))
         cli.call(f"/api/tasks/{task['id']}", {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
 
 
+def repo_state(log, key, repo):
+    """`_stopped` / `_titles` of one repo. An older file kept them for every repo at once (a string, a flat
+    {title: at}): that still counts, for every repo."""
+    got = log.get(key)
+    if isinstance(got, str):  # the old breaker: stops every repo until removed by hand
+        return got
+    if not isinstance(got, dict):
+        return {} if key == '_titles' else ''
+    if key == '_titles':
+        flat = {k: v for k, v in got.items() if not isinstance(v, dict)}
+        return {**flat, **(got.get(repo) or {})}
+    return got.get(repo) or ''
+
+
 def reverted(rules, log, env):
-    """An auto-merged PR that a later commit on main reverts (`Revert "<title>"`): the breaker trips."""
-    mine = log.get('_titles') or {}
+    """An auto-merged PR of this repo that a later commit on its main reverts (`Revert "<title>"`): the breaker trips."""
+    mine = repo_state(log, '_titles', rules['repo'])
     if not mine:
         return ''
     since = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(min(mine.values())))
@@ -2486,55 +3286,330 @@ def reverted(rules, log, env):
 
 
 def breaker_tripped(rules, log, env):
-    """Stopped for good (until `_stopped` is removed from STATE/automerged.json) once a merge it made was reverted."""
-    if log.get('_stopped'):
+    """This repo stopped for good (until its entry in `_stopped` of STATE/automerged.json is removed) once a merge it
+    made was reverted. Another repo's revert never stops it."""
+    if repo_state(log, '_stopped', rules['repo']):
         return True
     hit = reverted(rules, log, env)
     if not hit:
         return False
-    log['_stopped'] = f'{time.strftime("%Y-%m-%d %H:%M")}: reverted "{hit}"'
+    log['_stopped'] = dict(log.get('_stopped') or {}, **{rules['repo']: f'{time.strftime("%Y-%m-%d %H:%M")}: reverted "{hit}"'})
     send(['--key', f"automerge-stopped-{rules['repo']}", f"⛔ Auto-merge {rules['repo'].rsplit('/', 1)[-1]} zastaven: "
           f"změnu „{hit}“ někdo vrátil (revert). Dál se nic nemerguje samo, dokud to nepovolíš."])
     return True
 
 
 def automerge():
-    """Every repo with an automerge.json: its open PRs below the line, oldest first, up to `per_day` merges a day,
-    in its merge hours, and never again after one of its merges was reverted (the breaker)."""
+    """Every repo with an automerge.json on its GitHub default branch: its open PRs below the line, oldest first, up
+    to `per_day` merges a day, in its merge hours, and never again after one of its merges was reverted (the breaker)."""
     env = None
-    for repo_dir in sorted(glob.glob(os.path.join(PROJECTS, '*', ''))):
-        rules = automerge_rules(repo_dir)
-        if not rules:
-            continue
-        path, log, today = merged_today(rules)
+    for slug in automerge_repos():
         env = env or gh_env()
-        if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
+        step(f'auto-merge {slug}', automerge_repo, slug, env)  # one repo's failure never stops the next
+
+
+def automerge_repo(slug, env):
+    rules = github_rules(slug, env)
+    if not rules:
+        return
+    path, log, today = merged_today(rules)
+    if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
+        save_log(path, log)
+        return
+    if not merge_hours(rules):
+        return  # nothing merges: no reads either (a night's red main alarms at the first merge hour)
+    unread = log.setdefault('_unread', {})
+    try:
+        red = main_red(rules, env)
+        unread.pop(rules['repo'], None)
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+        unread[rules['repo']] = unread.get(rules['repo'], 0) + 1  # unknown is not green: merges pause at once,
+        if unread[rules['repo']] < UNREAD_ALARM:  # a blip alarms nobody
             save_log(path, log)
+            return
+        red = 'its checks could not be read'  # one alarm per run of failures, whatever the error says
+        print(f"task-agent: {rules['repo']} main unreadable: {str(e)[:200]}", file=sys.stderr)
+    red_alarm(rules, log, red, env)
+    save_log(path, log)
+    if red:
+        return
+    merge_round(rules, env, path, log, today)  # past the day cap it still names what waits (stuck PRs)
+
+
+PR_FIELDS = ('url,title,body,isDraft,headRefOid,headRefName,baseRefName,createdAt,author,isCrossRepository,'
+             'labels,statusCheckRollup')
+
+
+def ready_head(url, runs_too=False):
+    """The head a session handed to the gate (`tasks ready`): the newest such note naming this PR on its doing task.
+    A run's own hand-off counts only for `runs_too`, which decides who hears of the PR, never whether it merges."""
+    try:
+        task = task_of(url) or {}
+    except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # a hub blip (cli.call exits): the run's record
+        return None
+    if str(task.get('project') or '').lower() != url.split('/pull/')[0].rsplit('/', 1)[-1].lower():
+        return None  # a hand-off counts only on a task of the PR's own repo
+    # Every session the agent started on this task (pickup, refix, checker) names itself in a task-agent note.
+    runs = {m.group(1) for c in task.get('comments') or [] if c.get('author') == ME
+            for m in [re.search(r'session ([0-9a-f]{8})', str(c.get('text') or ''))] if m}
+    for c in reversed(task.get('comments') or []):
+        who = str(c.get('author') or '')
+        if not who.startswith('Claude Code') or (not runs_too and who.removeprefix('Claude Code ')[:8] in runs):
+            continue  # an agent run's PRs are labelled by label_prs (rework rules), never handed over by the run
+        m = READY.search(c.get('text') or '')
+        if m and m.group(1) == url:
+            return m.group(2)
+    return None
+
+
+def head_problem(pr, rules, env):
+    """'' when the PR's head is the one an unattended run left (label_prs) or a session handed over (`tasks ready`),
+    or that head plus only GitHub's own update-branch merges (made by `up_to_date`); a push by anyone else since
+    holds it. A session's hand-off, when there is one, counts over the run's record."""
+    try:
+        with open(os.path.join(CONTROL, LABELLED)) as f:
+            left = json.load(f).get(pr['url'])
+    except (OSError, ValueError):
+        left = None
+    left = left.get('head') if isinstance(left, dict) else left
+    left = ready_head(pr['url']) or left
+    if not left:
+        return 'no head recorded by an unattended run or `tasks ready`'
+    if left == pr['headRefOid']:
+        return ''
+    cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{left}...{pr['headRefOid']}"], env) or {}
+    # The compare lists the base's own commits an update brought in too (2026-12-13: #95 was held for main's 21), so
+    # walk the head's first-parent line back to the recorded head: every step must be GitHub's own update merge.
+    # The compare's list stops after a page (oldest first): a step missing from it is read on its own.
+    by = {c.get('sha'): c for c in cmp.get('commits') or []}
+    sha, ours, steps = pr['headRefOid'], cmp.get('status') == 'ahead', 0
+    while ours and sha != left:
+        steps += 1  # each update adds one step: far more than any PR sees, never an endless walk
+        c = by.get(sha) or (gh_json(['api', f"repos/{rules['repo']}/commits/{sha}"], env) or {}
+                            if sha and steps <= 20 else {})
+        ours = (len(c.get('parents') or []) == 2 and (c.get('committer') or {}).get('login') == 'web-flow'
+                # the login comes from the email, which anyone can set locally: only GitHub's own signature proves it
+                and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
+                and on_base(c['parents'][1].get('sha'), rules, env))
+        sha = c['parents'][0].get('sha') if ours else sha
+    return '' if ours else PUSHED_SINCE
+
+
+PUSHED_SINCE = 'pushed to since the agent run left it'
+
+
+def finished_by_a_run(pr, why):
+    """A run reworked a PR some session had handed over first, and handed over this very head: the gate may not merge
+    it, and he heard nothing of it until he asked (task 2475, 2026-12-22). So it becomes a merge card for him."""
+    return why == PUSHED_SINCE and ready_head(pr['url'], runs_too=True) == pr['headRefOid']
+
+
+def on_base(sha, rules, env):
+    """The merged-in side of an update-branch merge is the base itself (GitHub's API and conflict editor also commit
+    as web-flow, with any branch)."""
+    if not sha:
+        return False
+    got = gh_json(['api', f"repos/{rules['repo']}/compare/{rules.get('base', 'main')}...{sha}"], env) or {}
+    return got.get('status') in ('behind', 'identical')
+
+
+MERGE_ASK = re.compile(r'(?:merge https://github\.com/|press Merge on )')  # both wordings: old cards still wait
+MERGE_REMIND_DAYS = 2  # a merge only he can do that waited this many working days comes back on top of Decisions
+
+
+def say_his_merges(held, log):
+    """PRs handed to the gate that it may never merge (a denied path, a loosened check) wait on him: say so on their
+    task as one question naming every such PR of that task (a second `⏳` note on a task withdraws the first card),
+    instead of only in `sync-prs --dry-run` (task 2478: two finished PRs sat a day marked ready while the gate could
+    never land them). Asked once while its card waits: a new push alone never asks again (task 2629 got 5 cards in 3
+    days), nor does it push out a card a session wrote for the same PR. Asked again when it waited MERGE_REMIND_DAYS (task
+    2475's sat 8 days unseen) or when the card is gone and the PR changed or a working day passed. A hub blip or a PR
+    with no doing task is tried again next round."""
+    told = log.setdefault('_told', {})
+    by_task = {}
+    for pr, why in held:
+        try:
+            task = task_of(pr['url'])
+        except (SystemExit, KeyError, RuntimeError, OSError, ValueError):  # a hub blip (cli.call exits)
             continue
-        if len(today) >= rules.get('per_day', 3) or not merge_hours(rules):
+        if task:
+            by_task.setdefault(str(task['id']), (task, []))[1].append((pr, why))
+    for tid, (task, prs) in by_task.items():
+        key = sorted(f"{pr['url']}@{pr['headRefOid']}" for pr, _ in prs)
+        try:
+            since = ask_to_merge_since(cards_on(task['id']), key, told.get(tid))
+            if since is None:
+                continue
+            note(task['id'], merge_ask(prs, since))
+        except (SystemExit, KeyError, RuntimeError, OSError, ValueError):
             continue
-        merge_round(rules, env, path, log, today)
+        told[tid] = {'key': key, 'at': NOW(), 'since': since or NOW()}
+
+
+def cards_on(tid):
+    """The questions on this task that wait for him now, whoever asked."""
+    got = cli.call(f'/api/questions?status=open&task={tid}', auth=False).get('questions') or []
+    return [q for q in got if q.get('task_id') == tid]  # an older hub reads task=1 as "any task"
+
+
+def ask_to_merge_since(cards, key, before):
+    """None = don't ask now; else since when he has been asked (0 = never)."""
+    urls = {k.rsplit('@', 1)[0] for k in key}
+    before = before if isinstance(before, dict) else {'key': before or []}  # an older record: only the heads
+    known = {k.rsplit('@', 1)[0] for k in before['key']} == urls
+    since = before.get('since') or 0
+    waiting = [q for q in cards if urls <= set(PR_URL.findall(json.dumps(q, ensure_ascii=False)))]
+    if waiting:  # his to answer already, whoever asked
+        asked = max(q['created_at'] for q in waiting)
+        if days_waited(asked) < MERGE_REMIND_DAYS or any(q.get('asked_by') != ME for q in waiting):
+            return None
+        return min(since or asked, asked)
+    if known and before['key'] == key and (days_waited(before.get('at') or 0) < 1):
+        return None  # the card was taken off today: not put straight back
+    return since if known else 0
+
+
+def days_waited(at):
+    return working_days_since(datetime.datetime.fromtimestamp(at, datetime.UTC).isoformat())
+
+
+def merge_ask(prs, since):
+    """The card: what the change is on its first line, then why it is his, how long it waits, and the links."""
+    names = ', '.join(f'“{plain_title(pr)}”' for pr, _ in prs)
+    whys = '; '.join(f"#{pr['url'].rsplit('/', 1)[-1]} {why}" for pr, why in prs)
+    days = days_waited(since) if since else 0
+    return (f"⏳ Needs you: press Merge on {short(names, 200, '…”')}?\n" + '\n'.join(pr['url'] for pr, _ in prs) + '\n'
+            + (f'It has waited {days} working days. ' if days else '') + f'The merge gate leaves it to you: {whys}.')
+
+
+def plain_title(pr):
+    """A PR's title without its `feat(meetings): ` prefix."""
+    title = TITLE.sub('', pr.get('title') or '').strip() or pr['url'].rsplit('/', 1)[-1]
+    return title[:1].upper() + title[1:]
 
 
 def merge_round(rules, env, path, log, today):
-    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json',
-                   'url,title,body,isDraft,headRefOid,baseRefName,createdAt,author,isCrossRepository'], env)
+    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json', PR_FIELDS], env)
     tried = log.setdefault('_reviewed', {})
+    held, waiting = [], {}
     for pr in sorted(prs, key=lambda p: p['createdAt']):
-        if len(today) >= rules.get('per_day', 3) or stopped():
+        if stopped():
             break
-        if below_line(pr, rules) or files_problem(pr_files(pr, rules, env), rules):
+        if len(today) >= rules.get('per_day', 3):
+            waiting[pr['url']] = "the day's merge cap is used"
             continue
-        task = automerge_one(pr, rules, env, tried)
+        try:
+            if is_dependabot(pr):
+                why = dependabot_problem(pr, pr_files(pr, rules, env), pr_commits(pr, rules, env), rules)
+                waiting[pr['url']] = why or 'behind main or its checks have not all passed'
+                task = False if why else merge_dependabot(pr, rules, env, tried)
+            else:
+                why = below_line(pr, rules) or head_problem(pr, rules, env)
+                if why:
+                    waiting[pr['url']] = why
+                    if finished_by_a_run(pr, why):
+                        held.append((pr, 'an agent finished it after a session had handed it over'))
+                    continue  # else not handed over, or pushed since: the session's to redo, not his
+                why = files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
+                if why:
+                    waiting[pr['url']] = why
+                    held.append((pr, why))
+                    continue
+                waiting[pr['url']] = 'the fresh review held it, or its checks have not all passed'
+                task = automerge_one(pr, rules, env, tried)
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+            print(f"task-agent: auto-merge {pr['url']} skipped: {str(e)[:200]}", file=sys.stderr)  # the next PR goes on
+            continue
         save_log(path, log)  # the review it spent counts even when the merge did not happen
         if task is False:
             continue
+        waiting.pop(pr['url'], None)
         today.append({'url': pr['url'], 'at': NOW()})
         log[rules['repo']] = today
-        log.setdefault('_titles', {})[pr['title']] = NOW()
+        titles = log.get('_titles') if isinstance(log.get('_titles'), dict) else {}
+        titles.setdefault(rules['repo'], {})[pr['title']] = NOW()
+        log['_titles'] = titles
         save_log(path, log)  # before anything else can fail: the day cap and the breaker need it
         print(f"task-agent: auto-merged {pr['url']}", file=sys.stderr)
-        step('auto-merge task', merged_bookkeeping, pr, task)
+        step('auto-merge task', merged_bookkeeping, pr, task, rules)
+    if held:
+        say_his_merges(held, log)
+        save_log(path, log)
+    say_stuck(rules, prs, waiting, log)
+    save_log(path, log)
+
+
+STUCK_DAYS = 1  # Google eng-practices: respond within one business day
+
+
+def working_days_since(iso):
+    """Whole working days (Monday to Friday) from `iso` to now."""
+    start = datetime.datetime.fromisoformat(iso.replace('Z', '+00:00'))
+    start = start if start.tzinfo else start.replace(tzinfo=datetime.UTC)
+    now = datetime.datetime.fromtimestamp(NOW(), datetime.UTC)
+    days, day = 0, start
+    while day + datetime.timedelta(days=1) <= now:
+        day += datetime.timedelta(days=1)
+        days += day.weekday() < 5
+    return days
+
+
+def say_stuck(rules, prs, waiting, log):
+    """Green PRs open over one working day show on Beacon as stuck, each with the reason it waits (nothing closes
+    by itself): one notice per repo listing them, again only when a PR not told before joins (a PR whose checks
+    re-run after an update drops out and back without a second notice); a closed PR leaves the record."""
+    stuck = [(pr, waiting[pr['url']]) for pr in prs if waiting.get(pr['url'])
+             and working_days_since(pr['createdAt']) > STUCK_DAYS and all_green(pr.get('statusCheckRollup') or [], 1)]
+    told = set(log.setdefault('_stuck', {}).get(rules['repo']) or []) & {pr['url'] for pr in prs}
+    new = [pr for pr, _ in stuck if pr['url'] not in told]
+    log['_stuck'][rules['repo']] = sorted(told | {pr['url'] for pr, _ in stuck})
+    if not new:
+        return
+    lines = '\n'.join(f"• {pr['title'][:70]}: {why} {pr['url']}" for pr, why in stuck[:10])
+    more = f'\n… and {len(stuck) - 10} more' if len(stuck) > 10 else ''
+    send(['--key', f"stuck-prs-{rules['repo']}", f"⏸️ {rules['repo'].rsplit('/', 1)[-1]}: {len(stuck)} green PRs "
+          f"open over {STUCK_DAYS} working day\n{lines}{more}"])
+
+
+def merge_and_sync():
+    if not stopped():  # the kill switch stops merges too; the PR check below still runs
+        step('auto-merge', automerge)
+    step('merge cards', drop_dead_merge_cards)
+    sync_prs(force=True)
+    return 0
+
+
+def automerge_dry(rules_file=None):
+    """Read-only: every open PR of each repo with rules and why it would be held (or 'eligible'). No review, no
+    update-branch, no merge. `rules_file` stands in for its repo's GitHub copy (a rules change not on main yet)."""
+    env = gh_env()
+    local = None
+    if rules_file:
+        with open(rules_file) as f:
+            local = json.load(f)
+    slugs = automerge_repos()
+    if local and local['repo'] not in slugs:
+        slugs.append(local['repo'])
+    for slug in slugs:
+        rules = local if local and local['repo'].lower() == slug.lower() else github_rules(slug, env)
+        if not rules:
+            print(f'{slug}: no rules on its default branch')
+            continue
+        for pr in sorted(gh_json(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '50', '--json', PR_FIELDS],
+                                 env) or [], key=lambda p: p['createdAt']):
+            if is_dependabot(pr):
+                why = dependabot_problem(pr, pr_files(pr, rules, env), pr_commits(pr, rules, env), rules)
+                print(f"{pr['url']}  {'held: ' + why if why else 'eligible (Dependabot patch)'}  ({pr['title'][:60]})")
+                continue
+            why = [x for x in (below_line(dict(pr, labels=[{'name': AGENT_LABEL}]), rules),
+                               files_problem(pr_files(pr, rules, env), rules),
+                               commits_problem(pr_commits(pr, rules, env))) if x]
+            if AGENT_LABEL not in [x.get('name') for x in pr.get('labels') or []]:
+                why.insert(0, f'no {AGENT_LABEL} label')
+            elif head := head_problem(pr, rules, env):  # the real pass holds it too
+                why.insert(0, head)
+            print(f"{pr['url']}  {'held: ' + '; '.join(why) if why else 'eligible'}  ({pr['title'][:60]})")
+    return 0
 
 
 def save_log(path, log):
@@ -2551,6 +3626,31 @@ def pr_state(url, env):
         return None
     state = r.stdout.strip()
     return state if r.returncode == 0 and state in ('OPEN', 'MERGED', 'CLOSED') else None
+
+
+GOES_ON = re.compile(r'\b(?:combined|included|replaced|superseded|folded|moved|continues?|goes on|lives on)\b'
+                     r'[^.\n]{0,40}?(?:(https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)|#(\d+)\b)', re.I)
+NOT_THERE = re.compile(r"(?:\b(?:not|never|without)\b|n[^\w\s]t\b)[^.:;,\n]{0,60}$", re.I)  # "not included in", "but not by"
+
+
+def closing_words(url, env):
+    """What the owner's login (his agents write with it) last said on a closed PR, on one line; '' when nothing."""
+    try:
+        got = gh_json(['pr', 'view', url, '--json', 'comments'], env)
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        return ''
+    said = [c.get('body') or '' for c in (got.get('comments') or [] if isinstance(got, dict) else [])
+            if (c.get('author') or {}).get('login') == GITHUB]
+    return short(' '.join(said[-1].split()), 300, '…') if said else ''
+
+
+def goes_on_in(url, words):
+    """The PR a closed one says it was put into (`Combined into …/pull/155`, `Replaced by #153`), or None."""
+    m = next((m for m in GOES_ON.finditer(words) if not NOT_THERE.search(words[:m.start(m.lastindex or 1)])), None)
+    if not m:
+        return None
+    other = m.group(1) or f"{url.rsplit('/', 1)[0]}/{m.group(2)}"
+    return other if other != url else None
 
 
 def sync_prs(force=False):
@@ -2589,8 +3689,51 @@ def sync_prs(force=False):
             cli.call(f"/api/tasks/{t['id']}", {'status': 'done', 'tags': tags})
             note(t['id'], f'✅ PR {names} merged on GitHub, so the task is done.')
         else:
-            cli.call(f"/api/tasks/{t['id']}", {'status': 'todo', 'tags': tags})
-            note(t['id'], f'↩️ PR {names} was closed without merging. Back on his list.')
+            closed_unmerged(t['id'], newest[-1], names, prs, tags, env)
+
+
+def closed_unmerged(tid, url, names, prs, tags, env):
+    """A task whose PR was closed: it waits for the PR its work moved into, else it goes back on his list."""
+    words = closing_words(url, env)
+    other = goes_on_in(url, words)
+    if other and other not in prs and pr_state(other, env) in ('OPEN', 'MERGED'):
+        # The next pass closes the task on that one's merge; going back, it would be built a second time.
+        note(tid, f'↪️ PR {names} was closed; its work goes on in {other}.')
+        return
+    cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': tags})
+    note(tid, f'↩️ PR {names} was closed without merging. Back on his list.'
+         + (f' Said there: "{PR_URL.sub(short_pr, words)}"' if words else ''))
+
+
+def short_pr(m):
+    return '#' + m.group(0).rsplit('/', 1)[-1]
+
+
+def drop_dead_merge_cards():
+    """The gate's own "press Merge" cards whose PRs are all merged or closed leave Decisions: three asked him to merge
+    PRs an agent had closed hours before (2026-12-22). A closed one's note names the PR, so the next `sync_prs` moves
+    the task; a merged one only loses its card, for the task may hold more work."""
+    env = None
+    for q in cli.call('/api/questions?status=open&kind=task', auth=False).get('questions') or []:
+        prs = merge_card_prs(q)
+        if not prs:
+            continue
+        env = env or gh_env()
+        states = [pr_state(pr, env) for pr in prs]
+        if None in states or 'OPEN' in states:
+            continue
+        names = ', '.join('#' + pr.rsplit('/', 1)[-1] for pr in prs)
+        closed = 'CLOSED' in states
+        cli.call(f"/api/questions/{q['id']}/withdraw", {'note': f"PR {names} {'was closed' if closed else 'is merged'}"})
+        if closed and q.get('task_id'):
+            note(q['task_id'], f"🧹 The merge question left Decisions: {', '.join(prs)} was closed without merging.")
+
+
+def merge_card_prs(q):
+    """The PRs a merge card of the gate (`say_his_merges`) asks about; [] for any other question."""
+    if q.get('asked_by') != ME or not MERGE_ASK.match(q.get('question') or ''):
+        return []
+    return list(dict.fromkeys(PR_URL.findall(f"{q['question']}\n{q.get('context') or ''}")))
 
 
 def land_moves():
@@ -2649,12 +3792,12 @@ def take_answers(tid):
 
 
 def reply(tid, text, noted=False):
-    """His Telegram reply about a task, passed on verbatim by Hermes. `merge` merges the PR the
+    """His answer about a task from the Decisions page, passed on verbatim by answer-dispatcher. `merge` merges the PR
     agent opened, `drop` drops the task, `mine` keeps it his; anything else is an answer or a
     change request: noted as his, and the task goes back to the agent. Prints one line for him."""
     word = ' '.join(text.lower().strip(' .!?`"\'').split())
     if word in STOP_WORDS:  # the kill switch: a reply to any of the agent's messages
-        stop_agent(f'his "{text.strip()[:40]}" on Telegram (#{tid})')
+        stop_agent(f'his "{text.strip()[:40]}" on Beacon (#{tid})')
         print('Zastaveno: agent nezačne nic nového (a běžící běh ukončil), dokud nenapíšeš start.')
         return 0
     if word in START_WORDS:
@@ -2675,7 +3818,7 @@ def reply(tid, text, noted=False):
         env = gh_env()
         ok, why = agentrun.merge_gate(pr, task, GH, CLAUDE, env)
         if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
-            note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again once they finish.' if ok is None else ''}")
+            note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again in a while.' if ok is None else ''}")
             print(f"Not merged #{tid}: {why}"[:300])
             return 1
         subprocess.run([GH, 'pr', 'ready', pr], env=env, capture_output=True, text=True, timeout=60)
@@ -2684,33 +3827,33 @@ def reply(tid, text, noted=False):
         if r.returncode != 0:
             print(f"Couldn't merge #{tid}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['no reason given']}"[:300])
             return 1
-        # His note first: it answers the task's open question, which closing would withdraw.
-        note(tid, f'✅ Merged {pr} (his reply on Telegram).', OWNER)
+        # The note first, then the claim: closing would withdraw a card still open on the task.
+        note(tid, f'✅ Merged {pr} (his answer on Beacon).', RELAY)
         take_answers(tid)
         cli.call(f'/api/tasks/{tid}', {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
         print(f'Merged. #{tid} is done.')
     elif word in DROP and re.search(rf'-- AGENT #{tid}\b', json.dumps(task.get('comments') or [], ensure_ascii=False)):
         # A repo agent's change is still in the game (marked `-- AGENT #id`): dropping the task would leave it there.
         # The agent takes it back and reverts its lines first, then closes the task itself.
-        note(tid, f'{text.strip()} (vrať změny agenta a zavři úkol)', OWNER)
+        note(tid, f'{text.strip()} (vrať změny agenta a zavři úkol)', RELAY)
         take_answers(tid)
         cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [*[t for t in task['tags'] if t != TAG], TAG]})
         print(f'Understood. The agent reverts its change on #{tid}, then closes it.')
     elif word in DROP:
         if pr:
             subprocess.run([GH, 'pr', 'close', pr, '--delete-branch'], env=gh_env(), capture_output=True, timeout=60)
-        note(tid, '🗑️ Dropped (his reply on Telegram).' + (f' Closed {pr}.' if pr else ''), OWNER)
+        note(tid, '🗑️ Dropped (his answer on Beacon).' + (f' Closed {pr}.' if pr else ''), RELAY)
         take_answers(tid)
         cli.call(f'/api/tasks/{tid}', {'status': 'dropped', 'tags': [t for t in task['tags'] if t != TAG]})
         print(f'Dropped #{tid}' + (' and closed its PR.' if pr else '.'))
     elif word in MINE:
         cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [t for t in task['tags'] if t != TAG]})
-        note(tid, '👉 He takes it himself (his reply on Telegram).', OWNER)
+        note(tid, '👉 He takes it himself (his answer on Beacon).', RELAY)
         take_answers(tid)
         print(f'Very well, #{tid} is yours.')
     else:
         if not noted:  # answered on the task itself: his note is there already
-            note(tid, text.strip(), OWNER)  # an answer: a `needs-spec` question is answered by it
+            note(tid, text.strip(), RELAY)  # an answer: the spec check reads it as his (HIS)
         cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [*[t for t in task['tags'] if t not in (TAG, 'needs-spec')], TAG]})
         if allowed(task):  # this agent works it next; a task outside its scope is answer-dispatcher's to resume
             take_answers(tid)
@@ -2727,17 +3870,26 @@ def step(name, fn, *args):
         return None
 
 
+# Thirteen timers fire in the same second and the first one takes every sibling's lock for its orphan sweep: the
+# others read that as a live run and lost their minute, 604 times in 3 days (2026-12-22). A sweep takes seconds.
+LOCK_WAIT = float(os.environ.get('TASK_AGENT_LOCK_WAIT', '10'))
+
+
 def hold_lock():
     """The box's run lock, held until the process exits: a run by hand (`--id`) and the timer's
     never work at once, and while it is held nobody is mid-run, which the orphan sweep relies on."""
     os.makedirs(STATE, exist_ok=True)
     f = open(os.path.join(STATE, 'lock'), 'w')
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
+    give_up_at = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.monotonic() >= give_up_at:
+                f.close()
+                return None
+        time.sleep(0.2)
 
 
 def sibling_locks():
@@ -2777,10 +3929,8 @@ def main(argv=None):
         print('Agent zase běží.' if was else 'Agent už běží.')
         return 0
     if argv[:1] == ['sync-prs']:  # its own timer (task-pr-sync): runs whatever mode the agent is in (task 1828)
-        if not stopped():  # the kill switch stops merges too; the PR check below still runs
-            step('auto-merge', automerge)
-        sync_prs(force=True)
-        return 0
+        # `sync-prs --dry-run [rules.json]`: read-only, which open PRs would merge alone and why the rest stay his
+        return automerge_dry(*argv[2:3]) if argv[1:2] == ['--dry-run'] else merge_and_sync()
     if argv[:1] == ['scorecard']:
         return show_scorecard(argv[1:])
     if argv[:1] == ['reply']:
@@ -2875,15 +4025,15 @@ def chores():
         step('moves land', land_moves)
     if not ONLY and not TAPPED_ONLY:
         step('PR sync', sync_prs)
-        if not paused():  # paused: nothing routed, and only a move he tapped is worked
+        if not paused() and not limited():  # paused: nothing routed, and only a move he tapped is worked
             for t in step('routing', to_route) or []:
                 step(f'routing #{t["id"]}', route, t)
 
 
 def held_back():
     """True when no task may start now: the kill switch, the spend cap or the day's runs used up."""
-    if stopped():
-        return True  # the kill switch or the circuit breaker: `start` lifts it
+    if stopped() or limited():
+        return True  # the kill switch or the circuit breaker (`start` lifts it), or the plan's limit until it resets
     why = step('spend cap', money_stop)
     if why:
         if ONLY:

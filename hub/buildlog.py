@@ -5,7 +5,7 @@ can navigate". Nothing here is copied: each piece is read where it already lives
 
   - sessions, time, cost, prompts: this hub's own store (every machine's collector);
   - what Claude said (each turn's last reply, the ✅/⚠️ line): ai-corpus on this box (CORPUS_DB, read-only);
-  - screenshots and each game repo's commits: buildlog-shots on the home server (BUILDLOG_URL), fed by
+  - screenshots and each game repo's commits: buildlog-shots wherever it runs (hub/routes.py, app `buildlog`), fed by
     game-buildlog capture/shots.py on the machines that ran the sessions.
 
 Games are the projects in settings `projects` whose `what` says game.
@@ -25,12 +25,12 @@ import time
 import urllib.parse
 import urllib.request
 
+import apps
 import settings
 from apps import NET_ERRORS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORPUS_DB = os.environ.get('CORPUS_DB', os.path.join(settings.p('corpus'), 'corpus.db'))
-BUILDLOG_URL = os.environ.get('BUILDLOG_URL', settings.APPS['buildlog'])
 SPAN = 400          # days back the store can range over in one go
 SHOWN = 6           # sessions shown per day; the rest fold into "+N more"
 SMALL_MIN = 3       # a session under this many active minutes with no prompt is plumbing, not work
@@ -74,7 +74,7 @@ class BuildLog:
         if time.time() < self._shots_down_until:  # it just failed: don't make every load wait out the timeout again
             return None
         try:
-            with urllib.request.urlopen(BUILDLOG_URL + path, timeout=timeout) as r:
+            with urllib.request.urlopen(apps.url('buildlog') + path, timeout=timeout) as r:
                 return json.load(r)
         except NET_ERRORS:
             self._shots_down_until = time.time() + 60
@@ -265,5 +265,4 @@ class BuildLog:
                 'game': self.games.get(s.get('project'))}
 
     def image(self, handler, path, query=''):
-        from apps import proxy
-        return proxy(handler, BUILDLOG_URL, '/img/' + path + ('?' + query if query else ''))
+        return apps.proxy(handler, apps.url('buildlog'), '/img/' + path + ('?' + query if query else ''))

@@ -220,8 +220,16 @@ def comments_of(t: J) -> list[J]:
     return t.get('comments') or []
 
 
+HELPER_TIMEOUT = 60  # `secrets get` answers in seconds; a hung one must not stall the check
+TASKS_TIMEOUT = 420  # `tasks` waits out a frozen hub for up to 5 min itself (client/tasks RETRY_BUDGET): never cut that
+
+
 def run(*args: str) -> 'subprocess.CompletedProcess[str]':
-    r = subprocess.run(['tasks', *args], capture_output=True, text=True, check=False)
+    """One `tasks` call; hung, it reads as a failed one (exit 124), so the check goes on."""
+    try:
+        r = subprocess.run(['tasks', *args], capture_output=True, text=True, check=False, timeout=TASKS_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        r = subprocess.CompletedProcess(['tasks', *args], 124, '', f'timed out after {TASKS_TIMEOUT}s')
     if r.returncode:
         print(f"tasks {args[0]} {args[1]}: {r.stderr.strip()[:300]}", file=sys.stderr)
     return r
@@ -264,6 +272,15 @@ def propose_park(moot: list[J], by: dict[int, J]) -> bool:
     return True
 
 
+def token() -> str:
+    try:
+        return subprocess.run(['secrets', 'get', 'TASKS_TOKEN'], capture_output=True, text=True, check=False,
+                              timeout=HELPER_TIMEOUT).stdout.strip()
+    except subprocess.TimeoutExpired:  # as a failed `secrets get`: no token, each `tasks` call then says why
+        print(f'secrets get: no answer in {HELPER_TIMEOUT}s', file=sys.stderr)
+        return ''
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--apply', action='store_true', help='withdraw moot cards (and file the parking card with --tasks)')
@@ -285,8 +302,7 @@ def main() -> None:
             print(f"  #{d['id']} {clip(by[d['id']]['title'], 70)} | {clip(d['evidence'], 140)}")
     print(f'cost ${sum(COST):.2f} ({len(COST)} calls, {len(FAILED)} failed)')
     if a.apply:
-        os.environ['TASKS_TOKEN'] = os.environ.get('TASKS_TOKEN') or subprocess.run(
-            ['secrets', 'get', 'TASKS_TOKEN'], capture_output=True, text=True, check=False).stdout.strip()
+        os.environ['TASKS_TOKEN'] = os.environ.get('TASKS_TOKEN') or token()
         print(f'withdrew {sum(withdraw(d) for d in moot)}')
         if old_moot:
             print('parking card filed' if propose_park(old_moot, by) else 'parking card failed')

@@ -32,7 +32,7 @@ LAUNCHD_PREFIX = OWNER['launchd_prefix']  # his own launchd agents' label prefix
 DAYS = 7
 CACHE_S = 60
 SCHEDULED = '[scheduled] '
-COMMANDISH = re.compile(r'\.exe\b|^\S*[\\/]\S*\s|--\w')  # a command line standing in for a description
+COMMANDISH = re.compile(r'\.exe\b|^[^\s\\/]*[\\/]\S*\s|--\w')  # a command line standing in for a description
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_runs (
@@ -50,16 +50,27 @@ CREATE TABLE IF NOT EXISTS job_runs (
 CREATE INDEX IF NOT EXISTS job_runs_seen ON job_runs(last_seen);
 """
 
-# A transient unit's per-run suffix: answer-run-180-1795358745 is one run of answer-run.
-RUN_SUFFIX = re.compile(r'(?:-\d+)+$')
 KIND_WORD = {'timer': 'timer', 'daemon': 'always on', 'service': 'service', 'launchd': 'Mac agent',
              'cron': 'cron', 'schtask': 'scheduled task', 'transient': 'one-off'}
+
+
+RUN_TAG = re.compile(r'\d+|s[0-9a-f]{8}|p[0-9a-f]{6}')  # number, session or project mark (client/answer-dispatcher)
+
+
+def run_base(name):
+    """A name without a transient unit's per-run suffix: answer-run-180-s1a2b3c4d-p1a2b3c-1795358745 is one run
+    of answer-run."""
+    head, dash, tail = name.rpartition('-')
+    while dash and RUN_TAG.fullmatch(tail):
+        name = head
+        head, dash, tail = name.rpartition('-')
+    return name
 
 
 def group_of(job_id):
     """The job a run belongs to: its id without a transient unit's per-run numbers."""
     kind, _, name = (job_id or '').partition(':')
-    return f'{kind}:{RUN_SUFFIX.sub("", name) or name}' if name else job_id
+    return f'{kind}:{run_base(name) or name}' if name else job_id
 
 
 def model_name(m):
@@ -99,7 +110,8 @@ def prompt_key(text):
     for rx, name in KNOWN_PROMPTS:
         if rx.search(t):
             return name.lower()
-    t = re.sub(r'/tmp/\S+|https?://\S+|\b[0-9a-f]{8}-[0-9a-f-]{27}\b', ' ', t)
+    # NOSONAR(python:S5443) on the next line: a pattern that takes temp paths out of text, no file is touched
+    t = re.sub(r'/tmp/\S+|https?://\S+|\b[0-9a-f]{8}-[0-9a-f-]{27}\b', ' ', t)  # NOSONAR
     t = re.sub(r'[#?]?\d[\d.:-]*', ' ', t.lower())
     words = re.findall(r'[\w\']+', t)
     return ' '.join(words[:5]) or None
@@ -113,8 +125,10 @@ def prompt_label(text):
         if rx.search(t):
             return name
     t = re.sub(r'`[^`]*`|https?://\S+', '', t)
-    t = re.sub(r'/tmp/\S+\s*', '', t)
-    t = re.sub(r'\s*(?:for |on )?\d{4}-\d{2}-\d{2}\b|\s*\((?:#|\?|task )\d+[^)]*\)|\s*[#?]\d+\b', '', t)
+    # NOSONAR(python:S5443) on the next line: a pattern that takes temp paths out of text, no file is touched
+    t = ' '.join(re.sub(r'/tmp/\S+\s*', '', t).split())  # NOSONAR
+    # one space each: whitespace was collapsed above
+    t = re.sub(r' ?(?:for |on )?\d{4}-\d{2}-\d{2}\b| ?\((?:#|\?|task )\d[^)]*\)| ?[#?]\d+\b', '', t)
     t = ' '.join(t.split())
     first = re.split(r'(?<=[.!?:])\s', t, maxsplit=1)[0]
     return (first[:90] + '…') if len(first) > 90 else first
@@ -168,7 +182,7 @@ def launched_sessions(listed, first, linked):
         for p in (j.get('ai') or {}).get('launches') or []:
             launch.setdefault((machine, p), set()).add(group_of(jid))
     for k, (text, _) in first.items():
-        words = prompt_key(text).split() if text and k not in linked else []
+        words = (prompt_key(text) or '').split() if text and k not in linked else []
         jobs = launch.get((k[0], ' '.join(words[:3]))) if len(words) >= 3 else None
         if jobs and len(jobs) == 1:
             launched[k] = next(iter(jobs))
@@ -331,7 +345,7 @@ class AIJobs:
                     'model = coalesce(excluded.model, job_runs.model), effort = coalesce(excluded.effort, job_runs.effort)',
                     rows)
         except Exception as e:  # never fail a push over this
-            log.warning('%s: runs not stored: %s: %s', machine, type(e).__name__, e)
+            log.warning('%s: runs not stored: %s: %s', str(machine).replace('\r', ' ').replace('\n', ' '), type(e).__name__, e)
 
     # ------------------------------------------------------------ the view
 

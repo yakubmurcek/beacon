@@ -62,14 +62,15 @@ EFFORT_RE = re.compile(r"""--effort[ =]["']?(low|medium|high|xhigh|max)\b"""
                        r"""|["']--effort["']\s*,\s*["'](low|medium|high|xhigh|max)["']"""
                        r"""|\beffort["']?\s*[:=]\s*["'](low|medium|high|xhigh|max)["']""")
 # The opening words of a prompt a script sends: a sentence starting right after a quote or a heredoc.
-PROMPT_START_RE = re.compile(r'''(?:"""|\'\'\'|["'`]|<<-?\s*["']?\w+["']?\s*\n)\s*([A-Z][^\n"'`]{15,})''')
+PROMPT_START_RE = re.compile(r'''(?:"""|\'\'\'|["'`]|<<-?\s*["']?\w+["']?[^\S\n]*\n)\s*([A-Z][^\n"'`]{15,})''')
 ALIASES = {'opus', 'sonnet', 'haiku', 'fable', 'opusplan', 'default', 'best'}
 PATH_RE = re.compile(r"""(?:(?<=[\s"'=(:])|^)((?:~|\$HOME|\$\{HOME\}|/)[\w./@+-]+|[A-Za-z]:[\\/][\w.\\/@+ -]*?\.(?:py|ps1|sh|js|mjs|ts|bat|cmd))""")
 # Comment lines say what a script is about ("pauses the claude -p jobs"), not what it runs.
 COMMENT_RE = re.compile(r'^\s*(?:#|//|--|;|\*|/\*)')
 # Directories whose files are programs of his, worth reading; never interpreters or system libraries.
 SKIP_DIRS = ('/usr/bin/', '/bin/', '/usr/sbin/', '/sbin/', '/usr/lib/', '/lib/', '/opt/homebrew/bin/',
-             '/opt/homebrew/Cellar/', '/System/', '/Library/', '/proc/', '/dev/', '/etc/', '/tmp/', '/var/')
+             # NOSONAR(python:S5443) on the next line: path prefixes to skip, no file is touched
+             '/opt/homebrew/Cellar/', '/System/', '/Library/', '/proc/', '/dev/', '/etc/', '/tmp/', '/var/')  # NOSONAR
 
 
 def expand(p):

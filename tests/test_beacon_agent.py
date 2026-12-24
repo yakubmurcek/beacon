@@ -269,6 +269,27 @@ class DialogHookTest(unittest.TestCase):
         self.assertIn('on Beacon as a card', reply['permissionDecisionReason'])
         box.assert_called_once_with(SID, 501, ['Green', 'Black'])
 
+    def test_a_long_name_and_long_descriptions_still_fit_the_card(self):
+        """A long task name or ~180-character option descriptions once made shape_lint refuse the card."""
+        from hub.questions import shape_lint
+        opts = [{'label': f'Pick {i}', 'description': f'option {i} ' + 'because it is the careful way ' * 6}
+                for i in range(3)]
+        stdin = io.StringIO(json.dumps({'session_id': SID, 'tool_input': {'questions': [
+            {'question': 'Which way?', 'options': opts}]}}))
+        done = mock.Mock(returncode=0, stdout='?502  Which way?\n', stderr='')
+        with mock.patch.dict(os.environ, {'BEACON_AGENT': '1'}, clear=False), \
+                mock.patch.object(agent, 'read', return_value={'name': 'A very long task name ' * 10}), \
+                mock.patch.object(agent.subprocess, 'run', return_value=done) as run, \
+                mock.patch.object(agent.cli, '_write_box'):
+            agent.hook_ask(stdin, io.StringIO())
+        args = run.call_args[0][0]
+        ctx = args[args.index('-c') + 1]
+        self.assertTrue(all(len(o['description']) > 170 for o in opts))
+        self.assertEqual(shape_lint(ctx), [])
+        self.assertIn('…', ctx.splitlines()[0])
+        self.assertIn('---', ctx.splitlines())
+        self.assertIn('Pick 2', ctx)  # the descriptions stay on the card, folded below the line
+
     def test_a_refused_card_hands_the_reason_to_the_agent(self):
         out, _, box = self.run_hook({'BEACON_AGENT': '1'}, filed='tasks: refused: no context', code=1)
         reason = json.loads(out)['hookSpecificOutput']['permissionDecisionReason']

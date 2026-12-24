@@ -10,7 +10,7 @@ const config: NextConfig = {
   basePath: "/next",
   trailingSlash: true,
   images: { unoptimized: true },
-  // The pages read web/tokens.css and web/i18n-cs.js from the old app's folder: one source until it retires.
+  // The pages read web/tokens.css from the old app's folder: one source until it retires.
   turbopack: { root: repo },
   outputFileTracingRoot: repo,
   typedRoutes: true,

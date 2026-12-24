@@ -62,10 +62,11 @@ STATE = os.environ.get('BEACON_AGENTS_DIR', '/var/lib/beacon-agents')
 PROJECTS = os.environ.get('BEACON_AGENTS_PROJECTS', cast(str, settings.p('projects')))
 CLAUDE = os.environ.get('BEACON_AGENTS_CLAUDE') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude')
 CLAUDE_HOME = os.environ.get('BEACON_AGENTS_CLAUDE_HOME', os.path.expanduser('~/.claude'))
-TELL = os.environ.get('BEACON_AGENTS_TELL', 'telegram-alarm')
+TELL = os.environ.get('BEACON_AGENTS_TELL') or shutil.which('notify') or 'telegram-alarm'  # the alarm command, else its old name
 HC = os.environ.get('BEACON_AGENTS_HC') or shutil.which('hc') or '/usr/local/bin/hc'
 SPACE = 'beacon-agents'  # the Herdr app space every agent's tab sits in (labels herdr.space / herdr.tab)
 KEYS = {'Enter': 'enter', 'Down': 'down'}
+SYSTEMCTL_TIMEOUT = 30  # systemctl / systemd-run answer in well under a second
 UNIT = 'beacon-agent-'  # the usage brake never holds these (linux-setup claude-usage-brake HIS)
 MAX_LIVE = int(os.environ.get('BEACON_AGENTS_MAX', 5))  # ~460 MB each (measured) on a 10 GB box
 IDLE_H = float(os.environ.get('BEACON_AGENTS_IDLE_H', 2))
@@ -193,8 +194,12 @@ def mark(sid: str, name: str) -> None:
 
 def unit_running(sid: str) -> bool:
     """Its systemd unit is starting or running (two answers in one minute must not start it twice)."""
-    r = subprocess.run(['systemctl', 'list-units', '--all', '--plain', '--no-legend', f'{UNIT}*-{sid[:8]}.service'],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run(['systemctl', 'list-units', '--all', '--plain', '--no-legend', f'{UNIT}*-{sid[:8]}.service'],
+                           capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT)
+    except subprocess.TimeoutExpired:  # as a failed systemctl: not running (is_live still guards a second copy)
+        print(f'systemctl list-units: no answer in {SYSTEMCTL_TIMEOUT}s', file=sys.stderr)
+        return False
     return any(len(x.split()) > 2 and x.split()[2] in ('active', 'activating') for x in r.stdout.splitlines())
 
 
@@ -226,13 +231,15 @@ def start(task: int | None = None, brief: str | None = None, resume: str | None 
     write(sid, 'settings.json', {'hooks': {'PreToolUse': [{'matcher': 'AskUserQuestion', 'hooks': [
         {'type': 'command', 'command': f'{shlex.quote(sys.executable)} {shlex.quote(me)} hook-ask'}]}]}})
     unit = f'{UNIT}{task or "x"}-{sid[:8]}'
-    subprocess.run(['systemctl', 'reset-failed', unit], capture_output=True)
+    with contextlib.suppress(subprocess.TimeoutExpired):  # best effort, as its failure is
+        subprocess.run(['systemctl', 'reset-failed', unit], capture_output=True, timeout=SYSTEMCTL_TIMEOUT)
     try:
         subprocess.run(['systemd-run', '--no-block', '--collect', '--unit', unit,
                         f'--description=Beacon agent: {name}', '--setenv=HOME=/root',
                         f"--setenv=PATH={os.environ.get('PATH', '/usr/bin:/bin')}",
-                        f'--setenv=BEACON_AGENTS_DIR={STATE}', me, 'run', sid], check=True, capture_output=True, text=True)
-    except (OSError, subprocess.SubprocessError):
+                        f'--setenv=BEACON_AGENTS_DIR={STATE}', me, 'run', sid], check=True, capture_output=True, text=True,
+                       timeout=SYSTEMCTL_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):  # failed or hung (TimeoutExpired)
         mark(sid, 'broken')  # no start is under way: his answer goes the old way at once, not after START_S
         raise
     if task:
@@ -570,6 +577,9 @@ def channel() -> None:
 
 # ---------- the question-dialog hook ----------
 
+ASK_NAME_MAX = 80  # the agent's name in the card's why line
+
+
 def hook_ask(stdin: TextIO = sys.stdin, out: TextIO = sys.stdout) -> int:
     """His pick "Text" (2026-11-24): a dialog would lock the agent until clicked in the chat, where no Beacon answer
     reaches it. Each question becomes a Beacon card; the agent writes it as plain text and ends its turn."""
@@ -585,9 +595,17 @@ def hook_ask(stdin: TextIO = sys.stdin, out: TextIO = sys.stdout) -> int:
     for qn in questions:
         opts: list[J] = qn.get('options') or []
         meta: J = read(sid, 'meta.json', {}) if sid and '/' not in sid else {}
-        ctx: list[str] = [f"- 🤖 The agent working on „{meta.get('name') or 'its task'}“ asks this before it goes on"]
-        ctx += [f"- 🔘 {o.get('label', '')}: {o.get('description')}" for o in opts[:3]
+        name: str = str(meta.get('name') or 'its task')
+        if len(name) > ASK_NAME_MAX:
+            name = name[:ASK_NAME_MAX - 1].rstrip() + '…'
+        # The card's one why line stays short (hub/questions.py shape_lint refuses one over 160 characters);
+        # each option's description already rides on its -o, so the 🔘 recap goes below the --- line,
+        # folded on the card and not counted against its shape.
+        ctx: list[str] = [f"- 🤖 The agent working on „{name}“ asks this before it goes on"]
+        more = [f"- 🔘 {o.get('label', '')}: {o.get('description')}" for o in opts[:3]
                 if o.get('description') and o.get('description') != o.get('label')]
+        if more:
+            ctx += ['---'] + more
         args: list[str] = [os.path.join(HERE, 'tasks'), 'ask', qn.get('question', '')[:119], '-k', 'agent', '-c', '\n'.join(ctx)]
         for o in opts:
             args += ['-o', f"{o.get('label', '')} :: {o.get('description', '')}".strip(' :')]

@@ -38,6 +38,17 @@ QUESTION = {'id': 41, 'question': 'Which name?', 'project': 'beacon', 'kind': 'n
             'blocking': False, 'default_answer': 'Beacon', 'answer': None, 'task_id': 7, 'see': [], 'steps': []}
 
 
+# ideas (2026-12-13): one filed after the cutover and over 14 days old, one too new, one he picked, one from the old pile
+IDEA = {**TASK, 'id': 9, 'tags': ['auto'], 'created_at': 1_798_000_000.0}
+IDEA_FRESH = {**TASK, 'id': 10, 'tags': ['auto'], 'created_at': NOW - 86400}
+IDEA_PICKED = {**TASK, 'id': 11, 'tags': ['auto', 'claude'], 'created_at': 1_790_000_000.0}
+IDEA_OLD_PILE = {**TASK, 'id': 12, 'tags': ['auto'], 'created_at': 1_790_000_000.0}
+IDEA_REVIVED = {**IDEA, 'id': 13, 'tags': ['auto', 'expired-idea']}  # brought back once: never expired again
+IDEA_TAKEN = {**IDEA, 'id': 14, 'status': 'doing'}  # a session works it
+OPEN_IDEAS = {'/api/tasks?status=open&limit=2000': {'tasks': [TASK, IDEA, IDEA_FRESH, IDEA_PICKED, IDEA_OLD_PILE,
+                                                             IDEA_REVIVED, IDEA_TAKEN]}}
+
+
 class FakeHub:
     """Answers the CLI's `call(path, body, auth)` from canned rows; `script` overrides a path with a list of
     answers given in turn (the last one repeats), or an exception to raise."""
@@ -89,6 +100,12 @@ CASES = [
     ('add', ['add', 'Ship it', '-b', 'the body', '--priority', '2', '--due', '2026-12-01', '-t', 'x', '--doing'], {}),
     ('add no link json', ['add', 'Ship it', '--no-link', '--json', '-p', 'other'], {}),
     ('add progress refused', ['add', 'DONE: shipped'], {}),
+    ('add where', ['add', 'Pick up the card', '--where', 'out', '--no-link'], {}),
+    ('idea', ['idea', 'Try a dark mode', '-b', 'why'], {}),
+    ('ls ideas', ['ls', '--ideas'], {'/api/tasks?status=open': {'tasks': [TASK, IDEA]}}),
+    ('ls hides ideas', ['ls'], {'/api/tasks?status=open': {'tasks': [TASK, IDEA, IDEA_PICKED]}}),
+    ('expire ideas dry run', ['expire-ideas', '--dry-run'], OPEN_IDEAS),
+    ('expire ideas', ['expire-ideas'], OPEN_IDEAS),
     ('show', ['show', '7'], {}),
     ('show json', ['show', '7', '--json'], {}),
     ('done', ['done', '7', '-m', 'merged'], {}),
@@ -107,6 +124,7 @@ CASES = [
     ('handoff running', ['handoff', '7', 'later'], {'/api/tasks/7': {**TASK, 'status': 'doing'}}),
     ('handoff closed', ['handoff', '7', 'later'], {'/api/tasks/7': {**TASK, 'status': 'done'}}),
     ('note', ['note', '7', 'progress'], {}),
+    ('ready bad link', ['ready', '7', 'https://github.com/o/app/issues/4'], {}),
     ('link', ['link', '7', 'abc'], {}),
     ('link full id', ['link', '7', 'Codex:xyz'], {}),
     ('ask', ['ask', 'Which name?', '-o', 'Beacon :: short', '-o', 'Hub', '-c', '- 💰 free', '--task', '7',
@@ -118,6 +136,10 @@ CASES = [
     ('ask other work', ['ask', 'Which name?', '-p', 'other'],
      {'/api/questions': {**QUESTION, 'project_asked': True, 'project': 'other'}}),
     ('ask too long', ['ask', 'x' * 130], {}),
+    ('ask dev words refused', ['ask', 'PR #43 is stacked on #42; merge #42 first?'], {}),
+    ('ask dev words in an option', ['ask', 'Which first?', '-o', 'Rebase it on main', '-o', 'Wait'], {}),
+    ('ask plain merge words pass', ['ask', 'Merge two accounts? I commit to Friday', '-o', 'Yes', '-c', '- 🔁 PR #3',
+                                    '--no-see', 'n/a'], {}),
     ('ask look refused', ['ask', 'Does the landing page look good?'], {}),
     ('ask look seen', ['ask', 'Does the landing page look good?', '--see', 'http://beacon', '--no-see', 'n/a'], {}),
     ('ask hands refused', ['ask', 'Sign the agreement?', '-o', 'Done'], {}),
@@ -290,3 +312,28 @@ class RetryAfterTest(unittest.TestCase):
         self.assertIsNone(load_cli().retry_after(e))
         self.assertEqual(load_cli().retry_after(mock.Mock(code=503, headers={'Retry-After': '30'})), 30)
         self.assertIsNone(load_cli().retry_after(mock.Mock(code=502, headers={'Retry-After': '30'})))
+
+
+class DecisionNoteTest(unittest.TestCase):
+    """A session's note may not land on an open task that only holds his question (2026-12-15)."""
+
+    def test_refused_only_on_an_open_decision_task_from_a_session(self):
+        cli = load_cli()
+        held = {'id': 9, 'tags': ['decision'], 'status': 'todo', 'waiting_on_him': True}
+        self.assertIn('only holds his open question', cli.decision_note_refusal(held, 'Claude Code abc12345'))
+        self.assertEqual(cli.decision_note_refusal({**held, 'waiting_on_him': False}, 'Claude Code abc12345'), '')
+        self.assertEqual(cli.decision_note_refusal({**held, 'tags': ['claude']}, 'Claude Code abc12345'), '')
+        self.assertEqual(cli.decision_note_refusal(held, None), '')
+
+    def test_note_writes_nothing_when_refused(self):
+        cli = load_cli()
+        sent = []
+
+        def hub(path, body=None, **_):
+            sent.append((path, body))
+            return {'id': 9, 'tags': ['decision'], 'status': 'todo', 'waiting_on_him': True}
+        with mock.patch.object(cli, 'call', hub), mock.patch.object(cli, 'author', lambda: 'Claude Code abc12345'), \
+                self.assertRaises(SystemExit):
+            cli.cmd_note(mock.Mock(id=9, text='his other ask'))
+        self.assertEqual(sent, [('/api/tasks/9', None)])
+

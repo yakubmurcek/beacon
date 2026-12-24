@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub')]
 
 import llm  # noqa: E402
-from aijobs import AIJobs, group_of, model_name, prompt_key  # noqa: E402
+from aijobs import AIJobs, group_of, launched_sessions, model_name, prompt_key  # noqa: E402
 from machines import Machines  # noqa: E402
 from store import Store  # noqa: E402
 
@@ -212,8 +212,16 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(model_name('claude-haiku-4-5-20251001'), 'Haiku 4.5')
         self.assertEqual(model_name('sonnet'), 'Sonnet')
         self.assertEqual(group_of('systemd:answer-run-180-1795358745'), 'systemd:answer-run')
+        # with the session and project marks the dispatcher adds; a plain word at the end stays
+        self.assertEqual(group_of('systemd:answer-run-180-s1a2b3c4d-p1a2b3c-1795358745'), 'systemd:answer-run')
+        self.assertEqual(group_of('systemd:usage-push'), 'systemd:usage-push')
         self.assertEqual(prompt_key('[scheduled] Daily reading for 2026-11-16, unattended on devbox'),
                          prompt_key('[scheduled] Daily reading for 2026-11-21, unattended on devbox'))
+
+    def test_a_first_prompt_without_words_is_no_launch(self):
+        # a session whose first prompt is only a link or numbers has no key; the AI page must still build
+        self.assertIsNone(prompt_key('https://example.com/a 12'))
+        self.assertEqual(launched_sessions({}, {('box', 's1'): ('https://example.com/a 12', 0)}, set()), {})
 
 
 if __name__ == '__main__':

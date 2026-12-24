@@ -2,7 +2,9 @@
 """tasks: the command line for the hub's task list (http://beacon), for agents and for him.
 
   tasks                              open tasks, most urgent first (same as `tasks ls`)
-  tasks ls [-p PROJECT] [--claude] [--due today] [--stale] [-q TEXT] [--parked] [--all] [--json]
+  tasks ls [-p PROJECT] [--claude] [--due today] [--stale] [-q TEXT] [--parked] [--ideas] [--all] [--json]
+  tasks idea "Title" [-b BODY] [-p PROJECT]   an agent's follow-up: not a task, never run, gone after 14 days unless he picks it
+  tasks expire-ideas [--days 14] [--dry-run]   drop ideas older than that (tag expired-idea, never deleted)
   tasks add "Title" [-b BODY|-b -] [-p PROJECT] [--priority 1-4] [--due 2026-10-07[T14:00]] [-t TAG]... [--doing]
   tasks show ID          tasks done ID [-m NOTE]     tasks drop ID [-m NOTE]
   tasks doing ID         tasks todo ID               tasks note ID "text" (or - for stdin)
@@ -216,7 +218,7 @@ CLIENT_UNITS = tuple(settings.CONFIG['agent'].get('client_units') or ())
 INTERNAL_REPOS = tuple(settings.CONFIG['agent']['internal_repos'])
 
 BASH_RULES = [
-    # send: mail, chat or SMS to someone. Drafts (IMAP APPEND) and his own Telegram bot are not sends.
+    # send: mail, chat or SMS to someone. Drafts (IMAP APPEND) and his own Beacon inbox (`notify`) are not sends.
     ('send', 'mail CLI', r'(^|\s)(sendmail|msmtp|mutt|mailx|swaks)\b|(^|\s)mail\s+-s\b'),
     ('send', 'SMTP', r'smtplib|smtps?://|\.sendmail\(|\bsend_message\(|nodemailer|\bsmtp\.(gmail|mail|office365|seznam)'),
     ('send', 'Mail/Messages app', r'osascript\b.*\b(mail|messages)\b.*\bsend\b|osascript\b.*\bsend\b.*\b(mail|messages)\b'),
@@ -774,7 +776,7 @@ def _risky_mcp(name, ti):
 
 def _mcp_reaches_nobody(name):
     if 'claude-in-chrome' in name or 'claude_browser' in name:
-        return True  # clicks carry no meaning here; see the gap in the README
+        return True  # clicks carry no meaning here; see the gap in the reference
     return name.split('__')[1] in INTERNAL_MCP or 'draft' in name  # his own agent sessions, notes and drafts
 
 
@@ -1004,7 +1006,7 @@ def hook_gate(stdin):
     except Exception as e:  # noqa: BLE001
         try:
             hit = risky_call(ev.get('tool_name'), ev.get('tool_input') or {}, ev.get('cwd') or '')
-        except Exception:  # noqa: BLE001
+        except Exception:  # silent on purpose: the gate log line below already records the error
             hit = None
         gate_log({'ts': time.time(), 'session': ev.get('session_id'), 'tool': ev.get('tool_name'),
                   'error': f'{type(e).__name__}: {e}'[:300], 'category': hit and hit[0]})
@@ -1026,6 +1028,11 @@ import subprocess  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.parse  # noqa: E402
 import urllib.request  # noqa: E402
+
+IDEA = 'auto'  # an agent's own follow-up: an idea, not a task (2026-12-13; hub/tasks.py IDEA_TAG)
+IDEA_DAYS = 14
+IDEA_CUTOVER = '2026-12-14'  # ideas filed before this are the old pile: reviewed with him, never auto-expired
+PLACES = ('desk', 'phone', 'out')  # where his own to-do can be done
 PRIORITY = {1: 'urgent', 2: 'high', 3: 'normal', 4: 'low'}
 # A hub restart or a tailnet blip is seconds, not a dead hub: try again before giving up
 # (2026-10-30: one timed-out read killed the task agent's whole run).
@@ -1781,9 +1788,71 @@ def hook_ask_shown(ev):
             continue
         quick('/api/questions', {
             'question': q['question'][:400], 'kind': q.get('header') or 'chat', 'project': project_of(ev.get('cwd')),
-            'options': chat_options(q),
+            'options': chat_options(q), 'context': chat_context(q, ev),
             'session_id': f'Claude Code:{sid}', 'asked_by': f'Claude Code {sid[:8]}',
             'source': chat_card_source(ev, i)})
+
+
+def chat_context(q, ev):
+    """What a chat question's card says it is about (task 2379: 73 of 73 came with none): the session's name and the
+    agent's words that lead straight into the buttons. What each button does is on the button itself; only a card with
+    neither of the first two lists those descriptions, so it is never bare."""
+    said, name = asking_words(ev)
+    if len(said) > 900:
+        said = '…' + said[-899:].lstrip()
+    if not said and not name:
+        said = '\n'.join(f"- **{o['label']}**: {o['detail']}" for o in chat_options(q) if o['detail'])
+    head = f'From the session "{name}".' if name else ''
+    return '\n\n'.join(x for x in (head, said) if x)
+
+
+def asking_words(ev):
+    """(the agent's text that leads straight into this call, the session's name), '' where there is none.
+    Text with tool work between it and the call is left out: on real chats it was a progress line about other work
+    ("a reviewer is checking it…"), not the question's why (checked 2026-12-10). The call's own line may not be
+    written yet when the dialog comes up: then the log's end is where it stands."""
+    call_id, path = ev.get('tool_use_id'), ev.get('transcript_path')
+    if not path:
+        return '', ''
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 2 * 1024 * 1024))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return '', ''
+    names = [n for n in (_title_of(x) for x in lines) if n]
+    if not names and ev.get('session_id'):  # renamed long ago: the name this client wrote down then
+        with contextlib.suppress(OSError), open(os.path.join(NAMES_DIR, os.path.basename(ev['session_id'])),
+                                                encoding='utf-8') as f:
+            names = [n for n in [f.read().strip()] if n.strip('x')]  # the naming marker holds '' or x's until named
+    end = next((i for i in range(len(lines) - 1, -1, -1) if call_id and call_id in lines[i] and '"tool_use"' in lines[i]),
+               len(lines))
+    texts = []
+    for raw in reversed(lines[:end]):
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        content = (d.get('message') or {}).get('content')
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if d.get('type') == 'user' and not d.get('isMeta') and (isinstance(content, str) or blocks):
+            break  # his message, or a tool's result: what came before is not about this question
+        if d.get('type') == 'assistant':
+            if any(b.get('type') == 'tool_use' for b in blocks):
+                break  # other tool work in between
+            texts[:0] = [b.get('text') or '' for b in blocks if b.get('type') == 'text']
+    return '\n\n'.join(t.strip() for t in texts if t.strip()), (names or [''])[-1]
+
+
+def _title_of(raw):
+    if '"custom-title"' not in raw:
+        return None
+    try:
+        o = json.loads(raw)
+    except ValueError:
+        return None
+    return o.get('customTitle') if o.get('type') == 'custom-title' else None
 
 
 def chat_options(q):
@@ -1894,7 +1963,7 @@ def hook_ask_answered(ev):
             continue
         call('/api/questions', {
             'question': text[:400], 'kind': q.get('header') or 'chat', 'options': chat_options(q),
-            'answer': answers[text], 'note': note, 'via': 'chat', 'project': project,
+            'context': chat_context(q, ev), 'answer': answers[text], 'note': note, 'via': 'chat', 'project': project,
             'session_id': f'Claude Code:{sid}' if sid else None,
             'asked_by': f'Claude Code {sid[:8]}' if sid else 'chat',
             'source': chat_card_source(ev, i) if sid else None,
@@ -1980,7 +2049,7 @@ def hooks_off():
 # went out with no task behind it, against "every later step is a task filed before the reply".
 OFFER = re.compile(r'(^|[\s*_>"„(])(m[aá]m\b|chce[sš],? abych|nem[aá]m\b|shall i\b|should i\b|want me to\b|'
                    r'do you want me\b|let me know if you want me)', re.I)
-TASK_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|note|doing|set|ask|done|handoff|answer|withdraw)\b')
+TASK_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|idea|note|doing|set|ask|done|handoff|answer|withdraw)\b')
 
 
 # A first-person promise anywhere in the reply ("once it's online, I'll point the logger at it", "až to bude, pustím
@@ -2001,6 +2070,55 @@ def offers_work(reply):
         return True
     plain = ''.join(c for c in unicodedata.normalize('NFKD', text) if not unicodedata.combining(c))
     return bool(PROMISE.search(plain))
+
+
+# A promise that this session itself acts later ("Tomorrow morning I'll check the run log", "zítra ráno to
+# zkontroluju"): a session does nothing until someone writes to it, so the check silently never happens. About 9
+# such promises in 3 weeks of transcripts, and on 2026-12-13 one plus a made-up "set for after 06:00" (task 2455).
+# One sentence holds both a first-person future and a time; matched without diacritics, quotes and code removed.
+LATER_SELF = re.compile(r"\b(i'll|i will|i'll be|i'm going to|i am going to|i'll be (checking|back)|zkontroluj[iu]|overim|"
+                        r"podivam se|mrknu|dam (ti )?vedet|ukazu|poslu|spocitam|projdu|ozvu se)\b", re.I)
+LATER_WHEN = re.compile(
+    r"\b(tomorrow|tonight|this evening|overnight|later(?=( today| tonight| on)?\W*$| today| tonight)|"
+    r"in the morning|first thing|next (run|week|time it runs)|"
+    r"(on )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (an?|one|two|three|\d+) (hours?|days?|weeks?)|"
+    r"at \d{1,2}[:.]\d{2}|after (tonight|the (first|next|night|nightly|morning)\b[\w' -]{0,30}?\brun)|"
+    r"zitra|rano|vecer|v noci|pozdeji|pristi tyden|za (hodinu|den|tyden|\d+ (hodin|dni))|"
+    r"po (dnesnim|prvnim|nocnim|rannim) behu)\b", re.I)
+# "once it finishes" is true when this session has background work that wakes it (the Stop hook's background_tasks
+# or session_crons), else the same empty promise.
+LATER_DONE = re.compile(r"\b((once|when|after) (it|that|the [\w-]+( [\w-]+)?) (run )?(has )?(run|runs|ran|finished|finishes|"
+                        r"is done|completes|has completed)|az (to|se) (probehne|dobehne|dokonci))\b", re.I)
+# He triggers it ("when you write 'check' here tomorrow, I'll read the log"): a session he wakes is fine.
+LATER_HIS = re.compile(r"\b(napises|posles|reknes|otevres|odpovis|klepnes|you (write|send|tell|ask|reply|tap|open|say|type))\b|"
+                       r"(^|[,:;])\W*(or )?(tell me|say( yes| so| go| the word)?|reply|answer|write|send|ask|type)\b"
+                       r"[^.]{0,40}\band i'll\b|"
+                       r"(^|[,:;])\W*(rekni|napis|posli|odpovez)\b[^.]{0,40}\ba\b", re.I)
+# Not a promise to come back: work done now, or a thing that happens to him ("I'll get an alarm if it fails tonight").
+LATER_NOT = re.compile(r"\b(now|right away|ted|hned)\b|\bif\b[^.]{0,30}\bfails?\b|\bi'll (get|leave|keep)\b", re.I)
+
+
+def later_promise(reply, woken=False):
+    """The first sentence in which this session promises to act itself at a later time, else None. `woken`: this
+    session has background work or a session cron that brings it back, so "once it finishes" can be true."""
+    text = QUOTED.sub(' ', reply or '')
+    for sent in re.split(r'(?<=[.!?])\s+|\n+', text):
+        flat = ''.join(c for c in unicodedata.normalize('NFKD', sent) if not unicodedata.combining(c)).replace('\u2019', "'")
+        flat = re.sub(r'^[\W_]+', '', plain(flat))  # emoji, bullets and bold off, so "Tell me and…" starts the line
+        when = LATER_WHEN.search(flat) or (not woken and LATER_DONE.search(flat))
+        if LATER_SELF.search(flat) and when and not LATER_HIS.search(flat) and not LATER_NOT.search(flat):
+            return plain(sent)[:200]
+    return None
+
+
+def later_reason(sent):
+    return (f'Your reply promises that this session acts later by itself: "{sent}". A session does nothing until '
+            'someone writes to it, so as written nobody will do it, and he will think it is done. Make it true or '
+            'take it back, in this turn: (1) the task agent can do it at that time: `tasks handoff ID "<the step, '
+            'concrete>" --at YYYY-MM-DDTHH:MM` (it waits till then; check what the command prints); or (2) say who '
+            'does it and what starts it: he writes to this chat after a reminder, a job\'s own alarm, a step he '
+            'does. Then add ONE short line to him that corrects the promise in plain words (say what really '
+            'happens), in the language of your reply. Never claim a schedule you did not see in a command\'s output.')
 
 
 # A plan he carries out himself, left only in a chat (task 1891): "I want to make an anonymous Pinterest account"
@@ -2226,18 +2344,54 @@ def left_open_reason(reply, linked, path, sid=None):
     out = ["Your reply starts with ⚠️, so work is left, but nothing was written to a task this turn. Sessions are "
            "disposable and he does not read them: what is left must live in a task, or nobody does it. Run ONE:",
            '- agent work that nobody is running now: `tasks handoff ID "<the next step, concrete>"` (the task '
-           'agent continues it; a task tagged auto still waits for his OK)',
+           'agent starts it within about a minute; work that must wait, e.g. for tonight\'s run: add `--at '
+           'YYYY-MM-DDTHH:MM`; a task tagged auto still waits for his OK)',
            '- already running somewhere (a queued build, another session) or waiting on his hands: '
            '`tasks note ID "<what is left, who does it, when>"`',
            '- his decision: `tasks ask "<question>" -o "<your pick> :: why" -o "<other>" --task ID`',
-           '- no task fits: `tasks add "<outcome>" -b -` with ## Goal, ## Done-test, ## Steps (the template); '
-           'add `-t auto` when it is your idea, not his ask']
+           '- your own follow-up, not his ask: `tasks idea "<one line>"` (an idea, never a task)',
+           '- work he asked for that no task holds: `tasks add "<outcome>" -b -` with ## Goal, ## Done-test, '
+           '## Steps (the template)']
     if mine:
         out.append("This session's open tasks:")
         out += [f"  #{t['id']} ({t['status']}) {t['title']}" for t in mine]
     out.append('Run the command only, then end with no text: he already read your reply. If nothing is in fact '
                'left for anyone, end with one line that starts with ✅ instead.')
     return '\n'.join(out)
+
+
+# A task the agent must not start yet says so in its body: `Not before 2026-12-14` (that day) or
+# `Not before 2026-12-14T06:00` (that minute, the task agent's local time). `tasks handoff --at` writes it, the task
+# agent skips the task until then, and the Stop hook counts it as the thing behind a "tomorrow I'll check" (task 2455).
+NOT_BEFORE = re.compile(r'not before:?\**\s*(\d{4}-\d{2}-\d{2})(?:[T ](\d{1,2}:\d{2}))?', re.I)
+HANDOFF_LINE = re.compile(r'^\*\*Not before [^*\n]+\*\* \(hand-off:[^\n]*\n?', re.M)  # only the line handoff writes
+
+
+def hub_now(ts=None):
+    """`YYYY-MM-DDTHH:MM` in the hub's timezone (settings), the clock every `Not before` is read on, whichever
+    machine reads it (a VPS on UTC would otherwise start a 06:00 hand-off an hour or two off)."""
+    import datetime
+    from zoneinfo import ZoneInfo
+    at = datetime.datetime.fromtimestamp(time.time() if ts is None else ts, ZoneInfo(settings.TIMEZONE))
+    return at.strftime('%Y-%m-%dT%H:%M')
+
+
+def not_yet(body, now=None):
+    """The body names a `Not before` day or minute still in the future (hub time)."""
+    now = now or hub_now()
+    return any((f'{d}T{t.zfill(5)}' > now) if t else (d > now[:10]) for d, t in NOT_BEFORE.findall(body or ''))
+
+
+def check_at(v, now=None):
+    """`--at` as `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, in the future; the canonical text."""
+    import datetime
+    v = (v or '').strip().replace(' ', 'T')
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?', v):
+        raise ValueError('--at: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM (hub time: ' + settings.TIMEZONE + ')')
+    datetime.datetime.fromisoformat(v)  # a real date
+    if not not_yet(f'Not before {v}', now):
+        raise ValueError(f'--at: {v} is not in the future')
+    return v
 
 
 def handed_off(t):
@@ -2308,7 +2462,8 @@ def post_ending(ev, reply):
     cwd = ev.get('cwd') or os.getcwd()
     try:
         names = log_titles(path, 64 * 1024) if path else []
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # an unreadable log: the card goes out without a title
+        print(f'tasks hook-stop: session title not read: {e}', file=sys.stderr)
         names = []
     queue_ending(sid, {
         'session_id': f'Claude Code:{sid}', 'line': first, 'next': nxt, 'actions': labels,
@@ -2446,6 +2601,7 @@ class _StopCheck:
 
     def __init__(self, ev, sid, reply):
         self.sid, self.reply, self.path = sid, reply, ev.get('transcript_path')
+        self.woken = bool(ev.get('background_tasks') or ev.get('session_crons'))  # official Stop input fields
         self.wait_note = ''
 
     def linked_tasks(self):
@@ -2465,7 +2621,8 @@ class _StopCheck:
     def run(self):
         try:
             stale = stale_box(self.path, self.sid)
-        except Exception:
+        except Exception as e:  # the nudge is a nicety, the other checks go on
+            print(f'tasks hook-stop: answered-box check skipped: {e}', file=sys.stderr)
             stale = None
         if stale:
             print(json.dumps({'decision': 'block', 'reason': stale_reason(stale, self.sid)}))
@@ -2473,6 +2630,8 @@ class _StopCheck:
         # No waiter reminder any more (task 1884): a session with an open question just ends its turn, and
         # answer-dispatcher resumes it when he answers.
         self.wait_note = self.unshown_note()
+        if self.later_block():  # before the ⚠️/❓ checks: a task note does not make "tomorrow I'll check" true
+            return None
         head = self.reply.lstrip()
         if head.startswith(('⚠', '❓')):
             why = left_open_reason(self.reply, self.linked_tasks(), self.path, self.sid)
@@ -2485,10 +2644,30 @@ class _StopCheck:
             self.open_tasks_block()
         return self.done()
 
+    def later_block(self):
+        """A "tomorrow I'll check" with no timed hand-off behind it (a linked task the agent waits on) goes back."""
+        sent = later_promise(self.reply, self.woken)
+        if not sent:
+            return False
+        try:
+            linked = self.linked_tasks()
+        except Exception as e:  # the hub down: say nothing rather than block on a guess
+            print(f'tasks hook-stop: promise check skipped: {e}', file=sys.stderr)
+            return False
+        if any(handed_off(t) and not_yet(t.get('body')) for t in linked):
+            return False
+        why = later_reason(sent)
+        if self.reply.lstrip().startswith(('⚠', '❓')):  # this block ends the hook's checks for the turn: fold theirs in
+            why += (' Your reply also says work is left (⚠️) or he must decide (❓): that must live in a task or on '
+                    'http://beacon/decisions too (`tasks note`/`handoff`/`ask`), in the same turn.')
+        self.emit(why)
+        return True
+
     def unshown_note(self):
         try:
             unshown = unshown_question(self.path, self.sid)
-        except Exception:
+        except Exception as e:  # the note is a nicety, the block goes out without it
+            print(f'tasks hook-stop: unshown-question check skipped: {e}', file=sys.stderr)
             unshown = None
         if not unshown:
             return ''
@@ -2515,10 +2694,11 @@ class _StopCheck:
         """A session working its own task may say what it does next in this session ("once the agents finish,
         I'll merge it"); only one with no task in hand, and no task command this turn, goes back."""
         if offers_work(self.reply) and self.no_task_in_hand():
-            self.emit('Your reply offers or promises more work, but no task was filed or noted this turn. Every later '
-                      'step is a task before the reply: `tasks add "<outcome>" -b "<what only this session knows + '
-                      'done-test>"`, or `tasks note ID "<the step>"` on the task it belongs to. Run the command only: he '
-                      'already read your reply, do not repeat or rewrite it, no task talk, end with no text.')
+            self.emit('Your reply offers or promises more work, but nothing was saved this turn. A follow-up you '
+                      'offer is an idea, not a task (2026-12-13): `tasks idea "<one line>"` (never run, expires in 14 '
+                      'days unless he picks it). Only a step of work he asked for goes on its task: `tasks note ID '
+                      '"<the step>"`. Run the command only: he already read your reply, do not repeat or rewrite it, '
+                      'no task talk, end with no text.')
             return True
         return False
 
@@ -2750,7 +2930,8 @@ def name_session(sid, path, headless=False, prompt=None):
     names nothing leaves the session to the next hook, up to NAME_TRIES."""
     try:
         title = task_name(sid)
-    except Exception:
+    except Exception as e:  # no task title: the name comes from the prompts instead
+        print(f'tasks hook-name: task title not read: {e}', file=sys.stderr)
         title = None
     if not title:
         prompts, project = first_prompts(path)
@@ -2791,9 +2972,31 @@ def _start_naming(sid, path, headless=False, prompt=None):
     except OSError:
         open(marker, 'a').close()
     kw = {'creationflags': 0x08000000 | 0x00000200} if os.name == 'nt' else {'start_new_session': True}
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), 'hook-name', '--bg', sid, path]
-                     + (['--headless'] if headless else []) + (['--prompt', prompt[:500]] if prompt else []),
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+    err = _naming_log()
+    try:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), 'hook-name', '--bg', sid, path]
+                         + (['--headless'] if headless else []) + (['--prompt', prompt[:500]] if prompt else []),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err or subprocess.DEVNULL, **kw)
+    finally:
+        if err:
+            err.close()
+
+
+NAMING_LOG_MAX = 256 * 1024
+
+
+def _naming_log():
+    """Where the background naming's stderr lines go (no terminal sees them): one small file, started over
+    once it outgrows NAMING_LOG_MAX. None when it can't be opened: the naming still runs, only unlogged."""
+    log = os.path.join(NAMES_DIR, '.naming.log')
+    try:
+        big = os.path.getsize(log) > NAMING_LOG_MAX
+    except OSError:
+        big = False
+    try:
+        return open(log, 'w' if big else 'a', encoding='utf-8')
+    except OSError:
+        return None
 
 
 def rename_for_task(title):
@@ -2941,12 +3144,12 @@ def _task_hint(ev, prompt):
     scored = sorted(((len(want & words(t['title'] + ' ' + (t.get('body') or '')[:400])), t) for t in open_),
                     key=lambda x: (-x[0], -x[1]['updated_at']))
     hits = [t for score, t in scored[:5] if score >= (2 if here else 3)]
-    out = ['No task at http://beacon is taken by this session yet. If this prompt starts work that outlives this '
+    out = ['No task at http://beacon is taken by this session yet. If he asked for work that outlives this '
            'reply, take its task first: `tasks doing ID` only for a task that is clearly the same outcome; none '
            'is → `tasks add "<outcome>" --doing -b "<why + Done-test>"`. A question, chat or quick fix needs no '
-           'task, but an idea of his to make, start, try or set up something is one, even asked as "how do I…": '
-           'file it with the whole plan as 🤖/👤 steps, do the 🤖 ones, and end ❓ with his next 👤 steps as a '
-           '`tasks ask --task ID --step …` card. Word matches below are guesses; ignore any that is not the same work.']
+           'task. Only work he asked for is a task (2026-12-13); a follow-up you think of, or an idea he only '
+           'floats, is `tasks idea "<one line>"`, which is never run and expires in 14 days unless he picks it. '
+           'Word matches below are guesses; ignore any that is not the same work.']
     if hits:
         out.append(f"Open tasks that share words with the prompt ({project if here else 'all projects'}):")
         out += [f"  #{t['id']} [{t['project']}] {t['status']}: {t['title'][:120]}" for t in hits]
@@ -2975,6 +3178,7 @@ def task_parsers(sub):
     ls.add_argument('-q', '--query')
     ls.add_argument('--all', action='store_true', help='closed and parked ones too')
     ls.add_argument('--parked', action='store_true', help="include tasks tagged parked (hidden by default)")
+    ls.add_argument('--ideas', action='store_true', help='only ideas (agent follow-ups, hidden by default)')
     ls.add_argument('--json', action='store_true')
     ls.set_defaults(run=cmd_ls)
     add = sub.add_parser('add', help='file a task')
@@ -2985,6 +3189,8 @@ def task_parsers(sub):
     add.add_argument('--due')
     add.add_argument('-t', '--tag', action='append', default=[])
     add.add_argument('--no-link', action='store_true', help="don't link it to this Claude Code session")
+    add.add_argument('--where', choices=PLACES,
+                     help='his own to-do: desk (at the computer), phone (anywhere), out (somewhere physical)')
     add.add_argument('--doing', action='store_true',
                      help="this session is doing it: filed as doing, so it is never routed to the task agent")
     add.add_argument('--json', action='store_true')
@@ -3010,11 +3216,18 @@ def task_parsers(sub):
     ho = sub.add_parser('handoff', help='what is left goes to the task agent (todo + claude, unless auto)')
     ho.add_argument('id', type=int)
     ho.add_argument('text', help='the next step, concrete; - reads stdin')
+    ho.add_argument('--at', help='not before this hub time (YYYY-MM-DD or YYYY-MM-DDTHH:MM, settings timezone): '
+                                 'the agent waits till then')
     ho.set_defaults(run=cmd_handoff)
     nt = sub.add_parser('note')
     nt.add_argument('id', type=int)
     nt.add_argument('text')
     nt.set_defaults(run=cmd_note)
+    rd = sub.add_parser('ready', help='your PR is checked and reviewed: Beacon\'s merge gate may merge it')
+    rd.add_argument('id', type=int)
+    rd.add_argument('url', help='the PR, https://github.com/<owner>/<repo>/pull/<n>')
+    rd.add_argument('--head', help='the commit you checked (default: HEAD of the checkout you run this in)')
+    rd.set_defaults(run=cmd_ready)
     lk = sub.add_parser('link')
     lk.add_argument('id', type=int)
     lk.add_argument('session', nargs='?')
@@ -3022,13 +3235,30 @@ def task_parsers(sub):
     sub.add_parser('auth').set_defaults(run=cmd_auth)
 
 
+def idea_parsers(sub):
+    """Ideas (2026-12-13): an agent's own follow-up, kept but never a task."""
+    idea = sub.add_parser('idea', help="an agent's follow-up: an idea, not a task (never run, expires after 14 days)")
+    idea.add_argument('title')
+    idea.add_argument('-b', '--body', help='a line or two of why; - reads stdin')
+    idea.add_argument('-p', '--project', help='default: the repo you are in, else personal')
+    idea.add_argument('--json', action='store_true')
+    idea.set_defaults(run=cmd_idea)
+    exp = sub.add_parser('expire-ideas', help='drop ideas filed more than DAYS ago that he never picked (tag expired-idea)')
+    exp.add_argument('--days', type=float, default=IDEA_DAYS)
+    exp.add_argument('--dry-run', action='store_true')
+    exp.set_defaults(run=cmd_expire_ideas)
+
+
 def ask_parser(sub):
     ak = sub.add_parser('ask', aliases=['decide'], help='ask him to decide something at http://beacon/decisions and keep working')
     ak.add_argument('question', help=f'only the question, under {ASK_MAX} chars; details go in -c. The card shows the '
                     'project on top: don\'t start with its name')
-    ak.add_argument('-o', '--option', action='append', default=[], help='an answer he can pick ("Label :: detail"); your pick first')
+    ak.add_argument('-o', '--option', action='append', default=[], help='an answer he can pick ("Label :: detail"); your pick first, '
+                    'its detail the reason you pick it (the card shows it as "Why:")')
     ak.add_argument('-d', '--default', help='what you go on with meanwhile (default: the first option)')
-    ak.add_argument('-c', '--context', help='markdown, 2-4 bullets each starting with an emoji: why it matters, what it costs or blocks; - reads stdin')
+    ak.add_argument('-c', '--context', help='markdown bullets, each starting with an emoji. The first is the one line under the '
+                    'title: why it matters, under 160 chars. Then at most 3 short ones (what it costs or blocks), shown under '
+                    'Details; notes for the agent go under a --- line. - reads stdin')
     ak.add_argument('-k', '--kind', default='other', help='a short slug grouping like questions: merge, scope, design, naming, approach, copy...')
     ak.add_argument('--blocking', action='store_true', help='no safe default: you stop the work that depends on it. '
                     'The hub may make it blocking anyway (its kind or a risk word): read what it prints')
@@ -3116,6 +3346,7 @@ def build_parser():
     ap = argparse.ArgumentParser(prog='tasks', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd')
     task_parsers(sub)
+    idea_parsers(sub)
     question_parsers(sub)
     hook_parsers(sub)
     return ap
@@ -3140,7 +3371,11 @@ def ls_query(flag):
 def ls_shown(tasks, flag):
     if flag('claude'):
         tasks = [t for t in tasks if 'claude' in t['tags']]
-    if not (flag('stale') or flag('all') or flag('parked')):
+    if flag('ideas'):
+        tasks = [t for t in tasks if is_idea(t)]
+    elif not flag('all'):
+        tasks = [t for t in tasks if not is_idea(t)]  # ideas are not tasks (2026-12-13)
+    if not (flag('stale') or flag('all') or flag('parked') or flag('ideas')):
         tasks = [t for t in tasks if 'parked' not in t['tags']]  # set aside, like the Now view
     week_ago = (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
     return sorted(tasks, key=lambda t: urgency(t, week_ago))
@@ -3164,7 +3399,8 @@ def cmd_auth(a):
 
 
 def cmd_add(a):
-    body = {'title': a.title, 'project': a.project or current_project(), 'tags': a.tag}
+    body = {'title': a.title, 'project': a.project or current_project(),
+            'tags': list(dict.fromkeys([*a.tag, *([a.where] if getattr(a, 'where', None) else [])]))}
     if a.body is not None:
         body['body'] = read_text(a.body)
     body.update({k: v for k, v in (('priority', a.priority), ('due', a.due)) if v})
@@ -3178,6 +3414,39 @@ def cmd_add(a):
     if sid:
         t = call(f"/api/tasks/{t['id']}/sessions", {'session_id': sid})
     print(json.dumps(t, ensure_ascii=False, indent=1) if a.json else f"{line(t)}\n{SITE}/#/task/{t['id']}")
+
+
+def cmd_idea(a):
+    """An agent's follow-up, kept so nothing useful is lost, but not a task: the router never runs it, the
+    lists hide it, and it expires unless he picks it (2026-12-13: hundreds of agent follow-ups buried his work)."""
+    a.tag, a.where, a.priority, a.due, a.doing, a.no_link = [IDEA], None, None, None, False, False
+    cmd_add(a)
+
+
+def is_idea(t):
+    """An idea nobody picked: his claude tag makes it work, and a session that took it (doing) works it."""
+    return IDEA in t['tags'] and 'claude' not in t['tags'] and t.get('status') != 'doing'
+
+
+def cmd_expire_ideas(a):
+    """Ideas he never picked go after IDEA_DAYS: dropped with the tag expired-idea and a note, never deleted, so
+    `tasks ls --all -q …` still finds one and `tasks todo ID` brings it back. Only ideas filed since the cutover:
+    the older pile gets its own review with him (2026-12-13), not a silent expiry."""
+    cutoff = time.time() - a.days * 86400
+    since = datetime.datetime.fromisoformat(IDEA_CUTOVER).timestamp()
+    tasks = call('/api/tasks?' + urllib.parse.urlencode({'status': 'open', 'limit': 2000}), auth=False)['tasks']
+    old = [t for t in tasks if is_idea(t) and t['status'] == 'todo' and 'expired-idea' not in t['tags']
+           and since <= t['created_at'] < cutoff]
+    for t in old:
+        if a.dry_run:
+            print('would expire', line(t))
+            continue
+        call(f"/api/tasks/{t['id']}/comments", {'text': f'💤 Idea expired after {a.days:g} days unpicked. '
+                                                        'To bring it back for good: status todo plus the claude tag.',
+                                                'author': author()})
+        call(f"/api/tasks/{t['id']}", {'status': 'dropped', 'tags': [*t['tags'], 'expired-idea']})
+        print('expired', line(t))
+    print(f"{len(old)} {'would expire' if a.dry_run else 'expired'}")
 
 
 def cmd_show(a):
@@ -3230,7 +3499,7 @@ def cmd_set(a):
     print(line(call(f'/api/tasks/{a.id}', fields)))
 
 
-HELD = {'auto': 'auto: waits for his OK (he adds claude)', 'parked': 'parked: stays parked until he takes it back',
+HELD = {'auto': 'auto: an idea, waits for his OK (he adds claude)', 'parked': 'parked: stays parked until he takes it back',
         'needs-spec': 'needs-spec: waits for his answers on http://beacon/decisions'}
 
 
@@ -3240,19 +3509,52 @@ def cmd_handoff(a):
         sys.exit(f"tasks: #{a.id} is {t['status']}; file the rest as a new task")
     if t['status'] == 'doing' and 'claude' in t['tags']:
         sys.exit(f"tasks: the task agent is running #{a.id} now; `tasks note {a.id} \"…\"` instead")
+    try:
+        at = check_at(a.at) if getattr(a, 'at', None) else None
+    except ValueError as e:
+        sys.exit(f'tasks: {e}')
     wait = [g for g in HELD if g in t['tags']]  # no go-ahead to inherit
     tags = list(t['tags']) if wait else list(dict.fromkeys([*t['tags'], 'claude']))
-    call(f'/api/tasks/{a.id}/comments', {'text': '↪ Left for the task agent: ' + read_text(a.text), 'author': author()})
-    print(line(call(f'/api/tasks/{a.id}', {'status': 'todo', 'tags': tags})))
-    print(HELD[wait[0]] if wait else 'the task agent picks it up (claude)')
+    when = f' (not before {at.replace("T", " ")})' if at else ''
+    call(f'/api/tasks/{a.id}/comments', {'text': f'↪ Left for the task agent{when}: ' + read_text(a.text), 'author': author()})
+    fields = {'status': 'todo', 'tags': tags}
+    old = t.get('body') or ''
+    body = HANDOFF_LINE.sub('', old).rstrip()  # an older hand-off's wait gives way; a `Not before` he wrote stays
+    if at:  # the body is what the task agent reads
+        body = f'{body}\n\n**Not before {at}** (hand-off: the task agent waits till then)'.lstrip()
+    if body != old.rstrip():
+        fields['body'] = body
+    print(line(call(f'/api/tasks/{a.id}', fields)))
+    marks = [f'{d}T{x.zfill(5)}' if x else d for d, x in NOT_BEFORE.findall(body)]
+    held = [m for m in marks if not_yet(f'Not before {m}')]
+    if wait:
+        print(HELD[wait[0]])
+    elif held:  # what really happens, so the reply can say it (task 2455: "set for after 06:00" was a guess, and wrong)
+        print(f'the task agent picks it up after {max(held).replace("T", " ")} ({settings.TIMEZONE}), not before')
+    else:
+        print('the task agent picks it up within about a minute (claude); to wait for a time, hand off with --at')
 
 
 def cmd_note(a):
+    refused = decision_note_refusal(call(f'/api/tasks/{a.id}'), author())
+    if refused:
+        sys.exit(refused)
     call(f'/api/tasks/{a.id}/comments', {'text': read_text(a.text), 'author': author()})
     print(f'noted on #{a.id}')
     nudge = his_step_left(call(f'/api/tasks/{a.id}'))
     if nudge:
         print(nudge)
+
+
+def decision_note_refusal(t, who):
+    """A session may not note on a task the hub filed only to hold his question while it waits on him; once he
+    answered, the resumed run reports there. 2026-12-15: his two task-page asks were parked there as a note, read
+    only if he said yes to an unrelated card, and the note satisfied the Stop hook. '' = allowed."""
+    if 'decision' not in (t.get('tags') or []) or not t.get('waiting_on_him') or not (who or '').startswith('Claude Code'):
+        return ''
+    return (f"tasks: refused: #{t['id']} only holds his open question; a note there is read only if he answers it. "
+            'Something he asked for: `tasks add "<outcome>" -b -` (then `tasks handoff` or work it). More about the '
+            'question itself: `tasks ask` the same question again with the new line in -c.')
 
 
 def his_step_left(t):
@@ -3263,6 +3565,92 @@ def his_step_left(t):
         return None
     return (f"⚠️ #{t['id']} still waits on his step {at} (👤 {plan[at - 1]['label']}). If he answered or did it, "
             f"move on: `tasks step {t['id']} {at + 1}`; else Decisions keeps asking him.")
+
+
+READY_PR = re.compile(r'^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$')
+
+
+def local_head(slug):
+    """HEAD of the checkout this command runs in, when its origin is `slug`; else None."""
+    try:
+        origin = subprocess.run(['git', 'remote', 'get-url', 'origin'], capture_output=True, text=True, timeout=30,
+                                check=False).stdout.strip()
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=30,
+                              check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$', origin)
+    return head if m and m.group(1).lower() == slug.lower() and re.fullmatch(r'[0-9a-f]{40}', head) else None
+
+
+def ready_refusal(t, pr, slug, head):
+    """Why this hand-off is refused ('' = none): the gate reads it only on a doing task of the PR's repo that already
+    named the PR, from a session, for the exact head the session checked."""
+    me = author() or ''
+    if not me.startswith('Claude Code'):
+        return 'only a Claude Code session hands a PR to the merge gate'
+    if t.get('status') != 'doing':
+        return f"#{t['id']} is {t.get('status')}: the gate reads only doing tasks (leave it doing; a merge closes it)"
+    if str(t.get('project') or '').lower() != slug.rsplit('/', 1)[-1].lower():
+        return f"#{t['id']} is a {t.get('project')} task, not {slug}'s"
+    named = re.compile(re.escape(pr['url']) + r'(?!\d)')  # /pull/1 is not /pull/12
+    if not any(named.search(c.get('text') or '') for c in t.get('comments') or []):
+        return f"note the PR on #{t['id']} first (what it does, how it was checked): `tasks note {t['id']} ...`"
+    if pr.get('state') != 'OPEN' or pr.get('isDraft'):
+        return f"{pr['url']} is not an open, ready PR"
+    if not head:
+        return 'run it in your checkout of the PR, or give --head <the sha you checked>'
+    if head != pr['headRefOid']:
+        return f"the PR's head is {pr['headRefOid'][:12]}, you checked {head[:12]}: push or check again first"
+    return ''
+
+
+def cmd_ready(a):
+    """Hand a finished PR to Beacon's merge gate (`task-agent sync-prs`): the label it looks for and a note naming the
+    exact head this session checked. Sessions never merge their own PRs (his call 2026-12-12): the gate merges when
+    every check is green on that head, nothing denied is touched and a fresh reviewer passes it; a later push needs
+    `tasks ready` again. Repos without an automerge.json on GitHub, or without CI, stay his."""
+    m = READY_PR.match(a.url.strip())
+    if not m:
+        sys.exit('tasks ready: give the PR as https://github.com/<owner>/<repo>/pull/<n>')
+    slug, n = m.groups()
+    r = subprocess.run(['gh', 'pr', 'view', a.url.strip(), '--json', 'url,state,isDraft,headRefOid'],
+                       capture_output=True, text=True, timeout=60, check=False)
+    try:
+        pr = json.loads(r.stdout) if r.returncode == 0 else None
+    except ValueError:
+        pr = None
+    if not pr:
+        sys.exit(f"tasks ready: can't read {a.url}: {(r.stderr or r.stdout).strip()[:200]}")
+    slug = pr['url'].split('github.com/', 1)[1].split('/pull/')[0]  # GitHub's own spelling: the gate matches it exactly
+    why = ready_refusal(call(f'/api/tasks/{a.id}'), pr, slug, a.head or local_head(slug))
+    if why:
+        sys.exit(f'tasks ready: {why}')
+    lab = subprocess.run(['gh', 'api', '-X', 'POST', f'repos/{slug}/issues/{n}/labels', '-f', 'labels[]=agent-run'],
+                         capture_output=True, text=True, timeout=60, check=False)
+    if lab.returncode:
+        sys.exit(f"tasks ready: can't label {pr['url']}: {(lab.stderr or lab.stdout).strip()[:200]}")
+    call(f'/api/tasks/{a.id}/comments', {'text': f"🟢 Ready for the merge gate: {pr['url']} at {pr['headRefOid']}",
+                                         'author': author()})
+    when = 'checks it now' if wake_gate() else 'picks it up within 10 minutes'
+    print(f"#{a.id}: {pr['url']} handed to the merge gate at {pr['headRefOid'][:12]}; the gate {when}. Leave #{a.id} "
+          'doing: the merge closes it; a hold shows in `task-agent sync-prs --dry-run`.')
+
+
+def wake_gate():
+    """Best effort, after the hand-off note: one connection to the gate's wake socket (the settings' agent.gate_wake,
+    "host:port", tailnet only) starts its pass at once instead of at the next 10-minute tick (his call 2026-12-13:
+    events over minute timers). The socket only starts the gate's own unit, so a wake mid-pass joins that pass (which
+    may already have read the PRs: then the next tick takes it); a miss of any kind, a bad setting included, is fine,
+    the 10-minute pass is the net and the hand-off above already stands."""
+    host, _, port = str(settings.CONFIG['agent'].get('gate_wake') or '').rpartition(':')
+    if not host or not port.isdigit():
+        return False
+    try:
+        with socket.create_connection((host, int(port)), timeout=2):
+            return True
+    except (OSError, ValueError, OverflowError):  # unreachable, refused, unknown name, a port or host Python refuses
+        return False
 
 
 def cmd_link(a):
@@ -3290,9 +3678,31 @@ def refuse_unfit_ask(a, opts):
                  'Ask him in this chat instead.')
     if len(a.question.strip()) > ASK_MAX:  # the card's title: a wall of bold text is unreadable
         sys.exit(f'tasks: refused: the question is {len(a.question.strip())} chars, keep it under {ASK_MAX}: only the '
-                 'question itself. Put the rest in -c as 2-4 short markdown bullets, each starting with an emoji '
-                 '("- 💰 costs 0 Kč", "- ⏱️ 10 min of your time"), and option details in -o "Label :: detail".')
+                 'question itself. Put the rest in -c: one line why it matters, then at most 3 short markdown '
+                 'bullets, each starting with an emoji ("- 💰 costs 0 Kč", "- ⏱️ 10 min of your time"), and option '
+                 'details in -o "Label :: detail".')
+    refuse_dev_words(a, opts)
     refuse_unseen(a, opts)
+
+
+# Words about how code ships, which he never reads (2026-11-29: "most of them look like some PRs, I have no idea
+# what to do with that"; answers "idk what you're talking about", "i have no idea whats that"). Merge order, stacking,
+# rebases and CI are the agent's own calls.
+DEV_WORDS = re.compile(r'\b(?:PRs?\s*#?\d+|pull requests?|rebas(?:e|ed|ing)|retarget\w*|worktrees?|tsc|'
+                       r'merg(?:e|ed|ing)\s+(?:PR|the\s+PR|order|first|#)|stacked\s+on|'
+                       r'(?-i:CI)\s+(?:checks?|is|was|green|red|passes|passed|fails?|failed))\b', re.I)
+
+
+def refuse_dev_words(a, opts):
+    """A card worded in how code ships (PR numbers, merge, rebase, CI) is refused: he judges what changes for users,
+    clients or money, never the mechanics."""
+    text, _ = ask_words(a, opts)  # the question and its options; the context may carry a task's own (dev) name
+    hit = DEV_WORDS.search(text)
+    if hit:
+        sys.exit(f'tasks: refused: "{hit.group(0)}" is how code ships, and he never reads code. Merge order, stacking, '
+                 'rebases and CI are yours to decide: do it, no card. Only his say (money, auth, a database change, going '
+                 'public, a look) gets a card, and then in plain words about what changes for him or his users '
+                 '("Only your own devices can read your Claude chats: OK?"), never a PR number.')
 
 
 SOUND_EXT = ('.mp3', '.m4a', '.wav', '.ogg')
@@ -3483,7 +3893,7 @@ class AnswerWait:
         # carried out already: in this chat (a button), or by the answer dispatcher while this machine slept.
         # Say so, so the session never does it a second time.
         print(f"?{qid} answered: {q['answer']}\nAlready carried out "
-              + ('in this chat' if q.get('answered_via') == 'chat' else 'elsewhere (answer-dispatcher; he got a Telegram and a note on the task)')
+              + ('in this chat' if q.get('answered_via') == 'chat' else 'elsewhere (answer-dispatcher; he got a Beacon inbox line and a note on the task)')
               + ': check its result, do not repeat it.', flush=True)
         still_open(self.rest(qid))
         return self.DONE

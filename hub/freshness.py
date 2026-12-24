@@ -8,7 +8,7 @@ GitHub refresh failed on an expired login, 2026-11-22). Each fix covered one cop
   reports what it has.
 - The hub compares with the source on its own credentials: a GitHub repo's default-branch head (`gh api`, cached),
   or a file of the hub's own checkout. A copy older than the source past its grace is a machine problem: red on
-  /machines and one Telegram line (hub/machines.py).
+  /machines and one alarm line in the inbox (hub/machines.py).
 - The collector pulls a clean checkout the hub calls stale (`git pull --ff-only`), so he only hears when that failed.
 - Two checks need no list: a tool (Claude Code, Codex) far behind the newest version on another machine, and a
   machine whose sessions post no cards through their hook while the nightly backstop keeps filling them in.
@@ -55,7 +55,7 @@ def inventory(machine):
 
 
 def version_tuple(text):
-    m = re.search(r'(\d+)\.(\d+)\.(\d+)', text or '')
+    m = re.search(r'(?<!\d)(\d+)\.(\d+)\.(\d+)', text or '')  # a number's start only: one try per digit run
     return tuple(int(x) for x in m.groups()) if m else None
 
 
@@ -219,8 +219,12 @@ def check(machine, fresh, sources, now):
         since = (None if f.get('repo') else sources.behind(f['source'], mine)) or src[1]
         if now - since < 3600 * f.get('grace_h', DEFAULT_GRACE_H):
             continue
-        out.append({'key': f"drift:{machine}:{f['name']}", 'since': since, 'name': f['name'],
-                    'text': f"{f['name']} is an old copy (missing changes from {round((now - since) / 3600)} h ago)"})
+        hist = None if f.get('repo') else sources.history(f['source'])
+        if hist and mine not in {digest for digest, _ in hist}:  # no version main ever had: not old, another one
+            text = f"{f['name']} is not a version from main (edited there, or installed from a branch)"
+        else:
+            text = f"{f['name']} is an old copy (missing changes from {round((now - since) / 3600)} h ago)"
+        out.append({'key': f"drift:{machine}:{f['name']}", 'since': since, 'name': f['name'], 'text': text})
     return out
 
 
@@ -236,17 +240,31 @@ def version_lag(machines):
         top = max(have.values())
         for name, v in have.items():
             if v[:2] < top[:2] or top[2] - v[2] > allowed:
+                # A major version behind is reported only: a tool's own updater stays on its major line
+                # (OpenCode 1.x upgrades to 1.x), so asking it again every round would never help.
                 out.setdefault(name, []).append({
-                    'key': f'drift:{name}:{tool}', 'since': None, 'name': tool, 'fix': 'update',
+                    'key': f'drift:{name}:{tool}', 'since': None, 'name': tool, 'fix': 'update' if v[0] == top[0] else None,
                     'text': f"{tool} {'.'.join(map(str, v))} is outdated (newest here {'.'.join(map(str, top))})"})
     return out
 
 
+CARDS = 'SELECT machine, source, COUNT(*) n FROM endings WHERE created_at > ? GROUP BY machine, source'
+# A job's session: known by its id, or (a run too short to be seen live) by the title it shares with a known one there.
+CARDS_WITHOUT_JOBS = '''
+SELECT machine, source, COUNT(*) n FROM endings WHERE created_at > ?
+  AND session_id NOT IN (SELECT session FROM job_runs WHERE session IS NOT NULL)
+  AND machine || '|' || coalesce(title, '') NOT IN (
+    SELECT k.machine || '|' || k.title FROM job_runs j JOIN endings k ON k.session_id = j.session
+    WHERE k.machine IS NOT NULL AND k.title IS NOT NULL)
+GROUP BY machine, source'''
+
+
 def deaf_hooks(con, now):
-    """{machine: problem} for machines whose session cards all came from the backstop lately: their hooks are dead."""
+    """{machine: problem} for machines whose session cards all came from the backstop lately: their hooks are dead.
+    Sessions a background job ran (`job_runs`) don't count: those run without hooks on purpose."""
+    jobs = con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_runs'").fetchone()
     try:
-        rows = con.execute('SELECT machine, source, COUNT(*) n FROM endings WHERE created_at > ? GROUP BY machine, source',
-                           (now - HOOK_WINDOW,)).fetchall()
+        rows = con.execute(CARDS_WITHOUT_JOBS if jobs else CARDS, (now - HOOK_WINDOW,)).fetchall()
     except sqlite3.OperationalError:  # no endings table (a hub without the feed)
         return {}
     seen = {}

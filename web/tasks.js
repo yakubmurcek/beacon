@@ -1,18 +1,20 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
-// Views by hash: #/now (home), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
+// Views by hash: #/now (home), #/later (Up next), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, DAY, h, markdown, openMenu, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
-import { pname, projChip, shortTitle } from './names.js';
+import { $, ago, api, closeMenu, date, DAY, dayLong, h, isoDay, keepFresh, markdown, openMenu, pragueToday, setDecisionsBadge, shape, showError, snap, toast } from './shared.js';
+import { pname, projChip, projectColor, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
+import { shownValue } from './outcomes.js';
 
 mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
 const PRIORITY = { 1: 'urgent', 2: 'high', 3: 'normal', 4: 'low' };
 const STALE_DAYS = 14;
 
-const state = { tasks: [], live: [], projects: [], questions: [], agentPickup: null, loaded: false };
+/** @type {{ tasks: any[], live: any[], projects: any[], questions: any[], agentPickup: number | null, loaded: boolean, flow: any[], done: any[], outcomes?: any, sig?: string | null }} */
+const state = { tasks: [], live: [], projects: [], questions: [], agentPickup: null, loaded: false, flow: [], done: [] };
 /** @type {Promise<void> | null} the page's first load of the list */
 let listLoad = null;
 
@@ -21,7 +23,6 @@ let listLoad = null;
 const AGENT_TAG = 'claude';
 const AGENT_HOME = window.BEACON.hub.agent_home;
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
-const DONE_TEST = /^#{1,4}\s*done[- ]test/im;
 
 // ------------------------------------------------------------------ helpers (the shared ones: shared.js)
 
@@ -33,7 +34,7 @@ function dueLabel(due) {
   if (day < today) word = `overdue · ${day.slice(5).replace('-', '/')}`;
   else if (day === today) word = 'today';
   else if (day === pragueToday(1)) word = 'tomorrow';
-  else word = new Date(day + 'T12:00').toLocaleDateString(window.hubLocale || 'en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  else word = dayLong(day);
   return { text: time ? `${word} ${time}` : word, overdue: day < today, today: day === today };
 }
 
@@ -48,8 +49,11 @@ function sourceLink(source) {
 
 // ------------------------------------------------------------------ load + save
 
-function take([t, live, p, q]) {
+function take([t, live, p, q, out, done, flow]) {
   state.tasks = t.tasks;
+  state.outcomes = out || null;
+  state.done = done ? done.tasks : [];
+  state.flow = flow ? flow.days : [];
   state.agentPickup = t.agent_pickup ?? null;
   state.questions = q ? q.questions : [];
   state.live = live ? live.machines.flatMap((m) => m.sessions) : [];
@@ -60,23 +64,27 @@ function take([t, live, p, q]) {
 async function load() {
   try {
     const got = await Promise.all([api('/api/tasks?status=open&limit=2000&brief=1'), api('/api/live').catch(() => null),
-      api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null)]);
+      api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null),
+      api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=rows').catch(() => null),
+      api('/api/tasks/flow?days=14').catch(() => null)]);
     take(got);
     snap.set('tasks', got);
-    if (got[3]) setDecisionsBadge(got[3].questions.filter((q) => !(q.later_until > Date.now() / 1000)).length);
+    if (got[3]) setDecisionsBadge(Number(got[3].on_him) || 0);
     showError(null);
   } catch (e) {
     showError(e);
   }
   // A poll that brought nothing new leaves the page alone: open folds, scroll and focus stay (no blink).
-  const sig = JSON.stringify([state.tasks, state.projects, state.agentPickup, state.questions.map((q) => [q.id, q.updated_at]),
+  const sig = JSON.stringify([state.tasks, state.projects, state.outcomes?.collected_at, state.done.length, state.flow, state.agentPickup, state.questions.map((q) => [q.id, q.updated_at]),
     state.live.map((x) => [x.id, x.state, x.project]), Math.floor(Date.now() / 60000)]);  // "touched 5 min ago" moves once a minute
   if (sig === state.sig) return;
   state.sig = sig;
   renderProjects();
-  // never under an open editor or a half-typed answer
-  if (current().view !== 'task' && !document.activeElement?.matches('.answer-own input')) render();
-  else state.sig = null;
+  // never under an open editor or a half-typed answer or note
+  if (!editing() && !document.activeElement?.matches('.answer-own input, .tk-note-in, #task-search')) {
+    void render();
+    if (panel.task && current().view === 'task') void openPanel(panel.id, true);  // an open task follows the list: its card was answered
+  } else state.sig = null;
 }
 
 async function save(id, fields, undo) {
@@ -87,8 +95,9 @@ async function save(id, fields, undo) {
       if (i >= 0) state.tasks[i] = t; else state.tasks.unshift(t);
     } else if (i >= 0) state.tasks.splice(i, 1);
     if (undo) toast(undo.text, () => save(id, undo.fields));
-    // The task page updates its own fields; rebuilding it would throw away a half-typed edit.
-    if (current().view !== 'task') render();
+    // The task editor updates its own fields; rebuilding it would throw away a half-typed edit.
+    if (!editing()) void render();
+    if (panel.id === id && current().view === 'task') void openPanel(id, true);
     return t;
   } catch (e) {
     showError(e);
@@ -107,16 +116,16 @@ function listed(t) {
 
 const withAgent = (t) => t.tags.includes(AGENT_TAG) && !t.tags.includes('parked');
 const agentAsks = (t) => !withAgent(t) && t.last_note && t.last_note.author !== window.BEACON.owner.id && t.last_note.text.startsWith('⏳');
-const readyToHand = (t) => t.status === 'todo' && !withAgent(t) && (t.has_done_test ?? DONE_TEST.test(t.body));
 
 // What the agent is doing with a task: from its linked sessions that are live right now
 // (`live`: session objects with state, machine, doing) and its latest note.
 function agentStatus(t, live) {
-  const s = [...live].sort((a, b) => (b.last || 0) - (a.last || 0))[0];
+  // a run working it wins over a later one waiting, so this line agrees with the page's State (task 2407)
+  const s = live.find((x) => x.state === 'working') || [...live].sort((a, b) => (b.last || 0) - (a.last || 0))[0];
   const pr = t.last_note && (t.last_note.text.match(PR_URL) || [])[0];
   if (t.status === 'todo') return stuck(t) ? { cls: 'queued stuck', text: stuckText(t) } : { cls: 'queued', text: `Queued: the agent on ${AGENT_HOME} picks it up within a minute` };
   if (s && s.state === 'working') return { cls: 'working', text: `Working on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
-  if (pr) return { cls: 'review', text: 'PR open: yours to review', link: pr };
+  if (pr) return { cls: 'review', text: 'PR open, not merged yet', link: pr };
   if (s && s.state === 'waiting') return { cls: 'waiting', text: `Waiting on ${s.machine}${s.doing ? ` · ${s.doing}` : ''}` };
   return { cls: 'doing', text: 'On it' };
 }
@@ -130,7 +139,6 @@ const stuck = (t) => withAgent(t) && t.status === 'todo' && Date.now() / 1000 - 
 const stuckText = (t) => `Queued ${ago(t.updated_at)}, not picked up: `
   + (state.agentPickup ? `the agent last started a task ${ago(state.agentPickup)}` : 'the agent has not started a task yet')
   + ' (paused, busy or at its limit)';
-const AGENT_ORDER = { working: 0, waiting: 1, review: 2, queued: 3, doing: 4 };
 
 const handToAgent = (t) => save(t.id, { tags: [...new Set([...t.tags, AGENT_TAG])], status: 'todo' },
   { text: `Handed to the agent: ${t.title}`, fields: { tags: t.tags, status: t.status } });
@@ -278,8 +286,14 @@ const byUrgency = (a, b) => (a.priority || 5) - (b.priority || 5) || (a.due || '
 // Home shows what is alive. Parked tasks wait in the backlog; ones untouched for STALE_DAYS wait in Clean up
 // until kept (which touches them) or dropped, so months-old dates don't bury today.
 const isParked = (t) => t.tags.includes('parked');
-const isStale = (t) => !isParked(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
-const NEXT_CAP = 4, MINE_CAP = 8, AGENT_PROJECTS = 5;
+// An agent's own follow-up is an idea, not a task (2026-12-13): out of every live list, in Ideas until he picks it
+// (adds claude) or it expires after 14 days into dropped + expired-idea, never deleted.
+const isIdea = (t) => t.tags.includes('auto') && !t.tags.includes('claude') && t.status !== 'doing';
+const isAside = (t) => isParked(t) || isIdea(t);
+// The day's one goal (2026-12-13: "one goal a day", measured by what reaches clients and users, never PRs or tokens):
+// an open task tagged goal, on top of Today until it is done; an older one stays until done or dropped.
+const isGoal = (t) => t.tags.includes('goal');
+const isStale = (t) => !isAside(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
 
 const snooze = (t, days, text) => save(t.id, { due: pragueToday(days) }, { text, fields: { due: t.due } });
 const done = (t) => save(t.id, { status: 'done' }, { text: `Done: ${t.title}`, fields: { status: t.status } });
@@ -290,6 +304,8 @@ const drop = (t) => save(t.id, { status: 'dropped' }, { text: `Dropped: ${t.titl
 // nobody else holds. Agents: everything started or handed over. Later: the rest.
 const dueBy = (t, day) => t.due && t.due.slice(0, 10) <= day;
 function whose(t, today = pragueToday()) {
+  if (isGoal(t)) return 'goal';
+  if (isIdea(t)) return 'idea';
   if (isParked(t)) return 'parked';
   // A decision is never a task here (2026-11-24: "you mix decisions with tasks"): a blocking card, an agent's
   // question, a step that says to answer on Decisions or a "Decide:" task all live on Decisions alone.
@@ -301,97 +317,484 @@ function whose(t, today = pragueToday()) {
   return isStale(t) ? 'stale' : 'later';
 }
 // His say, not his hands: an OK, a pick, an answer, a question mark.
-const SAYS = /decisions|\b(OKs?|approves?|decides?|answers?|says?|picks?|confirms?)\b|\?\s*$/i;
+const SAYS = /decisions|\b(OKs?|approves?|decides?|answers?|says?|picks?|confirms?)\b|(?:\?\s*$)/i;
 const isDecision = (t) => t.waiting_on_him || agentAsks(t) || /^decide\b/i.test(t.title) || /\?\s*$/.test(t.title)
   || (t.next_step && t.next_step.mine && SAYS.test(t.next_step.label));
 // The words he acts on: his step, else the task itself.
 const moveText = (t) => t.next_step && t.next_step.mine ? t.next_step.label : shortTitle(t);
 const mineOrder = (a, b) => (a.due || '9').localeCompare(b.due || '9') || byUrgency(a, b);
 
-// The home screen, read on waking: how much is his today in three numbers, then his moves (the step as the
-// headline), then the agents' work as one line per project, then a short Up next.
-function viewHome() {
-  const today = pragueToday();
-  const pile = { mine: [], agents: [], later: [], late: [] };
-  for (const t of state.tasks) { const w = whose(t, today); if (pile[w]) pile[w].push(t); }
-  const mine = pile.mine.sort(mineOrder);
-  const later = pile.later.sort(byUrgency);
-  const hero = mine[0];
-  const lateN = pile.late.length;
-  const working = state.live.filter((s) => s.state === 'working').length;
-
-  const stats = h('nav', { class: 'day-stats', 'aria-label': 'Today in numbers' },
-    stat('#/now', mine.length, mine.length === 1 ? 'move for you' : 'moves for you', mine.length ? 'hot' : ''),
-    stat('#/backlog', pile.agents.length, working ? `agent tasks · ${working} live` : 'agent tasks', ''));
-
-  return [
-    stats,
-    hero ? heroCard(hero) : h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
-      h('h2', {}, 'Nothing on you'), h('p', {}, 'The agents have it. Pick something from Up next if you want.')),
-    mine.length > 1 && section('Then', mine.slice(1), { mine: true, limit: MINE_CAP, step: 10, noCount: true }),
-    lateN > 0 && h('nav', { class: 'jump' }, jump('#/triage/late', `${lateN} late`, 'their day passed: give each a new day or drop it')),
-    section('Up next', later, { limit: NEXT_CAP, moreHref: '#/backlog', more: 'in Projects' }),
-    agentsByProject(pile.agents),
-    footJumps(),
-  ];
-}
-
-const stat = (href, num, label, cls) => h('a', { class: `day-stat ${cls}`, href },
-  h('strong', {}, String(num)), h('span', {}, label));
-
-function footJumps() {
-  const stale = state.tasks.filter((t) => isStale(t) && !withAgent(t) && !agentAsks(t)).length;
-  const working = state.live.filter((s) => s.state === 'working').length;
-  return h('nav', { class: 'jump' },
-    jump('#/backlog', 'All by project', `${state.tasks.filter((t) => !isParked(t)).length} open`),
-    stale > 0 && jump('#/triage', 'Clean up', `${stale} untouched for ${STALE_DAYS}+ days`),
-    working > 0 && jump('/usage', 'Agent sessions', `${working} working now`));
-}
-
-// What the agents hold, one line per project: how many, how many live now, and the freshest one's title.
-function agentsByProject(tasks) {
-  if (!tasks.length) return null;
-  const by = new Map();
-  for (const t of tasks) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
-  const rows = [...by].map(([p, ts]) => {
-    const live = ts.filter((t) => liveFor(t).some((s) => s.state === 'working')).length;
-    const top = [...ts].sort((a, b) => b.updated_at - a.updated_at)[0];
-    return { p, ts, live, top };
-  }).sort((a, b) => b.live - a.live || b.ts.length - a.ts.length);
-  return h('section', { class: 'group agents-by' }, h('h2', {}, 'Agents are on it', h('span', { class: 'n' }, tasks.length)),
-    h('ul', { class: 'proj-lines' }, rows.slice(0, AGENT_PROJECTS).map(({ p, ts, live, top }) => h('li', {},
-      h('a', { href: `#/backlog/${encodeURIComponent(p)}` },
-        projChip(p),
-        h('span', { class: 'pl-top' }, shortTitle(top)),
-        h('span', { class: 'pl-n' }, live ? h('span', { class: 'state working' }) : null, `${ts.length}`))))),
-    rows.length > AGENT_PROJECTS && h('a', { class: 'more-link', href: '#/backlog' }, `${rows.length - AGENT_PROJECTS} more projects →`));
-}
-
-const jump = (href, title, sub) => h('a', { href }, h('strong', {}, title), h('span', {}, sub), h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
-
 // Due as a pill with an icon, red when late, so the line reads at a glance, not as three plain words.
 const duePill = (due) => due && h('span', { class: `tpill due${due.overdue ? ' overdue' : due.today ? ' today' : ''}` },
   `${due.overdue ? '⚠️' : '📅'} ${due.text.charAt(0).toUpperCase() + due.text.slice(1)}`);
 
-// His first move, big: the task as the headline, the step he does underneath (a cut step alone reads as
-// nonsense, 2026-11-28), and the three moves that matter. "Do now" sits on the card's top edge as a tab (2026-11-22).
-function heroCard(t) {
+// ------------------------------------------------------------------ the board (#/now): his moves left, his numbers right
+
+// The 2026-12-21 redesign (the Tasks board he shaped in the design canvas): "Your move" on the left, an Up next card
+// for his first move and the rest under Then; on the right Today's goal, Your moves (a bar and chips per project
+// that filter the list), Agents on it (a dot per agent task), Your week and Done vs new. The page itself never
+// scrolls on a desktop, only the list does (his words: "literally everything scrolls ... even the top bar").
+// A task opens in a panel the same width as the right column ("always unified"); a tap elsewhere closes it.
+const board = { project: null, week: null, bar: null, drawn: '', rows: 10, enter: false };
+const TOP_PROJECTS = 5;
+const OTHER = '_other';
+
+/** His moves, the agents' tasks and the ones whose day passed, from one pass over the open tasks. */
+function piles(today = pragueToday()) {
+  const pile = { mine: [], agents: [], later: [], late: [] };
+  for (const t of state.tasks) { const w = whose(t, today); if (pile[w]) pile[w].push(t); }
+  pile.mine.sort(mineOrder);
+  pile.later.sort(byUrgency);
+  return pile;
+}
+const isLate = (t, today = pragueToday()) => Boolean(t.due) && t.due.slice(0, 10) < today;
+
+/** The projects with the most of his moves (the bar's segments and chips), the rest as one "Other". */
+function topProjects(mine) {
+  const n = new Map();
+  for (const t of mine) n.set(t.project, (n.get(t.project) || 0) + 1);
+  const all = [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const top = all.slice(0, all.length > TOP_PROJECTS + 1 ? TOP_PROJECTS : TOP_PROJECTS + 1);
+  const rest = all.slice(top.length).reduce((sum, [, k]) => sum + k, 0);
+  return [...top.map(([p, k]) => ({ p, n: k })), ...(rest ? [{ p: OTHER, n: rest }] : [])];
+}
+const topSet = (mine) => new Set(topProjects(mine).map((x) => x.p));
+const inFilter = (t, top) => !board.project || (board.project === OTHER ? !top.has(t.project) : t.project === board.project);
+const filterName = (p) => (p === OTHER ? 'Other' : pname(p) || 'Personal');
+const filterColor = (p) => (p === OTHER ? 'var(--other)' : projectColor(p));
+function setFilter(p) {
+  board.project = board.project === p ? null : p;
+  board.rows = 10;
+  drawBoard(true);
+  if (current().view === 'task') location.hash = '#/now';
+}
+
+// Small line icons for chips and links (an icon plus a word, never a bare word).
+const ICONS = {
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/>',
+  broom: '<path d="M14 4 20 10M4 20l7-7M9 11l4 4-3 5-6-6z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  dots: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  bot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>',
+  back: '<path d="M15 6l-6 6 6 6"/>',
+  play: '<path d="M8 5v14l11-7z"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+};
+/** @param {keyof typeof ICONS} name */
+const icon = (name) => h('svg', { svg: true, class: 'tk-ic', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2',
+  'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', html: ICONS[name] });
+
+/** "Overdue · 11/27", "Today 14:00", "Tomorrow", "Fri 24 Dec" as a chip, red when its day passed. */
+function dueChip(t) {
   const due = dueLabel(t.due);
-  const head = moveText(t), title = shortTitle(t);
-  return h('section', { class: 'hero now' }, h('span', { class: 'kicker hero-tab' }, 'Your move'),
-    h('div', { class: 'hero-top' }, projChip(t.project), duePill(due)),
-    h('a', { class: 'hero-title', href: `#/task/${t.id}` }, title),
-    // Only the step's few words, never the plan's inner words (paths, kill criteria) on the first screen.
-    head !== title && h('p', { class: 'hero-for' }, `👤 ${head}`),
-    h('div', { class: 'hero-actions' },
-      h('button', { class: 'primary', onclick: () => done(t) }, '✓ Done'),
-      h('button', { onclick: () => snooze(t, 1, 'Moved to tomorrow') }, 'Tomorrow'),
-      h('button', { class: 'more', 'aria-label': 'More', onclick: (e) => { e.stopPropagation(); openMenu(e.currentTarget, taskMenu(t)); } }, '···')));
+  if (!due) return null;
+  return h('span', { class: `tk-due${due.overdue ? ' late' : due.today ? ' today' : ''}` }, due.text.charAt(0).toUpperCase() + due.text.slice(1));
+}
+const tagChips = (t, hide = 'goal') => t.tags.filter((x) => x !== 'goal' && x !== hide).map((x) => h('span', { class: 'tk-tag' }, `#${x}`));
+const prioChip = (t) => t.priority && t.priority <= 2 && h('span', { class: `tk-prio p${t.priority}` }, `▲ ${PRIORITY[t.priority]}`);
+
+/** Done with a beat of motion first: the row or card says it went, then the list closes over it. */
+function doneSoon(t, el) {
+  el?.classList.add('going');
+  board.enter = true;  // the next card slides in
+  setTimeout(() => done(t), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 340);
+}
+
+function boardHead(pile) {
+  const lateN = pile.mine.filter((t) => isLate(t)).length;
+  const now = new Date();
+  return [
+    h('div', { class: 'tk-title' }, h('div', { class: 'tk-lab' }, `${date(now, { weekday: 'long' })} · ${date(now, { day: 'numeric', month: 'long' })}`),
+      h('h1', {}, 'Your move')),
+    h('div', { class: 'tk-counts' }, h('b', {}, String(pile.mine.length)), pile.mine.length === 1 ? ' task for you' : ' tasks for you',
+      lateN > 0 && [' · ', h('b', { class: 'late' }, String(lateN)), ' late']),
+  ];
+}
+
+// His first move, big but one line (2026-12-21: "maybe it could be at least fit like one line"): the task, the step
+// he does under it, and Done / Tomorrow / Details.
+function upNext(t) {
+  const step = moveText(t), title = shortTitle(t);
+  const card = h('article', { class: `tk-hero${board.enter ? ' enter' : ''}`, style: `--pc:${projectColor(t.project)}`, 'data-id': t.id },
+    h('div', { class: 'tk-hero-top' }, projChip(t.project), dueChip(t), prioChip(t), h('span', { class: 'tk-lab' }, 'Up next')),
+    h('a', { class: 'tk-hero-title', href: `#/task/${t.id}`, title }, title),
+    step !== title && h('p', { class: 'tk-hero-step' }, step),
+    h('div', { class: 'tk-hero-actions' },
+      h('button', { class: 'tk-btn pri', onclick: () => doneSoon(t, card) }, icon('check'), 'Done'),
+      h('button', { class: 'tk-btn soft', onclick: () => { card.classList.add('going'); board.enter = true; setTimeout(() => snooze(t, 1, 'Moved to tomorrow'), 340); } }, 'Tomorrow'),
+      h('a', { class: 'tk-btn soft', href: `#/task/${t.id}` }, 'Details')));
+  return card;
+}
+
+function taskRow(t, i, opts = {}) {
+  const step = moveText(t), title = shortTitle(t);
+  const st = opts.agent ? workState(t, liveFor(t)) : null;
+  const row = h('div', { class: `tk-row${t.id === openId() ? ' on' : ''}`, style: `--pc:${projectColor(t.project)};--i:${Math.min(i, 12)}`, 'data-id': t.id },
+    opts.agent ? h('span', { class: `tk-state is-${st.key}`, title: WORK[st.key].label })
+      : h('button', { class: 'tk-tick', 'aria-label': `Done: ${title}`, onclick: () => doneSoon(t, row) }, icon('check')),
+    h('a', { class: 'tk-rbody', href: `#/task/${t.id}` },
+      h('span', { class: 'tk-rt' }, title),
+      opts.agent ? h('span', { class: 'tk-rs' }, WORK[st.key].label) : step !== title && h('span', { class: 'tk-rs' }, step),
+      h('span', { class: 'tk-meta' }, projChip(t.project), dueChip(t), prioChip(t), ...tagChips(t, opts.agent ? AGENT_TAG : 'goal'))));
+  return row;
+}
+
+function divider(label, ...right) {
+  return h('div', { class: 'tk-divider' }, h('span', { class: 'tk-lab' }, label), h('span', { class: 'tk-rule' }), ...right);
+}
+
+/** The links to every other view (by project, ideas, clean up, the ones whose day passed): the board's way out. */
+function boardJumps(pile) {
+  const open = state.tasks.filter((t) => !isAside(t)).length;
+  const ideas = state.tasks.filter(isIdea).length;
+  const stale = state.tasks.filter((t) => isStale(t) && !isIdea(t) && !withAgent(t) && !agentAsks(t)).length;
+  const link = (href, ic, label, n) => h('a', { class: 'tk-jump', href }, icon(ic), h('span', {}, label), n != null && h('b', {}, String(n)));
+  return h('nav', { class: 'tk-jumps', 'aria-label': 'More views' },
+    pile.later.length > 0 && link('#/later', 'list', 'Up next', pile.later.length),
+    link('#/backlog', 'folder', 'All by project', open),
+    pile.late.length > 0 && link('#/triage/late', 'clock', 'Day passed', pile.late.length),
+    stale > 0 && link('#/triage', 'broom', 'Clean up', stale),
+    ideas > 0 && link('#/backlog', 'bulb', 'Ideas', ideas),
+    link('#/search/', 'search', 'Search', null));
+}
+
+function boardList(pile) {
+  const top = topSet(pile.mine);
+  const mine = pile.mine.filter((t) => !isGoal(t) && inFilter(t, top));
+  const [hero, ...rest] = mine;
+  const shown = rest.slice(0, board.rows);
+  const agents = board.project ? pile.agents.filter((t) => inFilter(t, top)) : [];
+  const chip = board.project && h('button', { class: 'tk-fchip', style: `--pc:${filterColor(board.project)}`, onclick: () => setFilter(board.project),
+    'aria-label': `Show every project, not only ${filterName(board.project)}` }, h('i', {}), filterName(board.project), icon('x'));
+  return [
+    hero ? upNext(hero) : h('section', { class: 'tk-clear' }, h('span', { class: 'tk-clear-ic' }, icon('check')),
+      h('div', {}, h('b', {}, board.project ? `Nothing from ${filterName(board.project)} on you` : 'Nothing on you'),
+        h('span', {}, pile.agents.length ? 'The agents have it.' : 'All clear.'))),
+    (rest.length > 0 || chip) && divider('Then', chip, h('span', { class: 'tk-more' }, rest.length ? `${rest.length} more` : 'nothing more')),
+    h('div', { class: 'tk-list' }, shown.map((t, i) => taskRow(t, i))),
+    rest.length > shown.length && h('button', { class: 'tk-showmore', onclick: () => { board.rows += 30; drawBoard(false); } },
+      `Show ${Math.min(30, rest.length - shown.length)} more`),
+    agents.length > 0 && [divider(`Agents on ${filterName(board.project)}`, h('span', { class: 'tk-more' }, String(agents.length))),
+      h('div', { class: 'tk-list' }, agents.slice(0, 12).map((t, i) => taskRow(t, i, { agent: true })))],
+    boardJumps(pile),
+  ];
+}
+
+// ---- the right column
+
+function goalTile(today) {
+  const goal = state.tasks.filter(isGoal).sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.id - b.id)[0];
+  if (goal) {
+    const tile = h('div', { class: `tk-goal set${isLate(goal, today) ? ' late' : ''}`, style: `--pc:${projectColor(goal.project)}` },
+      icon('target'), h('span', { class: 'tk-goal-txt' }, h('b', {}, "Today's goal"), ' · ', h('a', { href: `#/task/${goal.id}` }, shortTitle(goal))),
+      h('button', { class: 'tk-tick', 'aria-label': `Done: ${shortTitle(goal)}`, onclick: () => doneSoon(goal, tile) }, icon('check')));
+    return tile;
+  }
+  const input = h('input', { type: 'text', name: 'goal', 'aria-label': "Today's goal", autocomplete: 'off', placeholder: 'what will a user get?' });
+  const submit = async (e) => {
+    e.preventDefault();
+    const p = parseCapture(/** @type {HTMLInputElement} */ (input).value.trim());
+    if (!p.text) return;
+    try {
+      const due = p.day ? `${p.day}${p.time ? `T${p.time}` : ''}` : today;  // "… friday" sets its own day, as in Add a task
+      state.tasks.unshift(listed(await api('/api/tasks', { body: p.text, project: p.project || undefined, tags: ['goal'], due,
+        ...(p.priority ? { priority: p.priority } : {}) })));
+      showError(null);
+      void render();
+    } catch (err) { showError(err); }
+  };
+  return h('form', { class: 'tk-goal', onsubmit: submit }, icon('target'), h('b', {}, "Today's goal"), h('span', { class: 'tk-goal-sep' }, '·'), input);
+}
+
+function waitingTile(pile) {
+  const segs = topProjects(pile.mine);
+  const top = new Set(segs.map((x) => x.p));
+  const lateN = pile.mine.filter((t) => isLate(t) && inFilter(t, top)).length;
+  const picked = segs.find((x) => x.p === board.project);
+  const cls = (p) => (board.project === p ? ' on' : board.project ? ' dim' : '');
+  return h('section', { class: 'tk-tile wide' },
+    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Your moves'),
+      h('span', { class: 'tk-pk' }, board.project ? `Showing ${filterName(board.project)} · tap again for all` : 'Tap a project to filter your list')),
+    h('div', { class: 'tk-bigline' }, h('span', { class: 'tk-big' }, String(picked ? picked.n : pile.mine.length)),
+      h('span', {}, 'tasks', lateN > 0 && [' · ', h('span', { class: 'late' }, `${lateN} late`)])),
+    segs.length > 0 && h('div', { class: 'tk-stack', role: 'presentation' }, segs.map((x) => h('span', { class: cls(x.p).trim(),
+      style: `--pc:${filterColor(x.p)};flex:${x.n}`, title: `${filterName(x.p)}: ${x.n}`, onclick: () => setFilter(x.p) }))),
+    h('div', { class: 'tk-legend' }, segs.map((x) => h('button', { class: `tk-lg${cls(x.p)}`, style: `--pc:${filterColor(x.p)}`,
+      'aria-pressed': board.project === x.p ? 'true' : 'false', onclick: () => setFilter(x.p) }, h('i', {}), filterName(x.p), h('b', {}, String(x.n))))));
+}
+
+function agentsTile(pile) {
+  const rows = pile.agents.map((t) => ({ t, live: workState(t, liveFor(t)).key === 'working' }));
+  const by = new Map();
+  for (const r of rows) (by.get(r.t.project) || by.set(r.t.project, []).get(r.t.project)).push(r);
+  const groups = [...by].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const live = rows.filter((r) => r.live).length;
+  const top = topSet(pile.mine);
+  const pickedN = board.project ? rows.filter((r) => inFilter(r.t, top)).length : 0;
+  let i = 0;
+  return h('section', { class: 'tk-tile' },
+    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Agents on it'), h('a', { class: 'tk-pk link', href: '#/backlog' }, 'All →')),
+    h('div', { class: 'tk-bigline' }, h('span', { class: 'tk-big accent' }, String(rows.length)),
+      h('span', {}, 'tasks', live > 0 && [' · ', h('span', { class: 'hi' }, `${live} live now`)])),
+    rows.length > 0 && h('div', { class: 'tk-dots', role: 'img', 'aria-label': `${rows.length} agent tasks in ${groups.length} projects, ${live} working now` },
+      groups.flatMap(([p, rs]) => [...rs].sort((a, b) => Number(b.live) - Number(a.live)).map((r) => h('i', {
+        class: `${r.live ? 'live' : ''}${board.project && !inFilter(r.t, top) ? ' dim' : ''}`.trim(), style: `--pc:${projectColor(p)};--i:${Math.min(i++, 80)}`,
+        title: `${pname(p) || 'Personal'} · ${shortTitle(r.t)}`, onclick: () => setFilter(top.has(p) ? p : OTHER) })))),
+    h('p', { class: 'tk-pk' }, board.project ? `${pickedN} agent ${pickedN === 1 ? 'task' : 'tasks'} on ${filterName(board.project)}`
+      : rows.length ? 'Tap a dot to see its project' : 'No agent holds a task right now'));
+}
+
+const WEEKDAY = (day) => date(day, { weekday: 'short' });
+function weekTile() {
+  const days = state.flow.slice(-7), before = state.flow.slice(-14, -7);
+  const n = days.reduce((s, d) => s + d.done, 0), prev = before.reduce((s, d) => s + d.done, 0);
+  const max = Math.max(1, ...days.map((d) => d.done));
+  const today = pragueToday();
+  const picked = board.week != null ? days[board.week] : null;
+  const goals = state.done.filter((t) => isGoal(t) && t.closed_at && isoDay(new Date(t.closed_at * 1000)) >= (days[0]?.day || today)).length;
+  return h('section', { class: 'tk-tile' },
+    h('span', { class: 'tk-lab' }, 'Your week'),
+    h('div', { class: 'tk-dv' }, h('b', { class: 'accent' }, String(n)), h('span', {}, 'closed'), before.length > 0 && h('span', { class: 'sub' }, `${prev} the week before`)),
+    h('div', { class: 'tk-week' }, days.map((d, i) => h('button', { class: `tk-wd${d.day === today ? ' today' : ''}${board.week === i ? ' pk' : ''}`,
+      'aria-label': `${WEEKDAY(d.day)}: ${d.done} closed`, onclick: () => { board.week = board.week === i ? null : i; drawSide(); } },
+      h('span', { class: 'sq', style: `--a:${(0.12 + 0.88 * d.done / max).toFixed(2)}` }, String(d.done)), h('span', { class: 'wl' }, WEEKDAY(d.day))))),
+    h('p', { class: 'tk-pk' }, picked ? `${dayLong(picked.day)}: ${picked.done} closed, ${picked.new} new`
+      : [`${goals} ${goals === 1 ? 'goal' : 'goals'} done · `, h('a', { class: 'link', href: '/team' }, 'results →')]));
+}
+
+function flowTile() {
+  const days = state.flow;
+  const max = Math.max(1, ...days.map((d) => Math.max(d.new, d.done)));
+  const sum = (k) => days.reduce((s, d) => s + d[k], 0);
+  const today = pragueToday();
+  const picked = board.bar != null ? days[board.bar] : null;
+  return h('section', { class: 'tk-tile wide' },
+    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Done vs new ', h('em', {}, `${days.length} days`)),
+      h('span', { class: 'tk-pk' }, picked ? `${dayLong(picked.day)}: ${picked.new} new, ${picked.done} done` : 'Tap a day for its numbers')),
+    h('div', { class: 'tk-dv' }, h('b', { class: 'good' }, String(sum('done'))), h('span', {}, 'done'), h('b', { class: 'muted' }, String(sum('new'))), h('span', {}, 'new')),
+    h('div', { class: 'tk-bars', style: `--n:${days.length}` }, days.map((d, i) => h('button', {
+      class: `tk-bar${d.day === today ? ' today' : ''}${board.bar === i ? ' pk' : ''}`, 'aria-label': `${dayLong(d.day)}: ${d.new} new, ${d.done} done`,
+      onclick: () => { board.bar = board.bar === i ? null : i; drawSide(); } },
+      h('span', { class: 'pair' }, h('i', { class: 'nb', style: `height:${(100 * d.new / max).toFixed(1)}%;--i:${i}` }),
+        h('i', { class: 'db', style: `height:${(100 * d.done / max).toFixed(1)}%;--i:${i}` })),
+      h('span', { class: 'bl' }, WEEKDAY(d.day).charAt(0))))));
+}
+
+// The owner's outcome numbers for this week (GET /api/outcomes, the same cards as Team > Results); calls stay on Team.
+const WEEK_KEYS = [['users', 'new users'], ['paying', 'paying'], ['money', 'Kč in'], ['shipped', 'shipped'], ['emails', 'emails']];
+const kc = (v) => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(v));
+function resultsTile() {
+  const week = state.outcomes?.periods?.week;
+  const cards = new Map((week?.cards || []).map((c) => [c.key, c]));
+  const shown = WEEK_KEYS.filter(([k]) => cards.has(k));
+  if (!shown.length) return null;
+  return h('a', { class: 'tk-tile wide tk-results', href: '/team', 'aria-label': 'This week in results, open Team' },
+    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Results ', h('em', {}, 'this week')), h('span', { class: 'tk-pk' }, 'Team →')),
+    h('div', { class: 'tk-res' }, shown.map(([k, label]) => {
+      const v = shownValue(cards.get(k));  // Team's number, a late platform's newest days included
+      return h('span', { class: `tk-re${v ? ' hot' : ''}` }, h('b', {}, v == null ? '—' : k === 'money' ? kc(v) : String(v)), h('span', {}, label));
+    })));
+}
+
+function drawSide() {
+  const pile = piles();
+  $('tk-side').replaceChildren(...[goalTile(pragueToday()), waitingTile(pile), resultsTile(), agentsTile(pile),
+    state.flow.length > 0 && weekTile(), state.flow.length > 0 && flowTile()].filter(Boolean));
+}
+
+/** The board: head, list and the right column. `fresh` scrolls the list to its top (a new filter). */
+function drawBoard(fresh) {
+  const pile = piles();
+  const scroller = $('view');
+  const keep = fresh ? 0 : scroller.scrollTop;
+  $('tk-head').replaceChildren(...boardHead(pile));
+  scroller.replaceChildren(...[boardList(pile)].flat(3).filter(Boolean));
+  scroller.scrollTop = keep;
+  drawSide();
+  board.drawn = state.sig || 'x';
+  board.enter = false;
+}
+
+// ---- the task panel: one task, everything the old task page said at a glance; the full editor is one tap away
+
+const panel = { id: /** @type {number | null} */ (null), task: /** @type {any} */ (null), qs: /** @type {any[]} */ ([]), notesAll: false, poll: 0 };
+const openId = () => (current().view === 'task' && /^\d+$/.test(current().arg) ? Number(current().arg) : null);
+
+const STATUS = {
+  todo: { label: 'To do', color: 'var(--faint)' }, doing: { label: 'In progress', color: 'var(--accent)' },
+  asks: { label: 'Waiting on you', color: 'var(--warn)' }, working: { label: 'Agent working', color: 'var(--good)' },
+  done: { label: 'Done', color: 'var(--good)' }, dropped: { label: 'Dropped', color: 'var(--quiet)' },
+};
+function statusOf(t) {
+  if (t.status === 'done' || t.status === 'dropped') return STATUS[t.status];
+  const g = glanceState(t);
+  if (g.key === 'asks') return STATUS.asks;
+  if (g.key === 'working') return STATUS.working;
+  return STATUS[t.status] || STATUS.todo;
+}
+
+function planSteps(t) {
+  if (!t.plan || !t.plan.length) return null;
+  const now = t.step && t.step <= t.plan.length ? t.step - 1 : t.plan.findIndex((s) => !s.done);
+  return h('section', { class: 'tk-sec' }, h('div', { class: 'tk-lab' }, 'Plan', h('em', {}, `${t.plan.filter((s) => s.done).length} of ${t.plan.length} done`)),
+    h('ol', { class: 'tk-plan' }, t.plan.map((s, i) => h('li', { class: s.done ? 'ok' : i === now ? 'now' : '' }, h('i', {}),
+      h('span', {}, s.label), h('b', { class: s.owner ? 'you' : 'bot' }, s.owner ? 'you' : 'agent')))));
+}
+
+const Q_STATE = { open: ['Open', 'qo'], answered: ['Answered', 'qa'], withdrawn: ['Withdrawn', 'qa'], expired: ['Expired', 'qa'] };
+function panelDecisions(qs) {
+  if (!qs.length) return null;
+  const open = qs.filter((q) => q.status === 'open').length;
+  return h('section', { class: 'tk-sec' }, h('div', { class: 'tk-lab' }, 'Decisions', h('em', {}, open ? `${open} open` : String(qs.length))),
+    qs.slice(0, 6).map((q) => {
+      const [label, cls] = Q_STATE[q.status] || [q.status, 'qa'];
+      return h('a', { class: 'tk-q', href: `/decisions#/q/${q.id}` }, h('span', { class: `tk-qs ${cls}` }, label),
+        h('span', { class: 'tk-qt' }, q.question, q.status === 'answered' && q.answer ? h('span', { class: 'tk-qa' }, ` · ${q.answer}`) : null));
+    }));
+}
+
+function panelNotes(t) {
+  const notes = [...t.comments].reverse();
+  const shown = panel.notesAll ? notes : notes.slice(0, 3);
+  const input = h('input', { type: 'text', placeholder: 'Add a note', 'aria-label': 'Add a note', class: 'tk-note-in' });
+  const add = async (e) => {
+    e.preventDefault();
+    const text = /** @type {HTMLInputElement} */ (input).value.trim();
+    if (!text) return;
+    try {
+      t.comments.push(await api(`/api/tasks/${t.id}/comments`, { text }));
+      fillPanel();
+    } catch (err) { showError(err); }
+  };
+  return h('section', { class: 'tk-sec' }, h('div', { class: 'tk-lab' }, 'Notes', h('em', {}, String(notes.length))),
+    shown.map((c) => h('div', { class: 'tk-nt' }, h('span', { class: 'tk-nw' }, `${c.author === window.BEACON.owner.id ? 'You' : c.author} · ${ago(c.at)}`),
+      h('div', { class: 'tk-nx md', html: markdown(c.text) }))),
+    notes.length > shown.length && h('button', { class: 'tk-showmore', onclick: () => { panel.notesAll = true; fillPanel(); } }, `Show all ${notes.length} notes`),
+    h('form', { class: 'tk-note-add', onsubmit: add }, input, h('button', { class: 'tk-btn soft sm', type: 'submit' }, 'Add')));
+}
+
+function panelRuns(t) {
+  const runs = t.sessions;
+  const last = Math.max(0, ...runs.map((s) => s.last || s.linked_at || 0));
+  const handed = withAgent(t);
+  const closed = t.status === 'done' || t.status === 'dropped';
+  return h('section', { class: 'tk-sec' }, h('div', { class: 'tk-lab' }, 'Agent runs'),
+    h('div', { class: 'tk-runs' }, runs.length > 0 && h('span', { class: 'tk-rd' }, runs.map((s) => h('i', { class: s.state === 'working' ? 'live' : '' }))),
+      h('span', {}, runs.length ? `${runs.length} agent ${runs.length === 1 ? 'run' : 'runs'} · last ${ago(last)}` : 'No agent has worked on it yet')),
+    handed && agentLine(agentStatus(listed(t), runs.filter((s) => s.state))),
+    runs.length > 0 && h('ul', { class: 'tk-sessions' }, runs.slice(-4).reverse().map((s) => h('li', {},
+      h('a', { href: `/usage#/session/${encodeURIComponent(s.session_id)}` }, h('span', { class: `state ${s.state || 'closed'}` }),
+        h('span', {}, s.title || 'Agent run'), h('span', { class: 'muted' }, s.state ? ` · ${s.state} on ${s.machine}` : ` · ${ago(s.linked_at)}`))))),
+    !closed && !liveRun(t) && h('button', { class: 'tk-btn soft sm', onclick: async () => {
+      await (handed ? takeBack(listed(t)) : handToAgent(listed(t)));
+      void openPanel(t.id, true);
+    } }, icon('bot'), handed ? 'Take back from the agent' : `Hand to the agent on ${AGENT_HOME}`));
+}
+
+/** From the ask to live, step by step, on the Journeys page: any task an agent worked on has one. */
+const journeyLink = (t) => t.sessions.length > 0 && h('a', { class: 'tk-btn soft tk-journey', href: `/journey#${t.id}` }, icon('play'), 'Replay its journey');
+
+/** The step he or an agent stands on, in a box under the title. */
+function stepBox(t) {
+  const list = state.tasks.find((x) => x.id === t.id);
+  const step = t.next_step || list?.next_step;
+  if (t.status === 'done' || t.status === 'dropped') {
+    const note = resultNote(t);
+    return note && h('div', { class: 'tk-step' }, h('div', { class: 'tk-lab' }, 'Result'), h('div', { class: 'md', html: markdown(firstLine(note.text)) }));
+  }
+  const asked = panel.qs.find((q) => q.status === 'open' && q.blocking) || (t.waiting_on_him && panel.qs.find((q) => q.status === 'open'));
+  if (asked && !step?.mine) {  // an agent waits for his answer: that is the step, not the one it paused on
+    return h('a', { class: 'tk-step', href: `/decisions#/q/${asked.id}` }, h('div', { class: 'tk-lab' }, 'Your step'), h('div', {}, `Answer: ${asked.question}`));
+  }
+  const mine = step ? step.mine : !withAgent(t) && t.status === 'todo';
+  return h('div', { class: `tk-step${mine ? '' : ' bot'}` }, h('div', { class: 'tk-lab' }, mine ? 'Your step' : "The agent's step"),
+    h('div', {}, step ? step.label : whyLine(t.body) || shortTitle(t)));
+}
+
+function panelBody(t) {
+  const st = statusOf(t);
+  const closed = t.status === 'done' || t.status === 'dropped';
+  const menu = h('button', { class: 'tk-x', 'aria-label': 'More', onclick: (e) => { e.stopPropagation();
+    openMenu(e.currentTarget, [['Edit the task', () => { location.hash = `#/task/${t.id}/edit`; }], ['-'], ...taskMenu(listed(t))]); } }, icon('dots'));
+  return [
+    h('div', { class: 'tk-ph' }, projChip(t.project), h('span', { class: 'tk-stp', style: `--sc:${st.color}` }, h('i', {}), st.label),
+      h('span', { class: 'tk-grow' }), menu, h('a', { class: 'tk-x', href: '#/now', 'aria-label': 'Close' }, icon('x'))),
+    h('h2', { class: 'tk-ptitle' }, t.title),
+    h('div', { class: 'tk-tmeta' }, dueChip(t), prioChip(t), ...tagChips(t),
+      h('span', { class: 'tk-age' }, `Opened ${ago(t.created_at)}${t.updated_at - t.created_at > 3600 ? ` · touched ${ago(t.updated_at)}` : ''}`)),
+    stepBox(t),
+    journeyLink(t),
+    liveCard(t),
+    planSteps(t),
+    panelDecisions(panel.qs),
+    panelNotes(t),
+    panelRuns(t),
+    t.body && h('details', { class: 'tk-sec tk-body' }, h('summary', { class: 'tk-lab' }, 'Details'), taskMedia(t.body), h('div', { class: 'md', html: markdown(t.body) })),
+    h('div', { class: 'tk-pfoot' }, closed
+      ? h('button', { class: 'tk-btn pri', onclick: () => save(t.id, { status: 'todo' }).then(() => openPanel(t.id, true)) }, 'Reopen')
+      : [h('button', { class: 'tk-btn pri grow', onclick: () => { location.hash = '#/now'; void done(listed(t)); } }, icon('check'), 'Done'),
+        h('button', { class: 'tk-btn', onclick: () => { location.hash = '#/now'; void snooze(listed(t), 1, 'Moved to tomorrow'); } }, 'Tomorrow')],
+      h('a', { class: 'tk-btn', href: `#/task/${t.id}/edit` }, icon('edit'), 'Edit')),
+  ];
+}
+
+function fillPanel() {
+  const el = $('tk-panel');
+  if (!panel.task) return;
+  el.style.setProperty('--pc', projectColor(panel.task.project));
+  const top = el.scrollTop;
+  el.replaceChildren(...[panelBody(panel.task)].flat(2).filter(Boolean));
+  el.scrollTop = top;
+}
+
+/** Opens (or refreshes) the panel on one task: its list copy at once, then the whole task and its decisions. */
+async function openPanel(id, refresh = false) {
+  const el = $('tk-panel');
+  for (const r of document.querySelectorAll('.tk-row')) r.classList.toggle('on', Number(/** @type {HTMLElement} */ (r).dataset.id) === id);
+  if (panel.id !== id) {
+    panel.id = id; panel.notesAll = false; panel.qs = [];
+    const list = state.tasks.find((x) => x.id === id);
+    panel.task = list ? { ...list, comments: [], sessions: [], plan: [] } : null;
+    el.classList.remove('out');
+    el.hidden = false;
+    el.replaceChildren(...(list ? [h('div', { class: 'tk-loading' }, shortTitle(list))] : [shape('rows', 4)]));
+    if (panel.task) fillPanel();
+    el.scrollTop = 0;
+    document.body.classList.add('tk-panel-open');
+  } else if (!refresh) return;
+  const [t, qs] = await Promise.all([api(`/api/tasks/${id}`).catch((e) => e), api(`/api/questions?status=all&limit=50&task=${id}`).catch(() => null)]);
+  if (panel.id !== id) return;  // another task opened meanwhile
+  if (t instanceof Error) { el.replaceChildren(h('p', { class: 'tk-loading' }, t.message === 'not found' ? 'No such task.' : t.message)); return; }
+  panel.task = t; panel.qs = qs ? qs.questions : [];
+  fillPanel();
+  clearInterval(panel.poll);
+  // while an agent holds it, its runs and notes follow along (an open note box is left alone)
+  if (withAgent(t) || t.sessions.some((s) => s.state)) panel.poll = setInterval(() => {
+    if (!document.hidden && panel.id === id && !document.activeElement?.matches('.tk-note-in')) void openPanel(id, true);
+  }, 15000);
+}
+
+function closePanel() {
+  const el = $('tk-panel');
+  clearInterval(panel.poll);
+  panel.id = null; panel.task = null;
+  document.body.classList.remove('tk-panel-open');
+  for (const r of document.querySelectorAll('.tk-row.on')) r.classList.remove('on');
+  if (el.hidden) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { el.hidden = true; return; }
+  el.classList.add('out');
+  setTimeout(() => { if (panel.id == null) { el.hidden = true; el.classList.remove('out'); } }, 300);
 }
 
 // Every open task by project, sorted the way he picks (remembered on this device). All: one block per project,
 // his moves first; a project: its tasks split by whose move it is, parked ones folded at the bottom.
-const WHOSE_RANK = { mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6 };
+const WHOSE_RANK = { goal: 0, mine: 0, late: 1, agents: 2, later: 3, stale: 4, decision: 5, parked: 6, idea: 7 };
 const SORTS = {
   whose: { label: 'Yours first', cmp: (a, b) => WHOSE_RANK[whose(a)] - WHOSE_RANK[whose(b)] || mineOrder(a, b) },
   due: { label: 'Due date', cmp: (a, b) => (a.due || '9').localeCompare(b.due || '9') || byUrgency(a, b) },
@@ -408,7 +811,7 @@ function sortSwitch() {
     h('select', { 'aria-label': 'Sort tasks', onchange: (e) => {
       sortKey = e.target.value;
       try { localStorage.setItem('tasks.sort', sortKey); } catch { /* private window: sort just isn't kept */ }
-      render();
+      void render();
     } }, Object.entries(SORTS).map(([k, d]) => h('option', { value: k, selected: k === sortKey }, d.label))));
 }
 
@@ -417,8 +820,8 @@ function viewBacklog(project) {
   const by = new Map();
   for (const t of state.tasks) (by.get(t.project) || by.set(t.project, []).get(t.project)).push(t);
   const count = (ts, w) => ts.filter((t) => whose(t) === w).length;
-  const projects = [...by].map(([p, ts]) => ({ p, ts, live: ts.filter((t) => !isParked(t)).sort(cmp), mine: count(ts, 'mine') }))
-    .filter((x) => x.live.length || x.p === project);
+  const projects = [...by].map(([p, ts]) => ({ p, ts, live: ts.filter((t) => !isAside(t)).sort(cmp), mine: count(ts, 'mine') }))
+    .filter((x) => x.live.length || x.ts.some(isIdea) || x.p === project);
   // Blocks follow the sort (a project's best row decides its place); "Yours first" puts the most of his first.
   const blocks = [...projects].sort((a, b) => sortKey === 'whose' ? b.mine - a.mine || b.live.length - a.live.length
     : Number(!a.live.length) - Number(!b.live.length) || (a.live.length && b.live.length ? cmp(a.live[0], b.live[0]) : 0));
@@ -430,7 +833,7 @@ function viewBacklog(project) {
   const bar = h('div', { class: 'backlog-bar' }, chips, sortSwitch());
 
   if (!project) {
-    return [bar, blocks.map(({ p, live, mine }) => {
+    return [bar, blocks.filter((x) => x.live.length).map(({ p, live, mine }) => {
       const ts = live;
       const agents = count(live, 'agents');
       return h('section', { class: 'group proj-block' },
@@ -439,18 +842,19 @@ function viewBacklog(project) {
             h('span', {}, `${live.length} open`)), h('span', { class: 'arrow', 'aria-hidden': 'true' }, '→')),
         h('ul', { class: 'tasks' }, ts.slice(0, PER_PROJECT).map((t) => row(t, { noProject: true }))),
         ts.length > PER_PROJECT && h('a', { class: 'more-link', href: `#/backlog/${encodeURIComponent(p)}` }, `${ts.length - PER_PROJECT} more →`));
-    })];
+    }), section('Ideas', state.tasks.filter(isIdea).sort(cmp), { limit: 0, step: 20 })];
   }
 
   const all = (by.get(project) || []);
-  const live = all.filter((t) => !isParked(t)).sort(cmp);
-  const parked = all.filter(isParked).sort(cmp);
+  const live = all.filter((t) => !isAside(t)).sort(cmp);
+  const parked = all.filter((t) => isParked(t) && !isIdea(t)).sort(cmp);
+  const ideas = all.filter(isIdea).sort(cmp);
   const split = sortKey === 'whose';
   const pick = (w) => live.filter((t) => whose(t) === w);
   return [
     bar,
     split ? [
-      section('Yours', pick('mine'), { noProject: true, mine: true }),
+      section('Yours', [...pick('goal'), ...pick('mine')], { noProject: true, mine: true }),
       // the agents' tasks, the cards they wait on him with, and sessions no task holds: one list
       workSection(workIn(project, [...pick('agents'), ...pick('decision')])),
       section('Overdue', pick('late'), { noProject: true, limit: 5, step: 20 }),
@@ -458,6 +862,7 @@ function viewBacklog(project) {
     ] : [section(pname(project) || project, live, { noProject: true, always: true, limit: 40, step: 40, empty: 'No open tasks.' }),
       workSection(workIn(project, []), { title: 'Sessions with no task' })],
     !live.length && split && h('p', { class: 'muted empty' }, 'Nothing open here.'),
+    section('Ideas', ideas, { noProject: true, limit: 0, step: 20 }),
     section('Parked', parked, { noProject: true, limit: 0, step: 20 }),
   ];
 }
@@ -487,7 +892,7 @@ function viewTriage(pile) {
   if (!t) return [tabs, h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
     h('h2', {}, 'Pile cleared'), h('p', {}, h('a', { href: '#/now' }, 'Back to Today')))];
   const seen = () => { triageSeen.add(t.id); };
-  const act = (fn) => async () => { if (await fn() !== undefined) seen(); render(); };
+  const act = (fn) => async () => { if (await fn() !== undefined) seen(); void render(); };
   const due = dueLabel(t.due);
   /** @type {[string, string, () => Promise<void>, string?][]} */
   const actions = kind === 'late' ? [
@@ -575,7 +980,7 @@ async function dropAll(project, tasks, btn) {
     for (const id of cards) {
       try { await api(`/api/questions/${id}/reopen`, {}); } catch (e) { showError(e); }
     }
-    load();
+    void load();
   }, BULK_UNDO_MS);
 }
 let triageKeys = {};
@@ -583,6 +988,7 @@ let triageKeys = {};
 const liveIn = (project) => state.live.filter((s) => s.project === project && s.state !== 'done');
 
 async function viewSearch(q) {
+  if (!q.trim()) return h('p', { class: 'muted empty' }, 'Type to search every task, open and closed.');
   const res = await api(`/api/tasks?status=all&q=${encodeURIComponent(q)}&limit=200`).catch((e) => { showError(e); return { tasks: [] }; });
   const open = res.tasks.filter((t) => t.status === 'todo' || t.status === 'doing');
   const closed = res.tasks.filter((t) => !open.includes(t));
@@ -603,8 +1009,9 @@ async function viewTask(id) {
   } catch (e) {
     return h('p', { class: 'muted' }, e.message === 'not found' ? 'No such task.' : e.message);
   }
-  // A queued task opened straight from a link: whether the agent is picking anything up comes with the list.
-  if (!state.loaded && withAgent(t) && t.status === 'todo') await listLoad;
+  // Opened straight from a link: the header's state (a question waiting on him, a live run, whether the agent is
+  // picking anything up) comes with the list.
+  if (!state.loaded && listLoad !== null) await listLoad.catch(() => {});
   const field = (name, input) => h('label', { class: 'field' }, h('span', {}, name), input);
   const status = h('div', { class: 'seg' }, ['todo', 'doing', 'done', 'dropped'].map((s) =>
     h('button', { class: t.status === s ? 'on' : '', onclick: async () => { await save(t.id, { status: s }); route(); } }, s)));
@@ -651,18 +1058,18 @@ async function viewTask(id) {
     } catch (e) { showError(e); }
   } }, 'Add note');
 
-  let agent = agentBar(t), sessions = sessionsSection(t), live = liveCard(t);
+  let agent = agentBar(t), sessions = sessionsSection(t) || h('span', { hidden: true }), live = liveCard(t), top = glance(t);
   // While the agent has it, its state, sessions and notes follow along (the rest of the page
   // is left alone, so a half-typed edit survives).
   clearInterval(taskPoll);
   // a run working it without the agent tag (an answer carried out on its own) is followed live too
   if (withAgent(t) || t.sessions.some((s) => s.state)) taskPoll = setInterval(async () => {
-    if (document.hidden || current().view !== 'task' || current().arg !== String(t.id)) return;
+    if (document.hidden || current().view !== 'task' || !current().arg.startsWith(`${t.id}/`)) return;
     const fresh = await api(`/api/tasks/${t.id}`).catch(() => null);
     if (!fresh) return;
     const a = agentBar(fresh), s = sessionsSection(fresh) || h('span', { hidden: true });
-    const l = liveCard(fresh);
-    agent.replaceWith(a); sessions.replaceWith(s); live.replaceWith(l); agent = a; sessions = s; live = l;
+    const l = liveCard(fresh), g = glance(fresh);
+    agent.replaceWith(a); sessions.replaceWith(s); live.replaceWith(l); top.replaceWith(g); agent = a; sessions = s; live = l; top = g;
     if (fresh.comments.length !== comments.children.length) {
       comments.replaceChildren(...fresh.comments.map(noteItem));
       notesCount.textContent = fresh.comments.length;
@@ -671,24 +1078,94 @@ async function viewTask(id) {
 
   setTimeout(() => autoGrow(title), 0);
   return [
-    h('p', { class: 'crumb' }, h('a', { href: '#/now' }, '← Today'), ' · ', h('a', { href: `#/backlog/${encodeURIComponent(t.project)}` }, t.project), ` · #${t.id}`),
+    h('p', { class: 'crumb' }, h('a', { href: `#/task/${t.id}` }, '← Back to the task'), ' · ', h('a', { href: `#/backlog/${encodeURIComponent(t.project)}` }, pname(t.project))),
     h('article', { class: 'detail' },
       title,
+      top,
       live,
       h('div', { class: 'fields' },
         field('Status', status), field('Priority', prio), field('Due', h('span', { class: 'due-in' }, dueDay, dueTime)),
         field('Project', project), field('Tags', tags)),
       agent,
-      h('p', { class: 'meta' }, `created ${ago(t.created_at)} · updated ${ago(t.updated_at)}`,
-        t.source ? ' · ' : '', sourceLink(t.source)),
       media,
       h('div', { class: 'body-head' }, h('h2', {}, 'Details'), editBtn),
       rendered, editor),
-    sessions || h('span', { hidden: true }),
     taskDecisions(t.id),
-    h('section', { class: 'group' }, h('h2', {}, 'Notes', notesCount), comments,
+    // the agents' running notes and their sessions sit below a fold: the header above already says where it stands
+    h('details', { class: 'group fold' }, h('summary', {}, h('h2', {}, 'Notes and agent runs', notesCount)),
+      h('p', { class: 'meta' }, `created ${ago(t.created_at)} · updated ${ago(t.updated_at)}`,
+        t.source ? ' · ' : '', sourceLink(t.source)),
+      sessions,
+      comments,
       h('div', { class: 'add-note' }, comment, addComment)),
   ];
+}
+
+// The top of a task in plain words (2026-12-11, task 2407: "I don't know what's happening"): why he asked, where
+// it stands (working / waiting on you / done) and, once closed, what came out; while open, the latest news.
+const GLANCE = {
+  done: { icon: '✅', label: 'Done' },
+  dropped: { icon: '✖️', label: 'Dropped' },
+  waiting: { icon: '❓', label: 'Waiting on you' },
+  mine: { icon: '👤', label: 'Yours, not started' },
+};
+/** The first sentence of the body's Goal section, else of its first paragraph. @param {string} body */
+function whyLine(body) {
+  const lines = String(body || '').split('\n');
+  // line scans, not one regex: a lazy section match backtracks on long bodies
+  const heading = (line) => line.startsWith('##') && /^##\s/.test(line);
+  const start = lines.findIndex((line) => /^##\s*Goal\s*$/.test(line));
+  const section = start >= 0 ? lines.slice(start + 1) : lines.filter((line) => !line.startsWith('#') || heading(line));
+  const end = section.findIndex(heading);
+  const block = (end >= 0 ? section.slice(0, end) : section).join('\n').trim();
+  // no Goal and nothing before the first section: the first paragraph under any heading
+  const text = block || (start < 0 ? lines.filter((line) => !line.startsWith('#')).join('\n').trim() : '');
+  const para = text.split(/\n\s*\n/)[0].replace(/\s+/g, ' ').trim();
+  return clip(firstSentence(para).replace(/^[-*]\s+/, ''), 220);
+}
+/** Up to the first . ! or ? that ends the text or comes before a space and a capital (not "e.g. 2026"). @param {string} text */
+function firstSentence(text) {
+  for (let i = 0; i < text.length; i++) {
+    if ('.!?'.includes(text[i]) && (i === text.length - 1 || (text[i + 1] === ' ' && /\p{Lu}/u.test(text[i + 2] || '')))) {
+      return text.slice(0, i + 1);
+    }
+  }
+  return text;
+}
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : text);
+/** @param {any} t the task as /api/tasks/ID returns it */
+function glanceState(t) {
+  if (t.status === 'done' || t.status === 'dropped') return { key: t.status, ...GLANCE[t.status] };
+  const l = listed(t);
+  if (t.waiting_on_him || agentAsks(l)) return { key: 'asks', ...GLANCE.waiting };
+  const st = workState(l, t.sessions.filter((s) => s.state).map((s) => ({ ...s, id: s.session_id })));
+  if (st.key === 'asks') return { key: 'asks', ...GLANCE.waiting };
+  // next_step comes only with the list, not /api/tasks/ID: read it from the list copy, as the home row does
+  const step = t.next_step || state.tasks.find((x) => x.id === t.id)?.next_step;
+  if (t.status === 'todo' && !withAgent(t) && !(step && !step.mine) && st.key === 'queued') return { key: 'idle', ...GLANCE.mine };
+  return { key: st.key, ...WORK[st.key] };
+}
+/** The note that closed it: the last one written as it closed, else the last note. @param {any} t */
+function resultNote(t) {
+  const c = t.comments;
+  if (!c.length) return null;
+  // `tasks done -m` writes its note just before closing: the last one around that moment
+  const near = t.closed_at ? c.filter((x) => x.at >= t.closed_at - 120 && x.at <= t.closed_at + 5) : [];
+  return near[near.length - 1] || c[c.length - 1];
+}
+const firstLine = (text) => clip(String(text || '').trim().split('\n')[0], 240);
+/** @param {any} t */
+function glance(t) {
+  const st = glanceState(t);
+  const why = whyLine(t.body);
+  const closed = t.status === 'done' || t.status === 'dropped';
+  const note = closed ? resultNote(t) : t.comments[t.comments.length - 1];
+  const line = (label, ...value) => h('div', { class: 'glance-row' }, h('dt', {}, label), h('dd', {}, ...value));
+  return h('dl', { class: `glance is-${st.key}` },
+    why && line('Why', h('div', { class: 'md', html: markdown(why) })),
+    line('State', h('span', { class: `tpill work is-${st.key}` }, h('span', { 'aria-hidden': 'true' }, st.icon), h('span', {}, st.label)),
+      closed && t.closed_at ? h('span', { class: 'muted' }, ` ${ago(t.closed_at)}`) : null),
+    note && line(closed ? 'Result' : `Latest · ${ago(note.at)}`, h('div', { class: 'md', html: markdown(firstLine(note.text)) })));
 }
 
 // Pictures, videos and sounds named in the details show on the task itself, the way a decision card shows
@@ -700,7 +1177,9 @@ const IMAGE_EXT = /\.(png|jpe?g|webp|gif|avif)$/i;
 function taskMedia(body) {
   const pics = [], videos = [], sounds = [];
   for (const raw of new Set(String(body || '').match(MEDIA_URL) || [])) {
-    const url = raw.replace(/[.,;:!?]+$/, '');
+    let end = raw.length;  // without its closing punctuation (a /[.,;:!?]+$/ replace backtracks)
+    while (end && '.,;:!?'.includes(raw[end - 1])) end--;
+    const url = raw.slice(0, end);
     let path;
     try { path = new URL(url, location.href).pathname; } catch { continue; }
     if (AUDIO_EXT.test(path)) sounds.push(url);
@@ -728,7 +1207,7 @@ function taskDecisions(id) {
         h('span', { class: 'muted' }, q.status === 'answered' ? ` · ✓ ${q.answer}` : ' · no longer needed')))));
     box.hidden = false;
   }).catch(() => {});
-  fill();
+  void fill();
   return box;
 }
 
@@ -754,7 +1233,7 @@ function agentBar(t) {
 
 function sessionsSection(t) {
   if (!t.sessions.length) return null;
-  return h('section', { class: 'group' }, h('h2', {}, 'Agent sessions'),
+  return h('section', { class: 'group' }, h('h2', {}, 'Agent sessions'), journeyLink(t),
     h('ul', { class: 'tasks' }, t.sessions.map((s) => h('li', { class: 'agent' },
       h('span', { class: `state ${s.state || 'closed'}` }),
       h('a', { class: 'body', href: `/usage#/session/${encodeURIComponent(s.session_id)}` }, h('span', { class: 'title' }, s.title || 'Agent run'),
@@ -800,7 +1279,8 @@ function plainStep(text, said = false) {
 // started by hand can be watched as it works.
 const liveRun = (t) => t.sessions.filter((x) => x.state === 'working').sort((a, b) => (b.last || 0) - (a.last || 0))[0];
 function liveCard(t) {
-  const s = liveRun(t);
+  // a closed task has no run on it: its linked session may be busy with other work (a "Decide:" task showed it)
+  const s = t.status === 'done' || t.status === 'dropped' ? undefined : liveRun(t);
   if (!s) return h('span', { hidden: true });
   const [now, ...before] = [...(s.steps || [])].reverse().map((x) => ({ ...plainStep(x.text, x.said), at: x.at }));
   const head = now || plainStep(s.doing || 'Working');
@@ -829,41 +1309,88 @@ function current() {
   return { view: view || 'now', arg: decodeURIComponent(rest.join('/')) };
 }
 
+// The board (#/now, and #/task/<id> with its panel open) or one of the other views, which take the left column's
+// place in one narrow scrolling column: by project, clean up, search and the task editor (#/task/<id>/edit).
+const onBoard = ({ view, arg } = current()) => view === 'now' || (view === 'task' && /^\d+$/.test(arg));
+const editing = () => current().view === 'task' && !onBoard();
+const SUB_TITLES = { later: 'Up next', backlog: 'All by project', triage: 'Clean up', search: 'Search', task: 'Edit the task' };
+
+/** The search box lives in the head and survives every render, so typing never loses focus. */
+let searchBox = null;
+function taskSearch(q) {
+  if (!searchBox) {
+    let timer;
+    searchBox = h('input', { type: 'search', id: 'task-search', placeholder: 'Search tasks, open and closed', 'aria-label': 'Search tasks', autocomplete: 'off',
+      oninput: (e) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { location.hash = `#/search/${encodeURIComponent(/** @type {HTMLInputElement} */ (e.target).value.trim())}`; }, 250);
+      } });
+  }
+  if (document.activeElement !== searchBox) /** @type {HTMLInputElement} */ (searchBox).value = q;
+  return searchBox;
+}
+
+function subHead(view, arg) {
+  const title = view === 'backlog' && arg ? pname(arg) || arg : SUB_TITLES[view] || 'Tasks';
+  return [h('div', { class: 'tk-title' }, h('a', { class: 'tk-back', href: '#/now' }, icon('back'), 'Your move'), h('h1', {}, title)),
+    view === 'search' && h('div', { class: 'tk-search' }, icon('search'), taskSearch(arg))];
+}
+
+/** One of the views off the board, as the nodes that fill the column. */
+async function subView(view, arg) {
+  if (view === 'triage') return viewTriage(arg);
+  if (view === 'task') return viewTask(Number(arg.split('/')[0]));
+  if (view === 'search') return viewSearch(arg);
+  if (view === 'later') return section('', piles().later, { always: true, step: 30, limit: 30, noCount: true, empty: 'Nothing waiting after what is on the board.' });
+  return viewBacklog(view === 'backlog' ? arg : '');
+}
+
 let renderSeq = 0;
 async function render() {
   const { view, arg } = current();
-  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', /** @type {HTMLElement} */ (a).dataset.view === view);
-  document.body.classList.toggle('on-task', view === 'task' || view === 'triage');
-  const stale = state.tasks.filter((t) => isStale(t) && !withAgent(t) && !agentAsks(t)).length;
-  $('stale-count').textContent = stale ? String(stale) : '';
+  const boardView = onBoard();
+  document.body.classList.toggle('tk-on-board', boardView);
+  document.body.classList.toggle('tk-sub', !boardView);
+  document.body.classList.toggle('tk-add-here', captureOnProject());
+  document.body.classList.toggle('on-task', view === 'task' && !boardView || view === 'triage');
   document.title = 'Beacon · Tasks';
   if (view !== 'triage') triageKeys = {};
+  if (boardView) {
+    if (!state.loaded) return;
+    ++renderSeq;
+    drawBoard(false);
+    if (view === 'task') void openPanel(Number(arg)); else closePanel();
+    return;
+  }
+  closePanel();
   if (!state.loaded && !['task', 'search'].includes(view)) return;
   const seq = ++renderSeq;
-  let nodes;
-  if (view === 'backlog') nodes = viewBacklog(arg);
-  else if (view === 'triage') nodes = viewTriage(arg);
-  else if (view === 'task') nodes = await viewTask(Number(arg));
-  else if (view === 'search') nodes = await viewSearch(arg);
-  else nodes = viewHome();
+  const nodes = await subView(view, arg);
   if (seq !== renderSeq) return;  // a newer render started while this one waited
+  if (!(view === 'search' && $('tk-head').contains(searchBox))) $('tk-head').replaceChildren(...subHead(view, arg).filter(Boolean));
   $('view').replaceChildren(...[nodes].flat(3).filter(Boolean));
+  if (view === 'search' && !arg && document.activeElement !== searchBox) /** @type {HTMLInputElement} */ (searchBox).focus();
 }
 
 const OLD_LINKS = { projects: '#/backlog', project: '#/backlog/', stale: '#/triage', now: null };
 
+let lastBoard = false;
 function route() {
   const old = current();
   if (OLD_LINKS[old.view] !== undefined && OLD_LINKS[old.view]) {
     history.replaceState(null, '', OLD_LINKS[old.view] + (old.view === 'project' ? encodeURIComponent(old.arg) : ''));
   }
   const { view, arg } = current();
-  if (view === 'search') {
-    if (document.activeElement !== $('search')) /** @type {HTMLInputElement} */ ($('search')).value = arg;
-  } else /** @type {HTMLInputElement} */ ($('search')).value = '';
   if (view === 'new') { history.replaceState(null, '', '#/now'); $('capture-text').focus(); }
-  window.scrollTo(0, 0);
-  render();
+  const was = lastBoard;
+  lastBoard = onBoard();
+  // between the board and a task's panel only the panel moves: the list keeps its place
+  if (lastBoard && was && board.drawn && state.loaded) {
+    if (current().view === 'task') void openPanel(Number(arg)); else closePanel();
+    return;
+  }
+  if (!lastBoard || view === 'new') window.scrollTo(0, 0);
+  void render();
 }
 
 function renderProjects() {
@@ -875,13 +1402,6 @@ function renderProjects() {
 function autoGrow(el) {
   el.style.height = 'auto';
   el.style.height = `${Math.min(el.scrollHeight, 320)}px`;
-}
-
-function remembered(key, fallback) {
-  try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
-}
-function remember(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* private mode: just not remembered */ }
 }
 
 // One line does it all: "Call the plumber #house-cleanup !1 tomorrow 14:00". The words for
@@ -940,11 +1460,13 @@ function renderParsed() {
   const text = /** @type {HTMLInputElement} */ ($('capture-text')).value;
   const p = parseCapture(text);
   const due = p.day && dueLabel(p.day + (p.time ? 'T' + p.time : ''));
+  // what the words did, while he types (the placeholder says which words do it)
+  $('capture').classList.toggle('typing', Boolean(text.trim()));
   $('capture-chips').replaceChildren(...(text.trim() ? [
-    h('span', { class: 'cchip' }, 'in ', h('b', {}, p.project || 'personal')),
-    due && h('span', { class: 'cchip' }, 'due ', h('b', {}, due.text)),
-    p.priority && h('span', { class: `cchip prio${p.priority}` }, h('b', {}, PRIORITY[p.priority])),
-  ] : [h('span', { class: 'hint' }, 'Type, then add ', h('code', {}, '#project'), ' ', h('code', {}, '!1'), ' ', h('code', {}, 'tomorrow'), ' if you like')]).filter(Boolean));
+    h('span', { class: 'cchip', style: `--pc:${projectColor(p.project || 'personal')}` }, h('i', {}), pname(p.project || 'personal')),
+    due && h('span', { class: 'cchip' }, due.text),
+    p.priority && h('span', { class: `cchip prio${p.priority}` }, PRIORITY[p.priority]),
+  ] : []).filter(Boolean));
 }
 
 async function capture(e) {
@@ -968,7 +1490,7 @@ async function capture(e) {
     }
     toast(`Added to ${t.project}: ${t.title}`, () => save(t.id, { status: 'dropped' }));
     showError(null);
-    render();
+    void render();
   } catch (err) {
     showError(err);
   } finally {
@@ -978,6 +1500,10 @@ async function capture(e) {
 
 // ------------------------------------------------------------------ boot
 
+/** Add a task shows on the board and on one project's list (it pre-fills that project), nowhere else. */
+const captureOnProject = () => current().view === 'backlog' && Boolean(current().arg);
+const captureShown = () => getComputedStyle($('capture')).display !== 'none';
+
 $('capture').addEventListener('submit', capture);
 $('capture-text').addEventListener('input', (e) => { autoGrow(e.target); renderParsed(); });
 $('capture-text').addEventListener('keydown', (e) => {
@@ -985,33 +1511,35 @@ $('capture-text').addEventListener('keydown', (e) => {
 });
 renderParsed();
 
-let searchTimer;
-$('search').addEventListener('input', (e) => {
-  clearTimeout(searchTimer);
-  const q = /** @type {HTMLInputElement} */ (e.target).value.trim();
-  searchTimer = setTimeout(() => {
-    const hash = q ? `#/search/${encodeURIComponent(q)}` : '#/now';
-    if (location.hash === hash) render(); else location.hash = hash;
-  }, 250);
-});
-$('search').addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && /** @type {HTMLInputElement} */ ($('search')).value) { e.stopPropagation(); /** @type {HTMLInputElement} */ ($('search')).value = ''; location.hash = '#/now'; }
-});
 document.addEventListener('keydown', (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
-  if (e.key === 'Escape') { closeMenu(); if (typing) /** @type {HTMLElement} */ (document.activeElement).blur(); return; }
+  if (e.key === 'Escape') {
+    closeMenu();
+    if (typing) /** @type {HTMLElement} */ (document.activeElement).blur();
+    else if (panel.id != null) location.hash = '#/now';
+    return;
+  }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === '/') { e.preventDefault(); $('search').focus(); }
-  if (e.key === 'n' && current().view !== 'triage') { e.preventDefault(); $('capture-text').focus(); return; }
+  if (e.key === 'n' && captureShown()) { e.preventDefault(); $('capture-text').focus(); return; }
+  if (e.key === '/') { e.preventDefault(); if (current().view === 'search') /** @type {HTMLInputElement} */ (searchBox)?.focus(); else location.hash = '#/search/'; return; }
   if (triageKeys[e.key]) { e.preventDefault(); triageKeys[e.key](); }
+});
+// A tap anywhere off the panel closes it (2026-12-21: "make it closeable by clicking elsewhere"), not a tap on a
+// control, a link or a filter: those do their own thing.
+document.addEventListener('click', (e) => {
+  const el = e.target;
+  if (panel.id == null || !(el instanceof Element) || !el.isConnected) return;
+  if (el.closest('#tk-panel, a, button, input, textarea, select, label, #menu, .toast, .tk-dots, .tk-stack, .top')) return;
+  location.hash = '#/now';
 });
 
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-setInterval(() => { if (!document.hidden && !document.activeElement?.matches('textarea, input')) load(); }, 30000);
+keepFresh(load, 30000, () => !document.activeElement?.matches('textarea, input'));
 if (location.pathname === '/new') { history.replaceState(null, '', '/#/now'); setTimeout(() => $('capture-text').focus(), 0); }
 // paint the last snapshot at once (a few seconds old at most), then the fresh data
 const last = snap.get('tasks');
 if (last) { try { take(last); renderProjects(); } catch { /* an old shape: wait for fresh data */ } }
 route();
 listLoad = load();
+// the projects' colours: the slots seen last paint at once; names.js fires hub:colors when Usage moved one
+addEventListener('hub:colors', () => { if (!editing()) void render(); });

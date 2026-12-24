@@ -1,22 +1,25 @@
-// Knowledge: everything the agents know, for him to read. Search runs over the corpus (mail, iMessage,
-// Claude chats, calls, Hermes), the ai-brain notes and gbrain at once; Notes shows the brain as cards;
+// Knowledge: everything the agents know, for him to find things in. Home has his last questions on this device, the notes
+// changed lately, every source with how fresh it is, and (folded) how search works. Search asks the notes, the corpus (mail, iMessage, Claude chats,
+// calls, Hermes) and gbrain apart, so each shows as soon as it answers. Graph draws the brain, Notes shows it as cards,
 // Calls lists every recorded call, opened by speaker. Reads /api/knowledge/* (hub/knowledge.py).
 // Every text from the corpus goes in as text nodes, never as HTML: mail bodies carry raw markup.
-import { $, ago, api, esc, h, pragueToday, showError, snap, styled } from './shared.js';
+import { flow, fold, icon, marked, markInside, noteHtml, when } from './brain-parts.js';
+import { $, ago, api, date, dayMonth, emptyState, h, num, s, shape, showError, snap } from './shared.js';
 import { mountMoves } from './moves.js';
 
 mountMoves('knowledge');  // the page's next moves, one tap away (hub/moves.py)
 
 const SRC = {
-  'icloud-mail': { label: 'Mail', color: 'var(--s1)' },
-  imessage: { label: 'iMessage', color: 'var(--s3)' },
-  'claude-sessions': { label: 'Claude chats', color: 'var(--s2)' },
-  transcripts: { label: 'Calls', color: 'var(--s7)' },
-  hermes: { label: 'Hermes bot', color: 'var(--s4)' },
-  brain: { label: 'Brain notes', color: 'var(--accent)' },
-  gbrain: { label: 'gbrain', color: 'var(--s5)' },
+  brain: { label: 'Notes', color: 'var(--accent)', icon: 'notes' },
+  'claude-sessions': { label: 'Claude chats', color: 'var(--s2)', icon: 'chat' },
+  imessage: { label: 'iMessage', color: 'var(--s3)', icon: 'message' },
+  'icloud-mail': { label: 'Mail', color: 'var(--s4)', icon: 'mail' },
+  transcripts: { label: 'Calls', color: 'var(--s7)', icon: 'call' },
+  hermes: { label: 'Hermes bot', color: 'var(--other)', icon: 'bot' },
+  gbrain: { label: 'Whole pages', color: 'var(--s5)', icon: 'book' },
 };
-const ORDER = ['brain', 'icloud-mail', 'imessage', 'claude-sessions', 'transcripts', 'hermes', 'gbrain'];
+const ORDER = Object.keys(SRC);
+const ASKED = 'kn.asked', ASKED_MAX = 8;  // his last questions, on this device only; signing out forgets them like every kn. key
 const SECTIONS = { core: 'Core', feedback: 'Feedback', reference: 'Reference' };
 const SPEAKER = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s7)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s8)'];
 const PAGE = 24;  // cards before "Show more": short lists, no endless scroll
@@ -26,66 +29,27 @@ const openLanes = new Set();
 let overview = snap.get('kn.overview');
 let notes = snap.get('kn.notes');
 let calls = snap.get('kn.calls');
-let results = null;  // {key, data} of the last search
+let results = null;  // {key, ws, lanes: {brain, corpus, gbrain: {items, error} or null while it is asked}} of the last search
 let more = 1;  // how many pages of cards are open
+let howOpen = false;  // How search works, unfolded
 let filter = '';  // the search box, on Notes and Calls: narrows the cards as he types
 
 // ------------------------------------------------------------------ time and words
 
-const TZ = window.BEACON.timezone;  // settings `timezone`, through /config.js
-const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d);
-function when(ts, withTime) {
-  if (!ts) return '';
-  const d = new Date(ts * 1000);
-  const k = dayKey(d), today = pragueToday(), y = pragueToday(-1);
-  const time = new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(d);
-  if (k === today) return 'today ' + time;
-  if (k === y) return 'yesterday ' + time;
-  const sameYear = k.slice(0, 4) === today.slice(0, 4);
-  const date = new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric' }).format(d);
-  return withTime ? `${date}, ${time}` : date;
-}
-const num = (x) => Number(x || 0).toLocaleString('en-US');  // not `n`: the header's inline script owns that global
 const mmss = (s) => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
-// Accents and case off, one character for one, so a match's index is the same in the original text.
-const fold = (s) => Array.from(String(s || '')).map((c) => {
-  const f = c.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  return f.length === c.length ? f : c;
-}).join('');
 const words = (q) => (q || '').toLowerCase().replace(/\*/g, '').split(/[^\p{L}\p{N}@.+-]+/u).filter((w) => w && w !== 'or' && w !== 'and').map(fold);
-
-/** Text with the search words marked, as nodes (never HTML). Accents don't matter: plevak finds Plevák. */
-function marked(text, ws) {
-  text = String(text || '');
-  if (!ws || !ws.length) return [text];
-  const low = fold(text);
-  const spans = [];
-  for (const w of ws) { let i = 0; while (w.length > 1 && (i = low.indexOf(w, i)) >= 0) { spans.push([i, i + w.length]); i += w.length; } }
-  if (!spans.length) return [text];
-  spans.sort((a, b) => a[0] - b[0]);
-  const out = []; let at = 0;
-  for (const [a, b] of spans) {
-    if (a < at) continue;
-    out.push(text.slice(at, a), h('mark', {}, text.slice(a, b)));
-    at = b;
-  }
-  out.push(text.slice(at));
-  return out;
-}
 
 function dot(src) { return h('i', { class: 'src-dot', style: `background:${(SRC[src] || {}).color || 'var(--other)'}` }); }
 function srcLabel(src) { return (SRC[src] || { label: src }).label; }
 
 // ------------------------------------------------------------------ markdown for brain notes and gbrain pages
 
-const RICH = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>"'()]*[^\s<>"'().,;:!?])|`([^`]+)`|\*\*([^*]+)\*\*/g;
-
 function noteHref(target, from) {
   // [[name]], [[knowledge/x/y|label]], [t](relative.md): the note it names, if the brain has it
   let t;
   try { t = decodeURIComponent(target); } catch { t = target; }  // [[100% done]] is a name, not an encoding
-  t = t.replace(/#.*$/, '').replace(/\.md$/, '');
+  t = t.split('#')[0].replace(/\.md$/, '');
   if (!notes) return null;
   const list = notes.notes || [];
   const dir = (from || '').split('/').slice(0, -1);
@@ -101,73 +65,6 @@ function noteHref(target, from) {
   const hit = list.find((x) => x.name.toLowerCase() === name)  // the graph (resolve_note in hub/knowledge.py) resolves the same way
     || list.find((x) => x.name.toLowerCase() === 'readme' && x.path.split('/').length > 2 && x.path.split('/').slice(-2, -1)[0].toLowerCase() === name);  // [[folder]]: its README
   return hit ? '#/n/' + encodeURIComponent(hit.path) : name === 'index' ? '#/n/index.md' : null;
-}
-
-function richInline(raw, from) {
-  let out = '', last = 0, m;
-  const re = new RegExp(RICH.source, 'g');  // its own cursor: bold text recurses into this function
-  while ((m = re.exec(raw))) {
-    out += styled(esc(raw.slice(last, m.index)));
-    last = re.lastIndex;
-    if (m[1]) {
-      const href = noteHref(m[1], from), label = esc(m[2] || m[1].split('/').pop().replace(/-/g, ' '));
-      out += href ? `<a class="wl" href="${esc(href)}">${label}</a>` : `<span class="wl dead">${label}</span>`;
-    } else if (m[3]) {
-      const url = m[4];
-      if (/^https?:\/\//.test(url)) out += `<a href="${esc(url)}" target="_blank" rel="noopener">${styled(esc(m[3]))}</a>`;
-      else { const href = noteHref(url, from); out += href ? `<a class="wl" href="${esc(href)}">${styled(esc(m[3]))}</a>` : styled(esc(m[3])); }
-    } else if (m[5]) out += `<a href="${esc(m[5])}" target="_blank" rel="noopener">${esc(m[5])}</a>`;
-    else if (m[6]) out += `<code>${esc(m[6])}</code>`;
-    else if (m[7]) out += `<strong>${richInline(m[7], from)}</strong>`;
-  }
-  return out + styled(esc(raw.slice(last)));
-}
-
-function noteHtml(src, from) {
-  const lines = String(src || '').split('\n');
-  const out = [];
-  let para = [], list = null, code = false, table = null, quote = [];
-  const flushPara = () => { if (para.length) { out.push(`<p>${richInline(para.join(' '), from)}</p>`); para = []; } };
-  const flushList = () => { if (list) { out.push(`</${list}>`); list = null; } };
-  const flushQuote = () => { if (quote.length) { out.push(`<blockquote>${richInline(quote.join(' '), from)}</blockquote>`); quote = []; } };
-  const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-  const flushTable = () => {
-    if (!table) return;
-    const [head, ...rows] = table.filter((r) => !r.every((c) => /^:?-{2,}:?$/.test(c)));
-    out.push('<div class="tbl"><table><thead><tr>' + head.map((c) => `<th>${richInline(c, from)}</th>`).join('') + '</tr></thead><tbody>' +
-      rows.map((r) => '<tr>' + r.map((c) => `<td>${richInline(c, from)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>');
-    table = null;
-  };
-  const flush = () => { flushPara(); flushList(); flushQuote(); flushTable(); };
-  for (const line of lines) {
-    if (line.trim().startsWith('```')) { flush(); out.push(code ? '</code></pre>' : '<pre><code>'); code = !code; continue; }
-    if (code) { out.push(esc(line) + '\n'); continue; }
-    let m;
-    if (/^\s*\|.*\|\s*$/.test(line)) { flushPara(); flushList(); flushQuote(); (table = table || []).push(cells(line)); continue; }
-    if (table) flushTable();
-    if ((m = line.match(/^(#{1,6})\s+(.*)/))) { flush(); const lv = Math.min(4, m[1].length + 1); out.push(`<h${lv}>${richInline(m[2], from)}</h${lv}>`); continue; }
-    if (/^\s*(---|\*\*\*)\s*$/.test(line)) { flush(); out.push('<hr>'); continue; }
-    if ((m = line.match(/^\s*>\s?(.*)/))) { flushPara(); flushList(); quote.push(m[1]); continue; }
-    if ((m = line.match(/^(\s*)[-*+]\s+(.*)/)) || (m = line.match(/^(\s*)\d+[.)]\s+(.*)/))) {
-      flushPara(); flushQuote();
-      const kind = /^\s*\d/.test(line) ? 'ol' : 'ul';
-      if (list !== kind) { flushList(); out.push(`<${kind}>`); list = kind; }
-      const box = m[2].match(/^\[( |x)\]\s+(.*)/i);
-      out.push(`<li${m[1].length >= 2 ? ' class="sub"' : ''}>${box ? (box[1].trim() ? '☑ ' : '☐ ') + richInline(box[2], from) : richInline(m[2], from)}</li>`);
-      continue;
-    }
-    if (!line.trim()) { flush(); continue; }
-    if (list && /^\s{2,}\S/.test(line)) {  // a list item's next line; sliced, never .replace(): $` in a note would expand
-      const last = out[out.length - 1];
-      out[out.length - 1] = last.slice(0, -5) + ' ' + richInline(line.trim(), from) + '</li>';
-      continue;
-    }
-    flushList(); flushQuote();
-    para.push(line.trim());
-  }
-  flush();
-  if (code) out.push('</code></pre>');
-  return out.join('');
 }
 
 // ------------------------------------------------------------------ routes
@@ -209,7 +106,7 @@ function readTheme() {
   ink = cs.getPropertyValue('--text').trim() || ink;
   paper = cs.getPropertyValue('--bg').trim() || paper;
 }
-const rgb = (c) => { const m = /^#([0-9a-f]{6})$/i.exec(c); if (!m) return [100, 116, 139]; const v = parseInt(m[1], 16); return [v >> 16, (v >> 8) & 255, v & 255]; };
+const rgb = (c) => { const m = /^#([0-9a-f]{6})$/i.exec(c); if (!m) return [100, 116, 139]; const v = Number.parseInt(m[1], 16); return [v >> 16, (v >> 8) & 255, v & 255]; };
 const rgba = (c, a) => { const [r, g, b] = rgb(c); return `rgba(${r},${g},${b},${a})`; };
 const colorOf = (x) => (GROUPS[x.group] && GROUPS[x.group].color) || ink;
 const TOUCH = matchMedia('(hover: none)').matches;
@@ -588,7 +485,7 @@ function setGraph(g) {
   const simLinks = g.links.map((l) => ({ source: l.source, target: l.target }));
   settle(sim, simLinks, known === 0 ? 1 : pin ? 0.3 : 0.5, (at) => apply(g, at));
 }
-function hash(s) { let v = 5381; for (let i = 0; i < s.length; i++) v = ((v << 5) + v + s.charCodeAt(i)) | 0; return String(v >>> 0); }
+function hash(s) { let v = 5381; for (let i = 0; i < s.length; i++) v = ((v << 5) + v + s.charCodeAt(i)) >>> 0; return String(v); }
 
 function apply(g, at) {
   const visible = revealed && shown;
@@ -710,30 +607,63 @@ function graphFind(text) {  // the search box on the graph: light every match, f
 
 // ------------------------------------------------------------------ search
 
+const STATE = { fresh: (x) => ago(x.newest), quiet: (x) => (x.newest ? `Quiet since ${dayMonth(x.newest)}` : 'Nothing yet'), retired: () => 'retired' };
+
+function bars(days) {  // the last two weeks, a bar a day; the tallest day fills the height
+  const top = Math.max(...days, 1), step = 100 / days.length;
+  return s('svg', { class: 'src-bars', viewBox: '0 0 100 24', preserveAspectRatio: 'none', role: 'img', 'aria-label': `New on each of the last ${days.length} days: ${days.join(', ')}` },
+    days.map((n, i) => { const tall = n ? Math.max(2, (n / top) * 24) : 1; return s('rect', { x: i * step, y: 24 - tall, width: step * 0.68, height: tall, class: n ? null : 'none' }); }));
+}
+
+function sourceTile(key, count, x, href, unit) {
+  return h('a', { class: `kn-tile is-${x.state || 'fresh'}`, href, style: `--c:${SRC[key].color}` },
+    h('span', { class: 'k' }, icon(SRC[key].icon), srcLabel(key)),
+    h('span', { class: 'v' }, num(count), unit ? h('small', {}, ` ${unit}`) : null),
+    x.days ? bars(x.days) : null,
+    h('span', { class: 's' }, x.state === 'quiet' ? icon('warn') : h('i', {}), x.state ? STATE[x.state](x) : ''));
+}
+
+const askedBefore = () => { const got = snap.get(ASKED); return Array.isArray(got) ? got : []; };
+/** The newest first, each once however he wrote its capitals. */
+function keepAsked(q) { snap.set(ASKED, [q, ...askedBefore().filter((x) => fold(x) !== fold(q))].slice(0, ASKED_MAX)); }
+
+function askedRow() {
+  const list = askedBefore();
+  if (!list.length) return null;
+  return h('nav', { class: 'kn-asked', 'aria-label': 'Asked lately' }, icon('clock'),
+    list.map((q) => h('a', { class: 'kchip', href: searchHash(q, ''), title: q, onclick: () => keepAsked(q) }, h('span', {}, q))),
+    h('button', { type: 'button', class: 'kn-clear', onclick: () => { snap.set(ASKED, []); render(); } }, 'Clear'));
+}
+
+/** How search works, folded: the five steps with their live state. A step that fails says so on the fold itself. */
+function howFold() {
+  const bad = (overview.steps || []).filter((x) => x.state === 'failed').length;
+  return h('details', { class: 'panel kn-flow folded', open: howOpen ? '' : null, ontoggle: (e) => { howOpen = e.currentTarget.open; } },
+    h('summary', {}, icon('index'), 'How search works', bad ? h('span', { class: 'flow-live bad' }, `${bad} ${bad === 1 ? 'needs' : 'need'} a look`) : null),
+    flow(overview.steps), h('p', { class: 'kn-honest' }, 'This box finds by words, for free. AI tools also find by meaning.'));
+}
+
 function overviewView() {
-  const top = [h('p', { class: 'kn-hint muted' }, 'Red dots are notes the agents wrote, grey ones Claude chats round their project, lines the links between them; ',
-    'calls hang off the people who spoke in them. Type to light a note up, Enter searches mail, messages, chats and calls too.')];
-  if (!overview) return [...top, h('p', { class: 'muted kn-wait' }, 'Counting what the agents know…')];
-  const by = Object.fromEntries((overview.sources || []).map((s) => [s.source, s]));
-  const tile = (key, count, sub, href) => h('a', { class: 'kn-tile', href, style: `--c:${SRC[key].color}` },
-    h('span', { class: 'k' }, dot(key), srcLabel(key)), h('span', { class: 'v' }, num(count)), h('span', { class: 's' }, sub));
-  const tiles = [
-    ...['claude-sessions', 'imessage', 'icloud-mail', 'hermes'].filter((s) => by[s]).map((s) =>
-      tile(s, by[s].items, by[s].newest ? 'newest ' + ago(by[s].newest) : '', searchHash('', s) + '&browse=1')),
-    tile('transcripts', overview.calls, 'recorded calls', '#/calls'),
-    tile('brain', overview.notes, 'notes in the brain', '#/notes'),
-  ];
-  const errs = Object.entries(overview.errors || {});
-  const recentNotes = notes ? (notes.notes || []).slice(0, 4) : [];
-  const recentCalls = calls ? (calls.calls || []).slice(0, 3) : [];
-  return [
-    ...top,
-    h('section', { class: 'kn-tiles' }, tiles),
-    errs.length ? h('p', { class: 'error' }, errs.map(([k, e]) => `${k}: ${e}`).join(' · ')) : null,
-    recentNotes.length ? h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Notes changed lately'), h('a', { class: 'more-link', href: '#/notes' }, 'All notes →')),
-      h('div', { class: 'note-grid' }, recentNotes.map((x) => noteCard(x)))) : null,
-    recentCalls.length ? h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Latest calls'), h('a', { class: 'more-link', href: '#/calls' }, 'All calls →')),
-      h('div', { class: 'call-list' }, recentCalls.map((c) => callCard(c, true)))) : null,
+  const top = [h('section', { class: 'kn-hero' }, h('h1', {}, 'Second brain'), h('a', { class: 'kn-btn', href: '/notes-only' }, icon('screen'), 'Share view')), askedRow()];
+  if (!overview || !overview.brain) return [...top, h('p', { class: 'muted kn-wait' }, 'Counting what the agents know…')];
+  const by = Object.fromEntries((overview.sources || []).map((x) => [x.source, x]));
+  const total = overview.notes + (overview.sources || []).reduce((n, x) => n + x.items, 0);
+  const parts = [['brain', overview.notes], ...ORDER.filter((k) => by[k]).map((k) => [k, by[k].items])].sort((a, b) => b[1] - a[1]);
+  const quiet = [overview.brain, ...Object.values(by)].filter((x) => x.state === 'quiet').length;
+  const tiles = [sourceTile('brain', overview.notes, overview.brain, '#/notes'),
+    ...ORDER.filter((k) => by[k]).map((k) => (k === 'transcripts' ? sourceTile(k, overview.calls, by[k], '#/calls')
+      : sourceTile(k, by[k].items, by[k], searchHash('', k) + '&browse=1')))];
+  const recent = overview.recent || [];
+  return [...top,
+    Object.values(overview.errors || {}).map((e) => h('p', { class: 'error' }, e)),
+    recent.length ? h('section', { class: 'kn-part' }, h('div', { class: 'kn-part-h' }, h('h2', {}, 'Changed lately'), h('a', { class: 'more-link', href: '#/notes' }, 'All notes')),
+      h('div', { class: 'note-grid kn-recent' }, recent.map(noteCard))) : null,
+    h('section', { class: 'kn-part' },
+      h('div', { class: 'kn-part-h' }, h('h2', {}, 'Sources'), quiet ? h('span', { class: 'kn-warn' }, icon('warn'), `${quiet} quiet`) : null, h('span', { class: 'muted' }, h('b', {}, num(total)), ' items')),
+      h('div', { class: 'kn-share', role: 'img', 'aria-label': parts.map(([k, n]) => `${srcLabel(k)} ${num(n)}`).join(', ') },
+        parts.map(([k, n]) => h('span', { style: `flex:${n} 1 0;background:${SRC[k].color}`, title: `${srcLabel(k)}: ${num(n)}` }))),
+      h('div', { class: 'kn-tiles' }, tiles)),
+    howFold(),
   ];
 }
 
@@ -753,18 +683,19 @@ function hitRow(x, ws) {
 
 function noteHit(x, ws) {
   return h('a', { class: 'kn-hit', href: '#/n/' + encodeURIComponent(x.path) + '?q=' + encodeURIComponent(route().q) },
-    h('div', { class: 'hit-meta' }, dot('brain'), h('span', { class: 'src' }, SECTIONS[x.section] || 'Note'),
+    h('div', { class: 'hit-meta' }, dot('brain'), h('span', { class: 'src' }, 'Note'), h('span', { class: 'who' }, SECTIONS[x.section] || ''),
       x.topic ? h('span', { class: 'who' }, x.topic.replace(/-/g, ' ')) : null, h('span', { class: 'when' }, 'changed ' + when(x.changed))),
     h('div', { class: 'hit-title' }, marked(x.title, ws)),
     h('div', { class: 'hit-snip' }, marked(x.snippet, ws)));
 }
 
+const KIND = { call: 'Call', conversation: 'Conversation', session: 'Claude chat', email: 'Mail', note: 'Note', person: 'Person' };
 function gbrainHit(x, ws) {
   const q = encodeURIComponent(route().q);  // a page from the corpus opens as its thread, a call as the call
   const href = !x.thread ? '#/g/' + encodeURIComponent(x.slug) : (x.type === 'call' ? '#/call/' : '#/t/') + encodeURIComponent(x.thread) + '?q=' + q;
   return h('a', { class: 'kn-hit', href },
-    h('div', { class: 'hit-meta' }, dot('gbrain'), h('span', { class: 'src' }, 'gbrain'), h('span', { class: 'who' }, x.type || ''),
-      h('span', { class: 'when' }, x.date || '')),
+    h('div', { class: 'hit-meta' }, dot('gbrain'), h('span', { class: 'src' }, KIND[x.type] || 'Page'),
+      h('span', { class: 'when' }, x.date ? date(String(x.date).slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' }) : 'no date')),
     h('div', { class: 'hit-title' }, marked(x.title, ws)),
     h('div', { class: 'hit-snip' }, marked(x.snippet, ws)));
 }
@@ -776,65 +707,80 @@ function chips(r, counts) {
       counts && counts[k] != null ? h('span', { class: 'count' }, String(counts[k])) : null)));
 }
 
-function resultsView(r) {
-  const key = r.q + '|' + r.source;
-  if (!results || results.key !== key) {
-    runSearch(r);
-    return [chips(r), h('p', { class: 'muted kn-wait' }, 'Searching mail, messages, chats, calls and notes…')];
-  }
-  const d = results.data, ws = words(r.q);
-  if (d.error) return [chips(r), h('p', { class: 'error' }, d.error)];
-  // one row per conversation: five lines of the same call are one hit that says 5 matches
-  const byThread = new Map();
-  for (const x of (d.corpus && d.corpus.items) || []) {
+/** The lanes a search asks: all three, or the one a chip picks (a corpus source is the corpus lane, narrowed). */
+const lanesOf = (source) => (!source ? ['brain', 'corpus', 'gbrain'] : ['brain', 'gbrain'].includes(source) ? [source] : ['corpus']);
+const LANES = {
+  brain: { title: 'Notes', wait: 'Reading the notes…', row: noteHit },
+  corpus: { title: 'Mail, messages, chats and calls', wait: 'Looking through mail, messages, chats and calls…', row: hitRow },
+  gbrain: { title: 'Whole pages', wait: 'Looking for whole conversations…', row: gbrainHit },
+};
+
+function byThread(items) {  // one row per conversation: five lines of the same call are one hit that says 4 more
+  const out = new Map();
+  for (const x of items) {
     const k = x.source + '|' + x.thread;
-    if (byThread.has(k)) byThread.get(k).more++; else byThread.set(k, { ...x, more: 0 });
+    if (out.has(k)) out.get(k).more++; else out.set(k, { ...x, more: 0 });
   }
-  const corpus = [...byThread.values()], brain = (d.brain && d.brain.items) || [], gb = (d.gbrain && d.gbrain.items) || [];
-  const counts = { brain: d.brain ? brain.length : null, gbrain: d.gbrain ? gb.length : null };
-  if (!r.source) { counts[''] = corpus.length + brain.length + gb.length; for (const x of corpus) counts[x.source] = (counts[x.source] || 0) + 1; }
-  const lane = (key, title, items, row, err, hint) => {
-    if (!items.length && !err) return null;
-    const open = openLanes.has(key + '|' + results.key), cap = open ? items.length : LANE;
-    return h('section', { class: 'panel kn-lane' },
-      h('div', { class: 'panel-head' }, h('h2', {}, title, items.length ? ` · ${items.length}` : '')),
-      err ? h('p', { class: 'lane-err' }, err) : null,
-      hint ? h('p', { class: 'muted lane-hint' }, hint) : null,
-      h('div', { class: 'hits' }, items.slice(0, cap).map((x) => row(x, ws))),
-      items.length > cap ? h('button', { class: 'show-more', onclick: () => { openLanes.add(key + '|' + results.key); render(); } }, `Show all ${items.length}`) : null);
-  };
-  const partial = corpus.some((x) => x.partial);
-  const none = !corpus.length && !brain.length && !gb.length;
-  return [
-    chips(r, counts),
-    none ? h('p', { class: 'kn-none' }, `Nothing found for “${r.q}”. Try one word, or the start of one with * (schůzk*).`) : null,
-    lane('brain', 'In the brain notes', brain, noteHit, d.brain && d.brain.error),
-    lane('corpus', 'In mail, messages, chats and calls', corpus, hitRow, d.corpus && d.corpus.error,
-      partial ? 'No message has every word, so these have some of them.' : null),
-    lane('gbrain', 'In gbrain', gb, gbrainHit, d.gbrain && d.gbrain.error),
-  ];
+  return [...out.values()];
 }
 
-let searchSeq = 0;
-async function runSearch(r) {
-  const seq = ++searchSeq, key = r.q + '|' + r.source;
+function laneView(key, r) {
+  const lane = LANES[key], got = results.lanes[key];
+  if (!got) return h('section', { class: 'panel kn-lane' }, h('p', { class: 'muted lane-wait', role: 'status' }, lane.wait));
+  const items = got.items, id = key + '|' + results.key, cap = openLanes.has(id) ? items.length : LANE;
+  if (!items.length && !got.error) return null;
+  return h('section', { class: 'panel kn-lane' },
+    h('div', { class: 'panel-head' }, h('h2', {}, r.source ? srcLabel(r.source) : lane.title, items.length ? h('span', { class: 'count' }, String(items.length)) : null)),
+    got.error ? h('p', { class: 'lane-err' }, got.error, ' ', h('button', { type: 'button', class: 'kn-btn', onclick: () => { void askLane(key, r); render(); } }, 'Try again')) : null,
+    key === 'corpus' && items.length && items.every((x) => x.partial) ? h('p', { class: 'muted lane-hint' }, 'Nothing has every word. These have some of them.') : null,
+    h('div', { class: 'hits' }, items.slice(0, cap).map((x) => lane.row(x, results.ws))),
+    items.length > cap ? h('button', { class: 'show-more', onclick: () => { openLanes.add(id); render(); } }, `Show all ${items.length}`) : null);
+}
+
+function resultsView(r) {
+  const key = r.q + '|' + r.source, keys = lanesOf(r.source);
+  if (!results || results.key !== key) {
+    results = { key, ws: words(r.q), lanes: {} };
+    for (const k of keys) void askLane(k, r);
+  }
+  const counts = {};
+  for (const k of keys) {
+    for (const x of (results.lanes[k] || { items: [] }).items) { const at = k === 'corpus' ? x.source : k; counts[at] = (counts[at] || 0) + 1; }
+  }
+  const done = keys.every((k) => results.lanes[k]);
+  if (done && !r.source) counts[''] = Object.values(counts).reduce((a, b) => a + b, 0);
+  const none = done && keys.every((k) => !results.lanes[k].items.length && !results.lanes[k].error);
+  return [chips(r, counts),
+    none ? emptyState('🔎', `Nothing found for “${r.q}”.`, 'Try other words, or the start of one with * (', h('code', {}, 'meet*'), ').') : null,
+    ...keys.map((k) => laneView(k, r))];
+}
+
+/** Ask one lane; the page draws it when it answers, whatever the others do. A newer search drops the answer. */
+async function askLane(lane, r) {
+  const mine = results;
+  mine.lanes[lane] = null;
+  let got;
   try {
-    const data = await api('/api/knowledge/search?' + new URLSearchParams({ q: r.q, source: r.source }));
-    if (seq !== searchSeq) return;
-    results = { key, data };
-  } catch (e) {
-    if (seq !== searchSeq) return;
-    results = { key, data: { error: e.message } };
-  }
-  render();
+    const data = await api('/api/knowledge/search?' + new URLSearchParams({ q: r.q, source: lane === 'corpus' ? r.source || 'corpus' : lane }));
+    if (data.marks) mine.ws = data.marks;
+    got = data[lane] || { items: [] };
+    if (lane === 'corpus') got = { ...got, items: byThread(got.items) };
+  } catch (e) { got = { items: [], error: e.message }; }
+  mine.lanes[lane] = got;
+  if (results === mine) render();
 }
 
-async function browseSource(r) {  // a tile: the newest items of one source, no words needed
+function browseView(r) {  // a tile: the newest items of one source, no words needed
   const key = '*|' + r.source;
-  if (results && results.key === key) return;
-  try { results = { key, data: await api('/api/knowledge/search?' + new URLSearchParams({ q: '*', source: r.source })) }; }
-  catch (e) { results = { key, data: { error: e.message } }; }
-  render();
+  if (!results || results.key !== key) {
+    results = { key, ws: [], lanes: {} };
+    void askLane('corpus', { q: '*', source: r.source });
+  }
+  const got = results.lanes.corpus;
+  return [h('div', { class: 'doc-head' }, back(), h('h1', {}, dot(r.source), ' ', srcLabel(r.source), h('span', { class: 'muted' }, ' · newest first'))),
+    got && got.error ? h('p', { class: 'error' }, got.error) : null,
+    got ? h('section', { class: 'panel kn-lane' }, h('div', { class: 'hits' }, got.items.map((x) => hitRow(x, []))))
+      : h('p', { class: 'muted kn-wait' }, 'Loading…')];
 }
 
 // ------------------------------------------------------------------ a thread
@@ -892,8 +838,8 @@ function callCard(c, compact) {
   const isMe = (who) => window.BEACON.owner.names.includes(who);
   const others = c.speakers.map((s) => s.who).filter((w) => !isMe(w));
   return h('a', { class: 'call-card' + (compact ? ' compact' : ''), href: '#/call/' + encodeURIComponent(c.id) },
-    h('div', { class: 'call-date' }, h('b', {}, new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, day: 'numeric' }).format(new Date(c.start * 1000))),
-      h('span', {}, new Intl.DateTimeFormat(window.hubLocale || 'en-GB', { timeZone: TZ, month: 'short' }).format(new Date(c.start * 1000))),
+    h('div', { class: 'call-date' }, h('b', {}, date(c.start, { day: 'numeric' })),
+      h('span', {}, date(c.start, { month: 'short' })),
       h('small', {}, `${c.minutes} min`)),
     h('div', { class: 'call-body' },
       h('div', { class: 'call-title' }, marked(c.title, words(filter))),
@@ -964,25 +910,21 @@ function notesView(r) {
   const count = (s) => all.filter((x) => x.section === s).length;
   return [
     h('nav', { class: 'kn-chips' }, [['', 'All', all.length], ...Object.entries(SECTIONS).map(([k, l]) => [k, l, count(k)])].map(([k, l, c]) =>
-      h('a', { class: 'kchip' + (sec === k ? ' on' : ''), href: '#/notes' + (k ? '/' + k : '') }, l, h('span', { class: 'count' }, String(c))))),
+      h('a', { class: 'kchip' + (sec === k ? ' on' : ''), href: '#/notes' + (k ? '/' + k : '') }, l, h('span', { class: 'count' }, num(c))))),
     filter ? h('p', { class: 'kn-sum' }, h('strong', {}, String(list.length)), ` note${list.length === 1 ? '' : 's'} matching “${filter}”. Press Enter to search inside every note.`) : null,
     h('div', { class: 'note-grid' }, list.slice(0, PAGE * more).map(noteCard)),
-    list.length > PAGE * more ? h('button', { class: 'show-more', onclick: () => { more++; render(); } }, `Show ${Math.min(PAGE, list.length - PAGE * more)} more of ${list.length}`) : null,
+    list.length > PAGE * more ? h('button', { class: 'show-more', onclick: () => { more++; render(); } }, `Show ${Math.min(PAGE, list.length - PAGE * more)} more of ${num(list.length)}`) : null,
   ];
 }
 
 function docView(d, r, kind) {
-  const body = h('article', { class: 'md', html: noteHtml(d.text, d.path) });
+  const body = h('article', { class: 'md', html: noteHtml(d.text, (target) => noteHref(target, d.path)) });
   const ws = words(r.q);
-  if (ws.length) {  // mark the search words inside the rendered note, text nodes only
-    const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    const nodes = []; while (walk.nextNode()) nodes.push(walk.currentNode);
-    for (const t of nodes) { const parts = marked(t.nodeValue, ws); if (parts.length > 1) /** @type {Text} */ (t).replaceWith(...parts); }
-  }
+  markInside(body, ws);
   return [h('section', { class: 'doc' },
     h('div', { class: 'doc-head' }, back(kind === 'note' ? 'Notes' : 'Back'),
       h('div', { class: 'hit-meta' }, dot(kind === 'note' ? 'brain' : 'gbrain'),
-        h('span', { class: 'src' }, kind === 'note' ? (SECTIONS[d.section] || 'Note') : 'gbrain' + (d.type ? ' · ' + d.type : '')),
+        h('span', { class: 'src' }, kind === 'note' ? 'Note' : KIND[d.type] || 'Page'),
         d.changed ? h('span', { class: 'when' }, 'changed ' + when(d.changed, true)) : d.date ? h('span', { class: 'when' }, String(d.date).slice(0, 10)) : null),
       h('h1', {}, d.title)),
     body)];
@@ -1003,54 +945,58 @@ async function detail(r) {
   (target || document.body).scrollIntoView({ block: target ? 'center' : 'start' });
 }
 
+const PLACEHOLDER = { search: 'Ask in plain words', graph: 'Light up a note', notes: 'Filter notes, Enter reads inside them', calls: 'Filter calls by name or topic' };
 let lastView = null;
 function render() {
   const r = route();
   const tab = ['t', 'call', 'n', 'g'].includes(r.view) ? (r.view === 'call' ? 'calls' : r.view === 'n' ? 'notes' : 'search') : r.view;
   for (const a of document.querySelectorAll('#views a')) a.classList.toggle('on', /** @type {HTMLElement} */ (a).dataset.view === tab);
-  $('notes-count').textContent = notes && notes.notes ? String(notes.notes.length) : '';
-  $('calls-count').textContent = calls && calls.calls ? String(calls.calls.length) : '';
+  $('notes-count').textContent = overview && overview.notes ? num(overview.notes) : '';
+  $('calls-count').textContent = overview && overview.calls ? num(overview.calls) : '';
   if (r.view !== lastView) { more = 1; lastView = r.view; }
   const q = /** @type {HTMLInputElement} */ ($('q'));
   if (tab === 'search' && r.view === 'search' && document.activeElement !== q) q.value = r.q;
-  q.placeholder = tab === 'notes' ? 'Filter notes, Enter searches inside them' : tab === 'calls' ? 'Filter calls by name or topic' : r.q ? 'Search mail, messages, chats, calls, notes' : 'Find a note, Enter searches everything';
-  showGraph(r.view === 'search' && !r.q && !r.source);  // the one graph: shown or hidden, never rebuilt
+  q.placeholder = PLACEHOLDER[tab] || PLACEHOLDER.search;
+  $('view').hidden = r.view === 'graph';  // else its reserved height is an empty screen under the graph
+  showGraph(r.view === 'graph');  // the one graph: shown or hidden, never rebuilt
   if (['t', 'call', 'n', 'g'].includes(r.view)) {
-    if (!$('view').querySelector('.doc') || $('view').dataset.key !== location.hash) $('view').replaceChildren(h('p', { class: 'muted kn-wait' }, 'Opening…'));
+    if (!$('view').querySelector('.doc') || $('view').dataset.key !== location.hash) $('view').replaceChildren(shape('rows', 6));
     $('view').dataset.key = location.hash;
-    return detail(r);
+    void detail(r);
+    return;
   }
   $('view').dataset.key = '';
   let out;
   if (r.view === 'notes') out = notesView(r);
   else if (r.view === 'calls') out = callsView();
   else if (r.q) out = resultsView(r);
-  else if (r.source && /browse=1/.test(location.hash)) {
-    const key = '*|' + r.source;
-    if (!results || results.key !== key) browseSource(r);
-    const d = results && results.key === key ? results.data : null;
-    const items = d && d.corpus ? d.corpus.items : [];
-    out = [h('div', { class: 'doc-head' }, back(), h('h1', {}, dot(r.source), ' ', srcLabel(r.source), h('span', { class: 'muted' }, ' · newest first'))),
-      d && d.error ? h('p', { class: 'error' }, d.error) : null,
-      d ? h('section', { class: 'panel kn-lane' }, h('div', { class: 'hits' }, items.map((x) => hitRow(x, [])))) : h('p', { class: 'muted kn-wait' }, 'Loading…')];
-  } else out = overviewView();
+  else if (r.view === 'graph') out = [];
+  else if (r.source && /browse=1/.test(location.hash)) out = browseView(r);
+  else out = overviewView();
   $('view').replaceChildren(...out.flat().filter(Boolean));
 }
 
-async function load() {
-  api('/api/knowledge/graph').then((g) => { snap.set('kn.graph', g); setGraph(g); }, (e) => { if (!graph) setGraph({ error: e.message }); });
-  const [o, nt, c] = await Promise.all([
-    api('/api/knowledge/overview').catch((e) => ({ error: e.message })),
-    api('/api/knowledge/notes').catch((e) => ({ error: e.message })),
-    api('/api/knowledge/calls').catch((e) => ({ error: e.message })),
-  ]);
-  const denied = [o, nt, c].find((x) => x.error && /Not allowed/.test(x.error));
-  showError(denied ? new Error('Only you can read this page: open it as http://beacon on your own tailnet login.') : null);
-  if (!o.error) { overview = o; snap.set('kn.overview', o); }
-  if (!nt.error) { notes = nt; snap.set('kn.notes', nt); } else if (!notes) notes = nt;
-  if (!c.error) { calls = c; snap.set('kn.calls', c); } else if (!calls) calls = c;
-  const r = route();
-  if (!['t', 'call', 'g'].includes(r.view)) render();  // a note may need the list to resolve its links: n re-renders
+/** What the page in front needs: the counts always, the lists and the graph only once their page is open (a big read). */
+const asked = new Set();
+function need(view) {
+  const ask = (name, path, keep) => {
+    if (asked.has(name)) return;
+    asked.add(name);
+    api(`/api/knowledge/${path}`).then((x) => { snap.set('kn.' + name, x); keep(x, null); }, (e) => { asked.delete(name); keep(null, e); });
+  };
+  ask('overview', 'overview', (x, e) => {
+    if (x) overview = x;
+    showError(e);
+    if (route().view !== 'graph' && !$('view').querySelector('.doc')) render();
+  });
+  if (['notes', 'n', 'graph'].includes(view)) {
+    ask('notes', 'notes', (x, e) => {
+      if (x) notes = x; else if (!notes) notes = { error: e.message };
+      if (['notes', 'n'].includes(route().view)) render();  // an open note needs the list to resolve its links
+    });
+  }
+  if (view === 'calls') ask('calls', 'calls', (x, e) => { if (x) calls = x; else if (!calls) calls = { error: e.message }; if (route().view === 'calls') render(); });
+  if (view === 'graph') ask('graph', 'graph', (x, e) => { if (x) setGraph(x); else if (!graph) setGraph({ error: e.message }); });
 }
 
 $('form').addEventListener('submit', (e) => {
@@ -1059,14 +1005,15 @@ $('form').addEventListener('submit', (e) => {
   const r = route();
   filter = '';
   if (!q) return go('#/');
-  results = null;
+  keepAsked(q);
+  if (results && Object.values(results.lanes).some((x) => x && x.error)) results = null;  // asked again, not remembered as failed
   go(searchHash(q, r.view === 'search' ? r.source : r.view === 'notes' ? 'brain' : r.view === 'calls' ? 'transcripts' : ''));
   $('q').blur();
 });
 $('q').addEventListener('input', () => {
   const r = route();
   if (r.view === 'notes' || r.view === 'calls') { filter = /** @type {HTMLInputElement} */ ($('q')).value.trim(); more = 1; render(); }
-  else if (r.view === 'search' && !r.q && !r.source) graphFind(/** @type {HTMLInputElement} */ ($('q')).value);
+  else if (r.view === 'graph') graphFind(/** @type {HTMLInputElement} */ ($('q')).value);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && document.activeElement !== $('q')) { e.preventDefault(); $('q').focus(); }
@@ -1076,11 +1023,13 @@ window.addEventListener('hashchange', () => {
   if (r.view !== 'notes' && r.view !== 'calls' && filter) { filter = ''; }
   if ((r.view === 'notes' || r.view === 'calls') && !filter) /** @type {HTMLInputElement} */ ($('q')).value = '';
   if (matches) { matches = null; }  // a search's lit dots don't follow him to another page
+  if (r.view === 'graph') { /** @type {HTMLInputElement} */ ($('q')).value = ''; if (!asked.has('graph') && graph) setGraph(graph); }
+  need(r.view);
   render();
 });
 
 // phones: the Home row scrolls sideways, so bring the lit Knowledge tab into view
 { const on = /** @type {HTMLElement | null} */ (document.querySelector('.top .tabs .on')); if (on) /** @type {HTMLElement} */ (on.parentElement).scrollLeft = on.offsetLeft + on.offsetWidth - /** @type {HTMLElement} */ (on.parentElement).clientWidth; }
+if (route().view === 'graph' && graph) setGraph(graph);
 render();  // the last data first, no blank page
-setGraph(graph);
-load();
+need(route().view);
