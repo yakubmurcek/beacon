@@ -1141,7 +1141,7 @@ CODE_SHELL = re.compile(r"""\b(?:system|popen|exec|execsync|execfile|execfilesyn
 CODE_RM = re.compile(r"""\b(?:rmtree|rmsync|rmdirsync|rimraf(?:\.sync)?|remove_tree|rm_rf)\s*\(\s*(?:[\w.]+\(\s*)?"""
                      r"""[frb]{0,2}(['"])(.+?)\1""", re.I)
 CODE_TICKS = re.compile(r'`([^`\n]{3,300})`|\bqx?\{([^}\n]{3,300})\}')
-STRING = re.compile(r"""(['"])((?:\\.|(?!\1).)*)\1""", re.S)
+STRING = re.compile(r"""(['"])((?:\\.|(?!\1)[^\\])*)\1""", re.S)
 
 
 CODE_CALL = re.compile(r'\b(system|popen|exec|execsync|execfilesync|spawn|spawnsync|run|call|check_call|check_output|rmtree|'

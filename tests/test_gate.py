@@ -1050,5 +1050,13 @@ class OwnScratchTest(unittest.TestCase):
                     'psql -h 127.0.0.1 -c "select 1"; psql -h db.example.com -c "delete from users"'):
             self.assertEqual((bash(cmd) or [None])[0], 'delete', cmd)
 
+    def test_inline_code_full_of_backslashes_is_read_at_once(self):
+        """An open quote and 26 backslashes took 12 s to read, doubling with each one: a hook that hangs stops the agent."""
+        began = time.monotonic()
+        self.assertEqual(T._code_commands(['run("' + r'\a' * 26 + ')']), [])
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(T._code_commands([r'run(["rm", "-rf", "it\"s"])']), [r'rm -rf it\"s'])
+
+
 if __name__ == '__main__':
     unittest.main()
