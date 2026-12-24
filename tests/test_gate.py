@@ -196,6 +196,8 @@ class HisYesTest(unittest.TestCase):
 
 
 class HookTest(unittest.TestCase):
+    run_alone = True  # test_fast_enough times the hook (scripts/run_tests.py)
+
     def run_hook(self, ev, mode='shadow', hub=None, env=None):
         with tempfile.TemporaryDirectory() as home:
             with open(os.path.join(home, '.claude-mode'), 'w') as f:

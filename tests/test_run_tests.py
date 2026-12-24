@@ -37,6 +37,17 @@ class RunTests(unittest.TestCase):
         self.assertIn('Ran 32 of 32 tests', said)
         self.assertEqual(code, 0, said)
 
+    def test_a_class_that_runs_alone_has_nothing_beside_it(self):
+        note = ("import os, time, unittest\nLOG = os.path.join(os.path.dirname(__file__), 'log')\n"
+                "def note(what):\n    with open(LOG, 'a') as f: f.write(what + ' ')\n")
+        busy = note + ''.join(f'class Busy{i}(unittest.TestCase):\n    def test_it(self): time.sleep(.3); note("busy")\n'
+                              for i in range(4))
+        last = note + ('class Timed(unittest.TestCase):\n    run_alone = True\n    def test_it(self):\n'
+                       '        with open(LOG) as f: self.assertEqual(f.read().split(), ["busy"] * 4)\n')
+        code, said = self.suite(test_a_timed=last, test_busy=busy)
+        self.assertEqual(code, 0, said)
+        self.assertIn('Ran 37 of 37 tests', said)
+
     def test_a_failure_is_red_and_shown(self):
         code, said = self.suite(test_bad='import unittest\nclass Bad(unittest.TestCase):\n'
                                          '    def test_sum(self): self.assertEqual(1 + 1, 3)\n')
