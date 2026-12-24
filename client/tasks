@@ -2049,7 +2049,7 @@ def hooks_off():
 # went out with no task behind it, against "every later step is a task filed before the reply".
 OFFER = re.compile(r'(^|[\s*_>"„(])(m[aá]m\b|chce[sš],? abych|nem[aá]m\b|shall i\b|should i\b|want me to\b|'
                    r'do you want me\b|let me know if you want me)', re.I)
-TASK_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|idea|note|doing|set|ask|done|handoff|answer|withdraw)\b')
+TASK_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(add|idea|note|doing|set|ask|done|handoff|answer|withdraw|leftover)\b')
 
 
 # A first-person promise anywhere in the reply ("once it's online, I'll point the logger at it", "až to bude, pustím
@@ -2694,6 +2694,8 @@ class _StopCheck:
         """A session working its own task may say what it does next in this session ("once the agents finish,
         I'll merge it"); only one with no task in hand, and no task command this turn, goes back."""
         if offers_work(self.reply) and self.no_task_in_hand():
+            if _marked(self.sid, 'offered') and _first_time(self.sid, 'spared'):
+                return False  # the reply that carries his old output: that one is already tracked (hub/leftovers.py)
             self.emit('Your reply offers or promises more work, but nothing was saved this turn. A follow-up you '
                       'offer is an idea, not a task (2026-12-13): `tasks idea "<one line>"` (never run, expires in 14 '
                       'days unless he picks it). Only a step of work he asked for goes on its task: `tasks note ID '
@@ -3061,11 +3063,64 @@ def hook_prompt(stdin):
         if seen:
             _prompt_context(seen)
             return
-        if not _counted_prompt(sid) or _has_task(sid):
-            return
-        _prompt_context(_task_hint(ev, prompt))
+        new = _new_chat(sid, prompt)  # before the count: a session's very first prompt has none yet
+        try:
+            hint = _task_hint(ev, prompt) if _counted_prompt(sid) and not _has_task(sid) else ''
+        except Exception as e:
+            hint = ''
+            print(f'tasks hook-prompt: {e}', file=sys.stderr)
+        old = _leftover(sid) if new else ''  # last: the hub counts it as shown
+        if old or hint:
+            _prompt_context('\n\n'.join(x for x in (hint, old) if x))
     except Exception as e:  # a broken hub or hook must never hold a prompt
         print(f'tasks hook-prompt: {e}', file=sys.stderr)
+
+
+LEFTOVER = """One old output of his that nobody acted on (offer {id}, {days} days old). He asked for this: his outputs \
+get forgotten, and he answers in chat, not on pages.
+  {title}: {line}
+  Its next step: {next}
+  {where}
+1. Do what he asked now, in full, first. This never delays, shortens or replaces it.
+2. Before you write the reply, check in one or two quick reads that the output still stands. Settled already:
+   `tasks leftover {id} gone`, and never mention it.
+3. The reply already asks him something, is ⚠️, or nobody chats here live: `tasks leftover {id} later`, never mention it.
+4. Else ONE reply holds both: the whole answer to what he asked, then as its last paragraph the offer: one plain line on what
+   is ready and who it reaches, and one question with your pick first: do it now / give it to an agent / drop it. Only the
+   last step is left to him; nothing goes to a person without his yes.
+5. His answer, in his words: `tasks leftover {id} do|agent|drop -m "<his words>"`, then act on it. "Do it" means
+   prepare it and show him the exact text and who gets it; sending, posting or paying needs a second yes, on that text."""
+
+
+def _new_chat(sid, prompt):
+    """A brand-new chat of his: not an agent's run, a prompt a program wrote, or a chat that was already going."""
+    return not (os.environ.get('BEACON_AGENT') == '1' or os.environ.get('TASKS_LEFTOVERS') == '0'
+                or prompt.lstrip().startswith(('<', '[')) or _marked(sid, 'prompts') or not _first_time(sid, 'leftover'))
+
+
+def _leftover(sid):
+    """One old output for a new chat (hub/leftovers.py picks and counts it), '' when there is none."""
+    try:
+        x = quick('/api/leftovers/next', {'session_id': f'Claude Code:{sid}'}, timeout=3).get('item')
+    except Exception:  # the hub away or an older one: no offer
+        return ''
+    if not x:
+        return ''
+    _first_time(sid, 'offered')  # its question is no promise of new work (offer_block)
+    where = ('Its card: http://beacon/outreach' if x['pile'] == 'pitch' else
+             f"From session {x['session']}" + ''.join(f'; open task #{t}' for t in x['tasks']))
+    return LEFTOVER.format(id=x['id'], days=x['days'], title=x['title'], line=x['line'], next=x['next'], where=where)
+
+
+def cmd_leftover(a):
+    call(f'/api/leftovers/{a.id}', {'answer': a.answer, 'words': a.message, 'session_id': session_id()})
+    print({'do': 'logged: do its next step now; anything that reaches a person still needs his yes on the exact text',
+           'agent': 'logged: hand its open task over (`tasks handoff ID "<next step>"`), or file one with -t claude. His '
+                    'yes covers preparing only: write in the task that the agent never sends, posts, pays or publishes, and '
+                    'brings him the exact text to approve (`tasks ask --blocking`)',
+           'drop': 'logged, never offered again: `tasks drop` its open tasks that only served it, '
+                   'and mark a dropped pitch closed in the outreach list',
+           'gone': 'logged: never offered again', 'later': 'logged: it comes back in another chat'}[a.answer])
 
 
 def _name_from_first_prompt(ev, prompt):
@@ -3082,6 +3137,10 @@ def _name_from_first_prompt(ev, prompt):
 
 def _prompt_context(text):
     print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': text}}))
+
+
+def _marked(sid, what):
+    return os.path.exists(os.path.join(os.path.expanduser('~/.cache/tasks-hook'), f'{sid}.{what}'))
 
 
 def _first_time(sid, what):
@@ -3327,6 +3386,14 @@ def question_parsers(sub):
     wd.set_defaults(run=cmd_withdraw)
 
 
+def leftover_parser(sub):
+    lo = sub.add_parser('leftover', help='what he said to the old output offered in this chat')
+    lo.add_argument('id', type=int)
+    lo.add_argument('answer', choices=['do', 'agent', 'drop', 'gone', 'later'])
+    lo.add_argument('-m', '--message', default='', help='his words')
+    lo.set_defaults(run=cmd_leftover)
+
+
 def hook_parsers(sub):
     """The Claude Code hooks: each reads its event from stdin."""
     for name, hook in (('hook-ask', hook_ask), ('hook-prompt', hook_prompt)):
@@ -3348,6 +3415,7 @@ def build_parser():
     task_parsers(sub)
     idea_parsers(sub)
     question_parsers(sub)
+    leftover_parser(sub)
     hook_parsers(sub)
     return ap
 

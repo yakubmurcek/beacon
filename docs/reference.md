@@ -1635,6 +1635,17 @@ into that same terminal, whatever the harness: Claude Code on his subscription, 
   /usage and the live view, with turn markers, so the nightly endings backstop writes their ending cards too
   (omp has no Stop hook). A job that runs `omp -p` shows on /ai like one that runs `claude -p`.
 
+## Leftovers: one old output offered in chat (task 2763)
+
+Pages never brought the owner back to an old output, his chats do. The first prompt of a new chat (`tasks hook-prompt`)
+asks `POST /api/leftovers/next` for one: a finished pitch never sent, or the next step a session he drove ended on, in turn.
+Claude does his request first, checks the output still stands, then offers it in one line. `tasks leftover N
+do|agent|drop -m "<his words>"` logs his answer; `gone` (already settled) and `later` (no room in that reply) give the
+day's slot back. A pitch he said yes to comes back after a week if it is still unsent; "do it" and "an agent"
+only prepare, sending needs his yes on the exact text. Rules in [hub/leftovers.py](../hub/leftovers.py); log = `card_checks` rows of kind `leftover`; how it
+goes: `GET /api/leftovers`. Settings `leftovers` (off by default); `TASKS_LEFTOVERS=0` turns it off on one machine. It
+stops by itself after `trial_days`, or after a first week with under 3 answers.
+
 ## Endings: every session ending is a card (task 1857)
 
 The owner runs dozens of sessions an hour and never opens them to learn what they did. Every Claude Code reply is posted
