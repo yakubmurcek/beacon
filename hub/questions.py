@@ -12,7 +12,6 @@ answer-dispatcher resumes it when he answers (task 1884). Three more ways in, so
 The log is the answered ones: what was asked, the agent's default, his answer, and the kind.
 """
 import base64
-import datetime
 import hashlib
 import json
 import logging
@@ -21,7 +20,7 @@ import re
 import threading
 import time
 
-from settings import OWNER_ID, OWNER_NAME
+from settings import OWNER_ID, OWNER_NAME, local
 
 try:
     from . import gate, pictures
@@ -253,6 +252,7 @@ SUPERSEDED_SEC = 600
 # His own words on a task (an answer that is not the agent's pick), from the last days, are shown to an agent
 # before it asks again on that task (?292, ?294 asked what he had answered; a TikTok slide card went 8 rounds).
 SAID_DAYS, SAID_MAX = 7, 5
+HAS_LINK = re.compile(r'https?://\S')  # a link in the text is something to look at
 SAID_WHY = 'he already said on task {}'
 STALE_NOTE = f'not answered in {STALE_DAYS} days: the card left the deck'
 
@@ -261,7 +261,7 @@ def said_text(task_id, said):
     """The refusal that shows an asking agent what he already said on its task."""
     lines = [f'he already answered on this task (#{task_id}) in his own words; read it before asking him again:']
     for q in said:
-        when = time.strftime('%m-%d %H:%M', time.localtime(q['answered_at'] or q['created_at']))
+        when = local(q['answered_at'] or q['created_at']).strftime('%m-%d %H:%M')
         lines.append(f"- {when} „{q['question'][:120]}“ → he said: {' '.join(q['answer'].split())[:400]}")
     # A rough sketch or draft he asked to see skips the fresh reviewer: it only has to show the idea, and a helper's
     # full review of a blockout cost time for nothing (his call, 2026-12-14: "Yes, skip for sketches").
@@ -330,7 +330,8 @@ class Questions:
         q['steps'] = json.loads(q.get('steps') or '[]')
         q['lint'] = json.loads(q.get('lint') or '[]')
         # A question he must look at or try, with nothing on the card to look at: the card says so.
-        q['needs_see'] = not q['see'] and not any(x.get('url') for x in q['steps']) and not q.get('see_none') and bool(gate.rules.needs_look(
+        q['needs_see'] = not q['see'] and not HAS_LINK.search(q['context'] or '') and not any(
+            x.get('url') for x in q['steps']) and not q.get('see_none') and bool(gate.rules.needs_look(
             '\n'.join([q['question'], q['kind'] or '', *[o['label'] + ' ' + (o.get('detail') or '') for o in q['options']]])))
         return q
 
@@ -534,7 +535,7 @@ class Questions:
                                (start, FEEDBACK_KIND)).fetchall()
         out = {}
         for r in rows:
-            y, w, _ = datetime.date.fromtimestamp(r['created_at']).isocalendar()
+            y, w, _ = local(r['created_at']).isocalendar()
             key = ((r['source'] or '').split(':', 1)[0] or '(none)', f'{y}-W{w:02d}')
             c = out.setdefault(key, {'source': key[0], 'week': key[1], 'cards': 0, 'failing': 0})
             c['cards'] += 1
@@ -1054,7 +1055,12 @@ class Questions:
             rows = [x for x in rows if needle in fold('\n'.join((x['question'], x['context'], x['answer'] or '', x['answer_note'] or '')))]
         return rows[:max(1, min(int(limit), 5000))]
 
-    def awake(self, limit=500):
+    def on_him(self):
+        """What "Waiting on you" counts, on every page: the questions the Decisions deck holds now, and since when."""
+        cards = self.awake()
+        return {'count': len(cards), 'oldest': min((q['created_at'] for q in cards), default=None)}
+
+    def awake(self, limit=5000):
         """The open cards he sees now: those he put off with Later stay out until their later_until passes."""
         now = time.time()
         return [q for q in self.list('open', limit=limit) if not (q.get('later_until') or 0) > now]

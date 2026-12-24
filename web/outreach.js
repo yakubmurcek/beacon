@@ -1,9 +1,9 @@
 // Outreach: who to reach (Leads) and every research report (Research), drawn as the 2026-12-21 design boards.
 // Leads: the funnel on top (a tap filters the list), the list on the left, and on the right either the overview
-// (up next, never contacted, waiting on you, where the leads are, kept fresh by) or one lead's detail.
+// (up next, never contacted, sends to OK, where the leads are, kept fresh by) or one lead's detail.
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
-import { $, clock, copyText, dayMonth, h, isoDay, pragueToday, showError, snap } from './shared.js';
+import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
 const STEP = 40;   // lead rows drawn before "Show more"
 
@@ -402,7 +402,7 @@ function neverTile() {  // how much of the list nobody has written to yet, the s
 function waitTile() {  // open decision cards these lead groups wait on him for
   const rows = (data.waiting || []).filter((q) => !st.project || q.project === st.project);
   return h('div', { class: 'tile' },
-    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Waiting on you'), h('a', { class: 'tlink', href: '/decisions' }, 'Decisions', ic('arrow'))),
+    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Sends to OK'), h('a', { class: 'tlink', href: '/decisions' }, 'Decisions', ic('arrow'))),
     h('div', { class: 'tline' }, h('span', { class: `big ${rows.length ? 'warn' : 'good'}` }, String(rows.length)),
       h('span', { class: 'tsub' }, rows.length ? (rows.length === 1 ? 'send needs your OK' : 'sends need your OK') : 'nothing waits on you')),
     rows.length ? h('div', { class: 'wl' }, rows.slice(0, 3).map((q) => h('a', { class: 'wq', href: `/decisions#/q/${q.id}`, style: `--pc:${pcolor(q.project)}` },
@@ -639,7 +639,7 @@ function knowOf(r) {  // what we know: short findings as cards, a longer note as
     src.label && !src.url && !src.link ? h('span', { class: 'srcl' }, src.label) : null);
 }
 function leadPanel(r) {
-  const secs = (r.detail || []).filter((x) => x.mail || (x.rows || []).length).map((x, j) => ({ ...x, kind: kindOf(x), id: `ls${j}` }));
+  const secs = (details ? r.detail || [] : []).filter((x) => x.mail || (x.rows || []).length).map((x, j) => ({ ...x, kind: kindOf(x), id: `ls${j}` }));
   const stats = secs.find((x) => x.kind === 'stats'), cells = secs.find((x) => x.kind === 'cells');
   const hi = [...(stats ? stats.rows.slice(0, 2).map((x) => ({ t: x.text, s: x.label, tc: 'var(--accent)' })) : []),
     ...(cells ? cells.rows.filter((x) => x.note).slice(0, 1).map((x) => ({ t: x.note, s: x.label, tc: 'var(--good)' })) : [])];
@@ -863,18 +863,35 @@ function render() {
   if (keepFocus) { const q = /** @type {HTMLInputElement} */ ($('q')); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }
 
+// What a tap on a lead opens, loaded behind the list (it is over half of the data): '<project>/<name>' -> its sections.
+let details = null;
+const detailKey = (r) => `${r.project}/${r.name}`;
+function withDetails(d) {
+  if (details) for (const r of d.leads) if (details[detailKey(r)]) r.detail = details[detailKey(r)];
+}
+async function loadDetails() {
+  try {
+    const got = (await api('/api/outreach?part=detail')).detail;
+    const open = st.lead && data.leads.find((r) => leadId(r) === st.lead);
+    const redraw = open && JSON.stringify(got[detailKey(open)]) !== JSON.stringify(details?.[detailKey(open)]);
+    details = got;
+    withDetails(data);
+    if (redraw && !st.moving) renderSide();
+  } catch { /* the list stands without them; the next load asks again */ }
+}
+
 async function load() {
   try {
-    const r = await fetch('/api/outreach', { cache: 'no-store' });
-    if (!r.ok) throw new Error(`The hub answered ${r.status}`);
-    const d = await r.json();
+    const d = await api('/api/outreach?part=list');
+    void loadDetails();
     $('error').hidden = true;
     const s = JSON.stringify(d);
     if (s === painted) { keepWatching(); return; }
-    if (st.moving) { data = d; painted = s; snap.set('outreach', d); keepWatching(); return; }  // he is typing a note: redraw after
+    if (st.moving) { data = d; painted = s; snap.set('outreach', d); withDetails(d); keepWatching(); return; }  // he is typing a note: redraw after
     painted = s;
     data = d;
     snap.set('outreach', d);
+    withDetails(d);
     try { localStorage.removeItem('outreach.snap'); } catch { /* blocked */ }  // the key before shared.js's snap
     render();
     keepWatching();
@@ -886,6 +903,7 @@ async function load() {
 readHash();
 data = snap.get('outreach');
 try { render(); painted = data ? JSON.stringify(data) : ''; } catch { data = null; painted = ''; }  // a snapshot that no longer fits waits for fresh data
+keepFresh(load, 60000, () => !st.moving);
 void load();
 for (const [a, v] of viewLinks()) a.addEventListener('click', (e) => {
   e.preventDefault();
@@ -894,4 +912,3 @@ for (const [a, v] of viewLinks()) a.addEventListener('click', (e) => {
   render(); scrollTo(0, 0);
 });
 addEventListener('hashchange', () => { readHash(); render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); });

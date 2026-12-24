@@ -8,6 +8,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'tests')]
@@ -81,7 +82,7 @@ class Fixture:
 
         brain = os.path.join(self.ktmp.name, 'brain')
         notes = {
-            'index.md': '# map\n- [[decisions]] — key choices and the why.\n',
+            'index.md': '# map\n- [[decisions]] — key choices and the *why*.\n',
             'knowledge/decisions.md': '# Decisions\n\nWe chose the [[router-guide|router guide]].\n',
             'knowledge/reference/net/router-guide.md': '---\ntitle: Router guide\n---\n# Router guide\n\nHow the router works.\n',
             'knowledge/feedback/short-replies.md': '# Short replies\n\nKeep replies short, see [[nowhere]] and `[[not-a-link]]`.\n',
@@ -192,6 +193,101 @@ class KnowledgeTest(Fixture, unittest.TestCase):
             self.assertIsNone(sn(label), label)
 
 
+class FirstScreenTest(Fixture, unittest.TestCase):
+    """The overview: each source's size, last days and freshness, and the steps behind an answer."""
+    NOW = 1793966400.0  # 2026-11-06 12:00 UTC
+
+    def setUp(self):
+        self.k = self.make()
+
+    def tearDown(self):
+        self.ktmp.cleanup()
+
+    def test_each_source_has_its_own_patience(self):
+        day = 86400
+        for source, days, state in (('icloud-mail', 1, 'fresh'), ('icloud-mail', 3, 'quiet'), ('transcripts', 10, 'fresh'),
+                                    ('transcripts', 20, 'quiet'),
+                                    ('hermes', 200, 'retired'), ('unnamed', 2, 'fresh'), ('unnamed', 4, 'quiet')):
+            self.assertEqual(knowledge.freshness(source, self.NOW - days * day, self.NOW), state, (source, days))
+        self.assertEqual(knowledge.freshness('icloud-mail', None, self.NOW), 'quiet')
+
+    def test_a_source_shows_its_last_days_and_is_judged_now(self):
+        with mock.patch.object(knowledge.time, 'time', return_value=self.NOW):
+            o = self.k.overview()
+        by = {s['source']: s for s in o['sources']}
+        self.assertEqual(len(by['imessage']['days']), knowledge.DAYS)
+        self.assertEqual(by['imessage']['days'][-5:], [2, 0, 0, 0, 0])
+        self.assertEqual(sum(by['transcripts']['days']), 1)  # one call, not its five lines
+        self.assertEqual((by['icloud-mail']['state'], by['transcripts']['state']), ('quiet', 'fresh'))
+        self.assertEqual({n['path'] for n in o['recent']}, {n['path'] for n in self.k.notes()})  # the last few, newest first
+        self.assertLessEqual(len(o['recent']), knowledge.RECENT_NOTES)
+        later = self.k.overview(self.NOW + 30 * 86400)  # the same counts, a month on
+        self.assertEqual({s['state'] for s in later['sources']}, {'quiet'})
+
+    def test_a_missing_corpus_says_so_in_plain_words_and_is_asked_again(self):
+        os.rename(self.k.db, self.k.db + '.away')
+        self.assertEqual(self.k.overview()['errors'], {'corpus': 'Mail, messages, chats and calls: not reachable right now.'})
+        os.rename(self.k.db + '.away', self.k.db)
+        self.assertEqual(self.k.overview()['errors'], {})
+
+    def test_steps_tell_the_worst_job_and_unknown_is_not_fine(self):
+        class Machines:
+            def view(self):
+                return {'machines': [{'jobs': [{'name': 'ai-corpus-ingest', 'status': 'ok', 'last_run': 5},
+                                              {'name': 'gbrain', 'status': 'failed', 'last_run': 7},
+                                               {'name': 'ai-corpus-mcp', 'status': 'ok', 'last_run': 9}]}, {}]}
+        self.k.machines = Machines()
+        self.assertEqual({s['step']: (s['state'], s['last']) for s in self.k.steps()},
+                         {'collect': ('ok', 5), 'index': ('unknown', None), 'meaning': ('unknown', None), 'ask': ('failed', 9)})
+
+    def test_errors_are_plain_words(self):
+        self.assertIn('took too long', knowledge.why_not('gbrain', subprocess.TimeoutExpired('gbrain', 8)))
+        self.assertIn('busy', knowledge.why_not('corpus', sqlite3.OperationalError('database is locked')))
+        self.assertIn('Try plain words', knowledge.why_not('corpus', sqlite3.OperationalError('fts5: syntax error near "("')))
+        for e in (LookupError('x'), RuntimeError('boom at /root/x.py')):
+            self.assertEqual(knowledge.why_not('gbrain', e), 'Whole pages: not reachable right now.')
+
+
+class QuestionTest(Fixture, unittest.TestCase):
+    """A question asked in plain words, over each source."""
+
+    def setUp(self):
+        self.k = self.make()
+
+    def tearDown(self):
+        self.ktmp.cleanup()
+
+    def test_a_question_finds_the_note(self):
+        self.assertEqual(self.k.brain_search('how does the router work?')[0]['path'], 'knowledge/reference/net/router-guide.md')
+
+    def test_question_words_do_not_hide_a_message(self):
+        ids = [x['id'] for x in self.k.corpus_search('what about the router?')]
+        self.assertTrue({'m1', 'i1', 's1'} <= set(ids), ids)
+
+    def test_a_busy_source_does_not_push_the_others_off(self):
+        con = sqlite3.connect(self.k.db)
+        con.executemany('INSERT INTO items VALUES (?,?,?,?,?,?,?,?,?,?)', [
+            item(f'n{i}', 'claude-sessions', 'session', f'sess-n{i}', 'user',
+                 '2026-11-05T12:00:00Z', 'router again') for i in range(60)])
+        con.commit()
+        con.close()
+        got = self.k.corpus_search('router', limit=8)
+        self.assertEqual({'icloud-mail', 'imessage', 'claude-sessions', 'transcripts'}, {x['source'] for x in got})
+
+    def test_browsing_is_newest_first(self):
+        ts = [x['ts'] for x in self.k.corpus_search('*')]
+        self.assertEqual(ts, sorted(ts, reverse=True))
+
+    def test_the_search_by_meaning_leaves_the_notes_to_their_own_place(self):
+        rows = [{'slug': 'knowledge/decisions', 'title': 'Decisions'},
+                {'slug': 'chats/router', 'title': 'Router chat', 'chunk_text': 'the router'}]
+        with mock.patch.object(self.k, 'gbrain', return_value=json.dumps(rows)):
+            self.assertEqual([x['slug'] for x in self.k.gbrain_search('router')], ['chats/router'])
+
+    def test_a_snippet_starts_at_the_word_whatever_its_accents(self):
+        self.assertTrue(knowledge.snippet('x ' * 200 + 'Schůzka v pondělí', ['schuzk']).rstrip('…').endswith('Schůzka v pondělí'))
+
+
 class KnowledgeHttpTest(Fixture, LiveHub, unittest.TestCase):
     def setUp(self):
         LiveHub.setUp(self)
@@ -224,6 +320,30 @@ class KnowledgeHttpTest(Fixture, LiveHub, unittest.TestCase):
         code, page = self.call('/knowledge')
         self.assertEqual(code, 200)
         self.assertIn(b'knowledge.js', page)
+
+
+class NotePageTest(unittest.TestCase):
+    """A note as the page draws it (web/brain-parts.js)."""
+
+    def draw(self, md):
+        js = """
+const [parts, md] = process.argv.slice(1);
+global.window = { BEACON: { timezone: 'Europe/Prague' } };
+global.document = { documentElement: {}, addEventListener() {}, querySelector: () => null, getElementById: () => null };
+global.addEventListener = global.requestAnimationFrame = () => {}; global.MutationObserver = class { observe() {} };
+console.log((await import('file://' + parts)).noteHtml(md, () => null));
+"""
+        return subprocess.run(['node', '--no-warnings', '--input-type=module', '-e', js,
+                               os.path.join(ROOT, 'web', 'brain-parts.js'), md],
+                              capture_output=True, text=True, check=True).stdout
+
+    def test_a_bar_inside_code_does_not_split_the_cell(self):
+        html = self.draw('| What | How |\n|---|---|\n| Bash | splits at `&&`/`|` first |\n')
+        self.assertEqual(html.count('<td>'), 2)
+        self.assertIn('<code>|</code> first', html)
+
+    def test_markup_in_a_note_stays_text(self):
+        self.assertNotIn('<img', self.draw('Hello <img src=x onerror=alert(1)> [x](javascript:alert(1))'))
 
 
 if __name__ == '__main__':

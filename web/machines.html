@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="hub.css">
   <script src="hub.js" defer></script>
   <script src="/config.js"></script>
+  <script type="module" blocking="render" src="machines.js"></script>
 </head>
 <body class="machines-page">
   <header class="top">
@@ -40,9 +41,8 @@
   <main class="wrap" id="main">
     <p class="error" id="error" hidden></p>
     <section id="logins-slot"></section>
-    <section id="view" aria-live="polite"></section>
+    <section id="view" aria-live="polite"><div class="sk sk-full" aria-hidden="true"><i></i></div></section>
   </main>
 
-  <script type="module" src="machines.js"></script>
 </body>
 </html>

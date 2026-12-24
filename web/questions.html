@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="hub.css">
   <script src="hub.js" defer></script>
   <script src="/config.js"></script>
+  <script type="module" blocking="render" src="questions.js"></script>
 </head>
 <body class="decisions-page">
   <header class="top">
@@ -41,11 +42,10 @@
       </nav>
       <input type="search" id="search" placeholder="Search answers" aria-label="Search decisions" autocomplete="off">
     </div>
-    <section id="view" aria-live="polite"></section>
+    <section id="view" aria-live="polite"><div class="sk sk-split" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
   </main>
 
   <div class="toast" id="toast" hidden></div>
   <div class="menu" id="menu" hidden></div>
-  <script type="module" src="questions.js"></script>
 </body>
 </html>

@@ -28,6 +28,7 @@ try:
     from . import gate
 except ImportError:  # run as a script from hub/
     import gate
+from settings import local
 
 log = logging.getLogger('beacon.rules')
 
@@ -373,7 +374,7 @@ class Rules:
     def propose(self, group, project, kind):
         """Ask the model whether these answers are one decision; if so, file the rule as proposed and
         ask him on http://beacon/decisions. project None = every project (the evening sweep)."""
-        items = '\n'.join(f'- #{x["id"]} ({time.strftime("%Y-%m-%d", time.localtime(x["answered_at"]))}, {x["project"]}): '
+        items = '\n'.join(f'- #{x["id"]} ({local(x["answered_at"]).date()}, {x["project"]}): '
                           f'{x["question"]} | suggested: {x["default_answer"] or "-"} | he answered: {x["answer"]}'
                           for x in group)
         v = self.model(SAME_PROMPT.format(items=items))
@@ -390,7 +391,7 @@ class Rules:
                               (project, kind, str(v['summary'])[:400], str(v['answer'])[:400], 'proposed',
                                json.dumps(ids), 'proposed', str(v.get('why') or '')[:400], int(takes), now, now))
             rid = cur.lastrowid
-        evidence = '\n'.join(f'- {time.strftime("%-d. %-m.", time.localtime(x["answered_at"]))} „{x["question"]}“ → **{x["answer"]}**'
+        evidence = '\n'.join(f'- {local(x["answered_at"]).strftime("%-d. %-m.")} „{x["question"]}“ → **{x["answer"]}**'
                              for x in group)
         p = self.questions.create({
             'question': f'Mám to brát jako pravidlo? {v["summary"]}'[:400],

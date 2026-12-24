@@ -212,6 +212,9 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(model_name('claude-haiku-4-5-20251001'), 'Haiku 4.5')
         self.assertEqual(model_name('sonnet'), 'Sonnet')
         self.assertEqual(group_of('systemd:answer-run-180-1795358745'), 'systemd:answer-run')
+        # with the session and project marks the dispatcher adds; a plain word at the end stays
+        self.assertEqual(group_of('systemd:answer-run-180-s1a2b3c4d-p1a2b3c-1795358745'), 'systemd:answer-run')
+        self.assertEqual(group_of('systemd:usage-push'), 'systemd:usage-push')
         self.assertEqual(prompt_key('[scheduled] Daily reading for 2026-11-16, unattended on devbox'),
                          prompt_key('[scheduled] Daily reading for 2026-11-21, unattended on devbox'))
 

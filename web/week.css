@@ -1,7 +1,6 @@
 /* Week: the hero numbers next to a strip of agent hours, a warm band of what needs him, the one step, the machines,
    then one card per project (a ring of finished vs open tasks, two done lines, two open lines, the rest folded). */
 .week-page #view { display: grid; gap: var(--section); padding: var(--sp-4) 0 var(--sp-10); }
-.wk-loading { color: var(--muted); }
 
 /* hero */
 .wk-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: var(--sp-8); align-items: end; }

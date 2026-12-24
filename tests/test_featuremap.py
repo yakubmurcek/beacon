@@ -293,10 +293,16 @@ workflow = "disk-watch"
     def test_states_come_from_the_machines(self):
         jobs = {j['name']: j for j in self.view()['jobs']}
         self.assertEqual(jobs['chats-push']['state'], 'running')
-        self.assertEqual((jobs['nightly-backup']['state'], jobs['nightly-backup']['fail']), ('bad', 'disk full'))
+        self.assertEqual((jobs['nightly-backup']['state'], jobs['nightly-backup']['fail']), ('bad', 'The disk is full.'))
         self.assertEqual(jobs['disk-watch']['state'], 'off')          # off on purpose: said, no alarm
         self.assertEqual(jobs['tv-page']['state'], 'unwatched')       # nothing reports it
         self.assertEqual((jobs['remote']['state'], jobs['remote']['last_run']), ('ok', 3))  # by its `jobs` names
+
+    def test_a_job_says_where_it_is_set_up_and_which_units_it_is(self):
+        jobs = {j['name']: j for j in self.view()['jobs']}
+        self.assertEqual(jobs['nightly-backup']['units'], [{'machine': 'server', 'name': 'nightly'}])
+        self.assertEqual(jobs['tv-page']['units'], [])
+        self.assertTrue(all(isinstance(j['code'], str) for j in jobs.values()))
 
     def test_a_job_on_a_machine_that_is_off_is_down_not_broken(self):
         import tomllib

@@ -41,6 +41,24 @@ class Steps(unittest.TestCase):
         self.assertEqual(plainwords.step('~/x/run.py --all')['t'], 'Does its own step')
 
 
+class EveryStepSaysSomething(unittest.TestCase):
+    """A tap on a step opens what it does. The owner on steps without words: "clicking does nothing"."""
+
+    def test_every_title_has_its_sentence(self):
+        titles = {t for _, t, _, _ in plainwords.STEPS}
+        self.assertEqual(titles - set(plainwords.SAYS), set())
+        self.assertEqual(set(plainwords.SAYS) - titles, set())  # no sentence for a step that is gone
+
+    def test_a_step_keeps_the_lines_it_was_made_from(self):
+        rows = plainwords.steps(['GitHub: PRs', '⇄ GitHub: PRs of the repo', 'Counts pears'])
+        self.assertEqual(rows[0]['raw'], ['GitHub: PRs', 'GitHub: PRs of the repo'])
+        self.assertEqual((rows[1]['says'], rows[1]['by']), (plainwords.OWN, ''))
+
+    def test_a_model_is_told_from_plain_code(self):
+        self.assertEqual([s['by'] for s in plainwords.steps(['⇄ LLM: claude -p', 'zpool status', 'Claude session discovery'])],
+                         ['code', 'code', 'ai'])
+
+
 class Gives(unittest.TestCase):
     def test_the_most_useful_two_first(self):
         self.assertEqual(plainwords.gives('journal; Telegram, http://beacon/tasks'), ['Tasks in Beacon', 'A ping on your phone'])

@@ -4,11 +4,12 @@
 Four main tabs (the 2026-12-21 redesign: Tasks, Decisions, Business, System), the logo opens Team; a main tab with more
 than one page gets one group row; the other pages are a ⌘K search away (HIDDEN).
 Grouped by what he does there (2026-11-22, "home under System doesn't make sense"):
-  Team       what the agents did: results, the week, the build log, Lighthouse's Today and the wall TV. Team is the
-             home: no tab of its own (his call 2026-12-14), the Beacon logo opens it and its row shows on its pages.
+  Team       what the agents did: results, one task's journey, the week, the build log, Lighthouse's Today and the wall
+             TV. Team is the home: no tab of its own (his call 2026-12-14), the Beacon logo opens it and its row shows
+             on its pages.
   Tasks      the work
   Decisions  his say
-  Business   users and money: leads, money
+  Business   users and money: leads, money, the apps clients pay for
   Knowledge  what the agents know (its own tab with a brain icon, 2026-11-24)
 AI Rank is no tab (2026-11-22, "a little flex on top"): a slim badge on Team > Results opens /rank, which sits under Team.
   System     what it runs on and costs: usage, AI jobs, machines, their power, labs
@@ -54,12 +55,15 @@ HOME = 'team'  # the group the logo opens; it gets no main tab (2026-12-14: "you
 
 # (key, label, [(page id, label, href)]); the first page is where the main tab goes
 NAV = [
-    ('team', 'Team', [('team', 'Results', '/team'), ('week', 'Week', '/week'), ('buildlog', 'Build log', '/buildlog'),
-                      ('today', 'Today', '/lighthouse/today'), ('wall', 'Wall', '/lighthouse/dashboard')]),
+    ('team', 'Team', [('team', 'Results', '/team'), ('journey', 'Journeys', '/journey'), ('week', 'Week', '/week'),
+                      ('buildlog', 'Build log', '/buildlog'), ('today', 'Today', '/lighthouse/today'),
+                      ('wall', 'Wall', '/lighthouse/dashboard')]),
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
     ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions')]),
     ('business', 'Business', [('outreach', 'Leads', '/outreach#leads'), ('research', 'Research', '/outreach#research'),
-                              ('money', 'Money', '/budget'), ('meetings', 'Meetings', '/meetings')]),
+                              ('money', 'Money', '/budget'), ('meetings', 'Meetings', '/meetings'),
+                              ('events', 'Events', '/events'),
+                              ('clients', 'Clients', '/clients')]),
     ('system', 'System', [('usage', 'Usage', '/usage'), ('machines', 'Machines', '/machines'), ('map', 'Workflows', '/map')]),
 ]
 
@@ -73,8 +77,9 @@ HIDDEN = {'rank': 'team', 'usage-map': 'usage', 'inbox': 'decisions', 'knowledge
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',
          'outreach.html': 'outreach', 'rank.html': 'rank', 'knowledge.html': 'knowledge', 'index.html': 'usage',
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
-         'inbox.html': 'inbox', 'week.html': 'week', 'usage-map.html': 'usage-map', 'map.html': 'map',
-         'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map'}
+         'inbox.html': 'inbox', 'week.html': 'week', 'journey.html': 'journey', 'usage-map.html': 'usage-map', 'map.html': 'map',
+         'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map',
+         'events.html': 'events', 'clients.html': 'clients'}
 
 
 def header_nav(page):
