@@ -19,7 +19,7 @@
 .td-tile.on .td-ring { background: var(--pc); color: var(--on-series); }
 button.td-tile:hover { border-color: var(--pc); }
 .td-why { color: var(--muted); }
-.td-week { display: flex; justify-content: space-between; max-width: 150px; margin-top: var(--sp-2); }
+.td-week { display: flex; justify-content: space-between; width: 100%; max-width: 150px; margin-top: var(--sp-2); }
 .td-week i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--deep); color: var(--faint);
   font: 600 var(--fs-xs)/1 var(--sans); }
 .td-week i.on { background: var(--pc); color: var(--on-series); }
