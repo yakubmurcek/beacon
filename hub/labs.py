@@ -350,7 +350,7 @@ class Labs:
                        lambda s, d: s.series(d, 'cost', '$')),
         'active_days': ('hours he had agents working per day', lambda s, d: s.series(d, 'active_min', 'h', 1 / 60)),
         'tokens_days': ('million tokens the agents used per day, all machines, cache reads included',
-                        lambda s, d: s.series(d, LAYER_FIELDS, 'M tokens', 1e-6)),
+                        lambda s, d: s.series(d, LAYER_FIELDS, 'M', 1e-6)),
         'prompts_days': ('messages he typed to agents per day', lambda s, d: s.series(d, 'prompts', 'messages')),
         'spend_projects': ('work value (API list price, not money spent) by project, $', lambda s, d: s.breakdown(d, 'by_project', 'cost', '$')),
         'time_projects': ('agent hours by project', lambda s, d: s.breakdown(d, 'by_project', 'active_min', 'h', 1 / 60)),

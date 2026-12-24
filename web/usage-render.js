@@ -130,6 +130,15 @@ function layersPic(t) {
     h('div', { class: 'bubbles-k' }, parts.slice(0, 3).map((l) => h('span', null, h('i', { style: `background:${l.color}` }), l.label.replace(/ \(.*/, '')))));
 }
 
+function tokensTile(t, day, base, baseLabel, buckets, blabel) {
+  const total = layerTotal(t);
+  const whose = Object.values(state.filter).some(Boolean) ? 'Tokens used by what the filters above pick' : 'Every token the agents used, on all machines';
+  const title = `${whose}: ${fmtTok(t.cache_read)} re-read from the cache, ${fmtTok(t.cache_write_5m + t.cache_write_1h)} written to it, ${fmtTok(t.input)} other input, ${fmtTok(t.output)} written by the models.`;
+  if (day) return tile('flame', 'Tokens', fmtTok(total), null, layersPic(t), `${title}\nBar: who drove them.`);
+  return tile('flame', 'Tokens', fmtTok(total), pill(total, base && layerTotal(base), baseLabel),
+    columnsPic(buckets.map(layerTotal), 'var(--s7)', buckets.map((x) => `${blabel(x)} · ${fmtTok(layerTotal(x))}`)), title);
+}
+
 function renderKpis(d) {
   const t = d.totals;
   const day = !isRange();
@@ -155,13 +164,8 @@ function renderKpis(d) {
   const sessTitle = [`${count(t.prompts, 'prompt')} · ${count(t.calls, 'model call')}.`,
     t.hands_off != null ? `Hands-off: ${fmtShare(t.hands_off)} of ${fmtTok(layerTotal(t))} tokens ran without you driving (${count(t.asks, 'ask')}, ${count(t.nudges, 'nudge')}, ${num(t.steers)} mid-run).` : null,
     day && t.peak ? `Peak: ${t.peak} agents at once at ${clock(t.peak_ts)}.` : null, 'A batch of identical runs is one dot.'].filter(Boolean).join('\n');
-  const tokens = layerTotal(t);
-  const tokTitle = [`Every token the agents used, on all machines: ${fmtTok(t.cache_read)} re-read from the cache, ${fmtTok(t.cache_write_5m + t.cache_write_1h)} written to it, ${fmtTok(t.input)} other input, ${fmtTok(t.output)} written by the models.`,
-    day ? 'Bar: who drove them.' : null].filter(Boolean).join('\n');
   const items = [
-    tile('flame', 'Tokens', fmtTok(tokens), day ? null : pill(tokens, base && layerTotal(base), baseLabel),
-      day ? layersPic(t) : columnsPic(buckets.map(layerTotal), 'var(--s7)', buckets.map((x) => `${blabel(x)} · ${fmtTok(layerTotal(x))}`)),
-      tokTitle),
+    tokensTile(t, day, base, baseLabel, buckets, blabel),
     tile('coin', 'API value', unknown ? 'unpriced' : isFloor(t) ? [h('span', { class: 'muted' }, '≥ '), usd(t.cost)] : usd(t.cost),
       unknown ? null : pill(t.cost, base?.cost, baseLabel),
       day ? areaPic(cum(d.cost_by_hour), cum(d.baseline_cost_by_hour), nowH) : columnsPic(buckets.map((x) => x.cost || 0), 'var(--s1)', buckets.map((x) => `${blabel(x)} · ${usd(x.cost || 0)}`)),
