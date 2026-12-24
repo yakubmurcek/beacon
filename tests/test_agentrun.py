@@ -101,7 +101,7 @@ class PolicyTest(unittest.TestCase):
 
 
 class GateTest(unittest.TestCase):
-    def gate(self, reviewer, code=0, diff='+x', gh_code=0):
+    def gate(self, reviewer, code=0, diff='+x', gh_code=0, policy=''):
         """merge_gate with this reviewer output; the comments it left on the PR are in self.said."""
         self.said = []
         def run(cmd, **k):
@@ -112,7 +112,7 @@ class GateTest(unittest.TestCase):
                     self.said.append(cmd[-1])
             return subprocess.CompletedProcess(cmd, code if cmd[0] == 'claude' else gh_code, out, '')
         with unittest.mock.patch.object(agentrun.subprocess, 'run', run):
-            return agentrun.merge_gate('u', {'title': 'T'}, 'gh', 'claude', {})
+            return agentrun.merge_gate('u', {'title': 'T'}, 'gh', 'claude', {}, policy)
 
     def test_only_a_call_that_failed_is_unfinished_never_the_reviewers_words(self):
         no = {'pass': False, 'findings': ['the review did not run in CI', "its checks couldn't be read"]}
@@ -126,6 +126,28 @@ class GateTest(unittest.TestCase):
         ok, why = self.gate('', gh_code=1)
         self.assertEqual((ok, isinstance(why, agentrun.Unfinished)), (False, True))
         self.assertTrue(self.gate(json.dumps({'structured_output': {'pass': True, 'findings': []}}))[0])
+
+    def test_a_github_call_that_hangs_never_costs_the_verdict(self):
+        """The comment with the review's result hung: the no was lost, and the next pass asked another reviewer."""
+        def run(cmd, **k):
+            if hung in cmd:
+                raise subprocess.TimeoutExpired(cmd, 60)
+            out = json.dumps({'structured_output': {'pass': False, 'findings': ['it breaks login']}}) if cmd[0] == 'claude' \
+                else '+x' if 'diff' in cmd else json.dumps({'statusCheckRollup': []})
+            return subprocess.CompletedProcess(cmd, 0, out, '')
+        with unittest.mock.patch.object(agentrun.subprocess, 'run', run):
+            for hung, unfinished in (('comment', False), ('diff', True), ('statusCheckRollup', True)):
+                ok, why = agentrun.merge_gate('u', {'title': 'T'}, 'gh', 'claude', {})
+                self.assertEqual((ok, isinstance(why, agentrun.Unfinished)), (False, unfinished), hung)
+                self.assertEqual('it breaks login' in why, not unfinished)
+
+    def test_a_diff_cut_for_the_reviewer_never_merges_without_him(self):
+        """The reviewer passed what it was shown; the rest of a long diff merged with nobody having read it."""
+        says, long = json.dumps({'structured_output': {'pass': True, 'findings': []}}), '+x' * agentrun.DIFF_MAX
+        self.assertTrue(self.gate(says, diff=long)[0])  # his own merge: he decides
+        ok, why = self.gate(says, diff=long, policy='alone')
+        self.assertEqual((ok, isinstance(why, agentrun.Unfinished)), (False, False))
+        self.assertIn('too long to read whole', why)
 
     def test_a_reviewer_at_the_plans_limit_is_asked_later(self):
         out = json.dumps({'is_error': True, 'result': "You've hit your 5-hour limit · resets 6pm (Europe/Prague)"})

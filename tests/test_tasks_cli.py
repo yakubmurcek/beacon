@@ -12,6 +12,9 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -76,7 +79,8 @@ class FakeHub:
             (r'/api/questions/bad', {'questions': [{**QUESTION, 'id': 2, 'flagged_at': 1, 'flag': 'vague'}]}),
             (r'/api/questions/rules', {'rules': [{'text': 'One plain line.'}]}),
             (r'/api/questions/\d+/(waiting|claim|handoff)', {}),
-            (r'/api/questions/\d+/(answer|withdraw)', {**QUESTION, 'status': 'answered', 'answer': (body or {}).get('answer')}),
+            (r'/api/questions/\d+/answer', {**QUESTION, 'status': 'answered', 'answer': (body or {}).get('answer')}),
+            (r'/api/questions/\d+/withdraw', {**QUESTION, 'status': 'withdrawn'}),
             (r'/api/questions/\d+/see', question),
             (r'/api/questions/\d+', QUESTION),
         ]
@@ -95,15 +99,15 @@ CASES = [
     ('ls', [], {}),
     ('ls everything', ['ls', '--all', '-p', 'beacon', '--due', 'today', '-q', 'login', '--claude'], {}),
     ('ls stale json', ['ls', '--stale', '--json'], {}),
-    ('ls none', ['ls'], {'/api/tasks?status=open': {'tasks': []}}),
+    ('ls none', ['ls'], {'/api/tasks?status=open&limit=2000': {'tasks': []}}),
     ('auth', ['auth'], {}),
     ('add', ['add', 'Ship it', '-b', 'the body', '--priority', '2', '--due', '2026-12-01', '-t', 'x', '--doing'], {}),
     ('add no link json', ['add', 'Ship it', '--no-link', '--json', '-p', 'other'], {}),
     ('add progress refused', ['add', 'DONE: shipped'], {}),
     ('add where', ['add', 'Pick up the card', '--where', 'out', '--no-link'], {}),
     ('idea', ['idea', 'Try a dark mode', '-b', 'why'], {}),
-    ('ls ideas', ['ls', '--ideas'], {'/api/tasks?status=open': {'tasks': [TASK, IDEA]}}),
-    ('ls hides ideas', ['ls'], {'/api/tasks?status=open': {'tasks': [TASK, IDEA, IDEA_PICKED]}}),
+    ('ls ideas', ['ls', '--ideas'], {'/api/tasks?status=open&limit=2000': {'tasks': [TASK, IDEA]}}),
+    ('ls hides ideas', ['ls'], {'/api/tasks?status=open&limit=2000': {'tasks': [TASK, IDEA, IDEA_PICKED]}}),
     ('expire ideas dry run', ['expire-ideas', '--dry-run'], OPEN_IDEAS),
     ('expire ideas', ['expire-ideas'], OPEN_IDEAS),
     ('show', ['show', '7'], {}),
@@ -337,3 +341,90 @@ class DecisionNoteTest(unittest.TestCase):
             cli.cmd_note(mock.Mock(id=9, text='his other ask'))
         self.assertEqual(sent, [('/api/tasks/9', None)])
 
+
+def user(text, **more):
+    return json.dumps({'type': 'user', 'message': {'content': text}, **more}, ensure_ascii=False)
+
+
+class HisNoTest(unittest.TestCase):
+    """The approval gate reads his latest message first: a no in it wins over an older yes."""
+
+    def yes(self, *newest_first):
+        return load_cli().chat_yes(None, 'send', [(t, None) for t in newest_first])
+
+    def test_a_no_typed_on_a_phone_is_a_no(self):
+        self.assertIsNone(self.yes('Don\u2019t send it'))  # the curly apostrophe a phone types
+        self.assertIsNone(self.yes("Don't send it"))
+
+    def test_a_plain_english_no_beats_an_older_yes(self):
+        for no in ('No.', 'no', 'Nope, leave it', 'No, the other one first'):
+            self.assertIsNone(self.yes(no, 'send it to Petr'), no)
+        self.assertEqual(self.yes('no tak to pošli'), 'no tak to pošli')  # Czech "well, send it then"
+
+    def test_a_message_with_a_unicode_line_separator_is_still_read(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False, encoding='utf-8') as f:
+            f.write(user('send it') + '\n' + user('pasted\u2028text: do not send') + '\n')
+        self.addCleanup(os.unlink, f.name)
+        cli = load_cli()
+        self.assertEqual([t for t, _ in cli.his_words(f.name)], ['pasted\u2028text: do not send', 'send it'])
+        self.assertIsNone(cli.chat_yes(f.name, 'send'))
+
+
+class WindowsPipesTest(unittest.TestCase):
+    """A Windows pipe is cp1252: the hooks read and answer in UTF-8 whatever the console's encoding is."""
+
+    def test_the_gate_denies_a_send_with_a_question_mark_emoji_in_it(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        ev = {'tool_name': 'Bash', 'session_id': 's1', 'cwd': home.name,
+              'tool_input': {'command': 'mail -s "❓ Příští týden" petr@example.com < body.txt'}}
+        env = {**os.environ, 'HOME': home.name, 'USERPROFILE': home.name, 'GATE_MODE': 'enforce',
+               'TASKS_URL': 'http://127.0.0.1:9', 'PYTHONIOENCODING': 'cp1252', 'PYTHONUTF8': '0'}
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'client', 'tasks'), 'hook-gate'], env=env, timeout=60,
+                           input=json.dumps(ev, ensure_ascii=False).encode(), capture_output=True, check=False)
+        out = json.loads(r.stdout.decode('utf-8'))['hookSpecificOutput']
+        self.assertEqual((r.returncode, out['permissionDecision']), (0, 'deny'))
+
+
+class WritesTest(unittest.TestCase):
+    """What a command reports is what the hub holds."""
+
+    def test_a_withdraw_he_answered_first_fails_and_says_his_answer(self):
+        got = run(load_cli(), ['withdraw', '41', '-m', 'moot'],
+                  {'/api/questions/41/withdraw': {**QUESTION, 'status': 'answered', 'answer': 'Lighthouse'}})
+        self.assertIn('not withdrawn, he already answered', got['exit'])
+        self.assertIn('Lighthouse', got['exit'])
+
+    def test_a_filed_task_whose_link_failed_says_it_is_filed(self):
+        got = run(load_cli(), ['add', 'Ship it'], {'/api/tasks/7/sessions': SystemExit('tasks: hub unreachable')})
+        self.assertIn("#7 is filed, don't add it again", got['exit'])
+        self.assertIn('tasks link 7', got['exit'])
+
+    def test_a_result_from_stdin_is_noted_not_a_dash(self):
+        got = run(load_cli(), ['done', '7', '-m', '-'], {})
+        self.assertEqual(got['requests'][0][1]['text'], 'from stdin')
+
+    def test_the_last_step_is_not_sent_to_a_step_after_it(self):
+        cli = load_cli()
+        last = cli.his_step_left({**TASK, 'step': 2})
+        self.assertNotIn('tasks step 7 3', last)
+        self.assertIn('tasks done 7', last)
+        self.assertIn('tasks step 7 2', cli.his_step_left({**TASK, 'step': 1, 'plan': TASK['plan'][::-1]}))
+
+
+class WordingTest(unittest.TestCase):
+    def test_a_heading_that_only_contains_a_progress_word_is_filed(self):
+        cli = load_cli()
+        for body in ('## Swipe gestures', '## Abandoned carts', '## Platba v hotovosti', '## Goal: unblocked signups'):
+            cli.guard_progress({'body': body})  # no SystemExit
+        for body in ('## Done', '## What is DONE so far', '## Hotovo', '## ⏳ waiting', 'WIP: half of it', '✅ shipped'):
+            with self.subTest(body), self.assertRaises(SystemExit):
+                cli.guard_progress({'body': body})
+
+    def test_a_name_with_underscores_reads_whole_on_a_card(self):
+        cli = load_cli()
+        self.assertEqual(cli.plain('✅ **Fixed** `hub_now` in _tasks_cli_ and __twice__'),
+                         '✅ Fixed hub_now in tasks_cli and twice')
+
+    def test_czech_filler_words_match_no_task(self):
+        self.assertEqual(load_cli().words('Udělej to, protože když není'), set())

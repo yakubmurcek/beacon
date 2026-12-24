@@ -2,7 +2,7 @@
  "ls": {
   "requests": [
    [
-    "/api/tasks?status=open",
+    "/api/tasks?status=open&limit=2000",
     null,
     false
    ]
@@ -13,7 +13,7 @@
  "ls everything": {
   "requests": [
    [
-    "/api/tasks?status=all&project=beacon&due=today&q=login",
+    "/api/tasks?status=all&limit=2000&project=beacon&due=today&q=login",
     null,
     false
    ]
@@ -24,7 +24,7 @@
  "ls stale json": {
   "requests": [
    [
-    "/api/tasks?status=open&stale=1",
+    "/api/tasks?status=open&limit=2000&stale=1",
     null,
     false
    ]
@@ -35,7 +35,7 @@
  "ls none": {
   "requests": [
    [
-    "/api/tasks?status=open",
+    "/api/tasks?status=open&limit=2000",
     null,
     false
    ]
@@ -149,7 +149,7 @@
  "ls ideas": {
   "requests": [
    [
-    "/api/tasks?status=open",
+    "/api/tasks?status=open&limit=2000",
     null,
     false
    ]
@@ -160,7 +160,7 @@
  "ls hides ideas": {
   "requests": [
    [
-    "/api/tasks?status=open",
+    "/api/tasks?status=open&limit=2000",
     null,
     false
    ]
@@ -1047,7 +1047,7 @@
     true
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  answered\n",
+  "stdout": "?41  Which name?  [beacon]  naming  withdrawn\n",
   "exit": null
  },
  "wait withdrawn": {

@@ -145,7 +145,7 @@ class HungHelperTest(unittest.TestCase):
                 mock.patch.object(d, 'tell', side_effect=told.append), \
                 mock.patch.object(d.subprocess, 'run', side_effect=hung):
             d.tick()
-        self.assertTrue(any('no answer in 600s' in t for t in told), told)
+        self.assertTrue(any(f'no answer in {d.REPLY_TIMEOUT}s' in t for t in told), told)
 
 
 if __name__ == '__main__':

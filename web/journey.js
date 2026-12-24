@@ -415,7 +415,6 @@ window.addEventListener('hashchange', () => {
   void refresh(true);
   jump('jr-hero')();
 });
-window.addEventListener('storage', (e) => { if (e.key === HIDE) { names = !hiddenHere(); draw(); } });  // hidden in another tab: here too
 document.addEventListener('keydown', (e) => {
   if (!trip || e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof Element && e.target.closest('input, textarea, select, dialog'))) return;
   if (e.key === 'ArrowRight') stepOn();

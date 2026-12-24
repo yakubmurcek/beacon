@@ -123,7 +123,7 @@ def remote_key(url: Any) -> str:
     """github.com/owner/repo from any form of a remote URL, '' for none."""
     if not url:
         return ''
-    u = re.sub(r'^(https?://|ssh://|git@)', '', str(url).strip()).replace(':', '/')
+    u = re.sub(r'^(?:\w+://)?(?:[^@/]+@)?', '', str(url).strip()).replace(':', '/')  # ssh://git@host/… has both
     return re.sub(r'\.git$', '', u.rstrip('/')).lower()
 
 
@@ -321,13 +321,17 @@ def corpus_usage(db: str, since: str, until: str, aliases: dict[str, str]) -> di
 
 
 def hub_tasks(url: str) -> list[dict[str, Any]]:
-    """Every task of the hub at `url` (http or https), read without a token."""
+    """Every task of the hub at `url` (http or https), read without a token; raises when it does not give them, so
+    a hub that is restarting never writes a registry where no project has work."""
     u = urllib.parse.urlsplit(url)
     conn_type = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
     conn = conn_type(u.netloc, timeout=30)
     try:
         conn.request('GET', f'{u.path}/api/tasks?status=all&limit=5000')
-        data = json.loads(conn.getresponse().read())
+        got = conn.getresponse()
+        if got.status != 200:
+            raise OSError(f'the hub at {url} answered {got.status}, no tasks read')
+        data = json.loads(got.read())
     finally:
         conn.close()
     if isinstance(data, dict):
@@ -354,7 +358,7 @@ def gather(cfg: dict[str, Any], until: str | None) -> dict[str, Any]:
         except (OSError, subprocess.SubprocessError) as e:
             sources[f'repos:{host}'] = f'not checked: {type(e).__name__} (machine did not answer)'
     aliases = cast(dict[str, str], cfg.get('host_aliases') or {})
-    usage = corpus_usage(cast(str, settings.corpus_db()), since, now + 'T99', aliases)
+    usage = corpus_usage(cast(str, settings.corpus_db()), since, until or now + 'T99', aliases)
     sources['sessions'] = f'{sum(sum(u["hosts"].values()) for u in usage.values())} messages since {since}'
     url = os.environ.get('TASKS_URL', 'http://beacon').rstrip('/')
     tasks = [t for t in hub_tasks(url) if until is None or day(t.get('created_at')) < until]

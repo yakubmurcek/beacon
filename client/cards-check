@@ -156,13 +156,17 @@ def judge(text: str, ids: set[int]) -> list[J]:
            '--output-format', 'json', '--json-schema', SCHEMA,
            '--system-prompt', 'You judge items against evidence. Answer only with the JSON asked for.']
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
+    cost = 0.0
     try:
         r = subprocess.run(cmd, input=text, cwd=REPOS, env=env, capture_output=True, text=True, timeout=1200, check=False)
         res = json.loads(r.stdout)
-        COST.append(res.get('total_cost_usd') or 0)
-        out: J = res.get('structured_output') or {}
+        cost = res.get('total_cost_usd') or 0
+        out: J | None = res.get('structured_output')
+        if res.get('is_error') or not isinstance(out, dict):  # a dead login or a usage limit answers in JSON too
+            raise ValueError(clip(str(res.get('result') or 'no verdicts in the answer'), 200))
+        COST.append(cost)
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as e:
-        print(f'no answer ({e})', file=sys.stderr)
+        print(f'no answer ({e}), cost ${cost:.2f}', file=sys.stderr)
         FAILED.append(1)
         return []
     got: list[J] = out.get('decisions', [])
@@ -202,7 +206,8 @@ def check_cards(now: float, calls: int = MAX_CALLS) -> tuple[list[J], int]:
 
 
 def old_tasks(now: float) -> tuple[list[J], dict[int, J]]:
-    got: Any = get('/api/tasks?status=all&limit=3000')
+    # to-do only: the hub gives 2000 at most, newest change first, so closed ones would push the oldest out
+    got: Any = get('/api/tasks?status=todo&limit=2000')
     tasks = cast('list[J]', got['tasks'] if isinstance(got, dict) else got)
     old = [t for t in tasks if t['status'] == 'todo' and 'parked' not in t['tags']
            and now - t['updated_at'] > OLD_DAYS * DAY]
@@ -262,11 +267,20 @@ def propose_park(moot: list[J], by: dict[int, J]) -> bool:
     tid = (r.stdout.split() or ['#'])[0].lstrip('#')
     if not tid.isdigit():
         return False
-    ctx = '\n'.join([f'{len(ids)} to-do tasks nobody touched in over a week look moot (reasons on the task).',
-                     'Parked = hidden from lists, kept, back with one tap.',
-                     *(f"#{d['id']} {title(d, 70)}" for d in moot[:6])])
-    run('ask', f'Park {len(ids)} old tasks that look moot?', '-c', ctx,
-        '-o', 'Park them :: they leave your lists, kept', '-o', 'Keep them :: nothing changes', '-k', 'decision', '--task', tid)
+    # The card's shape (hub/questions.py shape_lint): one line of why, at most 3 bullets, the rest under ---. And no
+    # "look" in its words: `tasks ask` refuses a card about a look without a picture (client/tasks LOOK_RE).
+    shown = moot if len(moot) <= 3 else moot[:2]
+    ctx = '\n'.join([f'{len(ids)} to-do tasks nobody touched in over a week seem no longer needed; parked = hidden, kept, '
+                     'back with one tap.',
+                     *(f'- 💤 {title(d, 90)}' for d in shown),
+                     *([f'- 🗂️ {len(moot) - len(shown)} more, listed on the task'] if len(moot) > len(shown) else []),
+                     '---', 'Task numbers and reasons: the Context of the task.'])
+    asked = run('ask', f'Park {len(ids)} old tasks nobody needs any more?', '-c', ctx,
+                '-o', 'Park them :: they leave your lists, kept', '-o', 'Keep them :: nothing changes',
+                '-k', 'decision', '--task', tid)
+    if asked.returncode:  # he never sees a card: the tasks stay unmarked, so the next run proposes them again
+        run('drop', tid, '-m', f'{MARK}: its card was refused, so nothing was proposed')
+        return False
     for d in moot:
         run('note', str(d['id']), f"{MARK}: proposed for parking (task #{tid}): {clip(d['evidence'], 200)}")
     return True
@@ -301,13 +315,17 @@ def main() -> None:
         for d in old_moot:
             print(f"  #{d['id']} {clip(by[d['id']]['title'], 70)} | {clip(d['evidence'], 140)}")
     print(f'cost ${sum(COST):.2f} ({len(COST)} calls, {len(FAILED)} failed)')
+    unfiled = False
     if a.apply:
         os.environ['TASKS_TOKEN'] = os.environ.get('TASKS_TOKEN') or token()
         print(f'withdrew {sum(withdraw(d) for d in moot)}')
         if old_moot:
-            print('parking card filed' if propose_park(old_moot, by) else 'parking card failed')
+            unfiled = not propose_park(old_moot, by)
+            print('parking card failed' if unfiled else 'parking card filed')
     if FAILED and not COST:
         sys.exit(f'cards-check: every model call failed ({len(FAILED)}): is the Claude login alive?')
+    if unfiled:
+        sys.exit('cards-check: the parking card was not filed (why is above)')
 
 
 if __name__ == '__main__':

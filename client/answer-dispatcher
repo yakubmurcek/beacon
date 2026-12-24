@@ -13,7 +13,8 @@ answer is an event on that task. A systemd timer runs this every minute
     session goes to a fresh run (ai-brain claude-code-session-size, 2026-11-22). A short live `tasks wait` (10 min
     at most) still claims it;
   - the task is the scoped task agent's (TASK_AGENT_ONLY): `task-agent reply` applies it (merge,
-    drop, mine, or noted and handed back), as his note on that task would;
+    drop, mine, or noted and handed back), as his note on that task would; a merge is reviewed first, which takes
+    minutes, so it goes in a unit of its own;
   - he picked what a non-blocking asker already went on with: taken, nothing to run;
   - a button he tapped on a session's card in the feed (kind `ending`, task 1857): that session itself carries
     it on (`claude -p --resume`, or `--fork-session` while it is still open) when its log is on this box and it
@@ -31,6 +32,7 @@ watchdog: an answer still untaken WATCHDOG seconds after he gave it sends one al
   answer-dispatcher            one tick (the timer)
   answer-dispatcher --dry-run  what a tick would do
   answer-dispatcher run QID    the run itself (started by a tick inside its own unit)
+  answer-dispatcher reply QID  a merge on the task agent's task (the same way)
 
 Replaces questions-applier (linux-setup) and task-agent's page answers (2026-11-22: ?139 fell
 between the two). Uses the `tasks` command's client (next to this file). Standard library only.
@@ -66,6 +68,11 @@ _aloader.exec_module(agent)  # Beacon's live agents (task 1996): their channel t
 ME = 'answer-dispatcher'
 PROJECTS = os.environ.get('DISPATCH_PROJECTS', settings.p('projects'))
 CLAUDE = os.environ.get('DISPATCH_CLAUDE') or shutil.which('claude') or os.path.expanduser('~/.local/bin/claude')
+REPLY_TIMEOUT = 120  # `task-agent reply` runs inside the tick, which systemd ends after 5 min: room is left to tell him
+REPLY_ROOM = 60  # a tick already this old starts no reply: that one, its message and the rest would pass the 5 min
+MERGE_TIMEOUT = 20 * 60  # a merge's checks, its fresh review (5 min) and GitHub, in a unit of its own
+# The words `task-agent reply` merges on (its MERGE; tests/test_beacon_agent.py fails when the two differ).
+MERGE = {'merge', 'merge it', 'yes merge', 'ok merge', 'merge pls', 'merge please', 'ship it', 'mergni', 'mergni to'}
 TASK_AGENT = os.environ.get('DISPATCH_TASK_AGENT') or os.path.join(HERE, 'task-agent')
 TELL = os.environ.get('DISPATCH_TELL') or shutil.which('notify') or 'telegram-alarm'  # Beacon's inbox; tests swap in a stub
 TELL_TIMEOUT = 60  # a phone message: the inbox post and its retries
@@ -83,6 +90,7 @@ NOTES = 15  # the task's latest notes in the run's prompt
 RUNS_PER_HOUR = int(os.environ.get('APPLIER_RUNS_PER_HOUR', 30))  # each answer is a run now that nobody waits live (task 1884)
 AT_ONCE = int(os.environ.get('DISPATCH_AT_ONCE', 5))  # 2 queued 15 answers for 2 h (2026-11-24)
 QUEUED_ALARM = 2 * 3600  # answers wait and no run started this long (not the brake): he hears once, for the queue
+UNRELEASED = 30 * 60  # the hub refuses a dead run's answer back this long: he hears once
 COLD_BIG = 100_000  # a session this big, idle past the cache life, resumes at full price: a fresh run is cheaper
 UNIT = 'answer-run-'
 ENDING = 'ending'  # a tap on a session's card in the feed (hub/endings.py)
@@ -118,8 +126,27 @@ def session_log(sid):
     return None, None
 
 
+def born(pid):
+    """When a process started, as Claude's registry writes it (`procStart`, clock ticks since boot); '' when unknown."""
+    try:
+        with open(f'/proc/{int(pid)}/stat') as f:
+            return f.read().rsplit(')', 1)[1].split()[19]
+    except (OSError, ValueError, TypeError, IndexError):
+        return ''
+
+
+def alive(pid, start):
+    """The very process that was noted, not a later one under its number (numbers start over at a reboot)."""
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError, TypeError):
+        return False
+    now = born(pid)
+    return not start or not now or now == str(start)
+
+
 def session_open(sid):
-    """The session's process still runs on this box (its registry file names it and the pid is alive)."""
+    """The session's process still runs on this box (its registry file names it and that process is alive)."""
     uuid_ = (sid or '').split(':', 1)[-1]
     reg = os.path.join(CLAUDE_HOME, 'sessions')
     try:
@@ -132,12 +159,8 @@ def session_open(sid):
                 st = json.load(f)
         except (OSError, ValueError):
             continue
-        if st.get('sessionId') == uuid_:
-            try:
-                os.kill(int(st.get('pid')), 0)
-                return True
-            except (OSError, ValueError, TypeError):
-                return False
+        if st.get('sessionId') == uuid_ and alive(st.get('pid'), st.get('procStart')):
+            return True  # a dead process leaves its file behind: another file may name the live one
     return False
 
 
@@ -462,27 +485,54 @@ def busy_with(q, units):
     return any(m in u for u in units for m in marks)
 
 
-def start_run(q):
-    """The run in a transient unit of its own: a tick stays short, so the watchdog keeps watching."""
+def start_run(q, what='run'):
+    """The run (or `reply`: a merge) in a transient unit of its own: a tick stays short, so the watchdog keeps watching."""
     unit = f"{UNIT}{q['id']}-{session_tag(q)}-{project_tag(q)}-{int(time.time())}"
     # a resume that fails falls back to a fresh run: room for both, or systemd kills the second half-way
     cmd = ['systemd-run', '--no-block', '--collect', '--unit', unit, '-p', f'RuntimeMaxSec={2 * RUN_TIMEOUT + 300}',
            '--setenv=HOME=/root', f"--setenv=PATH={os.environ.get('PATH', '/usr/bin:/bin')}",
-           os.path.realpath(__file__), 'run', str(q['id'])]
+           os.path.realpath(__file__), what, str(q['id'])]
     # hung: TimeoutExpired fails the tick, as a failed start does (OnFailure alarms)
     subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT)
     return unit
 
 
+def started_run():
+    """One more run for the hourly cap, and the watchdog's clock starts over."""
+    count_run()
+    with open(os.path.join(STATE, 'last_start'), 'w') as f:
+        f.write(str(time.time()))
+
+
+def launch(q):
+    """start_run, counted: also when systemd-run hung, since that one may have started. Never when it failed: a
+    failed start must not read as a moving queue to the watchdog."""
+    try:
+        unit = start_run(q)
+    except subprocess.TimeoutExpired:
+        started_run()
+        raise
+    started_run()
+    return unit
+
+
+def mid_turn(s):
+    """A turn is running, however long its command has been quiet. Not a finished chat that only left a command in the
+    background (collector/live.py after_turn): a dev server would hold his answer for as long as it runs."""
+    return s.get('state') == 'working' and not str(s.get('doing') or '').startswith('Background:')
+
+
 def live_sessions():
-    """Sessions alive right now on any machine (the hub's live view), with their state: working (mid-turn) or
-    waiting (open, his next prompt due)."""
+    """Sessions alive right now on any machine (the hub's live view), with their state: working (mid-turn, or a
+    command left in the background) or waiting (open, his next prompt due). One not mid-turn and left alone 15 min no
+    longer counts."""
     try:
         live = cli.call('/api/live', auth=False)
     except SystemExit:
         return {}
     return {s['id']: s['state'] for m in live.get('machines') or [] if m.get('online')
-            for s in m.get('sessions') or [] if s.get('state') in ('working', 'waiting') and (s.get('idle_s') or 0) < 900}
+            for s in m.get('sessions') or []
+            if mid_turn(s) or (s.get('state') in ('working', 'waiting') and (s.get('idle_s') or 0) < 900)}
 
 
 def run(qid):
@@ -506,12 +556,24 @@ def run(qid):
             pass
 
 
+def run_reply(qid):
+    """His merge on the task agent's task, claimed here like a run's answer. A second one for the same answer finds it
+    taken; one started again after a kill (reap) is safe, since the task agent only writes down a PR already in."""
+    q = cli.call(f'/api/questions/{qid}', auth=False)
+    task = cli.call(f"/api/tasks/{q['task_id']}", auth=False)
+    if claim(q):
+        applied_by_agent(q, task)
+    else:
+        print(f'?{qid}: taken meanwhile, nothing to apply')
+    return 0
+
+
 def mark_taken(q):
     """This process holds q's answer: reap() gives it back once, then alarms, if the process dies with it."""
     mark = taken_file(q['id'])
     os.makedirs(os.path.dirname(mark), exist_ok=True)
     with open(mark, 'w') as f:
-        json.dump({'pid': os.getpid(), 'answer': q.get('answer') or '', 'at': time.time()}, f)
+        json.dump({'pid': os.getpid(), 'start': born(os.getpid()), 'answer': q.get('answer') or '', 'at': time.time()}, f)
     return mark
 
 
@@ -534,27 +596,48 @@ def reap():
         try:
             with open(path) as f:
                 st = json.load(f)
-            os.kill(int(st['pid']), 0)
-            continue  # still running
-        except (OSError, ValueError, KeyError, TypeError):
+            if alive(st['pid'], st.get('start')):
+                continue  # still running
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
-        try:
-            os.remove(path)
-        except OSError:
-            continue
         qid = n.removesuffix('.json')
-        retried = os.path.join(STATE, 'retried', n)
-        if not os.path.exists(retried):  # the first death: given back once, the next tick runs it again
-            try:
-                if cli.call(f'/api/questions/{qid}/release', {'by': ME}).get('released'):
-                    os.makedirs(os.path.dirname(retried), exist_ok=True)
-                    open(retried, 'w').close()
-                    print(f'?{qid}: its run died, given back for one more try')
-                    continue
-            except SystemExit:
-                pass
+        try:
+            again = given_back(qid)
+        except SystemExit as e:  # its mark stays: without it nobody would ever give the answer back
+            print(f'?{qid}: its run died and the hub does not take it back now ({e}), next tick')
+            unreleased(path, st if isinstance(st, dict) else {}, e)
+            continue
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        if again:
+            print(f'?{qid}: its run died, given back for one more try')
+            continue
         tell(f"⚠️ Your answer „{str(st.get('answer') or '')[:60] if isinstance(st, dict) else ''}“ was taken, but "
              f"its run stopped twice before it finished\nthe answer dispatcher needs a look")
+
+
+def unreleased(path, st, why):
+    """The hub did not take a dead run's answer back. A blip passes by itself; past UNRELEASED it is told, once, and the
+    tries go on. Counted from the first refusal (kept in the mark): a run may have been long when it died."""
+    st.setdefault('refused_at', time.time())
+    late = time.time() - st['refused_at'] >= UNRELEASED and not st.get('told')
+    if late:
+        tell(f"⚠️ Your answer „{str(st.get('answer') or '')[:60]}“ is stuck: its run stopped and Beacon does not take "
+             f"it back\nthe answer dispatcher needs a look\n{str(why)[:200]}")
+        st['told'] = True
+    with open(path, 'w') as f:
+        json.dump(st, f)
+
+
+def given_back(qid):
+    """The first death of an answer's run: the hub has the answer back and the next tick runs it again. False after
+    that."""
+    retried = os.path.join(STATE, 'retried', f'{qid}.json')
+    if not os.path.exists(retried) and cli.call(f'/api/questions/{qid}/release', {'by': ME}).get('released'):
+        os.makedirs(os.path.dirname(retried), exist_ok=True)
+        open(retried, 'w').close()
+        return True
+    return False
 
 
 def resume(q):
@@ -591,13 +674,13 @@ def resume(q):
     # BEACON_QID: an old habit of `tasks wait N` in its history sees the answer as its own to carry out, not "done elsewhere"
     env = dict(os.environ, IS_SANDBOX='1', BEACON_ENDINGS='1', BEACON_QID=str(q['id']))
     try:
-        r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT)
+        r = run_claude(cmd, cwd, env)
         if r.returncode and not (r.stdout or '').strip():
             for x in rest or []:  # the fresh run that follows knows only q: these go back for a run of their own
                 with contextlib.suppress(SystemExit):
                     cli.call(f"/api/questions/{x['id']}/release", {'by': ME})
             return f"resuming it failed (exit {r.returncode}: {(r.stderr or '').strip()[:200]})"
-        out = (r.stdout or '').strip() or '(it ended with no reply text)'  # exit 0, no text: it was told it may
+        out = replied(r) or '(it ended with no reply text)'  # exit 0, no text: it was told it may
     except subprocess.TimeoutExpired:
         out = f'⚠️ still not done after {RUN_TIMEOUT // 60} min, stopped'
     finally:
@@ -617,6 +700,21 @@ def resume(q):
         tell(out)
     print(out)
     return ''
+
+
+def run_claude(cmd, cwd, env):
+    """The finished run; one that could not even start (the command is being replaced by an update) reads as failed."""
+    try:
+        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT)
+    except OSError as e:
+        return subprocess.CompletedProcess(cmd, 1, '', str(e))
+
+
+def replied(r):
+    """A finished run's reply. `claude -p` prints its own errors (the API down, the limit reached) where the reply
+    goes and exits non-zero: that one is told as a failure, never noted as the result."""
+    out = (r.stdout or '').strip()
+    return f'⚠️ stopped before it finished (exit {r.returncode})\n{out}' if r.returncode and out else out
 
 
 def link_run(tid, sid):
@@ -681,7 +779,7 @@ def carry_out(q):
         r = subprocess.run([CLAUDE, '-p', prompt(q, task), '--session-id', sid, *agentrun.flags('answer'),
                             '--name', name[:60]],
                            cwd=cwd, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT)
-        out = (r.stdout or '').strip() or f'⚠️ no reply (exit {r.returncode}): {(r.stderr or "").strip()[:300]}'
+        out = replied(r) or f'⚠️ no reply (exit {r.returncode}): {(r.stderr or "").strip()[:300]}'
     except subprocess.TimeoutExpired:
         out = f'⚠️ still not done after {RUN_TIMEOUT // 60} min, stopped'
     finally:
@@ -744,7 +842,7 @@ def watchdog(q, now):
     backlog of 20 sent him 10 "stuck" alarms in 10 minutes while the queue was draining as it should). The clock
     starts at the latest of his answer, the last run started and a usage brake lifting; it allows WATCHDOG while a
     slot is free, QUEUED_ALARM while runs or the cap hold the queue. The brake itself is the point: never his phone.
-    Only answers that reached the run stage come here: one waiting on its own open chat is not stuck."""
+    Only answers that reached the run stage come here: one waiting on its own open chat is not stuck (chat_busy)."""
     held_file = os.path.join(STATE, 'held_at')
     held = held_back()
     if held == 'the usage brake is on':  # waiting out the brake is the point: the clock starts when it lifts
@@ -759,6 +857,15 @@ def watchdog(q, now):
     tell(f"⚠️ Your answers on Decisions wait and no run has started for {int((now - since) // 60)} min\n"
          f"the answer dispatcher needs a look", key='dispatch-stuck', every=6 * 3600)
     return True
+
+
+def chat_busy(q, now):
+    """An answer waits for the turn of the chat that asked. That is how it should be, but a turn that hangs would hold it
+    for good: past QUEUED_ALARM he hears it, about that chat and not the queue."""
+    waited = now - (q.get('answered_at') or now)
+    if waited >= QUEUED_ALARM:
+        tell(f"⚠️ Your answer „{q['answer'][:60]}“ has waited {int(waited // 60)} min for the chat that asked: its turn is "
+             f"still running\nstop that turn if it hangs", key=f"dispatch-chat-{q['id']}", every=6 * 3600)
 
 
 # ---------------------------------------------------------------- herdr-core (task 2034)
@@ -888,13 +995,56 @@ def reopen(q, task):
     return True
 
 
+def merges(q):
+    """His answer is the task agent's `merge` (read the way it reads it)."""
+    return ' '.join(str(q.get('answer') or '').lower().strip(' .!?`"\'').split()) in MERGE
+
+
 def agent_reply(q, task):
     """`task-agent reply` with his answer; a hung one reads as a failed one (claimed already: told, never lost)."""
     args = [TASK_AGENT, 'reply'] + (['--noted'] if q.get('answered_via') == 'task' else []) + [str(task['id']), q['answer']]
+    limit = MERGE_TIMEOUT if merges(q) else REPLY_TIMEOUT
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=600)
+        return subprocess.run(args, capture_output=True, text=True, timeout=limit)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(args, 124, '', 'task-agent reply: no answer in 600s')
+        return subprocess.CompletedProcess(args, 124, '', f'task-agent reply: no answer in {limit}s')
+
+
+def applied_by_agent(q, task):
+    """His claimed answer on the task agent's own task, applied its way; what did not get through is told."""
+    mark = mark_taken(q)  # this process may be killed on the way: reap() gives it back
+    r = agent_reply(q, task)
+    failed = [(r.stdout or r.stderr).strip()[:300]] if r.returncode else []
+    if not failed:  # applied: a kill from here on must not apply it again (a failed one keeps its mark until told)
+        with contextlib.suppress(OSError):
+            os.remove(mark)
+    if q.get('answer_note'):  # not as the owner: that would answer the task's other questions
+        try:
+            cli.call(f"/api/tasks/{task['id']}/comments",
+                     {'text': f"His note: {q['answer_note']}", 'author': 'decisions'})
+        except SystemExit as e:
+            failed.append(f"your note is not on the task: {q['answer_note'][:200]} ({e})")
+    if failed:
+        tell('\n'.join([f"⚠️ Couldn't apply your answer „{q['answer'][:60]}“", *failed]))
+    with contextlib.suppress(OSError):
+        os.remove(mark)
+
+
+def hand_to_agent(q, task, now, dry):
+    """An answer on the task agent's own task: a merge goes in a unit of its own (its review outlasts a tick), the rest
+    is applied here while this tick (begun at `now`) has room for it."""
+    if dry:
+        print(f"?{q['id']}: task-agent reply {task['id']} {q['answer']!r}")
+    elif merges(q):
+        watchdog(q, now)  # not claimed until its unit runs: one that never gets there is told
+        if len(running()) >= AT_ONCE:
+            print(f"?{q['id']} waits: {AT_ONCE} answers are being carried out")
+        else:
+            print(f"?{q['id']}: started {start_run(q, 'reply')}")
+    elif time.time() - now > REPLY_ROOM:
+        print(f"?{q['id']}: this tick has run too long for one more reply, next tick")
+    elif claim(q):
+        applied_by_agent(q, task)
 
 
 def tick(dry=False):
@@ -927,19 +1077,13 @@ def tick(dry=False):
             # (asked of any live state: a dialog left alone for 10 minutes reads as waiting, and would get LIVE_GRACE)
             stuck = bool(state) and q.get('kind') != ENDING and dialog_waits(q) is not None
             if state == 'working' and not stuck:
+                if not dry:
+                    chat_busy(q, now)
                 continue
             if state and not stuck and q.get('kind') != ENDING and now - q['answered_at'] < LIVE_GRACE:
                 continue  # its chat is open: his next prompt there takes it (`tasks hook-prompt`)
         if agents(task, scope):  # the scoped task agent's own task: applied its way, as his task note
-            if dry:
-                print(f"?{q['id']}: task-agent reply {task['id']} {q['answer']!r}")
-                continue
-            if claim(q):
-                r = agent_reply(q, task)
-                if q.get('answer_note'):  # not as the owner: that would answer the task's other questions
-                    cli.call(f"/api/tasks/{task['id']}/comments", {'text': f"His note: {q['answer_note']}", 'author': 'decisions'})
-                if r.returncode:
-                    tell(f"⚠️ Couldn't apply your answer „{q['answer'][:60]}“\n{(r.stdout or r.stderr).strip()[:300]}")
+            hand_to_agent(q, task, now, dry)
             continue
         # He picked what the asker already went on with: nothing to carry out. Not for a blocking question or a
         # next-step box (there the asker stopped and asked before acting: the first button is a proposal, not done).
@@ -963,11 +1107,8 @@ def tick(dry=False):
             print(f"?{q['id']} waits: {why}")
             started = True
             continue
-        count_run()  # the run claims it first thing; a run that finds it taken does nothing
-        os.makedirs(STATE, exist_ok=True)
-        with open(os.path.join(STATE, 'last_start'), 'w') as f:
-            f.write(str(time.time()))
-        print(f"?{q['id']}: started {start_run(q)}")
+        unit = launch(q)  # the run claims it first thing; a run that finds it taken does nothing
+        print(f"?{q['id']}: started {unit}")
         started = True
     return 0
 
@@ -976,6 +1117,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['run'] and len(argv) == 2:
         return run(int(argv[1].lstrip('?#')))
+    if argv[:1] == ['reply'] and len(argv) == 2:
+        return run_reply(int(argv[1].lstrip('?#')))
     return tick(dry='--dry-run' in argv)
 
 

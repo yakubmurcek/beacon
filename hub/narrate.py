@@ -29,6 +29,7 @@ QUIET_SEC = 600      # mid-turn but silent this long: stalled, nothing new to sa
 BATCH = 12
 LINES = 12
 ROLES = ('research', 'build', 'test', 'deploy', 'plan', 'look')
+STALE_SEC = 5 * NARRATE_SEC  # a sentence this old about lines that moved on since says nothing about now
 DAILY_CALLS = int(os.environ.get('NARRATE_DAILY_CALLS', '400'))
 
 PROMPT = '''Below are AI agents working for {owner}, a product owner who is not a programmer. For each one you
@@ -50,6 +51,11 @@ Reply with JSON only: {{"1": {{"now": "sentence", "role": "research"}}, "2": ...
 def tidy(text):
     t = re.sub(r'\s+', ' ', str(text or '')).strip().strip('"\'').rstrip('.').strip()
     return t[:90] if len(t) >= 4 else None
+
+
+def signature(lines):
+    """The recent lines a sentence is about: the same ones, the same sentence."""
+    return '\n'.join(list(lines)[-4:])
 
 
 class Narrator:
@@ -100,11 +106,16 @@ class Narrator:
                     x['title'] = titles[x['id']]
 
     def annotate(self, live):
-        """Sets `now` on each working session of an /api/live payload that has a sentence."""
+        """Sets `now` on each working session of an /api/live payload that has a sentence still about its work (no
+        model, or the day's calls used up: the last one goes after STALE_SEC)."""
+        now = time.time()
         with self.lock:
             for m in live.get('machines') or ():
                 for x in m.get('sessions') or ():
                     got = self.said.get(x.get('id'))
+                    lines = self.seen.get(x.get('id'), {}).get('lines') or ()
+                    if got and now - got[1] > STALE_SEC and signature(lines) != got[2]:
+                        continue
                     if got and x.get('state') == 'working':
                         x['now'] = got[0]
                         if got[3]:
@@ -117,19 +128,20 @@ class Narrator:
         return len(self.calls) < DAILY_CALLS
 
     def due(self):
-        """Working sessions whose lines moved since their last sentence, most recent first."""
+        """Working sessions whose lines moved since their last sentence, the longest without a new one first: with
+        more than BATCH at work each still gets its turn."""
         now = time.time()
         with self.lock:
             out = []
             for sid, s in self.seen.items():
                 if now - s['at'] > SAMPLE_SEC * 3 or not s['lines']:
                     continue
-                sig = '\n'.join(list(s['lines'])[-4:])
+                sig = signature(s['lines'])
                 got = self.said.get(sid)
                 if got and got[2] == sig:
                     continue
                 out.append((sid, sig, dict(s, lines=list(s['lines']))))
-            out.sort(key=lambda r: -r[2]['at'])
+            out.sort(key=lambda r: self.said[r[0]][1] if r[0] in self.said else 0)
             return out[:BATCH]
 
     def run_once(self):

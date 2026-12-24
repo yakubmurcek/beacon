@@ -10,7 +10,9 @@ those with no card yet:
   - the rest go to ONE Haiku call (batched, hard cap MAX_CALLS a night), which says done / stuck / needs you
     and writes the one plain line.
 
-A session with an open decision already shows as that decision: skipped. Nothing missed means no call.
+A session with an open decision already shows as that decision: skipped. So is a turn before a decision he has settled
+since: the session moved on. Nothing missed means no call.
+A call that fails still posts everything else, then fails the unit (its alarm); the rest is listed again the next night.
 
   endings-backstop            one night's run (endings-backstop.timer)
   endings-backstop --dry-run  what it would post, no model call, nothing posted
@@ -34,7 +36,7 @@ CLAUDE = os.environ.get('BACKSTOP_CLAUDE') or shutil.which('claude') or os.path.
 MODEL = 'claude-haiku-4-5'
 BATCH = 40       # turns per call
 MAX_CALLS = 3    # a night's hard cap (2026-11-22: cheap, under $0.10 a night)
-HOURS = 24
+HOURS = 48       # two nights: what a failed or capped night left gets one more; a posted turn is never listed again
 MARKED = ('✅', '⚠', '❓')
 
 PROMPT = """You sort the last replies of AI coding sessions for a busy product owner's phone feed.
@@ -63,13 +65,42 @@ def ask_haiku(batch):
             if attempt == 2:
                 raise SystemExit('Haiku call hung twice (300 s each)')
             print('Haiku call hung for 300 s, trying once more')
-    out = json.loads(r.stdout or '{}')
+    try:
+        out = json.loads(r.stdout or '{}')
+    except ValueError:  # it failed before it could answer as JSON: plain words, said below
+        out = {'is_error': True, 'result': (r.stdout or '').strip()}
     if r.returncode or out.get('is_error'):
         raise SystemExit(f"Haiku call failed (exit {r.returncode}): {(out.get('result') or r.stderr or '')[:300]}")
     text = (out.get('result') or '').strip()
     start, end = text.find('['), text.rfind(']')
-    rows = json.loads(text[start:end + 1]) if start >= 0 < end else []
+    try:
+        rows = json.loads(text[start:end + 1]) if start >= 0 < end else []
+    except ValueError as e:
+        raise SystemExit(f'Haiku answered no JSON list ({e}): {text[:200]}') from None
     return rows, float(out.get('total_cost_usd') or 0)
+
+
+def judged(batch, rows):
+    """Haiku's verdicts on their turns, one each: a number outside the batch, or named twice, is no verdict."""
+    out = {}
+    for row in rows:
+        try:
+            i = int(row['i'])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if 0 <= i < len(batch) and i not in out:
+            state = row.get('state') if row.get('state') in ('done', 'stuck', 'needs') else 'done'
+            out[i] = dict(batch[i], line=str(row.get('line') or batch[i]['line']), state=state)
+    return list(out.values())
+
+
+def settled():
+    """Per session, when its latest decision was answered or withdrawn: a turn that ended before is stale, as in the feed
+    (hub/endings.py)."""
+    out = {}
+    for q in cli.call('/api/questions?status=answered,withdrawn&limit=5000', auth=False).get('questions') or []:
+        out[q.get('session_id')] = max(out.get(q.get('session_id'), 0), q.get('updated_at') or 0)
+    return out
 
 
 def main(argv=None):
@@ -77,14 +108,15 @@ def main(argv=None):
     dry = '--dry-run' in argv
     missed = cli.call(f'/api/endings/missed?hours={HOURS}&limit={BATCH * MAX_CALLS + 60}', auth=False).get('missed') or []
     open_q = {q.get('session_id') for q in cli.call('/api/questions?status=open&limit=1000', auth=False).get('questions') or []}
-    todo = [m for m in missed if m['session_id'] not in open_q]
-    print(f'{len(missed)} turns with no card in {HOURS} h, {len(missed) - len(todo)} already a decision')
+    after = settled() if missed else {}
+    todo = [m for m in missed if m['session_id'] not in open_q and after.get(m['session_id'], 0) <= (m.get('last') or 0)]
+    print(f'{len(missed)} turns with no card in {HOURS} h, {len(missed) - len(todo)} already a decision or settled')
     for m in todo:
         print(f"  {m['machine']:<8} {m.get('project') or '?':<24} {m['session_id'][:40]}  {m['line'][:70]}")
     marked = [m for m in todo if m['line'].lstrip().startswith(MARKED)]
     plain = [m for m in todo if m not in marked]
     posts = [dict(m, state=None) for m in marked]
-    calls, cost = 0, 0.0
+    calls, cost, trouble = 0, 0.0, ''
     for i in range(0, len(plain), BATCH):
         if calls >= MAX_CALLS:
             print(f'cap of {MAX_CALLS} calls reached: {len(plain) - i} left for tomorrow')
@@ -93,15 +125,14 @@ def main(argv=None):
         if dry:
             print(f'would ask {MODEL} about {len(batch)}')
             continue
-        rows, c = ask_haiku(batch)
-        calls, cost = calls + 1, cost + c
-        for row in rows:
-            try:
-                m = batch[int(row['i'])]
-            except (KeyError, ValueError, IndexError, TypeError):
-                continue
-            state = row.get('state') if row.get('state') in ('done', 'stuck', 'needs') else 'done'
-            posts.append(dict(m, line=str(row.get('line') or m['line']), state=state))
+        calls += 1
+        try:
+            rows, c = ask_haiku(batch)
+        except SystemExit as e:  # the turns that need no model, and those already judged, are still posted
+            trouble = str(e)
+            break
+        cost += c
+        posts += judged(batch, rows)
     sent = 0
     for m in posts:
         if dry:
@@ -112,6 +143,8 @@ def main(argv=None):
                                   'title': m.get('title'), 'source': 'backstop'})
         sent += 1
     print(f'posted {sent} cards, {calls} model call(s), ${cost:.4f}')
+    if trouble:
+        raise SystemExit(trouble)  # the unit fails and alarms; the rest gets its turn tomorrow
     return 0
 
 

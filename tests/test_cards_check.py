@@ -1,13 +1,25 @@
 """cards-check: what the model is shown for each card, and the model-call cap (task 1989)."""
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
+import sys
+import tempfile
 import unittest
 from unittest import mock
 
+os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hub'))
+from questions import Questions
+from store import Store
+from tasks import Tasks
+from test_tasks_cli import load_cli
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-os.environ.setdefault('BEACON_CONFIG', os.path.join(ROOT, 'config.example.json'))
+
 _loader = importlib.machinery.SourceFileLoader('cards_check', os.path.join(ROOT, 'client', 'cards-check'))
 _spec = importlib.util.spec_from_loader(_loader.name, _loader)
 cc = importlib.util.module_from_spec(_spec)
@@ -182,3 +194,74 @@ class Helpers(unittest.TestCase):
     def test_get_refuses_a_non_web_address(self):
         with mock.patch.object(cc, 'URL', 'file:///etc/passwd'), self.assertRaises(ValueError):
             cc.get('/x')
+
+
+class RealAsk(unittest.TestCase):
+    """The parking card goes through the real `tasks ask` and the real hub's checks, not a stub that says yes."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = Store(os.path.join(tmp.name, 'u.db'))
+        self.tasks = Tasks(store)
+        self.questions = Questions(store, self.tasks)
+        self.cli = load_cli()
+
+    def hub(self, path, body=None, auth=True):
+        parts = path.split('?')[0].split('/')[2:]
+        if parts[0] == 'questions':
+            if len(parts) > 1:
+                return {}  # the rules and the bad cards, shown after an ask
+            try:
+                return self.questions.create(body)
+            except ValueError as e:
+                sys.exit(f'tasks: {e}')
+        if len(parts) == 1:
+            return self.tasks.create(body)
+        if len(parts) == 3:
+            return self.tasks.comment(int(parts[1]), body['text'], body.get('author') or 'agent')
+        return self.tasks.get(int(parts[1])) if body is None else self.tasks.update(int(parts[1]), body)
+
+    def run_cli(self, cmd, **kw):
+        out = io.StringIO()
+        with mock.patch.object(self.cli, 'call', self.hub), mock.patch.object(self.cli, 'session_id', lambda: None), \
+                mock.patch.object(self.cli, 'author', lambda: None), contextlib.redirect_stdout(out):
+            try:
+                self.cli.main(cmd[1:])
+            except SystemExit as e:
+                return cc.subprocess.CompletedProcess(cmd, 1, out.getvalue(), str(e.code))
+        return cc.subprocess.CompletedProcess(cmd, 0, out.getvalue(), '')
+
+    def propose(self, n):
+        old = [self.tasks.create({'title': f'Old task {i}'}) for i in range(n)]
+        with mock.patch.object(cc.subprocess, 'run', side_effect=self.run_cli), contextlib.redirect_stderr(io.StringIO()):
+            return cc.propose_park([{'id': t['id'], 'evidence': 'shipped'} for t in old], {t['id']: t for t in old}), old
+
+    def test_the_card_reaches_his_deck_for_few_and_for_many(self):
+        for n in (1, 3, 25):
+            ok, _ = self.propose(n)
+            self.assertTrue(ok, n)
+            self.assertIn(f'Park {n} old task', self.questions.list()[0]['question'])
+
+    def test_a_refused_card_marks_no_task_as_proposed(self):
+        with mock.patch.object(self.questions, 'create', side_effect=ValueError('no')):
+            ok, old = self.propose(2)
+        self.assertFalse(ok)
+        self.assertEqual([self.tasks.get(t['id'])['comments'] for t in old], [[], []])
+        self.assertEqual([t['title'] for t in self.tasks.list() if t['title'].startswith('Old tasks:')], [])
+
+
+class HubAndModel(unittest.TestCase):
+    def test_a_dead_login_is_a_failed_call(self):
+        for seen in (cc.COST, cc.FAILED):
+            seen.clear()
+            self.addCleanup(seen.clear)
+        dead = answered(json.dumps({'is_error': True, 'result': 'Please run /login', 'total_cost_usd': 0}))
+        with mock.patch.object(cc.subprocess, 'run', return_value=dead), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cc.judge('x', {1}), [])
+        self.assertEqual((cc.COST, cc.FAILED), ([], [1]))
+
+    def test_the_old_task_pass_asks_for_open_tasks_only(self):
+        with mock.patch.object(cc, 'get', return_value={'tasks': []}) as get:
+            cc.old_tasks(NOW)
+        self.assertEqual(get.call_args.args, ('/api/tasks?status=todo&limit=2000',))  # 2000 is the hub's most

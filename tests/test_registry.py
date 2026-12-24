@@ -1,10 +1,14 @@
 """The project registry (hub/registry.py): clones fold into one project, the machine rules, the words that tell
 projects apart, what counts as an active project, and the lines a routing model reads."""
+import http.server
 import importlib
 import os
+import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ['BEACON_CONFIG'] = os.path.join(ROOT, 'config.example.json')  # the example settings, never the box's own
@@ -27,6 +31,11 @@ class Rules(unittest.TestCase):
                                       repo('snow-game-shop', 'git@github.com:x/snow-game'),
                                       repo('notes')])
         self.assertEqual(folded, {'snow-game': 'snow-game', 'snow-game-shop': 'snow-game', 'notes': 'notes'})
+
+    def test_every_form_of_a_remote_is_one_repo(self):
+        for url in ('https://github.com/x/Snow.git', 'git@github.com:x/snow', 'ssh://git@github.com/x/snow.git',
+                    'https://token@github.com/x/snow', 'github.com/x/snow/'):
+            self.assertEqual(registry.remote_key(url), 'github.com/x/snow', url)
 
     def test_a_kind_rule_beats_where_sessions_ran(self):
         self.assertEqual(registry.pick_machine({'unreal'}, {'devbox': 9}, True, RULES, 'devbox')[0], 'gamer')
@@ -105,6 +114,40 @@ class Listing(unittest.TestCase):
         self.assertEqual(rows[0], {'name': 'snow', 'remote': 'git@github.com:x/snow.git', 'kinds': ['unreal', 'godot'],
                                    'about': 'A game'})
         self.assertEqual(rows[1]['remote'], None)
+
+
+class Gather(unittest.TestCase):
+    def test_until_leaves_the_day_itself_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, 'c.db')
+            con = sqlite3.connect(db)
+            con.execute('CREATE TABLE items (thread_id, ts, text, meta_json, source, kind, sender)')
+            con.executemany("INSERT INTO items VALUES (?, ?, 'fix the lobby', ?, ?, 'session', 'user')", [
+                (d, f'2026-01-{d}T10:00:00', '{"cwd": "/x/projects/snow", "host": "devbox"}', registry.SOURCE)
+                for d in ('14', '15')])
+            con.commit()
+            con.close()
+            with mock.patch.object(registry.settings, 'corpus_db', return_value=db), \
+                    mock.patch.object(registry, 'hub_tasks', return_value=[]):
+                reg = registry.gather({}, '2026-01-15')
+        self.assertIn('1 messages', reg['sources']['sessions'])
+
+    def test_a_hub_that_gives_no_tasks_is_not_a_hub_without_tasks(self):
+        class Hub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b'{"error": "restarting"}'
+                self.send_response(503)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(('127.0.0.1', 0), Hub)
+        self.addCleanup(srv.server_close)
+        threading.Thread(target=srv.handle_request, daemon=True).start()
+        with self.assertRaisesRegex(OSError, '503'):
+            registry.hub_tasks(f'http://127.0.0.1:{srv.server_port}')
 
 
 class Output(unittest.TestCase):
