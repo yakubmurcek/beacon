@@ -5,7 +5,7 @@
   "coverage hub %": 86.4
  },
  "at_most": {
-  "pyright client": 103,
+  "pyright client": 99,
   "pyright collector": 9,
   "pyright hub": 207,
   "pyright scripts": 3

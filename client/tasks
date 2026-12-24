@@ -682,7 +682,7 @@ class _Plain:
     sure, follows, stray, local, made, loose = False, True, False, False, (), frozenset()
 
 
-def _rm_safe(t, where, call=_Plain, first=True):
+def _rm_safe(t, where, call: '_BashCall | type[_Plain]' = _Plain, first=True):
     """May `rm -r t` run unasked? Scratch and build output by name, a path that stays inside the session's
     own ground, one plain file (what `rm -f` does ungated), or something this session made itself. The path is
     read as the shell resolves it: `/tmp/../root`, `dist/../src`, `.` and `..` are judged by where they land.
