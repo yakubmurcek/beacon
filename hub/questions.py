@@ -845,7 +845,8 @@ class Questions:
         if not cur.rowcount:  # claimed between the read above and the write: it stays answered, a run has it
             raise ValueError('status: the agent already took this answer')
         t = self.tasks.get(q['task_id']) if self.tasks is not None and q['task_id'] else None
-        if t and t['status'] == 'dropped' and DECISION_TAG in t['tags']:  # left closed, it takes the card away again
+        if self.tasks is not None and t and t['status'] == 'dropped' and DECISION_TAG in t['tags']:
+            # left closed, it takes the card away again
             self.tasks.update(t['id'], {'status': 'todo'})
         for old in behind:
             self.reopen(old)
