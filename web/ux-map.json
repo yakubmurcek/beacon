@@ -628,6 +628,14 @@
    "when": "#/now, on a hub that counts the days"
   },
   {
+   "id": "decisions.owner-yes",
+   "page": "decisions",
+   "label": "Changes ready for your yes",
+   "kind": "list",
+   "selector": "#yes",
+   "when": "#/ when changes wait or no passkey is set"
+  },
+  {
    "id": "decisions.views-tabs",
    "page": "decisions",
    "label": "Your call / History / Learned tabs",

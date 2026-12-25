@@ -5,6 +5,7 @@ import { pname, projChip, projectColor, loadProjectColors } from './names.js';
 import { cardShape, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico, typed } from './qdeck.js';
 import './viewer.js';
+import './yes.js';  // the finished changes one yes lets go live, above the deck
 import { mountMoves } from './moves.js';
 
 mountMoves('decisions');  // the page's next moves, one tap away (hub/moves.py)

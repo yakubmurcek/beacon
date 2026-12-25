@@ -1,0 +1,59 @@
+/* One yes finishes them (web/yes.js): the finished changes that wait for him, on top of Decisions. */
+.yes { display: grid; gap: var(--sp-4); margin-top: var(--sp-4); padding: var(--sp-4); background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-xl); box-shadow: var(--pop-lg); }
+.yes[hidden] { display: none; }
+.yes .ti { width: 16px; height: 16px; flex: none; }
+.yes p { margin: 0; }
+.yes-head h2 { display: flex; align-items: center; gap: var(--sp-2); margin: 0; font: 800 var(--fs-xl)/1.2 var(--display); letter-spacing: -0.02em; color: var(--text); }
+.yes-head h2 .ti { width: 22px; height: 22px; color: var(--accent-ink); }
+.yes-lead { color: var(--body); font-size: var(--fs-md); line-height: 1.5; }
+.yes-code { font: 700 var(--fs-md) var(--mono); color: var(--accent-ink); }
+.yes-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.yes-row { display: grid; gap: var(--sp-2); padding: var(--sp-4) 0; border-top: 1px solid var(--line); }
+.yes-row > :not(.yes-main) { margin-left: 32px; }
+.yes-main { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--sp-3); cursor: pointer; }
+.yes-row.settled .yes-main { cursor: default; }
+.yes-main input { appearance: none; display: grid; place-items: center; width: 20px; height: 20px; margin: 0; border: 2px solid var(--faint);
+  border-radius: var(--r-xs); background: var(--bg); cursor: pointer; }
+.yes-main input:checked { border-color: var(--accent); background: var(--accent); }
+.yes-main input:checked::before { content: ''; width: 5px; height: 10px; margin-top: -3px; border: solid var(--on-accent); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.yes-main input:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.yes-dot { width: 8px; height: 8px; margin: 6px; border-radius: 50%; background: var(--line-strong); }
+.yes-text { display: grid; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
+.yes-text strong { font-size: var(--fs-lg); line-height: 1.3; color: var(--text); }
+.yes-says { font-size: var(--fs-md); line-height: 1.5; color: var(--body); }
+.yes-pick { font-size: var(--fs-md); line-height: 1.4; color: var(--muted); }
+.yes-pick b { display: inline-flex; align-items: center; gap: var(--sp-1); margin-right: var(--sp-2); vertical-align: bottom; color: var(--good); }
+.yes-pick.look b { color: var(--warn); }
+.yes-pick.dont b { color: var(--bad); }
+.yes-proof { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.yes-proof .chip.ok .ti { color: var(--good); }
+.yes-proof .chip.warn { color: var(--warn); }
+.yes-proof .chip { min-height: 26px; padding: 0 var(--sp-2); font-size: var(--fs-sm); }
+.yes-proof .ti { width: 13px; height: 13px; }
+.yes-state { display: flex; align-items: flex-start; gap: var(--sp-2); font-size: var(--fs-md); line-height: 1.4; color: var(--muted); }
+.yes-state.go { color: var(--accent-ink); }
+.yes-state.warn { color: var(--warn); }
+.yes-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); font-size: var(--fs-md); }
+.yes-links a, .yes-links button { display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; background: none; font: inherit;
+  color: var(--muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.yes-links a:hover, .yes-links button:hover { color: var(--text); }
+.yes-no { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.yes-no input { flex: 1 1 200px; min-width: 0; height: 40px; padding: 0 var(--sp-3); font: inherit; font-size: var(--fs-lg); color: var(--text);
+  background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r-md); }
+.yes-btn { height: 40px; padding: 0 var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--raise);
+  color: var(--text); font: 600 var(--fs-md) var(--sans); cursor: pointer; }
+.yes-go { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); min-height: 48px; padding: 0 var(--sp-5); border: 0;
+  border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font: 700 var(--fs-lg) var(--sans); text-decoration: none; cursor: pointer; }
+.yes-go:disabled { background: var(--raise); color: var(--faint); cursor: default; }
+.yes-foot { position: sticky; bottom: 0; display: grid; margin: 0 calc(-1 * var(--sp-4)); padding: var(--sp-3) var(--sp-4); background: var(--panel); border-top: 1px solid var(--line); }
+@media (min-width: 761px) { .yes-foot { justify-content: start; } .yes-foot .yes-go { min-width: 280px; } }
+.yes-offer { display: grid; gap: var(--sp-3); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.yes-done summary { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; font-size: var(--fs-md); color: var(--muted); cursor: pointer; }
+.yes-done ul { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-md); }
+.yes-done li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
+.yes-done li a { color: var(--body); }
+.yes-done li span { color: var(--faint); }
+.yes-done li.bad span { color: var(--bad); }
+/* On a phone the page's own tab bar stands at the bottom. */
+@media (max-width: 760px) { .yes-foot { bottom: calc(60px + env(safe-area-inset-bottom)); } }

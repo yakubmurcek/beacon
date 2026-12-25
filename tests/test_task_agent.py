@@ -2662,8 +2662,8 @@ for _name in dir(TaskAgentTest):  # the dispatcher's tests only, not the task ag
         setattr(AnswerDispatcherTest, _name, None)
 
 
-class AutoMergeTest(unittest.TestCase):
-    """Merges below the autonomy line (2026-11-28): which PRs, when, and the breaker. No hub, gh or model calls."""
+class GateHarness(unittest.TestCase):
+    """The merge gate with fake pull requests: no hub, gh or model calls (tests/test_yesgate.py uses it too)."""
 
     RULES: ClassVar[dict] = {'repo': 'o/app', 'types': ['fix', 'refactor'],
                              'deny_paths': ['^migrations/', 'billing', '^biome\\.json$'],
@@ -2714,6 +2714,7 @@ class AutoMergeTest(unittest.TestCase):
             self.policies.append(policy)
             return True, 'green'
         self.addCleanup(setattr, self.agent.agentrun, 'merge_gate', self.agent.agentrun.merge_gate)  # shared module
+        self.real_merge_gate = self.agent.agentrun.merge_gate
         self.agent.agentrun.merge_gate = gate
         real_run = self.agent.subprocess.run
         def run(cmd, *a, **k):
@@ -2739,6 +2740,10 @@ class AutoMergeTest(unittest.TestCase):
                      'headRefOid': f'sha{n}', 'baseRefName': 'main', 'createdAt': f'2026-11-{n:02d}',
                      'author': {'login': 'bot'}, 'isCrossRepository': False,
                      'labels': [{'name': 'agent-run'}]}, **kw)
+
+
+class AutoMergeTest(GateHarness):
+    """Merges below the autonomy line (2026-11-28): which PRs, when, and the breaker."""
 
     def test_only_the_agents_own_fixes_to_production_qualify(self):
         def line(**kw):
@@ -2939,7 +2944,7 @@ class AutoMergeTest(unittest.TestCase):
         return self.pr(n, title, **dict({'author': {'login': 'app/dependabot'}, 'labels': [],
                                          'headRefName': f'dependabot/npm_and_yarn/patch-{n}'}, **kw))
 
-    DEPS_RULES: ClassVar[dict] = {**RULES, 'deny_paths': [*RULES['deny_paths'], r'(^|/)package(-lock)?\.json$'],
+    DEPS_RULES: ClassVar[dict] = {**GateHarness.RULES, 'deny_paths': [*GateHarness.RULES['deny_paths'], r'(^|/)package(-lock)?\.json$'],
                                   'dependabot': {'merge': 'patch'}}
 
     def green(self, args, env):
