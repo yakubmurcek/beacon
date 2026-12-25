@@ -8,7 +8,6 @@ open beats closed, newer beats older. Knowledge notes come only when the caller 
 import contextlib
 import logging
 import re
-import unicodedata
 from collections.abc import Callable
 from typing import Any, Protocol, cast
 from urllib.parse import quote
@@ -165,13 +164,6 @@ def _rows(v: Any) -> list[Row]:
     return cast('list[Row]', v or [])
 
 
-def lead_id(project: str, name: str) -> str:
-    """The lead's key in /outreach#leads?l=…, folded exactly as web/outreach.js leadId does (lower case, NFD, the
-    combining accents U+0300-U+036F dropped, every other non-alphanumeric run a dash), so the link finds the lead."""
-    text = unicodedata.normalize('NFD', f'{project}-{name}'.lower())
-    return re.sub(r'[^a-z0-9]+', '-', re.sub('[\u0300-\u036f]', '', text))
-
-
 def _tasks(store: TaskStore) -> list[list[str]]:
     rows = store.list('todo,doing', limit=2000) + store.list('done,dropped', limit=CLOSED_TASKS)
     return [['task', t['title'], t['status'], f"/tasks#/task/{t['id']}", t.get('project') or ''] for t in rows]
@@ -204,8 +196,7 @@ def _outreach(outreach: Any) -> list[list[str]]:
         out.append(['research', r.get('title') or 'Research', sub, href, r.get('project') or ''])
     for x in _rows(view.get('leads')):
         sub = ' · '.join(y for y in (x.get('town'), x.get('status')) if y)
-        project = x.get('project') or ''
-        out.append(['lead', x.get('name') or 'Lead', sub, '/outreach#leads?l=' + lead_id(project, x.get('name') or ''), project])
+        out.append(['lead', x.get('name') or 'Lead', sub, f"/outreach#leads?l={x['id']}", x.get('project') or ''])
     return out
 
 

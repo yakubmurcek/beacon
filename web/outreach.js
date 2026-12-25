@@ -25,9 +25,12 @@ const stageOf = (r) => adClosed(r) ? 'out' : TO_STAGE[r.status] || 'new';  // no
 const BAND = { client: ['star', 'Client'], meeting: ['user', 'Meeting set'], replied: ['mail', 'They replied'],
   sent: ['check', 'Sent, waiting for a reply'], drafted: ['send', 'Draft ready to send'],
   'not contacted': ['user', 'Not contacted yet'], rejected: ['x', 'Rejected'], dropped: ['x', 'Dropped'] };
-function bandWord(r) {
+function stateWord(r) {  // the State filter's word: no date in it, or every day would be a state of its own
   if (adClosed(r)) return r.status === 'drafted' ? "Ad closed: don't send" : 'Ad closed: skip it';
-  const word = (BAND[r.status] || [0, r.status ? r.status[0].toUpperCase() + r.status.slice(1) : 'Not contacted yet'])[1];
+  return (BAND[r.status] || [0, r.status ? r.status[0].toUpperCase() + r.status.slice(1) : 'Not contacted yet'])[1];
+}
+function bandWord(r) {
+  const word = stateWord(r);
   return r.status === 'sent' && r.touched ? word.replace('Sent', `Sent ${fmtDate(r.touched)}`) : word;
 }
 const CHANCE = { high: ['High', 'var(--good)'], mid: ['Medium', 'var(--accent)'], low: ['Low', 'var(--dim)'] };
@@ -135,6 +138,7 @@ function valueGlyph(k, v) {
 }
 
 let data = null;
+let late = false;  // fresh data came in while he typed a note: the page is drawn again once the note is done
 const st = { view: 'leads', project: '', q: '', stage: '', lead: '', facets: {}, sort: '', shown: STEP, filters: false, up: 0,
   openFacet: '', moving: null, kind: 'all', open: {} };
 
@@ -178,7 +182,12 @@ function writeHash() {
 
 // ------------------------------------------------------------ leads: filters (stage, project, search, facets, sort)
 
-const leadId = (r) => norm(`${r.project}-${r.name}`).replace(/[^a-z0-9]+/g, '-');
+const leadOf = (id) => id && data.leads.find((r) => r.id === id);
+/** A link from before ids had a town names a group and a firm: it opens that firm while only one has the name. */
+function fromOldLink(id) {
+  const hits = data.leads.filter((r) => [r.project, r.home].some((p) => p && norm(`${p}-${r.name}`).replace(/[^a-z0-9]+/g, '-') === id));
+  return hits.length === 1 ? hits[0] : null;
+}
 const inProject = (r) => !st.project || r.project === st.project;
 const counts = () => {
   const n = { new: 0, ready: 0, sent: 0, talk: 0, won: 0, out: 0 };
@@ -191,7 +200,7 @@ function stageNow() {  // the stage shown: the one picked, else the first one wi
   return ['ready', 'talk', 'sent', 'won', 'new', 'out'].find((k) => n[k]) || 'ready';
 }
 function facetsOf(r) {
-  const f = { State: [bandWord(r)], ...(r.facets || {}) };
+  const f = { State: [stateWord(r)], ...(r.facets || {}) };
   if (r.chance && !f.Chance) f.Chance = [`${(CHANCE[r.chance] || [r.chance])[0]} chance`];
   if (r.segment && !f.Type) f.Type = [r.segment];
   const town = (r.town || '').split(/[·,]/)[0].trim();
@@ -254,11 +263,11 @@ const optOn = (key, v) => key === '_sort' ? (st.sort || '_default') === v : (st.
 // a filter: one compact dropdown showing what is picked; a tap opens its options with counts
 function fselect(key, label, icon, current, glyph, options, pick) {
   const open = st.openFacet === key;
-  const btn = h('button', { type: 'button', class: `fbtn${current ? ' on' : ''}${open ? ' open' : ''}`, 'aria-expanded': String(open),
+  const btn = h('button', { type: 'button', class: `fbtn${current ? ' on' : ''}${open ? ' open' : ''}`, 'data-k': `filter:${key}`, 'aria-expanded': String(open),
     onclick: (e) => { e.stopPropagation(); st.openFacet = open ? '' : key; refreshFacets(); } },
   ic(icon), h('span', { class: 'fl' }, label), current ? h('span', { class: 'fval' }, glyph, current) : h('span', { class: 'fany' }, 'All'), ic('down'));
   const pop = open ? h('div', { class: 'fpop', role: 'listbox', onclick: (e) => e.stopPropagation() },
-    options.map(([v, word, g, n, off]) => h('button', { type: 'button', class: `fopt${optOn(key, v) ? ' on' : ''}`, disabled: !!off,
+    options.map(([v, word, g, n, off]) => h('button', { type: 'button', class: `fopt${optOn(key, v) ? ' on' : ''}`, 'data-k': `filter:${key}`, disabled: !!off,
       onclick: () => { st.openFacet = ''; pick(v); st.shown = STEP; renderList(); refreshFacets(); } },
     g || h('span', { class: 'ic' }), h('span', { class: 'fw' }, word), n == null ? null : h('b', null, String(n))))) : null;
   if (pop) requestAnimationFrame(() => {  // keep the open list on screen near the right edge
@@ -287,7 +296,7 @@ function facetBar() {
         })],
         (v) => { st.facets = { ...st.facets, [k]: v }; });
     }),
-    activeFilters() ? h('button', { type: 'button', class: 'fclear',
+    activeFilters() ? h('button', { type: 'button', class: 'fclear', 'data-k': 'filters',
       onclick: () => { st.facets = {}; st.sort = ''; st.openFacet = ''; st.shown = STEP; renderList(); refreshFacets(); } }, ic('x'), 'Clear') : null);
 }
 document.addEventListener('click', () => { if (st.openFacet) { st.openFacet = ''; refreshFacets(); } });
@@ -296,10 +305,17 @@ document.addEventListener('keydown', (e) => {  // one Escape closes the dropdown
 });
 function filterToggle() {
   const n = activeFilters();
-  return h('button', { type: 'button', class: `ftog${st.filters || n ? ' on' : ''}`, 'aria-expanded': String(st.filters || !!n),
+  return h('button', { type: 'button', class: `ftog${st.filters || n ? ' on' : ''}`, 'data-k': 'filters', 'aria-expanded': String(st.filters || !!n),
     onclick: () => { st.filters = !st.filters; refreshFacets(); } }, ic('filter'), n ? h('b', null, String(n)) : 'Filter');
 }
-function refreshFacets() {
+/** Drawing again replaces the button he pressed: `draw`, then the keyboard goes back to the button with the same `data-k`. */
+function keepingFocus(draw) {
+  const key = document.activeElement?.closest('[data-k]')?.getAttribute('data-k');
+  draw();
+  if (key) /** @type {HTMLElement | null} */ (document.querySelector(`[data-k="${CSS.escape(key)}"]`))?.focus({ preventScroll: true });
+}
+const refreshFacets = () => keepingFocus(drawFacets);
+function drawFacets() {
   const old = document.querySelector('.facets');
   if (old) old.replaceWith(facetBar());
   const t = document.querySelector('.ftog');
@@ -315,14 +331,14 @@ function funnel() {
   const n = counts(), g = stageNow();
   const max = Math.log(Math.max(...Object.values(n)) + 1) || 1;
   return h('div', { class: 'fun', role: 'tablist', 'aria-label': 'Stages' },
-    STAGES.map(([k, word, col], i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === k), class: `fs${g === k ? ' on' : ''}`,
+    STAGES.map(([k, word, col], i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === k), class: `fs${g === k ? ' on' : ''}`, 'data-k': `stage:${k}`,
       style: `--sc:${col};--i:${i};--w:${Math.round(14 + 86 * Math.log(n[k] + 1) / max)}`, onclick: () => pick({ stage: k }) },
     h('b', null, String(n[k])), h('span', null, word), h('i'))),
-    h('button', { type: 'button', class: `fout${g === 'out' ? ' on' : ''}`, onclick: () => pick({ stage: 'out' }) }, `${n.out} dropped`));
+    h('button', { type: 'button', class: `fout${g === 'out' ? ' on' : ''}`, 'data-k': 'stage:out', onclick: () => pick({ stage: 'out' }) }, `${n.out} dropped`));
 }
 
 function leadRow(r, i) {
-  const id = leadId(r), g = stageOf(r);
+  const id = r.id, g = stageOf(r);
   const busy = r.agent && r.agent.status !== 'done';
   const next = busy ? (r.agent.waiting ? 'An agent needs you' : 'An agent is on it') : g === 'new' ? '' : r.next;
   return h('button', { type: 'button', class: `lr${st.lead === id ? ' on' : ''}`, 'data-id': id,
@@ -354,7 +370,7 @@ function leftColumn() {
     h('div', { class: 'lhead' },
       h('label', { class: 'lsearch' }, ic('search'), inp),
       filterToggle(),
-      st.project ? h('button', { type: 'button', class: 'fchip', style: `--pc:${pcolor(st.project)}`, title: 'Show every project',
+      st.project ? h('button', { type: 'button', class: 'fchip', 'data-k': 'filters', style: `--pc:${pcolor(st.project)}`, title: 'Show every project',
         onclick: () => pick({ project: '' }) }, h('i'), pname(st.project), h('span', null, '✕')) : null,
       h('span', { class: 'lnote', id: 'lnote' })),
     facetBar(),
@@ -363,8 +379,10 @@ function leftColumn() {
 
 // Up next: the one lead to act on now. Ready, the mail written and a way to reach them first.
 const rowsOf = (r) => (r.detail || []).flatMap((x) => x.rows || []);
-const emailOf = (r) => { const m = mailOf(r); if (m && m.to) return m.to.split(/[\s;,]/)[0]; const x = rowsOf(r).find((y) => /^mailto:/.test(y.url || '')); return x ? x.url.slice(7) : ''; };
-const phoneOf = (r) => { const x = rowsOf(r).find((y) => /^tel:/.test(y.url || '')); return x ? x.text.split(/[,(]/)[0].trim() : ''; };
+const addressIn = (text) => (/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(text || '') || [''])[0];  // "Ann Lee <ann@firm.cz>" -> ann@firm.cz
+const emailOf = (r) => addressIn(mailOf(r)?.to) || addressIn(rowsOf(r).find((y) => /^mailto:/.test(y.url || ''))?.url);
+/** The number to call: its link as the list made it, and the first number of its text to read. */
+const phoneOf = (r) => { const x = rowsOf(r).find((y) => /^tel:/.test(y.url || '')); return x ? { url: x.url, text: x.text.split(/[,(/]/)[0].trim() || x.url.slice(4) } : null; };
 function upNext() {
   const cand = data.leads.filter((r) => inProject(r) && stageOf(r) === 'ready' && !/do not send|don't send/i.test(r.next || '') && !(r.agent && r.agent.status !== 'done'))
     .map((r) => [r, Number(!!mailOf(r)) * 2 + Number(!!(emailOf(r) || phoneOf(r))) + CRANK(r) / 10]).sort((a, b) => b[1] - a[1]).map(([r]) => r);
@@ -373,7 +391,7 @@ function upNext() {
   const mail = mailOf(u), email = emailOf(u), phone = phoneOf(u);
   const line = mail ? (email ? `Mail is written · send it to ${email}` : 'Mail is written · find where to send it') : (u.next || 'Write the first message');
   const go = mail ? h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u, false, 'mail') }, 'Send the mail')
-    : phone ? h('a', { class: 'btn pri', href: `tel:${phone.replace(/\s/g, '')}` }, `Call ${phone}`)
+    : phone ? h('a', { class: 'btn pri', href: phone.url }, `Call ${phone.text}`)
       : h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u) }, 'Write it');
   const group = u.group || pname(u.project);
   return h('div', { class: 'upn', style: `--pc:${pcolor(u.project)}` },
@@ -393,9 +411,9 @@ function neverTile() {  // how much of the list nobody has written to yet, the s
     h('div', { class: 'tline' }, h('span', { class: 'big bad' }, `${Math.round(100 * (n.new + n.ready) / all)}%`),
       h('span', { class: 'tsub' }, `of ${all} firms never contacted`)),
     h('div', { class: 'sbar2', role: 'img', 'aria-label': segs.map((x) => `${x.n} ${x.word}`).join(', ') },
-      segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
+      segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, 'data-k': `bar:${x.k}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
         title: `${x.word}: ${x.n}`, 'aria-label': `${x.word}: ${x.n}`, onclick: () => pick({ stage: x.k }) }))),
-    h('div', { class: 'slg', 'data-total': String(segs.reduce((a, x) => a + x.n, 0)) }, segs.map((x) => h('button', { type: 'button', class: `slb${g === x.k ? ' on' : ''}`, style: `--sc:${x.col}`,
+    h('div', { class: 'slg', 'data-total': String(segs.reduce((a, x) => a + x.n, 0)) }, segs.map((x) => h('button', { type: 'button', class: `slb${g === x.k ? ' on' : ''}`, 'data-k': `legend:${x.k}`, style: `--sc:${x.col}`,
       onclick: () => pick({ stage: x.k }) }, h('i'), x.word, h('b', null, String(x.n))))));
 }
 
@@ -416,7 +434,7 @@ function whereTile() {  // leads per project: the bars are the project filter
   return h('div', { class: 'tile' },
     h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Where the leads are'),
       h('span', { class: 'tnote' }, st.project ? 'Tap again for all' : 'Tap one to filter')),
-    h('div', { class: 'pbs' }, ps.map((p) => h('button', { type: 'button', class: `pb${st.project === p.id ? ' on' : st.project ? ' dim' : ''}`,
+    h('div', { class: 'pbs' }, ps.map((p) => h('button', { type: 'button', class: `pb${st.project === p.id ? ' on' : st.project ? ' dim' : ''}`, 'data-k': `project:${p.id}`,
       style: `--pc:${pcolor(p.id)}`, onclick: () => pick({ project: st.project === p.id ? '' : p.id }) },
     h('span', null, p.name), h('span', { class: 'pbar' }, h('i', { style: `width:${Math.max(3, Math.round(100 * p.leads / max))}%` })), h('b', null, String(p.leads))))));
 }
@@ -460,7 +478,7 @@ function overview() {
 function renderSide() {
   const slot = $('side');
   if (!slot) return;
-  const r = st.lead && data.leads.find((x) => leadId(x) === st.lead);
+  const r = leadOf(st.lead);
   slot.replaceChildren(r ? leadPanel(r) : overview());
   document.body.classList.toggle('lead-open', !!r);
   for (const x of document.querySelectorAll('.lr')) x.classList.toggle('on', x.getAttribute('data-id') === st.lead);
@@ -478,8 +496,9 @@ function renderLeads(v) {
 // ------------------------------------------------------------ one lead, everything we know
 
 function openLead(r, quiet, focus) {
-  st.lead = leadId(r);
-  if (stageOf(r) !== stageNow() || !inProject(r)) {  // a lead opened from a link or Up next shows in its own list
+  st.lead = r.id;
+  if (st.moving && st.moving.key !== r.id) st.moving = null;
+  if (late || stageOf(r) !== stageNow() || !inProject(r)) {  // a lead opened from a link or Up next shows in its own list
     st.stage = stageOf(r);
     if (!inProject(r)) st.project = '';
     render();
@@ -496,9 +515,12 @@ function openLead(r, quiet, focus) {
 }
 function closeLead() {
   if (!st.lead) return;
+  const row = $('side')?.contains(document.activeElement) ? st.lead : '';  // the keyboard goes back to the lead's row
   st.lead = '';
-  writeHash();
-  renderSide();
+  st.moving = null;  // its note goes with the panel: an open one holds every refresh back
+  if (late) render();
+  else { writeHash(); renderSide(); }
+  if (row) /** @type {HTMLElement | null} */ (document.querySelector(`.lr[data-id="${row}"]`))?.focus({ preventScroll: true });
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !st.openFacet && st.lead) closeLead(); });
 
@@ -583,7 +605,7 @@ function mailShape(m, r) {
     copy.lastChild.textContent = ok ? 'Copied' : 'Copy failed';
     setTimeout(() => { copy.lastChild.textContent = 'Copy'; }, 1800);
   };
-  const to = m.to ? m.to.split(/[\s;,]/)[0] : '';
+  const to = addressIn(m.to);
   const mailto = to ? `mailto:${to}?subject=${encodeURIComponent(m.subject || '')}&body=${encodeURIComponent(text)}` : '';
   const meta = [['To', m.to], ['Attach', (m.attach || '').split('/').pop()]].filter(([, v]) => v);
   return h('div', { class: 'mail2' },
@@ -607,7 +629,7 @@ function heroOf(r) {
       h('div', { class: 'fi2' }, [[r.town, 'pin'], [r.segment, 'tag'], [r.group || pname(r.project), 'building']].filter(([t]) => t)
         .map(([t, icn]) => h('span', null, ic(icn), t)))),
     h('div', { class: 'acts2' },
-      phone ? h('a', { class: 'ab', href: `tel:${phone.replace(/\s/g, '')}` }, ic('phone'), phone) : null,
+      phone ? h('a', { class: 'ab', href: phone.url }, ic('phone'), phone.text) : null,
       email ? h('a', { class: 'ab', href: `mailto:${email}` }, ic('mail'), 'E-mail') : null,
       r.web ? h('a', { class: 'ab', href: r.web, target: '_blank', rel: 'noopener' }, ic('globe'), domainOf(r.web).slice(0, 30) || 'Website') : null,
       careers ? h('a', { class: 'ab', href: careers.url, ...ext(careers.url) }, ic('briefcase'), 'Careers') : null),
@@ -672,7 +694,6 @@ function leadPanel(r) {
 // What the data says to do next (the list's reader offers them: no draft -> Write the draft, closed ad -> Drop it…).
 // A tap asks once, with room for a note; the hub then files it for the task agent, and the lead shows that agent
 // live (queued, working with its session, needs you, done) instead of the buttons.
-const leadKey = (r) => `${r.project} / ${r.name}`;
 function agentLine(a) {
   const link = `/#/task/${a.task}`;
   if (a.waiting) return h('a', { class: 'agent wait', href: link }, ic('bot'), h('span', null, h('b', null, 'Needs you'), a.note.replace(/^⏳\s*(Needs you:)?\s*/, '')), ic('arrow'));
@@ -693,18 +714,15 @@ function moveAsk(r, open) {
   go.onclick = async (e) => {
     e.stopPropagation(); go.disabled = true; go.lastChild.textContent = 'Handing over…';
     try {
-      const res = await fetch('/api/outreach/move', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project: r.project, name: r.name, move: open.id,
-          note: (st.moving.quote ? `Change this part of the draft:\n> ${st.moving.quote.replace(/\n/g, '\n> ')}\n\n` : '') + note.value }) });
-      const out = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(out.error || `The hub answered ${res.status}`);
+      await api('/api/outreach/move', { lead: r.id, move: open.id,
+        note: (st.moving.quote ? `Change this part of the draft:\n> ${st.moving.quote.replace(/\n/g, '\n> ')}\n\n` : '') + note.value });
       st.moving = null; painted = ''; await load(); rerender();
     } catch (err) { go.disabled = false; go.lastChild.textContent = 'Try again'; go.title = err.message; showError(err); }
   };
   return h('div', { class: 'mv-ask', onclick: (e) => e.stopPropagation() },
     h('div', { class: 'mv-q' }, ic(open.icon || 'bot'), h('b', null, st.moving.quote ? 'Change this part' : open.label), h('span', null, 'An agent does it now and shows here; nothing is sent.')),
     st.moving.quote ? h('blockquote', { class: 'mv-quote' }, st.moving.quote) : null,
-    note, h('div', { class: 'mv-row' }, go, h('button', { type: 'button', class: 'mv ghost', onclick: () => { st.moving = null; rerender(); } }, 'Cancel')));
+    note, h('div', { class: 'mv-row' }, go, h('button', { type: 'button', class: 'mv ghost', onclick: () => { st.moving = null; if (late) render(); else rerender(); } }, 'Cancel')));
 }
 function movesFor(r, where) {
   if (r.agent && r.agent.status !== 'done') return where === 'mail' ? null : agentLine(r.agent);
@@ -713,11 +731,11 @@ function movesFor(r, where) {
     && !(where === 'detail' && m.id === 'rewrite' && (r.detail || []).some((x) => x.mail)));  // the draft's own box offers it
   const done = r.agent && where !== 'mail' ? agentLine(r.agent) : null;
   if (!moves.length) return done;
-  const open = st.moving && st.moving.key === leadKey(r) && st.moving.where === where ? moves.find((m) => m.id === st.moving.move) : null;
+  const open = st.moving && st.moving.key === r.id && st.moving.where === where ? moves.find((m) => m.id === st.moving.move) : null;
   if (open) return moveAsk(r, open);
   return h('div', { class: 'moves', onclick: (e) => e.stopPropagation() }, done,
     moves.map((m) => h('button', { type: 'button', class: `mv${m.primary ? ' go' : ''}`,
-      onclick: () => { st.moving = { key: leadKey(r), move: m.id, where }; rerender(); } }, ic(m.icon || 'bot'),
+      onclick: () => { st.moving = { key: r.id, move: m.id, where }; rerender(); } }, ic(m.icon || 'bot'),
     where === 'mail' ? 'Change something…' : m.label)),
     where === 'mail' ? h('span', { class: 'mv-hint' }, 'or select a part of the text') : null);
 }
@@ -725,7 +743,7 @@ function rerender() {  // the list and an open lead's moves, keeping the panel's
   if (st.view !== 'leads') return;
   renderList();
   const d = document.querySelector('.lpanel');
-  const r = d && st.lead && data.leads.find((x) => leadId(x) === st.lead);
+  const r = d && leadOf(st.lead);
   if (!r) { renderSide(); return; }
   const slot = d.querySelector('.ld-moves');
   if (slot) slot.replaceChildren(movesFor(r, 'detail') || '');
@@ -740,13 +758,13 @@ document.addEventListener('selectionchange', () => {
   const sel = document.getSelection();
   const text = sel && !sel.isCollapsed ? sel.toString().trim() : '';
   const body = text && sel.anchorNode && sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest('.mail-body');
-  const r = body && st.lead && data && data.leads.find((x) => leadId(x) === st.lead);
+  const r = body && data && leadOf(st.lead);
   if (!r || !(r.moves || []).some((m) => m.id === 'rewrite') || (r.agent && r.agent.status !== 'done')) { hideSelChip(); return; }
   const box = sel.getRangeAt(0).getBoundingClientRect();
   hideSelChip();
   selChip = h('button', { type: 'button', class: 'sel-chip', style: `left:${Math.max(12, Math.min(innerWidth - 190, box.left + box.width / 2 - 85))}px;top:${Math.max(8, box.top - 46)}px`,
     onmousedown: (e) => e.preventDefault(),
-    onclick: () => { st.moving = { key: leadKey(r), move: 'rewrite', where: 'mail', quote: text.slice(0, 1200), focus: true }; hideSelChip(); rerender(); } },
+    onclick: () => { st.moving = { key: r.id, move: 'rewrite', where: 'mail', quote: text.slice(0, 1200), focus: true }; hideSelChip(); rerender(); } },
   ic('pen'), 'Change this part');
   document.body.append(selChip);
 });
@@ -783,7 +801,7 @@ function renderResearch(v) {
     h('div', { class: 'rbar' },
       h('label', { class: 'rsearch' }, ic('search'), inp),
       h('div', { class: 'kseg', role: 'tablist' }, KINDS.map(([k, word]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(st.kind === k),
-        class: st.kind === k ? 'on' : '', onclick: () => { st.kind = k; render(); } },
+        class: st.kind === k ? 'on' : '', 'data-k': `kind:${k}`, onclick: () => { st.kind = k; render(); } },
       word, h('b', null, String(all.filter((r) => k === 'all' || kindGroup(r.kind) === k).length)))))),
     h('div', { class: 'rscroll', id: 'shelves' })));
   renderShelves();
@@ -845,38 +863,43 @@ addEventListener('resize', fitHeight);
 
 function render() {
   if (!data) return;
+  late = false;
+  st.lead = (leadOf(st.lead) || (st.lead && fromOldLink(st.lead)) || { id: '' }).id;
+  if (st.moving && st.moving.key !== st.lead) st.moving = null;  // the note's lead is no longer open
   writeHash();
   viewTabs();
   fitHeight();
   document.body.classList.toggle('leads-view', st.view === 'leads');
+  keepingFocus(drawView);
+}
+function drawView() {
   const v = $('view');
   const keepFocus = document.activeElement && document.activeElement.id === 'q';
   const scrolls = [...v.querySelectorAll('.tscroll, .dscroll, .side2')].map((x) => x.scrollTop);
   v.replaceChildren();
   if (st.view === 'leads') {
-    const want = st.lead && data.leads.find((r) => leadId(r) === st.lead);
+    const want = leadOf(st.lead);
     if (want && !st.stage) st.stage = stageOf(want);  // a link to a lead opens its stage
-    if (st.lead && !want) st.lead = '';
     renderLeads(v);
   } else renderResearch(v);
   [...v.querySelectorAll('.tscroll, .dscroll, .side2')].forEach((x, i) => { x.scrollTop = scrolls[i] || 0; });
   if (keepFocus) { const q = /** @type {HTMLInputElement} */ ($('q')); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }
 
-// What a tap on a lead opens, loaded behind the list (it is over half of the data): '<project>/<name>' -> its sections.
+// What a tap on a lead opens, loaded behind the list (it is over half of the data): lead id -> its sections.
 let details = null;
-const detailKey = (r) => `${r.project}/${r.name}`;
 function withDetails(d) {
-  if (details) for (const r of d.leads) if (details[detailKey(r)]) r.detail = details[detailKey(r)];
+  if (details) for (const r of d.leads) if (details[r.id]) r.detail = details[r.id];
 }
 async function loadDetails() {
   try {
     const got = (await api('/api/outreach?part=detail')).detail;
-    const open = st.lead && data.leads.find((r) => leadId(r) === st.lead);
-    const redraw = open && JSON.stringify(got[detailKey(open)]) !== JSON.stringify(details?.[detailKey(open)]);
+    const open = leadOf(st.lead);
+    const redraw = open && JSON.stringify(got[open.id]) !== JSON.stringify(details?.[open.id]);
     details = got;
     withDetails(data);
-    if (redraw && !st.moving) renderSide();
+    if (redraw && st.moving) late = true;
+    else if (redraw) renderSide();
   } catch { /* the list stands without them; the next load asks again */ }
 }
 
@@ -887,7 +910,7 @@ async function load() {
     $('error').hidden = true;
     const s = JSON.stringify(d);
     if (s === painted) { keepWatching(); return; }
-    if (st.moving) { data = d; painted = s; snap.set('outreach', d); withDetails(d); keepWatching(); return; }  // he is typing a note: redraw after
+    if (st.moving) { data = d; painted = s; late = true; snap.set('outreach', d); withDetails(d); keepWatching(); return; }  // he is typing a note: redraw after
     painted = s;
     data = d;
     snap.set('outreach', d);
@@ -896,12 +919,13 @@ async function load() {
     render();
     keepWatching();
   } catch (e) {
-    if (!data) showError(e);
+    showError(e);  // an old list on the screen must say that it is old
   }
 }
 
 readHash();
 data = snap.get('outreach');
+if (data?.leads?.some((r) => !r.id)) data = null;  // kept by an older page
 try { render(); painted = data ? JSON.stringify(data) : ''; } catch { data = null; painted = ''; }  // a snapshot that no longer fits waits for fresh data
 keepFresh(load, 60000, () => !st.moving);
 void load();

@@ -50,10 +50,14 @@ export function renderHeader() {
 const LIVE_RECENT_S = 3600;
 let liveAll = false;
 
+// What a session that is not working is doing: only `waiting` needs him; `idle` is mid-turn and gone quiet (collector/live.py).
+const LIVE_WORDS = { working: 'working', waiting: 'waiting on you', idle: 'stalled mid-turn' };
+
 /** A machine's state under its name: a dot and a word. */
-function tileState(work, waiting, online) {
+function tileState(work, waiting, stalled, online) {
   if (work) return h('span', { class: 'mt-n' }, h('i'), `${work} working`);
   if (waiting) return h('span', { class: 'mt-n' }, h('i'), 'waiting');
+  if (stalled) return h('span', { class: 'mt-n', title: 'Open, but quiet in the middle of a turn' }, h('i'), 'stalled');
   return h('span', { class: 'mt-n', title: online ? 'Nothing running' : 'Not reporting' }, h('i'), online ? 'idle' : 'offline');
 }
 
@@ -62,29 +66,31 @@ export function renderLive() {
   const now = Date.now() / 1000;
   const fresh = (x) => x.state === 'working' || (x.last && now - x.last < LIVE_RECENT_S);
   const shown = liveAll ? live : live.filter(fresh);
-  const older = live.length - live.filter(fresh).length;
+  const old = live.filter((x) => !fresh(x));
+  const older = old.length;
   const names = [...new Set([...state.meta.machines.map((m) => m.name), ...live.map((x) => x.machine)])];
   const tiles = names.map((name) => {
     const mine = shown.filter((x) => x.machine === name).sort((a, b) => (a.state === 'working' ? 0 : 1) - (b.state === 'working' ? 0 : 1) || (b.last || 0) - (a.last || 0));
     const work = mine.filter((x) => x.state === 'working').length;
     const m = state.meta.machines.find((q) => q.name === name);
-    const online = m && Date.now() / 1000 - m.last_seen < 1800;
+    const online = !!m?.online;  // the hub's own limit (LIVE_STALE_SEC), the one that drops its sessions
+    const waiting = mine.filter((x) => x.state === 'waiting').length;
     return h('div', { class: 'mtile' + (work ? ' busy' : mine.length ? ' wait' : '') + (online ? '' : ' off') },
       h('div', { class: 'mt-head' }, h('span', { class: 'mt-ic' }, machineIcon(name)),
         h('div', { class: 'mt-t' }, h('button', { class: 'flt mt-name', title: m ? `last sync ${dateTime(m.last_seen)} · click to filter` : null, onclick: () => setFilter('machine', name) }, name),
-        tileState(work, mine.length, online))),
+        tileState(work, waiting, mine.length - work - waiting, online))),
       h('div', { class: 'mt-bubs' }, mine.map((x) => h('button', {
         class: 'av bub ' + (x.state === 'working' ? 'work' : 'wait'), style: `--c:${projectColor(x.project)}`,
         onclick: () => openSession(x),
         onmouseenter: (e) => showTip(e, [h('b', null, pname(x.project)),
-          h('div', { class: 'muted' }, `${x.state === 'working' ? 'working' : 'waiting on you'} · ${ago(x.last)}`),
+          h('div', { class: 'muted' }, `${LIVE_WORDS[x.state] || x.state} · ${ago(x.last)}`),
           x.prompt ? h('div', { style: 'margin-top:4px' }, shownPrompt(x.prompt).slice(0, 140)) : null]),
         onmousemove: moveTip, onmouseleave: hideTip,
       }, initials(x.project), h('i', { class: 'av-live ' + (x.state === 'working' ? 'work' : 'wait') })))));
   });
   $('live').hidden = !names.length;
   $('live').replaceChildren(h('div', { class: 'mtiles' }, tiles),
-    older ? h('button', { class: 'live-more', onclick: () => { liveAll = !liveAll; renderLive(); } }, liveAll ? 'hide older' : `+${older} older waiting`) : '');
+    older ? h('button', { class: 'live-more', onclick: () => { liveAll = !liveAll; renderLive(); } }, liveAll ? 'hide older' : `+${older} older ${old.every((x) => x.state === 'waiting') ? 'waiting' : 'quiet'}`) : '');
 }
 
 let filtersKey = '';

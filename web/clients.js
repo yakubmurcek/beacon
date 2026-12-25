@@ -1,7 +1,7 @@
 // Clients: each app a client pays for. Is it up, a live diagram of how the data flows through it (every part with its
 // own state), what ran in it (tap a past check and the diagram replays it), upkeep and outages.
 // Reads GET /api/clients (hub/clients.py), which joins the workflow registry, the app's watch and its run log.
-import { $, ago, api, clock, date, dayLong, dayMonth, dateTime, emptyState, h, keepFresh, num, s, showError, snap } from './shared.js';
+import { $, ago, api, clock, date, dayLong, dayMonth, dateTime, emptyState, h, isoDay, keepFresh, num, pragueToday, s, showError, snap } from './shared.js';
 
 /** @type {any} */
 let data = snap.get('clients');
@@ -62,8 +62,8 @@ function span(sec) {
   if (sec < 172800) return plural(Math.round(sec / 3600), 'hour', 'hours');
   return plural(Math.round(sec / 86400), 'day', 'days');
 }
-/** Whole calendar days between a moment and today. @param {number} ts */
-const daysSince = (ts) => Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts * 1000).setHours(0, 0, 0, 0)) / 86400000);
+/** Whole calendar days between a moment and today, in the hub's time zone. @param {number} ts */
+const daysSince = (ts) => Math.round((Date.parse(pragueToday()) - Date.parse(isoDay(ts))) / 86400000);
 const VITAL = ['site', 'app'];
 const STALE_SEC = 20 * 60;
 /** An app nobody checked lately is never green, also when this page only holds an old copy (the hub is away).
@@ -104,15 +104,15 @@ function bars(rows, words) {
     h('span', { title: `${r.label}: ${num(r.n)}` }, h('i', { style: `--v:${r.n ? Math.max(0.08, r.n / top) : 0.03}` }), r.short ? h('em', {}, r.short) : null)));
 }
 
-/** Uses per calendar month, the last six. */
+/** Uses per calendar month of the hub's time zone, the last six. */
 function months(rows, now) {
   const out = [];
-  const d = new Date(now * 1000);
+  const [year, month] = isoDay(now).split('-').map(Number);
   for (let i = 5; i >= 0; i--) {
-    const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 15));
+    const m = new Date(Date.UTC(year, month - 1 - i, 15));
     const key = m.toISOString().slice(0, 7);
     const at = m.getTime() / 1000;
-    out.push({ n: rows.filter((r) => new Date(r.at * 1000).toISOString().slice(0, 7) === key).length, label: date(at, { month: 'long' }), short: date(at, { month: 'short' }).slice(0, 3) });
+    out.push({ n: rows.filter((r) => isoDay(r.at).slice(0, 7) === key).length, label: date(at, { month: 'long' }), short: date(at, { month: 'short' }).slice(0, 3) });
   }
   return out;
 }
@@ -385,7 +385,7 @@ function page() {
     return h('section', { class: 'panel cl-none-yet' }, emptyState('🤝', 'No client app here yet.', 'Each one is a block under “clients” in Beacon’s settings.'));
   }
   const c = honest(apps.find((x) => x.id === chosen) || apps[0]);
-  const pick = apps.length < 2 ? null : h('div', { class: 'cl-chips cl-pick' }, apps.map((x) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(x === c), translate: 'no',
+  const pick = apps.length < 2 ? null : h('div', { class: 'cl-chips cl-pick' }, apps.map((x) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(x.id === c.id), translate: 'no',
     onclick: () => { chosen = x.id; run = null; step = ''; redraw(); } }, x.name)));
   return h('div', { class: 'cl' }, pick, hero(c), tiles(c), diagram(c),
     h('div', { class: 'cl-split' }, history(c), h('div', { class: 'cl-side' }, upkeep(c), outages(c))));

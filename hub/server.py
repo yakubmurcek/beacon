@@ -25,7 +25,6 @@ import sqlite3
 import subprocess
 import sys
 import threading
-import unicodedata
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,7 +56,7 @@ from moves import Moves
 from names import Names
 from narrate import Narrator
 from outcomes import Outcomes
-from outreach import Outreach
+from outreach import Outreach, lead_id
 from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
 from questions import Questions
@@ -698,8 +697,8 @@ class Handler(BaseHTTPRequestHandler):
         for s in t['sessions']:
             x = live.get(s['session_id']) or {}
             s.update(state=x.get('state'), machine=x.get('machine'), title=x.get('title'), doing=x.get('doing'),
-                     steps=x.get('steps') or [])
-        return self.send_json(200, t)
+                     last=x.get('last'), steps=x.get('steps') or [])
+        return self.send_json(200, dict(t, next_step=next_step(t)))
 
     def caller(self):
         """The calling device's tailnet identity (whois of the address `tailscale serve` forwarded), or None."""
@@ -816,8 +815,7 @@ class Handler(BaseHTTPRequestHandler):
         if who != 'owner':
             return self.send_json(403, {'error': 'forbidden: only he hands a lead to the agent'})
         try:
-            t = self.outreach.move(str(body.get('project') or ''), str(body.get('name') or ''), str(body.get('move') or ''),
-                                   body.get('note') or '', OWNER_ID)
+            t = self.outreach.move(str(body.get('lead') or ''), str(body.get('move') or ''), body.get('note') or '', OWNER_ID)
         except LookupError as e:
             return self.send_json(404, {'error': str(e)})
         except ValueError as e:
@@ -925,10 +923,13 @@ class Handler(BaseHTTPRequestHandler):
                 if why:
                     return self.send_json(400, {'error': f'refused: {why}'})
             if path == '/api/tasks':
-                return self.send_json(201, self.tasks.create(body, author))
+                t = self.tasks.create(body, author)
+                return self.send_json(201, dict(t, next_step=next_step(t)))
             out = self.task_write(int(m.group(1)), sub, body, author)
             if out is None:
                 return self.send_json(404, {'error': 'not found'})
+            if not sub:  # the page swaps its list row for this answer: it needs the step, like brief()
+                out = dict(out, next_step=next_step(out))
             return self.send_json(201 if sub else 200, out)
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
@@ -1052,7 +1053,8 @@ class Handler(BaseHTTPRequestHandler):
         """A job's last runs, or one run's log (hub/jobruns.py): private text, so his login or the token."""
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
-        got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None)
+        got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None,
+                                       (q.get('machine'), q.get('unit')))
         return self.send_json(200 if got else 404, got or {'error': 'no such job or run'})
 
     def get_ux(self, path, q):
@@ -1516,15 +1518,15 @@ def _released(questions, qid, body, who):
 # passing his words on logs as 'cli'.
 QUESTION_ACTIONS = {
     'answer': lambda qs, qid, body, who: qs.answer(qid, body, 'page' if who == 'owner' else 'cli', hands=who == 'owner'),
-    'reopen': lambda qs, qid, body, who: qs.reopen(qid),
-    'withdraw': lambda qs, qid, body, who: qs.withdraw(qid, body.get('note')),
+    'reopen': lambda qs, qid, body, who: qs.reopen(qid, withdrawn=bool(body.get('withdrawn'))),
+    'withdraw': lambda qs, qid, body, who: qs.withdraw(qid, body.get('note'), hands=who == 'owner'),
     'claim': _claimed,
     'release': _released,
     'waiting': lambda qs, qid, body, who: qs.waiting(qid),
     'handoff': lambda qs, qid, body, who: qs.handoff(qid, body.get('reason')),
     'see': lambda qs, qid, body, who: qs.add_see(qid, body),
     'flag': lambda qs, qid, body, who: qs.flag(qid, body.get('note')),
-    'later': lambda qs, qid, body, who: qs.later(qid, off=bool(body.get('off'))),
+    'later': lambda qs, qid, body, who: qs.later(qid, off=bool(body.get('off')), hands=who == 'owner'),
     'applied': lambda qs, qid, body, who: qs.applied(qid),
 }
 
@@ -1654,7 +1656,7 @@ def outreach_done(tasks, notices, then=None):
 
 
 def outreach_link(body):
-    """The lead card a move's task came from (the `Outreach lead: <project> / <name>` line outreach.move writes)."""
+    """The lead card a move's task came from (the `Outreach lead: <group> / <name> / <town>` line outreach.move writes)."""
     for line in (body or '').split('\n'):
         lead = line[len('Outreach lead: '):] if line.startswith('Outreach lead: ') else ''
         cut = lead.find(' / ', 1)  # the first ` / ` with a project before it and a name after it
@@ -1662,9 +1664,7 @@ def outreach_link(body):
             break
     else:
         return ''
-    slug = unicodedata.normalize('NFD', f'{lead[:cut].strip()}-{lead[cut + 3:].strip()}'.lower())
-    slug = re.sub(r'[^a-z0-9]+', '-', ''.join(c for c in slug if not unicodedata.combining(c)))
-    return '/outreach#leads?l=' + slug  # the page's leadId()
+    return '/outreach#leads?l=' + urllib.parse.quote(lead_id(lead.strip()))
 
 
 def start_background():

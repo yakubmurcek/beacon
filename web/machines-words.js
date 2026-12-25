@@ -88,7 +88,7 @@ export function osOf(m) {
   const role = String(m.role || '');
   const os = `${(m.versions?.os) || ''} ${(m.tailscale?.os) || ''}`;
   if (/\b(pi|raspberry)\b/i.test(role) || /raspbian|raspberry/i.test(os)) return 'raspberrypi';
-  if (/\b(mac\w*|laptop|iphone|ipad|phone|tablet)\b/i.test(role) && !/android/i.test(os)) return 'apple';
+  if (/\b(mac(book|mini)?s?|laptop|iphone|ipad|phone|tablet)\b/i.test(role) && !/android/i.test(os)) return 'apple';
   if (/mac ?os|darwin|\bios\b|ipados/i.test(os)) return 'apple';
   if (/windows/i.test(role) || /windows/i.test(os)) return 'windows';
   if (/android/i.test(role) || /android/i.test(os)) return 'android';
@@ -128,6 +128,9 @@ const REASON = [
   [/\b(HTTP|status|error):? 40[13]\b|unauthori[sz]ed|forbidden|(token|session|login|sign-?in|credential)s? (has |have |is )?expired|not (signed|logged) in|login required/i, 'Sign-in refused'],
   [/browser has been closed|page crashed/i, 'Browser closed early'],
   [/did not start/i, 'Did not start'],
+  [/^one run has been going/i, 'Hung'],
+  [/container keeps restarting/i, 'Keeps restarting'],
+  [/own health check/i, 'Fails its health check'],
   [/no longer running/i, 'Stopped running'],
   [/no longer (scheduled|there)/i, 'Off the schedule'],
   [/timed? ?out|timeout|deadline exceeded/i, 'Took too long'],
@@ -174,10 +177,15 @@ export const reasons = (x) => (x.all.length === 1 ? reason(x.all[0].j) : x.all.m
 export function cadence(j) {
   if (j.kind === 'daemon' || j.desc === 'always on') return 'always on';
   const every = String(j.desc || '').match(/^every (\d+) s$/);
-  const sec = every ? Number(every[1]) : j.next_run && j.last_run && j.next_run > j.last_run ? j.next_run - j.last_run : 0;
+  const gap = !every && j.next_run && j.last_run && j.next_run > j.last_run ? j.next_run - j.last_run : 0;
+  const sec = every ? Number(every[1]) : gap;
   if (!sec) return '';
   if (Math.abs(sec - DAY) < 1800) return 'daily';  // timers drift a little: 3590 s reads "hourly"
   if (Math.abs(sec - 3600) < 120) return 'hourly';
+  if (gap && Math.abs(gap - 7 * DAY) < 1800) return 'weekly';
+  // From the last run to the next is the job's rhythm only when it is a whole share of a day: after a run started by
+  // hand it is any odd stretch ("every 7 h" for a daily job), and that says nothing.
+  if (gap && !(gap < DAY && DAY % (Math.round(gap / 300) * 300) === 0 && Math.abs(gap - Math.round(gap / 300) * 300) < 60)) return '';
   return `every ${sec >= 3300 && sec < 2 * DAY ? `${Math.round(sec / 3600)} h` : span(sec)}`;
 }
 

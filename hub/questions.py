@@ -249,6 +249,8 @@ STALE_DAYS = 7
 # A session's open card older than this, on the same task as a newer one he just answered, is behind the work
 # (?328 "plug in a cable" stayed after the pad worked, 2026-11-23). Cards asked together, in one go, are kept.
 SUPERSEDED_SEC = 600
+SUPERSEDED_NOTE = 'he answered a newer card of the same session (?{})'  # reopen() finds them by it
+TASK_CLOSED = 'task closed'
 # His own words on a task (an answer that is not the agent's pick), from the last days, are shown to an agent
 # before it asks again on that task (?292, ?294 asked what he had answered; a TikTok slide card went 8 rounds).
 SAID_DAYS, SAID_MAX = 7, 5
@@ -296,7 +298,8 @@ class Questions:
     def __init__(self, store, tasks=None):
         self.store = store
         self.tasks = tasks
-        self.on_created = self.on_answered = None  # hub/rules.py listens: propose rules, answer by them
+        # hub/rules.py listens: propose rules, answer by them, follow a proposal that is withdrawn or undone
+        self.on_created = self.on_answered = self.on_withdrawn = self.on_reopened = None
         self.cardrules = None  # hub/cardrules.py, set by the server: his 👎 teaches it, refusals are logged there
         self.harvesting = False  # the live hub (server.py) turns it on: tests never run `gh`
         with store.connect() as con:
@@ -321,6 +324,11 @@ class Questions:
     def row(r):
         q = dict(r)
         q['options'] = [o for o in json.loads(q['options'] or '[]') if not put_off(o.get('label'))]
+        # Asked as -o "Yes (recommended)" -d Yes: the pick is that option, named the way the pages compare it.
+        pick = q['default_answer']
+        q['default_answer'] = next((o['label'] for o in q['options'] if same(o['label'], pick)), pick)
+        if (q.get('later_until') or 0) <= time.time():  # a rest that is over is no rest: only expire_stale reads the past one
+            q['later_until'] = None
         q['blocking'], q['standing'] = bool(q['blocking']), bool(q['standing'])
         q['asked_blocking'] = bool(q.get('asked_blocking'))
         q['project_asked'] = bool(q.get('project_asked'))
@@ -703,7 +711,8 @@ class Questions:
         return [q for q in map(self.row, rows) if not q['matched_default'] and (q['answer'] or '').strip()][:SAID_MAX]
 
     def expire_stale(self, now=None):
-        """Open cards older than STALE_DAYS leave the deck (withdrawn, a note on the task). Returns how many."""
+        """Open cards older than STALE_DAYS leave the deck (withdrawn, a note on the task). Returns how many.
+        One he put off or opened again counts from then (later_until): he said he still wants it."""
         now = now or time.time()
         self.expired_at = now
         if not self.expiring.acquire(blocking=False):  # another request is on it
@@ -711,7 +720,8 @@ class Questions:
         try:
             # Blocking cards and to-dos stay: an agent holds work on them, and a withdrawn one would stall it unseen.
             with self.store.connect() as con:
-                rows = con.execute("SELECT id, task_id, question FROM questions WHERE status = 'open' AND created_at < ? "
+                rows = con.execute("SELECT id, task_id, question FROM questions WHERE status = 'open' "
+                                   "AND MAX(created_at, COALESCE(later_until, 0)) < ? "
                                    "AND blocking = 0 AND COALESCE(steps, '[]') IN ('', '[]')",
                                    (now - STALE_DAYS * 86400,)).fetchall()
             rows = [r for r in rows if self.withdraw(r['id'], STALE_NOTE)['answer_note'] == STALE_NOTE]
@@ -735,7 +745,7 @@ class Questions:
                 "AND created_at < ? AND blocking = 0 AND COALESCE(steps, '[]') IN ('', '[]')",
                 (q['session_id'], q['task_id'], q['id'], q['created_at'] - SUPERSEDED_SEC))]
         for qid in ids:
-            self.withdraw(qid, f"he answered a newer card of the same session (?{q['id']})", drop=False)
+            self.withdraw(qid, SUPERSEDED_NOTE.format(q['id']), drop=False)
         if ids and self.tasks is not None:  # the older cards were all it held: the asking session carries on
             self.drop_emptied(q['task_id'], 'dropped', HANDED_BACK)
 
@@ -813,45 +823,75 @@ class Questions:
         self.notify(self.on_answered, q)
         return q
 
-    def reopen(self, qid):
-        """Undo an answer the asker hasn't taken yet."""
+    def reopen(self, qid, withdrawn=False):
+        """Undo an answer the asker hasn't taken yet, or a withdrawal, with what it took along: the older cards that
+        answer put behind the work, and the task the hub had filed only to hold this question.
+        `withdrawn`: only a withdrawal; a card he answered meanwhile (another device) keeps its answer."""
         q = self.get(qid)
         if not q:
             return None
-        if q['status'] == 'open':
+        if q['status'] == 'open' or (withdrawn and q['status'] != 'withdrawn'):
             return q
         if q['applied_at']:
             raise ValueError('status: the agent already took this answer')
+        now = time.time()  # also its later_until: the week it may sit unanswered starts again (expire_stale)
         with self.store.connect() as con:  # only while nobody has taken it: a claim that lands now wins (task 1899)
             cur = con.execute('UPDATE questions SET status = ?, answer = NULL, answer_note = NULL, standing = 0, '
                               'answered_via = NULL, answered_at = NULL, handoff_at = NULL, handoff_reason = NULL, '
-                              'later_until = NULL, updated_at = ? '
-                              'WHERE id = ? AND applied_at IS NULL', ('open', time.time(), qid))
+                              'later_until = ?, updated_at = ? '
+                              'WHERE id = ? AND applied_at IS NULL', ('open', now, now, qid))
+            behind = [r['id'] for r in con.execute("SELECT id FROM questions WHERE status = 'withdrawn' AND answer_note = ?",
+                                                   (SUPERSEDED_NOTE.format(qid),))]
         if not cur.rowcount:  # claimed between the read above and the write: it stays answered, a run has it
             raise ValueError('status: the agent already took this answer')
+        t = self.tasks.get(q['task_id']) if self.tasks is not None and q['task_id'] else None
+        if self.tasks is not None and t and t['status'] == 'dropped' and DECISION_TAG in t['tags']:
+            # left closed, it takes the card away again
+            self.tasks.update(t['id'], {'status': 'todo'})
+        for old in behind:
+            self.reopen(old)
+        self.notify(self.on_reopened, q)
         return self.get(qid)
 
-    def later(self, qid, off=False):
+    @staticmethod
+    def still_open(q):
+        """His own tap on a card settled meanwhile (another device, a rule) is refused: told it worked, he would undo
+        it, and that undo takes the real answer away."""
+        if q['status'] != 'open':
+            raise ValueError(f'status: this question is already {q["status"]}')
+
+    def later(self, qid, off=False, hands=False):
         """His Later: the card leaves the deck, the badge and talk for LATER_SECONDS on every device,
         then comes back by itself. It stays open: the asker still waits, nobody is woken.
-        `off` brings it back now."""
+        `off` brings it back now. `hands`: his own tap (still_open)."""
+        q = self.get(qid)
+        if q and hands and not off:
+            self.still_open(q)
         with self.store.connect() as con:
             con.execute('UPDATE questions SET later_until = ?, updated_at = ? WHERE id = ? AND status = ?',
-                        (None if off else time.time() + LATER_SECONDS, time.time(), qid, 'open'))
+                        (time.time() + (0 if off else LATER_SECONDS), time.time(), qid, 'open'))
         return self.get(qid)
 
-    def withdraw(self, qid, note=None, drop=True):
-        """The asker no longer needs it (it found out, or the work moved on), or he dismissed it."""
+    def withdraw(self, qid, note=None, drop=True, hands=False):
+        """The asker no longer needs it (it found out, or the work moved on): nothing to do when it is settled already.
+        `hands`: he dismissed it himself, which only an open card takes (still_open)."""
         q = self.get(qid)
         if not q:
             return None
+        if hands:
+            self.still_open(q)
         if q['status'] == 'open':
             with self.store.connect() as con:  # never over an answer that landed meanwhile
                 cur = con.execute('UPDATE questions SET status = ?, answer_note = ?, updated_at = ? WHERE id = ? AND status = ?',
                                   ('withdrawn', text(note, 'note', TEXT_MAX), time.time(), qid, 'open'))
             if cur.rowcount and drop and q['task_id'] and self.tasks is not None:
                 self.drop_emptied(q['task_id'])
-        return self.get(qid)
+            q = self.get(qid) or q
+            if cur.rowcount:
+                self.notify(self.on_withdrawn, {**q, 'dismissed': hands or note == TASK_CLOSED})
+            elif hands:
+                self.still_open(q)
+        return q
 
     def drop_emptied(self, task_id, status='dropped', why=''):
         """A task the hub filed only to hold a question, with nothing left on it: closed, never done (2026-12-14:
@@ -956,7 +996,7 @@ class Questions:
                 "WHERE q.status = 'open' AND t.status IN ('done', 'dropped')"
                 + (' AND q.task_id = ?' if task_id is not None else ''), () if task_id is None else (task_id,))]
         for qid in ids:
-            self.withdraw(qid, 'task closed')
+            self.withdraw(qid, TASK_CLOSED)
         return len(ids)
 
     # ------------------------------------------------------------ the gate's approvals and log
@@ -1070,6 +1110,8 @@ class Questions:
         said make it a rule. A kind he always settles the agent's way is the next rule to write."""
         out = {}
         for x in self.list('answered', since=since, limit=5000):
+            if x['answered_via'] == 'rule' or x['kind'] == FEEDBACK_KIND:  # not an answer he gave to a question
+                continue
             k = out.setdefault(x['kind'], {'kind': x['kind'], 'answered': 0, 'took_default': 0, 'standing': 0, 'last': 0})
             k['answered'] += 1
             k['took_default'] += bool(x['matched_default'])

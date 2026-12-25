@@ -100,7 +100,7 @@ window.addEventListener('hashchange', () => { readHash(); void load(); });
 let resizeTimer;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
-  // Charts size to their container: redraw every view, the day's pace chart included.
+  // Charts size to their container: redraw every view.
   resizeTimer = setTimeout(() => { if (state.data) render(); }, 150);
 });
 
@@ -136,7 +136,8 @@ function refresh() {
 let appTag = null;
 setInterval(() => {
   if (document.hidden || !$('drawer').hidden) return;
-  fetch('app.js', { method: 'HEAD', cache: 'no-store' }).then((r) => {
+  // The page's own tag covers every script and style it loads (hub/assets.py); app.js alone misses usage-*.js.
+  fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }).then((r) => {
     const tag = r.headers.get('ETag');
     if (appTag && tag && tag !== appTag) location.reload();
     appTag = tag || appTag;

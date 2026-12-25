@@ -364,10 +364,10 @@ async function dismissQuestion(q, onChange) {
   try {
     await api(`/api/questions/${q.id}/withdraw`, { note: 'dismissed by him: not needed' });
     toast('Removed');
-    onChange();
   } catch (e) {
     showError(e);
   }
+  onChange();  // refused: the card was settled on another device, and the fresh list says so
 }
 
 // The task behind a card is no longer wanted: dropping it withdraws every open card on it (hub: a closed task's

@@ -129,6 +129,13 @@ class QuestionsStoreTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.qs.reopen(q['id'])
 
+    def test_undoing_a_closed_task_keeps_an_answer_given_on_another_device(self):
+        kept, back = (self.qs.create({'question': f'{x}?', 'options': ['a', 'b']}) for x in 'xy')
+        self.qs.answer(kept['id'], {'answer': 'b'})
+        self.qs.withdraw(back['id'], 'task closed')
+        self.assertEqual([self.qs.reopen(q['id'], withdrawn=True)['status'] for q in (kept, back)], ['answered', 'open'])
+        self.assertEqual(self.qs.get(kept['id'])['answer'], 'b')
+
     def test_an_undo_never_reopens_an_answer_claimed_meanwhile(self):
         q = self.qs.create({'question': 'x?', 'options': ['a', 'b']})
         self.qs.answer(q['id'], {'answer': 'b'})
@@ -270,6 +277,56 @@ class QuestionsStoreTest(unittest.TestCase):
         self.qs.reopen(q['id'])  # an undone answer is a fresh card, never one resting under an old Later
         self.assertEqual([x['id'] for x in self.qs.awake()], [q['id']])
 
+    def aged(self, qid, days):
+        """Asked that long ago, by an agent that went on with its default (a blocking card never expires)."""
+        with self.store.connect() as con:
+            con.execute('UPDATE questions SET created_at = ?, blocking = 0 WHERE id = ?', (time.time() - days * 86400, qid))
+
+    def test_an_old_card_he_wants_back_gets_a_fresh_week(self):
+        undone, rested, back, stale = [self.qs.create({'question': f'{x}?', 'options': ['yes', 'no']})['id'] for x in 'abcd']
+        for qid in (undone, rested, back, stale):
+            self.aged(qid, 8)
+        self.qs.answer(undone, {'answer': 'yes'})
+        self.assertIsNone(self.qs.reopen(undone)['later_until'])  # on the deck at once, not resting
+        self.qs.later(rested)
+        self.qs.later(back)
+        self.assertIsNone(self.qs.later(back, off=True)['later_until'])
+        self.assertEqual(self.qs.expire_stale(), 1)
+        self.assertEqual(sorted(q['id'] for q in self.qs.list('open')), [undone, rested, back])
+        self.assertEqual(self.qs.expire_stale(time.time() + 8 * 86400), 3)  # unanswered for a week again: they go too
+
+    def test_undoing_a_dismissal_brings_its_task_back(self):
+        q = self.qs.create({'question': 'Ship it?', 'options': ['yes', 'no']})
+        self.qs.withdraw(q['id'], 'dismissed by him: not needed')
+        self.assertEqual(self.tasks.get(q['task_id'])['status'], 'dropped')
+        self.qs.reopen(q['id'])
+        self.assertEqual(self.tasks.get(q['task_id'])['status'], 'todo')
+        self.assertEqual(Questions(self.store, self.tasks).get(q['id'])['status'], 'open')  # and a hub restart leaves it
+
+    def test_undoing_an_answer_brings_back_the_older_cards_it_removed(self):
+        t = self.tasks.create({'title': 'Logo'})
+        old, gone, new = [self.qs.create({'question': x, 'options': ['A', 'B'], 'task_id': t['id'], 'session_id': 's1'})['id']
+                          for x in ('Which logo?', 'Which size?', 'Which font?')]
+        self.aged(old, 1)
+        self.qs.withdraw(gone, 'found out')
+        self.qs.answer(new, {'answer': 'A'})
+        self.assertEqual(self.qs.get(old)['status'], 'withdrawn')
+        self.qs.reopen(new)
+        self.assertEqual([self.qs.get(x)['status'] for x in (old, gone, new)], ['open', 'withdrawn', 'open'])
+
+    def test_the_default_is_the_option_it_names(self):
+        q = self.qs.create({'question': 'Ship it?', 'options': ['No', 'Yes (recommended)'], 'default': 'yes'})
+        self.assertEqual(q['default_answer'], 'Yes (recommended)')  # the page marks the pick by its label
+        q = self.qs.create({'question': 'Which one?', 'options': ['A', 'B'], 'default': 'neither'})
+        self.assertEqual(q['default_answer'], 'neither')
+
+    def test_kinds_count_only_his_own_answers(self):
+        for via in ('page', 'rule'):
+            q = self.qs.create({'question': f'Setup {via}?', 'options': ['yes'], 'kind': 'setup'})
+            self.qs.answer(q['id'], {'answer': 'yes'}, via=via)
+        self.qs.create({'question': 'Fix the header', 'kind': 'feedback', 'answer': 'too big', 'via': 'page'})
+        self.assertEqual([(k['kind'], k['answered']) for k in self.qs.kinds()], [('setup', 1)])
+
     def test_his_note_then_the_close_keeps_his_answer(self):
         t = self.tasks.create({'title': 'Pick a plan'})
         self.tasks.comment(t['id'], '⏳ Needs you: monthly or yearly?', 'task-agent')
@@ -322,6 +379,16 @@ class QuestionsApiTest(LiveHub, unittest.TestCase):
         self.assertEqual(self.call('/api/questions/kinds')[1]['kinds'][0]['answered'], 1)
         self.assertEqual(self.call('/api/questions/999')[0], 404)
         self.assertEqual(self.call('/api/questions?since=soon')[0], 400)
+
+    def test_his_tap_on_a_card_settled_meanwhile_is_refused(self):
+        _, q = self.call('/api/questions', {'question': 'Ship it?', 'options': ['Yes', 'No']}, self.AGENT)
+        self.call(f"/api/questions/{q['id']}/answer", {'answer': 'No'}, self.me())  # on his phone
+        for act in ('withdraw', 'later'):  # then on a computer that still shows it
+            code, out = self.call(f"/api/questions/{q['id']}/{act}", {}, self.me())
+            self.assertEqual((code, out['error']), (400, 'bad request: status: this question is already answered'))
+        self.assertEqual(self.call(f"/api/questions/{q['id']}/later", {'off': True}, self.me())[0], 200)
+        code, out = self.call(f"/api/questions/{q['id']}/withdraw", {}, self.AGENT)  # an agent tidying up needs no answer to that
+        self.assertEqual((code, out['status'], out['answer']), (200, 'answered', 'No'))
 
     def test_closing_a_task_through_the_api_withdraws_its_question(self):
         _, t = self.call('/api/tasks', {'title': 'Pick a plan', 'body': '## Goal\nx\n## Done-test\npicked\n## Steps\n1. z'}, self.AGENT)
