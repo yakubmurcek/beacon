@@ -3234,8 +3234,9 @@ def automerge_one(pr, rules, env, tried, yes='', still=None):
     record = f"{pr['headRefOid']} {yes}"
     if (not passed or yes) and tried.get(pr['url'] + '#said') != record:  # once per head and yes, not per try
         said = (yes and yes + '\n\n') + (rules.get('rollback') or ROLLBACK)
-        c = subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', said], env=env, capture_output=True, timeout=60, check=False)
-        if not c.returncode:
+        told = subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', said], env=env, capture_output=True, timeout=60,
+                              check=False)
+        if not told.returncode:
             tried[pr['url'] + '#said'] = record
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)

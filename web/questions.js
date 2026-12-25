@@ -4,8 +4,9 @@ import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, mar
 import { pname, projChip, projectColor, loadProjectColors } from './names.js';
 import { cardShape, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico, typed } from './qdeck.js';
+import { shapeOff } from './load.js';
 import './viewer.js';
-import './yes.js';  // the finished changes one yes lets go live, above the deck
+import { drawn as yesDrawn } from './yes.js';  // the finished changes one yes lets go live, above the deck
 import { mountMoves } from './moves.js';
 
 mountMoves('decisions');  // the page's next moves, one tap away (hub/moves.py)
@@ -23,7 +24,7 @@ async function load() {
   const started = Date.now();
   try {
     const [qs, es] = await Promise.all([api('/api/questions?status=open&limit=500'),
-      api('/api/endings').catch(() => ({ endings: state.endings }))]);
+      api('/api/endings').catch(() => ({ endings: state.endings })), state.loaded || Promise.race([yesDrawn, new Promise((go) => { setTimeout(go, 1500); })])]);
     // A list fetched after an answer landed is the truth; an older one still holds cards he already answered.
     for (const [id, s] of sent) if (s.done && s.done < started) sent.delete(id);
     state.open = qs.questions.filter((q) => !sent.has(q.id));
@@ -898,6 +899,7 @@ async function render() {
   else if (state.loaded) out = viewOpen();
   else return;  // the shape in the HTML stands until the cards are here
   if (seq !== renderSeq) return;  // a newer render started while this one waited on the hub
+  shapeOff();
   $('view').replaceChildren(...[out].flat(2).filter(Boolean));
   focusOwn();
 }

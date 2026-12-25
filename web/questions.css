@@ -2,6 +2,9 @@
    big buttons for a thumb. */
 .decisions-page { --page-w: 640px; }
 #view { gap: 28px; margin-top: 10px; }
+/* One grey shape for both parts: the changes and the deck take its place together, so neither pushes the other. */
+main > .sk { margin-top: 10px; }
+main:has(> .sk) > :is(#yes, #view) { display: none; }
 .group { display: grid; gap: 12px; }
 .group-head { display: grid; gap: 2px; }
 .group .group-head h2 { margin: 0; font: 800 24px/1.1 var(--display); letter-spacing: -0.02em; text-transform: none; color: var(--text); }

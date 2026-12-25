@@ -1,7 +1,7 @@
 // One yes finishes them (task 2764): the finished changes only he may allow, on top of Decisions. One at a time, or all
 // of them with ticks when he asks for that; his passkey signs exactly what is written here, and the merge gate does the rest (hub/owneryes.py, client/yesgate.py).
 // What is shown and what is signed come from the same item: never draw a word here that is not in it.
-import { ago, api, h, keepFresh, s, toast } from './shared.js';
+import { ago, api, h, keepFresh, s, snap, toast } from './shared.js';
 import { loadProjectColors } from './names.js';
 import { projPill } from './qdeck.js';
 import { signedText } from './yes-text.js';
@@ -212,11 +212,15 @@ async function load() {
   try { view = await api('/api/yes'); } catch { return; }  // the page's own error line speaks for the hub
   if (st.saying || st.busy) return;  // what is signed is what is drawn: nothing new behind a page that can't redraw now
   st.view = view;
+  snap.set('yes', view);
   const sig = JSON.stringify(st.view);
   if (sig !== st.sig) { st.sig = sig; paint(); }
 }
 
 addEventListener('hashchange', paint);
 keepFresh(load, 20000, () => !st.saying && !st.busy);
+st.view = snap.get('yes');  // what it showed last time, at once; a yes to an item that changed since is refused by the hub
+if (st.view) paint();
 void loadProjectColors().then(paint);
-void load();
+/** The first answer is drawn: the deck under it waits for this on a first visit, so it does not jump. */
+export const drawn = load();
