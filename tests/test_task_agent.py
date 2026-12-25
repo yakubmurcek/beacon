@@ -83,6 +83,7 @@ echo "$@" >> "$STUB_GH_LOG"
 run="{\"__typename\": \"CheckRun\", \"name\": \"ci\", \"status\": \"${STUB_GH_RUN:-COMPLETED}\""
 [ "$1 $2 $5" = "pr view statusCheckRollup" ] && {
   echo "{\"statusCheckRollup\": [$run, \"conclusion\": \"${STUB_GH_CHECK:-SUCCESS}\"}]}"; exit 0; }
+[ "$1 $2 $5" = "pr view headRefOid" ] && [ -z "$STUB_GH_EXIT" ] && { echo '{"headRefOid": "sha7"}'; exit 0; }
 [ "$1 $2" = "pr diff" ] && echo "+the fix"
 case "$*" in *owner-keys.json) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;; "api repos/acme/beacon") echo '{}'; exit 0;; esac
 [ "$1 $2" = "pr view" ] && [ -f "$STUB_GH_LOG.merged" ] && { cat "$STUB_GH_LOG.merged"; exit 0; }
@@ -1238,7 +1239,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         tid = self.with_pr()
         self.assertEqual(self.agent.main(['reply', f'#{tid}', 'Merge!']), 0)
         log = open(self.gh_log).read()
-        self.assertIn('pr merge https://github.com/o/r/pull/7 --squash --delete-branch', log)
+        self.assertIn('pr merge https://github.com/o/r/pull/7 --squash --delete-branch --match-head-commit sha7', log)
         t = self.tasks.get(tid)
         self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'decisions-reply'))
 

@@ -4048,6 +4048,14 @@ def take_answers(tid):
         print(f'task-agent: answers on #{tid} not claimed: {e}', file=sys.stderr)
 
 
+def head_now(pr, env):
+    """The PR's newest commit, '' when GitHub does not say."""
+    try:
+        return str((gh_json(['pr', 'view', pr, '--json', 'headRefOid'], env) or {}).get('headRefOid') or '')
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        return ''
+
+
 def reply(tid, text, noted=False):
     """His answer about a task from the Decisions page, passed on verbatim by answer-dispatcher. `merge` merges the PR
     agent opened, `drop` drops the task, `mine` keeps it his; anything else is an answer or a
@@ -4073,7 +4081,10 @@ def reply(tid, text, noted=False):
             print(f"There's nothing to merge on #{tid} yet.")
             return 1
         env = gh_env()
-        head = (gh_json(['pr', 'view', pr, '--json', 'headRefOid'], env) or {}).get('headRefOid') or ''
+        head = head_now(pr, env)
+        if not head:  # never merged without knowing which version was checked
+            print(f"Couldn't read #{tid}'s change on GitHub. Say merge again in a while.")
+            return 1
         signed = has_key(env)
         if signed and needs_signed_yes(pr, env):  # a typed word can come from an agent too: a risky change takes his passkey
             note(tid, f'⚠️ {pr} is risky, so a typed "merge" does not finish it: tick it on Decisions and confirm there.')
