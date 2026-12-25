@@ -50,6 +50,7 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 | Outdated copies on any machine (checkouts, files, tool versions, dead hooks) | `hub/freshness.py`, docs/reference.md "Outdated copies" |
 | Jobs that run a model by themselves, their model and cost | `hub/aijobs.py`, docs/reference.md "AI jobs" |
 | Phone pings and the inbox: what buzzes, caps, digest, Web Push | `hub/notify.py`, `hub/webpush.py`, docs/reference.md "Inbox and phone pings" |
+| The one way any agent starts: policy table, run record, merge gate | `client/agentrun.py`, docs/reference.md "One start for every agent" |
 | Live agents Beacon starts: answers pushed into the chat that asked (channel, dialog hook, reopen) | `client/beacon-agent`, docs/reference.md "Live agents" |
 | Beacon map: every thing Beacon does as a star, its live state, flow, knobs and code (`/beacon-map`, a Labs experiment); a new code file (hub/, client/, collector/, jobsearch/) must join a feature there or `tests/test_featuremap.py` fails; every job and pipeline in the workflow registry shows by itself ("Runs by itself"), so a new background job needs only its registry entry | `web/features.json`, `hub/featuremap.py`, docs/reference.md "Beacon map" |
 | Bad decision cards: the lint every ask passes, his 👎 flags, the one log | `hub/questions.py` (`lint`, `flag`, `bad`), docs/reference.md "Bad questions" |

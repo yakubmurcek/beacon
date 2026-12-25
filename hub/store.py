@@ -33,7 +33,9 @@ IDLE_MIN = 15           # shorter quiet stretches are not listed as gaps
 # one is older than this is asleep or off: its sessions can't be doing anything.
 LIVE_STALE_SEC = 150
 LIVE_STATES = ('waiting', 'working', 'idle', 'done')
-LIVE_TEXT = ('agent', 'id', 'title', 'project', 'branch', 'model', 'doing', 'prompt')
+# started_by, started_task: how Beacon started it (client/agentrun.py's trigger: task, move, repo, check, answer,
+# live) and for which task; None when he did
+LIVE_TEXT = ('agent', 'id', 'title', 'project', 'branch', 'model', 'doing', 'prompt', 'started_by', 'started_task')
 # Texts agents log in the user's slot that no human typed to the agent: Codex's own action
 # reviews, `!` shell commands (these can carry secrets), permission replies, injected
 # reminders. Dropped on ingest and purged at start, whatever collector version sent them.
