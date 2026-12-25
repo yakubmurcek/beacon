@@ -2695,6 +2695,8 @@ class AutoMergeTest(unittest.TestCase):
         self.addCleanup(setattr, self.agent.cli, 'call', self.agent.cli.call)  # shared module
         self.agent.up_to_date = lambda pr, repo, env: True
         self.agent.repo_slug = lambda d: 'o/app'
+        self.rule_repos = self.agent.github_rule_repos  # its own test below; the rest see the checkouts only
+        self.agent.github_rule_repos = lambda env: []
         self.gh_rules = {'o/app': self.RULES}  # the rules on each repo's default branch on GitHub
         self.agent.github_rules = lambda slug, env: self.gh_rules.get(slug)
         self.pr_commits = []
@@ -3346,6 +3348,33 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.automerge()
         self.assertEqual(self.merged, ['https://github.com/o/app/pull/1'])
 
+    def test_a_repo_with_rules_only_on_github_is_found_without_a_checkout(self):
+        """A repo whose rules file is on GitHub but has no checkout here (or a stale one) still joins the gate; a
+        failed GitHub read keeps the checkouts' list."""
+        pages = [{'data': {'repositoryOwner': {'repositories': {
+                     'pageInfo': {'hasNextPage': True, 'endCursor': 'c1'},
+                     'nodes': [{'nameWithOwner': 'o/fresh', 'agent': {'id': 'x'}, 'claude': None},
+                               {'nameWithOwner': 'o/plain', 'agent': None, 'claude': None},
+                               {'nameWithOwner': 'O/App', 'agent': {'id': 'y'}, 'claude': None}]}}}},
+                 {'data': {'repositoryOwner': {'repositories': {
+                     'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                     'nodes': [{'nameWithOwner': 'o/old', 'agent': None, 'claude': {'id': 'z'}}]}}}}]
+        asked = []
+        def gh_json(args, env):
+            asked.append(args)
+            return pages[len(asked) - 1]
+        self.agent.gh_json = gh_json
+        self.agent.github_rule_repos = self.rule_repos
+        self.assertEqual(self.agent.automerge_repos({}), ['o/app', 'o/fresh', 'o/old'])  # o/app: the checkout's case
+        self.assertIn('after=c1', asked[1])  # the second page is asked from where the first ended
+        self.assertNotIn('after=c1', asked[0])
+        def broken(args, env):
+            raise RuntimeError('HTTP 502')
+        self.agent.gh_json = broken
+        self.assertEqual(self.agent.automerge_repos({}), ['o/app'])
+        self.agent.gh_json = lambda args, env: {'errors': [{'message': 'rate limited'}]}  # no data: a failed read
+        self.assertEqual(self.agent.automerge_repos({}), ['o/app'])
+
     def test_github_rules_for_another_repo_are_ignored(self):
         loader = importlib.machinery.SourceFileLoader('task_agent_gh2', os.path.join(ROOT, 'client', 'task-agent'))
         spec = importlib.util.spec_from_loader('task_agent_gh2', loader)
@@ -3356,6 +3385,37 @@ class AutoMergeTest(unittest.TestCase):
         fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(
             cmd, 0, json.dumps(dict(self.RULES, repo='o/web')), '')
         self.assertIsNone(fresh.github_rules('o/app', {}))
+
+    def test_the_starter_rules_work_copied_as_is(self):
+        """docs/automerge.starter.json, copied unchanged into a new repo, is that repo's rules: its own slug, only the
+        owner's PRs, and its denials hold (its own file, CI, dependencies, auth, a schema line)."""
+        with open(os.path.join(ROOT, 'docs', 'automerge.starter.json')) as f:
+            starter = json.load(f)
+        self.assertNotIn('repo', starter)
+        self.assertNotIn('authors', starter)
+        loader = importlib.machinery.SourceFileLoader('task_agent_gh3', os.path.join(ROOT, 'client', 'task-agent'))
+        spec = importlib.util.spec_from_loader('task_agent_gh3', loader)
+        fresh = importlib.util.module_from_spec(spec)
+        loader.exec_module(fresh)
+        real = fresh.subprocess.run
+        self.addCleanup(setattr, fresh.subprocess, 'run', real)
+        fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(cmd, 0, json.dumps(starter), '')
+        rules = fresh.github_rules('o/new', {})
+        self.assertEqual(fresh.github_rules('O/New', {})['repo'], 'o/new')  # one key whatever the case it was found in
+        self.assertEqual(rules['repo'], 'o/new')
+        self.assertEqual(fresh.below_line(dict(self.pr(1, 'Fix the header'), author={'login': fresh.GITHUB}), rules), '')
+        self.assertIn('own PR', fresh.below_line(self.pr(1, 'Fix the header'), rules))  # 'bot' is not the owner
+        self.assertIn('own PR', fresh.below_line(dict(self.pr(1, 'Fix the header'), author={'login': fresh.GITHUB}),
+                                                 dict(rules, authors=[])))  # an explicit empty list stays empty
+        for path in ('.agent/automerge.json', '.github/workflows/check.yml', 'package.json', 'pnpm-lock.yaml',
+                     'lib/auth/session.ts', 'supabase/migrations/1.sql', 'CLAUDE.md', 'scripts/check', 'uv.lock',
+                     'web/vite.config.ts', 'web/.claude/settings.json', 'deploy/app.service', '.sops.yaml'):
+            self.assertIn('touches', fresh.files_problem([self.file(path)], rules), path)
+        self.assertEqual(fresh.files_problem([self.file('app/page.tsx', patch='+<h1>Hi</h1>')], rules), '')
+        self.assertTrue(fresh.files_problem([self.file('app/db.py', patch='+DELETE FROM users')], rules))
+        named = dict(starter, repo='o/web')  # a copy that names another repo stays that repo's
+        fresh.subprocess.run = lambda cmd, *a, **k: fresh.subprocess.CompletedProcess(cmd, 0, json.dumps(named), '')
+        self.assertIsNone(fresh.github_rules('o/new', {}))
 
     def test_only_prs_an_unattended_run_labelled_qualify(self):
         self.assertEqual(self.agent.below_line(self.pr(1, 'fix: a'), self.RULES), '')
