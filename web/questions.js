@@ -2,7 +2,7 @@
 // (hub/questions.py). Builds on shared.js. Views by hash: #/ (open), #/q/<id>, #/log, #/log/<kind>, #/learned[/<rule id>] (#/rules still works), #/finished.
 import { $, ago, api, clock, date, dayMonth, dayShort, h, isoDay, keepFresh, markdown, openMenu, picture, pragueToday, setDecisionsBadge, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, loadProjectColors } from './names.js';
-import { cardShape, dropTaskOf, projectName } from './qcards.js';
+import { cardShape, draftEdited, draftOf, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico, typed } from './qdeck.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
@@ -44,7 +44,7 @@ async function load() {
   const changed = sig !== state.sig;
   state.sig = sig;
   if (!changed || !['open', 'finished'].includes(current().view)) return;
-  if (deck.dragging || deck.busy || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
+  if (deck.dragging || deck.busy || draftEdited() || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
   void render();
 }
 // What the deck shows of each question: a new one, a reworded one or a new screenshot repaints, nothing else.
@@ -401,7 +401,7 @@ const refusal = (e) => { const m = String(e?.message || e).replace(/^(bad reques
 /** The hub no longer takes an answer to this card: he answered it on another device, or the asker took it back. */
 const settledElsewhere = (e) => /^(bad request: )?status: /.test(String(e?.message || ''));
 /** He is writing on the card now shown: swapped under his hands, his words would go to the other card. */
-const halfTyped = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea'))].some((x) => x.value.trim() !== '');
+const halfTyped = () => draftEdited() || [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea:not(.qdraft textarea)'))].some((x) => x.value.trim() !== '');
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
@@ -448,7 +448,7 @@ function deckAnswer(q, text, el) {
   const next = nextAfter(q);
   deck.done += 1;
   typed.delete(q.id);
-  send(q, `/api/questions/${q.id}/answer`, { answer: text, note }, `Sent: ${text}`,
+  send(q, `/api/questions/${q.id}/answer`, { answer: text, note, draft: draftOf(el) }, `Sent: ${text}`,
     () => { if (own) typed.set(q.id, own); deck.cur = q.id; deck.done = Math.max(0, deck.done - 1); });
   dropOpen(q.id);
   fly(el, 'up', () => { deck.cur = next ? next.id : null; void render(); });
