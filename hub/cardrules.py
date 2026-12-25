@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS card_checks (
   qid INTEGER,
   session_id TEXT,
   asked_by TEXT,
-  kind TEXT NOT NULL,                -- ask | ending | flag
+  kind TEXT NOT NULL,                -- ask | ending | flag | leftover (hub/leftovers.py)
   verdict TEXT NOT NULL,             -- refused | dropped | reworded | learned | repeat | taken-back | skipped | failed
   called INTEGER NOT NULL DEFAULT 0, -- a model call was made (counts toward the cap)
   rules TEXT NOT NULL DEFAULT '[]',  -- the rule ids it broke or taught
@@ -168,9 +168,10 @@ class CardRules:
                                (time.time() - 86400,)).fetchone()[0]
 
     def checks(self, since=None, limit=200):
+        """The card log; the old outputs offered in chat (kind `leftover`) are no card check."""
         since = since or time.time() - 30 * 86400
         with self.store.connect() as con:
-            rows = con.execute('SELECT * FROM card_checks WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT ?',
+            rows = con.execute("SELECT * FROM card_checks WHERE ts >= ? AND kind != 'leftover' ORDER BY ts DESC, id DESC LIMIT ?",
                                (since, limit)).fetchall()
         return [{**dict(r), 'rules': json.loads(r['rules'] or '[]')} for r in rows]
 
