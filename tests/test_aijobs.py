@@ -131,6 +131,12 @@ class AIJobsTest(unittest.TestCase):
         self.assertEqual(v['jobs'][0]['runs'], 1)
         self.assertEqual(v['jobs'][0]['name'], 'Answer run')
 
+    def test_a_run_seen_before_its_session_file_is_one_run(self):
+        row = {'job': 'systemd:czech-harvest', 'agent': 'Claude Code', 'session': None, 'pid': 9, 'started': self.now}
+        self.ai.save('devbox', {'llm_runs': [row]})
+        self.store.ingest('devbox', [self.call(1, 'Claude Code:a')])
+        self.ai.save('devbox', {'llm_runs': [dict(row, session='Claude Code:a')]})
+        self.assertEqual([j['runs'] for j in self.ai.build()['jobs']], [1])
 
     def test_a_loop_inside_his_session_counts_only_its_scheduled_turns(self):
         t0 = self.now - 7200

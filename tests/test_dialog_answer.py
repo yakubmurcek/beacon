@@ -287,5 +287,70 @@ class TapAfterWebTest(unittest.TestCase):
         self.assertEqual(self.posts[-1], ('/api/questions/5/answer', {'answer': 'No', 'via': 'chat'}))
 
 
+class SeveralQuestionsTest(unittest.TestCase):
+    """One dialog, several questions: each has its own card and its own answer."""
+
+    def setUp(self):
+        self.cli = load_cli()
+        self.cards, self.slow = [], set()
+        ask = {'options': [{'label': 'Blue'}, {'label': 'Red'}]}
+        self.ev = {'session_id': SID, 'tool_use_id': 'tu-1', 'tool_name': 'AskUserQuestion', 'cwd': '/work',
+                   'tool_input': {'questions': [{'question': 'Which logo for A?', **ask},
+                                                {'question': 'Which logo for B?', **ask}]}}
+        for patch in (mock.patch.object(self.cli, 'quick', side_effect=self.hub),
+                      mock.patch.object(self.cli, 'call', side_effect=self.hub),
+                      mock.patch.object(self.cli, 'hooks_off', return_value=False),
+                      mock.patch.object(self.cli, 'manual_here', return_value=False),
+                      mock.patch.dict(os.environ, {'BEACON_AGENT': '0', 'HOME': tempfile.mkdtemp()})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def hub(self, path, body=None, timeout=3):
+        if body is None:
+            status = 'answered' if 'status=answered' in path else 'open'
+            return {'questions': [dict(c) for c in self.cards if c['status'] == status]}
+        if path == '/api/questions':
+            self.cards.append({'id': len(self.cards) + 1, 'status': 'answered' if body.get('answer') else 'open',
+                               'answered_via': body.get('via'), **body})
+            return self.cards[-1]
+        card = self.cards[int(path.split('/')[3]) - 1]
+        if path.endswith('/claim'):
+            return {'won': True}
+        if card['id'] in self.slow:
+            raise TimeoutError('timed out')
+        card.update(status='answered', answer=body['answer'], answered_via=body['via'])
+        return card
+
+    def hook(self, **ev):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.cli.hook_ask(io.StringIO(json.dumps({**self.ev, **ev})))
+        return err.getvalue()
+
+    def tap(self, a, b):
+        return self.hook(hook_event_name='PostToolUse', tool_response={
+            'answers': {'Which logo for A?': a, 'Which logo for B?': b}})
+
+    def test_questions_with_the_same_buttons_each_get_a_card(self):
+        self.hook(hook_event_name='PreToolUse')
+        self.assertEqual([c['question'] for c in self.cards], ['Which logo for A?', 'Which logo for B?'])
+
+    def test_a_tap_never_answers_the_other_question(self):
+        source = 'chat:' + SID + ':tu-1:'
+        labels = [{'label': 'Blue'}, {'label': 'Red'}]
+        self.cards = [{'id': 1, 'question': 'Which logo for A?', 'options': labels, 'session_id': ASKER, 'source': source + '0',
+                       'status': 'answered', 'answer': 'Blue', 'answered_via': 'page', 'answered_at': time.time(),
+                       'applied_at': None},  # A was answered on the page before he tapped the dialog
+                      {'id': 2, 'question': 'Which logo for B?', 'options': labels, 'session_id': ASKER, 'source': source + '1',
+                       'status': 'open'}]
+        self.tap('Red', 'Blue')
+        self.assertEqual([c['answer'] for c in self.cards], ['Blue', 'Blue'])
+
+    def test_one_answer_that_fails_does_not_lose_the_next(self):
+        self.hook(hook_event_name='PreToolUse')
+        self.slow = {1}
+        self.assertIn('question 1: timed out', self.tap('Red', 'Blue'))
+        self.assertEqual(self.cards[1].get('answer'), 'Blue')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -451,10 +451,10 @@ class Channel:
                 continue
             if time.time() - (q.get('answered_at') or 0) < SETTLE or self.tried.get(q['id']):
                 continue
-            self.tried[q['id']] = time.time()
             now: J = cli.call(f"/api/questions/{q['id']}", auth=False)  # his undo, or another run took it meanwhile
             if now.get('status') != 'answered' or now.get('applied_at') or now.get('answer') != q.get('answer'):
-                continue
+                continue  # he changed it, or took it back: the next round reads what he says then
+            self.tried[q['id']] = time.time()
             if not self.push(message(now), str(q['id'])):
                 self.broken(f"his answer „{(q.get('answer') or '')[:60]}“ was not recorded by the session")
                 return
@@ -553,6 +553,10 @@ def message(q: J) -> str:
         text = (f"He tapped „{q['answer']}“ on the card of your last reply on Beacon.{note}" if q.get('answered_via') in HIS_HANDS
                 else f"{who}: „{q['answer']}“ on the card of your last reply.{note}")
     else:
+        if cli.switch_line(q):
+            note += f"\nYou already went on with {q['default_answer']!r}; switch it now, yourself (nobody else will)."
+        if q.get('standing'):
+            note += '\nIt is marked as a standing rule: also write it as a one-line rule where it belongs.'
         text = f"{who} to your question „{q.get('question') or ''}“: {q['answer']}{note}\nCarry on with it."
     return text.replace('</channel', '</ channel')  # his text can't close the channel tag early
 
@@ -614,10 +618,11 @@ def hook_ask(stdin: TextIO = sys.stdin, out: TextIO = sys.stdout) -> int:
         qid = next((w[1:] for w in said.split() if w[:1] == '?' and w[1:].isdigit()), None)
         if code == 0 and qid and sid:  # what `tasks hook-stop` reads as "the question is on Beacon" (one dialog
             cli._write_box(sid, int(qid), [o.get('label', '') for o in opts])  # asking several: the last card)
-    ok = all(code == 0 for _, code, _ in asked)
+    failed = [f'„{question}“: {said}' for question, code, said in asked if code]
     why = ('Not shown as a dialog: in a Beacon agent a dialog would lock you until someone clicks it in the chat. '
-           + ('It is on Beacon as a card. ' if ok else 'Filing it on Beacon failed, so file it yourself with `tasks ask`: '
-              + ' | '.join(t for _, _, t in asked) + ' ')
+           + ('It is on Beacon as a card. ' if not failed else 'Filing on Beacon failed, so file it yourself with `tasks ask` '
+              + ('(only this; the other questions of the dialog are cards already): ' if len(failed) < len(asked) else ': ')
+              + ' | '.join(failed) + ' ')
            + 'Write the question and its options as plain text in your reply, then end your turn: his answer '
              'arrives as a beacon channel message, or he types it here.')
     out.write(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',

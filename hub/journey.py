@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 
 import guards
 import limits
+import safety
 from featuremap import unit_env, units_dir
 from settings import OWNER_ID, OWNER_NAME, TIMEZONE
 from tasks import IDEA_TAG, PICKUP
@@ -333,10 +334,11 @@ class Journey:
         return sorted(out, key=lambda r: r['since'])
 
     def queued(self) -> int:
-        """Tasks handed to the agent that no worker has taken yet."""
+        """Tasks handed to the agent that a worker may take now: not the ones held for a later day or minute."""
         waits = {'parked', 'needs-spec'}
-        return sum('claude' in t['tags'] and not waits & set(t['tags'])
-                   for t in cast(list[Obj], self.tasks.list('todo', limit=5000)))
+        bodies = [str(t['body'] or '') for t in cast(list[Obj], self.tasks.list('todo', limit=5000))
+                  if 'claude' in t['tags'] and not waits & set(t['tags'])]
+        return len(bodies) - safety.for_later(bodies)
 
     def days(self, now: float) -> list[Obj]:
         """Agent tasks finished on each of the last 30 local days, today last."""
@@ -425,7 +427,8 @@ def question_steps(asked: list[Obj]) -> list[Obj]:
 
 def merge_step(t: Obj, url: str, pr: Obj) -> Obj:
     size = [['📄', f"{pr['files']} files"], ['✏️', f"{pr['lines']:,} lines"]] if pr.get('files') else []
-    if any(c['author'] == AGENT and url in c['text'] and 'by itself' in c['text'] for c in t['comments']):
+    if any(c['author'] == AGENT and 'by itself' in c['text'] and url in [m.group(0) for m in PR_URL.finditer(c['text'])]
+           for c in t['comments']):  # the whole address: pull/12 is also the start of pull/123
         return step(CODE, 'merge', pr['merged'], 'Merged', 'The gate merges it', chips=size)
     return step(YOU, 'merge', pr['merged'], 'You merge', 'You press Merge', chips=size)
 
@@ -509,7 +512,8 @@ def meters(work: Obj, tries: int, allowed: Obj, now: float) -> list[Obj]:
 
 
 def close_up(steps: list[Obj], t: Obj, now: float) -> None:
-    """The last step of a closed task: live, done or dropped, in the words of the note that closed it."""
+    """How a closed task ended, at its time: live, done or dropped, in the words of the note that closed it. What
+    came later (his thanks, a merge) follows it."""
     if t['status'] not in ('done', 'dropped'):
         return
     at = float(t['closed_at'] or now)
@@ -523,6 +527,7 @@ def close_up(steps: list[Obj], t: Obj, now: float) -> None:
     else:
         short, title = 'Done', 'Done'
     steps.append(step(who, 'end', at, short, title, note=note[:1200]))
+    steps.sort(key=lambda s: s['at'])
 
 
 def holder(s: Obj) -> str:
@@ -541,6 +546,8 @@ def with_waits(steps: list[Obj], t: Obj, now: float) -> list[Obj]:
         busy = max(busy, s['until'] or 0)
         since = max(busy, s['at'])
         till = steps[i + 1]['at'] if i + 1 < len(steps) else end
+        if s['kind'] == 'end':
+            return out + steps[i + 1:]  # it is over: nobody waits for what comes later
         if s.get('running') or not till or till - since < WAIT_MIN:
             continue
         yours = holder(s) == YOU
@@ -550,7 +557,9 @@ def with_waits(steps: list[Obj], t: Obj, now: float) -> list[Obj]:
 
 
 def totals(steps: list[Obj], t: Obj, now: float) -> Obj:
-    """From his last ask to the end: minutes, and whose they were. His ask after a wait of half a day starts it anew."""
+    """From his last ask to the end: minutes, and whose they were. His ask after a wait of half a day starts it anew.
+    What came after the end took no time of the task."""
+    steps = steps[:next((i for i, s in enumerate(steps) if s['kind'] == 'end'), len(steps)) + 1]
     start = max([i + 1 for i, s in enumerate(steps[:-1]) if s['kind'] == 'wait' and s['until'] - s['at'] > LEG_GAP
                  and steps[i + 1]['kind'] in ('ask', 'word')], default=0)
     leg = steps[start:]

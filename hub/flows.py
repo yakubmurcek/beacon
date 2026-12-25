@@ -14,10 +14,11 @@ Registry shape read here:
 
 A step's live state comes from the job named `unit` (or the workflow's systemd unit / launchd label) on its
 machine (registry machine names map to Beacon's through settings `workflows.machines`):
-  ok | running   the job is fine            bad      failed, overdue or gone
+  ok | running   fine, or not due yet       bad      failed, overdue or gone
   moved          runs on another box now (the registry names the old one; shown, never colours the pipeline)
   asleep         its machine is off         missing  Beacon sees no such job there (the registry is wrong, or
-  unwatched      nothing reports it (his own step, an outside service): drawn as such, never as fine
+  unwatched      nothing reports it (his own step, an outside service), or its box can't tell: drawn as such, never
+                 as fine
 """
 import logging
 import os
@@ -117,11 +118,13 @@ def step_state(step: Obj, wf: Obj, boxes: dict[str, Obj], alias: dict[str, str])
     status = job.get('status')
     # 'moved': the job runs on another box now. Never an alarm (machines.py), but the registry names the old box,
     # so the step says so instead of drawing the old box's last state as fine
-    state = ('bad' if status in BAD else 'running' if status == 'running' else 'ok' if status == 'ok'
-             else 'moved' if status == 'moved' else 'missing')
+    # 'never' is not due yet and any other word means the box can't tell: the job is there, so never 'missing'
+    state = ('bad' if status in BAD else 'running' if status == 'running' else 'ok' if status in ('ok', 'never')
+             else 'moved' if status == 'moved' else 'unwatched')
     if state != 'bad' and asleep:
         state = 'asleep'
-    why = f"moved to {job.get('moved_to')}" if status == 'moved' else text(job.get('why'))
+    why = (f"moved to {job.get('moved_to')}" if status == 'moved'
+           else text(job.get('why')) or ('it has not run yet' if status == 'never' else None))
     return dict(out, state=state, last_run=job.get('last_run'), next_run=job.get('next_run'), why=why)
 
 

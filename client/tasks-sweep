@@ -5,8 +5,9 @@ Sessions file tasks and often never close them: the work lands in another sessio
 himself (828 open on 2026-11-17, many long done). Per project, a model reads the open tasks next to
 what happened since (the repo's commits, the tasks closed meanwhile with their notes) and says for
 each one: done, duplicate, obsolete, or open. Only a cited piece of evidence closes a task; each
-close is a note starting `auto-triage`, so it can be reopened. Old ClickUp imports nobody touched
-since the import and nothing marks as done are parked (hidden, kept).
+close is a note starting `auto-triage`, so it can be reopened. A task that changed since it was judged
+is left alone. Old ClickUp imports nobody touched since the import and nothing marks as done are parked
+(hidden, kept).
 
   tasks-sweep                      every project, evidence since each task was filed; prints, changes nothing
   tasks-sweep --days 2 --apply     the nightly run: projects where something moved in 2 days, applied
@@ -138,7 +139,9 @@ def judge(project, batch, open_all, closed, log, repo, effort):
                            capture_output=True, text=True, timeout=1200)
         res = json.loads(r.stdout)
         COST.append(res.get('total_cost_usd') or 0)
-        out = res.get('structured_output') or {}
+        out = res.get('structured_output')
+        if res.get('is_error') or not isinstance(out, dict):  # a dead login or a usage limit answers in JSON too
+            raise ValueError(clip(str(res.get('result') or 'no decisions in the answer'), 200))
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as e:
         print(f'{project}: no answer ({e})', file=sys.stderr)
         FAILED.append(project)
@@ -171,7 +174,9 @@ def judgeable(ts):
 
 
 def sweep(projects, days, size=BATCH, effort='medium', cap=None):
-    tasks = get('/api/tasks?status=all&limit=2000')
+    # The hub gives 2000 a call at most, newest change first: asked for in one, the closed ones push out the open
+    # tasks nobody touched for longest, the very ones to judge.
+    tasks = get('/api/tasks?status=open&limit=2000') + get('/api/tasks?status=done,dropped&limit=2000')
     now = time.time()
     by = {}
     for t in tasks:
@@ -243,25 +248,50 @@ def helper(cmd, **kw):
         return subprocess.CompletedProcess(cmd, 124, '', f'timed out after {limit}s')
 
 
+def moved_on(tid, seen):
+    """Why this task is not the one that was judged any more ('' = it is). The model reads for up to hours and
+    --apply-file can be days old: a task taken, reopened, closed or noted since is a live one, left alone."""
+    try:
+        t = get(f'/api/tasks/{tid}')
+    except (OSError, ValueError) as e:
+        return f'not readable ({e})'
+    if t['status'] != 'todo':
+        return f"it is {t['status']} now"
+    return 'it changed since it was judged' if seen and t['updated_at'] > seen else ''
+
+
 def apply(decisions, park):
+    """Closes and parks what was decided; (closed, parked), counting only what really happened."""
     stamp = f'auto-triage {datetime.date.today()}'
-    n = 0
+    n = parked = 0
     for d in decisions:
         v = d['verdict']
         if v == 'open':
             continue
+        moved = moved_on(d['id'], d.get('seen'))
+        if moved:
+            print(f"#{d['id']}: left alone, {moved}", file=sys.stderr)
+            continue
         why = d['evidence'] if v != 'duplicate' else f"duplicate of #{d.get('duplicate_of')}: {d['evidence']}"
         r = helper(['tasks', 'done' if v == 'done' else 'drop', str(d['id']), '-m', f'{stamp}: {why}'[:900]],
                    capture_output=True, text=True)
-        n += r.returncode == 0
+        n += r.returncode == 0 and '#awaiting-merge' not in r.stdout  # held for its open PR: not closed yet
         if r.returncode:
             print(f"#{d['id']}: {r.stderr.strip()}", file=sys.stderr)
     for t in park:
+        moved = moved_on(t['id'], t.get('updated_at'))
+        if moved:
+            print(f"#{t['id']}: not parked, {moved}", file=sys.stderr)
+            continue
         tags = ','.join(t['tags'] + ['parked'])
-        helper(['tasks', 'set', str(t['id']), f'tags={tags}'], capture_output=True)
+        r = helper(['tasks', 'set', str(t['id']), f'tags={tags}'], capture_output=True, text=True)
+        if r.returncode:
+            print(f"#{t['id']}: not parked, {r.stderr.strip()}", file=sys.stderr)
+            continue
+        parked += 1
         helper(['tasks', 'note', str(t['id']), f'{stamp}: parked, a ClickUp import nobody touched since'],
                capture_output=True)
-    return n
+    return n, parked
 
 
 def main():
@@ -285,9 +315,9 @@ def main():
         park = [] if (a.no_park or a.days) else parkable(tasks, decisions)
         if a.project:
             park = [t for t in park if t['project'] in a.project]
-        title = {t['id']: t['title'] for t in tasks}
-        for d in decisions:
-            d['title'] = title.get(d['id'], '')
+        by = {t['id']: t for t in tasks}
+        for d in decisions:  # as it was when judged: apply leaves a task that changed since
+            d['title'], d['seen'] = by[d['id']]['title'], by[d['id']]['updated_at']
         if a.out:
             with open(a.out, 'w') as f:
                 json.dump({'decisions': decisions, 'park': park}, f, ensure_ascii=False, indent=1)
@@ -304,8 +334,8 @@ def main():
         os.environ['TASKS_TOKEN'] = token
         if a.days:  # nightly: ideas he never picked go after 14 days (2026-12-13), into dropped, never deleted
             helper(['tasks', 'expire-ideas'])
-        n = apply(decisions, park)
-        print(f'closed {n}, parked {len(park)}')
+        n, parked = apply(decisions, park)
+        print(f'closed {n}, parked {parked}')
         if a.days and n:  # one line to him per night that closed something, so a wrong close gets seen
             helper([shutil.which('notify') or 'telegram-alarm', '--from', '🧹 Tasks',
                     f'{n} úkolů zavřeno jako hotové podle důkazů (poznámka auto-triage). Špatně? tasks todo ID.'],

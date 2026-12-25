@@ -327,12 +327,15 @@ class AIJobs:
         if not isinstance(runs, list) or not runs:
             return
         now = time.time()
-        rows = []
+        rows, named = [], []
         for r in runs[:200]:
             if not isinstance(r, dict) or not isinstance(r.get('job'), str):
                 continue
             sess = r.get('session') if isinstance(r.get('session'), str) else None
-            run = sess or f"pid:{r.get('pid')}:{int(r.get('started') or 0)}"
+            run = by_pid = f"pid:{r.get('pid')}:{int(r.get('started') or 0)}"
+            if sess:
+                run = sess
+                named.append((str(machine)[:64], by_pid))
             opt = lambda v: str(v)[:60] if isinstance(v, str) and v else None  # noqa: E731
             rows.append((str(machine)[:64], run[:200], r['job'][:200], str(r.get('agent') or '')[:40] or None,
                          sess and sess[:200], now, now, opt(r.get('model')), opt(r.get('effort'))))
@@ -344,6 +347,8 @@ class AIJobs:
                     'last_seen = excluded.last_seen, job = excluded.job, '
                     'model = coalesce(excluded.model, job_runs.model), effort = coalesce(excluded.effort, job_runs.effort)',
                     rows)
+                # Seen a moment before its session file was there: the same run, not a second one that logged nothing.
+                con.executemany('DELETE FROM job_runs WHERE machine = ? AND run = ?', named)
         except Exception as e:  # never fail a push over this
             log.warning('%s: runs not stored: %s: %s', str(machine).replace('\r', ' ').replace('\n', ' '), type(e).__name__, e)
 
