@@ -855,7 +855,7 @@ Loose ends, every run, quietly (a task note, no push):
   `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
   without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
-  Handed-over PRs it may never merge (a denied path, a denied line, a loosened check) get one `⏳ Needs you: merge …?`
+  Without a trusted passkey (below, "One yes"), handed-over PRs it may never merge (a denied path, a denied line, a loosened check) get one `⏳ Needs you: merge …?`
   note per task naming them all, again only when those PRs or heads change (`_told` in `automerged.json`), so they
   reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
@@ -863,6 +863,19 @@ Loose ends, every run, quietly (a task note, no push):
   (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check
   configuration (a test parses that list), sign-in and proxy code, and the schema capture; a column added inside a
   `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too.
+- **One yes** (task 2764, [design](design/2026-12-owner-yes.md)): once the owner has a trusted passkey
+  (`.agent/owner-keys.json` on Beacon's default branch; settings `agent.keys_repo`), handed-over PRs he alone may allow
+  stop being merge cards. `client/yesgate.py` lists them on Decisions (`hub/owneryes.py`, `web/yes.js`), one at a time, all of them on a tap: what
+  changes in plain words, the reviewer's pick with its reason, the proof. He confirms the one on screen, or all he ticked, with Face ID, Touch ID
+  or a PIN; the signature covers the PR, the fingerprint of its content, its head and the words he read. The gate checks it
+  again and finishes each change alone, one at a time: up to date, checks, merge. Content that moved since, beyond GitHub's
+  own update merges, comes back to the list. The fixed rules are the floor; the reviewer's `risk` may only raise it (not sure
+  = high). A conflict, a red check or a finding goes back to the task's agent (`HAND_BACKS_A_DAY` per repo). A typed `merge`
+  no longer finishes a change the rules or the reviewer hold. The list and his answers live in `owner-yes.json` next to the hub's database.
+- **Live after a merge**: settings `agent.deploy.<repo>` = `run` (argv with `{sha}`), `check` (a URL answering
+  `{"commit"}`, Beacon's is `/api/version`), `pages` that must open, `wait` seconds. After each merge the gate runs it, waits
+  for the commit, opens the pages, and on failure runs it again with the commit before, stops that repo and says so.
+  `scripts/go-live <sha>` is Beacon's own `run`: on the server, in the live checkout. No `deploy` entry = nothing deploys.
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
   holds `progress.md`, one line per run (date, task, how it ended, its phone line), and `lessons.md`, the runs' own
   optional `lesson` answers (one sentence; repeats dropped, newest 40 kept). Every run's prompt starts with the

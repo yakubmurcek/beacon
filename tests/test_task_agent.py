@@ -83,7 +83,9 @@ echo "$@" >> "$STUB_GH_LOG"
 run="{\"__typename\": \"CheckRun\", \"name\": \"ci\", \"status\": \"${STUB_GH_RUN:-COMPLETED}\""
 [ "$1 $2 $5" = "pr view statusCheckRollup" ] && {
   echo "{\"statusCheckRollup\": [$run, \"conclusion\": \"${STUB_GH_CHECK:-SUCCESS}\"}]}"; exit 0; }
+[ "$1 $2 $5" = "pr view headRefOid" ] && [ -z "$STUB_GH_EXIT" ] && { echo '{"headRefOid": "sha7"}'; exit 0; }
 [ "$1 $2" = "pr diff" ] && echo "+the fix"
+case "$*" in *owner-keys.json) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;; "api repos/acme/beacon") echo '{}'; exit 0;; esac
 [ "$1 $2" = "pr view" ] && [ -f "$STUB_GH_LOG.merged" ] && { cat "$STUB_GH_LOG.merged"; exit 0; }
 [ "$1 $2" = "pr view" ] && [ -n "$STUB_GH_STATE" ] && echo "$STUB_GH_STATE"
 exit "${STUB_GH_EXIT:-0}"
@@ -1237,7 +1239,7 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         tid = self.with_pr()
         self.assertEqual(self.agent.main(['reply', f'#{tid}', 'Merge!']), 0)
         log = open(self.gh_log).read()
-        self.assertIn('pr merge https://github.com/o/r/pull/7 --squash --delete-branch', log)
+        self.assertIn('pr merge https://github.com/o/r/pull/7 --squash --delete-branch --match-head-commit sha7', log)
         t = self.tasks.get(tid)
         self.assertEqual((t['status'], t['comments'][-1]['author']), ('done', 'decisions-reply'))
 
@@ -2662,8 +2664,8 @@ for _name in dir(TaskAgentTest):  # the dispatcher's tests only, not the task ag
         setattr(AnswerDispatcherTest, _name, None)
 
 
-class AutoMergeTest(unittest.TestCase):
-    """Merges below the autonomy line (2026-11-28): which PRs, when, and the breaker. No hub, gh or model calls."""
+class GateHarness(unittest.TestCase):
+    """The merge gate with fake pull requests: no hub, gh or model calls (tests/test_yesgate.py uses it too)."""
 
     RULES: ClassVar[dict] = {'repo': 'o/app', 'types': ['fix', 'refactor'],
                              'deny_paths': ['^migrations/', 'billing', '^biome\\.json$'],
@@ -2705,6 +2707,8 @@ class AutoMergeTest(unittest.TestCase):
                 return self.prs
             if args[:2] == ['pr', 'view']:
                 return {'statusCheckRollup': [{'name': 'ci', 'conclusion': 'SUCCESS'}]}
+            if args[-1].endswith('/owner-keys.json'):
+                return {'keys': []}
             return self.commits
         self.agent.gh_json = gh_json
         self.agent.pr_files = self.one_file
@@ -2714,6 +2718,7 @@ class AutoMergeTest(unittest.TestCase):
             self.policies.append(policy)
             return True, 'green'
         self.addCleanup(setattr, self.agent.agentrun, 'merge_gate', self.agent.agentrun.merge_gate)  # shared module
+        self.real_merge_gate = self.agent.agentrun.merge_gate
         self.agent.agentrun.merge_gate = gate
         real_run = self.agent.subprocess.run
         def run(cmd, *a, **k):
@@ -2739,6 +2744,10 @@ class AutoMergeTest(unittest.TestCase):
                      'headRefOid': f'sha{n}', 'baseRefName': 'main', 'createdAt': f'2026-11-{n:02d}',
                      'author': {'login': 'bot'}, 'isCrossRepository': False,
                      'labels': [{'name': 'agent-run'}]}, **kw)
+
+
+class AutoMergeTest(GateHarness):
+    """Merges below the autonomy line (2026-11-28): which PRs, when, and the breaker."""
 
     def test_only_the_agents_own_fixes_to_production_qualify(self):
         def line(**kw):
@@ -2939,7 +2948,8 @@ class AutoMergeTest(unittest.TestCase):
         return self.pr(n, title, **dict({'author': {'login': 'app/dependabot'}, 'labels': [],
                                          'headRefName': f'dependabot/npm_and_yarn/patch-{n}'}, **kw))
 
-    DEPS_RULES: ClassVar[dict] = {**RULES, 'deny_paths': [*RULES['deny_paths'], r'(^|/)package(-lock)?\.json$'],
+    DEPS_RULES: ClassVar[dict] = {**GateHarness.RULES,
+                                  'deny_paths': [*GateHarness.RULES['deny_paths'], r'(^|/)package(-lock)?\.json$'],
                                   'dependabot': {'merge': 'patch'}}
 
     def green(self, args, env):

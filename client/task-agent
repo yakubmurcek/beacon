@@ -82,6 +82,7 @@ sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import agentrun  # the one policy every Beacon agent starts under (task 2043)
 import settings  # noqa: E402  (hub/settings.py: the deployment's names)
+import yesgate  # the owner's one yes: the list, his signature, going live (task 2764)
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 _spec = importlib.util.spec_from_loader('tasks_cli', importlib.machinery.SourceFileLoader('tasks_cli', os.path.join(HERE, 'tasks')))
@@ -2717,13 +2718,16 @@ AGENT_LABEL = 'agent-run'
 # A session's hand-off (`tasks ready`): the head it checked. The newest one naming the PR on its doing task counts.
 READY = re.compile(r'Ready for the merge gate: (https://github\.com/[\w.-]+/[\w.-]+/pull/\d+) at ([0-9a-f]{40})\b')
 # What the fresh reviewer holds whatever the rules file says (the studio rule: these wait for his OK).
-MERGE_POLICY = ('Merged without the owner only below the autonomy line. Not passed (a finding each) when the change '
-                'touches sign-in or auth, keys, tokens or secrets, a check or its configuration, the merge or approval '
-                'machinery, the database shape (tables, columns, indexes, views, triggers, migrations), deletes or '
-                'rewrites stored data or shortens how long it is kept, money, or sends anything to other people; or when '
-                'it does more or less than the task asks; or when a behaviour change comes with no test that fails '
-                'without it, a test asserts nothing real (only that code runs, a mock checking a mock, a copy of an '
-                'existing test), or it adds far more tests than the change needs.')
+RISKS = ('risk is high when the change touches sign-in or auth, keys, tokens or secrets, a check or its configuration, the '
+         'merge or approval machinery, the database shape (tables, columns, indexes, views, triggers, migrations), deletes '
+         'or rewrites stored data or shortens how long it is kept, touches money (prices, payments, what the agents may '
+         'spend), sends anything to other people, or when you are not sure. High risk is no finding by itself. ')
+QUALITY = ('Not passed (a finding each) when it does more or less than the task asks; or when a behaviour change comes with '
+           'no test that fails without it, a test asserts nothing real (only that code runs, a mock checking a mock, a copy '
+           'of an existing test), or it adds far more tests than the change needs.')
+MERGE_POLICY = 'Merged without the owner only when it passes and its risk is low. ' + RISKS + QUALITY
+HIS_POLICY = ('The owner decides whether it goes live, from your words alone: he does not read code. Say in `says` what '
+              'changes for him, and pick for him. ' + RISKS + QUALITY)
 
 
 def automerge_rules(repo_dir):
@@ -3198,35 +3202,42 @@ def up_to_date(pr, repo, env):
     return False
 
 
-def automerge_one(pr, rules, env, tried):
-    """One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
+def automerge_one(pr, rules, env, tried, yes='', still=None):
+    """`yes`: the record of the owner's signed yes to this very content (yesgate), reviewed before he saw it; `still` asks
+    right before the merge whether it stands.
+    One candidate: up to date, checks there and green, a fresh review (once per head), then the squash merge of
     exactly the head that was checked and reviewed."""
     if tried.get(pr['url']) == pr['headRefOid'] or not up_to_date(pr, rules['repo'], env):
         return False
     if not all_green(rollup(pr, env), rules.get('min_checks', 1)):
         return False  # running, failed, or too few passed (a skipped one never counts): never read as green
     task = task_of(pr['url'])
-    if not task:  # never reviewed against the PR's own (agent-written) body
+    if not task and not yes:  # never reviewed against the PR's own (agent-written) body
         tried[pr['url']] = pr['headRefOid']
         print(f"task-agent: auto-merge {pr['url']} held: no doing task names it", file=sys.stderr)
         return False
     policy = MERGE_POLICY + (f" The repo's own line: {rules['why']}" if rules.get('why') else '')
-    passed = tried.get(pr['url'] + '#passed') == pr['headRefOid']  # reviewed before, only GitHub refused the merge
-    ok, why = (True, '') if passed else agentrun.merge_gate(pr['url'], task, GH, CLAUDE, env, policy)
+    passed = bool(yes) or tried.get(pr['url'] + '#passed') == pr['headRefOid']  # reviewed before, only GitHub refused the merge
+    ok, why = (True, '') if passed else agentrun.merge_gate(pr['url'], task or {}, GH, CLAUDE, env, policy)
     if ok is None:
         return False  # checks still run, or the reviewer waits for the plan's limit: costs no try
     if not ok:
         if not isinstance(why, agentrun.Unfinished) or tries_used(pr, tried):
             tried[pr['url']] = pr['headRefOid']
         print(f"task-agent: auto-merge {pr['url']} held: {why}", file=sys.stderr)
-        return False
+        return why if isinstance(why, agentrun.Risky) else False
     tried[pr['url'] + '#passed'] = pr['headRefOid']
-    if stopped():
-        return False  # the kill switch came while it reviewed
+    if stopped() or (still and not still()):
+        return False  # the kill switch, or his "Take back", came while it reviewed
     if tries_used(pr, tried):  # counted before the call, so a merge that hangs counts too
         tried[pr['url']] = pr['headRefOid']
-    if not passed:
-        subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', rules.get('rollback') or ROLLBACK], env=env, capture_output=True, timeout=60, check=False)
+    record = f"{pr['headRefOid']} {yes}"
+    if (not passed or yes) and tried.get(pr['url'] + '#said') != record:  # once per head and yes, not per try
+        said = (yes and yes + '\n\n') + (rules.get('rollback') or ROLLBACK)
+        told = subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', said], env=env, capture_output=True, timeout=60,
+                              check=False)
+        if not told.returncode:
+            tried[pr['url'] + '#said'] = record
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
@@ -3235,12 +3246,20 @@ def automerge_one(pr, rules, env, tried):
     return task or {}
 
 
-def merged_bookkeeping(pr, task, rules=None):
+def merged_bookkeeping(pr, task, rules=None, yes='', live='', more=False):
     """The merged PR's task: a note with the rollback, then done. A hub blip here never loses the merge's record."""
     if task:
-        note(task['id'], f"✅ Merged {pr['url']} by itself: below the autonomy line, every check green on current main, "
-                         'an independent review passed. ' + ((rules or {}).get('rollback') or ROLLBACK))
-        cli.call(f"/api/tasks/{task['id']}", {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
+        how = f'with his yes on Decisions. {yes}' if yes else 'by itself: below the autonomy line.'
+        note(task['id'], f"✅ Merged {pr['url']} {how} Every check green on current main, an independent review passed. "
+                         + ('It is live. ' if live == 'live' else '') + ((rules or {}).get('rollback') or ROLLBACK))
+        if live not in ('', 'live'):  # merged, but not what runs: the task is not done
+            # no address in this note: sync_prs closes a task whose newest note names a merged PR
+            note(task['id'], f"⚠️ #{pr['url'].rsplit('/', 1)[-1]} is merged but not live: {live}. "
+                             + ('' if live == yesgate.LATER else 'Merges into this repo are paused. Fix it, or revert it.'))
+            return
+        if more:  # another change of this task still waits for him or for its turn
+            return
+        close_task(task)
 
 
 def repo_state(log, key, repo):
@@ -3288,21 +3307,122 @@ def breaker_tripped(rules, log, env):
 def automerge():
     """Every repo with an automerge.json on its GitHub default branch: its open PRs below the line, oldest first, up
     to `per_day` merges a day, in its merge hours, and never again after one of its merges was reverted (the breaker)."""
-    env = None
-    for slug in automerge_repos():
-        env = env or gh_env()
-        step(f'auto-merge {slug}', automerge_repo, slug, env)  # one repo's failure never stops the next
+    slugs = automerge_repos()
+    if not slugs:
+        return
+    env = gh_env()
+    his = his_answers(env)
+    for slug in slugs:
+        step(f'auto-merge {slug}', automerge_repo, slug, env, his)  # one repo's failure never stops the next
 
 
-def automerge_repo(slug, env):
+KEYS_REPO = AGENT.get('keys_repo') or f'{GITHUB}/beacon'  # whose main says which passkeys are his
+
+
+def yes_tools(env, rules=None):
+    """What the owner's-yes step (yesgate) needs of the gate."""
+    def judge(url, task):
+        got = agentrun.review(url, task, GH, CLAUDE, env, HIS_POLICY)
+        if isinstance(got, agentrun.Unfinished):
+            print(f'task-agent: review for the list {url}: {got}', file=sys.stderr)
+            return None if isinstance(got, agentrun.AtLimit) else {'unread': str(got)}
+        agentrun.comment_verdict(url, got, GH, env)
+        return got
+    return yesgate.Tools(hub=cli.call, gh_json=gh_json, task_of=task_of, note=note, busy=taken_elsewhere, judge=judge,
+                         synced=lambda head, pr: only_synced(head, pr, rules, env), send=send, now=NOW, env=env)
+
+
+def yes_state(env):
+    """(his trusted passkeys, what the hub holds of his answers), or None while he has no key: then every change that is
+    his stays a merge card, as before. A new passkey he made becomes its pull request here."""
+    tools = yes_tools(env)
+    keys = yesgate.trusted_keys(tools, KEYS_REPO)
+    view = cli.call('/api/yes')
+    path, log, _ = merged_today({'repo': KEYS_REPO})
+    step('his new key', yesgate.offer_key, tools, KEYS_REPO, keys, view, log)
+    save_log(path, log)
+    if not keys:  # switched off: an old list would keep the merge cards away
+        for slug in [s for s, r in (view.get('repos') or {}).items() if r['items']]:
+            cli.call('/api/yes/list', {'repo': slug, 'items': []})
+    return (keys, view) if keys else None
+
+
+def his_answers(env):
+    """yes_state, or False when GitHub or the hub does not say: then nothing of his moves and no card is made this pass."""
+    try:
+        return yes_state(env)
+    except (Exception, SystemExit) as e:
+        print(f'task-agent: his keys not read: {str(e).strip()[:200] or type(e).__name__}', file=sys.stderr)
+        return False
+
+
+def put_live(rules, env):
+    """After a merge: '' when nothing here deploys this repo (settings `agent.deploy`), else what go_live says."""
+    conf = (AGENT.get('deploy') or {}).get(rules['repo'].rsplit('/', 1)[-1])
+    if not conf:
+        return ''
+    try:
+        sha = gh_json(['api', f"repos/{rules['repo']}/commits/{rules.get('base', 'main')}"], env)['sha']
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        print(f"task-agent: {rules['repo']} main not read for the deploy: {str(e)[:120]}", file=sys.stderr)
+        return yesgate.LATER
+    return yesgate.go_live(conf, sha)
+
+
+LIVE_TRIES = 6  # passes a merge that could not be put live yet is tried again before it counts as broken
+
+
+def caught_up(rules, env, log):
+    """A merge whose deploy could not even start (the app was restarting) goes live before anything else merges."""
+    later = (log.get('_live_later') or {}).get(rules['repo'])
+    if not later:
+        return True
+    live, later['tries'] = put_live(rules, env), later.get('tries', 0) + 1
+    if live == yesgate.LATER and later['tries'] < LIVE_TRIES:
+        return False
+    del log['_live_later'][rules['repo']]
+    fine = live in ('', 'live')
+    live = 'the running version does not answer' if live == yesgate.LATER else live
+    for d in ((log.get('_yes') or {}).get(rules['repo']) or {}).get('done') or []:
+        d['live'] = ('live' if fine else live) if d['live'] == yesgate.LATER else d['live']
+    if not fine:
+        live_broke(rules, log, later, live)
+    elif later.get('task'):
+        step('auto-merge task', close_task, later['task'])
+    return fine
+
+
+def close_task(task):
+    cli.call(f"/api/tasks/{task['id']}", {'status': 'done', 'tags': [t for t in task.get('tags') or [] if t != TAG]})
+
+
+def say_paused(rules, log, his, why):
+    """The list on Decisions says why a yes does not move right now."""
+    mine = (log.get('_yes') or {}).get(rules['repo'])
+    if his and mine:
+        step('the yes list', cli.call, '/api/yes/list', {'repo': rules['repo'], 'items': mine.get('items') or [],
+                                                         'done': mine.get('done') or [], 'paused': why})
+
+
+def live_broke(rules, log, pr, live):
+    """A merge that did not go live stops this repo's gate, like a reverted one, and is said at once."""
+    log['_stopped'] = dict(log.get('_stopped') or {}, **{rules['repo']: f'{time.strftime("%Y-%m-%d %H:%M")}: {pr["url"]} {live}'})
+    send(['--key', f"live-broke-{rules['repo']}", f"⛔ {rules['repo'].rsplit('/', 1)[-1]}: “{plain_title(pr)}” merged but is not "
+          f'live: {live}. Nothing more merges there until it is fixed.'])
+
+
+def automerge_repo(slug, env, his=None):
     rules = github_rules(slug, env)
     if not rules:
         return
     path, log, today = merged_today(rules)
     if breaker_tripped(rules, log, env):  # every pass, so a revert alarms at once, not next morning
         save_log(path, log)
+        say_paused(rules, log, his, 'Stopped after a merge went wrong. An agent has to clear it first.')
         return
     if not merge_hours(rules):
+        lo, hi = rules.get('hours', [9, 17])
+        say_paused(rules, log, his, f'It merges between {lo}:00 and {hi}:00.')
         return  # nothing merges: no reads either (a night's red main alarms at the first merge hour)
     unread = log.setdefault('_unread', {})
     try:
@@ -3318,12 +3438,17 @@ def automerge_repo(slug, env):
     red_alarm(rules, log, red, env)
     save_log(path, log)
     if red:
+        say_paused(rules, log, his, 'Main has a failed check. Nothing merges until that is fixed.')
         return
-    merge_round(rules, env, path, log, today)  # past the day cap it still names what waits (stuck PRs)
+    if not caught_up(rules, env, log):
+        save_log(path, log)
+        say_paused(rules, log, his, 'The last merge is not live yet. The next one waits for it.')
+        return
+    merge_round(rules, env, path, log, today, his)  # past the day cap it still names what waits (stuck PRs)
 
 
 PR_FIELDS = ('url,title,body,isDraft,headRefOid,headRefName,baseRefName,createdAt,author,isCrossRepository,'
-             'labels,statusCheckRollup')
+             'labels,statusCheckRollup,mergeable')
 
 
 def ready_head(url, runs_too=False):
@@ -3361,8 +3486,13 @@ def head_problem(pr, rules, env):
     left = ready_head(pr['url']) or left
     if not left:
         return 'no head recorded by an unattended run or `tasks ready`'
+    return '' if only_synced(left, pr, rules, env) else PUSHED_SINCE
+
+
+def only_synced(left, pr, rules, env):
+    """The PR's head is `left`, or `left` plus only GitHub's own update-branch merges of the base."""
     if left == pr['headRefOid']:
-        return ''
+        return True
     cmp = gh_json(['api', f"repos/{rules['repo']}/compare/{left}...{pr['headRefOid']}"], env) or {}
     # The compare lists the base's own commits an update brought in too (2026-12-13: #95 was held for main's 21), so
     # walk the head's first-parent line back to the recorded head: every step must be GitHub's own update merge.
@@ -3378,16 +3508,17 @@ def head_problem(pr, rules, env):
                 and ((c.get('commit') or {}).get('verification') or {}).get('verified') is True
                 and on_base(c['parents'][1].get('sha'), rules, env))
         sha = c['parents'][0].get('sha') if ours else sha
-    return '' if ours else PUSHED_SINCE
+    return bool(ours)
 
 
 PUSHED_SINCE = 'pushed to since the agent run left it'
 
 
-def finished_by_a_run(pr, why):
+def finished_by_a_run(pr, why, rules, env):
     """A run reworked a PR some session had handed over first, and handed over this very head: the gate may not merge
     it, and he heard nothing of it until he asked (task 2475, 2026-12-22). So it becomes a merge card for him."""
-    return why == PUSHED_SINCE and ready_head(pr['url'], runs_too=True) == pr['headRefOid']
+    head = ready_head(pr['url'], runs_too=True) if why == PUSHED_SINCE else None
+    return bool(head) and only_synced(head, pr, rules, env)
 
 
 def on_base(sha, rules, env):
@@ -3474,35 +3605,142 @@ def plain_title(pr):
     return title[:1].upper() + title[1:]
 
 
-def merge_round(rules, env, path, log, today):
-    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '50', '--json', PR_FIELDS], env)
+def finish_with_yes(yes, pr, rules, env, log):
+    """A change he said yes to: automerge_one without the review he already read the result of. (its task when merged,
+    else False; why it waits)"""
+    tried = log.setdefault('_yes_tried', {})
+    line = yes.yes_line(pr)
+    if not line:  # it ran out this minute
+        return False, 'his yes ran out'
+    task = automerge_one(pr, rules, env, tried, line, lambda: step('his yes', yes.still, pr))
+    if task is not False:
+        return task, line
+    state, why = agentrun.checks(pr['url'], GH, env)
+    refused = tried.get(pr['url']) == pr['headRefOid']
+    stopped_by = (why if state == 'red' and not isinstance(why, agentrun.Unfinished) else
+                  'GitHub did not take the merge' if refused else '')
+    if refused:  # the next one goes on; this one is tried again next pass, for GitHub may only have been down
+        tried.pop(pr['url']), tried.pop(pr['url'] + '#fails', None)
+    return False, yes.landing(pr, stopped_by, for_agent=not refused)
+
+
+def why_his(pr, files, rules, env, log):
+    """The floor is the fixed rules; the reviewer's own "risky" and his no only add to it."""
+    mine = (log.get('_yes') or {}).get(rules['repo']) or {}
+    return (files_problem(files, rules) or commits_problem(pr_commits(pr, rules, env)) or yesgate.raised(mine, pr))
+
+
+def his_or_not(pr, rules, env, yes, out, log):
+    """(goes on, files, needs his yes): what one PR of the agents is, with its reason written into `waiting`."""
+    held, waiting = out
+    why, files = below_line(pr, rules) or head_problem(pr, rules, env), None
+    by_run = finished_by_a_run(pr, why, rules, env)
+    if why and not by_run:
+        waiting[pr['url']] = why
+        if yes:
+            yes.moved(pr)
+        return False, None, False  # not handed over, or pushed since: the session's to redo, not his
+    files = pr_files(pr, rules, env)
+    why = 'an agent finished it after a session had handed it over' if by_run else why_his(pr, files, rules, env, log)
+    if not why:
+        if yes:
+            yes.not_his(pr)  # reworked to low risk: what stood on his list is gone
+        waiting[pr['url']] = 'the fresh review held it, or its checks have not all passed'
+        return True, files, False
+    waiting[pr['url']] = why
+    if not yes:
+        held.append((pr, why))
+        return False, files, True
+    green = all_green(pr.get('statusCheckRollup') or [], rules.get('min_checks', 1))
+    go, waiting[pr['url']] = yes.consider(pr, files, why, green)
+    return go, files, True
+
+
+HIS_FIRST = 'a change he said yes to goes first'  # any other merge puts it behind main again, and its checks start over
+
+
+def one_of_ours(pr, rules, env, log, yes, out):
+    """(its task once merged, else False; his yes it merged with, or why it waits) for one PR of the agents. `out`: the
+    round's lists of what is his and why each one waits."""
+    held, waiting = out
+    go, files, needs_yes = his_or_not(pr, rules, env, yes, out, log)
+    if not go:
+        return False, ''
+    if needs_yes:
+        task, waiting[pr['url']] = finish_with_yes(yes, pr, rules, env, log)
+        return task, waiting[pr['url']]
+    if yes and yes.flying:
+        waiting[pr['url']] = HIS_FIRST
+        return False, ''
+    task = automerge_one(pr, rules, env, log.setdefault('_reviewed', {}))
+    if not isinstance(task, agentrun.Risky):
+        return task, ''
+    waiting[pr['url']] = str(task)  # sound, but not for the gate alone
+    mine = log.setdefault('_yes', {}).setdefault(rules['repo'], {})
+    yesgate.raise_risk(mine, pr, files or [], str(task), task.verdict, task_of(pr['url']))
+    if not yes:
+        held.append((pr, str(task)))
+    return False, ''
+
+
+def start_yes(rules, env, log, his):
+    if not his:
+        return None
+    mine = log.setdefault('_yes', {}).setdefault(rules['repo'], {})
+    return yesgate.Round(yes_tools(env, rules), rules['repo'], his[0], his[1], mine)
+
+
+def end_yes(yes, prs, waiting, log):
+    """The list goes to Decisions; what is on it is no stuck PR."""
+    if not yes:
+        return
+    step('the yes list', yes.close, {pr['url'] for pr in prs})
+    for url, item in yes.items.items():
+        if item['state'] != 'fixing':
+            waiting.pop(url, None)
+    yes.tell(settings.HUB.get('https') or settings.HUB.get('url') or '', log.setdefault('_yes_told', {}))
+
+
+def other_changes(task, prs):
+    """The open PRs this task handed over: named in a `tasks ready` note or a `👉 PR` one, not just mentioned."""
+    said = [str(c.get('text') or '') for c in (task or {}).get('comments') or []]
+    ready = {m.group(1) for m in map(READY.search, said) if m}
+    return {p['url'] for p in prs if p['url'] in ready or any(t.startswith('👉') and names(p['url'], t) for t in said)}
+
+
+def deploy_merged(pr, task, rules, env, saved):
+    """put_live for this merge, written down first. `task`: the one to close should it only go live later."""
+    path, log = saved
+    later = log.setdefault('_live_later', {})
+    later[rules['repo']] = {'url': pr['url'], 'title': pr['title'],
+                            'task': {'id': task['id'], 'tags': task.get('tags') or []} if task else None}
+    save_log(path, log)  # a gate killed during the deploy takes it up again (caught_up)
+    live = put_live(rules, env)
+    if live != yesgate.LATER:
+        del later[rules['repo']]
+    return live
+
+
+def merge_round(rules, env, path, log, today, his=None):
+    prs = gh_json(['pr', 'list', '-R', rules['repo'], '--state', 'open', '--limit', '100', '--json', PR_FIELDS], env)
     tried = log.setdefault('_reviewed', {})
     held, waiting = [], {}
-    for pr in sorted(prs, key=lambda p: p['createdAt']):
+    yes = start_yes(rules, env, log, his)
+    for pr in sorted(prs, key=lambda p: (not (yes and yes.said(p['url'])), p['createdAt'])):
         if stopped():
             break
         if len(today) >= rules.get('per_day', 3):
             waiting[pr['url']] = "the day's merge cap is used"
             continue
+        said = ''
         try:
             if is_dependabot(pr):
                 why = dependabot_problem(pr, pr_files(pr, rules, env), pr_commits(pr, rules, env), rules)
+                why = why or (HIS_FIRST if yes and yes.flying else '')
                 waiting[pr['url']] = why or 'behind main or its checks have not all passed'
                 task = False if why else merge_dependabot(pr, rules, env, tried)
             else:
-                why = below_line(pr, rules) or head_problem(pr, rules, env)
-                if why:
-                    waiting[pr['url']] = why
-                    if finished_by_a_run(pr, why):
-                        held.append((pr, 'an agent finished it after a session had handed it over'))
-                    continue  # else not handed over, or pushed since: the session's to redo, not his
-                why = files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env))
-                if why:
-                    waiting[pr['url']] = why
-                    held.append((pr, why))
-                    continue
-                waiting[pr['url']] = 'the fresh review held it, or its checks have not all passed'
-                task = automerge_one(pr, rules, env, tried)
+                task, said = one_of_ours(pr, rules, env, log, yes, (held, waiting))
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
             print(f"task-agent: auto-merge {pr['url']} skipped: {str(e)[:200]}", file=sys.stderr)  # the next PR goes on
             continue
@@ -3517,10 +3755,19 @@ def merge_round(rules, env, path, log, today):
         log['_titles'] = titles
         save_log(path, log)  # before anything else can fail: the day cap and the breaker need it
         print(f"task-agent: auto-merged {pr['url']}", file=sys.stderr)
-        step('auto-merge task', merged_bookkeeping, pr, task, rules)
-    if held:
+        more = bool(yes) and yes.shares_task(pr, task if isinstance(task, dict) else {}, other_changes(task, prs))
+        live = deploy_merged(pr, None if more else task, rules, env, (path, log))
+        if said and yes:
+            yes.merged(pr, live)
+        step('auto-merge task', merged_bookkeeping, pr, task, rules, said, live, more)
+        if live not in ('', 'live', yesgate.LATER):
+            live_broke(rules, log, pr, live)
+        if live not in ('', 'live'):
+            break
+    if held and his is not False:
         say_his_merges(held, log)
         save_log(path, log)
+    end_yes(yes, prs, waiting, log)
     say_stuck(rules, prs, waiting, log)
     save_log(path, log)
 
@@ -3699,13 +3946,17 @@ def drop_dead_merge_cards():
     """The gate's own "press Merge" cards whose PRs are all merged or closed leave Decisions: three asked him to merge
     PRs an agent had closed hours before (2026-12-22). A closed one's note names the PR, so the next `sync_prs` moves
     the task; a merged one only loses its card, for the task may hold more work."""
-    env = None
+    view = step('the yes list', cli.call, '/api/yes') or {}  # a hub without it has only cards
+    env, listed = None, {i['url'] for r in (view.get('repos') or {}).values() for i in r['items']}
     for q in cli.call('/api/questions?status=open&kind=task', auth=False).get('questions') or []:
         prs = merge_card_prs(q)
         if not prs:
             continue
         env = env or gh_env()
         states = [pr_state(pr, env) for pr in prs]
+        if all(pr in listed or state == 'MERGED' for pr, state in zip(prs, states, strict=True)) and 'OPEN' in states:
+            cli.call(f"/api/questions/{q['id']}/withdraw", {'note': 'it is on the one list now: one yes finishes it'})
+            continue
         if None in states or 'OPEN' in states:
             continue
         names = ', '.join('#' + pr.rsplit('/', 1)[-1] for pr in prs)
@@ -3713,6 +3964,32 @@ def drop_dead_merge_cards():
         cli.call(f"/api/questions/{q['id']}/withdraw", {'note': f"PR {names} {'was closed' if closed else 'is merged'}"})
         if closed and q.get('task_id'):
             note(q['task_id'], f"🧹 The merge question left Decisions: {', '.join(prs)} was closed without merging.")
+
+
+def needs_signed_yes(url, env):
+    """A risky change in a repo with the gate, once he has a trusted passkey: only his signed yes finishes it."""
+    slug, pr = url.split('github.com/')[1].split('/pull/')[0], {'url': url}
+    try:
+        repos = cli.call('/api/yes').get('repos') or {}
+        kept = (merged_today({'repo': slug})[1].get('_yes') or {}).get(slug) or {}
+        if yesgate.raised(kept, pr):  # the reviewer called it risky, whatever a second one says, or he said no
+            return True
+        if any(i['url'] == url for i in (repos.get(slug) or {}).get('items') or []):
+            return True  # also what only the reviewer called risky
+        rules = github_rules(slug, env)
+        if not rules:  # no gate there, or GitHub did not answer: a repo that has a list has a gate
+            return slug in repos
+        return bool(files_problem(pr_files(pr, rules, env), rules) or commits_problem(pr_commits(pr, rules, env)))
+    except (SystemExit, RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return True  # not known to be safe: his passkey
+
+
+def has_key(env):
+    """He has a trusted passkey, or nobody can say he has none."""
+    try:
+        return bool(yesgate.trusted_keys(yes_tools(env), KEYS_REPO))
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return True
 
 
 def merge_card_prs(q):
@@ -3777,6 +4054,48 @@ def take_answers(tid):
         print(f'task-agent: answers on #{tid} not claimed: {e}', file=sys.stderr)
 
 
+def head_now(pr, env):
+    """The PR's newest commit, '' when GitHub does not say."""
+    try:
+        return str((gh_json(['pr', 'view', pr, '--json', 'headRefOid'], env) or {}).get('headRefOid') or '')
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        return ''
+
+
+def merge_on_his_word(tid, task, pr):
+    """His typed `merge`: the PR lands behind green checks and a fresh review, never a risky one once he has a passkey."""
+    if not pr:
+        print(f"There's nothing to merge on #{tid} yet.")
+        return 1
+    env = gh_env()
+    head = head_now(pr, env)
+    if not head:  # never merged without knowing which version was checked
+        print(f"Couldn't read #{tid}'s change on GitHub. Say merge again in a while.")
+        return 1
+    signed = has_key(env)
+    if signed and needs_signed_yes(pr, env):  # a typed word can come from an agent too: a risky change takes his passkey
+        note(tid, f'⚠️ {pr} is risky, so a typed "merge" does not finish it: tick it on Decisions and confirm there.')
+        print(f'#{tid} is a risky change: tick it on Decisions and confirm with your passkey.')
+        return 1
+    ok, why = agentrun.merge_gate(pr, task, GH, CLAUDE, env, *([MERGE_POLICY] if signed else []))
+    if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
+        note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again in a while.' if ok is None else ''}")
+        print(f"Not merged #{tid}: {why}"[:300])
+        return 1
+    subprocess.run([GH, 'pr', 'ready', pr], env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([GH, 'pr', 'merge', pr, '--squash', '--delete-branch', '--match-head-commit', head], env=env,
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        print(f"Couldn't merge #{tid}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['no reason given']}"[:300])
+        return 1
+    # The note first, then the claim: closing would withdraw a card still open on the task.
+    note(tid, f'✅ Merged {pr} (his answer on Beacon).', RELAY)
+    take_answers(tid)
+    cli.call(f'/api/tasks/{tid}', {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
+    print(f'Merged. #{tid} is done.')
+    return 0
+
+
 def reply(tid, text, noted=False):
     """His answer about a task from the Decisions page, passed on verbatim by answer-dispatcher. `merge` merges the PR
     agent opened, `drop` drops the task, `mine` keeps it his; anything else is an answer or a
@@ -3798,27 +4117,8 @@ def reply(tid, text, noted=False):
         # His word on a fix the agent asked him to test (guardrail 7).
         score(tid, outcome='přijato' if word in OK_WORDS else None if word in MINE else 'zamítnuto')
     if word in MERGE:
-        if not pr:
-            print(f"There's nothing to merge on #{tid} yet.")
-            return 1
-        env = gh_env()
-        ok, why = agentrun.merge_gate(pr, task, GH, CLAUDE, env)
-        if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
-            note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again in a while.' if ok is None else ''}")
-            print(f"Not merged #{tid}: {why}"[:300])
-            return 1
-        subprocess.run([GH, 'pr', 'ready', pr], env=env, capture_output=True, text=True, timeout=60)
-        r = subprocess.run([GH, 'pr', 'merge', pr, '--squash', '--delete-branch'], env=env,
-                           capture_output=True, text=True, timeout=120)
-        if r.returncode != 0:
-            print(f"Couldn't merge #{tid}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['no reason given']}"[:300])
-            return 1
-        # The note first, then the claim: closing would withdraw a card still open on the task.
-        note(tid, f'✅ Merged {pr} (his answer on Beacon).', RELAY)
-        take_answers(tid)
-        cli.call(f'/api/tasks/{tid}', {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
-        print(f'Merged. #{tid} is done.')
-    elif word in DROP and re.search(rf'-- AGENT #{tid}\b', json.dumps(task.get('comments') or [], ensure_ascii=False)):
+        return merge_on_his_word(tid, task, pr)
+    if word in DROP and re.search(rf'-- AGENT #{tid}\b', json.dumps(task.get('comments') or [], ensure_ascii=False)):
         # A repo agent's change is still in the game (marked `-- AGENT #id`): dropping the task would leave it there.
         # The agent takes it back and reverts its lines first, then closes the task itself.
         note(tid, f'{text.strip()} (vrať změny agenta a zavři úkol)', RELAY)

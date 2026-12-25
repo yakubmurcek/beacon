@@ -35,6 +35,14 @@
     "^scripts/release-ts",
     "^scripts/exceptions\\.py$",
     "^scripts/layout_check\\.",
+    "^scripts/(paths|answer|loading)_check\\.mjs$",
+    "^scripts/hub_as_him\\.py$",
+    "^scripts/go-live$",
+    "^hub/owneryes\\.py$",
+    "^web/yes(-text)?\\.(js|css)$",
+    "^web/(questions\\.(html|js)|(qdeck|qcards|names|shared|load|viewer|moves|hub|cmdk|nav-pages)\\.js)$",
+    "^hub/assets\\.py$",
+    "billing|payment|stripe|paypal|checkout|invoice|pricing|paywall|purchase|payout|refund|(^|/)prices?\\b",
     "^scripts/sqlite_ddl\\.py$",
     "^tests/test_sqlite_ddl\\.py$",
     "^canaries\\.json$",
@@ -81,6 +89,8 @@
     "\\.sql$"
   ],
   "deny_patch": [
+    "\\b(import|require|from)\\b.*\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\bapi\\.(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\.\\w+[.(]",
+    "max-budget-usd|\\b(RUN|DAILY|WEEKLY|MONTHLY)_USD\\b|\\bWEEK_PCT\\b|\\bMAX_RUNS\\w*\\s*=|\\b(price|amount)_(cents|czk|usd|eur)\\b",
     "ALTER\\s+TABLE",
     "(CREATE|DROP)\\s+(TABLE|VIEW|TRIGGER|(UNIQUE\\s+)?INDEX)",
     "DROP\\s+COLUMN",

@@ -56,6 +56,7 @@ DEFAULT_DENY = [
     r'(^|/)package\.json$', LOCKFILES, r'^requirements', r'\.npmrc$',
     r'(^|/)migrations?/', r'\.sql$', r'(^|/)supabase/', r'drizzle',
     r'auth', r'session', r'middleware\.', r'billing', r'stripe', r'payment', r'webhook',
+    r'paypal', r'checkout', r'invoice', r'pricing', r'paywall', r'purchase', r'payout', r'refund', r'(^|/)prices?\b',
     r'secret', r'\.env', r'prompt',
     # build, deploy and app-signing config, and every other ecosystem's manifest (site-score pilot review)
     r'(^|/)\.gitleaks', r'(^|/)\.pre-commit-config\.yaml$', r'(^|/)requirements[^/]*\.(txt|in)$',

@@ -59,6 +59,7 @@ from narrate import Narrator
 from outcomes import Outcomes
 from outreach import Outreach
 from outreach import logo as outreach_logo
+from owneryes import YesList
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
@@ -180,6 +181,7 @@ CA_CERT = os.environ.get('HUB_CA_CERT', '')
 # /mcp/<key> (the server's setup). Unset = that door doesn't exist.
 MCP_KEY = os.environ.get('BEACON_MCP_KEY', '')
 TASK_BODY_MAX = 1024 * 1024
+YES_LIST_MAX = 1024 * 1024  # the gate's list: up to a hundred changes with their words
 CACHE = SWR()  # the slow reads (usage days, meta, power): see hub/swr.py
 PAGE_STALE = 7 * 86400  # how old a build a page may show until the new one is ready (web/load.js asks again)
 # Today's numbers are served at most a minute old (older ones wait for a rebuild); a past day hardly changes.
@@ -203,6 +205,16 @@ ENDING_PATH = re.compile(r'^/api/endings/(\d+)/(clear|unclear|act)$')
 UX_BODY_MAX = 256 * 1024  # one batch of the pages' usage events (hub/ux.py)
 QUESTION_BODY_MAX = 24 * 1024 * 1024  # an ask may carry up to 4 screenshots (base64)
 
+
+def running_commit():
+    """The commit this process starts from: what /api/version answers after a deploy."""
+    try:
+        return subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10,
+                              check=False).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ''  # the gate then reads "not known" and deploys nothing
+
+
 class Handler(BaseHTTPRequestHandler):
     store: Store  # set in main()
     tasks = None
@@ -211,6 +223,8 @@ class Handler(BaseHTTPRequestHandler):
     names = None
     steamhits: 'SteamHits | None' = None
     xfeed: 'XFeed | None' = None
+    commit = running_commit()  # once: a pull under the running process must not look like a restart
+    yes: YesList  # set in main(), like logins
     logins: Logins  # set in main(); a test server without it answers its routes 404
     moves: Moves  # set in main(), like logins
     labs: Labs  # set in main(), like logins
@@ -549,6 +563,30 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             return self.send_json(404, {'error': f'no sign-in set up for {box}'})
         except ValueError as e:
+            return self.send_json(400, {'error': str(e)})
+
+    def get_yes(self, path, q):
+        """The changes that wait for his one yes, and what he said (hub/owneryes.py): his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        return self.send_json(200, self.yes.view())
+
+    def post_yes(self, path):
+        """The gate reports its list with the token; every answer is his login's, and a yes his passkey's too."""
+        who, body = self.writer_body(YES_LIST_MAX)
+        if not who:
+            return None
+        act = path.removeprefix('/api/yes/')
+        does = {'list': self.yes.put, 'say': self.yes.say, 'no': self.yes.no, 'back': self.yes.back,
+                'key': self.yes.offer}.get(act)
+        if not does:
+            return self.send_json(404, {'error': 'not found'})
+        if who != ('agent' if act == 'list' else 'owner'):
+            return self.send_json(403, {'error': 'forbidden: only the gate lists changes' if act == 'list'
+                                        else 'forbidden: only he answers these'})
+        try:
+            return self.send_json(200, does(body or {}))
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
             return self.send_json(400, {'error': str(e)})
 
     def post_labs(self, path):
@@ -1415,6 +1453,8 @@ KNOWLEDGE_LOOKUPS = ('thread', 'call', 'note', 'gbrain')
 # Exact paths: (the Handler attribute that must be set on this box, or None; the handler).
 GET_ROUTES = {
     '/ca.crt': (None, lambda h, path, q: h.send_ca()),  # the authority behind https://<hub>, for his devices
+    '/api/version': (None, lambda h, path, q: h.send_json(200, {'commit': h.commit})),  # what runs now, for the merge gate
+    '/api/yes': ('yes', Handler.get_yes),  # the changes that wait for his one yes (hub/owneryes.py)
     '/api/outcomes': ('outcomes', _view('outcomes', 'view')),  # the results strip on top of Team
     '/api/loose': ('loose', _view('loose', 'view')),  # loose ends on top of Team
     '/api/team': (None, lambda h, path, q: h.send_json(  # what each project's AI team does, in plain words
@@ -1577,6 +1617,7 @@ POST_PREFIXES = (
     ('/api/questions', (None, Handler.post_questions)),
     ('/api/rules/', ('rules', Handler.post_rules)),
     ('/api/endings', ('endings', Handler.post_endings)),
+    ('/api/yes/', ('yes', Handler.post_yes)),
     ('/api/labs/', (None, Handler.post_labs)),
     ('/api/logins/', ('logins', Handler.post_logins)),
     ('/api/talk/', (None, Handler.post_talk)),
@@ -1690,6 +1731,10 @@ def start_background():
     threading.Thread(target=warm, daemon=True).start()
 
 
+def beside(db, name):
+    return os.path.join(os.path.dirname(os.path.abspath(db)), name)
+
+
 def main():
     # One line per record on stdout: journald keeps the time, so the format doesn't.
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format='%(levelname)s %(name)s: %(message)s')
@@ -1712,7 +1757,7 @@ def main():
                             questions=Handler.questions)
     Handler.machines = Machines(Handler.store, runs=JobRuns(os.path.join(os.path.dirname(os.path.abspath(db)), 'job-runs')))
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
-    Handler.names = Names(Handler.store)
+    Handler.names, Handler.yes = Names(Handler.store), YesList(beside(db, 'owner-yes.json'))
     Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
     Handler.featuremap = FeatureMap(Handler.store, Handler.machines, Handler.loose, Handler.ux)  # the Beacon map (task 2497)
     Handler.steamhits = SteamHits(Handler.store)

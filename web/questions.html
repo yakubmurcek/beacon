@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="tasks.css">
   <link rel="stylesheet" href="questions.css">
+  <link rel="stylesheet" href="yes.css">
   <link rel="stylesheet" href="viewer.css">
   <link rel="stylesheet" href="hub.css">
   <script src="hub.js" defer></script>
@@ -42,7 +43,9 @@
       </nav>
       <input type="search" id="search" placeholder="Search answers" aria-label="Search decisions" autocomplete="off">
     </div>
-    <section id="view" aria-live="polite"><div class="sk sk-split" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
+    <div class="sk sk-split" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <section class="yes" id="yes" aria-label="Changes ready for your yes" hidden></section>
+    <section id="view" aria-live="polite"></section>
   </main>
 
   <div class="toast" id="toast" hidden></div>

@@ -163,6 +163,15 @@
   },
   "agent": {
     "voice": "a calm, brief assistant",
+    "keys_repo": "acme/beacon",
+    "deploy": {
+      "beacon": {
+        "run": ["ssh", "homebox", "~/projects/beacon/scripts/go-live {sha}"],
+        "check": "http://beacon/api/version",
+        "pages": ["http://beacon/decisions", "http://beacon/tasks"],
+        "wait": 90
+      }
+    },
     "gate_wake": "devbox:7655",
     "publish_gated": [
       "snow-game"

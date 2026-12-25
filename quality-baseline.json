@@ -1,8 +1,8 @@
 {
  "at_least": {
-  "coverage client %": 82.1,
+  "coverage client %": 82.6,
   "coverage collector %": 50.0,
-  "coverage hub %": 86.4
+  "coverage hub %": 86.7
  },
  "at_most": {
   "pyright client": 103,
@@ -17,7 +17,7 @@
   "B905": 8,
   "C901": 36,
   "E401": 6,
-  "E501": 275,
+  "E501": 274,
   "E731": 27,
   "E741": 4,
   "I001": 47,

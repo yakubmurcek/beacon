@@ -32,6 +32,7 @@ from settings import CONFIG, TIMEZONE
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
+YESGATE = os.path.join(ROOT, 'client', 'yesgate.py')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
@@ -48,6 +49,7 @@ COVERS: dict[str, set[str]] = {
     'task-agent': {'merge_hours', 'automerge_repo', 'merge_round', 'quiet_now', 'QUIET', 'MAX_RUNS_A_DAY',
                    'working_days_since',
                    'RETRIES_A_DAY', 'DAILY_USD', 'weekly'},
+    'yesgate.py': {'HAND_BACKS_A_DAY', 'JUDGE_A_PASS'},
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
     'notify.py': {'awake', 'WAKE', 'DAY_CAP'},
@@ -167,6 +169,7 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
     lo, hi = need(rules.get('hours') or default_hours, 'merge hours')
     cap = need(rules.get('per_day', default_cap), 'merges a day')
     state, now = gate_now(merge_open(lo, hi, hour), lo, hi, cap, str(rules.get('repo') or ''), ctx)
+    yes = constants(YESGATE)
     deps = rules.get('dependabot')
     deps = ('Dependabot patch updates merge too, minors and majors wait for you'
             if isinstance(deps, dict) and cast(dict[str, Any], deps).get('merge') == 'patch'
@@ -175,7 +178,9 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, every day · at most {cap} a day · '
                     f'one reverted merge stops it for good · nothing merges while main is red · {deps} · '
                     'a green PR left open over '
-                    f"{need(constants(TASK_AGENT).get('STUCK_DAYS'), 'stuck days')} working day shows as stuck",
+                    f"{need(constants(TASK_AGENT).get('STUCK_DAYS'), 'stuck days')} working day shows as stuck · "
+                    f"a risky one waits for your one yes: {need(yes.get('JUDGE_A_PASS'), 'reviews a pass')} reviews each 10 min, "
+                    f"at most {need(yes.get('HAND_BACKS_A_DAY'), 'hand-backs a day')} a day go back to their agent",
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 
 

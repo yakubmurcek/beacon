@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Puts one commit of main live in this checkout (the server's checkout is the live app) and restarts the hub. Forward or
+# back: the merge gate runs it with the new commit, and with the one before when the new one does not open
+# (settings `agent.deploy`, docs/reference.md "One yes"). Uncommitted work in the checkout stops it, nothing is lost.
+set -euo pipefail
+sha="${1:-}"
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: go-live <full commit id>" >&2; exit 2; }
+cd "$(dirname "$0")/.."
+git fetch -q origin main
+git merge-base --is-ancestor "$sha" origin/main || { echo "$sha is not on main" >&2; exit 1; }
+[ -z "$(git log --format=%h origin/main..HEAD)" ] || { echo "this checkout has commits that are not on main" >&2; exit 1; }
+git reset -q --keep "$sha"
+sudo systemctl restart "${BEACON_UNIT:-agent-usage}"
