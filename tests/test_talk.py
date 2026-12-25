@@ -204,8 +204,8 @@ class TalkTest(unittest.TestCase):
             talk.PC_URL = old
 
     def test_own_voice_speaks_first_and_a_miss_falls_back_uncached_and_alarms(self):
-        sent = []
-        self.talk.send = sent.append
+        sent, told = [], threading.Event()
+        self.talk.send = lambda text: (sent.append(text), told.set())
         old = talk.TTS_URL, os.environ.get('TALK_TTS_TOKEN')
         talk.TTS_URL, os.environ['TALK_TTS_TOKEN'] = 'https://voice.example/speak', 'tok'
         try:
@@ -228,8 +228,7 @@ class TalkTest(unittest.TestCase):
                 kinds = [r[0] for r in con.execute('SELECT kind FROM talk_usage ORDER BY at')]
             self.assertEqual(kinds.count('say-own'), 1)
             self.assertEqual(kinds.count('say-miss'), 3)
-            import time
-            time.sleep(0.05)  # the alarm goes out on its own thread
+            self.assertTrue(told.wait(5))  # the alarm goes out on its own thread
             self.assertEqual(len(sent), 1)
             self.assertIn('own voice', sent[0])
             self.assertIn('missed 3 lines', self.talk.aijob([self.store.today()])['what'])
