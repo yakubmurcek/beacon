@@ -63,7 +63,7 @@
   "lint/complexity/noUselessEscapeInRegex": 1,
   "lint/complexity/useArrowFunction": 5,
   "lint/complexity/useFlatMap": 1,
-  "lint/complexity/useOptionalChain": 35,
+  "lint/complexity/useOptionalChain": 34,
   "lint/correctness/noUnusedFunctionParameters": 4,
   "lint/correctness/noUnusedVariables": 3,
   "lint/style/useConst": 1,

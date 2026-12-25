@@ -165,10 +165,10 @@ def _rows(v: Any) -> list[Row]:
     return cast('list[Row]', v or [])
 
 
-def lead_id(project: str, name: str) -> str:
-    """The lead's key in /outreach#leads?l=…, folded exactly as web/outreach.js leadId does (lower case, NFD, the
-    combining accents U+0300-U+036F dropped, every other non-alphanumeric run a dash), so the link finds the lead."""
-    text = unicodedata.normalize('NFD', f'{project}-{name}'.lower())
+def lead_id(project: str, name: str, town: str = '') -> str:
+    """The lead's key in /outreach#leads?l=…, folded exactly as web/outreach.js leadId does (empty parts left out, lower
+    case, NFD, the combining accents U+0300-U+036F dropped, any other non-alphanumeric run a dash)."""
+    text = unicodedata.normalize('NFD', '-'.join(filter(None, (project, name, town))).lower())
     return re.sub(r'[^a-z0-9]+', '-', re.sub('[\u0300-\u036f]', '', text))
 
 
@@ -204,8 +204,8 @@ def _outreach(outreach: Any) -> list[list[str]]:
         out.append(['research', r.get('title') or 'Research', sub, href, r.get('project') or ''])
     for x in _rows(view.get('leads')):
         sub = ' · '.join(y for y in (x.get('town'), x.get('status')) if y)
-        project = x.get('project') or ''
-        out.append(['lead', x.get('name') or 'Lead', sub, '/outreach#leads?l=' + lead_id(project, x.get('name') or ''), project])
+        project, name = x.get('project') or '', x.get('name') or ''
+        out.append(['lead', name or 'Lead', sub, '/outreach#leads?l=' + lead_id(project, name, x.get('town') or ''), project])
     return out
 
 

@@ -67,6 +67,8 @@ const ICONS = {
   refresh: '<path d="M20 11a8 8 0 0 0-14.9-3.9L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.9 3.9L21 15"/><path d="M21 20v-5h-5"/>',
   sort: '<path d="M7 4v16M3 16l4 4 4-4"/><path d="M17 20V4M13 8l4-4 4 4"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
+  prev: '<path d="m15 6-6 6 6 6"/>',
+  next: '<path d="m9 6 6 6-6 6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
@@ -115,7 +117,8 @@ const aiChip = (level) => {  // how much AI a role asks for, read from its ad
 const fieldIc = (v) => /\bIT\b|software|dev/i.test(v || '') ? 'laptop' : /econom|business|financ|sales/i.test(v || '') ? 'chart'
   : /engineer|tech|research|science/i.test(v || '') ? 'gear' : 'shapes';
 const placeIc = (v) => /remote|home/i.test(v || '') ? 'home' : /elsewhere|abroad|other/i.test(v || '') ? 'map' : 'pin';
-const FACET_IC = { State: 'send', Posted: 'clock', Age: 'clock', AI: 'spark', Where: 'pin', Field: 'briefcase', 'Open role': 'briefcase', Chance: 'target', Type: 'building', Town: 'pin' };
+const REACH_IC = { 'E-mail': 'mail', Phone: 'phone', 'Web form': 'file', 'Website only': 'globe', 'No contact yet': 'x' };
+const FACET_IC = { State: 'send', Reach: 'phone', Posted: 'clock', Age: 'clock', AI: 'spark', Where: 'pin', Field: 'briefcase', 'Open role': 'briefcase', Chance: 'target', Type: 'building', Town: 'pin' };
 function valueGlyph(k, v) {
   if (k === 'State') {
     const hit = Object.entries(BAND).find(([, x]) => x[1] === v);
@@ -127,6 +130,7 @@ function valueGlyph(k, v) {
     const lv = Object.keys(AI).find((x) => AI[x][1] === v);
     return lv ? h('span', { class: 'aiglyph' }, ic('spark'), bars3(AI[lv][0], 'var(--cyan)')) : ic('spark');
   }
+  if (k === 'Reach') return ic(REACH_IC[v] || 'phone');
   if (k === 'Field') return ic(fieldIc(v));
   if (k === 'Where' || k === 'Town') return ic(placeIc(v));
   if (k === 'Posted' || k === 'Age') return ic('clock', /today|week/i.test(v) ? 'fresh' : '');
@@ -178,7 +182,14 @@ function writeHash() {
 
 // ------------------------------------------------------------ leads: filters (stage, project, search, facets, sort)
 
-const leadId = (r) => norm(`${r.project}-${r.name}`).replace(/[^a-z0-9]+/g, '-');
+const slug = (...parts) => norm(parts.filter(Boolean).join('-')).replace(/[^a-z0-9]+/g, '-');
+const leadId = (r) => slug(r.project, r.name, r.town);  // with the town: a scraped list holds several firms of one name
+function findLead(id) {  // a link without the town (the hub's notices, older links) opens the first firm of that name
+  if (!id) return undefined;
+  const exact = data.leads.find((r) => leadId(r) === id);
+  if (exact) return exact;
+  return data.leads.find((r) => slug(r.project, r.name) === id);
+}
 const inProject = (r) => !st.project || r.project === st.project;
 const counts = () => {
   const n = { new: 0, ready: 0, sent: 0, talk: 0, won: 0, out: 0 };
@@ -190,8 +201,13 @@ function stageNow() {  // the stage shown: the one picked, else the first one wi
   const n = counts();
   return ['ready', 'talk', 'sent', 'won', 'new', 'out'].find((k) => n[k]) || 'ready';
 }
+function reachOf(r) {  // how he can get to them today
+  const direct = [emailOf(r) && 'E-mail', phoneOf(r) && 'Phone', formOf(r) && 'Web form'].filter(Boolean);
+  if (direct.length) return direct;
+  return [r.web ? 'Website only' : 'No contact yet'];
+}
 function facetsOf(r) {
-  const f = { State: [bandWord(r)], ...(r.facets || {}) };
+  const f = { State: [bandWord(r)], Reach: reachOf(r), ...(r.facets || {}) };
   if (r.chance && !f.Chance) f.Chance = [`${(CHANCE[r.chance] || [r.chance])[0]} chance`];
   if (r.segment && !f.Type) f.Type = [r.segment];
   const town = (r.town || '').split(/[·,]/)[0].trim();
@@ -213,6 +229,7 @@ function ageOf(when) {
 const ORDER = {
   get Age() { return AGES; }, get Posted() { return POSTED; },
   get State() { return [...Object.values(BAND).map((x) => x[1]), "Ad closed: don't send", 'Ad closed: skip it']; },
+  Reach: Object.keys(REACH_IC),
   get AI() { return [...Object.values(AI).map((x) => x[1]), 'Not rated']; }, Chance: ['High chance', 'Medium chance', 'Low chance'] };
 function facetList(rows) {  // [name, [[value, count]...]] for filters that split these rows into 2-14 useful parts
   const out = {};
@@ -250,7 +267,7 @@ function leadRows() {
     || CRANK(b) - CRANK(a) || (b.touched || '').localeCompare(a.touched || ''));
   return rows;
 }
-const optOn = (key, v) => key === '_sort' ? (st.sort || '_default') === v : (st.facets[key] || '') === v;
+const optOn = (key, v) => key === '_sort' ? (st.sort || '_default') === v : key === '_list' ? st.project === v : (st.facets[key] || '') === v;
 // a filter: one compact dropdown showing what is picked; a tap opens its options with counts
 function fselect(key, label, icon, current, glyph, options, pick) {
   const open = st.openFacet === key;
@@ -268,13 +285,25 @@ function fselect(key, label, icon, current, glyph, options, pick) {
   return h('div', { class: 'fsel' }, btn, pop);
 }
 const activeFilters = () => Object.values(st.facets).filter(Boolean).length + (st.sort ? 1 : 0);
+function pickProject(id) {  // a stage with nobody in it for this list would show an empty page: the list's own first stage then
+  st.project = id;
+  const stage = st.stage && counts()[st.stage] ? st.stage : '';
+  pick({ stage });
+}
+function listPicker() {  // which lead list is shown, always at hand above the rows (the bars that also pick it sit far below on a phone)
+  const ps = data.projects.filter((p) => p.leads).sort((a, b) => b.leads - a.leads);
+  if (ps.length < 2) return null;
+  const dot = (id) => h('i', { class: 'pdot', style: `--pc:${pcolor(id)}` });
+  return fselect('_list', 'List', 'layers', st.project ? pname(st.project) : '', st.project ? dot(st.project) : null,
+    [['', 'All lists', null, data.leads.length], ...ps.map((p) => [p.id, p.name, dot(p.id), p.leads])], pickProject);
+}
 function facetBar() {
-  if (!st.filters && !activeFilters()) return h('div', { class: 'facets', hidden: true });
+  if (!st.filters && !activeFilters()) return h('div', { class: 'facets' }, listPicker());
   const base = baseRows();
   const list = facetList(base);
   const sorts = SORTS.filter(([, , , show]) => show(base));
   const sortWord = (sorts.find(([k]) => k === st.sort) || sorts[0])[1];
-  return h('div', { class: 'facets' },
+  return h('div', { class: 'facets' }, listPicker(),
     fselect('_sort', 'Sort', 'sort', st.sort ? sortWord : '', null, sorts.map(([k, word]) => [k || '_default', word, null, null]),
       (v) => { st.sort = v === '_default' ? '' : v; }),
     list.map(([k, vals]) => {
@@ -324,21 +353,34 @@ function funnel() {
 function leadRow(r, i) {
   const id = leadId(r), g = stageOf(r);
   const busy = r.agent && r.agent.status !== 'done';
-  const next = busy ? (r.agent.waiting ? 'An agent needs you' : 'An agent is on it') : g === 'new' ? '' : r.next;
   return h('button', { type: 'button', class: `lr${st.lead === id ? ' on' : ''}`, 'data-id': id,
     style: `--pc:${pcolor(r.project)};--i:${Math.min(i, 16)}`, onclick: () => { if (st.lead === id) closeLead(); else openLead(r); } },
   avatar(r.name, r.web),
   h('span', { class: 'lb' },
     h('span', { class: 'ln' }, r.name),
     h('span', { class: 'ls' }, [r.town, r.segment].filter(Boolean).join(' · ') || r.group || pname(r.project)),
-    next ? h('span', { class: `lx${busy ? ' busy' : ''}` }, h('em', null, busy ? 'Agent' : 'Next'), next) : null),
-  h('span', { class: 'lage', title: r.touched || '' }, ageOfDay(r.touched)));
+    rowLine(r, g, busy)),
+  rowEdge(r, g));
+}
+function rowLine(r, g, busy) {  // the agent on it, else the next step; a found firm says what we saw there, so he can choose without opening it
+  if (busy) return h('span', { class: 'lx busy' }, h('em', null, 'Agent'), r.agent.waiting ? 'An agent needs you' : 'An agent is on it');
+  if (g !== 'new') return r.next ? h('span', { class: 'lx' }, h('em', null, 'Next'), r.next) : null;
+  const saw = (r.know || '').replace(/^site(?: \d+\/100)?:\s*/i, '');
+  return saw ? h('span', { class: 'lx why' }, cap(saw)) : null;
+}
+function rowEdge(r, g) {  // the right edge: the stage while searching (a search looks in every stage), the age, the chance
+  const chance = CHANCE[r.chance];
+  return h('span', { class: 'lr-r' }, st.q.trim() ? h('span', { class: 'lstage', style: `--sc:${SCOL[g]}` }, SWORD[g]) : null,
+    h('span', { class: 'lage', title: r.touched || '' }, ageOfDay(r.touched)),
+    chance ? h('span', { class: 'lch', title: `${chance[0]} chance` }, meter(r.chance), chance[0]) : null);
 }
 
 function renderList() {
   const box = $('list');
   if (!box) return;
   const rows = leadRows();
+  const pages = document.querySelector('.pager');
+  if (pages) pages.replaceWith(pager());  // a search, sort or filter changes what comes next
   const note = $('lnote');
   if (note) note.textContent = rows.length === 1 ? '1 firm' : `${rows.length} firms`;
   box.replaceChildren(...(rows.length ? rows.slice(0, st.shown).map(leadRow)
@@ -354,8 +396,6 @@ function leftColumn() {
     h('div', { class: 'lhead' },
       h('label', { class: 'lsearch' }, ic('search'), inp),
       filterToggle(),
-      st.project ? h('button', { type: 'button', class: 'fchip', style: `--pc:${pcolor(st.project)}`, title: 'Show every project',
-        onclick: () => pick({ project: '' }) }, h('i'), pname(st.project), h('span', null, '✕')) : null,
       h('span', { class: 'lnote', id: 'lnote' })),
     facetBar(),
     h('div', { class: 'tscroll' }, h('div', { class: 'list', id: 'list' })));
@@ -363,8 +403,15 @@ function leftColumn() {
 
 // Up next: the one lead to act on now. Ready, the mail written and a way to reach them first.
 const rowsOf = (r) => (r.detail || []).flatMap((x) => x.rows || []);
-const emailOf = (r) => { const m = mailOf(r); if (m && m.to) return m.to.split(/[\s;,]/)[0]; const x = rowsOf(r).find((y) => /^mailto:/.test(y.url || '')); return x ? x.url.slice(7) : ''; };
-const phoneOf = (r) => { const x = rowsOf(r).find((y) => /^tel:/.test(y.url || '')); return x ? x.text.split(/[,(]/)[0].trim() : ''; };
+const address = (s) => (s || '').split(/[\s;,<>]+/).find((x) => x.includes('@')) || '';  // "no named contact found" is no address
+const emailOf = (r) => address(mailOf(r)?.to) || rowsOf(r).find((y) => /^mailto:/.test(y.url || ''))?.url.slice(7) || '';
+const formOf = (r) => mailOf(r)?.where?.match(/https?:\/\/\S+/)?.[0] || '';
+function phoneOf(r) {  // the first number only, to call and to read: a row may name two
+  const x = rowsOf(r).find((y) => /^tel:/.test(y.url || ''));
+  if (!x) return null;
+  const url = x.url.split(/[;,/]/)[0];
+  return { url, text: x.text.split(/[,;(/]/)[0].trim() || url.slice(4) };
+}
 function upNext() {
   const cand = data.leads.filter((r) => inProject(r) && stageOf(r) === 'ready' && !/do not send|don't send/i.test(r.next || '') && !(r.agent && r.agent.status !== 'done'))
     .map((r) => [r, Number(!!mailOf(r)) * 2 + Number(!!(emailOf(r) || phoneOf(r))) + CRANK(r) / 10]).sort((a, b) => b[1] - a[1]).map(([r]) => r);
@@ -373,7 +420,7 @@ function upNext() {
   const mail = mailOf(u), email = emailOf(u), phone = phoneOf(u);
   const line = mail ? (email ? `Mail is written · send it to ${email}` : 'Mail is written · find where to send it') : (u.next || 'Write the first message');
   const go = mail ? h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u, false, 'mail') }, 'Send the mail')
-    : phone ? h('a', { class: 'btn pri', href: `tel:${phone.replace(/\s/g, '')}` }, `Call ${phone}`)
+    : phone ? h('a', { class: 'btn pri', href: phone.url }, `Call ${phone.text}`)
       : h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u) }, 'Write it');
   const group = u.group || pname(u.project);
   return h('div', { class: 'upn', style: `--pc:${pcolor(u.project)}` },
@@ -417,7 +464,7 @@ function whereTile() {  // leads per project: the bars are the project filter
     h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Where the leads are'),
       h('span', { class: 'tnote' }, st.project ? 'Tap again for all' : 'Tap one to filter')),
     h('div', { class: 'pbs' }, ps.map((p) => h('button', { type: 'button', class: `pb${st.project === p.id ? ' on' : st.project ? ' dim' : ''}`,
-      style: `--pc:${pcolor(p.id)}`, onclick: () => pick({ project: st.project === p.id ? '' : p.id }) },
+      style: `--pc:${pcolor(p.id)}`, onclick: () => pickProject(st.project === p.id ? '' : p.id) },
     h('span', null, p.name), h('span', { class: 'pbar' }, h('i', { style: `width:${Math.max(3, Math.round(100 * p.leads / max))}%` })), h('b', null, String(p.leads))))));
 }
 
@@ -501,6 +548,37 @@ function closeLead() {
   renderSide();
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !st.openFacet && st.lead) closeLead(); });
+// go through the list without closing the lead: the buttons in the panel's foot, or the left and right arrow keys
+function stepLead(by) {
+  const rows = leadRows(), at = rows.findIndex((r) => leadId(r) === st.lead), to = rows[at + by];
+  if (at < 0 || !to) return;
+  if (st.moving && (st.moving.note || st.moving.quote)) {  // words for the agent not handed over yet: back to them, never lost
+    const box = /** @type {HTMLElement | null} */ (document.querySelector('.mv-note'));
+    if (box) { box.focus(); return; }
+  }
+  if (st.moving) { st.moving = null; render(); }  // an empty ask closes, and what came in meanwhile is drawn
+  if (at + by >= st.shown) { st.shown = at + by + STEP; renderList(); }
+  openLead(to);
+  document.querySelector('.lpanel')?.classList.add('still');  // it slid in once: no slide per step
+}
+addEventListener('keydown', (e) => {
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!by || !st.lead || st.view !== 'leads' || st.openFacet || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+  if (/** @type {HTMLElement} */ (e.target).closest?.('input, textarea, select, [contenteditable], dialog')) return;
+  e.preventDefault();
+  stepLead(by);
+});
+function pager() {
+  const rows = leadRows(), at = rows.findIndex((r) => leadId(r) === st.lead);
+  if (at < 0 || rows.length < 2) return h('div', { class: 'pager' });  // the open lead is not in the list as filtered
+  const go = (by, icon, word) => h('button', { type: 'button', class: 'btn sm pg', 'aria-label': `${word} lead`, title: `${word} lead (${by < 0 ? '←' : '→'})`, disabled: !rows[at + by],
+    onclick: () => {
+      stepLead(by);
+      const again = /** @type {HTMLButtonElement | null} */ (document.querySelector(`.pager [aria-label="${word} lead"]`));
+      if (again) again.focus({ preventScroll: true });
+    } }, ic(icon));
+  return h('div', { class: 'pager' }, go(-1, 'prev', 'Previous'), h('span', null, `${at + 1} of ${rows.length}`), go(1, 'next', 'Next'));
+}
 
 // the open roles of a lead, those in the chosen field first
 function openRoles(r) {
@@ -576,14 +654,14 @@ function rolesShape(r, sec) {  // open roles: one card each, with how well it fi
 // a mail ready to go: who, subject, the text as he will send it, and one tap to send or copy it
 function mailShape(m, r) {
   const text = (m.body || '').replace(/\*\*([^*]+)\*\*/g, '$1');
-  const formUrl = ((m.where || '').match(/https?:\/\/\S+/) || [])[0];
+  const formUrl = formOf(r);
   const copy = h('button', { type: 'button', class: 'btn sm pri' }, ic('copy'), h('span', null, 'Copy'));
   copy.onclick = async () => {
     const ok = await copyText((m.subject ? `${m.subject}\n\n` : '') + text);
     copy.lastChild.textContent = ok ? 'Copied' : 'Copy failed';
     setTimeout(() => { copy.lastChild.textContent = 'Copy'; }, 1800);
   };
-  const to = m.to ? m.to.split(/[\s;,]/)[0] : '';
+  const to = address(m.to);
   const mailto = to ? `mailto:${to}?subject=${encodeURIComponent(m.subject || '')}&body=${encodeURIComponent(text)}` : '';
   const meta = [['To', m.to], ['Attach', (m.attach || '').split('/').pop()]].filter(([, v]) => v);
   return h('div', { class: 'mail2' },
@@ -607,7 +685,7 @@ function heroOf(r) {
       h('div', { class: 'fi2' }, [[r.town, 'pin'], [r.segment, 'tag'], [r.group || pname(r.project), 'building']].filter(([t]) => t)
         .map(([t, icn]) => h('span', null, ic(icn), t)))),
     h('div', { class: 'acts2' },
-      phone ? h('a', { class: 'ab', href: `tel:${phone.replace(/\s/g, '')}` }, ic('phone'), phone) : null,
+      phone ? h('a', { class: 'ab', href: phone.url }, ic('phone'), phone.text) : null,
       email ? h('a', { class: 'ab', href: `mailto:${email}` }, ic('mail'), 'E-mail') : null,
       r.web ? h('a', { class: 'ab', href: r.web, target: '_blank', rel: 'noopener' }, ic('globe'), domainOf(r.web).slice(0, 30) || 'Website') : null,
       careers ? h('a', { class: 'ab', href: careers.url, ...ext(careers.url) }, ic('briefcase'), 'Careers') : null),
@@ -663,8 +741,8 @@ function leadPanel(r) {
       secs.map((x) => h('section', { class: 'lsec', id: x.id, 'data-kind': x.kind },
         h('h3', null, h('span', { class: 'hic' }, sectionIc(x.title)), x.title, (x.rows || []).length > 1 ? h('em', null, String(x.rows.length)) : null),
         x.kind === 'mail' ? mailShape(x.mail, r) : x.kind === 'roles' ? rolesShape(r, x) : SHAPES[x.kind](x.rows)))),
-    h('div', { class: 'acts' },
-      srcLinks.map(([t, u]) => h('a', { class: 'btn sm', href: u, ...ext(u) }, ic('link'), t)),
+    h('div', { class: 'acts' }, pager(),
+      srcLinks.map(([t, u]) => h('a', { class: 'btn sm src', href: u, title: t, ...ext(u) }, ic('link'), h('span', null, t))),
       h('button', { type: 'button', class: 'btn sm back', onclick: () => closeLead() }, 'Back to overview')));
 }
 
@@ -854,18 +932,18 @@ function render() {
   const scrolls = [...v.querySelectorAll('.tscroll, .dscroll, .side2')].map((x) => x.scrollTop);
   v.replaceChildren();
   if (st.view === 'leads') {
-    const want = st.lead && data.leads.find((r) => leadId(r) === st.lead);
+    const want = findLead(st.lead);
     if (want && !st.stage) st.stage = stageOf(want);  // a link to a lead opens its stage
-    if (st.lead && !want) st.lead = '';
+    st.lead = want ? leadId(want) : '';
     renderLeads(v);
   } else renderResearch(v);
   [...v.querySelectorAll('.tscroll, .dscroll, .side2')].forEach((x, i) => { x.scrollTop = scrolls[i] || 0; });
   if (keepFocus) { const q = /** @type {HTMLInputElement} */ ($('q')); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }
 
-// What a tap on a lead opens, loaded behind the list (it is over half of the data): '<project>/<name>' -> its sections.
+// What a tap on a lead opens, loaded behind the list (it is over half of the data): '<project>/<name>/<town>' -> its sections.
 let details = null;
-const detailKey = (r) => `${r.project}/${r.name}`;
+const detailKey = (r) => [r.project, r.name || '-', r.town].filter(Boolean).join('/');
 function withDetails(d) {
   if (details) for (const r of d.leads) if (details[detailKey(r)]) r.detail = details[detailKey(r)];
 }
