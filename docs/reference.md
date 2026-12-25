@@ -1241,16 +1241,45 @@ folded at the foot "How this list was made" (one weekly run). The scout is a job
 events apart from each other, a third merges and scores them, plain code checks links, remembers and picks. When it is
 done it posts the run to `POST /api/eventscout` (the tasks token only); a failed run is posted too, with its reason.
 Each model try comes with it: how long, its cost at list price, how it ended.
+Since 2026-12-23 plain code reads the known event sites first, the scouts look beyond them, and every collected event is
+either on the list or left out with a reason; the page names each site, what it gave and the ones that would not open.
 The folded part shows the replay (each mark is one action from the scouts' own transcripts), how many events each step
 kept, which scout found what, and past runs. An event that may not admit him keeps its place with a warning, never a
 block. What is over is left out.
 
-His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date) or Not for me (the event
-and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
+What the page is for, top down: **Your plan** (what he marked Going, soonest first, with the one step left: Sign up,
+then "I signed up"), **Worth going** (the best three he has not decided on), six weeks at a glance, and the whole
+list as one-line rows that unfold. Clients / Job / Both orders the whole page by that score; it, the order and the town filter
+are kept on the device. `trip` is the hours one way (settings `events.trips`): shown on each event, breaks ties, and
+feeds the Near filter (1.5 h or less). After work (16:00 or later, or a weekend) and Free narrow any other choice and stay
+on the device too. An event in a far town names what else is on there the same day. `new` is a club no list at least three days older had. A form that takes
+no one any more counts as a closed door; lifting Going also lifts Signed up. `signup` (needed, form
+link, last day, limited places) is the scout's `registration`; a run from before it was sent says "not known".
+
+**Trips** (`hub/trips.py`, `web/events-map.js`): a map of the towns with events and, for one trip, the ride there and
+back and a bed. Good events (5 or more) two days in a row in a town over 1.5 h away make one trip with a night there;
+the days he goes to come first. `GET /api/eventscout/way?town=&in=&out=` asks RegioJet and FlixBus (the open services
+their own sites use) for that day and picks three rides each way: the best (price plus `hour_worth` per hour away, and
+400 on top for coming home between two and six), the cheapest and the fastest. A ride arrives 40 minutes before the
+start and leaves 40 minutes after the end (two hours after the start, which the page says; an unknown hour counts as
+nine to five); one that has left is no offer. All events he goes to on one day are one trip. When the last ride home
+is past midnight or missing, the morning's ride after a night there is offered; between two days it says what going
+home would cost instead. Carriers without open prices (České dráhy, Leo Express) are links to the timetable. It asks
+only while the page is open (for the trip shown), keeps an answer an hour, says when the prices were read, and stops
+at 300 questions a day. Beds: a friend's name he saved for the town (`POST /api/eventscout/friend`, his login only,
+kept in `eventscout/friends.json`, never in the repo), the places in settings with the price they had on `stays_seen`,
+and Booking and Airbnb searches with his dates. Nothing is booked here. Towns, places and the map's outline are
+settings (`events` in `config.example.json`).
+
+His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date), Signed up (only on a date
+he goes to) or Not for me (the event and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
 matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
 when its link, hour or dates change. A date he goes to that the newest list lost still shows, with a warning. A broken
-marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
-form; the page signs him up nowhere. The scout itself files the decision card for a strong event that needs a
+marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar is a file
+(`GET /api/eventscout/event.ics?url=&start=`) his own calendar app opens, with alerts a day before and when it is time to
+leave; the page signs him up nowhere. Once an event he went to is over, **How was it?** asks for 14 days: Good room, Not
+worth it or Didn't go (marks `good`, `poor`, `missed`); the club's next dates carry the answer, and one not worth it leaves
+the best three. The scout itself files the decision card for a strong event that needs a
 registration, so the page does not repeat it.
 
 What the scout does when something fails (its own code, outside this repo): a scout that hangs is stopped after 35
@@ -1264,7 +1293,7 @@ turns red.
 Runs are JSON files in `eventscout/` next to the hub's database, no table; the
 same `at` again replaces its run. `GET /api/eventscout[?run=<id>]` needs his login or the token: it says where he plans
 to be. A newest run older than 8 days shows as a missed week. Labs reads the same list (`networking_events`).
-Code: `hub/eventscout.py`, `web/events.*`, `web/events-how.js`.
+Code: `hub/eventscout.py`, `hub/trips.py`, `web/events.*`, `web/events-map.js`, `web/events-one.js`, `web/events-how.js`.
 
 ## Clients: http://beacon/clients (task 2713)
 

@@ -4,15 +4,18 @@ import datetime
 import importlib
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.test_tasks import LiveHub
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'hub'))
-EventScout = importlib.import_module('eventscout').EventScout
+eventscout = importlib.import_module('eventscout')
+EventScout, calendar_file = eventscout.EventScout, eventscout.calendar_file
 
 
 def ev(n=1, **more):
@@ -58,6 +61,7 @@ class Runs(unittest.TestCase):
 
     def test_no_run_yet_is_an_answer(self):
         self.assertEqual(self.es.view(), {'list': {'at': None, 'events': []}, 'marks_ok': True,
+                                          'after': [], 'went': 0,
                                           'runs': [], 'run': None, 'job': None, 'late_days': 8})
         self.assertEqual(self.es.items()['items'], [])
 
@@ -78,6 +82,24 @@ class Runs(unittest.TestCase):
         self.assertEqual((r['agents'][2]['start'], r['agents'][2]['end']), (540.0, 900.0))
         self.assertEqual(r['code'][0], 900.0)
         self.assertGreaterEqual(r['code'][1], r['code'][0])
+
+    def test_the_known_sites_count_apart_from_what_the_scouts_added(self):
+        luma, broken = {'name': 'luma.com', 'events': 4, 'problem': ''}, {'name': 'x.cz', 'problem': 'bot check'}
+        self.es.save(run(found={'a': 2, 'b': 2, 'c': 5}, sources=[luma, {**broken, 'events': 'n/a'}, {'events': 1}, 7],
+                         events=[ev(1, found_by=['c']), ev(2, found_by=['a', 'c']), ev(3, found_by=['a', 'b']), ev(4)],
+                         dropped=[{'title': 'Salsa', 'url': 'javascript:alert(1)', 'why': 'a dance class'}, {}],
+                         unjudged=[{'title': 'Mixer', 'url': 'https://e.cz'}]))
+        view = self.es.view()
+        n, r = view['runs'][0], view['run']
+        self.assertEqual([n[k] for k in ('known', 'only_a', 'both', 'only_b', 'new', 'found')], [2, 1, 1, 0, 4, 9])
+        self.assertEqual(r['sources'], [luma, {**broken, 'events': 0}])
+        self.assertEqual(r['dropped'], [{'title': 'Salsa', 'url': '', 'why': 'a dance class'}])
+        self.assertEqual(r['unjudged'], [{'title': 'Mixer', 'url': 'https://e.cz', 'why': ''}])
+
+    def test_a_run_from_before_the_known_sites_still_reads(self):
+        self.es.save(run())
+        view = self.es.view()
+        self.assertEqual((view['runs'][0]['known'], view['run']['sources'], view['run']['dropped']), (0, [], []))
 
     def test_every_try_is_kept_with_its_cost(self):
         tries = [{'name': 'a', 'try': 1, 'seconds': 2100, 'cost': None, 'result': 'took too long'},
@@ -213,6 +235,55 @@ class HisMarks(unittest.TestCase):
         self.mark(ev(1, url=CLUB), 'hidden')
         self.assertEqual(self.flagged('hidden'), ['01'])
 
+    def test_signed_up_hangs_on_going_and_survives_a_moved_hour(self):
+        with self.assertRaisesRegex(ValueError, 'Going first'):
+            self.mark(ev(3), 'signed')
+        self.mark(ev(3), 'going')
+        self.mark(ev(3), 'signed')
+        self.assertEqual(self.flagged('signed'), ['03'])
+        later = '2030-01-01T20:00'
+        moved = ev(3, start='2030-01-03T17:30:00')
+        self.es.save(run(at='2030-01-01T07:20:00', events=[moved, ev(4)]))
+        self.assertEqual(self.flagged('signed', later), ['03'])
+        self.mark(moved, 'signed', on=False, now=later)
+        self.assertEqual((self.flagged('signed', later), self.flagged('going', later)), ([], ['03']))
+        self.mark(moved, 'signed', now=later)
+        self.mark(moved, 'going', on=False, now=later)
+        self.mark(moved, 'going', now=later)
+        self.assertEqual(self.flagged('signed', later), [])  # he cancelled: going again starts with signing up
+
+    def test_a_form_that_takes_no_one_is_a_closed_door(self):
+        shut = {'required': True, 'closed': True}
+        self.es.save(run(events=[ev(1, registration=shut), ev(2, registration=shut, access='waitlist'), ev(3)]))
+        self.assertEqual([e['access'] for e in self.coming().values()], ['closed', 'waitlist', 'open'])
+
+    def test_new_is_what_no_list_of_an_earlier_week_had(self):
+        self.assertEqual(self.flagged('new'), [])  # the first list has nothing to be newer than
+        self.es.save(run(at='2030-01-07T07:20:00', events=[
+            club(15), club(22, series=0), ev(20), ev(21, url='http://www.example.com/2/', title='Meetup 2'),
+            ev(22, title='Meetup 3')]))  # its next date under a link of its own
+        now = '2030-01-07T09:00'
+        self.assertEqual(self.flagged('new', now), ['20'])  # a new date of a known club is not a new event
+        self.es.save(run(at='2030-01-08T07:20:00', events=[ev(20), ev(23)]))  # a second run the next day
+        self.assertEqual(self.flagged('new', now), ['20', '23'])
+
+    def test_the_way_there_comes_from_the_settings(self):
+        towns = ['Springfield', 'shelbyville (Old Town)', 'Nowhere', 'Capital City 7', 'Springfielder']
+        self.es.save(run(events=[ev(i, city=t) for i, t in enumerate(towns, 1)]))
+        self.assertEqual({d: e['trip'] for d, e in self.coming().items()}, {'01': 0, '02': 1, '03': None, '04': 3.5, '05': None})
+
+    def test_what_signing_up_takes_is_checked_and_kept_with_the_mark(self):
+        full = {'required': True, 'limited': True, 'url': 'https://example.com/form', 'deadline': '2030-01-02', 'closed': False}
+        odd = {'required': 'x', 'url': 'javascript:x', 'deadline': 'soon'}
+        self.es.save(run(events=[ev(1, registration=full), ev(2, registration=odd), ev(3)]))
+        got = self.coming()
+        want = {'required': True, 'limited': True, 'url': 'https://example.com/form', 'deadline': '2030-01-02'}
+        none = {'required': None, 'limited': False, 'url': '', 'deadline': None}
+        self.assertEqual([got[d]['signup'] for d in ('01', '02', '03')], [want, none, none])
+        self.mark(ev(1), 'going')
+        self.es.save(run(at='2030-01-01T07:20:00', events=[ev(4)]))  # the new list lost it
+        self.assertEqual(self.coming('2030-01-01T08:00')['01']['signup'], want)
+
     def test_a_date_he_goes_to_stays_when_the_new_list_lost_it(self):
         self.mark(ev(3), 'going')
         self.es.save(run(at='2030-01-01T07:20:00', events=[ev(4)]))
@@ -230,6 +301,50 @@ class HisMarks(unittest.TestCase):
 
     def test_a_club_whose_first_date_is_over_still_shows(self):
         self.assertEqual([i['title'] for i in self.es.items(datetime.date(2030, 1, 4))['items']], ['Breakfast club, room 1'])
+
+    def test_how_it_was_is_asked_once_and_stays_with_the_club(self):
+        self.mark(club(1), 'going')
+        self.assertRaises(ValueError, self.mark, club(1), 'good', now='2030-01-01T23:00')  # its day is not over
+        after = '2030-01-02T09:00'
+        self.assertRaises(ValueError, self.mark, ev(9), 'good', now=after)  # he never went there
+        view = self.es.coming(self.es.runs(), after)
+        self.assertEqual(([e['title'] for e in view['after']], view['went']), (['Breakfast club, room 2'], 0))
+        got = self.mark(club(1), 'poor', now=after)
+        self.assertEqual((got['after'], got['went']), ([], 1))
+        self.assertEqual({e['start'][8:10]: e['been'] for e in got['list']['events']},
+                         {'02': None, '03': None, '08': 'poor', '15': 'poor'})
+        got = self.mark(club(1), 'good', now=after)  # a new answer replaces the old one
+        self.assertEqual((got['went'], self.coming(after)['08']['been']), (1, 'good'))
+        later = club(1) | {'start': '2030-01-08T18:00', 'url': 'https://e.org/one-link-a-date'}
+        poor = [('good', club(1)), ('poor', later)]
+        with mock.patch.object(self.es.marks, 'read', return_value=(
+                {**self.es.marks.read()[0], 'good': {}, 'poor': {}} | {k: {'x': e} for k, e in poor}, True)):
+            self.assertEqual(self.coming(after)['15']['been'], 'poor')  # the last answer, also from a date with its own link
+        got = self.mark(club(1), 'missed', now=after)
+        self.assertEqual((got['after'], got['went'], self.coming(after)['08']['been']), ([], 0, None))
+        self.assertEqual(len(self.mark(club(1), 'missed', False, now=after)['after']), 1)  # undo asks again
+        self.assertEqual(self.es.coming(self.es.runs(), '2030-01-16T09:00')['after'], [])  # not for ever
+
+    def test_the_calendar_file_has_alerts_and_survives_odd_text(self):
+        name = 'Žluťoučký kůň; oběd, a ještě něco opravdu dlouhého na konec\nEND:VEVENT'
+        raw = self.es_file(title=name, start='2030-01-03T18:00', city='Capital City')
+        self.assertTrue(all(len(line) <= 75 for line in raw.split(b'\r\n')))
+        lines = raw.decode().replace('\r\n ', '').split('\r\n')
+        self.assertIn('SUMMARY:' + name.replace(';', '\\;').replace(',', '\\,').replace('\n', '\\n'), lines)
+        self.assertEqual(lines.count('END:VEVENT'), 1)
+        self.assertEqual([x for x in lines if x.startswith('TRIGGER')], ['TRIGGER:-P1D', 'TRIGGER:-PT270M'])  # 3.5 h and 1
+        start, end = (next(x for x in lines if x.startswith(k)).split(':')[1] for k in ('DTSTART', 'DTEND'))
+        self.assertRegex(start, r'^20300103T\d{6}Z$')
+        self.assertEqual(int(end[9:11]) - int(start[9:11]), 2)
+
+    def test_without_an_hour_the_calendar_takes_the_whole_day(self):
+        for start in ('2030-01-03', '2030-01-03T00:00:00'):
+            text = self.es_file(start=start).decode()
+            self.assertIn('DTSTART;VALUE=DATE:20300103\r\nDTEND;VALUE=DATE:20300104', text)
+            self.assertEqual(re.findall(r'TRIGGER:(\S+)', text), ['-PT15H'])
+
+    def es_file(self, **more):
+        return calendar_file({**ev(3), 'note': '', **more})
 
     def test_a_broken_marks_file_never_breaks_the_page_and_is_kept(self):
         path = os.path.join(self.folder, 'marks.json')
@@ -257,6 +372,7 @@ class Routes(LiveHub, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.server.Handler.eventscout = EventScout(os.path.join(self.tmp.name, 'eventscout'))
+        self.server.Handler.trips = importlib.import_module('trips').Trips(self.tmp.name)
 
     def test_only_the_token_writes_and_only_he_or_the_token_reads(self):
         self.assertEqual(self.call('/api/eventscout', RUN)[0], 401)
@@ -276,6 +392,14 @@ class Routes(LiveHub, unittest.TestCase):
         code, got = self.call(path, body, self.me())
         self.assertEqual((code, [e['url'] for e in got['list']['events'] if e['going']]), (200, ['https://example.com/3']))
         self.assertEqual(self.call(path, {**body, 'mark': 'x'}, self.me())[0], 400)
+
+    def test_the_calendar_file_is_for_his_login_and_a_listed_event(self):
+        self.call('/api/eventscout', RUN, TOKEN)
+        path = '/api/eventscout/event.ics?url=https%3A%2F%2Fexample.com%2F3&start='
+        self.assertEqual(self.call(path + ev(3)['start'])[0], 401)
+        code, body = self.call(path + ev(3)['start'], headers=self.me())
+        self.assertEqual((code, body[:15]), (200, b'BEGIN:VCALENDAR'))
+        self.assertEqual(self.call(path + 'x', headers=self.me())[0], 404)
 
     def test_bad_input_is_a_400(self):
         for body in ({'at': 'x'}, run(events=[3]), run(trace={'agents': [{**agent('a', 0, 1), 'tokens_out': [1]}]})):

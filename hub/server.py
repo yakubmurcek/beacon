@@ -76,6 +76,7 @@ from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
+from trips import Trips
 from ux import Ux
 from week import Week
 from whois import Whois, peer_address
@@ -220,6 +221,7 @@ class Handler(BaseHTTPRequestHandler):
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
+    trips: Trips  # set in main(): the way to an event and a bed there (hub/trips.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
     loose: Loose  # set in main(), like logins
@@ -1086,7 +1088,40 @@ class Handler(BaseHTTPRequestHandler):
         """The networking scout's runs: they say where he plans to be, so his login or the token only."""
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
-        return self.send_json(200, self.eventscout.view(q.get('run')))
+        return self.send_json(200, {**self.eventscout.view(q.get('run')), 'map': self.trips.towns()})
+
+    def get_event_file(self, path, q):
+        """One event for his calendar app; the link is a plain download, so his login comes with it."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        body = self.eventscout.calendar(q.get('url') or '', q.get('start') or '')
+        if body is None:
+            return self.send_json(404, {'error': 'this event is not on the list any more'})
+        return self.send_bytes(body, 'text/calendar; charset=utf-8', cache='private, no-store')
+
+    def get_way(self, path, q):
+        """The rides to an event and back, and where to sleep there: his plans, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        try:
+            return self.send_json(200, self.trips.way(q.get('town') or '', q.get('in') or '', q.get('out') or ''))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def post_friend(self, path):
+        """Somebody he can stay with in a town."""
+        who, body = self.writer_body()
+        if not who:
+            return None
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he names his friends'})
+        try:
+            return self.send_json(200, self.trips.friend(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        except OSError as e:
+            log.warning('friends: %s', e)
+            return self.send_json(500, {'error': 'the name could not be saved'})
 
     def post_eventscout(self, path):
         """One finished run from the scout's job: the token only, no page writes here."""
@@ -1453,6 +1488,8 @@ GET_ROUTES = {
     '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/eventscout': ('eventscout', Handler.get_eventscout),  # the networking scout's runs (hub/eventscout.py)
+    '/api/eventscout/event.ics': ('eventscout', Handler.get_event_file),
+    '/api/eventscout/way': ('trips', Handler.get_way),  # rides and beds for one trip (hub/trips.py)
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
@@ -1562,6 +1599,7 @@ POST_ROUTES = {
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/eventscout': ('eventscout', Handler.post_eventscout),
     '/api/eventscout/mark': ('eventscout', Handler.post_eventscout_mark),  # his Going / Not for me
+    '/api/eventscout/friend': ('trips', Handler.post_friend),
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
@@ -1733,9 +1771,10 @@ def main():
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
-    Handler.labs.ux = Handler.ux  # its beacon_use source
-    Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
-    Handler.eventscout = Handler.labs.eventscout = EventScout(os.path.join(os.path.dirname(db), 'eventscout'), Handler.machines)
+    scouted = os.path.join(os.path.dirname(db), 'eventscout')
+    Handler.eventscout, Handler.trips = EventScout(scouted, Handler.machines), Trips(scouted)
+    # its beacon_use, beacon_map and events sources
+    Handler.labs.ux, Handler.labs.featuremap, Handler.labs.eventscout = Handler.ux, Handler.featuremap, Handler.eventscout
     # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
     Handler.week, Handler.meetings, Handler.journey = (

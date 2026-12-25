@@ -34,6 +34,7 @@ AUTOMERGE = os.path.join(ROOT, '.agent', 'automerge.json')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
+TRIPS = os.path.join(ROOT, 'hub', 'trips.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
 # The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
@@ -51,6 +52,7 @@ COVERS: dict[str, set[str]] = {
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
     'notify.py': {'awake', 'WAKE', 'DAY_CAP'},
+    'trips.py': {'DAILY', 'worth', 'there'},  # worth, there: the hour a train leaves or arrives, not when a job may act
     'labs.py': {'DAY_CAP'}, 'story.py': {'DAILY_CALLS'},
     'scout.py': {'MAX_BATCHES', 'BATCH', 'BUDGET', 'LINKEDIN_ADS', 'LINKEDIN_GAP'},
 }
@@ -231,6 +233,13 @@ def model_calls(_hour: int, _ctx: Ctx) -> list[Limit]:
             'source': 'hub/narrate.py, studio.py, titles.py, endings.py, cardrules.py, jobsearch/story.py'}]
 
 
+def event_rides(_hour: int, _ctx: Ctx) -> list[Limit]:
+    """Rides on the Events page (hub/trips.py): asked while he looks at a trip, never by a timer."""
+    return [{'id': 'event-rides', 'icon': '🚆', 'title': 'Event rides',
+             'rule': f'At most {hub_cap(TRIPS, "DAILY")} questions a day to the carriers, only while a trip is open on Events',
+             'state': 'info', 'now': '', 'source': 'hub/trips.py'}]
+
+
 def job_scout(_hour: int, _ctx: Ctx) -> list[Limit]:
     """The nightly job scout (jobsearch/scout.py): how much it may rate and read in one night."""
     text, c = source_text(SCOUT), constants(SCOUT)
@@ -262,6 +271,7 @@ BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
+    ('event-rides', 'Event rides', event_rides),
     ('brain-embed', 'Brain search by meaning', brain_embed))
 
 
