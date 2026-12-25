@@ -2,8 +2,10 @@
 // grouped by area. A star's colour is its live state; tapping one zooms into it: what it does, its flow (when it has
 // one), its knobs as they really run, what watches it, the code and jobs underneath and the pages it shows on.
 // The one source is web/features.json, joined with live state by hub/featuremap.py (GET /api/map). Read-only.
+// Below the sky, every piece of data Beacon makes (task 2543): who makes it, where it is kept, and the pages that show
+// it, found in the code by the hub; a feed nothing reads is drawn unplugged, so data made for nobody shows at sight.
 import { $, ago, emptyState, h, num, s, signedOut, snap } from './shared.js';
-import { PAGES } from './nav-pages.js';
+import { GROUPS, PAGES } from './nav-pages.js';
 
 /** @type {any} */
 let data = null;
@@ -32,6 +34,7 @@ async function load() {
 }
 
 function paint() {
+  data.feeds ??= [];  // a hub not restarted since web/ was pulled serves the map without its feeds
   const want = location.hash.slice(1);
   render(data.features.some((f) => f.id === want) ? want : null, false);
 }
@@ -41,7 +44,7 @@ function render(id, animate) {
   document.body.classList.toggle('map-zoomed', !!id);
   const view = $('view');
   if (!id) {
-    view.replaceChildren(hero(), sky());
+    view.replaceChildren(hero(), sky(), feedsSec(data.feeds, 'all'));
     drawSky();
     history.replaceState(null, '', location.pathname);
     return;
@@ -71,7 +74,9 @@ function hero() {
       tile(fs.length, 'things it does', 'plain'),
       tile(bad, bad === 1 ? 'needs a look' : 'need a look', bad ? 'bad' : 'ok'),
       tile(blind, 'with no live check', blind ? 'warn' : 'ok'),
-      tile(data.mapped, 'drawn as a flow', 'accent')));
+      tile(data.mapped, 'drawn as a flow', 'accent'),
+      h('a', { class: `map-stat ${data.unplugged ? 'bad' : data.no_view ? 'warn' : 'ok'}`, href: '#feeds', onclick: (e) => { e.preventDefault(); $('feeds')?.scrollIntoView({ behavior: 'smooth' }); } },
+        h('b', {}, num(data.no_view)), h('span', {}, `of ${num(data.feeds.length)} data feeds on no page`))));
 }
 
 function sky() {
@@ -172,6 +177,7 @@ function detail(f) {
       f.flow ? h('p', { class: 'map-hint' }, 'Moving dots: work flowing now. A grey dashed line: nothing flowing. Red: where work piles up.') : null),
     live ? knobs(live) : null,
     watched(f),
+    f.feeds?.length && data.feeds.length ? feedsSec(data.feeds.filter((x) => f.feeds.includes(x.id)), 'one') : null,
     under(f));
 }
 
@@ -251,6 +257,53 @@ function under(f) {
       h('div', { class: 'map-code' }, ...f.code.map((c) => h('code', {}, c)), ...f.jobs.map((j) => h('code', { class: 'job' }, `⏱ ${j}`)))),
     pages.length ? h('div', { class: 'map-where' }, h('span', { class: 'map-where-l' }, 'Shows on'),
       ...pages.map((p) => p.href ? h('a', { href: p.href }, p.label) : h('span', {}, p.label))) : null);
+}
+
+// ------------------------------------------------------------------ the data feeds
+
+const PEN = { stroke: 'currentColor', 'stroke-width': '2', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+const FEED = {
+  ok: ['ok', ''], agents: ['warn', 'Only agents read it: no page shows it'], unplugged: ['bad', 'Plugged into nothing'],
+};
+const OUTSIDE = { wall: '📺', desk: '🎛️', labs: '🧪', shell: '🧭' };
+
+/** A page chip: the page's own nav icon, its name, a link when it lives in Beacon. */
+function pageChip(v) {
+  const page = PAGES.find((p) => p.id === v.id);
+  const g = page && GROUPS.find((x) => x.key === page.group);
+  const ic = OUTSIDE[v.id] ? h('span', { 'aria-hidden': 'true' }, OUTSIDE[v.id])
+    : g ? s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('g', { ...PEN, html: g.icon })) : h('span', { 'aria-hidden': 'true' }, '📄');
+  const href = v.href || page?.href || '';
+  return href ? h('a', { class: 'map-chip', href }, ic, v.label) : h('span', { class: 'map-chip' }, ic, v.label);
+}
+
+function feedRow(fd, where) {
+  const [tone, word] = FEED[fd.state] || FEED.unplugged;
+  const maker = data.features.find((x) => x.id === fd.from);
+  const to = fd.views.length ? fd.views.map(pageChip)
+    : [h('span', { class: `map-plug ${tone}` }, h('i', { 'aria-hidden': 'true' }), word)];
+  if (fd.views.length === 0 && fd.agents.length) to.push(h('small', { class: 'map-feed-who' }, `agents that read it: ${fd.agents.join(', ')}`));
+  return h('div', { class: `map-feed glass ${tone}` },
+    where === 'all' && maker ? h('button', { class: 'map-feed-from', type: 'button', onclick: () => render(maker.id, true) },
+      h('i', { class: `map-dot ${(STATE[maker.state] || STATE.unwatched)[0]}`, 'aria-hidden': 'true' }), maker.title) : null,
+    h('div', { class: 'map-feed-t' },
+      h('b', {}, fd.title),
+      h('small', {}, fd.what),
+      h('span', { class: 'map-feed-kept' }, fd.stored === 'memory' ? '🧠 kept in memory' : `🗄️ ${fd.tables.length} table${fd.tables.length === 1 ? '' : 's'}`)),
+    h('span', { class: 'map-feed-arrow', 'aria-hidden': 'true' }, '→'),
+    h('div', { class: 'map-feed-to' }, ...to));
+}
+
+function feedsSec(feeds, where) {
+  const order = { unplugged: 0, agents: 1, ok: 2 };
+  const rows = [...feeds].sort((a, b) => order[a.state] - order[b.state]);
+  const off = feeds.filter((x) => x.state !== 'ok').length;
+  return h('section', { class: 'map-sec', id: where === 'all' ? 'feeds' : null },
+    h('h3', {}, where === 'all' ? '🔌 Data Beacon makes, and where it shows' : '🔌 Data it makes'),
+    where === 'all' ? h('p', { class: 'map-note map-feeds-lede' }, off
+      ? `${off} of ${feeds.length} feeds reach no page. Who reads each one is found in the code itself, not written down.`
+      : `Every one of the ${feeds.length} feeds reaches a page. Who reads each one is found in the code itself.`) : null,
+    h('div', { class: 'map-feeds' }, ...rows.map((fd) => feedRow(fd, where))));
 }
 
 // ------------------------------------------------------------------ the flow

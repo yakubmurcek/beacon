@@ -270,6 +270,15 @@ they really run, what watches it, the files and jobs underneath and the pages it
   workflow registry live (hub/flows.py) and adds, in the "Runs by itself" area, one star per pipeline and one per
   registry area for every workflow no pipeline or feature already shows, each job with its live state. A job listed
   under a feature's `jobs` shows there instead.
+- Data feeds (task 2543): every piece of data Beacon makes is a `feeds` entry in `web/features.json`: the feature
+  that makes it, its tables (none = kept in memory) and the GET routes that serve it (`/api/live#now` when it rides
+  as a field on another answer). Who reads it is never written down: `hub/featuremap.py` finds it in the code on
+  every `/api/map` call, in each page's modules (imports followed, comments skipped), the agents in `client/` and
+  the collectors, plus the Labs sources and readers outside this repo (`elsewhere`: the TV wall, the desk box) the
+  feed names. Below the sky the map draws maker → data → pages; a feed nothing reads says "Plugged into nothing"
+  (red), one only agents read says "no page shows it" (orange), and the hero counts both. The Labs source
+  `beacon_map` lists them too. `tests/test_featuremap.py` fails when a hub table or a GET `/api/` route belongs to
+  no feed and no `plumbing` line, so new data lands on the map in the same commit.
 - Read-only: changing a knob spends his weekly limit, so it comes as a decision card.
 
 ## Beacon inside Claude and ChatGPT (MCP Apps)

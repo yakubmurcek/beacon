@@ -19,6 +19,13 @@ listed here by hand (his ask 2026-12-15, said many times: a background job built
 map): each registry pipeline is a star, and every registry workflow that no pipeline step and no feature's `jobs`
 already shows joins one star per registry area ("Backup jobs"). A new job in the registry is on the map the
 moment the registry has it.
+
+Data feeds (task 2543, his words 2026-12-15: "I would see that we have some data and it is not plugged in"): every
+piece of data Beacon makes (a table, or a field Haiku writes into another answer) is a `feeds` entry naming where it is
+stored and served. Who reads it is never written down: `readers()` finds it in the code itself, in the pages (each
+page's modules, imports followed), the agents (client/) and the collectors, plus the Labs sources and the readers
+outside this repo the feed names. A feed nothing reads is drawn unplugged; one only agents read is flagged as on no
+page.
 """
 import fnmatch
 import json
@@ -40,6 +47,13 @@ from tasks import HOLD_TAG
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FEATURES = os.path.join(ROOT, 'web', 'features.json')
+WEB = os.path.join(ROOT, 'web')
+UX_MAP = os.path.join(WEB, 'ux-map.json')
+SERVER = os.path.join(ROOT, 'hub', 'server.py')
+LABS = os.path.join(ROOT, 'hub', 'labs.py')
+ELSEWHERE = {'wall': 'TV wall', 'desk': 'Desk box'}  # readers outside this repo a feed may name
+IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*['"]\./([\w.-]+\.js)['"]""")
+ENTRY = re.compile(r'<script[^>]*\bsrc="([\w-]+\.js)"')
 TASK_AGENT = os.path.join(ROOT, 'client', 'task-agent')
 STUCK_HOURS = 48  # hub/loose.py STALL_HOURS: the same line Team draws
 WORKER = re.compile(r'^task-agent(-\d+)?$')  # the shard workers; task-agent-moves works page taps, drawn apart
@@ -234,6 +248,116 @@ def registry_stars(doc: Obj, machines: list[Obj], claimed: set[str], alias: dict
                     'auto': 'area', 'link': f"/map#{urllib.parse.quote(area, safe='')}", 'parts': [], 'code': [],
                     'jobs': [r['name'] for r in rows],
                     'state': worst(rows), 'jobs_live': rows, 'jobs_missing': []})
+    return out
+
+
+def read(path: str) -> str:
+    try:
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
+        return ''
+
+
+COMMENT = re.compile(r'(?m)(?:^\s*#.*$|\s#\s.*$|(?<![:\'"\w])//.*$)')
+
+
+def code(path: str) -> str:
+    """A file without its comments: a route named in a comment is not a reader."""
+    return COMMENT.sub('', read(path))
+
+
+def closure(entry: str, web: str = WEB) -> str:
+    """A page module and everything it imports, as one text."""
+    seen: set[str] = set()
+    todo: list[str] = [entry]
+    out: list[str] = []
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        text = code(os.path.join(web, name))
+        out.append(text)
+        todo += cast(list[str], IMPORT.findall(text))
+    return '\n'.join(out)
+
+
+def page_files(server_text: str) -> dict[str, str]:
+    """href -> html file, from the server's PAGE_FILES (read as text: the map must not import the server)."""
+    m = re.search(r'^PAGE_FILES = \{(.*?)\}\s*(?:#.*)?$', server_text, re.M | re.S)
+    return dict(re.findall(r"'(/[\w-]*)':\s*'([\w-]+\.html)'", m.group(1))) if m else {}
+
+
+def page_texts(web: str = WEB, server: str = SERVER, ux_map: str = UX_MAP) -> list[Obj]:
+    """Every page of this repo with the code it runs: [{id, label, href, text}]; 'shell' is the header every page has."""
+    pages = cast(dict[str, Obj], json.loads(read(ux_map) or '{}').get('pages') or {})
+    files = page_files(read(server))
+    out: list[Obj] = []
+    shown: set[str] = set()
+
+    def add(pid: str, label: object, href: object, html: str) -> None:
+        shown.add(html)
+        entries = [e for e in ENTRY.findall(read(os.path.join(web, html))) if e != 'hub.js']
+        out.append({'id': pid, 'label': label, 'href': href, 'text': '\n'.join(closure(e, web) for e in entries)})
+    for pid, p in pages.items():
+        html = files.get(str(p.get('href')).partition('#')[0])  # a view of a page (/outreach#leads) runs the page's code
+        if html:
+            add(pid, p.get('label') or pid, p.get('href'), html)
+    for href, html in files.items():  # a page the usage map leaves out (/notes-only) reads data all the same
+        if html not in shown:
+            add(href.strip('/'), href.strip('/').replace('-', ' ').capitalize(), href, html)
+    out.append({'id': 'shell', 'label': 'Every page', 'href': '', 'text': closure('hub.js', web)})
+    return out
+
+
+def agent_texts(root: str = ROOT) -> list[Obj]:
+    """The agents (client/) and collectors that call the hub: [{id, label, text}]."""
+    out: list[Obj] = []
+    for folder, kind in (('client', 'agent'), ('collector', 'collector')):
+        d = os.path.join(root, folder)
+        for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            path = os.path.join(d, name)
+            if os.path.isfile(path) and not name.endswith('.pyc'):
+                out.append({'id': f'{folder}/{name}', 'label': name, 'kind': kind, 'text': code(path)})
+    return out
+
+
+def labs_sources(text: str) -> set[str]:
+    m = re.search(r'SOURCES = \{(.*?)\n    \}', text, re.S)
+    return set(re.findall(r"^        '(\w+)':", m.group(1), re.M)) if m else set()
+
+
+def reads(text: str, api: str) -> bool:
+    """Does this code read the route (and, for `route#field`, that field of its answer)?"""
+    route, _, field = api.partition('#')
+    # a prefix route reads on into its path; `/api/tasks` is read by `/api/tasks/${id}` but not by `/api/tasks/auth`
+    if not re.search(re.escape(route) + ('' if route.endswith('/') else r'(?![\w-]|/[\w-])'), text):
+        return False
+    # the field on its answer; `Date.now()` is the clock, not the narrator's `now`
+    prop = rf'(?<!Date)(?<!performance)\.{field}\b(?!\()'
+    return not field or bool(re.search(rf"""{prop}|\[['"]{field}['"]\]|get\(['"]{field}['"]""", text))
+
+
+def feeds_view(doc: Obj, pages: list[Obj], agents: list[Obj], sources: set[str]) -> list[Obj]:
+    """Each feed with who reads it: pages, Labs, readers outside the repo, agents; and its state."""
+    features = {f['id']: f['title'] for f in cast(list[Obj], doc['features'])}
+    labels = {p['id']: p for p in pages}
+    out: list[Obj] = []
+    for fd in cast(list[Obj], doc.get('feeds') or []):
+        api = cast(list[str], fd.get('api') or [])
+        views: list[Obj] = [{'id': p['id'], 'label': p['label'], 'href': p['href']}
+                            for p in pages if any(reads(p['text'], a) for a in api)]
+        labs = [x for x in cast(list[str], fd.get('labs') or []) if x in sources]
+        if labs and not any(v['id'] == 'labs' for v in views):
+            lp = labels.get('labs')
+            views.append({'id': 'labs', 'label': lp['label'] if lp else 'Labs', 'href': lp['href'] if lp else '/labs'})
+        for e in cast(list[str], fd.get('elsewhere') or []):
+            views.append({'id': e, 'label': ELSEWHERE.get(e, e), 'href': ''})
+        bots = [a['label'] for a in agents if any(reads(a['text'], x) for x in api)]
+        state = 'ok' if views else 'agents' if bots else 'unplugged'
+        out.append(dict(fd, made_by=features.get(str(fd.get('from')), fd.get('from')), views=views, labs_live=labs,
+                        agents=bots, state=state, stored='memory' if not fd.get('tables') else 'tables'))
     return out
 
 
@@ -527,8 +651,17 @@ class FeatureMap:
             out.append(item)
         out += self.auto_stars({n for f in cast(list[Obj], doc['features']) for n in cast(list[str], f.get('jobs') or [])},
                                machines)
-        return {'read_at': now, 'areas': doc['areas'], 'features': out,
+        feeds = self.feeds(doc)
+        for item in out:
+            item['feeds'] = [fd['id'] for fd in feeds if fd['from'] == item['id']]
+        return {'read_at': now, 'areas': doc['areas'], 'features': out, 'feeds': feeds,
+                'unplugged': sum(fd['state'] == 'unplugged' for fd in feeds),
+                'no_view': sum(fd['state'] != 'ok' for fd in feeds),
                 'mapped': sum(bool(f.get('flow')) for f in doc['features']), 'total': len(doc['features'])}
+
+    def feeds(self, doc: Obj) -> list[Obj]:
+        """Read on every call: a page edit shows on reload, without a hub restart."""
+        return feeds_view(doc, page_texts(), agent_texts(), labs_sources(read(LABS)))
 
     def auto_stars(self, claimed: set[str], machines: list[Obj] | None = None) -> list[Obj]:
         """The registry's stars; a registry read failing leaves them out and says why, never takes the map down."""
@@ -586,4 +719,8 @@ class FeatureMap:
                          + (' · last on your screen ' + local(f['used']['last_seen']).strftime('%d %b')
                             if f['used']['last_seen'] else ' · not used yet' if f['used']['measured'] else ' · use not measured'),
                   'tone': tone[f['state']]} for f in v['features']]
+        items += [{'icon': '🔌', 'title': 'Data: ' + fd['title'],
+                   'sub': 'made by ' + str(fd['made_by']) + (' · plugged into nothing' if fd['state'] == 'unplugged'
+                                                            else ' · only agents read it, no page shows it'),
+                   'tone': 'bad' if fd['state'] == 'unplugged' else 'warn'} for fd in v['feeds'] if fd['state'] != 'ok']
         return {'kind': 'items', 'count': len(items), 'items': items}
