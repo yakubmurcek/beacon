@@ -23,7 +23,7 @@ const hue = (p) => `--pc:${projectColor(p)}`;
 const taskLink = (id) => (id ? `/tasks#/task/${id}` : null);
 // a row's text as a link to its task when it has one, else plain
 const LINE = 70;        // a project line's characters before "…"; the whole sentence is one tap away
-const NEED_LINE = 90;   // the same for a row of "Needs you first"
+const NEED_LINE = 90;   // the same for a row of "Then these"
 // Cut to n characters at a word end, with an ellipsis. By hand, not /\s+\S*$/: that regex backtracks on long runs of spaces.
 const clip = (t, n) => {
   if (t.length <= n) return t;
@@ -51,13 +51,11 @@ const oneLine = (r) => {
   return el;
 };
 
-function pill(cur, prev, pct) {
+// against the week before: which way, and what it was then
+function pill(cur, prev, what = '') {
   if (prev == null || (!cur && !prev)) return null;
-  const d = pct ? (prev ? Math.round(((cur - prev) / prev) * 100) : null) : cur - prev;
-  if (pct && !prev && cur) return h('span', { class: 'wk-pill up' }, 'new this week');
-  if (d == null || d === 0) return h('span', { class: 'wk-pill' }, 'same as the week before');
-  const text = pct ? `${d > 0 ? '+' : '−'}${Math.abs(d)}% vs the week before` : `${d > 0 ? '+' : '−'}${Math.abs(d)} vs the week before`;
-  return h('span', { class: 'wk-pill ' + (d > 0 ? 'up' : 'down') }, text);
+  if (cur === prev) return h('span', { class: 'wk-pill' }, `= ${num(prev)}${what}, as the week before`);
+  return h('span', { class: 'wk-pill ' + (cur > prev ? 'up' : 'down') }, `${cur > prev ? '▲' : '▼'} from ${num(prev)}${what}`);
 }
 
 // ------------------------------------------------------------------ hero
@@ -89,14 +87,16 @@ function machineChips(byMachine) {
 function kpis(x) {
   const hero = x.hero;
   const money = hero.money, users = hero.users;
+  const worked = hero.days.reduce((a, d) => a + d.hours, 0);
   return h('div', { class: 'wk-kpis' },
-    kpi(num(hero.tasks_done), 'tasks finished', pill(hero.tasks_done, hero.tasks_done_prev, false)),
-    kpi(num(hero.sessions), 'sessions you typed in',
+    kpi(`${num(worked, 0)} h`, 'agents worked', h('small', null, `${num(hero.tasks_done / Math.max(1, hero.days.length), 1)} tasks finished a day`)),
+    kpi(x.corpus.ok ? num(hero.sessions) : '—', 'sessions you typed in',
+      x.corpus.ok ? null : h('small', null, 'not read on this box'),
       hero.by_machine.length ? machineChips(hero.by_machine) : null,
       hero.agent_runs ? h('small', null, `+ ${num(hero.agent_runs)} agent runs on their own`) : null),
-    kpi(users ? num(users.total) : '—', 'new users', users ? pill(users.total, users.prev, true) : null,
+    kpi(users ? num(users.total) : '—', 'new users', users ? pill(users.total, users.prev) : null,
       users ? h('small', null, `counted through ${dayShort(users.through)}`) : h('small', null, 'not reported yet')),
-    kpi(money ? `${num(money.total)} Kč` : '—', 'money earned', money ? pill(money.total, money.prev, true) : null,
+    kpi(money ? `${num(money.total)} Kč` : '—', 'money earned', money ? pill(Math.round(money.total), money.prev == null ? null : Math.round(money.prev), ' Kč') : null,
       money ? h('small', null, `counted through ${dayShort(money.through)}`) : h('small', null, 'not reported yet')));
 }
 
@@ -130,12 +130,12 @@ function hero(x) {
     h('div', { class: 'wk-hero-l' },
       periodSwitch(),
       headline(x),
-      h('p', { class: 'wk-sub' }, `${dayShort(x.period.from)} – ${dayShort(x.period.to)}, every machine and project`),
+      h('p', { class: 'wk-sub' }, `${dayShort(x.period.from)} – ${dayShort(x.period.to)}, every machine and project`, pill(x.hero.tasks_done, x.hero.tasks_done_prev, ' tasks')),
       kpis(x)),
     h('div', { class: 'wk-hero-r' }, weekStrip(x.hero.days), endings(x.hero.states)));
 }
 
-// ------------------------------------------------------------------ needs you first
+// ------------------------------------------------------------------ then these
 
 function dueChip(r) {
   if (r.now) return h('span', { class: 'wk-when late' }, r.late ? 'overdue' : 'today');
@@ -150,20 +150,22 @@ function needRow(r, chip) {
     chip);
 }
 
-function needList(title, rows, more, chip, none) {
+function needList(title, rows, more, chip) {
+  if (!rows.length && !more) return null;
   return h('div', { class: 'wk-need-col' },
     h('h3', null, title),
-    rows.length ? h('ul', { class: 'wk-list' }, rows.map((r) => needRow(r, chip(r))))
-      : h('p', { class: 'wk-none' }, none),
+    h('ul', { class: 'wk-list' }, rows.map((r) => needRow(r, chip(r)))),
     more ? h('p', { class: 'wk-more-line' }, `+ ${num(more)} more`) : null);
 }
 
+// the rest of what needs him: the one in "Do now" above is not said twice, a side with nothing is not drawn
 function needs(x) {
-  return h('section', { class: 'wk-need' },
-    h('h2', null, '⏰ Needs you first'),
-    h('div', { class: 'wk-cols' },
-      needList('📅 Dates', x.needs.dates, x.needs.dates_more, dueChip, 'No dates this week or the next.'),
-      needList(`🙋 Stopped for you · ${num(x.needs.waiting.length + x.needs.waiting_more)}`, x.needs.waiting, x.needs.waiting_more, () => null, 'No session or task stopped for you.')));
+  const one = x.now && JSON.stringify([x.now.kind, x.now.id, x.now.text]);
+  const rest = (rows) => rows.filter((r) => JSON.stringify([r.kind, r.id, r.text]) !== one);
+  const waiting = rest(x.needs.waiting);
+  const lists = [needList('📅 Dates', rest(x.needs.dates), x.needs.dates_more, dueChip),
+    needList(`🙋 Stopped for you · ${num(waiting.length + x.needs.waiting_more)}`, waiting, x.needs.waiting_more, () => null)].filter(Boolean);
+  return lists.length ? h('section', { class: 'wk-need' }, h('h2', null, '⏰ Then these'), h('div', { class: 'wk-cols' }, lists)) : null;
 }
 
 // ------------------------------------------------------------------ machines
@@ -171,9 +173,13 @@ function needs(x) {
 function machines(x) {
   if (!x.machines.length) return null;
   const word = { ok: 'All fine', warn: 'Needs a look', bad: 'Broken', offline: 'Offline', asleep: 'Asleep' };
+  // a tile only for a machine with something to say; the fine ones share one line
+  const fine = x.machines.filter((m) => m.state === 'ok' && !m.problems.length), rest = x.machines.filter((m) => !fine.includes(m));
   return h('section', { class: 'wk-sec' },
     h('h2', null, '🖥️ Machines now'),
-    h('div', { class: 'wk-mach' }, x.machines.map((m) => h('a', { class: 'wk-m ' + m.state, href: '/machines' },
+    fine.length ? h('a', { class: 'wk-fine', href: '/machines' }, h('span', { class: 'wk-dot', 'aria-hidden': 'true' }),
+      h('b', null, rest.length ? `${num(fine.length)} fine` : `All ${num(fine.length)} fine`), h('span', null, fine.map((m) => m.machine).join(' · '))) : null,
+    h('div', { class: 'wk-mach' }, rest.map((m) => h('a', { class: 'wk-m ' + m.state, href: '/machines' },
       h('span', { class: 'wk-dot', 'aria-hidden': 'true' }),
       h('div', null,
         h('b', null, `${m.icon || icon(m.machine)} ${m.machine}`),
@@ -210,8 +216,8 @@ function lines(rows, open, label) {
 
 function projectCard(p) {
   const counts = p.tracked ? `${num(p.done_n)} finished · ${num(p.open_n)} open` : 'no tasks in Beacon';
-  const where = h('p', { class: 'wk-where' }, h('span', null, plural(p.sessions, 'session', 'sessions')),
-    p.machines.map((m) => h('span', { class: 'wk-mtag' }, m)));
+  const where = p.sessions || p.machines.length ? h('p', { class: 'wk-where' }, p.sessions ? h('span', null, plural(p.sessions, 'session', 'sessions')) : null,
+    p.machines.map((m) => h('span', { class: 'wk-mtag' }, m))) : null;
   const rest = [...p.done.slice(SHOWN), ...p.open.slice(SHOWN)];
   return h('article', { class: 'wk-p', style: hue(p.key) },
     h('div', { class: 'wk-ph' }, ring(p), h('div', null, h('h3', null, proj(p.key)), h('p', null, counts), where)),
@@ -256,7 +262,8 @@ function doNow(x) {
   return h('section', { class: 'wk-now' }, h('span', { class: 'wk-now-ic', 'aria-hidden': 'true' }, '👉'),
     h('div', null, h('b', null, 'Do now'), h('p', { class: 'wk-now-t' }, rowText(step)),
       r.next ? h('p', { class: 'wk-now-ctx' }, r.text) : null,
-      h('p', { class: 'wk-now-why' }, h('span', { class: 'wk-now-proj' }, proj(r.project)), h('span', null, why))));
+      h('p', { class: 'wk-now-why' }, h('span', { class: 'wk-now-proj' }, proj(r.project)),
+        r.machine ? h('span', { class: 'wk-mtag' }, r.machine) : null, h('span', null, why), r.due ? dueChip(r) : null)));
 }
 
 function gaps(x) {
@@ -270,9 +277,9 @@ function gaps(x) {
 // ------------------------------------------------------------------ page
 
 function page(x) {
-  const noCorpus = !x.corpus.ok ? h('div', { class: 'wk-warn' }, emptyState('🗂️', 'No session transcripts on this box.',
-    'Sessions, their endings and the machine split show once the hub can read the corpus (settings: week.corpus_db).')) : null;
-  return [hero(x), noCorpus, needs(x), doNow(x), machines(x), projects(x), gaps(x)];
+  const noCorpus = !x.corpus.ok ? h('p', { class: 'wk-warn' }, '🗂️ ', h('b', null, 'No session transcripts on this box.'),
+    ' Sessions and how they ended show once the hub can read them (settings: week.corpus_db).') : null;
+  return [hero(x), doNow(x), needs(x), machines(x), projects(x), noCorpus, gaps(x)];
 }
 
 function render() {

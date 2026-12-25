@@ -6,7 +6,7 @@ import { pname } from './names.js';
 import { color, emblem, fmtN, fmtV, TI, TIERS } from './rank-badge.js';
 
 function hero(d) {
-  const n = d.now, up = n.change.score;
+  const n = d.now, up = n.change.score, above = TIERS[TI[n.tier] + 1];
   const move = up === 0 ? 'Same as 30 days ago' : `${up > 0 ? '▲ Up' : '▼ Down'} from ${esc(n.change.from)} 30 days ago`;
   const warn = n.warning ? `<p class="warn">⚠️ Drops a tier on <b>${dayMonth(n.warning.drop)}</b> if nothing new comes in (${n.warning.last ? `last ${esc(n.warning.what)} on ${dayMonth(n.warning.last)}` : `no ${esc(n.warning.what)} in 30 days`}).</p>` : '';
   return `<section class="hero" style="--c:${color(n.tier)}">
@@ -15,8 +15,8 @@ function hero(d) {
       <p class="kicker">AI Rank</p>
       <h1>${esc(n.label)}</h1>
       <p class="title">${esc(n.title)}</p>
-      <div class="lp" title="LP: how far toward the next tier in the last 30 days, 0-100">
-        <div class="lp-bar"><i style="width:${n.lp}%"></i></div><span><b>${n.lp}</b> LP</span>
+      <div class="lp">
+        <div class="lp-bar"><i style="width:${n.lp}%"></i></div><span><b>${n.lp}</b> of 100 LP${above ? ` to ${esc(above[1])}` : ''}</span>
       </div>
       <p class="move ${up > 0 ? 'up' : up < 0 ? 'down' : ''}">${move}</p>
     </div>
@@ -27,7 +27,8 @@ function hero(d) {
 function chart(hist, width) {
   const lo = Math.min(...hist.map((h) => TI[h.tier])), hi = Math.max(...hist.map((h) => TI[h.tier]));
   const y0 = lo * 100, y1 = (hi + 1) * 100;
-  const W = Math.max(300, Math.round(width)), H = W < 520 ? 210 : 260, L = 2, R = 8, T = 10, B = 24;  // drawn at real pixels: text stays readable
+  const still = hist.every((h) => h.score === hist[0].score);  // a line that never moved needs no tall chart
+  const W = Math.max(300, Math.round(width)), H = still ? 96 : W < 520 ? 210 : 260, L = 8, R = 8, T = 10, B = still ? 34 : 24;  // drawn at real pixels: text stays readable
   const x = (i) => L + (i / (hist.length - 1)) * (W - L - R);
   const y = (s) => T + (1 - (s - y0) / (y1 - y0)) * (H - T - B);
   const bands = [];
@@ -42,7 +43,7 @@ function chart(hist, width) {
   const hits = hist.map((h, i) => `<rect class="hit" data-i="${i}" x="${x(i) - (W - L - R) / hist.length / 2}" y="${T}" width="${(W - L - R) / hist.length}" height="${H - T - B}" fill="transparent"/>`).join('');
   return `<section class="panel chart-panel">
     <div class="row"><h2>Last 30 days</h2>
-      <span class="legend"><span><i class="ln"></i>your rank each day (tier + LP)</span><span><i class="bd"></i>tier bands</span></span></div>
+      <span class="note">${still ? `${esc(hist[0].label)} every day` : 'your rank each day'}</span></div>
     <div class="chart-wrap"><svg id="rank-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Rank over the last 30 days">
       ${bands.join('')}<path d="${path}" fill="none" stroke="var(--text)" stroke-width="2.5" stroke-linejoin="round"/>
       ${dots}${ticks}${hits}</svg><div class="tip" id="tip" hidden></div></div>
@@ -57,20 +58,28 @@ function spark(s) {
   }).join('')}</svg>`;
 }
 
+/** This week against the week before, compared as written: "6, was 6" is no fall. @param {any} s */
+function weekOf(s) {
+  const say = (/** @type {number} */ v) => (s.unit === 'avg' ? fmtN(v / 7) : fmtV(s, v));
+  const now = say(s.last7), was = say(s.prev7);
+  if (!s.last7 && !s.prev7) return ['', 'nothing in two weeks'];
+  // Roblox and Apple report a day or two late: their week is the last 7 days they reported
+  const wk = s.behind ? `week to ${dayMonth(pragueToday(-s.behind))}` : 'this week';
+  if (now === was) return ['', `<b>= ${now}</b> ${wk}, same as before`];
+  const up = s.last7 > s.prev7;
+  // more spent on ads is neither good nor bad news, so it takes no colour
+  return [s.key === 'ads' ? '' : up ? 'up' : 'down', `${up ? '▲' : '▼'} from ${was} to <b>${now}</b> ${wk}`];
+}
+
 function signals(list) {
   return `<section class="signals">${list.map((s) => {
-    const delta = s.last7 - s.prev7;
-    const dir = delta > 0 ? 'up' : delta < 0 ? 'down' : '';
-    // Roblox and Apple report a day or two late: their week is the last 7 days they reported
-    const wk = s.behind ? `in the 7 days to ${dayMonth(pragueToday(-s.behind))}` : 'this week';
-    const week = s.unit === 'avg' ? `${fmtN(s.last7 / 7)}/day ${wk}, ${fmtN(s.prev7 / 7)} the week before`
-      : `${fmtV(s, s.last7)} ${wk}, ${fmtV(s, s.prev7)} the week before`;
+    const [dir, week] = weekOf(s);
     return `<article class="sig ${s.ok ? '' : 'off'}" title="${esc(s.how)}">
-      <div class="sig-top"><h3>${esc(s.label)}</h3>${s.unlocks ? `<span class="unlock">${esc(s.unlocks)}</span>` : ''}</div>
+      <div class="sig-top"><h3>${esc(s.label)}</h3>${s.unlocks ? `<span class="unlock" title="Counts for this tier">${esc(s.unlocks)}</span>` : ''}</div>
       <div class="big">${s.ok ? fmtV(s, s.value) : '–'}</div>
       <p class="sub">${s.unit === 'avg' ? 'a day, last 30 days' : 'last 30 days'}</p>
       ${spark(s)}
-      <p class="wk ${dir}">${s.ok ? `${dir === 'up' ? '▲' : dir === 'down' ? '▼' : '='} ${week}` : 'Not read: its source is down'}</p>
+      <p class="wk ${dir}">${s.ok ? week : 'Not read: its source is down'}</p>
     </article>`;
   }).join('')}</section>`;
 }
@@ -89,14 +98,25 @@ function ladder(cur) {
 const SITE_NAMES = window.BEACON.site_names;  // settings `site_names`
 
 function shipped(rel, rb) {
-  const name = (r) => (r.kind === 'web' ? `${SITE_NAMES[r.what] || pname(r.what)} live on the web` : r.what);
-  const icon = { web: '🌐', appstore: '📱', roblox: '🎮' };
-  const row = (r) => `<li><span class="d">${dayMonth(r.day)}</span><span class="i">${icon[r.kind] || '•'}</span><span>${esc(name(r))}</span></li>`;
+  // "Name 1.2 on the App Store", "Name update on Roblox": the version and the store are not the product's name
+  const name = (r) => (r.kind === 'web' ? SITE_NAMES[r.what] || pname(r.what)
+    : r.what.replace(/ on the App Store$| update on Roblox$/, '').replace(/ (v?\d[\d.]*|None)$/, ''));
+  const kind = { web: ['🌐', 'Web'], appstore: ['📱', 'App Store'], roblox: ['🎮', 'Roblox'] };
+  // one row per product, the newest first, with how many times it went out: the same site six times is one product
+  /** @type {Map<string, {name: string, kind: string, day: string, n: number}>} */
+  const by = new Map();
+  for (const r of rel) {
+    const key = `${r.kind}/${name(r)}`, had = by.get(key);
+    if (had) had.n++; else by.set(key, { name: name(r), kind: r.kind, day: r.day, n: 1 });
+  }
+  const rows = [...by.values()];
+  const row = (r) => `<li><span class="i" aria-hidden="true">${kind[r.kind]?.[0] || '•'}</span><b>${esc(r.name)}</b>
+    <span class="k">${kind[r.kind]?.[1] || ''}${r.n > 1 ? ` · ${r.n} times` : ''}</span><span class="d">${dayMonth(r.day)}</span></li>`;
   const now = rb ? `<p class="note">🎮 ${esc(rb.name || window.BEACON.game)} right now: <b>${fmtN(rb.playing || 0)}</b> playing, ${fmtN(rb.visits || 0)} visits all time.</p>` : '';
   return `<section class="panel">
-    <div class="row"><h2>What went out</h2><span class="legend"><span>🌐 web</span><span>📱 App Store</span><span>🎮 Roblox</span></span></div>
-    ${rel.length ? `<ul class="ship">${rel.slice(0, 6).map(row).join('')}</ul>
-      ${rel.length > 6 ? `<details><summary>All ${rel.length} in 30 days</summary><ul class="ship">${rel.slice(6).map(row).join('')}</ul></details>` : ''}`
+    <div class="row"><h2>What went out</h2>${rel.length ? `<span class="note">${rel.length} ${rel.length === 1 ? 'release' : 'releases'} in 30 days</span>` : ''}</div>
+    ${rel.length ? `<ul class="ship">${rows.slice(0, 6).map(row).join('')}</ul>
+      ${rows.length > 6 ? `<details><summary>${rows.length - 6} more</summary><ul class="ship">${rows.slice(6).map(row).join('')}</ul></details>` : ''}`
       : '<p class="note">Nothing went out in the last 30 days.</p>'}
     ${now}
   </section>`;

@@ -567,7 +567,8 @@ limits, folded. It opens on the task an agent works on now, else the one that wa
 One page for the week on every machine and project: what got done, what is still open and what waits on the owner.
 It is built from the sessions themselves, not only from tasks, because work an agent never filed a task for is still
 work. [hub/week.py](../hub/week.py), `GET /api/week?back=0|1` (the last 7 days, or the 7 before; his login or the token
-only, since it shows what agents wrote back). No model call.
+only, since it shows what agents wrote back). No model call. Under the numbers comes the one thing to do now, then only
+what else waits; a machine gets a tile only when something is wrong with it, the fine ones share one line.
 
 - **Sessions**: the ai-corpus SQLite on the hub's box, read-only (settings `week.corpus_db`, else `corpus.db` in
   `paths.corpus`; `CORPUS_DB` overrides). A session he drove has 2+ messages in the week and does not open with an
