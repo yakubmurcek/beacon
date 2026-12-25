@@ -202,14 +202,15 @@ def review_rules(pr: str, gh: str, env: dict[str, str]) -> str:
     return r.stdout.strip()[:RULES_MAX] if r.returncode == 0 else ''
 
 
-def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '',
-           most: int = DIFF_MAX) -> J | Unfinished:
+def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> J | Unfinished:
     """The verdict (REVIEW_SCHEMA) of a fresh reviewer that never saw the run, only the diff, the task's goal and (for a
-    merge without him) the repo's merge policy; `Unfinished` when nobody judged it. A diff longer than `most` is read
-    only so far: the verdict says so (`cut`) and is then never low risk nor a plain "merge"."""
+    merge without him) the repo's merge policy; `Unfinished` when nobody judged it. A diff longer than `most` (more for
+    a change judged by a policy: the owner's may be big) is read only so far: the verdict says so (`cut`) and is then
+    never low risk nor a plain "merge"."""
     d = subprocess.run([gh, 'pr', 'diff', pr], env=env, capture_output=True, text=True, timeout=60, check=False)
     if d.returncode or not d.stdout.strip():
         return Unfinished(f"the diff couldn't be read ({(d.stderr or '').strip()[:120]})")
+    most = DIFF_MAX_HIS if policy else DIFF_MAX
     cut = len(d.stdout) > most
     diff = d.stdout[:most] + '\n… (diff cut here)' if cut else d.stdout
     goal = (task.get('body') or '').strip()[:4000]

@@ -871,7 +871,7 @@ Loose ends, every run, quietly (a task note, no push):
   again and finishes each change alone, one at a time: up to date, checks, merge. Content that moved since, beyond GitHub's
   own update merges, comes back to the list. The fixed rules are the floor; the reviewer's `risk` may only raise it (not sure
   = high). A conflict, a red check or a finding goes back to the task's agent (`HAND_BACKS_A_DAY` per repo). A typed `merge`
-  no longer finishes a change the rules hold. The list and his answers live in `owner-yes.json` next to the hub's database.
+  no longer finishes a change the rules or the reviewer hold. The list and his answers live in `owner-yes.json` next to the hub's database.
 - **Live after a merge**: settings `agent.deploy.<repo>` = `run` (argv with `{sha}`), `check` (a URL answering
   `{"commit"}`, Beacon's is `/api/version`), `pages` that must open, `wait` seconds. After each merge the gate runs it, waits
   for the commit, opens the pages, and on failure runs it again with the commit before, stops that repo and says so.

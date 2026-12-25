@@ -46,7 +46,7 @@ class Phone:
 
 def item(n=1, **kw):
     return {'url': f'https://github.com/o/app/pull/{n}', 'changes': f'c{n}', 'head': f'sha{n}', 'title': f'Change {n}',
-            'says': 'It works', **kw}
+            'says': 'It works', 'pick': 'merge', 'pick_why': 'Safe', 'area': 'Money', 'review': 'Reviewed', **kw}
 
 
 class WhoseYesCounts(unittest.TestCase):
@@ -66,7 +66,8 @@ class WhoseYesCounts(unittest.TestCase):
         forged = other.yes([item(1)])
         forged['proof']['id'] = self.phone.key['id']
         self.assertIn('signature is wrong', self.why(forged))
-        for field, value in (('changes', 'other'), ('url', item(2)['url']), ('head', 'x'), ('says', 'harmless')):
+        for field, value in (('changes', 'other'), ('url', item(2)['url']), ('head', 'x'), ('says', 'harmless'),
+                             ('pick', 'look'), ('pick_why', 'x'), ('area', 'x'), ('review', 'x'), ('title', 'x')):
             moved = copy.deepcopy(good)
             moved['yes']['items'][0][field] = value
             self.assertIn('something else', self.why(moved), field)
@@ -84,7 +85,8 @@ class WhoseYesCounts(unittest.TestCase):
     def test_nonsense_is_a_no_and_never_a_crash(self):
         good = self.phone.yes([item(1)])
         yes, proof = good['yes'], good['proof']
-        for broken in ({}, {'yes': None, 'proof': None}, {'yes': {}, 'proof': proof}, {'yes': yes, 'proof': {**proof, 'auth': ''}},
+        for broken in ({}, {'yes': None, 'proof': None}, {'yes': {}, 'proof': proof},
+                       {'yes': yes, 'proof': {**proof, 'auth': ''}},
                        {'yes': yes, 'proof': {**proof, 'client': '!!'}}, {'yes': {**yes, 'at': 'soon'}, 'proof': proof},
                        {'yes': {**yes, 'items': [1]}, 'proof': proof}):
             self.assertTrue(self.why(broken), broken)
@@ -145,6 +147,8 @@ class OnTheHub(LiveHub, unittest.TestCase):
         got = self.post('say', self.phone.yes([item(1, changes='older')]))
         self.assertEqual(got[0], 400)
         self.assertIn('changed since', got[1]['error'])
+        # a pick somebody turned around on the way to his screen
+        self.assertEqual(self.post('say', self.phone.yes([item(1, pick='look')]))[0], 400)
         self.assertEqual(self.post('say', self.phone.yes([item(1, head='synced since')]))[0], 200)
 
     def test_answers_go_when_their_change_leaves_the_list(self):

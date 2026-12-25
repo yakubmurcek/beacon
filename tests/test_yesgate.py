@@ -2,6 +2,7 @@
 the hub's real list (hub/owneryes.py) and a real signature. Then going live and back, and a new passkey."""
 import base64
 import copy
+import importlib
 import json
 import os
 import subprocess
@@ -10,13 +11,12 @@ import unittest
 from typing import ClassVar
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_owneryes import NOW, Phone
+from test_owneryes import NOW, Phone, owneryes
 from test_task_agent import GateHarness
 from test_tasks import ROOT
 
-sys.path[:0] = [os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'client')]
-import owneryes
-import yesgate
+sys.path.insert(0, os.path.join(ROOT, 'client'))
+yesgate = importlib.import_module('yesgate')
 
 GREEN = [{'name': 'ci', 'conclusion': 'SUCCESS'}]
 
@@ -28,7 +28,7 @@ class TheGate(GateHarness):
         super().setUp()
         g = self.agent
         self.phone = Phone()
-        self.yes = owneryes.YesList(os.path.join(self.dir.name, 'yes.json'), clock=lambda: g.NOW())
+        self.yes = owneryes.YesList(os.path.join(self.dir.name, 'yes.json'), clock=g.NOW)
         self.files, self.behind, self.notes, self.tasks, self.reviews = {}, set(), [], [], []
         self.verdict = {'pass': True, 'findings': [], 'risk': 'high', 'risk_why': 'data', 'says': 'You see x.', 'pick': 'merge',
                         'pick_why': 'It works.'}
@@ -84,7 +84,8 @@ class TheGate(GateHarness):
         self.assertEqual(self.passes(*five, self.pr(6, 'fix: small')), [6])
         self.assertEqual(sorted(self.listed()), [1, 2, 3, 4, 5])
         got = self.listed()[1]
-        self.assertEqual([got[k] for k in ('title', 'says', 'pick', 'checks', 'state')], ['Change 1', 'You see x.', 'merge', 1, 'ask'])
+        self.assertEqual([got[k] for k in ('title', 'says', 'pick', 'checks', 'state')],
+                         ['Change 1', 'You see x.', 'merge', 1, 'ask'])
         self.assertEqual(len([s for s in self.sent if 'owner-yes' in s]), 1)
         self.say_yes(1, 2, 3, 4, 5)
         self.assertEqual(self.passes(*five), [6, 1, 2, 3, 4, 5])
@@ -175,6 +176,167 @@ class TheGate(GateHarness):
         self.assertIn('Stopped', self.yes.view()['repos']['o/app']['paused'])
         self.assertEqual(list(self.listed()), [2])
 
+    def test_a_yes_taken_back_during_the_pass_stops_the_merge(self):
+        self.passes(self.risky(1))
+        self.say_yes(1)
+        self.agent.up_to_date = lambda pr, repo, env: bool(self.yes.back({'url': pr['url']}))
+        self.assertEqual(self.passes(), [])
+
+    def test_his_yes_needs_no_open_task_and_a_shared_task_stays_open(self):
+        one, two = self.risky(1), self.risky(2)
+        self.passes(one, two)
+        self.say_yes(1)
+        self.assertEqual(self.passes(), [1])
+        self.assertFalse([b for b in self.tasks if b['status'] == 'done'])  # change 2 of the same task still waits
+        self.say_yes(2)
+        self.agent.task_of = lambda url: None  # somebody closed the task meanwhile
+        self.assertEqual(self.passes(two), [1, 2])
+
+    def test_a_change_stuck_in_its_checks_lets_the_next_go_after_two_hours(self):
+        one, two = self.risky(1), self.risky(2)
+        self.passes(one, two)
+        self.say_yes(1, 2)
+        self.behind, now = {one['url']}, self.agent.NOW()
+        for minutes in range(0, 121, 10):
+            self.agent.NOW = lambda at=now + minutes * 60: at
+            self.assertEqual(self.passes(), [])
+        self.agent.NOW = lambda: now + yesgate.GOING_MAX + 60
+        self.assertEqual(self.passes(), [2])
+        self.assertIn('two hours', self.listed()[1]['note'])
+
+    def test_a_change_pushed_and_not_handed_over_says_so(self):
+        one = self.risky(1)
+        self.passes(one)
+        self.say_yes(1)
+        self.agent.head_problem = lambda pr, rules, env: self.agent.PUSHED_SINCE
+        self.agent.ready_head = lambda url, runs_too=False: None
+        self.assertEqual(self.passes(), [])
+        self.assertEqual(self.listed()[1]['state'], 'fixing')
+        self.assertIn('new yes', self.listed()[1]['note'])
+
+    def test_the_page_is_told_which_yes_was_not_taken(self):
+        self.passes(self.risky(1))
+        self.say_yes(1)
+        self.passes(self.risky(1, line='+x = 2', headRefOid='pushed'))
+        self.assertEqual(self.listed()[1]['seen'], int(self.yes.view()['yeses'][0]['yes']['at']))
+
+    def test_a_review_that_read_another_head_is_done_again(self):
+        self.passes(self.risky(1))
+        self.passes(self.risky(1, headRefOid='sha1+main'))
+        self.assertEqual(len(self.reviews), 1)
+        self.passes(self.risky(1, headRefOid='pushed'))  # the same lines, but where they stand may have moved
+        self.assertEqual(len(self.reviews), 2)
+
+    def test_a_deploy_that_could_not_start_is_tried_again_before_the_next_merge(self):
+        two = self.risky(2)
+        self.passes(self.risky(1), two)
+        self.say_yes(1, 2)
+        self.agent.put_live = lambda rules, env: yesgate.LATER
+        self.assertEqual(self.passes(), [1])
+        self.assertEqual(self.passes(two), [1])
+        self.agent.put_live = lambda rules, env: 'live'
+        self.assertEqual(self.passes(two), [1, 2])
+        self.assertEqual([d['live'] for d in self.yes.view()['repos']['o/app']['done']], ['live', 'live'])
+
+    def test_a_deploy_that_never_starts_stops_the_repo(self):
+        two = self.risky(2)
+        self.passes(self.risky(1), two)
+        self.say_yes(1, 2)
+        self.agent.put_live = lambda rules, env: yesgate.LATER
+        self.passes()
+        self.assertEqual(self.passes(two, times=self.agent.LIVE_TRIES + 2), [1])
+        self.assertIn('Stopped', self.yes.view()['repos']['o/app']['paused'])
+
+    def test_without_a_trusted_key_the_list_is_emptied(self):
+        self.passes(self.risky(1))
+        self.agent.yesgate.trusted_keys = lambda tools, repo: []
+        self.passes()
+        self.assertEqual(self.listed(), {})
+
+    def test_an_unreadable_key_file_never_brings_the_typed_merge_back(self):
+        self.assertFalse(self.agent.needs_signed_yes('https://github.com/o/app/pull/2', {}))
+        self.agent.yesgate.trusted_keys = self.down
+        self.assertTrue(self.agent.has_key({}))
+        self.agent.pr_files = self.down
+        self.assertTrue(self.agent.needs_signed_yes('https://github.com/o/app/pull/2', {}))
+
+    @staticmethod
+    def down(*a):
+        raise RuntimeError('HTTP 502')
+
+    def test_a_typed_merge_does_not_finish_what_only_the_reviewer_called_risky(self):
+        self.fake(self.agent.agentrun, 'merge_gate', self.real_merge_gate)
+        self.agent.agentrun.checks = lambda *a: ('green', 'checks green')
+        self.passes(self.pr(1, 'fix: b', statusCheckRollup=GREEN), times=2)
+        self.assertTrue(self.agent.needs_signed_yes('https://github.com/o/app/pull/1', {}))
+
+    def test_a_yes_to_a_doubted_change_survives_a_sync(self):
+        self.verdict.update({'pass': False, 'findings': ['it is slow']})
+        self.agent.taken_elsewhere = lambda task: True  # its agent can't take it back, so he sees it with the doubt
+        one = self.risky(1)
+        self.passes(one)
+        self.assertEqual(self.listed()[1]['pick'], 'look')
+        self.say_yes(1)
+        self.behind = {one['url']}
+        self.passes()
+        one['headRefOid'], self.behind = 'sha1+main', set()
+        self.assertEqual(self.passes(), [1])
+
+    def test_a_night_does_not_use_up_the_two_hours(self):
+        one = self.risky(1)
+        self.passes(one)
+        self.say_yes(1)
+        self.behind, now = {one['url']}, self.agent.NOW()
+        self.passes()
+        self.agent.NOW = lambda: now + 4 * 3600
+        self.passes()
+        self.assertEqual(self.listed()[1]['state'], 'going')
+
+    def test_a_low_risk_merge_leaves_the_task_open_for_its_risky_sibling(self):
+        self.passes(self.risky(2))
+        self.assertEqual(self.passes(self.pr(1, 'fix: a'), self.risky(2)), [1])
+        self.assertFalse([b for b in self.tasks if b['status'] == 'done'])
+
+    def test_a_handed_over_sibling_not_judged_yet_keeps_the_task_open(self):
+        url = 'https://github.com/o/app/pull/'
+        prs = [{'url': url + '1'}, {'url': url + '2'}, {'url': url + '3'}]
+        task = {'comments': [{'text': f'👉 PR {url}2 (a → b): x'}, {'text': f'it follows {url}3'}]}
+        self.assertEqual(self.agent.other_changes(task, prs), {url + '2'})
+
+    def test_unknown_keys_move_nothing_of_his_and_lower_no_risk(self):
+        self.fake(self.agent.agentrun, 'merge_gate', self.real_merge_gate)
+        self.agent.agentrun.checks = lambda *a: ('green', 'checks green')
+        one = self.pr(1, 'fix: b', statusCheckRollup=GREEN)
+        self.passes(one, times=2)  # only the reviewer calls it risky
+        self.verdict['risk'], one['headRefOid'] = 'low', 'sha1+main'
+        self.agent.yesgate.trusted_keys = self.down
+        self.sent.clear()
+        self.assertEqual(self.passes(times=2), [])
+        self.assertEqual((list(self.listed()), self.sent), ([1], []))
+
+    def test_a_gate_killed_during_the_deploy_takes_it_up_again(self):
+        two = self.risky(2)
+        self.passes(self.risky(1), two)
+        self.say_yes(1, 2)
+
+        def killed(rules, env):
+            raise KeyboardInterrupt
+        self.agent.put_live = killed
+        with self.assertRaises(KeyboardInterrupt):
+            self.passes()
+        self.agent.put_live = lambda rules, env: yesgate.LATER
+        self.assertEqual(self.passes(two), [1])  # the first is put live before the second merges
+
+    def test_a_late_deploy_closes_its_task_only_once_live(self):
+        self.passes(self.risky(1))
+        self.say_yes(1)
+        self.agent.put_live = lambda rules, env: yesgate.LATER
+        self.passes()
+        self.assertFalse([b for b in self.tasks if b['status'] == 'done'])
+        self.agent.put_live = lambda rules, env: 'live'
+        self.agent.automerge()
+        self.assertTrue([b for b in self.tasks if b['status'] == 'done'])
+
     def test_a_typed_merge_does_not_finish_a_risky_change(self):
         self.risky(1)
         self.assertTrue(self.agent.needs_signed_yes('https://github.com/o/app/pull/1', {}))
@@ -184,9 +346,11 @@ class TheGate(GateHarness):
 class WhyItIsHis(unittest.TestCase):
     def test_the_reason_reads_as_one_plain_area(self):
         for why, area in (('it touches lib/billing/a.ts', 'Money'), ("it adds 'ALTER TABLE t' in hub/x.py", 'Stored data'),
-                          ('it touches hub/logins.py', 'Sign-in and keys'), ('it touches .github/workflows/ci.yml', 'Merge rules and checks'),
-                          ('it touches client/task-agent (+2)', 'Merge rules and checks'), ('too big to merge on its own', 'Big change'),
-                          ('it touches hub/server.py', 'Core of the app'), ('the reviewer calls it risky: mails strangers', 'Risky')):
+                          ('it touches hub/logins.py', 'Sign-in and keys'),
+                          ('it touches .github/workflows/ci.yml', 'Merge rules and checks'),
+                          ('it touches client/task-agent (+2)', 'Merge rules and checks'),
+                          ('too big to merge on its own', 'Big change'), ('it touches hub/server.py', 'Core of the app'),
+                          ('the reviewer calls it risky: mails strangers', 'Risky')):
             self.assertEqual(yesgate.area(why), area, why)
 
 
@@ -222,18 +386,20 @@ class GoingLive(unittest.TestCase):
         self.assertIn('failed too', self.go(page_down=[self.NEW, self.OLD]))
 
     def test_no_way_back_means_no_deploy(self):
-        self.assertIn('no way back', self.go(start=''))
+        self.assertEqual(self.go(start=''), yesgate.LATER)
         self.assertEqual(self.ran, [])
 
 
 class ANewKey(unittest.TestCase):
     def test_it_becomes_one_pull_request_with_the_code_on_his_screen(self):
-        phone, old, calls, told, log = Phone(), Phone(), [], [], {}
+        phone, old, calls, told, log, self.open_prs = Phone(), Phone(), [], [], {}, []
 
         def gh(args, env):
             calls.append(args)
             if '/contents/' in args[-1]:
-                raise RuntimeError('404')
+                raise RuntimeError('HTTP 404')
+            if '/pulls?' in args[-1]:
+                return self.open_prs
             return {'default_branch': 'main', 'sha': 's', 'html_url': 'https://github.com/o/hub/pull/9'}
         tools = yesgate.Tools(hub=lambda p, b: told.append(b), gh_json=gh, task_of=None, note=None, busy=None, judge=None,
                               synced=None, send=None, now=lambda: NOW)
@@ -246,6 +412,29 @@ class ANewKey(unittest.TestCase):
         code = owneryes.key_code(phone.key['key'])
         self.assertTrue(any(a.startswith('title=') and code in a for c in calls for a in c))
         self.assertEqual(told[-1]['offer_pr'], 'https://github.com/o/hub/pull/9')
+        self.open_prs, count = [{'html_url': 'https://github.com/o/hub/pull/9'}], len(puts)
+        yesgate.offer_key(tools, 'o/hub', [old.key], {'offer': phone.key}, {})  # its memory was lost: found, not made again
+        self.assertEqual(len([c for c in calls if 'PUT' in c]), count)
+
+    def test_only_a_missing_file_means_no_keys(self):
+        def fails(why, seen=True):
+            def gh(args, env):
+                if args[-1] == 'repos/o/hub' and seen:
+                    return {}
+                if isinstance(why, str):
+                    raise RuntimeError(why)
+                return why
+            return yesgate.Tools(hub=None, gh_json=gh, task_of=None, note=None, busy=None, judge=None, synced=None,
+                                 send=None, now=None)
+        self.assertEqual(yesgate.trusted_keys(fails('gh: Not Found (HTTP 404)'), 'o/hub'), [])
+        with self.assertRaises(RuntimeError):  # GitHub is down: the unsigned way must not come back
+            yesgate.trusted_keys(fails('HTTP 502'), 'o/hub')
+        with self.assertRaises(RuntimeError):  # the whole repo is out of sight, which also reads as 404
+            yesgate.trusted_keys(fails('HTTP 404', seen=False), 'o/hub')
+        for odd in ({}, [], {'keys': [{'id': 1}]}):
+            with self.assertRaises(ValueError):
+                yesgate.trusted_keys(fails(odd), 'o/hub')
+        self.assertEqual(yesgate.trusted_keys(fails({'keys': []}), 'o/hub'), [])
 
 
 if __name__ == '__main__':

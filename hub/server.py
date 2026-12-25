@@ -205,6 +205,16 @@ ENDING_PATH = re.compile(r'^/api/endings/(\d+)/(clear|unclear|act)$')
 UX_BODY_MAX = 256 * 1024  # one batch of the pages' usage events (hub/ux.py)
 QUESTION_BODY_MAX = 24 * 1024 * 1024  # an ask may carry up to 4 screenshots (base64)
 
+
+def running_commit():
+    """The commit this process starts from: what /api/version answers after a deploy."""
+    try:
+        return subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10,
+                              check=False).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ''  # the gate then reads "not known" and deploys nothing
+
+
 class Handler(BaseHTTPRequestHandler):
     store: Store  # set in main()
     tasks = None
@@ -213,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
     names = None
     steamhits: 'SteamHits | None' = None
     xfeed: 'XFeed | None' = None
-    commit = ''  # the commit this process started from, set in main()
+    commit = running_commit()  # once: a pull under the running process must not look like a restart
     yes: YesList  # set in main(), like logins
     logins: Logins  # set in main(); a test server without it answers its routes 404
     moves: Moves  # set in main(), like logins
@@ -567,14 +577,15 @@ class Handler(BaseHTTPRequestHandler):
         if not who:
             return None
         act = path.removeprefix('/api/yes/')
-        does = {'list': self.yes.put, 'say': self.yes.say, 'no': self.yes.no, 'back': self.yes.back, 'key': self.yes.offer}.get(act)
+        does = {'list': self.yes.put, 'say': self.yes.say, 'no': self.yes.no, 'back': self.yes.back,
+                'key': self.yes.offer}.get(act)
         if not does:
             return self.send_json(404, {'error': 'not found'})
         if who != ('agent' if act == 'list' else 'owner'):
             return self.send_json(403, {'error': 'forbidden: only the gate lists changes' if act == 'list'
                                         else 'forbidden: only he answers these'})
         try:
-            return self.send_json(200, does(body))
+            return self.send_json(200, does(body or {}))
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             return self.send_json(400, {'error': str(e)})
 
@@ -1720,6 +1731,10 @@ def start_background():
     threading.Thread(target=warm, daemon=True).start()
 
 
+def beside(db, name):
+    return os.path.join(os.path.dirname(os.path.abspath(db)), name)
+
+
 def main():
     # One line per record on stdout: journald keeps the time, so the format doesn't.
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format='%(levelname)s %(name)s: %(message)s')
@@ -1742,10 +1757,7 @@ def main():
                             questions=Handler.questions)
     Handler.machines = Machines(Handler.store, runs=JobRuns(os.path.join(os.path.dirname(os.path.abspath(db)), 'job-runs')))
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
-    Handler.names = Names(Handler.store)
-    Handler.commit = subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'], capture_output=True, text=True,
-                                    check=False).stdout.strip()
-    Handler.yes = YesList(os.path.join(os.path.dirname(os.path.abspath(db)), 'owner-yes.json'))  # one yes finishes a change
+    Handler.names, Handler.yes = Names(Handler.store), YesList(beside(db, 'owner-yes.json'))
     Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)
     Handler.featuremap = FeatureMap(Handler.store, Handler.machines, Handler.loose, Handler.ux)  # the Beacon map (task 2497)
     Handler.steamhits = SteamHits(Handler.store)

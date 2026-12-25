@@ -179,8 +179,8 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
                     f'one reverted merge stops it for good · nothing merges while main is red · {deps} · '
                     'a green PR left open over '
                     f"{need(constants(TASK_AGENT).get('STUCK_DAYS'), 'stuck days')} working day shows as stuck · "
-                    f"a risky one waits for your one yes: {need(yes.get('JUDGE_A_PASS'), 'reviews a pass')} reviews each 10 min, at most "
-                    f"{need(yes.get('HAND_BACKS_A_DAY'), 'hand-backs a day')} a day go back to their agent",
+                    f"a risky one waits for your one yes: {need(yes.get('JUDGE_A_PASS'), 'reviews a pass')} reviews each 10 min, "
+                    f"at most {need(yes.get('HAND_BACKS_A_DAY'), 'hand-backs a day')} a day go back to their agent",
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 
 

@@ -84,6 +84,7 @@ run="{\"__typename\": \"CheckRun\", \"name\": \"ci\", \"status\": \"${STUB_GH_RU
 [ "$1 $2 $5" = "pr view statusCheckRollup" ] && {
   echo "{\"statusCheckRollup\": [$run, \"conclusion\": \"${STUB_GH_CHECK:-SUCCESS}\"}]}"; exit 0; }
 [ "$1 $2" = "pr diff" ] && echo "+the fix"
+case "$*" in *owner-keys.json) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;; "api repos/acme/beacon") echo '{}'; exit 0;; esac
 [ "$1 $2" = "pr view" ] && [ -f "$STUB_GH_LOG.merged" ] && { cat "$STUB_GH_LOG.merged"; exit 0; }
 [ "$1 $2" = "pr view" ] && [ -n "$STUB_GH_STATE" ] && echo "$STUB_GH_STATE"
 exit "${STUB_GH_EXIT:-0}"
@@ -2705,6 +2706,8 @@ class GateHarness(unittest.TestCase):
                 return self.prs
             if args[:2] == ['pr', 'view']:
                 return {'statusCheckRollup': [{'name': 'ci', 'conclusion': 'SUCCESS'}]}
+            if args[-1].endswith('/owner-keys.json'):
+                return {'keys': []}
             return self.commits
         self.agent.gh_json = gh_json
         self.agent.pr_files = self.one_file
@@ -2944,7 +2947,8 @@ class AutoMergeTest(GateHarness):
         return self.pr(n, title, **dict({'author': {'login': 'app/dependabot'}, 'labels': [],
                                          'headRefName': f'dependabot/npm_and_yarn/patch-{n}'}, **kw))
 
-    DEPS_RULES: ClassVar[dict] = {**GateHarness.RULES, 'deny_paths': [*GateHarness.RULES['deny_paths'], r'(^|/)package(-lock)?\.json$'],
+    DEPS_RULES: ClassVar[dict] = {**GateHarness.RULES,
+                                  'deny_paths': [*GateHarness.RULES['deny_paths'], r'(^|/)package(-lock)?\.json$'],
                                   'dependabot': {'merge': 'patch'}}
 
     def green(self, args, env):

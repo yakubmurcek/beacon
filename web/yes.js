@@ -7,11 +7,11 @@ import { projPill } from './qdeck.js';
 import { signedText } from './yes-text.js';
 
 /** @typedef {{url: string, changes: string, head: string, title: string, says: string, pick: string, pick_why: string, risk: string,
- *   area: string, checks: number, files: number, lines: number, reviewed: boolean, state: string, note: string, since: number}} Item */
+ *   area: string, review: string, checks: number, files: number, lines: number, seen: number, state: string, note: string, since: number}} Item */
 /** @typedef {{url: string, title: string, says: string, at: number, live: string}} Done */
 /** @typedef {{id: string, key: string, rp: string, origin: string}} Key */
 /** @typedef {{repos: Record<string, {items: Item[], done: Done[], paused: string, at: number}>, keys: Key[],
- *   yeses: {yes: {items: Item[]}, back?: string[]}[], nos: {url: string, changes: string}[],
+ *   yeses: {yes: {items: Item[], at: number}, back?: string[]}[], nos: {url: string, changes: string}[],
  *   offer: {code: string, pr?: string} | null}} View */
 
 const ICONS = {
@@ -29,6 +29,7 @@ const ico = (name) => s('svg', { class: 'ti', viewBox: '0 0 24 24', fill: 'none'
 /** @type {Record<string, {icon: keyof typeof ICONS, word: string}>} */
 const PICKS = { merge: { icon: 'check', word: 'Merge' }, look: { icon: 'eye', word: 'Look first' }, dont: { icon: 'no', word: "Don't" } };
 
+const MY_CODE = 'yes.code';  // the code of the passkey made here, worked out here: the hub's word for it proves nothing
 const SHOWN = 6;  // a short list first, his words: no long scrolls
 const box = /** @type {HTMLElement} */ (document.getElementById('yes'));
 /** @type {{view: View | null, ticks: Map<string, boolean>, saying: string, busy: boolean, more: boolean, sig: string}} */
@@ -44,9 +45,10 @@ const words = (/** @type {number} */ n, /** @type {string} */ one) => `${n} ${on
 
 /** @returns {{slug: string, item: Item}[]} */
 const all = () => Object.entries(st.view?.repos || {}).flatMap(([slug, r]) => r.items.map((item) => ({ slug, item })));
-/** He said yes to this very content (the gate's own word follows with its next pass). */
+/** He said yes to this very content (the gate's own word follows with its next pass). A yes the gate has seen and did
+ * not take (`seen`) counts no more. */
 const agreed = (/** @type {Item} */ i) => ['yes', 'going'].includes(i.state)
-  || (i.state === 'ask' && (st.view?.yeses || []).some((y) => !(y.back || []).includes(i.url) && y.yes.items.some((x) => x.url === i.url && x.changes === i.changes)));
+  || (i.state === 'ask' && (st.view?.yeses || []).some((y) => y.yes.at > (i.seen || 0) && !(y.back || []).includes(i.url) && y.yes.items.some((x) => x.url === i.url && x.changes === i.changes)));
 const refused = (/** @type {Item} */ i) => (st.view?.nos || []).some((n) => n.url === i.url && n.changes === i.changes);
 const open = () => all().filter(({ item }) => item.state === 'ask' && !agreed(item) && !refused(item));
 /** A yes covers only what stands on his screen: the rest waits behind "Show more". */
@@ -71,7 +73,7 @@ async function act(/** @type {() => Promise<string>} */ run) {
 async function sayYes() {
   const items = shown().map((x) => x.item).filter(ticked);
   const yes = { at: Math.floor(Date.now() / 1000), nonce: b64(random(16).buffer),
-    items: items.map(({ url, changes, head, title, says }) => ({ url, changes, head, title, says })) };
+    items: items.map(({ url, changes, head, title, says, pick, pick_why, area, review }) => ({ url, changes, head, title, says, pick, pick_why, area, review })) };
   const mine = (st.view?.keys || []).filter((k) => k.origin === location.origin);
   const challenge = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(signedText(yes)));
   const got = /** @type {PublicKeyCredential} */ (await navigator.credentials.get({ publicKey: { challenge, rpId: mine[0]?.rp,
@@ -89,6 +91,9 @@ async function makeKey() {
   const key = /** @type {AuthenticatorAttestationResponse} */ (got.response).getPublicKey();
   if (!key) throw new Error('This device made no usable key. Try your phone.');
   const device = /iPhone|iPad|Macintosh|Windows|Android/.exec(navigator.userAgent)?.[0] || 'device';
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', key));
+  const code = [...hash.slice(0, 4)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+  localStorage.setItem(MY_CODE, `${code.slice(0, 4)}-${code.slice(4)}`);
   await api('/api/yes/key', { id: b64(got.rawId), key: b64(key), rp: location.hostname, origin: location.origin, device });
   return 'Made. One last step: your Merge click.';
 }
@@ -111,7 +116,7 @@ function sayNo(/** @type {Item} */ i) {
 
 function proof(/** @type {Item} */ i) {
   return h('p', { class: 'yes-proof' }, h('span', { class: 'chip', title: i.risk }, ico('shield'), i.area),
-    h('span', { class: `chip ${i.reviewed ? 'ok' : 'warn'}` }, ico(i.reviewed ? 'check' : 'eye'), i.reviewed ? 'Reviewed' : 'Review has doubts'),
+    h('span', { class: `chip ${i.review === 'Reviewed' ? 'ok' : 'warn'}` }, ico(i.review === 'Reviewed' ? 'check' : 'eye'), i.review),
     h('span', { class: 'chip' }, ico('check'), words(i.checks, 'check')));
 }
 
@@ -140,16 +145,20 @@ function row(/** @type {{slug: string, item: Item}} */ { slug, item: i }) {
 function doneList() {
   const done = Object.values(st.view?.repos || {}).flatMap((r) => r.done).sort((a, b) => b.at - a.at);
   if (!done.length) return null;
-  const bad = (/** @type {Done} */ d) => !['', 'live'].includes(d.live);
+  const bad = (/** @type {Done} */ d) => !['', 'live', 'it goes live with the next pass'].includes(d.live);
   return h('details', { class: 'yes-done', open: done.some(bad) }, h('summary', {}, ico('rocket'), `${words(done.length, 'change')} finished with your yes`),
     h('ul', {}, ...done.map((d) => h('li', { class: bad(d) ? 'bad' : '' }, h('a', { href: d.url, target: '_blank', rel: 'noopener' }, d.title),
-      h('span', {}, bad(d) ? `Merged, not live: ${d.live}` : `${d.live ? 'Live' : 'Merged'} ${ago(d.at)}`)))));
+      h('span', {}, bad(d) ? `Merged, not live: ${d.live}` : `${d.live === 'live' ? 'Live' : 'Merged'} ${ago(d.at)}`)))));
 }
 
 /** Before the first list: his passkey, made with one tap and trusted by his own Merge click. */
 function setUp() {
   const offer = st.view?.offer;
-  const head = h('div', { class: 'yes-head' }, h('h2', {}, ico('finger'), offer ? 'One click left' : 'Finish risky changes with one yes'));
+  const head = h('div', { class: 'yes-head' }, h('h2', {}, ico('finger'), offer?.code === localStorage.getItem(MY_CODE) ? 'One click left' : 'Finish risky changes with one yes'));
+  if (offer && offer.code !== localStorage.getItem(MY_CODE)) {
+    return [head, h('p', { class: 'yes-state warn' }, ico('eye'), `A key with the code ${offer.code} waits, and it was not made on this device. Finish it on the device that made it. If that was not you, merge nothing.`),
+      confirmButton('Use this device instead', makeKey)];
+  }
   if (offer) {
     return [head, h('p', { class: 'yes-lead' }, 'Merge the change below only if its title ends with ', h('b', { class: 'yes-code' }, offer.code), '. From then on your face or finger is the yes.'),
       offer.pr ? h('a', { class: 'yes-go', href: offer.pr, target: '_blank', rel: 'noopener' }, ico('check'), 'Open it and press Merge')
@@ -182,9 +191,13 @@ function paint() {
 }
 
 async function load() {
-  try { st.view = await api('/api/yes'); } catch { return; }  // the page's own error line speaks for the hub
+  /** @type {View} */
+  let view;
+  try { view = await api('/api/yes'); } catch { return; }  // the page's own error line speaks for the hub
+  if (st.saying || st.busy) return;  // what is signed is what is drawn: nothing new behind a page that can't redraw now
+  st.view = view;
   const sig = JSON.stringify(st.view);
-  if (sig !== st.sig && !st.saying && !st.busy) { st.sig = sig; paint(); }
+  if (sig !== st.sig) { st.sig = sig; paint(); }
 }
 
 addEventListener('hashchange', paint);

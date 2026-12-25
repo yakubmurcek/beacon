@@ -9,7 +9,7 @@ own computer, not the hub itself. The hub only stores and shows; the gate checks
 the keys in `.agent/owner-keys.json` on Beacon's main, which only his own merge click changes.
 
 GET  /api/yes        {"repos": {slug: {"items", "done", "paused", "at"}}, "yeses": [...], "nos": [...], "keys", "offer"}
-POST /api/yes/list   the gate (token): {"repo", "items", "done", "paused"} replaces that repo's list; {"keys", "offer_pr"} the keys
+POST /api/yes/list   the gate (token): {"repo", "items", "done", "paused"} replaces a repo's list; {"keys", "offer_pr"}
 POST /api/yes/say    his login: {"yes": {"items", "at", "nonce"}, "proof": {the passkey's answer}}
 POST /api/yes/no     his login: {"url", "changes", "note"}: not this one, and what to do instead
 POST /api/yes/back   his login: {"url"}: takes a yes or a no back while the change has not merged
@@ -31,7 +31,9 @@ J = dict[str, Any]
 GOOD_FOR = 7 * 86400  # a yes older than this asks again: the world around the change moved on
 CLOCK_SLACK = 300  # his phone's clock may run ahead of the gate's
 MAX_ITEMS = 50
-ITEM_FIELDS = ('url', 'changes', 'head', 'title', 'says')
+# Everything on his screen that he decides by is signed, so nobody can turn a "Don't" into a "Merge" on the way.
+ITEM_FIELDS = ('url', 'changes', 'head', 'title', 'says', 'pick', 'pick_why', 'area', 'review')
+SEEN_FIELDS = tuple(k for k in ITEM_FIELDS if k != 'head')  # GitHub's own updates move the head under the open page
 PR = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+')
 PRESENT_AND_VERIFIED = 0x01 | 0x04  # WebAuthn flags: someone was there, and proved to be the device's owner
 
@@ -88,6 +90,19 @@ def _signature_ok(key: str, signature: bytes, message: bytes) -> bool:
     return True
 
 
+def _wrong_place(client: J, auth: bytes, yes: J, key: J) -> str:
+    """What the browser and the device wrote around the signature: this page, this yes, his face or finger."""
+    if client.get('type') != 'webauthn.get' or client.get('crossOrigin') is True:
+        return 'not a sign-off'
+    if client.get('origin') != key['origin'] or auth[:32] != hashlib.sha256(str(key['rp']).encode()).digest():
+        return 'signed on another site'
+    if client.get('challenge') != b64e(hashlib.sha256(signed_text(yes)).digest()):
+        return 'the signature is for something else'
+    if len(auth) < 37 or auth[32] & PRESENT_AND_VERIFIED != PRESENT_AND_VERIFIED:
+        return 'nobody proved to be the owner'
+    return ''
+
+
 def problem(record: J, keys: list[J], now: float) -> str:
     """Why this yes does not count ('' = it is his, whole and fresh). Anything missing or odd is a no, never a crash.
     The steps are WebAuthn's own (w3.org/TR/webauthn-3 §7.2), with our hash as the challenge."""
@@ -97,17 +112,9 @@ def problem(record: J, keys: list[J], now: float) -> str:
         if not key:
             return 'signed with a key that is not trusted'
         client_raw, auth, signature = (b64d(str(proof[k])) for k in ('client', 'auth', 'signature'))
-        client = cast(J, json.loads(client_raw))
-        if client.get('type') != 'webauthn.get' or client.get('crossOrigin') is True:
-            return 'not a sign-off'
-        if client.get('origin') != key['origin']:
-            return 'signed on another site'
-        if client.get('challenge') != b64e(hashlib.sha256(signed_text(yes)).digest()):
-            return 'the signature is for something else'
-        if auth[:32] != hashlib.sha256(str(key['rp']).encode()).digest():
-            return 'signed for another site'
-        if len(auth) < 37 or auth[32] & PRESENT_AND_VERIFIED != PRESENT_AND_VERIFIED:
-            return 'nobody proved to be the owner'
+        why = _wrong_place(cast(J, json.loads(client_raw)), auth, yes, key)
+        if why:
+            return why
         if not _signature_ok(str(key['key']), signature, auth + hashlib.sha256(client_raw).digest()):
             return 'the signature is wrong'
         age = now - int(yes['at'])
@@ -200,7 +207,7 @@ class YesList:
                 raise ValueError(f'tick 1 to {MAX_ITEMS} changes')
             for i in items:
                 listed = self._listed(data, str(i['url']))
-                if not listed or any(str(i[k]) != listed[k] for k in ITEM_FIELDS if k != 'head'):  # GitHub's updates move it
+                if not listed or any(str(i[k]) != listed[k] for k in SEEN_FIELDS):
                     raise ValueError(f'“{i["title"]}” changed since you opened the page: look at it again')
             urls = {str(i['url']) for i in items}
             data['nos'] = [n for n in cast(list[J], data['nos']) if n['url'] not in urls]

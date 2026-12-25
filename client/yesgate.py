@@ -31,6 +31,9 @@ HAND_BACKS_A_DAY = 5  # changes per repo sent back to their agent in 24 h: each 
 HAND_BACKS_EACH = 2  # the same change goes back this often; then he sees it with what is still wrong
 DONE_SHOWN = 2 * 86400  # merged by his yes: stays on the list this long, with when it went live
 TELL_GAP = 6 * 3600  # the list's own notice, at most this often
+PAUSE = 1800  # no look at a change for this long (night, red main, the day's cap): its two hours start again
+GOING_MAX = 2 * 3600  # an approved change that is not through its checks by then lets the next one go first
+LATER = 'it goes live with the next pass'  # nothing was deployed: the running version did not answer
 SHA = re.compile(r'[0-9a-f]{40}')
 
 
@@ -52,14 +55,23 @@ class Tools:
 
 def trusted_keys(t: Tools, repo: str) -> list[J]:
     """His passkeys, read only from Beacon's default branch on GitHub: a key is trusted because he merged it there,
-    never because the hub or a checkout says so."""
+    never because the hub or a checkout says so. Only a real "no such file" means he has none: any other failure is
+    raised, for "no keys" would bring the unsigned way back. GitHub also says 404 for a repo it won't show us."""
     try:
         got: Any = t.gh_json(['api', '-H', 'Accept: application/vnd.github.raw', f'repos/{repo}/contents/{KEYS_FILE}'], t.env)
-    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+    except RuntimeError as e:
+        if 'HTTP 404' not in str(e):
+            raise
+        t.gh_json(['api', f'repos/{repo}'], t.env)  # raises when the repo itself can't be seen
         return []
     keys: Any = cast(J, got).get('keys') if isinstance(got, dict) else None
-    return [cast(J, k) for k in cast(list[Any], keys if isinstance(keys, list) else []) if isinstance(k, dict)
+    if not isinstance(keys, list):
+        raise ValueError(f'{KEYS_FILE} has no list of keys')
+    good = [cast(J, k) for k in cast(list[Any], keys) if isinstance(k, dict)
             and all(isinstance(cast(J, k).get(x), str) for x in ('id', 'key', 'rp', 'origin'))]
+    if keys and not good:
+        raise ValueError(f'{KEYS_FILE} holds no readable key')
+    return good
 
 
 def offer_key(t: Tools, repo: str, keys: list[J], view: J, log: J) -> None:
@@ -78,6 +90,9 @@ def offer_key(t: Tools, repo: str, keys: list[J], view: J, log: J) -> None:
 
 
 def _key_pr(t: Tools, repo: str, keys: list[J], offer: J, code: str) -> str:
+    there = t.gh_json(['api', f"repos/{repo}/pulls?state=open&head={repo.split('/')[0]}:owner-key-{code.lower()}"], t.env)
+    if isinstance(there, list) and there:  # made before, only its answer was lost
+        return str(cast(list[J], there)[0]['html_url'])
     base = str(t.gh_json(['api', f'repos/{repo}'], t.env)['default_branch'])
     head = str(t.gh_json(['api', f'repos/{repo}/commits/{base}'], t.env)['sha'])
     branch, title = f'owner-key-{code.lower()}', f'feat(gate): trust the owner key {code}'
@@ -106,10 +121,12 @@ def _key_pr(t: Tools, repo: str, keys: list[J], offer: J, code: str) -> str:
 
 AREAS = (  # the first that fits what the fixed rules or the reviewer said; the raw reason stays on the item
     ('Money', r'billing|payment|stripe|paypal|checkout|invoice|pric(e|ing)|paywall|purchase|payout|refund|money|_USD|budget'),
-    ('Stored data', r"\.sql|drizzle|migrations?/|store\.py|\b(ALTER|CREATE|DROP|DELETE|UPDATE|TRUNCATE)\b|os\.(remove|unlink|rmdir)"
+    ('Stored data', r"\.sql|drizzle|migrations?/|store\.py"
+                    r"|\b(ALTER|CREATE|DROP|DELETE|UPDATE|TRUNCATE)\b|os\.(remove|unlink|rmdir)"
                     r'|rmtree|\.unlink|KEEP|RETENTION|stored data|database|deletes'),
     ('Sign-in and keys', r'auth|secret|login|whois|TOKEN|_KEY|Bearer|compare_digest|sign-in|vault|webpush|settings\.py'),
-    ('Merge rules and checks', r'\.agent/|\.github/|\.githooks|\.claude/|CLAUDE\.md|AGENTS\.md|REVIEW\.md|^it touches (scripts|client)/|gate'
+    ('Merge rules and checks', r'\.agent/|\.github/|\.githooks|\.claude/|CLAUDE\.md|AGENTS\.md|REVIEW\.md'
+                               r'|^it touches (scripts|client)/|gate'
                                r'|baseline|ruff|tsconfig|exception:|weakens|canaries|check'),
     ('New building blocks', r'package|requirements|lock'),
     ('Big change', r'too big|too long|no readable diff|more than can be read'),
@@ -123,13 +140,22 @@ def area(why: str) -> str:
 
 # ------------------------------------------------------------------ one repo's pass
 
+MEMORY = ('verdicts', 'raised', 'refused', 'handed', 'going', 'told')  # what a repo's log keeps per open PR
+
+
+def raised(log: J, pr: J, files: list[J]) -> str:
+    """The reviewer called this content risky before: that stays, nothing lowers it, also while his keys can't be read."""
+    got = cast(J, cast(J, log.get('raised') or {}).get(pr['url']) or {})
+    return str(got['why']) if got.get('changes') == owneryes.fingerprint(files) else ''
+
+
 class Round:
     """One repo's list during one pass of the gate. `log` is this repo's own memory, kept by the gate."""
 
     def __init__(self, t: Tools, slug: str, keys: list[J], view: J, log: J):
         self.t, self.slug, self.keys, self.log = t, slug, keys, log
         self.yeses, self.nos = cast(list[J], view.get('yeses') or []), cast(list[J], view.get('nos') or [])
-        for name in ('verdicts', 'raised', 'refused', 'handed'):
+        for name in MEMORY:
             log.setdefault(name, {})
         self.before: dict[str, J] = {i['url']: i for i in cast(list[J], log.get('items') or [])}
         self.items: dict[str, J] = {}
@@ -147,11 +173,6 @@ class Round:
         """He said yes to this PR at some point: such PRs go first."""
         return any(self._names(y, url) for y in self.yeses)
 
-    def raised(self, pr: J, files: list[J]) -> str:
-        """The reviewer called this content risky before: that stays, nothing lowers it."""
-        got = cast(J, self.log['raised'].get(pr['url']) or {})
-        return str(got['why']) if got.get('changes') == owneryes.fingerprint(files) else ''
-
     def raise_risk(self, pr: J, files: list[J], why: str, verdict: J | None, task: J | None) -> None:
         changes = owneryes.fingerprint(files)
         self.log['raised'][pr['url']] = {'changes': changes, 'why': why}
@@ -160,6 +181,27 @@ class Round:
 
     def not_his(self, pr: J) -> None:
         self.gone.add(pr['url'])
+
+    def moved(self, pr: J) -> None:
+        """Pushed to and not handed over again: what he read is no longer what it is."""
+        was = self.before.get(pr['url'])
+        if was:  # one already back with its agent keeps its own reason
+            note = 'It was changed again and its agent has not finished it. It then needs a new yes.'
+            self.items[pr['url']] = {**was, 'state': 'fixing', 'note': was['note'] if was['state'] == 'fixing' else note}
+
+    def still(self, pr: J) -> bool:
+        """Asked right before the merge: he may have taken his yes back while this pass was busy."""
+        view = cast(J, self.t.hub('/api/yes'))
+        self.yeses, self.nos = cast(list[J], view.get('yeses') or []), cast(list[J], view.get('nos') or [])
+        changes = self.items[pr['url']]['changes']
+        return bool(self.yes_line(pr)) and not any(n.get('url') == pr['url'] and n.get('changes') == changes for n in self.nos)
+
+    def shares_task(self, pr: J, task: J, others: set[str]) -> bool:
+        """Another change of the same task still waits here, or was handed over and is not judged yet (`others`): that
+        task is not done yet. One he said no to does not hold it open."""
+        rest = {u: i for u, i in {**self.before, **self.items}.items() if u != pr['url'] and u not in self.gone}
+        return (any(i.get('task') == task.get('id') for i in rest.values())
+                or any(u != pr['url'] and u not in self.log['refused'] for u in others))
 
     def consider(self, pr: J, files: list[J], why: str, green: bool) -> tuple[bool, str]:
         """(may the gate finish it now, why it waits). Puts the change on the list, or sends it back to its agent."""
@@ -173,18 +215,20 @@ class Round:
         verdict = self._verdict(pr, changes, green)
         if not verdict:
             was = self.before.get(url)
-            if was and was['changes'] == changes:
+            if was and was['changes'] == changes and self.t.synced(str(was['head']), pr):
                 self.items[url] = was  # only its checks run again
             elif was and self.said(url):  # said out loud: this is not what he said yes to any more
-                self.items[url] = {**was, 'state': 'fixing', 'note': 'It changed after your yes. It is checked again, then needs a new one.'}
+                self.items[url] = {**was, 'state': 'fixing',
+                                   'note': 'It changed after your yes. It is checked again, then needs a new one.'}
             else:
                 self.not_his(pr)
             return False, 'its checks have not all passed, or its review has not run yet'
-        if not verdict['pass'] and not yes:
+        if not verdict['pass']:
             findings = '; '.join(cast(list[str], verdict.get('findings') or []))[:600]
-            if self._hand_back(pr, changes, f'the review found: {findings}'):
+            if not yes and self._hand_back(pr, changes, f'the review found: {findings}'):
                 self.not_his(pr)
                 return False, 'back with its agent: the review found something'
+            # the same words with his yes as before it: they are what he signed
             verdict = {**verdict, 'pick': 'look', 'pick_why': f'The review still finds: {findings[:200]}'}
         self._list(pr, files, why, verdict, yes)
         if not yes:
@@ -197,6 +241,12 @@ class Round:
         """An approved change did not merge this pass. '' = GitHub updates or checks it (the next one waits), else what
         stopped it: its agent gets it back and the next one goes on. Returns why it waits."""
         item = self.items[pr['url']]
+        since = cast(J, self.log['going']).setdefault(pr['url'], {'changes': item['changes'], 'at': self.t.now()})
+        if since['changes'] != item['changes'] or self.t.now() - since.get('seen', since['at']) > PAUSE:
+            since.update(changes=item['changes'], at=self.t.now())
+        since['seen'] = self.t.now()
+        if not stopped_by and self.t.now() - since['at'] > GOING_MAX:
+            stopped_by = 'it did not get through its update and checks in two hours'
         if not stopped_by:
             self.flying, item['state'] = pr['url'], 'going'
             return 'his yes is in; it is being brought up to date and checked'
@@ -229,7 +279,7 @@ class Round:
         for y in reversed(self.yeses):
             item = owneryes.item_for(y, pr['url'])
             if (item and self._names(y, pr['url']) and item.get('changes') == changes == shown.get('changes')
-                    and all(item.get(k) == shown[k] for k in ('title', 'says'))
+                    and all(item.get(k) == shown.get(k) for k in owneryes.SEEN_FIELDS)
                     and not owneryes.problem(y, self.keys, self.t.now()) and self.t.synced(str(item['head']), pr)):
                 return y
         return None
@@ -247,9 +297,10 @@ class Round:
         return refused.get(url) == changes
 
     def _verdict(self, pr: J, changes: str, green: bool) -> J | None:
-        """The review of this very content: read once, however often the branch is brought up to date after."""
+        """The review of this very content: read once, however often the branch is brought up to date after. A push by
+        anyone is read again, even with the same lines: where they stand in the file may have moved."""
         known = cast(J, self.log['verdicts'].get(pr['url']) or {})
-        if known.get('changes') == changes:
+        if known.get('changes') == changes and self.t.synced(str(known['head']), pr):
             return known
         task = self.t.task_of(pr['url']) if green and self.judged < JUDGE_A_PASS else None
         if not task:
@@ -261,7 +312,8 @@ class Round:
         return self._keep_verdict(pr, changes, got, task)
 
     def _keep_verdict(self, pr: J, changes: str, verdict: J, task: J) -> J:
-        self.log['verdicts'][pr['url']] = {**verdict, 'changes': changes, 'task': task['id'], 'task_title': task.get('title')}
+        self.log['verdicts'][pr['url']] = {**verdict, 'changes': changes, 'head': pr['headRefOid'], 'task': task['id'],
+                                           'task_title': task.get('title')}
         return self.log['verdicts'][pr['url']]
 
     def _list(self, pr: J, files: list[J], why: str, verdict: J, yes: J | None) -> None:
@@ -269,8 +321,10 @@ class Round:
         was = self.before.get(url) or {}
         same = was.get('changes') == changes
         note = str(was.get('note') or '') if same and not yes else ''
-        if was and not same and self.said(url):
-            note = 'It changed after your yes, so it needs a new one.'
+        # The yeses the gate has seen and did not take: the page counts only a newer one.
+        seen = max([int(y['yes']['at']) for y in self.yeses if self._names(y, url)], default=0) if not yes else 0
+        if seen:
+            note = 'Your earlier yes no longer counts: the change moved after your yes, or it is over a week old.'
         title = re.sub(r'^\w+(\([^)]*\))?!?: ', '', str(pr.get('title') or ''))
         self.items[url] = {
             'url': url, 'changes': changes, 'head': pr['headRefOid'],
@@ -279,7 +333,7 @@ class Round:
             'pick': verdict.get('pick') or 'look', 'pick_why': str(verdict.get('pick_why') or ''), 'risk': why, 'area': area(why),
             'checks': sum((c.get('conclusion') or c.get('state')) == 'SUCCESS'
                           for c in cast(list[J], pr.get('statusCheckRollup') or [])),
-            'files': len(files), 'reviewed': bool(verdict['pass']),
+            'files': len(files), 'review': 'Reviewed' if verdict['pass'] else 'Review has doubts', 'seen': seen,
             'lines': sum(int(f.get('additions') or 0) + int(f.get('deletions') or 0) for f in files),
             'task': verdict.get('task'), 'since': was.get('since') or self.t.now(),
             'state': 'yes' if yes else 'ask', 'note': note}
@@ -292,8 +346,9 @@ class Round:
             self.not_his(pr)
             return f'back with its agent: {what}'
         self._list(pr, files, why, known, None)
-        self.items[pr['url']].update(state='fixing', note='An agent solves a conflict with a newer change. It then comes back '
-                                     'for a new yes.' if with_agent else 'It conflicts with a newer change and waits for an agent.')
+        note = ('An agent solves a conflict with a newer change. It then comes back for a new yes.' if with_agent
+                else 'It conflicts with a newer change and waits for an agent.')
+        self.items[pr['url']].update(state='fixing', note=note)
         return what
 
     def _hand_back(self, pr: J, changes: str, what: str) -> bool:
@@ -326,7 +381,7 @@ class Round:
         for url, item in self.before.items():
             if url in open_urls and url not in self.items and url not in self.gone:
                 self.items[url] = item
-        for name in ('verdicts', 'raised', 'refused', 'handed'):
+        for name in MEMORY:
             kept = cast(J, self.log[name])
             for url in [u for u in kept if u not in open_urls]:
                 del kept[url]
@@ -336,10 +391,11 @@ class Round:
 
     def tell(self, where: str, told: J) -> None:
         """One quiet notice when something new waits, never one per change."""
-        asks = [i for i in self.items.values() if i['state'] == 'ask']
-        new = [i for i in asks if (self.before.get(i['url']) or {}).get('changes') != i['changes']]
+        asks, knows = [i for i in self.items.values() if i['state'] == 'ask'], cast(J, self.log['told'])
+        new = [i for i in asks if knows.get(i['url']) != i['changes']]
         if new and self.t.now() - float(told.get('at') or 0) > TELL_GAP:
             told['at'] = self.t.now()
+            knows.update({i['url']: i['changes'] for i in asks})
             many = len(asks) != 1
             self.t.send(['--key', 'owner-yes', f"🗳️ {len(asks)} finished change{'s' if many else ''} in "
                          f"{self.slug.rsplit('/', 1)[-1]} wait{'' if many else 's'} for one yes from you: {where}/decisions"])
@@ -348,7 +404,7 @@ class Round:
 # ------------------------------------------------------------------ live, and back when it breaks
 
 def _get(url: str) -> tuple[int, bytes]:
-    with urllib.request.urlopen(url, timeout=10) as r:
+    with urllib.request.build_opener().open(url, timeout=10) as r:
         return int(r.status), r.read(200_000)
 
 
@@ -390,8 +446,13 @@ def go_live(conf: J, sha: str, run: Callable[..., Any] = subprocess.run, get: Ge
     """Puts `sha` live as the settings say (`agent.deploy.<repo>`: `run` with {sha}, `check` answering {"commit"},
     `pages` that must open), looks at it, and puts the version before back when that fails. 'live', or what happened."""
     before = live_commit(conf, get)
+    for _ in range(int(conf.get('wait') or 60) // 3):  # it may be restarting this very moment
+        if before:
+            break
+        sleep(3)
+        before = live_commit(conf, get)
     if not SHA.fullmatch(sha) or not SHA.fullmatch(before):
-        return 'not put live: the running version could not be read, so there would be no way back'
+        return LATER  # without the running version there is no way back, so nothing was touched
     wrong = '' if before == sha else _put(conf, sha, run, get, sleep)
     if not wrong:
         return 'live'
