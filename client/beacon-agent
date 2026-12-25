@@ -468,7 +468,7 @@ class Channel:
         if won and q.get('task_id'):
             try:
                 cli.call(f"/api/tasks/{q['task_id']}/comments",
-                         {'text': f"📨 His answer „{q['answer'][:80]}“ went into the live agent's chat.",
+                         {'text': f"📨 His answer to ?{q['id']} „{q['answer'][:80]}“ went into the live agent's chat.",
                           'author': 'decisions'})
             except SystemExit:
                 pass

@@ -28,6 +28,7 @@ TASKS_URL (default http://beacon). Standard library only.
 """
 import base64
 import contextlib
+import glob
 import json
 import os
 import re
@@ -1038,6 +1039,9 @@ PRIORITY = {1: 'urgent', 2: 'high', 3: 'normal', 4: 'low'}
 # (2026-10-30: one timed-out read killed the task agent's whole run).
 RETRY_WAITS = (1, 3, 8)
 GATEWAY = (502, 503, 504)  # tailscale serve while the hub (re)starts: the hub never saw the request
+# A hook's start (Claude Code kills it at 10 s) and, while one runs, the moment its hub calls must be over.
+HOOK_TIME = {'start': time.monotonic(), 'ends': None}
+HOOK_LIMIT_S = 8.0  # what a hook may spend on the hub, leaving it time to print
 RETRY_BUDGET = 300  # a 503 with Retry-After (the hub frozen for a cut-over): waited out this long in all
 RETRY_AFTER_MAX = 120  # one wait at most, whatever the header asks
 _vault = None
@@ -1051,10 +1055,34 @@ def token(fresh=False):
         return t
     if _vault is None or fresh:  # one vault lookup per process, not one per request
         try:
-            _vault = subprocess.run(['secrets', 'get', 'TASKS_TOKEN'], capture_output=True, text=True, timeout=20).stdout.strip()
+            _vault = subprocess.run(['secrets', 'get', 'TASKS_TOKEN'], capture_output=True, text=True,
+                                    timeout=hub_wait(20)).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             _vault = ''
     return _vault
+
+
+@contextlib.contextmanager
+def hook_clock():
+    """Every hub call of a hook shares one limit (HOOK_LIMIT_S from its start), however many it makes: a hook killed
+    at 10 s prints nothing, so what it had to say is lost."""
+    now = time.monotonic()
+    HOOK_TIME.update(start=now, ends=now + HOOK_LIMIT_S)
+    try:
+        yield
+    finally:
+        HOOK_TIME['ends'] = None
+
+
+def hub_wait(timeout):
+    """`timeout`, or what is left of the hook's time. Out of time: the call is refused before it is sent, so a write
+    is kept for the next hook, never half done."""
+    if HOOK_TIME['ends'] is None:
+        return timeout
+    left = HOOK_TIME['ends'] - time.monotonic()
+    if left < 0.3:
+        raise urllib.error.URLError(ConnectionRefusedError('no time left in this hook'))
+    return min(timeout, left)
 
 
 def unsent(e):
@@ -1494,7 +1522,7 @@ def quick(path, body=None, timeout=3):
         if t:
             headers['Authorization'] = 'Bearer ' + t
     req = urllib.request.Request(URL + path, data=data, headers=headers, method='POST' if data is not None else 'GET')
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=hub_wait(timeout)) as r:
         return json.load(r)
 
 
@@ -1783,6 +1811,12 @@ def hook_ask_shown(ev):
     sid = ev.get('session_id')
     if not sid or hooks_off() or os.environ.get('BEACON_AGENT') == '1':  # a Beacon agent's own hook filed it
         return
+    news = _news_quietly(sid)
+    if news:  # task 2537: he may have settled it in another session; the dialog waits until this one has read that
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                                                 'permissionDecisionReason': news + '\n\nNot shown to him. If your '
+                                                 'question still stands after this, ask it again.'}}))
+        return
     for i, (q, labels) in enumerate(chat_questions(ev)):
         if open_question_for_box(sid, q['question'], labels):
             continue
@@ -1901,15 +1935,19 @@ def _dialog_shown_at(ev):
     return None
 
 
-def tap_after_web(q, sid, tapped):
+def tap_after_web(q, sid, tapped, answer_if_undone=True):
     """What the chat must know when he taps a dialog whose question he already answered on the page: the first
-    answer wins, so nothing is carried out twice. None when there is nothing to say."""
+    answer wins, so nothing is carried out twice. None when there is nothing to say. `answer_if_undone` False: no
+    tap of his here (a typed dialog with no message), so a web answer he undid is not answered again for him."""
     mine = q.get('taken_by') == chat_claimer(sid)
     if not q.get('applied_at'):  # nobody carried the web answer out yet: this chat takes it, so no copy starts
         try:
             mine = quick(f"/api/questions/{q['id']}/claim", {'by': chat_claimer(sid)}, timeout=2).get('won')
             if not mine:
                 q = quick(f"/api/questions/{q['id']}", timeout=2)
+                if q['status'] == 'open' and not answer_if_undone:  # he undid it, and gave no answer here
+                    return (f"?{q['id']} ({q['question'][:80]}): he took back his answer on "
+                            f"http://beacon/decisions; the question is open again there.")
                 if q['status'] == 'open':  # he undid the web answer this second: his tap here is the answer
                     quick(f"/api/questions/{q['id']}/answer", {'answer': tapped, 'via': 'chat'}, timeout=5)
                     return None
@@ -1936,43 +1974,285 @@ def tap_after_web(q, sid, tapped):
             f"him in a line or two, and end your turn.{differs}")
 
 
+CHAT_PLACEHOLDER = '[User did not answer this question'  # the dialog's answer when he typed a message instead
+TYPED_TAIL = 4 * 1024 * 1024  # the transcript bytes PostToolUse reads; a kept dialog reads on from there
+TYPED_WAIT_S = 3600  # a typed reply not in the transcript after this long is logged as such, so the card closes
+TYPED_GIVE_UP_S = 2 * 86400  # a kept dialog the hub would not take for this long is dropped (logged on stderr)
+TYPED_UNREAD = '(he answered with a message in the chat; it was not in the session log)'
+TYPED_NONE = '(the dialog closed without his answer; no message from him followed it)'
+TYPED_SWEEP_S = 900  # another session's kept dialog, its transcript quiet this long (it ended): any hook settles it
+TYPED_SETTLE_S = 2.0  # a hook starts no further kept dialog after this long; the rest wait for the next hook
+TYPED_STUCK_S = 60  # a dialog its own session's hook claimed and never finished (killed): settled again after this
+
+
+def typed_dir():
+    return os.path.expanduser('~/.cache/tasks-hook')
+
+
+def typed_files(sid='*'):
+    """The kept dialogs of session `sid` (one file each, `<sid>.<call>.typed`), oldest first."""
+    try:
+        name = f'{sid if sid == "*" else glob.escape(sid)}.*.typed'
+        return sorted(glob.glob(os.path.join(glob.escape(typed_dir()), name)), key=os.path.getmtime)
+    except OSError:
+        return []
+
+
+def typed_reply(path, call_id, tail=TYPED_TAIL, start=None):
+    """The message he typed instead of tapping the dialog of tool call `call_id`: the first message he queued after
+    that call in the transcript (read from byte `start`, else its last `tail` bytes, else all of it; text parts
+    only, a picture is named). Only a message he typed counts (origin kind 'human'), never a task notification or
+    another agent's message; when the model's next turn starts with none of his, TYPED_NONE. None when it is not
+    written there yet: Claude Code writes it a few seconds after the tool's result, so PostToolUse is too early."""
+    if not path or not call_id:
+        return None
+    try:
+        with open(path, 'rb') as f:
+            if start is not None:
+                f.seek(start)
+            elif tail:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - tail))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None
+    after = answered = False
+    for raw in lines:
+        if not after:
+            after = call_id in raw and '"tool_use"' in raw
+            continue
+        if not answered:
+            answered = call_id in raw and '"tool_result"' in raw
+            continue
+        if '"queued_command"' not in raw and '"assistant"' not in raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if row.get('type') == 'assistant':
+            return TYPED_NONE  # the model went on: no message of his closed this dialog
+        att = row.get('attachment') or {}
+        if att.get('type') == 'queued_command' and (att.get('origin') or {}).get('kind') == 'human':
+            return _typed_text(att.get('prompt'))
+    return None
+
+
+def _typed_text(prompt):
+    if isinstance(prompt, str):
+        return prompt.strip() or None
+    parts = [p for p in prompt or [] if isinstance(p, dict)]
+    said = '\n'.join(p.get('text', '').strip() for p in parts if p.get('type') == 'text' and p.get('text', '').strip())
+    pictures = sum(p.get('type') == 'image' for p in parts)
+    if pictures:
+        said = (said + '\n' if said else '') + ('(with a picture)' if pictures == 1 else f'(with {pictures} pictures)')
+    return said[:20000] or None  # the hub's answer limit
+
+
+def _typed_answers(ev, answers):
+    """Each placeholder answer replaced by the message he typed. Returns the questions whose message is not in the
+    transcript yet (they wait in typed_files for the next hook)."""
+    waiting = [k for k, v in answers.items() if isinstance(v, str) and v.lstrip().startswith(CHAT_PLACEHOLDER)]
+    if not waiting:
+        return []
+    said = typed_reply(ev.get('transcript_path'), ev.get('tool_use_id'), start=ev.get('typed_offset'))
+    if said is None and time.time() - (ev.get('typed_since') or time.time()) > TYPED_WAIT_S:
+        said = TYPED_UNREAD
+    if said is None:
+        return waiting
+    for k in waiting:
+        answers[k] = said
+    return []
+
+
+def _typed_sentinel(answer):
+    return answer in (TYPED_NONE, TYPED_UNREAD)
+
+
+def _keep_typed(ev, waiting):
+    """Remember a dialog whose typed reply is not in the transcript yet; settle_typed answers it later. One file
+    per dialog, written whole (no appends a settling hook could miss); it remembers where the transcript's call
+    is, so a long turn after it never pushes the call out of reach."""
+    sid, call_id = ev.get('session_id'), ev.get('tool_use_id') or 'call'
+    if not sid:
+        return
+    offset = ev.get('typed_offset')
+    if offset is None:
+        try:
+            offset = max(0, os.path.getsize(ev.get('transcript_path') or '') - TYPED_TAIL)
+        except OSError:
+            offset = None
+    kept = {**ev, 'typed_only': waiting, 'typed_since': ev.get('typed_since') or time.time(), 'typed_offset': offset}
+    os.makedirs(typed_dir(), exist_ok=True)
+    path = os.path.join(typed_dir(), f'{sid}.{call_id}.typed')
+    with open(path + f'.tmp{os.getpid()}', 'w', encoding='utf-8') as f:
+        json.dump(kept, f)
+    os.replace(path + f'.tmp{os.getpid()}', path)
+
+
+def settle_typed(sid):
+    """Stop or prompt hook: the dialogs whose typed reply was not in the transcript at PostToolUse get it now,
+    this session's and any other session's left over (its transcript quiet: it ended before a hook settled it).
+    A question the hub could not take stays for the next hook; one posted, or maybe posted, is not posted again.
+    Returns what this chat must be told (an answer he gave on the page meanwhile). Never fails the hook. It stops at
+    the first hub call that fails and starts no dialog after TYPED_SETTLE_S; of other sessions' it settles one."""
+    news = []
+    now = time.time()
+    until = time.monotonic() + TYPED_SETTLE_S
+    stuck = glob.glob(os.path.join(glob.escape(typed_dir()), f'{glob.escape(sid)}.*.typed.busy*')) if sid else []
+    stuck = [p for p in stuck if now - _mtime(p) > TYPED_STUCK_S]  # its own hook killed while settling (10 s limit)
+    for path in (typed_files(sid) if sid else []) + stuck:
+        if time.monotonic() > until:
+            return news
+        said, hub_ok = _settle_typed_file(path)
+        news += said
+        if not hub_ok:
+            return news
+    until -= TYPED_SETTLE_S - 0.5  # another session's only when this one's took no time: the hook has its own checks
+    left = glob.glob(os.path.join(glob.escape(typed_dir()), '*.typed.busy*'))  # a hook killed while settling
+    for tmp in glob.glob(os.path.join(glob.escape(typed_dir()), '*.typed.tmp*')):  # killed while keeping one
+        with contextlib.suppress(OSError):
+            if now - os.path.getmtime(tmp) > TYPED_SWEEP_S:
+                os.remove(tmp)
+    for path in typed_files() + left:
+        if sid and os.path.basename(path).startswith(f'{sid}.'):
+            continue
+        try:
+            with open(path, encoding='utf-8') as f:
+                log = json.load(f).get('transcript_path')
+            quiet = now - max(os.path.getmtime(path), os.path.getmtime(log) if log and os.path.exists(log) else 0)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if quiet > TYPED_SWEEP_S and time.monotonic() <= until:
+            _settle_typed_file(path, chat=False)  # its chat is gone: nobody to tell, nothing claimed for it
+            break
+    return news
+
+
+def _mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return time.time()
+
+
+def _settle_typed_file(path, chat=True):
+    """(what this chat must be told, whether the hub answered)."""
+    hub_ok = True
+    busy = path.split('.typed')[0] + f'.typed.busy{os.getpid()}'
+    try:
+        os.replace(path, busy)  # two hooks at once: only one claims the dialog
+        os.utime(busy)  # a claimed dialog is not stale while it settles
+        with open(busy, encoding='utf-8') as f:
+            ev = json.load(f)
+    except (OSError, ValueError) as e:
+        if not isinstance(e, FileNotFoundError):
+            print(f'tasks: kept dialog unreadable: {e}', file=sys.stderr)
+        with contextlib.suppress(OSError):
+            os.remove(busy)
+        return [], True
+    done, sending, news = [], [], []
+    try:
+        settle_answers(ev, only=ev.get('typed_only'), post=_quick_post, chat=chat, so_far=(done, sending, news))
+    except OSError as e:  # the hub away or slow (urllib's errors are OSErrors)
+        refused = isinstance(e, urllib.error.HTTPError) and e.code < 500
+        hub_ok = refused
+        if refused or not (isinstance(e, urllib.error.HTTPError) or unsent(e)):
+            done += sending  # refused for good, or a write that may have landed: never sent twice
+        print(f'tasks: typed reply not logged yet: {e}', file=sys.stderr)
+    except Exception as e:  # a bug, not the hub: retrying would fail the same way
+        done += ev.get('typed_only') or []
+        print(f'tasks: typed reply not logged: {e}', file=sys.stderr)
+    left = [k for k in ev.get('typed_only') or [] if k not in done]
+    with contextlib.suppress(OSError):
+        os.remove(busy)
+    if left and time.time() - (ev.get('typed_since') or 0) > TYPED_GIVE_UP_S:
+        print(f'tasks: typed reply dropped after {TYPED_GIVE_UP_S // 3600} h: {left}', file=sys.stderr)
+    elif left:
+        with contextlib.suppress(OSError):
+            _keep_typed(ev, left)
+    return [x for x in news if x], hub_ok
+
+
+def _quick_post(path, body):
+    return quick(path, body, timeout=5)
+
+
 def hook_ask_answered(ev):
     """PostToolUse on AskUserQuestion: each answer settles the card its buttons were mirrored to, or is logged
     as a new answered card when none was filed. A question he already answered on the page is not answered again:
     the chat is told which answer counts (task 1990)."""
+    news = settle_answers(ev)
+    if any(news):
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse',
+                                                 'additionalContext': '\n\n'.join(x for x in news if x)}}))
+
+
+def settle_answers(ev, only=None, post=None, chat=True, so_far=None):
+    """The cards of one dialog's answers (`only`: just these questions). A message he typed instead of tapping
+    is his answer (task 2076); while it is not in the transcript yet, its questions wait (settle_typed).
+    `so_far` is three lists: each question settled, each whose write was sent (it may have landed when the write
+    failed), and what the chat must be told, so a later question's failure loses none of it. `post` logs a new card
+    (default call(), which retries). `chat` False: no chat to tell (a swept dialog), so an answer he gave on the
+    page is left to the dispatcher, never claimed.
+    Returns what the chat must be told."""
+    done, sending, news = so_far or ([], [], [])
+    post = post or call
     res = ev.get('tool_response') or {}
     if isinstance(res, str):
         res = {'answers': dict(re.findall(r'"([^"]+)"="([^"]*)"', res))}
-    answers = res.get('answers') or {}
+    answers = dict(res.get('answers') or {})
+    if only is not None:
+        answers = {k: v for k, v in answers.items() if k in only}
+    waiting = _typed_answers(ev, answers)
+    if waiting:
+        _keep_typed(ev, waiting)
     notes = res.get('annotations') or {}
     project = project_of(ev.get('cwd'))
     sid = ev.get('session_id')
-    news = []
     for i, (q, labels) in enumerate(chat_questions(ev)):
         text = q['question']
-        if not answers.get(text):
+        if not answers.get(text) or text in waiting:
             continue
         note = _answer_note(notes, text)
         card = open_question_for_box(sid, text, labels) if sid else None
         if card:  # the card the buttons were mirrored to: the chat answer settles it
-            quick(f"/api/questions/{card['id']}/answer", {'answer': answers[text], 'note': note, 'via': 'chat'}, timeout=5)
+            sending.append(text)
+            if _typed_sentinel(answers[text]):  # no words of his to store: the card leaves his deck, never "He decided"
+                quick(f"/api/questions/{card['id']}/withdraw", {'note': answers[text]}, timeout=5)
+            else:
+                quick(f"/api/questions/{card['id']}/answer", {'answer': answers[text], 'note': note, 'via': 'chat'},
+                      timeout=5)
+            done.append(text)
             continue
         web = web_answered(sid, ev, i, text) if sid else None
         if web:
-            news.append(tap_after_web(web, sid, answers[text]))
+            if not chat:
+                pass  # its chat is gone: the dispatcher carries the page answer out
+            elif _typed_sentinel(answers[text]):  # no words of his here: his page answer stands, claimed as a tap of it
+                news.append(tap_after_web(web, sid, web['answer'], answer_if_undone=False) or
+                            f"?{web['id']} ({text[:80]}): he answered it on http://beacon/decisions: "
+                            f"{web['answer']!r}. Go by that answer.")
+            else:
+                news.append(tap_after_web(web, sid, answers[text]))
+            done.append(text)
             continue
-        call('/api/questions', {
+        if _typed_sentinel(answers[text]):  # no card and no words of his: nothing to log as his answer
+            done.append(text)
+            continue
+        sending.append(text)
+        post('/api/questions', {
             'question': text[:400], 'kind': q.get('header') or 'chat', 'options': chat_options(q),
             'context': chat_context(q, ev), 'answer': answers[text], 'note': note, 'via': 'chat', 'project': project,
             'session_id': f'Claude Code:{sid}' if sid else None,
             'asked_by': f'Claude Code {sid[:8]}' if sid else 'chat',
             'source': chat_card_source(ev, i) if sid else None,
         })
-    if any(news):
-        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse',
-                                                 'additionalContext': '\n\n'.join(x for x in news if x)}}))
+        done.append(text)
+    return news
 
 
+@hook_clock()
 def hook_ask(stdin):
     """AskUserQuestion: shown (PreToolUse) files its card; answered (PostToolUse) answers that card, or logs a new
     answered one when none was filed. On the next-step box: file its question (hook_box). Never fails the tool."""
@@ -2077,23 +2357,37 @@ def offers_work(reply):
 # such promises in 3 weeks of transcripts, and on 2026-12-13 one plus a made-up "set for after 06:00" (task 2455).
 # One sentence holds both a first-person future and a time; matched without diacritics, quotes and code removed.
 LATER_SELF = re.compile(r"\b(i'll|i will|i'll be|i'm going to|i am going to|i'll be (checking|back)|zkontroluj[iu]|overim|"
-                        r"podivam se|mrknu|dam (ti )?vedet|ukazu|poslu|spocitam|projdu|ozvu se)\b", re.I)
+                        r"podivam se|mrknu|dam (ti )?vedet|ukazu|poslu|spocitam|projdu|ozvu se|"
+                        # Czech first-person future (perfective present), without diacritics (2026-12-13:
+                        # "Když se to stane podruhé, postavím tu kontrolu" and "Až doběhne research, … pošlu" passed)
+                        r"ulozim|postavim|spustim|udelam|dodelam|opravim|pridam|doplnim|zapisu|napisu|prepisu|nasadim|"
+                        r"pripomenu|zjistim|zkusim|otestuj[iu]|pohlidam|ohlidam|zaridim|vratim se|pustim|nahraju|"
+                        r"odeslu|navrhnu|predam|vratim|ozvu|rozjedu|"
+                        r"pripravim|budu (kontrolovat|sledovat|hlidat|testovat|zkouset))\b", re.I)
 LATER_WHEN = re.compile(
     r"\b(tomorrow|tonight|this evening|overnight|later(?=( today| tonight| on)?\W*$| today| tonight)|"
     r"in the morning|first thing|next (run|week|time it runs)|"
     r"(on )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (an?|one|two|three|\d+) (hours?|days?|weeks?)|"
     r"at \d{1,2}[:.]\d{2}|after (tonight|the (first|next|night|nightly|morning)\b[\w' -]{0,30}?\brun)|"
     r"zitra|rano|vecer|v noci|pozdeji|pristi tyden|za (hodinu|den|tyden|\d+ (hodin|dni))|"
-    r"po (dnesnim|prvnim|nocnim|rannim) behu)\b", re.I)
+    r"po (dnesnim|prvnim|nocnim|rannim) behu|v (dalsi|pristi) session|za par (minut|hodin|dni)|"
+    # an event nobody watches: "když se to stane podruhé", "až se to zopakuje", "při další chybě"
+    r"(kdyz|az|jakmile|jestli) se to (stane|zopakuje|objevi) (znovu|podruhe)|"
+    r"(pri|po) (dalsi\w*|pristi\w*|druhe\w*) (chybe|padu|behu|chybou|padem|behem)|"
+    r"v (pondeli|utery|stredu|ctvrtek|patek|sobotu|nedeli)|pozitri|po vikendu|na konci tydne)\b", re.I)
 # "once it finishes" is true when this session has background work that wakes it (the Stop hook's background_tasks
 # or session_crons), else the same empty promise.
 LATER_DONE = re.compile(r"\b((once|when|after) (it|that|the [\w-]+( [\w-]+)?) (run )?(has )?(run|runs|ran|finished|finishes|"
-                        r"is done|completes|has completed)|az (to|se) (probehne|dobehne|dokonci))\b", re.I)
+                        r"is done|completes|has completed)|"
+                        r"(az|jakmile|kdyz) ([\w-]+ ){0,3}"
+                        r"(probehne|dobehne|dokonci|skonci|dojede|bude hotov\w*))\b", re.I)
 # He triggers it ("when you write 'check' here tomorrow, I'll read the log"): a session he wakes is fine.
-LATER_HIS = re.compile(r"\b(napises|posles|reknes|otevres|odpovis|klepnes|you (write|send|tell|ask|reply|tap|open|say|type))\b|"
+LATER_HIS = re.compile(r"\b(napises|posles|reknes|otevres|odpovis|klepnes|zopakujes|zkusis|otestujes|"
+                       r"you (write|send|tell|ask|reply|tap|open|say|type))\b|"
                        r"(^|[,:;])\W*(or )?(tell me|say( yes| so| go| the word)?|reply|answer|write|send|ask|type)\b"
                        r"[^.]{0,40}\band i'll\b|"
-                       r"(^|[,:;])\W*(rekni|napis|posli|odpovez)\b[^.]{0,40}\ba\b", re.I)
+                       r"(^|[,:;])\W*(rekni|napis|posli|odpovez)\b[^.]{0,40}\ba\b|"
+                       r"\b(kdyz|jestli|pokud) (chces|budes chtit|reknes|napises)\b", re.I)
 # Not a promise to come back: work done now, or a thing that happens to him ("I'll get an alarm if it fails tonight").
 LATER_NOT = re.compile(r"\b(now|right away|ted|hned)\b|\bif\b[^.]{0,30}\bfails?\b|\bi'll (get|leave|keep)\b", re.I)
 
@@ -2190,14 +2484,14 @@ def his_message(m, content):
                 or head.startswith('<system-reminder>') or head.startswith('Stop hook feedback'))
 
 
-def task_touched_this_turn(path, pattern=TASK_CMD, unknown=True):
-    """A `tasks add/note/doing/set/ask/done` command (or `pattern`) ran since his last message (transcript,
-    JSON lines). `unknown`: the answer when the transcript can't be read."""
+def turn_commands(path):
+    """The shell commands run since his last message (transcript, JSON lines); None when it can't be read."""
     try:
         with open(path, encoding='utf-8') as f:
             lines = f.readlines()[-3000:]
     except (OSError, TypeError):
-        return unknown  # by default: can't tell, never block on a guess
+        return None
+    out = []
     for raw in reversed(lines):
         try:
             m = json.loads(raw)
@@ -2206,14 +2500,23 @@ def task_touched_this_turn(path, pattern=TASK_CMD, unknown=True):
         content = (m.get('message') or {}).get('content')
         if m.get('type') == 'user':
             if his_message(m, content):
-                return False  # reached his message without a task command after it
+                break  # reached his message
             continue
         if m.get('type') == 'assistant':
             for c in content or []:
                 cmd = (c.get('input') or {}).get('command') if isinstance(c, dict) and c.get('type') == 'tool_use' else None
-                if isinstance(cmd, str) and pattern.search(cmd):  # a shell command, not text that mentions one
-                    return True
-    return False
+                if isinstance(cmd, str):
+                    out.append(cmd)
+    return out
+
+
+def task_touched_this_turn(path, pattern=TASK_CMD, unknown=True):
+    """A `tasks add/note/doing/set/ask/done` command (or `pattern`) ran since his last message (transcript,
+    JSON lines). `unknown`: the answer when the transcript can't be read."""
+    cmds = turn_commands(path)
+    if cmds is None:
+        return unknown  # by default: can't tell, never block on a guess
+    return any(pattern.search(c) for c in cmds)  # a shell command, not text that mentions one
 
 
 def box_filed(sid):
@@ -2323,25 +2626,137 @@ def stale_reason(q, sid):
             f"turn:\n{line}\n\nUntil then {box} once it is carried out.")
 
 
+# A reply (or the note it wrote this turn) that says the work now waits on him: his OK, his look, his answer, his
+# hands. 2026-12-15: "⚠️ … waiting on your OK" ended with only a `tasks note`, so the OK was never on Decisions
+# and the session read as working on Team for hours. Matched folded (no diacritics, any case), quotes left out.
+WAITS_ON_HIM = re.compile(
+    r"\b(?:a?wait(?:s|ing)?\s+(?:on|for)|awaiting|needs?|pending)\s+(?:your|his)\s+(?:(?:look|final|explicit)\s+)?"
+    r"(?:ok|okay|approval|go[- ]ahead|decision|answer|verdict|sign[- ]?off|yes|call|pick|choice|hands?|review|input|"
+    r"feedback|confirmation)\b"
+    r"|\b(?:wait(?:s|ing)?\s+(?:on|for)|needs?)\s+(?:you|him)\s+to\b|\b(?:still\s+)?wait(?:s|ing)?\s+on\s+(?:you|him)\s*[.!]"
+    r"|\bstill\s+wait(?:s|ing)?\s+(?:on|for)\s+(?:you|him)\b"
+    r"|\bcek(?:a|am|ame)\s+na\s+(?:tve|tvoje|tvuj|tvou|tebe|jeho)\b")
+# Negated right at the verb ("nothing needs you", "none of this waits on you"), not across a clause.
+NOT_WAITING = re.compile(r"\b(?:nothing|none of (?:this|it|that)|no longer|not|isn'?t|doesn'?t|nic|uz ne)\s+(?:\w+\s+)?$")
+NOTE_CMD = re.compile(r'(^|[;&|\n(]|\$\()\s*(\S*/)?tasks\s+(note|handoff)\b')
+WAITS_REASON = ('Your reply says the work now waits on him (his OK, his look, his answer or his hands), but that is not '
+                'on http://beacon/decisions, where he decides; a task note is not a card, and the session reads as '
+                'working meanwhile. File it: `tasks ask "<the question, e.g. Does the new paywall motion look right?>" '
+                '-o "<your pick> :: why" -o "<other>" --task ID` (`--see <link>` for something to look at, `--step` '
+                'for his hands). Run the command only, then end with no text: he already read your reply. If it does '
+                'not in fact wait on him, end with one line that says what happens next instead.')
+
+
+# Waiting on his Merge click is no card: `refuse_dev_words` turns every such ask away. So the Stop hook takes a task
+# note for it; asking for a card here sent the session round in a loop (2026-12-22). Only when the merge itself is
+# what it waits for: "your OK on the price before I merge" is a decision like any other.
+PRESS = r"(?:press|click|tap|hit|klikni|stiskni|zmackni)\w*"
+MERGE_NEXT = re.compile(r"\W{0,8}(?:(?:the )?pr\W{0,3}\d+\W{0,8})?(?:(?:to|for|of|on)\s+)?(?:(?:the|it|you to)\s+)?"
+                        rf"(?:{PRESS}\s+(?:(?:on|na)\s+)?(?:the\s+)?(?:green\s+)?)?\W{{0,3}}merg(?:e|ing)\b", re.I)
+MERGE_STEP = re.compile(rf'\b{PRESS}\b[^.!?\n]{{0,60}}\bmerge\b|\bmerge (?:click|button)\b', re.I)
+MERGE_ASK = re.compile(rf'\W*(?:(?:can|could|will|would) you |please )?(?:{PRESS} (?:on |na )?(?:the )?'
+                       r'(?:green )?)?\W{0,3}merge\b[^,;:]{0,30}', re.I)
+MERGE_OWNER = re.compile(r'\W*(?:\w+\W+){0,2}merges?\b', re.I)  # a step: "Owner merges the change"
+DECIDES = re.compile(r"\b(?:decide|choose|pick|approve|answer|tell me|say (?:if|which|whether)|let me know|which|whether|"
+                     r"rozhodni|vyber|schval|napis|rekni)\b", re.I)
+MORE = re.compile(r'\b(?:and|then|before|plus|a|pak)\b', re.I)  # a second thing he is asked for beside the merge
+LINK_URL = re.compile(r'\]\(\S+\)|https?://\S+')
+
+
+def waits_for_more(text):
+    """`text` says the work waits on him for something besides the Merge click. In doubt yes: one card too many is
+    refused in words, a decision with no card is never seen."""
+    t = LINK_URL.sub(' ', fold(text).replace('\u2019', "'"))
+    for m in WAITS_ON_HIM.finditer(t):
+        if NOT_WAITING.search(t[max(0, m.start() - 30):m.start()]):
+            continue
+        merge = MERGE_NEXT.match(t, m.end())
+        if not merge or MORE.search(re.split(r'[.!?\n]', t[merge.end():], maxsplit=1)[0]):
+            return True
+    return False
+
+
+def merge_step(label):
+    """A step of the plan that is his Merge click and nothing else."""
+    step = LINK_URL.sub(' ', fold(label))
+    return bool(MERGE_STEP.search(step) or MERGE_OWNER.match(step)) and not (DECIDES.search(step) or MORE.search(step))
+
+
+def waits_on_him(reply, path):
+    """The reply, or a `tasks note`/`handoff` it ran this turn, says the work waits on him."""
+    notes = [c for c in (turn_commands(path) or []) if NOTE_CMD.search(c)]  # quoted words, so read whole
+    return any(waits_for_more(x) for x in [QUOTED.sub(' ', reply or ''), *notes])
+
+
+def only_his_merge(reply):
+    """All the reply wants from him is the Merge click: it says so, asks nothing else and leaves him no decision."""
+    text = LINK_URL.sub(' ', fold(reply or ''))
+    return bool(MERGE_STEP.search(text)) and not DECIDES.search(text) and not waits_for_more(text) and \
+        all(MERGE_ASK.fullmatch(q) for q in re.findall(r'([^.!?\n]+)\?', text))
+
+
+def on_his_step(linked):
+    """An open task of this session stands on his (👤) step (`tasks step ID N` moved it there)."""
+    for t in linked:
+        if t.get('status') != 'doing' or not t.get('step'):
+            continue
+        try:
+            plan, at = quick(f"/api/tasks/{t['id']}").get('plan') or [], t['step']
+        except (OSError, ValueError, http.client.HTTPException):  # the hub down: never block on a guess
+            continue
+        step = plan[at - 1] if 0 < at <= len(plan) else None
+        if step and step['owner'] and not step['done'] and not merge_step(step['label']):  # a Merge click takes a note
+            return True
+    return False
+
+
+def card_filed(path, sid, linked):
+    """A card for him is on http://beacon/decisions: asked this turn, shown in the next-step box, or already open on
+    one of this session's open tasks. A hub that does not answer counts as filed (never block on a guess)."""
+    if task_touched_this_turn(path, ASK_CMD, unknown=False) or box_filed(sid):
+        return True
+    try:  # asked in an earlier turn, on a task this session is not linked to
+        mine = quick('/api/questions?' + urllib.parse.urlencode(
+            {'status': 'open', 'session': f'Claude Code:{sid}', 'limit': 50})).get('questions') if sid else []
+        if any(q.get('kind') != 'ending' for q in mine or []):  # its own ending card is no question to him
+            return True
+    except (OSError, ValueError, http.client.HTTPException):  # the hub down: never block on a guess
+        return True
+    for t in linked:
+        if t.get('status') not in ('doing', 'todo'):
+            continue
+        try:
+            if any(q.get('kind') != 'ending' for q in quick(f"/api/questions?status=open&task={t['id']}&limit=50")
+                   .get('questions') or []):
+                return True
+        except (OSError, ValueError, http.client.HTTPException):  # the hub down: never block on a guess
+            return True
+    return False
+
+
 def left_open_reason(reply, linked, path, sid=None):
     """Land the plane (2026-11-22: sessions are disposable, he does not read them): a reply that starts
     with ⚠️ (work is left) or ❓ (he must decide) ends only once that is in a task or on http://beacon/decisions.
     None when it already is."""
     head = reply.lstrip()
+    if head.startswith('⚠') and (waits_on_him(reply, path) or on_his_step(linked)) and not card_filed(path, sid, linked):
+        return WAITS_REASON
     linked = [t for t in linked if 'decision' not in (t.get('tags') or [])]  # the hub filed it to hold a question only
-    if head.startswith('❓'):  # with or without a task: a question left only in a chat became a bare card (2026-11-22)
+    merge = only_his_merge(reply)  # then a task note is enough, as for ⚠️
+    # With or without a task: a question left only in a chat became a bare card (2026-11-22).
+    if head.startswith('❓') and not merge:
         if task_touched_this_turn(path, ASK_CMD) or box_filed(sid):
             return None
         return ('Your reply starts with ❓, but the question is not on http://beacon/decisions, and he decides there, not '
                 'in sessions he may never open. File it: `tasks ask "<the question>" -o "<your pick> :: why" -o '
                 '"<other>" [--task ID]` (add --blocking only when there is no safe default). Run the command only, '
                 'then end with no text: he already read your reply.')
-    if not linked or not head.startswith('⚠'):  # a chat, not work: no task to land in ("not checked")
+    if not linked or not (head.startswith('⚠') or (merge and head.startswith('❓'))):  # a chat, not work: no task to land in
         return None
     if task_touched_this_turn(path, LEFT_CMD):
         return None
     mine = [t for t in linked if t['status'] in ('doing', 'todo') and not handed_off(t)]
-    out = ["Your reply starts with ⚠️, so work is left, but nothing was written to a task this turn. Sessions are "
+    out = [f"Your reply starts with {head[0]}, so work is left, but nothing was written to a task this turn. Sessions are "
            "disposable and he does not read them: what is left must live in a task, or nobody does it. Run ONE:",
            '- agent work that nobody is running now: `tasks handoff ID "<the next step, concrete>"` (the task '
            'agent starts it within about a minute; work that must wait, e.g. for tonight\'s run: add `--at '
@@ -2573,6 +2988,7 @@ def retry_ending(sid, waits=None):
     return ending_sent(sid)
 
 
+@hook_clock()
 def hook_stop(stdin):
     """Stop hook: a reply that says ✅ (nothing left in this session) while a task this session
     took is still open goes back once: close it, or say what is left. A task it filed and has
@@ -2583,6 +2999,10 @@ def hook_stop(stdin):
         if manual_here():
             return  # outside Beacon: no card, never a reply sent back
         sid = ev.get('session_id')
+        typed_news = settle_typed(sid)  # a message he typed instead of tapping a dialog is in the transcript by now
+        if typed_news and not hooks_off():  # once: the dialog is settled, so this never repeats
+            print(json.dumps({'decision': 'block', 'reason': '\n\n'.join(typed_news)}))  # which answer counts
+            return
         reply = ev.get('last_assistant_message') or last_reply(ev.get('transcript_path'))
         try:
             post_ending(ev, reply)
@@ -2606,7 +3026,7 @@ class _StopCheck:
 
     def linked_tasks(self):
         q = urllib.parse.urlencode({'session': f'Claude Code:{self.sid}', 'limit': 50})
-        with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=2) as r:
+        with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=hub_wait(2)) as r:
             return json.load(r)['tasks']
 
     def emit(self, reason):
@@ -2763,7 +3183,6 @@ Project: {project}
 
 def session_log(sid):
     """The log of session `sid` on this machine (~/.claude/projects/<folder>/<sid>.jsonl), else None."""
-    import glob
     base = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
     hits = glob.glob(os.path.join(glob.escape(base), 'projects', '*', glob.escape(sid) + '.jsonl'))
     return max(hits, key=os.path.getmtime) if hits else None
@@ -2897,7 +3316,7 @@ def ask_haiku_name(project, prompts):
 def task_name(sid):
     """The title of the task this session took (doing or done), the latest first."""
     q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'limit': 50, 'status': 'all'})
-    with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=3) as r:
+    with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=hub_wait(3)) as r:
         tasks = json.load(r)['tasks']
     took = [t for t in tasks if t['status'] in ('doing', 'done')]
     took.sort(key=lambda t: t.get('updated_at') or 0)
@@ -3043,6 +3462,7 @@ def words(text):
     return {w for w in re.findall(r'[a-z0-9]{4,}', text) if w not in STOP}
 
 
+@hook_clock()
 def hook_prompt(stdin):
     """UserPromptSubmit hook: a session opened anywhere (the app, the web, a terminal) that has not
     taken a task is shown the open tasks its prompt may be about, so it takes one (`tasks doing`),
@@ -3051,14 +3471,15 @@ def hook_prompt(stdin):
         ev = json.load(stdin)
         sid, prompt = ev.get('session_id'), ev.get('prompt') or ''
         if not sid or prompt.lstrip().startswith('/') or hooks_off():
-            return
+            return  # a dialog's typed reply waits for the Stop hook
+        typed_news = [] if manual_here() else settle_typed(sid)  # a dialog's typed reply not in the transcript yet
         _name_from_first_prompt(ev, prompt)
         if manual_here():  # outside Beacon: told once, on its first prompt
             if _first_time(sid, 'manual'):
                 _prompt_context(MANUAL_NOTE)
             return
-        seen = _answers_news(sid, prompt)
-        if seen:
+        seen = '\n\n'.join(x for x in [*typed_news, _answers_news(sid, prompt)] if x)
+        if seen:  # typed_news: an answer he gave on the page while the chat waited, and which one counts
             _prompt_context(seen)
             return
         if not _counted_prompt(sid) or _has_task(sid):
@@ -3096,9 +3517,10 @@ def _first_time(sid, what):
 
 def _answers_news(sid, prompt):
     """What this prompt's session must know about answers to its questions ('' when nothing). Not in a live Beacon
-    agent: its channel pushes each answer in, so a claim here would hand the same answer in twice (task 1996)."""
+    agent: its channel pushes each answer in, so a claim here would hand the same answer in twice (task 1996).
+    What other sessions did on its tasks (task_news) reaches every session, a Beacon agent too (task 2537)."""
     if os.environ.get('BEACON_AGENT') == '1':
-        return ''
+        return _news_quietly(sid)
     try:
         seen = box_answer(sid, prompt)
     except Exception:  # the hub away: the box question stays open on the page
@@ -3107,7 +3529,17 @@ def _answers_news(sid, prompt):
         own = own_answers(sid)
     except Exception:  # the hub away: the dispatcher still carries the answers out
         own = ''
-    return '\n\n'.join(x for x in (seen, own) if x)
+    return '\n\n'.join(x for x in (seen, own, _news_quietly(sid)) if x)  # last: it gets the hook's time left
+
+
+def _news_quietly(sid):
+    """task_news within what is left of the hook's 10 s (it marks the news seen, so it must finish and be printed
+    before the hook is killed)."""
+    left = HOOK_LIMIT_S - (time.monotonic() - HOOK_TIME['start'])
+    try:
+        return task_news(sid, budget=min(4.0, left))
+    except Exception:  # the hub away: the session just goes on
+        return ''
 
 
 def _counted_prompt(sid):
@@ -3129,16 +3561,150 @@ def _counted_prompt(sid):
 def _has_task(sid):
     """The session has taken (or finished) a task already."""
     q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'all', 'limit': 50})
-    with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=2) as r:
+    with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=hub_wait(2)) as r:
         return any(t['status'] in ('doing', 'done') for t in json.load(r)['tasks'])
 
+
+# Two sessions on one task, each blind to the other (2026-12-15, task 2244): he dropped a portfolio card in one
+# session's card and that session closed the PR, while the other kept writing "left: he merges it" and asked him to
+# merge it. So what others wrote on a session's tasks, and the questions they have open with him, reach it before it
+# acts on an older plan or asks him anything (task 2537).
+LIVE_STATES = ('working', 'waiting')
+
+
+def bare_sid(sid):
+    """A session's own id, whether given bare (hooks) or as session_id() names it ('Claude Code:<id>')."""
+    return sid.split(':', 1)[1] if sid and sid.startswith('Claude Code:') else sid
+
+
+def live_others(t, sid):
+    """The other sessions linked to task `t` that are live now (working or waiting for him)."""
+    sid = bare_sid(sid)
+    me = sid if sid and ':' in sid else f'Claude Code:{sid}' if sid else None  # an hc terminal: 'hc:<name>'
+    return [s for s in t.get('sessions') or [] if s.get('state') in LIVE_STATES and s.get('session_id') != me]
+
+
+def _seen_path(sid):
+    return os.path.join(os.path.expanduser('~/.cache/tasks-hook'), f'{sid}.seen.json')
+
+
+def _seen(sid):
+    try:
+        with open(_seen_path(sid)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _mark_seen(sid, seen):
+    os.makedirs(os.path.dirname(_seen_path(sid)), exist_ok=True)
+    with open(_seen_path(sid), 'w') as f:
+        json.dump(seen, f)
+
+
+def task_news(sid, extra=None, mark=True, get=None, budget=4.0):
+    """What others did on the tasks this session holds that it has not been shown yet: their notes since it last
+    looked (since it took the task, the first time) and the questions other sessions have open with him on them.
+    '' when there is nothing new. `extra`: a task id this session is about to ask on. Shown once: `mark` records it.
+    `get(path, timeout)`: how to read the hub (hooks: one quick try; a command: call()). `budget`: seconds, every
+    read included (each gets only the time left); the hooks around it are killed at 10 s, so tasks not reached in
+    time are left for the next look (and stay unmarked)."""
+    get = get or (lambda path, timeout: quick(path, timeout=timeout))
+    sid = bare_sid(sid)
+    if not sid or ':' in sid:  # a session outside Claude Code (an hc terminal) links no tasks this way
+        return ''
+    deadline = time.monotonic() + budget
+
+    def read(path):
+        left = deadline - time.monotonic()
+        if left < 0.2:
+            raise TimeoutError(path)
+        return get(path, min(3.0, left))
+
+    q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'doing', 'limit': 50})
+    try:
+        ids = [t['id'] for t in read(f'/api/tasks?{q}').get('tasks') or []][:10]
+    except TimeoutError:
+        return ''
+    if extra:  # the task it is asking on is looked at first
+        ids = [int(extra)] + [i for i in ids if i != int(extra)]
+    seen, out, done, own = _seen(sid), [], [], None
+    for tid in ids:
+        try:
+            one = _task_news_one(tid, extra, sid, seen, read, own)
+        except TimeoutError:  # out of time: this task and the rest wait, unmarked, for the next look
+            break
+        if one is None:
+            continue
+        text, own = one
+        done.append(str(tid))
+        if text:
+            out.append(text)
+    if mark and done:
+        _mark_seen(sid, seen)
+    return '\n\n'.join(out)
+
+
+def _task_news_one(tid, extra, sid, seen, read, own):
+    """task_news for one task: (its news or '', the session's own cards as read so far), and `seen` updated;
+    None for a closed task. Raises TimeoutError when its reads ran out of time (nothing updated then)."""
+    me, key = sid[:8], str(tid)
+    t = read(f'/api/tasks/{tid}')
+    if t.get('status') in ('done', 'dropped') and tid != extra:
+        return None
+    mine = next((s for s in t.get('sessions') or [] if s.get('session_id') == f'Claude Code:{sid}'), {})
+    # a task it never took (asking on it with --task): only the questions others have open with him count
+    since = seen.get(key, {}).get('at', mine.get('linked_at') or time.time())
+    told = set(seen.get(key, {}).get('q', []))
+    # (session <me>, …): the launcher's own note that it started this very run
+    notes = [c for c in t.get('comments') or [] if (c.get('at') or 0) > since and me not in (c.get('author') or '')
+             and f'(session {me},' not in (c.get('text') or '')]
+    if any(_is_answer_note(c) for c in notes):  # his answers to this session's own cards are no news to it
+        own = own if own is not None else _own_questions(sid, read)
+        notes = [c for c in notes if not (_is_answer_note(c) and _names_question(c['text'], own))]
+    asks = [x for x in read(f'/api/questions?status=open&task={tid}&limit=50').get('questions') or []
+            if me not in (x.get('session_id') or '') and x['id'] not in told]
+    text = ''
+    if notes or asks:
+        lines = [f"- {time.strftime('%d.%m %H:%M', time.localtime(c['at']))} {c.get('author')}: {c['text'][:400]}"
+                 for c in notes[-6:]]
+        if len(notes) > 6:
+            lines.insert(0, f'- (and {len(notes) - 6} older notes: `tasks show {tid}`)')
+        lines += [f"- ❓ ?{x['id']} open with him, asked by {x.get('asked_by')}: „{x['question'][:200]}“. Don't ask "
+                  f"him the same; his answer goes to that session and lands here as a note." for x in asks]
+        text = (f"📣 Task #{tid} „{t.get('title', '')}“ changed since you last looked (other sessions, his "
+                 f"answers). Read it before you act on an earlier plan or ask him anything:\n" + '\n'.join(lines))
+    stamp = max([since] + [c.get('at') or 0 for c in t.get('comments') or []])
+    seen[key] = {'at': stamp, 'q': sorted(told | {x['id'] for x in asks})}
+    return text, own
+
+
+ANSWER_NOTE_AUTHOR = 'decisions'  # hub/questions.py ANSWER_AUTHOR: "✅ He decided ?N …", "📨 His answer …"
+ANSWER_NOTE_STARTS = ('✅ He decided ?', '📨 His answer')
+QUESTION_REF = re.compile(r'\?(\d+)')
+
+
+def _own_questions(sid, read):
+    q = urllib.parse.urlencode({'session': f'Claude Code:{sid}', 'status': 'all', 'limit': 500})
+    return {x['id'] for x in read(f'/api/questions?{q}').get('questions') or []}
+
+
+def _is_answer_note(c):
+    """The hub's note of his answer to a card (not its 👎 flag or 🧹 cleanup of one: those are news to the asker)."""
+    return c.get('author') == ANSWER_NOTE_AUTHOR and (c.get('text') or '').startswith(ANSWER_NOTE_STARTS)
+
+
+def _names_question(text, ids):
+    """The note is about one of `ids` (an answer note names its card as ?N); one naming none counts as news."""
+    refs = {int(n) for n in QUESTION_REF.findall(text or '')}
+    return bool(refs) and refs <= ids
 
 def _task_hint(ev, prompt):
     """The nudge to take a task, with the open tasks whose words the prompt shares."""
     project = project_of(ev.get('cwd'))
     here = project != 'personal'  # in a repo: its tasks only; elsewhere every project, stricter
     q = urllib.parse.urlencode({'status': 'todo', 'limit': 2000, **({'project': project} if here else {})})
-    with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=2) as r:
+    with urllib.request.urlopen(f'{URL}/api/tasks?{q}', timeout=hub_wait(2)) as r:
         open_ = [t for t in json.load(r)['tasks'] if 'parked' not in t['tags']]
     want = words(prompt)
     scored = sorted(((len(want & words(t['title'] + ' ' + (t.get('body') or '')[:400])), t) for t in open_),
@@ -3484,6 +4050,25 @@ def cmd_doing(a):
         t = call(f'/api/tasks/{a.id}', {'step': 1})
     print(line(t))
     print(plan_lines(t))
+    try:  # the task is taken already: a hub blip here must not make it look failed
+        others = others_line(call(f'/api/tasks/{a.id}', auth=False), sid)
+    except (SystemExit, Exception):
+        others = ''
+    if others:
+        print(others)
+
+
+def others_line(t, sid):
+    """A second session taking a task someone else is live on is told who, and what that one is doing (task 2537)."""
+    others = live_others(t, sid)
+    if not others:
+        return ''
+    def one(s):
+        on = f" on {s['machine']}" if s.get('machine') else ''
+        return f"{s['session_id'].split(':')[-1][:8]} ({s['state']}{on}): {(s.get('doing') or '')[:120]}"
+    who = '; '.join(one(s) for s in others)
+    return (f"⚠️ Another live session holds #{t['id']} too: {who}. Read its latest notes (`tasks show {t['id']}`) and "
+            f"agree by a note who does what; his answers to its cards reach you as task news, never in your chat.")
 
 
 def cmd_step(a):
@@ -3795,6 +4380,15 @@ def explain_asked(q, a):
 def cmd_ask(a):
     opts = [option(o) for o in a.option]
     refuse_unfit_ask(a, opts)
+    try:  # a Beacon agent hears the news on its prompts; its dialog hook reads a refusal here as a failed filing
+        news = '' if os.environ.get('BEACON_AGENT') == '1' else task_news(
+            session_id(), getattr(a, 'task', None), get=lambda p, _timeout: call(p, auth=False))
+    except (SystemExit, Exception):  # the hub away: the ask below says so itself
+        news = ''
+    if news:  # task 2537: read what changed first; asking again files it
+        print(news, file=sys.stderr)
+        sys.exit('tasks: not asked: the task changed since this session last looked (above). If the question still '
+                 'stands, run the same ask again.')
     try:
         q = call('/api/questions', ask_body(a, opts))
     except SystemExit:

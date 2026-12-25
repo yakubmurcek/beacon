@@ -7,11 +7,14 @@ import io
 import json
 import os
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')  # the example settings, never the box's own
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -698,6 +701,289 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual([(c['id'], c['answer'], c['answered_via']) for c in rows], [(shown[0]['id'], 'Pushover', 'chat')])
         self.assertEqual(self.server.Handler.questions.list('open'), [])
 
+    PLACEHOLDER = ('[User did not answer this question — they sent a message instead. Treat that message as their '
+                   'response; do not re-ask.]')
+
+    def typed_dialog(self, *asks, sid='sess-t', call='tu-t', shown=True):
+        """A dialog he answered by typing: its transcript (call line only, so far) and its PostToolUse event."""
+        os.environ['HOME'] = tempfile.mkdtemp()
+        log = os.path.join(os.environ['HOME'], 'log.jsonl')
+        with open(log, 'w') as f:
+            f.write(json.dumps({'type': 'assistant', 'timestamp': '2026-01-01T10:00:00.000Z', 'message': {'content': [
+                {'type': 'tool_use', 'id': call, 'name': 'AskUserQuestion', 'input': {}}]}}) + '\n')
+        ev = {'session_id': sid, 'tool_use_id': call, 'cwd': '/nonexistent', 'tool_name': 'AskUserQuestion',
+              'transcript_path': log,
+              'tool_input': {'questions': [{'question': a, 'options': [{'label': 'Yes'}, {'label': 'No'}]}
+                                           for a in asks]}}
+        if shown:  # its buttons mirrored to cards (else each answer is logged as a new card)
+            self.run_cli('hook-ask', stdin=json.dumps({**ev, 'hook_event_name': 'PreToolUse'}))
+        done = {**ev, 'hook_event_name': 'PostToolUse',
+                'tool_response': {'answers': {a: self.PLACEHOLDER for a in asks}}}
+        return log, done
+
+    @staticmethod
+    def typed(log, prompt, call='tu-t', kind='human'):
+        """The dialog's result, then a queued message (`kind` 'human': one he typed), as Claude Code writes them."""
+        with open(log, 'a') as f:
+            result = {'type': 'tool_result', 'tool_use_id': call}
+            f.write(json.dumps({'type': 'user', 'message': {'content': [result]}}) + '\n')
+            f.write(json.dumps({'type': 'attachment', 'attachment': {
+                'type': 'queued_command', 'prompt': prompt, 'origin': {'kind': kind}}}) + '\n')
+
+    @staticmethod
+    def next_turn(log):
+        with open(log, 'a') as f:
+            f.write(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'ok'}]}}) + '\n')
+
+    def stop(self, log, sid='sess-t', **extra):
+        ev = {'session_id': sid, 'transcript_path': log, 'last_assistant_message': 'ok', 'hook_event_name': 'Stop',
+              'cwd': '/nonexistent', **extra}
+        with mock.patch.object(self.cli, 'post_ending'):
+            return self.run_cli('hook-stop', stdin=json.dumps(ev))
+
+    @staticmethod
+    def kept(path):
+        with open(path) as f:
+            return json.load(f)
+
+    def test_a_long_turn_after_the_dialog_never_hides_its_reply(self):
+        log, done = self.typed_dialog('Ship the redesign?')
+        with mock.patch.object(self.cli, 'TYPED_TAIL', 400):
+            self.run_cli('hook-ask', stdin=json.dumps(done))
+            with open(log, 'a') as f:
+                f.write(json.dumps({'type': 'user', 'message': {'content': [
+                    {'type': 'tool_result', 'tool_use_id': 'tu-t'}]}}) + '\n')
+                f.write(json.dumps({'type': 'attachment', 'attachment': {
+                    'type': 'queued_command', 'prompt': 'stages', 'origin': {'kind': 'human'}}}) + '\n')
+                for _ in range(20):  # the turn's work: far more than the tail behind the dialog
+                    work = {'type': 'text', 'text': 'x' * 100}
+                    f.write(json.dumps({'type': 'assistant', 'message': {'content': [work]}}) + '\n')
+            self.stop(log)
+        self.assertEqual([q['answer'] for q in self.server.Handler.questions.list('answered')], ['stages'])
+
+    def test_a_refused_or_maybe_landed_post_is_never_sent_again(self):
+        for err in (urllib.error.HTTPError('u', 400, 'bad', None, None), urllib.error.URLError(TimeoutError('slow'))):
+            log, done = self.typed_dialog('Ship the redesign?', sid=f'sess-{id(err)}', shown=False)
+            self.run_cli('hook-ask', stdin=json.dumps(done))
+            self.typed(log, 'yes')
+            with mock.patch.object(self.cli, '_quick_post', side_effect=err), contextlib.redirect_stderr(io.StringIO()):
+                self.cli.settle_typed(f'sess-{id(err)}')
+            self.assertEqual(self.cli.typed_files(f'sess-{id(err)}'), [])
+
+    def test_a_failed_read_keeps_the_dialog_for_the_next_hook(self):
+        log, done = self.typed_dialog('Ship the redesign?')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        self.typed(log, 'yes')
+        slow = urllib.error.URLError(TimeoutError('slow'))
+        with mock.patch.object(self.cli, 'open_question_for_box', side_effect=slow), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.cli.settle_typed('sess-t')  # nothing was written: it waits
+        self.assertEqual(len(self.cli.typed_files('sess-t')), 1)
+        self.cli.settle_typed('sess-t')
+        self.assertEqual([q['answer'] for q in self.server.Handler.questions.list('answered')], ['yes'])
+
+    def test_a_swept_dialog_never_claims_his_page_answer(self):
+        log, done = self.typed_dialog('Ship the redesign?', sid='sess-gone')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        qs = self.server.Handler.questions
+        card = qs.answer(qs.list('open')[0]['id'], {'answer': 'No', 'via': 'page'}, hands=True)
+        self.typed(log, 'yes')
+        old = time.time() - self.cli.TYPED_SWEEP_S - 1
+        for path in (self.cli.typed_files('sess-gone')[0], log):
+            os.utime(path, (old, old))
+        self.assertEqual(self.cli.settle_typed('sess-other'), [])
+        self.assertEqual(self.cli.typed_files('sess-gone'), [])
+        self.assertFalse(qs.get(card['id']).get('taken_by'))  # left for the dispatcher
+
+    def test_no_typed_words_defer_to_his_page_answer(self):
+        log, done = self.typed_dialog('Ship the redesign?')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        qs = self.server.Handler.questions
+        qs.answer(qs.list('open')[0]['id'], {'answer': 'No', 'via': 'page'}, hands=True)
+        self.typed(log, 'a build finished', kind='task-notification')
+        self.next_turn(log)
+        out = json.loads(self.stop(log))
+        self.assertIn("'No'. Go by that answer.", out['reason'])
+        self.assertEqual([q['answer'] for q in qs.list('answered')], ['No'])
+
+    def test_only_a_message_he_typed_is_his_answer(self):
+        log, done = self.typed_dialog('Ship the redesign?')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        self.typed(log, '<task-notification>build done</task-notification>', kind='task-notification')
+        self.stop(log)  # a notification is not his answer: it still waits
+        self.assertEqual(self.server.Handler.questions.list('answered'), [])
+        with open(log, 'a') as f:
+            row = {'type': 'attachment', 'attachment': {'type': 'queued_command', 'prompt': 'no origin'}}
+            f.write(json.dumps(row) + '\n')
+        self.next_turn(log)  # the model went on with no message of his
+        self.stop(log)
+        self.assertEqual(self.server.Handler.questions.list('answered'), [])  # never "He decided" with no words of his
+        self.assertEqual([q['status'] for q in self.server.Handler.questions.list('withdrawn')], ['withdrawn'])
+
+    def test_a_page_answer_given_while_the_typed_reply_waited_is_told_to_the_chat(self):
+        log, done = self.typed_dialog('Ship the redesign?')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        qs = self.server.Handler.questions
+        qs.answer(qs.list('open')[0]['id'], {'answer': 'No', 'via': 'page'}, hands=True)
+        self.typed(log, 'yes, ship it')
+        out = json.loads(self.stop(log))
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn('No', out['reason'])
+        self.assertEqual([q['answer'] for q in qs.list('answered')], ['No'])
+
+    def test_the_backfill_stores_the_typed_message_over_an_old_placeholder(self):
+        script = os.path.join(ROOT, 'scripts', 'backfill_typed_answers.py')
+        spec = importlib.util.spec_from_file_location('backfill', script)
+        backfill = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(backfill)
+        log, _done = self.typed_dialog('Ship the redesign?')
+        qs = self.server.Handler.questions
+        card = qs.list('open')[0]
+        with qs.store.connect() as con:  # stored before the fix
+            con.execute("UPDATE questions SET status = 'answered', answer = ?, answered_via = 'chat' WHERE id = ?",
+                        (self.PLACEHOLDER, card['id']))
+        self.typed(log, 'plan it in stages')
+        with mock.patch.object(backfill, 'load_cli', return_value=self.cli), \
+                mock.patch.object(self.cli, 'session_log', return_value=log), contextlib.redirect_stdout(io.StringIO()):
+            backfill.main([])
+            self.assertEqual(qs.get(card['id'])['answer'], self.PLACEHOLDER)  # a dry run stores nothing
+            backfill.main(['--apply'])
+        self.assertEqual(qs.get(card['id'])['answer'], 'plan it in stages')
+
+    def test_a_tapped_and_a_typed_answer_in_one_dialog(self):
+        log, done = self.typed_dialog('Ship the redesign?', 'Which tab first?')
+        done['tool_response'] = ('User has answered your questions: "Ship the redesign?"="Yes", '
+                                 f'"Which tab first?"="{self.PLACEHOLDER}".')  # the string form
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        self.assertEqual([q['answer'] for q in self.server.Handler.questions.list('answered')], ['Yes'])
+        self.typed(log, 'Tasks, then Decisions')
+        self.run_cli('hook-prompt', stdin=json.dumps({'session_id': 'sess-t', 'prompt': 'go', 'cwd': '/nonexistent',
+                                                      'transcript_path': log}))
+        rows = self.server.Handler.questions.list('answered')
+        self.assertEqual(sorted(q['answer'] for q in rows), ['Tasks, then Decisions', 'Yes'])
+        self.assertEqual(self.server.Handler.questions.list('open'), [])
+
+    def test_a_hub_away_keeps_only_the_questions_not_posted(self):
+        log, done = self.typed_dialog('Ship the redesign?', 'Which tab first?', call='tu-h', shown=False)
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        self.typed(log, 'later', call='tu-h')
+        real, posted = self.cli._quick_post, []
+
+        def flaky(path, body):
+            if posted:
+                raise urllib.error.URLError(ConnectionRefusedError('hub away'))
+            posted.append(body['question'])
+            return real(path, body)
+        with mock.patch.object(self.cli, '_quick_post', side_effect=flaky):
+            self.cli.settle_typed('sess-t')
+        kept = [self.kept(p)['typed_only'] for p in self.cli.typed_files('sess-t')]
+        self.assertEqual(kept, [[q for q in ('Ship the redesign?', 'Which tab first?') if q not in posted]])
+        self.cli.settle_typed('sess-t')
+        self.assertEqual(self.cli.typed_files('sess-t'), [])
+        chat = [q for q in self.server.Handler.questions.list('answered') if q['answered_via'] == 'chat']
+        self.assertEqual(sorted(q['question'] for q in chat if q['answer'] == 'later'),
+                         ['Ship the redesign?', 'Which tab first?'])
+
+    def test_a_session_that_ended_before_settling_is_swept_by_another(self):
+        log, done = self.typed_dialog('Ship the redesign?', sid='sess-gone')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        self.typed(log, 'yes, ship it')
+        self.cli.settle_typed('sess-other')  # too fresh: its own session may still settle it
+        self.assertEqual(self.server.Handler.questions.list('answered'), [])
+        old = time.time() - self.cli.TYPED_SWEEP_S - 1
+        os.utime(self.cli.typed_files('sess-gone')[0], (old, old))
+        self.cli.settle_typed('sess-other')  # its transcript still moves: the session lives, it settles its own
+        self.assertEqual(self.server.Handler.questions.list('answered'), [])
+        os.utime(log, (old, old))
+        self.assertEqual(self.cli.settle_typed('sess-other'), [])
+        self.assertEqual([q['answer'] for q in self.server.Handler.questions.list('answered')], ['yes, ship it'])
+
+    def test_a_typed_reply_in_the_log_already_is_his_answer(self):
+        log, done = self.typed_dialog('Ship the redesign?')
+        self.typed(log, 'not yet, plan it in stages first')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        rows = self.server.Handler.questions.list('answered')
+        self.assertEqual([(q['answer'], q['answered_via']) for q in rows],
+                         [('not yet, plan it in stages first', 'chat')])
+        self.assertEqual(self.server.Handler.questions.list('open'), [])
+
+    def test_a_typed_reply_written_after_the_hook_is_taken_at_the_turns_end(self):
+        log, done = self.typed_dialog('Ship the redesign?', 'Which tab first?')
+        self.run_cli('hook-ask', stdin=json.dumps(done))  # the message is not in the transcript yet
+        self.assertEqual(len(self.server.Handler.questions.list('open')), 2)  # waits: no placeholder stored
+        self.assertEqual(self.server.Handler.questions.list('answered'), [])
+        self.typed(log, [{'type': 'image', 'source': {}}, {'type': 'text', 'text': 'this picture, both of them'}])
+        self.stop(log)
+        self.stop(log)  # the next stop answers nothing twice
+        rows = self.server.Handler.questions.list('answered')
+        self.assertEqual(sorted(q['answer'] for q in rows), ['this picture, both of them\n(with a picture)'] * 2)
+        self.assertEqual(self.server.Handler.questions.list('open'), [])
+        self.assertEqual(self.cli.typed_files('sess-t'), [])
+
+    def test_a_typed_reply_never_found_closes_the_card_without_the_placeholder(self):
+        _log, done = self.typed_dialog('Ship the redesign?')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        path = self.cli.typed_files('sess-t')[0]
+        kept = {**self.kept(path), 'typed_since': time.time() - self.cli.TYPED_WAIT_S - 1}  # an hour and more later
+        with open(path, 'w') as f:
+            json.dump(kept, f)
+        self.cli.settle_typed('sess-t')
+        self.assertEqual(self.server.Handler.questions.list('answered'), [])
+        self.assertEqual(len(self.server.Handler.questions.list('withdrawn')), 1)
+
+    def test_a_dialog_its_own_killed_hook_claimed_is_settled_by_the_next_hook(self):
+        log, done = self.typed_dialog('Ship the redesign?')
+        self.run_cli('hook-ask', stdin=json.dumps(done))
+        path = self.cli.typed_files('sess-t')[0]
+        busy = path + '.busy4242'  # a hook killed while settling it
+        os.replace(path, busy)
+        old = time.time() - self.cli.TYPED_STUCK_S - 1
+        os.utime(busy, (old, old))
+        self.typed(log, 'yes, ship it')
+        self.cli.settle_typed('sess-t')
+        self.assertEqual([q['answer'] for q in self.server.Handler.questions.list('answered')], ['yes, ship it'])
+        self.assertFalse(os.path.exists(busy))
+
+    def test_the_hub_refuses_the_placeholder_and_corrects_an_old_one(self):
+        qs = self.server.Handler.questions
+        with self.assertRaises(ValueError):
+            qs.create({'question': 'Go?', 'answer': self.PLACEHOLDER, 'via': 'chat'})
+        q = qs.create({'question': 'Go?', 'options': ['Yes']})
+        with self.assertRaises(ValueError):
+            qs.answer(q['id'], {'answer': self.PLACEHOLDER, 'via': 'chat'})
+        with qs.store.connect() as con:  # stored before the fix
+            con.execute("UPDATE questions SET status = 'answered', answer = ?, answered_via = 'chat', applied_at = 1 "
+                        "WHERE id = ?", (self.PLACEHOLDER, q['id']))
+        fixed = qs.answer(q['id'], {'answer': 'only after Monday', 'via': 'chat'})
+        self.assertEqual((fixed['status'], fixed['answer'], fixed['applied_at']), ('answered', 'only after Monday', 1))
+        with self.assertRaises(ValueError):  # a real answer is never overwritten
+            qs.answer(q['id'], {'answer': 'something else', 'via': 'chat'})
+        self.assertEqual(qs.withdraw(q['id'])['status'], 'answered')  # nor withdrawn
+
+    def test_a_placeholder_with_no_words_of_his_is_withdrawn_by_the_backfill(self):
+        script = os.path.join(ROOT, 'scripts', 'backfill_typed_answers.py')
+        spec = importlib.util.spec_from_file_location('backfill', script)
+        backfill = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(backfill)
+        log, _done = self.typed_dialog('Merge it now?')
+        qs = self.server.Handler.questions
+        card = qs.list('open')[0]
+        with qs.store.connect() as con:  # stored before the fix (the 2026-12-15 incident's card)
+            con.execute("UPDATE questions SET status = 'answered', answer = ?, answered_via = 'chat' WHERE id = ?",
+                        (self.PLACEHOLDER, card['id']))
+        with open(log, 'a') as f:  # the dialog's result, then the model went on: no message of his followed it
+            f.write(json.dumps({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'tu-t'}]}})
+                    + '\n')
+        self.next_turn(log)
+        with mock.patch.object(backfill, 'load_cli', return_value=self.cli), \
+                mock.patch.object(self.cli, 'session_log', return_value=log), contextlib.redirect_stdout(io.StringIO()):
+            backfill.main([])
+            self.assertEqual(qs.get(card['id'])['status'], 'answered')  # a dry run changes nothing
+            backfill.main(['--apply'])
+        q = qs.get(card['id'])
+        self.assertEqual((q['status'], q['answer']), ('withdrawn', None))
+        self.assertEqual(qs.list('answered'), [])
+
     def test_chat_buttons_reuse_the_card_a_tasks_ask_filed(self):
         os.environ['CLAUDE_CODE_SESSION_ID'] = 'sess-3'
         try:
@@ -824,6 +1110,151 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         chat = {**ev, 'session_id': 'nothing-linked'}
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(chat)), '')  # a chat, not work
         self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'stop_hook_active': True})), '')  # never twice
+
+    def test_his_merge_step_takes_a_note(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        tasks = self.server.Handler.tasks
+        t = tasks.create({'title': 'Login fix', 'status': 'doing',
+                          'body': '## Steps\n1. 🤖 Fix it\n2. 👤 Merge the change\n3. 👤 Decide the price, then merge'})
+        tasks.link(t['id'], 'Claude Code:smerge')
+        note = ('Bash', {'command': f'tasks note {t["id"]} "Ready"'})
+        ev = json.dumps({'session_id': 'smerge', 'last_assistant_message': '⚠️ Ready, waiting on your OK to merge.',
+                         'transcript_path': self._turn(note)})
+        tasks.update(t['id'], {'step': 2})
+        self.assertEqual(self.run_cli('hook-stop', stdin=ev), '')
+        tasks.update(t['id'], {'step': 3})
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=ev))['reason'])
+
+    def test_a_step_that_is_only_his_merge(self):
+        for step in ('Merge the change', 'Owner merges the PR', 'Owner: merge', 'Press the green Merge button'):
+            self.assertTrue(self.cli.merge_step(step), step)
+        for step in ('Decide the price, then merge', 'Test it and merge', 'Look at the new page', 'Approve the merge'):
+            self.assertFalse(self.cli.merge_step(step), step)
+
+    def test_an_answer_from_the_page_survives_a_later_failure(self):
+        # Two questions in one dialog: the first claimed from the page, the second's write times out.
+        os.environ['HOME'] = tempfile.mkdtemp()
+        path = os.path.join(self.cli.typed_dir(), 'two.call.typed')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'session_id': 'two', 'typed_only': ['A?', 'B?'], 'typed_since': time.time()}, f)
+
+        def half(ev, so_far, **kw):
+            so_far[2].append('He answered A on the page')
+            raise TimeoutError('slow hub')
+        with mock.patch.object(self.cli, 'settle_answers', half):
+            self.assertEqual(self.cli.settle_typed('two'), ['He answered A on the page'])
+
+    def test_a_slow_vault_stays_in_the_hooks_time(self):
+        with mock.patch.object(self.cli.subprocess, 'run') as run, mock.patch.dict(os.environ):
+            os.environ.pop('TASKS_TOKEN', None)
+            run.return_value.stdout = 'x'
+            with self.cli.hook_clock():
+                self.cli.token(fresh=True)
+        self.assertLessEqual(run.call_args.kwargs['timeout'], self.cli.HOOK_LIMIT_S)
+
+    def test_left_over_dialogs_never_eat_the_hooks_time(self):
+        # A hook killed at 10 s prints nothing. Five dialogs left by ended sessions, and a hub that hangs.
+        home = tempfile.mkdtemp()
+        kept = os.path.join(home, '.cache', 'tasks-hook')
+        os.makedirs(kept)
+        old = time.time() - 7200
+        for i in range(5):
+            path = os.path.join(kept, f'gone{i}.call.typed')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'session_id': f'gone{i}', 'tool_use_id': 'call', 'typed_only': ['Q?'], 'typed_since': old,
+                           'tool_input': {'questions': [{'question': 'Q?'}]},
+                           'tool_response': {'answers': {'Q?': self.cli.CHAT_PLACEHOLDER}}}, f)
+            os.utime(path, (old, old))
+        with socket.socket() as hub:  # takes the connection, never answers
+            hub.bind(('127.0.0.1', 0))
+            hub.listen(50)
+            env = {**os.environ, 'HOME': home, 'TASKS_URL': f'http://127.0.0.1:{hub.getsockname()[1]}', 'TASKS_NAMES': '0'}
+            ev = json.dumps({'session_id': 'mine', 'prompt': 'hello', 'last_assistant_message': '⚠️ Not finished.'})
+            start = time.monotonic()
+            cli = os.path.join(ROOT, 'client', 'tasks')
+            hooks = [subprocess.Popen([sys.executable, cli, h], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, env=env, text=True) for h in ('hook-prompt', 'hook-stop')]
+            for p in hooks:
+                p.stdin.write(ev)
+                p.stdin.close()
+            for p in hooks:
+                self.assertEqual(p.wait(timeout=20), 0)
+            self.assertLess(time.monotonic() - start, 9.5)
+        self.assertEqual(len([n for n in os.listdir(kept) if '.typed' in n]), 5)  # kept for the next hook
+
+    def test_a_warning_that_waits_on_his_ok_needs_a_card(self):
+        # 2026-12-15: "⚠️ … waiting on your OK" ended with only a note, so the OK never reached Decisions
+        os.environ['HOME'] = tempfile.mkdtemp()
+        tasks = self.server.Handler.tasks
+        t = tasks.create({'title': 'Paywall motion', 'status': 'doing',
+                          'body': '## Steps\n1. 🤖 Build it\n2. 👤 Owner approves the look'})
+        tasks.link(t['id'], 'Claude Code:sok')
+        note = ('Bash', {'command': f'tasks note {t["id"]} "Video sent"'})
+        ev = {'session_id': 'sok', 'last_assistant_message': '⚠️ Video sent; still waiting on your OK of the look.',
+              'transcript_path': self._turn(note)}
+        out = json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))
+        self.assertIn('tasks ask', out['reason'])
+        self.assertNotIn('tasks handoff ID', out['reason'])
+        self.server.Handler.questions.create({'question': '⚠️ Video sent', 'kind': 'ending', 'task_id': t['id'],
+                                              'session_id': 'Claude Code:sok'}, 'agent')  # its ending card: no question
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(ev)))['reason'])
+        cz = {**ev, 'last_assistant_message': '⚠️ Video je venku, čeká na tvé schválení.'}
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(cz)))['reason'])
+        for said in ('⚠️ Tests are not done; waiting on your OK of the copy.', '⚠️ Not live: needs your sign-off.',
+                     '⚠️ Awaiting your approval.', '⚠️ All merged. Waiting on your approval of the look.',
+                     '⚠️ Waiting on you.', '⚠️ Čekám na tvoje OK.'):
+            self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
+                {**ev, 'last_assistant_message': said})))['reason'], said)
+        # the reply hides it, the note says it
+        in_note = {**ev, 'last_assistant_message': '⚠️ Not finished.', 'transcript_path': self._turn(
+            ('Bash', {'command': f'tasks note {t["id"]} "Left: waiting on his look OK"'}))}
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(in_note)))['reason'])
+        # his Merge click: `tasks ask` refuses it as a card, so a note is enough (2026-12-22: it went round in a loop)
+        merge = '⚠️ Green, waiting on your OK to merge.'
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'last_assistant_message': merge})), '')
+        ready = '❓ It is ready. Open [the change](https://x.example/pull/1?a=b), press the green Merge button.'
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'last_assistant_message': ready})), '')
+        no_note = {**ev, 'last_assistant_message': ready, 'transcript_path': self._turn(('Bash', {'command': 'ls'}))}
+        self.assertIn('tasks note ID', json.loads(self.run_cli('hook-stop', stdin=json.dumps(no_note)))['reason'])
+        for said in ('⚠️ Still waiting on you: https://github.com/a/b/pull/3, press the Merge button.',
+                     '⚠️ It still waits on you.\nPress Merge: https://github.com/a/b/pull/3',
+                     '⚠️ Still waiting on you: [PR 12](https://github.com/a/b/pull/12), press Merge.',
+                     '⚠️ Still waiting on you: press the green **Merge** button.',
+                     '⚠️ Čeká na tebe: klikni na Merge.'):
+            self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps({**ev, 'last_assistant_message': said})), '', said)
+        # a decision that only mentions the merge is a decision
+        for said in ('⚠️ I need your decision on the price before I merge it.',
+                     '⚠️ Waiting on your approval of the 500 Kč spend, then I merge.',
+                     '⚠️ Needs your OK on the new look; the merge waits for it.',
+                     '⚠️ Waiting on your answer about the merged customer list.',
+                     '⚠️ Waiting on your OK to merge and to spend 500 Kč on ads.',
+                     '⚠️ Waiting on your OK to merge, and on the price.',
+                     '❓ Tell me which price you want, 490 or 590. Then press Merge.',
+                     '❓ Say if the new look is fine, then press Merge.',
+                     '❓ Is the 500 Kč spend OK before you press Merge?'):
+            self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
+                {**ev, 'last_assistant_message': said})))['reason'], said)
+        both = ready + ' Is 290 Kč a year fine?'
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(
+            {**ev, 'last_assistant_message': both})))['reason'])
+        # work left that is not his: a note is enough, as before
+        build = {**ev, 'last_assistant_message': '⚠️ The build still runs on devbox.'}
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(build)), '')
+        none = {**ev, 'last_assistant_message': '⚠️ Helpers still run; until then nothing needs you to act.'}
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(none)), '')
+        quoted = {**ev, 'last_assistant_message': '⚠️ The card now reads "waiting on your OK" for builds.'}
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(quoted)), '')
+        # asked this turn: passes
+        asked = {**ev, 'transcript_path': self._turn(note, ('Bash', {'command': 'tasks ask "Look right?" -o Yes -o No'}))}
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(asked)), '')
+        # standing on his step with no card: refused even without the words
+        tasks.update(t['id'], {'step': 2})
+        self.assertIn('tasks ask', json.loads(self.run_cli('hook-stop', stdin=json.dumps(build)))['reason'])
+        # a card already open on the task: nothing filed twice
+        self.server.Handler.questions.create({'question': 'Does the motion look right?', 'task_id': t['id']}, 'agent')
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(ev)), '')
+        self.assertEqual(self.run_cli('hook-stop', stdin=json.dumps(build)), '')
 
     PLAN = ('✅ You can do this cleanly.\n\n**Setup (about 20 minutes, in this order):**\n\n'
             '1. 📱 **Reset the spare phone** (Android is easier).\n'
@@ -1164,16 +1595,29 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
                      'Zítra ráno to zkontroluju.', "In a week I'll check real chats.",
                      "I'll confirm here once it finishes.", 'I\u2019ll check tomorrow morning.',
                      "I'll send a summary tomorrow.", "After tonight's run I'll show you the numbers.",
-                     'I will look at it later.'):
+                     'I will look at it later.',
+                     '👉 Když se to stane podruhé, postavím tu kontrolu bez dalšího ptaní.',
+                     'Až doběhne research, uložím ho do stejné složky a pošlu ti plán.',
+                     'Za pár hodin spustím import.', 'Zítra ráno na čísla pustím analytika.',
+                     'Po dalším běhu to ověřím.', 'V pondělí ti pošlu fakturu.', 'Zítra budu kontrolovat logy.',
+                     'Když se to stane znovu, opravím to.', 'Po víkendu to dodělám.',
+                     'Zítra ti to připravím.'):
             self.assertTrue(cli.later_promise(text), text)
         for text in ("I'll fix it now.", "Tomorrow's picks will show whether it worked.",
                      "When the reminder comes tomorrow, write it here and I'll read the log.",
                      "Tell me and I'll start the import tonight.", 'Run `tomorrow I\'ll check` in the shell.',
                      'The scout runs every night at 01:00.', "If it fails tonight, I'll get a phone alarm.",
                      "I'll fix the Monday bug now.", "Next step: reply and I'll make the change tonight.",
-                     'Napiš mi a zítra to zkontroluju.'):
+                     'Napiš mi a zítra to zkontroluju.', 'Když chceš, zítra ti pošlu přehled.',
+                     'Teď to opravím a pošlu ti odkaz.', 'Hned to uložím.', 'Zítra ráno běží scout sám.',
+                     'Uložím tvůj styl jako skill, aby se příště nemusel opakovat.',
+                     'Jakmile skok zopakuješ, uvidím, odkud jsi skočil, a test opravím.',
+                     'Podruhé už to prošlo, opravím ještě test.', 'Opravím to, aby se to podruhé nestalo.',
+                     'Po další úpravě to otestuju.'):
             self.assertFalse(cli.later_promise(text), text)
         self.assertFalse(cli.later_promise("I'll confirm here once it finishes.", woken=True))  # background work wakes it
+        # a running agent wakes it
+        self.assertFalse(cli.later_promise('Až doběhne research, pošlu ti plán.', woken=True))
         self.assertTrue(cli.later_promise("Tomorrow morning I'll check.", woken=True))  # but not tomorrow
 
     def test_a_done_reply_with_an_open_task_goes_back_once(self):
