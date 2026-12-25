@@ -1574,6 +1574,7 @@ keeps its highest level and his step, however mildly it is repeated, and what br
 | `GET /api/notify` | the inbox: `threads` (the page's entries), `unread` (what needs him and today's news), the newest raw notices, pushes, 7-day log, the rules, the channel |
 | `POST /api/notify/read` | `{ids}` or `{all: true}`; `{ids, back: true}` takes a Done back |
 | `GET /api/notify/vapid`, `POST /api/notify/subscribe`, `POST /api/notify/test` | Web Push: the key, a phone subscribing (owner only), a test push |
+| `GET /api/notify/subscriptions` | every phone's subscription and the VAPID contact, task token or his login: the boxes cache it and push straight from `hub/webpush.py send` while the hub is down (task 2462) |
 
 Senders: the `notify` command on every box posts here (`telegram-alarm`, its old name, stays as a link while boxes
 move over), the hub's machine and talk alarms post in process, and a tapped Outreach move's task closing posts one normal notice that opens the

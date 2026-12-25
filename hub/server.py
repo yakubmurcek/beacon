@@ -77,6 +77,7 @@ from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
 from ux import Ux
+from webpush import WebPush
 from week import Week
 from whois import Whois, peer_address
 from xfeed import XFeed
@@ -217,6 +218,7 @@ class Handler(BaseHTTPRequestHandler):
     backups: Backups  # Handler.labs.backups, set in main()
     storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
+    webpush: WebPush  # set in start_notify(); a test server without it answers its routes 404
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
@@ -397,6 +399,15 @@ class Handler(BaseHTTPRequestHandler):
     def get_session(self, path, q):
         s = self.store.session(q.get('machine'), q['session'])
         return self.send_json(200 if s else 404, s or {'error': 'not found'})
+
+    def get_push_subs(self, path, q):
+        """Every phone's push subscription, for the boxes' backup route while the hub is down (`notify` caches it,
+        hub/webpush.py sends from the copy; task 2462). With the VAPID key it reaches his phone: his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        base = getattr(getattr(self, 'notify', None), 'base', '') or ''
+        return self.send_json(200, {'subject': self.webpush.subject, 'url': f'{base}/inbox' if base else '/inbox',
+                                    'subscriptions': self.webpush.subscriptions()})
 
     def get_week(self, path, q):
         """The Week page (hub/week.py): it shows what the agents wrote back, so his login or the token only."""
@@ -1457,6 +1468,7 @@ GET_ROUTES = {
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
         200, {'key': h.webpush.public_key(), 'devices': h.webpush.count()})),
+    '/api/notify/subscriptions': ('webpush', Handler.get_push_subs),  # the boxes' Beacon-down copy (task 2462)
     '/api/outreach': ('outreach', lambda h, path, q: h.send_json(  # every lead and research report
         200, getattr(h.outreach, {'list': 'page', 'detail': 'details'}.get(q.get('part') or '', 'view'))())),
     '/api/moves': ('moves', Handler.get_moves),  # a page's next moves, one tap from the agent (task 1960)
