@@ -89,13 +89,13 @@ body.net-view #view { padding-bottom: 0; }
 .net-node:hover::before { animation: net-sheen 1.4s ease-out; }
 .net-node:active { transform: translateY(0) scale(.97); }
 .net-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.net-node.k-main { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 14px 34px -18px color-mix(in srgb, var(--accent) 45%, transparent); }
+.net-node.k-main { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .net-node.off { border: 1px dashed var(--line-strong); background: var(--bg); box-shadow: none; }
 .net-node.off .net-chip, .net-node.off .net-txt { opacity: .7; }
 .net-node.miss { opacity: .3; }
 .net-plane.hovering .net-node:not(.hot) { filter: saturate(.8) brightness(.85); }
 .net-node.on { border-color: var(--accent); opacity: 1;
-  animation: net-in .65s cubic-bezier(.2, .9, .3, 1.15) backwards var(--dl), net-breathe 2.6s ease-in-out infinite; }
+  animation: net-in .65s cubic-bezier(.2, .9, .3, 1.15) backwards var(--dl); }
 .net-chip { flex: none; width: 36px; height: 36px; border-radius: var(--r-md); display: flex; align-items: center; justify-content: center;
   background: var(--raise); color: var(--text); transition: transform .3s cubic-bezier(.2, .9, .3, 1.4); }
 .net-node:hover .net-chip { transform: scale(1.05); }
@@ -157,8 +157,6 @@ body.net-view #view { padding-bottom: 0; }
 @keyframes net-bar { from { width: 0; } }
 @keyframes net-pop { from { transform: translateY(-50%) scale(.4); opacity: 0; } }
 @keyframes net-chippop { 0% { transform: scale(1); } 40% { transform: scale(1.22) rotate(-8deg); } 100% { transform: scale(1); } }
-@keyframes net-breathe { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), 0 16px 38px -14px color-mix(in srgb, var(--accent) 55%, transparent); }
-  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 10%, transparent), 0 18px 46px -12px color-mix(in srgb, var(--accent) 80%, transparent); } }
 
 /* the detail panel: slides in from the right, its parts rising in turn */
 .net-panel { position: absolute; right: 0; top: 0; bottom: 0; width: 400px; z-index: 5; box-sizing: border-box; overflow-y: auto; overflow-x: hidden;
