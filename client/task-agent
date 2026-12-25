@@ -3231,7 +3231,8 @@ def automerge_one(pr, rules, env, tried, yes='', still=None):
         return False  # the kill switch, or his "Take back", came while it reviewed
     if tries_used(pr, tried):  # counted before the call, so a merge that hangs counts too
         tried[pr['url']] = pr['headRefOid']
-    if not passed or yes:
+    if (not passed or yes) and tried.get(pr['url'] + '#said') != pr['headRefOid']:  # once per head, not per try
+        tried[pr['url'] + '#said'] = pr['headRefOid']
         said = (yes and yes + '\n\n') + (rules.get('rollback') or ROLLBACK)
         subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', said], env=env, capture_output=True, timeout=60, check=False)
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
@@ -3621,9 +3622,9 @@ def finish_with_yes(yes, pr, rules, env, log):
 
 
 def why_his(pr, files, rules, env, log):
-    """The floor is the fixed rules; the reviewer's own "risky" on this content only adds to it."""
+    """The floor is the fixed rules; the reviewer's own "risky" and his no only add to it."""
     mine = (log.get('_yes') or {}).get(rules['repo']) or {}
-    return (files_problem(files, rules) or commits_problem(pr_commits(pr, rules, env)) or yesgate.raised(mine, pr, files))
+    return (files_problem(files, rules) or commits_problem(pr_commits(pr, rules, env)) or yesgate.raised(mine, pr))
 
 
 def his_or_not(pr, rules, env, yes, out, log):
@@ -3639,6 +3640,8 @@ def his_or_not(pr, rules, env, yes, out, log):
     files = pr_files(pr, rules, env)
     why = 'an agent finished it after a session had handed it over' if by_run else why_his(pr, files, rules, env, log)
     if not why:
+        if yes:
+            yes.not_his(pr)  # reworked to low risk: what stood on his list is gone
         waiting[pr['url']] = 'the fresh review held it, or its checks have not all passed'
         return True, files, False
     waiting[pr['url']] = why
@@ -4056,6 +4059,40 @@ def head_now(pr, env):
         return ''
 
 
+def merge_on_his_word(tid, task, pr):
+    """His typed `merge`: the PR lands behind green checks and a fresh review, never a risky one once he has a passkey."""
+    if not pr:
+        print(f"There's nothing to merge on #{tid} yet.")
+        return 1
+    env = gh_env()
+    head = head_now(pr, env)
+    if not head:  # never merged without knowing which version was checked
+        print(f"Couldn't read #{tid}'s change on GitHub. Say merge again in a while.")
+        return 1
+    signed = has_key(env)
+    if signed and needs_signed_yes(pr, env):  # a typed word can come from an agent too: a risky change takes his passkey
+        note(tid, f'⚠️ {pr} is risky, so a typed "merge" does not finish it: tick it on Decisions and confirm there.')
+        print(f'#{tid} is a risky change: tick it on Decisions and confirm with your passkey.')
+        return 1
+    ok, why = agentrun.merge_gate(pr, task, GH, CLAUDE, env, *([MERGE_POLICY] if signed else []))
+    if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
+        note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again in a while.' if ok is None else ''}")
+        print(f"Not merged #{tid}: {why}"[:300])
+        return 1
+    subprocess.run([GH, 'pr', 'ready', pr], env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([GH, 'pr', 'merge', pr, '--squash', '--delete-branch', '--match-head-commit', head], env=env,
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        print(f"Couldn't merge #{tid}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['no reason given']}"[:300])
+        return 1
+    # The note first, then the claim: closing would withdraw a card still open on the task.
+    note(tid, f'✅ Merged {pr} (his answer on Beacon).', RELAY)
+    take_answers(tid)
+    cli.call(f'/api/tasks/{tid}', {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
+    print(f'Merged. #{tid} is done.')
+    return 0
+
+
 def reply(tid, text, noted=False):
     """His answer about a task from the Decisions page, passed on verbatim by answer-dispatcher. `merge` merges the PR
     agent opened, `drop` drops the task, `mine` keeps it his; anything else is an answer or a
@@ -4077,36 +4114,8 @@ def reply(tid, text, noted=False):
         # His word on a fix the agent asked him to test (guardrail 7).
         score(tid, outcome='přijato' if word in OK_WORDS else None if word in MINE else 'zamítnuto')
     if word in MERGE:
-        if not pr:
-            print(f"There's nothing to merge on #{tid} yet.")
-            return 1
-        env = gh_env()
-        head = head_now(pr, env)
-        if not head:  # never merged without knowing which version was checked
-            print(f"Couldn't read #{tid}'s change on GitHub. Say merge again in a while.")
-            return 1
-        signed = has_key(env)
-        if signed and needs_signed_yes(pr, env):  # a typed word can come from an agent too: a risky change takes his passkey
-            note(tid, f'⚠️ {pr} is risky, so a typed "merge" does not finish it: tick it on Decisions and confirm there.')
-            print(f'#{tid} is a risky change: tick it on Decisions and confirm with your passkey.')
-            return 1
-        ok, why = agentrun.merge_gate(pr, task, GH, CLAUDE, env, *([MERGE_POLICY] if signed else []))
-        if not ok:  # his word, but merging stays behind green checks and a fresh review (studio rule, 2026-11-25)
-            note(tid, f"⚠️ Not merged on his reply: {why}.{' Say merge again in a while.' if ok is None else ''}")
-            print(f"Not merged #{tid}: {why}"[:300])
-            return 1
-        subprocess.run([GH, 'pr', 'ready', pr], env=env, capture_output=True, text=True, timeout=60)
-        r = subprocess.run([GH, 'pr', 'merge', pr, '--squash', '--delete-branch', '--match-head-commit', head], env=env,
-                           capture_output=True, text=True, timeout=120)
-        if r.returncode != 0:
-            print(f"Couldn't merge #{tid}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['no reason given']}"[:300])
-            return 1
-        # The note first, then the claim: closing would withdraw a card still open on the task.
-        note(tid, f'✅ Merged {pr} (his answer on Beacon).', RELAY)
-        take_answers(tid)
-        cli.call(f'/api/tasks/{tid}', {'status': 'done', 'tags': [t for t in task['tags'] if t != TAG]})
-        print(f'Merged. #{tid} is done.')
-    elif word in DROP and re.search(rf'-- AGENT #{tid}\b', json.dumps(task.get('comments') or [], ensure_ascii=False)):
+        return merge_on_his_word(tid, task, pr)
+    if word in DROP and re.search(rf'-- AGENT #{tid}\b', json.dumps(task.get('comments') or [], ensure_ascii=False)):
         # A repo agent's change is still in the game (marked `-- AGENT #id`): dropping the task would leave it there.
         # The agent takes it back and reverts its lines first, then closes the task itself.
         note(tid, f'{text.strip()} (vrať změny agenta a zavři úkol)', RELAY)

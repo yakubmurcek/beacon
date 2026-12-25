@@ -186,8 +186,8 @@ class YesList:
                 offer = cast('J | None', data['offer'])
                 if offer and any(k.get('id') == offer['id'] for k in cast(list[J], body['keys'])):
                     data['offer'] = None
-                elif offer and body.get('offer_pr'):
-                    offer['pr'] = str(body['offer_pr'])
+                elif offer and 'offer_pr' in body:
+                    offer.update(pr=str(body['offer_pr'] or ''), note=str(body.get('offer_note') or '')[:300])
             if body.get('repo'):
                 slug, items = str(body['repo']), body.get('items')
                 if not isinstance(items, list) or not all(

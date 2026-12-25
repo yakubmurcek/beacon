@@ -2,6 +2,7 @@
 the hub's real list (hub/owneryes.py) and a real signature. Then going live and back, and a new passkey."""
 import base64
 import copy
+import http.client
 import importlib
 import json
 import os
@@ -154,6 +155,51 @@ class TheGate(GateHarness):
         self.assertIn('smaller button', self.notes[0])
         self.passes(self.risky(1, line='+y = 2', headRefOid='new'))
         self.assertEqual(list(self.listed()), [1])  # reworked: asked again
+
+    def test_after_his_no_or_a_risky_verdict_a_push_does_not_make_it_low_risk(self):
+        self.fake(self.agent.agentrun, 'merge_gate', self.real_merge_gate)
+        self.agent.agentrun.checks = lambda *a: ('green', 'checks green')
+        one, two = (self.pr(n, 'fix: b', statusCheckRollup=GREEN) for n in (1, 2))
+        self.passes(one, two, times=2)  # the fixed rules let them through, the reviewer calls them risky
+        self.yes.no({'url': one['url'], 'note': ''})
+        self.verdict['risk'] = 'low'
+        for n, pr in ((1, one), (2, two)):
+            self.files[n] = [self.file('lib/x.ts', patch='@@ -1 +1 @@\n+y = 2')]
+            pr['headRefOid'] = 'new'
+        self.assertEqual(self.passes(times=3), [])
+        self.assertEqual({n: i['state'] for n, i in self.listed().items()}, {1: 'ask', 2: 'ask'})
+        self.assertTrue(any('said no' in n for n in self.notes))  # pushed to before the gate saw his no: still heard
+
+    def test_a_no_to_a_risky_path_holds_after_the_path_is_gone(self):
+        self.passes(self.risky(1))
+        self.yes.no({'url': self.prs[0]['url'], 'note': ''})
+        self.passes()
+        low = self.pr(1, 'fix: b', statusCheckRollup=GREEN, headRefOid='new')
+        self.files[1] = [self.file('lib/x.ts')]
+        self.assertEqual(self.passes(low, times=2), [])
+        self.assertEqual(self.listed()[1]['state'], 'ask')
+
+    def test_a_listed_change_reworked_to_low_risk_leaves_the_list(self):
+        self.passes(self.risky(1))
+        self.files[1] = [self.file('lib/x.ts')]
+        self.fake(self.agent, 'automerge_one', lambda *a: False)  # the gate's own review holds it
+        self.passes(self.pr(1, 'fix: b', statusCheckRollup=GREEN, headRefOid='new'))
+        self.assertEqual(self.listed(), {})
+
+    def test_a_merge_github_keeps_refusing_is_commented_once(self):
+        self.passes(self.risky(1))
+        self.say_yes(1)
+        real, said = self.agent.subprocess.run, []
+
+        def run(args, **k):
+            if 'comment' in args:
+                said.append(args)
+            if 'merge' in args:
+                return subprocess.CompletedProcess(args, 1, '', 'not allowed')
+            return real(args, **k)
+        self.fake(self.agent.subprocess, 'run', run)
+        self.assertEqual(self.passes(times=5), [])
+        self.assertEqual(len(said), 1)
 
     def test_a_pass_that_could_not_look_keeps_his_yes(self):
         self.passes(self.risky(1))
@@ -424,7 +470,7 @@ class GoingLive(unittest.TestCase):
 
         def get(url):
             if url == 'page' and self.live in page_down:
-                raise OSError
+                raise http.client.IncompleteRead(b'')  # cut off by its restart
             return 200, json.dumps({'commit': self.live}).encode()
         conf = {'run': ['deploy', '{sha}'], 'check': 'version', 'pages': ['page'], 'wait': 6}
         return yesgate.go_live(conf, self.NEW, run, get, lambda s: None)
@@ -451,9 +497,16 @@ class GoingLive(unittest.TestCase):
 class ANewKey(unittest.TestCase):
     def test_it_becomes_one_pull_request_with_the_code_on_his_screen(self):
         phone, old, calls, told, log, self.open_prs = Phone(), Phone(), [], [], {}, []
+        self.touched, self.inside = [yesgate.KEYS_FILE], [old.key, phone.key]
 
         def gh(args, env):
             calls.append(args)
+            if args[-1].endswith('/files?per_page=100'):
+                return [{'filename': f} for f in self.touched]
+            if args[-1].endswith('/pulls/9'):
+                return {'head': {'sha': 'h'}}
+            if args[-1].endswith('?ref=h'):
+                return {'keys': self.inside}
             if '/contents/' in args[-1]:
                 raise RuntimeError('HTTP 404')
             if '/pulls?' in args[-1]:
@@ -473,6 +526,13 @@ class ANewKey(unittest.TestCase):
         self.open_prs, count = [{'html_url': 'https://github.com/o/hub/pull/9'}], len(puts)
         yesgate.offer_key(tools, 'o/hub', [old.key], {'offer': phone.key}, {})  # its memory was lost: found, not made again
         self.assertEqual(len([c for c in calls if 'PUT' in c]), count)
+        theirs = Phone().key  # an agent's own key: a look-alike pull request, or a push to the real one
+        for touched, inside in (([yesgate.KEYS_FILE], [old.key, theirs]), ([yesgate.KEYS_FILE], [old.key, phone.key, theirs]),
+                                ([yesgate.KEYS_FILE], [{**phone.key, 'key': theirs['key']}]),
+                                ([yesgate.KEYS_FILE, 'client/yesgate.py'], [old.key, phone.key]), ([], [phone.key])):
+            self.touched, self.inside = touched, inside
+            yesgate.offer_key(tools, 'o/hub', [old.key], {'offer': phone.key}, log)
+            self.assertEqual((told[-1]['offer_pr'], told[-1]['offer_note']), ('', yesgate.KEY_ALTERED))
 
     def test_only_a_missing_file_means_no_keys(self):
         def fails(why, seen=True):

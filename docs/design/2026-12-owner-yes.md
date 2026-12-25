@@ -14,7 +14,7 @@ others behind `main` again, so one click never finished anything. Narrowing the 
 | Step | Who | What it may do |
 |---|---|---|
 | Floor | fixed path and content rules, `.agent/automerge.json` on `main` | hold a change for the owner |
-| Raise | the fresh reviewer (`client/agentrun.py` `review`) | call a change the rules let through `high`; not sure = `high`; no answer = `high` |
+| Raise | the fresh reviewer (`client/agentrun.py` `review`) | call a change the rules let through `high`; not sure = `high`; no answer = `high`. Once `high`, or once he said no, a change stays his until it closes, whatever is pushed to it |
 | Lower | nobody | a reviewer's "low" on a change the rules hold changes nothing |
 
 The money rule is new: paths and lines about prices, payments, and what the agents themselves may spend.
@@ -25,7 +25,8 @@ rules let nothing through that the old ones held.
 
 ## What a yes is
 
-He ticks changes on Decisions and confirms once with a passkey: Face ID, Touch ID or the PC's PIN. The device signs a
+Decisions shows him one change at a time, never a list he has to sort (his words 2026-12-25: "im completely lost"). "See all"
+opens the rest with ticks, for one yes to several. He confirms with a passkey: Face ID, Touch ID or the PC's PIN. The device signs a
 SHA-256 over, for each change: the pull request, the fingerprint of its content, the head he saw, and everything he decides by:
 the title, the words, the pick and its reason, the area and what the review said. This is plain WebAuthn (W3C Level 3, §7.2) with that hash as the challenge, so there is no crypto of our own.
 
@@ -48,7 +49,7 @@ the title, the words, the pick and its reason, the area and what the review said
 | A push after the yes | another fingerprint or a head that is not a plain sync: back to the list |
 | Someone who reads an old yes from the hub and sends it again | each yes counts once, so one he took back stays back |
 | A typed "merge" answer | refused for a change the fixed rules or the reviewer hold, once he has a passkey; also when GitHub can't say whether he has one |
-| An agent that opens its own key pull request with a look-alike title | it only counts if he merges it: the code in the title and in the file must be the one on his screen |
+| An agent that opens its own key pull request with a look-alike title | before every link the gate looks inside: the pull request must add exactly the offered key and touch nothing else, else his screen says to merge nothing |
 
 **What this does not stop.** Agents push with his GitHub login. One that ignores its deny rules and has that login could
 call GitHub's merge itself, with or without this feature, and one with root on the gate's box could change the gate. The
@@ -56,7 +57,8 @@ fix is a separate GitHub identity for agents (repo workflow standard, "Identity"
 this change. A page that lies would also get a real signature, so every script on it is a denied path (a test follows the imports). The hub
 serves them, though: someone who can edit the hub's checkout or its file can still change what he sees before he signs, or
 put back a yes he took back. And the first
-key rests on him comparing the code before he clicks Merge.
+key rests on him comparing the code before he clicks Merge; a push to that pull request in the minutes between the gate's
+last look and his click is not caught.
 
 ## What the gate does with it
 

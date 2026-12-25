@@ -865,8 +865,8 @@ Loose ends, every run, quietly (a task note, no push):
   `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too.
 - **One yes** (task 2764, [design](design/2026-12-owner-yes.md)): once the owner has a trusted passkey
   (`.agent/owner-keys.json` on Beacon's default branch; settings `agent.keys_repo`), handed-over PRs he alone may allow
-  stop being merge cards. `client/yesgate.py` puts them on one list on Decisions (`hub/owneryes.py`, `web/yes.js`): what
-  changes in plain words, the reviewer's pick with its reason, the proof. He ticks and confirms once with Face ID, Touch ID
+  stop being merge cards. `client/yesgate.py` lists them on Decisions (`hub/owneryes.py`, `web/yes.js`), one at a time, all of them on a tap: what
+  changes in plain words, the reviewer's pick with its reason, the proof. He confirms the one on screen, or all he ticked, with Face ID, Touch ID
   or a PIN; the signature covers the PR, the fingerprint of its content, its head and the words he read. The gate checks it
   again and finishes each change alone, one at a time: up to date, checks, merge. Content that moved since, beyond GitHub's
   own update merges, comes back to the list. The fixed rules are the floor; the reviewer's `risk` may only raise it (not sure

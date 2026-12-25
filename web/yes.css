@@ -13,6 +13,8 @@
 .yes-row > :not(.yes-main) { margin-left: 32px; }
 .yes-main { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--sp-3); cursor: pointer; }
 .yes-row.settled .yes-main { cursor: default; }
+.yes-row.alone > :not(.yes-main) { margin-left: 0; }
+.yes-row.alone .yes-main { grid-template-columns: minmax(0, 1fr); cursor: default; }
 .yes-main input { appearance: none; display: grid; place-items: center; width: 20px; height: 20px; margin: 0; border: 2px solid var(--faint);
   border-radius: var(--r-xs); background: var(--bg); cursor: pointer; }
 .yes-main input:checked { border-color: var(--accent); background: var(--accent); }
@@ -46,8 +48,8 @@
 .yes-go { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); min-height: 48px; padding: 0 var(--sp-5); border: 0;
   border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font: 700 var(--fs-lg) var(--sans); text-decoration: none; cursor: pointer; }
 .yes-go:disabled { background: var(--raise); color: var(--faint); cursor: default; }
-.yes-foot { position: sticky; bottom: 0; display: grid; margin: 0 calc(-1 * var(--sp-4)); padding: var(--sp-3) var(--sp-4); background: var(--panel); border-top: 1px solid var(--line); }
-@media (min-width: 761px) { .yes-foot { justify-content: start; } .yes-foot .yes-go { min-width: 280px; } }
+.yes-foot { position: sticky; bottom: 0; display: grid; gap: var(--sp-2); margin: 0 calc(-1 * var(--sp-4)); padding: var(--sp-3) var(--sp-4); background: var(--panel); border-top: 1px solid var(--line); }
+@media (min-width: 761px) { .yes-foot { display: flex; align-items: center; } .yes-foot .yes-go { min-width: 280px; } }
 .yes-offer { display: grid; gap: var(--sp-3); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
 .yes-done summary { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; font-size: var(--fs-md); color: var(--muted); cursor: pointer; }
 .yes-done ul { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-md); }

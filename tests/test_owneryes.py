@@ -184,6 +184,8 @@ class OnTheHub(LiveHub, unittest.TestCase):
         self.assertEqual(self.post('say', new.yes([item(1)]))[0], 400)
         self.post('list', {'keys': [self.phone.key], 'offer_pr': 'https://github.com/o/hub/pull/9'}, self.AGENT)
         self.assertEqual(self.list.view()['offer']['pr'], 'https://github.com/o/hub/pull/9')
+        self.post('list', {'keys': [], 'offer_pr': '', 'offer_note': 'Merge nothing'}, self.AGENT)  # someone altered it
+        self.assertEqual([self.list.view()['offer'][k] for k in ('pr', 'note')], ['', 'Merge nothing'])
         self.post('list', {'keys': [self.phone.key, new.key]}, self.AGENT)
         self.assertIsNone(self.list.view()['offer'])
         self.assertEqual(self.post('say', new.yes([item(1)]))[0], 200)

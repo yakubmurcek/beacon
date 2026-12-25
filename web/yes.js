@@ -1,5 +1,5 @@
-// One yes finishes them (task 2764): the finished changes only he may allow, as one list on top of Decisions. He ticks,
-// his passkey signs exactly what is written here, and the merge gate does the rest (hub/owneryes.py, client/yesgate.py).
+// One yes finishes them (task 2764): the finished changes only he may allow, on top of Decisions. One at a time, or all
+// of them with ticks when he asks for that; his passkey signs exactly what is written here, and the merge gate does the rest (hub/owneryes.py, client/yesgate.py).
 // What is shown and what is signed come from the same item: never draw a word here that is not in it.
 import { ago, api, h, keepFresh, s, toast } from './shared.js';
 import { loadProjectColors } from './names.js';
@@ -12,7 +12,7 @@ import { signedText } from './yes-text.js';
 /** @typedef {{id: string, key: string, rp: string, origin: string}} Key */
 /** @typedef {{repos: Record<string, {items: Item[], done: Done[], paused: string, at: number}>, keys: Key[],
  *   yeses: {yes: {items: Item[], at: number}, back?: string[]}[], nos: {url: string, changes: string}[],
- *   offer: {code: string, pr?: string} | null}} View */
+ *   offer: {code: string, pr?: string, note?: string} | null}} View */
 
 const ICONS = {
   finger: '<path d="M12 11v3a9 9 0 0 1-1.2 4.5"/><path d="M8.5 20.5A12 12 0 0 0 9 14v-3a3 3 0 0 1 6 0v2"/><path d="M15 17a17 17 0 0 1-.8 4"/><path d="M5.5 17A9 9 0 0 0 6 14v-3a6 6 0 0 1 11-3.3"/><path d="M18 11v2a22 22 0 0 1-.4 4"/>',
@@ -30,7 +30,6 @@ const ico = (name) => s('svg', { class: 'ti', viewBox: '0 0 24 24', fill: 'none'
 const PICKS = { merge: { icon: 'check', word: 'Merge' }, look: { icon: 'eye', word: 'Look first' }, dont: { icon: 'no', word: "Don't" } };
 
 const MY_CODE = 'yes.code';  // the code of the passkey made here, worked out here: the hub's word for it proves nothing
-const SHOWN = 6;  // a short list first, his words: no long scrolls
 const box = /** @type {HTMLElement} */ (document.getElementById('yes'));
 /** @type {{view: View | null, ticks: Map<string, boolean>, saying: string, busy: boolean, more: boolean, sig: string}} */
 const st = { view: null, ticks: new Map(), saying: '', busy: false, more: false, sig: '' };
@@ -45,15 +44,18 @@ const words = (/** @type {number} */ n, /** @type {string} */ one) => `${n} ${on
 
 /** @returns {{slug: string, item: Item}[]} */
 const all = () => Object.entries(st.view?.repos || {}).flatMap(([slug, r]) => r.items.map((item) => ({ slug, item })));
-/** He said yes to this very content (the gate's own word follows with its next pass). A yes the gate has seen and did
- * not take (`seen`) counts no more. */
-const agreed = (/** @type {Item} */ i) => ['yes', 'going'].includes(i.state)
-  || (i.state === 'ask' && (st.view?.yeses || []).some((y) => y.yes.at > (i.seen || 0) && !(y.back || []).includes(i.url) && y.yes.items.some((x) => x.url === i.url && x.changes === i.changes)));
+/** He said yes to this very content and did not take it back (the gate's own word follows with its next pass). A yes the
+ * gate has seen and did not take (`seen`) counts no more. */
+const agreed = (/** @type {Item} */ i) => i.state !== 'fixing'
+  && (st.view?.yeses || []).some((y) => y.yes.at > (i.seen || 0) && !(y.back || []).includes(i.url) && y.yes.items.some((x) => x.url === i.url && x.changes === i.changes));
+const asks = (/** @type {Item} */ i) => i.state !== 'fixing' && !agreed(i) && !refused(i);
 const refused = (/** @type {Item} */ i) => (st.view?.nos || []).some((n) => n.url === i.url && n.changes === i.changes);
-const open = () => all().filter(({ item }) => item.state === 'ask' && !agreed(item) && !refused(item));
-/** A yes covers only what stands on his screen: the rest waits behind "Show more". */
-const shown = () => (st.more ? open() : open().slice(0, SHOWN));
-const ticked = (/** @type {Item} */ i) => st.ticks.get(`${i.url} ${i.changes}`) ?? i.pick === 'merge';
+const open = () => all().filter(({ item }) => asks(item));
+/** A yes covers only what stands on his screen: one change, or all of them once he taps "See all". */
+const shown = () => (st.more ? open() : open().slice(0, 1));
+const single = () => shown().length === 1;
+/** The only change on the screen needs no tick: the button under it is about that one. */
+const ticked = (/** @type {Item} */ i) => single() || (st.ticks.get(`${i.url} ${i.changes}`) ?? i.pick === 'merge');
 
 /** What a passkey failure means for him. */
 function why(/** @type {unknown} */ e) {
@@ -128,17 +130,17 @@ function stateLine(/** @type {Item} */ i) {
 }
 
 function row(/** @type {{slug: string, item: Item}} */ { slug, item: i }) {
-  const asks = i.state === 'ask' && !agreed(i) && !refused(i);
+  const asking = asks(i);
   const pick = PICKS[i.pick] || PICKS.look;
-  const tick = asks && h('input', { type: 'checkbox', checked: ticked(i), 'aria-label': `Yes to ${i.title}`,
+  const tick = asking && !single() && h('input', { type: 'checkbox', checked: ticked(i), 'aria-label': `Yes to ${i.title}`,
     onchange: (/** @type {Event} */ e) => { st.ticks.set(`${i.url} ${i.changes}`, /** @type {HTMLInputElement} */ (e.currentTarget).checked); paint(); } });
-  return h('li', { class: `yes-row${asks ? '' : ' settled'}` },
-    h('label', { class: 'yes-main' }, tick || h('span', { class: 'yes-dot', 'aria-hidden': 'true' }),
+  return h('li', { class: `yes-row${asking ? '' : ' settled'}${asking && single() ? ' alone' : ''}` },
+    h('label', { class: 'yes-main' }, tick || (!asking && h('span', { class: 'yes-dot', 'aria-hidden': 'true' })),
       h('span', { class: 'yes-text' }, h('strong', {}, i.title), h('span', { class: 'yes-says' }, i.says))),
-    ...[asks && h('p', { class: `yes-pick ${i.pick}` }, h('b', {}, ico(pick.icon), pick.word), i.pick_why), stateLine(i), asks && proof(i),
+    ...[asking && h('p', { class: `yes-pick ${i.pick}` }, h('b', {}, ico(pick.icon), pick.word), i.pick_why), stateLine(i), asking && proof(i),
       st.saying === i.url ? sayNo(i) : h('p', { class: 'yes-links' }, projPill(project(slug)),
         h('a', { href: i.url, target: '_blank', rel: 'noopener' }, 'See the change'),
-        asks && h('button', { onclick: () => { st.saying = i.url; paint(); /** @type {HTMLElement | null} */ (box.querySelector('.yes-no input'))?.focus(); } }, 'Not this one'),
+        asking && h('button', { onclick: () => { st.saying = i.url; paint(); /** @type {HTMLElement | null} */ (box.querySelector('.yes-no input'))?.focus(); } }, 'Not this one'),
         agreed(i) && h('button', { onclick: () => act(async () => { await api('/api/yes/back', { url: i.url }); return 'Taken back.'; }) }, 'Take back'))].filter(Boolean));
 }
 
@@ -159,6 +161,7 @@ function setUp() {
     return [head, h('p', { class: 'yes-state warn' }, ico('eye'), `A key with the code ${offer.code} waits, and it was not made on this device. Finish it on the device that made it. If that was not you, merge nothing.`),
       confirmButton('Use this device instead', makeKey)];
   }
+  if (offer?.note) return [head, h('p', { class: 'yes-state warn' }, ico('eye'), offer.note), confirmButton('Set it up again', makeKey)];
   if (offer) {
     return [head, h('p', { class: 'yes-lead' }, 'Merge the change below only if its title ends with ', h('b', { class: 'yes-code' }, offer.code), '. From then on your face or finger is the yes.'),
       offer.pr ? h('a', { class: 'yes-go', href: offer.pr, target: '_blank', rel: 'noopener' }, ico('check'), 'Open it and press Merge')
@@ -168,17 +171,22 @@ function setUp() {
     confirmButton('Set it up on this device', makeKey)];
 }
 
+function yesLabel(/** @type {Item | undefined} */ first, /** @type {number} */ chosen) {
+  if (single()) return first?.pick === 'merge' ? 'Yes, finish it' : 'Yes, finish it anyway';
+  return chosen ? `Yes to ${chosen}` : 'Tick what may go';
+}
+
 function theList() {
-  const waiting = open(), asks = shown(), chosen = asks.filter((x) => ticked(x.item)).length;
+  const waiting = open(), now = shown(), chosen = now.filter((x) => ticked(x.item)).length;
   const urls = new Set(waiting.map((x) => x.item.url)), rest = all().filter((x) => !urls.has(x.item.url));
   const paused = [...new Set(Object.values(st.view?.repos || {}).filter((r) => r.items.length && r.paused).map((r) => r.paused))];
   const elsewhere = secure() && !(st.view?.keys || []).some((k) => k.origin === location.origin);
-  return [asks.length > 0 && h('div', { class: 'yes-head' }, h('h2', {}, ico('finger'), `${words(waiting.length, 'change')} ready for your yes`)),
+  return [now.length > 0 && h('div', { class: 'yes-head' }, h('h2', {}, ico('finger'), single() ? 'Ready for your yes' : `${words(waiting.length, 'change')} ready for your yes`)),
     ...paused.map((p) => h('p', { class: 'yes-state warn' }, ico('eye'), p)),
-    asks.length > 0 && h('ul', { class: 'yes-list' }, ...asks.map(row)),
-    waiting.length > asks.length && h('button', { class: 'yes-btn', onclick: () => { st.more = true; paint(); } }, `Show ${waiting.length - asks.length} more`),
-    asks.length > 0 && h('div', { class: 'yes-foot' }, elsewhere ? h('a', { class: 'yes-go', href: `${st.view?.keys[0]?.origin}/decisions` }, ico('finger'), 'Open the secure page')
-      : confirmButton(chosen ? `Yes to ${chosen}` : 'Tick what may go', sayYes, !chosen)),
+    now.length > 0 && h('ul', { class: 'yes-list' }, ...now.map(row)),
+    now.length > 0 && h('div', { class: 'yes-foot' }, elsewhere ? h('a', { class: 'yes-go', href: `${st.view?.keys[0]?.origin}/decisions` }, ico('finger'), 'Open the secure page')
+      : confirmButton(yesLabel(now[0]?.item, chosen), sayYes, !chosen),
+      waiting.length > 1 && h('button', { class: 'yes-btn', onclick: () => { st.more = !st.more; paint(); } }, st.more ? 'One at a time' : `${waiting.length - 1} more after this. See all`)),
     rest.length > 0 && h('ul', { class: 'yes-list' }, ...rest.map(row)), doneList(), st.view?.offer && h('div', { class: 'yes-offer' }, ...setUp())];
 }
 

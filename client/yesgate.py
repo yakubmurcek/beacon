@@ -12,6 +12,7 @@ comes back to the list. What an agent can solve (a conflict, a failed check, a r
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
 import subprocess
@@ -34,6 +35,8 @@ DONE_SHOWN = 2 * 86400  # merged by his yes: stays on the list this long, with w
 TELL_GAP = 6 * 3600  # the list's own notice, at most this often
 PAUSE = 1800  # no look at a change for this long (night, red main, the day's cap): its two hours start again
 GOING_MAX = 2 * 3600  # an approved change that is not through its checks by then lets the next one go first
+KEY_FIELDS = ('id', 'key', 'rp', 'origin')
+KEY_ALTERED = 'Merge nothing: the change that adds your key holds something else too. Set this device up again.'
 LATER = 'it goes live with the next pass'  # nothing was deployed: the running version did not answer
 SHA = re.compile(r'[0-9a-f]{40}')
 
@@ -69,7 +72,7 @@ def trusted_keys(t: Tools, repo: str) -> list[J]:
     if not isinstance(keys, list):
         raise ValueError(f'{KEYS_FILE} has no list of keys')
     good = [cast(J, k) for k in cast(list[Any], keys) if isinstance(k, dict)
-            and all(isinstance(cast(J, k).get(x), str) for x in ('id', 'key', 'rp', 'origin'))]
+            and all(isinstance(cast(J, k).get(x), str) for x in KEY_FIELDS)]
     if keys and not good:
         raise ValueError(f'{KEYS_FILE} holds no readable key')
     return good
@@ -79,7 +82,7 @@ def offer_key(t: Tools, repo: str, keys: list[J], view: J, log: J) -> None:
     """A passkey he just made on Decisions becomes a pull request that adds it to the trusted ones. His own Merge click
     on that PR is what makes it his: its title carries the code his screen shows."""
     offer = cast('J | None', view.get('offer'))
-    pr = ''
+    pr = note = ''
     if offer and all(k['id'] != offer.get('id') for k in keys):
         known = cast(J, log.setdefault('_key_offer', {}))
         if known.get('id') != offer['id']:
@@ -87,7 +90,27 @@ def offer_key(t: Tools, repo: str, keys: list[J], view: J, log: J) -> None:
             known.clear()
             known.update(id=offer['id'], pr=made)
         pr = str(known['pr'])
-    t.hub('/api/yes/list', {'keys': keys, 'offer_pr': pr})
+        if not _only_adds(t, repo, pr, keys, offer):
+            pr, note = '', KEY_ALTERED
+    t.hub('/api/yes/list', {'keys': keys, 'offer_pr': pr, 'offer_note': note})
+
+
+def _only_adds(t: Tools, repo: str, url: str, keys: list[J], offer: J) -> bool:
+    """That pull request, as it is now, adds this very key and nothing else. Its title and branch prove nothing: an
+    agent can open one that looks the same, or push another key to it. Looked at in every pass until he merges it."""
+    number = url.rsplit('/', 1)[-1]
+    pr = cast(J, t.gh_json(['api', f'repos/{repo}/pulls/{number}'], t.env))
+    files = cast(list[J], t.gh_json(['api', f'repos/{repo}/pulls/{number}/files?per_page=100'], t.env))
+    if [f.get('filename') for f in files] != [KEYS_FILE]:
+        return False
+    got: Any = t.gh_json(['api', '-H', 'Accept: application/vnd.github.raw',
+                          f"repos/{repo}/contents/{KEYS_FILE}?ref={pr['head']['sha']}"], t.env)
+    inside: Any = cast(J, got).get('keys') if isinstance(got, dict) else None
+    if not isinstance(inside, list) or not all(isinstance(k, dict) for k in cast(list[Any], inside)):
+        return False
+    there = [[k.get(x) for x in KEY_FIELDS] for k in cast(list[J], inside)]
+    new = [offer.get(x) for x in KEY_FIELDS]
+    return new in there and all(k == new or k in [[o.get(x) for x in KEY_FIELDS] for o in keys] for k in there)
 
 
 def _key_pr(t: Tools, repo: str, keys: list[J], offer: J, code: str) -> str:
@@ -106,7 +129,7 @@ def _key_pr(t: Tools, repo: str, keys: list[J], offer: J, code: str) -> str:
         old = ['-f', 'sha=' + str(t.gh_json(['api', f'repos/{repo}/contents/{KEYS_FILE}?ref={branch}'], t.env)['sha'])]
     except RuntimeError:  # the first key makes the file
         old = []
-    new = {'keys': [*keys, {k: offer[k] for k in ('id', 'key', 'rp', 'origin', 'device')}]}
+    new = {'keys': [*keys, {k: offer[k] for k in (*KEY_FIELDS, 'device')}]}
     content = base64.b64encode((json.dumps(new, indent=2) + '\n').encode()).decode()
     t.gh_json(['api', '-X', 'PUT', f'repos/{repo}/contents/{KEYS_FILE}', '-f', f'branch={branch}', *old,
                '-f', f'message={title}', '-f', f'content={content}'], t.env)
@@ -144,10 +167,11 @@ def area(why: str) -> str:
 MEMORY = ('verdicts', 'raised', 'refused', 'handed', 'going', 'told', 'unread')  # what a repo's log keeps per open PR
 
 
-def raised(log: J, pr: J, files: list[J]) -> str:
-    """The reviewer called this content risky before: that stays, nothing lowers it, also while his keys can't be read."""
+def raised(log: J, pr: J) -> str:
+    """The reviewer called this change risky before, or he said no to it: it stays his until it closes, whatever is pushed
+    to it and whatever a later review says, also while his keys can't be read."""
     got = cast(J, cast(J, log.get('raised') or {}).get(pr['url']) or {})
-    return str(got['why']) if got.get('changes') == owneryes.fingerprint(files) else ''
+    return str(got.get('why') or '') or ('he said no to it before' if pr['url'] in cast(J, log.get('refused') or {}) else '')
 
 
 def raise_risk(log: J, pr: J, files: list[J], why: str, verdict: J | None, task: J | None) -> None:
@@ -182,6 +206,7 @@ class Round:
         self.gone: set[str] = set()  # looked at this pass and not for the list
         self.judged = 0
         self.flying = ''  # the one approved change being brought up to date and checked now
+        self._take_nos()
 
     # ---- what the gate asks
 
@@ -220,7 +245,7 @@ class Round:
     def consider(self, pr: J, files: list[J], why: str, green: bool) -> tuple[bool, str]:
         """(may the gate finish it now, why it waits). Puts the change on the list, or sends it back to its agent."""
         url, changes = pr['url'], owneryes.fingerprint(files)
-        if self._refused(pr, changes):
+        if self.log['refused'].get(url) == changes:
             self.not_his(pr)
             return False, 'he said no to it'
         yes = self._yes(pr, changes)
@@ -303,17 +328,19 @@ class Round:
                 return y
         return None
 
-    def _refused(self, pr: J, changes: str) -> bool:
-        url, refused = pr['url'], cast(J, self.log['refused'])
-        no = next((n for n in reversed(self.nos) if n.get('url') == url and n.get('changes') == changes), None)
-        if no and refused.get(url) != changes:
+    def _take_nos(self) -> None:
+        """Every no counts, also one to a change that was pushed to before the gate looked: its agent hears it once."""
+        refused = cast(J, self.log['refused'])
+        for no in self.nos:
+            url, changes = str(no.get('url')), no.get('changes')
+            if url not in self.before or refused.get(url) == changes:
+                continue
             refused[url] = changes
             task, words = self.t.task_of(url), str(no.get('note') or '')
             if task:
                 self.t.note(task['id'], f'❌ He said no to {url} on Decisions' + (f': "{words}"' if words else '.'))
                 if words:
                     self._requeue(task)
-        return refused.get(url) == changes
 
     def _verdict(self, pr: J, changes: str, green: bool) -> J | None:
         """The review of this very content: read once, however often the branch is brought up to date after. A push by
@@ -434,7 +461,7 @@ def live_commit(conf: J, get: Get = _get) -> str:
     try:
         got: Any = json.loads(get(str(conf['check']))[1])
         return str(cast(J, got).get('commit') or '')
-    except (OSError, ValueError, AttributeError):
+    except (OSError, http.client.HTTPException, ValueError, AttributeError):  # also an answer cut off by its restart
         return ''
 
 
@@ -443,7 +470,7 @@ def _shut_page(conf: J, get: Get) -> str:
     for page in cast(list[str], conf.get('pages') or []):
         try:
             opened = get(page)[0] == 200
-        except OSError:
+        except (OSError, http.client.HTTPException):
             opened = False
         if not opened:
             return f'{page} did not open'
