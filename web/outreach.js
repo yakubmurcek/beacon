@@ -4,6 +4,7 @@
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
 import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
+import { JOBS, onHold, unsent } from './unsent.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
 const STEP = 40;   // lead rows drawn before "Show more"
 
@@ -366,7 +367,7 @@ const rowsOf = (r) => (r.detail || []).flatMap((x) => x.rows || []);
 const emailOf = (r) => { const m = mailOf(r); if (m && m.to) return m.to.split(/[\s;,]/)[0]; const x = rowsOf(r).find((y) => /^mailto:/.test(y.url || '')); return x ? x.url.slice(7) : ''; };
 const phoneOf = (r) => { const x = rowsOf(r).find((y) => /^tel:/.test(y.url || '')); return x ? x.text.split(/[,(]/)[0].trim() : ''; };
 function upNext() {
-  const cand = data.leads.filter((r) => inProject(r) && stageOf(r) === 'ready' && !/do not send|don't send/i.test(r.next || '') && !(r.agent && r.agent.status !== 'done'))
+  const cand = data.leads.filter((r) => inProject(r) && stageOf(r) === 'ready' && !onHold(r) && !(r.agent && r.agent.status !== 'done'))
     .map((r) => [r, Number(!!mailOf(r)) * 2 + Number(!!(emailOf(r) || phoneOf(r))) + CRANK(r) / 10]).sort((a, b) => b[1] - a[1]).map(([r]) => r);
   if (!cand.length) return null;
   const at = st.up % cand.length, u = cand[at];
@@ -384,6 +385,25 @@ function upNext() {
       h('div', { class: 'upa' }, go,
         h('button', { type: 'button', class: 'btn', onclick: () => openLead(u) }, 'Open'),
         cand.length > 1 ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { st.up++; renderSide(); } }, 'Skip') : null)));
+}
+
+function unsentTile() {  // finished pitches that never went out, the longest wait first; job applications are one line
+  const u = unsent(data.leads.filter(inProject), daysAgo);
+  if (st.project === JOBS || !(u.count || u.held || u.jobs)) return null;  // the job search has its own Ready list
+  const wait = (d) => d === null ? '' : d === 0 ? 'today' : d === 1 ? '1 day' : `${d} days`;
+  const sub = [`${u.count === 1 ? 'pitch is' : 'pitches are'} finished and not sent`, u.days ? `the oldest last moved ${wait(u.days)} ago` : '',
+    u.held ? `${u.held} more on hold` : ''].filter(Boolean).join(' · ');
+  return h('section', { class: 'tile wide uns', 'aria-label': 'Finished, not sent' },
+    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Finished, not sent')),
+    h('div', { class: 'tline' }, h('span', { class: `big ${u.count ? 'bad' : 'good'}` }, String(u.count)), h('span', { class: 'tsub' }, sub)),
+    h('div', { class: 'unl' },
+      u.items.map(({ lead: r, days }) => h('button', { type: 'button', class: 'unr', style: `--pc:${pcolor(r.project)}`, onclick: () => openLead(r) },
+        avatar(r.name, r.web),
+        h('span', { class: 'lb' }, h('span', { class: 'ln' }, r.name), h('span', { class: 'unx' }, r.next || 'No next step written: decide to send it or drop it')),
+        h('span', { class: `und${(days || 0) >= 14 ? ' late' : ''}` }, wait(days)))),
+      u.jobs ? h('button', { type: 'button', class: 'unr ung', onclick: () => pick({ project: JOBS, stage: 'ready' }) },
+        h('span', { class: 'lb' }, h('span', { class: 'ln' }, `${pname(JOBS)}: ${u.jobs} application${u.jobs === 1 ? '' : 's'} not sent`)),
+        h('span', { class: 'und' }, wait(u.jobDays))) : null));
 }
 
 function neverTile() {  // how much of the list nobody has written to yet, the stages as one bar
@@ -455,7 +475,7 @@ function feedsTile() {
 }
 
 function overview() {
-  return h('aside', { class: 'side2' }, upNext(), neverTile(), waitTile(), whereTile(), feedsTile());
+  return h('aside', { class: 'side2' }, unsentTile(), upNext(), neverTile(), waitTile(), whereTile(), feedsTile());
 }
 function renderSide() {
   const slot = $('side');
