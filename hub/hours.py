@@ -16,7 +16,7 @@ agent is still working (Claude Code's queued prompts) are not in ai-corpus yet, 
 Time away from the keyboard (a walk to think) is not seen. Projects are the Week page's mapping (task, else usage, else folder).
 
   python3 hub/hours.py [days]   the table on the hub's box (USAGE_DB, the corpus from settings); the Shipped page
-                                 reads Hours(...).view() (task 2557).
+                                 reads Hours(...).view() (task 2557); the Today page reads by_hour() (hub/today.py).
 """
 import datetime
 import json
@@ -110,6 +110,21 @@ def per_day(slices: list[tuple[float, float, dict[str, float]]], dates: list[str
     return out
 
 
+def per_hour(slices: list[tuple[float, float, dict[str, float]]], tz: Any) -> dict[str, dict[int, dict[str, float]]]:
+    """Minutes per local day, hour and project; a slice across the full hour is cut there."""
+    out: dict[str, dict[int, dict[str, float]]] = {}
+    for lo, hi, shares in slices:
+        a = lo
+        while a < hi:
+            local = datetime.datetime.fromtimestamp(a, tz)
+            end = min(hi, a + 3600 - (local.minute * 60 + local.second + local.microsecond / 1e6))
+            cell = out.setdefault(local.date().isoformat(), {}).setdefault(local.hour, {})
+            for p, share in shares.items():
+                cell[p] = cell.get(p, 0) + (end - a) / 60 * share
+            a = end
+    return out
+
+
 # ------------------------------------------------------------ the corpus
 
 ITEMS = ("SELECT thread_id, ts, sender, CASE WHEN kind = 'session' THEN substr(text, 1, 400) ELSE text END FROM items "
@@ -147,21 +162,10 @@ class Hours:
         out: dict[str, Any] = {'from': first, 'to': today, 'rule': {k: r[k] for k in ('cap_min', 'first_min')},
                                'corpus': {'ok': False}, 'days': [{'date': d, 'minutes': 0, 'projects': {}} for d in dates],
                                'projects': [], 'minutes': 0}
-        threads = week.read_corpus(self.db, start, end, week.markers()) if os.path.exists(self.db) else None
-        if threads is None:
+        slices = self.slices(start, end)
+        if slices is None:
             return out
-        ss = [t for t in threads if week.driven(t)]
-        try:
-            items = read_items(self.db, [t['id'] for t in ss], start - r['cap_min'] * 60, end)
-        except sqlite3.Error:
-            log.exception('hours: the corpus could not be read: %s', self.db)
-            return out
-        self.place(ss, (start, end))
-        by_project: dict[str, list[tuple[float, float]]] = {}
-        for t in ss:
-            by_project.setdefault(t['project'], []).extend(
-                spans(items.get(t['id'], []), r['cap_min'] * 60, r['first_min'] * 60, r['not_his']))
-        out['days'] = per_day(split(by_project), dates, self.store.tz)
+        out['days'] = per_day(slices, dates, self.store.tz)
         totals: dict[str, int] = {}
         for d in out['days']:
             for p, m in d['projects'].items():
@@ -171,6 +175,35 @@ class Hours:
         out['minutes'] = sum(d['minutes'] for d in out['days'])
         out['corpus'] = {'ok': True}
         return out
+
+    def slices(self, start: float, end: float) -> list[tuple[float, float, dict[str, float]]] | None:
+        """His time in [start, end) as wall-clock slices with each project's share; None when the corpus is away."""
+        r = rules()
+        threads = week.read_corpus(self.db, start, end, week.markers()) if os.path.exists(self.db) else None
+        if threads is None:
+            return None
+        ss = [t for t in threads if week.driven(t)]
+        try:
+            items = read_items(self.db, [t['id'] for t in ss], start - r['cap_min'] * 60, end)
+        except sqlite3.Error:
+            log.exception('hours: the corpus could not be read: %s', self.db)
+            return None
+        self.place(ss, (start, end))
+        by_project: dict[str, list[tuple[float, float]]] = {}
+        for t in ss:
+            by_project.setdefault(t['project'], []).extend(
+                spans(items.get(t['id'], []), r['cap_min'] * 60, r['first_min'] * 60, r['not_his']))
+        return split(by_project)
+
+    def by_hour(self, first: str, last: str) -> dict[str, Any]:
+        """{'ok', 'days': {date: {hour: {project: minutes}}}} for the days first..last (the Today page)."""
+        after = (datetime.date.fromisoformat(last) + datetime.timedelta(days=1)).isoformat()
+        lo, hi = (datetime.datetime.fromisoformat(d).replace(tzinfo=self.store.tz).timestamp() for d in (first, after))
+        # a day more on both sides: a message after midnight reaches back over it, and a session with one message on each
+        # side is still his, so a day shows the same hours whichever day the page is on
+        slices = self.slices(lo - 86400, hi + 86400)
+        days = per_hour(slices or [], self.store.tz)
+        return {'ok': slices is not None, 'days': {d: v for d, v in days.items() if first <= d <= last}}
 
     def place(self, ss: list[dict[str, Any]], span: tuple[float, float]) -> None:
         """Each session's project, the Week page's way (its task's, else usage's, else its folder's)."""

@@ -83,6 +83,18 @@
     "_about": "A project's one colour on every page (a token name: cyan violet pink yellow blue green orange lime teal sky rose); unnamed projects use their Usage palette slot, else a colour from the name.",
     "snow-game": "yellow"
   },
+  "today": {
+    "_about": "The Today page (hub/today.py): the few things every day should serve. icon: strength, posture, sales, food, tech or star; color: a token name. cap = a ceiling in percent of the logged hours (no tap, it only shows its share); counter sales = done on a day with one act in the Lighthouse scoreboard. projects: whose hours count for which pillar, every other project's for default.",
+    "pillars": [
+      {"key": "training", "name": "Strength", "icon": "strength", "color": "orange", "why": "Lift, climb or run"},
+      {"key": "posture", "name": "Posture", "icon": "posture", "color": "violet", "why": "The daily stretches"},
+      {"key": "sales", "name": "Sales", "icon": "sales", "color": "green", "why": "Talk, write or show it to someone", "counter": "sales"},
+      {"key": "food", "name": "Food", "icon": "food", "color": "yellow", "why": "Real meals"},
+      {"key": "tech", "name": "Tech", "icon": "tech", "color": "blue", "why": "Learning and side projects", "cap": 10}
+    ],
+    "default": "tech",
+    "projects": {"coaching": "sales"}
+  },
   "project_names": {
     "beacon": "Beacon",
     "ai-brain": "AI brain",

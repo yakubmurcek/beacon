@@ -444,6 +444,18 @@ export const meetingMarks = pgTable("meeting_marks", {
   at: doublePrecision("at").notNull(),
 });
 
+export const dayMarks = pgTable(
+  "day_marks",
+  {
+    day: text("day").notNull(),
+    hour: bigint("hour", { mode: "number" }).notNull(),
+    pillar: text("pillar").notNull(),
+    note: text("note").notNull().default(""),
+    at: doublePrecision("at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.hour, t.pillar] })],
+);
+
 export const talkUsage = pgTable(
   "talk_usage",
   {
@@ -559,6 +571,7 @@ export const tables = [
   xfeedSnapshot,
   deskFeatures,
   meetingMarks,
+  dayMarks,
   rankDays,
   rankReleases,
   rankMeta,
