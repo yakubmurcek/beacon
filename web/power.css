@@ -1,6 +1,7 @@
 /* Power: the PC's watts and the Shelly plugs in kWh and Kč (data from hal-power on the home server, via /api/power). */
 .power-page { --wall: var(--s2); --cpu: var(--s1); --gpu: var(--s3); }
 
+.pw-h1 { margin: 0; font: 800 var(--fs-2xl)/1.15 var(--display); letter-spacing: -.02em; }
 .power-page .panel { border-radius: var(--r-xl); border: 1px solid var(--line); background: var(--panel); padding: 16px 18px; min-width: 0; }
 .power-page h2 { margin: 0; font: 800 20px/1.1 var(--display); letter-spacing: -0.02em; }
 .power-page .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -10,13 +11,20 @@
 .tile .v { font: 800 34px/1.15 var(--display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin: 4px 0 2px; }
 .tile .s { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .tile:first-child .v { color: var(--accent-ink); }
+/* a tile's own small picture: what the watts are made of, how much of the time or the month is behind */
+.pw-split, .pw-meter { height: 6px; margin-top: 10px; border-radius: var(--r-pill); overflow: hidden; background: var(--panel-2); }
+.pw-split { display: flex; gap: 2px; }
+.pw-split:empty { visibility: hidden; }
+.pw-split .cpu { background: var(--cpu); } .pw-split .gpu { background: var(--gpu); } .pw-split .rest { background: var(--wall); }
+.pw-meter::before { content: ''; display: block; width: var(--w, 0); height: 100%; border-radius: inherit; background: var(--wall); }
 .seg { display: inline-flex; gap: 4px; }
 .seg button { font: 600 13px/1 var(--sans); height: 32px; }
 .power-page .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 0 0 6px; }
 .power-page .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
 .power-page .legend i.sq { width: 10px; height: 10px; border-radius: 3px; background: var(--wall); }
 .power-page .legend i.sq.pale { opacity: .45; }
-.power-page .legend i.sq.night { background: var(--gpu); }
+.power-page .legend i.sq.cheap { background: color-mix(in srgb, var(--gpu) 30%, transparent); }
+.power-page svg .cheap { fill: color-mix(in srgb, var(--gpu) 9%, transparent); }
 .power-page svg { width: 100%; display: block; }
 .power-page svg text { fill: var(--muted); font: 500 11px var(--sans); }
 .power-page svg text.val { fill: var(--text); font-weight: 700; }
@@ -28,7 +36,12 @@
 .power-page td .bar { display: block; height: 4px; background: var(--wall); border-radius: 2px; margin-top: 4px; opacity: .8; }
 .power-page tr.idle td { color: var(--muted); }
 .power-page tr.total td { font-weight: 700; }
-.power-page .nt { display: inline-block; height: 8px; border-radius: var(--r-xs); background: var(--gpu); vertical-align: middle; margin-right: 4px; }
+.power-page .nt { display: inline-block; width: 48px; height: 6px; margin-right: 8px; border-radius: var(--r-pill); vertical-align: middle; overflow: hidden; background: var(--panel-2); }
+.power-page .nt::before { content: ''; display: block; width: var(--w, 0); height: 100%; border-radius: inherit; background: var(--gpu); }
+.pw-more { width: 100%; min-height: 40px; margin-top: var(--sp-2); font: 600 13px/1 var(--sans); color: var(--muted); }
+.pw-how { display: grid; gap: var(--sp-2); }
+.pw-how summary { cursor: pointer; padding: var(--sp-1) 0; color: var(--muted); font: 600 13px/1.4 var(--sans); }
+.pw-how .note + .note { margin-top: var(--sp-2); }
 .power-page .note { color: var(--muted); font-size: 12px; margin: 0; line-height: 1.5; }
 .power-page .empty { color: var(--muted); text-align: left !important; white-space: normal !important; }
 @media (max-width: 760px) {
@@ -37,7 +50,15 @@
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .tile { padding: 12px 14px; }
   .tile .v { font-size: 27px; }
-  .power-page .kwh { display: none; }
+  .power-page .kwh, .power-page .nt { display: none; }
+  /* the plugs: the name on its own line, its five numbers under it, so a long name breaks no column */
+  .power-page table:has(#plugs) :is(thead, tbody) { display: block; }
+  .power-page table:has(#plugs) tr { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr .9fr; }
+  .power-page table:has(#plugs) th { white-space: normal; align-content: end; }
+  .power-page table:has(#plugs) th:first-child { display: none; }
+  .power-page #plugs td:first-child { grid-column: 1 / -1; padding-bottom: 0; border-bottom: 0; font-weight: 600; }
+  .power-page #plugs td.empty { padding-bottom: 6px; font-weight: 400; }
+  .power-page table:has(#plugs) :is(th, td):nth-child(2) { text-align: left; }
   .power-page table { font-size: 13px; }
   .power-page th, .power-page td { padding: 6px 4px; }
   .power-page .panel { padding: 14px; }
