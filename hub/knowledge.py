@@ -485,6 +485,8 @@ class Knowledge:
                 if rel.startswith(NOTE_SKIP):
                     continue
                 text = self.text(rel)
+                if f == 'README.md' and text.startswith('Moved to ['):
+                    continue  # a pointer left where the folder's front page was renamed
                 fm, body = _frontmatter(text)
                 parts = rel.split('/')
                 section = 'reference' if parts[1] == 'reference' else 'feedback' if parts[1] == 'feedback' else 'core'
@@ -518,17 +520,23 @@ class Knowledge:
         return out
 
     def _index_blurbs(self):
-        """The one line index.md gives each note ([[name]] — text, or [Title](path) — text)."""
+        """The one line maps/<topic>.md (index.md in older brains) gives each note: [[name]] — text, or [Title](path) — text."""
         out = {}
         try:
-            idx = self.text('index.md')
+            maps = ['maps/' + f for f in sorted(os.listdir(os.path.join(self.brain, 'maps'))) if f.endswith('.md')]
         except OSError:
-            return out
-        for line in idx.splitlines():
+            maps = []
+        lines = []
+        for rel in ['index.md', *maps]:
+            try:
+                lines += self.text(rel).splitlines()
+            except OSError:
+                continue
+        for line in lines:
             m = re.match(r'\s*[-*]\s+(?:\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|\[[^\]]+\]\(([^)]+)\))\s*[—–-]+\s*(.+)', line)
             if not m:
                 continue
-            key = (m.group(1) or m.group(2) or '').strip()
+            key = (m.group(1) or m.group(2) or '').strip().removeprefix('../')
             key = key[:-3] if key.endswith('.md') else key
             desc = re.sub(r'\[\[([^\]|]+)(?:\|([^\]]*))?\]\]', lambda x: x.group(2) or x.group(1), m.group(3)).strip()
             if '/' in key:
