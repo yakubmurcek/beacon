@@ -3,6 +3,7 @@
 // numbers and the machine checks. Reads GET /api/week?back=0|1 (hub/week.py); his login or the token only.
 import { $, api, dayName, dayShort, emptyState, h, keepFresh, num, pragueToday, showError, snap, usd } from './shared.js';
 import { pname, projectColor } from './names.js';
+import { projectLink } from './project-parts.js';
 
 const SHOWN = 2;        // done and open lines a project card shows; the rest fold under More
 const CARDS = 9;        // project cards before "Show all"
@@ -214,7 +215,7 @@ function projectCard(p) {
     p.machines.map((m) => h('span', { class: 'wk-mtag' }, m)));
   const rest = [...p.done.slice(SHOWN), ...p.open.slice(SHOWN)];
   return h('article', { class: 'wk-p', style: hue(p.key) },
-    h('div', { class: 'wk-ph' }, ring(p), h('div', null, h('h3', null, proj(p.key)), h('p', null, counts), where)),
+    h('div', { class: 'wk-ph' }, ring(p), h('div', null, h('h3', null, projectLink(p.key, proj(p.key))), h('p', null, counts), where)),
     lines(p.done.slice(0, SHOWN), false, 'Done'),
     lines(p.open.slice(0, SHOWN), true, 'Still open'),
     rest.length ? h('details', null, h('summary', null, `More (${num(p.more)})`),

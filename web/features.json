@@ -112,6 +112,10 @@
     "today.sales",
     "today.diary"
    ], "code": ["hub/today.py"], "jobs": []},
+  {"id": "project", "area": "see", "title": "One project's own page",
+   "what": "What a project earns, what went live, its AI use by model, your time on it and a diary, day by day.",
+   "parts": ["project.list", "project.numbers", "project.days", "project.diary", "project.money", "project.live", "project.models"],
+   "code": ["hub/project.py"], "jobs": []},
   {"id": "buildlog", "area": "see", "title": "Game build log",
    "what": "Every game's sessions as a day-by-day story, with playtest numbers.",
    "parts": ["buildlog.days"], "code": ["hub/buildlog.py", "hub/playtests.py"], "jobs": []},

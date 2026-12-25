@@ -7,6 +7,7 @@ import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
 import { shownValue } from './outcomes.js';
+import { projectLink } from './project-parts.js';
 
 mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -723,7 +724,7 @@ function panelBody(t) {
   const menu = h('button', { class: 'tk-x', 'aria-label': 'More', onclick: (e) => { e.stopPropagation();
     openMenu(e.currentTarget, [['Edit the task', () => { location.hash = `#/task/${t.id}/edit`; }], ['-'], ...taskMenu(listed(t))]); } }, icon('dots'));
   return [
-    h('div', { class: 'tk-ph' }, projChip(t.project), h('span', { class: 'tk-stp', style: `--sc:${st.color}` }, h('i', {}), st.label),
+    h('div', { class: 'tk-ph' }, projectLink(t.project, projChip(t.project)), h('span', { class: 'tk-stp', style: `--sc:${st.color}` }, h('i', {}), st.label),
       h('span', { class: 'tk-grow' }), menu, h('a', { class: 'tk-x', href: '#/now', 'aria-label': 'Close' }, icon('x'))),
     h('h2', { class: 'tk-ptitle' }, t.title),
     h('div', { class: 'tk-tmeta' }, dueChip(t), prioChip(t), ...tagChips(t),

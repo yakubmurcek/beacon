@@ -10,6 +10,7 @@ import { $, api, h, keepFresh, num as fmtNum, snap } from './shared.js';
 import { rankChip } from './rank-badge.js';
 import { startLoose } from './loose.js';
 import { shownValue, standIns } from './outcomes.js';
+import { face, projectHref, STAGE } from './project-parts.js';
 
 const REFRESH_MS = 15000;
 
@@ -159,10 +160,8 @@ function session(x) {
     h('a', { class: 'sess-open', href: `/usage#/session/${encodeURIComponent(x.id)}`, 'aria-label': `Open the session: ${x.title}` }, x.working ? 'working' : 'waiting'));
 }
 
-// A milestone the project reached on the road to money (settings `stage`) and how long the current job has left; the
-// dots already say how many work, so no "1 working" (his note 2026-12-14: "completely redundant"). Not yet out
-// ('build') shows nothing: "Building v1" was jargon that said nothing (his note 2026-12-15: "useless and unecesary info").
-const STAGE = { out: '🚀 Live', players: '👥 Has players', money: '💰 Earning' };
+// Its milestone and how long the current job has left; the dots already say how many work, so no "1 working"
+// (his note 2026-12-14: "completely redundant").
 function ago(day) {
   if (!day) return null;
   const d = Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(day)) / 864e5);
@@ -189,13 +188,6 @@ function askLink(p) {
     p.asks_n > 1 ? h('a', { class: 'ask-rest', href: '/decisions' }, `+${p.asks_n - 1} more`) : null);
 }
 
-// The card's face: the project's own app icon or logo, else its emoji, else its initial; the tools card keeps 🧑‍💻.
-function face(p, k) {
-  const ic = p.icon || {};
-  if (ic.img) return h('span', { class: 'tile pic', 'aria-hidden': 'true' }, h('img', { src: ic.img, alt: '', width: '42', height: '42' }));
-  return h('span', { class: `tile${ic.emoji ? '' : ' letter'}`, 'aria-hidden': 'true' }, ic.emoji || (p.kind === 'hq' ? k.who : (p.name || '?').trim().charAt(0).toUpperCase()));
-}
-
 function node(p) {
   const k = KIND[p.kind] || KIND.update;
   const state = p.state || (p.working ? 'working' : 'quiet');
@@ -205,9 +197,11 @@ function node(p) {
   // the glowing icon and green dot already say it works
   const line = p.doing || null;
   return h('article', { class: `node ${{ working: 'busy', you: 'waiting', quiet: 'quiet' }[state]}`, style: `--c:${c}` },
-    h('div', { class: 'node-top' },
-      face(p, k),
-      h('div', { class: 'id' }, h('h2', null, p.name), facts(p))),
+    // the face and the name open the project's own page: money, shipped, AI use, diary (web/project.js)
+    h('a', { class: 'node-top', href: projectHref(p.key) },
+      face(p, k.who),
+      h('div', { class: 'id' }, h('h2', null, p.name), facts(p)),
+      h('b', { class: 'node-go', 'aria-hidden': 'true' }, '›')),
     line ? h('p', { class: 'doing' }, line) : null,
     askLink(p),
     // the sessions as dots, one per helper (green working, amber waiting); a tap opens who they are

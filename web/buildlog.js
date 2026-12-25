@@ -3,6 +3,7 @@
 // screenshots of that turn and Claude's answer. Reads /api/buildlog* (hub/buildlog.py).
 // Routes: #/<game>   #/<game>/s/<machine>/<session id>
 import { $, api, clock, dayLong, h, markdown, pragueToday, shape, showError, snap, usd } from './shared.js';
+import { projectLink } from './project-parts.js';
 
 const DAYS_PAGE = 10;
 let games = snap.get('buildlog.games');
@@ -114,7 +115,7 @@ function renderGame() {
   const list = h('section', { class: 'days' }, game.days.slice(0, shownDays).map((d) => dayCard(d, key)),
     game.days.length > shownDays ? h('button', { class: 'older', onclick: () => { shownDays += DAYS_PAGE * 2; renderGame(); } },
       `Show older days (${game.days.length - shownDays} more)`) : null);
-  put(view, picker(), h('div', { class: 'game-head' }, h('h1', null, g.name), h('span', null, g.what)), tiles(g), strip(game.days), list);
+  put(view, picker(), h('div', { class: 'game-head' }, h('h1', null, projectLink(g.key, g.name)), h('span', null, g.what)), tiles(g), strip(game.days), list);
 }
 
 async function openGame(key) {

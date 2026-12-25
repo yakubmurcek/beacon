@@ -71,7 +71,7 @@ NAV = [
 # pages reached from another page or ⌘K, not from the nav: page id -> the page whose tab and row they show.
 # The 2026-12-21 redesign keeps four tabs and three System pages; the rest stay one ⌘K away
 # (Knowledge is the second brain behind "Search or ask").
-HIDDEN = {'rank': 'team', 'agenda': 'team', 'usage-map': 'usage', 'inbox': 'decisions', 'knowledge': 'research',
+HIDDEN = {'rank': 'team', 'project': 'team', 'agenda': 'team', 'usage-map': 'usage', 'inbox': 'decisions', 'knowledge': 'research',
           'ai': 'usage', 'power': 'machines', 'labs': 'usage', 'beacon-map': 'usage'}
 
 # hub pages: file -> page id
@@ -80,7 +80,7 @@ PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks'
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
          'inbox.html': 'inbox', 'week.html': 'week', 'journey.html': 'journey', 'usage-map.html': 'usage-map', 'map.html': 'map',
          'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map',
-         'today.html': 'today', 'events.html': 'events', 'clients.html': 'clients'}
+         'today.html': 'today', 'project.html': 'project', 'events.html': 'events', 'clients.html': 'clients'}
 
 
 def header_nav(page):
@@ -136,7 +136,7 @@ def write_pages(check):
 
 
 # The page list ⌘K offers (web/cmdk.js imports it): every nav page and every hidden one, with its tab's icon.
-HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'agenda': ('Lighthouse', '/lighthouse/today'),
+HIDDEN_LABELS = {'rank': ('AI Rank', '/rank'), 'project': ('Projects', '/project'), 'agenda': ('Lighthouse', '/lighthouse/today'),
                  'usage-map': ('Usage map', '/usage-map'), 'inbox': ('Inbox', '/inbox'),
                  'knowledge': ('Knowledge', '/knowledge'), 'ai': ('AI jobs', '/ai'), 'power': ('Power', '/power'),
                  'labs': ('Labs', '/labs'), 'beacon-map': ('Beacon map', '/beacon-map')}

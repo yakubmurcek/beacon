@@ -290,9 +290,10 @@ class Outcomes:
         self.lock = threading.Lock()
         self.cache = (0, None)
 
-    def read(self):
-        today = self.store.today()
-        since = (datetime.date.fromisoformat(today) - datetime.timedelta(days=40)).isoformat()
+    def load(self, days=40):
+        """What the collector sent: (values per day, what went live, each source's state, when it came, Robux earned in all).
+        The project pages (hub/project.py) read the same rows, so both show one number."""
+        since = (datetime.date.fromisoformat(self.store.today()) - datetime.timedelta(days=days)).isoformat()
         series, releases, meta, robux_ever = {}, [], {}, 0
         with self.store.connect() as con:
             try:
@@ -304,7 +305,11 @@ class Outcomes:
                 meta = {k: json.loads(v) for k, v in con.execute('SELECT k, v FROM rank_meta')}
             except sqlite3.OperationalError:  # no rank tables yet (a fresh hub): every source reads as never read
                 pass
-        return build(series, releases, meta.get('sources') or {}, today, time.time(), meta.get('at'), robux_ever)
+        return series, releases, meta.get('sources') or {}, meta.get('at'), robux_ever
+
+    def read(self):
+        series, releases, sources, at, robux_ever = self.load()
+        return build(series, releases, sources, self.store.today(), time.time(), at, robux_ever)
 
     def view(self):
         with self.lock:
