@@ -1791,7 +1791,7 @@ def main():
         Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines),
         Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)))
     Handler.labs.today = Handler.today  # its my_day source
-    Handler.project = Project(Handler.store, Handler.studio, Handler.week, Handler.today.hours, Handler.outcomes)
+    Handler.project = Handler.labs.project = Project(Handler.store, Handler.studio, Handler.week, Handler.today.hours, Handler.outcomes)
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)

@@ -46,6 +46,11 @@ PLATFORMS = {'roblox': ('roblox_visits', 'roblox_new', 'roblox_payers', 'robux_k
 SITES = ('vercel', 'cloudflare')
 
 
+def obj(value: object) -> Obj:
+    """A part of the collector's report as a dict; {} when it is not there."""
+    return cast(Obj, value) if isinstance(value, dict) else {}
+
+
 # ------------------------------------------------------------ pure rules (tests/test_project.py)
 
 def norm(text: object) -> str:
@@ -86,7 +91,7 @@ class Project:
     def folders(self, key: str) -> list[str]:
         """The store's project names that make up this page."""
         if key == 'hq':
-            return list(cast(list[str], settings.CONFIG['projects'].get('hq', {}).get('folders') or []))
+            return list(cast(list[str], obj(settings.CONFIG['projects'].get('hq')).get('folders') or []))
         return [key]
 
     def known(self, key: str) -> bool:
@@ -119,7 +124,7 @@ class Project:
         out: dict[str, str] = {}
         named = {**{k: k for k in settings.PROJECT_NAMES}, **{k: k for k in self.studio.projects if k != 'hq'}, key: key}
         for k in named:
-            words = [k, settings.PROJECT_NAMES.get(k), (settings.CONFIG['projects'].get(k) or {}).get('name')]
+            words = [k, settings.PROJECT_NAMES.get(k), obj(settings.CONFIG['projects'].get(k)).get('name')]
             out.update({norm(w): k for w in words if len(norm(w)) >= 3})
         return out
 
@@ -191,8 +196,8 @@ class Project:
 
     def platforms(self, key: str, sources: Obj) -> list[tuple[str, list[str]]]:
         """(platform, the names it reports) for each platform whose report names this project."""
-        game = ((sources.get('roblox') or {}).get('now') or {}).get('name') or settings.CONFIG['rank'].get('game_name')
-        apps = list(cast(list[str], (sources.get('appstore') or {}).get('apps') or []))
+        game = obj(obj(sources.get('roblox')).get('now')).get('name') or settings.CONFIG['rank'].get('game_name')
+        apps = list(cast(list[str], obj(sources.get('appstore')).get('apps') or []))
         names = self.names(key)
         mine = set(self.folders(key))
         return [(p, reported) for p, reported in (('roblox', [str(game)] if game else []), ('appstore', apps))
@@ -207,8 +212,8 @@ class Project:
         for platform, reported in self.platforms(key, sources):
             for k in PLATFORMS[platform]:
                 p: Obj = period.part(specs[k])
-                src = sources.get(specs[k][3]) or {}
-                through = (src.get('through_by') or {}).get(k) or src.get('through')
+                src = obj(sources.get(specs[k][3]))
+                through = obj(src.get('through_by')).get(k) or src.get('through')
                 p = {**p, 'key': k, 'card': specs[k][0], 'days': series_of(series, k, dates, through)}
                 if len(reported) > 1:  # one total for several apps: nobody's number
                     p = {**p, 'value': None, 'ok': False, 'state': 'shared', 'days': [],
@@ -240,7 +245,7 @@ class Project:
         platforms = [p for p, _ in self.platforms(key, sources)]
         known = bool(items or past or platforms)
         reads = platforms if platforms and not (sites or past) else [*platforms, *SITES]
-        down = [OUT.SOURCES[s][0] for s in reads if not (sources.get(s) or {}).get('ok')]
+        down = [OUT.SOURCES[s][0] for s in reads if not obj(sources.get(s)).get('ok')]
         return {'known': known, 'items': now, 'down': down}
 
     @staticmethod
@@ -290,6 +295,13 @@ class Project:
                 'money': self.money(key, data, dates), 'shipped': shipped,
                 'tasks_done': sum(1 for t in base['closed'] if t['project'] in folders),
                 'diary': {'ok': bool(base['corpus']), 'span': DIARY, 'days': self.diary(folders, base, shipped['items'])}}
+
+    def labs(self, top: int = 7) -> Obj:
+        """The Labs source: his hours per project over the page's days, the rest as one row."""
+        rows = [{'label': r['name'], 'value': round(r['mine'] / 60, 1)} for r in self.index()['projects'] if r['mine']]
+        rest = round(sum(r['value'] for r in rows[top:]), 1)
+        return {'kind': 'breakdown', 'unit': 'h', 'items': rows[:top] + ([{'label': 'Other', 'value': rest}] if rest else []),
+                'span': f'last {DAYS} days'}
 
     def index(self) -> Obj:
         """Every project with a card on Team or in the settings, the ones he spent time on first."""

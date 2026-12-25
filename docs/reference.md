@@ -609,6 +609,20 @@ and stores only his taps, hour tags and one line a day (`day_marks` in the usage
 `GET /api/today?date=`, `POST /api/today/{mark,hour,note,sales}`: reading needs his login or the token, writing his login.
 Labs source `my_day`. Lighthouse's own phone page (`/lighthouse/today`) gave up the tab and is a ⌘K search away.
 
+## Project: http://beacon/project?k=KEY (task 2567)
+
+Tapping a project (a Team card, a Week card, the project chip of an open task, a game in the build log) opens its own
+page; `/project` alone lists every project. [hub/project.py](../hub/project.py) stores nothing and joins, over the last 30 days:
+
+- **Money and people**: the Results parts of the platform that names the project: the Roblox game (settings
+  `rank.game_name`), or the App Store when its report holds that one app. Bank income and invoices have no project.
+- **Went live**: App Store versions, Roblox updates and site deploys whose name starts with the project's name.
+- **AI use**: the usage store filtered to the folder, value at API list price. `hq` adds up its `folders`.
+- **Your time**: "His own hours" above. **Diary** (14 days): the Week page's session endings, closed tasks, releases.
+
+What no source covers is `null` and drawn as "—": no store, no transcripts on this box, a day after the collectors' last
+report. `GET /api/project?k=` needs his login or the token. Labs source `my_time_projects`.
+
 ## Navigation: five main tabs, one group row
 
 Team (Results, Today, Journeys, Week, Build log, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
@@ -628,7 +642,7 @@ stars round a glowing core (a bigger kind shares its stars), linked to its neigh
 Notes and calls come only to his own devices (the Knowledge rule); a source that is down or not on this box leaves
 only its kind out (`missing`). The answer is cached 30 s fresh, 5 min stale (`hub/swr.py`). Under the box: the
 kinds with their counts, then recent things (localStorage `hub.recent`), the pages that live only here (`hidden` in
-`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Lighthouse, Usage map) with Feedback on this page, and three
+`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Projects, Lighthouse, Usage map) with Feedback on this page, and three
 questions for Labs (his own most-asked saved views first, else `ASK_STARTERS` in `web/shared.js`, which Labs offers too).
 These chips are the empty box's list: ↓ highlights the first (the last thing he opened), so ⌘K ↓ ↵ reopens it.
 
