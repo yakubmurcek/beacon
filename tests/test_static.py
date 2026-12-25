@@ -112,6 +112,11 @@ class StaticTest(LiveHub, unittest.TestCase):
         self.assertEqual((ask({}), ask({})), ((1, None), (2, None)))  # an agent: built now, every time
         page = {'X-Stale-Ok': '1'}
         self.assertEqual((ask(page), ask(page)), ((3, None), (3, None)))
+        # no rebuild behind the old answer: landing between the lines below, it would change what they ask for
+        cache = self.server.CACHE
+        quiet = mock.patch.object(cache, '_rebuild', lambda key, build: cache._building.discard(key))
+        quiet.start()
+        self.addCleanup(quiet.stop)
         self.server.CACHE._vals['/api/machines', handler.machines] = (time.time() - 300, {'n': 3})
         self.assertEqual(ask(page), (3, '1'))
         # the live address speaks HTTP/1.1, where a browser asks with the ETag it holds and keeps that answer's old headers

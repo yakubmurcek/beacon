@@ -3306,7 +3306,7 @@ class AutoMergeTest(unittest.TestCase):
         self.assertIn("'--check'", ddl_test)
         self.assertNotIn('skip', ddl_test)
         with open(os.path.join(ROOT, 'scripts', 'check')) as f:
-            self.assertIn('unittest discover -s tests', f.read())
+            self.assertIn('python scripts/run_tests.py --coverage', f.read())  # all it finds: tests/test_run_tests.py
         target = self.agent.files_problem([self.file('ts/packages/db/src/sqlite-ddl.ts', patch='+x')], self.beacon_rules())
         self.assertIn('touches', target)
 

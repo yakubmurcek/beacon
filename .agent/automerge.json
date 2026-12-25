@@ -29,6 +29,7 @@
     "^scripts/ratchet",
     "^scripts/scores\\.py$",
     "^scripts/fail_first\\.py$",
+    "^scripts/run_tests\\.py$",
     "^scripts/supply-chain",
     "^scripts/canaries\\.py$",
     "^scripts/nightly",
