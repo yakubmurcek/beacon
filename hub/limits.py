@@ -36,10 +36,12 @@ NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
+REPAIR = os.path.join(ROOT, 'hub', 'repair.py')
+ATTEMPTS = os.path.join(ROOT, 'hub', 'attempts.py')
 # The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
 BRAIN_EMBED = os.path.expanduser(CONFIG['paths'].get('brain_embed') or '~/.gbrain/embed.py')
 
-Limit = dict[str, str]
+Limit = dict[str, Any]
 Ctx = dict[str, Any]
 GATE_FRESH = 15 * 60  # the gate's box reports every minute: older than this, its switches are not known now
 
@@ -52,6 +54,7 @@ COVERS: dict[str, set[str]] = {
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
     'notify.py': {'awake', 'WAKE', 'DAY_CAP'},
     'labs.py': {'DAY_CAP'}, 'story.py': {'DAILY_CALLS'},
+    'repair.py': {'DAY_RUNS'},
     'scout.py': {'MAX_BATCHES', 'BATCH', 'BUDGET', 'LINKEDIN_ADS', 'LINKEDIN_GAP'},
 }
 
@@ -257,20 +260,46 @@ def brain_embed(_hour: int, _ctx: Ctx) -> list[Limit]:
              'state': 'info', 'now': '', 'source': os.path.basename(BRAIN_EMBED)}]
 
 
+def self_repair(_hour: int, ctx: Ctx) -> list[Limit]:
+    """Self-repair (hub/repair.py): how much one repair and one day may take, and whether it is on."""
+    c = constants(REPAIR)
+    runs, minutes, usd = (need(c.get(k), k) for k in ('DAY_RUNS', 'RUN_MIN', 'RUN_USD'))
+    day_usd = need(c.get('DAY_USD'), 'DAY_USD')
+    days = need(re.search(r'^ITEM_SEC = (\d+) \* 86400', source_text(REPAIR), re.M), 'ITEM_SEC').group(1)
+    tries = need(re.search(r'^WAITS = \((.+?)\)', source_text(ATTEMPTS), re.M), 'WAITS').group(1).count(',') + 1
+    misses = need(c.get('MISSES'), 'MISSES')
+    hours = need(re.search(r'^PAUSE_SEC = (\d+) \* 3600', source_text(REPAIR), re.M), 'PAUSE_SEC').group(1)
+    now = cast('dict[str, Any] | None', ctx.get('repairs'))  # hub/repair.py view(), when the hub passes it
+    used = f"{now['today']['runs']} of {runs} runs and {now['today']['usd']:g} of {day_usd:g} USD used in 24 h" if now else ''
+    state, words = ('info', '') if now is None else ('open', used) if now['on'] else ('closed', str(now['why_off']))
+    if now and now['on'] and ctx['now'] < float(now['today'].get('paused_until') or 0):
+        state, words = 'closed', f'Paused itself: {misses} repairs in a row did not hold'
+    return [{'id': 'self-repair', 'icon': '🔧', 'title': 'Self-repair',
+             'rule': f'{tries} plain retries for an error that can pass, then one agent per failure, '
+                     f'one at a time · a repair of a job that runs as root waits for your merge · '
+                     f'any hour, its notices wait for the day · '
+                     f'at most {minutes} min and {usd:g} USD at API prices each, '
+                     f'{runs} runs and {day_usd:g} USD a day · yours after {days} days · '
+                     f'{misses} repairs in a row that do not hold pause it for {hours} hours',
+             'state': state, 'now': words, 'source': 'hub/repair.py', 'on': now and now['on']}]
+
+
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
-    ('brain-embed', 'Brain search by meaning', brain_embed))
+    ('brain-embed', 'Brain search by meaning', brain_embed), ('self-repair', 'Self-repair', self_repair))
 
 
-def view(now: float | None = None, gate: dict[str, Any] | None = None, gate_seen: float | None = None) -> list[Limit]:
+def view(now: float | None = None, gate: dict[str, Any] | None = None, gate_seen: float | None = None,
+         repairs: dict[str, Any] | None = None) -> list[Limit]:
     """Every limit, worded for right now; a file that can't be read becomes a line that says so, never a gap.
-    gate: the merge gate's switches as its box last reported them (collector/host.py gate), at gate_seen."""
+    gate: the merge gate's switches as its box last reported them (collector/host.py gate), at gate_seen.
+    repairs: self-repair's own view (hub/repair.py)."""
     t = now or time.time()
     hour = datetime.fromtimestamp(t, ZoneInfo(TIMEZONE)).hour
-    ctx: Ctx = {'now': t, 'gate': gate, 'gate_seen': gate_seen}
+    ctx: Ctx = {'now': t, 'gate': gate, 'gate_seen': gate_seen, 'repairs': repairs}
     out: list[Limit] = []
     for lid, title, build in BUILDERS:
         try:

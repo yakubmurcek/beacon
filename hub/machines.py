@@ -419,6 +419,7 @@ class Machines:
         self.runs = runs  # every job's last runs (hub/jobruns.py JobRuns)
         if runs:
             runs.prune()
+        self.repairs = None  # set in server main(): self-repair (hub/repair.py), which quiets the alarms of jobs it handles
         self.uptime = Uptime()
         self.uptime.warm()
         # The alarm path watching itself, read by the home server's hub-watch through /api/live: a hub that
@@ -555,7 +556,8 @@ class Machines:
                     if owner['jobs'] > 1:  # its failing jobs are one line and one count on the page
                         j['flow_title'] = owner['title']
         gate, seen = self.gate()
-        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(gate=gate, gate_seen=seen))
+        return dict(out, flows=self.flows.view(out['machines']), limits=limits.view(
+            gate=gate, gate_seen=seen, repairs=self.repairs.view() if self.repairs else None))
 
     def gate(self):
         """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""
@@ -739,6 +741,8 @@ class Machines:
         """Problems ready to tell and not told lately; a vanished job or a failed one-off is told once, not every day."""
         for k, (t, since, ready) in wrong.items():
             r = known.get(k)
+            if self.repairs and self.repairs.silences(k):
+                continue  # self-repair has it: he hears from there, once, if it can't be fixed
             if not ready or (r and r['sent_at'] and (now - r['sent_at'] < EVERY_SEC or k.endswith((':gone', ':once')))):
                 continue
             if send(t, k, quiet=k.startswith('job:') and not k.endswith(':once')):

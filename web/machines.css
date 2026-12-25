@@ -520,6 +520,8 @@ details.wf-node > .wf-top { cursor: pointer; }
   .limit-now { max-width: none; margin-left: 48px; }
 }
 
+.limit-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); }
+
 /* the Backups tab: the verdict at a glance */
 .bk-verdict { display: flex; align-items: center; gap: var(--sp-4); }
 .bk-verdict-i { font-size: var(--fs-3xl); line-height: 1; }

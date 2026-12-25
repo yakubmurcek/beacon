@@ -412,8 +412,8 @@ def ending(name: str, rows: list[Row], x: Row, known: Known, now: float) -> str:
     if name in known.wrong:
         return ''
     age = now - rows[-1]['created_at']
-    if is_fixed(rows[-1]):
-        return 'fixed'
+    if is_fixed(rows[-1]):  # self-repair also ends an ask that was not fixed: a new one follows, or the job's own alarm
+        return 'closed' if name.startswith('repair:') and not str(rows[-1]['title']).startswith('🟢') else 'fixed'
     if (m := TASK.search(str(x['title']))) and task_over(int(m[1]), x, known):
         return 'closed'
     watched = any(str(r['source']).endswith('Machines') or str(r['key']).startswith('failed-') for r in rows)

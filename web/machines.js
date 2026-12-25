@@ -9,6 +9,7 @@ import { mountMoves } from './moves.js';
 import { jobName, osOf, reason, span } from './machines-words.js';
 import { broken, brokenRow, dayState, dayTitle, groupRow, groups, icon, jobLine, logo } from './machines-panel.js';
 import { Network } from './network.js';
+import { repairSwitch } from './repair-switch.js';
 
 mountMoves('machines');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -300,7 +301,8 @@ function limitCard(l) {
 function limitsPanel(list) {
   if (!list || !list.length) return null;
   return h('section', { class: 'panel limits', id: 'limits' },
-    h('div', { class: 'panel-head' }, h('h2', {}, 'When the jobs may act')), h('ul', { class: 'limit-list' }, list.map(limitCard)));
+    h('div', { class: 'panel-head' }, h('h2', {}, 'When the jobs may act')), h('ul', { class: 'limit-list' }, list.map(limitCard)),
+    repairSwitch(list, () => void load()));
 }
 
 /** @type {import('./machines-panel.js').Sub} */
