@@ -4,9 +4,9 @@
 Four main tabs (the 2026-12-21 redesign: Tasks, Decisions, Business, System), the logo opens Team; a main tab with more
 than one page gets one group row; the other pages are a ⌘K search away (HIDDEN).
 Grouped by what he does there (2026-11-22, "home under System doesn't make sense"):
-  Team       what the agents did: results, one task's journey, the week, the build log, Lighthouse's Today and the wall
-             TV. Team is the home: no tab of its own (his call 2026-12-14), the Beacon logo opens it and its row shows
-             on its pages.
+  Team       what the agents did: results, one task's journey, how the work moves, the week, the build log,
+             Lighthouse's Today and the wall TV. Team is the home: no tab of its own (his call
+             2026-12-14), the Beacon logo opens it and its row shows on its pages.
   Tasks      the work
   Decisions  his say
   Business   users and money: leads, money, the apps clients pay for
@@ -55,7 +55,8 @@ HOME = 'team'  # the group the logo opens; it gets no main tab (2026-12-14: "you
 
 # (key, label, [(page id, label, href)]); the first page is where the main tab goes
 NAV = [
-    ('team', 'Team', [('team', 'Results', '/team'), ('journey', 'Journeys', '/journey'), ('week', 'Week', '/week'),
+    ('team', 'Team', [('team', 'Results', '/team'), ('journey', 'Journeys', '/journey'),
+                      ('factory', 'Factory', '/factory'), ('week', 'Week', '/week'),
                       ('buildlog', 'Build log', '/buildlog'), ('today', 'Today', '/lighthouse/today'),
                       ('wall', 'Wall', '/lighthouse/dashboard')]),
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
@@ -79,7 +80,7 @@ PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks'
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
          'inbox.html': 'inbox', 'week.html': 'week', 'journey.html': 'journey', 'usage-map.html': 'usage-map', 'map.html': 'map',
          'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map',
-         'events.html': 'events', 'clients.html': 'clients'}
+         'events.html': 'events', 'clients.html': 'clients', 'factory.html': 'factory'}
 
 
 def header_nav(page):
