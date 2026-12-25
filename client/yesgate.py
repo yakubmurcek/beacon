@@ -90,7 +90,12 @@ def offer_key(t: Tools, repo: str, keys: list[J], view: J, log: J) -> None:
             known.clear()
             known.update(id=offer['id'], pr=made)
         pr = str(known['pr'])
-        if not _only_adds(t, repo, pr, keys, offer):
+        try:
+            fine = _only_adds(t, repo, pr, keys, offer)
+        except Exception:  # GitHub is down: a link nobody could look into is not shown, and the next pass looks again
+            t.hub('/api/yes/list', {'keys': keys, 'offer_pr': ''})
+            raise
+        if not fine:
             pr, note = '', KEY_ALTERED
     t.hub('/api/yes/list', {'keys': keys, 'offer_pr': pr, 'offer_note': note})
 
@@ -101,16 +106,19 @@ def _only_adds(t: Tools, repo: str, url: str, keys: list[J], offer: J) -> bool:
     number = url.rsplit('/', 1)[-1]
     pr = cast(J, t.gh_json(['api', f'repos/{repo}/pulls/{number}'], t.env))
     files = cast(list[J], t.gh_json(['api', f'repos/{repo}/pulls/{number}/files?per_page=100'], t.env))
-    if [f.get('filename') for f in files] != [KEYS_FILE]:
+    if [(f.get('filename'), f.get('status') == 'removed') for f in files] != [(KEYS_FILE, False)]:
         return False
-    got: Any = t.gh_json(['api', '-H', 'Accept: application/vnd.github.raw',
-                          f"repos/{repo}/contents/{KEYS_FILE}?ref={pr['head']['sha']}"], t.env)
+    try:
+        got: Any = t.gh_json(['api', '-H', 'Accept: application/vnd.github.raw',
+                              f"repos/{repo}/contents/{KEYS_FILE}?ref={pr['head']['sha']}"], t.env)
+    except ValueError:  # not JSON: merged, it would leave him with no readable key
+        return False
     inside: Any = cast(J, got).get('keys') if isinstance(got, dict) else None
     if not isinstance(inside, list) or not all(isinstance(k, dict) for k in cast(list[Any], inside)):
         return False
-    there = [[k.get(x) for x in KEY_FIELDS] for k in cast(list[J], inside)]
-    new = [offer.get(x) for x in KEY_FIELDS]
-    return new in there and all(k == new or k in [[o.get(x) for x in KEY_FIELDS] for o in keys] for k in there)
+    def plain(some: list[J]) -> list[list[str]]:
+        return sorted([str(k.get(x)) for x in KEY_FIELDS] for k in some)
+    return plain(cast(list[J], inside)) == plain([*keys, offer])
 
 
 def _key_pr(t: Tools, repo: str, keys: list[J], offer: J, code: str) -> str:

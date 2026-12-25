@@ -1,6 +1,7 @@
 """What the merge gate does with the owner's one yes (task 2764, client/yesgate.py): passes over fake pull requests, with
 the hub's real list (hub/owneryes.py) and a real signature. Then going live and back, and a new passkey."""
 import base64
+import contextlib
 import copy
 import http.client
 import importlib
@@ -176,6 +177,7 @@ class TheGate(GateHarness):
         self.passes()
         low = self.pr(1, 'fix: b', statusCheckRollup=GREEN, headRefOid='new')
         self.files[1] = [self.file('lib/x.ts')]
+        self.assertTrue(self.agent.needs_signed_yes(low['url'], {}))  # a typed merge does not finish it either
         self.assertEqual(self.passes(low, times=2), [])
         self.assertEqual(self.listed()[1]['state'], 'ask')
 
@@ -529,10 +531,21 @@ class ANewKey(unittest.TestCase):
         theirs = Phone().key  # an agent's own key: a look-alike pull request, or a push to the real one
         for touched, inside in (([yesgate.KEYS_FILE], [old.key, theirs]), ([yesgate.KEYS_FILE], [old.key, phone.key, theirs]),
                                 ([yesgate.KEYS_FILE], [{**phone.key, 'key': theirs['key']}]),
-                                ([yesgate.KEYS_FILE, 'client/yesgate.py'], [old.key, phone.key]), ([], [phone.key])):
+                                ([yesgate.KEYS_FILE, 'client/yesgate.py'], [old.key, phone.key]), ([], [phone.key]),
+                                ([yesgate.KEYS_FILE], [phone.key])):  # the last one drops the key he has
             self.touched, self.inside = touched, inside
             yesgate.offer_key(tools, 'o/hub', [old.key], {'offer': phone.key}, log)
             self.assertEqual((told[-1]['offer_pr'], told[-1]['offer_note']), ('', yesgate.KEY_ALTERED))
+        self.touched, self.inside = [yesgate.KEYS_FILE], [old.key, phone.key]
+        for error, note in ((ValueError('no JSON'), yesgate.KEY_ALTERED), (RuntimeError('HTTP 502'), None)):
+            def broken(args, env, error=error):
+                if args[-1].endswith('?ref=h'):
+                    raise error
+                return gh(args, env)
+            tools.gh_json = broken
+            with contextlib.suppress(RuntimeError):
+                yesgate.offer_key(tools, 'o/hub', [old.key], {'offer': phone.key}, log)
+            self.assertEqual((told[-1]['offer_pr'], told[-1].get('offer_note')), ('', note))  # never the old link
 
     def test_only_a_missing_file_means_no_keys(self):
         def fails(why, seen=True):

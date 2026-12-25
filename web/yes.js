@@ -31,8 +31,8 @@ const PICKS = { merge: { icon: 'check', word: 'Merge' }, look: { icon: 'eye', wo
 
 const MY_CODE = 'yes.code';  // the code of the passkey made here, worked out here: the hub's word for it proves nothing
 const box = /** @type {HTMLElement} */ (document.getElementById('yes'));
-/** @type {{view: View | null, ticks: Map<string, boolean>, saying: string, busy: boolean, more: boolean, sig: string}} */
-const st = { view: null, ticks: new Map(), saying: '', busy: false, more: false, sig: '' };
+/** @type {{view: View | null, ticks: Map<string, boolean>, saying: string, busy: boolean, more: boolean, one: string, sig: string}} */
+const st = { view: null, ticks: new Map(), saying: '', busy: false, more: false, one: '', sig: '' };
 
 const b64 = (/** @type {ArrayBuffer} */ raw) => btoa(String.fromCharCode(...new Uint8Array(raw))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const bytes = (/** @type {string} */ text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -51,11 +51,19 @@ const agreed = (/** @type {Item} */ i) => i.state !== 'fixing'
 const asks = (/** @type {Item} */ i) => i.state !== 'fixing' && !agreed(i) && !refused(i);
 const refused = (/** @type {Item} */ i) => (st.view?.nos || []).some((n) => n.url === i.url && n.changes === i.changes);
 const open = () => all().filter(({ item }) => asks(item));
-/** A yes covers only what stands on his screen: one change, or all of them once he taps "See all". */
-const shown = () => (st.more ? open() : open().slice(0, 1));
+const idOf = (/** @type {Item} */ i) => `${i.url} ${i.changes}`;
+/** A yes covers only what stands on his screen: one change, or all of them once he taps "See all". The one stays until
+ * it is settled, so a refresh never swaps it for another under his finger. */
+function shown() {
+  const waiting = open();
+  if (st.more) return waiting;
+  const one = waiting.find((x) => idOf(x.item) === st.one) || waiting[0];
+  st.one = one ? idOf(one.item) : '';
+  return one ? [one] : [];
+}
 const single = () => shown().length === 1;
 /** The only change on the screen needs no tick: the button under it is about that one. */
-const ticked = (/** @type {Item} */ i) => single() || (st.ticks.get(`${i.url} ${i.changes}`) ?? i.pick === 'merge');
+const ticked = (/** @type {Item} */ i) => single() || (st.ticks.get(idOf(i)) ?? i.pick === 'merge');
 
 /** What a passkey failure means for him. */
 function why(/** @type {unknown} */ e) {
@@ -133,7 +141,7 @@ function row(/** @type {{slug: string, item: Item}} */ { slug, item: i }) {
   const asking = asks(i);
   const pick = PICKS[i.pick] || PICKS.look;
   const tick = asking && !single() && h('input', { type: 'checkbox', checked: ticked(i), 'aria-label': `Yes to ${i.title}`,
-    onchange: (/** @type {Event} */ e) => { st.ticks.set(`${i.url} ${i.changes}`, /** @type {HTMLInputElement} */ (e.currentTarget).checked); paint(); } });
+    onchange: (/** @type {Event} */ e) => { st.ticks.set(idOf(i), /** @type {HTMLInputElement} */ (e.currentTarget).checked); paint(); } });
   return h('li', { class: `yes-row${asking ? '' : ' settled'}${asking && single() ? ' alone' : ''}` },
     h('label', { class: 'yes-main' }, tick || (!asking && h('span', { class: 'yes-dot', 'aria-hidden': 'true' })),
       h('span', { class: 'yes-text' }, h('strong', {}, i.title), h('span', { class: 'yes-says' }, i.says))),

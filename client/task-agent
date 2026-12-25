@@ -3231,10 +3231,12 @@ def automerge_one(pr, rules, env, tried, yes='', still=None):
         return False  # the kill switch, or his "Take back", came while it reviewed
     if tries_used(pr, tried):  # counted before the call, so a merge that hangs counts too
         tried[pr['url']] = pr['headRefOid']
-    if (not passed or yes) and tried.get(pr['url'] + '#said') != pr['headRefOid']:  # once per head, not per try
-        tried[pr['url'] + '#said'] = pr['headRefOid']
+    record = f"{pr['headRefOid']} {yes}"
+    if (not passed or yes) and tried.get(pr['url'] + '#said') != record:  # once per head and yes, not per try
         said = (yes and yes + '\n\n') + (rules.get('rollback') or ROLLBACK)
-        subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', said], env=env, capture_output=True, timeout=60, check=False)
+        c = subprocess.run([GH, 'pr', 'comment', pr['url'], '--body', said], env=env, capture_output=True, timeout=60, check=False)
+        if not c.returncode:
+            tried[pr['url'] + '#said'] = record
     r = subprocess.run([GH, 'pr', 'merge', pr['url'], '--squash', '--delete-branch', '--match-head-commit',
                         pr['headRefOid']], env=env, capture_output=True, text=True, timeout=120, check=False)
     if r.returncode:
@@ -3969,7 +3971,7 @@ def needs_signed_yes(url, env):
     try:
         repos = cli.call('/api/yes').get('repos') or {}
         kept = (merged_today({'repo': slug})[1].get('_yes') or {}).get(slug) or {}
-        if url in (kept.get('raised') or {}):  # the reviewer called it risky, whatever a second one says
+        if yesgate.raised(kept, pr):  # the reviewer called it risky, whatever a second one says, or he said no
             return True
         if any(i['url'] == url for i in (repos.get(slug) or {}).get('items') or []):
             return True  # also what only the reviewer called risky
