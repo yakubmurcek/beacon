@@ -28,6 +28,7 @@ Get = Callable[[str], tuple[int, bytes]]
 KEYS_FILE = '.agent/owner-keys.json'
 JUDGE_A_PASS = 5  # reviews for the list per repo and pass: a pass stays minutes long, the next one goes on
 HAND_BACKS_A_DAY = 5  # changes per repo sent back to their agent in 24 h: each is a full agent run on the plan
+UNREAD_MAX = 3  # reviews of the same content that could not run; then he sees it, and it holds up no other review
 HAND_BACKS_EACH = 2  # the same change goes back this often; then he sees it with what is still wrong
 DONE_SHOWN = 2 * 86400  # merged by his yes: stays on the list this long, with when it went live
 TELL_GAP = 6 * 3600  # the list's own notice, at most this often
@@ -44,7 +45,7 @@ class Tools:
     task_of: Callable[[str], J | None]
     note: Callable[[Any, str], None]
     busy: Callable[[J], bool]  # a session is on this task right now, or a question on it waits
-    judge: Callable[[str, J], J | None]  # agentrun.judge: None = it did not run, asked again next pass
+    judge: Callable[[str, J], J | None]  # the review; None = the plan's limit, asked again; {'unread': why} = it did not run
     synced: Callable[[str, J], bool]  # the PR's head is that head plus only GitHub's own updates from the base
     send: Callable[[list[str]], None]
     now: Callable[[], float]
@@ -140,13 +141,32 @@ def area(why: str) -> str:
 
 # ------------------------------------------------------------------ one repo's pass
 
-MEMORY = ('verdicts', 'raised', 'refused', 'handed', 'going', 'told')  # what a repo's log keeps per open PR
+MEMORY = ('verdicts', 'raised', 'refused', 'handed', 'going', 'told', 'unread')  # what a repo's log keeps per open PR
 
 
 def raised(log: J, pr: J, files: list[J]) -> str:
     """The reviewer called this content risky before: that stays, nothing lowers it, also while his keys can't be read."""
     got = cast(J, cast(J, log.get('raised') or {}).get(pr['url']) or {})
     return str(got['why']) if got.get('changes') == owneryes.fingerprint(files) else ''
+
+
+def raise_risk(log: J, pr: J, files: list[J], why: str, verdict: J | None, task: J | None) -> None:
+    """Keeps that the reviewer called this content risky, also in a pass without his keys: it is asked only once."""
+    changes = owneryes.fingerprint(files)
+    log.setdefault('raised', {})[pr['url']] = {'changes': changes, 'why': why}
+    if verdict and task:
+        keep_verdict(log, pr, changes, verdict, task)
+
+
+def keep_verdict(log: J, pr: J, changes: str, verdict: J, task: J) -> J:
+    kept = {**verdict, 'changes': changes, 'head': pr['headRefOid'], 'task': task['id'], 'task_title': task.get('title')}
+    log.setdefault('verdicts', {})[pr['url']] = kept
+    return kept
+
+
+def failed_checks(pr: J) -> list[str]:
+    return [str(c.get('name') or c.get('context') or 'a check') for c in cast(list[J], pr.get('statusCheckRollup') or [])
+            if (c.get('conclusion') or c.get('state')) in ('FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE')]
 
 
 class Round:
@@ -172,12 +192,6 @@ class Round:
     def said(self, url: str) -> bool:
         """He said yes to this PR at some point: such PRs go first."""
         return any(self._names(y, url) for y in self.yeses)
-
-    def raise_risk(self, pr: J, files: list[J], why: str, verdict: J | None, task: J | None) -> None:
-        changes = owneryes.fingerprint(files)
-        self.log['raised'][pr['url']] = {'changes': changes, 'why': why}
-        if verdict and task:
-            self._keep_verdict(pr, changes, verdict, task)
 
     def not_his(self, pr: J) -> None:
         self.gone.add(pr['url'])
@@ -212,6 +226,10 @@ class Round:
         yes = self._yes(pr, changes)
         if pr.get('mergeable') == 'CONFLICTING':
             return False, self._stuck(pr, changes, files, why, 'it conflicts with main: merge main into the branch and solve it')
+        red = failed_checks(pr)
+        if red and not self.said(url) and self._hand_back(pr, changes, f"a check failed: {', '.join(red)[:200]}"):
+            self.not_his(pr)
+            return False, 'back with its agent: a check failed'
         verdict = self._verdict(pr, changes, green)
         if not verdict:
             was = self.before.get(url)
@@ -225,7 +243,7 @@ class Round:
             return False, 'its checks have not all passed, or its review has not run yet'
         if not verdict['pass']:
             findings = '; '.join(cast(list[str], verdict.get('findings') or []))[:600]
-            if not yes and self._hand_back(pr, changes, f'the review found: {findings}'):
+            if not yes and not verdict.get('unread') and self._hand_back(pr, changes, f'the review found: {findings}'):
                 self.not_his(pr)
                 return False, 'back with its agent: the review found something'
             # the same words with his yes as before it: they are what he signed
@@ -237,7 +255,7 @@ class Round:
             return False, f'his yes is in; it goes after #{self.flying.rsplit("/", 1)[-1]}'
         return True, ''
 
-    def landing(self, pr: J, stopped_by: str) -> str:
+    def landing(self, pr: J, stopped_by: str, for_agent: bool = True) -> str:
         """An approved change did not merge this pass. '' = GitHub updates or checks it (the next one waits), else what
         stopped it: its agent gets it back and the next one goes on. Returns why it waits."""
         item = self.items[pr['url']]
@@ -245,13 +263,14 @@ class Round:
         if since['changes'] != item['changes'] or self.t.now() - since.get('seen', since['at']) > PAUSE:
             since.update(changes=item['changes'], at=self.t.now())
         since['seen'] = self.t.now()
-        if not stopped_by and self.t.now() - since['at'] > GOING_MAX:
-            stopped_by = 'it did not get through its update and checks in two hours'
+        if (not stopped_by or not for_agent) and self.t.now() - since['at'] > GOING_MAX:
+            for_agent, stopped_by = True, 'it did not get through its update and checks in two hours'
         if not stopped_by:
             self.flying, item['state'] = pr['url'], 'going'
             return 'his yes is in; it is being brought up to date and checked'
         item.update(state='fixing', note=f'It could not go live yet: {stopped_by}.')
-        self._hand_back(pr, item['changes'], stopped_by)
+        if for_agent:
+            self._hand_back(pr, item['changes'], stopped_by)
         return stopped_by
 
     def merged(self, pr: J, live: str) -> None:
@@ -309,12 +328,14 @@ class Round:
         got = self.t.judge(pr['url'], task)
         if got is None:
             return None
-        return self._keep_verdict(pr, changes, got, task)
-
-    def _keep_verdict(self, pr: J, changes: str, verdict: J, task: J) -> J:
-        self.log['verdicts'][pr['url']] = {**verdict, 'changes': changes, 'head': pr['headRefOid'], 'task': task['id'],
-                                           'task_title': task.get('title')}
-        return self.log['verdicts'][pr['url']]
+        if got.get('unread'):
+            was = cast(J, self.log['unread'].get(pr['url']) or {})
+            tries = 1 + (int(was['tries']) if was.get('changes') == changes else 0)
+            self.log['unread'][pr['url']] = {'changes': changes, 'tries': tries}
+            if tries < UNREAD_MAX:
+                return None
+            got = {**got, 'pass': False, 'findings': [f"nobody could review it: {got['unread']}"]}
+        return keep_verdict(self.log, pr, changes, got, task)
 
     def _list(self, pr: J, files: list[J], why: str, verdict: J, yes: J | None) -> None:
         url, changes = pr['url'], verdict['changes']
@@ -417,6 +438,18 @@ def live_commit(conf: J, get: Get = _get) -> str:
         return ''
 
 
+def _shut_page(conf: J, get: Get) -> str:
+    """The first of the pages that does not open, as a sentence; '' when all do."""
+    for page in cast(list[str], conf.get('pages') or []):
+        try:
+            opened = get(page)[0] == 200
+        except OSError:
+            opened = False
+        if not opened:
+            return f'{page} did not open'
+    return ''
+
+
 def _put(conf: J, commit: str, run: Callable[..., Any], get: Get, sleep: Callable[[float], None]) -> str:
     """One deploy and a look at it: '' = this commit runs and its pages open, else what went wrong."""
     try:
@@ -431,14 +464,7 @@ def _put(conf: J, commit: str, run: Callable[..., Any], get: Get, sleep: Callabl
         sleep(3)
     else:
         return 'the new version did not start'
-    for page in cast(list[str], conf.get('pages') or []):
-        try:
-            opened = get(page)[0] == 200
-        except OSError:
-            opened = False
-        if not opened:
-            return f'{page} did not open'
-    return ''
+    return _shut_page(conf, get)
 
 
 def go_live(conf: J, sha: str, run: Callable[..., Any] = subprocess.run, get: Get = _get,
@@ -453,7 +479,10 @@ def go_live(conf: J, sha: str, run: Callable[..., Any] = subprocess.run, get: Ge
         before = live_commit(conf, get)
     if not SHA.fullmatch(sha) or not SHA.fullmatch(before):
         return LATER  # without the running version there is no way back, so nothing was touched
-    wrong = '' if before == sha else _put(conf, sha, run, get, sleep)
+    if before == sha:  # it runs already: a deploy cut short, or someone else's; which one ran before is not known
+        shut = _shut_page(conf, get)
+        return f'{shut}; it was live already, so nothing was put back' if shut else 'live'
+    wrong = _put(conf, sha, run, get, sleep)
     if not wrong:
         return 'live'
     back = _put(conf, before, run, get, sleep)

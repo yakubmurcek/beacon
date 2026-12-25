@@ -35,6 +35,7 @@ MAX_ITEMS = 50
 ITEM_FIELDS = ('url', 'changes', 'head', 'title', 'says', 'pick', 'pick_why', 'area', 'review')
 SEEN_FIELDS = tuple(k for k in ITEM_FIELDS if k != 'head')  # GitHub's own updates move the head under the open page
 PR = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/\d+')
+KEY_HOME = re.compile(r'(?:https://|http://(?=localhost))([\w.-]+)(?::\d+)?')  # where a passkey is made and used
 PRESENT_AND_VERIFIED = 0x01 | 0x04  # WebAuthn flags: someone was there, and proved to be the device's owner
 
 
@@ -133,6 +134,17 @@ def item_for(record: J, url: str) -> J | None:
 
 # ------------------------------------------------------------------ the hub's side: keep and show
 
+def _check_links(body: J) -> None:
+    """Whatever the page makes a link of is a pull request or a passkey's own https page, never a script."""
+    links = [str(cast(J, i).get('url')) for part in ('items', 'done') for i in cast(list[Any], body.get(part) or [])
+             if isinstance(i, dict)] + ([str(body['offer_pr'])] if body.get('offer_pr') else [])
+    if not all(PR.fullmatch(x) for x in links):
+        raise ValueError('every link here is a pull request')
+    keys = cast(list[Any], body.get('keys') or [])
+    if not all(isinstance(k, dict) and KEY_HOME.fullmatch(str(cast(J, k).get('origin'))) for k in keys):
+        raise ValueError('a key belongs to an https page')
+
+
 class YesList:
     """The list, his answers and his keys in one JSON file next to the hub's database."""
 
@@ -147,7 +159,7 @@ class YesList:
         except FileNotFoundError:
             got = {}
         out = cast(J, got)
-        blank: J = {'repos': {}, 'yeses': [], 'nos': [], 'keys': [], 'offer': None}
+        blank: J = {'repos': {}, 'yeses': [], 'nos': [], 'keys': [], 'offer': None, 'used': {}}
         return {**blank, **out}
 
     def _write(self, data: J) -> None:
@@ -168,6 +180,7 @@ class YesList:
         """The gate's report: one repo's list, or the keys it trusts. An answer goes once its change left the list."""
         with self.lock:
             data = self._read()
+            _check_links(body)
             if isinstance(body.get('keys'), list):
                 data['keys'] = body['keys']
                 offer = cast('J | None', data['offer'])
@@ -209,6 +222,10 @@ class YesList:
                 listed = self._listed(data, str(i['url']))
                 if not listed or any(str(i[k]) != listed[k] for k in SEEN_FIELDS):
                     raise ValueError(f'“{i["title"]}” changed since you opened the page: look at it again')
+            nonce, used = str(record['yes']['nonce']), cast('dict[str, float]', data['used'])
+            if nonce in used:  # sent again by someone who read it here: a yes he took back must stay back
+                raise ValueError('this yes was already given: confirm again')
+            data['used'] = {n: at for n, at in used.items() if at > self.clock() - GOOD_FOR - CLOCK_SLACK} | {nonce: self.clock()}
             urls = {str(i['url']) for i in items}
             data['nos'] = [n for n in cast(list[J], data['nos']) if n['url'] not in urls]
             data['yeses'].append(record)
@@ -246,7 +263,7 @@ class YesList:
     def offer(self, body: J) -> J:
         """A passkey he just made. It counts only once his merge puts it in the repo; until then it is an offer."""
         key = {k: str(body.get(k) or '') for k in ('id', 'key', 'rp', 'origin', 'device')}
-        host = re.fullmatch(r'(?:https://|http://(?=localhost))([\w.-]+)(?::\d+)?', key['origin'])
+        host = KEY_HOME.fullmatch(key['origin'])
         if not re.fullmatch(r'[\w-]{16,1400}', key['id']) or not host or host.group(1) != key['rp']:
             raise ValueError('not a passkey of this page')
         try:

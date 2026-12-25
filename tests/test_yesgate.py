@@ -337,6 +337,63 @@ class TheGate(GateHarness):
         self.agent.automerge()
         self.assertTrue([b for b in self.tasks if b['status'] == 'done'])
 
+    def test_nothing_else_merges_while_his_change_is_brought_up_to_date(self):
+        one = self.risky(1)
+        self.passes(one)
+        self.say_yes(1)
+        self.behind = {one['url']}
+        self.assertEqual(self.passes(one, self.pr(2, 'fix: a')), [])
+        self.behind = set()
+        self.assertEqual(self.passes(), [1, 2])
+
+    def test_risky_said_while_his_keys_could_not_be_read_is_kept(self):
+        self.fake(self.agent.agentrun, 'merge_gate', self.real_merge_gate)
+        self.agent.agentrun.checks = lambda *a: ('green', 'checks green')
+        read, self.agent.yesgate.trusted_keys = self.agent.yesgate.trusted_keys, self.down
+        self.passes(self.pr(1, 'fix: b', statusCheckRollup=GREEN))
+        self.assertTrue(self.agent.needs_signed_yes('https://github.com/o/app/pull/1', {}))
+        self.agent.yesgate.trusted_keys = read
+        self.assertEqual(self.passes(), [])
+        self.assertEqual((list(self.listed()), len(self.reviews)), ([1], 1))
+
+    def test_a_change_nobody_can_review_reaches_him_with_that_said(self):
+        self.agent.agentrun.review = lambda *a: self.agent.agentrun.Unfinished("the diff couldn't be read")
+        self.passes(self.risky(1), times=2)
+        self.assertEqual(self.listed(), {})
+        self.passes()
+        self.assertEqual((self.listed()[1]['pick'], self.listed()[1]['review'], self.tasks), ('look', 'Review has doubts', []))
+        self.assertIn('nobody could review it', self.listed()[1]['pick_why'])
+
+    def test_the_plans_limit_is_no_failed_review(self):
+        self.agent.agentrun.review = lambda *a: self.agent.agentrun.AtLimit('waits')
+        self.passes(self.risky(1), times=5)
+        self.assertEqual(self.listed(), {})
+
+    def test_a_refused_merge_is_tried_again_and_keeps_his_yes(self):
+        one, two = self.risky(1), self.risky(2)
+        self.passes(one, two)
+        self.say_yes(1, 2)
+        merge, tries = self.agent.automerge_one, []
+
+        def refused(pr, rules, env, tried, *a):
+            if pr['url'] == one['url'] and len(tries) < 2:
+                tries.append(1)
+                tried[pr['url']] = pr['headRefOid']
+                return False
+            return merge(pr, rules, env, tried, *a)
+        self.agent.automerge_one = refused
+        self.assertEqual(self.passes(), [2])
+        self.assertIn('did not take', self.listed()[1]['note'])
+        self.assertEqual(self.passes(one, times=2), [2, 1])
+        self.assertFalse([b for b in self.tasks if b['status'] == 'todo'])
+
+    def test_a_failed_check_goes_to_the_agent_before_any_review(self):
+        self.passes(self.risky(1))
+        self.prs[0]['statusCheckRollup'] = [{'name': 'ci', 'conclusion': 'FAILURE'}]
+        self.passes()
+        self.assertEqual((self.listed(), len(self.tasks)), ({}, 1))
+        self.assertIn('a check failed: ci', self.notes[0])
+
     def test_a_typed_merge_does_not_finish_a_risky_change(self):
         self.risky(1)
         self.assertTrue(self.agent.needs_signed_yes('https://github.com/o/app/pull/1', {}))
@@ -375,6 +432,7 @@ class GoingLive(unittest.TestCase):
     def test_it_goes_live_and_says_so(self):
         self.assertEqual((self.go(), self.live), ('live', self.NEW))
         self.assertEqual((self.go(start=self.NEW), self.ran), ('live', []))
+        self.assertIn('did not open', self.go(start=self.NEW, page_down=[self.NEW]))  # a deploy cut short is looked at too
 
     def test_what_breaks_is_put_back(self):
         for kw, why in (({'dead': [self.NEW]}, 'did not start'), ({'page_down': [self.NEW]}, 'did not open'),

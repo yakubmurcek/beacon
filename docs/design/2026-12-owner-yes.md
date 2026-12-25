@@ -19,9 +19,9 @@ others behind `main` again, so one click never finished anything. Narrowing the 
 
 The money rule is new: paths and lines about prices, payments, and what the agents themselves may spend.
 
-Replay over 60 merged and 42 open changes (2026-12-25, `files_problem` with the old and the new rules): 11 of 60 (before: 11)
-and 6 of 42 (before: 8) may land alone. The two more held touch files that draw the page he signs on. The new rules let
-nothing through that the old ones held.
+Replay over the last 60 merged and all 43 open changes (2026-12-25, `files_problem` with the old and the new rules): 11 of
+60 (before: 11) and 7 of 43 (before: 9) may land alone. The two more held touch scripts of the page he signs on. The new
+rules let nothing through that the old ones held.
 
 ## What a yes is
 
@@ -46,14 +46,16 @@ the title, the words, the pick and its reason, the area and what the review said
 | An agent on his own computer (looks like him to the tailnet) | no face or finger: the flag is not set, or the key is not trusted |
 | Anyone who edits the hub's files | the gate checks the signature again and compares the words with its own list |
 | A push after the yes | another fingerprint or a head that is not a plain sync: back to the list |
+| Someone who reads an old yes from the hub and sends it again | each yes counts once, so one he took back stays back |
 | A typed "merge" answer | refused for a change the fixed rules or the reviewer hold, once he has a passkey; also when GitHub can't say whether he has one |
 | An agent that opens its own key pull request with a look-alike title | it only counts if he merges it: the code in the title and in the file must be the one on his screen |
 
 **What this does not stop.** Agents push with his GitHub login. One that ignores its deny rules and has that login could
 call GitHub's merge itself, with or without this feature, and one with root on the gate's box could change the gate. The
 fix is a separate GitHub identity for agents (repo workflow standard, "Identity"), which needs his yes and is not part of
-this change. A page that lies would also get a real signature, so the files that draw and sign the list are denied paths. The hub
-serves them, though: someone who can edit the hub's checkout can still change what he sees before he signs. And the first
+this change. A page that lies would also get a real signature, so every script on it is a denied path (a test follows the imports). The hub
+serves them, though: someone who can edit the hub's checkout or its file can still change what he sees before he signs, or
+put back a yes he took back. And the first
 key rests on him comparing the code before he clicks Merge.
 
 ## What the gate does with it
@@ -61,10 +63,11 @@ key rests on him comparing the code before he clicks Merge.
 `client/yesgate.py`, inside the pass `client/task-agent` already makes every 10 minutes:
 
 1. A handed-over change the rules or the reviewer hold goes on the list once its checks are green and one review is in.
-   The reviewer writes what changes in plain words, and a pick (merge, don't, look first) with its reason.
+   The reviewer writes what changes in plain words, and a pick (merge, don't, look first) with its reason. A change nobody
+   could review in three tries is listed too, with that said.
 2. A conflict, a red check or a real finding goes back to the task's agent first, at most twice a change and five a day.
-3. His yes puts a change in front: brought up to date, checked again, merged at exactly that head. One at a time. If one
-   stops, or is not through its checks in two hours, its agent gets it back and the next one goes.
+3. His yes puts a change in front: brought up to date, checked again, merged at exactly that head. One at a time, and nothing
+   else merges there meanwhile, for that would put it behind again. If one stops, or is not through its checks in two hours, its agent gets it back and the next one goes.
 4. Settings `agent.deploy` put it live, open its pages, and put the version before back when that fails. The repo's gate
    then stops and says so at once, and the task stays open. When the running version does not answer, nothing is deployed:
    the next passes try again before anything else merges, and after six the repo stops.

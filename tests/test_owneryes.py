@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,7 +36,7 @@ class Phone:
     def yes(self, items, at=NOW, flags=0x05, **client):
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec
-        yes = {'items': [{k: i[k] for k in owneryes.ITEM_FIELDS} for i in items], 'at': int(at), 'nonce': 'n1'}
+        yes = {'items': [{k: i[k] for k in owneryes.ITEM_FIELDS} for i in items], 'at': int(at), 'nonce': os.urandom(8).hex()}
         challenge = owneryes.b64e(hashlib.sha256(owneryes.signed_text(yes)).digest())
         raw = json.dumps({'type': 'webauthn.get', 'origin': self.key['origin'], 'challenge': challenge, **client}).encode()
         auth = hashlib.sha256(self.key['rp'].encode()).digest() + bytes([flags]) + bytes(4)
@@ -143,6 +144,23 @@ class OnTheHub(LiveHub, unittest.TestCase):
         self.assertEqual(self.post('back', {'url': item(2)['url']})[0], 200)
         self.assertEqual(self.list.view()['yeses'][0]['back'], [item(2)['url']])
 
+    def test_a_yes_he_took_back_can_not_be_sent_again(self):
+        said = self.phone.yes([item(1)])
+        self.post('say', said)
+        self.post('back', {'url': item(1)['url']})
+        self.assertEqual(self.post('say', said)[0], 400)
+        self.post('list', {'repo': 'o/app', 'items': []}, self.AGENT)  # also once its change left and came back
+        self.post('list', {'repo': 'o/app', 'items': [item(1)]}, self.AGENT)
+        self.assertEqual(self.post('say', said)[0], 400)
+        self.assertEqual(self.post('say', self.phone.yes([item(1)]))[0], 200)
+
+    def test_nothing_the_page_links_to_can_be_a_script(self):
+        bad = 'javascript:alert(1)//https://github.com/o/app/pull/1'
+        for body in ({'keys': [{**self.phone.key, 'origin': bad}]}, {'keys': [], 'offer_pr': bad},
+                     {'repo': 'o/app', 'items': [item(1, url=bad)]}, {'repo': 'o/app', 'items': [], 'done': [{'url': bad}]}):
+            self.assertEqual(self.post('list', body, self.AGENT)[0], 400, body)
+        self.assertEqual(self.list.view()['keys'], [self.phone.key])
+
     def test_a_change_that_moved_since_the_page_opened_is_refused(self):
         got = self.post('say', self.phone.yes([item(1, changes='older')]))
         self.assertEqual(got[0], 400)
@@ -170,6 +188,23 @@ class OnTheHub(LiveHub, unittest.TestCase):
         self.assertIsNone(self.list.view()['offer'])
         self.assertEqual(self.post('say', new.yes([item(1)]))[0], 200)
         self.assertEqual(self.post('key', {**new.key, 'rp': 'other'})[0], 400)
+
+
+class TheSigningPage(unittest.TestCase):
+    def test_every_script_on_it_waits_for_his_yes(self):
+        with open(os.path.join(ROOT, '.agent', 'automerge.json'), encoding='utf-8') as f:
+            deny = json.load(f)['deny_paths']
+        with open(os.path.join(ROOT, 'web', 'questions.html'), encoding='utf-8') as f:
+            left = re.findall(r'<script[^>]* src="([\w-]+\.js)"', f.read())
+        seen = set()
+        while left:
+            name = left.pop()
+            if name not in seen:
+                seen.add(name)
+                with open(os.path.join(ROOT, 'web', name), encoding='utf-8') as f:
+                    left += re.findall(r"(?:from|import)\s*\(?\s*['\"]\./([\w-]+\.js)['\"]", f.read())
+        self.assertIn('yes.js', seen)
+        self.assertEqual([n for n in sorted(seen) if not any(re.search(d, f'web/{n}', re.I) for d in deny)], [])
 
 
 if __name__ == '__main__':
