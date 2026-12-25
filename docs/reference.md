@@ -1112,7 +1112,14 @@ Design: [docs/design/2026-12-usage-sensing.md](design/2026-12-usage-sensing.md).
   that opened nothing (`web/cmdk.js`). Batches go to `POST /api/ux` (`hub/ux.py`) every 15 s and when the page hides;
   offline they wait in `localStorage`. The hub keeps a batch only from his own tailnet login, never from the agents'
   token, a tagged server or another site's page (204 either way), and a browser driven by a program sends nothing,
-  so screenshots and checks never fill his numbers. Raw events stay in `ux_events` forever; `GET /api/ux?days=&device=`
+  so screenshots and checks never fill his numbers. An agent driving his own Chrome (Claude in Chrome: his login, no
+  webdriver flag) is caught another way: `tasks hook-gate` (`client/tasks`) posts each Beacon page such a call is
+  about to open to `POST /api/ux/agent` (one request, under a second), and every event carries its tab's id: a tab
+  whose *first* view opens that page within 90 s of the note is flagged once in `ux_agent_tabs` and left out of every
+  count (kept raw; the page shows how many agent views). Only the first view, so his own tab reloading the same page
+  stays his; the bare hub name counts as `/tasks` and an old redirected path as its new page. On a
+  computer, time counts only while the window has focus and he moved, typed or scrolled in the last minute (a tab
+  left on a second screen once counted 27 minutes). Raw events stay in `ux_events` forever; `GET /api/ux?days=&device=`
   counts them on read. Not covered yet: Money and Lighthouse (no `hub.js` there).
 - **Adapt** (not built): suggestions as decision cards, never applied by themselves, each change undone in one tap.
 
