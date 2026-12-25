@@ -774,6 +774,11 @@ Loose ends, every run, quietly (a task note, no push):
   with a later note (a review ask, a question) has moved past its PR and is left alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
 - Each housekeeping step (page answers, PR check, routing) fails on its own: a hub blip in one
   never stops the others or the queue. `task-agent --dry-run` shows the queue and the prompt.
+- **What the gate leaves to the owner** follows claude.dev "Rethinking Claude Code best practices" (2026-12-16): the files
+  that decide what passes, sign-in and secrets, the database shape. A rule goes only when a replay of merged PRs shows it
+  held safe ones (2026-12-22: token counts and lists of field names read as keys).
+- **Without `~/.claude`** the repo's own `.claude/settings.json` still refuses merges and what can't be undone; in a
+  cloud session `.claude/hooks/on-stop.sh` also runs the fast check at a turn's end, at most three times per change.
 - **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
   runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
   `task-agent --id N` keep working. A file (`~/.local/state/task-agent/paused`), so it survives

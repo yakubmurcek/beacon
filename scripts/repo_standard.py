@@ -205,9 +205,9 @@ def ruleset_body(required: list[str], codeql: bool, current: Any = None) -> dict
                         {'type': 'pull_request', 'parameters': {
                             'required_approving_review_count': 0, 'dismiss_stale_reviews_on_push': False,
                             'require_code_owner_review': False, 'require_last_push_approval': False,
-                            'required_review_thread_resolution': False,
                             **(dig(rule(current, 'pull_request'), 'parameters') or {}),
-                            'allowed_merge_methods': ['squash']}}]
+                            # A review's open comment blocks the merge (claude.dev, "Rethinking Claude Code best practices")
+                            'required_review_thread_resolution': True, 'allowed_merge_methods': ['squash']}}]
     if checks:  # GitHub refuses an empty list: until a PR reports one, PR + no force push only
         rules.append({'type': 'required_status_checks', 'parameters': {
             'strict_required_status_checks_policy': True, 'do_not_enforce_on_create': False,
@@ -649,6 +649,8 @@ def drift_ruleset(rs: Any, have: set[str], rules: Any) -> list[str]:
                                                  'required_status_checks', 'code_scanning') if not rule(rs, kind)]
     methods = dig(rule(rs, 'pull_request'), 'parameters', 'allowed_merge_methods') or ['squash']
     out += [] if methods == ['squash'] else [f'ruleset allows merge methods {methods}, should be squash only']
+    out += [] if dig(rule(rs, 'pull_request'), 'parameters', 'required_review_thread_resolution') is not False else [
+        'an open review comment does not block a merge (run apply)']
     rsc: dict[str, Any] = dig(rule(rs, 'required_status_checks'), 'parameters') or {}
     out += ['required checks need not be up to date with main (strict is off)'] if rsc and not rsc.get(
         'strict_required_status_checks_policy') else []

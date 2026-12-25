@@ -3283,6 +3283,34 @@ class AutoMergeTest(unittest.TestCase):
             self.assertIn(f'touches {path}', got, path)
         self.assertEqual(self.agent.files_problem([self.file('web/tasks.js', patch='+x = 1')], rules), '')
 
+    def test_beacon_does_not_hold_words_that_only_look_like_keys(self):
+        """Each held a safe PR for the owner in December 2026: a count of model tokens, a list of field
+        names. Any other name still waits, plural or not."""
+        rules = self.beacon_rules()
+        for line in ["cap = consts['DAILY_TOKENS']", 'MAX_TOKENS = 4096', "HANDS_KEYS = (':sources',)", 'const WEEK_KEYS = []']:
+            self.assertEqual(self.agent.files_problem([self.file('hub/x.py', patch=f'+{line}')], rules), '', line)
+        for line in ['TASKS_TOKENS = []', 'MAX_TOKEN = x', 'API_KEYS = {}', 'SSH_KEYS = []', 'MY_SECRETS', 'VAPID_KEY',
+                     'DAILY_TOKENS = GH_TOKEN', 'WEEK_KEYS = [MCP_KEY]', 'AUTHORIZED_KEYS = [k]', 'ADMIN_KEYS', 'X_WEEK_KEYS']:
+            self.assertIn('it adds', self.agent.files_problem([self.file('hub/x.py', patch=f'+{line}')], rules), line)
+        # Live config for every section a deployment leaves out, commands included (hub/uptime.py, hub/backups.py).
+        self.assertIn('touches', self.agent.files_problem([self.file('config.example.json', patch='+  "x": 1')], rules))
+
+    def test_a_green_pr_a_branch_rule_blocks_is_not_reviewed_and_merges_once_it_is_free(self):
+        state, real = {'mergeStateStatus': 'BLOCKED'}, self.agent.gh_json
+        self.agent.gh_json = lambda args, env: state if args[-1] == 'mergeStateStatus' else real(args, env)
+        self.prs = [self.pr(1, 'fix: a')]
+        told = []
+        self.agent.say_stuck = lambda rules, prs, waiting, log: told.append(next(iter(waiting.values()), ''))
+        for status in ('BLOCKED', 'UNKNOWN'):
+            state['mergeStateStatus'] = status
+            self.agent.automerge()
+            self.assertEqual((self.gates, self.merged), ([], []))
+        self.assertIn('open review comment', told[0])  # the stuck notice names the real reason
+        self.assertIn('GitHub has not worked out', told[1])
+        state['mergeStateStatus'] = 'CLEAN'
+        self.agent.automerge()
+        self.assertEqual(len(self.merged), 1)
+
     def test_beacon_holds_lines_that_touch_keys_data_or_the_database_shape(self):
         rules = self.beacon_rules()
         held = ['con.execute("CREATE INDEX IF NOT EXISTS i ON t(a)")', 'DROP VIEW v', 'DROP TRIGGER t',
