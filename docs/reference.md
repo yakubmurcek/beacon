@@ -279,7 +279,19 @@ token). The assistant's own model does the talking: `beacon_numbers` hands it ev
 `beacon_show` takes the same card specs as Labs and returns them filled with live data, and the host draws them with
 `ui://beacon/cards-v1`, one HTML page built from Labs' own card CSS and JS plus the MCP Apps handshake. Claude on his
 Mac reaches it over the tailnet through `client/beacon-mcp` (a stdio bridge, no key: `tailscale serve` vouches for his
-login). Phone Claude and ChatGPT connect from their own servers, so they need it on the internet: not opened.
+login). Phone Claude and ChatGPT connect from their own servers, so they need it on the internet: `POST /mcp/<key>`
+is that door. The key is `BEACON_MCP_KEY` in the hub's environment (32+ characters; unset or shorter = the path
+answers 404, like a wrong key), and it stands in for the login, so the link is a secret. Put a reverse proxy in front
+that lets only the assistant's own address ranges through and strips any identity headers; the connector's URL in
+the assistant's settings is `https://<public host>/mcp/<key>`. Both tools only read.
+
+**Session text is his (task 1833).** `/api/session` (a session's prompts in full) and `/api/search` (matching
+prompt snippets) answer only his tailnet login or `Authorization: Bearer $TASKS_TOKEN`, like Knowledge; any other
+tailnet device, one of the tailnet's tagged servers included, gets a 401, so a script reading them sends the token.
+`/api/day` and `/api/range` stay open for the numbers, but for such a caller every session's `first_prompt` is
+`null` and a name written from it is left out (a linked task's title stays). Still open to the whole tailnet:
+`/api/live` (the wall reads it), with each running session's name, step and the first 300 characters of its last prompt, and
+`/api/team`, whose rows can carry the first 160 characters of a prompt when a session has no other text.
 
 ## What gets read
 
@@ -438,6 +450,11 @@ latest snapshot per machine:
 - **doing**: the last tool call as a short line ("Editing store.py", "$ npm test") or the
   first line of its last reply. **prompt**: the last thing a human typed to it. Both redacted.
 - **helpers**: subagents that wrote in the last 90 seconds.
+- **After its turn**: a session whose turn ended still reads `working` while a helper agent or a background
+  shell job it started runs (`doing` is `Background: $ <cmd>`), and `waiting` ("Waiting for your answer") when the
+  only job is a `tasks wait`. A dev server, bundler or watcher it left running (`expo start`, `npm run dev`,
+  `vite`, `--watch`, `tail -f`: `SERVER_JOB` in `collector/live.py`) is not work: it never ends by itself, so the
+  session keeps the state its turn ended in.
 - **id** is the same session id the events carry, so a live session joins its history.
 - A machine with no snapshot for 150 s is `online: false` with no sessions (asleep or off).
 
@@ -887,7 +904,7 @@ The list API carries each task's
 knows into the body: the why, what was decided, the files, a `## Done-test` (the `tasks` skill
 says so). On top, the agent's prompt quotes what he typed in every session linked to the task
 (the one that filed it, usually on the Mac), taken from the hub, which has every machine's
-prompts within seconds (`GET /api/session?session=<id>`; `machine` is optional), at most 15
+prompts within seconds (`GET /api/session?session=<id>` with the token; `machine` is optional), at most 15
 prompts and 8,000 characters. Replies aren't in the hub; for those the agent reads the whole
 conversation from gbrain (`get_page`, slug = the session id, `fuzzy: true`; search can't find a
 session by id), where a session lands about 5 minutes after it last spoke (checked 2026-10-07).

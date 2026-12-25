@@ -275,14 +275,14 @@ class Handler(BaseHTTPRequestHandler):
             # rendered as HTML
             self.wfile.write(body)  # NOSONAR
 
-    def send_cached(self, key, build, fresh=15, stale=0):
+    def send_cached(self, key, build, fresh=15, stale=0, view=lambda val: val):
         """A read that takes the hub long to build. A page (it sends X-Stale-Ok: web/shared.js api()) gets the last build at
         once, however old, marked stale when a newer one is on its way, and asks again. Anyone else gets one at most
-        `stale` seconds old, built while they wait when there is none."""
+        `stale` seconds old, built while they wait when there is none. `view`: this caller's part of the shared build."""
         if self.headers.get('X-Stale-Ok') == '1':
             val, old = CACHE.look(key, build, fresh=fresh, stale=PAGE_STALE)
-            return self.send_json(200, val, stale=old)
-        return self.send_json(200, CACHE.get(key, build, fresh=fresh, stale=stale) if stale else build())
+            return self.send_json(200, view(val), stale=old)
+        return self.send_json(200, view(CACHE.get(key, build, fresh=fresh, stale=stale) if stale else build()))
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -387,14 +387,34 @@ class Handler(BaseHTTPRequestHandler):
         """0.7 s to build: the last build at once, a fresh one behind it."""
         date, filt = q.get('date') or self.store.today(), parse_filter(q)
         return self.send_cached(('day', date, filt), lambda: self.titled(self.store.day(date, filt)),
-                                **FRESH(date >= self.store.today()))
+                                view=self.own_text, **FRESH(date >= self.store.today()))
 
     def get_range(self, path, q):
         a, b, filt = q['from'], q['to'], parse_filter(q)
         return self.send_cached(('range', a, b, filt), lambda: self.titled(self.store.range(a, b, filt)),
-                                **FRESH(b >= self.store.today()))
+                                view=self.own_text, **FRESH(b >= self.store.today()))
+
+    def own_text(self, data):
+        """A day or range for this caller: what he typed (each session's first prompt, and a name written from
+        it) only for him or an agent with the token. Any other tailnet device gets the numbers and a task's
+        title, which /api/tasks shows anyway; the cached build is never changed."""
+        if self.task_writer() or not isinstance(data.get('sessions'), list):
+            return data
+        return {**data, 'sessions': [self.without_text(s) for s in data['sessions']]}
+
+    @staticmethod
+    def without_text(session):
+        out = {**session, 'first_prompt': None}
+        if out.get('title_from') != 'task':
+            out.pop('title', None)
+            out.pop('title_from', None)
+        return out
 
     def get_session(self, path, q):
+        """One session with every prompt in full. Only he (his tailnet login) or an agent with the token reads it,
+        like Knowledge; any other tailnet device gets a 401."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
         s = self.store.session(q.get('machine'), q['session'])
         return self.send_json(200 if s else 404, s or {'error': 'not found'})
 
@@ -1464,7 +1484,9 @@ GET_ROUTES = {
     '/outreach/logo': (None, Handler.get_outreach_logo),
     '/api/day': (None, Handler.get_day),
     '/api/range': (None, Handler.get_range),
-    '/api/search': (None, lambda h, path, q: h.send_json(200, h.store.search(q['q'][:200], q['from'], q['to']))),
+    # sessions whose prompts hold the words, with the snippet: his text, so gated like a session
+    '/api/search': (None, lambda h, path, q: h.send_json(200, h.store.search(q['q'][:200], q['from'], q['to']))
+                    if h.task_writer() else h.send_json(401, {'error': 'unauthorized'})),
     '/api/session': (None, Handler.get_session),
     '/api/find': (None, lambda h, path, q: h.send_json(200, find(  # ⌘K: tasks, decisions and, for him, notes
         q.get('q') or '', h.tasks, h.questions, h.knowledge if h.knowledge and h.task_writer() else None))),
