@@ -992,8 +992,10 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `tasks wait` now stops after 10 minutes and is only for a chat he is in live. `--blocking`, or no default at all, means the agent holds the work that depends on it. An asker that decides to hold the work after asking runs `tasks block ID`: the same card turns blocking (never withdrawn and asked twice).
   `-k` is a short kind (merge, scope, design, naming, copy…) that groups like questions.
 - **Every other question lands here too.** A task agent or router `⏳` note on a task becomes a
-  question (kind `task`); his note on that task, wherever he wrote it (the task page, the tasks
-  CLI), answers it. Closing the
+  question (kind `task`), in place of the open card it asks again: the same author's earlier note card, a card that
+  author filed with `tasks ask` in mostly the same words, or a word-for-word copy; every other open card stays. His
+  note on that task, wherever he wrote it (the task page, the tasks CLI), answers it when it is the only open
+  question there; with several, none is answered and a ↔️ note under his names the open ones. Closing the
   task (`done` or `dropped`, any way) withdraws its open questions with the note `task closed`
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
@@ -1024,7 +1026,10 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   The session makes it true (`handoff --at`) or says who does it, then corrects the line (task 2455: about 9 such
   promises in 3 weeks, none backed by anything).
   A `tasks ask` question he answers in the asking session's own chat is logged with `tasks answer ID "…" --chat`:
-  it lands in the log as taken, so answer-dispatcher never runs it a second time (never withdraw it).
+  it lands in the log as taken, so answer-dispatcher never runs it a second time (never withdraw it). The call names
+  its session: from any other session the answer waits to be taken like a tap on the page, so the asker hears it, and
+  the command tells the recorder not to do the work. A session that carries another's answer out itself records it with
+  `--here`: taken by it in the same write, and the asker is told so on its next prompt.
 - **The page** (plain words, no slugs or machine names, so it never reads like a dev tool): questions
   the agent stopped on first, then the ones it is going on with; each card has the project name, the
   question, big answer buttons with the agent's pick marked *Suggested*, his own words with a send
@@ -1656,6 +1661,8 @@ into the running session. Typing in the app reaches the same session. One agent,
 - `beacon-agent start --task ID --brief "…"` starts one; the brief goes in through the channel once it is up.
   answer-dispatcher's fresh runs (an answer for other work, a handed-off or too-big session, feedback) start one too,
   with the run's prompt as its brief; at the cap, or with `BEACON_LIVE_AGENTS=0`, the hidden `claude -p` run instead.
+  The dispatcher waits for the chat's prompt (3 minutes at most); a start that fails is ended, its brief removed, and
+  the hidden run takes the answer, with a note on the task saying so.
   Answers to chats he opened himself in the desktop app still take the old way (a follow-up).
 - Only his own login (answered on the page or a task note) reads as his words in the chat; an answer an agent
   recorded says so. The prompt hooks step aside in a live agent, so nothing is handed in twice.
@@ -1672,7 +1679,8 @@ into the running session. Typing in the app reaches the same session. One agent,
   as plain text and end its turn (his pick, 2026-11-24).
 - A self-made channel loads only with `--dangerously-load-development-channels`, which asks one confirm at every
   start (Anthropic's lock; personal plans have no allowlist). `beacon-agent run` answers it and alarms on any screen
-  it does not know (it never trusts a folder outside the projects folder).
+  it does not know (it trusts only folders inside the projects folder and exactly the brain's, `paths.brain`, which may
+  be a link there; both by real path).
 - Not covered yet: chats he opens himself in the desktop app run as `claude --print --sdk-url`, where channels are
   ignored; their answers still go the old way.
 

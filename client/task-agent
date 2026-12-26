@@ -3405,7 +3405,7 @@ MERGE_REMIND_DAYS = 2  # a merge only he can do that waited this many working da
 
 def say_his_merges(held, log):
     """PRs handed to the gate that it may never merge (a denied path, a loosened check) wait on him: say so on their
-    task as one question naming every such PR of that task (a second `⏳` note on a task withdraws the first card),
+    task as one question naming every such PR of that task (the gate's next `⏳` note there replaces its first card),
     instead of only in `sync-prs --dry-run` (task 2478: two finished PRs sat a day marked ready while the gate could
     never land them). Asked once while its card waits: a new push alone never asks again (task 2629 got 5 cards in 3
     days), nor does it push out a card a session wrote for the same PR. Asked again when it waited MERGE_REMIND_DAYS (task

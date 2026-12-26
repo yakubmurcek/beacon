@@ -244,7 +244,8 @@ def ending_prompt(q):
 def answer_prompt(q, rest=None):
     """What the asking session reads when it is resumed with his answer to its own question (task 1884). `rest`:
     None, or the other answers of the question dialog its chat still shows (task 1990), [] when q was its only one."""
-    parts = [f"{settings.OWNER_NAME} answered your question ?{q['id']} on http://beacon/decisions: „{q['question']}“ "
+    where = 'in another chat (an agent there recorded it)' if q.get('answered_via') == 'chat' else 'on http://beacon/decisions'
+    parts = [f"{settings.OWNER_NAME} answered your question ?{q['id']} {where}: „{q['question']}“ "
              f"-> „{q['answer']}“."]
     if q.get('answer_note'):
         parts.append(f"His note: {q['answer_note']}")
@@ -711,7 +712,8 @@ LIVE_WORDS = {
 
 def live_agent(q, task, cwd):
     """A fresh run as a live Beacon agent (task 1996): one chat he can open in his Claude app, his later answers
-    pushed into it. False (the hidden `claude -p` run instead) when switched off, at the cap, or the start fails."""
+    pushed into it. False (the hidden `claude -p` run instead) when switched off, at the cap, or the start fails
+    (waited for: a chat that never came up must not count as having his answer)."""
     if os.environ.get('BEACON_LIVE_AGENTS', '1') != '1':
         return False
     brief = prompt(q, task)
@@ -722,6 +724,13 @@ def live_agent(q, task, cwd):
         sid = agent.start(task=(task or {}).get('id'), brief=brief, cwd=cwd, name=name)
     except (SystemExit, subprocess.SubprocessError, OSError) as e:  # a failed or hung start
         print(f"?{q['id']}: no live agent ({e}), a hidden run instead")
+        return False
+    if not agent.came_up(sid):
+        print(f"?{q['id']}: live agent {sid[:8]} did not come up, a hidden run instead")
+        if task:
+            with contextlib.suppress(SystemExit):
+                note(task['id'], f"⚠️ The live agent for his answer ?{q['id']} didn't start, so a run in the background "
+                                 f"carries it out instead.")
         return False
     if task:
         with contextlib.suppress(SystemExit):

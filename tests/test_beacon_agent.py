@@ -313,8 +313,46 @@ class LiveHandoffTest(unittest.TestCase):
         self.q = {'id': 7, 'answer': 'Go', 'question': 'Go?', 'project': 'beacon', 'kind': 'next-step'}
         self.task = {'id': 5, 'project': 'beacon', 'status': 'doing', 'title': 'Fix it', 'body': 'b', 'comments': []}
 
+    @staticmethod
+    def started(how):
+        """start() that returns at once, as systemd-run --no-block does, its unit leaving the mark `how`."""
+        def start(brief=None, **_):
+            sid = str(uuid.uuid4())
+            agent.write(sid, 'brief.txt', brief)
+            agent.mark(sid, how)
+            return sid
+        return start
+
+    def test_a_start_that_fails_gives_the_answer_to_the_hidden_run(self):
+        """The launch itself worked, the chat never came up: the answer counted as taken and nobody had it."""
+        ran = mock.Mock(returncode=0, stdout='✅ Done', stderr='')
+        sids = []
+
+        def start(**k):
+            sids.append(self.started('broken')(**k))
+            return sids[-1]
+        with mock.patch.object(self.d.agent, 'start', side_effect=start), mock.patch.object(self.d, 'note') as note, \
+                mock.patch.object(self.d.agent, 'stop') as stop, mock.patch.object(self.d.agentrun, 'show'), \
+                mock.patch.object(self.d.agentrun, 'ended'), mock.patch.object(self.d.cli, 'call', return_value=self.task), \
+                mock.patch.object(self.d.subprocess, 'run', return_value=ran) as run, mock.patch('sys.stdout', io.StringIO()):
+            self.assertEqual(self.d.carry_out({**self.q, 'task_id': 5}), 0)
+        self.assertEqual([c.args[0][1] for c in run.call_args_list], ['-p'])  # carried out, once
+        said = [c.args[1] for c in note.call_args_list]
+        self.assertIn("didn't start", said[0])
+        self.assertFalse(any('went to a live agent' in x for x in said), said)
+        stop.assert_called_once_with(sids[0])
+        self.assertIsNone(agent.read(sids[0], 'brief.txt'))  # started again later, it can't do the same work twice
+
+    def test_a_start_that_shows_nothing_is_given_up(self):
+        sid = str(uuid.uuid4())
+        agent.write(sid, 'brief.txt', 'do it')
+        with mock.patch.object(agent, 'START_S', 0), mock.patch.object(agent, 'stop') as stop:
+            self.assertFalse(agent.came_up(sid))
+        stop.assert_called_once_with(sid)
+        self.assertTrue(agent.broken_lately(sid))
+
     def test_a_fresh_run_becomes_a_live_agent_with_its_brief(self):
-        with mock.patch.object(self.d.agent, 'start', return_value=SID) as start, \
+        with mock.patch.object(self.d.agent, 'start', side_effect=self.started('ready')) as start, \
                 mock.patch.object(self.d, 'note') as note:
             self.assertTrue(self.d.live_agent(self.q, self.task, '/x'))
         brief = start.call_args.kwargs['brief']
@@ -383,6 +421,21 @@ class ReadyTest(unittest.TestCase):
         ok, keys, _ = self.ready([agent.CONFIRM_TEXT, agent.TRUST_TEXT], '/somewhere/else')
         self.assertFalse(ok)
         self.assertEqual(len(keys.call_args_list), 1)
+
+    def test_a_linked_project_is_trusted_only_when_it_is_the_configured_brain(self):
+        root = os.path.realpath(tempfile.mkdtemp())
+        projects, brain, other = (os.path.join(root, x) for x in ('projects', 'elsewhere/brain', 'elsewhere/other'))
+        for path in (projects, os.path.join(brain, 'sub'), other):
+            os.makedirs(path)
+        os.symlink(brain, os.path.join(projects, 'brain'))
+        os.symlink(other, os.path.join(projects, 'other'))
+        screens = [agent.CONFIRM_TEXT, agent.TRUST_TEXT, '? for shortcuts']
+        with mock.patch.object(agent, 'PROJECTS', projects), \
+                mock.patch.object(agent.settings, 'p', return_value=os.path.join(projects, 'brain')):
+            for path in (os.path.join(projects, 'brain'), brain):  # by the link, and by its real path (a reopened chat)
+                self.assertTrue(self.ready(screens, path)[0], path)
+            for path in (os.path.join(projects, 'other'), other, os.path.join(brain, 'sub'), brain + '-2', os.path.dirname(brain)):
+                self.assertFalse(self.ready(screens, path)[0], path)
 
 
 class RunTest(unittest.TestCase):

@@ -284,7 +284,8 @@ class TapAfterWebTest(unittest.TestCase):
         self.hub = hub
         self.card['status'] = 'answered'
         self.assertIsNone(self.tap('No'))
-        self.assertEqual(self.posts[-1], ('/api/questions/5/answer', {'answer': 'No', 'via': 'chat'}))
+        self.assertEqual(self.posts[-1], ('/api/questions/5/answer',
+                                          {'answer': 'No', 'via': 'chat', 'session_id': 'Claude Code:sx'}))
 
 
 if __name__ == '__main__':

@@ -296,7 +296,7 @@ def run(sid: str) -> int:
 
 
 def get_ready(sid: str, cwd: str) -> bool:
-    """Answer the dev-channel confirm (and the folder trust, once, inside his projects) until the prompt shows."""
+    """Answer the dev-channel confirm (and the folder trust, once, for a project of his) until the prompt shows."""
     confirmed, trusted, deadline = False, False, time.time() + 90
     while time.time() < deadline:
         time.sleep(1)
@@ -305,13 +305,38 @@ def get_ready(sid: str, cwd: str) -> bool:
             keys(sid, 'Enter')
             confirmed = True
         elif TRUST_TEXT in s and not trusted:
-            if not os.path.realpath(cwd).startswith(os.path.realpath(PROJECTS) + os.sep):
-                return False  # a folder outside his projects: never trusted blind
+            if not may_trust(cwd):
+                return False  # a folder that is no project of his: never trusted blind
             keys(sid, 'Down', 'Enter')
             trusted = True
         elif confirmed and any(t in s for t in READY_TEXTS) and CONFIRM_TEXT not in s:
             mark(sid, 'ready')
             return True
+    return False
+
+
+def may_trust(cwd: str) -> bool:
+    """A folder the agent may trust without him: one inside his projects, or exactly the brain (`paths.brain` in the
+    deployment's settings), a project of his that is only a link there. By real path, so a link in the projects folder
+    to any other place is refused, and so are the brain's subfolders and neighbours."""
+    real = os.path.realpath(cwd)
+    return real.startswith(os.path.realpath(PROJECTS) + os.sep) or real == os.path.realpath(cast(str, settings.p('brain')))
+
+
+def came_up(sid: str) -> bool:
+    """Wait for a start to show its prompt. False when it failed, or showed nothing in START_S: it is then ended and
+    its brief removed, so the caller can hand the work to another run and it is never done twice."""
+    def there(name: str) -> bool:
+        return os.path.exists(os.path.join(folder(sid), name))
+    deadline = time.time() + START_S
+    while time.time() < deadline and not (there('ready') or there('broken')):
+        time.sleep(1)
+    if there('ready') and not there('broken'):
+        return True
+    mark(sid, 'broken')  # first: its channel hands nothing in from here on
+    with contextlib.suppress(OSError):
+        os.remove(os.path.join(folder(sid), 'brief.txt'))
+    stop(sid)
     return False
 
 

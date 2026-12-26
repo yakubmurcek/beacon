@@ -193,6 +193,39 @@ class QuestionsStoreTest(unittest.TestCase):
         self.assertEqual((q['answer'], q['answered_via'], bool(q['applied_at'])), ('CZK', 'task', False))
         self.assertEqual([c['author'] for c in self.tasks.get(t['id'])['comments']].count('decisions'), 0)
 
+    def test_an_agents_note_replaces_only_the_question_it_asks_again(self):
+        t = self.tasks.create({'title': 'Blue table'})
+        gate, asker = 'task-agent', 'Claude Code abc'
+        drop, table = (self.qs.create({'question': q, 'options': ['Yes', 'No'], 'task_id': t['id']}, asker)['id']
+                       for q in ('Drop these 21 old tables from the list?', 'Add the blue table?'))
+
+        def is_open():
+            return sorted(q['question'] for q in self.qs.list('open', task=t['id']))
+        self.tasks.comment(t['id'], '⏳ Needs you: press Merge on “Nightly inputs”?', gate)  # unrelated, another author
+        self.assertEqual([self.qs.get(q)['status'] for q in (drop, table)], ['open', 'open'])
+        self.tasks.comment(t['id'], '⏳ Needs you: Drop the 21 stale old tables listed on the card?', asker)  # a true re-ask
+        self.assertEqual([self.qs.get(q)['status'] for q in (drop, table)], ['withdrawn', 'open'])
+        self.tasks.comment(t['id'], '⏳ Needs you: press Merge on “Nightly inputs” and “Logs”?', gate)
+        self.tasks.comment(t['id'], '⏳ Needs you: Which currency?', asker)  # its note card goes, whatever it said
+        self.assertEqual(is_open(), ['Add the blue table?', 'Which currency?',
+                                     'press Merge on “Nightly inputs” and “Logs”?'])
+        self.tasks.comment(t['id'], '⏳ Needs you: Which currency?', gate)  # its copy, word for word
+        self.assertEqual(is_open(), ['Add the blue table?', 'Which currency?'])
+
+    def test_his_note_answers_only_when_one_question_is_open(self):
+        t = self.tasks.create({'title': 'Blue table'})
+        a, b = (self.qs.create({'question': q, 'options': ['Yes', 'No'], 'task_id': t['id']})['id']
+                for q in ('Add the blue table?', 'Delete the old users?'))
+        self.tasks.comment(t['id'], 'Yes, blue is fine', 'owner')
+        self.assertEqual([self.qs.get(q)['status'] for q in (a, b)], ['open', 'open'])
+        said = self.tasks.get(t['id'])['comments'][-1]  # he and the agent read on the task that it answered nothing
+        self.assertEqual(said['author'], 'decisions')
+        for part in ('not taken as an answer', f'?{a} „Add the blue table?“', f'?{b} „Delete the old users?“'):
+            self.assertIn(part, said['text'])
+        self.qs.answer(a, {'answer': 'Yes'})
+        self.tasks.comment(t['id'], 'No, keep them', 'owner')
+        self.assertEqual([self.qs.get(q)['answer'] for q in (a, b)], ['Yes', 'No, keep them'])
+
     def test_every_question_lands_on_a_task(self):
         t = self.tasks.create({'title': 'Pick a plan', 'project': 'budget'})
         self.tasks.link(t['id'], 'Claude Code:s1')
@@ -734,6 +767,48 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual((q['status'], q['answer'], q['answered_via'], q['matched_default']), ('answered', 'No', 'chat', False))
         self.assertTrue(q['applied_at'])  # the asking session has it: questions-applier must not run it again
         self.assertEqual(self.server.Handler.questions.list('answered', pending=True), [])
+
+    def asked_by_another(self):
+        self.run_cli('ask', 'Ship it?', '-o', 'Yes', '-o', 'No', '-k', 'release', '--blocking', '--no-see', 'a release')
+        os.environ['CLAUDE_CODE_SESSION_ID'] = 'other-9'
+        os.environ['HOME'] = tempfile.mkdtemp()
+
+    def hear(self, sid):
+        ev = {'session_id': sid, 'prompt': 'how is it going?', 'cwd': '/nonexistent'}
+        out = self.run_cli('hook-prompt', stdin=json.dumps(ev))
+        return json.loads(out)['hookSpecificOutput']['additionalContext'] if out else ''
+
+    def test_an_answer_recorded_in_another_chat_reaches_the_one_that_asked(self):
+        self.asked_by_another()
+        self.assertIn("Don't carry it out here", self.run_cli('answer', '1', 'Yes', '--chat'))
+        qs = self.server.Handler.questions
+        self.assertEqual([q['id'] for q in qs.list('answered', pending=True)], [1])  # waits to be taken, like a tap
+        self.assertNotIn('Ship it', self.hear('other-9'))  # the chat that only recorded it is handed nothing
+        heard = self.hear('abc-123')
+        self.assertIn('?1 answered: Yes', heard)
+        self.assertIn('from another chat', heard)
+        self.assertEqual(qs.get(1)['taken_by'], 'Claude Code:abc-123 (chat)')
+        self.assertFalse(qs.claim(1, 'answer-dispatcher')[0])  # once
+
+    def test_a_chat_that_carries_it_out_itself_takes_it_as_it_records_it(self):
+        self.asked_by_another()
+        self.assertNotIn("Don't carry it out", self.run_cli('answer', '1', 'Yes', '--here'))
+        qs = self.server.Handler.questions
+        self.assertEqual((qs.get(1)['taken_by'], qs.list('answered', pending=True)), ('Claude Code:other-9', []))
+        self.assertFalse(qs.claim(1, 'answer-dispatcher')[0])
+        self.assertIn('that chat carries it out', self.hear('abc-123'))  # the asker hears it, and does not do it too
+
+    def test_the_author_of_a_task_note_is_its_asker_whoever_works_the_task_now(self):
+        hub = self.server.Handler
+        t = hub.tasks.create({'title': 'Pick a plan'})
+        hub.tasks.link(t['id'], 'Claude Code:newer-one')
+        hub.tasks.comment(t['id'], '⏳ Needs you: monthly or yearly?', 'Claude Code abc-123')
+        self.run_cli('answer', '1', 'yearly', '--chat')
+        self.assertEqual(hub.questions.list('answered', pending=True), [])
+
+    def test_an_older_client_that_does_not_say_who_it_is_is_the_asker(self):
+        self.asked_by_another()
+        self.assertTrue(self.cli.call('/api/questions/1/answer', {'answer': 'Yes', 'via': 'chat'})['applied_at'])
 
     def test_a_chat_answer_is_logged_by_the_hook(self):
         ev = {'session_id': 'sess-1', 'tool_use_id': 'tu-1', 'cwd': '/nonexistent', 'tool_name': 'AskUserQuestion',

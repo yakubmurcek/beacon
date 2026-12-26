@@ -1029,12 +1029,13 @@
      "answer": "Beacon",
      "standing": true,
      "via": "chat",
+     "session_id": "Claude Code:abc12345-0000",
      "note": "why"
     },
     true
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  answered: Beacon\n",
+  "stdout": "?41  Which name?  [beacon]  naming  answered: Beacon\nAnother session asked this, so his answer goes to it (or to a fresh run when it is gone) within minutes. Don't carry it out here: it would be done twice. If you already did part of it, say what in a `tasks note` on its task now.\n",
   "exit": null
  },
  "withdraw": {
