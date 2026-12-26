@@ -404,7 +404,8 @@ Speed rules (2026-11-22): a read that takes more than ~0.1 s to build (`/api/ai`
 [hub/swr.py](../hub/swr.py) with `send_cached`: a page (it sends `X-Stale-Ok`) gets the last build at once, marked
 `X-Stale` while a newer one is made; an agent or a script gets a live one. Every JSON read carries an ETag, so a poll
 that finds nothing new costs a 304. Outreach's list (`?part=list`) goes without the leads' details (`?part=detail`,
-loaded behind it). After a hub restart the usage history takes ~2 min to warm; pages show their last data meanwhile.
+loaded behind it). After a hub restart the usage history takes ~2 min to warm; pages show their last data meanwhile. The project
+pages' own slow reads come right after the newest 30 days (`Store.warm(then=)`), not behind all 800.
 
 ### Loading
 

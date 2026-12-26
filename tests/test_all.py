@@ -452,6 +452,18 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(seen[0][0], self.store.today())
         self.assertFalse(self.store.warming)
 
+    def test_warming_reads_another_page_after_the_newest_days_and_outlives_its_failure(self):
+        seen = []
+        self.store.day_aggs = lambda dates, *a: seen.append(len(dates))
+
+        def page():
+            seen.append('page')
+            raise OSError('no transcripts')
+        with self.assertLogs(level='ERROR'):
+            self.store.warm(70, then=page)
+        self.assertEqual(seen, [30, 'page', 30, 10])
+        self.assertFalse(self.store.warming)
+
     def test_bursts(self):
         self.assertEqual(bursts_of([0, 100, 2000]), [(0, 160), (2000, 2060)])
 

@@ -1737,8 +1737,9 @@ def start_background():
             svc = getattr(Handler, service)
             CACHE.warm((f'/api/{method if service == "featuremap" else service}', svc), getattr(svc, method))
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
-        Handler.store.warm()
-        Handler.project.warm()  # his hours, the sessions' last words, the tools' usage: seconds long when cold
+        # After the newest month, the project pages: his hours, the sessions' last words, the tools' usage. Behind all 800
+        # days they stayed cold for the whole warm-up, and a tap in it took 11 s (2026-12-26).
+        Handler.store.warm(then=Handler.project.warm)
         CACHE.get('meta', Handler.store.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)

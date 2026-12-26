@@ -176,6 +176,8 @@ def _threads(con: sqlite3.Connection, lo: str, hi: str, marks: tuple[str, ...]) 
         t = out.setdefault(tid, _thread(tid, meta))
         t['reply'], t['tail'], t['at'] = text, tail, epoch(ts)
     for t in out.values():  # the session's own first message decides automation, even when it began earlier
+        if t['typed'] < 2:  # never his (driven), whoever opened it: no lookup for thousands of agent runs
+            continue
         row = con.execute(FIRST, (t['id'], SOURCE)).fetchone()
         t['auto'] = is_automation(row[0] if row else (t['first'] or ''), marks)
     return list(out.values())
