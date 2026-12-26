@@ -107,7 +107,8 @@ def clean(doc: object) -> Obj:
             f['stale'] = {**stale, 'url': link(stale.get('url'))}
     niches = [{**n, 'value_url': link(n.get('value_url'))} for n in map(obj, rows(d.get('niches'))) if n.get('id')]
     linked = {k: [{**x, 'url': link(x.get('url'))} for x in map(obj, rows(d.get(k)))] for k in ('funnel', 'sources')}
-    return {**{k: d.get(k) for k in WHOLE}, 'city': ' '.join(str(d['city']).split()), **linked, 'niches': niches, 'segments': [obj(x) for x in rows(d.get('segments'))],
+    whole = {**{k: d.get(k) for k in WHOLE}, 'city': ' '.join(str(d['city']).split())}
+    return {**whole, **linked, 'niches': niches, 'segments': [obj(x) for x in rows(d.get('segments'))],
             'ai': obj(d.get('ai')), 'limits': words(d.get('limits')), 'firms': firms}
 
 
@@ -174,7 +175,9 @@ class MarketMap:
                 'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
 
     def base(self) -> Obj | None:
-        return self.read(f'{self.city()[0]}.base.json', lambda x: {**obj(x), 'credit_url': link(obj(x).get('credit_url'))})
+        def make(x: object) -> Obj:
+            return {**obj(x), 'credit_url': link(obj(x).get('credit_url'))}
+        return self.read(f'{self.city()[0]}.base.json', make)
 
     def shot_path(self, firm: Obj) -> str:
         """The firm's picture inside shots/, or '': only its bare file name counts, whatever path the data gives."""
