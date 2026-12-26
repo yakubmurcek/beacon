@@ -50,7 +50,7 @@ function bars(vals, cls = '', tip) {
     const state = v == null ? 'none' : 'zero';
     return h('i', { class: v ? null : state, style: v ? `height:${Math.max(6, (v / max) * 100)}%` : null, title: tip ? tip(v, i) : null });
   };
-  return h('div', { class: `pj-bars ${cls}`, 'aria-hidden': 'true' }, vals.map(bar));
+  return h('div', { class: `pj-bars ${cls}`, 'aria-hidden': 'true' }, vals.map((v, i) => bar(v, i)));
 }
 
 const FAMILY = { Opus: 'violet', Sonnet: 'cyan', Haiku: 'green', Fable: 'yellow' };  // a model family keeps its colour
