@@ -21,6 +21,10 @@
    "label": "Today",
    "href": "/today"
   },
+  "project": {
+   "label": "Projects",
+   "href": "/project"
+  },
   "agenda": {
    "label": "Lighthouse",
    "href": "/lighthouse/today"
@@ -1147,6 +1151,61 @@
    "label": "One line about the day, and the days before",
    "kind": "card",
    "selector": "#td-diary"
+  },
+  {
+   "id": "project.list",
+   "page": "project",
+   "label": "Every project, tap one to open it",
+   "kind": "list",
+   "selector": "#pj-list"
+  },
+  {
+   "id": "project.numbers",
+   "page": "project",
+   "label": "Money, went live, AI value, your time",
+   "kind": "card",
+   "selector": "#pj-numbers",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.days",
+   "page": "project",
+   "label": "Your time and agent hours per day",
+   "kind": "card",
+   "selector": "#pj-days",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.diary",
+   "page": "project",
+   "label": "Diary, day by day",
+   "kind": "list",
+   "selector": "#pj-diary",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.money",
+   "page": "project",
+   "label": "Money and people",
+   "kind": "card",
+   "selector": "#pj-money",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.live",
+   "page": "project",
+   "label": "What went live",
+   "kind": "list",
+   "selector": "#pj-live",
+   "when": "after picking a project"
+  },
+  {
+   "id": "project.models",
+   "page": "project",
+   "label": "AI use by model",
+   "kind": "card",
+   "selector": "#pj-models",
+   "when": "after picking a project"
   },
   {
    "id": "clients.state",

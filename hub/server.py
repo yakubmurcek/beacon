@@ -61,6 +61,7 @@ from outcomes import Outcomes
 from outreach import Outreach
 from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
+from project import Project
 from questions import Questions
 from rank import Rank
 from routes import ROUTES
@@ -114,6 +115,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
               '/today': 'today.html',  # his pillars in one tap, his hours filled in by themselves (hub/today.py)
+              '/project': 'project.html',  # one project: money, shipped, AI use, his time, diary (hub/project.py)
               '/meetings': 'meetings.html',  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
               '/clients': 'clients.html'}  # each app a client pays for: up or not, its parts, past runs (hub/clients.py)
 
@@ -221,6 +223,9 @@ class Handler(BaseHTTPRequestHandler):
     storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
+    project: Project  # set in main(): one project's own page (hub/project.py)
+    outcomes: Outcomes  # set in main(): the results on Team (hub/outcomes.py)
+    studio: Studio  # set in main(): who works on what (hub/studio.py)
     today: Today  # set in main(): his pillars, hours and line about the day (hub/today.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
@@ -848,6 +853,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.labs.clients.view())
 
+    def get_project(self, path, q):
+        """One project's page, or every project without `k` (hub/project.py): what the agents wrote back is his to read."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        key = (q.get('k') or '')[:80]
+        if not key:
+            return self.send_project('', self.project.index)
+        if not self.project.known(key):
+            return self.send_json(404, {'error': 'No project of that name has a task, a session or a place in the settings.'})
+        return self.send_project(key, lambda: self.project.view(key))
+
+    def send_project(self, key, build):
+        """A page drawn from an old base is old itself: built again until the base behind it is new."""
+        if self.headers.get('X-Stale-Ok') != '1':
+            self.project.base(stale=900)  # an agent's one read waits rather than get last week's hours
+        return self.send_cached(('project', key), build, fresh=60 if self.project.settled(key) else 0, stale=900)
+
     def get_today(self, path, q):
         """The Today page (hub/today.py): his own day, so his login or the token only."""
         if not self.task_writer():
@@ -1456,6 +1478,7 @@ GET_ROUTES = {
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
     '/api/clients': ('labs', Handler.get_clients),  # the apps clients pay for (hub/clients.py)
     '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
+    '/api/project': ('project', Handler.get_project),  # one project's own page (hub/project.py)
     '/api/today': ('today', Handler.get_today),  # his pillars, hours and line about the day (hub/today.py)
     '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
@@ -1715,6 +1738,7 @@ def start_background():
             CACHE.warm((f'/api/{method if service == "featuremap" else service}', svc), getattr(svc, method))
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
         Handler.store.warm()
+        Handler.project.warm()  # his hours, the sessions' last words, the tools' usage: seconds long when cold
         CACHE.get('meta', Handler.store.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
@@ -1764,8 +1788,8 @@ def main():
     Handler.questions.cardrules = Handler.labs.cardrules = Handler.cardrules
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
-    Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
-    Handler.labs.ux, Handler.labs.featuremap = Handler.ux, Handler.featuremap  # its beacon_use and beacon_map sources
+    # its ai_jobs, beacon_use and beacon_map sources
+    Handler.labs.aijobs, Handler.labs.ux, Handler.labs.featuremap = Handler.aijobs, Handler.ux, Handler.featuremap
     Handler.eventscout = Handler.labs.eventscout = EventScout(os.path.join(os.path.dirname(db), 'eventscout'), Handler.machines)
     # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
@@ -1775,6 +1799,8 @@ def main():
         Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines),
         Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)))
     Handler.labs.today = Handler.today  # its my_day source
+    Handler.project = Handler.labs.project = Project(Handler.store, Handler.studio, Handler.week, Handler.today.hours,
+                                                     Handler.outcomes)
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)

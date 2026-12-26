@@ -6,6 +6,7 @@ import { cardShape, dropTaskOf, projectName } from './qcards.js';
 import { deckCard, ico, typed } from './qdeck.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
+import { projectLink } from './project-parts.js';
 
 mountMoves('decisions');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -640,7 +641,7 @@ async function viewOne(id) {
   const gone = q.status === 'withdrawn';
   return [h('p', { class: 'crumb' }, h('a', { href: '#/log' }, '← History')),
     h('article', { class: 'qcard' },
-      h('div', { class: 'qtop' }, projChip(q.project), h('span', {}, `asked ${ago(q.created_at)}`)),
+      h('div', { class: 'qtop' }, projectLink(q.project, projChip(q.project)), h('span', {}, `asked ${ago(q.created_at)}`)),
       h('h3', { class: 'qtext' }, q.question),
       h('p', { class: `decided${gone ? ' gone' : ''}` }, gone ? 'No longer needed' : `✓ Decided: ${q.answer}`,
         h('span', { class: 'muted' }, ` · ${ago(q.answered_at || q.updated_at)}`)),
