@@ -50,8 +50,9 @@
 .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
 /* the helpers' dots sit in the card's top-right corner; the list they open stays in the card's flow */
 .node { position: relative; }
-/* the name gives way only to the dots there are (6 px each, 3 px apart), not to a full row of them */
-.node:has(> .who) .node-top { padding-right: calc(var(--dots, 7) * 9px); }
+/* the name gives way only to the dots there are (6 px each, 3 px apart), and the arrow stands clear of the 44 px corner
+   that takes their tap: under it, a tap on the arrow opened the helpers (2026-12-26) */
+.node:has(> .who) .node-top { padding-right: max(44px, calc(var(--dots, 7) * 9px + 9px)); }
 .who > summary { position: absolute; top: 0; right: 0; min-height: 44px; min-width: 44px; padding: 10px 12px 0 0; justify-content: flex-end; align-items: flex-start; }
 .who:not([open]) { margin-top: -10px; } /* closed it takes no room: cancel the card's gap above it */
 .dots i.live { background: var(--good); animation: beat var(--t-slow) var(--ease) infinite; }

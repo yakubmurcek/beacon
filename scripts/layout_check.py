@@ -299,6 +299,8 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
 # The data each pass draws the pages with: the longest text agents write and many items, then a hub nobody has used
 # yet (empty states are where a page shows a bare header, "never ago" or a sentence with its number missing).
 STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('empty', None)]
+# Team draws its cards only from what the collectors send, so it alone is drawn once more on a hub that has that.
+TEAM: tuple[str, list[str] | None] = ('cards', ['--usage'])
 
 
 def main() -> int:
@@ -313,12 +315,14 @@ def main() -> int:
         if not re.fullmatch(r'/[a-z-]+', p):
             parser.error(f'not a page: {p!r} (write /team,/power)')
     chosen = {'LAYOUT_SHOTS': os.path.abspath(args.shots) if args.shots else '', 'LAYOUT_PAGES': ','.join(pages)}
-    for name, seed in STATES:
+    for name, seed in [*STATES, *([TEAM] if not pages or '/team' in pages else [])]:
         with throwaway_hub(seed=seed) as (hub, env):
             run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v}}
+            if name == TEAM[0]:
+                run_env['LAYOUT_PAGES'] = '/team'
             code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'layout_check.mjs'), hub, '--state', name],
                                   env=run_env, cwd=ROOT, check=False).returncode
-            if seed is not None:  # how the pages load, on the hub that has something to show
+            if seed is not None and name != TEAM[0]:  # how the pages load, on the hub that has something to show
                 code = subprocess.run(['node', os.path.join(ROOT, 'scripts', 'loading_check.mjs'), hub],
                                       env=run_env, cwd=ROOT, check=False).returncode or code
                 if not pages or '/decisions' in pages:  # last: it answers a card of the made-up data
