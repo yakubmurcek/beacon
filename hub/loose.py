@@ -246,7 +246,9 @@ class Loose:
             if None in states or 'OPEN' in states:
                 continue
             if 'MERGED' in states:  # done; the hold looks live again, so another open PR of its own holds it anew
-                self.tasks.update(tid, {'status': 'done'})
+                now = self.tasks.update(tid, {'status': 'done'})
+                if not now or now['status'] != 'done':
+                    continue  # held by its next PR: update() wrote that note, "done" here would be a lie
                 self.tasks.comment(tid, '✅ Its PR merged on GitHub, so the task is done.', author='beacon')
             else:
                 self.tasks.update(tid, {'status': 'todo'})

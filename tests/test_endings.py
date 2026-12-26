@@ -57,8 +57,16 @@ class EndingsStoreTest(unittest.TestCase):
 
     def test_the_backstop_never_overwrites_the_hook(self):
         self.e.post({'session_id': 'abc', 'line': '✅ Site live'})
-        self.e.post({'session_id': 'abc', 'line': '⚠️ guessed', 'source': 'backstop'})
+        got = self.e.post({'session_id': 'abc', 'line': '⚠️ guessed', 'source': 'backstop'})
+        self.assertEqual(got['line'], 'Site live')  # the job is told what stands
         self.assertEqual(self.e.feed()[0]['line'], 'Site live')
+
+    def test_the_feed_never_carries_the_replys_words_or_folder(self):
+        self.e.post({'session_id': 'abc', 'line': '✅ Site live', 'reply': 'the whole private reply', 'cwd': '/home/me/secret'})
+        card, = self.e.feed()  # any device on the network may read the feed
+        self.assertEqual(self.e.get(card['id'])['reply'], 'the whole private reply')  # kept for a tap's run
+        self.assertEqual({'reply', 'cwd'} & set(card), set())
+        self.assertNotIn('private', json.dumps(card))
 
     def test_a_needs_card_is_the_open_decision_and_goes_once_answered(self):
         self.e.post({'session_id': 'abc', 'line': '❓ Merge it?'})

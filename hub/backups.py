@@ -353,13 +353,13 @@ def code_rows(c: Ctx) -> list[Row]:
         why = f'{c.offsite_name} copy last good {ago(off, now)}'
     lost = [r for r in cast(list[str], c.cfg.get('setup_repos') or []) if r not in repos]
     where = [c.github, c.box, c.offsite]
+    at, tone = min(ok or 0, off or 0) or None, worst(fresh(ok, now), fresh(off, now))  # both rows: one mirror, one off-site copy
     return [{'icon': '🧑‍💻', 'name': 'Code', 'what': f'all {len(repos)} GitHub repos' if repos else 'every GitHub repo',
-             'where': where, 'bytes': c.size_of('code'), 'at': min(ok or 0, off or 0) or None,
-             'tone': worst(fresh(ok, now), fresh(off, now)), 'why': why,
+             'where': where, 'bytes': c.size_of('code'), 'at': at, 'tone': tone, 'why': why,
              'how': 'nightly mirror job' + (f', restore tested {ago(restore, now)}' if restore else '')},
             {'icon': '🛠️', 'name': 'Machine setup', 'what': 'setup scripts, app list, Claude settings',
-             'where': where, 'bytes': None, 'at': ok, 'tone': 'bad' if lost else fresh(ok, now),
-             'why': ('not in the mirror: ' + ', '.join(r.split('/')[-1] for r in lost)) if lost else '',
+             'where': where, 'bytes': None, 'at': at, 'tone': 'bad' if lost else tone,
+             'why': ('not in the mirror: ' + ', '.join(r.split('/')[-1] for r in lost)) if lost else why,
              'how': 'same nightly mirror job'}]
 
 

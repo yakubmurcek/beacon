@@ -170,6 +170,10 @@
   .toast { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }
 }
 
+@media (max-width: 480px) {
+  .top .sys a .count { display: none; }  /* six Business pages in one row: their names ran into each other */
+}
+
 /* links between the pages: a session's tasks and decisions, a decision's task and session */
 .hub-links { display: flex; flex-wrap: wrap; gap: 6px var(--sp-4); margin: 6px 0 0; font-size: var(--fs-md); font-weight: 600; }
 .hub-links a, .linked-list a { color: var(--accent-ink); text-decoration: none; }

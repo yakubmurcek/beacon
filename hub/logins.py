@@ -115,6 +115,8 @@ def read_expiry(box: str) -> float | None:
     digits = [line.strip() for line in out.splitlines() if line.strip().isdigit()]
     if code == 0 and digits:
         return int(digits[-1]) / 1000
+    if code in (-1, 255):  # ssh itself failed (missing here, no route, no key): nothing is known about the box's login
+        return None
     return 0 if code == 0 or 'No such file' in out or 'FileNotFound' in out else None
 
 

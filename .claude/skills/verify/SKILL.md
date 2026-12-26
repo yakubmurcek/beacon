@@ -1,6 +1,6 @@
 ---
 name: verify
-description: How to run a throwaway Beacon hub and check that a page (e.g. Tasks) renders real rows.
+description: Use before calling a Beacon web change done - runs a throwaway hub on a free port with demo data and screenshots the pages you changed (--pages takes a comma-separated list).
 ---
 
 # Verify a Beacon page against a throwaway hub
@@ -18,5 +18,4 @@ Run steps 1-4 in ONE Bash call: shell variables don't carry between calls, and t
 Then read the PNGs in `$D/shots`, and try one failing case (an empty or wrong input) for the part you changed.
 
 Notes: `/tasks` and `/tasks.html` both serve the page; reads need no token. Rows are drawn by JS,
-so plain curl shows no rows; use the browser. Home screen shows "Agents are on it" rows (4 of 5 demo tasks;
-the rest are on the Projects tab).
+so plain curl shows no rows; use the browser.

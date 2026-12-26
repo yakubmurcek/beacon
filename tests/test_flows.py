@@ -141,7 +141,7 @@ class Flows(unittest.TestCase):
     def test_dates_and_numbers_become_text(self):
         import json
         doc = tomllib.loads(REGISTRY.replace('why = "So nothing is lost"', 'why = 2026-12-13'))
-        json.dumps(flows.build(doc, machines(), {}))  # a raw date would break /api/machines
+        self.assertIn('"why": "2026-12-13"', json.dumps(flows.build(doc, machines(), {})))  # a raw date would break /api/machines
 
     def test_bad_bytes_or_a_single_table_never_raise(self):
         with tempfile.NamedTemporaryFile('wb', suffix='.toml', delete=False) as f:

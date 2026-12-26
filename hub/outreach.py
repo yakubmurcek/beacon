@@ -4,8 +4,8 @@ The data stays where it is; this reads it on request (cached until a source file
   leads     the hand-kept ai-brain/knowledge/reference/outreach/leads.json, plus whatever scraped lists the brain's own
             knowledge/reference/outreach/sources.py reads (each list's format lives there, next to the lists)
   research  ai-brain/knowledge/reference/outreach/artifacts.json (claude.ai artifacts, which the hub cannot list
-            itself) + research-files.json + every run folder in knowledge/reference/research/ and market-research/,
-            found live, so a new research run shows up by itself
+            itself) + research-files.json + every run folder and .md file in knowledge/reference/research/ and
+            market-research/, found live, so a new research run shows up by itself
 
   OUTREACH_BRAIN     ai-brain checkout (default: settings `paths.brain`, a checkout kept synced)
   OUTREACH_LOGOS     folder caching firms' logos (default: data/logos next to the hub)
@@ -28,9 +28,11 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 
 import settings
 from apps import NET_ERRORS
@@ -44,6 +46,7 @@ log = logging.getLogger('beacon.outreach')
 REF = 'knowledge/reference/'
 OUT = REF + 'outreach/'
 SOURCES = OUT + 'sources.py'  # the deployment's own list readers, kept in the brain next to its lists
+RESEARCH = (REF + 'research', REF + 'market-research')  # single notes lie here next to the run folders
 DOC_TYPES = {'.md', '.html', '.txt', '.csv', '.tsv'}
 
 SINGLE = 'single'  # the shared group of every one-firm group (see Outreach.fold)
@@ -51,8 +54,29 @@ PROJECTS = {'business': 'Business', 'hq': 'Team tools', 'other': 'Other', SINGLE
 
 
 def _read(path):
-    with open(path, encoding='utf-8-sig') as f:
-        return f.read()
+    try:
+        with open(path, encoding='utf-8-sig') as f:
+            return f.read()
+    except UnicodeDecodeError:  # a Czech spreadsheet export: Windows' own encoding
+        with open(path, encoding='cp1250', errors='replace') as f:
+            return f.read()
+
+
+def _plain(s):
+    """Lower case without accents: two spellings of one name compare equal, two different letters never do."""
+    return ''.join(c for c in unicodedata.normalize('NFD', (s or '').lower()) if not unicodedata.combining(c))
+
+
+def _town(s):
+    """A town as words, without a district's number: 'Praha 4' and 'Praha 9' are one town."""
+    words = (w.strip(',·-') for w in _plain(s).split())
+    return tuple(w for w in words if w and not w.isdigit())
+
+
+def _same_town(a, b):
+    """The same town, or one of them also names its part ('Ostrava' and 'Ostrava Poruba')."""
+    n = min(len(a), len(b))
+    return a[:n] == b[:n] if n else a == b
 
 
 def _tsv(path):
@@ -74,8 +98,16 @@ MOVE = 'Beacon move:'  # the task agent runs a tapped move first, even while pau
 RECENT = 600  # seconds a finished move keeps its button hidden: the lead's files may take a sync to show the result
 
 
-def _mark(lead):
-    return ' '.join(f"{lead.get('home') or lead.get('project')} / {lead.get('name')}".split())  # a folded lead keeps its own group's mark
+def _mark(lead, town=True):
+    """'<group> / <name> / <town>', the line that ties a task to its lead. A folded lead keeps its own group's mark.
+    Tasks filed before marks had a town carry it without one (town=False)."""
+    parts = [lead.get('home') or lead.get('project'), lead.get('name')] + ([lead['town']] if town and lead.get('town') else [])
+    return ' '.join(' / '.join(str(p) for p in parts).split())
+
+
+def lead_id(mark):
+    """A lead's id, from its mark: what the page, its links and the moves call it."""
+    return re.sub(r'[\W_]+', '-', _plain(mark))
 
 
 def _lead(**kw):
@@ -88,12 +120,25 @@ def _lead(**kw):
     return base
 
 
+CHANCES = {'medium': 'mid'}  # the lists' other words for the page's high / mid / low
+PHONE_LABEL = re.compile(r'(?:phone|tel|telefon|mobile|mobil)\.?', re.I)
+PHONE = re.compile(r'\+?\d(?:[ ()-]{0,2}\d){8,14}')
+
+
+def _tel(row):
+    """The tel: link of a row that names a phone but came as plain text (most scraped lists), else ''."""
+    hit = PHONE.search(str(row.get('text') or '')) if PHONE_LABEL.fullmatch(str(row.get('label') or '').strip()) else None
+    return 'tel:' + re.sub(r'[^\d+]', '', hit.group()) if hit else ''
+
+
 def _reach(lead):
-    """A lead's detail cut to what its row and the Up next card use: whom its mail goes to, one mail link, one phone."""
+    """A lead's detail cut to what its row and the Up next card use: where its mail goes (to, or a form), one mail
+    link, one phone."""
     out, rows = [], []
     for sec in lead.get('detail') or []:
         if sec.get('mail') and not out:
-            out.append({'mail': {'to': sec['mail'].get('to', '')}})
+            where = sec['mail'].get('where') or ''  # the form to send it through, when that is a link
+            out.append({'mail': {'to': sec['mail'].get('to', ''), **({'where': where} if '://' in where else {})}})
         rows += sec.get('rows') or []
     first = [next((r for r in rows if str(r.get('url') or '').startswith(p)), None) for p in ('mailto:', 'tel:')]
     keep = [{k: r[k] for k in ('url', 'text') if k in r} for r in first if r]
@@ -210,10 +255,8 @@ class Outreach:
         return [_lead(**{k: v for k, v in r.items() if k in _lead()}) for r in rows if r.get('name')]
 
     def leads(self):
-        out, seen = [], set()
+        out, seen = [], {}  # a firm's name -> the towns it is listed in
         self.listed = set()  # groups a list reader fills: a list, even while it holds one row
-        # the same business twice (a hand-kept lead also in a scraped list): same name in the same town
-        key = lambda x: (re.sub(r'[^a-z0-9]', '', x['name'].lower()), (x['town'].split() or [''])[0].lower())  # noqa: E731
         mod = self.sources()
         job = [lambda: jobcards.Cards(self.job_search).leads(self)] if self.job_search else []
         for part in (self.manual, *job, *(mod.readers(self) if mod else [])):  # hand-kept first: it wins a duplicate
@@ -223,59 +266,59 @@ class Outreach:
                 log.warning('a list reader failed: %r', e)
                 rows = []
             for r in rows:
-                if key(r) in seen:
+                town, towns = _town(r['town']), seen.setdefault(re.sub(r'[\W_]+', '', _plain(r['name'])), [])
+                if any(_same_town(town, t) for t in towns):  # the same business twice: hand-kept and in a scraped list
                     continue
-                seen.add(key(r))
+                towns.append(town)
                 out.append(r)
                 if part != self.manual:
                     self.listed.add(r['project'])
         return out
 
     def found_research(self):
-        """Research runs the research skill saves (one folder each), and market-research notes: found live."""
+        """Research runs (one folder each) and single notes in research/ and market-research/: found live."""
         out = []
         base = self.p(REF + 'research')
         for d in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             full = os.path.join(base, d)
             if not os.path.isdir(full):
                 continue
-            for cand in ('page.html', 'report.md', 'prompt.txt', 'topic-check.md'):
-                if os.path.isfile(os.path.join(full, cand)):
-                    break
-            else:
+            notes = sorted(f for f in os.listdir(full) if f.endswith('.md'))
+            cand = next((f for f in ('page.html', 'report.md', 'prompt.txt', 'topic-check.md', 'README.md', *notes)
+                         if os.path.isfile(os.path.join(full, f))), None)
+            if not cand:
                 continue
             title = ''
-            for f in ('report.md', 'topic-check.md', 'prompt.txt'):
+            for f in ('report.md', 'topic-check.md', 'prompt.txt', cand):
                 if os.path.isfile(os.path.join(full, f)):
                     title = self.title_of(os.path.join(full, f))
                     if title:
                         break
             m = re.match(r'(\d{4}-\d{2}-\d{2})-(.+)', d)
             out.append({'title': title or (m.group(2) if m else d).replace('-', ' ').capitalize(),
-                        'project': 'business', 'date': m.group(1) if m else '', 'kind': 'research',
+                        'project': 'business', 'kind': 'research',
+                        'date': m.group(1) if m else self.git_date(REF + 'research/' + d),
                         'done': os.path.isfile(os.path.join(full, 'report.md')),
                         'doc': f'ai-brain/{REF}research/{d}/{cand}'})
-        base = self.p(REF + 'market-research')
-        for f in sorted(os.listdir(base)) if os.path.isdir(base) else []:
-            if f.endswith('.md'):
-                m = re.search(r'(\d{4}-\d{2}-\d{2})', f)
-                out.append({'title': self.title_of(os.path.join(base, f)) or f[:-3], 'project': 'business',
-                            'date': m.group(1) if m else self.git_date(REF + 'market-research/' + f), 'kind': 'research',
-                            'doc': f'ai-brain/{REF}market-research/{f}'})
+        for folder in RESEARCH:
+            base = self.p(folder)
+            for f in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+                if f.endswith('.md') and os.path.isfile(os.path.join(base, f)):
+                    m = re.search(r'(\d{4}-\d{2}-\d{2})', f)
+                    out.append({'title': self.title_of(os.path.join(base, f)) or f[:-3], 'project': 'business',
+                                'date': m.group(1) if m else self.git_date(f'{folder}/{f}'), 'kind': 'research',
+                                'doc': f'ai-brain/{folder}/{f}'})
         return out
 
     @staticmethod
     def title_of(path):
         try:
-            with open(path, encoding='utf-8') as f:
-                for i, line in enumerate(f):
-                    m = re.match(r'#\s+(.+)', line) or re.search(r'<title>([^<]+)</title>', line)
-                    if m:
-                        return _clip(m.group(1), 120)
-                    if path.endswith('.txt') and line.strip():
-                        return _clip(line, 120)
-                    if i > 60:
-                        break
+            for line in _read(path).splitlines()[:62]:
+                m = re.match(r'#\s+(.+)', line) or re.search(r'<title>([^<]+)</title>', line)
+                if m:
+                    return _clip(m.group(1), 120)
+                if path.endswith('.txt') and line.strip():
+                    return _clip(line, 120)
         except OSError:
             pass
         return ''
@@ -288,12 +331,15 @@ class Outreach:
                 return []
         arts = [dict(a, kind=a.get('kind') or 'other', where='artifact') for a in load(OUT + 'artifacts.json', 'artifacts')]
         files = [dict(f, where='file') for f in load(OUT + 'research-files.json', 'files')]
-        known = {f.get('doc') for f in files}
+        known = {f['doc'] for f in files if f.get('doc')}
+        # one listed file stands for its whole run, but not for the notes that lie beside it
+        runs = {k.rsplit('/', 1)[0] for k in known} - {f'ai-brain/{d}' for d in RESEARCH}
         for f in self.found_research():
-            if f['doc'] not in known and not any(k and k.rsplit('/', 1)[0] == f['doc'].rsplit('/', 1)[0] for k in known):
+            if f['doc'] not in known and f['doc'].rsplit('/', 1)[0] not in runs:
                 files.append(dict(f, where='file'))
         rows = arts + files
         for r in rows:
+            r['project'] = r.get('project') or 'other'
             r['link'] = r.get('url') or ('/outreach/doc?p=' + urllib.parse.quote(r['doc']) if r.get('doc') else '')
         rows.sort(key=lambda r: r.get('date') or '', reverse=True)
         return rows
@@ -311,9 +357,24 @@ class Outreach:
 
     def view(self):
         view = self.leads_view()
-        agents = self.agents()
-        leads = [dict(x, agent=agents[_mark(x)]) if _mark(x) in agents else x for x in view['leads']] if agents else view['leads']
+        leads = self.with_agents(view['leads'])
         return dict(view, leads=leads, waiting=self.waiting({p['id'] for p in view['projects'] if p['leads']}, view['single']), feeds=self.feeds())
+
+    def with_agents(self, leads):
+        """The leads, each with the agent task on it. A task whose mark has no town, or
+        the town the list gave before, counts while one lead has that name."""
+        agents = self.agents()
+        if not agents:
+            return leads
+        named = Counter(_mark(x, town=False) for x in leads)
+        out = []
+        for x in leads:
+            old = _mark(x, town=False)
+            agent = agents.get(_mark(x))
+            if not agent and named[old] == 1:
+                agent = agents.get(old) or next((a for mark, a in agents.items() if mark.startswith(old + ' / ')), None)
+            out.append(dict(x, agent=agent) if agent else x)
+        return out
 
     def page(self):
         """GET /api/outreach?part=list: the view as the page's list reads it, under half the size. A lead's `detail` (the
@@ -325,8 +386,8 @@ class Outreach:
         return dict(view, leads=leads)
 
     def details(self):
-        """GET /api/outreach?part=detail: {'detail': {'<project>/<name>': sections}} for every lead that has any."""
-        return {'detail': {f"{x['project']}/{x['name']}": x['detail'] for x in self.view()['leads'] if x.get('detail')}}
+        """GET /api/outreach?part=detail: {'detail': {'<lead id>': sections}} for every lead that has any."""
+        return {'detail': {x['id']: x['detail'] for x in self.view()['leads'] if x.get('detail')}}
 
     # ------------------------------------------------------------ next moves
 
@@ -364,13 +425,13 @@ class Outreach:
                         'move': moved, 'fresh': t['status'] == 'done' and age < RECENT}
         return out
 
-    def move(self, project, name, move, note='', author=None):
+    def move(self, key, move, note='', author=None):
         """Hand a lead's next move to the task agent: a task built from the move the list's reader offers for
-        that lead (never from the page), refused while another agent task on the lead is open."""
+        that lead id (never from the page), refused while another agent task on the lead is open."""
         if not self.tasks:
             raise ValueError('no task store')
         with self.move_lock:
-            lead = next((x for x in self.view()['leads'] if x['project'] == project and x['name'] == name), None)
+            lead = next((x for x in self.view()['leads'] if x['id'] == key), None)
             if not lead:
                 raise LookupError('no such lead')
             mv = next((m for m in lead.get('moves') or [] if m.get('id') == move), None)
@@ -386,7 +447,8 @@ class Outreach:
             if note:
                 body += f"\n\n## His note (from the Outreach card)\n{note}"
             body += f"\n\n{MARK} {_mark(lead)}\n{MOVE} {move}\n"
-            fields = {'title': mv.get('task') or f"{mv['label']}: {lead['name']}", 'body': body, 'project': mv.get('project') or project,
+            fields = {'title': mv.get('task') or f"{mv['label']}: {lead['name']}", 'body': body,
+                      'project': mv.get('project') or lead['project'],
                       'tags': ['claude'], 'status': 'todo', 'priority': 2}
             return self.tasks.create(fields, author) if author else self.tasks.create(fields)
 
@@ -397,14 +459,20 @@ class Outreach:
         for x in leads:  # a viewer link only for a file this box has (else the GitHub url, if any, carries it)
             if x['status'] == 'contacted':  # one stage, one word: we reached out and wait (the owner's call 2026-12-15)
                 x['status'] = 'sent'
+            level = str(x.get('chance') or '').strip().lower()
+            x['chance'] = CHANCES.get(level, level)
             if x['source'].get('path') and self.resolve(x['source']['path']):
                 x['source']['link'] = '/outreach/doc?p=' + urllib.parse.quote(x['source']['path'])
             for sec in x.get('detail') or []:
                 for row in sec.get('rows') or []:
                     if row.get('path') and not row.get('url') and self.resolve(row['path']):
                         row['url'] = '/outreach/doc?p=' + urllib.parse.quote(row['path'])
+                    elif not row.get('url') and _tel(row):
+                        row['url'] = _tel(row)
         labels = self.labels()
         single = self.fold(leads, labels, self.listed)
+        for x in leads:  # after the fold: a folded lead's mark names its own group
+            x['id'] = lead_id(_mark(x))
         counts = {}
         for x in leads:
             c = counts.setdefault(x['project'], {'leads': 0, 'research': 0, 'open': 0, 'touched': ''})
@@ -412,7 +480,7 @@ class Outreach:
             c['open'] += x['status'] not in ('dropped', 'rejected', 'client')
             c['touched'] = max(c['touched'], x['touched'] or '')
         for r in research:
-            c = counts.setdefault(r.get('project') or 'other', {'leads': 0, 'research': 0, 'open': 0, 'touched': ''})
+            c = counts.setdefault(r['project'], {'leads': 0, 'research': 0, 'open': 0, 'touched': ''})
             c['research'] += 1
             c['touched'] = max(c['touched'], r.get('date') or '')
         order = list(labels) + [SINGLE]
@@ -573,19 +641,32 @@ def _inline(s, base):
     s = re.sub(r'`([^`]+)`', r'<code>\1</code>', s)
 
     def link(m):
-        text, href = m.group(1), m.group(2).strip()
+        text, href = m.group(1), html.unescape(m.group(2))  # the line is escaped already; the href is once more below
         if re.match(r'[a-z][a-z0-9+.-]*:', href, re.I) and not href.lower().startswith(SAFE_SCHEMES):
             return text  # javascript:, data: and friends would run on the hub's origin: the words only
         if not re.match(r'[a-z]+:|#|/', href):  # a file next to this one: open it through the same viewer
             target = os.path.normpath(os.path.join(base, urllib.parse.unquote(href.split('#')[0])))
             href = '/outreach/doc?p=' + urllib.parse.quote(target)
         return f'<a href="{html.escape(href)}">{text}</a>'
+
+    def bare(m):  # the sentence's own punctuation stays outside the link
+        url = re.sub(r'(?:[.,:!?]|(?<!&amp);)+$', '', m.group(0))
+        return f'<a href="{url}">{url}</a>{m.group(0)[len(url):]}'
     s = re.sub(r'\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)', link, s)
-    s = re.sub(r'(?<!["=])(https?://[^\s<)"\']+)', r'<a href="\1">\1</a>', s)  # a quote ends the URL: no way out of href
+    # a quote or an angle bracket ends the URL: no way out of href
+    s = re.sub(r'(?<!["=])https?://(?:(?!&[lg]t;)[^\s<)"\'])+', bare, s)
     s = re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', s)
     s = re.sub(r'(?<![\w*])\*([^*\n]+)\*(?![\w*])', r'<em>\1</em>', s)
     s = re.sub(r'\[\[([^\]]+)\]\]', r'<span class="wiki">\1</span>', s)
     return s
+
+
+def _list_tag(first):
+    """(tag, its start attribute): a blank line or a paragraph splits a numbered list, the rest keeps counting."""
+    number = re.match(r'\s*(\d+)', first)
+    if not number:
+        return 'ul', ''
+    return 'ol', '' if number.group(1) == '1' else f' start="{number.group(1)}"'
 
 
 def render_md(text, base=''):
@@ -629,7 +710,7 @@ def render_md(text, base=''):
             continue
         elif re.match(r'\s*([-*+]|\d+[.)])\s+', line):
             flush()
-            tag = 'ol' if re.match(r'\s*\d', line) else 'ul'
+            tag, start = _list_tag(line)
             items = []
             while i < len(lines) and (re.match(r'\s*([-*+]|\d+[.)])\s+', lines[i]) or
                                       (lines[i].startswith('  ') and lines[i].strip() and items)):
@@ -638,7 +719,7 @@ def render_md(text, base=''):
                 else:
                     items[-1] += ' ' + lines[i].strip()
                 i += 1
-            out.append(f'<{tag}>' + ''.join(f'<li>{_inline(x, base)}</li>' for x in items) + f'</{tag}>')
+            out.append(f'<{tag}{start}>' + ''.join(f'<li>{_inline(x, base)}</li>' for x in items) + f'</{tag}>')
             continue
         elif st.startswith('>'):
             flush()

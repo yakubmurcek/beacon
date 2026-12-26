@@ -76,15 +76,6 @@
       <p class="note" id="timeline-note"></p>
     </section>
 
-    <section class="panel" id="pace-panel" hidden>
-      <div class="panel-head">
-        <h2>API value through the day</h2>
-        <div class="legend"><span><i style="background:var(--text)"></i>this day</span><span><i class="dash"></i>7-day average</span></div>
-      </div>
-      <div id="pace" class="chart"></div>
-      <p class="note" id="pace-note"></p>
-    </section>
-
     <section class="panel" id="trend-panel" hidden>
       <div class="panel-head">
         <h2 id="trend-title">Per day</h2>
@@ -142,7 +133,7 @@
     <section class="panel" id="sessions-panel">
       <div class="panel-head">
         <h2 id="sessions-title">Sessions</h2>
-        <input id="search" type="search" placeholder="Search project, agent, prompt…  /" aria-label="Search sessions">
+        <input id="search" type="search" placeholder="Search project, agent, prompt…" title="Press / to search" aria-label="Search sessions">
         <button id="export" class="export" title="Download the sessions listed here (filters and search applied) as CSV. Sessions that overlap each count their own active time.">CSV</button>
       </div>
       <div id="sessions" class="feed"></div>

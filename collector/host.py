@@ -564,7 +564,10 @@ def mac_why(loaded, code, log):
 def mac_jobs(cache=None):
     cache = {} if cache is None else cache
     loaded = {}
-    for line in run(['launchctl', 'list']).splitlines()[1:]:
+    said = run(['launchctl', 'list'], strict=True)
+    if not said.strip():  # it always lists Apple's own: nothing means it did not answer, not that every job is gone
+        raise OSError('launchctl list said nothing')
+    for line in said.splitlines()[1:]:
         parts = line.split('\t')
         if len(parts) == 3:
             loaded[parts[2]] = (parts[0], parts[1])
@@ -634,7 +637,7 @@ $o = Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\Microsoft\*' } | 
     last = (U $i.LastRunTime); next = (U $i.NextRunTime); code = $i.LastTaskResult;
     run = (($_.Actions | ForEach-Object { $_.Execute + ' ' + $_.Arguments }) -join ' ; ') }
 }
-@($o) | ConvertTo-Json -Compress
+if (@($o).Count) { @($o) | ConvertTo-Json -Compress } else { '[]' }
 """
 # His own tasks run something from his projects or dotfiles, or through a hidden conhost (machines skill).
 OWN_TASK = re.compile(r'\\(projects|\.local|\.config)\\|conhost\.exe --headless', re.I)
@@ -648,11 +651,8 @@ def windows_jobs(cache=None):
     import base64  # -EncodedCommand: a multi-line -Command loses everything after its first line
     enc = base64.b64encode(PS.encode('utf-16-le')).decode()
     text = run(['powershell', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', enc], timeout=60,
-               encoding='utf-8')
-    try:
-        rows = json.loads(text or '[]')
-    except ValueError:
-        return []
+               encoding='utf-8', strict=True)
+    rows = json.loads(text)  # no answer or a broken one raises: scan_jobs then keeps the last list (no tasks at all is "[]")
     if isinstance(rows, dict):
         rows = [rows]
     jobs = []
