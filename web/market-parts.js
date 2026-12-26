@@ -84,6 +84,7 @@ export const KINDS = {
   skip: { label: 'Leave', shape: 'square', color: '--quiet', r: 1.9 },
   small: { label: 'Weak site, small money', shape: 'triangle', color: '--orange', r: 3.4, rim: true },
   premium: { label: 'Premium, good site', shape: 'ring', color: '--violet', r: 3.6, rim: true },
+  look: { label: 'Look first', shape: 'gem', color: '--cyan', r: 4.4, rim: true },
   first: { label: 'Go first', shape: 'diamond', color: '--cyan', r: 5.2, rim: true },
 };
 export const RANK = Object.keys(KINDS);
@@ -97,6 +98,7 @@ export function mark(id) {
     square: () => s('rect', { x: 5, y: 5, width: 6, height: 6, rx: 1, fill: c }),
     triangle: () => s('path', { d: 'M8 2.500 14 13H2z', fill: c }),
     ring: () => s('circle', { cx: 8, cy: 8, r: 4.6, fill: 'none', stroke: c, 'stroke-width': 2.8 }),
+    gem: () => s('path', { d: 'M8 2.600 13.400 8 8 13.400 2.600 8z', fill: 'none', stroke: c, 'stroke-width': 2.4 }),
     diamond: () => s('path', { d: 'M8 1 15 8l-7 7-7-7z', fill: c }),
   };
   return s('svg', { viewBox: '0 0 16 16', class: 'mk-mark', 'aria-hidden': 'true' }, shapes[shape]());
@@ -104,7 +106,7 @@ export function mark(id) {
 
 // ------------------------------------------------------------------ words
 
-export const STATES = { works: 'Has a website', dead: 'Site is down', none: 'No website', platform: 'Only a profile page', free: 'Free builder address', unknown: 'Not checked' };
+export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns visitors', none: 'No website found', platform: 'Only a profile page', free: 'Free builder address', unknown: 'Not checked' };
 export const AI = { proven: 'Proven', likely: 'Likely', maybe: 'Maybe' };
 export const SURE = { high: 'Sure', mid: 'Fairly sure', low: 'A guess' };
 export const STALE = { xmas: 'Old holiday hours', closure: 'Old closing notice', covid: 'Covid notice still up' };

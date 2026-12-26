@@ -113,7 +113,8 @@ const price = (n, currency) => `${[n.value_low, n.value_high].filter((v) => v !=
 /** One niche: sell here or not, what a customer is worth to them, the state of their sites, and what not to say. */
 export function nichePanel(n, currency, { onShow, onClose }) {
   const parts = [{ name: 'Good', n: n.good, cls: 'good' }, { name: 'OK', n: n.ok, cls: 'ok' }, { name: 'Weak', n: n.weak, cls: 'weak' },
-    { name: 'Down', n: n.dead, cls: 'dead' }, { name: 'No site', n: Math.max(0, (n.listed || 0) - (n.with_site || 0)), cls: 'none' }];
+    { name: 'Down', n: n.dead, cls: 'dead' }, { name: 'No site found', n: n.none || 0, cls: 'none' }],
+    unread = Math.max(0, (n.listed || 0) - sum(parts, (p) => p.n));
   return h('div', { class: 'mk-side mk-niche', id: 'niche' },
     h('header', null, h('span', { class: 'mk-tile big' }, ic(nicheIcon(n))), h('h3', null, n.label),
       h('button', { type: 'button', class: 'mk-x', 'aria-label': 'All niches', 'data-k': 'niche:close', onclick: onClose }, ic('cross'))),
@@ -121,7 +122,8 @@ export function nichePanel(n, currency, { onShow, onClose }) {
     h('div', { class: 'mk-meters' }, meter('coin', 'Money', n.money), meter('broken', 'Need', n.need)),
     n.value_low != null || n.value_high != null ? h('div', { class: 'mk-value' }, h('span', { class: 'mk-k' }, 'One customer brings them'), h('b', null, price(n, currency)),
       h('span', null, cap(n.value_note), MARGIN[n.margin] ? h('em', null, MARGIN[n.margin]) : null), n.value_url ? outLink(n.value_url, 'out', 'Source') : null) : null,
-    h('div', null, h('span', { class: 'mk-k' }, 'Their websites now'), split(parts, `${n.label}, websites`)),
+    h('div', null, h('span', { class: 'mk-k' }, 'Their websites now'), split(parts, `${n.label}, websites`),
+      unread ? h('p', { class: 'mk-small' }, `${num(unread)} more not checked`) : null),
     h('ul', { class: 'mk-facts' },
       h('li', null, ic('spark'), h('span', null, h('b', null, num(n.ai)), ' built with AI, of ', num(n.read), ' read')),
       n.web_why ? h('li', null, ic('globe'), h('span', null, cap(n.web_why))) : null,

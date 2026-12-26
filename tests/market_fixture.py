@@ -12,6 +12,7 @@ import sys
 
 SEGMENTS = [
     ('first', 'Go first', 'can pay, and the site lets them down'),
+    ('look', 'Look first', 'can pay, nobody has looked at the site yet'),
     ('premium', 'Premium, good site', 'can pay, the site is fine'),
     ('small', 'Weak site, small money', 'the site is weak, the budget too'),
     ('skip', 'Leave', 'nothing to sell here now'),
@@ -122,6 +123,8 @@ def firm(i, dice, districts):
             if money > 62 and need > 62
             else 'premium'
             if money > 62 and need < 40
+            else 'look'
+            if money > 62
             else 'small'
             if need > 55
             else 'skip'
@@ -198,6 +201,7 @@ def market(count=60, city='Exampleton', center=(50.08, 14.43), seed=7):
                 'with_site': len(site),
                 'read': len(site),
                 'dead': down,
+                'none': sum(f['state'] == 'none' for f in mine),
                 'weak': weak,
                 'ok': max(0, len(site) - down - weak - good),
                 'good': good,

@@ -164,7 +164,7 @@ function paintKinds() {
 /** Best first: the kind, then the engine's own order. Then firms to leave, those not judged, and last
  * the ones that want no customers now. */
 function ranked(list) {
-  const place = { first: 0, small: 1, premium: 2, skip: 3, unknown: 4 }, at = (f) => (f.wants === 'no' ? 5 : place[f.segment]);
+  const place = { first: 0, look: 1, small: 2, premium: 3, skip: 4, unknown: 5 }, at = (f) => (f.wants === 'no' ? 6 : place[f.segment]);
   return [...list].sort((a, b) => at(a) - at(b) || (b.priority || 0) - (a.priority || 0) || a.name.localeCompare(b.name));
 }
 

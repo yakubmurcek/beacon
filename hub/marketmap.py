@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+from collections import Counter
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -96,13 +97,17 @@ def clean(doc: object) -> Obj:
     d = obj(doc)
     if not d.get('city') or not isinstance(d.get('firms'), list):
         raise ValueError('no city or no firms in it')
-    firms = {str(f['id']): {**f, 'url': link(f.get('url'))} for f in map(obj, rows(d['firms'])) if f.get('id') and f.get('name')}
+    firms = {str(f['id']): {**f, 'url': link(f.get('url')), 'name': ' '.join(str(f['name']).split()),
+                            'priority': p if isinstance(p := f.get('priority'), (int, float)) else None}
+             for f in map(obj, rows(d['firms'])) if f.get('id') and f.get('name')}
+    named = Counter(f['name'] for f in firms.values())
     for f in firms.values():
+        f['twin'] = named[f['name']] > 1
         if stale := obj(f.get('stale')):
             f['stale'] = {**stale, 'url': link(stale.get('url'))}
     niches = [{**n, 'value_url': link(n.get('value_url'))} for n in map(obj, rows(d.get('niches'))) if n.get('id')]
     linked = {k: [{**x, 'url': link(x.get('url'))} for x in map(obj, rows(d.get(k)))] for k in ('funnel', 'sources')}
-    return {**{k: d.get(k) for k in WHOLE}, **linked, 'niches': niches, 'segments': [obj(x) for x in rows(d.get('segments'))],
+    return {**{k: d.get(k) for k in WHOLE}, 'city': ' '.join(str(d['city']).split()), **linked, 'niches': niches, 'segments': [obj(x) for x in rows(d.get('segments'))],
             'ai': obj(d.get('ai')), 'limits': words(d.get('limits')), 'firms': firms}
 
 
@@ -113,20 +118,27 @@ class MarketMap:
         self.kept: dict[str, tuple[tuple[int, int], Any]] = {}  # file -> (its change time and size, what was read)
 
     def read(self, name: str, make: Callable[[object], Obj]) -> Obj | None:
-        """A JSON file of the folder, read once per version. A missing or broken one is None, and the log says why."""
+        """A JSON file of the folder, read once per version. A missing one is None; a broken or half-written one
+        leaves the last good reading in place, and the log says why."""
         path = os.path.join(self.folder, name)
         try:
             st = os.stat(path)
-            hit = self.kept.get(name)
-            if not hit or hit[0] != (st.st_mtime_ns, st.st_size):
-                with open(path, encoding='utf-8') as f:
-                    hit = self.kept[name] = ((st.st_mtime_ns, st.st_size), make(json.load(f)))
-            return hit[1]
         except FileNotFoundError:
             return None
-        except (OSError, ValueError, TypeError) as e:
+        except OSError as e:
             log.warning('%s: %s', path, e)
             return None
+        version, hit = (st.st_mtime_ns, st.st_size), self.kept.get(name)
+        if hit and hit[0] == version:
+            return hit[1]
+        try:
+            with open(path, encoding='utf-8') as f:
+                doc = make(json.load(f))
+        except (OSError, ValueError, TypeError) as e:
+            log.warning('%s: %s', path, e)
+            doc = hit[1] if hit else None
+        self.kept[name] = (version, doc)  # a broken version is not read again on every request
+        return doc
 
     def city(self) -> tuple[str, Obj | None]:
         """(the file's name without .json, the market): the newest one by the day it was made."""
@@ -162,7 +174,7 @@ class MarketMap:
                 'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
 
     def base(self) -> Obj | None:
-        return self.read(f'{self.city()[0]}.base.json', obj)
+        return self.read(f'{self.city()[0]}.base.json', lambda x: {**obj(x), 'credit_url': link(obj(x).get('credit_url'))})
 
     def shot_path(self, firm: Obj) -> str:
         """The firm's picture inside shots/, or '': only its bare file name counts, whatever path the data gives."""
@@ -191,8 +203,10 @@ class MarketMap:
 
     @staticmethod
     def lead(firm: Obj, city: str) -> Obj:
-        """The firm as Outreach names a lead, so its task carries the same mark a lead's task does."""
-        return {'name': firm['name'], 'town': city, 'project': 'business'}
+        """The firm as Outreach names a lead, so its task carries the same mark a lead's task does. Firms that share a
+        name (branches, namesakes) are told apart by where they are, or a letter to one would block the others."""
+        where = f"{city}, {firm.get('street') or firm.get('host') or firm['id']}" if firm.get('twin') else city
+        return {'name': firm['name'], 'town': where, 'project': 'business'}
 
     def mark(self, firm: Obj, city: str) -> str:
         return self.outreach.mark(self.lead(firm, city)) if self.outreach else ''
@@ -205,6 +219,8 @@ class MarketMap:
         if not self.outreach:
             raise ValueError('no task store')
         firm, d = self.find(firm_id)
+        if firm.get('wants') == 'no':
+            raise ValueError('this firm says it takes no new customers')
         niches: list[Obj] = d['niches']
         niche = next((n for n in niches if n['id'] == firm.get('niche')), obj(None))
         move = {'id': MOVE, 'label': 'Write the approach letter', 'project': 'business', 'brief': brief(firm, niche, d['city'])}

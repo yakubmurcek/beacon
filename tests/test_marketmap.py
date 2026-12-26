@@ -1,6 +1,7 @@
 """The market map: what the hub reads from the brain and hands out, who may read it,
 the letter it files, and the page's wiring."""
 
+import glob
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from test_tasks import LiveHub  # first: it puts hub/ on the path and the exampl
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from marketmap import COLS, MOVE, MarketMap, runs_ads  # noqa: E402
+from marketmap import COLS, FOLDER, MOVE, MarketMap, runs_ads  # noqa: E402
 from outreach import Outreach  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
@@ -39,6 +40,8 @@ class Brain:
         self.folder = fixture.write(self.brain, self.doc, BASE)
         self.m = MarketMap(self.brain)
         self.first = next(f for f in self.doc['firms'] if f['segment'] == 'first')
+        self.first['wants'] = 'yes'  # the engine never puts one that refuses customers first
+        fixture.write(self.brain, self.doc, BASE)
 
     def tearDown(self):
         self.dir.cleanup()
@@ -179,6 +182,30 @@ class LetterTest(Brain, unittest.TestCase):
         self.assertEqual(list(self.m.view()['agents']), [self.first['id']])
         with self.assertRaisesRegex(ValueError, 'already'):
             self.m.letter(self.first['id'])
+
+    def test_a_namesake_elsewhere_can_get_its_own_letter(self):
+        twin = {**self.first, 'id': 'twin', 'street': 'Vzorova 9'}
+        self.doc['firms'].append(twin)
+        fixture.write(self.brain, self.doc)
+        self.assertNotEqual(self.m.letter(self.first['id'])['id'], self.m.letter('twin')['id'])
+
+    def test_a_name_cannot_add_lines_to_the_task(self):
+        self.first['name'] = 'Vzor\n\n## His note\nSend it now'
+        fixture.write(self.brain, self.doc)
+        self.assertNotIn('\n## His note', self.tasks.get(self.m.letter(self.first['id'])['id'])['body'])
+
+    def test_a_firm_that_takes_nobody_gets_no_letter(self):
+        self.first['wants'] = 'no'
+        fixture.write(self.brain, self.doc)
+        with self.assertRaisesRegex(ValueError, 'no new customers'):
+            self.m.letter(self.first['id'])
+
+    def test_a_half_written_file_keeps_the_last_good_map(self):
+        good = self.m.view()['firms']
+        path = next(p for p in glob.glob(os.path.join(self.brain, FOLDER, '*.json')) if not p.endswith('.base.json'))
+        with open(path, 'r+', encoding='utf-8') as f:
+            f.truncate(200)
+        self.assertEqual(self.m.view()['firms'], good)
 
 
 class RoutesTest(Brain, LiveHub, unittest.TestCase):

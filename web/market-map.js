@@ -51,7 +51,7 @@ export function cityMap(opts) {
     for (const f of at) [f.x, f.y] = project(f.lon, f.lat);
     if (base?.credit) {
       credit.textContent = base.credit;
-      credit.setAttribute('href', base.credit_url);
+      if (base.credit_url) credit.setAttribute('href', base.credit_url);
       credit.hidden = false;
     }
     Object.assign(view, fitAll());
@@ -83,6 +83,7 @@ export function cityMap(opts) {
   const shapes = {
     ring: (c, r) => c.arc(0, 0, r * .85, 0, 7),
     triangle: (c, r) => { c.moveTo(0, -r * 1.1); c.lineTo(r * 1.1, r * .8); c.lineTo(-r * 1.1, r * .8); c.closePath(); },
+    gem: (c, r) => { c.moveTo(0, -r); c.lineTo(r, 0); c.lineTo(0, r); c.lineTo(-r, 0); c.closePath(); },
     diamond: (c, r) => { c.moveTo(0, -r); c.lineTo(r, 0); c.lineTo(0, r); c.lineTo(-r, 0); c.closePath(); },
   };
 
@@ -98,9 +99,10 @@ export function cityMap(opts) {
     p.beginPath();
     shapes[shape](p, radius);
     p.strokeStyle = colors.bg;                            // a ring of the page's colour keeps crossing pins apart
-    p.lineWidth = shape === 'ring' ? radius * .6 + 2.4 : 2.4;
+    const hollow = shape === 'ring' || shape === 'gem';
+    p.lineWidth = hollow ? radius * .6 + 2.4 : 2.4;
     p.stroke();
-    if (shape === 'ring') { p.strokeStyle = colors[kind]; p.lineWidth = Math.max(1.6, radius * .5); p.stroke(); } else { p.fillStyle = colors[kind]; p.fill(); }
+    if (hollow) { p.strokeStyle = colors[kind]; p.lineWidth = Math.max(1.6, radius * .5); p.stroke(); } else { p.fillStyle = colors[kind]; p.fill(); }
     const made = { c, half };
     sprites.set(key, made);
     return made;
