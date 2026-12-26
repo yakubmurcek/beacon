@@ -89,6 +89,9 @@ class Page(unittest.TestCase):
         other = self.page.view('beacon')['money']
         self.assertEqual((other['wired'], other['kc'], other['parts']), (False, None, []))
 
+    def test_the_page_talks_to_him(self):
+        self.assertIn('Robux, your half', [p['label'] for p in self.page.view(GAME_KEY)['money']['parts']])
+
     def test_a_source_that_failed_is_missing(self):
         self.outside({'roblox': {'ok': False, 'why': 'timeout'}, 'vercel': {'ok': False},
                       'cloudflare': {'ok': True, 'sites': []}})

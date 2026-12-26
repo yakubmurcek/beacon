@@ -214,7 +214,8 @@ class Project:
                 p: Obj = period.part(specs[k])
                 src = obj(sources.get(specs[k][3]))
                 through = obj(src.get('through_by')).get(k) or src.get('through')
-                p = {**p, 'key': k, 'card': specs[k][0], 'days': series_of(series, k, dates, through)}
+                p = {**p, 'key': k, 'card': specs[k][0], 'days': series_of(series, k, dates, through),
+                     'label': str(p['label']).replace('his half', 'your half')}  # the page talks to him
                 if len(reported) > 1:  # one total for several apps: nobody's number
                     p = {**p, 'value': None, 'ok': False, 'state': 'shared', 'days': [],
                          'age': 'one total for ' + ', '.join(reported)}

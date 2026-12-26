@@ -108,7 +108,8 @@ def first_line(text: str) -> str:
     for raw in (text or '').splitlines():
         line = MD_NOISE.sub('', MD_LINK.sub(r'\1', raw.strip())).strip()
         if line:
-            return line[:LINE_MAX]
+            # a long line ends at a word, with a mark that it goes on
+            return line if len(line) <= LINE_MAX else line[:LINE_MAX - 1].rsplit(' ', 1)[0] + '…'
     return ''
 
 
