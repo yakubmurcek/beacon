@@ -1,8 +1,11 @@
 // What every page that names a project shares: the way to its own page (/project, hub/project.py), its face, its milestone.
 import { h } from './shared.js';
 
+// folders that say nothing about a project (hub/studio.py LOOSE; tests/test_project.py keeps the two the same)
+const LOOSE = /^\(|^(scratch|r|tmp|review|grade|\d+)$/;
+
 /** The project's own page; null for a folder that is no project ("(home)", scratch), which has none. @param {string | null | undefined} p */
-export const projectHref = (p) => (!p || p.startsWith('(') || p === 'scratch' ? null : `/project?k=${encodeURIComponent(p)}`);
+export const projectHref = (p) => (!p || LOOSE.test(p) ? null : `/project?k=${encodeURIComponent(p)}`);
 
 /** What names a project (a title, a chip), as a link to the project's page when it has one. @param {string | null | undefined} p @param {...any} kids */
 export function projectLink(p, ...kids) {

@@ -87,19 +87,19 @@ function tile(id, [icon, label], value, under, chart) {
 function moneyUnder(m) {
   if (!m.wired) return 'no money source';
   if (m.kc == null) return 'not reported';
-  return m.counted ? 'store earnings' : 'not cashable yet';
+  return m.locked ? `+ ${amount(m.locked, 'kc')} in Robux you cannot cash out yet` : 'store earnings';
 }
 
 const doneTasks = (x) => `${plural(x.tasks_done, 'task')} finished`;
 
 function numbers(x) {
-  const kc = x.money.parts.filter((p) => p.card === 'money' && p.days.length);
+  const kc = x.money.parts.filter((p) => p.card === 'money' && p.counted !== false && p.days.length);
   const live = Object.fromEntries(x.days.map((d) => [d.date, 0]));
   for (const i of x.shipped.items) live[i.day] += 1;
   return h('section', { class: 'pj-tiles', id: 'pj-numbers', 'aria-label': `Last ${x.days.length} days` },
     tile('pj-money', ['💰', 'Money in'], amount(x.money.kc, 'kc'), moneyUnder(x.money), kc.length === 1 ? bars(kc[0].days) : null),
-    tile('pj-live', ['🚀', 'Went live'], x.shipped.known ? num(x.shipped.items.length) : NO_DATA, doneTasks(x),
-      x.shipped.known ? bars(Object.values(live)) : null),
+    tile('pj-live', ['🚀', 'Went live'], x.shipped.count == null ? NO_DATA : num(x.shipped.count), doneTasks(x),
+      x.shipped.count != null ? bars(Object.values(live)) : null),
     tile('pj-models', ['🤖', 'AI work value'], money(x.ai.cost), 'at list price, not spent', bars(x.days.map((d) => d.cost))),
     tile('pj-days', ['🙋', 'Your time'], hm(x.time.minutes), x.time.ok ? `agents ${hm(x.ai.active_min)}` : 'no transcripts here',
       x.time.ok ? bars(x.days.map((d) => d.mine), 'mine') : null));
@@ -215,13 +215,14 @@ function releaseDays(days) {
 function liveCard(x) {
   const got = x.shipped;
   const rows = releases(got.items);
-  const none = got.known ? `Nothing went live in these ${x.days.length} days.`
+  const none = got.known ? `Nothing ${got.down.length ? 'seen' : 'went live'} in these ${x.days.length} days.`
     : 'No release source names this project. Beacon sees App Store versions, Roblox updates and site deploys.';
   return h('section', { class: 'pj-card', id: 'pj-live' },
     h('h2', null, '🚀 Went live'),
     rows.length ? h('ul', { class: 'pj-ships' }, rows.map((r) => h('li', null,
       h('i', { 'aria-hidden': 'true' }, LIVE_ICON[r.kind] || '🚀'), h('b', null, r.what), h('span', null, releaseDays(r.days)))))
       : h('p', { class: 'pj-none' }, none),
+    got.daily.length ? h('p', { class: 'pj-src' }, `Deployed by a timer nearly every day, so not counted: ${got.daily.join(', ')}.`) : null,
     got.down.length ? h('p', { class: 'pj-warn' }, `Not read right now: ${got.down.join(', ')}. Something may be missing.`) : null,
     h('p', { class: 'pj-src' }, `${doneTasks(x)} in the same ${x.days.length} days.`));
 }

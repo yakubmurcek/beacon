@@ -39,7 +39,9 @@ Obj = dict[str, Any]
 
 DAYS = 30
 DIARY = 14
-BASE_FRESH, BASE_STALE = 120, 900  # the corpus read is seconds long and the same for every project: shared
+# The corpus read is seconds long and the same for every project: shared, and like every page's last build (server.py
+# PAGE_STALE) shown at once however old, while a newer one is read behind it (settled() tells the page to ask again).
+BASE_FRESH, BASE_STALE = 120, 7 * 86400
 OUT = cast(Any, outcomes)  # hub/outcomes.py, store.py, aijobs.py and studio.py are older than the strict types
 PLATFORMS = {'roblox': ('roblox_visits', 'roblox_new', 'roblox_payers', 'robux_kc'),
              'appstore': ('appstore_seen', 'appstore_new', 'appstore_paid', 'appstore_kc')}
@@ -85,23 +87,34 @@ class Project:
     def __init__(self, store: Any, studio: Any, week_page: week.Week, hours: Any, results: Any) -> None:
         self.store, self.studio, self.week, self.hours, self.results = store, studio, week_page, hours, results
         self.kept: Any = cast(Any, SWR)(limit=2)
+        self.read_at = 0.0  # when the shared base was last read
+        self.timed: set[str] = set()  # the projects with his time in it
+        self.drawn: dict[str, float] = {}  # page -> the read_at it was drawn from
 
     # ------------------------------------------------------------ who
 
     def folders(self, key: str) -> list[str]:
         """The store's project names that make up this page."""
-        if key == 'hq':
-            return list(cast(list[str], obj(settings.CONFIG['projects'].get('hq')).get('folders') or []))
-        return [key]
+        return ['hq', *self.inside()] if key == 'hq' else [key]  # some tasks and sessions are filed under hq itself
+
+    @staticmethod
+    def inside() -> list[str]:
+        """The tools card's folders, each with a page of its own."""
+        return list(cast(list[str], obj(settings.CONFIG['projects'].get('hq')).get('folders') or []))
 
     def known(self, key: str) -> bool:
-        """A project with a page: named in the settings, or with a task or his time; never a throwaway folder."""
+        """A project with a page: named in the settings, or with a task, agent work or his time; never a throwaway folder.
+        Never reads the transcripts for it: a made-up name must not cost seconds."""
         if key == 'hq' or key in self.studio.projects:
             return True
         if not key or cast(Any, studio_mod).LOOSE.search(key):
             return False
-        return key in settings.PROJECT_NAMES or self.has_task(key) or any(
-            key in d['projects'] for d in self.base()['hours']['days'])
+        return key in settings.PROJECT_NAMES or key in self.timed or self.has_task(key) or self.has_work(key)
+
+    def has_work(self, key: str) -> bool:
+        since = self.store.day_bounds(span(str(self.store.today()), DAYS)[0])[0]
+        with self.store.connect() as con:  # the ts index: only the page's days are looked through
+            return bool(con.execute('SELECT 1 FROM events WHERE ts >= ? AND project = ? LIMIT 1', (since, key)).fetchone())
 
     def has_task(self, key: str) -> bool:
         with self.store.connect() as con:
@@ -130,20 +143,27 @@ class Project:
 
     # ------------------------------------------------------------ what every project's page shares
 
-    def base(self) -> Obj:
-        got: Obj = self.kept.get('base', self.read_base, fresh=BASE_FRESH, stale=BASE_STALE)
+    def base(self, stale: float = BASE_STALE) -> Obj:
+        got: Obj = self.kept.get('base', self.read_base, fresh=BASE_FRESH, stale=stale)
         return got
+
+    def settled(self, page: str) -> bool:
+        """The page ('' = the picker) was drawn from the newest base and that base is not due: nothing newer is coming."""
+        return time.time() - self.read_at < BASE_FRESH and self.drawn.get(page) == self.read_at
 
     def read_base(self) -> Obj:
         """His hours, how his sessions ended and the closed tasks, over every project."""
         today = str(self.store.today())
         dates = span(today, DIARY)
         start, end = self.store.day_bounds(dates[0])[0], self.store.day_bounds(today)[1]
-        threads = week.read_corpus(self.week.db, start, end, week.markers())
-        ss = [t for t in threads or [] if week.driven(t)]
+        month = self.store.day_bounds(span(today, DAYS)[0])[0]
+        threads = week.read_corpus(self.week.db, month, end, week.markers())  # once, for his hours and the diary
+        hours = self.hours.view(DAYS, threads)
+        ss = [t for t in threads or [] if week.driven(t) and (t['at'] or 0) >= start]
         self.week.place(ss, self.week.links([t['id'] for t in ss]), self.week.task_sets(start, end)['by_id'], (start, end))
-        return {'today': today, 'corpus': threads is not None, 'sessions': ss, 'hours': self.hours.view(DAYS),
-                'closed': self.closed(self.store.day_bounds(span(today, DAYS)[0])[0])}
+        self.timed, self.read_at = {p for d in hours['days'] for p in d['projects']}, time.time()
+        return {'at': self.read_at, 'today': today, 'corpus': threads is not None, 'sessions': ss, 'hours': hours,
+                'closed': self.closed(month)}
 
     def closed(self, since: float) -> list[Obj]:
         with self.store.connect() as con:
@@ -167,11 +187,12 @@ class Project:
         models: dict[str, Obj] = {}
         lib = cast(Any, store_mod)
         through = self.usage_through()
+        seen: dict[str, dict[str, Obj]] = {d: {} for d in dates}  # each day's sessions, over the folders
         for folder in folders:
             aggs = self.store.day_aggs(dates, (None, None, folder))
             for d, a in aggs.items():
                 days[d]['cost'] += a['total']['cost']
-                days[d]['active_min'] += a['total']['active_min']
+                seen[d].update(a['sessions'])
             got = lib.finalize(lib.merge(aggs[d] for d in dates))
             for f in tot:
                 tot[f] += got['totals'][f]
@@ -180,6 +201,12 @@ class Project:
                                                   'cost': 0.0, 'calls': 0, 'unpriced_calls': 0})
                 for f in ('cost', 'calls', 'unpriced_calls'):
                     x[f] += m[f]
+        for d, ss in seen.items():  # a minute two folders were worked on at once is one minute
+            start, end = self.store.day_bounds(d)
+            bursts = [b for s in ss.values() for b in s['bursts']]
+            days[d]['active_min'] = len(lib.minutes_covered(bursts, start, round((end - start) / 60)))
+        tot['active_min'] = sum(v['active_min'] for v in days.values())
+        tot['sessions'] = len({k for ss in seen.values() for k in ss})
         rows = sorted((m for m in models.values() if m['calls']), key=lambda m: (-m['cost'], -m['calls']))
         for m in rows:  # a model with no list price has no value to show, which is not $0
             m['cost'] = None if m['unpriced_calls'] == m['calls'] else round(m['cost'], 2)
@@ -204,7 +231,8 @@ class Project:
                 if any(names.get(norm(n)) in mine for n in reported)]
 
     def money(self, key: str, data: tuple[Any, ...], dates: list[str]) -> Obj:
-        """The platform's own numbers over the page's days, each with its source and age (hub/outcomes.py Period)."""
+        """The platform's own numbers over the page's days, each with its source and age (hub/outcomes.py Period).
+        `kc` is what he can get, Team's rule (outcomes.add_part); `locked` is Robux earned but not cashable yet."""
         series, releases, sources, _, robux_ever = data
         period = self.period(series, releases, sources, robux_ever, dates)
         specs = {s[2]: s for s in OUT.PARTS}
@@ -215,15 +243,17 @@ class Project:
                 src = obj(sources.get(specs[k][3]))
                 through = obj(src.get('through_by')).get(k) or src.get('through')
                 p = {**p, 'key': k, 'card': specs[k][0], 'days': series_of(series, k, dates, through),
-                     'label': str(p['label']).replace('his half', 'your half')}  # the page talks to him
+                     'label': str(p['label']).replace('his half', 'your half')  # the page talks to him
+                     if p.get('counted', True) else 'Robux you cannot cash out yet'}
                 if len(reported) > 1:  # one total for several apps: nobody's number
                     p = {**p, 'value': None, 'ok': False, 'state': 'shared', 'days': [],
                          'age': 'one total for ' + ', '.join(reported)}
                 parts.append(p)
         kc = [p for p in parts if p['card'] == 'money']
         known = [p for p in kc if p['ok']]
-        return {'wired': bool(kc), 'parts': parts, 'kc': sum(p['value'] for p in known) if known else None,
-                'counted': any(p.get('counted', True) for p in known)}
+        locked = [p['value'] for p in known if not p.get('counted', True)]
+        return {'wired': bool(kc), 'parts': parts, 'locked': sum(locked) if locked else None,
+                'kc': sum(p['value'] for p in known if p.get('counted', True)) if known else None}
 
     @staticmethod
     def period(series: Obj, releases: list[Obj], sources: Obj, robux_ever: float, dates: list[str]) -> Any:
@@ -232,11 +262,15 @@ class Project:
         return OUT.Period((series, releases, sources, ever), 'days', first, last, time.time())
 
     def shipped(self, key: str, data: tuple[Any, ...], dates: list[str]) -> Obj:
-        """What went live in the page's days, newest first; `known` False when no source ever named this project."""
+        """What went live in the page's days, newest first; `known` False when no source ever named this project. `count` is
+        None when nothing was seen but a source is down. `daily`: sites a timer deploys, not counted (Team's rule)."""
         series, releases, sources, _, robux_ever = data
         names, mine = self.names(key), set(self.folders(key))
         period = self.period(series, releases, sources, robux_ever, dates)
         sites = {n: ds for n, ds in period.sites().items() if owner_of(n, names) in mine}
+        every = {str(x.get('name')) for s in SITES for x in cast(list[Obj], obj(sources.get(s)).get('sites') or [])
+                 if obj(sources.get(s)).get('ok')}
+        daily = sorted(OUT.site_name(n) for n in every - set(period.sites()) if owner_of(n, names) in mine)
         items: list[Obj] = [{'day': d, 'kind': 'web', 'what': OUT.site_name(n)} for n, ds in sites.items() for d in ds]
         past = any(r['kind'] == 'web' and owner_of(r['what'], names) in mine for r in releases)
         for r in releases:
@@ -244,10 +278,11 @@ class Project:
                 items.append({'day': r['day'], 'kind': r['kind'], 'what': r['what']})
         now = sorted((x for x in items if dates[0] <= x['day'] <= dates[-1]), key=lambda x: (x['day'], x['what']), reverse=True)
         platforms = [p for p, _ in self.platforms(key, sources)]
-        known = bool(items or past or platforms)
-        reads = platforms if platforms and not (sites or past) else [*platforms, *SITES]
+        known = bool(items or past or platforms or daily)
+        reads = platforms if platforms and not (sites or past or daily) else [*platforms, *SITES]
         down = [OUT.SOURCES[s][0] for s in reads if not obj(sources.get(s)).get('ok')]
-        return {'known': known, 'items': now, 'down': down}
+        count = len(now) if known and (now or not down) else None
+        return {'known': known, 'count': count, 'items': now, 'down': down, 'daily': daily}
 
     @staticmethod
     def names_it(what: str, names: dict[str, str], mine: set[str]) -> bool:
@@ -288,7 +323,8 @@ class Project:
         mine = {d['date']: sum(m for p, m in d['projects'].items() if p in folders) for d in base['hours']['days']}
         days = [{'date': d, **ai['by_day'][d], 'mine': mine.get(d, 0) if ok else None} for d in dates]
         shipped = self.shipped(key, data, dates)
-        return {'at': time.time(), 'key': key, 'folders': folders if key == 'hq' else [],
+        self.drawn[key] = base['at']
+        return {'at': time.time(), 'key': key, 'folders': self.inside() if key == 'hq' else [],
                 **{f: card.get(f) for f in ('name', 'what', 'icon', 'kind', 'stage', 'state', 'doing')},
                 'from': dates[0], 'to': dates[-1], 'days': days,
                 'ai': {k: v for k, v in ai.items() if k != 'by_day'},
@@ -309,7 +345,8 @@ class Project:
         team = self.studio.view()
         cards: dict[str, Obj] = {k: self.card(k) for k in self.studio.projects}
         cards.update({p['key']: p for p in [*team['projects'], *team['resting']]})
-        hours = self.base()['hours']
+        base = self.base()
+        hours, self.drawn[''] = base['hours'], base['at']
         ok = bool(hours['corpus']['ok'])
         rows: list[Obj] = []
         for key, c in cards.items():

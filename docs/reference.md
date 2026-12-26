@@ -616,6 +616,7 @@ page; `/project` alone lists every project. [hub/project.py](../hub/project.py) 
 
 - **Money and people**: the Results parts of the platform that names the project: the Roblox game (settings
   `rank.game_name`), or the App Store when its report holds that one app. Bank income and invoices have no project.
+  "Money in" is what he can get (Team's rule); Robux under the cash-out line are shown apart.
 - **Went live**: App Store versions, Roblox updates and site deploys whose name starts with the project's name.
 - **AI use**: the usage store filtered to the folder, value at API list price. `hq` adds up its `folders`.
 - **Your time**: "His own hours" above. **Diary** (14 days): the Week page's session endings, closed tasks, releases.

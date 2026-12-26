@@ -859,10 +859,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         key = (q.get('k') or '')[:80]
         if not key:
-            return self.send_cached(('project', ''), self.project.index, fresh=60, stale=900)
+            return self.send_project('', self.project.index)
         if not self.project.known(key):
             return self.send_json(404, {'error': 'No project of that name has a task, a session or a place in the settings.'})
-        return self.send_cached(('project', key), lambda: self.project.view(key), fresh=60, stale=900)
+        return self.send_project(key, lambda: self.project.view(key))
+
+    def send_project(self, key, build):
+        """A page drawn from an old base is old itself: built again until the base behind it is new."""
+        if self.headers.get('X-Stale-Ok') != '1':
+            self.project.base(stale=900)  # an agent's one read waits rather than get last week's hours
+        return self.send_cached(('project', key), build, fresh=60 if self.project.settled(key) else 0, stale=900)
 
     def get_today(self, path, q):
         """The Today page (hub/today.py): his own day, so his login or the token only."""
@@ -1732,10 +1738,10 @@ def start_background():
             CACHE.warm((f'/api/{method if service == "featuremap" else service}', svc), getattr(svc, method))
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
         Handler.store.warm()
+        Handler.project.warm()  # his hours, the sessions' last words, the tools' usage: seconds long when cold
         CACHE.get('meta', Handler.store.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
-        Handler.project.warm()  # his hours, the sessions' last words, the tools' usage
     Handler.store.warming = True  # already for a page that comes before the thread below gets to it
     threading.Thread(target=warm, daemon=True).start()
 
