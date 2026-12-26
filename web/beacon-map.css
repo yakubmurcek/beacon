@@ -16,7 +16,7 @@
 .map-stat b { display: block; font: 800 30px/1 var(--display); }
 .map-stat span { color: var(--muted); font-size: 13px; }
 .map-stat.bad b { color: var(--bad); } .map-stat.ok b { color: var(--good); } .map-stat.warn b { color: var(--warn); }
-.map-stat.accent b { color: var(--accent); }
+.map-stat.accent b { color: var(--accent); } .map-stat.dim b { color: var(--faint); }
 @media (max-width: 700px) { .map-stats { grid-template-columns: 1fr 1fr; } }
 
 /* sky */

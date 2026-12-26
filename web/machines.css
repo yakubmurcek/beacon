@@ -428,7 +428,7 @@ main .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--st)
 @media (max-width: 760px) {
   .logins ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lg { min-width: 0; gap: var(--sp-2); }
-  .lg.open, .lg.st-warn, .lg.st-bad { grid-column: 1 / -1; }
+  .lg.open, .lg.st-warn, .lg.st-bad, .lg:has(.lg-btn.pri) { grid-column: 1 / -1; }
   .lg-txt { flex: 1 1 0; max-width: none; }
   .lg-err { flex: 1 1 100%; max-width: none; white-space: normal; }
   .login-code { height: 44px; }

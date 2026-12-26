@@ -575,7 +575,7 @@ main.wrap:has(.dl) > #view { flex: 1 1 auto; min-height: 0; margin-top: 0; }
   .own input { font-size: var(--fs-lg); }  /* 16 px: iOS does not zoom into the box */
   .dbtns { flex: 1 1 100%; }
   .dbtns .hb { flex: 1 1 auto; height: 44px; padding: 0 var(--sp-2); }
-  .dtop:has(.dtag) { flex-wrap: wrap; }  /* too many marks for one line: the age, 👎 and ⋯ go down together */
+  .dtop:has(.dtag, .blk) { flex-wrap: wrap; }  /* too many marks for one line: the age, 👎 and ⋯ go down together */
   .dtop .qflag { width: 40px; height: 40px; padding: 0; justify-content: center; }
   .dtop .qmore-btn { width: 40px; height: 40px; }
   .dend { gap: 0; margin-block: -8px; }

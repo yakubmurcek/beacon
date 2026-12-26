@@ -31,6 +31,13 @@
 // the one desktop width drawn, was fine; task 2466):
 //   - the header measured at every common desktop width (HEADER_WIDTHS), not only 1280: the logo, the main tabs,
 //     the main tab's pages and the search pill on one line, two rows at most
+// and the kinds the reviewer still found after a month of nights (task 2000, 2026-12-26):
+//   - a floating button flush with the window's edge, which reads as half a button (the pen on a small desktop)
+//   - a name with "…" after two letters ("de…" beside Sign in on a phone)
+//   - green or red on words that say nothing was read, and a chart in a tile whose number was not read
+//   - text fainter than 4.5:1 on what is behind it, faded parents counted in (AI Rank's unread tiles, offline boxes)
+//   - "1 tasks", "1hh", "last Yesterday"
+//   - words that run out of their card into the next one (Usage's Projects tile on a phone, with a long project name)
 // Usage: node scripts/layout_check.mjs <hub url> [--shots DIR] [--pages /a,/b] [--state NAME]  (NAME: which data the hub holds, for the report)
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { context, launch, MODES, open, PAGES, VIEWS } from './browser.mjs';
@@ -127,7 +134,7 @@ function headerRows() {
 // Runs in the page: what the AI reviewer used to find by eye. Each list holds one line per problem.
 function inspect([finger]) {
   const out = { rows: [], covered: [], words: [], twice: [], placeholders: [], clipped: [], tiny: [], tables: [], unnamed: [], sums: [],
-    empty: [], taps: [] };
+    empty: [], taps: [], edge: [], stubs: [], tone: [], faint: [] };
   const shown = (el) => el.getClientRects().length > 0 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const said = (el) => (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
   const cls = (el) => (el.getAttribute('class') || '').trim().split(/\s+/)[0];
@@ -182,6 +189,46 @@ function inspect([finger]) {
     const age = more.closest('.dtop')?.querySelector('.dage');
     if (age && shown(more) && more.getBoundingClientRect().top >= age.getBoundingClientRect().bottom) out.rows.push(name(more));
   }
+  // a floating button keeps a gap to every edge of the window
+  for (const el of document.querySelectorAll(CONTROLS)) {
+    if (!shown(el) || getComputedStyle(el).position !== 'fixed') continue;
+    const r = el.getBoundingClientRect();
+    if (Math.min(r.left, r.top, innerWidth - r.right, innerHeight - r.bottom) < 1) out.edge.push(name(el));
+  }
+
+  // colours as the screen shows them: [r, g, b, alpha 0-1] of any CSS colour (color-mix() reads back as color(srgb …))
+  const dab = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const seenColours = new Map();
+  const rgba = (css) => {
+    if (!seenColours.has(css)) {
+      dab.clearRect(0, 0, 1, 1); dab.fillStyle = css; dab.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = dab.getImageData(0, 0, 1, 1).data;
+      seenColours.set(css, [r, g, b, a / 255]);
+    }
+    return seenColours.get(css);
+  };
+  const over = (top, under, a = top[3]) => [0, 1, 2].map((i) => top[i] * a + under[i] * (1 - a));
+  const light = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const token = (n) => rgba(getComputedStyle(document.documentElement).getPropertyValue(n).trim());
+  const page = token('--bg'), judged = [token('--good'), token('--bad')].map(String);
+  // how far text stands out from what is behind it; null where a picture or gradient is
+  const contrast = (el) => {
+    const layers = [];
+    let fade = 1;
+    for (let e = el; e; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      fade *= Number(cs.opacity);
+      if (layers.at(-1)?.[3] === 1) continue;
+      if (e === document.body || e === document.documentElement) continue;  // the sky behind the page counts as its plain colour
+      if (cs.backgroundImage !== 'none') return null;
+      layers.push(rgba(cs.backgroundColor));
+    }
+    const ground = layers.reduceRight((under, layer) => over(layer, under), page);
+    const [a, b] = [over(rgba(getComputedStyle(el).color), ground), ground].map((c) => light(over(c, page, fade))).sort((x, z) => z - x);
+    return (a + 0.05) / (b + 0.05);
+  };
+
   const y = scrollY;
   scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
   // (a layer pinned to the top lets go of what is under it as soon as he scrolls back up)
@@ -195,9 +242,12 @@ function inspect([finger]) {
     const t = node.nodeValue.trim().replace(/\s+/g, ' ');
     if (!t || !el || el.closest('script, style, noscript, template, title, desc') || !shown(el)) continue;
     const where = `${el.localName}${cls(el) ? '.' + cls(el) : ''}`;
+    const cs = getComputedStyle(el);
     // broken sentences
     const twice = t.match(/(?<![\p{L}\d])(\p{L}{3,}) \1(?![\p{L}\d])/u);
     if (/\bnever ago\b/i.test(t)) out.words.push(`"${t.slice(0, 60)}" in ${where}: no time to count from`);
+    const odd = t.match(/(?<![\d.,:$#–-])\b1 (?!was |has |does )[a-z]{2,}(?<![sui])s\b|\d+hh\b|\b[a-z]+ (?:Today|Yesterday)\b/);
+    if (odd) out.twice.push([t, `"${t.slice(0, 60)}" in ${where}: "${odd[0]}"`]);
     if (twice) out.twice.push([t, `"${t.slice(0, 60)}" in ${where}: "${twice[1]}" twice`]);
     if (/^(of|z|ze) \S/.test(t)) {
       // "of 9 costs" as a line's first words, and no number in the line before it: the amount it is "of" is missing
@@ -216,18 +266,38 @@ function inspect([finger]) {
         out.words.push(`"${t.slice(0, 60)}" in ${where}: starts with "${t.split(' ')[0]}", the amount before it is missing`);
       }
     }
+    if (cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1 && el.textContent.trim().length * el.clientWidth / el.scrollWidth < 7) {
+      out.stubs.push(`"${t.slice(0, 40)}" in ${where} has room for ${el.clientWidth}px of ${el.scrollWidth}px`);
+    }
+    // nothing was read: no green, no red (a failure says so in its own words), and no chart under a number that is a dash
+    const blank = /^[–—]$/.test(t);
+    if ((blank || /\bnot (read|reported|measured|checked)\b|\bno (data|live check)\b/i.test(t)) && judged.includes(String(rgba(cs.color)))) {
+      out.tone.push(`"${t.slice(0, 40)}" in ${where}`);
+    }
+    const drawn = blank && [...el.closest('article, .tile')?.querySelectorAll('svg rect') || []].some((b) => b.getBoundingClientRect().height > 3);
+    if (drawn) out.tone.push(`a chart under "${t}" in ${name(el.closest('article, .tile')).slice(0, 50)}`);
+    if (!el.ownerSVGElement && !el.closest(':disabled, [aria-hidden=true]') && /[\p{L}\d]{2}/u.test(t)) {
+      const ratio = contrast(el);
+      if (ratio && ratio < 4.5) out.faint.push(`"${t.slice(0, 40)}" in ${where} is ${ratio.toFixed(1)}:1`);
+    }
     // text cut by a box that hides what does not fit (its own or one around it), with no "…" and no way to scroll to it
-    const cs = getComputedStyle(el);
     const ink = document.createRange();
     ink.selectNodeContents(node);
     const tr = ink.getBoundingClientRect();
     for (let box = el; tr.width && box && box !== document.documentElement; box = box.parentElement) {
       const b = getComputedStyle(box);
-      if (b.overflowX === 'visible') continue;
       const r = box.getBoundingClientRect();
+      if (b.overflowX === 'visible') {
+        if (box.matches('article, .kpi, .tile, .panel') && tr.right > r.right + 1 && tr.left < r.right) {
+          out.clipped.push(`"${t.slice(0, 40)}" in ${where} runs ${Math.round(tr.right - r.right)}px out of its card`);
+        }
+        continue;
+      }
       const cut = Math.max(tr.right - (r.right - Number.parseFloat(b.borderRightWidth)), r.left + Number.parseFloat(b.borderLeftWidth) - tr.left);
       // partly in, partly out: a part parked wholly outside (a closed drawer) is not cut text
-      if (['hidden', 'clip'].includes(b.overflowX) && b.textOverflow !== 'ellipsis' && r.width > 2 && cut > 1.5
+      // a scroll box whose hidden part is only a sliver: nobody scrolls for the end of one word
+      const sliver = box.scrollWidth > box.clientWidth && box.scrollWidth - box.clientWidth < 24;
+      if ((['hidden', 'clip'].includes(b.overflowX) || sliver) && (b.textOverflow !== 'ellipsis' || /flex|grid/.test(b.display)) && r.width > 2 && cut > 1.5
         && tr.left < r.right && tr.right > r.left) {
         out.clipped.push(`"${t.slice(0, 40)}" in ${where}: ${Math.round(cut)}px of it is cut off by ${name(box).slice(0, 40)}, with no "…"`);
       }
@@ -585,6 +655,10 @@ const SAYS = {
   tables: 'a table shows only its header',
   unnamed: 'a button has no name',
   sums: 'count chips do not add up',
+  edge: 'a floating button touches the edge of the window',
+  stubs: 'a name is cut to a few letters',
+  tone: 'good or bad is shown where nothing was read',
+  faint: 'text too faint to read (under 4.5:1)',
   empty: 'a picture leaves most of its height empty (fit it to what it draws)',
   taps: 'a button is too small to tap on a phone (give it a bigger tap area)',
 };
