@@ -15,6 +15,9 @@ function hours(min) {
   const h = min / 60;
   return `${h < 10 ? h.toFixed(1).replace(/\.0$/, '') : Math.round(h)} h`;
 }
+// a session no price was measured for says nothing, never "$0"
+const facts = (...xs) => xs.filter(Boolean).join(' · ');
+const cost = (n) => n ? usd(n) : '';
 const dayLabel = (d) => d === pragueToday() ? 'Today' : d === pragueToday(-1) ? 'Yesterday' : dayLong(d);
 // replaceChildren with h()'s rules: arrays flatten, null and false leave nothing (not the word "null")
 const put = (el, ...kids) => el.replaceChildren(...kids.flat(2).filter((k) => k != null && k !== false));
@@ -29,6 +32,7 @@ function route() {
 
 function picker() {
   const r = route();
+  if (games?.length === 1 && games[0].key === r.key) return null;  // one game: its name is the headline already
   return h('nav', { class: 'games', 'aria-label': 'Games' }, (games || []).map((g) =>
     h('a', { class: 'game' + (g.key === r.key ? ' on' : ''), href: `#/${g.key}` },
       h('div', { class: 'cover' }, g.cover ? h('img', { src: img(g.cover, 480), alt: '', loading: 'lazy' }) : h('span', null, '🎮')),
@@ -41,7 +45,7 @@ function picker() {
 // ------------------------------------------------------------------ one game
 
 function tiles(g) {
-  const t = (v, k, hint) => h('div', { class: 'tile', title: hint }, h('div', { class: 'v' }, v), h('div', { class: 'k' }, k));
+  const t = (v, k, hint) => v === '0' ? null : h('div', { class: 'tile', title: hint }, h('div', { class: 'v' }, v), h('div', { class: 'k' }, k));
   return h('section', { class: 'tiles' },
     t(String(g.days), 'days worked', 'Days with at least one session on this game'),
     t(hours(g.active_min), 'agent time', 'Time Claude was working on it (active minutes, all sessions)'),
@@ -57,17 +61,18 @@ function strip(days) {
   const first = days[days.length - 1].date, last = pragueToday();
   const all = [];
   for (let d = new Date(first + 'T12:00:00Z'); d.toISOString().slice(0, 10) <= last; d.setUTCDate(d.getUTCDate() + 1)) all.push(d.toISOString().slice(0, 10));
-  const max = Math.max(...days.map((d) => d.active_min), 1);
+  const busiest = days.reduce((a, d) => (d.active_min > a.active_min ? d : a));
+  const max = Math.max(busiest.active_min, 1);
   return h('section', { class: 'panel strip-panel' },
-    h('div', { class: 'row' }, h('h2', null, 'Every day'),
-      h('span', { class: 'legend' }, h('span', null, h('i', { class: 'bar-key' }), 'agent time that day'),
-        h('span', null, h('i', { class: 'dot-key' }), 'code changed'))),
+    h('div', { class: 'row' }, h('h2', null, 'Agent time per day'),
+      h('span', { class: 'legend' }, h('span', null, h('i', { class: 'bar-key' }), `busiest ${dayLabel(busiest.date)}, ${hours(busiest.active_min)}`),
+        days.some((d) => d.changes.length) ? h('span', null, h('i', { class: 'dot-key' }), 'code changed') : null)),
     h('div', { class: 'daystrip', role: 'img', 'aria-label': `${days.length} days worked between ${first} and ${last}` },
       all.map((ds) => {
         const d = by[ds];
         const pct = d ? Math.max(6, Math.round(100 * d.active_min / max)) : 0;
         return h('button', {
-          class: 'day-bar' + (d ? '' : ' off'), title: d ? `${dayLabel(ds)}: ${hours(d.active_min)}, ${usd(d.cost)}${d.changes.length ? `, ${d.changes.length} commits` : ''}` : `${dayLabel(ds)}: nothing`,
+          class: 'day-bar' + (d ? '' : ' off') + (d === busiest ? ' top' : ''), title: d ? `${dayLabel(ds)}: ${hours(d.active_min)}, ${usd(d.cost)}${d.changes.length ? `, ${d.changes.length} commits` : ''}` : `${dayLabel(ds)}: nothing`,
           disabled: !d, onclick: () => jump(ds),
         }, h('span', { style: `height:${pct}%` }), d && d.changes.length ? h('i') : null);
       })),
@@ -81,7 +86,7 @@ function jump(ds) {
   if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); }
 }
 
-function sessionRow(s, key) {
+function sessionRow(s, key, longest) {
   const pics = (s.shots && s.shots.pick) || [];
   const href = `#/${key}/s/${encodeURIComponent(s.machine)}/${encodeURIComponent(s.id)}`;
   return h('a', { class: 'sess', href },
@@ -90,14 +95,17 @@ function sessionRow(s, key) {
     h('div', { class: 's-text' },
       h('b', null, s.title || plain(s.first_prompt).slice(0, 80) || 'Session'),
       s.did ? h('p', { class: 'did' }, plain(s.did)) : null,
-      h('span', { class: 'meta' }, `${clock(s.start)} · ${hours(s.active_min)} · ${usd(s.cost)} · ${s.prompts ? `${s.prompts} ask${s.prompts === 1 ? '' : 's'}` : 'ran on its own'}`)));
+      h('span', { class: 'meta' }, h('i', { class: 's-len', style: `--w:${Math.max(4, Math.round(100 * s.active_min / longest))}%` }),
+        facts(clock(s.start), hours(s.active_min), cost(s.cost), s.prompts ? `${s.prompts} ask${s.prompts === 1 ? '' : 's'}` : 'ran on its own'))));
 }
 
 function dayCard(d, key) {
   const commits = d.changes;
+  const longest = Math.max(1, ...d.sessions.map((s) => s.active_min));
+  const inOrder = [...d.sessions].sort((a, b) => new Date(b.start).getTime() - new Date(a.start).getTime());  // newest first, like the days
   return h('article', { class: 'day', id: 'day-' + d.date },
-    h('header', null, h('h3', null, dayLabel(d.date)), h('span', { class: 'meta' }, `${hours(d.active_min)} · ${usd(d.cost)}`)),
-    d.sessions.map((s) => sessionRow(s, key)),
+    h('header', null, h('h3', null, dayLabel(d.date)), h('span', { class: 'meta' }, facts(hours(d.active_min), cost(d.cost)))),
+    d.sessions.length ? h('div', { class: 'sess-list' }, inOrder.map((s) => sessionRow(s, key, longest))) : null,
     d.more.n ? h('p', { class: 'small-runs', title: 'Short or automatic runs with nothing typed: background helpers, checks, retries' },
       `+ ${d.more.n} small background run${d.more.n === 1 ? '' : 's'} · ${hours(d.more.active_min)} · ${usd(d.more.cost)}`) : null,
     commits.length ? h('details', { class: 'changes' },

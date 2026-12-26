@@ -9,6 +9,7 @@ import { $, ago, api, clock, dayShort, emptyState, h, isoDay, num, s, showError,
 
 const STEP_MS = 1700;
 const BOARD_MS = 30000;
+const LIST_ENDS = 4;    // the latest steps a phone shows before the fold
 const LANES = [['you', 'You'], ['ai', 'AI'], ['code', 'Code']];
 const WHO = { you: 'You', ai: 'AI', code: 'Code', idle: 'Nobody' };
 const KIND_ICON = { 'Bug fix': 'bug', 'New feature': 'spark', Research: 'search', Task: 'check' };
@@ -63,11 +64,14 @@ let names = !hiddenHere();  // read before anything is drawn, so a hidden name n
 let chosen = 0;         // the task the page opened on: it stays in front when the work moves on
 let gone = 0;           // an address that names no task
 let limitsOpen = false;
+let allSteps = false;   // the phone's list shows every step, not only the first and the latest
 let drawn = '';
 
 const icon = (name) => s('svg', { viewBox: '0 0 24 24', class: 'jr-ic', 'aria-hidden': 'true' },
   (ICONS[name] || ICONS.check).map((d) => s('path', { d })));
-const label = (t) => (names ? t.title : `${t.kind} ${t.id}`);
+// a task filed only to ask him something is named "Decide: …": the word says nothing the page does not
+const ASKED = /^Decide:\s*/i;
+const label = (t) => (names ? (ASKED.test(t.title) && t.question) || t.title.replace(ASKED, '') : `${t.kind} ${t.id}`);
 const hashId = () => Number(location.hash.replace(/\D/g, '')) || 0;
 const wantedId = () => hashId() || chosen || board?.open || 0;
 const plural = (n, one) => `${num(n)} ${one}${n === 1 ? '' : 's'}`;
@@ -94,7 +98,7 @@ function workersCard() {
     h('span', { class: 'jr-row' }, h('b', {}, num(busy.size)), board.workers > 0 && h('span', { class: 'muted' }, `of ${board.workers}`),
       h('span', { class: 'jr-cells', 'aria-hidden': 'true' }, cells)),
     h('span', { class: 'jr-sub' }, now.length ? `${label(now.at(-1))}${now.length > 1 ? `, +${now.length - 1} more` : ''}`
-      : board.queue ? `${plural(board.queue, 'task')} next in line` : 'All free'));
+      : board.queue ? `${num(board.queue)} next in line` : 'All free'));
 }
 
 function waitingCard() {
@@ -124,12 +128,12 @@ function nowSection() {
       h('span', { class: 'jr-iname' }, h('b', {}, label(t)), h('span', { class: 'jr-sub' }, `Worker ${t.worker}`)),
       h('span', { class: 'jr-long' }, h('b', {}, since(t)), h('span', {}, ' at work')))),
     ...(board.waits || []).map((t) => row(t, 'now you', h('span', { class: 'jr-disc small' }, icon('question')),
-      h('span', { class: 'jr-iname' }, h('b', {}, label(t)), names && h('span', { class: 'jr-sub' }, t.question)),
+      h('span', { class: 'jr-iname' }, h('b', {}, label(t)), names && !ASKED.test(t.title) && h('span', { class: 'jr-sub' }, t.question)),
       h('span', { class: 'jr-long' }, h('b', {}, since(t)), h('span', {}, ' waiting')))),
   ];
   const more = (board.waits_all || 0) - (board.waits || []).length;
   return h('section', { class: 'jr-recent', id: 'jr-now', 'aria-label': 'Now' }, h('h2', {}, 'Now'),
-    rows.length ? h('div', { class: 'jr-items jr-nows' }, rows, more > 0 && h('a', { class: 'jr-more', href: '/decisions' }, `${more} more in Decisions`))
+    rows.length ? h('div', { class: 'jr-items jr-nows' }, rows, more > 0 && h('a', { class: 'jr-more', href: '/decisions' }, `${more} more waiting for you`))
       : h('p', { class: 'jr-quiet' }, icon('check'), 'No agent at work, no task waits for you'));
 }
 
@@ -257,15 +261,21 @@ function card() {
 /** The phone's way: every step written out, top to bottom. */
 function list() {
   let day = '';
-  return h('ol', { class: 'jr-list' }, trip.steps.map((x, i) => {
-    const head = isoDay(x.at) === day ? null : h('span', { class: 'jr-day' }, dayShort(x.at));
+  const n = trip.steps.length, hidden = n > LIST_ENDS + 3 ? n - LIST_ENDS - 1 : 0;  // the first one, then the latest
+  const folded = hidden > 0 && !allSteps;
+  const ol = h('ol', { class: `jr-list${allSteps || !hidden ? ' all' : ''}` }, trip.steps.map((x, i) => {
+    // the first step after the fold says its day again: the step that said it is folded away
+    const again = folded && i === hidden + 1 && isoDay(x.at) === day && day !== isoDay(trip.steps[0].at);
+    const head = isoDay(x.at) === day && !again ? null : h('span', { class: `jr-day${again ? ' again' : ''}` }, dayShort(x.at));
     day = isoDay(x.at);
-    return h('li', { class: `${x.who}${x.kind === 'wait' ? ' wait' : ''}`, 'data-i': i }, head,
+    return h('li', { class: `${x.who}${x.kind === 'wait' ? ' wait' : ''}${i > 0 && i <= hidden ? ' mid' : ''}`, 'data-i': i }, head,
       h('span', { class: 'jr-disc' }, icon(x.kind)),
       h('div', { class: 'jr-text' }, h('div', { class: 'jr-by' }, h('b', {}, WHO[x.who]), h('span', {}, x.kind === 'wait' ? '' : clock(x.at)),
         mins(x) >= 1 && h('em', {}, span(mins(x)))),
       h('h3', {}, x.title), detail(x) && h('p', {}, detail(x)), meters(x), chips(x), note(x)));
   }));
+  if (hidden) ol.children[0].after(h('li', { class: 'jr-fold' }, h('button', { type: 'button', onclick: () => { allSteps = true; ol.classList.add('all'); } }, `Show ${hidden} steps in between`)));
+  return ol;
 }
 
 const stepBack = () => pick(Math.max(0, (at < 0 ? trip.steps.length - 1 : at) - 1));
@@ -321,10 +331,16 @@ function toggle() {
 
 // ------------------------------------------------------------------ the latest journeys and the limits
 
+/** How the work went, in words: how many steps and how often it needed him after his ask. @param {string[]} track */
+function stepsOf(track) {
+  const again = track.slice(1).filter((w) => w === 'you').length;
+  return plural(track.length, 'step') + (again ? ` · you stepped in ${again === 1 ? 'once' : `${again} times`}` : '');
+}
+
 function recentRow(j) {
   return row(j, '',
     h('span', { class: 'jr-disc small' }, icon(KIND_ICON[j.kind])),
-    h('span', { class: 'jr-iname' }, h('b', {}, label(j)), h('span', { class: 'jr-track', 'aria-hidden': 'true' }, j.track.slice(0, 24).map((w) => h('i', { class: w })))),
+    h('span', { class: 'jr-iname' }, h('b', {}, label(j)), h('span', { class: 'jr-sub' }, stepsOf(j.track))),
     whoseBar(j.sum, false),
     h('span', { class: 'jr-long' }, h('b', {}, span(j.sum.parts.find((p) => p.who === 'ai').minutes)), ' AI'),
     h('span', { class: 'jr-long' }, `${span(j.sum.minutes)} in all`));
@@ -359,15 +375,17 @@ function draw() {
   const key = JSON.stringify([board && { ...board, now: Math.floor(board.now / 60) }, trip, names, gone, wantedId()]);
   if (key === drawn || !board) return;
   drawn = key;
+  const over = board.guards.filter((g) => g.bad).length, unread = board.guards.filter((g) => g.value === 'Not reported').length;
   $('view').replaceChildren(...[
     h('div', { class: 'jr-top' }, h('h1', {}, 'Journeys'),
       h('button', { class: 'jr-btn wide', id: 'jr-eye', onclick: () => setNames(!names) }, icon(names ? 'noeye' : 'eye'), h('span', {}, names ? 'Hide names' : 'Show names'))),
     h('section', { class: 'jr-stats', 'aria-label': 'Right now' }, workersCard(), waitingCard(), finishedCard()),
     nowSection(),
     h('section', { class: 'jr-hero', id: 'jr-hero', 'aria-label': 'The journey of one task' }, hero()),
-    h('section', { class: 'jr-recent', id: 'jr-recent', 'aria-label': 'Finished lately' }, h('h2', {}, 'Finished lately'),
+    h('section', { class: 'jr-recent', id: 'jr-recent', 'aria-label': 'Finished lately' }, h('div', { class: 'jr-rhead' }, h('h2', {}, 'Finished lately'),
+      h('div', { class: 'jr-key' }, Object.entries(WHO).map(([w, name]) => h('span', { class: w }, h('i'), name)))),
       board.recent.length ? h('div', { class: 'jr-items' }, board.recent.map(recentRow)) : h('p', { class: 'jr-quiet' }, icon('wait'), 'Nothing finished in the last 30 days')),
-    h('details', { class: 'jr-limits folded', open: limitsOpen ? '' : null, ontoggle: (e) => { limitsOpen = e.currentTarget.open; } }, h('summary', {}, icon('ready'), 'Limits'),
+    h('details', { class: 'jr-limits folded', open: limitsOpen ? '' : null, ontoggle: (e) => { limitsOpen = e.currentTarget.open; } }, h('summary', {}, icon('ready'), 'Limits', h('span', { class: `jr-lsum${over ? ' bad' : ''}` }, over ? `${num(over)} of ${num(board.guards.length)} need a look` : unread ? `${num(unread)} of ${num(board.guards.length)} not reported` : `all ${num(board.guards.length)} hold`)),
       h('div', { class: 'jr-ggrid' }, board.guards.map(guard))),
   ]);
   place();
@@ -383,7 +401,7 @@ async function loadTrip(fresh = false) {
   const id = wantedId();
   if (!hashId()) chosen = id;
   if (!id) return;
-  if (fresh && trip?.id !== id) { stop(); at = -1; tries = 0; trip = null; draw(); }
+  if (fresh && trip?.id !== id) { stop(); at = -1; tries = 0; trip = null; allSteps = false; draw(); }
   let got;
   try { got = await api(`/api/journey/${id}`); } catch (e) {
     if (id !== wantedId()) return;

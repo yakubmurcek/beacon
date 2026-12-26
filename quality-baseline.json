@@ -59,7 +59,7 @@
   "UP031": 10,
   "UP034": 1,
   "lint/complexity/noArguments": 1,
-  "lint/complexity/noExcessiveCognitiveComplexity": 29,
+  "lint/complexity/noExcessiveCognitiveComplexity": 28,
   "lint/complexity/noUselessEscapeInRegex": 1,
   "lint/complexity/useArrowFunction": 5,
   "lint/complexity/useFlatMap": 1,

@@ -289,9 +289,10 @@
   {
    "id": "week.needs-you",
    "page": "week",
-   "label": "Needs you first",
+   "label": "Then these",
    "kind": "list",
-   "selector": "section.wk-need"
+   "selector": "section.wk-need",
+   "when": "more waits on him than the one under Do now"
   },
   {
    "id": "week.do-now",
@@ -305,7 +306,7 @@
    "page": "week",
    "label": "Machines now",
    "kind": "list",
-   "selector": ".wk-mach",
+   "selector": ".wk-sec:has(> .wk-mach)",
    "when": "only when machines report"
   },
   {
@@ -342,7 +343,7 @@
    "label": "Game picker",
    "kind": "nav",
    "selector": "nav.games",
-   "when": "only when the build log service answers"
+   "when": "only when the build log service answers and has more than one game"
   },
   {
    "id": "buildlog.game-title",
@@ -363,7 +364,7 @@
   {
    "id": "buildlog.every-day",
    "page": "buildlog",
-   "label": "Every day strip",
+   "label": "Agent time per day",
    "kind": "card",
    "selector": ".strip-panel",
    "when": "only when the build log service answers"
