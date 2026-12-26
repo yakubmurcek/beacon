@@ -1480,6 +1480,17 @@ def _get_endings(h, path, q):
     return h.send_json(200, {key: rows})
 
 
+def _get_team(h, path, q):
+    """What each project's AI team does, in plain words. The headline and a session's name are its words, unless the
+    name is its task's title: any other tailnet device gets who works on what, without them."""
+    view = h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []}
+    if not h.task_writer() and 'projects' in view:
+        view = {**view, 'projects': [{**p, 'doing': None, 'sessions': [
+            x if x.get('task') else {**x, 'title': 'Untitled session'} for x in p.get('sessions') or []]}
+            for p in view['projects']]}
+    return h.send_json(200, view)
+
+
 def _get_outreach(h, path, q):
     """Every lead and research report; the session working a lead says what it does only to him or the token."""
     view = getattr(h.outreach, {'list': 'page', 'detail': 'details'}.get(q.get('part') or '', 'view'))()
@@ -1551,8 +1562,7 @@ GET_ROUTES = {
     '/ca.crt': (None, lambda h, path, q: h.send_ca()),  # the authority behind https://<hub>, for his devices
     '/api/outcomes': ('outcomes', _view('outcomes', 'view')),  # the results strip on top of Team
     '/api/loose': ('loose', _view('loose', 'view')),  # loose ends on top of Team
-    '/api/team': (None, lambda h, path, q: h.send_json(  # what each project's AI team does, in plain words
-        200, h.studio.view() if getattr(h, 'studio', None) else {'projects': [], 'resting': []})),
+    '/api/team': (None, _get_team),
     '/api/team/icon': (None, Handler.get_team_icon),
     '/api/live': (None, Handler.get_live),
     '/api/rank': ('rank', _slow('rank', 'get', 300)),  # AI Rank: http://beacon/rank and the Home tile

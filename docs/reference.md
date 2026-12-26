@@ -325,9 +325,8 @@ tailnet device, one of the tailnet's tagged servers included, gets a 401, so a s
 `null` and a name written from it is left out (a linked task's title stays).
 
 **Live sessions, cards and AI jobs without their words (task 2089).** For a caller who is not him and sends no
-token, these reads answer as before, minus what a session said or was told. (Decision cards on `/api/questions` and
-`/api/team`, whose rows can carry the first 160 characters of a prompt when a session has no other text, are still
-open as they were.)
+token, these reads answer as before, minus what a session said or was told. (Decision cards, on
+`/api/questions` and in `asks` of `/api/team`, are still open as they were.)
 
 | Read | Left out |
 |---|---|
@@ -336,6 +335,7 @@ open as they were.)
 | `/api/endings`, `/api/endings/missed` | each card's `title`, `line`, `next`, `actions`, `acted` |
 | `/api/ai` | the name and key of a job known only by a prompt (`linked: false`): the name of its kind and a hash |
 | `/api/outreach` | `doing` of the session working a lead |
+| `/api/team` | `doing`, and a session's `title` unless it is a task's (`Untitled session`) |
 
 So a server-side reader that shows or matches those words sends `Authorization: Bearer $TASKS_TOKEN`: the wall
 (Lighthouse) and `client/endings-backstop` do. One that only counts sessions or checks the hub is alive (hub-watch,

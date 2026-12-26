@@ -250,6 +250,23 @@ class OpenReadsTest(LiveHub, unittest.TestCase):
             self.assertNotIn('ecret', json.dumps(body))
             self.assertEqual(body['machines'][0]['sessions'][0]['role'], 'look')
 
+    def test_the_team_page_keeps_who_works_on_what_without_the_words(self):
+        built = {'projects': [{'key': 'demo', 'doing': 'Reading the secret file', 'working': 2, 'sessions': [
+            {'id': 'a', 'title': 'Secret name', 'task': None}, {'id': 'b', 'title': 'Ship the page', 'task': 7}]}],
+            'resting': [{'key': 'rest', 'what': 'A game'}]}
+
+        class Studio:
+            def view(self):
+                return built
+        theirs, his = self.reads('/api/team', {'studio': Studio()})
+        for body in theirs:
+            p = body['projects'][0]
+            self.assertNotIn('ecret', json.dumps(body))
+            self.assertEqual((p['key'], p['working'], p['doing']), ('demo', 2, None))
+            self.assertEqual([x['title'] for x in p['sessions']], ['Untitled session', 'Ship the page'])
+            self.assertEqual(body['resting'], built['resting'])
+        self.assertEqual(his, [built, built])  # he reads it all, also after a stranger did: the build is not changed
+
     def test_every_open_read_with_live_sessions_in_it(self):
         for path in ('/api/meta', f'/api/tasks/{self.task}', '/api/endings', '/api/endings?status=all', '/api/endings/missed'):
             theirs, his = self.reads(path)
