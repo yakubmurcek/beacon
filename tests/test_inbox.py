@@ -188,6 +188,13 @@ class GroupsTest(unittest.TestCase):
                           {'title': '4 pull requests in app wait for your Merge', 'href': 'https://github.com/me/app/pulls'}])
 
 
+    def test_urgent_is_on_top_of_what_needs_him_then_the_newest(self):
+        got = Rows().add('🔴 Store says no', 5 * HOUR, key='store', level='urgent') \
+            .add('🙋 Backup needs you', 3 * HOUR, key='repair:b').add('🙋 Photos needs you', HOUR, key='repair:p').show()
+        self.assertEqual([(t['urgent'], t['at']) for t in got],
+                         [(True, NOW - 5 * HOUR), (False, NOW - HOUR), (False, NOW - 3 * HOUR)])
+
+
 class WordsTest(unittest.TestCase):
     def test_alarm_lines_become_sentences(self):
         jobs = {'tv-on': ('TV at five', '')}

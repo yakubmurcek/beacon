@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub')]
@@ -100,6 +101,10 @@ class ClaudeLiveTest(unittest.TestCase):
         self.root = os.path.join(self.tmp.name, 'projects')
         self.dir = os.path.join(self.root, '-Users-x-Projects-demo')
         self.now = time.time()
+        # the made-up process numbers below may be real ones here: never ask this machine what folder they run in
+        cwd = mock.patch.object(live, 'process_cwd', return_value=None)
+        cwd.start()
+        self.addCleanup(cwd.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -218,6 +223,8 @@ class ClaudeLiveTest(unittest.TestCase):
         got = self.run_live()['k']
         self.assertNotIn('aaaa', got['prompt'])
         self.assertNotIn('bbbb', got['doing'])
+        self.assertTrue(got['prompt'].startswith('use '), got['prompt'])  # the secret goes, the words around it stay
+        self.assertIn('export K=', got['doing'])
 
     def test_the_session_registry_says_who_is_open_and_how(self):
         reg_dir = os.path.join(self.tmp.name, 'sessions')

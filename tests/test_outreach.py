@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from outreach import Outreach, logo, render_md  # noqa: E402
 
 REF = "knowledge/reference/"
+FIT = "gyms-fit-life-rivertown"
 
 
 def write(root, rel, text):
@@ -117,13 +118,42 @@ class OutreachTest(unittest.TestCase):
     def test_the_page_gets_a_light_list_and_the_details_behind_it(self):
         sections = [{'title': 'The mail', 'mail': {'to': 'a@example.com', 'body': 'Hello'}, 'rows': []},
                     {'title': 'Contact', 'rows': [{'text': '1', 'url': 'tel:1'}, {'text': 'Site', 'url': 'https://example.com'}]}]
-        lead = {'project': 'gyms', 'name': 'Gym', 'detail': sections, 'moves': [{'id': 'm', 'label': 'Write', 'brief': 'long'}]}
+        lead = {'id': 'gyms-gym', 'project': 'gyms', 'name': 'Gym', 'detail': sections,
+                'moves': [{'id': 'm', 'label': 'Write', 'brief': 'long'}]}
         self.o.view = lambda: {'leads': [lead], 'projects': []}
         self.o.leads_view = self.o.view
         row = self.o.page()['leads'][0]
         self.assertEqual(row['detail'], [{'mail': {'to': 'a@example.com'}}, {'rows': [{'url': 'tel:1', 'text': '1'}]}])
         self.assertEqual(row['moves'], [{'id': 'm', 'label': 'Write'}])
-        self.assertEqual(self.o.details(), {'detail': {'gyms/Gym': sections}})
+        self.assertEqual(self.o.details(), {'detail': {'gyms-gym': sections}})
+
+    def test_two_firms_of_one_name_keep_their_own_details(self):
+        rows = [{'id': f'gyms-gym-{t.lower()}', 'project': 'gyms', 'name': 'Gym', 'town': t, 'detail': [{'title': t, 'rows': []}]}
+                for t in ('Rivertown', 'Laketown')]
+        self.o.view = lambda: {'leads': rows, 'projects': []}
+        self.assertEqual(self.o.details()['detail'],
+                         {'gyms-gym-rivertown': rows[0]['detail'], 'gyms-gym-laketown': rows[1]['detail']})
+
+    def test_a_phone_in_plain_text_can_be_called(self):
+        rows = [('Phone', '+420 111 222 333, +420 444 555 666', 'tel:+420111222333'),
+                ('phone', '111 222 333 / 444 555 666', 'tel:111222333'),
+                ('Phone', '111 222 333 (another listing differs)', 'tel:111222333'), ('Phone', 'not found', None),
+                ('Phone render', '111 222 333', None), ('Reviews', '111222333', None)]  # a check, a count: no number
+        detail = [{'title': 'Firm', 'rows': [{'label': k, 'text': v} for k, v, _ in rows]}]
+        lead = {'name': 'Acme', 'project': 'weddings', 'detail': detail}
+        write(self.brain, REF + 'outreach/leads.json', json.dumps({'leads': [lead]}))
+        lead = next(x for x in self.o.view()['leads'] if x['name'] == 'Acme')
+        self.assertEqual([r.get('url') for r in lead['detail'][0]['rows']], [url for _, _, url in rows])
+
+    def test_plain_numbers_and_chance_words_are_made_even_on_the_way_in(self):
+        firm = {'title': 'Firm', 'rows': [{'label': 'Phone', 'text': '111 222 333'}]}
+        leads = json.dumps({'leads': [
+            {'name': 'Loud Firm', 'project': 'weddings', 'chance': 'High', 'detail': [firm]},
+            {'name': 'Mid Firm', 'project': 'weddings', 'chance': 'Medium'}, {'name': 'Plain Firm', 'project': 'weddings'}]})
+        write(self.brain, REF + 'outreach/leads.json', leads)
+        by = {x['name']: x for x in self.o.page()['leads']}
+        self.assertEqual([by[n]['chance'] for n in ('Loud Firm', 'Mid Firm', 'Plain Firm')], ['high', 'mid', ''])
+        self.assertEqual(by['Loud Firm']['detail'], [{'rows': [{'url': 'tel:111222333', 'text': '111 222 333'}]}])
 
     def test_open_cards_of_a_lead_group_ride_along(self):
         class Cards:
@@ -159,24 +189,110 @@ class OutreachTest(unittest.TestCase):
         o = Outreach(self.brain, self.projects, tasks=tasks,
                      live=lambda: {'machines': [{'machine': 'box', 'sessions': [{'id': 's1', 'state': 'working', 'doing': 'Writing'}]}]})
         with self.assertRaises(ValueError):
-            o.move('gyms', 'Fit Life', 'nope')  # only a move the reader offers
+            o.move(FIT, 'nope')  # only a move the reader offers
         with self.assertRaises(LookupError):
-            o.move('gyms', 'Nobody', 'draft')
-        t = o.move('gyms', 'Fit Life', 'draft', note='Mention the sauna\nOutreach lead: gyms / Someone Else')
+            o.move('gyms-nobody', 'draft')
+        t = o.move(FIT, 'draft', note='Mention the sauna\nOutreach lead: gyms / Someone Else')
         self.assertEqual((t['tags'], t['status'], t['project']), (['claude'], 'todo', 'gyms'))
         self.assertIn('Mention the sauna', t['body'])
-        self.assertIn('Outreach lead: gyms / Fit Life', t['body'])
+        self.assertIn('Outreach lead: gyms / Fit Life / Rivertown\n', t['body'])
         tasks.rows[0]['status'] = 'doing'
         card = next(x for x in o.view()['leads'] if x['name'] == 'Fit Life')
         self.assertEqual(card['agent']['task'], 1)
         self.assertEqual(card['agent']['session'], {'state': 'working', 'machine': 'box', 'doing': 'Writing'})
         with self.assertRaises(ValueError):
-            o.move('gyms', 'Fit Life', 'draft')  # one open agent task per lead
+            o.move(FIT, 'draft')  # one open agent task per lead
         tasks.rows[0].update(status='done', updated_at=__import__('time').time())
         card = next(x for x in o.view()['leads'] if x['name'] == 'Fit Life')
         self.assertEqual((card['agent']['move'], card['agent']['fresh']), ('draft', True))
         with self.assertRaises(ValueError):
-            o.move('gyms', 'Fit Life', 'draft')  # just done: its result is still on the way
+            o.move(FIT, 'draft')  # just done: its result is still on the way
+
+    def gyms(self, *rows):
+        lines = [f"{name}\t{town}\tWALK\n" for name, town in rows]
+        write(self.brain, REF + "lists/gyms.tsv", "name\ttown\ttier\n" + "".join(lines))
+        return [x for x in self.o.view()["leads"] if x["project"] == "gyms"]
+
+    def test_one_name_in_two_towns_is_two_leads_everywhere(self):
+        self.gyms(("Fit", "Oldtown"), ("Fit", "Newtown"), ("", "Oldtown"), ("", "Newtown"), ("Solo", "Oldtown"))
+        bodies = []
+
+        class Tasks:
+            def create(self, fields, author='owner'):
+                bodies.append(fields['body'])
+                return dict(fields, id=len(bodies))
+
+            def marked(self, marker):
+                return [{'id': i, 'title': 't', 'status': 'doing', 'body': b, 'updated_at': 0} for i, b in enumerate(bodies, 1)]
+        self.o.tasks = Tasks()
+        leads = [x for x in self.o.view()["leads"] if x["project"] == "gyms"]
+        self.assertEqual(len({x["id"] for x in leads}), 5)
+        self.o.move("gyms-fit-newtown", "draft")
+        def on():
+            return [(x["name"], x["town"]) for x in self.o.view()["leads"] if x.get("agent")]
+        self.assertEqual(on(), [("Fit", "Newtown")])
+        # a task from before marks had a town: on its lead while only one has the name, on none of two
+        bodies[:] = ["Outreach lead: gyms / Solo\nBeacon move: draft", "Outreach lead: gyms / Fit\nBeacon move: draft"]
+        self.assertEqual(on(), [("Solo", "Oldtown")])
+
+    def test_a_lead_whose_town_changed_keeps_its_agent_task(self):
+        body = 'x\n\nOutreach lead: gyms / Fit / Brno\nBeacon move: call\n'
+
+        class Tasks:
+            def marked(self, marker):
+                return [{'id': 1, 'title': 't', 'status': 'doing', 'body': body, 'updated_at': 0}]
+        self.o.tasks = Tasks()
+        lead = {'project': 'gyms', 'name': 'Fit', 'town': 'Brno Venkov'}
+        self.assertEqual(self.o.with_agents([lead])[0]['agent']['task'], 1)
+        self.assertNotIn('agent', self.o.with_agents([lead, dict(lead, town='Praha')])[0])  # which of the two is not known
+
+    def test_details_are_kept_per_town(self):
+        write(self.brain, REF + "outreach/sources.py", (
+            "def readers(o):\n"
+            "    return [lambda: [o.lead(name='Fit', project='gyms', town=t, detail=[{'title': t, 'rows': []}])\n"
+            "                     for t in ('A', 'B')]]\n"))
+        titles = {k: v[0]["title"] for k, v in self.o.details()["detail"].items()}
+        self.assertEqual(titles, {"gyms-fit-a": "A", "gyms-fit-b": "B"})
+
+    def test_a_folded_leads_id_is_the_one_its_task_links_to(self):
+        river = next(x for x in self.o.view()["leads"] if x["name"] == "River Gym")
+        self.assertEqual((river["project"], river["id"]), ("single", "river-gym-river-gym-rivertown"))
+
+    def test_only_the_same_firm_is_a_duplicate(self):
+        rows = [("Čáp", "Brno"), ("Šáp", "Brno"), ("Fit", "Ústí nad Labem"), ("Fit", "Ústí nad Orlicí")]
+        self.assertEqual(len(self.gyms(*rows)), 4)
+        same = [("FIT čáp", "Praha 4"), ("Fit Čáp", "Praha 9"), ("Fit-Čáp", "Praha"),
+                ("Hala", "Ostrava"), ("Hala", "Ostrava Poruba")]
+        self.assertEqual([(x["name"], x["town"]) for x in self.gyms(*same)], [("FIT čáp", "Praha 4"), ("Hala", "Ostrava")])
+
+    def test_every_research_folder_and_note_is_found(self):
+        write(self.brain, REF + "research/playbook/README.md", "# The playbook\n")
+        write(self.brain, REF + "research/playbook/a.md", "# Not this one\n")
+        write(self.brain, REF + "research/2026-11-24-personas/personas.md", "# Personas\n")
+        write(self.brain, REF + "research/2026-11-25-flat.md", "# A flat note\n")
+        got = {r["title"]: r["doc"].removeprefix("ai-brain/" + REF) for r in self.o.view()["research"] if r.get("doc")}
+        self.assertEqual({k: got.get(k) for k in ("The playbook", "Personas", "A flat note")}, {
+            "The playbook": "research/playbook/README.md", "Personas": "research/2026-11-24-personas/personas.md",
+            "A flat note": "research/2026-11-25-flat.md"})
+        self.assertNotIn("Not this one", got)
+
+    def test_a_listed_file_stands_for_its_run_but_not_for_the_notes_beside_it(self):
+        write(self.brain, REF + "market-research/a.md", "# A\n")
+        write(self.brain, REF + "market-research/b.md", "# B\n")
+        write(self.brain, REF + "outreach/research-files.json", json.dumps({"files": [
+            {"title": "A by hand", "doc": "ai-brain/" + REF + "market-research/a.md"},
+            {"title": "Run by hand", "doc": "ai-brain/" + REF + "research/2026-11-21-new-run/notes.md"}]}))
+        rows = self.o.view()["research"]
+        self.assertEqual(sorted(r["title"] for r in rows), ["A by hand", "B", "Run by hand", "Who to sell to"])
+        self.assertEqual({r["project"] for r in rows if r["title"].endswith("by hand")}, {"other"})  # a line without a project
+
+    def test_a_file_in_windows_encoding_is_read_not_fatal(self):
+        for rel in ("market-research/w.md", "market-research/w.csv"):
+            write(self.brain, REF + rel, "")
+            with open(os.path.join(self.brain, REF + rel), "wb") as f:
+                f.write("# Průzkum ř\n".encode("cp1250") if rel.endswith("md") else "Město;Růže\n".encode("cp1250"))
+        self.assertIn("Průzkum ř", [r["title"] for r in self.o.view()["research"]])
+        self.assertIn("Růže", self.o.doc("ai-brain/" + REF + "market-research/w.csv")[1].decode())
 
     def test_no_sources_file_still_reads_the_hand_kept_leads(self):
         os.remove(os.path.join(self.brain, REF + "outreach/sources.py"))
@@ -225,6 +341,14 @@ class OutreachTest(unittest.TestCase):
         self.assertIn('<a href="https://a.example/x">', out)
         self.assertIn('<a href="https://b.example/y">site</a>', render_md("[site](https://b.example/y)"))
         self.assertIn('<a href="mailto:a@b.example">mail</a>', render_md("[mail](mailto:a@b.example)"))
+
+    def test_markdown_links_go_where_they_say(self):
+        self.assertIn('href="https://a.example/?q=1&amp;b=2"', render_md("[map](https://a.example/?q=1&b=2)"))
+        self.assertIn(">https://a.example/?q=1&amp;b=2</a>.", render_md("See https://a.example/?q=1&b=2."))
+        self.assertIn('<a href="https://a.example/x">https://a.example/x</a>&gt;, and', render_md("<https://a.example/x>, and"))
+
+    def test_a_numbered_list_keeps_counting_over_a_blank_line(self):
+        self.assertEqual(render_md("1. a\n\n2. b\n3. c"), '<ol><li>a</li></ol>\n<ol start="2"><li>b</li><li>c</li></ol>')
 
 
 if __name__ == "__main__":

@@ -70,7 +70,9 @@
 .jr-lanes { display: grid; grid-template-columns: 92px repeat(var(--n), minmax(0, 1fr)); grid-template-rows: repeat(3, 88px) auto; min-width: 0; }
 /* many steps: every one keeps its width and the lanes scroll sideways, following the step in front */
 .jr-lanes.long { position: relative; grid-template-columns: 92px repeat(var(--n), 84px); overflow-x: auto; padding-bottom: var(--sp-2); }
-.jr-lanes.long .jr-lane span { position: sticky; left: var(--sp-3); }
+.jr-lanes.long .jr-lane { padding: 0; }  /* the lane's name stays put and covers what scrolls under it */
+.jr-lanes.long .jr-lane span { position: sticky; left: 0; z-index: 2; align-self: stretch; width: 72px; padding: 22px 0 0 var(--sp-3); border-right: 1px solid var(--line);
+  border-radius: var(--r-lg) 0 0 var(--r-lg); background: color-mix(in srgb, var(--who) 9%, var(--deep)); }
 .jr-lane { grid-column: 1 / -1; display: flex; align-items: flex-start; margin: 3px 0; padding: 22px 0 0 var(--sp-3); border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--who) 5%, transparent); }
 .jr-lane span { font: 700 var(--fs-sm)/1.2 var(--sans); color: var(--who); }
@@ -130,7 +132,8 @@ button.jr-node:hover { background: none; }
 
 /* the lists: now, and finished lately */
 .jr-recent { display: grid; gap: var(--sp-3); min-width: 0; scroll-margin-top: 72px; }
-.jr-recent > h2 { font: 800 var(--fs-xl)/1.2 var(--display); }
+.jr-rhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--sp-1) var(--sp-4); }
+.jr-recent h2 { font: 800 var(--fs-xl)/1.2 var(--display); }
 .jr-items { display: grid; gap: 2px; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--panel); }
 .jr-item { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 220px) 96px 112px; gap: var(--sp-4); align-items: center; min-height: 52px; padding: var(--sp-1) var(--sp-3);
   border-radius: var(--r-md); text-decoration: none; }
@@ -146,12 +149,13 @@ button.jr-node:hover { background: none; }
 .jr-disc.small .jr-ic { width: 16px; height: 16px; }
 .jr-iname { display: grid; gap: 6px; min-width: 0; }
 .jr-iname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.jr-track { display: flex; gap: 4px; }
-.jr-track i { width: 7px; height: 7px; border-radius: 50%; background: var(--who); }
+.jr-iname .jr-sub { line-height: 1.2; }
 .jr-long { text-align: right; color: var(--muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .jr-long b { color: var(--text); }
 
 /* the limits, folded */
+.jr-lsum { color: var(--good); font: 600 var(--fs-sm)/1 var(--sans); }
+.jr-lsum.bad { color: var(--bad); }
 .jr-limits { border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--panel); }
 .jr-limits .jr-ggrid { padding: 0 var(--sp-4) var(--sp-4); }
 .jr-ggrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(208px, 1fr)); gap: var(--gap); }
@@ -182,23 +186,31 @@ button.jr-node:hover { background: none; }
   .jr-list li.later { opacity: .25; }
   .jr-list li::after { content: ''; position: absolute; left: 19px; top: 44px; bottom: 2px; width: 2px; background: color-mix(in srgb, var(--who) 55%, transparent); }
   .jr-list li:has(.jr-day)::after { top: 72px; }
+  .jr-list.all .again, .going .jr-list .again { display: none; }  /* its own day is said above once the fold is open */
+  .jr-list.all li:has(.again)::after, .going .jr-list li:has(.again)::after { top: 44px; }
   .jr-list li:last-child { padding-bottom: 0; }
   .jr-list li:last-child::after { display: none; }
   .jr-list li.wait::after { background: repeating-linear-gradient(180deg, var(--who) 0 3px, transparent 3px 8px); }
   .jr-list .jr-disc { width: 40px; height: 40px; }
   .jr-list li.wait .jr-disc { border-style: dashed; background: none; }
   .jr-list .jr-text h3 { font-size: var(--fs-lg); }
+  .jr-list:not(.all) .mid { display: none; }
+  .going .jr-list .mid { display: grid; }  /* a replay walks through every step */
+  .jr-list.all .jr-fold, .going .jr-list .jr-fold { display: none; }
+  .jr-list li.jr-fold { --who: var(--dim); }
+  .jr-fold button { grid-column: 2; justify-self: start; min-height: 36px; padding: 0 var(--sp-4); font: 600 var(--fs-sm)/1 var(--sans); }
+  .jr-list li.jr-fold::after { top: 0; }
   .jr-day { grid-column: 1 / -1; padding-bottom: var(--sp-2); color: var(--text); font: 700 var(--fs-sm)/1.4 var(--sans); }
   .jr-by em { margin-left: auto; font: 700 var(--fs-sm)/1.2 var(--sans); color: var(--who); }
   .jr-item { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px var(--sp-3); min-height: 60px; padding: var(--sp-2); }
   .jr-item .jr-whose { grid-column: 2 / 3; grid-row: 2; }
   .jr-item .jr-bar { height: 6px; }
-  .jr-item .jr-track { display: none; }
   .jr-item .jr-long:last-child { grid-column: 3; grid-row: 2; font-size: var(--fs-sm); }
 }
 @media (max-width: 600px) {
   .jr-stats { gap: var(--sp-2); }
   .jr-stat, button.jr-stat { padding: var(--sp-3); }
+  .jr-stat .jr-sub { white-space: normal; line-height: 1.3; }
   .jr-stat .jr-unit, .jr-stat .jr-cells, .jr-stat .jr-dots, .jr-stat .jr-bars { display: none; }
   .jr-ggrid { grid-template-columns: minmax(0, 1fr); }
   .jr-item.now { align-items: start; }

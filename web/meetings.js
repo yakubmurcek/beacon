@@ -23,6 +23,8 @@ const isDone = (m) => m.state === 'done' || m.state === 'skip';
 const bucket = (m) => (isDone(m) ? 'done' : m.state === 'worked' ? 'worked' : 'todo');
 const initials = (n) => n.replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
 const sessionHref = (id) => `/usage#/session/${encodeURIComponent(id)}`;
+/** Is it this kind? One whose people are not known yet is neither: it shows under Everyone only. */
+const isKind = (m, k) => k === 'all' || (k === 'solo' ? m.solo : m.people.length > 0);
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 
 function dateBlock(m) {
@@ -178,7 +180,7 @@ function chips(list) {
     STATES.map(([k, icon, label]) => h('button', { type: 'button', class: `chip${filter === k ? ' on' : ''}`, 'aria-pressed': String(filter === k),
       onclick: () => { filter = k; render(); } }, `${icon} ${label}`, h('b', { class: 'mt-n' }, num(count(k))))));
   const kinds = [['all', 'Everyone'], ['people', '👥 With people'], ['solo', '🧠 Notes to self']];
-  const kcount = (k) => real.filter((m) => (filter === 'all' || bucket(m) === filter) && (k === 'all' || (k === 'solo') === !m.people.length)).length;
+  const kcount = (k) => real.filter((m) => (filter === 'all' || bucket(m) === filter) && isKind(m, k)).length;
   const kindRow = h('div', { class: 'filters mt-filters', role: 'group', 'aria-label': 'Who' },
     kinds.map(([k, label]) => h('button', { type: 'button', class: `chip${kind === k ? ' on' : ''}`, 'aria-pressed': String(kind === k),
       onclick: () => { kind = k; render(); } }, label, h('b', { class: 'mt-n' }, num(kcount(k))))));
@@ -196,8 +198,7 @@ function page(x) {
   if (!x.folder) {
     return [emptyState('🎙️', 'No recordings on this box yet.', 'They show once the hub can read the calls repo (settings: paths.calls_repo).')];
   }
-  const pick = list.filter((m) => !m.short && !isMemo(m) && (filter === 'all' || bucket(m) === filter)
-    && (kind === 'all' || (kind === 'solo') === !m.people.length));
+  const pick = list.filter((m) => !m.short && !isMemo(m) && (filter === 'all' || bucket(m) === filter) && isKind(m, kind));
   const short = list.filter((m) => m.short && !isMemo(m));
   const memos = list.filter(isMemo);
   const memoFold = memos.length ? h('section', { class: 'mt-short' },

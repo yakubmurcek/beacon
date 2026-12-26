@@ -184,6 +184,11 @@ class SignInProcess(unittest.TestCase):
         os.environ['FAKE_EXP'] = 'nope'
         self.assertEqual(logins.read_expiry('devbox'), 0)
 
+    def test_no_ssh_here_says_nothing_about_the_login(self):
+        for said in ((-1, "[Errno 2] No such file or directory: 'ssh'"), (255, 'Identity file x: No such file or directory')):
+            with mock.patch.object(logins, 'remote', return_value=said):
+                self.assertIsNone(logins.read_expiry('devbox'))
+
     def test_default_expiry_counts_a_wiped_login_as_none(self):
         with tempfile.TemporaryDirectory() as home:
             os.makedirs(os.path.join(home, '.claude'))

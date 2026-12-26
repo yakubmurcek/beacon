@@ -4,8 +4,11 @@
 // Data: /api/outreach, read by the hub from ai-brain (hub/outreach.py). The last answer paints at once from
 // localStorage, then the fresh one replaces it.
 import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
+import { JOBS, onHold, unsent } from './unsent.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
-const STEP = 40;   // lead rows drawn before "Show more"
+// lead rows drawn before "Show more": a computer scrolls the list in its own column, on a phone the overview stands
+// under it, so the list starts short there
+const STEP = matchMedia('(max-width: 900px)').matches ? 10 : 40;
 
 // ------------------------------------------------------------ words, colours, icons
 
@@ -25,9 +28,12 @@ const stageOf = (r) => adClosed(r) ? 'out' : TO_STAGE[r.status] || 'new';  // no
 const BAND = { client: ['star', 'Client'], meeting: ['user', 'Meeting set'], replied: ['mail', 'They replied'],
   sent: ['check', 'Sent, waiting for a reply'], drafted: ['send', 'Draft ready to send'],
   'not contacted': ['user', 'Not contacted yet'], rejected: ['x', 'Rejected'], dropped: ['x', 'Dropped'] };
-function bandWord(r) {
+function stateWord(r) {  // the State filter's word: no date in it, or every day would be a state of its own
   if (adClosed(r)) return r.status === 'drafted' ? "Ad closed: don't send" : 'Ad closed: skip it';
-  const word = (BAND[r.status] || [0, r.status ? r.status[0].toUpperCase() + r.status.slice(1) : 'Not contacted yet'])[1];
+  return (BAND[r.status] || [0, r.status ? r.status[0].toUpperCase() + r.status.slice(1) : 'Not contacted yet'])[1];
+}
+function bandWord(r) {
+  const word = stateWord(r);
   return r.status === 'sent' && r.touched ? word.replace('Sent', `Sent ${fmtDate(r.touched)}`) : word;
 }
 const CHANCE = { high: ['High', 'var(--good)'], mid: ['Medium', 'var(--accent)'], low: ['Low', 'var(--dim)'] };
@@ -67,6 +73,8 @@ const ICONS = {
   refresh: '<path d="M20 11a8 8 0 0 0-14.9-3.9L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.9 3.9L21 15"/><path d="M21 20v-5h-5"/>',
   sort: '<path d="M7 4v16M3 16l4 4 4-4"/><path d="M17 20V4M13 8l4-4 4 4"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
+  prev: '<path d="m15 6-6 6 6 6"/>',
+  next: '<path d="m9 6 6 6-6 6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
@@ -115,7 +123,8 @@ const aiChip = (level) => {  // how much AI a role asks for, read from its ad
 const fieldIc = (v) => /\bIT\b|software|dev/i.test(v || '') ? 'laptop' : /econom|business|financ|sales/i.test(v || '') ? 'chart'
   : /engineer|tech|research|science/i.test(v || '') ? 'gear' : 'shapes';
 const placeIc = (v) => /remote|home/i.test(v || '') ? 'home' : /elsewhere|abroad|other/i.test(v || '') ? 'map' : 'pin';
-const FACET_IC = { State: 'send', Posted: 'clock', Age: 'clock', AI: 'spark', Where: 'pin', Field: 'briefcase', 'Open role': 'briefcase', Chance: 'target', Type: 'building', Town: 'pin' };
+const REACH_IC = { 'E-mail': 'mail', Phone: 'phone', 'Web form': 'file', 'Website only': 'globe', 'No contact yet': 'x' };
+const FACET_IC = { State: 'send', Reach: 'phone', Posted: 'clock', Age: 'clock', AI: 'spark', Where: 'pin', Field: 'briefcase', 'Open role': 'briefcase', Chance: 'target', Type: 'building', Town: 'pin' };
 function valueGlyph(k, v) {
   if (k === 'State') {
     const hit = Object.entries(BAND).find(([, x]) => x[1] === v);
@@ -127,6 +136,7 @@ function valueGlyph(k, v) {
     const lv = Object.keys(AI).find((x) => AI[x][1] === v);
     return lv ? h('span', { class: 'aiglyph' }, ic('spark'), bars3(AI[lv][0], 'var(--cyan)')) : ic('spark');
   }
+  if (k === 'Reach') return ic(REACH_IC[v] || 'phone');
   if (k === 'Field') return ic(fieldIc(v));
   if (k === 'Where' || k === 'Town') return ic(placeIc(v));
   if (k === 'Posted' || k === 'Age') return ic('clock', /today|week/i.test(v) ? 'fresh' : '');
@@ -135,6 +145,7 @@ function valueGlyph(k, v) {
 }
 
 let data = null;
+let late = false;  // fresh data came in while he typed a note: the page is drawn again once the note is done
 const st = { view: 'leads', project: '', q: '', stage: '', lead: '', facets: {}, sort: '', shown: STEP, filters: false, up: 0,
   openFacet: '', moving: null, kind: 'all', open: {} };
 
@@ -178,7 +189,11 @@ function writeHash() {
 
 // ------------------------------------------------------------ leads: filters (stage, project, search, facets, sort)
 
-const leadId = (r) => norm(`${r.project}-${r.name}`).replace(/[^a-z0-9]+/g, '-');
+const leadOf = (id) => id && data.leads.find((r) => r.id === id);
+/** A link from before ids had a town names a group and a firm: it opens the first firm of that name. */
+function fromOldLink(id) {
+  return data.leads.find((r) => [r.project, r.home].some((p) => p && norm(`${p}-${r.name}`).replace(/[^a-z0-9]+/g, '-') === id)) || null;
+}
 const inProject = (r) => !st.project || r.project === st.project;
 const counts = () => {
   const n = { new: 0, ready: 0, sent: 0, talk: 0, won: 0, out: 0 };
@@ -190,8 +205,13 @@ function stageNow() {  // the stage shown: the one picked, else the first one wi
   const n = counts();
   return ['ready', 'talk', 'sent', 'won', 'new', 'out'].find((k) => n[k]) || 'ready';
 }
+function reachOf(r) {  // how he can get to them today
+  const direct = [emailOf(r) && 'E-mail', phoneOf(r) && 'Phone', formOf(r) && 'Web form'].filter(Boolean);
+  if (direct.length) return direct;
+  return [r.web ? 'Website only' : 'No contact yet'];
+}
 function facetsOf(r) {
-  const f = { State: [bandWord(r)], ...(r.facets || {}) };
+  const f = { State: [stateWord(r)], Reach: reachOf(r), ...(r.facets || {}) };
   if (r.chance && !f.Chance) f.Chance = [`${(CHANCE[r.chance] || [r.chance])[0]} chance`];
   if (r.segment && !f.Type) f.Type = [r.segment];
   const town = (r.town || '').split(/[·,]/)[0].trim();
@@ -213,6 +233,7 @@ function ageOf(when) {
 const ORDER = {
   get Age() { return AGES; }, get Posted() { return POSTED; },
   get State() { return [...Object.values(BAND).map((x) => x[1]), "Ad closed: don't send", 'Ad closed: skip it']; },
+  Reach: Object.keys(REACH_IC),
   get AI() { return [...Object.values(AI).map((x) => x[1]), 'Not rated']; }, Chance: ['High chance', 'Medium chance', 'Low chance'] };
 function facetList(rows) {  // [name, [[value, count]...]] for filters that split these rows into 2-14 useful parts
   const out = {};
@@ -250,15 +271,15 @@ function leadRows() {
     || CRANK(b) - CRANK(a) || (b.touched || '').localeCompare(a.touched || ''));
   return rows;
 }
-const optOn = (key, v) => key === '_sort' ? (st.sort || '_default') === v : (st.facets[key] || '') === v;
+const optOn = (key, v) => key === '_sort' ? (st.sort || '_default') === v : key === '_list' ? st.project === v : (st.facets[key] || '') === v;
 // a filter: one compact dropdown showing what is picked; a tap opens its options with counts
 function fselect(key, label, icon, current, glyph, options, pick) {
   const open = st.openFacet === key;
-  const btn = h('button', { type: 'button', class: `fbtn${current ? ' on' : ''}${open ? ' open' : ''}`, 'aria-expanded': String(open),
+  const btn = h('button', { type: 'button', class: `fbtn${current ? ' on' : ''}${open ? ' open' : ''}`, 'data-k': `filter:${key}`, 'aria-expanded': String(open),
     onclick: (e) => { e.stopPropagation(); st.openFacet = open ? '' : key; refreshFacets(); } },
   ic(icon), h('span', { class: 'fl' }, label), current ? h('span', { class: 'fval' }, glyph, current) : h('span', { class: 'fany' }, 'All'), ic('down'));
   const pop = open ? h('div', { class: 'fpop', role: 'listbox', onclick: (e) => e.stopPropagation() },
-    options.map(([v, word, g, n, off]) => h('button', { type: 'button', class: `fopt${optOn(key, v) ? ' on' : ''}`, disabled: !!off,
+    options.map(([v, word, g, n, off]) => h('button', { type: 'button', class: `fopt${optOn(key, v) ? ' on' : ''}`, 'data-k': `filter:${key}`, disabled: !!off,
       onclick: () => { st.openFacet = ''; pick(v); st.shown = STEP; renderList(); refreshFacets(); } },
     g || h('span', { class: 'ic' }), h('span', { class: 'fw' }, word), n == null ? null : h('b', null, String(n))))) : null;
   if (pop) requestAnimationFrame(() => {  // keep the open list on screen near the right edge
@@ -268,13 +289,25 @@ function fselect(key, label, icon, current, glyph, options, pick) {
   return h('div', { class: 'fsel' }, btn, pop);
 }
 const activeFilters = () => Object.values(st.facets).filter(Boolean).length + (st.sort ? 1 : 0);
+function pickProject(id) {  // a stage with nobody in it for this list would show an empty page: the list's own first stage then
+  st.project = id;
+  const stage = st.stage && counts()[st.stage] ? st.stage : '';
+  pick({ stage });
+}
+function listPicker() {  // which lead list is shown, always at hand above the rows (the bars that also pick it sit far below on a phone)
+  const ps = data.projects.filter((p) => p.leads).sort((a, b) => b.leads - a.leads);
+  if (ps.length < 2) return null;
+  const dot = (id) => h('i', { class: 'pdot', style: `--pc:${pcolor(id)}` });
+  return fselect('_list', 'List', 'layers', st.project ? pname(st.project) : '', st.project ? dot(st.project) : null,
+    [['', 'All lists', null, data.leads.length], ...ps.map((p) => [p.id, p.name, dot(p.id), p.leads])], pickProject);
+}
 function facetBar() {
-  if (!st.filters && !activeFilters()) return h('div', { class: 'facets', hidden: true });
+  if (!st.filters && !activeFilters()) return h('div', { class: 'facets' }, listPicker());
   const base = baseRows();
   const list = facetList(base);
   const sorts = SORTS.filter(([, , , show]) => show(base));
   const sortWord = (sorts.find(([k]) => k === st.sort) || sorts[0])[1];
-  return h('div', { class: 'facets' },
+  return h('div', { class: 'facets' }, listPicker(),
     fselect('_sort', 'Sort', 'sort', st.sort ? sortWord : '', null, sorts.map(([k, word]) => [k || '_default', word, null, null]),
       (v) => { st.sort = v === '_default' ? '' : v; }),
     list.map(([k, vals]) => {
@@ -287,7 +320,7 @@ function facetBar() {
         })],
         (v) => { st.facets = { ...st.facets, [k]: v }; });
     }),
-    activeFilters() ? h('button', { type: 'button', class: 'fclear',
+    activeFilters() ? h('button', { type: 'button', class: 'fclear', 'data-k': 'filters',
       onclick: () => { st.facets = {}; st.sort = ''; st.openFacet = ''; st.shown = STEP; renderList(); refreshFacets(); } }, ic('x'), 'Clear') : null);
 }
 document.addEventListener('click', () => { if (st.openFacet) { st.openFacet = ''; refreshFacets(); } });
@@ -296,10 +329,17 @@ document.addEventListener('keydown', (e) => {  // one Escape closes the dropdown
 });
 function filterToggle() {
   const n = activeFilters();
-  return h('button', { type: 'button', class: `ftog${st.filters || n ? ' on' : ''}`, 'aria-expanded': String(st.filters || !!n),
+  return h('button', { type: 'button', class: `ftog${st.filters || n ? ' on' : ''}`, 'data-k': 'filters', 'aria-expanded': String(st.filters || !!n),
     onclick: () => { st.filters = !st.filters; refreshFacets(); } }, ic('filter'), n ? h('b', null, String(n)) : 'Filter');
 }
-function refreshFacets() {
+/** Drawing again replaces the button he pressed: `draw`, then the keyboard goes back to the button with the same `data-k`. */
+function keepingFocus(draw) {
+  const key = document.activeElement?.closest('[data-k]')?.getAttribute('data-k');
+  draw();
+  if (key) /** @type {HTMLElement | null} */ (document.querySelector(`[data-k="${CSS.escape(key)}"]`))?.focus({ preventScroll: true });
+}
+const refreshFacets = () => keepingFocus(drawFacets);
+function drawFacets() {
   const old = document.querySelector('.facets');
   if (old) old.replaceWith(facetBar());
   const t = document.querySelector('.ftog');
@@ -314,34 +354,69 @@ const pick = (patch) => { Object.assign(st, { shown: STEP, facets: {}, sort: '',
 function funnel() {
   const n = counts(), g = stageNow();
   const max = Math.log(Math.max(...Object.values(n)) + 1) || 1;
-  return h('div', { class: 'fun', role: 'tablist', 'aria-label': 'Stages' },
-    STAGES.map(([k, word, col], i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === k), class: `fs${g === k ? ' on' : ''}`,
+  return h('div', { class: 'fun', role: 'tablist', 'aria-label': 'Stages', 'data-total': String(data.leads.filter(inProject).length) },
+    STAGES.map(([k, word, col], i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === k), class: `fs${g === k ? ' on' : ''}`, 'data-k': `stage:${k}`,
       style: `--sc:${col};--i:${i};--w:${Math.round(14 + 86 * Math.log(n[k] + 1) / max)}`, onclick: () => pick({ stage: k }) },
     h('b', null, String(n[k])), h('span', null, word), h('i'))),
-    h('button', { type: 'button', class: `fout${g === 'out' ? ' on' : ''}`, onclick: () => pick({ stage: 'out' }) }, `${n.out} dropped`));
+    h('button', { type: 'button', class: `fout${g === 'out' ? ' on' : ''}`, 'data-k': 'stage:out', onclick: () => pick({ stage: 'out' }) }, h('b', null, String(n.out)), ' dropped'));
 }
 
-function leadRow(r, i) {
-  const id = leadId(r), g = stageOf(r);
-  const busy = r.agent && r.agent.status !== 'done';
-  const next = busy ? (r.agent.waiting ? 'An agent needs you' : 'An agent is on it') : g === 'new' ? '' : r.next;
+const isBusy = (r) => !!r.agent && r.agent.status !== 'done';
+/** The next step most of these rows share: said once over the list, so a row's own step is the one he sees.
+ * @param {any[]} rows @returns {[string, number] | null} the step and how many rows share it */
+function sharedNext(rows) {
+  const n = /** @type {Record<string, number>} */ ({});
+  for (const r of rows) if (r.next && !isBusy(r) && stageOf(r) !== 'new') n[r.next] = (n[r.next] || 0) + 1;
+  const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+  if (!top || top[1] < 5 || top[1] <= rows.length / 2) return null;
+  return [top[0], rows.filter((r) => !isBusy(r) && r.next === top[0]).length];  // a new lead with that step shows no line of its own either
+}
+
+/** A job board's town field drags its ad text along ("Ostrava – Hrabová | Možnost občasné práce …"): the place is what stands before it. */
+const townOf = (r) => (r.town || '').split('|')[0].trim();
+
+function leadRow(r, i, shared = '') {
+  const id = r.id, g = stageOf(r);
+  const busy = isBusy(r);
   return h('button', { type: 'button', class: `lr${st.lead === id ? ' on' : ''}`, 'data-id': id,
     style: `--pc:${pcolor(r.project)};--i:${Math.min(i, 16)}`, onclick: () => { if (st.lead === id) closeLead(); else openLead(r); } },
   avatar(r.name, r.web),
   h('span', { class: 'lb' },
     h('span', { class: 'ln' }, r.name),
-    h('span', { class: 'ls' }, [r.town, r.segment].filter(Boolean).join(' · ') || r.group || pname(r.project)),
-    next ? h('span', { class: `lx${busy ? ' busy' : ''}` }, h('em', null, busy ? 'Agent' : 'Next'), next) : null),
-  h('span', { class: 'lage', title: r.touched || '' }, ageOfDay(r.touched)));
+    // the role or trade first: on a phone the line is cut, and the town was all that was left of it
+    h('span', { class: 'ls', title: [r.segment, r.town].filter(Boolean).join(' · ') }, [r.segment, townOf(r)].filter(Boolean).join(' · ') || r.group || pname(r.project)),
+    rowLine(r, g, busy, shared)),
+  rowEdge(r, g));
+}
+/** The agent on it, else the next step; a found firm says what we saw there, so he can choose without opening it.
+ * Under a shared step only the rows that share it stay silent, else a lead with no step reads as one of them. */
+function rowLine(r, g, busy, shared) {
+  if (busy) return h('span', { class: 'lx busy' }, h('em', null, 'Agent'), r.agent.waiting ? 'An agent needs you' : 'An agent is on it');
+  const saw = g === 'new' ? (r.know || '').replace(/^site(?: \d+\/100)?:\s*/i, '') : '';
+  if (saw) return h('span', { class: 'lx why' }, cap(saw));
+  const own = g === 'new' ? '' : r.next;
+  const next = shared ? (r.next === shared ? '' : r.next || 'None yet') : own;
+  return next ? h('span', { class: 'lx' }, h('em', null, 'Next'), next) : null;
+}
+function rowEdge(r, g) {  // the right edge: the stage while searching (a search looks in every stage), the age, the chance
+  const chance = CHANCE[r.chance];
+  return h('span', { class: 'lr-r' }, st.q.trim() ? h('span', { class: 'lstage', style: `--sc:${SCOL[g]}` }, SWORD[g]) : null,
+    h('span', { class: 'lage', title: r.touched ? `Last touched ${dayMonth(r.touched)}` : '' }, ageOfDay(r.touched)),
+    chance ? h('span', { class: 'lch', title: `${chance[0]} chance` }, meter(r.chance), chance[0]) : null);
 }
 
 function renderList() {
   const box = $('list');
   if (!box) return;
   const rows = leadRows();
+  const pages = document.querySelector('.pager');
+  if (pages) pages.replaceWith(pager());  // a search, sort or filter changes what comes next
   const note = $('lnote');
   if (note) note.textContent = rows.length === 1 ? '1 firm' : `${rows.length} firms`;
-  box.replaceChildren(...(rows.length ? rows.slice(0, st.shown).map(leadRow)
+  const same = sharedNext(rows);
+  box.replaceChildren(...(rows.length ? [
+    ...(same ? [h('p', { class: 'lsame' }, h('em', null, 'Next'), same[0], h('span', null, same[1] === rows.length ? 'for all of them' : `for ${same[1]} of ${rows.length}`))] : []),
+    ...rows.slice(0, st.shown).map((r, i) => leadRow(r, i, same ? same[0] : ''))]
     : [h('p', { class: 'none' }, st.q || activeFilters() ? 'No lead matches.' : `Nothing here${st.project ? ` for ${pname(st.project)}` : ''}.`)]));
   if (rows.length > st.shown) box.append(h('button', { type: 'button', class: 'lmore', onclick: () => { st.shown += STEP * 2; renderList(); } },
     `Show more (${rows.length - st.shown} left)`));
@@ -354,8 +429,6 @@ function leftColumn() {
     h('div', { class: 'lhead' },
       h('label', { class: 'lsearch' }, ic('search'), inp),
       filterToggle(),
-      st.project ? h('button', { type: 'button', class: 'fchip', style: `--pc:${pcolor(st.project)}`, title: 'Show every project',
-        onclick: () => pick({ project: '' }) }, h('i'), pname(st.project), h('span', null, '✕')) : null,
       h('span', { class: 'lnote', id: 'lnote' })),
     facetBar(),
     h('div', { class: 'tscroll' }, h('div', { class: 'list', id: 'list' })));
@@ -363,17 +436,24 @@ function leftColumn() {
 
 // Up next: the one lead to act on now. Ready, the mail written and a way to reach them first.
 const rowsOf = (r) => (r.detail || []).flatMap((x) => x.rows || []);
-const emailOf = (r) => { const m = mailOf(r); if (m && m.to) return m.to.split(/[\s;,]/)[0]; const x = rowsOf(r).find((y) => /^mailto:/.test(y.url || '')); return x ? x.url.slice(7) : ''; };
-const phoneOf = (r) => { const x = rowsOf(r).find((y) => /^tel:/.test(y.url || '')); return x ? x.text.split(/[,(]/)[0].trim() : ''; };
+const addressIn = (text) => (/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(text || '') || [''])[0];  // "Ann Lee <ann@firm.cz>" -> ann@firm.cz
+const emailOf = (r) => addressIn(mailOf(r)?.to) || addressIn(rowsOf(r).find((y) => /^mailto:/.test(y.url || ''))?.url);
+const formOf = (r) => mailOf(r)?.where?.match(/https?:\/\/\S+/)?.[0] || '';
+function phoneOf(r) {  // the first number only, to call and to read: a row may name two
+  const x = rowsOf(r).find((y) => /^tel:/.test(y.url || ''));
+  if (!x) return null;
+  const url = x.url.split(/[;,/]/)[0];
+  return { url, text: x.text.split(/[,;(/]/)[0].trim() || url.slice(4) };
+}
 function upNext() {
-  const cand = data.leads.filter((r) => inProject(r) && stageOf(r) === 'ready' && !/do not send|don't send/i.test(r.next || '') && !(r.agent && r.agent.status !== 'done'))
+  const cand = data.leads.filter((r) => inProject(r) && stageOf(r) === 'ready' && !onHold(r) && !(r.agent && r.agent.status !== 'done'))
     .map((r) => [r, Number(!!mailOf(r)) * 2 + Number(!!(emailOf(r) || phoneOf(r))) + CRANK(r) / 10]).sort((a, b) => b[1] - a[1]).map(([r]) => r);
   if (!cand.length) return null;
   const at = st.up % cand.length, u = cand[at];
   const mail = mailOf(u), email = emailOf(u), phone = phoneOf(u);
   const line = mail ? (email ? `Mail is written · send it to ${email}` : 'Mail is written · find where to send it') : (u.next || 'Write the first message');
   const go = mail ? h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u, false, 'mail') }, 'Send the mail')
-    : phone ? h('a', { class: 'btn pri', href: `tel:${phone.replace(/\s/g, '')}` }, `Call ${phone}`)
+    : phone ? h('a', { class: 'btn pri', href: phone.url }, `Call ${phone.text}`)
       : h('button', { type: 'button', class: 'btn pri', onclick: () => openLead(u) }, 'Write it');
   const group = u.group || pname(u.project);
   return h('div', { class: 'upn', style: `--pc:${pcolor(u.project)}` },
@@ -386,6 +466,25 @@ function upNext() {
         cand.length > 1 ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { st.up++; renderSide(); } }, 'Skip') : null)));
 }
 
+function unsentTile() {  // finished pitches that never went out, the longest wait first; job applications are one line
+  const u = unsent(data.leads.filter(inProject), daysAgo);
+  if (st.project === JOBS || !(u.count || u.held || u.jobs)) return null;  // the job search has its own Ready list
+  const wait = (d) => d === null ? '' : d === 0 ? 'today' : d === 1 ? '1 day' : `${d} days`;
+  const sub = [`${u.count === 1 ? 'pitch is' : 'pitches are'} finished and not sent`, u.days ? `the oldest last moved ${wait(u.days)} ago` : '',
+    u.held ? `${u.held} more on hold` : ''].filter(Boolean).join(' · ');
+  return h('section', { class: 'tile wide uns', 'aria-label': 'Finished, not sent' },
+    h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Finished, not sent')),
+    h('div', { class: 'tline' }, h('span', { class: `big ${u.count ? 'bad' : 'good'}` }, String(u.count)), h('span', { class: 'tsub' }, sub)),
+    h('div', { class: 'unl' },
+      u.items.map(({ lead: r, days }) => h('button', { type: 'button', class: 'unr', style: `--pc:${pcolor(r.project)}`, onclick: () => openLead(r) },
+        avatar(r.name, r.web),
+        h('span', { class: 'lb' }, h('span', { class: 'ln' }, r.name), h('span', { class: 'unx' }, r.next || 'No next step written: decide to send it or drop it')),
+        h('span', { class: `und${(days || 0) >= 14 ? ' late' : ''}` }, wait(days)))),
+      u.jobs ? h('button', { type: 'button', class: 'unr ung', onclick: () => pick({ project: JOBS, stage: 'ready' }) },
+        h('span', { class: 'lb' }, h('span', { class: 'ln' }, `${pname(JOBS)}: ${u.jobs} application${u.jobs === 1 ? '' : 's'} not sent`)),
+        h('span', { class: 'und' }, wait(u.jobDays))) : null));
+}
+
 function neverTile() {  // how much of the list nobody has written to yet, the stages as one bar
   const n = counts(), all = Object.values(n).reduce((a, b) => a + b, 0) || 1, g = stageNow();
   const segs = ['won', 'talk', 'sent', 'ready', 'new', 'out'].map((k) => ({ k, word: SWORD[k], col: SCOL[k], n: n[k] }));
@@ -393,10 +492,8 @@ function neverTile() {  // how much of the list nobody has written to yet, the s
     h('div', { class: 'tline' }, h('span', { class: 'big bad' }, `${Math.round(100 * (n.new + n.ready) / all)}%`),
       h('span', { class: 'tsub' }, `of ${all} firms never contacted`)),
     h('div', { class: 'sbar2', role: 'img', 'aria-label': segs.map((x) => `${x.n} ${x.word}`).join(', ') },
-      segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
-        title: `${x.word}: ${x.n}`, 'aria-label': `${x.word}: ${x.n}`, onclick: () => pick({ stage: x.k }) }))),
-    h('div', { class: 'slg', 'data-total': String(segs.reduce((a, x) => a + x.n, 0)) }, segs.map((x) => h('button', { type: 'button', class: `slb${g === x.k ? ' on' : ''}`, style: `--sc:${x.col}`,
-      onclick: () => pick({ stage: x.k }) }, h('i'), x.word, h('b', null, String(x.n))))));
+      segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, 'data-k': `bar:${x.k}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
+        title: `${x.word}: ${x.n}`, 'aria-label': `${x.word}: ${x.n}`, onclick: () => pick({ stage: x.k }) }))));  // the counts stand in the funnel above
 }
 
 function waitTile() {  // open decision cards these lead groups wait on him for
@@ -416,8 +513,8 @@ function whereTile() {  // leads per project: the bars are the project filter
   return h('div', { class: 'tile' },
     h('div', { class: 'thead' }, h('span', { class: 'lab' }, 'Where the leads are'),
       h('span', { class: 'tnote' }, st.project ? 'Tap again for all' : 'Tap one to filter')),
-    h('div', { class: 'pbs' }, ps.map((p) => h('button', { type: 'button', class: `pb${st.project === p.id ? ' on' : st.project ? ' dim' : ''}`,
-      style: `--pc:${pcolor(p.id)}`, onclick: () => pick({ project: st.project === p.id ? '' : p.id }) },
+    h('div', { class: 'pbs' }, ps.map((p) => h('button', { type: 'button', class: `pb${st.project === p.id ? ' on' : st.project ? ' dim' : ''}`, 'data-k': `project:${p.id}`,
+      style: `--pc:${pcolor(p.id)}`, onclick: () => pickProject(st.project === p.id ? '' : p.id) },
     h('span', null, p.name), h('span', { class: 'pbar' }, h('i', { style: `width:${Math.max(3, Math.round(100 * p.leads / max))}%` })), h('b', null, String(p.leads))))));
 }
 
@@ -455,12 +552,12 @@ function feedsTile() {
 }
 
 function overview() {
-  return h('aside', { class: 'side2' }, upNext(), neverTile(), waitTile(), whereTile(), feedsTile());
+  return h('aside', { class: 'side2' }, unsentTile(), upNext(), neverTile(), waitTile(), whereTile(), feedsTile());
 }
 function renderSide() {
   const slot = $('side');
   if (!slot) return;
-  const r = st.lead && data.leads.find((x) => leadId(x) === st.lead);
+  const r = leadOf(st.lead);
   slot.replaceChildren(r ? leadPanel(r) : overview());
   document.body.classList.toggle('lead-open', !!r);
   for (const x of document.querySelectorAll('.lr')) x.classList.toggle('on', x.getAttribute('data-id') === st.lead);
@@ -478,8 +575,9 @@ function renderLeads(v) {
 // ------------------------------------------------------------ one lead, everything we know
 
 function openLead(r, quiet, focus) {
-  st.lead = leadId(r);
-  if (stageOf(r) !== stageNow() || !inProject(r)) {  // a lead opened from a link or Up next shows in its own list
+  st.lead = r.id;
+  if (st.moving && st.moving.key !== r.id) st.moving = null;
+  if (late || stageOf(r) !== stageNow() || !inProject(r)) {  // a lead opened from a link or Up next shows in its own list
     st.stage = stageOf(r);
     if (!inProject(r)) st.project = '';
     render();
@@ -496,11 +594,45 @@ function openLead(r, quiet, focus) {
 }
 function closeLead() {
   if (!st.lead) return;
+  const row = $('side')?.contains(document.activeElement) ? st.lead : '';  // the keyboard goes back to the lead's row
   st.lead = '';
-  writeHash();
-  renderSide();
+  st.moving = null;  // its note goes with the panel: an open one holds every refresh back
+  if (late) render();
+  else { writeHash(); renderSide(); }
+  if (row) /** @type {HTMLElement | null} */ (document.querySelector(`.lr[data-id="${row}"]`))?.focus({ preventScroll: true });
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !st.openFacet && st.lead) closeLead(); });
+// go through the list without closing the lead: the buttons in the panel's foot, or the left and right arrow keys
+function stepLead(by) {
+  const rows = leadRows(), at = rows.findIndex((r) => r.id === st.lead), to = rows[at + by];
+  if (at < 0 || !to) return;
+  if (st.moving && (st.moving.note || st.moving.quote)) {  // words for the agent not handed over yet: back to them, never lost
+    const box = /** @type {HTMLElement | null} */ (document.querySelector('.mv-note'));
+    if (box) { box.focus(); return; }
+  }
+  if (st.moving) { st.moving = null; render(); }  // an empty ask closes, and what came in meanwhile is drawn
+  if (at + by >= st.shown) { st.shown = at + by + STEP; renderList(); }
+  openLead(to);
+  document.querySelector('.lpanel')?.classList.add('still');  // it slid in once: no slide per step
+}
+addEventListener('keydown', (e) => {
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!by || !st.lead || st.view !== 'leads' || st.openFacet || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+  if (/** @type {HTMLElement} */ (e.target).closest?.('input, textarea, select, [contenteditable], dialog')) return;
+  e.preventDefault();
+  stepLead(by);
+});
+function pager() {
+  const rows = leadRows(), at = rows.findIndex((r) => r.id === st.lead);
+  if (at < 0 || rows.length < 2) return h('div', { class: 'pager' });  // the open lead is not in the list as filtered
+  const go = (by, icon, word) => h('button', { type: 'button', class: 'btn sm pg', 'aria-label': `${word} lead`, title: `${word} lead (${by < 0 ? '←' : '→'})`, disabled: !rows[at + by],
+    onclick: () => {
+      stepLead(by);
+      const again = /** @type {HTMLButtonElement | null} */ (document.querySelector(`.pager [aria-label="${word} lead"]`));
+      if (again) again.focus({ preventScroll: true });
+    } }, ic(icon));
+  return h('div', { class: 'pager' }, go(-1, 'prev', 'Previous'), h('span', null, `${at + 1} of ${rows.length}`), go(1, 'next', 'Next'));
+}
 
 // the open roles of a lead, those in the chosen field first
 function openRoles(r) {
@@ -576,14 +708,14 @@ function rolesShape(r, sec) {  // open roles: one card each, with how well it fi
 // a mail ready to go: who, subject, the text as he will send it, and one tap to send or copy it
 function mailShape(m, r) {
   const text = (m.body || '').replace(/\*\*([^*]+)\*\*/g, '$1');
-  const formUrl = ((m.where || '').match(/https?:\/\/\S+/) || [])[0];
+  const formUrl = formOf(r);
   const copy = h('button', { type: 'button', class: 'btn sm pri' }, ic('copy'), h('span', null, 'Copy'));
   copy.onclick = async () => {
     const ok = await copyText((m.subject ? `${m.subject}\n\n` : '') + text);
     copy.lastChild.textContent = ok ? 'Copied' : 'Copy failed';
     setTimeout(() => { copy.lastChild.textContent = 'Copy'; }, 1800);
   };
-  const to = m.to ? m.to.split(/[\s;,]/)[0] : '';
+  const to = addressIn(m.to);
   const mailto = to ? `mailto:${to}?subject=${encodeURIComponent(m.subject || '')}&body=${encodeURIComponent(text)}` : '';
   const meta = [['To', m.to], ['Attach', (m.attach || '').split('/').pop()]].filter(([, v]) => v);
   return h('div', { class: 'mail2' },
@@ -607,7 +739,7 @@ function heroOf(r) {
       h('div', { class: 'fi2' }, [[r.town, 'pin'], [r.segment, 'tag'], [r.group || pname(r.project), 'building']].filter(([t]) => t)
         .map(([t, icn]) => h('span', null, ic(icn), t)))),
     h('div', { class: 'acts2' },
-      phone ? h('a', { class: 'ab', href: `tel:${phone.replace(/\s/g, '')}` }, ic('phone'), phone) : null,
+      phone ? h('a', { class: 'ab', href: phone.url }, ic('phone'), phone.text) : null,
       email ? h('a', { class: 'ab', href: `mailto:${email}` }, ic('mail'), 'E-mail') : null,
       r.web ? h('a', { class: 'ab', href: r.web, target: '_blank', rel: 'noopener' }, ic('globe'), domainOf(r.web).slice(0, 30) || 'Website') : null,
       careers ? h('a', { class: 'ab', href: careers.url, ...ext(careers.url) }, ic('briefcase'), 'Careers') : null),
@@ -663,8 +795,8 @@ function leadPanel(r) {
       secs.map((x) => h('section', { class: 'lsec', id: x.id, 'data-kind': x.kind },
         h('h3', null, h('span', { class: 'hic' }, sectionIc(x.title)), x.title, (x.rows || []).length > 1 ? h('em', null, String(x.rows.length)) : null),
         x.kind === 'mail' ? mailShape(x.mail, r) : x.kind === 'roles' ? rolesShape(r, x) : SHAPES[x.kind](x.rows)))),
-    h('div', { class: 'acts' },
-      srcLinks.map(([t, u]) => h('a', { class: 'btn sm', href: u, ...ext(u) }, ic('link'), t)),
+    h('div', { class: 'acts' }, pager(),
+      srcLinks.map(([t, u]) => h('a', { class: 'btn sm src', href: u, title: t, ...ext(u) }, ic('link'), h('span', null, t))),
       h('button', { type: 'button', class: 'btn sm back', onclick: () => closeLead() }, 'Back to overview')));
 }
 
@@ -672,7 +804,6 @@ function leadPanel(r) {
 // What the data says to do next (the list's reader offers them: no draft -> Write the draft, closed ad -> Drop it…).
 // A tap asks once, with room for a note; the hub then files it for the task agent, and the lead shows that agent
 // live (queued, working with its session, needs you, done) instead of the buttons.
-const leadKey = (r) => `${r.project} / ${r.name}`;
 function agentLine(a) {
   const link = `/#/task/${a.task}`;
   if (a.waiting) return h('a', { class: 'agent wait', href: link }, ic('bot'), h('span', null, h('b', null, 'Needs you'), a.note.replace(/^⏳\s*(Needs you:)?\s*/, '')), ic('arrow'));
@@ -693,18 +824,15 @@ function moveAsk(r, open) {
   go.onclick = async (e) => {
     e.stopPropagation(); go.disabled = true; go.lastChild.textContent = 'Handing over…';
     try {
-      const res = await fetch('/api/outreach/move', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project: r.project, name: r.name, move: open.id,
-          note: (st.moving.quote ? `Change this part of the draft:\n> ${st.moving.quote.replace(/\n/g, '\n> ')}\n\n` : '') + note.value }) });
-      const out = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(out.error || `The hub answered ${res.status}`);
+      await api('/api/outreach/move', { lead: r.id, move: open.id,
+        note: (st.moving.quote ? `Change this part of the draft:\n> ${st.moving.quote.replace(/\n/g, '\n> ')}\n\n` : '') + note.value });
       st.moving = null; painted = ''; await load(); rerender();
     } catch (err) { go.disabled = false; go.lastChild.textContent = 'Try again'; go.title = err.message; showError(err); }
   };
   return h('div', { class: 'mv-ask', onclick: (e) => e.stopPropagation() },
     h('div', { class: 'mv-q' }, ic(open.icon || 'bot'), h('b', null, st.moving.quote ? 'Change this part' : open.label), h('span', null, 'An agent does it now and shows here; nothing is sent.')),
     st.moving.quote ? h('blockquote', { class: 'mv-quote' }, st.moving.quote) : null,
-    note, h('div', { class: 'mv-row' }, go, h('button', { type: 'button', class: 'mv ghost', onclick: () => { st.moving = null; rerender(); } }, 'Cancel')));
+    note, h('div', { class: 'mv-row' }, go, h('button', { type: 'button', class: 'mv ghost', onclick: () => { st.moving = null; if (late) render(); else rerender(); } }, 'Cancel')));
 }
 function movesFor(r, where) {
   if (r.agent && r.agent.status !== 'done') return where === 'mail' ? null : agentLine(r.agent);
@@ -713,11 +841,11 @@ function movesFor(r, where) {
     && !(where === 'detail' && m.id === 'rewrite' && (r.detail || []).some((x) => x.mail)));  // the draft's own box offers it
   const done = r.agent && where !== 'mail' ? agentLine(r.agent) : null;
   if (!moves.length) return done;
-  const open = st.moving && st.moving.key === leadKey(r) && st.moving.where === where ? moves.find((m) => m.id === st.moving.move) : null;
+  const open = st.moving && st.moving.key === r.id && st.moving.where === where ? moves.find((m) => m.id === st.moving.move) : null;
   if (open) return moveAsk(r, open);
   return h('div', { class: 'moves', onclick: (e) => e.stopPropagation() }, done,
     moves.map((m) => h('button', { type: 'button', class: `mv${m.primary ? ' go' : ''}`,
-      onclick: () => { st.moving = { key: leadKey(r), move: m.id, where }; rerender(); } }, ic(m.icon || 'bot'),
+      onclick: () => { st.moving = { key: r.id, move: m.id, where }; rerender(); } }, ic(m.icon || 'bot'),
     where === 'mail' ? 'Change something…' : m.label)),
     where === 'mail' ? h('span', { class: 'mv-hint' }, 'or select a part of the text') : null);
 }
@@ -725,7 +853,7 @@ function rerender() {  // the list and an open lead's moves, keeping the panel's
   if (st.view !== 'leads') return;
   renderList();
   const d = document.querySelector('.lpanel');
-  const r = d && st.lead && data.leads.find((x) => leadId(x) === st.lead);
+  const r = d && leadOf(st.lead);
   if (!r) { renderSide(); return; }
   const slot = d.querySelector('.ld-moves');
   if (slot) slot.replaceChildren(movesFor(r, 'detail') || '');
@@ -740,13 +868,13 @@ document.addEventListener('selectionchange', () => {
   const sel = document.getSelection();
   const text = sel && !sel.isCollapsed ? sel.toString().trim() : '';
   const body = text && sel.anchorNode && sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest('.mail-body');
-  const r = body && st.lead && data && data.leads.find((x) => leadId(x) === st.lead);
+  const r = body && data && leadOf(st.lead);
   if (!r || !(r.moves || []).some((m) => m.id === 'rewrite') || (r.agent && r.agent.status !== 'done')) { hideSelChip(); return; }
   const box = sel.getRangeAt(0).getBoundingClientRect();
   hideSelChip();
   selChip = h('button', { type: 'button', class: 'sel-chip', style: `left:${Math.max(12, Math.min(innerWidth - 190, box.left + box.width / 2 - 85))}px;top:${Math.max(8, box.top - 46)}px`,
     onmousedown: (e) => e.preventDefault(),
-    onclick: () => { st.moving = { key: leadKey(r), move: 'rewrite', where: 'mail', quote: text.slice(0, 1200), focus: true }; hideSelChip(); rerender(); } },
+    onclick: () => { st.moving = { key: r.id, move: 'rewrite', where: 'mail', quote: text.slice(0, 1200), focus: true }; hideSelChip(); rerender(); } },
   ic('pen'), 'Change this part');
   document.body.append(selChip);
 });
@@ -783,7 +911,7 @@ function renderResearch(v) {
     h('div', { class: 'rbar' },
       h('label', { class: 'rsearch' }, ic('search'), inp),
       h('div', { class: 'kseg', role: 'tablist' }, KINDS.map(([k, word]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(st.kind === k),
-        class: st.kind === k ? 'on' : '', onclick: () => { st.kind = k; render(); } },
+        class: st.kind === k ? 'on' : '', 'data-k': `kind:${k}`, onclick: () => { st.kind = k; render(); } },
       word, h('b', null, String(all.filter((r) => k === 'all' || kindGroup(r.kind) === k).length)))))),
     h('div', { class: 'rscroll', id: 'shelves' })));
   renderShelves();
@@ -845,38 +973,43 @@ addEventListener('resize', fitHeight);
 
 function render() {
   if (!data) return;
+  late = false;
+  st.lead = (leadOf(st.lead) || (st.lead && fromOldLink(st.lead)) || { id: '' }).id;
+  if (st.moving && st.moving.key !== st.lead) st.moving = null;  // the note's lead is no longer open
   writeHash();
   viewTabs();
   fitHeight();
   document.body.classList.toggle('leads-view', st.view === 'leads');
+  keepingFocus(drawView);
+}
+function drawView() {
   const v = $('view');
   const keepFocus = document.activeElement && document.activeElement.id === 'q';
   const scrolls = [...v.querySelectorAll('.tscroll, .dscroll, .side2')].map((x) => x.scrollTop);
   v.replaceChildren();
   if (st.view === 'leads') {
-    const want = st.lead && data.leads.find((r) => leadId(r) === st.lead);
+    const want = leadOf(st.lead);
     if (want && !st.stage) st.stage = stageOf(want);  // a link to a lead opens its stage
-    if (st.lead && !want) st.lead = '';
     renderLeads(v);
   } else renderResearch(v);
   [...v.querySelectorAll('.tscroll, .dscroll, .side2')].forEach((x, i) => { x.scrollTop = scrolls[i] || 0; });
   if (keepFocus) { const q = /** @type {HTMLInputElement} */ ($('q')); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }
 
-// What a tap on a lead opens, loaded behind the list (it is over half of the data): '<project>/<name>' -> its sections.
+// What a tap on a lead opens, loaded behind the list (it is over half of the data): lead id -> its sections.
 let details = null;
-const detailKey = (r) => `${r.project}/${r.name}`;
 function withDetails(d) {
-  if (details) for (const r of d.leads) if (details[detailKey(r)]) r.detail = details[detailKey(r)];
+  if (details) for (const r of d.leads) if (details[r.id]) r.detail = details[r.id];
 }
 async function loadDetails() {
   try {
     const got = (await api('/api/outreach?part=detail')).detail;
-    const open = st.lead && data.leads.find((r) => leadId(r) === st.lead);
-    const redraw = open && JSON.stringify(got[detailKey(open)]) !== JSON.stringify(details?.[detailKey(open)]);
+    const open = leadOf(st.lead);
+    const redraw = open && JSON.stringify(got[open.id]) !== JSON.stringify(details?.[open.id]);
     details = got;
     withDetails(data);
-    if (redraw && !st.moving) renderSide();
+    if (redraw && st.moving) late = true;
+    else if (redraw) renderSide();
   } catch { /* the list stands without them; the next load asks again */ }
 }
 
@@ -887,7 +1020,7 @@ async function load() {
     $('error').hidden = true;
     const s = JSON.stringify(d);
     if (s === painted) { keepWatching(); return; }
-    if (st.moving) { data = d; painted = s; snap.set('outreach', d); withDetails(d); keepWatching(); return; }  // he is typing a note: redraw after
+    if (st.moving) { data = d; painted = s; late = true; snap.set('outreach', d); withDetails(d); keepWatching(); return; }  // he is typing a note: redraw after
     painted = s;
     data = d;
     snap.set('outreach', d);
@@ -896,12 +1029,13 @@ async function load() {
     render();
     keepWatching();
   } catch (e) {
-    if (!data) showError(e);
+    showError(e);  // an old list on the screen must say that it is old
   }
 }
 
 readHash();
 data = snap.get('outreach');
+if (data?.leads?.some((r) => !r.id)) data = null;  // kept by an older page
 try { render(); painted = data ? JSON.stringify(data) : ''; } catch { data = null; painted = ''; }  // a snapshot that no longer fits waits for fresh data
 keepFresh(load, 60000, () => !st.moving);
 void load();

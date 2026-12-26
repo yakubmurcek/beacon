@@ -263,8 +263,8 @@
    "expect": "count chips do not add up",
    "file": "web/outreach.js",
    "replace": [
-    "x.word, h('b', null, String(x.n))))));",
-    "x.word, h('b', null, String(x.n + 1))))));"
+    "h('b', null, String(n[k])), h('span', null, word), h('i'))),",
+    "h('b', null, String(n[k] + 1)), h('span', null, word), h('i'))),"
    ],
    "pages": "/outreach"
   },
@@ -287,7 +287,7 @@
    "expect": "a button is too small to tap on a phone",
    "file": "web/machines.css",
    "replace": [
-    "margin-top: var(--sp-4); height: 40px; }",
+    "margin-top: var(--sp-4); height: 44px; }",
     "margin-top: var(--sp-4); }"
    ],
    "pages": "/machines"

@@ -4,9 +4,10 @@
 // the task. Chips with counts filter the list; jobs' own tasks and the old PR pile stay out.
 // Reads GET /api/loose (hub/loose.py, `asks`).
 import { $, api, h, keepFresh, snap } from './shared.js';
+import { pname } from './names.js';
 
 const REFRESH_MS = 60000;
-const SHOWN = 5;  // under Results and Working now, short so they stay the page (his note 2026-12-14)
+const SHOWN = 5;  // under Results and Projects now, short so they stay the page (his note 2026-12-14)
 let data = snap.get('loose1');
 let filter = 'all';
 let all = false;  // every row, not just the first SHOWN
@@ -43,7 +44,9 @@ function row(a) {
     h('i', { 'aria-hidden': 'true' }),
     h('div', { class: 'ask-main' },
       h('a', { class: 'ask-title', href: `/tasks#/task/${a.id}` }, a.title),
-      h('span', { class: 'ask-meta' }, h('b', null, word), ` · ${a.project}`)),
+      h('span', { class: 'ask-meta' }, h('b', null, word), ` · ${pname(a.project)}`,
+        // how long nothing moved, where that is what he weighs (a stuck row says it on its chip)
+        ['needs_you', 'red', 'unmerged', 'queued'].includes(a.state) && a.hours >= 1 ? ` · ${hours(a.hours)}` : null)),
     go ? h('a', { class: 'ask-go', href, target: href.startsWith('http') ? '_blank' : null, rel: 'noopener' }, go) : null);
 }
 
@@ -55,7 +58,7 @@ function render() {
   const count = (k) => (k === 'all' ? asks.length : asks.filter((a) => STATE[a.state][2] === k).length);
   const rows = asks.filter((a) => filter === 'all' || STATE[a.state][2] === filter);
   box.replaceChildren(
-    h('div', { class: 'res-top' }, h('h1', null, 'Your asks'), h('span', { class: 'res-age' }, 'last 3 days')),
+    h('div', { class: 'res-top' }, h('h2', null, 'Your asks'), h('span', { class: 'res-age' }, 'last 3 days')),
     h('nav', { class: 'chips', 'aria-label': 'Filter' }, CHIPS.filter(([k]) => k === 'all' || count(k)).map(([k, label]) =>
       h('button', { type: 'button', class: `chip${k === filter ? ' on' : ''}`, 'aria-pressed': String(k === filter),
         onclick: () => { filter = k; all = false; render(); } }, `${label} ${count(k)}`))),

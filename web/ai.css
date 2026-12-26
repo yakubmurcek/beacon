@@ -32,10 +32,16 @@
 .ai-page :is(h3, .mini-job b) a { color: inherit; text-decoration: none; } .ai-page :is(h3, .mini-job b) a:hover { color: var(--accent-ink); text-decoration: underline; }
 .ai-page .what { flex: none; margin: -4px 0 0; font-size: 13px; line-height: 1.4; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ai-page .box { flex: none; font: 600 11px/1 var(--sans); padding: 4px 8px; border-radius: var(--r-pill); background: var(--panel-2); color: var(--muted); }
-.ai-page .bar { flex: none; position: relative; display: flex; align-items: center; gap: 8px; height: 30px; border-radius: var(--r-sm); background: var(--panel-2); overflow: hidden; padding: 0 10px; }
-.ai-page .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 70%, var(--panel)); border-right: 2px solid var(--c); }
-.ai-page .bar b { position: relative; font: 800 17px var(--display); }
-.ai-page .bar span { position: relative; font-size: 12px; color: var(--text); opacity: .75; }
+.ai-page .cost { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
+.ai-page .cost b { font: 800 20px/1.1 var(--display); color: var(--text); white-space: nowrap; }
+.ai-page .cost em { margin-left: auto; font-style: normal; font-weight: 700; color: var(--text); white-space: nowrap; }
+.ai-page .bar { flex: none; height: 6px; border-radius: var(--r-pill); background: var(--panel-2); overflow: hidden; }
+.ai-page .bar i { display: block; height: 100%; border-radius: inherit; background: var(--c); }
+.ai-page .job.failing, .ai-page .failed { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.ai-page .failed { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.ai-page .failed .chip { text-decoration: none; min-height: 32px; }
+.ai-page .row.tight { align-items: center; margin-bottom: 0; }
+.ai-page .row.tight .note { margin-right: auto; }
 .ai-page .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ai-page .chip { font: 600 12px/1 var(--sans); padding: 4px 8px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel); white-space: nowrap; }
 .ai-page .chip em { font-style: normal; font-weight: 500; opacity: .7; }
@@ -54,7 +60,7 @@
 .ai-page .mini-job:first-child { border-top: 0; }
 .ai-page .mini-job b { font: 700 14px var(--display); }
 .ai-page .mini-job p { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
-.ai-page .more + .mini { margin-top: 12px; }
+.ai-page .tight + .mini { margin-top: 12px; }
 
 @media (max-width: 720px) {
   .ai-page .hero { grid-template-columns: 1fr; padding: 18px; }

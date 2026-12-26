@@ -3,13 +3,14 @@
 // registry: hub/flows.py links), dots moving only while both ends report. Tap a card: its detail slides in on the
 // right and the map moves so nothing hides under it; tap the map or Escape to close. Built once, updated in place on
 // every refresh, so its motion never restarts. A phone gets the same cards in one column and a sheet from below.
-import { h, s } from './shared.js';
-import { broken, closeBtn, diskPct, icon, logo, panelParts, ramPct, tone } from './machines-panel.js';
+import { date, h, s } from './shared.js';
+import { broken, closeBtn, diskPct, diskTone, icon, logo, panelParts, ramPct, tone } from './machines-panel.js';
 import { osOf, otherProblems, shortRole, span } from './machines-words.js';
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const FRESH_SEC = 120;  // a collector reports every 10 s: two minutes of silence stops the dots
 const PANEL_W = 400, PANEL_GAP = 20;
+const RIGHT = 1077;  // where the map's right-hand cards end; the left ones start as far from the other edge
 /** Tailscale's nine dots, the tailnet's mark. */
 const tailnet = (size) => s('svg', { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: 'currentColor' },
   ...[[3, 12, 1], [12, 12, 1], [21, 12, 1], [12, 21, 1], [3, 3, .25], [12, 3, .25], [21, 3, .25], [3, 21, .25], [21, 21, .25]]
@@ -37,10 +38,10 @@ export class Network {
       onclick: () => this.refresh() }, h('span', { class: 'beat' }), h('span', { class: 'when' }, 'Ask again'));
     this.el = h('section', { class: 'net', id: 'network' },
       h('div', { class: 'net-head' },
-        h('div', { class: 'net-title' }, h('h2', {}, 'Network'), h('span', {}, 'Tap a machine for details')),
+        h('div', { class: 'net-title' }, h('h1', {}, 'Network'), h('span', {}, 'Tap a machine for details')),
         h('div', { class: 'net-legend' },
           h('span', {}, h('i', { class: 'lg-dot' }), 'Data moving'),
-          h('span', {}, h('i', { class: 'lg-bar' }), 'RAM · disk'),
+
           h('span', {}, h('i', { class: 'lg-off' }), 'Offline'),
           this.refreshBtn)),
       this.stage);
@@ -67,6 +68,8 @@ export class Network {
     const phone = innerWidth < 760;
     const key = `${phone}|${list.map((m) => `${m.machine}:${isDevice(m)}`).join(',')}|${this.disks.map((d) => d.name).join(',')}|${this.links.length}`;
     if (key !== this.key) { this.key = key; this.build(phone); }
+    const last = Math.max(0, ...list.map((m) => m.seen_at || 0));
+    /** @type {HTMLElement} */ (this.refreshBtn.querySelector('.when')).textContent = last ? `Checked ${date(last, { hour: '2-digit', minute: '2-digit' })}` : 'Ask again';
     this.paint();
     if (this.sel === '#devices') this.devices();
     else if (this.sel) this.fill(list.find((m) => m.machine === this.sel), true);
@@ -85,12 +88,12 @@ export class Network {
     const side = big.slice(0, 2);
     const low = rest.filter((m) => !side.includes(m));
     if (phone) return this.column(home, top, side, low);
-    const W = 1162, CX = W / 2, BW = 200, LW = 180;
+    const W = 1162, CX = W / 2, BW = 232, LW = 212;
     const nodes = [];
     const midY = top ? 190 : 24;
     if (top) nodes.push({ m: top, x: CX - BW / 2, y: 24, w: BW, kind: 'top' });
     if (home) nodes.push({ m: home, x: CX - BW / 2, y: midY, w: BW, kind: 'main' });
-    side.forEach((m, i) => { nodes.push({ m, x: i ? 877 : 85, y: midY, w: BW, kind: 'side' }); });
+    side.forEach((m, i) => { nodes.push({ m, x: i ? RIGHT - BW : W - RIGHT, y: midY, w: BW, kind: 'side' }); });
     const per = 5;
     const rows = Math.ceil(low.length / per);
     low.forEach((m, i) => {
@@ -245,7 +248,7 @@ export class Network {
         h('b', { translate: 'no' }, m.machine),
         h('small', { class: off && m.always_on ? 'bad-t' : '' }, sub),
         !off && (ram != null || disk != null) ? h('span', { class: 'net-bars' },
-          bar('RAM', ram, 'ram'), bar('Disk', disk, 'disk')) : null)].filter(Boolean));
+          bar('RAM', ram), bar('Disk', disk, diskTone(m))) : null)].filter(Boolean));
   }
 
   hover(name) {
@@ -326,27 +329,26 @@ export class Network {
   }
 }
 
-/** The count of what is broken, on a card's corner: its failing jobs, else what else needs a look. */
+/** What is broken, in words on a card's corner: its failing jobs, else what else needs a look. */
 function badge(m, disk) {
-  const bad = broken(m).length, count = bad || otherProblems(m).length || (disk != null && disk >= 90 ? 1 : 0);
-  if (!count) return null;
-  return h('span', { class: `net-badge ${m.state === 'bad' || bad ? 'bad' : 'warn'}`, title: [bad ? `${bad} failing jobs` : null, ...(m.problems || [])].filter(Boolean).join(' · ') }, String(count));
+  const bad = broken(m).length, others = otherProblems(m).length, full = disk != null && disk >= 90;
+  if (!bad && !others && !full) return null;
+  const words = bad ? `${bad} failing` : others ? `${others} to check` : 'Disk full';
+  return h('span', { class: `net-badge ${m.state === 'bad' || bad ? 'bad' : 'warn'}`, title: [bad ? `${bad} failing jobs` : null, ...(m.problems || [])].filter(Boolean).join(' · ') }, words);
 }
 
 /** The unplugged backup disk's card, top right, and its dashed line from the box it belongs to. */
 function diskCard(d, owner) {
-  const disk = { d, x: 877, y: 24, w: 200 };
+  const disk = { d, x: RIGHT - 232, y: 24, w: 232 };
   const sx = owner.x + owner.w * 0.8, sy = owner.y;
-  disk.edge = { d: `M${sx} ${sy} C${sx} ${sy - 52} ${disk.x + 100} ${disk.y + 124} ${disk.x + 100} ${disk.y + 72}`, lx: (sx + disk.x + 100) / 2, ly: (sy + disk.y + 72) / 2 - 6 };
+  const cx = disk.x + disk.w / 2;
+  disk.edge = `M${sx} ${sy} C${sx} ${sy - 52} ${cx} ${disk.y + 124} ${cx} ${disk.y + 72}`;
   return disk;
 }
 
 function drawDisk(disk, svg, plane) {
   const { d, x, y, w } = disk;
-  if (disk.edge) {
-    svg.append(s('path', { d: disk.edge.d, class: 'net-ln gone' }));
-    plane.append(h('span', { class: 'net-lbl bad', style: `left:${disk.edge.lx}px;top:${disk.edge.ly}px` }, 'Unplugged'));
-  }
+  if (disk.edge) svg.append(s('path', { d: disk.edge, class: 'net-ln gone' }));
   plane.append(h('a', { class: 'net-disk', href: '#/storage', style: `left:${x}px;top:${y}px;width:${w}px;--dl:.7s` },
     h('span', { class: 'net-disk-ic' }, icon('disk', 18)),
     h('span', { class: 'net-txt' }, h('b', {}, d.name || 'Backup disk'), h('small', {}, d.live_note ? 'Not plugged in' : 'Unplugged'))));
@@ -383,9 +385,9 @@ function offWords(m, now) {
   return (m.state === 'asleep' ? 'asleep' : 'off') + (seen ? ` · ${span(now - seen)}` : '');
 }
 
-/** A thin bar on a card, no number: its length and colour say it (the number is in the detail). */
-function bar(label, p, d) {
+/** A thin bar on a card under its name and number, so a red one says how full it is without a tap. */
+function bar(label, p, state) {
   if (p == null) return h('span', { class: 'nb none' });
-  return h('span', { class: `nb t-${tone(p)}`, title: `${label} ${p}%` }, icon(d, 11),
+  return h('span', { class: `nb t-${state || tone(p)}` }, h('span', { class: 'nb-w' }, `${label} ${p}%`),
     h('span', { class: 'nb-track' }, h('i', { style: `width:${p}%` })));
 }

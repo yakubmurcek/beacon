@@ -213,12 +213,47 @@ class HisMarks(unittest.TestCase):
         self.mark(ev(1, url=CLUB), 'hidden')
         self.assertEqual(self.flagged('hidden'), ['01'])
 
+    def test_on_a_shared_platform_only_the_same_groups_dates_are_hidden(self):
+        mine, other = 'https://www.meetup.com/founders/events/1', 'https://www.meetup.com/sales-club/events/2'
+        self.es.save(run(events=[ev(1, url=mine, title='Breakfast'), ev(2, url=other, title='Breakfast'),
+                                 ev(3, url=mine + '3', title='Breakfast'),
+                                 ev(4, url='https://lu.ma/a1', title='Pitch night'),
+                                 ev(5, url='https://lu.ma/b2', title='Pitch night')]))
+        self.mark(ev(1, url=mine, title='Breakfast'), 'hidden')
+        self.mark(ev(4, url='https://lu.ma/a1', title='Pitch night'), 'hidden')
+        self.assertEqual(self.flagged('hidden'), ['01', '03', '04'])
+
     def test_a_date_he_goes_to_stays_when_the_new_list_lost_it(self):
         self.mark(ev(3), 'going')
         self.es.save(run(at='2030-01-01T07:20:00', events=[ev(4)]))
         got = self.coming('2030-01-01T20:00')
         self.assertEqual({day: (e['going'], e['gone']) for day, e in got.items()}, {'03': (True, True), '04': (False, False)})
         self.assertEqual(self.flagged('going', '2030-01-04T08:00'), [])  # its day is over
+
+    def test_undo_brings_back_a_date_only_his_mark_kept(self):
+        self.mark(ev(3), 'going')
+        later = '2030-01-01T20:00'
+        self.es.save(run(at='2030-01-01T07:20:00', events=[ev(4)]))
+        self.mark(ev(3), 'going', on=False, now=later)
+        self.assertEqual(sorted(self.coming(later)), ['04'])
+        self.mark(ev(3), 'going', now=later)
+        self.assertEqual((self.flagged('going', later), self.flagged('gone', later)), (['03'], ['03']))
+        with self.assertRaises(ValueError):
+            self.mark(ev(5), 'going', now=later)  # never on the list: still refused
+
+    def test_a_club_with_a_link_per_date_stays_hidden_and_comes_back_whole(self):
+        def date(day, **more):
+            return ev(day, title='Breakfast club', **more)
+        self.es.save(run(events=[date(1), date(8, series=0), ev(3)]))
+        self.mark(date(1), 'hidden')
+        later = '2030-01-02T12:00'  # the date he tapped is over
+        self.assertEqual(self.flagged('hidden', later), ['08'])
+        self.mark(date(8), 'hidden', on=False, now=later)
+        self.assertEqual(self.flagged('hidden', later), [])
+        self.mark(date(8), 'hidden', now=later)
+        self.es.save(run(at='2030-01-02T07:20:00', events=[
+            date(15), date(22, series=0), date(16, city='Praha'), date(17, url='https://other.example.org/17')]))
+        self.assertEqual(self.flagged('hidden', later), ['15', '22'])  # another city or site may be another club
 
     def test_what_is_over_is_left_out(self):
         self.assertEqual(sorted(self.coming('2030-01-02T18:01')), ['03', '08', '15'])

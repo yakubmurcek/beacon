@@ -566,12 +566,15 @@ class FeatureMap:
             print(f'featuremap: owners: {type(e).__name__}: {e}', file=sys.stderr)
             return {}
 
-    def job_runs(self, name: str, run_id: str | None = None) -> Obj | None:
-        """GET /api/job-runs and /api/job-runs/log (hub/jobruns.py): a registry job's last runs, or one run's log."""
+    def job_runs(self, name: str, run_id: str | None = None,
+                 only: tuple[str | None, str | None] = (None, None)) -> Obj | None:
+        """GET /api/job-runs and /api/job-runs/log (hub/jobruns.py): a registry job's last runs, or one run's log.
+        only: (machine, unit), when one job of the workflow is asked about: a busy sibling must not push its runs out."""
         units = job_units(self.registry.read(), self.machine_list(), name)
         store = getattr(self.machines, 'runs', None)
         if units is None or store is None:
             return None
+        units = [u for u in units if only[0] in (None, u.get('machine')) and only[1] in (None, u.get('name'))]
         return store.log(units, run_id) if run_id is not None else store.view(name, units)
 
     def labs(self) -> Obj:
