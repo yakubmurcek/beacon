@@ -5,7 +5,9 @@
 // localStorage, then the fresh one replaces it.
 import { $, api, clock, copyText, dayMonth, h, isoDay, keepFresh, pragueToday, showError, snap } from './shared.js';
 let painted = '';  // the JSON last drawn: a refresh with the same data keeps the list, scroll and search as they are
-const STEP = 40;   // lead rows drawn before "Show more"
+// lead rows drawn before "Show more": a computer scrolls the list in its own column, on a phone the overview stands
+// under it, so the list starts short there
+const STEP = matchMedia('(max-width: 900px)').matches ? 10 : 40;
 
 // ------------------------------------------------------------ words, colours, icons
 
@@ -330,25 +332,42 @@ const pick = (patch) => { Object.assign(st, { shown: STEP, facets: {}, sort: '',
 function funnel() {
   const n = counts(), g = stageNow();
   const max = Math.log(Math.max(...Object.values(n)) + 1) || 1;
-  return h('div', { class: 'fun', role: 'tablist', 'aria-label': 'Stages' },
+  return h('div', { class: 'fun', role: 'tablist', 'aria-label': 'Stages', 'data-total': String(data.leads.filter(inProject).length) },
     STAGES.map(([k, word, col], i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === k), class: `fs${g === k ? ' on' : ''}`, 'data-k': `stage:${k}`,
       style: `--sc:${col};--i:${i};--w:${Math.round(14 + 86 * Math.log(n[k] + 1) / max)}`, onclick: () => pick({ stage: k }) },
     h('b', null, String(n[k])), h('span', null, word), h('i'))),
-    h('button', { type: 'button', class: `fout${g === 'out' ? ' on' : ''}`, 'data-k': 'stage:out', onclick: () => pick({ stage: 'out' }) }, `${n.out} dropped`));
+    h('button', { type: 'button', class: `fout${g === 'out' ? ' on' : ''}`, 'data-k': 'stage:out', onclick: () => pick({ stage: 'out' }) }, h('b', null, String(n.out)), ' dropped'));
 }
 
-function leadRow(r, i) {
+const isBusy = (r) => !!r.agent && r.agent.status !== 'done';
+/** The next step most of these rows share: said once over the list, so a row's own step is the one he sees.
+ * @param {any[]} rows @returns {[string, number] | null} the step and how many rows share it */
+function sharedNext(rows) {
+  const n = /** @type {Record<string, number>} */ ({});
+  for (const r of rows) if (r.next && !isBusy(r) && stageOf(r) !== 'new') n[r.next] = (n[r.next] || 0) + 1;
+  const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+  if (!top || top[1] < 5 || top[1] <= rows.length / 2) return null;
+  return [top[0], rows.filter((r) => !isBusy(r) && r.next === top[0]).length];  // a new lead with that step shows no line of its own either
+}
+
+/** A job board's town field drags its ad text along ("Ostrava – Hrabová | Možnost občasné práce …"): the place is what stands before it. */
+const townOf = (r) => (r.town || '').split('|')[0].trim();
+
+function leadRow(r, i, shared = '') {
   const id = r.id, g = stageOf(r);
-  const busy = r.agent && r.agent.status !== 'done';
-  const next = busy ? (r.agent.waiting ? 'An agent needs you' : 'An agent is on it') : g === 'new' ? '' : r.next;
+  const busy = isBusy(r);
+  // under a shared step only the rows that share it stay silent, else a lead with no step reads as one of them
+  const own = shared ? (r.next === shared ? '' : r.next || 'None yet') : g === 'new' ? '' : r.next;
+  const next = busy ? (r.agent.waiting ? 'An agent needs you' : 'An agent is on it') : own;
   return h('button', { type: 'button', class: `lr${st.lead === id ? ' on' : ''}`, 'data-id': id,
     style: `--pc:${pcolor(r.project)};--i:${Math.min(i, 16)}`, onclick: () => { if (st.lead === id) closeLead(); else openLead(r); } },
   avatar(r.name, r.web),
   h('span', { class: 'lb' },
     h('span', { class: 'ln' }, r.name),
-    h('span', { class: 'ls' }, [r.town, r.segment].filter(Boolean).join(' · ') || r.group || pname(r.project)),
+    // the role or trade first: on a phone the line is cut, and the town was all that was left of it
+    h('span', { class: 'ls', title: [r.segment, r.town].filter(Boolean).join(' · ') }, [r.segment, townOf(r)].filter(Boolean).join(' · ') || r.group || pname(r.project)),
     next ? h('span', { class: `lx${busy ? ' busy' : ''}` }, h('em', null, busy ? 'Agent' : 'Next'), next) : null),
-  h('span', { class: 'lage', title: r.touched || '' }, ageOfDay(r.touched)));
+  h('span', { class: 'lage', title: r.touched ? `Last touched ${dayMonth(r.touched)}` : '' }, ageOfDay(r.touched)));
 }
 
 function renderList() {
@@ -357,7 +376,10 @@ function renderList() {
   const rows = leadRows();
   const note = $('lnote');
   if (note) note.textContent = rows.length === 1 ? '1 firm' : `${rows.length} firms`;
-  box.replaceChildren(...(rows.length ? rows.slice(0, st.shown).map(leadRow)
+  const same = sharedNext(rows);
+  box.replaceChildren(...(rows.length ? [
+    ...(same ? [h('p', { class: 'lsame' }, h('em', null, 'Next'), same[0], h('span', null, same[1] === rows.length ? 'for all of them' : `for ${same[1]} of ${rows.length}`))] : []),
+    ...rows.slice(0, st.shown).map((r, i) => leadRow(r, i, same ? same[0] : ''))]
     : [h('p', { class: 'none' }, st.q || activeFilters() ? 'No lead matches.' : `Nothing here${st.project ? ` for ${pname(st.project)}` : ''}.`)]));
   if (rows.length > st.shown) box.append(h('button', { type: 'button', class: 'lmore', onclick: () => { st.shown += STEP * 2; renderList(); } },
     `Show more (${rows.length - st.shown} left)`));
@@ -412,9 +434,7 @@ function neverTile() {  // how much of the list nobody has written to yet, the s
       h('span', { class: 'tsub' }, `of ${all} firms never contacted`)),
     h('div', { class: 'sbar2', role: 'img', 'aria-label': segs.map((x) => `${x.n} ${x.word}`).join(', ') },
       segs.filter((x) => x.n).map((x) => h('button', { type: 'button', class: `sg2${g === x.k ? ' on' : ''}`, 'data-k': `bar:${x.k}`, style: `--sc:${x.col};flex:${x.n} 0 0`,
-        title: `${x.word}: ${x.n}`, 'aria-label': `${x.word}: ${x.n}`, onclick: () => pick({ stage: x.k }) }))),
-    h('div', { class: 'slg', 'data-total': String(segs.reduce((a, x) => a + x.n, 0)) }, segs.map((x) => h('button', { type: 'button', class: `slb${g === x.k ? ' on' : ''}`, 'data-k': `legend:${x.k}`, style: `--sc:${x.col}`,
-      onclick: () => pick({ stage: x.k }) }, h('i'), x.word, h('b', null, String(x.n))))));
+        title: `${x.word}: ${x.n}`, 'aria-label': `${x.word}: ${x.n}`, onclick: () => pick({ stage: x.k }) }))));  // the counts stand in the funnel above
 }
 
 function waitTile() {  // open decision cards these lead groups wait on him for
