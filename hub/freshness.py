@@ -24,7 +24,6 @@ import sqlite3
 import subprocess
 import threading
 import time
-from datetime import datetime
 
 from settings import CONFIG
 
@@ -76,6 +75,7 @@ class Sources:
         if out.returncode != 0:
             return None
         sha, _, date = out.stdout.strip().partition(' ')
+        from datetime import datetime
         return sha, datetime.fromisoformat(date.replace('Z', '+00:00')).timestamp()
 
     def head(self, repo, now):
@@ -96,33 +96,6 @@ class Sources:
             self._heads[repo] = (now, got)
         return got
 
-    def missing_since(self, repo, sha, head, now):
-        """When a checkout at `sha` started missing changes: the time of the oldest commit between it and `head`, through
-        GitHub's compare. None when GitHub can't say (a commit it never saw, no answer). Measured from the newest commit
-        instead, a repo that changes every day kept an old checkout inside its grace for good."""
-        if not sha:
-            return None
-        key = f'since:{repo}:{sha}'
-        with self._lock:
-            at, got = self._heads.get(key, (0, None))
-            if (got and got[0] == head) or now - at < HEAD_EVERY:
-                return got[1] if got else None
-        try:
-            since = self.oldest(repo, sha, head)
-        except (OSError, subprocess.SubprocessError, ValueError):
-            since = None
-        with self._lock:
-            self._heads[key] = (now, (head, since) if since else None)
-        return since
-
-    @staticmethod
-    def oldest(repo, sha, head):
-        out = subprocess.run(['gh', 'api', f'repos/{repo}/compare/{sha}...{head}',
-                              '--jq', '.commits[0].commit.committer.date // ""'],
-                             capture_output=True, text=True, timeout=15, check=False)
-        said = out.stdout.strip()
-        return datetime.fromisoformat(said.replace('Z', '+00:00')).timestamp() if out.returncode == 0 and said else None
-
     def repo_file(self, repo, source, now):
         """(sha256, last commit time) of a file in another repo, through GitHub, cached like the heads."""
         key = f'{repo}:{source}'
@@ -135,6 +108,7 @@ class Sources:
                                  capture_output=True, timeout=15, check=False)
             when = subprocess.run(['gh', 'api', f'repos/{repo}/commits?path={source}&per_page=1',
                                    '--jq', '.[0].commit.committer.date'], capture_output=True, text=True, timeout=15, check=False)
+            from datetime import datetime
             got = (hashlib.sha256(raw.stdout).hexdigest(),
                    datetime.fromisoformat(when.stdout.strip().replace('Z', '+00:00')).timestamp()) \
                 if raw.returncode == 0 and when.returncode == 0 else None
@@ -226,12 +200,12 @@ def check(machine, fresh, sources, now):
         head = sources.head(c['repo'], now)
         if not head or mine.get('sha') == head[0] or (mine.get('time') or 0) >= head[1]:
             continue  # the same, or ahead (a local commit not pushed yet)
-        since = sources.missing_since(c['repo'], mine.get('sha'), head[0], now) or head[1]
-        if now - since < 3600 * c.get('grace_h', DEFAULT_GRACE_H):
+        grace = 3600 * c.get('grace_h', DEFAULT_GRACE_H)
+        if now - head[1] < grace:
             continue
-        hours = round((now - since) / 3600)
+        hours = round((now - head[1]) / 3600)
         dirty = ' (local edits block its update)' if mine.get('dirty') else ''
-        out.append({'key': f"drift:{machine}:{c['name']}", 'since': since, 'fix': 'pull' if not mine.get('dirty') else None,
+        out.append({'key': f"drift:{machine}:{c['name']}", 'since': head[1], 'fix': 'pull' if not mine.get('dirty') else None,
                     'name': c['name'], 'text': f"{c['name']} is outdated: missing {hours} h of changes{dirty}"})
     files = {f['name']: f for f in (fresh or {}).get('files') or []}
     for f in s.get('files') or []:

@@ -19,10 +19,8 @@ DAY = 86400
 
 
 class Fake(freshness.Sources):
-    def __init__(self, heads=None, files=None, hist=None, oldest=None):
+    def __init__(self, heads=None, files=None, hist=None):
         super().__init__(gh=lambda repo: (heads or {}).get(repo))
-        self.asked = []
-        self.oldest = lambda *a: self.asked.append(a) or oldest
         self.files = files or {}
         self.hist = hist or {}
 
@@ -44,13 +42,6 @@ class Check(unittest.TestCase):
         [p] = freshness.check('laptop', co(), self.src, NOW)
         self.assertEqual((p['key'], p['fix']), ('drift:laptop:Agent config', 'pull'))
         self.assertIn('missing 24 h of changes', p['text'])
-
-    def test_a_repo_that_changes_every_hour_does_not_hide_an_old_checkout(self):
-        src = Fake({'example-user/agent-config': ('new', NOW - 600)}, oldest=NOW - 2 * DAY)
-        for _ in range(2):
-            [p] = freshness.check('laptop', co(), src, NOW)
-            self.assertIn('missing 48 h of changes', p['text'])
-        self.assertEqual(src.asked, [('example-user/agent-config', 'old', 'new')])  # asked once per pair, then kept
 
     def test_local_edits_block_the_self_fix(self):
         [p] = freshness.check('laptop', co(dirty=True), self.src, NOW)
