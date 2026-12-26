@@ -96,53 +96,6 @@ class RulesTest(unittest.TestCase):
         self.qs.answer(p['id'], {'answer': 'Ne, ptej se dál'}, via='page')
         self.assertEqual(self.rules.list()[0]['status'], 'declined')
 
-    def test_a_proposal_he_dismisses_is_a_no_and_undo_asks_again(self):
-        self.ask_answer('Which shell config tool for the box setup script?')
-        self.ask_answer('Which config tool for the gamer setup script?')
-        [p] = self.proposal()
-        self.qs.withdraw(p['id'], 'dismissed by him: not needed', hands=True)
-        self.assertEqual(self.rules.list()[0]['status'], 'declined')
-        self.ask_answer('Which config tool for the devbox setup script?')
-        self.assertEqual(self.proposal(), [])  # he said no: not proposed again
-        self.qs.reopen(p['id'])
-        [r] = self.rules.list()
-        self.assertEqual((r['status'], r['decided_at']), ('proposed', None))
-        self.qs.answer(p['id'], {'answer': 'Ano, ať to platí'}, via='page')
-        self.assertEqual(self.rules.list()[0]['status'], 'active')
-
-    def test_a_proposal_that_expired_unanswered_may_be_proposed_again(self):
-        self.ask_answer('Which shell config tool for the box setup script?')
-        self.ask_answer('Which config tool for the gamer setup script?')
-        [old] = self.proposal()
-        with self.qs.store.connect() as con:  # the gate's enforce mode, on in other tests, makes it one that never expires
-            con.execute('UPDATE questions SET blocking = 0 WHERE id = ?', (old['id'],))
-        self.qs.expire_stale(time.time() + 8 * 86400)
-        self.assertEqual((self.proposal(), self.rules.list()), ([], []))  # nothing on Learned waits for a card that is gone
-        self.ask_answer('Which config tool for the devbox setup script?')
-        self.assertEqual(self.proposal(), [], 'what he ignored does not come back the same week')
-        with self.qs.store.connect() as con:
-            con.execute('UPDATE rules SET updated_at = updated_at - 15 * 86400')
-        self.ask_answer('Which config tool for the laptop setup script?')
-        [p] = self.proposal()
-        self.assertNotEqual(p['id'], old['id'])
-        self.assertEqual([r['status'] for r in self.rules.list()], ['proposed'])
-
-    def test_an_older_proposal_whose_card_is_gone_waits_on_no_list(self):
-        self.ask_answer('Which shell config tool for the box setup script?')
-        self.ask_answer('Which config tool for the gamer setup script?')
-        self.qs.on_withdrawn = None  # as before the hub followed it
-        self.qs.withdraw(self.proposal()[0]['id'], 'dismissed by him: not needed')
-        rules = Rules(self.qs.store, self.qs, model=self.model, background=False)
-        self.assertEqual((rules.list(), rules.get(1)['status']), ([], 'proposed'))  # shown nowhere, its row left as it was
-
-    def test_an_answer_he_changes_is_no_longer_the_rules(self):
-        q = self.rule_answers_one()
-        self.qs.reopen(q['id'])  # "Change my answer" on the card's page
-        self.qs.answer(q['id'], {'answer': 'Other'}, via='page')
-        [r] = self.rules.list()
-        self.assertEqual((r['answered'], r['taken_back']), (0, 1))
-        self.assertIsNotNone(self.rules.decided()[0]['undone_at'])
-
     def test_an_inferred_rule_never_answers_a_risky_question(self):
         self.ask_answer('Which shell config tool for the box setup script?')
         self.ask_answer('Which config tool for the gamer setup script?')

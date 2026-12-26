@@ -1229,7 +1229,7 @@ the hub loads the same file through [hub/gate.py](../hub/gate.py)) judges both:
 **Rules learned from his answers** ([hub/rules.py](../hub/rules.py)): no checkbox. When he
 answers the same kind of question (same project and kind, similar words or both "took the
 suggestion") the same way twice, the hub asks him whether it should become a rule, with the
-evidence. Only his yes turns it on; dismissing the card is a no, a card that expired unanswered may be asked again. An active rule answers a matching question itself
+evidence. Only his yes turns it on. An active rule answers a matching question itself
 (Sonnet 5.5, medium, says which rule and why; unsure = he is asked), logged on the Rules view
 of http://beacon/decisions with one-click off, edit and "take back". A question with a risk word is
 never answered by a learned rule, and a rule's answer never approves a gated action.
