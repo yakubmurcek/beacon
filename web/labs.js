@@ -409,6 +409,8 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
   // ------------------------------------------------------------ saved views: his own app, grown from questions
 
   const STARTERS = ASK_STARTERS;
+  /** @type {[RegExp, string][]} */
+  const PICTURES = [[/machine/i, '🖥️'], [/agent/i, '🤖'], [/user|money/i, '💰'], [/needs me/i, '🔔']];
 
   async function loadViews() {
     let views = [];
@@ -436,10 +438,13 @@ mountMoves('labs');  // the page's next moves, one tap away (hub/moves.py)
     const left = STARTERS.filter((s) => !known.has(s.toLowerCase()));
     if (left.length) {
       startersEl.appendChild(el('h2', 'lab-h2', views.length ? 'Or try' : 'Try asking'));
-      const row = el('div', 'lab-chips');
+      const row = el('div', 'lab-tries');
       for (const s of left) {
-        const b = el('button', 'lc-chip', s);
+        const b = el('button', 'lab-try');
         b.type = 'button';
+        const pic = el('span', 'lab-try-ic', (PICTURES.find(([re]) => re.test(s)) || ['', '💬'])[1]);
+        pic.setAttribute('aria-hidden', 'true');
+        b.append(pic, el('span', '', s));
         b.addEventListener('click', () => ask(s));
         row.appendChild(b);
       }

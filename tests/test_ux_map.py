@@ -39,7 +39,7 @@ class FeatureMap(unittest.TestCase):
 
     def test_every_page_has_parts(self):
         mapped = {p['page'] for p in self.parts}
-        for page in nav_pages() - {'today', 'wall', 'money'}:  # passed-through apps: no ux.js there yet (design note)
+        for page in nav_pages() - {'agenda', 'wall', 'money'}:  # passed-through apps: no ux.js there yet (design note)
             with self.subTest(page):
                 self.assertIn(page, mapped, 'a page with no part on the map: its use would count as taps on nothing')
 

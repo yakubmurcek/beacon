@@ -49,14 +49,21 @@ export const logo = (os, size) => s('svg', { width: size, height: size, viewBox:
   s('path', { d: LOGO[os] || LOGO.ubuntu, fill: 'currentColor' }));
 
 const pct = (used, total) => (total > 0 ? Math.round((used / total) * 100) : 0);
-export const ramPct = (m) => (m.stats?.mem_total ? pct(m.stats.mem_total - m.stats.mem_avail, m.stats.mem_total) : null);
+export const ramPct = (m) => (m.stats?.mem_total && m.stats.mem_avail != null ? pct(m.stats.mem_total - m.stats.mem_avail, m.stats.mem_total) : null);
 // a disk as the hub words it (hub/machines.py plain_disks): its label, and the % and state its alarm reads
 const diskP = (d) => d.pct ?? pct(d.size - d.free, d.size);
 const disksOf = (m) => m.stats?.disks || [];
-/** The fullest disk, by the hub's own % (the one its alarm reads). */
-const fullest = (m) => disksOf(m).reduce((a, d) => (a && diskP(a) >= diskP(d) ? a : d), null);
+/** The fullest disk, by the hub's own % (the one its alarm reads). A USB disk is an archive meant to fill up, so it never
+ * stands for the machine (hub/machines.py watched()); it is listed under the others. */
+const fullest = (m) => {
+  const own = disksOf(m).filter((d) => !d.external);
+  return (own.length ? own : disksOf(m)).reduce((a, d) => (a && diskP(a) >= diskP(d) ? a : d), null);
+};
 export const diskPct = (m) => { const d = fullest(m); return d ? diskP(d) : null; };
 export const tone = (p) => (p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok');
+/** A disk's colour is the hub's own verdict, the one its alarm reads; a hub too old to send one: the shared scale. */
+const diskState = (d) => (d ? d.state || tone(diskP(d)) : null);
+export const diskTone = (m) => diskState(fullest(m));
 const GB = 1e9;
 const size = (b) => (b >= 1000 * GB ? `${(b / GB / 1000).toFixed(1)} TB` : `${b >= 10 * GB ? Math.round(b / GB) : (b / GB).toFixed(1)} GB`);
 
@@ -122,7 +129,7 @@ export function jobLine({ j, m }, now, onclick, showMachine = false) {
  * @param {any} m @param {Sub} sub
  * @param {{now: number, hub: string, links: any[], close: () => void, go: (sub: Sub) => void, select: (name: string) => void}} c */
 export function panelParts(m, sub, c) {
-  const job = sub?.kind === 'job' ? (m.jobs || []).find((j) => j.name === sub.id) : null;
+  const job = sub?.kind === 'job' ? jobsOf(m).find(({ j }) => j.name === sub.id)?.j : null;
   if (job) return [subHead(m, c, purpose(job), jobName(job), isBad(job) ? 'bad' : 'ok'), ...jobView(job, m, c.now), sameFlow(job, m, c)];
   if (sub?.kind === 'group') {
     const g = groups(jobsOf(m)).find(([key]) => key === sub.id);
@@ -195,7 +202,7 @@ const segs = (cls) => h('div', { class: 'np-seg' }, Array.from({ length: 12 }, (
 /** A detail tile: the number, twelve segments, a word. */
 function tile(label, ic, p, sub, delay, state) {
   const lit = p == null ? 0 : Math.round((p / 100) * 12);
-  const t = p == null ? 'none' : state === 'bad' ? 'bad' : tone(p);
+  const t = p == null ? 'none' : state || tone(p);
   return h('div', { class: `np-tile dt-in t-${t}`, style: `--d:${delay}` },
     h('div', { class: 'np-th' }, icon(ic, 13), label),
     h('div', { class: 'np-tv' }, h('span', { class: 'dt-num' }, p == null ? '—' : String(p)), p == null ? null : h('small', {}, '%')),
@@ -239,7 +246,7 @@ function vitals(m) {
 function moreDisks(m, top) {
   const rest = disksOf(m).filter((d) => d !== top);
   return rest.length ? h('div', { class: 'np-sec' }, cap(rest.length === 1 ? 'Other disk' : 'Other disks'), h('div', { class: 'mp-disks' }, rest.map((d) =>
-    h('div', { class: `mp-disk t-${d.state === 'bad' ? 'bad' : tone(d.pct)}`, title: `${d.pct}% full` }, icon('disk', 14), h('b', {}, d.label),
+    h('div', { class: `mp-disk t-${diskState(d)}`, title: `${d.pct}% full` }, icon('disk', 14), h('b', {}, d.label),
       h('span', { class: 'nb-track' }, h('i', { style: `width:${d.pct}%` })), h('small', {}, `${size(d.free)} free`))))) : null;
 }
 
@@ -277,14 +284,14 @@ function jobFacts(j, now) {
     j.next_run && j.next_run > now ? fact('Next run', `in ${span(j.next_run - now)}`) : fact('Runs', cadence(j) || 'once'));
 }
 
-/** One job: what it does, what broke, when, its last runs and the log's own line. */
 /** The other failing jobs of the same workflow on this machine: their one line above opened only this one. */
 function sameFlow(j, m, c) {
-  const rest = j.flow_title ? failing(m).filter((x) => x.j.flow === j.flow && x.j !== j) : [];
+  const rest = j.flow_title ? failing(m).filter((x) => x.j.flow === j.flow && x.j.name !== j.name) : [];
   return rest.length ? h('div', { class: 'np-sec' }, cap('Also failing in it'), h('div', { class: 'mp-lines' },
     rest.map((x) => jobLine(x, c.now, () => c.go({ kind: 'job', id: x.j.name }))))) : null;
 }
 
+/** One job: what it does, what broke, when, its last runs and the log's own line. */
 function jobView(j, m, now) {
   const does = String(j.desc || '').replace(/^every \d+ s$|^calendar$|^on demand$|^always on$/, '');
   const runs = h('div', { class: 'np-sec', hidden: true });
@@ -298,16 +305,26 @@ function jobView(j, m, now) {
   ];
 }
 
+/** Each opened job's last runs: the panel redraws every few seconds, and the part must not vanish until the hub answers. */
+const lastRuns = new Map();
 /** The job's last runs, where the hub keeps them (GET /api/job-runs); an older hub has none and the part stays away. */
 async function loadRuns(j, m, box, now) {
   if (!j.flow) return;  // no workflow in the registry names it: the hub keeps no runs to ask for
-  const data = await api(`/api/job-runs?job=${encodeURIComponent(j.flow)}`).catch(() => null);
-  // the hub answers by the workflow's name, with every job of it on every machine: only this one's runs belong here
+  const key = `${m.machine} ${j.name}`;
+  drawRuns(box, lastRuns.get(key) || [], now);
+  const data = await api(`/api/job-runs?job=${encodeURIComponent(j.flow)}&machine=${encodeURIComponent(m.machine)}&unit=${encodeURIComponent(j.name)}`).catch(() => null);
+  // an older hub answers with every job of the workflow on every machine: only this one's runs belong here
   const runs = (Array.isArray(data?.runs) ? data.runs : []).filter((r) => r.ok != null && r.machine === m.machine && r.unit === j.name).slice(0, 20);
+  if (!data) return;  // no answer: what stands keeps standing
+  lastRuns.set(key, runs);
+  drawRuns(box, runs, now);
+}
+
+function drawRuns(box, runs, now) {
+  box.hidden = !runs.length;
   if (!runs.length) return;
   box.replaceChildren(cap('Last runs'), h('div', { class: 'mp-runs' }, runs.slice().reverse().map((r) =>
     h('i', { class: r.ok ? 'd-ok' : 'd-bad', title: `${dateTime(r.at)} · ${r.ok ? 'worked' : r.why || 'failed'} · ${span(now - r.at)} ago` }))));
-  box.hidden = false;
 }
 
 function outages(m) {

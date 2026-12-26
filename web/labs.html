@@ -36,9 +36,8 @@
       <a class="lab-exp" href="/beacon-map"><span aria-hidden="true">🌌</span><b>Beacon map</b><small>everything Beacon does, live</small></a>
     </nav>
     <section class="lab-hello" id="hello">
-      <p class="lab-kicker">Labs · experiment</p>
-      <h1>Ask Beacon</h1>
-      <p class="lab-sub">Tap the mic and say “brief me”, or type what you want to know. The answer is drawn for you, and remembered: ask again and it opens straight away with fresh numbers.</p>
+      <h1>What do you want to know?</h1>
+      <p class="lab-sub">Type it, or tap the mic and say “brief me”. The answer is drawn and saved here, with fresh numbers each time.</p>
       <div class="lab-views" id="views" aria-label="Your views"></div>
       <div class="lab-starters" id="starters"></div>
     </section>
@@ -49,6 +48,9 @@
     <div class="lab-heard" id="heard" hidden></div>
     <div class="lab-row">
       <input type="text" id="q" placeholder="Ask about your studio" aria-label="Your question" enterkeyhint="send">
+      <button type="submit" class="lab-send" aria-label="Ask">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>
+      </button>
       <button type="button" class="lab-mic" id="mic" aria-label="Talk to Beacon (or press Space)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3.5"/></svg>
       </button>
