@@ -1052,7 +1052,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   deck. A session in a folder outside git (an Unreal game) files under that folder's name, like the usage
   collector names it.
 - **Relevance check** (`client/cards-check`, task 1989): twice a day Sonnet (at most 4 calls a run) reads every
-  open card older than an hour (10 to 20 cards a call; past 20 a call the newest wait for the next run) next to
+  open card older than an hour (10 to 20 cards a call; past 20 a call the rest wait for the next run: never-read cards
+  go first, then those read longest ago, `~/.local/state/cards-check/checked.json`) next to
   its task's latest notes, newer cards on that task (answered or withdrawn too) and the machines' live state,
   and withdraws the moot ones (what it asked already happened, can no longer matter, or the machine is fine
   again) with the reason on the card and its task; age alone never counts. Age is only the fallback: a card nobody
