@@ -241,11 +241,16 @@ def ending_prompt(q):
             f"at most 3 short lines more, the last one the next step.\n\n{ctx}")
 
 
+def said_where(q):
+    """Where he answered, for the run's prompt: an answer an agent recorded is never told as his own tap."""
+    return ('in another chat (an agent there recorded it)' if q.get('answered_via') == 'chat' else
+            'on http://beacon/decisions')
+
+
 def answer_prompt(q, rest=None):
     """What the asking session reads when it is resumed with his answer to its own question (task 1884). `rest`:
     None, or the other answers of the question dialog its chat still shows (task 1990), [] when q was its only one."""
-    where = 'in another chat (an agent there recorded it)' if q.get('answered_via') == 'chat' else 'on http://beacon/decisions'
-    parts = [f"{settings.OWNER_NAME} answered your question ?{q['id']} {where}: „{q['question']}“ "
+    parts = [f"{settings.OWNER_NAME} answered your question ?{q['id']} {said_where(q)}: „{q['question']}“ "
              f"-> „{q['answer']}“."]
     if q.get('answer_note'):
         parts.append(f"His note: {q['answer_note']}")
@@ -416,7 +421,7 @@ def prompt(q, task):
                 for p in pics) + ' (TASKS_TOKEN: the env, else `secrets get TASKS_TOKEN`), then Read the file. '
                 'His strokes on it are the part he means.')
     else:
-        parts = [f"{settings.OWNER_NAME} answered a decision on http://beacon/decisions (?{q['id']}), so the work on its task "
+        parts = [f"{settings.OWNER_NAME} answered a decision {said_where(q)} (?{q['id']}), so the work on its task "
                  f"continues now, with you. Nobody is watching this run and nobody can answer a question here."]
     if task:
         notes = task.get('comments') or []
@@ -507,12 +512,15 @@ def run(qid):
             pass
 
 
-def mark_taken(q):
-    """This process holds q's answer: reap() gives it back once, then alarms, if the process dies with it."""
+def mark_taken(q, live=None):
+    """This process holds q's answer: reap() gives it back once, then alarms, if the process dies with it. `live`: the
+    live agent it is about to hand it to, which reap() then ends first."""
     mark = taken_file(q['id'])
     os.makedirs(os.path.dirname(mark), exist_ok=True)
-    with open(mark, 'w') as f:
-        json.dump({'pid': os.getpid(), 'answer': q.get('answer') or '', 'at': time.time()}, f)
+    half = os.path.join(STATE, f"taken-{q['id']}.tmp")
+    with open(half, 'w') as f:
+        json.dump({'pid': os.getpid(), 'answer': q.get('answer') or '', 'at': time.time(), 'agent': live}, f)
+    os.replace(half, mark)  # a kill in the middle never leaves a mark without its agent
     return mark
 
 
@@ -539,10 +547,16 @@ def reap():
             continue  # still running
         except (OSError, ValueError, KeyError, TypeError):
             pass
+        live = st.get('agent') if isinstance(st, dict) else None
+        handed = bool(live) and agent.got_brief(live) and agent.has_session(live)
+        if live and not handed:
+            agent.give_up(live)  # before the answer goes back: the agent it was waiting for would do it too
         try:
             os.remove(path)
         except OSError:
             continue
+        if handed:
+            continue  # the brief is in the live chat, which carries it out: only the process waiting for that died
         qid = n.removesuffix('.json')
         retried = os.path.join(STATE, 'retried', n)
         if not os.path.exists(retried):  # the first death: given back once, the next tick runs it again
@@ -720,9 +734,12 @@ def live_agent(q, task, cwd):
     for old, new in LIVE_WORDS.items():
         brief = brief.replace(old, new)
     name = (task or {}).get('title') or f"Answer: {q.get('question') or ''}"
+    sid = str(uuid.uuid4())
+    mark_taken(q, live=sid)
     try:
-        sid = agent.start(task=(task or {}).get('id'), brief=brief, cwd=cwd, name=name)
+        agent.start(task=(task or {}).get('id'), brief=brief, cwd=cwd, name=name, sid=sid)
     except (SystemExit, subprocess.SubprocessError, OSError) as e:  # a failed or hung start
+        agent.give_up(sid)  # a hung start may still come up
         print(f"?{q['id']}: no live agent ({e}), a hidden run instead")
         return False
     if not agent.came_up(sid):

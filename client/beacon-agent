@@ -206,9 +206,10 @@ def unit_running(sid: str) -> bool:
 # ---------- start / run ----------
 
 def start(task: int | None = None, brief: str | None = None, resume: str | None = None, cwd: str | None = None,
-          name: str | None = None) -> str:
-    """A new agent (or a closed session reopened live) in a systemd unit of its own; returns its session id."""
-    sid = bare(resume) or str(uuid.uuid4())
+          name: str | None = None, sid: str = '') -> str:
+    """A new agent (or a closed session reopened live) in a systemd unit of its own; returns its session id (`sid`: the
+    one a new agent gets, for a caller that must have written it down before the start)."""
+    sid = bare(resume) or sid or str(uuid.uuid4())
     if resume and (is_live(sid) or unit_running(sid)):
         return sid  # live, or its start is under way: never a second copy of the same chat
     if live_count() >= MAX_LIVE:
@@ -317,27 +318,53 @@ def get_ready(sid: str, cwd: str) -> bool:
 
 def may_trust(cwd: str) -> bool:
     """A folder the agent may trust without him: one inside his projects, or exactly the brain (`paths.brain` in the
-    deployment's settings), a project of his that is only a link there. By real path, so a link in the projects folder
-    to any other place is refused, and so are the brain's subfolders and neighbours."""
+    deployment's settings, if set), a project of his that is only a link there. By real path, so a link in the projects
+    folder to any other place is refused, and so are the brain's subfolders and neighbours."""
     real = os.path.realpath(cwd)
-    return real.startswith(os.path.realpath(PROJECTS) + os.sep) or real == os.path.realpath(cast(str, settings.p('brain')))
+    brain = os.path.expanduser(str(settings.CONFIG['paths'].get('brain') or ''))
+    return real.startswith(os.path.realpath(PROJECTS) + os.sep) or (os.path.isabs(brain) and real == os.path.realpath(brain))
+
+
+def has(sid: str, name: str) -> bool:
+    return os.path.exists(os.path.join(folder(sid), name))
+
+
+def got_brief(sid: str) -> bool:
+    """It started and its brief is in the chat (the channel removes the file once the transcript shows it)."""
+    return has(sid, 'ready') and not has(sid, 'brief.txt') and not has(sid, 'broken')
 
 
 def came_up(sid: str) -> bool:
-    """Wait for a start to show its prompt. False when it failed, or showed nothing in START_S: it is then ended and
-    its brief removed, so the caller can hand the work to another run and it is never done twice."""
-    def there(name: str) -> bool:
-        return os.path.exists(os.path.join(folder(sid), name))
-    deadline = time.time() + START_S
-    while time.time() < deadline and not (there('ready') or there('broken')):
+    """Wait for a start until its brief is in the chat. False when the prompt never showed or the brief never landed:
+    the agent is then given up, so the caller can hand the work to another run."""
+    deadline, ready = time.time() + START_S, False
+    while not has(sid, 'broken'):
+        if got_brief(sid):
+            return True
+        if has(sid, 'ready') and not ready:
+            ready, deadline = True, time.time() + START_S  # the channel judges its push well within this
+        # a turn that already runs reads the brief from its queue: waited for as push() does, while the chat lives
+        if time.time() >= deadline and not (holds(sid) and has_session(sid)):
+            break
         time.sleep(1)
-    if there('ready') and not there('broken'):
-        return True
+    give_up(sid)
+    return False
+
+
+def give_up(sid: str) -> None:
+    """This agent never does its brief: its work goes to another run and must not be done twice."""
+    if not read(sid, 'meta.json'):
+        return  # never started
     mark(sid, 'broken')  # first: its channel hands nothing in from here on
     with contextlib.suppress(OSError):
         os.remove(os.path.join(folder(sid), 'brief.txt'))
     stop(sid)
-    return False
+
+
+def brief_fate(sid: str) -> str:
+    """What happens to a brief that never reached its chat, for his alarm."""
+    return (f'if it was an answer of yours, the answer dispatcher carries it out the old way instead; else start it again: '
+            f'beacon-agent start --resume {sid}')
 
 
 def stop(sid: str) -> None:
@@ -357,7 +384,8 @@ def reap() -> None:
                 and age(sid, 'beat') > BEAT_STALE:
             mark(sid, 'broken')
             tell(f"⚠️ A Beacon agent's channel went quiet: {meta.get('name', '')}\n"
-                 f"ended; the answer dispatcher carries its answers out the old way for an hour")
+                 + (f'ended before its task brief arrived; {brief_fate(sid)}' if read(sid, 'brief.txt') else
+                    'ended; the answer dispatcher carries its answers out the old way for an hour'))
         if os.path.exists(os.path.join(folder(sid), 'broken')):
             stop(sid)
             print(f'{sid[:8]}: broken, ended')
@@ -465,8 +493,7 @@ class Channel:
             if self.push(brief, 'brief'):
                 os.remove(os.path.join(folder(self.sid), 'brief.txt'))
             else:
-                self.broken('its task brief never arrived', f'the brief is kept; it goes in when the agent is started '
-                            f'again: beacon-agent start --resume {self.sid}')
+                self.broken('its task brief never arrived', brief_fate(self.sid))
             return
         delivered: list[int] = read(self.sid, 'delivered.json', [])
         for q in mine(self.sid, cli.call('/api/questions?status=answered&pending=1&limit=2000', auth=False)

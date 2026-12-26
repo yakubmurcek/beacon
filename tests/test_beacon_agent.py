@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -310,28 +311,96 @@ class LiveHandoffTest(unittest.TestCase):
 
     def setUp(self):
         self.d = load_dispatcher()
+        self.d.STATE = tempfile.mkdtemp()  # its marks: never the live dispatcher's folder
         self.q = {'id': 7, 'answer': 'Go', 'question': 'Go?', 'project': 'beacon', 'kind': 'next-step'}
         self.task = {'id': 5, 'project': 'beacon', 'status': 'doing', 'title': 'Fix it', 'body': 'b', 'comments': []}
 
     @staticmethod
     def started(how):
-        """start() that returns at once, as systemd-run --no-block does, its unit leaving the mark `how`."""
-        def start(brief=None, **_):
-            sid = str(uuid.uuid4())
-            agent.write(sid, 'brief.txt', brief)
-            agent.mark(sid, how)
+        """start() that returns at once, as systemd-run --no-block does, its unit leaving the mark `how` ('' = none yet)."""
+        def start(brief=None, sid='', **_):
+            agent.write(sid, 'meta.json', {'sid': sid, 'name': 'X', 'started': time.time()})
+            if how != 'ready':  # up: its channel put the brief in the chat
+                agent.write(sid, 'brief.txt', brief)
+            if how:
+                agent.mark(sid, how)
             return sid
         return start
+
+    def killed_while_waiting(self, how=''):
+        """The run started its live agent and the process was killed in the wait: no except, no finally. Then the next
+        tick's reap(). Returns (the agent's id, what happened to it and to the answer, in order)."""
+        order = []
+
+        def hub(path, body=None, auth=True):
+            order.append(path)
+            return {'released': True, 'won': True, **self.q}
+        dead = subprocess.Popen(['true'])
+        dead.wait()
+        with mock.patch.object(self.d.agent, 'start', side_effect=self.started(how)) as start, \
+                mock.patch.object(self.d.agent, 'came_up', side_effect=KeyboardInterrupt), \
+                mock.patch.object(self.d.os, 'getpid', return_value=dead.pid), self.assertRaises(KeyboardInterrupt):
+            self.d.live_agent(self.q, None, '/x')
+        with mock.patch.object(self.d.cli, 'call', side_effect=hub), mock.patch.object(self.d.agent, 'reap'), \
+                mock.patch.object(self.d.agent, 'stop', side_effect=lambda s: order.append('stop ' + s)), \
+                mock.patch.object(self.d.agent, 'has_session', return_value=True), mock.patch.object(self.d, 'tell'), \
+                mock.patch('sys.stdout', io.StringIO()):
+            self.d.reap()
+        return start.call_args.kwargs['sid'], order
+
+    def test_a_run_killed_in_the_wait_ends_its_agent_before_the_answer_goes_back(self):
+        sid, order = self.killed_while_waiting()
+        self.assertEqual(order, [f'stop {sid}', '/api/questions/7/release'])
+        self.assertTrue(agent.broken_lately(sid))
+        self.assertIsNone(agent.read(sid, 'brief.txt'))
+
+    def test_a_run_killed_after_the_brief_landed_leaves_the_work_to_the_agent(self):
+        sid, order = self.killed_while_waiting('ready')
+        self.assertEqual(order, [])  # neither ended nor given back: the live chat has it
+        self.assertFalse(agent.broken_lately(sid))
+
+    def wait_for(self, *, holds=False, alive=True, ticks=()):
+        """came_up() on a clock of its own; `ticks`: what happens at each second."""
+        sid, clock, todo = str(uuid.uuid4()), [1000.0], list(ticks)
+        agent.write(sid, 'meta.json', {'sid': sid, 'name': 'X'})
+        agent.write(sid, 'brief.txt', 'do it')
+
+        def second(_):
+            clock[0] += 1
+            if todo:
+                todo.pop(0)(sid)
+        with mock.patch.object(agent.time, 'sleep', side_effect=second), \
+                mock.patch.object(agent.time, 'time', side_effect=lambda: clock[0]), \
+                mock.patch.object(agent, 'holds', return_value=holds), mock.patch.object(agent, 'stop') as stop, \
+                mock.patch.object(agent, 'has_session', return_value=alive):
+            up = agent.came_up(sid)
+        return up, clock[0] - 1000, stop.call_count, agent.read(sid, 'brief.txt')
+
+    def test_a_start_counts_only_once_its_brief_is_in_the_chat(self):
+        def ready(sid):
+            agent.mark(sid, 'ready')
+
+        def landed(sid):
+            os.remove(os.path.join(agent.folder(sid), 'brief.txt'))
+
+        def broken(sid):
+            agent.mark(sid, 'broken')
+
+        def nothing(_):
+            pass
+        self.assertEqual(self.wait_for(ticks=(ready, nothing, landed)), (True, 3, 0, None))
+        self.assertEqual(self.wait_for(ticks=(ready, nothing, broken)), (False, 3, 1, None))  # the push failed
+        self.assertEqual(self.wait_for(ticks=(ready,)), (False, agent.START_S + 1, 1, None))  # its channel died
+        self.assertEqual(self.wait_for(), (False, agent.START_S, 1, None))  # no prompt at all
+        late = (ready, *[nothing] * (agent.START_S + 50), landed)
+        self.assertTrue(self.wait_for(ticks=late, holds=True)[0])  # in the queue of a turn that runs: not lost
+        self.assertFalse(self.wait_for(ticks=late, holds=True, alive=False)[0])
 
     def test_a_start_that_fails_gives_the_answer_to_the_hidden_run(self):
         """The launch itself worked, the chat never came up: the answer counted as taken and nobody had it."""
         ran = mock.Mock(returncode=0, stdout='✅ Done', stderr='')
-        sids = []
-
-        def start(**k):
-            sids.append(self.started('broken')(**k))
-            return sids[-1]
-        with mock.patch.object(self.d.agent, 'start', side_effect=start), mock.patch.object(self.d, 'note') as note, \
+        with mock.patch.object(self.d.agent, 'start', side_effect=self.started('broken')) as start, \
+                mock.patch.object(self.d, 'note') as note, \
                 mock.patch.object(self.d.agent, 'stop') as stop, mock.patch.object(self.d.agentrun, 'show'), \
                 mock.patch.object(self.d.agentrun, 'ended'), mock.patch.object(self.d.cli, 'call', return_value=self.task), \
                 mock.patch.object(self.d.subprocess, 'run', return_value=ran) as run, mock.patch('sys.stdout', io.StringIO()):
@@ -340,16 +409,26 @@ class LiveHandoffTest(unittest.TestCase):
         said = [c.args[1] for c in note.call_args_list]
         self.assertIn("didn't start", said[0])
         self.assertFalse(any('went to a live agent' in x for x in said), said)
-        stop.assert_called_once_with(sids[0])
-        self.assertIsNone(agent.read(sids[0], 'brief.txt'))  # started again later, it can't do the same work twice
-
-    def test_a_start_that_shows_nothing_is_given_up(self):
-        sid = str(uuid.uuid4())
-        agent.write(sid, 'brief.txt', 'do it')
-        with mock.patch.object(agent, 'START_S', 0), mock.patch.object(agent, 'stop') as stop:
-            self.assertFalse(agent.came_up(sid))
+        sid = start.call_args.kwargs['sid']
         stop.assert_called_once_with(sid)
-        self.assertTrue(agent.broken_lately(sid))
+        self.assertIsNone(agent.read(sid, 'brief.txt'))  # started again later, it can't do the same work twice
+
+    def test_a_hung_start_is_given_up_before_the_hidden_run(self):
+        def hung(**k):
+            self.started('')(**k)
+            raise subprocess.TimeoutExpired('systemd-run', 30)  # its unit may still come up
+        with mock.patch.object(self.d.agent, 'start', side_effect=hung) as start, \
+                mock.patch.object(self.d.agent, 'stop'), mock.patch('sys.stdout', io.StringIO()):
+            self.assertFalse(self.d.live_agent(self.q, None, '/x'))
+        self.assertIsNone(agent.read(start.call_args.kwargs['sid'], 'brief.txt'))
+
+    def test_the_prompt_says_where_he_answered(self):
+        for make in (lambda q: self.d.prompt(q, None), self.d.answer_prompt):
+            tapped, told = make({**self.q, 'answered_via': 'page'}), make({**self.q, 'answered_via': 'chat'})
+            self.assertIn('on http://beacon/decisions', tapped)
+            self.assertNotIn('an agent there recorded it', tapped)
+            self.assertIn('in another chat (an agent there recorded it)', told)
+            self.assertNotIn('on http://beacon/decisions', told)
 
     def test_a_fresh_run_becomes_a_live_agent_with_its_brief(self):
         with mock.patch.object(self.d.agent, 'start', side_effect=self.started('ready')) as start, \
@@ -431,11 +510,16 @@ class ReadyTest(unittest.TestCase):
         os.symlink(other, os.path.join(projects, 'other'))
         screens = [agent.CONFIRM_TEXT, agent.TRUST_TEXT, '? for shortcuts']
         with mock.patch.object(agent, 'PROJECTS', projects), \
-                mock.patch.object(agent.settings, 'p', return_value=os.path.join(projects, 'brain')):
+                mock.patch.dict(agent.settings.CONFIG, paths={'brain': os.path.join(projects, 'brain')}):
             for path in (os.path.join(projects, 'brain'), brain):  # by the link, and by its real path (a reopened chat)
                 self.assertTrue(self.ready(screens, path)[0], path)
             for path in (os.path.join(projects, 'other'), other, os.path.join(brain, 'sub'), brain + '-2', os.path.dirname(brain)):
                 self.assertFalse(self.ready(screens, path)[0], path)
+
+    def test_no_configured_brain_trusts_nothing_more(self):
+        for paths in ({}, {'brain': ''}, {'brain': None}, {'brain': '.'}):
+            with mock.patch.dict(agent.settings.CONFIG, paths=paths), mock.patch.object(agent, 'PROJECTS', '/nowhere'):
+                self.assertFalse(agent.may_trust(os.getcwd()), paths)
 
 
 class RunTest(unittest.TestCase):
@@ -479,6 +563,16 @@ class ReapTest(unittest.TestCase):
             agent.reap()
         stop.assert_called_once_with(self.sid)
         self.assertIn('went quiet', tell.call_args.args[0])
+        self.assertIn('carries its answers out the old way for an hour', tell.call_args.args[0])
+
+    def test_a_channel_that_went_quiet_before_the_brief_says_what_happens_to_it(self):
+        agent.write(self.sid, 'brief.txt', 'do it')
+        with mock.patch.object(agent, 'has_session', return_value=True), mock.patch.object(agent, 'stop'), \
+                mock.patch.object(agent, 'tell') as tell, mock.patch('sys.stdout', io.StringIO()):
+            agent.reap()
+        said = tell.call_args.args[0]
+        self.assertIn('before its task brief arrived', said)
+        self.assertIn(f'beacon-agent start --resume {self.sid}', said)
 
     def test_an_agent_still_starting_is_left_alone(self):
         """No prompt yet, no channel beat yet: the minute's reap must not read that as a quiet channel

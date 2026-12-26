@@ -1665,6 +1665,11 @@ def elsewhere(q):
     return by if q.get('answered_via') == 'chat' and by != DISPATCHER_NAME and asker not in by else ''
 
 
+def _done_elsewhere(q):
+    return (f"?{q['id']} ({q['question'][:80]}): he answered {q['answer']!r} in another chat ({elsewhere(q)}), and that "
+            f"chat carries it out: do not repeat it.")
+
+
 def box_answer(sid, prompt):
     """His next prompt after a box question. A button's label answers it on the page (via chat). An answer
     he gave on the page meanwhile, or a typed reply, is handed to the session to settle. One prompt
@@ -1680,12 +1685,15 @@ def box_answer(sid, prompt):
     if q['status'] == 'answered' and not answered_here(q):
         won = ((not q.get('applied_at') and quick(f"/api/questions/{box['id']}/claim", {'by': chat_claimer(sid)}, timeout=2).get('won'))
                or q.get('taken_by') == chat_claimer(sid))
+        if not won and elsewhere(q):
+            return _done_elsewhere(q)
         if not won:  # answer-dispatcher took it meanwhile (task 1776): a fork of this session or a fresh run did it
             return (f"He answered the next-step box question ?{q['id']} on the decisions page ({q['answer']}) and "
                     f"answer-dispatcher already carried it out in another run" + (f" (see task #{q['task_id']})" if q.get('task_id') else '')
                     + ": check its result there, do not repeat it.")
         note = f" (note: {q['answer_note']})" if q.get('answer_note') else ''
-        return f"He answered the next-step box question ?{q['id']} on the decisions page: {q['answer']}{note}. Act on that."
+        where = 'in another chat (an agent there recorded it)' if q.get('answered_via') == 'chat' else 'on the decisions page'
+        return f"He answered the next-step box question ?{q['id']} {where}: {q['answer']}{note}. Act on that."
     if q['status'] != 'open':
         return None
     pick = next((x for x in box.get('labels') or [] if x.casefold() == prompt.strip().casefold()), None)
@@ -1762,8 +1770,7 @@ def _answer_for_chat(q, sid):
     if q.get('taken_by') == chat_claimer(sid):  # won here, but the hook died before it was handed in
         return said(q)
     if elsewhere(q):
-        return (f"?{q['id']} ({q['question'][:80]}): he answered {q['answer']!r} in another chat ({elsewhere(q)}), and that "
-                f"chat carries it out: do not repeat it.")
+        return _done_elsewhere(q)
     if q.get('taken_by') == DISPATCHER_NAME:
         return (f"?{q['id']} ({q['question'][:80]}): he answered {q['answer']!r} and answer-dispatcher already "
                 f"carried it out in another run" + (f" (its result is a note on task #{q['task_id']})" if q.get('task_id') else '')

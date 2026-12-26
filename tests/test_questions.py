@@ -212,6 +212,63 @@ class QuestionsStoreTest(unittest.TestCase):
         self.tasks.comment(t['id'], '⏳ Needs you: Which currency?', gate)  # its copy, word for word
         self.assertEqual(is_open(), ['Add the blue table?', 'Which currency?'])
 
+    def reasked(self, first, then, *, wait=5, asker='Claude Code abc', by='Claude Code abc'):
+        """`first` asked with `tasks ask`, `then` as a `⏳` note `wait` seconds later: how many cards he sees."""
+        t = self.tasks.create({'title': 'Tables'})
+        q = self.qs.create({'question': first, 'options': ['Yes', 'No'], 'task_id': t['id']}, asker)
+        self.tasks.comment(t['id'], f'⏳ Needs you: {then}', by, at=q['created_at'] + wait)
+        return len(self.qs.list('open', task=t['id']))
+
+    def test_only_a_reworded_question_replaces_the_one_asked_just_before(self):
+        for first, then in (('Drop these 21 old tasks from your list?', 'Drop the 21 stale old tasks listed on the card?'),
+                            ('Post the text in the forum?', 'Post the text from the card in the forum, then tap Done.'),
+                            ('Zapnout pojistku proti riziku jen pro nasazení?', 'Zapnout pojistku jen pro nasazení?')):
+            self.assertEqual(self.reasked(first, then), 1, then)
+            self.assertEqual(self.reasked(first, then, wait=600), 2, then)  # long after: maybe another matter
+            self.assertEqual(self.reasked(first, then, by='Claude Code xyz'), 2, then)  # only alike, another author
+        for first, then in (('Merge PR 12 in beacon?', 'Merge PR 13 in beacon?'),
+                            ('Merge PR 12 in beacon?', 'Merge PR 12 and 13 in beacon?'),
+                            ('Add the blue table?', 'Delete the blue table?'),
+                            ('Smazat starou tabulku?', 'Smazat starou zálohu?'),
+                            ('Keep the old table online?', 'Do not keep the old table online?'),
+                            ('Turn the night brake on?', 'Turn the night brake off?'),
+                            ('Delete it?', 'Delete it with the backups?'),
+                            ('Add the blue table?', 'Delete the old users?')):
+            self.assertEqual(self.reasked(first, then), 2, then)
+
+    def test_the_same_words_replace_the_card_whoever_asked(self):
+        for by in ('Claude Code abc', 'Claude Code xyz', 'task-agent'):
+            self.assertEqual(self.reasked('Ship it?', 'ship it', wait=9000, by=by), 1, by)
+        t = self.tasks.create({'title': 'Long'})
+        for who in ('Claude Code abc', 'Claude Code xyz'):
+            self.tasks.comment(t['id'], '⏳ Needs you: Which of these is right? ' + 'x' * 500, who)
+        self.assertEqual(len(self.qs.list('open', task=t['id'])), 1)  # compared as the card shows it, cut
+
+    def test_asking_again_on_a_task_that_only_holds_the_question_keeps_it(self):
+        q = self.qs.create({'question': 'Which bank?', 'options': ['Fio'], 'session_id': 'Claude Code:s2'}, 'Claude Code s2')
+        self.tasks.comment(q['task_id'], '⏳ Needs you: Which bank?', 'Claude Code s2')
+        self.assertEqual([x['question'] for x in self.qs.list('open')], ['Which bank?'])
+        self.assertNotEqual(self.qs.list('open')[0]['id'], q['id'])
+        self.assertEqual(self.tasks.get(q['task_id'])['status'], 'todo')
+
+    def test_a_sessions_reply_card_is_no_open_question_for_his_note(self):
+        t = self.tasks.create({'title': 'Blue table'})
+        q, reply = (self.qs.create({'question': x, 'options': ['Yes', 'No'], 'task_id': t['id'], 'kind': kind})['id']
+                    for x, kind in (('Add the blue table?', 'design'), ('❓ Half of it is done', 'ending')))
+        self.tasks.comment(t['id'], 'Yes, blue is fine', 'owner')
+        self.assertEqual([self.qs.get(x)['status'] for x in (q, reply)], ['answered', 'open'])
+        self.tasks.comment(t['id'], 'Thanks', 'owner')  # only the reply card is left: a remark, not its answer
+        self.assertEqual(self.qs.get(reply)['status'], 'open')
+
+    def test_a_chat_answer_is_taken_at_once_only_from_the_session_that_asked(self):
+        one, two, newest = 'Claude Code:one-session', 'Claude Code:two-session', 'Claude Code:newest-on-the-task'
+        for asked_by, session, caller, taken in (
+                ('agent', one, one, True), ('agent', one, two, False), ('agent', None, two, False),
+                ('agent in hc box/t3', newest, 'hc:box/t3', True), ('agent in hc box/t3', newest, 'hc:box/t4', False)):
+            q = self.qs.create({'question': f'Ship {caller} {session}?', 'options': ['Yes'], 'session_id': session}, asked_by)
+            q = self.qs.answer(q['id'], {'answer': 'Yes', 'session_id': caller}, via='chat')
+            self.assertEqual(bool(q['applied_at']), taken, (asked_by, session, caller))
+
     def test_his_note_answers_only_when_one_question_is_open(self):
         t = self.tasks.create({'title': 'Blue table'})
         a, b = (self.qs.create({'question': q, 'options': ['Yes', 'No'], 'task_id': t['id']})['id']
@@ -797,6 +854,21 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         self.assertEqual((qs.get(1)['taken_by'], qs.list('answered', pending=True)), ('Claude Code:other-9', []))
         self.assertFalse(qs.claim(1, 'answer-dispatcher')[0])
         self.assertIn('that chat carries it out', self.hear('abc-123'))  # the asker hears it, and does not do it too
+
+    def test_a_box_answered_in_another_chat_is_told_as_that(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        for flag, said in (('--here', 'that chat carries it out: do not repeat it'), ('--chat', 'in another chat (an agent')):
+            with self.subTest(flag):
+                sid = 'box' + flag
+                box = {'session_id': sid, 'tool_use_id': 'tu-1', 'tool_name': 'mcp__ccd_turn__wrap_up',
+                       'tool_input': {'ask': f'Merge {flag}?', 'actions': [{'label': 'Merge'}, {'label': 'Close it'}]}}
+                self.run_cli('hook-ask', stdin=json.dumps(box))
+                os.environ['CLAUDE_CODE_SESSION_ID'] = 'other-9'
+                self.run_cli('answer', str(self.server.Handler.questions.list('open')[0]['id']), 'Merge', flag)
+                heard = self.hear(sid)
+                self.assertIn(said, heard)
+                self.assertNotIn('answer-dispatcher', heard)
+                self.assertNotIn('on the decisions page', heard)
 
     def test_the_author_of_a_task_note_is_its_asker_whoever_works_the_task_now(self):
         hub = self.server.Handler

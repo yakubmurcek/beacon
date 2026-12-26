@@ -122,6 +122,7 @@ NOT_AN_ANSWER = ('↔️ His note above is not taken as an answer: {} questions 
 LATER_SECONDS = 5 * 3600  # his Later: quiet this long on every device (2026-11-24: "at least 5 hours")
 FLAG_ANSWER = '👎 Makes no sense, ask again as a new card with what I need:'
 DISPATCHER = 'answer-dispatcher'  # client/answer-dispatcher: its run works the task and closes it itself
+REASK_SEC = 120  # a `⏳` note this soon after its author's `tasks ask` may ask the same (all seen: under 30 s)
 NOTE_SOURCE = 'task-note:'  # the card a `⏳` note on a task became
 ANSWER_AUTHOR = 'decisions'  # his page answer, copied onto the task as a note: not the owner's id, which would answer again
 APPROVAL_VIA = ('page', 'task')  # his own hands: the questions page, a task note. An agent logs cli and chat.
@@ -240,26 +241,44 @@ def same(a, b):
 
 
 def signed(session_id):
-    """How a Claude Code session signs its notes and cards (client/tasks author()). A `⏳` note's card names the task's
-    newest session, which need not be the one that wrote it."""
+    """How a session signs its notes and cards (client/tasks author()). A `⏳` note's card names the task's newest
+    session, which need not be the one that wrote it."""
     kind, _, sid = (session_id or '').partition(':')
-    return f'{kind} {sid[:8]}'
+    return f'agent in hc {sid}' if kind == 'hc' else f'{kind} {sid[:8]}'
+
+
+FILLER = {'the', 'a', 'an', 'these', 'those', 'this', 'that', 'your', 'his', 'my', 'its', 'from', 'of'}
+TURNS = {'not', 'no', 'never', 'off', 'out', 'without', 'except', 'only', 'don', 'dont',  # they turn a question round
+         'ne', 'není', 'nikdy', 'bez', 'kromě', 'jen'}
 
 
 def words(s):
-    """A question's telling words, by their first letters ("drops" is "drop") and its numbers."""
-    return {w.casefold()[:4] for w in re.findall(r'\w+', s or '') if len(w) > 3 or w.isdigit()}
+    """A question's words, short verbs and numbers too, without filler and English endings."""
+    found = (w.casefold() for w in re.findall(r'\w+', s or ''))
+    return {re.sub(r'(ed|es|s)$', '', w) if len(w) > 4 else w for w in found if w not in FILLER}
 
 
-def asked_again(q, line, author):
-    """A `⏳` note asks open card q again, so it takes q's place. The same author's earlier note card always; a card the
-    same author filed with `tasks ask` only when the words are mostly the same (its other questions stay); another
-    author's only when its note is copied word for word (task-agent, after its check of a fix)."""
-    from_note = (q['source'] or '').startswith(NOTE_SOURCE)
-    if q['asked_by'] != str(author)[:80]:
-        return from_note and same(q['question'], line)
-    a, b = words(q['question']), words(line)
-    return from_note or same(q['question'], line) or len(a & b) >= max(2, 0.6 * min(len(a), len(b)))
+def reworded(a, b):
+    """b asks a again in more or fewer words: neither says something the other does not, nor another number or a
+    "not". Strict on purpose: a second copy of a card costs a tap, a question taken off by mistake is lost."""
+    few, more = sorted((words(a), words(b)), key=len)
+    extra = more - few
+    return len(few) >= 3 and few <= more and not extra & TURNS and not any(c.isdigit() for w in extra for c in w)
+
+
+def cut(line):
+    return line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…'
+
+
+def asked_again(q, question, note):
+    """A `⏳` note asks open card q again, so it takes q's place: the same words, whoever asked; the same author's
+    earlier note card; or a card that author filed with `tasks ask` just before and the note only rewords. All else stays."""
+    if same(q['question'].rstrip('? '), question.rstrip('? ')):
+        return True
+    if q['asked_by'] != str(note['author'])[:80]:
+        return False
+    return (q['source'] or '').startswith(NOTE_SOURCE) or (
+        note['at'] - q['created_at'] <= REASK_SEC and reworded(q['question'], question))
 
 
 def long_hub_link(s):
@@ -984,13 +1003,14 @@ class Questions:
 
     def task_note(self, task_id, note):
         """A note on a task: an agent's `⏳` question becomes a question here (in place of the open one it
-        asks again, asked_again); his own note answers the task's open question when there is just one. With several
-        nobody can tell which he meant, so none is answered and a note under his says so."""
+        asks again, asked_again); his own note answers the task's open question when there is just one (a
+        session's reply card, kind `ending`, is not one). With several nobody can tell which he meant, so none is
+        answered and a note under his says so."""
         author, body = note['author'], note['text']
         with self.store.connect() as con:
             cards = [dict(r) for r in con.execute(
-                'SELECT id, question, source, asked_by FROM questions WHERE task_id = ? AND status = ? ORDER BY id',
-                (task_id, 'open'))]
+                'SELECT id, question, source, asked_by, created_at FROM questions WHERE task_id = ? AND status = ? '
+                "AND kind != 'ending' ORDER BY id", (task_id, 'open'))]
         if author == OWNER_ID:
             if len(cards) == 1:
                 self.answer(cards[0]['id'], {'answer': body[:TEXT_MAX]}, via='task')
@@ -1004,14 +1024,14 @@ class Questions:
         # The first line is the card's question, the lines under it its context (what he needs to answer it).
         line, _, rest = asked.partition('\n')
         for q in cards:
-            if asked_again(q, line, author):
-                self.withdraw(q['id'], 'asked again on the task')
+            if asked_again(q, cut(line), note):  # never drop the emptied task: the new card goes on it
+                self.withdraw(q['id'], 'asked again on the task', drop=False)
         t = self.tasks.get(task_id)
         if t['status'] in ('done', 'dropped'):  # asked after the close (a run still going): nobody waits on it
             return
         more = (asked if len(line) > QUESTION_MAX else rest.strip()) or reasons(t, note)
         self.create({
-            'question': line if len(line) <= QUESTION_MAX else line[:QUESTION_MAX - 1].rstrip() + '…',
+            'question': cut(line),
             'context': f'Task #{task_id}: {t["title"]}' + (f'\n\n{more}' if more else ''),
             'kind': 'task', 'task_id': task_id, 'asked_by': author, 'blocking': True,
             'session_id': (t['sessions'][-1]['session_id'] if t['sessions'] else None),

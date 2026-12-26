@@ -992,10 +992,12 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `tasks wait` now stops after 10 minutes and is only for a chat he is in live. `--blocking`, or no default at all, means the agent holds the work that depends on it. An asker that decides to hold the work after asking runs `tasks block ID`: the same card turns blocking (never withdrawn and asked twice).
   `-k` is a short kind (merge, scope, design, naming, copy…) that groups like questions.
 - **Every other question lands here too.** A task agent or router `⏳` note on a task becomes a
-  question (kind `task`), in place of the open card it asks again: the same author's earlier note card, a card that
-  author filed with `tasks ask` in mostly the same words, or a word-for-word copy; every other open card stays. His
+  question (kind `task`), in place of the open card it asks again: the same words, whoever asked; the same author's
+  earlier note card; or a card that author filed with `tasks ask` in the 2 minutes before, which the note only rewords
+  (`reworded`: no other word on both sides, number or "not"); every other open card stays. His
   note on that task, wherever he wrote it (the task page, the tasks CLI), answers it when it is the only open
-  question there; with several, none is answered and a ↔️ note under his names the open ones. Closing the
+  question there (a session's reply card is not one); with several, none is answered and a ↔️ note
+  under his names the open ones. Closing the
   task (`done` or `dropped`, any way) withdraws its open questions with the note `task closed`
   (answered ones stay; reopening the task doesn't bring them back), and the hub withdraws any
   left on closed tasks each time it starts (a line in its journal says how many). An
@@ -1661,8 +1663,10 @@ into the running session. Typing in the app reaches the same session. One agent,
 - `beacon-agent start --task ID --brief "…"` starts one; the brief goes in through the channel once it is up.
   answer-dispatcher's fresh runs (an answer for other work, a handed-off or too-big session, feedback) start one too,
   with the run's prompt as its brief; at the cap, or with `BEACON_LIVE_AGENTS=0`, the hidden `claude -p` run instead.
-  The dispatcher waits for the chat's prompt (3 minutes at most); a start that fails is ended, its brief removed, and
-  the hidden run takes the answer, with a note on the task saying so.
+  The dispatcher waits until the brief is in the chat; a start that fails, or a brief that never lands, ends the agent,
+  removes the brief, and the hidden run takes the answer, with a note on the task saying so. A dispatcher run killed
+  while it waits leaves the agent's id in its `taken` mark: the next tick ends that agent, then gives the answer
+  back (unless the brief is already in its chat, which then carries it out).
   Answers to chats he opened himself in the desktop app still take the old way (a follow-up).
 - Only his own login (answered on the page or a task note) reads as his words in the chat; an answer an agent
   recorded says so. The prompt hooks step aside in a live agent, so nothing is handed in twice.
