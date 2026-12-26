@@ -51,7 +51,7 @@ function factsOf(f) {
   return h('div', { class: 'mk-grid' }, [
     one('calendar', 'Since', f.since && String(f.since)), one('people', 'Staff', f.staff),
     one('star', 'Reviews', f.reviews ? `${f.rating ? `${num(f.rating, 1)} from ` : ''}${num(f.reviews)}` : ''),
-    one('megaphone', 'Ads', f.ads ? 'Pays for ads' : ''), one('globe', 'Site', STATES[f.state]), one('wrench', 'Built on', f.builder), one('pen', 'Made by', f.studio),
+    one('megaphone', 'Ads', f.ads ? 'Set up for ads' : ''), one('globe', 'Site', STATES[f.state]), one('wrench', 'Built on', f.builder), one('pen', 'Made by', f.studio),
     one('calendar', 'Site from', f.year && String(f.year)), one('spark', 'AI-built', AI[f.ai] ? `${AI[f.ai]}${f.ai_why ? `, ${f.ai_why}` : ''}` : ''),
     one('pin', f.place === 'seat' ? 'Registered at' : 'Address', [f.street, f.district].filter(Boolean).join(', ')), one('eye', 'Checked', f.checked)].filter(Boolean));
 }

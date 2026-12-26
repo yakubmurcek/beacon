@@ -1177,7 +1177,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
   `/api/market/shot?id=`: his login or the token. A missing or broken file is an empty page and a line in the log.
 - `POST /api/market/letter {"id", "note"}`: only he. Files the approach letter as a `claude` task through Outreach's own
   next-move door (`Outreach.hand`), refused while one is open on the firm. The agent writes a draft and sends nothing.
-- "Pays for ads" is a firm's `ads` field when the engine gives one, else a "can pay" reason that names ads.
+- "Set up for ads" (an ad tag on the site; it does not prove a running campaign) is a firm's `ads` field when the engine gives one, else a "can pay" reason that names ads.
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the
   page is the same.

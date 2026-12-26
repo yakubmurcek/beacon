@@ -98,7 +98,7 @@ function paintBar(list) {
   const flag = (k, icon, name) => h('button', { type: 'button', class: `mk-pill${st[k] ? ' set' : ''}`, 'aria-pressed': String(Boolean(st[k])), 'data-k': `dim:${k}`, onclick: () => toggle(k, '1') },
     ic(icon), name, h('b', null, num(fitting(k).filter((f) => f[k]).length)));
   pills.replaceChildren(...Object.keys(DIMS).map(pill),
-    flag('ads', 'megaphone', 'Pays for ads'), ...(firms.some((f) => f.stale) ? [flag('stale', 'clock', 'Outdated hours')] : []),
+    flag('ads', 'megaphone', 'Set up for ads'), ...(firms.some((f) => f.stale) ? [flag('stale', 'clock', 'Outdated hours')] : []),
     ...(filtered() ? [h('button', { type: 'button', class: 'mk-pill clear', 'data-k': 'clear', onclick: clear }, ic('cross'), 'Clear')] : []));
   count.replaceChildren(h('b', null, num(list.length)), list.length === 1 ? ' firm' : ' firms');
   drop.hidden = !open;
