@@ -40,12 +40,20 @@ export const brokeAt = (j, seq) => (j.state === 'bad' ? failedStep(j, seq, rawEr
 
 /** Why a job is red, in one sentence. @param {any} j */
 export function plainWhy(j) {
+  return knownWhy(j) || 'The last run ended with an error.';
+}
+
+/** The same, or '' when nothing says more than that it failed. @param {any} j */
+export function knownWhy(j) {
   const said = runsOf(j.name)?.plain || j.plain;
   if (said) return said;
   if (j.state === 'down') return 'Its machine is off or cannot be reached.';
   if (j.state === 'missing') return 'No machine reports this job: it may have been moved or renamed.';
-  return 'The last run ended with an error.';
+  return '';
 }
+
+/** What a failing job gives him that is missing until it works: "a safe copy". @param {any} j */
+export const lostParts = (j) => (j.gives || []).filter((/** @type {string} */ g) => !/^An alarm|^A log/.test(g)).map(lower);
 
 // ------------------------------------------------------------ how it is doing
 
@@ -66,8 +74,8 @@ export function heroPart(j, waiting) {
 
 /** What a failure costs him. @param {any} j @param {string[]} waiting */
 function hurts(j, waiting) {
-  const lost = (j.gives || []).filter((g) => !/^An alarm|^A log/.test(g));
-  const said = lost.length ? `Until it works, nothing new here: ${lost.map(lower).join(', ')}.` : 'Nothing you read depends on it directly.';
+  const lost = lostParts(j);
+  const said = lost.length ? `Until it works, nothing new here: ${lost.join(', ')}.` : 'Nothing you read depends on it directly.';
   return waiting.length ? `${said} Waiting for it: ${waiting.slice(0, 3).join(', ')}${waiting.length > 3 ? ` and ${waiting.length - 3} more` : ''}.` : said;
 }
 
