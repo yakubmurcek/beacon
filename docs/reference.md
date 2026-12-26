@@ -196,6 +196,18 @@ call. A question close to a saved one shows that view at once, then the model re
 adding or dropping a card when the facts call for it (what it changed is said on the answer). `POST /api/labs/ask`
 (NDJSON stream), `GET /api/labs/views`, `POST /api/labs/forget`: his login or the token only.
 
+### Sales scoreboard (`hub/sales.py`, task 2394)
+
+Four numbers a week for the client and job lanes, nobody logs anything: mail he sent (the iCloud Sent folder), replies
+to it (INBOX mail whose In-Reply-To or References names one of his sent Message-IDs, one per sender a day), recorded
+calls (transcribe's CALLS.md) and Kč other people paid him (the budget's income rows). `collector/rank.py` sends them
+hourly with the rank's numbers (`emails_sent`, `replies`, `calls`, `bank_in` in `rank_days`); `hub/sales.py` adds them
+up per local Monday-Sunday week. A week its source never read shows "—" with why, never a 0 (bank statements stop
+where the last import did). It is a seeded Labs view (`sales-scoreboard`, the `sales_*_weeks` sources), opened by
+`/labs?q=Weekly+sales+scoreboard`; on Friday from 15:00 the first rank ingest of the live hub (`HUB_ALARMS=1`) posts
+one normal notice with this week's and last week's numbers, keyed by the week so later ingests only count repeats.
+Not counted: visits in person, mail from other mailboxes, applications sent through a web form.
+
 ### Talk mode (`hub/talk.py`, task 1914)
 
 Talk to Beacon out loud, the same way on a phone, a desk or an always-on wall screen. Say "brief me": a filler line
@@ -516,6 +528,10 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
   Between steps > Not started > **Done**. The row taps into the task; its chip into what he opens next: the decision,
   the PR or the session. Chips with counts filter the list; 10 rows, then "Show all".
 - The counts of every open PR, red check and stalled task stay in the API (`counts`, `prs`, `stalled`) for Labs.
+- Doing means someone is on it now (task 2436): after each good GitHub read, a doing task untouched for 3 days, with
+  no open PR named in its body or notes, no merge hold and no linked session at work, goes back to todo with a
+  `↩️` note (`release`). The `claude` tag comes off, so the task agent starts nothing by itself; Hand to agent or a
+  session's `tasks doing` takes it up again. A failed read releases nothing.
 - One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
   read keeps the last one, says "GitHub not read" and retries in a minute.
 - Merge path: `gate` when the repo's default branch has `.agent/automerge.json` and `.github/workflows`, else `none`.

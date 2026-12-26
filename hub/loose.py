@@ -12,6 +12,9 @@ what a session said:
   - its task: a task id in its body or branch, or a task note that links it,
   - red: its checks fail.
 - stalled: tasks marked doing that nobody touched for STALL_HOURS.
+- released: doing means someone is on it now (task 2436, his "make it work for me"): a doing task nobody touched for
+  IDLE_DAYS, with no open PR of its own and no session at work on it, goes back to todo with a note. The `claude` tag
+  comes off, so the task agent never starts runs on a pile of old tasks by itself; Hand to agent hands it back.
 - waiting: decisions open on his deck.
 - asks: his own asks of the last few days, one true state each (needs him, red, stuck, unmerged, working, done),
   which is what the page shows (2026-12-14, his pick over the four count tiles: "it's not really helping me").
@@ -45,6 +48,10 @@ STALL_HOURS = 48
 RETRY = 60  # seconds after a failed read
 OLD_DAYS = 7
 ASK_DAYS = 3  # "Your asks": what he asked for in the last few days
+IDLE_DAYS = 3  # doing and untouched this long, nobody at work on it: back to todo (task 2436)
+RELEASE_NOTE = ('↩️ Nobody worked on it for 3 days, so it is back in todo: doing means someone is on it now. '
+                'Hand to agent, or take it in a session, to pick it up again.')
+KEEP_TAGS = ('parked', 'needs-spec', 'publish-wait')  # waits by design (task-agent WAITS, WAIT_TAG): never released
 STUCK_HOURS = 6  # doing, no session at work and no news this long: stuck
 NOT_ASKS = ('auto', 'decision', 'parked', 'idea')  # tags of tasks a job or a card filed, not his asks
 # the order a row's state is picked in, and the page's order: what needs him first, done last
@@ -199,6 +206,8 @@ class Loose:
             self.read_at = time.time() - MAX_AGE + RETRY  # try again in a minute, not on every page view
         try:
             self.settle()
+            if self.error is None:  # only on a fresh read: an open PR unseen must never let its task go
+                self.release(time.time())
         except Exception:  # a failed write must not look like a failed GitHub read
             log.exception('loose ends: settling held tasks failed')
         finally:
@@ -254,6 +263,68 @@ class Loose:
                 self.tasks.update(tid, {'status': 'todo'})
                 self.tasks.comment(tid, '↩️ Its PR was closed without merging. Back on his list.', author='beacon')
 
+    def working(self) -> set[str]:
+        """The ids of the sessions at work right now, on any machine (the live snapshots)."""
+        live_now: dict[str, Any] = self.store.live_now()
+        machines: list[dict[str, Any]] = live_now.get('machines') or []
+        out: set[str] = set()
+        for m in machines:
+            on: list[dict[str, Any]] = m.get('sessions') or []
+            out |= {str(x['id']) for x in on if x.get('state') == 'working' and (x.get('idle_s') or 0) < 600}
+        return out
+
+    def release(self, now: float) -> list[int]:
+        """Doing tasks idle for IDLE_DAYS go back to todo, minus the `claude` tag (see the module doc). Kept doing: a
+        task held for its merge, one with an open PR of its own (named in its notes or body, or naming it), one waiting
+        by design (KEEP_TAGS), one with a question open on his deck, one with a linked session at work right now.
+        Returns the ids it moved."""
+        if self.tasks is None or self.prs is None:
+            return []
+        open_prs = {p['url'] for p in self.prs}
+        args = (now - IDLE_DAYS * 86400, f'%"{HOLD_TAG}"%')
+        with self.store.connect() as con:
+            rows: list[Any] = con.execute("SELECT id, body, tags FROM tasks WHERE status = 'doing' AND updated_at < ? "
+                                          'AND tags NOT LIKE ?', args).fetchall()
+            if not rows:
+                return []
+            sess: list[Any] = con.execute(
+                "SELECT l.task_id, l.session_id FROM task_sessions l JOIN tasks t ON t.id = l.task_id "
+                "WHERE t.status = 'doing' AND t.updated_at < ? AND t.tags NOT LIKE ?", args).fetchall()
+            texts: list[Any] = con.execute(
+                "SELECT c.task_id, c.text FROM task_comments c JOIN tasks t ON t.id = c.task_id WHERE "
+                "c.text LIKE '%/pull/%' AND t.status = 'doing' AND t.updated_at < ? AND t.tags NOT LIKE ?", args).fetchall()
+            asked: list[Any] = con.execute(
+                "SELECT DISTINCT q.task_id FROM questions q JOIN tasks t ON t.id = q.task_id WHERE q.status = 'open' "
+                "AND t.status = 'doing' AND t.updated_at < ? AND t.tags NOT LIKE ?", args).fetchall()
+        working = self.working()
+        busy = {int(r['task_id']) for r in sess if str(r['session_id']) in working}
+        named: dict[int, set[str]] = {}
+        for tid_, text in [(r['task_id'], r['text']) for r in texts] + [(r['id'], r['body']) for r in rows]:
+            named.setdefault(int(tid_), set()).update(PR_URL.findall(str(text or '')))
+        busy |= {t for t, urls in named.items() if urls & open_prs}
+        busy |= {t for p in self.prs for t in p['tasks']}  # a PR that names the task in its body or branch
+        busy |= {int(r['id']) for r in rows if set(json.loads(r['tags'] or '[]')) & set(KEEP_TAGS)}
+        busy |= {int(r['task_id']) for r in asked}  # a question open on his deck: the pause is his, not abandonment
+        mine = f'https://github.com/{self.owner}/'
+        for t, urls in named.items():  # a PR outside his repos is not in the search: ask GitHub, keep it when unsure
+            if t not in busy and any(pr_state(u, self.run) in ('OPEN', None) for u in urls if not u.startswith(mine)):
+                busy.add(t)
+        moved: list[int] = []
+        for r in rows:
+            tid = int(r['id'])
+            if tid in busy:
+                continue
+            tags = [t for t in json.loads(r['tags'] or '[]') if t != 'claude']
+            try:  # only while still doing: a claim or a close since the read wins
+                self.tasks.update(tid, {'status': 'todo', 'tags': tags, 'if_status': 'doing'})
+            except ValueError:
+                continue
+            self.tasks.comment(tid, RELEASE_NOTE, author='beacon')
+            moved.append(tid)
+        if moved:
+            log.info('loose ends: %d idle doing tasks back to todo', len(moved))
+        return moved
+
     # ---- the page
 
     def stalled(self, now: float) -> list[dict[str, Any]]:
@@ -281,12 +352,7 @@ class Loose:
                                           'WHERE t.created_at > ? ORDER BY l.linked_at', cut).fetchall()
             asked: list[Any] = con.execute("SELECT q.task_id, q.id FROM questions q JOIN tasks t ON t.id = q.task_id "
                                            "WHERE q.status = 'open' AND t.created_at > ?", cut).fetchall()
-        live_now: dict[str, Any] = self.store.live_now()
-        machines: list[dict[str, Any]] = live_now.get('machines') or []
-        working: set[str] = set()
-        for m in machines:
-            on: list[dict[str, Any]] = m.get('sessions') or []
-            working |= {str(x['id']) for x in on if x.get('state') == 'working' and (x.get('idle_s') or 0) < 600}
+        working = self.working()
         by_task: dict[int, list[str]] = {}
         for r in sess:
             by_task.setdefault(int(r['task_id']), []).append(str(r['session_id']))
