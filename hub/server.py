@@ -25,7 +25,6 @@ import sqlite3
 import subprocess
 import sys
 import threading
-import unicodedata
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,6 +44,7 @@ from eventscout import EventScout
 from featuremap import FeatureMap
 from feedback import Feedback
 from find import brain, find
+from hours import Hours
 from jobruns import JobRuns
 from journey import Journey
 from knowledge import Knowledge
@@ -57,7 +57,7 @@ from moves import Moves
 from names import Names
 from narrate import Narrator
 from outcomes import Outcomes
-from outreach import Outreach
+from outreach import Outreach, lead_id
 from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
 from questions import Questions
@@ -76,6 +76,7 @@ from swr import SWR
 from talk import CapReached, Mirror, Talk, VoiceError
 from tasks import Tasks, agent_problem
 from titles import Titles, ask_haiku
+from today import Today
 from ux import Ux
 from week import Week
 from whois import Whois, peer_address
@@ -111,6 +112,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/journey': 'journey.html',  # what the agents do now, what waits on him, any task's journey (hub/journey.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
+              '/today': 'today.html',  # his pillars in one tap, his hours filled in by themselves (hub/today.py)
               '/meetings': 'meetings.html',  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
               '/clients': 'clients.html'}  # each app a client pays for: up or not, its parts, past runs (hub/clients.py)
 
@@ -218,6 +220,7 @@ class Handler(BaseHTTPRequestHandler):
     storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
+    today: Today  # set in main(): his pillars, hours and line about the day (hub/today.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
@@ -698,8 +701,8 @@ class Handler(BaseHTTPRequestHandler):
         for s in t['sessions']:
             x = live.get(s['session_id']) or {}
             s.update(state=x.get('state'), machine=x.get('machine'), title=x.get('title'), doing=x.get('doing'),
-                     steps=x.get('steps') or [])
-        return self.send_json(200, t)
+                     last=x.get('last'), steps=x.get('steps') or [])
+        return self.send_json(200, dict(t, next_step=next_step(t)))
 
     def caller(self):
         """The calling device's tailnet identity (whois of the address `tailscale serve` forwarded), or None."""
@@ -816,8 +819,7 @@ class Handler(BaseHTTPRequestHandler):
         if who != 'owner':
             return self.send_json(403, {'error': 'forbidden: only he hands a lead to the agent'})
         try:
-            t = self.outreach.move(str(body.get('project') or ''), str(body.get('name') or ''), str(body.get('move') or ''),
-                                   body.get('note') or '', OWNER_ID)
+            t = self.outreach.move(str(body.get('lead') or ''), str(body.get('move') or ''), body.get('note') or '', OWNER_ID)
         except LookupError as e:
             return self.send_json(404, {'error': str(e)})
         except ValueError as e:
@@ -843,6 +845,32 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.labs.clients.view())
+
+    def get_today(self, path, q):
+        """The Today page (hub/today.py): his own day, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        try:
+            return self.send_json(200, self.today.view(q.get('date')))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
+    def post_today(self, path):
+        """A tap on the Today page: a pillar, an hour, his line, or one outward act. Only he says what his day was."""
+        who, body = self.writer_body()
+        if not who or body is None:
+            return None
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he marks his day'})
+        try:
+            return self.send_json(200, self.today.save(path.rpartition('/')[2], body))
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        except OSError:
+            # not a 502: shared.js reads that as this hub restarting. The act may be in, and its id makes a retry safe.
+            return self.send_json(424, {'error': 'the sales counter did not answer. Tap again, it counts once'})
 
     def post_meetings(self, path):
         """His Done / Skip on a recording, or one suggested task filed from it."""
@@ -925,10 +953,13 @@ class Handler(BaseHTTPRequestHandler):
                 if why:
                     return self.send_json(400, {'error': f'refused: {why}'})
             if path == '/api/tasks':
-                return self.send_json(201, self.tasks.create(body, author))
+                t = self.tasks.create(body, author)
+                return self.send_json(201, dict(t, next_step=next_step(t)))
             out = self.task_write(int(m.group(1)), sub, body, author)
             if out is None:
                 return self.send_json(404, {'error': 'not found'})
+            if not sub:  # the page swaps its list row for this answer: it needs the step, like brief()
+                out = dict(out, next_step=next_step(out))
             return self.send_json(201 if sub else 200, out)
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
@@ -1052,7 +1083,8 @@ class Handler(BaseHTTPRequestHandler):
         """A job's last runs, or one run's log (hub/jobruns.py): private text, so his login or the token."""
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
-        got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None)
+        got = self.featuremap.job_runs(q.get('job') or '', (q.get('id') or '') if path.endswith('/log') else None,
+                                       (q.get('machine'), q.get('unit')))
         return self.send_json(200 if got else 404, got or {'error': 'no such job or run'})
 
     def get_ux(self, path, q):
@@ -1426,6 +1458,7 @@ GET_ROUTES = {
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
     '/api/clients': ('labs', Handler.get_clients),  # the apps clients pay for (hub/clients.py)
     '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
+    '/api/today': ('today', Handler.get_today),  # his pillars, hours and line about the day (hub/today.py)
     '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
@@ -1516,15 +1549,15 @@ def _released(questions, qid, body, who):
 # passing his words on logs as 'cli'.
 QUESTION_ACTIONS = {
     'answer': lambda qs, qid, body, who: qs.answer(qid, body, 'page' if who == 'owner' else 'cli', hands=who == 'owner'),
-    'reopen': lambda qs, qid, body, who: qs.reopen(qid),
-    'withdraw': lambda qs, qid, body, who: qs.withdraw(qid, body.get('note')),
+    'reopen': lambda qs, qid, body, who: qs.reopen(qid, withdrawn=bool(body.get('withdrawn'))),
+    'withdraw': lambda qs, qid, body, who: qs.withdraw(qid, body.get('note'), hands=who == 'owner'),
     'claim': _claimed,
     'release': _released,
     'waiting': lambda qs, qid, body, who: qs.waiting(qid),
     'handoff': lambda qs, qid, body, who: qs.handoff(qid, body.get('reason')),
     'see': lambda qs, qid, body, who: qs.add_see(qid, body),
     'flag': lambda qs, qid, body, who: qs.flag(qid, body.get('note')),
-    'later': lambda qs, qid, body, who: qs.later(qid, off=bool(body.get('off'))),
+    'later': lambda qs, qid, body, who: qs.later(qid, off=bool(body.get('off')), hands=who == 'owner'),
     'applied': lambda qs, qid, body, who: qs.applied(qid),
 }
 
@@ -1573,6 +1606,7 @@ POST_ROUTES = {
     '/api/desk/answer': ('desk', post_desk),  # "done" / "yes" from the box on his desk
 }
 POST_PREFIXES = (
+    ('/api/today/', ('today', Handler.post_today)),  # mark, hour, note, sales
     ('/api/tasks', (None, Handler.post_tasks)),
     ('/api/questions', (None, Handler.post_questions)),
     ('/api/rules/', ('rules', Handler.post_rules)),
@@ -1654,7 +1688,7 @@ def outreach_done(tasks, notices, then=None):
 
 
 def outreach_link(body):
-    """The lead card a move's task came from (the `Outreach lead: <project> / <name>` line outreach.move writes)."""
+    """The lead card a move's task came from (the `Outreach lead: <group> / <name> / <town>` line outreach.move writes)."""
     for line in (body or '').split('\n'):
         lead = line[len('Outreach lead: '):] if line.startswith('Outreach lead: ') else ''
         cut = lead.find(' / ', 1)  # the first ` / ` with a project before it and a name after it
@@ -1662,9 +1696,7 @@ def outreach_link(body):
             break
     else:
         return ''
-    slug = unicodedata.normalize('NFD', f'{lead[:cut].strip()}-{lead[cut + 3:].strip()}'.lower())
-    slug = re.sub(r'[^a-z0-9]+', '-', ''.join(c for c in slug if not unicodedata.combining(c)))
-    return '/outreach#leads?l=' + slug  # the page's leadId()
+    return '/outreach#leads?l=' + urllib.parse.quote(lead_id(lead.strip()))
 
 
 def start_background():
@@ -1733,15 +1765,16 @@ def main():
     Handler.endings = Endings(Handler.store, Handler.questions, Handler.titles, ask_haiku, Handler.cardrules)
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     Handler.labs.aijobs = Handler.aijobs  # its ai_jobs sources
-    Handler.labs.ux = Handler.ux  # its beacon_use source
-    Handler.labs.featuremap = Handler.featuremap  # its beacon_map source
+    Handler.labs.ux, Handler.labs.featuremap = Handler.ux, Handler.featuremap  # its beacon_use and beacon_map sources
     Handler.eventscout = Handler.labs.eventscout = EventScout(os.path.join(os.path.dirname(db), 'eventscout'), Handler.machines)
     # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
-    Handler.week, Handler.meetings, Handler.journey = (
+    Handler.week, Handler.meetings, Handler.journey, Handler.today = (
         Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines, questions=Handler.questions),
         Meetings(Handler.store, Handler.tasks),
-        Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines))
+        Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines),
+        Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)))
+    Handler.labs.today = Handler.today  # its my_day source
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)

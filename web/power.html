@@ -32,18 +32,19 @@
 
   <main class="wrap" id="main">
     <p class="error" id="error" hidden></p>
+    <h1 class="pw-h1">Power</h1>
     <section class="tiles">
-      <div class="tile"><div class="k">PC now</div><div class="v" id="now">–</div><div class="s" id="nowparts"></div></div>
-      <div class="tile"><div class="k" id="winlabel">Last 24 h</div><div class="v" id="winkwh">–</div><div class="s" id="winczk"></div></div>
-      <div class="tile"><div class="k">This month so far</div><div class="v" id="month">–</div><div class="s" id="monthkwh"></div></div>
-      <div class="tile"><div class="k">Month at this rate</div><div class="v" id="proj">–</div><div class="s" id="projs"></div></div>
+      <div class="tile"><div class="k">PC now</div><div class="v" id="now">–</div><div class="s" id="nowparts"></div><div class="pw-split" id="nowsplit" aria-hidden="true"></div></div>
+      <div class="tile"><div class="k" id="winlabel">Last 24 h</div><div class="v" id="winkwh">–</div><div class="s" id="winczk"></div><div class="pw-meter" id="winmeter" aria-hidden="true"></div></div>
+      <div class="tile"><div class="k">This month so far</div><div class="v" id="month">–</div><div class="s" id="monthkwh"></div><div class="pw-meter" id="monthmeter" aria-hidden="true"></div></div>
+      <div class="tile"><div class="k">Month at this rate</div><div class="v" id="proj">–</div><div class="s" id="projs"></div><div class="s" id="projfee"></div></div>
     </section>
     <section class="panel">
       <div class="row">
         <h2>PC watts</h2>
         <div class="seg" id="seg"><button data-h="24" class="on">24 h</button><button data-h="168">7 d</button><button data-h="720">30 d</button></div>
       </div>
-      <div class="legend"><span><i style="background:var(--wall)"></i>whole PC (est.)</span><span><i style="background:var(--cpu)"></i>CPU</span><span><i style="background:var(--gpu)"></i>GPU</span></div>
+      <div class="legend"><span><i style="background:var(--wall)"></i>whole PC (est.)</span><span><i style="background:var(--cpu)"></i>CPU</span><span><i style="background:var(--gpu)"></i>GPU</span><span id="cheapkey" hidden><i class="sq cheap"></i>half-price hours</span></div>
       <svg id="chart" aria-label="Watts over time"></svg>
     </section>
     <section class="panel">
@@ -51,15 +52,18 @@
       <svg id="days" aria-label="Daily energy"></svg>
     </section>
     <section class="panel">
-      <div class="row"><h2>Plugs</h2><span class="legend"><span><i class="sq night"></i>share at the night price</span></span></div>
-      <table><thead><tr><th>Plug</th><th>Now</th><th>Today</th><th>7 days</th><th>Month</th><th class="kwh">kWh</th><th>Night</th></tr></thead><tbody id="plugs"></tbody></table>
+      <div class="row"><h2>Plugs</h2></div>
+      <table><thead><tr><th>Plug</th><th>Now</th><th>Today</th><th>7 days</th><th>Month</th><th class="kwh">kWh</th><th>At night price</th></tr></thead><tbody id="plugs"></tbody></table>
     </section>
     <section class="panel">
       <div class="row"><h2 id="appstitle">What used it</h2></div>
       <table><thead><tr><th>App</th><th>Kč</th><th class="kwh">kWh</th><th>Avg W</th><th>Busy</th></tr></thead><tbody id="apps"></tbody></table>
+      <button type="button" class="pw-more" id="appsmore" aria-expanded="false" hidden></button>
     </section>
-    <p class="note" id="tariff"></p>
-    <p class="note" id="model"></p>
+    <details class="pw-how"><summary>Prices and how it is counted</summary>
+      <p class="note" id="tariff"></p>
+      <p class="note" id="model"></p>
+    </details>
   </main>
 </body>
 </html>

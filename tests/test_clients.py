@@ -138,6 +138,13 @@ class Labs(unittest.TestCase):
         self.assertEqual(out['items'][0]['tone'], 'good')
         self.assertNotIn('secret-name', str(out))
 
+    def test_the_last_run_is_told_in_the_hubs_own_day(self):
+        after_midnight = {'runs': [run(at='2026-12-01T00:30:00+01:00')]}
+        with mock.patch.dict(clients.CONFIG, {'clients': {'shop': {**CFG, 'status': ['s'], 'runs': ['r']}}}), \
+                mock.patch.object(clients, 'TIMEZONE', 'Europe/Prague'):
+            out = clients.Clients(flows, lambda cmd: status() if cmd == ['s'] else after_midnight).labs()
+        self.assertIn('last 2026-12-01', out['items'][0]['sub'])
+
 
 class Registry(unittest.TestCase):
     def test_a_step_keeps_its_title_and_part(self):

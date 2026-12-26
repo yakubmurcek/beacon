@@ -12,11 +12,12 @@ import { line } from './job-steps.js';
 import { LOGO } from './logos.js';
 import { osOf } from './machines-words.js';
 import { giveIcon, ICON, icon, ROLE, STATE, UI } from './map-icons.js';
-import { brokeAt, heroPart, loadRepairs, loadRuns, PHASE, plainWhy, repairOf, runsPart, safetyPart, stepCard, stepIcon } from './map-job.js';
+import { brokeAt, heroPart, knownWhy, loadRepairs, loadRuns, lostParts, PHASE, repairOf, runsPart, safetyPart, stepCard, stepIcon } from './map-job.js';
 
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const PHONE = 760;
-const SKY_W = 1300, SKY_H = 430, SIDE_W = 380;
+const SKY_W = 1300, SIDE_W = 380;
+let SKY_H = 430;  // as tall as the window lets it be (layout): a flat sky left half of a desktop screen empty
 
 // where each group sits on the sky; a group the registry adds later takes the next free slot
 const SLOT = { agents: [150, 200], brain: [427, 112], apps: [691, 100], home: [1151, 112], backup: [433, 318], work: [650, 300],
@@ -57,11 +58,14 @@ const phone = () => innerWidth < PHONE;
 /** Every group a place, every job a dot in it: jobs of one machine sit together, hand-offs pull their ends close. */
 function layout(d) {
   const groups = [];
+  // the slots are drawn for a 1300 x 430 sky; a taller stage spreads them down and gives every group more room
+  const tall = phone() ? 1 : Math.min(1.5, Math.max(1, ((innerHeight - 220) / Math.max(1, Math.min(innerWidth, 1440) - 128)) * (SKY_W / 430)));
+  SKY_H = Math.round(430 * tall);
   let spare = 0;
   for (const a of d.areas) {
     const [cx, cy] = SLOT[a.id] || SPARE[spare % SPARE.length];
     const tone = TONE[a.id] || SPARE_TONE[spare++ % SPARE_TONE.length];
-    groups.push({ ...a, cx, cy, tone, R: 16 + 9.5 * Math.sqrt(a.count) });
+    groups.push({ ...a, cx, cy: cy * tall, tone, R: (16 + 9.5 * Math.sqrt(a.count)) * Math.min(1.2, tall) });
   }
   const byName = new Map();
   const stars = [];
@@ -205,7 +209,9 @@ function go(area, job) {
   const hash = at.area ? `#${at.area}${at.job ? `/${at.job}` : ''}` : '';
   history.replaceState(null, '', location.pathname + hash);
   moved();
-  const lost = document.activeElement === document.body || (el.sky?.inert && el.sky.contains(document.activeElement));
+  // a group's name hides once its group is open, and takes the keyboard's place with it
+  const lost = document.activeElement === document.body || document.activeElement?.matches('.au-group.in')
+    || (el.sky?.inert && el.sky.contains(document.activeElement));
   const panel = phone() ? (at.job ? el.sheet : el.body) : el.side;
   if (lost && at.area) /** @type {HTMLElement|null} */ (panel.querySelector('.au-back, .au-x, .au-row'))?.focus({ preventScroll: true });
 }
@@ -387,7 +393,7 @@ function paintSky() {
 function crumbs() {
   const g = at.area && sky.groups.find((x) => x.id === at.area);
   const j = at.job && sky.byName.get(at.job)?.j;
-  const parts = [h('button', { type: 'button', class: `au-crumb${g ? '' : ' cur'}`, onclick: () => go(null, null) }, h('h2', {}, 'Workflows'))];
+  const parts = [h('button', { type: 'button', class: `au-crumb${g ? '' : ' cur'}`, onclick: () => go(null, null) }, h('h1', {}, 'Workflows'))];
   if (g) parts.push(h('span', { class: 'au-sep', 'aria-hidden': 'true' }, '›'),
     h('button', { type: 'button', class: `au-crumb t-${g.tone}${j ? '' : ' cur'}`, onclick: () => go(g.id, null) }, icon(ICON[g.id] || ICON.other, 18), word(g.id)));
   if (j) parts.push(h('span', { class: 'au-sep', 'aria-hidden': 'true' }, '›'), h('span', { class: 'au-crumb cur job' }, j.title));
@@ -399,15 +405,17 @@ function crumbs() {
 /** The whole sky in one line: how many run by themselves and how they do. It is also what the marks mean. */
 function counts() {
   const n = (...st) => data.jobs.filter((j) => st.includes(j.state)).length;
-  const bad = n('bad'), quiet = n('down', 'missing', 'asleep', 'unwatched', 'off');
+  const bad = n('bad'), blind = n('missing', 'unwatched'), away = n('down', 'asleep'), off = n('off');
   const on = new Set(data.jobs.map((j) => j.machine).filter(Boolean)).size;
   el.legend.replaceChildren(...[
     h('span', { class: 'au-total' }, h('b', {}, String(data.jobs.length)), ` jobs on ${on} machine${on === 1 ? '' : 's'}`),
     h('span', {}, h('i', { class: 'lg-ok' }), `${n('ok')} healthy`),
     n('running') ? h('span', {}, h('i', { class: 'lg-run' }), `${n('running')} working now`) : null,
     bad ? h('button', { type: 'button', class: 'au-badbtn', 'aria-pressed': String(failing), onclick: listFailing }, h('i', { class: 'lg-bad' }), `${bad} failing`, icon(UI.chev, 12)) : null,
-    quiet ? h('span', {}, h('i', { class: 'lg-quiet' }), `${quiet} off or not watched`) : null,
-    h('span', { class: 'lg-lines' }, h('i', { class: 'lg-line' }), 'hands work to')].filter(Boolean));
+    blind ? h('span', {}, h('i', { class: 'lg-dim' }), `${blind} not watched`) : null,
+    ...(phone() ? [away + off ? h('span', {}, h('i', { class: 'lg-quiet' }), `${away + off} off`) : null]  // two rows on a phone, not three
+      : [away ? h('span', {}, h('i', { class: 'lg-dim' }), `${away} machine off`) : null,
+        off ? h('span', {}, h('i', { class: 'lg-quiet' }), `${off} switched off`) : null])].filter(Boolean));
 }
 
 /** Move the sky so the whole sky, the group or the job sits in the room left of the side panel. */
@@ -435,8 +443,8 @@ function fit(instant) {
   declutter(k);
 }
 
-/** Zoomed in, a job's name shows right or left of its dot, unless it would sit on another dot or name: the chosen,
- * failing and linked go first. */
+/** Zoomed in, a job's name shows right, left, under or over its dot, unless it would sit on another dot or name: the
+ * chosen, failing and linked go first. */
 function declutter(k) {
   if (!at.area) return;
   const g = sky.groups.find((x) => x.id === at.area);
@@ -445,11 +453,11 @@ function declutter(k) {
   const dots = g.stars.map((n) => ({ n, x: n.x * k - 5, y: n.y * k - 5, w: 10, h: 10 }));
   const clash = (p, q) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
   for (const n of order) {
-    const w = n.j.title.length * 6.4, y = n.y * k - 8;
-    const spots = [n.x * k + 9, n.x * k - 9 - w].map((x) => ({ x, y, w, h: 16 }));
+    const w = n.j.title.length * 6.6, x = n.x * k, y = n.y * k;
+    const spots = [[x + 9, y - 8], [x - 9 - w, y - 8], [x - w / 2, y + 9], [x - w / 2, y - 25]].map(([sx, sy]) => ({ x: sx, y: sy, w, h: 16 }));
     const side = spots.findIndex((p) => !placed.some((q) => clash(p, q)) && !dots.some((d) => d.n !== n && clash(p, d)));
     n.el.classList.toggle('mute', side < 0);
-    n.el.classList.toggle('left', side === 1);
+    for (const [i, c] of ['left', 'under', 'over'].entries()) n.el.classList.toggle(c, side === i + 1);
     if (side >= 0) placed.push(spots[side]);
   }
 }
@@ -466,10 +474,11 @@ function side(lvl) {
 
 function groupPanel(id) {
   const g = sky.groups.find((x) => x.id === id);
-  const jobs = g.stars.map((n) => n.j).sort((a, b) => (RANK[a.state] ?? 9) - (RANK[b.state] ?? 9) || a.title.localeCompare(b.title));
+  const jobs = g.stars.map((n) => n.j).sort((a, b) => (RANK[a.state] ?? 9) - (RANK[b.state] ?? 9)
+    || (a.state === 'bad' ? (b.last_run || 0) - (a.last_run || 0) : 0) || a.title.localeCompare(b.title));
   const n = (st) => jobs.filter((j) => j.state === st).length;
   const sum = [[n('bad'), 'failing', 'bad'], [n('running'), 'working now', 'run'], [n('ok'), 'healthy', 'ok'], [n('down'), 'machine off', 'down'],
-    [n('missing') + n('asleep') + n('unwatched') + n('off'), 'off or not watched', 'quiet']].filter(([c]) => c);
+    [n('asleep'), 'machine asleep', 'quiet'], [n('missing') + n('unwatched'), 'not watched', 'quiet'], [n('off'), 'switched off', 'down']].filter(([c]) => c);
   return [
     h('div', { class: `au-sh t-${g.tone} rise`, style: '--d:0s' }, h('span', { class: 'au-gic big' }, icon(ICON[g.id] || ICON.other, 22)),
       h('div', {}, h('h3', {}, word(g.id)), h('p', {}, SAYS[g.id] || `${g.count} jobs`))),
@@ -481,7 +490,7 @@ function groupPanel(id) {
 /** Everything that fails now, the newest failure first. */
 function failingPanel() {
   const jobs = sky.stars.map((n) => n.j).filter((j) => j.state === 'bad').sort((a, b) => (b.last_run || 0) - (a.last_run || 0));
-  return [h('div', { class: 'au-sh rise', style: '--d:0s' }, h('div', {}, h('h3', {}, `${jobs.length} failing`), h('p', {}, 'Each one says why. Tap it for its runs.'))),
+  return [h('div', { class: 'au-sh rise', style: '--d:0s' }, h('div', {}, h('h3', {}, `${jobs.length} failing`), h('p', {}, 'Newest first. Tap one for its runs.'))),
     jobRows(jobs)];
 }
 
@@ -493,7 +502,10 @@ const jobRows = (jobs) => h('ul', { class: 'au-list' }, jobs.map((j, i) => h('li
 
 /** The second line of a job's row: what it gives you, or why it does not right now. */
 function rowWords(j) {
-  if (j.state === 'bad') return repairOf(j)?.words || plainWhy(j);
+  if (j.state === 'bad') {  // what broke, else what he misses: the red dot already says that it failed
+    const lost = lostParts(j);
+    return repairOf(j)?.words || knownWhy(j) || (lost.length ? `Nothing new: ${lost.join(', ')}` : 'Failed, no reason given');
+  }
   if (j.state === 'down') return 'Its machine is off';
   if (j.state === 'off') return 'Off on purpose';
   if (j.state === 'running') return 'Working now';
@@ -699,7 +711,7 @@ function tileArt(g, w, hh) {
       const A = sky.byName.get(a), B = sky.byName.get(b);
       return s('line', { x1: X(A.x).toFixed(1), y1: Y(A.y).toFixed(1), x2: X(B.x).toFixed(1), y2: Y(B.y).toFixed(1) });
     }),
-    ...g.stars.map((n) => s('circle', { cx: X(n.x).toFixed(1), cy: Y(n.y).toFixed(1), r: n.deg >= 3 ? 3.2 : 2.2, class: `s-${(STATE[n.j.state] || STATE.missing)[0]}` })));
+    ...g.stars.map((n) => s('circle', { cx: X(n.x).toFixed(1), cy: Y(n.y).toFixed(1), r: n.j.state === 'bad' ? 4 : n.deg >= 3 ? 3.4 : 2.6, class: `s-${(STATE[n.j.state] || STATE.missing)[0]}` })));
 }
 
 // ------------------------------------------------------------ wiring
@@ -707,7 +719,7 @@ function tileArt(g, w, hh) {
 let wasPhone = phone();
 addEventListener('resize', () => {
   if (!sky) return;
-  if (phone() !== wasPhone) { wasPhone = phone(); build(); return; }
+  if (phone() !== wasPhone) { wasPhone = phone(); sky = layout(data); build(); return; }
   if (!phone()) fit(true);
 });
 addEventListener('hashchange', () => { if (sky) { readHash(); moved(); } });

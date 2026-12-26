@@ -280,7 +280,8 @@ class Studio:
         for q in sorted(rows, key=lambda q: q.get('created_at') or 0):
             key = self.key_of(q.get('project'))
             if key and self.known(key):
-                out.setdefault(key, []).append({'id': q['id'], 'question': q['question']})
+                out.setdefault(key, []).append({'id': q['id'], 'question': q['question'],
+                                             'project': q.get('project') or 'personal'})
         return out
 
     # ------------------------------------------------------------ the view
@@ -302,6 +303,7 @@ class Studio:
             p = self.card_of(key)
             hq = key == 'hq' or key in self.hq_folders
             mine = asks.get(key) or []
+            asked_in = {q.get('project') for q in mine}  # the tools card holds several projects' questions
             state = 'working' if busy else 'you' if mine else 'quiet'
             sessions = [{'id': r['id'], 'title': tidy(r['task']) or tidy(r['title']) or 'Untitled session', 'task': r['task_id'],
                          'working': r['working'], 'last': r['last']}
@@ -313,6 +315,7 @@ class Studio:
                         'working': bool(busy), 'waiting': state == 'you', 'helpers': len(rs), 'busy': busy,
                         'stage': p.get('stage'),
                         'since': since, 'last_day': week.get(key), 'asks': mine[:3], 'asks_n': len(mine),
+                        'asks_project': asked_in.pop() if len(asked_in) == 1 else None,
                         'sessions': sessions, 'jobs': self.jobs_of([r for r in rs if r['working']])})
         rank = {'working': 0, 'you': 1, 'quiet': 2}
         out.sort(key=lambda p: (rank[p['state']], p['kind'] == 'hq', -p['since'], -len(p['asks']),

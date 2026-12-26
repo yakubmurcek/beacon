@@ -112,7 +112,16 @@ class StudioTest(unittest.TestCase):
         st = Studio(FakeStore([]), model=lambda p: None, background=False, questions=Qs())
         card, = st.run_once()['projects']
         self.assertEqual((card['key'], card['state'], card['waiting'], card['asks_n']), ('weddings', 'you', True, 2))
-        self.assertEqual(card['asks'][0], {'id': 7, 'question': 'Which font?'})  # oldest first
+        self.assertEqual(card['asks'][0], {'id': 7, 'question': 'Which font?', 'project': 'weddings'})  # oldest first
+        self.assertEqual(card['asks_project'], 'weddings')
+
+    def test_the_tools_card_names_no_single_project_when_its_questions_come_from_two(self):
+        folders = sorted(Studio(FakeStore([]), model=lambda p: None, background=False).hq_folders)[:2]
+        asked = [{'id': n, 'project': f, 'question': 'Ship it?', 'created_at': n} for n, f in enumerate(folders)]
+        st = Studio(FakeStore([]), model=lambda p: None, background=False,
+                    questions=type('Qs', (), {'awake': lambda _: asked})())
+        card, = st.run_once()['projects']
+        self.assertEqual((len(folders), card['asks_n'], card['asks_project']), (2, 2, None))
 
     def test_a_project_known_by_its_tasks_counts(self):
         store = FakeStore([], worked={'2026-12-14': ['side-shop', 'scan-2026-12-11']})

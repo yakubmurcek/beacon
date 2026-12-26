@@ -11,7 +11,9 @@ let drawerSession = null;
 
 let drawerOpener = null;
 let drawerTitle = null;  // the list row's name (its task or a model-written one): the session API doesn't carry it
+let openSeq = 0;  // an answer for a session he already left must not draw over the one he is in
 export async function openSession(ref) {
+  const my = ++openSeq;
   hideTip();
   drawerTitle = ref.title || null;
   if ($('drawer').hidden) drawerOpener = document.activeElement;
@@ -19,13 +21,17 @@ export async function openSession(ref) {
   const body = $('drawer-body');
   body.replaceChildren(shape('rows', 5));
   $('drawer').hidden = false;
+  let full;
   try {
     // a link from Tasks or Decisions knows the session id alone: the hub finds its machine
-    drawerSession = await api(`/api/session?${ref.machine ? `machine=${encodeURIComponent(ref.machine)}&` : ''}session=${encodeURIComponent(ref.id)}`);
+    full = await api(`/api/session?${ref.machine ? `machine=${encodeURIComponent(ref.machine)}&` : ''}session=${encodeURIComponent(ref.id)}`);
   } catch (e) {
+    if (my !== openSeq) return;
     body.replaceChildren(h('p', { class: 'error' }, e.message));
     return;
   }
+  if (my !== openSeq) return;
+  drawerSession = full;
   renderDrawer();
   /** @type {HTMLElement} */ ($('drawer').querySelector('.drawer-close')).focus();
   // Opened from a search: bring the first prompt that matched into view.
@@ -95,7 +101,7 @@ function renderDrawer() {
       h('button', { class: 'linkish', title: projectTitle(full.project) || 'Filter to this project',
         onclick: () => { closeDrawer(); setFilter('project', full.project); } }, swatch(color), ' ', pname(full.project)),
       h('span', { class: 'fr-m' }, `${full.agent} · `, machineIcon(full.machine, 13), full.machine)),
-    h('h3', null, sessName({ ...full, title: full.title || drawerTitle, first_prompt: prompts[0]?.text })),
+    h('h3', null, sessName({ ...full, title: full.title || drawerTitle })),
     h('div', { class: 'sd-when' },
       h('button', { class: 'linkish', title: 'Open this day', onclick: () => { closeDrawer(); go({ view: 'day', date: isoDay(full.start) }); } },
         sameDay ? `${dayLong(isoDay(full.start))} · ${clock(full.start)}–${clock(full.end)}` : `${dateTime(full.start)} – ${dateTime(full.end)}`)),
@@ -175,6 +181,7 @@ function linkedWork(id) {
 
 export function closeDrawer() {
   if ($('drawer').hidden) return;
+  openSeq++;
   $('drawer').hidden = true;
   drawerSession = null;
   for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('header.top, main'))) el.inert = false;

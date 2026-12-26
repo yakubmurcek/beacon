@@ -104,6 +104,14 @@
   {"id": "hours", "area": "see", "title": "Your own hours",
    "what": "The time you spent prompting, reading and thinking, per project per day; agents' run time never counts.",
    "parts": [], "code": ["hub/hours.py"], "jobs": []},
+  {"id": "today", "area": "see", "title": "Did today go to your pillars",
+   "what": "Each pillar in one tap, your hours filled in from your sessions, the people you reached and one line about the day.",
+   "parts": [
+    "today.pillars",
+    "today.hours",
+    "today.sales",
+    "today.diary"
+   ], "code": ["hub/today.py"], "jobs": []},
   {"id": "buildlog", "area": "see", "title": "Game build log",
    "what": "Every game's sessions as a day-by-day story, with playtest numbers.",
    "parts": ["buildlog.days"], "code": ["hub/buildlog.py", "hub/playtests.py"], "jobs": []},

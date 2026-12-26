@@ -20,6 +20,8 @@ if (admin === undefined || admin === "") {
 
 describe.skipIf(admin === undefined || admin === "")(
   "round trip through a real Postgres (BEACON_TEST_DATABASE_URL)",
+  // Each test starts from what the one before it loaded: one cut off at the default 5 s (a slow CI disk) fails the rest.
+  { timeout: 60_000 },
   () => {
     const s = scratch();
     const name = `beacon_test_${randomBytes(6).toString("hex")}`;

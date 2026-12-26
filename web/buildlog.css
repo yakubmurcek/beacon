@@ -4,7 +4,7 @@
 .buildlog-page h2 { margin: 0; font: 800 20px/1.1 var(--display); letter-spacing: -0.02em; }
 .buildlog-page .meta { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .buildlog-page .loading { color: var(--muted); }
-.buildlog-page .tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.buildlog-page .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .buildlog-page .tile .v { font-size: 30px; }
 
 /* the game picker: one card per game, its newest screenshot as the cover */
@@ -37,6 +37,7 @@
 .buildlog-page .day-bar.off { cursor: default; opacity: 1; }
 .day-bar.off::after { content: ''; width: 100%; height: 2px; border-radius: 1px; background: var(--line); }
 .day-bar i { position: absolute; top: -2px; width: 5px; height: 5px; border-radius: 50%; background: var(--s4); }
+.day-bar:not(.top) span { opacity: .55; }
 .day-bar:hover:not(.off) span { background: var(--accent-ink); }
 .strip-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
 
@@ -47,7 +48,10 @@
 .day.flash { box-shadow: 0 0 0 3px var(--accent); }
 .day > header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .day h3 { margin: 0; font: 800 21px/1.1 var(--display); letter-spacing: -0.01em; }
-.sess { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 14px; align-items: start; padding: 10px;
+.sess-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 30px; }
+.s-len { display: inline-block; width: 64px; height: 6px; margin-right: 8px; border-radius: var(--r-pill); vertical-align: 1px; background: var(--panel-2); overflow: hidden; }
+.s-len::before { content: ''; display: block; width: var(--w); height: 100%; border-radius: inherit; background: var(--accent); }
+.sess { display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: 14px; align-items: start; padding: 8px 10px;
   margin: 0 -10px; border-radius: var(--r-lg); color: var(--text); text-decoration: none; }
 .sess:not(:has(.thumbs)) { grid-template-columns: minmax(0, 1fr); }
 .sess:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
@@ -110,14 +114,16 @@ button.older { justify-self: center; font: 600 14px var(--sans); padding: 8px 18
   .game-head h1 { font-size: 27px; }
   .sess-head h1 { font-size: 23px; }
   .sess { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .day { padding: 12px; }
+  .day { padding: 12px; gap: 6px; }
+  .sess-list { grid-template-columns: minmax(0, 1fr); }
+  .sess { padding: 6px 10px; }
   .daystrip { height: 64px; gap: 1px; }
   /* phones: games as a sideways row, the five numbers as one compact block */
   .games { display: flex; overflow-x: auto; gap: 8px; margin: 0 -16px; padding: 2px 16px 6px; scroll-snap-type: x proximity; }
   .game { flex: none; width: 236px; scroll-snap-align: start; padding: 6px; }
   .game .cover { width: 64px; height: 44px; }
   .game.on { box-shadow: var(--pop); }
-  .buildlog-page .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .buildlog-page .tiles { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
   .buildlog-page .tiles:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .buildlog-page .tiles:has(> :nth-child(4):last-child) .tile { padding: 8px 8px; }
   .buildlog-page .tiles:has(> :nth-child(4):last-child) .tile .v { font-size: 19px; }

@@ -35,6 +35,8 @@ from playtests import Playtests
 from settings import CONFIG, OWNER_NAME, local
 from steamhits import SteamHits
 from storage import Storage
+from store import LAYER_FIELDS
+from today import Today
 from ux import Ux
 from xfeed import XFeed
 
@@ -114,6 +116,7 @@ class Labs:
         self.ux: Ux | None = None  # hub/ux.py, set by the server: its beacon_use source
         self.featuremap: FeatureMap | None = None  # hub/featuremap.py, set by the server: its beacon_map source
         self.clients = Clients(lambda: machines.api()['flows'] if machines else {})  # shared with the Clients page
+        self.today: Today | None = None  # hub/today.py, set by the server: its my_day source
         self.eventscout: EventScout | None = None  # hub/eventscout.py, set by the server: its networking_events source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
         pt = CONFIG.get('playtests') or {}
@@ -153,12 +156,17 @@ class Labs:
 
     def series(self, days, field, unit, scale=1.0):
         r = self.range_days(days)
-        pts = [{'label': self.day_label(d['date'], days), 'value': round((d.get(field) or 0) * scale, 1)}
+        fields = (field,) if isinstance(field, str) else field  # several fields: their sum
+
+        def value(x):
+            return round(sum(x.get(f) or 0 for f in fields) * scale, 1)
+
+        pts = [{'label': self.day_label(d['date'], days), 'value': value(d)}
                for d in r.get('days', [])]
         prev = r.get('previous') or {}
         return {'kind': 'series', 'unit': unit, 'points': pts,
-                'total': round((r['totals'].get(field) or 0) * scale, 1),
-                'prev': round((prev.get(field) or 0) * scale, 1) if prev else None,
+                'total': value(r['totals']),
+                'prev': value(prev) if prev else None,
                 'span': f'last {days} days'}
 
     def breakdown(self, days, key, field, unit, scale=1.0, top=7):
@@ -343,6 +351,8 @@ class Labs:
                        'subscription, so call it "work value", never "spent" or "cost"',
                        lambda s, d: s.series(d, 'cost', '$')),
         'active_days': ('hours he had agents working per day', lambda s, d: s.series(d, 'active_min', 'h', 1 / 60)),
+        'tokens_days': ('million tokens the agents used per day, all machines, cache reads included',
+                        lambda s, d: s.series(d, LAYER_FIELDS, 'M', 1e-6)),
         'prompts_days': ('messages he typed to agents per day', lambda s, d: s.series(d, 'prompts', 'messages')),
         'spend_projects': ('work value (API list price, not money spent) by project, $', lambda s, d: s.breakdown(d, 'by_project', 'cost', '$')),
         'time_projects': ('agent hours by project', lambda s, d: s.breakdown(d, 'by_project', 'active_min', 'h', 1 / 60)),
@@ -373,6 +383,10 @@ class Labs:
         'client_apps': ('the apps his clients pay for: up or down, uptime over 30 days, how often each was used and when last '
                         '(good = up, warn = one part needs a look or not checked, bad = down)',
                         lambda s, d: s.clients.labs()),
+        'my_day': ('his own pillars (what he wants every day to serve: training, posture, selling, food, '
+                   'a small share of tech): done or not today, days done of the last 7, '
+                   'and the share of his hours a capped one takes',
+                   lambda s, d: s.today.labs() if s.today else {'kind': 'items', 'count': 0, 'items': []}),
         'agent_journeys': ('the last tasks his agents finished, each from his ask to live: minutes the AI worked, minutes it '
                            'waited for him, and in all. Bind a list card with "limit":8',
                            lambda s, d: Journey(s.store, s.tasks, s.questions).labs()),
@@ -433,8 +447,8 @@ class Labs:
         'playtest_recent': ('the last playtest runs: outcome, minutes, where they stopped, how it felt. ' + PLAYER_TEXT,
                             lambda s, d: s.playtests.recent()),
     }
-    DAYS_SOURCES = ('spend_days', 'active_days', 'prompts_days', 'spend_projects', 'time_projects', 'spend_machines',
-                    'spend_models', 'users_days', 'money_days', 'playtest_runs_days')
+    DAYS_SOURCES = ('spend_days', 'active_days', 'tokens_days', 'prompts_days', 'spend_projects', 'time_projects',
+                    'spend_machines', 'spend_models', 'users_days', 'money_days', 'playtest_runs_days')
 
     def source(self, name, days=7):
         if name not in self.SOURCES:

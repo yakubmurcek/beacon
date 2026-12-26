@@ -12,8 +12,10 @@ export const FILTER_KEYS = ['agent', 'machine', 'project'];
 export const state = {
   view: 'day', date: null, filter: { agent: null, machine: null, project: null },
   lanes: prefs.get('lanes2', 'project'), trend: prefs.get('trend', 'cost'), trendBy: prefs.get('trendBy', 'project'),
-  turnsSort: 'time', zoom: null, sessSort: null, sessAll: false, meta: null, data: null, query: '', queryKeys: new Map(), colors: {},
+  turnsSort: 'time', zoom: null, sessSort: null, sessAll: false, meta: null, data: null, query: '', queryKeys: new Map(), searchFailed: false, colors: {},
 };
+// The longest span the hub reads at once (hub/store.py range()).
+const MAX_DAYS = 400;
 export const isRange = () => state.view !== 'day';
 export const spanDays = () => (state.view === 'day' ? 1 : Number(state.view));
 
@@ -31,8 +33,8 @@ export function readHash() {
   sessionFromHash();
   const [path, qs] = location.hash.slice(1).split('?');
   const [, view, date] = (path || '').split('/');
-  // Any span of 2–731 days (a range dragged on a chart) is a view too, not only the tabs.
-  state.view = VIEWS.includes(view) || (/^\d+$/.test(view || '') && +view >= 2 && +view <= 731) ? view : 'day';
+  // Any span of 2 to MAX_DAYS days (a range dragged on a chart) is a view too, not only the tabs.
+  state.view = VIEWS.includes(view) || (/^\d+$/.test(view || '') && +view >= 2 && +view <= MAX_DAYS) ? view : 'day';
   // A link without a date means today (load() asks the hub), even from an open page.
   // 2026-02-30 matches the pattern but isn't a day: treat it like no date.
   const real = /^\d{4}-\d{2}-\d{2}$/.test(date || '') && new Date(date + 'T12:00:00Z').toISOString().slice(0, 10) === date;
@@ -81,6 +83,8 @@ export async function load({ push = false, quiet = false, follow = false, top = 
     if (my !== seq) return;
     if (days === 1 && data.date) state.date = data.date;
     if (days === 1 && !q && data.date === meta.today) snap.set('usage', { meta, data });
+    // A zoomed window is hours of one day: on any other day it would hide everything that ran.
+    if (state.data && state.data.date !== data.date) state.zoom = null;
     state.meta = meta;
     state.data = data;
     writeHash(push);
@@ -111,6 +115,11 @@ export function go(changes, opts) {
   if (state.meta && state.date > state.meta.today) state.date = state.meta.today;
   void load({ push: true, top, ...opts });
 }
+/** Open the days from one date to another, both included: a dragged stretch or a month's column. */
+export function openDays(first, last) {
+  const n = Math.round((Date.parse(last + 'T12:00:00Z') - Date.parse(first + 'T12:00:00Z')) / 86400000) + 1;
+  go(n === 1 ? { view: 'day', date: last } : { view: String(Math.min(MAX_DAYS, n)), date: last });
+}
 export function setFilter(key, value) {
   state.filter = { ...state.filter, [key]: state.filter[key] === value ? null : value };
   hideTip();
@@ -122,6 +131,7 @@ let searchTimer, searchSeq = 0;
 export function runSearch() {
   const q = state.query;
   state.queryKeys = new Map();
+  state.searchFailed = false;
   renderSessions();
   clearTimeout(searchTimer);
   if (q.length < 2 || !state.data) return;
@@ -131,5 +141,9 @@ export function runSearch() {
     if (my !== searchSeq || q !== state.query) return;
     state.queryKeys = new Map(keys);  // key -> the matching prompt, around the match
     renderSessions();
-  }).catch(() => {}), 200);
+  }).catch(() => {
+    if (my !== searchSeq || q !== state.query) return;
+    state.searchFailed = true;  // "nothing found" would be a claim about prompts nobody searched
+    renderSessions();
+  }), 200);
 }

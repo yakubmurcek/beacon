@@ -58,6 +58,39 @@ git config core.hooksPath .githooks # once per clone: every push runs `scripts/c
 | Tests and coverage | `coverage run -m unittest discover -s tests` (`.coveragerc`, pinned in `requirements-dev.txt`), then `scripts/scores.py coverage` | runs on `config.example.json` only; line and branch coverage per area (hub, collector, client) in `quality-baseline.json` `at_least`, may only go up; a floor more than half a point behind the measure fails until it is updated |
 | Layout | `scripts/layout_check.py`: a throwaway hub, once full of `scripts/demo.py` data (many items, the longest text agents write) and once empty, every page drawn in Chrome (`playwright-core`, pinned in `package.json`) at 390 px and 1280 px, in Paper and Night, with the shell's run-time states forced (a three-digit Decisions count, its pulse) and every fly-in finished. `node scripts/layout_check.mjs <hub> --pages /team` looks at one page | the shared header has the same boxes on every page; no header pill wider than its text; no sideways scroll; no text in a system font (it differs per device, so wrapping does too); no progress bar that disagrees with its "N of M"; no missing value drawn as a word (`null`, `undefined`, `NaN`). From the AI reviewer's findings (below): no header button on a row of its own; no control stuck under another pinned layer (wherever it is pinned, or at the end of the page); no broken sentence ("never ago", a doubled word, a line starting with "of" with no amount before it); no placeholder longer than its field; no text cut without "…" or running out of its picture; no text under 9 px; no table that is only a header; no button without a name; count chips (`data-total`) add up. The feedback pen's picture, on a page scrolled 500 px, holds every pinned part (the header, the phone's tab bar) where the window shows it. `tests/test_shell_isolation.py` adds the static half: a page's own sheet may not style the shared header's classes by accident |
 
+### What a good test is
+
+A test is worth its run time only if it goes red when the code breaks, and never by chance.
+
+| Rule | Why, and what it looks like here |
+|---|---|
+| It fails when the code is wrong | write it first and see it red, or break the line by hand once. `scripts/fail_first.py` asks it of a PR that changes code and tests: they must fail on the old code |
+| Exact values, not limits | "at most 8 pings" also passes with none: say how many. A cap's test sends more than the cap |
+| Name the thing, not the count | "one phone is left" passes when the wrong phone went: check which one |
+| Through the front door | call the route or the public method with a real database in a temp folder (`LiveHub` in `tests/test_tasks.py`); fake only what is outside: GitHub, the phone, ssh, tailscaled |
+| Nothing from this machine | the clock, process numbers, the home folder and the network are given by the test: `now=`, `mock.patch`, a temp folder, a server on port 0 |
+| The whole path first | for a page or a flow, a test in a real browser on a throwaway hub (`scripts/answer_check.mjs`) is worth more than ten of its parts: it is the hardest to fool |
+| No fixed sleep | wait for the event, or look again in a loop with a deadline |
+| Every route says who may read it | `tests/test_auth.py` lists each GET as open or private and asks the private ones, and every kind of POST, as a stranger and with a forged login |
+| Order does not matter | what a test changes for everyone (a cache, a class attribute, the clock) it puts back |
+
+`tests/test_tests.py` fails on the slips a machine can see: a test that checks nothing, an assertion that is true
+whatever the code does, a fixed sleep written in a test or its `setUp`. It is a net, not proof: whoever reviews still asks
+"which break would this catch?". A test that was both green and red on the same code is fixed or taken out of
+the check with a task the same day; it is never run again until green.
+
+Measured on 2026-12-24 by breaking 397 random lines of ten core `hub/` files, one at a time: the tests noticed 291
+(73%), and 329 (83%) once the gaps worth closing had tests. The second number is on the same breaks, so a fresh draw
+will come out a little lower. What still slips through is mostly a length limit off by one, a log line, a tie.
+
+Read for this (2026-12-24): how teams whose agents write the code check it,
+[the Claude Code team](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/) ("If you have to focus
+on one test type, pick end-to-end"; "If a change can modify the check that judges it, the check is broken"),
+[Stripe](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents) and
+[StrongDM](https://factory.strongdm.ai/); and the classics,
+[Software Engineering at Google](https://abseil.io/resources/swe-book/html/ch11.html), chapters 11 to 13, and
+[Eradicating Non-Determinism in Tests](https://martinfowler.com/articles/nonDeterminism.html).
+
 ### The TypeScript workspace (`ts/apps/`, `ts/packages/`)
 
 Beacon is moving to TypeScript and Postgres in stages ([design note](design/2026-11-ts-migration.md)). Until the
@@ -306,9 +339,9 @@ prompt marked `[mid-run]`, shown as `↪`. API keys and tokens pasted into promp
 
 ## What it shows
 
-- **Top of every view**: four numbers (API value, agent time, projects or active days, sessions)
-  against the usual; the detail (cache savings, $/hour, hands-off share, peak) sits in each
-  tile's tooltip. The period's busiest projects without a fixed color borrow a free one, so the top is never gray.
+- **Top of every view**: five numbers (tokens, API value, agent time, projects or active days,
+  sessions), all but a single day's tokens against the usual; the detail (cache savings, $/hour,
+  hands-off share, peak) sits in each tile's tooltip. The period's busiest projects without a fixed color borrow a free one, so the top is never gray.
 - **Lower cards** (every view): *Projects* as a butterfly, agent time to the left and API value
   to the right (per-day sparkline under the name on 7/30/year); *Machines*, one bar each cut into
   the projects it worked on (agent chips when more than one ran); *Models*, a ring of calls with the
@@ -459,7 +492,7 @@ What each project's AI team is doing right now, in at most five plain words: the
 coffee machine ("Animating the paywall", "Building our project map"; the owner's spec). Under it the project's sessions
 as dots (green working, amber waiting); a tap lists them, each title opening its task and its state the session
 (`/usage#/session/<id>`). No task labels on the face of a card. Results lead the
-page, Working now follows, Your asks (5 rows, then "Show all") comes last. A card shows for each project with a
+page, Projects now follows (how many work, wait for him, rest), Your asks (5 rows, then "Show all") comes last. A card shows for each project with a
 helper on it, an open Decisions card for him, or work in the last 7 days (his pick 2026-12-15, of ~30 projects);
 the rest show nowhere on Team (no Resting line: "useless"). A card is working (a helper works now), his call (an open card: the
 oldest question as a button straight to it on Decisions, "+N more"; no "Your call" chip, the button says it: "useless", 2026-12-15) or quiet ("Last worked 3 days ago"); an idle
@@ -567,7 +600,8 @@ limits, folded. It opens on the task an agent works on now, else the one that wa
 One page for the week on every machine and project: what got done, what is still open and what waits on the owner.
 It is built from the sessions themselves, not only from tasks, because work an agent never filed a task for is still
 work. [hub/week.py](../hub/week.py), `GET /api/week?back=0|1` (the last 7 days, or the 7 before; his login or the token
-only, since it shows what agents wrote back). No model call.
+only, since it shows what agents wrote back). No model call. Under the numbers comes the one thing to do now, then only
+what else waits; a machine gets a tile only when something is wrong with it, the fine ones share one line.
 
 - **Sessions**: the ai-corpus SQLite on the hub's box, read-only (settings `week.corpus_db`, else `corpus.db` in
   `paths.corpus`; `CORPUS_DB` overrides). A session he drove has 2+ messages in the week and does not open with an
@@ -593,9 +627,25 @@ slice shared by several projects is split evenly, so a day's projects add up to 
 `cap_min`, `first_min` and `not_his` (message openers that are scripts or resume notices). Not seen: time away from
 the keyboard, and messages typed while the agent was still working (Claude Code's queued prompts are not in ai-corpus).
 
+## Today: http://beacon/today (task 2758)
+
+Did the day go to the few things he wants every day to serve? [hub/today.py](../hub/today.py) joins what already exists
+and stores only his taps, hour tags and one line a day (`day_marks` in the usage database):
+
+- **Pillars** (settings `today.pillars`): done by his tap, by an hour he tagged, or by the sales counter (`counter:
+  "sales"`). One with `cap` is a ceiling: its share of the logged hours of the last 7 days, no tap.
+- **Hours** come from "His own hours" above, cut per hour (`Hours.by_hour`). Settings `today.projects` says which
+  project counts for which pillar, `today.default` the rest. A tag on an hour takes the whole hour, 60 minutes.
+- **People reached** reads and writes the Lighthouse scoreboard through its API (`/lighthouse/api/scoreboard`, `?from=&to=`
+  lists entries). A counter that does not answer shows as silent, never as zero.
+- **One line about the day**, with the lines of the 6 days before: the diary.
+
+`GET /api/today?date=`, `POST /api/today/{mark,hour,note,sales}`: reading needs his login or the token, writing his login.
+Labs source `my_day`. Lighthouse's own phone page (`/lighthouse/today`) gave up the tab and is a ⌘K search away.
+
 ## Navigation: five main tabs, one group row
 
-Team (Results, Week, Build log, Today, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
+Team (Results, Today, Journeys, Week, Build log, Wall) · Tasks · Decisions · Business (Outreach, Money, Rank, Knowledge, Events, Clients) · System
 (Usage, AI jobs, Machines, Power, Labs). Every page sits in exactly one group; a page shows the main tabs, its group's
 row (`nav.sys`) and its own views, never more (2026-11-22: the earlier fold put Home under System and Outreach under
 Home, four rows deep). `scripts/nav.py` holds the only copy and writes it into `web/*.html` and the budget and
@@ -612,7 +662,7 @@ stars round a glowing core (a bigger kind shares its stars), linked to its neigh
 Notes and calls come only to his own devices (the Knowledge rule); a source that is down or not on this box leaves
 only its kind out (`missing`). The answer is cached 30 s fresh, 5 min stale (`hub/swr.py`). Under the box: the
 kinds with their counts, then recent things (localStorage `hub.recent`), the pages that live only here (`hidden` in
-`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Usage map) with Feedback on this page, and three
+`web/nav-pages.js`: Inbox, Knowledge, AI jobs, Power, Labs, AI Rank, Lighthouse, Usage map) with Feedback on this page, and three
 questions for Labs (his own most-asked saved views first, else `ASK_STARTERS` in `web/shared.js`, which Labs offers too).
 These chips are the empty box's list: ↓ highlights the first (the last thing he opened), so ⌘K ↓ ↵ reopens it.
 
@@ -985,11 +1035,13 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   question, big answer buttons with the agent's pick marked *Suggested*, his own words with a send
   arrow, *Remember for next time* (a standing rule) and *Not needed* (withdraw). A card on a task has `⋯` by its
   title: *Not needed*, or *Drop the whole task* (the task and every open card on it; Undo brings all back). Long context folds
-  under *More details*. Undo works until the agent took the answer.
+  under *More details*. Undo works until the agent took the answer; it also brings back the older cards that answer
+  took off the deck and the task filed only for the question. A card he put off or opened again has a new week before it
+  expires. Dismissing or putting off a card already settled on another device is refused, and the page says so.
   On a computer the card's own-answer box has the cursor, and in it (while empty) 1-9 picks that answer
   and ← → move between cards; the phone keeps taps and swipes.
 - **History** (the log): newest first. `tasks questions --answered --since 30 --json` and
-  `tasks questions --kinds` (per kind, how often he took the agent's pick) are the data for a review run.
+  `tasks questions --kinds` (per kind, how often he took the agent's pick; a rule's answers and page feedback are not his) are the data for a review run.
 - **Bad questions** (one log): every new card is checked by plain rules (no context, nothing to tap, the
   same words as another open card) and the reasons kept on it (`lint`); `tasks ask` is refused on them, so the
   asking agent fixes the card before he sees it. His 👎 on a card (`…/flag`, his login only; the typed text is
@@ -1055,7 +1107,8 @@ def readers(o):                         # o: the page's helpers (o.p path, o.rea
 It may also define `FEEDS` (group id -> `[{job, what}]`: the background jobs that keep the list fresh, shown on top
 with their last and next run from `/machines`) and `watched(o)` (files in other checkouts). A reader that raises hides
 only its own list, never the page. Hand-kept leads can also go in `knowledge/reference/outreach/leads.json`
-(`{"leads": [<the same fields as o.lead>]}`); they win over a list holding the same firm (same name, same town).
+(`{"leads": [<the same fields as o.lead>]}`); they win over a list holding the same firm (same name, same town; a
+district counts as its town). A lead's id, in links and moves, is its group, name and town.
 
 **A card's fields** (`o.lead(...)`, defaults in `hub/outreach.py` `_lead`):
 
@@ -1066,8 +1119,8 @@ only its own list, never the page. Hand-kept leads can also go in `knowledge/ref
 | `segment`, `know` | the role it is about; one line on what the firm does |
 | `status` | `not contacted`, `drafted`, `sent`, `replied`, `meeting`, `client`, `rejected`, `dropped` (or the list's own word) |
 | `next`, `touched` | the next step in words; the day it last moved |
-| `chance`, `chance_why`, `person` | `high` / `mid` / `low` and why; who to write to |
-| `facets` | `{"Where": [...], "Field": [...], "Open role": [...], "AI": [...]}`: the filter dropdowns, with counts; a card may hold several values. The page adds State, Chance, Type and Posted filters from the fields here |
+| `chance`, `chance_why`, `person` | `high` / `mid` / `low` (any case; `medium` is `mid`) and why; who to write to |
+| `facets` | `{"Where": [...], "Field": [...], "Open role": [...], "AI": [...]}`: the filter dropdowns, with counts; a card may hold several values. The page adds State, Reach (e-mail, phone, web form, website only), Chance, Type and Posted filters from the fields here |
 | `ai`, `ai_why`, `posted`, `ad` | the most AI any role asks for (`native` / `daily` / `mentioned` / `none`) and the ad's own words; the newest open ad's date; `closed` when every ad closed |
 | `moves` | the buttons, below |
 | `detail` | the sections a tap opens: `[{title, rows, mail?}]` |
@@ -1077,6 +1130,12 @@ A `detail` row is `{label?, text, url?, path?}` (`path` opens a file in the page
 `closed_since` and `checked` (the day an ad check last opened it). A section with `mail` (`{to, subject, attach,
 body}`, plus `firm` and `where`, the firm and the form or site to send it through) draws as the mail itself, with a
 send link and a Copy text button.
+
+A row labelled Phone gets its `tel:` link from the number in its text, so every number can be tapped.
+
+**Finished, not sent** is the first tile: every lead with status `drafted` whose ad is still open, the longest since it last
+moved (`touched`) first, with its next step. A next step saying "do not send" or "on hold" is only counted as held. The job
+search's applications are one line, so they never bury the client pitches. Rules in `web/unsent.js`, tests in `tests/test_unsent.py`.
 
 Sort: next move first, newest ad, recently active, best chance, most AI. The filters and sort live in the URL hash,
 so a filtered view is a link.
@@ -1253,7 +1312,8 @@ block. What is over is left out.
 His marks: `POST /api/eventscout/mark` (his login only, not the token) saves Going (one date) or Not for me (the event
 and every date of its club) to `eventscout/marks.json`, keyed by url|start with the event as it was. A later list is
 matched by that key, else by the same page and title, or the same day, city and title, so a hidden event stays hidden
-when its link, hour or dates change. A date he goes to that the newest list lost still shows, with a warning. A broken
+when its link, hour or dates change. Hiding keeps every date of the club, and a new date under its own link is known by
+the same site, city and title. A date he goes to that the newest list lost still shows, with a warning. A broken
 marks file is set aside (`marks.json.broken-<time>`), and the page says so. Calendar opens Google Calendar's own filled-in
 form; the page signs him up nowhere. The scout itself files the decision card for a strong event that needs a
 registration, so the page does not repeat it.

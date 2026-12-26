@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub')]
@@ -120,6 +121,16 @@ class ClaudeCollectorTest(unittest.TestCase):
             self.state.set(k, v)
         self.state.pending = {}
         return events
+
+    def test_a_reply_read_in_two_runs_counts_every_tool(self):
+        path = os.path.join(self.root, '-Users-x-Projects-demo', 'sess2.jsonl')
+        lines = [claude_assistant('r9', f'2026-09-24T11:00:0{i}Z', {'type': 'tool_use', 'id': f't{i}'}, USAGE) for i in range(3)]
+        write_jsonl(path, lines[:2])
+        first = {e['id']: e for e in self.run_collect()}['claude:r9']
+        with open(path, 'a') as f:
+            f.write(json.dumps(lines[2]) + '\n')
+        second = {e['id']: e for e in self.run_collect()}['claude:r9']
+        self.assertEqual((first['tools'], second['tools']), (2, 3))  # the hub keeps the larger number: it said 2 for good
 
     def test_parses_prompts_calls_and_subagents(self):
         events = self.run_collect()
@@ -378,6 +389,11 @@ class OpenCodeCollectorTest(unittest.TestCase):
         self.assertEqual((call['input'], call['output'], call['cache_write_5m']), (6, 26, 18446))
         self.assertEqual((sub['session'], sub['subagent']), ('OpenCode:ses_a', 1))  # a subagent folds into its parent
         self.assertEqual(state.get(db)['since'], t0 + 3000)
+        with sqlite3.connect(db) as con:  # written in the very millisecond the last read ended on
+            con.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)',
+                        (oc_id(t0 + 3000)[:-1] + '1', 'ses_a', 'user', 4, t0 + 3000, t0 + 3000,
+                         json.dumps({'time': {'created': t0 + 3000}, 'text': 'same moment'})))
+        self.assertIn('same moment', [e.get('text') for e in run_collect()])
         # The watermark holds: an unchanged db adds nothing on the next pass.
         self.assertEqual(run_collect(), [])
         # A box that never ran V2 still reads its V1 tables, side by side.
@@ -453,7 +469,7 @@ class StoreTest(unittest.TestCase):
         for k in range(6):  # a fire every 10 minutes, each one call a few seconds later
             events += [fire(f'f{k}', 10 * k), self.call(f'c{k}', 10 * k + 0.1)]
         self.store.ingest('mac', events)
-        self.assertLessEqual(self.store.day('2026-09-24')['totals']['active_min'], 6 * 2)
+        self.assertEqual(self.store.day('2026-09-24')['totals']['active_min'], 6 * 2)  # 2 min a fire, not the hour it spans
 
     def test_ingest_is_idempotent_and_day_totals(self):
         events = [self.call('a', 60), self.call('b', 62),
@@ -551,6 +567,13 @@ class StoreTest(unittest.TestCase):
         self.assertEqual((s['first_prompt'], s['model'], s['project']), ('fix the login bug', 'claude-opus-5-5', 'demo'))
         self.assertEqual((full['first_prompt'], full['model'], full['project']), (s['first_prompt'], s['model'], s['project']))
 
+    def test_the_hub_says_which_machines_are_online(self):
+        self.store.ingest('mac', [])
+        self.store.ingest('old', [])
+        with self.store.connect() as con:
+            con.execute("UPDATE machines SET last_seen = last_seen - 86400 WHERE name = 'old'")
+        self.assertEqual({m['name']: m['online'] for m in self.store.meta()['machines']}, {'mac': True, 'old': False})
+
     def test_past_day_baseline_is_the_mean_of_days(self):
         # the same project and session on each of the 7 days before: 1 project, 1 session per day
         self.store.ingest('mac', [self.call(f'd{i}', -i * 24 * 60 + 600) for i in range(1, 8)] + [self.call('t', 600)])
@@ -600,6 +623,18 @@ class StoreTest(unittest.TestCase):
         self.assertTrue(s.startswith('…') and s.endswith('…') and 'Účet v bance' in s)
         self.assertEqual(snippet('short Účet', fold('účet')), 'short Účet')
 
+    def test_two_projects_that_remember_one_colour_get_two(self):
+        with self.store.connect() as con:
+            con.executemany('INSERT INTO palette (project, slot) VALUES (?, ?)', [('a', 1), ('b', 1)])
+        got = self.store.palette(['a', 'b'])
+        self.assertEqual((got['a'], len(set(got.values()))), (1, 2))  # the first keeps it
+
+    def test_idle_gaps_are_the_long_quiet_stretches_so_far(self):
+        busy = [1] * 10 + [0] * 20 + [1] * 5 + [0] * 10 + [1] * 5 + [0] * 100  # a minute each
+        self.assertEqual(sys.modules['store'].idle_gaps(busy, 1000, 1000 + 80 * 60),
+                         [{'start': 1000 + 600, 'end': 1000 + 1800, 'minutes': 20},   # the 10 quiet minutes are too few
+                          {'start': 1000 + 3000, 'end': 1000 + 4800, 'minutes': 30}])  # up to now, not to midnight
+
     def test_palette_slots_survive_a_reshuffle(self):
         first = self.store.palette(['a', 'b', 'c'])
         self.assertEqual(first, {'a': 1, 'b': 2, 'c': 3})
@@ -634,6 +669,9 @@ class StoreTest(unittest.TestCase):
         self.store.ingest('mac', [self.call('a', 23 * 60 + 50), self.call('b', 24 * 60 + 5),
                                   self.call('old', -6 * 24 * 60)])
         r = self.store.range('2026-09-24', '2026-09-25')
+        by_day = [self.store.range(d, d)['cost_by_family'] for d in ('2026-09-24', '2026-09-25')]
+        self.assertAlmostEqual(sum(r['cost_by_family'].values()), sum(sum(d.values()) for d in by_day), 3)
+        self.assertGreater(min(sum(d.values()) for d in by_day), 0)
         self.assertEqual((r['totals']['sessions'], r['totals']['calls']), (1, 2))
         self.assertEqual([d['calls'] for d in r['days']], [1, 1])
         self.assertEqual([d['active_by_agent'] for d in r['days']], [{'Claude Code': 1}, {'Claude Code': 1}])
@@ -653,6 +691,10 @@ class StoreTest(unittest.TestCase):
         self.assertAlmostEqual(b['cost'], 20.0)  # only the 01:00 call counts
         self.assertEqual(b['sessions'], 1)
         self.assertEqual(store_mod.average_until(aggs, 24)['calls'], 2)
+        with mock.patch.object(store_mod.time, 'time', return_value=self.start + 26 * 3600):  # 02:00 the day after
+            today = self.store.day('2026-09-25')
+        self.assertEqual(today['baseline_label'], '7d avg by now')
+        self.assertAlmostEqual(today['baseline']['cost'], 20.0 / 7)  # the 01:00 call alone, over seven days
 
     def test_session_turns_own_the_calls_after_them(self):
         prompt = lambda id, minute, text: {'id': id, 'agent': 'Claude Code', 'session': 'Claude Code:s1',
