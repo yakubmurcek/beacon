@@ -71,8 +71,8 @@ NAV = [
 # pages reached from another page or ⌘K, not from the nav: page id -> the page whose tab and row they show.
 # The 2026-12-21 redesign keeps four tabs and three System pages; the rest stay one ⌘K away
 # (Knowledge is the second brain behind "Search or ask").
-HIDDEN = {'rank': 'team', 'project': 'team', 'agenda': 'team', 'usage-map': 'usage', 'inbox': 'decisions', 'knowledge': 'research',
-          'ai': 'usage', 'power': 'machines', 'labs': 'usage', 'beacon-map': 'usage'}
+HIDDEN = {'rank': 'team', 'project': 'team', 'agenda': 'team', 'usage-map': 'usage', 'inbox': 'decisions',
+          'knowledge': 'research', 'ai': 'usage', 'power': 'machines', 'labs': 'usage', 'beacon-map': 'usage'}
 
 # hub pages: file -> page id
 PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks', 'questions.html': 'decisions',

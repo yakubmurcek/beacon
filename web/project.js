@@ -12,7 +12,7 @@ const LINES = 5;      // a day's lines before "more"
 const NO_DATA = '—';
 
 /** @type {any} */
-let data = snap.get('project.' + SNAP_KEY);
+let data = snap.get(`project.${SNAP_KEY}`);
 let shown = '';
 
 // ------------------------------------------------------------------ words
@@ -132,7 +132,7 @@ const MARK = { live: '🚀', done: '✅', needs: '❓', stuck: '⚠️', none: '
 
 function lineHref(r) {
   if (r.task) return `/tasks#/task/${r.task}`;
-  return r.kind === 'session' ? `/usage#/session/${encodeURIComponent('Claude Code:' + r.id)}` : null;
+  return r.kind === 'session' ? `/usage#/session/${encodeURIComponent(`Claude Code:${r.id}`)}` : null;
 }
 
 function line(r) {
@@ -285,9 +285,9 @@ function render() {
 
 async function load() {
   try {
-    const x = await api('/api/project' + (KEY ? `?k=${encodeURIComponent(KEY)}` : ''));
+    const x = await api(`/api/project${KEY ? `?k=${encodeURIComponent(KEY)}` : ''}`);
     showError(null);
-    snap.set('project.' + SNAP_KEY, x);
+    snap.set(`project.${SNAP_KEY}`, x);
     const sig = JSON.stringify({ ...x, at: 0 });
     if (sig === shown) return;  // nothing new: no repaint
     shown = sig;
