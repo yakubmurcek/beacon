@@ -293,7 +293,7 @@ class Imports(unittest.TestCase):
         for path in [SCRIPT, *(os.path.join(ROOT, d, m + '.py') for d, m in
                                (('collector', 'collect'), ('collector', 'live'), ('hub', 'pricing')))]:
             with open(path, encoding='utf-8') as f:
-                ast.parse(f.read(), path, feature_version=(3, 9))
+                self.assertTrue(ast.parse(f.read(), path, feature_version=(3, 9)).body, path)  # newer syntax raises
 
 
 class Shell(unittest.TestCase):

@@ -65,6 +65,8 @@ class TasksStoreTest(unittest.TestCase):
         self.assertEqual((got['title'], got['body']), ('New title', 'with a second line\n\nthe runbook'))
         got = self.tasks.update(t['id'], {'title': 'Plain rename'})
         self.assertEqual((got['title'], got['body']), ('Plain rename', 'with a second line\n\nthe runbook'))
+        got = self.tasks.update(t['id'], {'title': 'Both', 'body': 'a new runbook'})
+        self.assertEqual((got['title'], got['body']), ('Both', 'a new runbook'))
 
     def test_done_stamps_closed_and_reopening_clears_it(self):
         t = self.tasks.create({'title': 'x'})
