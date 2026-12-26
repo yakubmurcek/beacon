@@ -1,0 +1,237 @@
+"""The market map: what the hub reads from the brain and hands out, who may read it,
+the letter it files, and the page's wiring."""
+
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+from test_tasks import LiveHub  # first: it puts hub/ on the path and the example settings in place
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from marketmap import COLS, MOVE, MarketMap, runs_ads  # noqa: E402
+from outreach import Outreach  # noqa: E402
+from store import Store  # noqa: E402
+from tasks import Tasks  # noqa: E402
+
+from tests import market_fixture as fixture  # noqa: E402
+
+TOKEN = {'Authorization': 'Bearer tok'}
+BASE = {'type': 'FeatureCollection', 'credit': 'Made up', 'features': []}
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding='utf-8') as f:
+        return f.read()
+
+
+class Brain:
+    """A throwaway brain folder with one made-up city in it."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.TemporaryDirectory()
+        self.brain = self.dir.name
+        self.doc = fixture.market(120)
+        self.folder = fixture.write(self.brain, self.doc, BASE)
+        self.m = MarketMap(self.brain)
+        self.first = next(f for f in self.doc['firms'] if f['segment'] == 'first')
+
+    def tearDown(self):
+        self.dir.cleanup()
+        super().tearDown()
+
+    def put(self, name, text):
+        with open(os.path.join(self.folder, name), 'w', encoding='utf-8') as f:
+            f.write(text)
+
+
+class ReadingTest(Brain, unittest.TestCase):
+    def test_every_firm_is_a_short_row_and_the_details_stay_behind(self):
+        v = self.m.view()
+        self.assertEqual((v['city'], len(v['firms']), v['base']), ('Exampleton', 120, True))
+        row = next(dict(zip(COLS, r, strict=False)) for r in v['firms'] if r[0] == self.first['id'])
+        self.assertEqual(
+            (row['name'], row['segment'], row['money_why']), (self.first['name'], 'first', self.first['why_money'][0])
+        )
+        self.assertNotIn('phone', v['cols'])
+        self.assertTrue(all(r[-1] not in (None, '') for r in v['firms']), 'empty ends travel for nothing')
+
+    def test_one_firm_has_everything_and_an_unknown_one_is_refused(self):
+        f = self.m.firm(self.first['id'])
+        self.assertEqual((f['why_need'], f['ico'], f['letter']), (self.first['why_need'], self.first['ico'], False))
+        with self.assertRaises(LookupError):
+            self.m.firm('nobody')
+
+    def test_a_changed_file_is_read_again(self):
+        self.m.view()
+        self.doc['firms'] = self.doc['firms'][:3]
+        fixture.write(self.brain, self.doc)
+        self.assertEqual(len(self.m.view()['firms']), 3)
+
+    def test_the_newest_city_is_shown(self):
+        fixture.write(self.brain, {**fixture.market(5, 'Newtown'), 'made': '2031-05-05'}, None, 'newtown')
+        self.assertEqual((self.m.view()['city'], self.m.view()['base'], self.m.base()), ('Newtown', False, None))
+
+    def test_no_file_and_a_broken_file_are_an_empty_page_not_an_error(self):
+        self.assertEqual(MarketMap(os.path.join(self.brain, 'nowhere')).view(), {'city': None})
+        for text in ('{"city": "Half', '[]', '{"city": "No firms"}'):
+            self.put('exampleton.json', text)
+            with self.assertLogs('beacon.marketmap', 'WARNING'):
+                self.assertEqual(self.m.view(), {'city': None})
+
+    def test_a_script_link_never_reaches_the_page(self):
+        self.doc['firms'][0]['url'] = self.doc['niches'][0]['value_url'] = self.doc['sources'][0]['url'] = (
+            'javascript:alert(1)'
+        )
+        fixture.write(self.brain, self.doc)
+        self.assertNotIn('javascript:', json.dumps([self.m.view(), self.m.firm(self.doc['firms'][0]['id'])]))
+
+    def test_ads_come_from_the_engine_or_from_a_reason(self):
+        for firm, ads in (
+            ({'why_money': ['pays for Google Ads']}, True),
+            ({'why_money': ['no ads found']}, False),
+            ({'why_money': ['downloads a lot']}, False),
+            ({'ads': False, 'why_money': ['pays for ads']}, False),
+            ({'ads': True}, True),
+        ):
+            with self.subTest(firm=firm):
+                self.assertIs(runs_ads(firm), ads)
+
+    def test_what_newer_files_add_is_optional(self):
+        plain, rich = self.first, self.doc['firms'][1]
+        for key in ('sells', 'wants', 'wants_why', 'stale'):
+            plain.pop(key, None)
+        rich.update(sells={'score': 20, 'missing': ['no booking']}, wants='no', wants_why='full until spring')
+        rich['stale'] = {'kind': 'xmas', 'says': 'hours of 2019', 'url': 'javascript:x'}
+        fixture.write(self.brain, self.doc)
+        firms = {r[0]: dict(zip(COLS, r, strict=False)) for r in self.m.view()['firms']}
+        got = [firms[rich['id']][k] for k in ('sells', 'lacks', 'wants', 'wants_why', 'stale')]
+        self.assertEqual(got, [20, ['no booking'], 'no', 'full until spring', 'xmas'])
+        self.assertFalse(any(firms[plain['id']].get(k) for k in ('sells', 'lacks', 'wants', 'stale')))
+        self.assertEqual(self.m.firm(rich['id'])['stale']['url'], '')
+
+    def test_a_firm_that_wants_no_customers_is_not_among_the_first(self):
+        self.first['wants'] = 'no'
+        fixture.write(self.brain, self.doc)
+        self.assertNotIn(self.first['name'], [x['title'] for x in self.m.items()['items']])
+
+    def test_labs_lists_the_first_ones_best_first(self):
+        first = [f for f in self.doc['firms'] if f['segment'] == 'first' and f.get('wants') != 'no']
+        it = self.m.items()
+        self.assertEqual(it['items'][0]['title'], max(first, key=lambda f: f['priority'])['name'])
+        self.assertEqual(it['count'], len(first))
+
+
+class ShotTest(Brain, unittest.TestCase):
+    def shot(self, value):
+        self.first['shot'] = value
+        fixture.write(self.brain, self.doc)
+        return self.m.shot(self.first['id'])
+
+    def test_a_picture_is_served_by_its_firm(self):
+        self.put('shots/a.webp', 'picture')
+        self.assertEqual(self.shot('shots/a.webp'), ('image/webp', b'picture'))
+
+    def test_the_outdated_notice_has_its_own_picture(self):
+        self.first.update(host='a.example.com', stale={'kind': 'xmas'})
+        fixture.write(self.brain, self.doc)
+        self.put('shots/stale-a.example.com.jpg', 'notice')
+        self.assertEqual(self.m.shot(self.first['id'], stale=True), ('image/jpeg', b'notice'))
+        self.first['host'] = '../../secret'
+        fixture.write(self.brain, self.doc)
+        with self.assertRaises(LookupError):
+            self.m.shot(self.first['id'], stale=True)
+
+    def test_nothing_outside_the_pictures_is_served(self):
+        self.put('secret.png', 'no')
+        self.put('shots/note.txt', 'no')
+        os.symlink(os.path.join(self.folder, 'secret.png'), os.path.join(self.folder, 'shots', 'link.png'))
+        for value in (
+            '../secret.png',
+            'shots/../secret.png',
+            os.path.join(self.folder, 'secret.png'),
+            'shots/note.txt',
+            'shots/link.png',
+            'shots/',
+            '..',
+            '',
+        ):
+            with self.subTest(value=value), self.assertRaises(LookupError):
+                self.shot(value)
+
+
+class LetterTest(Brain, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.tasks = Tasks(Store(os.path.join(self.brain, 'u.db')))
+        self.m = MarketMap(self.brain, Outreach(self.brain, os.path.join(self.brain, 'projects'), tasks=self.tasks))
+
+    def test_one_tap_files_one_draft_task_and_the_firm_shows_it(self):
+        t = self.m.letter(self.first['id'], 'short please')
+        body = self.tasks.get(t['id'])['body']
+        for text in (self.first['name'], self.first['pitch'], 'Send nothing', 'short please', MOVE):
+            self.assertIn(text, body)
+        self.assertEqual(self.m.firm(self.first['id'])['agent']['task'], t['id'])
+        self.assertEqual(list(self.m.view()['agents']), [self.first['id']])
+        with self.assertRaisesRegex(ValueError, 'already'):
+            self.m.letter(self.first['id'])
+
+
+class RoutesTest(Brain, LiveHub, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.put('shots/a.png', 'picture')
+        self.first['shot'] = 'shots/a.png'
+        fixture.write(self.brain, self.doc)
+        had = getattr(self.server.Handler, 'market', None)
+        self.addCleanup(setattr, self.server.Handler, 'market', had)
+        self.server.Handler.market = MarketMap(
+            self.brain, Outreach(self.brain, self.brain, tasks=self.server.Handler.tasks)
+        )
+
+    def test_strangers_get_nothing_and_the_token_reads(self):
+        for path in ('', f"/firm?id={self.first['id']}", '/base', f"/shot?id={self.first['id']}"):
+            with self.subTest(path=path):
+                self.assertEqual(self.call('/api/market' + path)[0], 401)
+                self.assertEqual(self.call('/api/market' + path, headers=TOKEN)[0], 200)
+        self.assertEqual(self.call('/api/market/firm?id=nobody', headers=TOKEN)[0], 404)
+
+    def test_only_he_files_a_letter(self):
+        ask = {'id': self.first['id']}
+        self.assertEqual(self.call('/api/market/letter', ask)[0], 401)
+        self.assertEqual(self.call('/api/market/letter', ask, TOKEN)[0], 403)
+        self.assertEqual(self.call('/api/market/letter', {'id': 'nobody'}, self.me())[0], 404)
+        self.assertEqual(self.call('/api/market/letter', ask, self.me())[0], 201)
+        self.assertEqual(self.call('/api/market/letter', ask, self.me())[0], 400)
+
+
+class PageTest(unittest.TestCase):
+    def test_it_sits_right_after_leads(self):
+        links = re.findall(r'<a [^>]*>([A-Z]\w+)</a>', read('web/market.html'))
+        self.assertEqual(links[links.index('Leads') + 1], 'Market')
+
+    def test_nothing_is_loaded_from_elsewhere(self):
+        self.assertNotRegex(read('web/market.html'), r'(src|href)="(https?:)?//')
+        for name in ('market', 'market-charts', 'market-firm', 'market-map', 'market-parts'):
+            with self.subTest(name=name):
+                self.assertNotRegex(read(f'web/{name}.js'), r"(from|import\(|fetch\(|src:)\s*['\"`]https?:")
+
+    def test_no_city_is_written_into_the_code(self):
+        for path in (
+            'hub/marketmap.py',
+            'web/market.js',
+            'web/market-map.js',
+            'web/market-charts.js',
+            'web/market-firm.js',
+            'web/market.html',
+        ):
+            with self.subTest(path=path):
+                self.assertNotRegex(read(path), r'(?i)prague|praha')
+
+
+if __name__ == '__main__':
+    unittest.main()

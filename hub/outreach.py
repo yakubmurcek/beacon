@@ -437,20 +437,33 @@ class Outreach:
             mv = next((m for m in lead.get('moves') or [] if m.get('id') == move), None)
             if not mv:
                 raise ValueError(f'move: {lead["name"]} has no move {move!r} now')
-            cur = lead.get('agent') or {}
-            if cur and cur['status'] != 'done':
-                raise ValueError(f'task {cur["task"]} is already on this lead')
-            if cur.get('fresh') and cur.get('move') == move:
-                raise ValueError(f'task {cur["task"]} just did this; its result shows within minutes')
-            body = mv['brief'].rstrip()
-            note = str(note or '').strip()[:2000]
-            if note:
-                body += f"\n\n## His note (from the Outreach card)\n{note}"
-            body += f"\n\n{MARK} {_mark(lead)}\n{MOVE} {move}\n"
-            fields = {'title': mv.get('task') or f"{mv['label']}: {lead['name']}", 'body': body,
-                      'project': mv.get('project') or lead['project'],
-                      'tags': ['claude'], 'status': 'todo', 'priority': 2}
-            return self.tasks.create(fields, author) if author else self.tasks.create(fields)
+            return self._file(lead, mv, note, author)
+
+    def hand(self, lead, mv, note='', author=None):
+        """The same for a firm that is no lead yet (hub/marketmap.py): its page built the lead and the move."""
+        with self.move_lock:
+            return self._file(dict(lead, agent=self.agents().get(_mark(lead))), mv, note, author)
+
+    mark = staticmethod(_mark)
+
+    def _file(self, lead, mv, note, author):
+        """The task of a move, refused while another agent task on the lead is open. The caller holds move_lock."""
+        if not self.tasks:
+            raise ValueError('no task store')
+        cur, move = lead.get('agent') or {}, mv['id']
+        if cur and cur['status'] != 'done':
+            raise ValueError(f'task {cur["task"]} is already on this lead')
+        if cur.get('fresh') and cur.get('move') == move:
+            raise ValueError(f'task {cur["task"]} just did this; its result shows within minutes')
+        body = mv['brief'].rstrip()
+        note = str(note or '').strip()[:2000]
+        if note:
+            body += f"\n\n## His note (from the Outreach card)\n{note}"
+        body += f"\n\n{MARK} {_mark(lead)}\n{MOVE} {move}\n"
+        fields = {'title': mv.get('task') or f"{mv['label']}: {lead['name']}", 'body': body,
+                  'project': mv.get('project') or lead['project'],
+                  'tags': ['claude'], 'status': 'todo', 'priority': 2}
+        return self.tasks.create(fields, author) if author else self.tasks.create(fields)
 
     def build(self):
         """Every lead, research row and group count, from the sources as they are now."""

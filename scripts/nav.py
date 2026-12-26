@@ -61,7 +61,8 @@ NAV = [
                       ('wall', 'Wall', '/lighthouse/dashboard')]),
     ('tasks', 'Tasks', [('tasks', 'Tasks', '/tasks')]),
     ('decisions', 'Decisions', [('decisions', 'Decisions', '/decisions')]),
-    ('business', 'Business', [('outreach', 'Leads', '/outreach#leads'), ('research', 'Research', '/outreach#research'),
+    ('business', 'Business', [('outreach', 'Leads', '/outreach#leads'), ('market', 'Market', '/market'),
+                              ('research', 'Research', '/outreach#research'),
                               ('money', 'Money', '/budget'), ('meetings', 'Meetings', '/meetings'),
                               ('events', 'Events', '/events'),
                               ('clients', 'Clients', '/clients')]),
@@ -80,7 +81,8 @@ PAGES = {'team.html': 'team', 'buildlog.html': 'buildlog', 'tasks.html': 'tasks'
          'ai.html': 'ai', 'machines.html': 'machines', 'power.html': 'power', 'labs.html': 'labs',
          'inbox.html': 'inbox', 'week.html': 'week', 'journey.html': 'journey', 'usage-map.html': 'usage-map', 'map.html': 'map',
          'meetings.html': 'meetings', 'beacon-map.html': 'beacon-map',
-         'today.html': 'today', 'events.html': 'events', 'clients.html': 'clients'}
+         'today.html': 'today', 'events.html': 'events', 'clients.html': 'clients',
+         'market.html': 'market'}
 
 
 def header_nav(page):
