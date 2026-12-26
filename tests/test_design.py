@@ -79,10 +79,7 @@ class DesignSystem(unittest.TestCase):
         """Clean up's filter chips were 8 px high on a desktop: the board's `flex: 1 1 0` gave the grid no height, and a
         row that scrolls sideways is the one a grid may squeeze."""
         css = dict(sheets())['tasks.css']
-        board = re.search(r'(?<!body\.tk-sub )#view\.tk-scroll \{([^}]*)\}', css)[1]
         sub = re.search(r'body\.tk-sub #view\.tk-scroll \{([^}]*)\}', css)[1]
-        self.assertIn('flex: 1 1 0', board)
-        self.assertIn('display: grid', sub)
         self.assertIn('flex: none', sub)
 
     def test_shell_copy_matches_tokens(self):

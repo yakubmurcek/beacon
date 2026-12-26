@@ -122,7 +122,6 @@ def strip_mark(line):
 # ------------------------------------------------------------ a reply that is data, not words
 # A job's `claude -p` answers in JSON (2026-12-26: 108 of 189 finished cards read `{"claims": [`). Its card says what
 # is in it. Read here on the way in and again on the way out, so rows stored before this read well too.
-DATA = re.compile(r'\s*(?:```\w*\s*)?(?:\{\s*(?:"|\}?\s*$)|\[\s*(?:[{"]|\]?\s*$))')
 SAYS = ('summary', 'message', 'result', 'verdict', 'text', 'title', 'question', 'answer', 'error', 'why')
 NO_WORDS = 'Sent back data, with no words in it'
 
@@ -140,36 +139,31 @@ def list_words(name, rows):
     """'12 claims, 2 not ok: <the first of them>' for a list in the data."""
     what = f'{len(rows)} {name[:-1] if len(rows) == 1 and name.endswith("s") else name}'
     if rows and all(isinstance(r, dict) and isinstance(r.get('ok'), bool) for r in rows):
-        bad = [r for r in rows if not r['ok']]
-        if not bad:
-            return f'{what}, all ok'
-        what, rows = f'{what}, {len(bad)} not ok', bad
+        rows = [r for r in rows if not r['ok']]
+        what += f', {len(rows)} not ok' if rows else ', all ok'
     said = first_words(rows)
     return f'{what}: {said}' if said else what
 
 
 def data_words(text):
     """A JSON reply as one line he can read; None when the text is words already."""
-    text = str(text or '')
-    if not DATA.match(text):
+    text = str(text or '').strip().strip('`').removeprefix('json').strip()
+    head = ''.join(text.split())
+    if head not in ('{', '[', '{}', '[]') and head[:2] not in ('{"', '[{', '["'):
         return None
-    body = re.sub(r'^\s*```\w*\s*|\s*```\s*$', '', text)
     try:
-        v = json.loads(body)
+        v = json.loads(text)
     except ValueError:  # cut short (REPLY_MAX), or its first line only: the name of its list and its first text
-        name = re.search(r'"(\w+)"\s*:\s*\[', body)
-        said = re.search(r':\s*"((?:[^"\\]|\\.)*[^"\\\s](?:[^"\\]|\\.)*)"', body)
-        words = ' '.join(re.sub(r'\\(?:u[0-9a-fA-F]{4}|.)', ' ', said[1]).split()) if said else ''
+        name, said = re.search(r'"(\w+)": ?\[', text), re.search(r'": ?"([^"\\]+)', text)
         head = f'A list of {name[1].replace("_", " ")}' if name else ''
-        return ': '.join(x for x in (head, words) if x) or NO_WORDS
+        return ': '.join(x for x in (head, said and said[1]) if x) or NO_WORDS
     if isinstance(v, list):
         return list_words('items', v)
-    said = next((first_words(v[k]) for k in SAYS if isinstance(v.get(k), str) and v[k].strip()), '')
-    if said:
+    if said := next((v[k] for k in SAYS if isinstance(v.get(k), str) and v[k].strip()), ''):
         return said
-    lists = [(k.replace('_', ' '), x) for k, x in v.items() if isinstance(x, list)]
-    if lists:
-        return list_words(*lists[0])
+    for k, x in v.items():
+        if isinstance(x, list):
+            return list_words(k.replace('_', ' '), x)
     facts = [f'{k.replace("_", " ")}: {x}' for k, x in v.items() if isinstance(x, (str, int, float))]
     return ', '.join(facts) or NO_WORDS
 
@@ -179,9 +173,7 @@ def in_words(e):
     stand-in button for a next step it never had."""
     line, nxt = e.get('line'), e.get('next')
     if data_words(line) is not None:
-        whole = data_words(e.get('reply'))
-        line = clip(whole if whole is not None else data_words(line), LINE_MAX)
-        nxt = None
+        line, nxt = clip(data_words(e.get('reply')) or data_words(line), LINE_MAX), None
     elif nxt and not re.search(r'\w', nxt):
         nxt = None
     if line == e.get('line') and nxt == e.get('next'):

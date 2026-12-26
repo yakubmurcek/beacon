@@ -74,11 +74,10 @@ class Running:
 
     def _commit(self):
         try:
-            r = subprocess.run(['git', '-C', self.root, 'rev-parse', 'HEAD'], capture_output=True, text=True,
-                               timeout=5, check=False)
-        except (OSError, subprocess.SubprocessError):
+            return subprocess.check_output(['git', '-C', self.root, 'rev-parse', 'HEAD'], text=True, timeout=5,
+                                           stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.SubprocessError):  # no git here, or a copy that is no checkout
             return None
-        return r.stdout.strip() or None if r.returncode == 0 else None
 
     def _python(self):
         out: set[str] = set(self.LOOSE)
