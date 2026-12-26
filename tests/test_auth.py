@@ -92,7 +92,7 @@ class AskTailscaledTest(unittest.TestCase):
 
 
 READ = {'/api/meetings': 'meetings', '/api/clients': 'labs', '/api/eventscout': 'eventscout', '/api/week': 'week',
-        '/api/knowledge/overview': 'knowledge'}
+        '/api/knowledge/overview': 'knowledge', '/api/today': 'today'}
 PRIVATE = {*READ, '/api/ux', '/api/map', '/api/job-runs', '/api/job-runs/log', '/api/moves', '/api/labs/views',
            '/api/talk/mirror', '/api/tasks/auth', '/api/buildlog', '/api/knowledge/', '/api/shown/', '/api/questions/file/'}
 # What any device on the tailnet may read. A new route goes here or into PRIVATE: somebody decides who reads it.
@@ -141,7 +141,7 @@ class PrivatePagesTest(LiveHub, unittest.TestCase):
 
 BELOW = {'/api/tasks': '/api/tasks/1', '/api/questions': '/api/questions/1/answer', '/api/rules/': '/api/rules/1',
          '/api/endings': '/api/endings/clear', '/api/labs/': '/api/labs/ask', '/api/logins/': '/api/logins/start',
-         '/api/talk/': '/api/talk/say', '/mcp/': '/mcp/wrong-key'}
+         '/api/talk/': '/api/talk/say', '/api/today/': '/api/today/mark', '/mcp/': '/mcp/wrong-key'}
 REFUSED = {'/api/ux': 204, '/mcp/wrong-key': 404}  # dropped without a word; no such link (test_beacon_mcp has the keys)
 
 
