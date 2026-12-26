@@ -7,6 +7,7 @@ import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
 import { shownValue } from './outcomes.js';
+import { dueOf, parseCapture } from './tasks-capture.js';
 
 mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
@@ -61,12 +62,29 @@ function take([t, live, p, q, out, done, flow]) {
   state.loaded = true;
 }
 
-async function load() {
-  try {
-    const got = await Promise.all([api('/api/tasks?status=open&limit=2000&brief=1'), api('/api/live').catch(() => null),
+/** Writes started and ended: a read that overlapped one may hold the list from before it. */
+let writes = 0;
+/** @template T @param {Promise<T>} sent @returns {Promise<T>} */
+function writing(sent) {
+  writes++;
+  return sent.finally(() => { writes++; });
+}
+
+const readAll = () => Promise.all([api('/api/tasks?status=open&limit=2000&brief=1'), api('/api/live').catch(() => null),
       api('/api/tasks/projects'), api('/api/questions?status=open&limit=200').catch(() => null),
       api('/api/outcomes').catch(() => null), api('/api/tasks?status=done&limit=300&brief=rows').catch(() => null),
       api('/api/tasks/flow?days=14').catch(() => null)]);
+
+async function load() {
+  try {
+    let got, seen;
+    // a done ticked while this read was on its way must not come back for one refresh: read again after it
+    for (let tries = 0; tries < 3; tries++) {
+      seen = writes;
+      got = await readAll();
+      if (seen === writes) break;
+    }
+    if (seen !== writes && state.loaded) return;  // he is writing faster than the hub answers: the next poll has it
     take(got);
     snap.set('tasks', got);
     if (got[3]) setDecisionsBadge(Number(got[3].on_him) || 0);
@@ -87,21 +105,40 @@ async function load() {
   } else state.sig = null;
 }
 
+/** One change to a task. `undo`: { text, fields, after? } offers the way back. Closing a task withdraws its open cards
+ * (hub), so the undo of a close opens those again. */
 async function save(id, fields, undo) {
+  const closing = fields.status === 'done' || fields.status === 'dropped';
+  const cards = closing ? state.questions.filter((q) => q.task_id === id).map((q) => q.id) : [];
   try {
-    const t = listed(await api(`/api/tasks/${id}`, fields));
+    const t = listed(await writing(api(`/api/tasks/${id}`, fields)));
+    const held = fields.status === 'done' && t.status !== 'done';  // done means merged (hub/tasks.py update)
     const i = state.tasks.findIndex((x) => x.id === id);
     if (t.status === 'todo' || t.status === 'doing') {
       if (i >= 0) state.tasks[i] = t; else state.tasks.unshift(t);
     } else if (i >= 0) state.tasks.splice(i, 1);
-    if (undo) toast(undo.text, () => save(id, undo.fields));
+    if (undo) toast(held ? 'Not done yet: it closes by itself when its PR merges' : undo.text, async () => {
+      await save(id, undo.fields);
+      undo.after?.();
+      if (!held) await reopenCards(cards);
+    });
+    else if (held) toast('Not done yet: it closes by itself when its PR merges');
     // The task editor updates its own fields; rebuilding it would throw away a half-typed edit.
     if (!editing()) void render();
     if (panel.id === id && current().view === 'task') void openPanel(id, true);
     return t;
   } catch (e) {
     showError(e);
+    if (!editing()) void render();  // the card that was sliding away comes back
   }
+}
+
+/** Opens the cards a closed task withdrew; one he answered meanwhile on another device keeps its answer. @param {number[]} ids */
+async function reopenCards(ids) {
+  for (const id of ids) {
+    try { await writing(api(`/api/questions/${id}/reopen`, { withdrawn: true })); } catch (e) { showError(e); }
+  }
+  if (ids.length) void load();
 }
 
 // One task as the list API gives it: session ids and the latest note (a single task comes
@@ -140,10 +177,15 @@ const stuckText = (t) => `Queued ${ago(t.updated_at)}, not picked up: `
   + (state.agentPickup ? `the agent last started a task ${ago(state.agentPickup)}` : 'the agent has not started a task yet')
   + ' (paused, busy or at its limit)';
 
-const handToAgent = (t) => save(t.id, { tags: [...new Set([...t.tags, AGENT_TAG])], status: 'todo' },
+const handToAgent = (t) => save(t.id, { tags: [...new Set([...t.tags.filter((x) => x !== 'parked'), AGENT_TAG])], status: 'todo' },
   { text: `Handed to the agent: ${t.title}`, fields: { tags: t.tags, status: t.status } });
-const takeBack = (t) => save(t.id, { tags: t.tags.filter((x) => x !== AGENT_TAG) },
-  { text: `Back with you: ${t.title}`, fields: { tags: t.tags } });
+// back to todo as well: a started task without the tag still counts as an agent's (whose)
+// (one that waits for its merge stays started: a new status would end that hold, and the merge would not close it)
+const takeBack = (t) => {
+  const held = t.tags.includes('awaiting-merge');
+  return save(t.id, { tags: t.tags.filter((x) => x !== AGENT_TAG), ...(held ? {} : { status: 'todo' }) },
+    { text: `Back with you: ${t.title}`, fields: { tags: t.tags, ...(held ? {} : { status: t.status }) } });
+};
 
 // ------------------------------------------------------------------ rows
 
@@ -152,8 +194,8 @@ function taskMenu(t) {
     withAgent(t) ? ['Take back from the agent', () => takeBack(t)] : ['Hand to the agent', () => handToAgent(t)],
     '-',
     [t.status === 'doing' ? 'Back to to do' : 'Start (doing)', () => save(t.id, { status: t.status === 'doing' ? 'todo' : 'doing' })],
-    ['Snooze to tomorrow', () => save(t.id, { due: pragueToday(1) }, { text: 'Snoozed to tomorrow', fields: { due: t.due } })],
-    ['Snooze a week', () => save(t.id, { due: pragueToday(7) }, { text: 'Snoozed a week', fields: { due: t.due } })],
+    ['Snooze to tomorrow', () => snooze(t, 1, 'Snoozed to tomorrow')],
+    ['Snooze a week', () => snooze(t, 7, 'Snoozed a week')],
     t.due && ['Clear due date', () => save(t.id, { due: null })],
     '-',
     ...[1, 2, 3, 4].map((p) => [`Priority: ${PRIORITY[p]}${t.priority === p ? ' ✓' : ''}`, () => save(t.id, { priority: p })]),
@@ -295,9 +337,10 @@ const isAside = (t) => isParked(t) || isIdea(t);
 const isGoal = (t) => t.tags.includes('goal');
 const isStale = (t) => !isAside(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
 
-const snooze = (t, days, text) => save(t.id, { due: pragueToday(days) }, { text, fields: { due: t.due } });
+/** The same task another day, at the hour it had. */
+const movedTo = (t, days) => pragueToday(days) + (t.due || '').slice(10);
+const snooze = (t, days, text) => save(t.id, { due: movedTo(t, days) }, { text, fields: { due: t.due } });
 const done = (t) => save(t.id, { status: 'done' }, { text: `Done: ${t.title}`, fields: { status: t.status } });
-const drop = (t) => save(t.id, { status: 'dropped' }, { text: `Dropped: ${t.title}`, fields: { status: t.status } });
 
 // Whose move a task waits on (2026-11-24: "very unclear when I wake up"; 70 of 75 started tasks were agent
 // work, and they flooded Today). His: an agent asks him, a blocking card, his own (👤) step, or a dated task
@@ -335,7 +378,7 @@ const duePill = (due) => due && h('span', { class: `tpill due${due.overdue ? ' o
 // that filter the list), Agents on it (a dot per agent task), Your week and Done vs new. The page itself never
 // scrolls on a desktop, only the list does (his words: "literally everything scrolls ... even the top bar").
 // A task opens in a panel the same width as the right column ("always unified"); a tap elsewhere closes it.
-const board = { project: null, week: null, bar: null, drawn: '', rows: 10, enter: false };
+const board = { project: null, week: null, bar: null, drawn: '', rows: 10, enter: false, goalDraft: '', goalBusy: false };
 const TOP_PROJECTS = 5;
 const OTHER = '_other';
 
@@ -496,18 +539,21 @@ function goalTile(today) {
       h('button', { class: 'tk-tick', 'aria-label': `Done: ${shortTitle(goal)}`, onclick: () => doneSoon(goal, tile) }, icon('check')));
     return tile;
   }
-  const input = h('input', { type: 'text', name: 'goal', 'aria-label': "Today's goal", autocomplete: 'off', placeholder: 'what will a user get?' });
+  const input = h('input', { type: 'text', name: 'goal', 'aria-label': "Today's goal", autocomplete: 'off', placeholder: 'what will a user get?', value: board.goalDraft,
+    oninput: (e) => { board.goalDraft = e.target.value; } });
   const submit = async (e) => {
     e.preventDefault();
-    const p = parseCapture(/** @type {HTMLInputElement} */ (input).value.trim());
-    if (!p.text) return;
+    const p = parsed(/** @type {HTMLInputElement} */ (input).value.trim());
+    if (!p.text || board.goalBusy) return;  // a second Enter while the first is on its way made two goals
+    board.goalBusy = true;
     try {
-      const due = p.day ? `${p.day}${p.time ? `T${p.time}` : ''}` : today;  // "… friday" sets its own day, as in Add a task
-      state.tasks.unshift(listed(await api('/api/tasks', { body: p.text, project: p.project || undefined, tags: ['goal'], due,
-        ...(p.priority ? { priority: p.priority } : {}) })));
+      const due = dueOf(p) || today;  // "… friday" sets its own day, as in Add a task
+      state.tasks.unshift(listed(await writing(api('/api/tasks', { body: p.text, project: p.project || undefined, tags: ['goal'], due,
+        ...(p.priority ? { priority: p.priority } : {}) }))));
+      board.goalDraft = '';
       showError(null);
       void render();
-    } catch (err) { showError(err); }
+    } catch (err) { showError(err); } finally { board.goalBusy = false; }
   };
   return h('form', { class: 'tk-goal', onsubmit: submit }, icon('target'), h('b', {}, "Today's goal"), h('span', { class: 'tk-goal-sep' }, '·'), input);
 }
@@ -516,12 +562,12 @@ function waitingTile(pile) {
   const segs = topProjects(pile.mine);
   const top = new Set(segs.map((x) => x.p));
   const lateN = pile.mine.filter((t) => isLate(t) && inFilter(t, top)).length;
-  const picked = segs.find((x) => x.p === board.project);
+  const shownN = pile.mine.filter((t) => inFilter(t, top)).length;
   const cls = (p) => (board.project === p ? ' on' : board.project ? ' dim' : '');
   return h('section', { class: 'tk-tile wide' },
     h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Your moves'),
       h('span', { class: 'tk-pk' }, board.project ? `Showing ${filterName(board.project)} · tap again for all` : 'Tap a project to filter your list')),
-    h('div', { class: 'tk-bigline' }, h('span', { class: 'tk-big' }, String(picked ? picked.n : pile.mine.length)),
+    h('div', { class: 'tk-bigline' }, h('span', { class: 'tk-big' }, String(shownN)),
       h('span', {}, 'tasks', lateN > 0 && [' · ', h('span', { class: 'late' }, `${lateN} late`)])),
     segs.length > 0 && h('div', { class: 'tk-stack', role: 'presentation' }, segs.map((x) => h('span', { class: cls(x.p).trim(),
       style: `--pc:${filterColor(x.p)};flex:${x.n}`, title: `${filterName(x.p)}: ${x.n}`, onclick: () => setFilter(x.p) }))),
@@ -545,7 +591,7 @@ function agentsTile(pile) {
     rows.length > 0 && h('div', { class: 'tk-dots', role: 'img', 'aria-label': `${rows.length} agent tasks in ${groups.length} projects, ${live} working now` },
       groups.flatMap(([p, rs]) => [...rs].sort((a, b) => Number(b.live) - Number(a.live)).map((r) => h('i', {
         class: `${r.live ? 'live' : ''}${board.project && !inFilter(r.t, top) ? ' dim' : ''}`.trim(), style: `--pc:${projectColor(p)};--i:${Math.min(i++, 80)}`,
-        title: `${pname(p) || 'Personal'} · ${shortTitle(r.t)}`, onclick: () => setFilter(top.has(p) ? p : OTHER) })))),
+        title: `${pname(p) || 'Personal'} · ${shortTitle(r.t)}`, onclick: () => setFilter(p) })))),
     h('p', { class: 'tk-pk' }, board.project ? `${pickedN} agent ${pickedN === 1 ? 'task' : 'tasks'} on ${filterName(board.project)}`
       : rows.length ? 'Tap a dot to see its project' : 'No agent holds a task right now'));
 }
@@ -623,7 +669,7 @@ function drawBoard(fresh) {
 
 // ---- the task panel: one task, everything the old task page said at a glance; the full editor is one tap away
 
-const panel = { id: /** @type {number | null} */ (null), task: /** @type {any} */ (null), qs: /** @type {any[]} */ ([]), notesAll: false, poll: 0 };
+const panel = { id: /** @type {number | null} */ (null), task: /** @type {any} */ (null), qs: /** @type {any[]} */ ([]), notesAll: false, poll: 0, draft: '', noting: false };
 const openId = () => (current().view === 'task' && /^\d+$/.test(current().arg) ? Number(current().arg) : null);
 
 const STATUS = {
@@ -662,15 +708,17 @@ function panelDecisions(qs) {
 function panelNotes(t) {
   const notes = [...t.comments].reverse();
   const shown = panel.notesAll ? notes : notes.slice(0, 3);
-  const input = h('input', { type: 'text', placeholder: 'Add a note', 'aria-label': 'Add a note', class: 'tk-note-in' });
+  const input = h('input', { type: 'text', placeholder: 'Add a note', 'aria-label': 'Add a note', class: 'tk-note-in',
+    value: panel.draft, oninput: (e) => { panel.draft = e.target.value; } });
   const add = async (e) => {
     e.preventDefault();
     const text = /** @type {HTMLInputElement} */ (input).value.trim();
-    if (!text) return;
+    if (!text || panel.noting) return;
+    panel.noting = true;
     try {
-      t.comments.push(await api(`/api/tasks/${t.id}/comments`, { text }));
-      fillPanel();
-    } catch (err) { showError(err); }
+      t.comments.push(await writing(api(`/api/tasks/${t.id}/comments`, { text })));
+      if (panel.id === t.id) { panel.draft = ''; panel.task = t; fillPanel(); }
+    } catch (err) { showError(err); } finally { panel.noting = false; }
   };
   return h('section', { class: 'tk-sec' }, h('div', { class: 'tk-lab' }, 'Notes', h('em', {}, String(notes.length))),
     shown.map((c) => h('div', { class: 'tk-nt' }, h('span', { class: 'tk-nw' }, `${c.author === window.BEACON.owner.id ? 'You' : c.author} · ${ago(c.at)}`),
@@ -702,8 +750,7 @@ const journeyLink = (t) => t.sessions.length > 0 && h('a', { class: 'tk-btn soft
 
 /** The step he or an agent stands on, in a box under the title. */
 function stepBox(t) {
-  const list = state.tasks.find((x) => x.id === t.id);
-  const step = t.next_step || list?.next_step;
+  const step = t.next_step;
   if (t.status === 'done' || t.status === 'dropped') {
     const note = resultNote(t);
     return note && h('div', { class: 'tk-step' }, h('div', { class: 'tk-lab' }, 'Result'), h('div', { class: 'md', html: markdown(firstLine(note.text)) }));
@@ -749,7 +796,9 @@ function fillPanel() {
   if (!panel.task) return;
   el.style.setProperty('--pc', projectColor(panel.task.project));
   const top = el.scrollTop;
+  const typing = document.activeElement?.matches('.tk-note-in');
   el.replaceChildren(...[panelBody(panel.task)].flat(2).filter(Boolean));
+  if (typing) /** @type {HTMLElement | null} */ (el.querySelector('.tk-note-in'))?.focus();
   el.scrollTop = top;
 }
 
@@ -758,7 +807,7 @@ async function openPanel(id, refresh = false) {
   const el = $('tk-panel');
   for (const r of document.querySelectorAll('.tk-row')) r.classList.toggle('on', Number(/** @type {HTMLElement} */ (r).dataset.id) === id);
   if (panel.id !== id) {
-    panel.id = id; panel.notesAll = false; panel.qs = [];
+    panel.id = id; panel.notesAll = false; panel.qs = []; panel.draft = '';
     const list = state.tasks.find((x) => x.id === id);
     panel.task = list ? { ...list, comments: [], sessions: [], plan: [] } : null;
     el.classList.remove('out');
@@ -891,22 +940,27 @@ function viewTriage(pile) {
       h('span', {}, state.tasks.filter((x) => !withAgent(x) && !agentAsks(x) && d.pick(x) && !triageSeen.has(x.id)).length))));
   if (!t) return [tabs, h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
     h('h2', {}, 'Pile cleared'), h('p', {}, h('a', { href: '#/now' }, 'Back to Today')))];
-  const seen = () => { triageSeen.add(t.id); };
-  const act = (fn) => async () => { if (await fn() !== undefined) seen(); void render(); };
+  const act = (fn) => async () => { if (await fn() !== undefined) triageSeen.add(t.id); void render(); };
+  // an undo deals the card again; `touch: false` (a drop) keeps its old date, so it comes back to this same pile
+  const change = (fields, text, back) => save(t.id, fields, { text, fields: back, after: () => { triageSeen.delete(t.id); void render(); } });
   const due = dueLabel(t.due);
   /** @type {[string, string, () => Promise<void>, string?][]} */
   const actions = kind === 'late' ? [
-    ['Today', 't', act(() => save(t.id, { due: pragueToday() }, { text: 'Moved to today', fields: { due: t.due } })), 'primary'],
-    ['In a week', 'w', act(() => save(t.id, { due: pragueToday(7) }, { text: 'Back in a week', fields: { due: t.due } }))],
-    ['No date', 'n', act(() => save(t.id, { due: null }, { text: 'Date cleared', fields: { due: t.due } }))],
+    ['Today', 't', act(() => change({ due: movedTo(t, 0) }, 'Moved to today', { due: t.due })), 'primary'],
+    ['In a week', 'w', act(() => change({ due: movedTo(t, 7) }, 'Back in a week', { due: t.due }))],
+    ['No date', 'n', act(() => change({ due: null }, 'Date cleared', { due: t.due }))],
   ] : kind === 'high' ? [
-    ['Not urgent', 'n', act(() => save(t.id, { priority: 3 }, { text: `Normal priority: ${t.title}`, fields: { priority: t.priority } })), 'primary'],
+    ['Not urgent', 'n', act(() => change({ priority: 3 }, `Normal priority: ${t.title}`, { priority: t.priority })), 'primary'],
     ['Yes, urgent', 'k', act(() => save(t.id, {}))],
   ] : [
-    ['Keep', 'k', act(() => save(t.id, t.tags.includes('parked') ? { tags: t.tags.filter((x) => x !== 'parked') } : {}, { text: `Kept: ${t.title}`, fields: {} })), 'primary'],
-    ['In a week', 'w', act(() => save(t.id, { due: pragueToday(7) }, { text: 'Back in a week', fields: { due: t.due } }))],
+    ['Keep', 'k', act(async () => {
+      const kept = await save(t.id, {});  // no Undo: keeping only touches it, and an undo would touch it again
+      if (kept) toast(`Kept: ${t.title}`);
+      return kept;
+    }), 'primary'],
+    ['In a week', 'w', act(() => change({ due: movedTo(t, 7) }, 'Back in a week', { due: t.due }))],
   ];
-  actions.push(['Drop', 'd', act(() => drop(t)), 'danger'], ['Agent', 'a', act(() => handToAgent(t))], ['Skip', 's', act(() => true)]);
+  actions.push(['Drop', 'd', act(() => change({ status: 'dropped', touch: false }, `Dropped: ${t.title}`, { status: t.status, touch: false })), 'danger'], ['Agent', 'a', act(() => handToAgent(t))], ['Skip', 's', act(() => true)]);
   triageKeys = Object.fromEntries(actions.map(([, key, fn]) => [key, fn]));
   return [
     tabs,
@@ -956,7 +1010,7 @@ async function dropAll(project, tasks, btn) {
   for (const b of document.querySelectorAll('.stale-projects button')) /** @type {HTMLButtonElement} */ (b).disabled = true;
   const gone = [];
   for (const t of tasks) {
-    try { await api(`/api/tasks/${t.id}`, { status: 'dropped', touch: false }); } catch (e) { showError(e); break; }
+    try { await writing(api(`/api/tasks/${t.id}`, { status: 'dropped', touch: false })); } catch (e) { showError(e); break; }
     gone.push(t);
     if (btn.isConnected) btn.textContent = `Dropping ${gone.length} of ${tasks.length}…`;
   }
@@ -975,11 +1029,9 @@ async function dropAll(project, tasks, btn) {
     const back = bulk.gone, cards = bulk.cards;
     bulk.gone = []; bulk.cards = [];
     for (const t of back) {
-      try { await api(`/api/tasks/${t.id}`, { status: t.status, touch: false }); } catch (e) { showError(e); }
+      try { await writing(api(`/api/tasks/${t.id}`, { status: t.status, touch: false })); } catch (e) { showError(e); }
     }
-    for (const id of cards) {
-      try { await api(`/api/questions/${id}/reopen`, {}); } catch (e) { showError(e); }
-    }
+    await reopenCards(cards);
     void load();
   }, BULK_UNDO_MS);
 }
@@ -987,18 +1039,32 @@ let triageKeys = {};
 
 const liveIn = (project) => state.live.filter((s) => s.project === project && s.state !== 'done');
 
+const CLOSED_READ = 300, CLOSED_STEP = 50;
+function closedRow(t) {
+  return h('li', { class: 'task closed' },
+    h('button', { class: 'check on', title: 'Reopen', 'aria-label': `Reopen: ${t.title}`, onclick: () => save(t.id, { status: 'todo' }).then(() => route()) }),
+    h('a', { class: 'body', href: `#/task/${t.id}` }, h('span', { class: 'title' }, shortTitle(t)),
+      h('span', { class: 'meta' }, projChip(t.project), h('span', {}, `${t.status} ${ago(t.closed_at || t.updated_at)}`))));
+}
+
+/** Open and closed are two reads: one limit over both let a pile of newer closed ones push open tasks out. */
 async function viewSearch(q) {
   if (!q.trim()) return h('p', { class: 'muted empty' }, 'Type to search every task, open and closed.');
-  const res = await api(`/api/tasks?status=all&q=${encodeURIComponent(q)}&limit=200`).catch((e) => { showError(e); return { tasks: [] }; });
-  const open = res.tasks.filter((t) => t.status === 'todo' || t.status === 'doing');
-  const closed = res.tasks.filter((t) => !open.includes(t));
+  const read = (status, limit) => api(`/api/tasks?status=${status}&q=${encodeURIComponent(q)}&limit=${limit}&brief=1`)
+    .then((r) => r.tasks).catch((e) => { showError(e); return null; });
+  const [open, closed] = await Promise.all([read('open', 2000), read('done,dropped', CLOSED_READ)]);
+  let shown = Math.min(CLOSED_STEP, closed?.length || 0);
+  const list = h('ul', { class: 'tasks' }, (closed || []).slice(0, shown).map(closedRow));
   return [
-    section(`Open matching “${q}”`, open, { always: true, empty: 'No open task matches.' }),
-    closed.length && h('section', { class: 'group closed' }, h('h2', {}, 'Closed', h('span', { class: 'n' }, closed.length)),
-      h('ul', { class: 'tasks' }, closed.slice(0, 50).map((t) => h('li', { class: 'task closed' },
-        h('button', { class: 'check on', title: 'Reopen', onclick: () => save(t.id, { status: 'todo' }).then(() => route()) }),
-        h('a', { class: 'body', href: `#/task/${t.id}` }, h('span', { class: 'title' }, shortTitle(t)),
-          h('span', { class: 'meta' }, projChip(t.project), h('span', {}, `${t.status} ${ago(t.closed_at || t.updated_at)}`))))))),
+    open ? section(`Open matching “${q}”`, open, { always: true, limit: 60, step: 60, empty: 'No open task matches.' })
+      : h('p', { class: 'muted empty' }, 'The search failed. Try again in a moment.'),
+    closed?.length > 0 && h('section', { class: 'group closed' },
+      h('h2', {}, 'Closed', h('span', { class: 'n' }, closed.length === CLOSED_READ ? `newest ${CLOSED_READ}` : closed.length)), list,
+      closed.length > shown && h('button', { class: 'show-all', onclick: (e) => {
+        list.append(...closed.slice(shown, shown + CLOSED_STEP).map(closedRow));
+        shown += CLOSED_STEP;
+        if (shown >= closed.length) e.currentTarget.remove();
+      } }, 'Show more closed')),
   ];
 }
 
@@ -1049,13 +1115,14 @@ async function viewTask(id) {
   const comments = h('ul', { class: 'comments' }, t.comments.map(noteItem));
   const notesCount = h('span', { class: 'n' }, t.comments.length);
   const addComment = h('button', { onclick: async () => {
-    if (!comment.value.trim()) return;
+    if (!comment.value.trim() || addComment.disabled) return;
+    addComment.disabled = true;
     try {
-      const c = await api(`/api/tasks/${t.id}/comments`, { text: comment.value });
+      const c = await writing(api(`/api/tasks/${t.id}/comments`, { text: comment.value }));
       comments.append(noteItem(c));
       notesCount.textContent = comments.children.length;
       comment.value = '';
-    } catch (e) { showError(e); }
+    } catch (e) { showError(e); } finally { addComment.disabled = false; }
   } }, 'Add note');
 
   let agent = agentBar(t), sessions = sessionsSection(t) || h('span', { hidden: true }), live = liveCard(t), top = glance(t);
@@ -1140,8 +1207,7 @@ function glanceState(t) {
   if (t.waiting_on_him || agentAsks(l)) return { key: 'asks', ...GLANCE.waiting };
   const st = workState(l, t.sessions.filter((s) => s.state).map((s) => ({ ...s, id: s.session_id })));
   if (st.key === 'asks') return { key: 'asks', ...GLANCE.waiting };
-  // next_step comes only with the list, not /api/tasks/ID: read it from the list copy, as the home row does
-  const step = t.next_step || state.tasks.find((x) => x.id === t.id)?.next_step;
+  const step = t.next_step;
   if (t.status === 'todo' && !withAgent(t) && !(step && !step.mine) && st.key === 'queued') return { key: 'idle', ...GLANCE.mine };
   return { key: st.key, ...WORK[st.key] };
 }
@@ -1405,61 +1471,13 @@ function autoGrow(el) {
 }
 
 // One line does it all: "Call the plumber #house-cleanup !1 tomorrow 14:00". The words for
-// project, priority and day come out of the title and show as chips while he types.
-// Full day names only: "po", "ne", "so", "sun" are everyday words in a title.
-const WEEKDAYS = [['sunday', 'neděle', 'nedele', 'v neděli'], ['monday', 'mon', 'pondělí', 'pondeli'], ['tuesday', 'tue', 'úterý', 'utery'],
-  ['wednesday', 'wed', 'středa', 'streda', 've středu'], ['thursday', 'thu', 'čtvrtek', 'ctvrtek'], ['friday', 'fri', 'pátek', 'patek'],
-  ['saturday', 'sobota', 'v sobotu']];
-const DAY_WORDS = { today: 0, dnes: 0, tomorrow: 1, tmrw: 1, zítra: 1, zitra: 1, 'next week': 7, 'příští týden': 7, 'pristi tyden': 7 };
-
-function dayFor(word) {
-  const w = word.toLowerCase();
-  if (w in DAY_WORDS) return pragueToday(DAY_WORDS[w]);
-  const wd = WEEKDAYS.findIndex((names) => names.includes(w));
-  if (wd >= 0) {
-    const now = new Date(pragueToday() + 'T12:00Z').getUTCDay();
-    return pragueToday(((wd - now + 7) % 7) || 7);
-  }
-  let m = w.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (m) return w;
-  m = w.match(/^(\d{1,2})\.\s?(\d{1,2})\.(\d{4})?$/);  // 24.12. or 24.12.2026
-  if (m && +m[1] >= 1 && +m[1] <= 31 && +m[2] >= 1 && +m[2] <= 12) {
-    const today = pragueToday();
-    let iso = `${m[3] || today.slice(0, 4)}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    if (!m[3] && iso < today) iso = `${Number(today.slice(0, 4)) + 1}${iso.slice(4)}`;
-    return iso;
-  }
-  return null;
-}
-
-function parseCapture(text) {
-  const [first, ...rest] = text.split('\n');
-  const out = { project: null, priority: null, day: null, time: null };
-  let title = ' ' + first + ' ';
-  // two-word day phrases first, then single tokens
-  title = title.replace(/\s(next week|příští týden|pristi tyden|v neděli|v nedeli|v sobotu|ve středu|ve stredu)(?=\s)/i, (all, w) => { out.day = dayFor(w); return ' '; });
-  title = title.replace(/\s(\S+)(?=\s)/g, (all, w) => {
-    let m;
-    if ((m = w.match(/^#([\w.-]+)$/u)) && !out.project) {
-      const known = state.projects.find((p) => p.project.toLowerCase() === m[1].toLowerCase());
-      out.project = known ? known.project : m[1];
-      return ' ';
-    }
-    if ((m = w.match(/^!([1-4])$/)) && !out.priority) { out.priority = Number(m[1]); return ' '; }
-    if (/^\d{1,2}:\d{2}$/.test(w) && !out.time) { out.time = w.padStart(5, '0'); return ' '; }
-    const d = !out.day && dayFor(w);
-    if (d) { out.day = d; return ' '; }
-    return all;
-  });
-  out.text = [title.replace(/\s+/g, ' ').trim(), ...rest].join('\n').trim();
-  out.project = out.project || (current().view === 'backlog' && current().arg) || null;
-  return out;
-}
+// project, priority and day come out of the title and show as chips while he types (tasks-capture.js).
+const parsed = (text) => parseCapture(text, state.projects, current().view === 'backlog' ? current().arg : null);
 
 function renderParsed() {
   const text = /** @type {HTMLInputElement} */ ($('capture-text')).value;
-  const p = parseCapture(text);
-  const due = p.day && dueLabel(p.day + (p.time ? 'T' + p.time : ''));
+  const p = parsed(text);
+  const due = dueLabel(dueOf(p));
   // what the words did, while he types (the placeholder says which words do it)
   $('capture').classList.toggle('typing', Boolean(text.trim()));
   $('capture-chips').replaceChildren(...(text.trim() ? [
@@ -1471,15 +1489,15 @@ function renderParsed() {
 
 async function capture(e) {
   e.preventDefault();
-  const p = parseCapture(/** @type {HTMLInputElement} */ ($('capture-text')).value.trim());
-  if (!p.text) return;
+  const p = parsed(/** @type {HTMLInputElement} */ ($('capture-text')).value.trim());
+  const btn = e.target.querySelector('button[type=submit]');
+  if (!p.text || btn.disabled) return;  // Enter again while the first is on its way added it twice
   const body = { body: p.text, project: p.project || undefined };
   if (p.priority) body.priority = p.priority;
-  if (p.day) body.due = p.day + (p.time ? 'T' + p.time : '');
-  const btn = e.target.querySelector('button[type=submit]');
+  if (p.day) body.due = dueOf(p);
   btn.disabled = true;
   try {
-    const t = listed(await api('/api/tasks', body));
+    const t = listed(await writing(api('/api/tasks', body)));
     /** @type {HTMLInputElement} */ ($('capture-text')).value = '';
     autoGrow($('capture-text'));
     renderParsed();

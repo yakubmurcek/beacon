@@ -38,9 +38,11 @@ CLAUDE = os.environ.get('RULES_CLAUDE') or os.path.expanduser('~/.local/bin/clau
 REPEATS = 2           # same answer this many times -> propose
 SIMILAR = 0.25        # word overlap (Jaccard) for "the same kind of question", before the model looks
 PROPOSAL_KIND = 'rule'
-STATUSES = ('proposed', 'active', 'off', 'declined')
+# expired: the proposal left the deck unanswered. He never said no, so its answers may be proposed again.
+STATUSES = ('proposed', 'active', 'off', 'declined', 'expired')
 NOT_COUNTED = (PROPOSAL_KIND, 'test', 'feedback')  # rule proposals, test pings and his page feedback are not decisions
 HIS_VIA = ('page', 'task', 'chat', 'cli', 'desk')  # answered by him (not by a rule)
+ASK_AGAIN = 14 * 86400
 SWEEP_DAYS, SWEEP_REPEATS, SWEEP_CALLS = 30, 3, 5  # the evening sweep: last 3 the same within 30 days, 5 model calls
 
 SCHEMA = '''
@@ -162,6 +164,8 @@ class Rules:
             con.executescript(SCHEMA)
         questions.on_created = self.on_created
         questions.on_answered = self.on_answered
+        questions.on_withdrawn = self.on_withdrawn
+        questions.on_reopened = self.on_reopened
         self.lock = threading.Lock()
 
     # ------------------------------------------------------------ reads
@@ -179,7 +183,11 @@ class Rules:
 
     def list(self, uses=10):
         with self.store.connect() as con:
-            rules = [self.row(r) for r in con.execute('SELECT * FROM rules ORDER BY status = ? DESC, updated_at DESC', ('active',))]
+            # a proposal from before the hub followed withdrawn cards still says proposed: nothing is left to say yes to
+            rules = [self.row(r) for r in con.execute("SELECT * FROM rules WHERE status != 'expired' "
+                                                      "AND NOT (status = 'proposed' AND EXISTS (SELECT 1 FROM questions q "
+                                                      "WHERE q.id = proposal_qid AND q.status = 'withdrawn')) "
+                                                      "ORDER BY status = 'active' DESC, updated_at DESC")]
             for x in rules:
                 x['uses'] = [dict(u) for u in con.execute(
                     'SELECT u.*, q.question, q.answer FROM rule_uses u JOIN questions q ON q.id = u.question_id '
@@ -318,7 +326,7 @@ class Rules:
             log.exception('_safe failed')
 
     def on_answered(self, q):
-        if q['kind'] == PROPOSAL_KIND and (q.get('source') or '').startswith('rule-proposal:'):
+        if self.proposal_rule(q) is not None:
             return self.decide_proposal(q)
         if q.get('standing'):  # his own words via the CLI's --always
             return self.add_his_words(q, q['answer'])
@@ -332,8 +340,32 @@ class Rules:
             return
         self.run(self.apply_to, q)
 
+    @staticmethod
+    def proposal_rule(q):
+        """The rule a proposal card asks about, or None for any other card."""
+        source = q.get('source') or ''
+        return int(source.split(':', 1)[1]) if q['kind'] == PROPOSAL_KIND and source.startswith('rule-proposal:') else None
+
+    def on_withdrawn(self, q):
+        """A proposal left the deck without an answer: he dismissed it (or dropped its task), which is a no, or it
+        only sat there too long."""
+        rid, now = self.proposal_rule(q), time.time()
+        if rid is not None:
+            with self.store.connect() as con:
+                con.execute("UPDATE rules SET status = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = 'proposed'",
+                            (*(('declined', now) if q['dismissed'] else ('expired', None)), now, rid))
+
+    def on_reopened(self, q):
+        """A card opened again: a proposal waits for his yes again, and a rule's answer to it is taken back."""
+        rid, now = self.proposal_rule(q), time.time()
+        with self.store.connect() as con:
+            if rid is not None:
+                con.execute("UPDATE rules SET status = 'proposed', decided_at = NULL, updated_at = ? "
+                            "WHERE id = ? AND status IN ('declined', 'expired')", (now, rid))
+            con.execute('UPDATE rule_uses SET undone_at = ? WHERE question_id = ? AND undone_at IS NULL', (now, q['id']))
+
     def decide_proposal(self, q):
-        rid = int(q['source'].split(':', 1)[1])
+        rid = self.proposal_rule(q)
         yes = not gate.NOT_YES.search(gate.fold(q['answer'])) and not norm_answer(q['answer']).startswith(('ne', 'no'))
         with self.store.connect() as con:
             con.execute('UPDATE rules SET status = ?, decided_at = ?, updated_at = ? WHERE id = ? AND status = ?',
@@ -367,9 +399,11 @@ class Rules:
                          *[o['label'] for o in x['options']]) for x in group)
 
     def covered(self, ids):
-        """One proposal per group: none while a rule (any status) already holds one of these answers."""
+        """One proposal per group: none while a rule (declined ones too) holds one of these answers. One that expired
+        unanswered counts for ASK_AGAIN, so what he ignores does not come back every week."""
         with self.store.connect() as con:
-            return any(set(json.loads(r['evidence'])) & set(ids) for r in con.execute('SELECT evidence FROM rules'))
+            return any(set(json.loads(r['evidence'])) & set(ids) for r in con.execute(
+                "SELECT evidence FROM rules WHERE status != 'expired' OR updated_at > ?", (time.time() - ASK_AGAIN,)))
 
     def propose(self, group, project, kind):
         """Ask the model whether these answers are one decision; if so, file the rule as proposed and

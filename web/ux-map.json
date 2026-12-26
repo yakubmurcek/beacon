@@ -1454,14 +1454,6 @@
    "when": "#/day only"
   },
   {
-   "id": "usage.pace",
-   "page": "usage",
-   "label": "API value through the day",
-   "kind": "card",
-   "selector": "#pace-panel",
-   "when": "always hidden today: web/usage-render.js:14 hides it and renderPace is never called"
-  },
-  {
    "id": "usage.per-day",
    "page": "usage",
    "label": "Per day chart",

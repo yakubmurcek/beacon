@@ -29,7 +29,7 @@ function itemOf(a) {
 }
 // Everything on the same card is one gallery, in the order he sees it.
 function galleryFor(a) {
-  const scope = a.closest('.qcard') || a.parentElement;
+  const scope = a.closest('.qcard, .dcard') || a.parentElement;
   const links = [...scope.querySelectorAll(MEDIA_LINK)].filter((x) => itemOf(x));
   return { items: links.map(itemOf), links, at: Math.max(0, links.indexOf(a)) };
 }

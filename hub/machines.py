@@ -75,6 +75,7 @@ ROLES = {name: (m.get('role'), bool(m.get('always_on'))) for name, m in MACHINES
 NODE_EXPORTER = {name: m['node_exporter'] for name, m in MACHINES.items() if m.get('node_exporter')}
 
 SILENT_SEC = 600          # an always-on collector quiet this long is down
+TS_KEEP_SEC = 300         # tailscale did not answer: its last list stands this long, then the devices are unknown
 TS_OFFLINE_SEC = 1800     # a tailscale-only always-on box offline this long is down
 FAIL_GRACE_SEC = 1200     # a job failed this long is not a blip (unit-alarm's own grace is 20 min too)
 OVERDUE_SEC = 900         # a scheduled run this late (as of the machine's own scan) did not happen
@@ -308,15 +309,20 @@ def plain_disks(disks):
     """Each disk once, with the one used-% both the card and the alarm read (rounded as shown, so a bar that reads
     90 % is always a problem). A ZFS snapshot (…/.zfs/snapshot/…) is not a disk, and the datasets of one pool (the
     collector names it) share its free space, so they are one disk: its free bytes once, the space each dataset holds
-    added up. A collector too old to name pools: mounts with exactly the same free bytes are one disk."""
+    added up. A collector too old to name pools: mounts with exactly the same free bytes are one disk, unless that is
+    0 (every full disk has that) or one is a USB disk."""
     real = [d for d in disks or [] if isinstance(d, dict) and d.get('size') and isinstance(d.get('free'), (int, float))
             and '/.zfs/' not in str(d.get('mount'))]
     # the pool's own mount first: the one the most others sit under (/srv/data over /srv/data/models), then the shortest
     def under(d):
         return sum(str(o['mount']).startswith(str(d['mount']).rstrip('/') + '/') for o in real)
+    def key(d):
+        if d.get('pool'):
+            return 'pool', d['pool']
+        return ('free', d['free']) if d['free'] > 0 and not d.get('external') else ('mount', d['mount'])
     pools = {}
     for d in sorted(real, key=lambda d: (-under(d), len(str(d['mount'])), str(d['mount']))):
-        pools.setdefault(('pool', d['pool']) if d.get('pool') else ('free', d['free']), []).append(d)
+        pools.setdefault(key(d), []).append(d)
     groups = sorted(pools.values(), key=lambda p: (disk_label(str(p[0]['mount'])) != 'Main disk', bool(p[0].get('external')),
                                                    str(p[0]['mount'])))  # USB disks after the box's own
     out = []
@@ -409,6 +415,7 @@ class Machines:
         self.store = store
         self.alarms = os.environ.get('HUB_ALARMS') == '1' if alarms is None else alarms
         self._ts = (0, {})
+        self._ts_said = 0  # when tailscale last really answered
         self._node = {}
         self._last = (0, None)  # (when, what) view() last built
         self._lock = threading.Lock()
@@ -475,11 +482,12 @@ class Machines:
     # ------------------------------------------------------------ sources
 
     def tailscale(self):
-        """{name: device} from this box's tailscale, cached a minute. Empty where there is no tailscale."""
+        """{name: device} from this box's tailscale, cached a minute. Empty where there is no tailscale. One failed call is
+        not an empty tailnet: the last list stands for TS_KEEP_SEC, so a slow answer turns no machine red."""
         at, devs = self._ts
         if time.time() - at < 60:
             return devs
-        devs = {}
+        devs, last = {}, devs
         exe = shutil.which('tailscale')
         if exe:
             try:
@@ -488,6 +496,10 @@ class Machines:
             except (OSError, ValueError, subprocess.SubprocessError):
                 d = {}
             peers = list((d.get('Peer') or {}).values()) + ([d['Self']] if d.get('Self') else [])
+            if peers:
+                self._ts_said = time.time()
+            elif time.time() - self._ts_said < TS_KEEP_SEC:
+                devs = dict(last)
             for p in peers:
                 name = (p.get('DNSName') or '').split('.')[0]
                 if not name:

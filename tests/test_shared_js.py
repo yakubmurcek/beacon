@@ -42,6 +42,50 @@ console.log(JSON.stringify([id, 'local_' + id, 'snow-game', '12'].map(pname)));
 process.exit(0);
 """), ['No project', 'No project', 'Snow game', 'Run 12'])
 
+    def markdown(self, *texts):
+        return self.run_js(f"""
+const {{ markdown }} = await import('file://' + shared);
+console.log(JSON.stringify({json.dumps(texts)}.map(markdown))); process.exit(0);""")
+
+    def test_a_numbered_list_goes_on_from_its_number_after_a_bullet(self):
+        self.assertEqual(self.markdown('1. one\n- a detail\n2. two'),
+                         ['<ol><li>one</li></ol><ul><li>a detail</li></ul><ol start="2"><li>two</li></ol>'])
+
+    def test_links_code_and_bold_do_not_break_each_other(self):
+        a = '<a href="https://x.test/a" target="_blank" rel="noopener">'
+        self.assertEqual(self.markdown('`https://x.test/a`', '**see https://x.test/a now**', '**https://x.test/a**',
+                                       '`**` and `a <b>`', '[the `run` page](https://x.test/a)', '`see [x](https://x.test/a)`'),
+                         [f'<p>{a}<code>https://x.test/a</code></a></p>',
+                          f'<p><strong>see {a}https://x.test/a</a> now</strong></p>',
+                          f'<p><strong>{a}https://x.test/a</a></strong></p>',
+                          '<p><code>**</code> and <code>a &lt;b&gt;</code></p>',
+                          f'<p>{a}the <code>run</code> page</a></p>',
+                          '<p><code>see [x](https://x.test/a)</code></p>'])
+
+    def test_the_capture_line_reads_days_times_and_plain_words(self):
+        got = self.run_js("""
+const { parseCapture, dueOf } = await import('file://' + shared.replace('shared.js', 'tasks-capture.js'));
+const { pragueToday } = await import('file://' + shared);
+const say = (t) => { const p = parseCapture(t, [{ project: 'Shop' }], null); return [p.text, dueOf(p), p.project]; };
+console.log(JSON.stringify({ today: pragueToday(), tomorrow: pragueToday(1), got: ['Call Eva 14:00',
+  'Call Eva tomorrow 9:05 #shop',
+  'Fix the constructor', 'Ratio 25:99', 'Party 31.2.2027', 'Trip v nedeli'].map(say) })); process.exit(0);""")
+        self.assertEqual(got['got'][:5], [
+            ['Call Eva', f"{got['today']}T14:00", None], ['Call Eva', f"{got['tomorrow']}T09:05", 'Shop'],
+            ['Fix the constructor', None, None], ['Ratio 25:99', None, None], ['Party 31.2.2027', None, None]])
+        self.assertEqual(got['got'][5][0], 'Trip')
+        self.assertIsNotNone(got['got'][5][1])
+
+    def test_the_hour_columns_follow_the_clock_on_a_day_it_changes(self):
+        got = self.run_js("""
+window.BEACON.timezone = 'Europe/Prague';
+const { minutesPerHour } = await import('file://' + shared.replace('shared.js', 'usage-hours.js'));
+const day = (iso, hours) => { const on = Array(hours * 60).fill(0); on.fill(1, 600, 630);
+  return minutesPerHour(on, Date.parse(iso) / 1000).map((m, k) => [k, m]).filter(([, m]) => m); };
+console.log(JSON.stringify([day('2026-12-01T23:00Z', 24), day('2026-03-28T23:00Z', 23), day('2026-10-24T22:00Z', 25)]));
+process.exit(0);""")
+        self.assertEqual(got, [[[10, 30]], [[11, 30]], [[9, 30]]])
+
     def test_a_read_from_before_a_write_is_not_shared_after_it(self):
         self.assertEqual(self.run_js("""
 const before = [api('/api/x'), api('/api/x')];

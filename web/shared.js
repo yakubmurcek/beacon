@@ -161,7 +161,7 @@ export function ago(ts) {
 // Markdown, the small subset agent runbooks use. Links are cut out of the raw text first and
 // every piece is escaped on its own, so nothing in a body (from ClickUp, an agent, a paste) can
 // open a tag or leave an attribute; only http(s) URLs become links.
-const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s()<>"']+)\)|(https?:\/\/[.,;:!?]*[^\s<>"'().,;:!?]+(?:[.,;:!?]+[^\s<>"'().,;:!?]+)*)/g;
+const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s()<>"'`\uE000]+)\)|(https?:\/\/[.,;:!?]*[^\s<>"'`().,;:!?*\uE000]+(?:[.,;:!?*]+[^\s<>"'`().,;:!?*\uE000]+)*)/g;
 
 export function styled(text) {  // escaped text -> code, bold, italic
   return text
@@ -170,16 +170,21 @@ export function styled(text) {  // escaped text -> code, bold, italic
     .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
 }
 
+/** One line: code spans and links come out first (each a private-use mark), then bold and italic run over the whole
+ * line, so a URL never swallows a closing backtick and **bold** may hold a link. */
 function inline(raw) {
-  let out = '', last = 0, m;
-  LINK.lastIndex = 0;
-  while ((m = LINK.exec(raw))) {
-    const url = m[2] || m[3];
-    out += styled(esc(raw.slice(last, m.index)));
-    out += `<a href="${esc(url)}" target="_blank" rel="noopener">${m[1] ? styled(esc(m[1])) : esc(url)}</a>`;
-    last = LINK.lastIndex;
-  }
-  return out + styled(esc(raw.slice(last)));
+  const kept = [];
+  const keep = (html) => `\uE000${kept.push(html) - 1}\uE001`;
+  const link = (url, words) => `<a href="${esc(url)}" target="_blank" rel="noopener">${words}</a>`;
+  const text = raw.replace(/[\uE000\uE001]/g, '')
+    .replace(/`([^`]+)`/g, (_, code) => {
+      const html = `<code>${esc(code)}</code>`;
+      return keep(/^https?:\/\/[^\s<>"']+$/.test(code) ? link(code, html) : html);  // a link he can still tap
+    })
+    .replace(LINK, (_, label, url, bare) => keep(link(url || bare, label ? styled(esc(label)) : esc(bare))));
+  let out = styled(esc(text));
+  while (/\uE000\d+\uE001/.test(out)) out = out.replace(/\uE000(\d+)\uE001/g, (_, i) => kept[Number(i)]);  // code in a link's label
+  return out;
 }
 
 export function markdown(src) {
@@ -202,9 +207,9 @@ export function markdown(src) {
       if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; }
       out.push(`<li>${inline(m[1])}</li>`); continue;
     }
-    if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) {
-      if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; }
-      out.push(`<li>${inline(m[1])}</li>`); continue;
+    if ((m = line.match(/^\s*(\d+)[.)]\s+(.*)/))) {  // a list picked up again after a bullet or a line goes on from its number
+      if (list !== 'ol') { close(); out.push(Number(m[1]) === 1 ? '<ol>' : `<ol start="${Number(m[1])}">`); list = 'ol'; }
+      out.push(`<li>${inline(m[2])}</li>`); continue;
     }
     close();
     out.push(line.trim() ? `<p>${inline(line)}</p>` : '');

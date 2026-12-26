@@ -148,7 +148,7 @@ class BackupsTest(unittest.TestCase):
         code = items[1]
         self.assertEqual(code['tone'], 'warn')
         self.assertEqual(code['note'], 'cloud copy last good 40 h ago')
-        self.assertEqual((verdict['value'], verdict['tone']), ('2 to check', 'warn'))
+        self.assertEqual((verdict['value'], verdict['tone']), ('3 to check', 'warn'))  # the Mac, the code and the setup in it
 
     def test_missing_report_is_amber_and_dates_from_the_stamp(self):
         self.report = None
@@ -207,6 +207,13 @@ class BackupsTest(unittest.TestCase):
             items, verdict = b.items()['items'], b.summary()
         self.assertEqual([(x['title'], x['tone']) for x in items], [('Backups not readable', 'bad')])
         self.assertEqual(verdict['tone'], 'bad')
+
+    def test_machine_setup_is_as_old_as_its_off_site_copy(self):
+        self.stamps['code_offsite'] = NOW - 40 * 3600
+        by = {x['title']: x for x in self.read()[0]}
+        self.assertEqual(by['Machine setup']['tone'], by['Code']['tone'])
+        self.assertNotEqual(by['Machine setup']['tone'], 'good')
+        self.assertIn('cloud copy last good', by['Machine setup']['note'])
 
     def test_view_is_the_verdict_and_the_rows(self):
         with mock.patch.dict('backups.CONFIG', {'backups': self.cfg()}):

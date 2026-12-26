@@ -1,11 +1,11 @@
 // Usage page day timeline: every session as a lane over the day, and the chart tooltip.
-import { $, clock, dayLong, dayShort, h, s, usd } from './shared.js';
+import { $, clock, dayShort, h, s } from './shared.js';
 import { pname } from './names.js';
 import { openSession } from './usage-drawer.js';
 import { markOn } from './usage-header.js';
 import { setFilter, state } from './usage-state.js';
-import { costText, projectTitle, shownPrompt } from './usage-tables.js';
-import { CLICK, count, fmtMin, niceMax, projectColor, sessName, sum, svgText, swatch } from './usage-util.js';
+import { costText, projectTitle } from './usage-tables.js';
+import { CLICK, fmtMin, onPress, projectColor, sessName, sum, swatch } from './usage-util.js';
 
 // The day's axis without the dead hours: every stretch of 30+ min with nothing running (and
 // the rest of today after now) shrinks to a thin hatched sliver, and the working hours share
@@ -200,7 +200,7 @@ export function renderTimeline(d) {
         'aria-label': `${list.length} agent${list.length > 1 ? 's' : ''} in ${main.project}, ${clock(m.a)} to ${clock(m.b)}`,
         style: `left:${pct(m.a)}%;width:${w}%;top:11px;--c:${projectColor(main.project)}`,
         onmouseenter: (e) => showTip(e, spanTip(m, list, main)), onmousemove: moveTip, onmouseleave: hideTip,
-        onclick: () => { void openSession(main); }, onkeydown: (e) => { if (e.key === 'Enter') void openSession(main); },
+        onclick: () => { void openSession(main); }, onkeydown: onPress(() => void openSession(main)),
       }, px > 64 ? h('span', { class: 'bl' }, fmtMin(mins)) : null,
       peak > 1 && px > 26 ? h('span', { class: 'bx' }, `×${peak}`) : null));
     }
@@ -234,53 +234,12 @@ export function renderTimeline(d) {
   $('timeline-note').textContent = '';
 }
 
-// Running total of the day's API value by hour, against the same curve for the average of the last 7 days.
-function renderPace(d) {
-  const el = $('pace');
-  $('pace-panel').hidden = !d.cost_by_hour.some(Boolean) && !d.baseline_cost_by_hour.some(Boolean);  // nothing priced to chart
-  if ($('pace-panel').hidden) return;
-  const cum = (xs) => { let a = 0; return xs.map((v) => (a += v)); };
-  const nowHour = d.is_today ? Math.min(24, (Date.now() / 1000 - d.start) / 3600) : 24;
-  const today = cum(d.cost_by_hour).slice(0, Math.ceil(nowHour));
-  const base = cum(d.baseline_cost_by_hour);
-  const W = Math.max(240, el.clientWidth || 800), H = 170, padL = 48, padB = 22, padT = 8, padR = 12;
-  const plotW = W - padL - padR, plotH = H - padT - padB;
-  const max = niceMax(Math.max(0.01, ...today, ...base));
-  const X = (hr) => padL + (hr / 24) * plotW, Y = (v) => padT + plotH * (1 - v / max);
-  // Point k is the total at the end of hour k (today's last point sits at now); both start at 0 at midnight.
-  const line = (xs, upto = 24) => 'M' + [[0, 0], ...xs.map((v, k) => [Math.min(k + 1, upto), v])]
-    .map(([hr, v]) => `${X(hr).toFixed(1)} ${Y(v).toFixed(1)}`).join(' L');
-  const svg = s('svg', { width: W, height: H, role: 'img', 'aria-label': 'API value through the day against the 7-day average' });
-  for (const frac of [0, 0.5, 1]) {
-    const y = padT + plotH * (1 - frac);
-    svg.append(s('line', { x1: padL, x2: W - padR, y1: y + 0.5, y2: y + 0.5, style: 'stroke:var(--line);stroke-width:1' }));
-    svg.append(svgText({ x: padL - 8, y: y + 4, 'text-anchor': 'end' }, usd(max * frac)));
-  }
-  for (let hr = 0; hr <= 24; hr += 3) svg.append(svgText({ x: X(hr), y: H - 6, 'text-anchor': 'middle' }, String(hr).padStart(2, '0')));
-  // Neutral ink: every palette color already means a project.
-  svg.append(s('path', { d: line(base), style: 'fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 4' }));
-  if (today.length) svg.append(s('path', { d: line(today, nowHour), style: 'fill:none;stroke:var(--text);stroke-width:2.5;stroke-linejoin:round' }));
-  for (let k = 0; k < 24; k++) {
-    const tip = () => [h('b', null, `by ${String(k + 1).padStart(2, '0')}:00`),
-      k < today.length ? tipRow('var(--text)', usd(today[k]), d.is_today ? 'today' : dayLong(d.date)) : null,
-      tipRow('var(--muted)', usd(base[k]), 'average of the previous 7 days')];
-    svg.append(s('rect', { class: 'hit', x: X(k), y: padT, width: plotW / 24, height: plotH,
-      onmouseenter: (e) => showTip(e, tip()), onmousemove: moveTip, onmouseleave: hideTip }));
-  }
-  el.replaceChildren(svg);
-  // The average day up to the same minute (spend spread evenly inside each hour), not the same whole hour.
-  const k = Math.floor(nowHour), frac = nowHour - k;
-  const end = today.at(-1) || 0, same = (k ? base[k - 1] : 0) + (k < 24 ? frac * d.baseline_cost_by_hour[k] : 0);
-  $('pace-note').textContent = !same ? ''
-    : d.is_today ? `So far ${usd(end)} against ${usd(same)} on an average day by this time.`
-      : `${usd(end)} for the day against ${usd(same)} on an average day of the week before.`;
-}
-
 // A timeline bar's hover card: when, how long, and one thin line per agent inside it, placed
 // on the bar's own time, with what it was asked.
 function spanTip(m, list, main) {
   const span = Math.max(60, m.b - m.a);
-  const cost = sum(list.map((x) => x.cost || 0));
+  // Each agent's whole day: the hub has no cost per stretch, so the card says so instead of passing it off as this bar's.
+  const day = Object.fromEntries(['cost', 'calls', 'unpriced_calls'].map((k) => [k, sum(list.map((x) => x[k] || 0))]));
   const SHOW = 6;
   // Agents given the same prompt (an eval batch) share one line with a count.
   const groups = [];
@@ -297,22 +256,12 @@ function spanTip(m, list, main) {
       h('div', { class: 'tc-q' }, g.sess.length > 1 ? h('b', { class: 'tc-n' }, `×${g.sess.length}`) : null, g.q));
   });
   return [
-    h('div', { class: 'tc-head' }, swatch(projectColor(main.project)), h('span', null, pname(main.project)), h('em', null, usd(cost))),
+    h('div', { class: 'tc-head' }, swatch(projectColor(main.project)), h('span', null, pname(main.project)), h('em', null, `${costText(day)} that day`)),
     h('div', { class: 'tc-when' }, `${clock(m.a)} – ${clock(m.b)}`, h('span', null, fmtMin(span / 60))),
     h('div', { class: 'tc-sub' }, list.length > 1 ? `${list.length} agents${m.peak > 1 ? ` · up to ${m.peak} at once` : ''}` : `1 agent · ${main.machine}`),
     ...rows,
     groups.length > SHOW ? h('div', { class: 'tc-sub' }, `+ ${groups.length - SHOW} more`) : null,
     h('div', { class: 'tc-foot' }, CLICK === 'tap' ? 'Tap to open' : 'Click to open'),
-  ];
-}
-
-function sessionTip(sess) {
-  return [
-    h('b', null, sessName(sess)),
-    h('div', { class: 'muted' }, `${pname(sess.project)} · ${sess.agent}`),
-    h('div', { class: 'muted' }, `${sess.machine} · ${clock(sess.start)}–${clock(sess.end)} · active ${fmtMin(sess.active_min)}`),
-    h('div', null, `${sess.model || 'no model calls'} · ${count(sess.prompts, 'prompt')} · ${costText(sess)}`),
-    sess.first_prompt ? h('div', { class: 'muted', style: 'margin-top:4px' }, shownPrompt(sess.first_prompt).slice(0, 180)) : null,
   ];
 }
 

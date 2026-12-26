@@ -121,6 +121,16 @@ class ClaudeCollectorTest(unittest.TestCase):
         self.state.pending = {}
         return events
 
+    def test_a_reply_read_in_two_runs_counts_every_tool(self):
+        path = os.path.join(self.root, '-Users-x-Projects-demo', 'sess2.jsonl')
+        lines = [claude_assistant('r9', f'2026-09-24T11:00:0{i}Z', {'type': 'tool_use', 'id': f't{i}'}, USAGE) for i in range(3)]
+        write_jsonl(path, lines[:2])
+        first = {e['id']: e for e in self.run_collect()}['claude:r9']
+        with open(path, 'a') as f:
+            f.write(json.dumps(lines[2]) + '\n')
+        second = {e['id']: e for e in self.run_collect()}['claude:r9']
+        self.assertEqual((first['tools'], second['tools']), (2, 3))  # the hub keeps the larger number: it said 2 for good
+
     def test_parses_prompts_calls_and_subagents(self):
         events = self.run_collect()
         prompts = [e for e in events if e['kind'] == 'prompt']
@@ -378,6 +388,11 @@ class OpenCodeCollectorTest(unittest.TestCase):
         self.assertEqual((call['input'], call['output'], call['cache_write_5m']), (6, 26, 18446))
         self.assertEqual((sub['session'], sub['subagent']), ('OpenCode:ses_a', 1))  # a subagent folds into its parent
         self.assertEqual(state.get(db)['since'], t0 + 3000)
+        with sqlite3.connect(db) as con:  # written in the very millisecond the last read ended on
+            con.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)',
+                        (oc_id(t0 + 3000)[:-1] + '1', 'ses_a', 'user', 4, t0 + 3000, t0 + 3000,
+                         json.dumps({'time': {'created': t0 + 3000}, 'text': 'same moment'})))
+        self.assertIn('same moment', [e.get('text') for e in run_collect()])
         # The watermark holds: an unchanged db adds nothing on the next pass.
         self.assertEqual(run_collect(), [])
         # A box that never ran V2 still reads its V1 tables, side by side.
@@ -550,6 +565,13 @@ class StoreTest(unittest.TestCase):
         full = self.store.session('mac', 'Claude Code:s1')
         self.assertEqual((s['first_prompt'], s['model'], s['project']), ('fix the login bug', 'claude-opus-5-5', 'demo'))
         self.assertEqual((full['first_prompt'], full['model'], full['project']), (s['first_prompt'], s['model'], s['project']))
+
+    def test_the_hub_says_which_machines_are_online(self):
+        self.store.ingest('mac', [])
+        self.store.ingest('old', [])
+        with self.store.connect() as con:
+            con.execute("UPDATE machines SET last_seen = last_seen - 86400 WHERE name = 'old'")
+        self.assertEqual({m['name']: m['online'] for m in self.store.meta()['machines']}, {'mac': True, 'old': False})
 
     def test_past_day_baseline_is_the_mean_of_days(self):
         # the same project and session on each of the 7 days before: 1 project, 1 session per day
