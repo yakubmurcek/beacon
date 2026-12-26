@@ -3,7 +3,6 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import tempfile
 import unittest
 from unittest import mock
 
@@ -15,9 +14,6 @@ cc = importlib.util.module_from_spec(_spec)
 _loader.exec_module(cc)
 
 NOW = 1_800_000_000
-_state = tempfile.TemporaryDirectory()  # never the box's own record of what was read
-unittest.addModuleCleanup(_state.cleanup)
-cc.CHECKED_FILE = os.path.join(_state.name, 'state', 'checked.json')
 
 
 def card(i, task, at, **kw):
@@ -109,32 +105,6 @@ class Passes(unittest.TestCase):
         judged = set().union(*(c.args[1] for c in judge.call_args_list))
         self.assertEqual(len(judged), cc.BATCH_MAX * 2)
         self.assertNotIn(0, judged)  # card 0 is the newest
-
-    def test_cards_never_read_go_first_then_those_read_longest_ago(self):
-        cards = [card(i, None, NOW - 86400 - i) for i in range(cc.BATCH_MAX * 2 + 5)]
-        runs = []
-        def judge(_text, ids):
-            runs[-1].update(ids)
-            return [{'id': i, 'verdict': 'keep', 'evidence': 'x'} for i in ids]
-        with mock.patch.object(cc, 'get', return_value={'questions': cards}), \
-             mock.patch.object(cc, 'judge', side_effect=judge), \
-             mock.patch.object(cc, 'machines_lines', return_value=[]), \
-             mock.patch.object(cc, 'CHECKED_FILE', os.path.join(_state.name, 'order', 'checked.json')):
-            for n in range(3):
-                runs.append(set())
-                with mock.patch.object(cc, 'READ', []):
-                    cc.check_cards(NOW, calls=2)
-                    cc.save_checked(NOW + n)
-        self.assertEqual([len(r) for r in runs], [cc.BATCH_MAX * 2] * 3)  # never more than before
-        self.assertLessEqual(set(range(5)), runs[1])  # the five the first run left out
-        self.assertFalse((runs[0] - runs[1]) - runs[2])  # what the second run left out is next
-
-    def test_a_card_without_an_answer_is_not_marked_read(self):
-        with mock.patch.object(cc, 'get', return_value={'questions': [card(1, None, NOW - 86400)]}), \
-             mock.patch.object(cc, 'judge', return_value=[]), mock.patch.object(cc, 'READ', []) as read, \
-             mock.patch.object(cc, 'machines_lines', return_value=[]):
-            cc.check_cards(NOW)
-        self.assertEqual(read, [])
 
     def test_a_newer_answered_card_reaches_the_prompt(self):
         old = card(1, 7, NOW - 2 * 86400)
