@@ -10,6 +10,7 @@ GitHub refresh failed on an expired login, 2026-11-22). Each fix covered one cop
   or a file of the hub's own checkout. A copy older than the source past its grace is a machine problem: red on
   /machines and one alarm line in the inbox (hub/machines.py).
 - The collector pulls a clean checkout the hub calls stale (`git pull --ff-only`), so he only hears when that failed.
+- The hub itself: Python code its checkout got after the process started runs only after a restart (`Running`).
 - Two checks need no list: a tool (Claude Code, Codex) far behind the newest version on another machine, and a
   machine whose sessions post no cards through their hook while the nightly backstop keeps filling them in.
 
@@ -22,6 +23,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 
@@ -52,6 +54,72 @@ def inventory(machine):
         return [p] if isinstance(p, str) else list(p or [])
     return {'checkouts': [{'name': c['name'], 'paths': paths(c)} for c in s.get('checkouts') or [] if applies(c, machine)],
             'files': [{'name': f['name'], 'paths': paths(f)} for f in s.get('files') or [] if applies(f, machine)]}
+
+
+class Running:
+    """The code this process started from, against what its checkout holds now. A pull changes `web/` at once and the
+    server only at its next restart: on 2026-12-26 the hub ran hours-old code while every page looked fine."""
+    GRACE = 600                # a deploy restarts within this
+    FOLDERS = ('hub', 'collector', 'jobsearch')
+    LOOSE = ('client/tasks', 'collector/collect.py')  # loaded by path (hub/gate.py, hub/week.py), so not in sys.modules
+
+    def __init__(self, root=ROOT, loaded=None):
+        self.root = root
+        self.loaded = loaded or self._loaded
+        self._seen = {}        # path -> ((mtime, size), sha): a file is read again only once it changed
+        self.since = None      # when the checkout was first seen to differ
+        self.started_at = time.time()
+        self.commit = self._commit()
+        self.had = {p: self._sha(p) for p in self._python()}
+
+    def _commit(self):
+        try:
+            r = subprocess.run(['git', '-C', self.root, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                               timeout=5, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout.strip() or None if r.returncode == 0 else None
+
+    def _python(self):
+        out: set[str] = set(self.LOOSE)
+        for top in self.FOLDERS:
+            for d, _, files in os.walk(os.path.join(self.root, top)):
+                out.update(self._rel(os.path.join(d, f)) for f in files if f.endswith('.py'))
+        return out
+
+    def _rel(self, path):
+        return os.path.relpath(path, self.root).replace(os.sep, '/')
+
+    def _loaded(self):
+        """The checkout's files this process runs: a changed collector or test file needs no restart."""
+        files = [getattr(m, '__file__', None) for m in list(sys.modules.values())]
+        return {self._rel(f) for f in files if f and os.path.abspath(f).startswith(self.root + os.sep)} | set(self.LOOSE)
+
+    def _sha(self, path):
+        full = os.path.join(self.root, path)
+        try:
+            st = os.stat(full)
+            mark = (st.st_mtime_ns, st.st_size)
+            if self._seen.get(path, (None,))[0] != mark:
+                with open(full, 'rb') as f:
+                    self._seen[path] = (mark, hashlib.sha256(f.read()).hexdigest())
+        except OSError:
+            return None
+        return self._seen[path][1]
+
+    def view(self, now):
+        """GET /api/meta `code`: the commit it started from, and what changed under it since when."""
+        changed = sorted(p for p in self.loaded() if p in self.had and self._sha(p) != self.had[p])
+        self.since = (self.since or now) if changed else None
+        return {'commit': self.commit, 'started_at': self.started_at, 'changed': changed, 'changed_since': self.since}
+
+    def problem(self, machine, now):
+        """The hub's own drift line once the grace is over, else None."""
+        since = self.view(now)['changed_since']
+        if since is None or now - since < self.GRACE:
+            return None
+        return {'key': f'drift:{machine}:hub-code', 'since': since, 'name': 'Beacon (restart its service)',
+                'text': 'Beacon runs older code than its checkout holds: restart it'}
 
 
 def version_tuple(text):

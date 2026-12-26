@@ -20,6 +20,7 @@ the machines' live snapshots) with no ending posted, and posts those it reads wi
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 
@@ -118,6 +119,77 @@ def strip_mark(line):
     return s.replace('**', '').strip(' *_')
 
 
+# ------------------------------------------------------------ a reply that is data, not words
+# A job's `claude -p` answers in JSON (2026-12-26: 108 of 189 finished cards read `{"claims": [`). Its card says what
+# is in it. Read here on the way in and again on the way out, so rows stored before this read well too.
+DATA = re.compile(r'\s*(?:```\w*\s*)?(?:\{\s*(?:"|\}?\s*$)|\[\s*(?:[{"]|\]?\s*$))')
+SAYS = ('summary', 'message', 'result', 'verdict', 'text', 'title', 'question', 'answer', 'error', 'why')
+NO_WORDS = 'Sent back data, with no words in it'
+
+
+def first_words(v):
+    """The first piece of data a person can read: a field that says something, else the first text in it."""
+    if isinstance(v, str):
+        return ' '.join(v.split())
+    if isinstance(v, dict):
+        v = [v[k] for k in SAYS if v.get(k)] + list(v.values())
+    return next((w for w in map(first_words, v) if w), '') if isinstance(v, list) else ''
+
+
+def list_words(name, rows):
+    """'12 claims, 2 not ok: <the first of them>' for a list in the data."""
+    what = f'{len(rows)} {name[:-1] if len(rows) == 1 and name.endswith("s") else name}'
+    if rows and all(isinstance(r, dict) and isinstance(r.get('ok'), bool) for r in rows):
+        bad = [r for r in rows if not r['ok']]
+        if not bad:
+            return f'{what}, all ok'
+        what, rows = f'{what}, {len(bad)} not ok', bad
+    said = first_words(rows)
+    return f'{what}: {said}' if said else what
+
+
+def data_words(text):
+    """A JSON reply as one line he can read; None when the text is words already."""
+    text = str(text or '')
+    if not DATA.match(text):
+        return None
+    body = re.sub(r'^\s*```\w*\s*|\s*```\s*$', '', text)
+    try:
+        v = json.loads(body)
+    except ValueError:  # cut short (REPLY_MAX), or its first line only: the name of its list and its first text
+        name = re.search(r'"(\w+)"\s*:\s*\[', body)
+        said = re.search(r':\s*"((?:[^"\\]|\\.)*[^"\\\s](?:[^"\\]|\\.)*)"', body)
+        words = ' '.join(re.sub(r'\\(?:u[0-9a-fA-F]{4}|.)', ' ', said[1]).split()) if said else ''
+        head = f'A list of {name[1].replace("_", " ")}' if name else ''
+        return ': '.join(x for x in (head, words) if x) or NO_WORDS
+    if isinstance(v, list):
+        return list_words('items', v)
+    said = next((first_words(v[k]) for k in SAYS if isinstance(v.get(k), str) and v[k].strip()), '')
+    if said:
+        return said
+    lists = [(k.replace('_', ' '), x) for k, x in v.items() if isinstance(x, list)]
+    if lists:
+        return list_words(*lists[0])
+    facts = [f'{k.replace("_", " ")}: {x}' for k, x in v.items() if isinstance(x, (str, int, float))]
+    return ', '.join(facts) or NO_WORDS
+
+
+def in_words(e):
+    """An ending (a stored row or a posted one) with JSON read as words: its line, no `]}` for a next step, and no
+    stand-in button for a next step it never had."""
+    line, nxt = e.get('line'), e.get('next')
+    if data_words(line) is not None:
+        whole = data_words(e.get('reply'))
+        line = clip(whole if whole is not None else data_words(line), LINE_MAX)
+        nxt = None
+    elif nxt and not re.search(r'\w', nxt):
+        nxt = None
+    if line == e.get('line') and nxt == e.get('next'):
+        return e
+    actions = [a for a in e.get('actions') or [] if nxt or a != GO_LABEL]
+    return {**e, 'line': line, 'next': nxt, 'actions': actions}
+
+
 class Endings:
     def __init__(self, store, questions=None, titles=None, model=None, cardrules=None):
         self.store = store
@@ -172,6 +244,9 @@ class Endings:
             sid = f'Claude Code:{sid}'
         if manual(f.get('machine')):  # a box outside Beacon (an old client there still posts): no card
             return {'session_id': sid, 'skipped': 'machine outside Beacon'}
+        if not isinstance(f.get('actions') or [], list):
+            raise ValueError('actions: expected a list of labels')
+        f = in_words(f)
         raw = str(f.get('line') or '').strip()
         if not raw:
             raise ValueError('line: required')
@@ -179,11 +254,8 @@ class Endings:
         line = clip(strip_mark(raw), LINE_MAX)
         if not line:
             raise ValueError('line: empty once its mark is gone')
-        acts = f.get('actions') or []
-        if not isinstance(acts, list):
-            raise ValueError('actions: expected a list of labels')
         actions = []
-        for a in acts:
+        for a in f.get('actions') or []:
             label = clip(a.get('label') if isinstance(a, dict) else a, LABEL_MAX)
             if label and label.casefold() not in {x.casefold() for x in actions}:
                 actions.append(label)
@@ -212,7 +284,8 @@ class Endings:
             if old:
                 # 2: the same reply again (a re-stop) keeps his "Got it"; a new turn is a new card, even with the same
                 # first line ("✅ Done." twice), and a tap on it files a new decision.
-                same = (old['line'] == line and old['state'] == state and old['next'] == cols['next']
+                was = in_words(self.row(old))
+                same = (was['line'] == line and old['state'] == state and was['next'] == cols['next']
                         and (old['reply'] or None) == cols['reply'])
                 cols['cleared_at'] = old['cleared_at'] if same else None
                 if not same:
@@ -443,7 +516,7 @@ class Endings:
                         answered_q[r['session_id']] = max(answered_q.get(r['session_id'], 0), r['updated_at'] or 0)
         out = []
         self.name(rows)
-        for e in rows:
+        for e in map(in_words, rows):
             # Reads are open to the whole tailnet: the reply's text stays in the hub (a tap's run reads it), never here.
             e.pop('reply', None)
             e.pop('cwd', None)
@@ -510,6 +583,7 @@ class Endings:
         e = self.get(eid)
         if not e:
             return None
+        e = in_words(e)
         words = str(words or '').strip()[:WORDS_MAX]
         label = words or clip(label, LABEL_MAX)
         if not label:

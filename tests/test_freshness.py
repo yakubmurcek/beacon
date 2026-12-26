@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub'), os.path.join(ROOT, 'tests')]
@@ -193,6 +194,74 @@ class OnTheMachinesPage(Box):
         self.assertIn("can't read the source of example-user/agent-config", m['problems'][0])
 
 
+class RunningCode(Box):
+    """The hub knows which code it started from: a pull without a restart is told, once it lasted."""
+    def setUp(self):
+        super().setUp()
+        for path in ('hub/server.py', 'hub/idle.py', 'web/tasks.js', 'client/tasks'):
+            self.write(path, 'old')
+        self.m.code = freshness.Running(self.dir.name, loaded=lambda: {'hub/server.py', 'client/tasks'})
+        self.hub = freshness.CONFIG['hub']['machine']
+        self.push(self.hub, [])
+        self.baseline()
+
+    def write(self, path, text):
+        full = os.path.join(self.dir.name, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    def tick(self, after):
+        self.sent.clear()
+        self.push(self.hub, [], at=NOW + after)
+        self.m.tick(now=NOW + after, send=self.send)
+        return self.sent
+
+    def test_a_pull_without_a_restart_alarms_after_ten_minutes(self):
+        self.write('hub/server.py', 'newer')
+        self.assertEqual(self.tick(0), [])
+        self.assertEqual(self.tick(540), [])
+        (key, text), = self.tick(660)
+        self.assertEqual(key, f'drift:{self.hub}:hub-code')
+        self.assertIn('Beacon runs older code than its checkout holds: restart it', text)
+        self.assertEqual(self.tick(720), [])  # once a day, not every pass
+        self.m.code = freshness.Running(self.dir.name, loaded=lambda: {'hub/server.py'})  # the restart
+        self.assertEqual([k for k, _ in self.tick(780)], [f'drift:{self.hub}:hub-code:ok'])
+
+    def test_pages_and_code_it_does_not_run_need_no_restart(self):
+        self.write('web/tasks.js', 'newer')
+        self.write('hub/idle.py', 'newer')
+        self.write('hub/added.py', 'newer')
+        self.tick(0)
+        self.assertEqual(self.tick(3600), [])
+
+    def test_a_pull_put_back_starts_the_clock_again(self):
+        self.write('client/tasks', 'newer')
+        self.tick(0)
+        self.write('client/tasks', 'old')
+        self.tick(500)
+        self.write('client/tasks', 'newer')
+        self.tick(700)
+        self.assertEqual(self.tick(1200), [])
+        self.assertEqual(len(self.tick(1400)), 1)
+
+    def test_the_real_hub_knows_its_commit_and_its_own_files(self):
+        code = freshness.Running()
+        self.assertRegex(code.commit or '', r'^[0-9a-f]{40}$')
+        self.assertIn('hub/freshness.py', code.loaded())
+        self.assertNotIn('tests/test_machines.py', code.had)
+        self.assertEqual(code.view(NOW)['changed'], [])
+        self.assertIsNone(freshness.Running(self.dir.name).commit)  # a copy with no git still starts
+
+    def test_meta_says_what_code_runs(self):
+        import server
+        self.write('hub/server.py', 'newer')
+        with mock.patch.multiple(server.Handler, create=True, store=self.store, machines=self.m):
+            code = server.Handler.meta()['code']
+        self.assertEqual(code['changed'], ['hub/server.py'])
+        self.assertTrue(code['started_at'] and code['changed_since'])
+
+
 class Collector(unittest.TestCase):
     def test_local_facts_of_a_real_checkout_and_file(self):
         got = host.checkout(ROOT)
@@ -205,7 +274,6 @@ class Collector(unittest.TestCase):
     def test_a_tool_update_is_not_started_again_within_its_cooldown(self):
         import io
         import json
-        from unittest import mock
         started = []
 
         def answer(*_a, **_k):

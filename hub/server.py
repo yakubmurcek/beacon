@@ -25,6 +25,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -277,6 +278,12 @@ class Handler(BaseHTTPRequestHandler):
             # NOSONAR(pythonsecurity:S5131) on the next line: json.dumps output served as application/json with nosniff, never
             # rendered as HTML
             self.wfile.write(body)  # NOSONAR
+
+    @classmethod
+    def meta(cls):
+        """What Usage reads first, plus the code this hub runs (hub/freshness.py Running)."""
+        code = {'code': cls.machines.code.view(time.time())} if cls.machines else {}
+        return {**cls.store.meta(), **code}
 
     def send_cached(self, key, build, fresh=15, stale=0):
         """A read that takes the hub long to build. A page (it sends X-Stale-Ok: web/shared.js api()) gets the last build at
@@ -1469,7 +1476,7 @@ GET_ROUTES = {
     '/api/endings/missed': ('endings', lambda h, path, q: h.send_json(
         200, {'missed': h.endings.missed(float(q.get('hours') or 24), int(q.get('limit') or 60))})),
     # 0.2 s to build: served from the last build, rebuilt behind it
-    '/api/meta': (None, lambda h, path, q: h.send_cached('meta', h.store.meta, fresh=10, stale=60)),
+    '/api/meta': (None, lambda h, path, q: h.send_cached('meta', h.meta, fresh=10, stale=60)),
     '/api/machines': ('machines', _slow('machines', 'api')),
     '/api/backups': ('backups', _slow('backups', 'view', 60)),  # is everything backed up (the Backups tab on Machines)
     '/api/storage': ('storage', _slow('storage', 'view', 60)),  # where his data lives, disk by disk (the Storage tab on Machines)
@@ -1715,7 +1722,7 @@ def start_background():
             CACHE.warm((f'/api/{method if service == "featuremap" else service}', svc), getattr(svc, method))
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
         Handler.store.warm()
-        CACHE.get('meta', Handler.store.meta, fresh=10)
+        CACHE.get('meta', Handler.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
     Handler.store.warming = True  # already for a page that comes before the thread below gets to it

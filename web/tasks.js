@@ -1,18 +1,18 @@
 // Tasks: the hub's task list (docs/specs/2026-10-06-tasks-design.md). Plain JS, no build.
 // Views by hash: #/now (home), #/later (Up next), #/backlog[/<project>], #/triage[/stale|high], #/task/<id>, #/search/<q>.
 // Old links (#/projects, #/project/<name>, #/stale) land on their new homes.
-import { $, ago, api, closeMenu, date, DAY, dayLong, h, isoDay, keepFresh, markdown, openMenu, pragueToday, setDecisionsBadge, shape, showError, snap, toast } from './shared.js';
+import { $, ago, api, closeMenu, date, dayLong, h, isoDay, keepFresh, markdown, openMenu, pragueToday, setDecisionsBadge, shape, showError, snap, toast } from './shared.js';
 import { pname, projChip, projectColor, shortTitle } from './names.js';
 import { qCard, slideshow } from './qcards.js';
 import './viewer.js';
 import { mountMoves } from './moves.js';
 import { shownValue } from './outcomes.js';
 import { dueOf, parseCapture } from './tasks-capture.js';
+import { isAside, isIdea, isParked, isStale, STALE_DAYS } from './tasks-rules.js';
 
 mountMoves('tasks');  // the page's next moves, one tap away (hub/moves.py)
 
 const PRIORITY = { 1: 'urgent', 2: 'high', 3: 'normal', 4: 'low' };
-const STALE_DAYS = 14;
 
 /** @type {{ tasks: any[], live: any[], projects: any[], questions: any[], agentPickup: number | null, loaded: boolean, flow: any[], done: any[], outcomes?: any, sig?: string | null }} */
 const state = { tasks: [], live: [], projects: [], questions: [], agentPickup: null, loaded: false, flow: [], done: [] };
@@ -329,16 +329,10 @@ function workSection(rows, opts = {}) {
 const byUrgency = (a, b) => (a.priority || 5) - (b.priority || 5) || (a.due || '9').localeCompare(b.due || '9') || b.updated_at - a.updated_at;
 
 // Home shows what is alive. Parked tasks wait in the backlog; ones untouched for STALE_DAYS wait in Clean up
-// until kept (which touches them) or dropped, so months-old dates don't bury today.
-const isParked = (t) => t.tags.includes('parked');
-// An agent's own follow-up is an idea, not a task (2026-12-13): out of every live list, in Ideas until he picks it
-// (adds claude) or it expires after 14 days into dropped + expired-idea, never deleted.
-const isIdea = (t) => t.tags.includes('auto') && !t.tags.includes('claude') && t.status !== 'doing';
-const isAside = (t) => isParked(t) || isIdea(t);
+// until kept (which touches them) or dropped, so months-old dates don't bury today (the rules: tasks-rules.js).
 // The day's one goal (2026-12-13: "one goal a day", measured by what reaches clients and users, never PRs or tokens):
 // an open task tagged goal, on top of Today until it is done; an older one stays until done or dropped.
 const isGoal = (t) => t.tags.includes('goal');
-const isStale = (t) => !isAside(t) && t.updated_at < Date.now() / 1000 - STALE_DAYS * DAY;
 
 /** The same task another day, at the hour it had. */
 const movedTo = (t, days) => pragueToday(days) + (t.due || '').slice(10);
@@ -929,7 +923,7 @@ function viewBacklog(project) {
 const triageSeen = new Set();
 const TRIAGE = {
   stale: { label: 'Untouched', pick: (t) => isStale(t), sort: (a, b) => a.updated_at - b.updated_at,
-    why: `Open but nobody touched it for ${STALE_DAYS}+ days.` },
+    why: `Open, untouched for ${STALE_DAYS}+ days, and no day ahead is set for it.` },
   late: { label: 'Overdue', pick: (t) => whose(t) === 'late', sort: (a, b) => a.due.localeCompare(b.due),
     why: 'Its day passed. Give it a real day, or let it go.' },
   high: { label: 'Marked high', pick: (t) => t.priority && t.priority <= 2 && !isStale(t), sort: (a, b) => a.created_at - b.created_at,

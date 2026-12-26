@@ -1581,6 +1581,10 @@ on `/machines` as a problem and one inbox line, instead of being found by luck. 
 - No list needed: a machine whose session cards all came from the nightly backstop (dead hooks; sessions a background
   job ran don't count, those run without hooks), a collector that
   stopped updating, and a source the hub itself can't read are problems too.
+- The hub itself: it hashes the Python it loaded when it starts (`Running`). When the checkout holds newer code of
+  those files for more than 10 minutes, the hub's machine says so and one inbox line goes out; a restart ends it.
+  Changes in `web/`, or in code the hub does not load, need no restart and say nothing. `GET /api/meta` has it as
+  `code`: `commit` it started from, `started_at`, `changed` files, `changed_since`.
 - The agents' CLI and its settings are served at `/cli/tasks`, `/cli/settings.py`, `/cli/config.example.json` and
   `/cli/config.json` for boxes without a checkout.
 
@@ -1713,6 +1717,8 @@ next-step box's, else "Go ahead"). One card per session ([hub/endings.py](../hub
   that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 200k tokens),
   else a fresh run with the card's reply as context (Mac and the Windows PC sessions, for now).
 - `claude -p` automations post no card, except answer-dispatcher's runs (`BEACON_ENDINGS=1`); `TASKS_HOOKS=0` never.
+  How a session was started is read from `ps`; on Windows, which has none, from the session's own log (`entrypoint`).
+- A reply that is JSON is told in words ("12 claims, 1 not ok: …"), on the way in and for rows stored before.
 - Getting through: the hook first writes the reply to `~/.cache/tasks-hook/<session>.ending`, then gives the post 4 s
   of its own time. A miss (the hub restarting, a slow token lookup) is tried again by a detached helper
   (`tasks hook-stop --post <session>`, for about 4 minutes); every try posts the newest queued reply, so a late one
