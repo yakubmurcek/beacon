@@ -246,7 +246,7 @@ function inspect([finger]) {
     // broken sentences
     const twice = t.match(/(?<![\p{L}\d])(\p{L}{3,}) \1(?![\p{L}\d])/u);
     if (/\bnever ago\b/i.test(t)) out.words.push(`"${t.slice(0, 60)}" in ${where}: no time to count from`);
-    const odd = t.match(/(?<![\d.,:$#–-])\b1 (?!was |has |does )[a-z]{2,}(?<![sui])s\b|\d+hh\b|\b[a-z]+ (?:Today|Yesterday)\b/);
+    const odd = t.match(/(?<![\d.,:$#–-])\b1 (?!(?:was|has|does|needs|asks|waits)\b)[a-z]{2,}(?<![sui])s\b|\d+hh\b|\b[a-z]+ (?:Today|Yesterday)\b/);
     if (odd) out.twice.push([t, `"${t.slice(0, 60)}" in ${where}: "${odd[0]}"`]);
     if (twice) out.twice.push([t, `"${t.slice(0, 60)}" in ${where}: "${twice[1]}" twice`]);
     if (/^(of|z|ze) \S/.test(t)) {

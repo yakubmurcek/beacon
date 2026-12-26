@@ -39,7 +39,7 @@ function picker() {
       h('div', { class: 'cover' }, g.cover ? h('img', { src: img(g.cover, 480), alt: '', loading: 'lazy' }) : h('span', null, '🎮')),
       h('div', { class: 'g-text' },
         h('b', null, g.name),
-        h('span', null, `${g.days} days · ${hours(g.active_min)} · ${usd(g.cost)}`),
+        h('span', null, `${g.days} day${g.days === 1 ? '' : 's'} · ${hours(g.active_min)} · ${usd(g.cost)}`),
         h('span', { class: 'when' }, `worked on ${inLine(g.last)}`)))));
 }
 
@@ -48,7 +48,7 @@ function picker() {
 function tiles(g) {
   const t = (v, k, hint) => v === '0' ? null : h('div', { class: 'tile', title: hint }, h('div', { class: 'v' }, v), h('div', { class: 'k' }, k));
   return h('section', { class: 'tiles' },
-    t(String(g.days), 'days worked', 'Days with at least one session on this game'),
+    t(String(g.days), g.days === 1 ? 'day worked' : 'days worked', 'Days with at least one session on this game'),
     t(hours(g.active_min), 'agent time', 'Time Claude was working on it (active minutes, all sessions)'),
     t(usd(g.cost), 'API value', 'What the sessions would cost at API list prices (he pays a flat plan)'),
     t(String(g.shots), 'screenshots', 'Screens Claude captured while building and testing'),
