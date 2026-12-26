@@ -3,7 +3,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'hub'))
 
 import backups
 
-NOW = time.time()
+NOW = 1_800_000_000.0  # a fixed whole second: every "1 h ago" below is exact on any run
 JOURNAL_OK = (f'{NOW - 7200:.0f}.1 box systemd[1]: Starting secrets-check.service - check...\n'
               f'{NOW - 7196:.0f}.2 box secrets[1]:   ! Keys not in the vault yet (ask Claude to add them): /a/.env:A, /a/.env:B\n'
               f'{NOW - 3600:.0f}.1 box systemd[1]: Starting secrets-check.service - check...\n'
@@ -26,6 +25,10 @@ def echo(text):
 
 class BackupsTest(unittest.TestCase):
     def setUp(self):
+        # the hub's clock stands at NOW: "30 min ago" stays 30 however long the tests before this one took
+        clock = mock.patch('backups.time.time', return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.dir = tempfile.mkdtemp()
         self.report = {'at': NOW - 3600, 'ok': True, 'error': '',
                        'folders': [{'name': 'Pictures', 'bytes': 2_000_000_000, 'files': 10, 'copied_to': 'box'},
@@ -148,7 +151,7 @@ class BackupsTest(unittest.TestCase):
         code = items[1]
         self.assertEqual(code['tone'], 'warn')
         self.assertEqual(code['note'], 'cloud copy last good 40 h ago')
-        self.assertEqual((verdict['value'], verdict['tone']), ('2 to check', 'warn'))
+        self.assertEqual((verdict['value'], verdict['tone']), ('3 to check', 'warn'))  # the Mac, the code and the setup in it
 
     def test_missing_report_is_amber_and_dates_from_the_stamp(self):
         self.report = None
@@ -207,6 +210,13 @@ class BackupsTest(unittest.TestCase):
             items, verdict = b.items()['items'], b.summary()
         self.assertEqual([(x['title'], x['tone']) for x in items], [('Backups not readable', 'bad')])
         self.assertEqual(verdict['tone'], 'bad')
+
+    def test_machine_setup_is_as_old_as_its_off_site_copy(self):
+        self.stamps['code_offsite'] = NOW - 40 * 3600
+        by = {x['title']: x for x in self.read()[0]}
+        self.assertEqual(by['Machine setup']['tone'], by['Code']['tone'])
+        self.assertNotEqual(by['Machine setup']['tone'], 'good')
+        self.assertIn('cloud copy last good', by['Machine setup']['note'])
 
     def test_view_is_the_verdict_and_the_rows(self):
         with mock.patch.dict('backups.CONFIG', {'backups': self.cfg()}):

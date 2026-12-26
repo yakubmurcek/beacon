@@ -65,6 +65,8 @@ class TasksStoreTest(unittest.TestCase):
         self.assertEqual((got['title'], got['body']), ('New title', 'with a second line\n\nthe runbook'))
         got = self.tasks.update(t['id'], {'title': 'Plain rename'})
         self.assertEqual((got['title'], got['body']), ('Plain rename', 'with a second line\n\nthe runbook'))
+        got = self.tasks.update(t['id'], {'title': 'Both', 'body': 'a new runbook'})
+        self.assertEqual((got['title'], got['body']), ('Both', 'a new runbook'))
 
     def test_done_stamps_closed_and_reopening_clears_it(self):
         t = self.tasks.create({'title': 'x'})
@@ -261,6 +263,15 @@ class LiveHub:
 
 
 class TasksServerTest(LiveHub, unittest.TestCase):
+
+    def test_one_task_says_its_next_step_like_the_list_does(self):
+        body = '## Goal\nx\n## Steps\n1. 👤 Owner: pick the photo\n2. 🤖 crop it\n## Done-test\nok'
+        made = self.call('/api/tasks', {'title': 'a photo', 'body': body}, self.me())[1]
+        path = f"/api/tasks/{made['id']}"
+        listed = self.call('/api/tasks?brief=1')[1]['tasks'][0]['next_step']
+        self.assertTrue(listed['mine'])
+        saved = self.call(path, {'priority': 2}, self.me())[1]
+        self.assertEqual([t.get('next_step') for t in (made, self.call(path)[1], saved)], [listed] * 3)
 
     def test_a_brief_list_cuts_bodies_and_keeps_the_done_test_flag(self):
         body = 'x' * 900 + '\n## Done-test\nit works'

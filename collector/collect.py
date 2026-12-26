@@ -413,13 +413,17 @@ class ClaudeLog:
             e = self.event(t, 'call', id='claude:' + rid, model=model, subagent=int(self.is_sub),
                            speed=u.get('speed') or 'standard')
             self.calls[rid] = e
+            # A reply the last run read only the start of: go on from the tool calls it already counted.
+            begun = self.ctx.get('last_call') or [None, 0]
+            e['tools'] = begun[1] if begun[0] == rid else 0
         if isinstance(o.get('effort'), str) and o['effort']:
             e['effort'] = o['effort'][:12]  # the reasoning effort the call ran at (low … max)
         # Streaming writes one line per content block with the same usage;
         # keep the largest numbers and add up the tool_use blocks.
         for k, v in claude_usage(u).items():
             e[k] = max(e.get(k, 0), v)
-        e['tools'] = e.get('tools', 0) + tool_uses(msg.get('content'))
+        e['tools'] += tool_uses(msg.get('content'))
+        self.ctx['last_call'] = [rid, e['tools']]  # saved with the offset, for the next run
         return e if started else None
 
 
@@ -647,7 +651,10 @@ def opencode_copy(mid, created_s):
 def collect_opencode(state, machine, db_path):
     if not os.path.exists(db_path):
         return []
-    since = state.get(db_path).get('since', 0)
+    saved = state.get(db_path)
+    # Read from the last time on, not after it: a row written in that same ms was skipped for good. The ones already
+    # sent from that ms are known by their ids.
+    since, sent = saved.get('since', 0), set(saved.get('sent') or [])
     uri = 'file:' + urllib.parse.quote(db_path.replace('\\', '/')) + '?mode=ro'
     try:
         con = sqlite3.connect(uri, uri=True, timeout=5)
@@ -655,19 +662,23 @@ def collect_opencode(state, machine, db_path):
         log.warning('opencode: %s', e)
         return []
     events = []
-    newest = since
+    newest, last = since, sent
     # V1 storage (written until OpenCode 2), then V2; an install has either or both.
     for read in (opencode_v1, opencode_v2):
         try:
             for updated, e in read(con, since, machine):
-                newest = max(newest, updated)
-                if e:
-                    events.append(e)
+                if updated > newest:
+                    newest, last = updated, set()
+                if not e or (updated == since and e['id'] in sent):
+                    continue
+                events.append(e)
+                if updated == newest:
+                    last = last | {e['id']}
         except sqlite3.OperationalError as e:
             if 'no such table' not in str(e):
                 log.warning('opencode: %s', e)
     con.close()
-    state.pending[db_path] = {'since': newest}
+    state.pending[db_path] = {'since': newest, 'sent': sorted(last)}
     return events
 
 
@@ -676,7 +687,7 @@ def opencode_v1(con, since, machine):
     rows = con.execute(
         'SELECT m.id, m.session_id, m.time_updated, m.data, s.directory, s.parent_id '
         'FROM message m JOIN session s ON s.id = m.session_id '
-        'WHERE m.time_updated > ? ORDER BY m.time_updated', (since,)).fetchall()
+        'WHERE m.time_updated >= ? ORDER BY m.time_updated', (since,)).fetchall()
     texts, tools = opencode_v1_parts(con, [r[0] for r in rows])
     for mid, sid, updated, data, directory, parent in rows:
         msg = opencode_message(mid, data)
@@ -719,7 +730,7 @@ def opencode_v2(con, since, machine):
     rows = con.execute(
         "SELECT m.id, m.session_id, m.type, m.time_updated, m.data, s.directory, s.parent_id "
         "FROM session_message m JOIN session_v2 s ON s.id = m.session_id "
-        "WHERE m.type IN ('user', 'assistant') AND m.time_updated > ? "
+        "WHERE m.type IN ('user', 'assistant') AND m.time_updated >= ? "
         "ORDER BY m.time_updated", (since,)).fetchall()
     for mid, sid, mtype, updated, data, directory, parent in rows:
         msg = opencode_message(mid, data)

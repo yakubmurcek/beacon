@@ -241,7 +241,7 @@ class Clients:
         for c in self.view()['clients']:
             tone, word = words[c['state']]
             rows = as_list(c['runs'].get('list'))
-            last = datetime.fromtimestamp(rows[0]['at'], UTC).date().isoformat() if rows else 'never'
+            last = datetime.fromtimestamp(rows[0]['at'], ZoneInfo(TIMEZONE)).date().isoformat() if rows else 'never'
             pct = c['uptime']['pct']
             up = '?' if pct is None else pct
             items.append({'title': c['name'], 'tone': tone, 'href': '/clients',

@@ -65,7 +65,7 @@ class RiskyCallTest(unittest.TestCase):
                     'gh pr merge 5 --squash', 'cd ~/projects/lighthouse && vercel --prod', 'vercel deploy',
                     'grep -rn "send" .', 'echo "DROP TABLE" > notes.md && cat notes.md | head',
                     'python3 -m unittest', 'git push origin --delete feat/old-branch', 'find /tmp/x -name "*.log" -delete'):
-            self.assertIsNone(bash(cmd, '/root/projects/beacon') if 'echo "DROP' not in cmd else None, cmd)
+            self.assertIsNone(bash(cmd, '/root/projects/beacon'), cmd)
         self.assertIsNone(bash('grep -rn "send" .'))
 
     def test_words_that_only_carry_text_never_act(self):

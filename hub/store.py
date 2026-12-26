@@ -529,12 +529,16 @@ class Store:
                         for r in con.execute('SELECT * FROM machines ORDER BY name')]
             lo, hi, n = con.execute('SELECT min(ts), max(ts), count(*) FROM events').fetchone()
         slots, options = self.ranked()
+        live = self.live_now()
+        up = {m['machine'] for m in live['machines'] if m['online']}
+        for m in machines:
+            m['online'] = m['name'] in up or live['now'] - m['last_seen'] <= LIVE_STALE_SEC
         return {
             'today': self.today(), 'tz': str(self.tz), 'now': time.time(), 'machines': machines,
             'first_date': self.local_date(lo) if lo else None,
             'last_date': self.local_date(hi) if hi else None, 'events': n,
             'palette': slots, 'options': options,
-            'live': self.live(),
+            'live': self.live(live),
         }
 
     def ranked(self):
@@ -629,11 +633,11 @@ class Store:
             self.on_live(machines)
         return {'now': now, 'stale_after': LIVE_STALE_SEC, 'machines': machines}
 
-    def live(self):
+    def live(self, now=None):
         """Every live session on every online machine, most urgent first (the "Running now" strip).
         A done session is still open but has nothing left, so it is not running."""
         rank = {s: i for i, s in enumerate(LIVE_STATES)}
-        out = [x for m in self.live_now()['machines'] for x in m['sessions'] if x['state'] != 'done']
+        out = [x for m in (now or self.live_now())['machines'] for x in m['sessions'] if x['state'] != 'done']
         out.sort(key=lambda x: (rank[x['state']], -(x['last'] or 0)))
         return out
 

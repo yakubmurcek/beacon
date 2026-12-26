@@ -38,6 +38,12 @@ function dropLastWord(s) {
   while (i > 0 && !/\s/.test(s[i - 1])) i--;
   return i > 0 ? s.slice(0, i).trimEnd() : s;
 }
+// Enter and Space both press a drawn button, as on a real one (Space alone would scroll the page).
+export const onPress = (fn) => (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  fn();
+};
 export const swatch = (color) => h('i', { class: 'sw', style: `background:${color}` });
 
 export function fmtTok(n) {

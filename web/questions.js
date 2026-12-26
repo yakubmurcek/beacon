@@ -45,7 +45,7 @@ async function load() {
   const changed = sig !== state.sig;
   state.sig = sig;
   if (!changed || !['open', 'finished'].includes(current().view)) return;
-  if (deck.dragging || deck.busy || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
+  if (deck.dragging || deck.busy || flagging() || (document.activeElement?.matches('.answer-own input, .own input') && /** @type {HTMLInputElement} */ (document.activeElement).value)) { state.sig = null; return; }
   void render();
 }
 // What the deck shows of each question: a new one, a reworded one or a new screenshot repaints, nothing else.
@@ -67,15 +67,17 @@ function showCount() {
 // A card on its own page (#/q/<id>, the link from a task or a phone ping): the deck's card, one tap from each move;
 // after an answer the page shows it as decided at once, with the toast's undo.
 function oneCard(q) {
-  let open = false;
+  let open = false, sending = false;
   const again = () => { void render(); void load(); };
   const act = async (path, body, label, undoPath = `/api/questions/${q.id}/reopen`, undoBody = {}) => {
+    if (sending) return;  // a second tap: the hub would refuse it, and the page would say nothing was sent
+    sending = true;
     try {
       await api(path, body);
       typed.delete(q.id);
       toast(label, async () => { try { await api(undoPath, undoBody); } catch (e) { toast(`Too late to undo. ${refusal(e)}.`); } again(); });
     } catch (e) {
-      if (!settledElsewhere(e)) { showError(e); return void toast('Not sent. Try again.'); }  // the card stays, with his words
+      if (!settledElsewhere(e)) { sending = false; showError(e); return void toast('Not sent. Try again.'); }  // the card stays, with his words
       toast(`Nothing sent. ${refusal(e)}.`);  // the page then shows what was decided
     }
     again();
@@ -108,20 +110,20 @@ function oneCard(q) {
 // took the agent's pick. Once a minute is plenty.
 async function loadWeek() {
   state.weekAt = Date.now();
-  const since = Math.floor(Date.now() / 1000) - 7 * 86400;
+  const since = Math.floor(Date.now() / 1000) - 8 * 86400;  // a day more than the bars show: only their days count, whole
   try {
-    const rows = (await api(`/api/questions?status=answered&since=${since}&limit=1000`)).questions
-      .filter((q) => q.answered_at >= since && q.answered_via !== 'rule' && q.kind !== 'feedback');
     const days = [-6, -5, -4, -3, -2, -1, 0].map((d) => pragueToday(d));
     const per = new Map(days.map((d) => [d, 0]));
-    for (const q of rows) { const d = isoDay(q.answered_at); if (per.has(d)) per.set(d, per.get(d) + 1); }
+    const rows = (await api(`/api/questions?status=answered&since=${since}&limit=1000`)).questions
+      .filter((q) => per.has(isoDay(q.answered_at)) && q.answered_via !== 'rule' && q.kind !== 'feedback');
+    for (const q of rows) per.set(isoDay(q.answered_at), per.get(isoDay(q.answered_at)) + 1);
     const withPick = rows.filter((q) => q.default_answer);
     const week = { days: days.map((d) => per.get(d)), total: rows.length,
       picked: withPick.length ? Math.round((withPick.filter((q) => q.matched_default).length / withPick.length) * 100) : null };
     const changed = JSON.stringify(week) !== JSON.stringify(state.week);
     state.week = week;
     snap.set('decisions.week', week);
-    if (changed && current().view === 'open' && !deck.busy && !deck.dragging) void render();
+    if (changed && current().view === 'open' && !deck.busy && !deck.dragging && !flagging()) void render();
   } catch { /* the foot just waits for the next try */ }
 }
 
@@ -236,7 +238,11 @@ function viewFinished() {
         state.gone = state.gone.filter((x) => !ids.includes(x));
         void load();
       });
-    } catch (err) { showError(err); }
+    } catch (err) {  // still on the hub: they come back
+      state.gone = state.gone.filter((x) => !ids.includes(x));
+      showError(err);
+      return void render();
+    }
     void load();
   } }, 'Clear all');
   const shown = feed.open ? done : done.slice(0, DONE_SHOWN);
@@ -264,6 +270,8 @@ function noteFresh() {
     deck.primed = true;
     const want = Number(new URLSearchParams(location.search).get('new'));
     if (want) { deck.cur = want; history.replaceState(null, '', location.pathname + location.hash); state.sig = null; }
+    const only = new URLSearchParams(location.search).get('project');  // a link from Team, or a reload: one project's cards
+    if (only && awake().some((q) => projKey(q) === only)) { deck.proj = only; state.sig = null; }
     markSeen(top);
     return;
   }
@@ -290,12 +298,19 @@ function pile() {
 // it, a second tap undoes. The four biggest have a chip each, the rest sit in Other, one menu away.
 const projKey = (q) => q.project || 'personal';
 const TOP_PROJECTS = 4;
+/** Narrows the deck to one project (null: all). @param {string | null} p */
+function showProject(p) { deck.proj = p; deck.cur = null; void render(); }
+/** The address names the project the deck shows, so a reload or a link keeps it. */
+function nameProject() {
+  const want = deck.proj ? `?project=${encodeURIComponent(deck.proj)}` : '';
+  if (deck.primed && location.search !== want) history.replaceState(null, '', location.pathname + want + location.hash);
+}
 function projTile() {
   const all = awake();
   const counts = new Map();
   for (const q of all) counts.set(projKey(q), (counts.get(projKey(q)) || 0) + 1);
   if (deck.proj && !counts.has(deck.proj)) deck.proj = null;
-  const pick = (p) => { deck.proj = deck.proj === p ? null : p; deck.cur = null; void render(); };
+  const pick = (p) => { showProject(deck.proj === p ? null : p); };
   const ranked = [...counts].sort((a, b) => b[1] - a[1] || pname(a[0]).localeCompare(pname(b[0])));
   const top = ranked.slice(0, TOP_PROJECTS), rest = ranked.slice(TOP_PROJECTS);
   if (deck.proj && rest.some(([p]) => p === deck.proj)) top.push(rest.splice(rest.findIndex(([p]) => p === deck.proj), 1)[0]);
@@ -311,12 +326,16 @@ function projTile() {
   const shown = deck.proj ? counts.get(deck.proj) || 0 : all.length;
   const paused = all.filter((q) => q.blocking && (!deck.proj || projKey(q) === deck.proj)).length;
   const name = (p) => (p === 'personal' ? 'Personal' : pname(p));
+  const first = Math.min(...all.filter((q) => !deck.proj || projKey(q) === deck.proj).map((q) => q.created_at));
   return h('div', { class: 'qtile' },
     h('div', { class: 'qcount' }, h('span', { class: 'big' }, String(shown)), h('span', { class: 'qwait' }, 'waiting'),
       paused > 0 && h('button', { class: `qpaused${deck.filter === 'waiting' ? ' on' : ''}`, 'aria-pressed': String(deck.filter === 'waiting'),
         title: deck.filter === 'waiting' ? 'Show every card' : 'Show only the cards an agent paused its work for',
         onclick: () => { deck.filter = deck.filter === 'waiting' ? 'all' : 'waiting'; deck.cur = null; void render(); } },
-      ico('pause'), `${paused} paused`)),
+      ico('pause'), `${paused} paused`),
+      // a tap starts the deck with the ones that waited longest
+      shown > 1 && h('button', { class: 'qold', title: 'Show the longest waiting first', onclick: () => { deck.sort = 'old'; deck.cur = null; void render(); } },
+        `oldest ${ago(first).replace(/ ago$/, '')}`)),
     counts.size > 1 && h('div', { class: 'pstack', role: 'img', 'aria-label': ranked.map(([p, n]) => `${name(p)} ${n}`).join(', ') },
       top.map(([p, n]) => seg(p, n, name(p))),
       other > 0 && h('span', { class: `oth${deck.proj ? ' dim' : ''}`, style: `flex:${other}`, title: `Other: ${other}`, onclick: otherMenu })),
@@ -401,8 +420,13 @@ function send(q, path, body, label, back, undoPath = `/api/questions/${q.id}/reo
 const refusal = (e) => { const m = String(e?.message || e).replace(/^(bad request: )?\w+: /, ''); return m.charAt(0).toUpperCase() + m.slice(1); };
 /** The hub no longer takes an answer to this card: he answered it on another device, or the asker took it back. */
 const settledElsewhere = (e) => /^(bad request: )?status: /.test(String(e?.message || ''));
+/** The 👎 box is open under his hands or holds his words: a repaint would take it away. */
+const flagging = () => {
+  const box = /** @type {HTMLInputElement | null} */ (document.querySelector('.deck-card .qflag-note input'));
+  return !!box && (box === document.activeElement || box.value.trim() !== '');
+};
 /** He is writing on the card now shown: swapped under his hands, his words would go to the other card. */
-const halfTyped = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea'))].some((x) => x.value.trim() !== '');
+const halfTyped = () => flagging() || [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('.deck-card .own input, .deck-card textarea'))].some((x) => x.value.trim() !== '');
 /** @param {any} q @param {() => Promise<() => Promise<any>>} act does it and resolves to its undo @param {string} label @param {() => void} back */
 function sendWith(q, act, label, back) {
   const s = { done: null };
@@ -526,8 +550,11 @@ function makeSwipeable(el, go) {
     if (x0 === null) return;
     x0 = null; deck.dragging = false; el.classList.remove('dragging');
     if (!moved) return;
-    // A drag that started on a button must not also click it.
-    el.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
+    // A drag that started on a button must not also click it. A mouse clicks right after the drag, a finger not at
+    // all: the guard goes at once, or it would eat his next tap.
+    const swallow = (/** @type {MouseEvent} */ e) => { e.stopPropagation(); e.preventDefault(); };
+    el.addEventListener('click', swallow, { capture: true });
+    setTimeout(() => el.removeEventListener('click', swallow, { capture: true }), 0);
     if (Math.abs(dx) > Math.min(110, el.offsetWidth * 0.3)) fly(el, dx > 0 ? 'right' : 'left', () => go(dx > 0 ? -1 : 1));
     else { el.style.transition = 'transform .2s ease'; el.style.transform = ''; stamp.style.opacity = 0;
       setTimeout(() => { el.style.transition = ''; }, 200); }
@@ -544,6 +571,7 @@ function viewOpen() {
   if (deck.filter === 'waiting' && !waiting) deck.filter = 'all';
   let p = pile();
   if (!p.length && deck.proj) { deck.proj = null; p = pile(); }  // paused + a project left nothing
+  nameProject();
   const notes = [restingLine(), finishedLink()].filter(Boolean);
   let i = p.findIndex((q) => q.id === deck.cur);
   if (i < 0) i = 0;
@@ -557,10 +585,15 @@ function viewOpen() {
   const head = h('div', { class: 'dhead' },
     h('div', {}, h('div', { class: 'lab' }, today()), h('h1', {}, 'Your call')),
     h('div', { class: 'dnotes' }, freshPill, notes,
-      // where he is in the pile while he browses with ← → or swipes
-      q && p.length > 1 && h('div', { class: 'dpos', title: '← → to browse' }, h('span', {}, `${i + 1} of ${p.length}`),
-        h('div', { class: 'deck-progress', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round(((i + 1) / p.length) * 100)}%` })))));
+      // where he is in the pile, and the way through it for a mouse (← → and swipes do the same)
+      q && p.length > 1 && h('div', { class: 'dpos', role: 'group', 'aria-label': 'Browse the cards' },
+        h('button', { class: 'dstep', 'aria-label': 'Previous card', title: 'Previous (←)', onclick: () => step(-1) }, ico('prev')),
+        h('span', { class: 'dcount' }, `${i + 1} of ${p.length}`),
+        h('div', { class: 'deck-progress', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round(((i + 1) / p.length) * 100)}%` })),
+        h('button', { class: 'dstep', 'aria-label': 'Next card', title: 'Next (→)', onclick: () => step(1) }, ico('send')))));
   let body;
+  /** @param {number} d */
+  function step(d) { deck.cur = p[(i + d + p.length) % p.length].id; void render(); }
   if (!q) {
     body = h('section', { class: 'allclear' }, h('div', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
       h('h2', {}, deck.done ? `All clear, ${deck.done} answered` : 'All clear'),
@@ -571,8 +604,7 @@ function viewOpen() {
       open: deck.more === q.id, onDetails: (open) => { deck.more = open ? q.id : null; state.sig = null; void render(); } });
     if (deck.shown !== q.id) c.classList.add('deal');  // the same card repainted stays still
     deck.shown = q.id;
-    const go = (d) => { deck.cur = p[(i + d + p.length) % p.length].id; void render(); };
-    makeSwipeable(c, go);
+    makeSwipeable(c, step);
     body = h('div', { class: 'deck3' }, h('div', { class: 'dpile' }, p.length > 2 && h('div', { class: 'gh g2' }), p.length > 1 && h('div', { class: 'gh' }), c));
   }
   return h('div', { class: 'dl' }, h('section', { class: 'dmain' }, head, body), sideColumn(p, i));
@@ -584,7 +616,7 @@ function nextList(p, i) {
   const sortBtn = (key, label) => h('button', { class: deck.sort === key ? 'on' : '', 'aria-pressed': String(deck.sort === key),
     onclick: () => { deck.sort = key; void render(); } }, label);
   const filterChip = deck.proj && h('button', { class: 'fchip', style: `--pc:${projectColor(deck.proj)}`, title: 'Show every project',
-    onclick: () => { deck.proj = null; deck.cur = null; void render(); } }, h('i', { 'aria-hidden': 'true' }),
+    onclick: () => showProject(null) }, h('i', { 'aria-hidden': 'true' }),
   deck.proj === 'personal' ? 'Personal' : pname(deck.proj), h('span', { 'aria-hidden': 'true' }, '✕'));
   return [
     h('div', { class: 'nhead' }, h('span', { class: 'lab' }, 'Next'), filterChip,
@@ -594,19 +626,19 @@ function nextList(p, i) {
       return h('button', { class: 'qi', style: `--pc:${projectColor(projKey(r))};--i:${Math.min(k, 12)}`,
         onclick: () => { deck.cur = r.id; void render(); } },
       h('span', { class: 'bar3', 'aria-hidden': 'true' }),
-      h('span', { class: 'qib' }, h('span', { class: 'qt2' }, cardShape(r).title),
+      h('span', { class: 'qib' }, h('span', { class: 'qt2', title: cardShape(r).title }, cardShape(r).title),
         h('span', { class: 'qm' }, h('span', { class: 'pdot', 'aria-hidden': 'true' }), projKey(r) === 'personal' ? 'Personal' : pname(projKey(r)),
           r.blocking && h('span', { class: 'pa' }, '·', ico('pause'), 'paused'), h('span', {}, `· ${ago(r.created_at).replace(/ ago$/, '')}`))),
       pic && h('span', { class: 'th' }, picture({ src: pic.picture, alt: '', loading: 'lazy' }, (img) => img.parentElement)));
     }) : h('p', { class: 'qnone' }, p.length ? 'This is the last one.' : 'Nothing else waits.'),
-    rows.length > nextShown() && narrow.matches && h('button', { class: 'qmore', onclick: () => { deck.allNext = true; void render(); } },
+    rows.length > nextShown() && h('button', { class: 'qmore', onclick: () => { deck.allNext = true; void render(); } },
       `Show all ${rows.length}`)),
   ];
 }
-// A computer scrolls the list inside its column; a phone scrolls the page, so the list starts short.
+// A computer scrolls the list inside its column; a phone scrolls the page, so the list starts short. Both open to all.
 const narrow = matchMedia('(max-width: 1000px)');
 const NEXT_PHONE = 8, NEXT_MAX = 40;
-const nextShown = () => (narrow.matches && !deck.allNext ? NEXT_PHONE : NEXT_MAX);
+const nextShown = () => (deck.allNext ? Infinity : narrow.matches ? NEXT_PHONE : NEXT_MAX);
 
 // How this week went: his answers per day (a 7-day spark) and how often he took the agent's pick.
 function weekFoot() {
@@ -617,9 +649,9 @@ function weekFoot() {
   return h('div', { class: 'foot2' },
     h('span', { class: 'fst', title: 'Your answers each day, the last 7 days' },
       h('span', { class: 'spark', 'aria-hidden': 'true' }, w.days.map((n) => h('i', { style: `--h:${Math.max(8, Math.round((n / max) * 100))}` }))),
-      h('b', {}, String(w.total)), 'this week'),
+      h('b', {}, String(w.total)), 'answered this week'),
     w.picked !== null && h('span', { class: 'fst', title: 'How often you took the agent’s pick this week' },
-      h('span', { class: 'ring', style: `--p:${w.picked}`, 'aria-hidden': 'true' }), h('b', {}, `${w.picked}%`), 'my pick'),
+      h('span', { class: 'ring', style: `--p:${w.picked}`, 'aria-hidden': 'true' }), h('b', {}, `${w.picked}%`), 'as suggested'),
     links);
 }
 
@@ -889,6 +921,8 @@ async function render() {
   const inLog = ['log', 'search'].includes(view);
   if (inLog && !renderWasInLog) logCache = null;  // coming back to the log: fresh rows, then every key filters those
   renderWasInLog = inLog;
+  const box = /** @type {HTMLInputElement} */ ($('search'));
+  if (document.activeElement !== box) box.value = view === 'search' ? arg : '';  // a reload or Back: the box says what the list is narrowed to
   let out;
   if (view === 'q') out = await viewOne(Number(arg));
   else if (view === 'log') out = await viewLog(arg, null);
@@ -941,12 +975,21 @@ document.addEventListener('keydown', (e) => {
   const ownEmpty = /** @type {HTMLInputElement} */ (e.target).matches('.deck-card .own input') && !/** @type {HTMLInputElement} */ (e.target).value;
   if (/** @type {HTMLInputElement} */ (e.target).matches('input, textarea') && !ownEmpty) { if (e.key === 'Escape') /** @type {HTMLInputElement} */ (e.target).blur(); return; }
   if (e.key === '/') { e.preventDefault(); if ($('dviews').hidden) location.hash = '#/log'; $('dviews').hidden = false; $('search').focus(); }
+  deckKey(e, ownEmpty);
+});
+/** @param {KeyboardEvent} e @param {boolean} ownEmpty the cursor is in his empty answer box */
+function deckKey(e, ownEmpty) {
   // The deck by keyboard: ← → move between cards, ↓ later, 1-9 picks that answer (2026-11-22: "number
   // shortcuts", to clear the deck fast). Arrows never answer; a number is as deliberate as a tap.
-  if (current().view !== 'open' || !document.querySelector('.deck-card')) return;
+  if (current().view !== 'open' || !document.querySelector('.deck-card') || !$('menu').hidden) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;  // the browser's own (Alt+← is Back)
   const nav = { ArrowRight: 'next', ArrowLeft: 'prev', ArrowDown: 'later' }[e.key];
-  if (nav) { e.preventDefault(); return deckAct(nav); }
-  if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+  if (nav) {
+    e.preventDefault();
+    if (nav !== 'later' || !e.repeat) deckAct(nav);  // a held ↓ puts off one card, not the whole deck
+    return;
+  }
+  if (/^[1-9]$/.test(e.key)) {
     settle();  // a number pressed while the last card flies off picks on the card now shown
     const opt = /** @type {HTMLElement} */ (document.querySelectorAll('.deck-card .dopts .dopt')[Number(e.key) - 1]);
     if (!opt) return;
@@ -956,7 +999,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (!e.repeat) opt.click();  // a held key answers once
   }
-});
+}
 const NUMBER_WAIT = 550;
 let armed = null;
 function disarm() {
