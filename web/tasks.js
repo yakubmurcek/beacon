@@ -32,11 +32,14 @@ function dueLabel(due) {
   const day = due.slice(0, 10), time = due.slice(11);
   const today = pragueToday();
   let word;
-  if (day < today) word = `overdue · ${day.slice(5).replace('-', '/')}`;
+  if (day < today) {  // how late, not a date to count from; the day itself is one hover away (dueChip)
+    const n = Math.round((Date.parse(today) - Date.parse(day)) / 864e5);
+    return { text: `${n} ${n === 1 ? 'day' : 'days'} late`, overdue: true, today: false, when: `Was due ${dayLong(day)}${time ? ` ${time}` : ''}` };
+  }
   else if (day === today) word = 'today';
   else if (day === pragueToday(1)) word = 'tomorrow';
   else word = dayLong(day);
-  return { text: time ? `${word} ${time}` : word, overdue: day < today, today: day === today };
+  return { text: time ? `${word} ${time}` : word, overdue: false, today: day === today, when: null };
 }
 
 function sourceLink(source) {
@@ -433,13 +436,14 @@ const ICONS = {
 const icon = (name) => h('svg', { svg: true, class: 'tk-ic', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2',
   'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', html: ICONS[name] });
 
-/** "Overdue · 11/27", "Today 14:00", "Tomorrow", "Fri 24 Dec" as a chip, red when its day passed. */
+/** "27 days late", "Today 14:00", "Tomorrow", "Fri 24 Dec" as a chip, red when its day passed. */
 function dueChip(t) {
   const due = dueLabel(t.due);
   if (!due) return null;
-  return h('span', { class: `tk-due${due.overdue ? ' late' : due.today ? ' today' : ''}` }, due.text.charAt(0).toUpperCase() + due.text.slice(1));
+  return h('span', { class: `tk-due${due.overdue ? ' late' : due.today ? ' today' : ''}`, title: due.when }, due.text.charAt(0).toUpperCase() + due.text.slice(1));
 }
-const tagChips = (t, hide = 'goal') => t.tags.filter((x) => x !== 'goal' && x !== hide).map((x) => h('span', { class: 'tk-tag' }, `#${x}`));
+// "#claude" is the switch that lets an agent take it, not a word for him: the card's state says who has it
+const tagChips = (t) => t.tags.filter((x) => x !== 'goal' && x !== AGENT_TAG).map((x) => h('span', { class: 'tk-tag' }, `#${x}`));
 const prioChip = (t) => t.priority && t.priority <= 2 && h('span', { class: `tk-prio p${t.priority}` }, `▲ ${PRIORITY[t.priority]}`);
 
 /** Done with a beat of motion first: the row or card says it went, then the list closes over it. */
@@ -467,13 +471,16 @@ function upNext(t) {
   const card = h('article', { class: `tk-hero${board.enter ? ' enter' : ''}`, style: `--pc:${projectColor(t.project)}`, 'data-id': t.id },
     h('div', { class: 'tk-hero-top' }, projChip(t.project), dueChip(t), prioChip(t), h('span', { class: 'tk-lab' }, 'Up next')),
     h('a', { class: 'tk-hero-title', href: `#/task/${t.id}`, title }, title),
-    step !== title && h('p', { class: 'tk-hero-step' }, step),
+    saysMore(step, title) && h('p', { class: 'tk-hero-step' }, step),
     h('div', { class: 'tk-hero-actions' },
       h('button', { class: 'tk-btn pri', onclick: () => doneSoon(t, card) }, icon('check'), 'Done'),
       h('button', { class: 'tk-btn soft', onclick: () => { card.classList.add('going'); board.enter = true; setTimeout(() => snooze(t, 1, 'Moved to tomorrow'), 340); } }, 'Tomorrow'),
       h('a', { class: 'tk-btn soft', href: `#/task/${t.id}` }, 'Details')));
   return card;
 }
+
+/** A first step cut from the title says the title twice. @param {string} step @param {string} title */
+const saysMore = (step, title) => !!step && !title.toLowerCase().startsWith(step.replace(/[…. ]+$/, '').toLowerCase());
 
 function taskRow(t, i, opts = {}) {
   const step = moveText(t), title = shortTitle(t);
@@ -482,9 +489,9 @@ function taskRow(t, i, opts = {}) {
     opts.agent ? h('span', { class: `tk-state is-${st.key}`, title: WORK[st.key].label })
       : h('button', { class: 'tk-tick', 'aria-label': `Done: ${title}`, onclick: () => doneSoon(t, row) }, icon('check')),
     h('a', { class: 'tk-rbody', href: `#/task/${t.id}` },
-      h('span', { class: 'tk-rt' }, title),
-      opts.agent ? h('span', { class: 'tk-rs' }, WORK[st.key].label) : step !== title && h('span', { class: 'tk-rs' }, step),
-      h('span', { class: 'tk-meta' }, projChip(t.project), dueChip(t), prioChip(t), ...tagChips(t, opts.agent ? AGENT_TAG : 'goal'))));
+      h('span', { class: 'tk-rt', title }, title),
+      opts.agent ? h('span', { class: 'tk-rs' }, WORK[st.key].label) : saysMore(step, title) && h('span', { class: 'tk-rs' }, step),
+      h('span', { class: 'tk-meta' }, projChip(t.project), dueChip(t), prioChip(t), ...tagChips(t))));
   return row;
 }
 
@@ -560,21 +567,18 @@ function goalTile(today) {
 
 function waitingTile(pile) {
   const segs = topProjects(pile.mine);
-  const top = new Set(segs.map((x) => x.p));
-  const lateN = pile.mine.filter((t) => isLate(t) && inFilter(t, top)).length;
-  const shownN = pile.mine.filter((t) => inFilter(t, top)).length;
+  if (!segs.length) return null;  // nothing of his is open: no project to tap
   const cls = (p) => (board.project === p ? ' on' : board.project ? ' dim' : '');
   return h('section', { class: 'tk-tile wide' },
-    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'Your moves'),
-      h('span', { class: 'tk-pk' }, board.project ? `Showing ${filterName(board.project)} · tap again for all` : 'Tap a project to filter your list')),
-    h('div', { class: 'tk-bigline' }, h('span', { class: 'tk-big' }, String(shownN)),
-      h('span', {}, 'tasks', lateN > 0 && [' · ', h('span', { class: 'late' }, `${lateN} late`)])),
-    segs.length > 0 && h('div', { class: 'tk-stack', role: 'presentation' }, segs.map((x) => h('span', { class: cls(x.p).trim(),
+    h('div', { class: 'tk-tile-head' }, h('span', { class: 'tk-lab' }, 'By project'),
+      h('span', { class: 'tk-pk' }, board.project ? `Showing ${filterName(board.project)} · tap again for all` : 'Tap a project to filter your list')),  // how many in all, and how many late, stand beside "Your move"
+    h('div', { class: 'tk-stack', role: 'presentation' }, segs.map((x) => h('span', { class: cls(x.p).trim(),
       style: `--pc:${filterColor(x.p)};flex:${x.n}`, title: `${filterName(x.p)}: ${x.n}`, onclick: () => setFilter(x.p) }))),
     h('div', { class: 'tk-legend' }, segs.map((x) => h('button', { class: `tk-lg${cls(x.p)}`, style: `--pc:${filterColor(x.p)}`,
       'aria-pressed': board.project === x.p ? 'true' : 'false', onclick: () => setFilter(x.p) }, h('i', {}), filterName(x.p), h('b', {}, String(x.n))))));
 }
 
+const AGENT_NAMES = 4;
 function agentsTile(pile) {
   const rows = pile.agents.map((t) => ({ t, live: workState(t, liveFor(t)).key === 'working' }));
   const by = new Map();
@@ -592,8 +596,12 @@ function agentsTile(pile) {
       groups.flatMap(([p, rs]) => [...rs].sort((a, b) => Number(b.live) - Number(a.live)).map((r) => h('i', {
         class: `${r.live ? 'live' : ''}${board.project && !inFilter(r.t, top) ? ' dim' : ''}`.trim(), style: `--pc:${projectColor(p)};--i:${Math.min(i++, 80)}`,
         title: `${pname(p) || 'Personal'} · ${shortTitle(r.t)}`, onclick: () => setFilter(p) })))),
-    h('p', { class: 'tk-pk' }, board.project ? `${pickedN} agent ${pickedN === 1 ? 'task' : 'tasks'} on ${filterName(board.project)}`
-      : rows.length ? 'Tap a dot to see its project' : 'No agent holds a task right now'));
+    // what the biggest colours are, in words
+    rows.length > 0 && !board.project && h('p', { class: 'tk-names' }, groups.slice(0, AGENT_NAMES).map(([p, rs]) => h('span', { style: `--pc:${projectColor(p)}` },
+      h('i', { 'aria-hidden': 'true' }), pname(p) || 'Personal', h('b', {}, String(rs.length)))),
+    groups.length > AGENT_NAMES && h('span', {}, `+${groups.length - AGENT_NAMES} more ${groups.length - AGENT_NAMES === 1 ? 'project' : 'projects'}`)),
+    (board.project || !rows.length) && h('p', { class: 'tk-pk' }, board.project ? `${pickedN} agent ${pickedN === 1 ? 'task' : 'tasks'} on ${filterName(board.project)}`
+      : 'No agent holds a task right now'));
 }
 
 const WEEKDAY = (day) => date(day, { weekday: 'short' });
@@ -611,7 +619,7 @@ function weekTile() {
       'aria-label': `${WEEKDAY(d.day)}: ${d.done} closed`, onclick: () => { board.week = board.week === i ? null : i; drawSide(); } },
       h('span', { class: 'sq', style: `--a:${(0.12 + 0.88 * d.done / max).toFixed(2)}` }, String(d.done)), h('span', { class: 'wl' }, WEEKDAY(d.day))))),
     h('p', { class: 'tk-pk' }, picked ? `${dayLong(picked.day)}: ${picked.done} closed, ${picked.new} new`
-      : [`${goals} ${goals === 1 ? 'goal' : 'goals'} done · `, h('a', { class: 'link', href: '/team' }, 'results →')]));
+      : goals ? `${goals} ${goals === 1 ? 'goal' : 'goals'} done` : ''));
 }
 
 function flowTile() {
