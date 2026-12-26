@@ -120,12 +120,25 @@ def _lead(**kw):
     return base
 
 
+CHANCES = {'medium': 'mid'}  # the lists' other words for the page's high / mid / low
+PHONE_LABEL = re.compile(r'(?:phone|tel|telefon|mobile|mobil)\.?', re.I)
+PHONE = re.compile(r'\+?\d(?:[ ()-]{0,2}\d){8,14}')
+
+
+def _tel(row):
+    """The tel: link of a row that names a phone but came as plain text (most scraped lists), else ''."""
+    hit = PHONE.search(str(row.get('text') or '')) if PHONE_LABEL.fullmatch(str(row.get('label') or '').strip()) else None
+    return 'tel:' + re.sub(r'[^\d+]', '', hit.group()) if hit else ''
+
+
 def _reach(lead):
-    """A lead's detail cut to what its row and the Up next card use: whom its mail goes to, one mail link, one phone."""
+    """A lead's detail cut to what its row and the Up next card use: where its mail goes (to, or a form), one mail
+    link, one phone."""
     out, rows = [], []
     for sec in lead.get('detail') or []:
         if sec.get('mail') and not out:
-            out.append({'mail': {'to': sec['mail'].get('to', '')}})
+            where = sec['mail'].get('where') or ''  # the form to send it through, when that is a link
+            out.append({'mail': {'to': sec['mail'].get('to', ''), **({'where': where} if '://' in where else {})}})
         rows += sec.get('rows') or []
     first = [next((r for r in rows if str(r.get('url') or '').startswith(p)), None) for p in ('mailto:', 'tel:')]
     keep = [{k: r[k] for k in ('url', 'text') if k in r} for r in first if r]
@@ -446,12 +459,16 @@ class Outreach:
         for x in leads:  # a viewer link only for a file this box has (else the GitHub url, if any, carries it)
             if x['status'] == 'contacted':  # one stage, one word: we reached out and wait (the owner's call 2026-12-15)
                 x['status'] = 'sent'
+            level = str(x.get('chance') or '').strip().lower()
+            x['chance'] = CHANCES.get(level, level)
             if x['source'].get('path') and self.resolve(x['source']['path']):
                 x['source']['link'] = '/outreach/doc?p=' + urllib.parse.quote(x['source']['path'])
             for sec in x.get('detail') or []:
                 for row in sec.get('rows') or []:
                     if row.get('path') and not row.get('url') and self.resolve(row['path']):
                         row['url'] = '/outreach/doc?p=' + urllib.parse.quote(row['path'])
+                    elif not row.get('url') and _tel(row):
+                        row['url'] = _tel(row)
         labels = self.labels()
         single = self.fold(leads, labels, self.listed)
         for x in leads:  # after the fold: a folded lead's mark names its own group

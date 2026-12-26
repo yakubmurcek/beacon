@@ -1097,8 +1097,8 @@ district counts as its town). A lead's id, in links and moves, is its group, nam
 | `segment`, `know` | the role it is about; one line on what the firm does |
 | `status` | `not contacted`, `drafted`, `sent`, `replied`, `meeting`, `client`, `rejected`, `dropped` (or the list's own word) |
 | `next`, `touched` | the next step in words; the day it last moved |
-| `chance`, `chance_why`, `person` | `high` / `mid` / `low` and why; who to write to |
-| `facets` | `{"Where": [...], "Field": [...], "Open role": [...], "AI": [...]}`: the filter dropdowns, with counts; a card may hold several values. The page adds State, Chance, Type and Posted filters from the fields here |
+| `chance`, `chance_why`, `person` | `high` / `mid` / `low` (any case; `medium` is `mid`) and why; who to write to |
+| `facets` | `{"Where": [...], "Field": [...], "Open role": [...], "AI": [...]}`: the filter dropdowns, with counts; a card may hold several values. The page adds State, Reach (e-mail, phone, web form, website only), Chance, Type and Posted filters from the fields here |
 | `ai`, `ai_why`, `posted`, `ad` | the most AI any role asks for (`native` / `daily` / `mentioned` / `none`) and the ad's own words; the newest open ad's date; `closed` when every ad closed |
 | `moves` | the buttons, below |
 | `detail` | the sections a tap opens: `[{title, rows, mail?}]` |
@@ -1108,6 +1108,8 @@ A `detail` row is `{label?, text, url?, path?}` (`path` opens a file in the page
 `closed_since` and `checked` (the day an ad check last opened it). A section with `mail` (`{to, subject, attach,
 body}`, plus `firm` and `where`, the firm and the form or site to send it through) draws as the mail itself, with a
 send link and a Copy text button.
+
+A row labelled Phone gets its `tel:` link from the number in its text, so every number can be tapped.
 
 **Finished, not sent** is the first tile: every lead with status `drafted` whose ad is still open, the longest since it last
 moved (`touched`) first, with its next step. A next step saying "do not send" or "on hold" is only counted as held. The job
