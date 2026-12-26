@@ -59,6 +59,7 @@ FOR_AGENT = '👉 reply here'  # the retired chat bridge's hint; nobody to reply
 MERGE = re.compile(r'\bMerge it, or tell me|\btap Merge\b')
 QUESTION = re.compile(r'\bone question:')
 GREEN = re.compile(r'\b(\d+) green PRs open')
+LOGINS = '🔑 Claude logins'  # who the hub's own sign-in notices are from (hub/logins.py)
 STUCK_PRS = 'stuck-prs-'  # the merge gate's key for them, then owner/repo (client/task-agent say_stuck)
 STUCK = re.compile(r'^The agent stopped short', re.M)
 TASK = re.compile(r'\(#(\d+)\)$')
@@ -80,11 +81,11 @@ class Known:
     asked: set[int] | None = None   # tasks with an open card on Decisions; None: not known
     merging: set[int] | None = None  # tasks with an open pull request; None: not known
     prs: set[str] = field(default_factory=set[str])  # the addresses of the open pull requests
-    green: dict[str, int] = field(default_factory=dict[str, int])  # those with no failed check -> their age in days
+    still: dict[str, tuple[int, bool]] = field(default_factory=dict[str, tuple[int, bool]])  # those -> (days old, red)
     noted: dict[int, set[str]] = field(default_factory=dict[int, set[str]])  # task -> the pull requests its notes name
     prs_at: float = 0.0  # when GitHub was last read: an ask younger than that read is not judged by it
     jobs: Jobs = field(default_factory=dict[str, tuple[str, str]])
-    signed_in: Mapping[str, float] = field(default_factory=dict[str, float])  # box -> when its Claude login was seen good
+    signed_in: Mapping[str, tuple[float, float]] = field(default_factory=dict[str, tuple[float, float]])  # hub/logins.py
     answer_waits: float | None = None  # when he gave the oldest answer nobody took yet, 0: none waits; None: not known
 
     def __post_init__(self) -> None:
@@ -105,7 +106,7 @@ def job_names(registry: Row) -> Jobs:
 
 
 def look(con: sqlite3.Connection, prs: Sequence[PR] | None, registry: Row, prs_at: float = 0.0,
-         signed_in: Mapping[str, float] | None = None) -> Known:
+         signed_in: Mapping[str, tuple[float, float]] | None = None) -> Known:
     """Everything else the hub knows that says how a notice reads now. `prs`: the open pull requests (hub/loose.py),
     None when the last read failed; `prs_at`: when they were read; `signed_in`: hub/logins.py."""
     alarms = {str(r[0]) for r in con.execute('SELECT key FROM alarms')}
@@ -115,7 +116,7 @@ def look(con: sqlite3.Connection, prs: Sequence[PR] | None, registry: Row, prs_a
                      "SELECT task_id FROM questions WHERE status = 'open' AND task_id IS NOT NULL")},
                  merging=None if prs is None else {int(t) for p in prs for t in p['tasks']},
                  prs={p['url'] for p in prs or ()}, prs_at=prs_at, noted=noted(con),
-                 green={p['url'].lower(): p['age_days'] for p in prs or () if not p['red']}, signed_in=signed_in or {},
+                 still={p['url'].lower(): (p['age_days'], p['red']) for p in prs or ()}, signed_in=signed_in or {},
                  answer_waits=float(con.execute("SELECT min(answered_at) FROM questions WHERE status = 'answered' "
                                                 'AND applied_at IS NULL').fetchone()[0] or 0),
                  jobs=job_names(registry))
@@ -417,22 +418,28 @@ def task_over(tid: int, x: Row, known: Known) -> bool:
 
 
 def green_left(x: Row, known: Known) -> int | None:
-    """How many of the pull requests an "N green PRs open" notice counted still wait; None: another notice, or GitHub
-    was not read since it."""
+    """How many of the pull requests an "N green PRs open" notice counted wait now: the green ones, or, with none green,
+    those still open (a failed check does not end his ask). 0: every one is merged or closed. None: another notice, or
+    GitHub was not read since it."""
     said = GREEN.search(str(x['title']))
     key = str(x['key'])
     if not said or not key.startswith(STUCK_PRS) or known.merging is None or known.prs_at <= x['created_at']:
         return None
     repo = f'https://github.com/{key.removeprefix(STUCK_PRS).lower()}/pull/'
     days = (known.prs_at - x['created_at']) // DAY  # one opened since the notice was not in its count
-    return min(int(said[1]), sum(url.startswith(repo) and age >= days for url, age in known.green.items()))
+    reds = [red for url, (age, red) in known.still.items() if url.startswith(repo) and age >= days]
+    return min(int(said[1]), reds.count(False) or len(reds))
 
 
 def cause_gone(name: str, rows: list[Row], x: Row, known: Known, now: float) -> str:
     """Why a trouble whose cause the hub reads itself is over, whoever forgot to say so ('' while it is on)."""
     if name.startswith('claude-login:'):
-        seen = {box.lower(): at for box, at in known.signed_in.items()}
-        return 'fixed' if seen.get(name.split(':', 1)[1].lower(), 0) > rows[-1]['created_at'] else ''
+        # The hub reads only the login's end date, so that ends only the hub's own notice. A box that says the login is
+        # refused (it can be, weeks before its end) is answered by a sign-in alone.
+        boxes = {box.lower(): at for box, at in known.signed_in.items()}
+        seen, signed = boxes.get(name.split(':', 1)[1].lower(), (0.0, 0.0))
+        own = all(r['source'] == LOGINS for r in rows if not is_fixed(r))
+        return 'fixed' if max(signed, seen if own else 0) > rows[-1]['created_at'] else ''
     if name == 'dispatch-stuck' and known.answer_waits is not None:
         return '' if known.answer_waits and now - known.answer_waits > ANSWER_LATE else 'fixed'
     return 'closed' if green_left(x, known) == 0 else ''

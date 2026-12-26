@@ -3503,6 +3503,10 @@ HELD = {'auto': 'auto: an idea, waits for his OK (he adds claude)', 'parked': 'p
         'needs-spec': 'needs-spec: waits for his answers on http://beacon/decisions'}
 
 
+RUN_WAIT_DAYS = 7  # the furthest a run of the task agent may put its own task off
+LEFT = '↪ Left for the task agent'  # how a hand-off's note starts; the task agent reads it (client/task-agent put_offs)
+
+
 def runs_it(t):
     """This session is the task agent's own run on it: the newest pickup note names it (client/task-agent start_run)."""
     sid = os.environ.get('CLAUDE_CODE_SESSION_ID') or ''
@@ -3521,10 +3525,13 @@ def cmd_handoff(a):
         at = check_at(a.at) if getattr(a, 'at', None) else None
     except ValueError as e:
         sys.exit(f'tasks: {e}')
+    if at and runs_it(t) and at[:10] > hub_now(time.time() + RUN_WAIT_DAYS * 86400)[:10]:
+        sys.exit(f'tasks: --at: a run may put its task off at most {RUN_WAIT_DAYS} days; for longer, ask him '
+                 f'(`tasks note {a.id} "⏳ Needs you: …"`)')
     wait = [g for g in HELD if g in t['tags']]  # no go-ahead to inherit
     tags = list(t['tags']) if wait else list(dict.fromkeys([*t['tags'], 'claude']))
     when = f' (not before {at.replace("T", " ")})' if at else ''
-    call(f'/api/tasks/{a.id}/comments', {'text': f'↪ Left for the task agent{when}: ' + read_text(a.text), 'author': author()})
+    call(f'/api/tasks/{a.id}/comments', {'text': f'{LEFT}{when}: ' + read_text(a.text), 'author': author()})
     fields = {'status': 'todo', 'tags': tags}
     old = t.get('body') or ''
     body = HANDOFF_LINE.sub('', old).rstrip()  # an older hand-off's wait gives way; a `Not before` he wrote stays

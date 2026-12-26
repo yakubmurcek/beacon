@@ -46,7 +46,8 @@ if mode == 'card':
                     'Both plans cost the same in the first year, so either works.', '--task', tid, '--blocking'],
                    check=True, stdout=sys.stderr)
 if mode == 'later':
-    subprocess.run([cli, 'handoff', tid, 'read the build log', '--at', '2999-01-02T06:00'], check=True, stdout=sys.stderr)
+    subprocess.run([cli, 'handoff', tid, 'read the build log', '--at', os.environ['STUB_AT']],
+                   check=True, stdout=sys.stderr)
 if mode == 'progress':
     subprocess.run([cli, 'note', tid, 'Looked into it, half way there.'], check=True, stdout=sys.stderr)
 if mode == 'close':
@@ -277,15 +278,40 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual((t['status'], t['tags']), ('todo', []))
         self.assertIn('without a note on the task', t['comments'][-1]['text'])
 
+    def put_off(self, title):
+        at = self.agent.cli.hub_now(time.time() + 86400)
+        os.environ['STUB_AT'] = at
+        self.addCleanup(os.environ.pop, 'STUB_AT', None)
+        return self.hand(title, 'later'), at
+
+    def test_a_task_put_off_three_times_goes_back_to_him(self):
+        t, _ = self.put_off('Read the build')
+        with unittest.mock.patch.object(self.agent.cli, 'not_yet', return_value=False):  # each time has come
+            self.assertEqual([self.agent.main([]) for _ in range(3)], [0, 0, 1])
+            got = self.tasks.get(t['id'])
+            self.assertEqual((got['status'], got['tags']), ('todo', []))
+            self.assertIn('put the task off 3 times', got['comments'][-1]['text'])
+            self.assertNotIn('Not before', got['body'] or '')  # his yes starts it at once
+            self.assertEqual(len(self.messages()), 1)
+            self.tasks.comment(t['id'], 'Try once more', self.agent.OWNER)
+            self.tasks.update(t['id'], {'tags': ['claude'], 'status': 'todo'})
+            self.assertEqual(self.agent.main([]), 0)  # his word starts the count over
+
+    def test_a_time_that_passed_before_the_run_ended_is_no_stop(self):
+        t, _ = self.put_off('Read the build')
+        with unittest.mock.patch.object(self.agent.cli, 'not_yet', return_value=False):
+            self.assertEqual(self.agent.main([]), 0)
+        self.assertEqual(self.tasks.get(t['id'])['tags'], ['claude'])
+
     def test_a_run_that_puts_its_task_off_starts_again_then(self):
-        t = self.hand('Read the build', 'later')
+        t, at = self.put_off('Read the build')
         self.assertEqual(self.agent.main([]), 0)
         got = self.tasks.get(t['id'])
         self.assertEqual((got['status'], got['tags']), ('todo', ['claude']))  # still the agent's, not back with him
         self.assertIn('read the build log', got['comments'][-1]['text'])
         self.assertFalse(os.path.exists(self.told))
         self.assertEqual(self.agent.queue(), [])
-        with unittest.mock.patch.object(self.agent.cli, 'hub_now', return_value='2999-01-02T06:00'):
+        with unittest.mock.patch.object(self.agent.cli, 'hub_now', return_value=at):
             self.assertEqual([q['id'] for q in self.agent.queue()], [t['id']])
 
     def test_a_crash_is_given_back(self):

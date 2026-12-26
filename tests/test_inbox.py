@@ -105,20 +105,32 @@ class EndsTest(unittest.TestCase):
         def pr(n, repo='me/shop', red=False, age=9):
             return {'url': f'https://github.com/{repo}/pull/{n}', 'red': red, 'age_days': age, 'tasks': []}
         def show(*prs, at=NOW):
-            green = {p['url']: p['age_days'] for p in prs if not p['red']}
+            still = {p['url']: (p['age_days'], p['red']) for p in prs}
             return Rows().add('⏸️ shop: 19 green PRs open over 1 working day', 2 * DAY, key='stuck-prs-me/Shop').show(
-                Known(merging=set(), green=green, prs_at=at))[0]
+                Known(merging=set(), still=still, prs_at=at))[0]
         self.assertEqual((show(pr(1))['group'], show(pr(1))['title']),
                          ('needs', '1 pull request in shop waits for your Merge'))  # today's number, not that day's
-        self.assertEqual(show(pr(1, 'me/other'), pr(2, red=True), pr(3, age=0))['over'], 'closed')
+        self.assertEqual(show(pr(1, 'me/other'), pr(3, age=0))['over'], 'closed')
+        self.assertEqual(show(pr(1), pr(2, red=True))['title'], '1 pull request in shop waits for your Merge')
+        self.assertEqual(show(pr(2, red=True))['group'], 'needs')  # one failed check: still open, so still his
         self.assertIn('19', show(at=NOW - 3 * DAY)['title'])  # GitHub not read since: nothing is claimed
         self.assertEqual(show(at=NOW - 3 * DAY)['group'], 'needs')
 
     def test_a_sign_in_ends_its_notice_without_a_green_one(self):
-        rows = Rows().add('🔑 Claude on devbox is signed out', 2 * HOUR, key='claude-login:devbox')
-        self.assertEqual(rows.show(Known(signed_in={'devbox': NOW}))[0]['over'], 'fixed')
-        for known in (Known(), Known(signed_in={'laptop': NOW}), Known(signed_in={'devbox': NOW - 3 * HOUR})):
-            self.assertEqual(rows.show(known)[0]['group'], 'needs')
+        rows = Rows().add('🔑 Claude on devbox is signed out', 2 * HOUR, key='claude-login:devbox', source='🔑 Claude logins')
+        self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, 0)}))[0]['over'], 'fixed')
+        for seen in ({}, {'laptop': (NOW, 0)}, {'devbox': (NOW - 3 * HOUR, 0)}):
+            self.assertEqual(rows.show(Known(signed_in=seen))[0]['group'], 'needs')
+
+    def test_a_login_the_server_refuses_ends_only_with_a_new_sign_in(self):
+        for level in ('urgent', 'normal'):  # the box's own check: its end date is 20 days off, so the hub reads it as good
+            rows = Rows().add('🔴 Claude login needs a refresh on devbox', 2 * HOUR, level=level, source='🤖 Claude Code',
+                              body="• devbox: login refused by Claude's servers")
+            self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, 0)}))[0]['group'], 'needs')
+            self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, NOW - 3 * HOUR)}))[0]['group'], 'needs')
+            self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, NOW - HOUR)}))[0]['over'], 'fixed')
+            rows.add('🔑 Claude on devbox signs out Friday', HOUR, key='claude-login:devbox', source='🔑 Claude logins')
+            self.assertEqual(rows.show(Known(signed_in={'devbox': (NOW, 0)}))[0]['group'], 'needs')
 
     def test_waiting_answers_end_once_they_are_taken(self):
         rows = Rows().add('⚠️ Your answers on Decisions wait and no run has started for 20 min', 5 * HOUR, key='dispatch-stuck')
@@ -403,7 +415,8 @@ class HubTest(unittest.TestCase):
             known = inbox.look(con, prs, flows)
             self.assertIsNone(known.alarms)  # the watch has not made its first pass
             self.assertEqual((known.noted[7], len(known.prs)), ({'https://github.com/me/shop/pull/3'}, 2))
-            self.assertEqual((known.green, known.answer_waits), ({'https://github.com/me/shop/pull/3': 2}, 70))
+            self.assertEqual((known.still, known.answer_waits), ({
+                'https://github.com/me/shop/pull/3': (2, False), 'https://github.com/me/shop/pull/4': (2, True)}, 70))
             self.assertEqual((known.tasks, known.asked, known.merging), ({7: ('doing', 'Shop')}, {7}, {7, 8}))
             self.assertEqual(known.jobs['sync'], ('Photo copy', '/map#backup/sync-box'))
             con.execute("INSERT INTO alarms VALUES ('_baseline'), ('job:devbox:systemd:sync')")
@@ -425,7 +438,7 @@ class CauseGoneTest(LiveHub, unittest.TestCase):
         for title, key in (('⏸️ shop: 19 green PRs open over 1 working day', 'stuck-prs-me/shop'),
                            ('🔑 Claude on devbox is signed out', 'claude-login:devbox'),
                            ('⚠️ Your answers on Decisions wait and no run has started for 20 min', 'dispatch-stuck')):
-            n.post({'title': title, 'key': key}, now=now - 2 * HOUR)
+            n.post({'title': title, 'key': key, 'source': logins.LOGINS}, now=now - 2 * HOUR)
         q = hub.questions.create({'question': 'Ship it?', 'options': ['Yes', 'No'], 'kind': 'decision', 'project': 'shop'})
         hub.questions.answer(q['id'], {'answer': 'Yes'})
         with hub.store.connect() as con:

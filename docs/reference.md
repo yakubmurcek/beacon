@@ -1017,7 +1017,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   `tasks handoff ID "…"` leaves the rest to the task agent: noted, todo, `claude` added (never on an `auto` task).
   It starts within about a minute; `--at YYYY-MM-DDTHH:MM` writes `**Not before …**` into the body so the agent waits
   till then (a check after tonight's run), and the command prints which of the two will happen. The task agent's own run
-  may put its task off the same way (only with `--at`): the task keeps `claude` and a new run starts then.
+  may put its task off the same way (only with `--at`, at most 7 days): the task keeps `claude` and a new run starts then.
+  The third put-off since his last word gives the task back to him.
   A reply that promises this session acts later by itself ("Tomorrow morning I'll check the run log", "zítra ráno to
   zkontroluju": a first-person future and a time in one sentence, `later_promise`) goes back once, before the ⚠️/❓
   checks, unless a linked task waits on a timed hand-off; "once it finishes" passes when the Stop input's
@@ -1625,8 +1626,9 @@ rewritten for it: the entries are worked out from the stored notices at every re
 - **Earlier**: fixed, done, closed, gone quiet, old news.
 
 How an entry ends. The hub's live alarm list wins: what it still names stays open, whatever else was said. Else a 🟢 makes
-it "Fixed", and so does what the hub reads itself (`cause_gone`): the box is signed in to Claude again, no answer of his
-waits for a run. "N green pull requests" shows how many still wait today and is "Closed" at none. A closed
+it "Fixed", and so does what the hub reads itself (`cause_gone`): the box is signed in to Claude again (the login's end
+date ends only the hub's own notice; a box that says its login is refused waits for a sign-in), no answer of his waits for
+a run. "N green pull requests" shows how many still wait today and is "Closed" once all are merged or closed. A closed
 task, an answered card, or a pull request gone from a GitHub read newer than the ask
 makes it "Closed"; an alarm the list no longer names, or one nobody repeated for 3 days (a one-off ask: 7), reads "Not
 reported again". A job self-repair gave up on (`repair:`) waits for its 🟢 or his Done, with no time limit. An open trouble

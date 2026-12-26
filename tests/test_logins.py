@@ -67,11 +67,27 @@ class Logins(unittest.TestCase):
         self.l.check(time.time())
         self.assertEqual([n['key'] for n in self.sent], ['claude-login:devbox', 'claude-login:devbox:ok'])
         self.assertTrue(self.sent[1]['title'].startswith('🟢'))
-        self.assertAlmostEqual(self.l.signed_in()['devbox'], time.time(), delta=60)
+        self.assertAlmostEqual(self.l.signed_in()['devbox'][0], time.time(), delta=60)
+        self.assertEqual(self.l.signed_in()['devbox'][1], 0)  # seen good, but no sign-in was made here
 
     def test_a_sign_in_just_done_counts_before_the_next_check(self):
         logins.write_status('devbox', state='done', ends_at=time.time() + 30 * DAY)
-        self.assertAlmostEqual(self.l.signed_in()['devbox'], time.time(), delta=60)
+        self.assertAlmostEqual(self.l.signed_in()['devbox'][1], time.time(), delta=60)
+
+    def test_a_check_after_the_sign_in_wins_over_it(self):
+        logins.write_status('devbox', state='done', ends_at=time.time() + 30 * DAY)
+        self.ends['devbox'] = 0
+        self.l.check(time.time() + 60)
+        self.assertEqual(self.l.view()['boxes'][0]['state'], 'out')
+        self.assertEqual(self.l.signed_in(), {})
+
+    def test_a_sign_in_over_a_login_that_read_good_says_fixed_too(self):
+        self.ends['devbox'] = time.time() + 20 * DAY  # refused by the server, which its end date does not show
+        self.l.check(time.time() - 60)
+        logins.write_status('devbox', state='done', ends_at=time.time() + 30 * DAY)
+        self.l.check(time.time() + 60)
+        self.l.check(time.time() + 120)
+        self.assertEqual([n['key'] for n in self.sent], ['claude-login:devbox:ok'])
 
     def test_expired_counts_as_signed_out(self):
         self.ends['devbox'] = NOW - 3600

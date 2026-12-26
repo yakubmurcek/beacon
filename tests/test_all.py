@@ -885,6 +885,23 @@ class StoreTest(unittest.TestCase):
                                    'kind': 'prompt', 'ts': self.start + 60, 'text': 'Goal set: ship it'}])
         self.assertEqual(self.store.day('2026-09-24')['totals']['prompts'], 0)
 
+    def test_worktree_logs_are_read_once_more_and_only_their_rows_move(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, 'p', 's.jsonl')
+        write_jsonl(path, [{'type': 'user', 'timestamp': f'2026-09-24T10:0{i}:00Z', 'uuid': f'w{i}', 'cwd': cwd,
+                            'message': {'role': 'user', 'content': f'ask {i}'}}
+                           for i, cwd in enumerate(('/x/projects/shop-gone', '/x/projects/.wt/new-cart', '/x/projects/shop'))])
+        state = collect.State(os.path.join(tmp.name, 'st.json'))
+        state.pending = {}
+        collect.collect_claude(state, 'pc', [tmp.name])
+        state.data.update(state.pending)
+        state.data.pop('claude-wt-v1')  # read by a collector from before the rule
+        for want in ({'new-cart'}, set()):  # a deleted sibling worktree keeps the project it was stored with
+            state.pending = {}
+            self.assertEqual({e['project'] for e in collect.collect_claude(state, 'pc', [tmp.name])}, want)
+            state.data.update(state.pending)
+
     def test_collector_skips_shell_commands_typed_with_bang(self):
         o = {'type': 'user', 'message': {'content': '<bash-input>git push</bash-input>'}}
         self.assertIsNone(collect.claude_prompt_text(o))

@@ -1214,18 +1214,41 @@ def left_nothing(task, run, conf, claimed):
     """The run ended with nothing on the task: it waits for the plan's limit, or goes back to him."""
     if run['err'] and LIMIT_HIT.search(run['err']):
         return wait_for_limit(task, run, claimed)
-    after = run['after']
-    if after['status'] == 'todo' and TAG in after['tags'] and cli.not_yet(after.get('body')):
-        # The run itself put the task off (`tasks handoff --at`): queue() starts it again then, he hears nothing.
-        if run['left']:
-            note(task['id'], f"⚠️ {run['left']}")
-        step('agent label', label_prs, task, run, claimed, run['sid'])
-        remember(task, 'put off to a later time', *run.get('earlier_outs', []), run['out'])
-        return 0
+    after, author = run['after'], f"Claude Code {run['sid'][:8]}"
+    if after['status'] == 'todo' and TAG in after['tags'] and any(
+            c['author'] == author and c['at'] >= claimed for c in put_offs(after['comments'])):
+        return put_off(task, run, conf, claimed)
     why = run['err'] or ('it ended without a note on the task' if not run['said']
                          else 'it ended without a PR, a question or closing the task')
     remember(task, f'given back: {why[:120]}', *run.get('earlier_outs', []), run['out'])
     return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
+
+
+PUT_OFF_TRIES = 3  # a task its runs put off this often since his last word is his
+
+
+def put_offs(comments):
+    """The notes by which the task agent's own runs put this task off (`tasks handoff --at`) since his last word."""
+    runs = {m.group(1) for c in comments if c['author'] == ME and c['text'].startswith(PICKUP)
+            for m in re.finditer(r'\(session (\w+),', c['text'])}
+    return [c for c in comments[phase_start(comments):]
+            if c['text'].startswith(cli.LEFT + ' (not before') and c['author'].removeprefix('Claude Code ') in runs]
+
+
+def put_off(task, run, conf, claimed):
+    """The run put its own task off: queue() starts it again then and he hears nothing, until it did so PUT_OFF_TRIES times."""
+    after = run['after']
+    step('agent label', label_prs, task, run, claimed, run['sid'])
+    remember(task, 'put off to a later time', *run.get('earlier_outs', []), run['out'])
+    left, times = run['left'], len(put_offs(after['comments']))
+    if times < PUT_OFF_TRIES:
+        if left:
+            note(task['id'], f'⚠️ {left}')
+        return 0
+    # the hand-off's wait goes too, so his reply starts it at once
+    cli.call(f"/api/tasks/{task['id']}", {'body': cli.HANDOFF_LINE.sub('', after.get('body') or '').rstrip()})
+    return give_back(task, f'it put the task off {times} times and is still not done' + (f' ({left})' if left else ''),
+                     phone(run['out']), conf, claimed)
 
 
 def start_run(task, sid, claimed, where, repo, conf):

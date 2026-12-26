@@ -35,6 +35,7 @@ from typing import Any, cast
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import settings
+from inbox import LOGINS
 
 log = logging.getLogger('beacon.logins')
 
@@ -81,6 +82,12 @@ def write_status(box: str, **st: Any) -> None:
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(st, f)
     os.replace(tmp, os.path.join(box_dir(box), 'status.json'))
+
+
+def signed_at(box: str) -> float:
+    """When the last sign-in started from the hub finished well, 0 when none did."""
+    flow = read_status(box)
+    return float(flow['at']) if flow and flow.get('state') == 'done' else 0.0
 
 
 def going(flow: Status | None, now: float) -> bool:
@@ -218,22 +225,17 @@ class Logins:
             flow = dict(flow, state='failed', error='the sign-in stopped')
         if flow and flow.get('state') in ('done', 'failed') and now - float(flow.get('at') or 0) > 3600:
             flow = None  # an old finished sign-in is not news
-        if flow and flow.get('state') == 'done' and flow.get('ends_at'):
+        if flow and flow.get('state') == 'done' and flow.get('ends_at') and flow['at'] >= (checked or 0):
             ends = float(flow['ends_at'])
         hidden = ('pid',) if with_url else ('pid', 'url')
         return {'machine': box, 'ends_at': ends or None, 'checked_at': checked, 'state': state(ends, now),
                 'flow': {k: v for k, v in flow.items() if k not in hidden} if flow else None}
 
-    def signed_in(self) -> dict[str, float]:
-        """Each box whose login is good for days -> when that was seen: its notice is over (hub/inbox.py), also when the
-        hub restarted between the notice and the sign-in."""
-        out: dict[str, float] = {}
-        for b in self.view()['boxes']:
-            if b['state'] == 'ok':
-                flow: Status | None = b['flow']
-                done = float(flow['at']) if flow and flow.get('state') == 'done' else 0.0
-                out[b['machine']] = max(float(b['checked_at'] or 0), done)
-        return out
+    def signed_in(self) -> dict[str, tuple[float, float]]:
+        """Each box whose login is good for days -> (when that was seen, when a sign-in from here last finished, else 0).
+        Its notice is over (hub/inbox.py), also when the hub restarted between the notice and the sign-in."""
+        return {b['machine']: (float(b['checked_at'] or 0), signed_at(b['machine']))
+                for b in self.view()['boxes'] if b['state'] == 'ok'}
 
     def start(self, box: str) -> Status | None:
         if box not in BOXES:
@@ -283,18 +285,19 @@ class Logins:
             ends = self.expiry(box)
             if ends is None:  # asleep or offline: keep what we knew
                 continue
-            was = state(self.ends.get(box, (None, 0))[0], now)
+            before, checked = self.ends.get(box, (None, now))
+            was = state(before, now)
             self.ends[box] = (ends, now)
             st = state(ends, now)
-            if self.notify and st == 'ok' and was in ('soon', 'out'):
+            if self.notify and st == 'ok' and (was in ('soon', 'out') or signed_at(box) > checked):
                 self.notify({'title': f'🟢 Claude on {box} is signed in again', 'level': 'inbox',
-                             'key': f'claude-login:{box}:ok', 'source': '🔑 Claude logins'})
+                             'key': f'claude-login:{box}:ok', 'source': LOGINS})
             if self.notify and st in ('soon', 'out'):
                 when = settings.local(ends).strftime('%a %-d %b %H:%M') if ends else ''
                 self.notify({'title': f'🔑 Claude on {box} ' + (f'signs out {when}' if st == 'soon' else 'is signed out'),
                              'body': 'Tap, open the sign-in link, paste the code. About a minute.',
                              'link': f'{self.base}/machines#/login/{box}', 'level': 'normal',
-                             'key': f'claude-login:{box}', 'every': 86400, 'source': '🔑 Claude logins'})
+                             'key': f'claude-login:{box}', 'every': 86400, 'source': LOGINS})
 
     def watch(self) -> None:
         def loop() -> None:

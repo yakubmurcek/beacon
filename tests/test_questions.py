@@ -1168,6 +1168,19 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         with self.assertRaises(SystemExit):  # another session never puts off a task a run is on
             self.run_cli('handoff', str(running['id']), 'x', '--at', '2999-01-01')
 
+    def test_a_run_puts_off_only_its_own_task_and_a_week_at_most(self):
+        tasks, soon = self.server.Handler.tasks, self.cli.hub_now(time.time() + 86400)
+        mine, other = (tasks.create({'title': f'Task {s}', 'status': 'doing', 'tags': ['claude']}) for s in 'ab')
+        for t, sid in ((mine, 'aaaaaaaa'), (other, 'bbbbbbbb')):
+            tasks.comment(t['id'], f'🤖 Picked up by the agent on devbox (session {sid}, w).', 'task-agent')
+        with mock.patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': 'aaaaaaaa-0000-4000-8000-000000000001'}):
+            for tid, at, why in ((other['id'], soon, 'is running'), (mine['id'], '2999-01-01', 'at most 7 days')):
+                with self.assertRaisesRegex(SystemExit, why):
+                    self.run_cli('handoff', str(tid), 'x', '--at', at)
+                self.assertEqual(tasks.get(tid)['status'], 'doing')
+            self.run_cli('handoff', str(mine['id']), 'x', '--at', soon)
+        self.assertEqual((tasks.get(mine['id'])['status'], tasks.get(mine['id'])['tags']), ('todo', ['claude']))
+
     def test_a_timed_handoff_waits_and_says_so(self):
         tasks = self.server.Handler.tasks
         old = 'Goal.\n\n**Not before 2000-01-01** (hand-off: old)'
