@@ -4,8 +4,8 @@ A one-person hub for a studio run by AI agents: tasks, decisions, usage, machine
 (Python standard library server in `hub/`, plain JS pages in `web/`, collectors in `collector/`, agent CLIs in `client/`).
 `docs/reference.md` has the architecture, the APIs and how to run it; `README.md` is the short front page.
 
-Before any work here, read `~/.config/beacon/notes.md` when it exists: the deployment owner's own notes (who uses
-the hub, how it must look and read, past decisions). They win over defaults; they are kept outside the repo.
+Before any work here, read `~/.config/beacon/notes.md` when it exists: the core of the deployment owner's own notes,
+kept outside the repo. When the work touches an area it lists (look, views, pages …), read that note too. They win over defaults.
 
 ## Rules
 
@@ -52,5 +52,5 @@ the hub, how it must look and read, past decisions). They win over defaults; the
 | Jobs that run a model by themselves, their model and cost | `hub/aijobs.py`, docs/reference.md "AI jobs" |
 | Phone pings and the inbox: what buzzes, caps, digest, Web Push | `hub/notify.py`, `hub/webpush.py`, docs/reference.md "Inbox and phone pings" |
 | Live agents Beacon starts: answers pushed into the chat that asked (channel, dialog hook, reopen) | `client/beacon-agent`, docs/reference.md "Live agents" |
-| Beacon map: every thing Beacon does as a star, its live state, flow, knobs and code (`/beacon-map`, a Labs experiment); a new code file (hub/, client/, collector/, jobsearch/) must join a feature there or `tests/test_featuremap.py` fails; every job and pipeline in the workflow registry shows by itself ("Runs by itself"), so a new background job needs only its registry entry | `web/features.json`, `hub/featuremap.py`, docs/reference.md "Beacon map" |
+| Beacon map (`/beacon-map`): a new file in hub/, client/, collector/ or jobsearch/ must join a feature (`tests/test_featuremap.py`); a new job needs only its registry entry | `web/features.json`, `hub/featuremap.py`, docs/reference.md "Beacon map" |
 | Bad decision cards: the lint every ask passes, his 👎 flags, the one log | `hub/questions.py` (`lint`, `flag`, `bad`), docs/reference.md "Bad questions" |
