@@ -179,7 +179,8 @@ class Rules:
 
     def list(self, uses=10):
         with self.store.connect() as con:
-            rules = [self.row(r) for r in con.execute('SELECT * FROM rules ORDER BY status = ? DESC, updated_at DESC', ('active',))]
+            rows = con.execute('SELECT * FROM rules ORDER BY status = ? DESC, updated_at DESC', ('active',))
+            rules = [self.row(r) for r in rows]
             for x in rules:
                 x['uses'] = [dict(u) for u in con.execute(
                     'SELECT u.*, q.question, q.answer FROM rule_uses u JOIN questions q ON q.id = u.question_id '
