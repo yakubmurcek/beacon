@@ -1741,7 +1741,7 @@
    "page": "power",
    "label": "Prices and how it is counted",
    "kind": "card",
-   "selector": "#tariff"
+   "selector": ".pw-how"
   },
   {
    "id": "labs.experiments",
