@@ -15,13 +15,13 @@
 .node-top { display: flex; align-items: center; gap: 12px; min-width: 0; color: inherit; text-decoration: none; }
 .node-top .id { flex: 1; }
 /* the arrow stands in the gap and the card's edge, so a long name keeps its line */
-.node-go { flex: none; margin: 0 -6px 0 -10px; font: 700 var(--fs-xl)/1 var(--sans); color: var(--muted); }
+.node-go { flex: none; margin: 0 -8px 0 -14px; font: 700 var(--fs-xl)/1 var(--sans); color: var(--muted); }
 .node-top:hover h2, .node-top:hover .node-go { color: var(--accent-ink); }
 /* a working team's icon breathes a soft green ring, no wiggle (his note 2026-12-14: "I hated the wiggle") */
-.node.busy .tile { animation: glow calc(var(--t-slow) * 8) var(--ease) infinite; }
+.node.busy .proj-face { animation: glow calc(var(--t-slow) * 8) var(--ease) infinite; }
 @keyframes glow { 0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--good) 35%, transparent); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 15%, transparent), 0 0 14px color-mix(in srgb, var(--good) 30%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .node.busy .tile { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--good) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .node.busy .proj-face { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--good) 35%, transparent); } }
 .id { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .node h2 { margin: 0; font: 800 19px/1.15 var(--display); letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .facts { display: flex; flex-wrap: wrap; gap: 4px; }

@@ -224,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
     week: Week  # set in main(), like logins
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
     project: Project  # set in main(): one project's own page (hub/project.py)
+    outcomes: Outcomes  # set in main(): the results on Team (hub/outcomes.py)
+    studio: Studio  # set in main(): who works on what (hub/studio.py)
     today: Today  # set in main(): his pillars, hours and line about the day (hub/today.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)

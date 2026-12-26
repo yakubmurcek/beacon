@@ -13,8 +13,8 @@ export function projectLink(p, ...kids) {
 /** Its face: the project's own app icon or logo, else its emoji, else its initial; the tools card keeps 🧑‍💻. */
 export function face(p, who = '🧑‍💻') {
   const ic = p.icon || {};
-  if (ic.img) return h('span', { class: 'tile pic', 'aria-hidden': 'true' }, h('img', { src: ic.img, alt: '', width: '42', height: '42' }));
-  return h('span', { class: `tile${ic.emoji ? '' : ' letter'}`, 'aria-hidden': 'true' }, ic.emoji || (p.kind === 'hq' ? who : (p.name || '?').trim().charAt(0).toUpperCase()));
+  if (ic.img) return h('span', { class: 'proj-face pic', 'aria-hidden': 'true' }, h('img', { src: ic.img, alt: '', width: '42', height: '42' }));
+  return h('span', { class: `proj-face${ic.emoji ? '' : ' letter'}`, 'aria-hidden': 'true' }, ic.emoji || (p.kind === 'hq' ? who : (p.name || '?').trim().charAt(0).toUpperCase()));
 }
 
 // A milestone the project reached on the road to money (settings `stage`). Not yet out ('build') shows nothing:

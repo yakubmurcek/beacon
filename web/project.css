@@ -3,7 +3,7 @@
 .project-page #view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section); }
 .pj { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
 .pj-head { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--sp-4); }
-.pj-head .tile { width: 72px; height: 72px; border-radius: var(--r-lg); font-size: var(--fs-3xl); }
+.pj-head .proj-face { width: 72px; height: 72px; border-radius: var(--r-lg); font-size: var(--fs-3xl); }
 .pj-crumb { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .pj-crumb a { display: inline-block; padding: var(--sp-1) 0; }
 .pj-head h1, .pj-top h1 { margin: 0; font: 800 var(--fs-3xl)/1.1 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; }
@@ -111,7 +111,7 @@
   .pj-doing { grid-column: 1 / -1; justify-self: start; text-align: left; }
 }
 @media (max-width: 700px) {
-  .pj-head .tile { width: 56px; height: 56px; }
+  .pj-head .proj-face { width: 56px; height: 56px; }
   .pj-head h1, .pj-top h1 { font-size: var(--fs-2xl); }
   .pj-card { padding: var(--sp-4); }
   .pj-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
