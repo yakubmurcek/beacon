@@ -58,7 +58,14 @@ if os.environ.get('STUB_WRITES'):  # a Studio write the gate logged during the r
         now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
         f.write(now + '\tstudio-gate\texecute_luau(Server)\n')  # the repro's ClaudeAgentPlay mark: gone with the Play
         f.write(now + '\tstudio-gate\tgame.ServerScriptService.Digger\n')
-if mode == 'hang':
+if mode == 'later':
+    subprocess.run([cli, 'handoff', tid, 'read the night run', '--at', '2999-01-02T06:00'], check=True, stdout=sys.stderr)
+if mode == 'later-body':
+    subprocess.run([cli, 'set', tid, 'body=Not before: 2999-01-02'], check=True, stdout=sys.stderr)
+if mode == 'half':
+    with open('half.txt', 'w') as f:
+        f.write('half done')
+if mode in ('hang', 'half'):
     import time
     time.sleep(30)
 if mode == 'crash':
@@ -193,6 +200,229 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
                 p.wait(timeout=60)
         picked = [sum(c['text'].startswith('🤖 Picked up') for c in self.tasks.get(i)['comments']) for i in ids]
         self.assertEqual(picked, [1] * len(ids))
+
+    def git_project(self, name='web'):
+        """A project folder with an origin, as the agent finds them."""
+        repo, bare = os.path.join(self.dir.name, name), os.path.join(self.dir.name, name + '.git')
+        for args in (['init', '-q', '--bare', '-b', 'main', bare], ['clone', '-q', bare, repo]):
+            subprocess.run(['git', *args], check=True, capture_output=True)
+        for args in (['checkout', '-q', '-B', 'main'],
+                     ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'start'],
+                     ['push', '-q', 'origin', 'main'], ['remote', 'set-head', 'origin', 'main']):
+            subprocess.run(['git', '-C', repo, *args], check=True, capture_output=True)
+        return repo
+
+    def again(self, t):
+        self.tasks.update(t['id'], {'status': 'todo', 'tags': ['claude']})
+        self.agent.work(self.tasks.get(t['id']))
+        with open(self.seen) as f:
+            return json.load(f)
+
+    def chats_of(self, size):
+        """The stub writes no transcript: a chat it was started with counts as one of `size` tokens."""
+        def wrote(home, sid):
+            with contextlib.suppress(OSError), open(self.seen) as f:
+                return time.time() if sid in f.read() else None
+        self.agent.transcript_mtime = wrote
+        self.agent.cli.session_size = lambda sid=None: (size, 0.0)
+
+    def cut_short(self, size=250_000):
+        """A run on a repo's task stopped at its time limit with unsaved work in its worktree."""
+        self.git_project()
+        self.agent.spoke_since = lambda sid, at: True
+        self.chats_of(size)
+        t = self.hand('Long job', 'half', project='web', body='## Done-test\n- it works')
+        self.agent.TIMEOUT = 2
+        self.agent.work(t)
+        with open(self.seen) as f:
+            first = json.load(f)
+        self.assertIn('stopped after', self.tasks.get(t['id'])['comments'][-1]['text'])
+        os.environ['STUB_MODE'] = 'pr'
+        self.agent.TIMEOUT = 60
+        return t, first
+
+    def test_a_run_cut_short_goes_on_in_the_same_chat_and_folder(self):
+        t, first = self.cut_short()
+        second = self.again(t)
+        sid = first['argv'][first['argv'].index('--session-id') + 1]
+        self.assertEqual(second['argv'][second['argv'].index('--resume') + 1], sid)
+        self.assertEqual(second['cwd'], first['cwd'])
+        self.assertIn('do not start over', second['argv'][second['argv'].index('-p') + 1])
+        self.assertTrue(os.path.exists(os.path.join(first['cwd'], 'half.txt')))  # never cleaned away on the way
+        self.assertTrue(any('going on in the chat of its last run' in c['text'] for c in self.tasks.get(t['id'])['comments']))
+
+    def test_a_huge_chat_stays_behind_but_its_unsaved_work_does_not(self):
+        t, first = self.cut_short(size=700_000)
+        second = self.again(t)
+        self.assertNotIn('--resume', second['argv'])
+        self.assertEqual(second['cwd'], first['cwd'])
+        self.assertIn('an earlier run on this task worked in', second['argv'][second['argv'].index('-p') + 1])
+
+    def test_a_chat_he_has_open_is_left_alone_and_its_unsaved_work_is_named(self):
+        t, first = self.cut_short()
+        self.agent.cli.session_open = lambda sid, home: True
+        for _ in range(2):  # the second fresh run is told of it too
+            later = self.again(t)
+            self.assertNotIn('--resume', later['argv'])
+            self.assertNotEqual(later['cwd'], first['cwd'])
+            self.assertIn(f"left unsaved work in {first['cwd']}", later['argv'][later['argv'].index('-p') + 1])
+        self.assertTrue(os.path.exists(os.path.join(first['cwd'], 'half.txt')))
+
+    def test_every_folder_with_unsaved_work_is_named(self):
+        t, first = self.cut_short()
+        self.agent.cli.session_open = lambda sid, home: True
+        os.environ['STUB_MODE'], self.agent.TIMEOUT = 'half', 2
+        second = self.again(t)
+        os.environ['STUB_MODE'], self.agent.TIMEOUT = 'pr', 60
+        third = self.again(t)['argv']
+        self.assertIn(f"left unsaved work in {first['cwd']}, {second['cwd']}.", third[third.index('-p') + 1])
+
+    def test_a_killed_run_that_still_reads_as_working_goes_on(self):
+        t, first = self.cut_short()
+        real = self.agent.cli.call
+
+        def call(path, *a, **kw):  # the collector keeps a dead session "working" for minutes
+            out = real(path, *a, **kw)
+            for x in (out.get('sessions') or []) if isinstance(out, dict) else []:
+                x['state'] = 'working'
+            return out
+        self.agent.cli.call = call
+        self.assertEqual(self.again(t)['cwd'], first['cwd'])
+
+    def test_a_second_worker_neither_joins_nor_tidies_the_first_ones_run(self):
+        t, first = self.cut_short()
+        os.remove(self.seen)
+        with self.agent.only_one(t['id']) as mine:
+            self.assertTrue(mine)
+            self.tasks.update(t['id'], {'status': 'todo', 'tags': ['claude']})
+            self.assertEqual(self.agent.work(self.tasks.get(t['id'])), 0)
+        self.assertFalse(os.path.exists(self.seen))  # never started
+        self.assertEqual(self.tasks.get(t['id'])['status'], 'todo')
+        self.assertTrue(os.path.isdir(first['cwd']))
+
+    def test_a_clean_folder_of_an_earlier_run_stays_when_someone_took_the_task(self):
+        t, first = self.cut_short()
+        os.remove(os.path.join(first['cwd'], 'half.txt'))
+        self.agent.still_free = lambda tid: False
+        self.agent.work(self.tasks.get(t['id']))
+        self.assertTrue(os.path.isdir(first['cwd']))  # whoever took it may be working right there
+
+    def test_too_early_in_a_repo_goes_on_in_the_same_chat_without_a_branch(self):
+        self.git_project()
+        self.chats_of(50_000)
+        t = self.hand('Check the night run', 'later', project='web')
+        first = self.again(t)
+        self.assertFalse(os.path.isdir(first['cwd']))  # nothing in it: tidied
+        os.environ['STUB_MODE'] = 'pr'
+        second = self.again(t)
+        self.assertIn('--resume', second['argv'])
+        self.assertEqual(second['cwd'], first['cwd'])
+
+    def test_a_task_moved_to_another_project_starts_there(self):
+        self.chats_of(50_000)
+        t = self.hand('Look into it', 'later', project='personal')
+        self.again(t)
+        self.git_project()
+        self.tasks.update(t['id'], {'project': 'web'})
+        os.environ['STUB_MODE'] = 'pr'
+        second = self.again(t)
+        self.assertNotIn('--resume', second['argv'])
+        self.assertIn('task-', os.path.basename(second['cwd']))  # its own worktree, not the folder of live checkouts
+
+    def test_a_hand_off_whose_time_came_before_the_run_ended_still_counts(self):
+        t = self.hand('Check', 'later')
+        real = self.agent.cli.not_yet
+        self.agent.cli.not_yet = lambda body, now=None: real(body, '2999-06-01T00:00')
+        self.again(t)
+        now = self.tasks.get(t['id'])
+        self.assertEqual((now['status'], now['tags']), ('todo', ['claude']))
+        self.assertIn('goes on after 2999-01-02 06:00', now['comments'][-1]['text'])
+
+    def test_a_run_that_goes_on_counts_only_its_own_cost(self):
+        self.agent.transcript_cost = lambda home, sid: 5.0
+        self.assertEqual(self.agent.run_cost({'total_cost_usd': 4.0}, '', 's', 3.5), 1.5)  # 4.0 is the whole chat
+        self.assertEqual(self.agent.run_cost({'total_cost_usd': 4.0}, '', 's'), 4.0)
+
+    def test_a_chat_that_cannot_be_resumed_is_not_tried_again(self):
+        t, first = self.cut_short()
+        self.agent.spoke_since = lambda sid, at: False  # its transcript never moved
+        os.environ['STUB_MODE'] = 'crash'
+        self.assertIn('--resume', self.again(t)['argv'])
+        os.environ['STUB_MODE'] = 'pr'
+        third = self.again(t)
+        self.assertNotIn('--resume', third['argv'])
+        self.assertEqual(third['cwd'], first['cwd'])  # the work is still there
+
+    def test_a_tidied_folder_comes_back_on_its_branch(self):
+        repo = self.git_project()
+        self.agent.cli.session_size = lambda sid=None: (50_000, 0.0)
+        where = os.path.join(self.dir.name, 'work', 'task-7-1')
+        subprocess.run(['git', '-C', repo, 'worktree', 'add', '-q', '-b', 'fix/x', where], check=True, capture_output=True)
+        t = self.hand('Fix', 'pr', project='web')
+
+        def git(*a):
+            return subprocess.run(['git', '-C', where, *a], check=True, capture_output=True, text=True).stdout.strip()
+        git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'work')
+        git('push', '-q', 'origin', 'fix/x')
+        self.agent.gh_json = lambda args, env: []  # no merged PR
+        self.agent.keep_place(t['id'], {'sid': 's1', 'where': where, 'repo': repo, 'project': 'web', 'old': []})
+        self.assertIsNone(self.agent.tidy(where, repo))
+        self.assertFalse(os.path.isdir(where))
+        place = self.agent.last_place(t)
+        self.assertEqual((place['where'], place['chat']), (where, True))
+        self.assertEqual(git('branch', '--show-current'), 'fix/x')
+        self.agent.tidy(where, repo)
+        os.rename(repo + '.git', repo + '.away')
+        with self.assertRaises(self.agent.NoAnswer):  # GitHub away: the task waits, it never starts without its work
+            self.agent.last_place(t)
+        os.rename(repo + '.away', repo + '.git')
+        self.assertFalse(os.path.isdir(where))
+        self.assertTrue(self.agent.last_place(t)['chat'])
+        self.assertEqual(git('branch', '--show-current'), 'fix/x')
+        for ended in ('merged', 'deleted'):  # the chat goes on, its new work starts from the default branch
+            with self.subTest(ended):
+                self.agent.tidy(where, repo)
+                if ended == 'merged':
+                    self.agent.gh_json = lambda args, env: [{'number': 7}]
+                else:
+                    subprocess.run(['git', '-C', repo + '.git', 'branch', '-D', 'fix/x'], check=True, capture_output=True)
+                place = self.agent.last_place(t)
+                self.assertEqual((place['where'], place['chat']), (where, True))
+                self.assertEqual(git('branch', '--show-current'), '')
+                self.assertEqual(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))
+
+    def test_too_early_keeps_the_task_queued_for_its_time(self):
+        for mode in ('later', 'later-body'):
+            with self.subTest(mode):
+                t = self.hand(f'Check the night run {mode}', mode)
+                self.agent.work(t)
+                now = self.tasks.get(t['id'])
+                self.assertEqual((now['status'], now['tags']), ('todo', ['claude']))
+                self.assertIn('Not before', now['body'])
+                said = now['comments'][-1]['text']
+                self.assertTrue(said.startswith('⏰ Set for later by the agent: it goes on after 2999-01-02'))
+                self.assertFalse([c for c in now['comments'] if 'stopped without finishing' in c['text']])
+                self.assertNotIn(t['id'], [x['id'] for x in self.agent.queue()])  # held till then, not run again now
+        self.assertFalse(os.path.exists(self.told))  # nothing for him to do
+
+    def test_a_task_put_off_again_and_again_goes_back_to_him(self):
+        t = self.hand('Check the night run', 'later')
+        for _ in range(self.agent.LATER_TRIES + 1):
+            self.again(t)
+        now = self.tasks.get(t['id'])
+        self.assertEqual((now['status'], now['tags']), ('todo', []))
+        self.assertIn('put the task off 6 times in a row', now['comments'][-1]['text'])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.agent.reply(t['id'], 'look at the other log')  # his word starts it now, not at the old date
+        self.assertIn('shortly', out.getvalue())
+        self.assertIn(t['id'], [x['id'] for x in self.agent.queue()])
+
+    def test_a_lost_claim_of_a_chat_that_goes_on_is_found(self):
+        full = {'sessions': [{'session_id': 'Claude Code:abcdefgh-1'}],
+                'comments': [{'author': 'task-agent', 'at': 100,
+                              'text': '🤖 Picked up by the agent on x (session abcdefgh, w).'}]}
+        self.assertTrue(self.agent.never_picked_up(full, 'abcdefgh-1', 200))  # that pickup was its earlier run
+        self.assertFalse(self.agent.never_picked_up(full, 'abcdefgh-1', 50))
 
     def test_a_claim_that_landed_without_an_answer_is_still_worked(self):
         for error in ('502 Bad Gateway', 'timed out'):
@@ -2789,6 +3019,25 @@ class AnswerDispatcherTest(TaskAgentTest):
         self.assertEqual(self.qs.get(q['id'])['taken_by'], 'answer-dispatcher')
         # task 1944: the run shows on its task page, where its steps can be followed live
         self.assertIn('Claude Code:sess1', [s['session_id'] for s in self.tasks.get(t['id'])['sessions']])
+
+    def test_a_big_cold_chat_still_gets_its_own_answer(self):
+        # 2026-12-26: 10 of 21 answers went to a new chat only because the asking one was past 200k, or 100k and idle
+        home = os.path.join(self.dir.name, 'claude-home')
+        os.makedirs(os.path.join(home, 'projects', 'p'))
+        with open(os.path.join(home, 'projects', 'p', 'big1.jsonl'), 'w') as f:
+            f.write(json.dumps({'cwd': self.dir.name}) + '\n')
+        self.d.CLAUDE_HOME, self.d.live_sessions = home, lambda: {}
+        for size, same in ((364_000, True), (700_000, False)):
+            with self.subTest(size):
+                self.d.cli.session_size = lambda sid=None, n=size: (n, 9 * 3600.0)
+                t = self.tasks.create({'title': f'Pick a plan {size}', 'project': 'web'})
+                q = self.qs.create({'question': f'Monthly or yearly, {size}?', 'options': ['monthly', 'yearly'],
+                                    'task_id': t['id'], 'session_id': 'Claude Code:big1', 'project': 'web', 'blocking': True})
+                os.environ.update(STUB_MODE='progress', STUB_TASK=str(t['id']))
+                self.call(f"/api/questions/{q['id']}/answer", {'answer': 'yearly'}, self.me())
+                self.d.tick()
+                with open(self.seen) as f:
+                    self.assertEqual('--resume' in json.load(f)['argv'], same)
 
     def test_a_forked_run_gets_its_own_id_linked_to_the_task(self):
         home = os.path.join(self.dir.name, 'claude-home')

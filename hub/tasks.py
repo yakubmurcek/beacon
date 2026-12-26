@@ -318,7 +318,9 @@ class Tasks:
                            [*cols.values(), tid, only])
         if done.rowcount:
             if claim:
-                con.execute('INSERT OR IGNORE INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?)',
+                # a chat that takes its task again is its newest session: the sweep of lost claims reads who came last
+                con.execute('INSERT INTO task_sessions (task_id, session_id, linked_at) VALUES (?, ?, ?) '
+                            'ON CONFLICT (task_id, session_id) DO UPDATE SET linked_at = excluded.linked_at',
                             (tid, str(claim)[:200], time.time()))
         elif not (claim and con.execute(
                 'SELECT 1 FROM tasks t JOIN task_sessions s ON s.task_id = t.id WHERE t.id = ? AND t.status = ? '

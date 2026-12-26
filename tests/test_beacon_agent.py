@@ -399,7 +399,7 @@ class DispatcherTest(unittest.TestCase):
         for name, what in (('tell', mock.Mock(side_effect=lambda text, **_: self.told.append(text))),
                            ('link_run', mock.Mock()), ('note', mock.Mock()), ('close_holder', mock.Mock())):
             setattr(self.d, name, what)
-        self.born, self.d.born = self.d.born, lambda _pid: '500'  # when this very process started
+        self.born, self.d.cli.born = self.d.cli.born, lambda _pid: '500'  # when this very process started
         self.d.agentrun = mock.Mock(flags=mock.Mock(return_value=[]))
         self.q = {'id': 9, 'answer': 'Go', 'question': 'Go?', 'kind': 'decision', 'project': 'p', 'task_id': 3,
                   'session_id': f'Claude Code:{SID}', 'answered_at': time.time() - 3600}

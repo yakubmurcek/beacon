@@ -596,7 +596,7 @@
     false
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
+  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 600k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
   "exit": null
  },
  "ask blocking": {
@@ -634,7 +634,7 @@
     false
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  blocking\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nBlocking: hold the work that depends on it, do everything else, then end your turn. Don't run `tasks wait`: when he answers, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
+  "stdout": "?41  Which name?  [beacon]  naming  blocking\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nBlocking: hold the work that depends on it, do everything else, then end your turn. Don't run `tasks wait`: when he answers, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 600k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
   "exit": null
  },
  "ask gate": {
@@ -667,7 +667,7 @@
     false
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\nThe approval gate would hold this one (it only records for now). If you hold the work until he answers, run `tasks block 41` (the same card turns blocking, never ask it twice), so his answer is carried out, not dropped.\n",
+  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 600k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\nThe approval gate would hold this one (it only records for now). If you hold the work until he answers, run `tasks block 41` (the same card turns blocking, never ask it twice), so his answer is carried out, not dropped.\n",
   "exit": null
  },
  "ask json": {
@@ -724,7 +724,7 @@
     false
    ]
   ],
-  "stdout": "?41  Which name?  [other]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nHis answer runs in a fresh session (it is work in other, not this task's beacon): it gets task #7, its last notes and this card only. Make the card's context say what each answer means there (repo, PR, checks).\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
+  "stdout": "?41  Which name?  [other]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nHis answer runs in a fresh session (it is work in other, not this task's beacon): it gets task #7, its last notes and this card only. Make the card's context say what each answer means there (repo, PR, checks).\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 600k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
   "exit": null
  },
  "ask too long": {
@@ -779,7 +779,7 @@
     false
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
+  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 600k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
   "exit": null
  },
  "ask look refused": {
@@ -826,7 +826,7 @@
     false
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
+  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 600k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
   "exit": null
  },
  "ask hands refused": {
@@ -875,7 +875,7 @@
     false
    ]
   ],
-  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
+  "stdout": "?41  Which name?  [beacon]  naming  going on with: Beacon\nhttp://beacon/decisions#/q/41\nHe flagged these cards as bad lately; if yours reads like them, fix it now (`tasks see`):\n  👎 ?2 „Which name?“ (vague)\nHis rules about cards (from his own 👎 and complaints); if yours breaks one, fix it now (`tasks see`, `tasks withdraw`):\n  - One plain line.\nOn task #7 (your session's task, or one filed for it): his answer resumes it.\nGo on with 'Beacon' now. Don't run `tasks wait`: if he picks otherwise, answer-dispatcher resumes this session with his answer. If this session cannot be resumed (it runs on another machine than the home server, or it is past 600k tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.\n",
   "exit": null
  },
  "ask refused by hub": {

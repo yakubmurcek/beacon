@@ -1338,6 +1338,9 @@ def option(v):
 # sits idle is compacted shortly before the cache expires ... a fresh session still costs less", Claude Code docs).
 # A fresh session gets the task, its notes and the card: that is the brief.
 BIG_CONTEXT = 200_000
+# Same work goes on in its own chat, big or cold: he expects it there (2026-12-26). The 200k line (and 100k when idle)
+# sent 10 of 21 answers to a new chat that knew only the notes; the biggest of those chats held 364k.
+RESUME_MAX = 600_000
 DISPATCHER_NAME = 'answer-dispatcher'  # the hub's taken_by for its runs (hub/questions.py DISPATCHER)
 WAIT_MAX = 600.0  # `tasks wait` is for a live chat only; longer, the session ends its turn and the dispatcher resumes it (task 1884)
 COLD_AFTER = 50 * 60  # Claude Code's cache lasts an hour on his plan; it compacts a big idle session before that
@@ -1715,20 +1718,24 @@ def chat_claimer(sid):
     return f'Claude Code:{sid} (chat)'
 
 
-def own_answers(sid):
+def own_answers(sid, turn_ends=False):
     """What this open chat must know when he next types here (task 1884): an answer to one of its own questions
     that nobody took yet is claimed and handed to it; one answer-dispatcher already carried out in another run
-    (a fork of this session or a fresh run) is named once, so it is never redone or undone."""
+    (a fork of this session or a fresh run) is named once, so it is never redone or undone.
+    `turn_ends`: asked by the Stop hook, only for answers nobody took that there is work in (UNDO: his undo is over)."""
     rows = quick('/api/questions?' + urllib.parse.urlencode({'status': 'answered', 'limit': 300}), timeout=2)['questions']
     mine = [q for q in rows if q.get('session_id') == f'Claude Code:{sid}' and q.get('kind') != 'ending'
             and q.get('answered_via') != 'chat' and not q.get('handoff_at') and time.time() - (q.get('answered_at') or 0) < 3 * 86400]
+    if turn_ends:
+        mine = [q for q in mine if not went_on(q) and time.time() - q['answered_at'] > UNDO
+                and (not q.get('applied_at') or q.get('taken_by') == chat_claimer(sid))]  # won, but never handed in
     told = _told(sid)
     lines = []
     for q in mine:
         if q['id'] in told:
             continue
         try:
-            line = _answer_for_chat(q, sid)
+            line = _answer_or_mine(q, sid) if turn_ends else _answer_for_chat(q, sid)
         except _HubSlow:
             break  # what was won so far is still handed in; the rest next prompt
         if line:
@@ -1737,6 +1744,9 @@ def own_answers(sid):
     if lines:
         _tell(sid, told)
     return '\n\n'.join(lines)
+
+
+UNDO = 10  # seconds: the page's undo on an answer lasts 5
 
 
 def _told_file(sid):
@@ -1765,6 +1775,19 @@ def _mark_told(sid, qid):
 
 class _HubSlow(Exception):
     """The hub did not answer a claim in time."""
+
+
+def _answer_or_mine(q, sid):
+    """_answer_for_chat at the end of a turn, where no next prompt may come: a claim whose reply was lost may still have
+    landed, so the hub is asked once whose it is."""
+    try:
+        return _answer_for_chat(q, sid)
+    except _HubSlow:
+        try:
+            now = quick(f"/api/questions/{q['id']}", timeout=2)
+        except (OSError, ValueError, http.client.HTTPException):  # still away: the next stop or prompt hands in what it won
+            return None
+        return said(now) if now.get('taken_by') == chat_claimer(sid) else None
 
 
 def _answer_for_chat(q, sid):
@@ -2390,14 +2413,7 @@ def stale_reason(q, sid):
     # his 5 s undo on the page comes first (the dispatcher waits for it too): a fresh answer is not taken yet
     settled = q.get('applied_at') or time.time() - (q.get('answered_at') or 0) >= UNDO_GRACE
     if q['id'] not in told and not q.get('handoff_at') and settled:
-        try:
-            line = _answer_for_chat(q, sid)
-        except _HubSlow:  # the claim may still have landed: ask once whose it is, never tell a chat that owns it to wait
-            try:
-                now = quick(f"/api/questions/{q['id']}", timeout=2)
-                line = said(now) if now.get('taken_by') == chat_claimer(sid) else None
-            except (OSError, ValueError, http.client.HTTPException):  # still away: his next prompt hands in what it won
-                line = None
+        line = _answer_or_mine(q, sid)
     if not line:  # handed in before, routed to another run, or the hub too slow to say whose it is
         return (f"He already answered ?{q['id']} on the decisions page ({q['answer']}), but {box} now, then end with no "
                 f"text. If this chat was handed that answer before, finish what it started; otherwise do not start "
@@ -2448,6 +2464,44 @@ def left_open_reason(reply, linked, path, sid=None):
     return '\n'.join(out)
 
 
+def born(pid):
+    """When a process started, as Claude's registry writes it (`procStart`, clock ticks since boot); '' when unknown."""
+    try:
+        with open(f'/proc/{int(pid)}/stat') as f:
+            return f.read().rsplit(')', 1)[1].split()[19]
+    except (OSError, ValueError, TypeError, IndexError):
+        return ''
+
+
+def alive(pid, start):
+    """The very process that was noted, not a later one under its number (numbers start over at a reboot)."""
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError, TypeError):
+        return False
+    now = born(pid)
+    return not start or not now or now == str(start)
+
+
+def session_open(sid, home):
+    """The session's process still runs on this box (its registry file names it and that process is alive)."""
+    uuid_ = (sid or '').split(':', 1)[-1]
+    reg = os.path.join(home, 'sessions')
+    try:
+        names = [n for n in os.listdir(reg) if n.endswith('.json')]
+    except OSError:
+        return False
+    for n in names:
+        try:
+            with open(os.path.join(reg, n)) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if st.get('sessionId') == uuid_ and alive(st.get('pid'), st.get('procStart')):
+            return True  # a dead process leaves its file behind: another file may name the live one
+    return False
+
+
 # A task the agent must not start yet says so in its body: `Not before 2026-12-14` (that day) or
 # `Not before 2026-12-14T06:00` (that minute, the task agent's local time). `tasks handoff --at` writes it, the task
 # agent skips the task until then, and the Stop hook counts it as the thing behind a "tomorrow I'll check" (task 2455).
@@ -2468,6 +2522,12 @@ def not_yet(body, now=None):
     """The body names a `Not before` day or minute still in the future (hub time)."""
     now = now or hub_now()
     return any((f'{d}T{t.zfill(5)}' > now) if t else (d > now[:10]) for d, t in NOT_BEFORE.findall(body or ''))
+
+
+def waits_till(body):
+    """The latest `Not before` still ahead in the body, as it is written there ('' when none)."""
+    marks = [f'{d}T{t.zfill(5)}' if t else d for d, t in NOT_BEFORE.findall(body or '')]
+    return max((m for m in marks if not_yet(f'Not before {m}')), default='')
 
 
 def check_at(v, now=None):
@@ -2715,6 +2775,8 @@ class _StopCheck:
         if stale:
             print(json.dumps({'decision': 'block', 'reason': stale_reason(stale, self.sid)}))
             return
+        if self.answer_block():
+            return None
         # No waiter reminder any more (task 1884): a session with an open question just ends its turn, and
         # answer-dispatcher resumes it when he answers.
         self.wait_note = self.unshown_note()
@@ -2731,6 +2793,20 @@ class _StopCheck:
         if head.startswith('✅'):
             self.open_tasks_block()
         return self.done()
+
+    def answer_block(self):
+        """He answered this chat's own question while its turn ran: the turn goes on with it, here. On every machine:
+        answer-dispatcher can only resume chats of its own box, the others' answers went to a new chat (2026-12-26)."""
+        if os.environ.get('BEACON_AGENT') == '1':
+            return False  # its channel hands the answer in
+        try:
+            said_now = own_answers(self.sid, turn_ends=True)
+        except Exception as e:  # the hub away: the dispatcher still carries the answer out
+            print(f'tasks hook-stop: answer check skipped: {e}', file=sys.stderr)
+            return False
+        if said_now:
+            self.emit(said_now + '\n\nHe answered while you worked. Carry it out now, in this chat.')
+        return bool(said_now)
 
     def later_block(self):
         """A "tomorrow I'll check" with no timed hand-off behind it (a linked task the agent waits on) goes back."""
@@ -3590,12 +3666,21 @@ HELD = {'auto': 'auto: an idea, waits for his OK (he adds claude)', 'parked': 'p
         'needs-spec': 'needs-spec: waits for his answers on http://beacon/decisions'}
 
 
+def own_run(t):
+    """This command comes from the task agent's own run on the task (its newest pickup names this session): it may put
+    the task off to a time. Without a time it would start itself again a minute later, for ever."""
+    sid = os.environ.get('CLAUDE_CODE_SESSION_ID') or ''
+    picked = [c['text'] for c in t.get('comments') or [] if c['author'] == 'task-agent' and c['text'].startswith('🤖 Picked up')]
+    return bool(sid and picked) and f'session {sid[:8]}' in picked[-1]
+
+
 def cmd_handoff(a):
     t = call(f'/api/tasks/{a.id}', auth=False)
     if t['status'] in ('done', 'dropped'):
         sys.exit(f"tasks: #{a.id} is {t['status']}; file the rest as a new task")
-    if t['status'] == 'doing' and 'claude' in t['tags']:
-        sys.exit(f"tasks: the task agent is running #{a.id} now; `tasks note {a.id} \"…\"` instead")
+    if t['status'] == 'doing' and 'claude' in t['tags'] and not (getattr(a, 'at', None) and own_run(t)):
+        sys.exit(f"tasks: the task agent is running #{a.id} now; `tasks note {a.id} \"…\"` instead"
+                 + (' (or a time: `--at YYYY-MM-DDTHH:MM`)' if own_run(t) else ''))
     try:
         at = check_at(a.at) if getattr(a, 'at', None) else None
     except ValueError as e:
@@ -3612,12 +3697,11 @@ def cmd_handoff(a):
     if body != old.rstrip():
         fields['body'] = body
     print(line(call(f'/api/tasks/{a.id}', fields)))
-    marks = [f'{d}T{x.zfill(5)}' if x else d for d, x in NOT_BEFORE.findall(body)]
-    held = [m for m in marks if not_yet(f'Not before {m}')]
+    held = waits_till(body)
     if wait:
         print(HELD[wait[0]])
     elif held:  # what really happens, so the reply can say it (task 2455: "set for after 06:00" was a guess, and wrong)
-        print(f'the task agent picks it up after {max(held).replace("T", " ")} ({settings.TIMEZONE}), not before')
+        print(f'the task agent picks it up after {held.replace("T", " ")} ({settings.TIMEZONE}), not before')
     else:
         print('the task agent picks it up within about a minute (claude); to wait for a time, hand off with --at')
 
@@ -3849,7 +3933,7 @@ def ask_body(a, opts):
     return body
 
 
-RESUME_NOTE = (' If this session cannot be resumed (it runs on another machine than the home server, or it is past 200k '
+RESUME_NOTE = (' If this session cannot be resumed (it runs on another machine than the home server, or it is past 600k '
                'tokens), a fresh run gets the task instead: so before ending, push your work and `tasks note` where it is.')
 
 

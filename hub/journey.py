@@ -477,6 +477,8 @@ def agent_step(text: str, at: float) -> Obj | None:
     if text.startswith('⏸️ The plan'):
         return step(CODE, 'stopped', at, 'Pauses', 'The usage limit is reached',
                     'The task keeps its place and starts again after the reset.')
+    if text.startswith('⏰ Set for later'):
+        return step(CODE, 'stopped', at, 'Waits', 'It is too early to go on', sentence(text.partition(':')[2]))
     if text.startswith('↩️ PR'):
         return step(CODE, 'stopped', at, 'Back to list', 'The change was closed, not merged', 'The task goes back on the list.')
     return None

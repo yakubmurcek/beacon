@@ -58,6 +58,7 @@ Uses the `tasks` command's client (next to this file) for the hub, TASKS_URL and
 Standard library only.
 """
 import argparse
+import collections
 import contextlib
 import datetime
 import fcntl
@@ -229,7 +230,7 @@ def claim(tid, claimed, where, repo, sid):
     waits = iter(CLAIM_WAITS)
     os.makedirs(STATE, exist_ok=True)
     with open(os.path.join(STATE, LAST_CLAIM), 'w') as f:
-        json.dump([tid, sid], f)
+        json.dump([tid, sid, claimed], f)
     while True:
         try:
             return cli.call(f'/api/tasks/{tid}', {'status': 'doing', 'if_status': 'todo', 'claim': f'Claude Code:{sid}'})
@@ -243,8 +244,7 @@ def claim(tid, claimed, where, repo, sid):
             time.sleep(wait)
     print(f'task-agent: #{tid} was taken by someone else a moment ago', file=sys.stderr)
     unlog_run(claimed)
-    if repo:
-        git('worktree', 'remove', '--force', where, cwd=repo)
+    tidy(where, repo)  # repo None: the folder of an earlier run, left alone
     raise SystemExit(0)
 
 
@@ -538,6 +538,10 @@ def clone(url, repo):
         os.rename(part, repo)
 
 
+def default_branch(repo):
+    return git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD', cwd=repo).stdout.strip() or 'origin/main'
+
+
 def workdir(task):
     """A fresh worktree of the task's repo at origin's default branch, or the projects folder for
     a task with no repo (a check, research). The repo is cloned there first if it isn't yet."""
@@ -554,7 +558,7 @@ def workdir(task):
             raise NoAnswer(f'GitHub did not answer: {found.stderr.strip()[:200]}')
         clone(url, repo)
     git('fetch', '-q', 'origin', cwd=repo)
-    head = git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD', cwd=repo).stdout.strip() or 'origin/main'
+    head = default_branch(repo)
     path = os.path.join(WORK, f"task-{task['id']}-{int(time.time())}")
     os.makedirs(WORK, exist_ok=True)
     r = git('worktree', 'add', '-q', '--detach', path, head, cwd=repo)
@@ -735,8 +739,31 @@ gate unreachable) and changed nothing, don't hand it back: end with `retry` true
 task is queued again for a later run."""
 
 
-def prompt(task, where, repo, context=''):
-    place = (f'You are in {where}: a fresh git worktree of {task["project"]} at origin\'s default branch, '
+def go_on_prompt(task, where):
+    """What a run reads that goes on in the chat of the run before it: only what changed, the brief is in that chat."""
+    tid = task['id']
+    return f"""You are still the task agent on task #{tid} [{task['project']}]: {task['title']}. This is the same chat as your
+last run on it, in the same folder ({where}). That run ended before the task was finished: it was cut short, or it
+handed the task back or asked him something. Nobody is watching this run either.
+
+Go on where you stopped; do not start over and do not redo what is done:
+1. `tasks show {tid}`: read the notes since your last one. His answer or a correction there comes first.
+2. `git status`, `git log --oneline -5` and `git fetch origin`: what is saved, what is not, whether someone else went on
+   with your branch or merged it. Work that is not committed yet is yours: check it, then commit it.
+3. Finish the rest of the task. Every rule of your first brief still holds: stop at an open PR, never merge, nothing
+   sent to other people, and end with a PR noted, the task closed, one ⏳ question, or a timed hand-off.
+Commit and push early this time, so nothing is lost if this run is cut short too.
+Your final answer's `phone` field goes to his phone as before: one short sentence, max 20 words.
+"""
+
+
+def prompt(task, where, repo, context='', left=None):
+    """`left`: what last_place found of an earlier run (None: this is the first)."""
+    place = (f'You are in {where}: the git worktree an earlier run on this task worked in. It was cut short, so its '
+             f'work may be here, committed or not: read `git status` and `git log` first and go on from it, do not '
+             f'start over. Never work in {repo} or any other checkout: on this box a checkout can be a live app.'
+             ) if repo and reused(left) else (
+             f'You are in {where}: a fresh git worktree of {task["project"]} at origin\'s default branch, '
              f'made for this task. Branch from here. Never work in {repo} or any other checkout: '
              f'on this box a checkout can be a live app.') if repo else (
              f'This task has no repo of its own on GitHub; you are in {where}. Never switch the branch '
@@ -786,6 +813,9 @@ you live. Work the way a senior engineer ships, in this order; no step is option
 - Code: stop at an open PR, never merge. Note it on the task with
   `tasks note {task['id']} "👉 PR <url> (<from> → <to>): <what it does>"` and leave it doing.
 - No code needed (a check, research, an answer): do it, then `tasks done {task['id']} -m "✅ <what you found or did>"`.
+- Too early (a result that only exists later, a wait that must pass first): do what can be done now, then
+  `tasks handoff {task['id']} "<the next step>" --at YYYY-MM-DDTHH:MM` and stop. The task waits till then and this
+  same chat goes on with it. Never write "I'll look later" without it.
 - Blocked on him (a password, a decision, a vague task with no clear result): don't guess.
   Any reasons go in a plain `tasks note` first; then
   `tasks note {task['id']} "⏳ Needs you: <one short question, max 20 words>"` and stop. That line
@@ -1054,6 +1084,7 @@ def login_lasts(seconds):
 
 
 def run_claude(task, sid, where, text, conf=None, proof=None):
+    """One run of the agent. A `sid` that has a transcript already is a chat that goes on."""
     env = gh_env()
     env.pop('CLAUDE_CODE_SESSION_ID', None)  # its own id comes from --session-id
     for k in [k for k in env if k.startswith('TASK_AGENT_')]:
@@ -1061,14 +1092,16 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
         # every live worker (2026-11-28, 20:36 and 20:50).
         env.pop(k)
     trigger = 'repo' if conf else 'move' if tapped(task) else 'task'
-    cmd = [CLAUDE, '-p', text, '--session-id', sid, *agentrun.flags(trigger, effort=(conf or {}).get('effort'),
-                                                                 model=(conf or {}).get('model')),
+    home = ((conf or {}).get('jail') or {}).get('config_dir') or os.path.join(os.path.expanduser('~'), '.claude')
+    go_on = transcript_mtime(home, sid) is not None
+    cmd = [CLAUDE, '-p', text, '--resume' if go_on else '--session-id', sid,
+           *agentrun.flags(trigger, effort=(conf or {}).get('effort'), model=(conf or {}).get('model')),
            '--output-format', 'json',
            '--json-schema', CONF_SCHEMA if conf else PHONE_SCHEMA,
            '--name', task['title'][:60]]  # the session is called by its task, like `tasks doing` names one
     timeout = TIMEOUT
     began = time.time()
-    home = ((conf or {}).get('jail') or {}).get('config_dir') or os.path.join(os.path.expanduser('~'), '.claude')
+    spent = transcript_cost(home, sid) if go_on else 0.0  # the chat's earlier runs are in the ledger already
     unit = proxy = None
     if conf:  # the repo's own run: only its MCP servers, its guard hooks on top of the repo's, no browser
         if conf.get('mcp_config'):
@@ -1110,7 +1143,7 @@ def run_claude(task, sid, where, text, conf=None, proof=None):
                 out = json.loads(r.stdout)
             except (NameError, UnboundLocalError, ValueError):
                 out = None
-            spend(task['id'], 'fixer', sid, run_cost(out, home, sid), (time.time() - began) / 60)
+            spend(task['id'], 'fixer', sid, run_cost(out, home, sid, spent), (time.time() - began) / 60)
     if not isinstance(out, dict):
         return None, (r.stderr or r.stdout or f'exit {r.returncode}').strip()[-400:]
     if out.get('is_error') or r.returncode != 0:
@@ -1139,6 +1172,16 @@ def phone(out):
     return re.sub(r'^\s*\**ozpin\**\s*:\s*', '', words.strip(), flags=re.I)[:300]
 
 
+def unsaved(where, repo, conf=None):
+    """The worktree holds changes or commits that are nowhere else."""
+    if not repo or not os.path.isdir(where):
+        return False
+    dirty = git('status', '--porcelain', *(['--untracked-files=no'] if conf else []), cwd=where).stdout.strip()
+    # Against every remote branch, not the upstream: a run that never pushed has none, and its commits would be lost.
+    unpushed = git('log', '--oneline', 'HEAD', '--not', '--remotes', cwd=where)
+    return bool(dirty or (unpushed.returncode == 0 and unpushed.stdout.strip()))
+
+
 def tidy(where, repo, conf=None, proof=None):
     """Remove the worktree once nothing in it is unsaved; keep it (and say so) otherwise. A repo with its own run
     (conf) keeps only tracked changes: its untracked files are hook logs, copied next to the proof first."""
@@ -1150,10 +1193,7 @@ def tidy(where, repo, conf=None, proof=None):
             if proof and (fn.endswith('.log') or fn.endswith('.jsonl')):
                 os.makedirs(proof, exist_ok=True)
                 shutil.copy(os.path.join(logs, fn), os.path.join(proof, fn))
-    dirty = git('status', '--porcelain', *(['--untracked-files=no'] if conf else []), cwd=where).stdout.strip()
-    # Against every remote branch, not the upstream: a run that never pushed has none, and its commits would be lost.
-    unpushed = git('log', '--oneline', 'HEAD', '--not', '--remotes', cwd=where)
-    if dirty or (unpushed.returncode == 0 and unpushed.stdout.strip()):
+    if unsaved(where, repo, conf):
         return f'unsaved work left in {MACHINE}:{where}'
     git('worktree', 'remove', '--force', where, cwd=repo)
     return None
@@ -1167,8 +1207,19 @@ def work(task, dry=False):
             'ls-remote', '--heads', f"git@github.com:{GITHUB}/{task['project']}.git").returncode == 0)
         print(prompt(task, os.path.join(WORK, f'task-{tid}-…') if has else PROJECTS, repo if has else None, origin(task)))
         return 0
+    with only_one(tid) as mine:
+        if not mine:
+            print(f'task-agent: #{tid} is being worked by another worker', file=sys.stderr)
+            return 0
+        return work_alone(task)
+
+
+def work_alone(task):
+    """The run itself, with no other worker on this task (only_one)."""
+    tid = task['id']
     try:
-        where, repo = workdir(task)
+        place = last_place(task)
+        where, repo = (place['where'], place['repo']) if place and reused(place) else workdir(task)
     except (NoAnswer, subprocess.TimeoutExpired) as e:  # an outage would hand every queued task back, one a minute
         print(f'task-agent: #{tid} waits: {str(e)[:300]}', file=sys.stderr)
         step_aside(task['project'])
@@ -1178,14 +1229,20 @@ def work(task, dry=False):
     except (Exception, SystemExit) as e:  # the hub or git gone mid-way: never left half set up
         return give_back(task, f'the run broke off ({(str(e).strip() or type(e).__name__)[:200]})')
     try:
-        return get_ready(task, where, repo)
+        return get_ready(task, where, repo, place)
     except (Exception, SystemExit):  # the hub gone or a call that hung before the run began: no worktree stays behind
-        if repo and os.path.isdir(where):
+        if repo and os.path.isdir(where) and not reused(place):
             step('worktree', tidy, where, repo, agent_conf(where))
         raise
 
 
-def get_ready(task, where, repo):
+def reused(place):
+    """This run is in the folder of the one before it: left alone unless the run itself ends in it (a session of his may
+    have taken the task there meanwhile), and the next run finds it again."""
+    return bool(place and place['where'])
+
+
+def get_ready(task, where, repo, place=None):
     """What the repo's own setup asks for before a run (attempts, preflight, baseline, login), then the run itself."""
     tid = task['id']
     conf = agent_conf(where)
@@ -1232,27 +1289,30 @@ def get_ready(task, where, repo):
         print(f'task-agent: #{tid} waits: the Claude login expires before a jailed run would end', file=sys.stderr)
         git('worktree', 'remove', '--force', where, cwd=repo)
         return 0
-    return claim_and_run(task, where, repo, conf, base)
+    return claim_and_run(task, where, repo, conf, base, place)
 
 
-def claim_and_run(task, where, repo, conf, base):
+Spot = collections.namedtuple('Spot', 'where repo place')  # a run's folder, its checkout, and its last run's place or None
+
+
+def claim_and_run(task, where, repo, conf, base, place=None):
     """Everything is ready: the task is claimed and worked, unless someone took it meanwhile."""
     tid = task['id']
     if not still_free(tid):  # a session took it (or he closed it) while the worktree, preflight or suite was running
         print(f'task-agent: #{tid} was taken while it got ready', file=sys.stderr)
-        if repo:
-            git('worktree', 'remove', '--force', where, cwd=repo)
+        if not reused(place):
+            tidy(where, repo)
         return 0
-    sid = str(uuid.uuid4())
+    sid = place['sid'] if place and place['chat'] else str(uuid.uuid4())
     claimed = time.time()
     if not take_slot():
         print(f'task-agent: #{tid} waits: the agent was stopped or the day filled up while it got ready', file=sys.stderr)
-        if repo:
-            git('worktree', 'remove', '--force', where, cwd=repo)
+        if not reused(place):
+            tidy(where, repo)
         return 0
-    claim(tid, claimed, where, repo, sid)
+    claim(tid, claimed, where, None if reused(place) else repo, sid)
     try:
-        code = finish(task, sid, claimed, where, repo, conf, base)
+        code = finish(task, sid, claimed, Spot(where, repo, place), conf, base)
     except (Exception, SystemExit) as e:  # never leave it doing with nobody on it
         why = str(e).strip() or type(e).__name__
         print(f'task-agent: #{tid} failed: {why}', file=sys.stderr)
@@ -1289,10 +1349,10 @@ def still_free(tid):
     return now['status'] == 'todo' and TAG in now['tags'] and not any(w in now['tags'] for w in WAITS)
 
 
-def finish(task, sid, claimed, where, repo, conf=None, base=None):
+def finish(task, sid, claimed, spot, conf=None, base=None):
     """Run the agent on a claimed task, then act on what the task shows: check a claimed fix, queue a run that
     could not start, give back a run that left nothing, and tell him the result."""
-    run = start_run(task, sid, claimed, where, repo, conf)
+    run = start_run(task, sid, claimed, spot, conf)
     run.update(task_outcome(task['id'], claimed, run['sid'], conf))
     run['writes'] = studio_writes(conf, run['proof'], claimed) if conf else None
     run['check'] = None
@@ -1309,6 +1369,8 @@ def finish(task, sid, claimed, where, repo, conf=None, base=None):
                              cz=f'dnes už {RETRIES_A_DAY}× nemohl začít' + (f": {why.rstrip('.')}" if why else ''))
     if he_moved_it(run['after'], claimed):
         return moved_meanwhile(task, run, claimed, sid)
+    if not conf and set_for_later(run):
+        return put_off(task, run, claimed, sid)
     # What the task shows decides, not how the process ended: a PR opened, a question asked or the
     # task closed stands even if the run errored after it; anything else would sit doing with
     # nobody on it, so it goes back.
@@ -1351,6 +1413,50 @@ def moved_meanwhile(task, run, claimed, sid):
     return 0
 
 
+def set_for_later(run):
+    """The run found it is too early and wrote when to go on (`tasks handoff --at`, or a `Not before` in the body), and
+    left nothing else that decides: no PR, no question, not closed."""
+    now = run['after']
+    handed = any(HANDED_OFF.match(c['text']) for c in run['said'])  # its time may have come before the run ended
+    return (now['status'] in ('todo', 'doing') and TAG in now['tags'] and (handed or cli.not_yet(now.get('body')))
+            and not (run['asked'] or run.get('waiting') or run['opened']))
+
+
+HANDED_OFF = re.compile(r'↪ Left for the task agent \(not before ([^)]+)\)')  # what `tasks handoff --at` notes
+LATER = '⏰ Set for later by the agent'
+LATER_TRIES = 5  # put off this often since his last word: it is his to look at, not another date
+
+
+def drop_wait(task):
+    """The hand-off's time no longer counts (he has the task, or his word came first): only a date he wrote still holds."""
+    body = cli.HANDOFF_LINE.sub('', task.get('body') or '').rstrip()
+    if body != (task.get('body') or '').rstrip():
+        cli.call(f"/api/tasks/{task['id']}", {'body': body})
+    return cli.waits_till(body).replace('T', ' ')
+
+
+def put_off(task, run, claimed, sid):
+    """Too early is not a failure: the task keeps its place and the claude tag and the queue starts it at that time. Until
+    2026-12-26 it was given back as "stopped without finishing" without the tag, so the promised look never came."""
+    tid, now = task['id'], run['after']
+    mine = now['comments'][phase_start(now['comments']):]
+    if sum(c['author'] == ME and c['text'].startswith(LATER) for c in mine) >= LATER_TRIES:
+        why = f'it put the task off {LATER_TRIES + 1} times in a row'
+        remember(task, f'given back: {why}', run['out'])
+        drop_wait(now)
+        return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), None, claimed)
+    if now['status'] == 'doing':  # only the body says when: back in the queue, which holds it till then
+        cli.call(f'/api/tasks/{tid}', {'status': 'todo'})
+    if run['err'] and LIMIT_HIT.search(run['err']):  # the limit still holds every worker
+        hold_until(limit_reset(run['err'], NOW()))
+    when = (cli.waits_till(now.get('body')).replace('T', ' ')
+            or next(m[1] for c in reversed(run['said']) if (m := HANDED_OFF.match(c['text']))))
+    note(tid, f'{LATER}: it goes on after {when}, in the same chat.' + (f" ({run['left']})" if run['left'] else ''))
+    step('agent label', label_prs, task, run, claimed, sid, run['sid'])
+    remember(task, f'set for later: {when}', run['out'])
+    return 0
+
+
 def left_nothing(task, run, conf, claimed):
     """The run ended with nothing on the task: it waits for the plan's limit, or goes back to him."""
     if run['err'] and LIMIT_HIT.search(run['err']):
@@ -1361,21 +1467,134 @@ def left_nothing(task, run, conf, claimed):
     return give_back(task, why + (f" ({run['left']})" if run['left'] else ''), phone(run['out']), conf, claimed)
 
 
-def start_run(task, sid, claimed, where, repo, conf):
+def start_run(task, sid, claimed, spot, conf):
     """Link the session, note the pickup, run the agent and tidy its worktree: the run's raw results."""
+    where, repo, place = spot
     tid = task['id']
     if conf:
         score(tid, title=task['title'])
     cli.call(f'/api/tasks/{tid}/sessions', {'session_id': f'Claude Code:{sid}'})
-    context = origin(task, own={f'Claude Code:{sid}'})
+    go_on = bool(place and place['chat'])
+    context = '' if go_on else origin(task, own={f'Claude Code:{sid}'})
     write_ids(ON, read_ids(ON) | {tid})
     note(tid, f'{PICKUP} on {MACHINE} (session {sid[:8]}, {WORKER})'
-              + (', with what he said in the session it came from.' if context else '.'))
+              + (', going on in the chat of its last run.' if go_on
+                 else ', with what he said in the session it came from.' if context else '.'))
     proof = proof_dir(tid, claimed) if conf else None
-    text = brief_prompt(task, where, conf, context, proof) if conf else prompt(task, where, repo, context)
+    text = (brief_prompt(task, where, conf, context, proof) if conf else go_on_prompt(task, where) if go_on
+            else prompt(task, where, repo, context, left=place))
+    old = place['old'] if place else []
+    if old and not conf:
+        text += (f"\nEarlier runs on this task left unsaved work in {', '.join(old)}. Read it there (`git -C <folder> status`, "
+                 '`diff`) and take over what is good; never edit or remove such a folder.\n')
+    if not conf:
+        kept = {'sid': sid, 'where': where, 'repo': repo, 'project': task['project'], 'old': old}
+        keep_place(tid, kept)  # before the run: a reboot in the middle keeps it too
     out, err = run_claude(task, sid, where, text, conf, proof)
+    if not conf:
+        if go_on and out is None and not spoke_since(sid, claimed):
+            kept['sid'] = ''  # that chat could not be resumed: the next run gets a fresh one, in the same folder
+        keep_place(tid, kept)
     collect_shots(conf, proof, claimed)
     return {'sid': sid, 'out': out, 'err': err, 'proof': proof, 'left': tidy(where, repo, conf, proof)}
+
+
+# ------------------------------------------------------------------ the next run goes on where the last one stopped
+# Until 2026-12-26 every pickup was a new chat in a new worktree: a run stopped after 80 minutes began again from zero
+# and its unsaved work stayed in a folder nobody opened (32 retries in a month).
+PLACE_DAYS = 14  # an older chat or folder says little about the task as it is now
+
+
+def place_file(tid):
+    return os.path.join(CONTROL, 'places', f'{int(tid)}.json')  # CONTROL: the next worker on it may be another one
+
+
+def spoke_since(sid, at):
+    """The session wrote its transcript after `at`: resuming it worked."""
+    return (transcript_mtime(os.path.join(os.path.expanduser('~'), '.claude'), sid) or 0) >= at
+
+
+def keep_place(tid, place):
+    """Write down the chat, the folder and the branch of this run."""
+    where, repo = place['where'], place['repo']
+    branch = git('symbolic-ref', '--short', '-q', 'HEAD', cwd=where).stdout.strip() if repo else ''
+    path = place_file(tid)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.tmp', 'w') as f:
+        json.dump(dict(place, branch=branch, at=time.time()), f)
+    os.replace(path + '.tmp', path)
+    for name in os.listdir(os.path.dirname(path)):
+        old = os.path.join(os.path.dirname(path), name)
+        with contextlib.suppress(OSError):
+            if name.endswith('.json') and time.time() - os.path.getmtime(old) > PLACE_DAYS * 86400:
+                os.remove(old)
+
+
+@contextlib.contextmanager
+def only_one(tid):
+    """Held from picking the folder to the end of the run: every worker (and `--id`) finds the same chat and folder for a
+    task, so a second one must neither join it nor tidy it away. Yields False when another has it."""
+    os.makedirs(os.path.join(CONTROL, 'places'), exist_ok=True)
+    with open(os.path.join(CONTROL, 'places', f'{int(tid)}.lock'), 'w') as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
+def last_place(task):
+    """Where the last run on this task stopped: its folder, and `chat` when that conversation can go on. None: start
+    fresh (no earlier run, too old). `where` None: a fresh folder; `old`: those with unsaved work this run is not in."""
+    try:
+        with open(place_file(task['id'])) as f:
+            p = json.load(f)
+        sid, where, repo, branch = p['sid'], p['where'], p['repo'], p['branch']
+        if time.time() - p['at'] > PLACE_DAYS * 86400:
+            return None
+        project = p['project']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    old = [w for w in p['old'] if unsaved(w, w)]
+    apart = {'sid': '', 'where': None, 'repo': None, 'chat': False, 'old': old + [where] * unsaved(where, repo)}
+    if project != task['project'] or (sid and cli.session_open(sid, os.path.join(os.path.expanduser('~'), '.claude'))):
+        return apart  # filed under another repo since, or he opened that chat: never two on one chat or in one folder
+    if repo and not os.path.isdir(where) and not put_back(where, repo, branch):
+        return apart
+    if not os.path.isdir(where) or agent_conf(where):  # a repo with its own run starts each attempt clean
+        return apart
+    size, _ = cli.session_size(sid) if sid else (None, None)
+    return {'sid': sid, 'where': where, 'repo': repo, 'chat': bool(size) and size < cli.RESUME_MAX, 'old': old}
+
+
+def must_answer(r):
+    """GitHub away is not "the branch is gone": the task waits, and its place stays as it was."""
+    if r.returncode:
+        raise NoAnswer(f'GitHub did not answer: {r.stderr.strip()[:200]}')
+    return r
+
+
+def put_back(where, repo, branch):
+    """A tidied folder made again under its old name, where its chat knows it. Nothing unsaved was in it: its branch is on
+    GitHub, or it never had one, or that branch was merged or closed and the work goes on from the default branch."""
+    git('worktree', 'prune', cwd=repo)
+    must_answer(git('fetch', '-q', 'origin', cwd=repo))
+    if branch and lives_on(repo, branch):
+        return (git('worktree', 'add', '-q', where, branch, cwd=repo).returncode == 0
+                or git('worktree', 'add', '-q', '--detach', where, f'origin/{branch}', cwd=repo).returncode == 0)
+    return git('worktree', 'add', '-q', '--detach', where, default_branch(repo), cwd=repo).returncode == 0
+
+
+def lives_on(repo, branch):
+    """The branch is still on GitHub and no PR of it was merged: new commits on a squashed branch would only conflict."""
+    if not must_answer(git('ls-remote', '--heads', 'origin', f'refs/heads/{branch}', cwd=repo)).stdout.strip():
+        return False
+    try:
+        return not gh_json(['pr', 'list', '-R', f'{GITHUB}/{os.path.basename(repo)}', '--head', branch, '--state', 'merged',
+                            '--json', 'number'], gh_env())
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):  # GitHub away: the brief has the run check it
+        return True
 
 
 def task_outcome(tid, claimed, sid, conf):
@@ -2240,7 +2459,11 @@ def transcript_cost(home, sid):
     return usd
 
 
-def run_cost(out, home, sid):
+def run_cost(out, home, sid, before=0.0):
+    """`before`: what the chat had cost when this run went on in it. Claude then reports the whole chat's cost (minus a
+    killed run's), so only the transcripts tell this run's part."""
+    if before:
+        return max(0.0, transcript_cost(home, sid) - before)
     usd = (out or {}).get('total_cost_usd') if isinstance(out, dict) else None
     return float(usd) if isinstance(usd, (int, float)) else transcript_cost(home, sid)
 
@@ -2813,16 +3036,16 @@ def asked_since(full):
     return any(q['created_at'] >= picked for q in open_questions(full['id']))
 
 
-LAST_CLAIM = 'claim'  # the last claim this worker sent: [task, session]
+LAST_CLAIM = 'claim'  # the last claim this worker sent: [task, session, when]
 
 
 def lost_claim(own):
-    """The last claim this worker sent, [task, session]: it may have landed with the hub gone before the pickup note."""
+    """The last claim this worker sent, [task, session, when]: it may have landed with the hub gone before the pickup note."""
     try:
         with open(os.path.join(STATE, LAST_CLAIM)) as f:
-            return json.load(f) if own else [0, '']
+            return (*json.load(f), 0)[:3] if own else (0, '', 0)
     except (OSError, ValueError):
-        return [0, '']
+        return (0, '', 0)
 
 
 def forget_claim():
@@ -2830,11 +3053,11 @@ def forget_claim():
         os.remove(os.path.join(STATE, LAST_CLAIM))
 
 
-def never_picked_up(full, sid):
-    """The claim landed (its session is the newest one linked: nobody took the task since) and no pickup note names
-    it: nobody works on the task."""
+def never_picked_up(full, sid, at=0):
+    """The claim landed (its session is the newest one linked: nobody took the task since) and no pickup note since
+    `at`, the claim, names it (a chat that goes on has one from its earlier run): nobody works on the task."""
     return (full['sessions'][-1:] != [] and full['sessions'][-1]['session_id'] == f'Claude Code:{sid}'
-            and not any(c['author'] == ME and f'session {sid[:8]}' in c['text'] for c in full['comments']))
+            and not any(c['author'] == ME and c['at'] >= at and f'session {sid[:8]}' in c['text'] for c in full['comments']))
 
 
 def pickup_is_last(t, own):
@@ -2864,7 +3087,7 @@ def sweep_dead_pickups(own=False):
     """`own`: only pickups this worker named itself in (2026-11-28, parallel workers: waiting for every sibling to be
     idle starved the sweep); else the unnamed ones (older pickups, a check's notes), only while all siblings are idle."""
     held = read_ids(ON) if own else set()
-    lost_id, lost_sid = lost_claim(own)
+    lost_id, lost_sid, lost_at = lost_claim(own)
     waits = set()  # cut off after asking him: looked at again until the card is answered or taken back
     for t in cli.call('/api/tasks?status=doing&limit=2000', auth=False)['tasks']:
         n = t.get('last_note') or {}
@@ -2872,7 +3095,7 @@ def sweep_dead_pickups(own=False):
         if not allowed(t) or not (t['id'] in held or t['id'] == lost_id or last):
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
-        lost = t['id'] == lost_id and never_picked_up(full, lost_sid)
+        lost = t['id'] == lost_id and never_picked_up(full, lost_sid, lost_at)
         if not lost and (taken_over(full) or asked_since(full)):
             waits |= {t['id']} & held if not taken_over(full) else set()
             continue
@@ -4151,10 +4374,11 @@ def reply(tid, text, noted=False):
     else:
         if not noted:  # answered on the task itself: his note is there already
             note(tid, text.strip(), RELAY)  # an answer: the spec check reads it as his (HIS)
+        held = drop_wait(task)
         cli.call(f'/api/tasks/{tid}', {'status': 'todo', 'tags': [*[t for t in task['tags'] if t not in (TAG, 'needs-spec')], TAG]})
         if allowed(task):  # this agent works it next; a task outside its scope is answer-dispatcher's to resume
             take_answers(tid)
-        print(f'Understood. The agent picks #{tid} back up shortly.')
+        print(f'Understood. The agent picks #{tid} back up ' + (f'after {held}, as its text says.' if held else 'shortly.'))
     return 0
 
 

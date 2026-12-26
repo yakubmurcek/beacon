@@ -824,6 +824,15 @@ Loose ends, every run, quietly (a task note, no push):
   with a later note (a review ask, a question) has moved past its PR and is left alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
 - Each housekeeping step (page answers, PR check, routing) fails on its own: a hub blip in one
   never stops the others or the queue. `task-agent --dry-run` shows the queue and the prompt.
+- **Goes on where it stopped**: each run writes its chat, folder and branch to `places/<task>.json` in the first
+  worker's state folder. The next run on that task (after a time limit, a stall, a reboot, or his answer) resumes the
+  same chat in the same worktree, unsaved work included. Past 600k tokens, or when the chat can't be resumed, a new chat
+  starts in that worktree and is told so. A repo with its own run setup still starts each attempt clean.
+  One worker at a time per task (`places/<task>.lock`). A chat he has open is left alone: the run is a new one, told which
+  folders hold unsaved work. A merged branch: the same chat goes on from the default branch.
+- **Too early**: a run that must wait calls `tasks handoff ID "<next step>" --at <time>` on its own task (or leaves a
+  `Not before` in the body). The task keeps its `claude` tag, a `⏰ Set for later` note says when, and the queue starts it
+  then. The 6th time in a row without a word from him it is given back.
 - **Pause**: `task-agent pause` stops everything it does on its own (no routing model call, no
   runs) until `task-agent resume`; the PR check, the dead-run sweep, his replies and
   `task-agent --id N` keep working. A file (`~/.local/state/task-agent/paused`), so it survives
@@ -979,8 +988,11 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
     after that a fork carries it on, and the chat's next prompt is told it was done elsewhere;
   - same work: that session is resumed with his answer (`claude -p --resume`, `--fork-session` while open,
     80 turns at most);
-  - other work (a card whose project differs from its task's), a session on another machine, past 200k tokens,
-    or 100k+ and idle past the cache life: one fresh run, told why it replaces the asker;
+  - other work (a card whose project differs from its task's), a session on another machine or past 600k tokens: one
+    fresh run, told why it replaces the asker. Size alone sent 10 of 21 answers to a new chat until 2026-12-26 (the
+    line was 200k, 100k when idle);
+  - answered while the asker's turn still runs: its Stop hook (`tasks hook-stop`) takes the answer when the turn ends and
+    the same chat goes on with it, on every machine (an idle chat on another machine can't be woken: a fresh run);
   - the scoped task agent's task: `task-agent reply`; a merge there runs in a unit of its own (`answer-run-*`, 20 min),
     since its review takes longer than a tick may; the default a non-blocking asker already went on with:
     only marked taken.
@@ -1715,7 +1727,7 @@ next-step box's, else "Go ahead"). One card per session ([hub/endings.py](../hub
   the toast), "Clear all" the lot. They leave after 3 days untouched.
 - A button tap (`POST /api/endings/<id>/act`) files an answered decision of kind `ending` on that session.
   answer-dispatcher carries it on at once (no live-chat grace, no "took the default" skip): `claude -p --resume` of
-  that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 200k tokens),
+  that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 600k tokens),
   else a fresh run with the card's reply as context (Mac and the Windows PC sessions, for now).
 - `claude -p` automations post no card, except answer-dispatcher's runs (`BEACON_ENDINGS=1`); `TASKS_HOOKS=0` never.
 - Getting through: the hook first writes the reply to `~/.cache/tasks-hook/<session>.ending`, then gives the post 4 s

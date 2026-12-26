@@ -9,7 +9,7 @@ answer is an event on that task. A systemd timer runs this every minute
     open, idle chat gets a few minutes, then a fork carries it on and his next prompt there is told so
     (`tasks hook-prompt`). A chat that still shows the very question as a dialog with buttons (task 1990) can't
     end its turn or read anything until he taps it there: a fork carries his web answer on at once, and a later tap
-    on that dialog is told the web answer won (`tasks hook-ask`). Other work (another project) or a big, cold
+    on that dialog is told the web answer won (`tasks hook-ask`). Other work (another project) or a huge
     session goes to a fresh run (ai-brain claude-code-session-size, 2026-11-22). A short live `tasks wait` (10 min
     at most) still claims it;
   - the task is the scoped task agent's (TASK_AGENT_ONLY): `task-agent reply` applies it (merge,
@@ -91,7 +91,6 @@ RUNS_PER_HOUR = int(os.environ.get('APPLIER_RUNS_PER_HOUR', 30))  # each answer 
 AT_ONCE = int(os.environ.get('DISPATCH_AT_ONCE', 5))  # 2 queued 15 answers for 2 h (2026-11-24)
 QUEUED_ALARM = 2 * 3600  # answers wait and no run started this long (not the brake): he hears once, for the queue
 UNRELEASED = 30 * 60  # the hub refuses a dead run's answer back this long: he hears once
-COLD_BIG = 100_000  # a session this big, idle past the cache life, resumes at full price: a fresh run is cheaper
 UNIT = 'answer-run-'
 ENDING = 'ending'  # a tap on a session's card in the feed (hub/endings.py)
 CLAUDE_HOME = os.environ.get('DISPATCH_CLAUDE_HOME', os.path.expanduser('~/.claude'))
@@ -126,42 +125,11 @@ def session_log(sid):
     return None, None
 
 
-def born(pid):
-    """When a process started, as Claude's registry writes it (`procStart`, clock ticks since boot); '' when unknown."""
-    try:
-        with open(f'/proc/{int(pid)}/stat') as f:
-            return f.read().rsplit(')', 1)[1].split()[19]
-    except (OSError, ValueError, TypeError, IndexError):
-        return ''
-
-
-def alive(pid, start):
-    """The very process that was noted, not a later one under its number (numbers start over at a reboot)."""
-    try:
-        os.kill(int(pid), 0)
-    except (OSError, ValueError, TypeError):
-        return False
-    now = born(pid)
-    return not start or not now or now == str(start)
+alive = cli.alive
 
 
 def session_open(sid):
-    """The session's process still runs on this box (its registry file names it and that process is alive)."""
-    uuid_ = (sid or '').split(':', 1)[-1]
-    reg = os.path.join(CLAUDE_HOME, 'sessions')
-    try:
-        names = [n for n in os.listdir(reg) if n.endswith('.json')]
-    except OSError:
-        return False
-    for n in names:
-        try:
-            with open(os.path.join(reg, n)) as f:
-                st = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if st.get('sessionId') == uuid_ and alive(st.get('pid'), st.get('procStart')):
-            return True  # a dead process leaves its file behind: another file may name the live one
-    return False
+    return cli.session_open(sid, CLAUDE_HOME)
 
 
 DIALOG_TOOL = 'AskUserQuestion'  # the chat's question dialog: its buttons are mirrored to a card (`tasks hook-ask`)
@@ -573,7 +541,7 @@ def mark_taken(q):
     mark = taken_file(q['id'])
     os.makedirs(os.path.dirname(mark), exist_ok=True)
     with open(mark, 'w') as f:
-        json.dump({'pid': os.getpid(), 'start': born(os.getpid()), 'answer': q.get('answer') or '', 'at': time.time()}, f)
+        json.dump({'pid': os.getpid(), 'start': cli.born(os.getpid()), 'answer': q.get('answer') or '', 'at': time.time()}, f)
     return mark
 
 
@@ -648,12 +616,9 @@ def resume(q):
     if not path:
         return "the session that asked runs on another machine, so it can't be resumed here"
     sid = q['session_id'].split(':', 1)[-1]
-    size, idle = cli.session_size(sid)
-    if size and size >= cli.BIG_CONTEXT:
+    size, _ = cli.session_size(sid)
+    if size and size >= cli.RESUME_MAX:
         return f"the session that asked holds {size // 1000}k tokens, too big to resume well"
-    if size and size >= COLD_BIG and idle is not None and idle >= cli.COLD_AFTER:
-        return (f"the session that asked holds {size // 1000}k tokens and sat idle {int(idle // 60)} min: resuming it "
-                f"cold would cost more than a fresh start")
     if not cwd or not os.path.isdir(cwd):  # its worktree went (merged and removed): --resume can't find it there
         return "the session that asked worked in a folder that is gone (merged and removed)"
     still_open = session_open(q['session_id'])
@@ -983,7 +948,7 @@ def reopen(q, task):
     if agent.unit_running(sid) or agent.starting(sid):
         return True  # its start is under way (this answer or the one before it): the channel delivers once ready
     size, _ = cli.session_size(sid)
-    if not path or not cwd or not os.path.isdir(cwd) or (size and size >= cli.BIG_CONTEXT) \
+    if not path or not cwd or not os.path.isdir(cwd) or (size and size >= cli.RESUME_MAX) \
             or session_open(sid):
         return False  # too big, gone, or the chat is open elsewhere: the old path, never a second copy
     try:
