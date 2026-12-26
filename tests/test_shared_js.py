@@ -38,9 +38,10 @@ class SharedJs(unittest.TestCase):
         self.assertEqual(self.run_js("""
 const { pname } = await import('file://' + shared.replace('shared.js', 'names.js'));
 const id = '0abc1234-6e97-5885-b7a8-57252d00bda2';
-console.log(JSON.stringify([id, 'local_' + id, 'snow-game', '12'].map(pname)));
+console.log(JSON.stringify([id, 'local_' + id, 'snow-game', '12', 'task-42-1700000000', 'task-42 scratch',
+  '.scratch'].map(pname)));
 process.exit(0);
-"""), ['No project', 'No project', 'Snow game', 'Run 12'])
+"""), ['No project', 'No project', 'Snow game', 'Run 12', 'Task 42', 'Task 42 scratch', 'Scratch'])
 
     def markdown(self, *texts):
         return self.run_js(f"""

@@ -75,22 +75,35 @@ export function renderLive() {
     const m = state.meta.machines.find((q) => q.name === name);
     const online = !!m?.online;  // the hub's own limit (LIVE_STALE_SEC), the one that drops its sessions
     const waiting = mine.filter((x) => x.state === 'waiting').length;
-    return h('div', { class: 'mtile' + (work ? ' busy' : mine.length ? ' wait' : '') + (online ? '' : ' off') },
+    return { rank: work ? 0 : mine.length ? 1 : online ? 2 : 3, el: h('div', { class: 'mtile' + (work ? ' busy' : mine.length ? ' wait' : '') + (online ? '' : ' off') },
       h('div', { class: 'mt-head' }, h('span', { class: 'mt-ic' }, machineIcon(name)),
         h('div', { class: 'mt-t' }, h('button', { class: 'flt mt-name', title: m ? `last sync ${dateTime(m.last_seen)} · click to filter` : null, onclick: () => setFilter('machine', name) }, name),
         tileState(work, waiting, mine.length - work - waiting, online))),
       h('div', { class: 'mt-bubs' }, mine.map((x) => h('button', {
         class: 'av bub ' + (x.state === 'working' ? 'work' : 'wait'), style: `--c:${projectColor(x.project)}`,
+        'aria-label': `${pname(x.project)}, ${LIVE_WORDS[x.state] || x.state}`,
         onclick: () => openSession(x),
         onmouseenter: (e) => showTip(e, [h('b', null, pname(x.project)),
           h('div', { class: 'muted' }, `${LIVE_WORDS[x.state] || x.state} · ${ago(x.last)}`),
           x.prompt ? h('div', { style: 'margin-top:4px' }, shownPrompt(x.prompt).slice(0, 140)) : null]),
         onmousemove: moveTip, onmouseleave: hideTip,
-      }, initials(x.project), h('i', { class: 'av-live ' + (x.state === 'working' ? 'work' : 'wait') })))));
-  });
+      }, initials(x.project), h('i', { class: 'av-live ' + (x.state === 'working' ? 'work' : 'wait') }))))) };
+  }).sort((a, b) => a.rank - b.rank).map((x) => x.el);  // the ones at work first, the quiet and the off ones last
   $('live').hidden = !names.length;
   $('live').replaceChildren(h('div', { class: 'mtiles' }, tiles),
     older ? h('button', { class: 'live-more', onclick: () => { liveAll = !liveAll; renderLive(); } }, liveAll ? 'hide older' : `+${older} older ${old.every((x) => x.state === 'waiting') ? 'waiting' : 'quiet'}`) : '');
+}
+
+/** The project filter's options: his projects first, then the folders single task runs worked in (most of the list),
+ * newest task first under their own heading. @param {string[]} names */
+function projectOptions(names) {
+  const one = (/** @type {string} */ p) => h('option', { value: p }, pname(p));
+  // one task can have dozens of runs: the time in the folder's name tells them apart
+  const run = (/** @type {string} */ p) => h('option', { value: p }, [pname(p), /-\d{10}$/.test(p) ? dateTime(Number(p.slice(-10))) : ''].filter(Boolean).join(' · '));
+  const isRun = (/** @type {string} */ p) => /^task-\d/.test(p);
+  const runs = names.filter(isRun).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]) || b.localeCompare(a));
+  return [...names.filter((p) => !isRun(p)).map(one),
+    ...(runs.length ? [h('optgroup', { label: `Single task runs (${runs.length})` }, runs.map(run))] : [])];
 }
 
 let filtersKey = '';
@@ -107,7 +120,7 @@ export function renderFilters() {
       const sel = h('select', {
         'aria-label': labels[k],
         onchange: (e) => { state.filter = { ...state.filter, [k]: e.target.value || null }; void load({ push: true }); },
-      }, h('option', { value: '' }, `All ${labels[k].toLowerCase()}s`), opts.map((o) => h('option', { value: o }, k === 'project' ? pname(o) : o)));
+      }, h('option', { value: '' }, `All ${labels[k].toLowerCase()}s`), ...(k === 'project' ? projectOptions(opts) : opts.map((o) => h('option', { value: o }, o))));
       sel.value = state.filter[k] || '';
       return h('label', { class: 'sel' + (state.filter[k] ? ' on' : '') }, sel);
     }),

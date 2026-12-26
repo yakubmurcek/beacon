@@ -35,7 +35,9 @@ function dayAxis(d) {
     pieces.push({ idle: false, a: Math.max(t, a), b });
     t = b;
   }
-  if (hi - t >= 60) pieces.push({ idle: true, a: t, b: hi, future: d.is_today && t >= now - 120 });
+  // today after the last work is the rest of the day, not a break: a real break before now still says its own length
+  const future = d.is_today && hi > now + 60 && t >= now - IDLE_MIN_S;  // a zoom that ends in the past has no "later"
+  if (hi - t >= 60) pieces.push({ idle: true, a: t, b: d.is_today && !future ? Math.min(hi, now) : hi, future });
   const idleN = pieces.filter((p) => p.idle).length;
   const activeS = sum(pieces.filter((p) => !p.idle).map((p) => p.b - p.a)) || 1;
   const room = 100 - idleN * GAP_PCT;
