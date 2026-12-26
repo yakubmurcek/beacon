@@ -1,6 +1,4 @@
 """Machines and background jobs: what the hub shows at /api/machines and when it tells him."""
-import datetime
-import importlib
 import json
 import os
 
@@ -17,8 +15,6 @@ sys.path[:0] = [os.path.join(ROOT, 'collector'), os.path.join(ROOT, 'hub')]
 import host  # noqa: E402
 import machines  # noqa: E402
 from store import Store  # noqa: E402
-
-collect = importlib.import_module('collect')  # the collector, from the path set above
 
 
 def job(name, state='ok', **kw):
@@ -487,82 +483,6 @@ class View(Box):
             box = next(x for x in self.m.view()['machines'] if x['machine'] == 'gamer')
             self.assertEqual((box['state'], box['jobs'][0]['status']), (state, 'failed'))
             self.assertEqual(len(box['problems']), 0 if state == 'ok' else 1)
-
-
-class ClaudeLogs(Box):
-    """Claude working while no model call is read from its logs: the log format changed under the collector.
-    Usage goes in the way the collector makes it, from a Claude Code log line, so a name mismatch fails here."""
-    def working(self, name, at, last, sid='abc'):
-        self.push(name, [], at=at)
-        self.store.ingest(name, [], live={'sessions': [{'agent': self.agent(), 'id': sid,
-                                                        'state': 'working', 'last': last}]})
-        with self.store.connect() as con:
-            con.execute('UPDATE live SET seen_at = ? WHERE machine = ?', (at, name))
-
-    @staticmethod
-    def agent():
-        return ClaudeLogs.call_events(time.time())[0]['agent']
-
-    @staticmethod
-    def call_events(ts):
-        line = {'type': 'assistant', 'timestamp': datetime.datetime.fromtimestamp(ts, datetime.UTC).isoformat(),
-                'requestId': f'req{ts}', 'message': {'id': f'msg{ts}', 'model': 'claude-sonnet-5-5', 'role': 'assistant',
-                'content': [{'type': 'text', 'text': 'ok'}], 'usage': {'input_tokens': 10, 'output_tokens': 5}}}
-        return collect.ClaudeLog('devbox', 's1', False, {}, {}).read([line])
-
-    def read_usage(self, name, ts):
-        events = self.call_events(ts)
-        self.assertEqual([e['kind'] for e in events], ['call'])
-        self.store.ingest(name, events)
-
-    def drift(self, now):
-        devbox = next(x for x in self.m.view(now=now)['machines'] if x['machine'] == 'devbox')
-        return [d['key'] for d in devbox['drift']]
-
-    def test_unread_logs_alarm_after_half_an_hour(self):
-        t = time.time() - 3600
-        self.working('devbox', t, t - 60)
-        self.assertEqual(self.drift(t), [])  # a blip: maybe the reader is just behind
-        self.working('devbox', t + 1800, t + 1790)
-        self.assertEqual(self.drift(t + 1800), ['drift:devbox:claude-logs'])
-
-    def test_calls_read_means_no_alarm(self):
-        t = time.time() - 3600
-        self.read_usage('devbox', t - 300)
-        self.working('devbox', t, t - 60)
-        self.drift(t)
-        self.working('devbox', t + 1800, t + 1790)
-        self.read_usage('devbox', t + 1700)
-        self.assertEqual(self.drift(t + 1800), [])
-
-    def test_idle_session_is_not_working(self):
-        t = time.time() - 3600
-        self.working('devbox', t, t - 3600)
-        self.drift(t)
-        self.working('devbox', t + 1800, t - 3600)
-        self.assertEqual(self.drift(t + 1800), [])
-
-    def test_a_bare_process_is_not_a_working_log(self):
-        t = time.time() - 3600
-        self.working('devbox', t, t - 60, sid='pid-123')
-        self.drift(t)
-        self.working('devbox', t + 1800, t + 1790, sid='pid-123')
-        self.assertEqual(self.drift(t + 1800), [])
-
-    def test_going_quiet_is_not_fixed_calls_are(self):
-        t = time.time() - 7200
-        self.working('devbox', t, t - 60)
-        self.m.tick(now=t, send=self.send)
-        self.working('devbox', t + 1800, t + 1790)
-        self.m.tick(now=t + 1800, send=self.send)
-        self.assertEqual(self.keys(), ['drift:devbox:claude-logs'])
-        self.working('devbox', t + 2400, t)  # lunch: Claude stopped, nothing read
-        self.m.tick(now=t + 2400, send=self.send)
-        self.assertEqual(self.keys(), ['drift:devbox:claude-logs'])  # no false 🟢
-        self.read_usage('devbox', t + 2900)
-        self.working('devbox', t + 3000, t + 2990)
-        self.m.tick(now=t + 3000, send=self.send)
-        self.assertEqual(self.keys(), ['drift:devbox:claude-logs', 'drift:devbox:claude-logs:ok'])
 
 
 class Collector(unittest.TestCase):

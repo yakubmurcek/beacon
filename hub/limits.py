@@ -36,7 +36,6 @@ NOTIFY = os.path.join(ROOT, 'hub', 'notify.py')
 LABS = os.path.join(ROOT, 'hub', 'labs.py')
 SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
-SALES = os.path.join(ROOT, 'hub', 'sales.py')
 # The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
 BRAIN_EMBED = os.path.expanduser(CONFIG['paths'].get('brain_embed') or '~/.gbrain/embed.py')
 
@@ -52,7 +51,7 @@ COVERS: dict[str, set[str]] = {
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
     'notify.py': {'awake', 'WAKE', 'DAY_CAP'},
-    'labs.py': {'DAY_CAP'}, 'story.py': {'DAILY_CALLS'}, 'sales.py': {'friday_notice'},
+    'labs.py': {'DAY_CAP'}, 'story.py': {'DAILY_CALLS'},
     'scout.py': {'MAX_BATCHES', 'BATCH', 'BUDGET', 'LINKEDIN_ADS', 'LINKEDIN_GAP'},
 }
 
@@ -258,20 +257,11 @@ def brain_embed(_hour: int, _ctx: Ctx) -> list[Limit]:
              'state': 'info', 'now': '', 'source': os.path.basename(BRAIN_EMBED)}]
 
 
-def sales_notice(_hour: int, _ctx: Ctx) -> list[Limit]:
-    """The sales scoreboard's weekly notice (hub/sales.py friday_notice)."""
-    hour = need(constants(SALES).get('FRIDAY_HOUR'), 'the notice hour')
-    return [{'id': 'sales-week', 'icon': '📊', 'title': 'Sales week notice',
-             'rule': f'Once a week, from Friday {hhmm(hour)} to Sunday, in the next digest', 'state': 'info',
-             'now': '', 'source': 'hub/sales.py'}]
-
-
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
-    ('sales-week', 'Sales week notice', sales_notice),
     ('brain-embed', 'Brain search by meaning', brain_embed))
 
 

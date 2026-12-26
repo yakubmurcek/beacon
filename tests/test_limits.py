@@ -60,9 +60,6 @@ class Limits(unittest.TestCase):
         self.assertIn('At most 3 model runs a night, 30 openings each', scout['rule'])
         self.assertIn('at most 30 LinkedIn ads, one call every 5 min', scout['rule'])
 
-    def test_the_sales_notice_shows_its_hour(self):
-        self.assertIn('from Friday 15:00 to Sunday', by_id(at(12))['sales-week']['rule'])
-
     def test_the_brain_index_shows_the_cap_of_the_script_that_spends(self):
         with tempfile.TemporaryDirectory() as d:
             script = os.path.join(d, 'embed.py')

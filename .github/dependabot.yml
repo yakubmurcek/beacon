@@ -19,11 +19,6 @@ updates:
     groups:
       check-tools:
         patterns: ["*"]
-    ignore:  # one of these in the group turns the whole weekly PR red
-      - dependency-name: typescript  # typescript-eslint takes TypeScript below 6.1 only
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@types/node"  # follows the Node the checks run on (24)
-        update-types: ["version-update:semver-major"]
   - package-ecosystem: pip
     directory: /
     schedule:
