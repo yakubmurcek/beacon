@@ -230,7 +230,7 @@
   {
    "id": "team.working-now",
    "page": "team",
-   "label": "Working now",
+   "label": "Projects now",
    "kind": "card",
    "selector": "section.studio"
   },
