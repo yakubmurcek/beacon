@@ -224,6 +224,17 @@ class Logins:
         return {'machine': box, 'ends_at': ends or None, 'checked_at': checked, 'state': state(ends, now),
                 'flow': {k: v for k, v in flow.items() if k not in hidden} if flow else None}
 
+    def signed_in(self) -> dict[str, float]:
+        """Each box whose login is good for days -> when that was seen: its notice is over (hub/inbox.py), also when the
+        hub restarted between the notice and the sign-in."""
+        out: dict[str, float] = {}
+        for b in self.view()['boxes']:
+            if b['state'] == 'ok':
+                flow: Status | None = b['flow']
+                done = float(flow['at']) if flow and flow.get('state') == 'done' else 0.0
+                out[b['machine']] = max(float(b['checked_at'] or 0), done)
+        return out
+
     def start(self, box: str) -> Status | None:
         if box not in BOXES:
             raise KeyError(box)
@@ -272,8 +283,12 @@ class Logins:
             ends = self.expiry(box)
             if ends is None:  # asleep or offline: keep what we knew
                 continue
+            was = state(self.ends.get(box, (None, 0))[0], now)
             self.ends[box] = (ends, now)
             st = state(ends, now)
+            if self.notify and st == 'ok' and was in ('soon', 'out'):
+                self.notify({'title': f'🟢 Claude on {box} is signed in again', 'level': 'inbox',
+                             'key': f'claude-login:{box}:ok', 'source': '🔑 Claude logins'})
             if self.notify and st in ('soon', 'out'):
                 when = settings.local(ends).strftime('%a %-d %b %H:%M') if ends else ''
                 self.notify({'title': f'🔑 Claude on {box} ' + (f'signs out {when}' if st == 'soon' else 'is signed out'),

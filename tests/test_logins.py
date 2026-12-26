@@ -58,6 +58,21 @@ class Logins(unittest.TestCase):
         self.assertIn('devbox', n['title'])
         self.assertEqual(n['key'], 'claude-login:devbox')
 
+    def test_signed_in_again_says_fixed_once(self):
+        self.ends['devbox'] = 0
+        self.l.check(NOW)
+        self.assertEqual(self.l.signed_in(), {})
+        self.ends['devbox'] = time.time() + 30 * DAY
+        self.l.check(time.time())
+        self.l.check(time.time())
+        self.assertEqual([n['key'] for n in self.sent], ['claude-login:devbox', 'claude-login:devbox:ok'])
+        self.assertTrue(self.sent[1]['title'].startswith('🟢'))
+        self.assertAlmostEqual(self.l.signed_in()['devbox'], time.time(), delta=60)
+
+    def test_a_sign_in_just_done_counts_before_the_next_check(self):
+        logins.write_status('devbox', state='done', ends_at=time.time() + 30 * DAY)
+        self.assertAlmostEqual(self.l.signed_in()['devbox'], time.time(), delta=60)
+
     def test_expired_counts_as_signed_out(self):
         self.ends['devbox'] = NOW - 3600
         self.l.check(NOW)

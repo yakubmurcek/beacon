@@ -77,6 +77,13 @@ class ProjectTest(unittest.TestCase):
             with open(os.path.join(d, 'Projects', 'shop-fix', '.git'), 'w') as f:
                 f.write(f'gitdir: {d}/Projects/shop/.git/worktrees/shop-fix\n')
             self.assertEqual(p(os.path.join(d, 'Projects', 'shop-fix', 'web')), 'shop')
+            tree = os.path.join(d, 'Projects', '.wt', 'new-cart')  # worktrees of every repo in one hidden folder
+            os.makedirs(tree)
+            self.assertEqual(p(tree), 'new-cart')  # its .git file is gone: its own name is all that is left
+            with open(os.path.join(tree, '.git'), 'w') as f:
+                f.write(f'gitdir: {d}/Projects/shop/.git/worktrees/new-cart\n')
+            self.assertEqual(p(os.path.join(tree, 'web')), 'shop')
+        self.assertEqual(p('/root/projects/.wt'), '(projects root)')
         self.assertEqual(p('/Users/alex/Projects/ai-brain-wt-win'), 'ai-brain')
         self.assertEqual(p('/private/tmp/claude-501/x/scratchpad'), 'scratch')
         self.assertEqual(p('/Users/me/Library/Application Support/Claude/scratch-workspaces/e8/38/scratch-2026-09-12-43c75d'), 'scratch')

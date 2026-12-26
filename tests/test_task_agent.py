@@ -45,6 +45,8 @@ if mode == 'card':
     subprocess.run([cli, 'ask', 'Which plan do you want?', '-o', 'Monthly', '-o', 'Yearly', '-k', 'scope', '-c',
                     'Both plans cost the same in the first year, so either works.', '--task', tid, '--blocking'],
                    check=True, stdout=sys.stderr)
+if mode == 'later':
+    subprocess.run([cli, 'handoff', tid, 'read the build log', '--at', '2999-01-02T06:00'], check=True, stdout=sys.stderr)
 if mode == 'progress':
     subprocess.run([cli, 'note', tid, 'Looked into it, half way there.'], check=True, stdout=sys.stderr)
 if mode == 'close':
@@ -274,6 +276,17 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         t = self.tasks.get(t['id'])
         self.assertEqual((t['status'], t['tags']), ('todo', []))
         self.assertIn('without a note on the task', t['comments'][-1]['text'])
+
+    def test_a_run_that_puts_its_task_off_starts_again_then(self):
+        t = self.hand('Read the build', 'later')
+        self.assertEqual(self.agent.main([]), 0)
+        got = self.tasks.get(t['id'])
+        self.assertEqual((got['status'], got['tags']), ('todo', ['claude']))  # still the agent's, not back with him
+        self.assertIn('read the build log', got['comments'][-1]['text'])
+        self.assertFalse(os.path.exists(self.told))
+        self.assertEqual(self.agent.queue(), [])
+        with unittest.mock.patch.object(self.agent.cli, 'hub_now', return_value='2999-01-02T06:00'):
+            self.assertEqual([q['id'] for q in self.agent.queue()], [t['id']])
 
     def test_a_crash_is_given_back(self):
         t = self.hand('Crashy', 'crash', priority=1)

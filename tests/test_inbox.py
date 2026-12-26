@@ -2,14 +2,18 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hub'))
 import inbox
+import logins
 from inbox import DAY, Known, sentence, threads, trouble
 from notify import Notify
 from store import Store
+from test_tasks import LiveHub
 
 NOW = 1_800_000_000.0
 HOUR = 3600
@@ -95,6 +99,31 @@ class EndsTest(unittest.TestCase):
             self.assertEqual(rows.show(still)[0]['group'], 'needs')
             self.assertEqual(rows.show(gone)[0]['over'], 'closed')
             self.assertEqual(rows.show(Known(tasks={7: ('done', 'Shop page')}))[0]['over'], 'closed')
+
+
+    def test_green_pull_requests_end_when_none_of_them_waits(self):
+        def pr(n, repo='me/shop', red=False, age=9):
+            return {'url': f'https://github.com/{repo}/pull/{n}', 'red': red, 'age_days': age, 'tasks': []}
+        def show(*prs, at=NOW):
+            green = {p['url']: p['age_days'] for p in prs if not p['red']}
+            return Rows().add('⏸️ shop: 19 green PRs open over 1 working day', 2 * DAY, key='stuck-prs-me/Shop').show(
+                Known(merging=set(), green=green, prs_at=at))[0]
+        self.assertEqual((show(pr(1))['group'], show(pr(1))['title']),
+                         ('needs', '1 pull request in shop waits for your Merge'))  # today's number, not that day's
+        self.assertEqual(show(pr(1, 'me/other'), pr(2, red=True), pr(3, age=0))['over'], 'closed')
+        self.assertIn('19', show(at=NOW - 3 * DAY)['title'])  # GitHub not read since: nothing is claimed
+        self.assertEqual(show(at=NOW - 3 * DAY)['group'], 'needs')
+
+    def test_a_sign_in_ends_its_notice_without_a_green_one(self):
+        rows = Rows().add('🔑 Claude on devbox is signed out', 2 * HOUR, key='claude-login:devbox')
+        self.assertEqual(rows.show(Known(signed_in={'devbox': NOW}))[0]['over'], 'fixed')
+        for known in (Known(), Known(signed_in={'laptop': NOW}), Known(signed_in={'devbox': NOW - 3 * HOUR})):
+            self.assertEqual(rows.show(known)[0]['group'], 'needs')
+
+    def test_waiting_answers_end_once_they_are_taken(self):
+        rows = Rows().add('⚠️ Your answers on Decisions wait and no run has started for 20 min', 5 * HOUR, key='dispatch-stuck')
+        for waits, over in ((0.0, 'fixed'), (NOW - 60, 'fixed'), (NOW - 6 * HOUR, ''), (None, '')):
+            self.assertEqual(rows.show(Known(answer_waits=waits))[0]['over'], over, waits)
 
 
 class ReviewTest(unittest.TestCase):
@@ -364,19 +393,53 @@ class HubTest(unittest.TestCase):
                               ");"
                               "CREATE TABLE task_comments (task_id INTEGER, text TEXT);"
                               "INSERT INTO task_comments VALUES (7, 'Opened https://github.com/me/shop/pull/3 for it');"
-                              "CREATE TABLE questions (task_id INTEGER, status TEXT);"
+                              "CREATE TABLE questions (task_id INTEGER, status TEXT, answered_at REAL, applied_at REAL);"
                               "INSERT INTO tasks VALUES (7, 'doing', 'Shop', '');"
-                              "INSERT INTO questions VALUES (7, 'open'), (8, 'answered');")
-            prs = [{'tasks': [7], 'url': 'https://github.com/me/shop/pull/3'},
-                   {'tasks': [8], 'url': 'https://github.com/me/shop/pull/4'}]
+                              "INSERT INTO questions VALUES (7, 'open', NULL, NULL), (8, 'answered', 50, 60),"
+                              "(8, 'answered', 70, NULL);")
+            prs = [{'tasks': [7], 'url': 'https://github.com/me/shop/pull/3', 'red': False, 'age_days': 2},
+                   {'tasks': [8], 'url': 'https://github.com/me/shop/pull/4', 'red': True, 'age_days': 2}]
             flows = {'workflow': [{'name': 'sync-box', 'title': 'Photo copy', 'area': 'backup', 'check': {'unit': 'sync.timer'}}]}
             known = inbox.look(con, prs, flows)
             self.assertIsNone(known.alarms)  # the watch has not made its first pass
             self.assertEqual((known.noted[7], len(known.prs)), ({'https://github.com/me/shop/pull/3'}, 2))
+            self.assertEqual((known.green, known.answer_waits), ({'https://github.com/me/shop/pull/3': 2}, 70))
             self.assertEqual((known.tasks, known.asked, known.merging), ({7: ('doing', 'Shop')}, {7}, {7, 8}))
             self.assertEqual(known.jobs['sync'], ('Photo copy', '/map#backup/sync-box'))
             con.execute("INSERT INTO alarms VALUES ('_baseline'), ('job:devbox:systemd:sync')")
             self.assertIn('job:devbox:sync', inbox.look(con, None, {}).wrong)
+
+
+class CauseGoneTest(LiveHub, unittest.TestCase):
+    """A real hub on a temporary database: each entry is open while its cause is on and ends by itself after it."""
+
+    def test_each_entry_ends_with_its_cause(self):
+        hub, now = self.server.Handler, time.time()
+        with hub.store.connect() as con:
+            con.execute('CREATE TABLE IF NOT EXISTS alarms (key TEXT)')
+        pr = {'url': 'https://github.com/me/shop/pull/1', 'red': False, 'age_days': 9, 'tasks': []}
+        loose = SimpleNamespace(error=None, prs=[pr], read_at=now)
+        ends = {'devbox': 0.0}
+        n = Notify(hub.store)
+        n.known = lambda: self.server.inbox_knows(hub.store)
+        for title, key in (('⏸️ shop: 19 green PRs open over 1 working day', 'stuck-prs-me/shop'),
+                           ('🔑 Claude on devbox is signed out', 'claude-login:devbox'),
+                           ('⚠️ Your answers on Decisions wait and no run has started for 20 min', 'dispatch-stuck')):
+            n.post({'title': title, 'key': key}, now=now - 2 * HOUR)
+        q = hub.questions.create({'question': 'Ship it?', 'options': ['Yes', 'No'], 'kind': 'decision', 'project': 'shop'})
+        hub.questions.answer(q['id'], {'answer': 'Yes'})
+        with hub.store.connect() as con:
+            con.execute('UPDATE questions SET answered_at = ?', (now - 3 * HOUR,))
+        with mock.patch.object(logins, 'BOXES', {'devbox': {}}), mock.patch.object(hub, 'loose', loose, create=True), \
+             mock.patch.object(hub, 'logins', logins.Logins(expiry=ends.get), create=True):
+            hub.logins.check(now)
+            groups = {t['title']: t['group'] for t in n.view(now=now)['threads']}
+            self.assertEqual(sorted(groups.values()), ['broken', 'needs', 'needs'], groups)
+            self.assertIn('1 pull request in shop waits for your Merge', groups)
+            ends['devbox'], loose.prs = now + 30 * DAY, []
+            hub.logins.check(now)
+            hub.questions.claim(q['id'], 'answer-dispatcher')
+            self.assertEqual({t['group'] for t in n.view(now=now)['threads']}, {'earlier'})
 
 
 if __name__ == '__main__':

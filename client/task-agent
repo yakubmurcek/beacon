@@ -732,6 +732,9 @@ you live. Work the way a senior engineer ships, in this order; no step is option
 - Code: stop at an open PR, never merge. Note it on the task with
   `tasks note {task['id']} "👉 PR <url> (<from> → <to>): <what it does>"` and leave it doing.
 - No code needed (a check, research, an answer): do it, then `tasks done {task['id']} -m "✅ <what you found or did>"`.
+- Nothing more to do until a later time (a build, a limit, data that is not there yet): never only write "I'll try
+  again"; run `tasks handoff {task['id']} "<what to do then>" --at YYYY-MM-DDTHH:MM` ({settings.TIMEZONE} time) and
+  stop: a new run starts then. Only this command does that, a note does not.
 - Blocked on him (a password, a decision, a vague task with no clear result): don't guess.
   Any reasons go in a plain `tasks note` first; then
   `tasks note {task['id']} "⏳ Needs you: <one short question, max 20 words>"` and stop. That line
@@ -1211,6 +1214,14 @@ def left_nothing(task, run, conf, claimed):
     """The run ended with nothing on the task: it waits for the plan's limit, or goes back to him."""
     if run['err'] and LIMIT_HIT.search(run['err']):
         return wait_for_limit(task, run, claimed)
+    after = run['after']
+    if after['status'] == 'todo' and TAG in after['tags'] and cli.not_yet(after.get('body')):
+        # The run itself put the task off (`tasks handoff --at`): queue() starts it again then, he hears nothing.
+        if run['left']:
+            note(task['id'], f"⚠️ {run['left']}")
+        step('agent label', label_prs, task, run, claimed, run['sid'])
+        remember(task, 'put off to a later time', *run.get('earlier_outs', []), run['out'])
+        return 0
     why = run['err'] or ('it ended without a note on the task' if not run['said']
                          else 'it ended without a PR, a question or closing the task')
     remember(task, f'given back: {why[:120]}', *run.get('earlier_outs', []), run['out'])

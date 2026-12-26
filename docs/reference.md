@@ -1016,7 +1016,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   "Done" resumes it for the next ones (task 1891: ideas used to die as a ✅ how-to in a chat).
   `tasks handoff ID "…"` leaves the rest to the task agent: noted, todo, `claude` added (never on an `auto` task).
   It starts within about a minute; `--at YYYY-MM-DDTHH:MM` writes `**Not before …**` into the body so the agent waits
-  till then (a check after tonight's run), and the command prints which of the two will happen.
+  till then (a check after tonight's run), and the command prints which of the two will happen. The task agent's own run
+  may put its task off the same way (only with `--at`): the task keeps `claude` and a new run starts then.
   A reply that promises this session acts later by itself ("Tomorrow morning I'll check the run log", "zítra ráno to
   zkontroluju": a first-person future and a time in one sentence, `later_promise`) goes back once, before the ⚠️/❓
   checks, unless a linked task waits on a timed hand-off; "once it finishes" passes when the Stop input's
@@ -1052,7 +1053,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   deck. A session in a folder outside git (an Unreal game) files under that folder's name, like the usage
   collector names it.
 - **Relevance check** (`client/cards-check`, task 1989): twice a day Sonnet (at most 4 calls a run) reads every
-  open card older than an hour (10 to 20 cards a call; past 20 a call the newest wait for the next run) next to
+  open card older than an hour (10 to 20 cards a call; past 20 a call the rest wait for the next run: never-read cards
+  go first, then those read longest ago, `~/.local/state/cards-check/checked.json`) next to
   its task's latest notes, newer cards on that task (answered or withdrawn too) and the machines' live state,
   and withdraws the moot ones (what it asked already happened, can no longer matter, or the machine is fine
   again) with the reason on the card and its task; age alone never counts. Age is only the fallback: a card nobody
@@ -1623,7 +1625,9 @@ rewritten for it: the entries are worked out from the stored notices at every re
 - **Earlier**: fixed, done, closed, gone quiet, old news.
 
 How an entry ends. The hub's live alarm list wins: what it still names stays open, whatever else was said. Else a 🟢 makes
-it "Fixed" (nothing else does); a closed task, an answered card, or a pull request gone from a GitHub read newer than the ask
+it "Fixed", and so does what the hub reads itself (`cause_gone`): the box is signed in to Claude again, no answer of his
+waits for a run. "N green pull requests" shows how many still wait today and is "Closed" at none. A closed
+task, an answered card, or a pull request gone from a GitHub read newer than the ask
 makes it "Closed"; an alarm the list no longer names, or one nobody repeated for 3 days (a one-off ask: 7), reads "Not
 reported again". A job self-repair gave up on (`repair:`) waits for its 🟢 or his Done, with no time limit. An open trouble
 keeps its highest level and his step, however mildly it is repeated, and what breaks again after its 🟢 is a new alarm. "Copy the command" is offered only for a sign-in on one of his own machines, never from self-repair's words.

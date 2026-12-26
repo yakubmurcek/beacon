@@ -1165,6 +1165,8 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
         running = tasks.create({'title': 'Agent on it', 'status': 'doing', 'tags': ['claude']})
         with self.assertRaises(SystemExit):
             self.run_cli('handoff', str(running['id']), 'x')
+        with self.assertRaises(SystemExit):  # another session never puts off a task a run is on
+            self.run_cli('handoff', str(running['id']), 'x', '--at', '2999-01-01')
 
     def test_a_timed_handoff_waits_and_says_so(self):
         tasks = self.server.Handler.tasks

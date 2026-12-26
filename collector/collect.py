@@ -127,7 +127,10 @@ def project_of(cwd):
     if idx is not None:
         if idx + 1 >= len(parts):
             return '(projects root)'
-        j = idx + 2 if parts[idx + 1].lower() in ('parked', 'archive') and idx + 2 < len(parts) else idx + 1
+        if parts[idx + 1:] == ['.wt']:
+            return '(projects root)'
+        # `.wt/<name>` holds worktrees of any repo: its .git file names the repo; once removed, <name> is all that is left
+        j = idx + 2 if parts[idx + 1].lower() in ('parked', 'archive', '.wt') and idx + 2 < len(parts) else idx + 1
         name = worktree_repo('/'.join(parts[:j + 1]), parts[j], p.startswith('/'))
     elif parts and parts[-1] in ('.claude', '.grok', '.codex', '.gemini', '.omp'):
         return 'agent config'
@@ -292,6 +295,8 @@ CLAUDE_REREADS = (
     ('claude-names-v1', lambda path, is_sub: not is_sub and file_has(path, b'-title"')),
     # Each call's effort wasn't sent; only the last 8 days' logs.
     ('claude-effort-v1', lambda path, is_sub: recent(path, 8 * 86400) and file_has(path, b'"effort":"')),
+    # Work in `projects/.wt/<worktree>` was all one project named ".wt".
+    ('claude-wt-v1', lambda path, is_sub: file_has(path, b'rojects/.wt/')),
 )
 CLAUDE_TITLES = {'custom-title': ('customTitle', 'custom'), 'ai-title': ('aiTitle', 'ai')}
 

@@ -3503,12 +3503,20 @@ HELD = {'auto': 'auto: an idea, waits for his OK (he adds claude)', 'parked': 'p
         'needs-spec': 'needs-spec: waits for his answers on http://beacon/decisions'}
 
 
+def runs_it(t):
+    """This session is the task agent's own run on it: the newest pickup note names it (client/task-agent start_run)."""
+    sid = os.environ.get('CLAUDE_CODE_SESSION_ID') or ''
+    picked = [c['text'] for c in t.get('comments') or [] if c['text'].startswith('🤖 Picked up by the agent')]
+    return bool(sid and picked) and f'(session {sid[:8]},' in picked[-1]
+
+
 def cmd_handoff(a):
     t = call(f'/api/tasks/{a.id}', auth=False)
     if t['status'] in ('done', 'dropped'):
         sys.exit(f"tasks: #{a.id} is {t['status']}; file the rest as a new task")
-    if t['status'] == 'doing' and 'claude' in t['tags']:
-        sys.exit(f"tasks: the task agent is running #{a.id} now; `tasks note {a.id} \"…\"` instead")
+    if t['status'] == 'doing' and 'claude' in t['tags'] and not (getattr(a, 'at', None) and runs_it(t)):
+        sys.exit(f"tasks: the task agent is running #{a.id} now; `tasks note {a.id} \"…\"` instead"
+                 + (' (or --at <time>: it starts again then)' if runs_it(t) else ''))
     try:
         at = check_at(a.at) if getattr(a, 'at', None) else None
     except ValueError as e:
