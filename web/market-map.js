@@ -20,9 +20,10 @@ export function cityMap(opts) {
   const credit = h('a', { class: 'mk-credit', target: '_blank', rel: 'noopener noreferrer', hidden: true });
   const tool = (icon, label, onclick) => h('button', { type: 'button', 'aria-label': label, title: label, onclick }, ic(icon));
   const full = tool('expand', 'Full screen map', () => setFull(!box.classList.contains('full')));
-  const box = h('div', { class: 'mk-map' }, canvas, none, pick, tip, credit, h('div', { class: 'mk-map-tools' },
+  const beat = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'mk-beat', 'aria-hidden': 'true' }));
+  const box = h('div', { class: 'mk-map' }, canvas, beat, none, pick, tip, credit, h('div', { class: 'mk-map-tools' },
     tool('plus', 'Zoom in', () => zoomBy(1.8)), tool('minus', 'Zoom out', () => zoomBy(1 / 1.8)), tool('fit', 'Whole city', () => glide(fitAll())), full));
-  const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+  const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d')), over = /** @type {CanvasRenderingContext2D} */ (beat.getContext('2d'));
 
   /** @type {any[]} */ let firms = [];
   /** @type {Map<string, any[]>} */ let byKind = new Map();
@@ -77,7 +78,7 @@ export function cityMap(opts) {
   function palette() {
     const css = getComputedStyle(document.documentElement), at = (name) => css.getPropertyValue(name).trim();
     const own = Object.fromEntries(RANK.map((k) => [k, at(KINDS[k].color)]));
-    return { ...own, line: at('--line-strong'), edge: at('--dim'), road: at('--line'), river: at('--q2'), text: at('--muted'), bg: at('--bg'), ring: at('--text') };
+    return { ...own, line: at('--line-strong'), edge: at('--dim'), road: at('--line'), river: at('--q2'), land: at('--panel'), text: at('--muted'), bg: at('--bg'), ring: at('--text') };
   }
 
   const shapes = {
@@ -117,6 +118,8 @@ export function cityMap(opts) {
     ctx.setTransform(view.k * dpr, 0, 0, view.k * dpr, view.x * dpr, view.y * dpr);
     const line = (path, color, px) => { ctx.strokeStyle = color; ctx.lineWidth = px / view.k; ctx.stroke(path); };
     ctx.lineJoin = 'round';
+    ctx.fillStyle = colors.land;
+    ctx.fill(paths.city);
     ctx.fillStyle = colors.river;
     ctx.fill(paths.river, 'evenodd');
     line(paths.river, colors.river, 1.2);
@@ -152,11 +155,14 @@ export function cityMap(opts) {
 
   /** The thousands of small marks go down as one shape per kind, the few hundred that matter as stamps with their own rim. */
   function drawPins() {
-    const grow = growth();
+    const grow = growth(), crowd = Math.min(1, .5 + Math.log2(Math.max(1, zoom())) * .2);   // from afar the crowd is a haze
+    const some = (byKind.get('first')?.length || 0) + (byKind.get('look')?.length || 0) > 0;
     for (const kind of RANK) {                            // what matters most is drawn last, on top
+      ctx.globalAlpha = some && kind !== 'first' && kind !== 'look' ? crowd : 1;
       const { shape, r, rim } = kindOf(kind);
       if (rim) drawStamps(visible(kind), sprite(kind, grow)); else drawDots(visible(kind), kind, r * grow, shape === 'square' || r * grow < 2);
     }
+    ctx.globalAlpha = 1;
   }
   function drawStamps(at, { c, half }) {
     for (const [x, y] of at) ctx.drawImage(c, x - half, y - half, 2 * half, 2 * half);
@@ -191,6 +197,29 @@ export function cityMap(opts) {
     ctx.lineWidth = 2;
     ctx.stroke();
   }
+
+  /** A ring runs out of every firm to go to first, each in its own time. Drawn on its own sheet, so the pins stay still. */
+  let beating = 0, shown = false;
+  function pulse(now) {
+    beating = shown && !document.hidden ? requestAnimationFrame(pulse) : 0;
+    if (!size.w || !colors) return;
+    over.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+    over.clearRect(0, 0, size.w, size.h);
+    over.strokeStyle = colors.first;
+    over.lineWidth = 1.5;
+    const grow = growth();
+    visible('first').forEach(([x, y], i) => {
+      const t = ((now / 2600 + i * .37) % 1) * 1.6;
+      if (t > 1) return;
+      over.globalAlpha = (1 - t) * .8;
+      over.beginPath();
+      over.arc(x, y, (6 + 14 * t) * grow, 0, 7);
+      over.stroke();
+    });
+  }
+  const wake = () => { if (shown && !beating && !matchMedia('(prefers-reduced-motion: reduce)').matches) beating = requestAnimationFrame(pulse); };
+  new IntersectionObserver((all) => { shown = all[all.length - 1].isIntersecting; wake(); }).observe(box);
+  document.addEventListener('visibilitychange', wake);
   const draw = () => { if (!frame) frame = requestAnimationFrame(paint); };
 
   // ---------------------------------------------------------------- moving around
@@ -366,8 +395,8 @@ export function cityMap(opts) {
     if (!w || (w === size.w && hgt === size.h && dpr === size.dpr)) return;
     const whole = !size.w || Math.abs(view.k - fitted) < fitted * .02, cx = (size.w / 2 - view.x) / view.k, cy = (size.h / 2 - view.y) / view.k;
     size = { w, h: hgt, dpr };
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(hgt * dpr);
+    canvas.width = beat.width = Math.round(w * dpr);
+    canvas.height = beat.height = Math.round(hgt * dpr);
     const all = fitAll();
     Object.assign(view, whole ? all : { k: view.k, x: w / 2 - cx * view.k, y: hgt / 2 - cy * view.k });
     paint();

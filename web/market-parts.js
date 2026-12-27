@@ -36,6 +36,8 @@ const ICONS = {
   alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
   phone: '<path d="M6 3.5h3.5l1.5 4.5-2 1.5a12 12 0 0 0 5.5 5.5l1.5-2 4.5 1.5V18a2.5 2.5 0 0 1-2.7 2.5C10.5 20 4 13.5 3.5 6.2A2.5 2.5 0 0 1 6 3.5z"/>',
+  mobile: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.500h2"/>',
+  tag: '<path d="M4 4h8l8.500 8.500-8 8L4 12z"/><path d="M8.500 8.500h.01"/>',
   cart: '<path d="M3 4h2.5l2.2 11h10l2-8H6.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="16.5" cy="19" r="1.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M8 7h7"/>',
@@ -76,16 +78,23 @@ export function nicheIcon(n) {
   return find(`${n?.id || ''} ${n?.label || ''}`.replaceAll('_', ' ')) || find(n?.group || '') || 'store';
 }
 
+/** A colour per group of niches, the same in the bubbles, the rows and the cards; the icon says it without the colour too. */
+const GROUPS = { home: '--orange', services: '--blue', health: '--rose', 'food & stay': '--yellow', shops: '--violet',
+  'beauty & sport': '--pink', learning: '--lime', cars: '--teal', leisure: '--sky' };
+export const hue = (n) => `--c:var(${GROUPS[String(n?.group || '').toLowerCase()] || '--quiet'})`;
+/** A niche's icon on its colour. */
+export const tile = (n, cls = '') => h('span', { class: `mk-tile ${cls}`, style: hue(n) }, ic(nicheIcon(n)));
+
 // ------------------------------------------------------------------ the kinds of firm
 
 /** Later in this list = drawn on top. `r` is the mark's size on the map at the widest view; `rim` keeps it apart from its neighbours. */
 export const KINDS = {
-  unknown: { label: 'Not judged', shape: 'dot', color: '--dim', r: 1.6 },
-  skip: { label: 'Leave', shape: 'square', color: '--quiet', r: 1.9 },
-  small: { label: 'Weak site, small money', shape: 'triangle', color: '--orange', r: 3.4, rim: true },
-  premium: { label: 'Premium, good site', shape: 'ring', color: '--violet', r: 3.6, rim: true },
+  unknown: { label: 'Not judged', shape: 'dot', color: '--dim', r: 1.4 },
+  skip: { label: 'Leave', shape: 'square', color: '--dim', r: 1.6 },
+  small: { label: 'Small money', shape: 'triangle', color: '--orange', r: 2.8, rim: true },
+  premium: { label: 'Rich, good site', shape: 'ring', color: '--violet', r: 3, rim: true },
   look: { label: 'Look first', shape: 'gem', color: '--cyan', r: 4.4, rim: true },
-  first: { label: 'Go first', shape: 'diamond', color: '--cyan', r: 5.2, rim: true },
+  first: { label: 'Go first', shape: 'diamond', color: '--green', r: 5.8, rim: true },
 };
 export const RANK = Object.keys(KINDS);
 export const kindOf = (id) => KINDS[id] || KINDS.unknown;
@@ -118,9 +127,33 @@ export function compact(n) {
   return n >= 1e4 ? `${num(n / 1e3)}K` : num(n);
 }
 
-/** Money or need, 0-100, as a thin bar with its word. */
-export const meter = (icon, word, n) => h('span', { class: 'mk-meter' }, ic(icon), h('span', null, word),
-  h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${Math.max(0, Math.min(100, n || 0))}%` })), h('b', null, n == null ? '?' : num(n)));
+/** What a site lacks, in two words with a picture. A wording not listed here shows as it came. @type {Record<string, [string, string]>} */
+const LACKS = { 'not made for phones': ['mobile', 'Bad on phones'], 'no tap-to-call': ['phone', 'No call button'], 'no clear prices': ['tag', 'No prices'],
+  "doesn't say what happens next": ['right', 'No next step'], 'old technology': ['clock', 'Old tech'], 'no easy way to ask for a quote': ['pen', 'No quote form'],
+  "doesn't say who does the work": ['people', 'No faces'], 'no finished jobs shown': ['camera', 'No past jobs'], 'no online booking': ['calendar', 'No booking'],
+  'no map': ['pin', 'No map'], 'no opening hours': ['clock', 'No hours'], 'no menu or offer to read': ['book', 'No menu'] };
+export function lack(text) {
+  const [icon, word] = LACKS[String(text).toLowerCase()] || ['cross', String(text)];
+  return h('span', { class: 'mk-tag bad', title: cap(text) }, ic(icon), word);
+}
+
+/** @type {[RegExp, string, string][]} why a firm can pay: how the reason reads, its icon, its short word ('' = as it came) */
+const PAYS = [[/paid ads/, 'megaphone', 'Set up for ads'], [/big tickets/, 'coin', 'Big jobs'], [/\bstaff\b/, 'people', ''], [/studio/, 'pen', 'Paid for a site before'], [/since \d{4}/, 'calendar', '']];
+export function pays(text) {
+  if (!text) return null;
+  const [, icon, word] = PAYS.find(([re]) => re.test(text)) || [null, 'coin', ''];
+  return h('span', { class: 'mk-tag gold', title: cap(text) }, ic(icon), word || cap(String(text).replace(/^in business /, '')));
+}
+
+/** 0-100 as a ring with its number. `tone` is a colour's name; without one, low is red and high is green. */
+export function gauge(word, n, tone = '') {
+  const v = Math.max(0, Math.min(100, n || 0)), fair = v < 60 ? '--orange' : '--good', c = tone || (v < 40 ? '--bad' : fair);
+  const circle = (cls, more = {}) => s('circle', { cx: 20, cy: 20, r: 16, class: cls, ...more });
+  return h('span', { class: 'mk-gauge', style: `--c:var(${c})` },
+    h('span', { class: 'mk-ring' }, s('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true' }, circle('rail'), circle('arc', { pathLength: 100, 'stroke-dasharray': `${v} 100` })), h('b', null, n == null ? '?' : num(n))),
+    h('span', null, word));
+}
+
 export const outLink = (href, icon, text) => h('a', { class: 'mk-link', href, target: '_blank', rel: 'noopener noreferrer' }, ic(icon), text);
 /** A reason from the data starts like a sentence. */
 export const cap = (text) => String(text || '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
