@@ -898,11 +898,7 @@ Loose ends, every run, quietly (a task note, no push):
   later push needs `tasks ready` again. `tasks ready` refuses unless the task is doing, belongs to the PR's repo and
   already names the PR, and the head is the one the session checked (its checkout's HEAD, or `--head`); jailed runs
   can't write a hand-off (TaskProxy refuses it), and the gate reads one only from a session on a task of the PR's own
-  repo. Where the rules say `handover_after` (minutes; Beacon: 30, task 2828) nobody has to: the gate itself takes a PR
-  that is not a draft, passed every check that long ago, and sits on a doing task of its repo with no open question to
-  him (`handed_over`, the head kept as `_taken` in `automerged.json`; a later push settles again). Such a PR meets every
-  rule below and the same fresh review; one that a rule holds shows in the stuck notice, not as a merge card. So a draft
-  means "not yet". Leave the task doing: the merge closes it. Fail-first runs in CI, never on a home box (agent-written tests are
+  repo. Leave the task doing: the merge closes it. Fail-first runs in CI, never on a home box (agent-written tests are
   not run outside a sandbox): `scripts/fail_first.py`, part of `scripts/check`, makes a change to code and tests red
   unless at least one changed `tests/test_*.py` fails on where the branch left `origin/main` (only the change's
   `tests/` files laid over it) and passes on the change: a test that can't fail proves nothing. Pure renames don't
@@ -913,8 +909,7 @@ Loose ends, every run, quietly (a task note, no push):
   commit; no commit carries `Quality-exception:`; no file
   (old or new name, any case) matches `deny_paths` or comes without a readable diff (binary, too big); no new module is
   named like a standard library one (it would replace it for the scripts next to it); no added line outside tests
-  matches `deny_patch` (schema, data deletes, keys) and no removed one `deny_removed` (a key check taken out); no hunk of a `deny_hunk` file
-  (`{path: pattern}`) reaches a function the pattern names; no test is weakened (fewer lines, deleted, renamed
+  matches `deny_patch` (schema, data deletes, keys) and no removed one `deny_removed` (a key check taken out); no test is weakened (fewer lines, deleted, renamed
   away, a skip or `.only` added); it is small, up to date with the base, has at least `min_checks` checks all green and
   a fresh review passes it (once per head) against its doing task's goal and the merge policy (auth, keys, checks,
   the merge machinery, the database shape and deletes are not passed; nor a behaviour change with no test that fails
@@ -931,10 +926,10 @@ Loose ends, every run, quietly (a task note, no push):
   note per task naming them all, again only when those PRs or heads change (`_told` in `automerged.json`), so they
   reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
-  unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery (all of
-  `client/` but `cards-check`, `tasks-sweep` and `endings-backstop`; in `hub/server.py` and `hub/questions.py` only the
-  functions that decide who may read, write or approve, by `deny_hunk`), money, the nav and a changed colour or size in
-  `web/tokens.css` (every page looks different), every file `scripts/check` counts as check
+  unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
+  (all of `client/` but `cards-check`, `tasks-sweep` and `endings-backstop`; `hub/server.py` and `hub/questions.py`, whose
+  tables decide who may read or write and what counts as his yes), money, the nav and `web/tokens.css` (every page looks
+  different), every file `scripts/check` counts as check
   configuration (a test parses that list), sign-in and proxy code, and the schema capture; a column added inside a
   `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too.
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)

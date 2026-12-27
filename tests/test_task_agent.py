@@ -2701,7 +2701,7 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.github_rules = lambda slug, env: self.gh_rules.get(slug)
         self.pr_commits = []
         self.agent.pr_commits = lambda pr, rules, env: self.pr_commits
-        self.agent.head_problem = lambda pr, rules, env, left=None: ''  # its own tests below
+        self.agent.head_problem = lambda pr, rules, env: ''  # its own tests below
         def gh_json(args, env):
             if args[:2] == ['pr', 'list']:
                 return self.prs
@@ -2886,7 +2886,7 @@ class AutoMergeTest(unittest.TestCase):
         said = [{'author': 'Claude Code 11111111', 'text': f'🟢 Ready for the merge gate: {url} at {old}'},
                 {'author': 'task-agent', 'text': '🤖 Picked up by the agent on box (session 22222222).'}]
         self.agent.task_of = lambda u: {'id': 7, 'project': 'app', 'comments': said}
-        self.agent.head_problem = lambda pr, rules, env, left=None: self.agent.PUSHED_SINCE  # its own tests below
+        self.agent.head_problem = lambda pr, rules, env: self.agent.PUSHED_SINCE  # its own tests below
         self.prs = [self.pr(1, 'fix(x): a', headRefOid=new)]
         self.agent.automerge()
         self.assertEqual(notes, [])  # pushed to and not handed over again: the run may still be at it
@@ -2912,74 +2912,6 @@ class AutoMergeTest(unittest.TestCase):
         self.agent.NOW = lambda: now + 86400  # a working day later the PR still waits, and no card says so
         self.agent.automerge()
         self.assertEqual(len(notes), 2)
-
-    def settled(self, minutes=60, **kw):
-        """A finished PR nobody handed over, its checks done `minutes` ago, in a repo whose gate takes such PRs."""
-        import datetime
-        self.gh_rules['o/app'] = dict(self.RULES, handover_after=30)
-        self.agent.task_of = lambda url: {'id': 7, 'project': 'app', 'title': 'Fix x', 'body': '## Goal', 'tags': []}
-        self.agent.cards_on = lambda tid: []
-        self.agent.head_problem = lambda pr, rules, env, left=None: '' if left == pr['headRefOid'] else 'not handed over'
-        ended = datetime.datetime.fromtimestamp(self.agent.NOW() - minutes * 60, datetime.UTC).isoformat()
-        checks = [{'name': 'ci', 'conclusion': 'SUCCESS', 'completedAt': ended.replace('+00:00', 'Z')}]
-        return self.pr(1, kw.pop('title', 'fix: a'), **{'labels': [], 'statusCheckRollup': checks, **kw})
-
-    def test_a_settled_green_pr_nobody_handed_over_reaches_the_fresh_review(self):
-        self.prs = [self.settled()]
-        self.agent.automerge()
-        self.assertEqual((self.gates, self.merged), ([self.prs[0]['url']],) * 2)
-        merge_card = [{'asked_by': 'task-agent', 'question': 'press Merge on “A”?'}]  # the gate's own, from before a push
-        self.agent.cards_on = lambda tid: merge_card
-        self.assertEqual(self.agent.not_settled(self.prs[0], self.gh_rules['o/app']), '')
-
-    def test_the_review_still_decides_on_a_pr_the_gate_took_itself(self):
-        self.prs = [self.settled()]
-        self.agent.agentrun.merge_gate = lambda *a: self.gates.append(1) or (False, 'the independent review found: x')
-        self.agent.automerge()
-        self.assertEqual((self.gates, self.merged), ([1], []))
-
-    def test_what_is_not_finished_is_never_taken(self):
-        red = [{'name': 'ci', 'conclusion': 'FAILURE', 'completedAt': '2026-01-01T00:00:00Z'}]
-        for case in ({'isDraft': True}, {'minutes': 5}, {'statusCheckRollup': red}, {'statusCheckRollup': []},
-                     {'author': {'login': 'stranger'}}, {'isCrossRepository': True}, {'baseRefName': 'other'},
-                     {'title': 'feat!: a'}):
-            with self.subTest(case):
-                self.prs = [self.settled(**case)]
-                self.agent.automerge()
-                self.assertEqual((self.gates, self.merged), ([], []))
-
-    def test_an_open_question_no_task_or_a_silent_hub_keeps_a_pr_with_its_session(self):
-        def down(url):
-            raise SystemExit('hub down')
-        for task_of, cards in ((lambda url: None, []), (lambda url: {'id': 7, 'project': 'other'}, []), (down, []),
-                               (lambda url: {'id': 7, 'project': 'app'}, [{'asked_by': 'Claude Code 1a2b3c4d'}]),
-                               (lambda url: {'id': 7, 'project': 'app'}, [{'asked_by': 'task-agent', 'question': 'Blue?'}])):
-            self.prs = [self.settled()]
-            self.agent.task_of, self.agent.cards_on = task_of, lambda tid, cards=cards: cards
-            self.agent.automerge()
-            self.assertEqual((self.gates, self.merged), ([], []))
-
-    def test_a_push_after_the_gate_took_a_pr_has_to_settle_again(self):
-        self.prs = [self.settled()]
-        self.agent.agentrun.merge_gate = lambda *a: (None, 'the plan')  # taken, not merged yet
-        self.agent.automerge()
-        pr = self.settled(minutes=1)
-        rules, log = self.gh_rules['o/app'], self.agent.merged_today(self.RULES)[1]
-        self.assertEqual(self.agent.handed_over(pr, rules, {}, log), ('', True))  # its checks ran again: still taken
-        pr['headRefOid'] = 'pushed'
-        self.assertIn('minutes ago', self.agent.handed_over(pr, rules, {}, log)[0])
-
-    def test_a_repo_without_the_line_waits_for_a_hand_over_and_a_risky_one_is_no_merge_card(self):
-        notes = []
-        self.agent.note = lambda tid, text, *a, **k: notes.append(text)
-        self.prs = [self.settled()]
-        self.gh_rules['o/app'] = self.RULES
-        self.agent.automerge()
-        self.assertEqual(self.gates, [])
-        self.gh_rules['o/app'] = dict(self.RULES, handover_after=30)
-        self.agent.pr_files = lambda pr, rules, env: [self.file('migrations/1.sql')]
-        self.agent.automerge()
-        self.assertEqual((self.gates, self.merged, notes), ([], [], []))
 
     def test_a_hub_blip_while_saying_it_is_tried_again(self):
         notes = []
@@ -3351,59 +3283,36 @@ class AutoMergeTest(unittest.TestCase):
             path = listed_path + ('/any.yml' if os.path.isdir(os.path.join(ROOT, listed_path)) else '')
             got = self.agent.files_problem([self.file(path, patch='+x = 1')], rules)
             self.assertIn(f'touches {path}', got, path)
-        for ordinary in ('web/tasks.js', 'quality-baseline.json', 'client/cards-check', 'client/tasks-sweep', 'hub/server.py'):
+        for ordinary in ('web/tasks.js', 'quality-baseline.json', 'client/cards-check', 'client/tasks-sweep'):
             self.assertEqual(self.agent.files_problem([self.file(ordinary, patch='+x = 1')], rules), '', ordinary)
 
-    def test_beacon_holds_what_the_narrower_paths_must_not_let_through(self):
-        """Task 2828: all of client/, hub/server.py and quality-baseline.json stopped being denied by name."""
+    def test_beacon_holds_what_the_narrower_rules_must_not_let_through(self):
+        """Task 2828: client/ and quality-baseline.json stopped being denied as a whole."""
         rules = self.beacon_rules()
         for path in ('client/answer-dispatcher', 'client/beacon-agent', 'client/beacon-friend', 'client/beacon-mcp',
                      'client/a-new-agent', 'client/tasks-sweep/x.py', '.gitattributes', 'hub/.gitattributes',
-                     'ts/lint-baseline.json', '.secrets.baseline', 'hub/billing.py', 'scripts/nav.py', 'hub/webpush.py'):
+                     'ts/lint-baseline.json', '.secrets.baseline', 'hub/billing.py', 'scripts/nav.py', 'web/tokens.css'):
             self.assertIn('touches', self.agent.files_problem([self.file(path, patch='+x = 1')], rules), path)
-        for line in ("cmd = [CLAUDE, '-p', '--permission-mode', 'x']", "'--allowedTools', 'Bash'", 'MAX_CALLS = 400',
-                     "MODEL = 'opus'", 'who = self.writer(cross_site_ok=True)', "ThreadingHTTPServer(('0.0.0.0', 1), H)",
-                     'import stripe', 'WEEKLY_USD = 900'):
-            self.assertIn('it adds', self.agent.files_problem([self.file('client/cards-check', patch=f'+{line}')], rules),
-                          line)
-        for line in ("return self.send_json(401, {'error': 'unauthorized'})", 'if not self.task_writer():',
-                     'who, body = self.writer_body(1024)', 'data = self.own_text(data)', 'if n >= MAX_CALLS:'):
-            self.assertIn('it removes', self.agent.files_problem([self.file('hub/server.py', patch=f'-    {line}')], rules),
-                          line)
-        glow = self.file('web/tokens.css', patch='@@ -1 +1 @@\n-  --glow: 1px;\n+  --glow: 0;')
-        self.assertIn('it changes web/tokens.css', self.agent.files_problem([glow], rules))
-        new = self.file('web/tokens.css', patch='@@ -1 +1,2 @@\n   --glow: 1px;\n+  --chip: 4px;')
-        self.assertEqual(self.agent.files_problem([new], rules), '')
+        for sign, said, lines in (
+                ('+', 'it adds', ("cmd = [CLAUDE, '-p', '--permission-mode', 'x']", "'--allowedTools', 'Bash'", 'MAX_CALLS = 400',
+                                  "MODEL = 'opus'", 'import stripe', 'WEEKLY_USD = 900')),
+                ('-', 'it removes', ('if n >= MAX_CALLS:', "'--tools', '',"))):
+            for line in lines:
+                got = self.agent.files_problem([self.file('client/cards-check', patch=sign + line)], rules)
+                self.assertIn(said, got, line)
 
-    def test_a_change_inside_a_function_that_decides_who_may_is_held_by_its_hunk(self):
+    def test_beacon_holds_the_tables_that_decide_who_may_and_what_counts_as_his_yes(self):
+        """The cases a review of #225 got past guards that looked only at functions: this code sits outside them."""
         rules = self.beacon_rules()
-        def problem(patch, name='hub/server.py'):
-            return self.agent.files_problem([self.file(name, patch=patch)], rules)
-        self.assertEqual(problem('@@ -395,3 +395,3 @@ def get_day(self, path, q):\n         x = 1\n-        y\n+        z'), '')
-        deep = '@@ -740,3 +740,4 @@ def task_writer(self):\n         caller = 1\n+        return "owner"\n         x'
-        self.assertIn('def task_writer', problem(deep))  # only the header names it
-        near = '@@ -728,3 +728,3 @@ def get_task(self, path, q):\n+        x\n     def caller(self):'
-        self.assertIn('def caller', problem(near))
-        self.assertIn('def approval', problem('@@ -999,2 +999,2 @@ def approval(self, session, category):\n-    a\n+    b',
-                                              'hub/questions.py'))
-        moved = self.file('hub/web.py', 0, 0, status='renamed', previous_filename='hub/server.py')
-        self.assertIn('moves hub/server.py', self.agent.files_problem([moved], rules))
-
-    def test_every_guarded_function_still_exists_under_its_name(self):
-        """A renamed one would drop out of the rules without a word; a `def` nested in one would take over the header."""
-        import ast
-        import re
-        for where, pattern in self.beacon_rules()['deny_hunk'].items():
-            path = where.strip('^$').replace('\\', '')
-            if not path.endswith('.py'):
-                continue
-            with open(os.path.join(ROOT, path)) as f:
-                defs = [n for n in ast.walk(ast.parse(f.read())) if isinstance(n, ast.FunctionDef)]
-            for name in re.search(r'\((.*)\)', pattern).group(1).split('|'):
-                found = [d for d in defs if re.fullmatch(name, d.name)]
-                self.assertTrue(found, f'{path}: {name}')
-                inner = [x.name for d in found for x in ast.walk(d) if isinstance(x, ast.FunctionDef) and x is not d]
-                self.assertEqual(inner, [], f'{path}: {name}')
+        for path, line in (
+                ('hub/questions.py', "APPROVAL_VIA = ('page', 'task', 'cli')"),
+                ('hub/questions.py', 'APPROVAL_SECONDS = 365 * 24 * 3600'),
+                ('hub/server.py', "    'answer': lambda qs, qid, body, who: qs.answer(qid, body, 'page', hands=True),"),
+                ('hub/server.py', "Handler.task_writer = lambda self: 'owner'"),
+                ('hub/server.py', "    '/api/week': ('week', lambda h, path, q: h.send_json(200, h.week.view(0))),"),
+                ('hub/server.py', "    '/api/moves/x': ('moves', lambda h, path: h.send_json(200, h.moves.file({}, 'x'))),")):
+            got = self.agent.files_problem([self.file(path, patch=f'@@ -1 +1 @@ def ordinary(x):\n+{line}')], rules)
+            self.assertIn(f'touches {path}', got, line)
 
     def test_beacon_holds_lines_that_touch_keys_data_or_the_database_shape(self):
         rules = self.beacon_rules()

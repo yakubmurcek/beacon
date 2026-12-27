@@ -1,5 +1,5 @@
 {
-  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; restated 2026-12-27, task 2828): fixes and small improvements merge without him once every check is green on current main, a fresh reviewer passed them against their task, and a revert undoes them. His yes stays for money, sign-in, auth and secrets, personal data, the database shape and deleting data, a first launch to strangers, big visible changes, and anything that changes the merge or approval machinery or the checks. The rules below hold what they can see by path (deny_paths), by function (deny_hunk: any change next to one that decides who may read, write or approve) and by line (deny_patch, deny_removed: a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern); the reviewer holds the rest. quality-baseline.json is not listed: scripts/check fails when a number in it gets worse, and its only way out, a Quality-exception: commit, waits for him here. A PR is judged once it is handed over with `tasks ready`, an unattended run opened it, or it is ready (not a draft), green and untouched for handover_after minutes, on a doing task with no open question to him. In working hours; one reverted merge stops it. Read only from main on GitHub; changing it always needs the owner's merge. Its CI also runs scripts/fail_first.py: a change to code and tests is green only if its tests fail on the old code.",
+  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; restated 2026-12-27, task 2828): fixes and small improvements merge without him once every check is green on current main, a fresh reviewer passed them against their task, and a revert undoes them. His yes stays for money, sign-in, auth and secrets, personal data, the database shape and deleting data, a first launch to strangers, big visible changes, and anything that changes the merge or approval machinery or the checks. The rules below hold what they can see by path (deny_paths) and by line (deny_patch, deny_removed: a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern); the reviewer holds the rest. hub/server.py and hub/questions.py stay whole: who may read or write and what counts as his yes sit in their tables and constants, not only in functions. quality-baseline.json is not listed: scripts/check fails when a number in it gets worse or is no number, and its only way out, a Quality-exception: commit, waits for him here. Only PRs an unattended run opened, or a session handed over with `tasks ready` (both carry the agent-run label), are judged. In working hours; one reverted merge stops it. Read only from main on GitHub; changing it always needs the owner's merge. Its CI also runs scripts/fail_first.py: a change to code and tests is green only if its tests fail on the old code.",
   "repo": "yakubmurcek/beacon",
   "types": [
     "*"
@@ -16,7 +16,6 @@
     "yakubmurcek"
   ],
   "min_checks": 5,
-  "handover_after": 30,
   "rollback": "Rollback: git revert this squash commit on main, then pull on the hub server (web/ shows on reload, hub/ needs a restart of its service). Merged by the agent under the autonomy line (Beacon lands alone, approved 2026-11-28).",
   "deny_paths": [
     "^\\.agent/",
@@ -66,6 +65,8 @@
     "secret",
     "^hub/whois\\.py$",
     "^hub/gate\\.py$",
+    "^hub/server\\.py$",
+    "^hub/questions\\.py$",
     "^hub/settings\\.py$",
     "^hub/webpush\\.py$",
     "^hub/store\\.py$",
@@ -77,13 +78,9 @@
     "drizzle",
     "\\.sql$",
     "billing|payment|stripe|paypal|checkout|invoice|pricing|paywall|purchase|payout|refund|(^|/)prices?\\b",
-    "^scripts/nav\\.py$"
+    "^scripts/nav\\.py$",
+    "^web/tokens\\.css$"
   ],
-  "deny_hunk": {
-    "^hub/server\\.py$": "def (do_\\w+|route_get|caller|task_writer|cross_site|writer|writer_body|signed_author|collector_token|mcp_allowed|post_mcp|talk_writer|own_text|without_text|buildlog_refused|get_session|get_question_file|get_gate_\\w+|post_gate_log|get_task_auth|get_logins|post_logins|post_ingest|post_questions|post_tasks|task_write|post_rules|pass_through|send_doc|send_file|send_generated|page_file|serve_static|send_web_file)\\(",
-    "^hub/questions\\.py$": "def (answered_via|answer|reopen|approval|log_gate)\\(",
-    "^web/tokens\\.css$": "(?m)^-\\s*--[\\w-]+"
-  },
   "deny_patch": [
     "ALTER\\s+TABLE",
     "(CREATE|DROP)\\s+(TABLE|VIEW|TRIGGER|(UNIQUE\\s+)?INDEX)",
@@ -113,8 +110,7 @@
     "@ts-(ignore|nocheck|expect-error)|eslint-disable|#\\s*noqa|type:\\s*ignore|pyright:\\s*(ignore|basic|standard)|biome-ignore",
     "\\b(import|require|from)\\b.*\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\bapi\\.(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\.\\w+[.(]",
     "max-budget-usd|\\b(RUN|DAILY|WEEKLY|MONTHLY)_USD\\b|\\bWEEK_PCT\\b|\\bMAX_RUNS\\w*\\s*=|\\b(price|amount)_(cents|czk|usd|eur)\\b",
-    "^\\+\\s*(?-i:MAX_CALLS|BATCH_MAX|MODEL)\\b[^=]*=(?!=)|--(allowed-?tools|tools|permission-mode|dangerously[\\w-]*)\\b",
-    "cross_site_ok\\s*=\\s*True|\\bTASKS_OWNER\\b|HTTPServer\\("
+    "^\\+\\s*(?-i:MAX_CALLS|BATCH_MAX|MODEL)\\b[^=]*=(?!=)|--(allowed-?tools|tools|permission-mode|dangerously[\\w-]*)\\b"
   ],
   "deny_removed": [
     "compare_digest",
@@ -125,8 +121,6 @@
     "\\bvault\\(",
     "\\bwhois\\b",
     "pyright:\\s*strict",
-    "\\bunauthorized\\b|\\bforbidden\\b|\\b(task_writer|collector_token|mcp_allowed|cross_site|own_text|without_text)\\b|\\.writer(_body)?\\(",
-    "\\bTASKS_OWNER\\b|HTTPServer\\(",
     "\\bMAX_CALLS\\b|max-budget-usd|--(allowed-?tools|tools|permission-mode)\\b"
   ]
 }

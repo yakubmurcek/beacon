@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -23,6 +24,7 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "quality-baseline.json"
@@ -118,12 +120,23 @@ def sections(data: dict) -> dict[str, dict]:
     return {key: data.get(key, {}) for key in ("lint", "at_least", "at_most")}
 
 
+def read_baseline(text: str) -> dict[str, dict[str, Any]]:
+    """The baseline as JSON, or exit: every value has to be a finite number. NaN is neither above nor below anything,
+    so one in the file would turn its check off without a word (task 2828)."""
+    data = json.loads(text)
+    for section in sections(data).values():
+        for key, n in section.items():
+            if isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n):
+                sys.exit(f"{BASELINE.name}: {key} is {n!r}, not a finite number")
+    return data
+
+
 def load_lint() -> dict[str, int]:
-    return sections(json.loads(BASELINE.read_text()))["lint"]
+    return sections(read_baseline(BASELINE.read_text()))["lint"]
 
 
 def save_lint(lint: dict[str, int]) -> None:
-    data = sections(json.loads(BASELINE.read_text()))
+    data = sections(read_baseline(BASELINE.read_text()))
     data["lint"] = lint
     BASELINE.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
 
@@ -136,7 +149,7 @@ def baseline_raised(rev: str) -> bool:
                          capture_output=True, text=True, check=False)
     if old.returncode:
         return False  # no baseline at that commit yet: nothing to compare
-    before, now = sections(json.loads(old.stdout)), sections(json.loads(BASELINE.read_text()))
+    before, now = sections(read_baseline(old.stdout)), sections(read_baseline(BASELINE.read_text()))
     if any(n > before["lint"].get(rule, 0) for rule, n in now["lint"].items()):
         return True
     if any(key not in now["at_most"] or now["at_most"][key] > n for key, n in before["at_most"].items()):

@@ -22,9 +22,8 @@ kept outside the repo. When the work touches an area it lists (look, views, page
   For a small change run its own tests (`python3 -m unittest tests.test_<area>`), then push its branch. Screenshot web changes
   at 390 px and desktop and look at them before calling them done.
 - Merge: every change is a short branch and one PR into `main`, titled `type(scope): summary` (feat, fix, refactor, docs,
-  test, ci, build, chore, perf, revert); squash merge. Handed over with `tasks ready`, or taken by the
-  gate once it is ready and green for 30 min (unfinished = keep it a draft), never merged by its author; one that a rule
-  in `.agent/automerge.json` holds waits for the owner, and the gate says so on its task.
+  test, ci, build, chore, perf, revert); squash merge. Handed over with `tasks ready`, never merged by its author; one
+  touching a `deny_paths` entry in `.agent/automerge.json` waits for the owner, and the gate says so on its task.
   The gate merges 9-21 with no daily cap (his call 2026-12-15); a fix the hub needs at night waits for his own merge.
 - Instructions name only files that exist: `scripts/instructions_check.py` fails the check on a stale path here or in
   `.claude/`, and the nightly run reads the owner notes and memories too. Rename a file → fix the lines naming it.
