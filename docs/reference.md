@@ -1044,6 +1044,9 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   promises in 3 weeks, none backed by anything).
   A `tasks ask` question he answers in the asking session's own chat is logged with `tasks answer ID "…" --chat`:
   it lands in the log as taken, so answer-dispatcher never runs it a second time (never withdraw it).
+  `tasks answer`, `withdraw`, `wait`, `see`, `block` and `steps` refuse a card the calling session didn't ask, unless
+  `--about` repeats its whole question; `--chat` never works on one. A guessed number once put his answer about his
+  iPhone on another session's disk question (2026-12-27).
 - **The page** (plain words, no slugs or machine names, so it never reads like a dev tool): questions
   the agent stopped on first, then the ones it is going on with; each card has the project name, the
   question, big answer buttons with the agent's pick marked *Suggested*, his own words with a send
