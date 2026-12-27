@@ -2684,7 +2684,9 @@ class AutoMergeTest(unittest.TestCase):
         os.makedirs(os.path.join(self.agent.PROJECTS, 'app', '.agent'))
         with open(os.path.join(self.agent.PROJECTS, 'app', '.agent', 'automerge.json'), 'w') as f:
             json.dump(self.RULES, f)
-        back_to_wednesday = -((datetime.date.today().weekday() - 2) % 7)
+        # today where prague() counts from: on a UTC machine it is still yesterday there for the last hours of the day
+        today = datetime.datetime.fromtimestamp(TaskAgentTest.prague(12), datetime.UTC)
+        back_to_wednesday = -((today.weekday() - 2) % 7)
         self.agent.NOW = lambda: TaskAgentTest.prague(10, days=back_to_wednesday)  # a weekday, 10:00
         self.sent, self.merged, self.gates, self.commits, self.files, self.prs = [], [], [], [], {}, []
         self.agent.send = self.sent.append

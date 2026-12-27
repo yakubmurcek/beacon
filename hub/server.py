@@ -52,6 +52,7 @@ from labs import Labs
 from logins import Logins
 from loose import Loose
 from machines import Machines
+from marketmap import MarketMap
 from meetings import Meetings
 from moves import Moves
 from names import Names
@@ -112,6 +113,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/journey': 'journey.html',  # what the agents do now, what waits on him, any task's journey (hub/journey.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
+              '/market': 'market.html',  # who in one city could want a website, whom to approach first (hub/marketmap.py)
               '/today': 'today.html',  # his pillars in one tap, his hours filled in by themselves (hub/today.py)
               '/meetings': 'meetings.html',  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
               '/clients': 'clients.html'}  # each app a client pays for: up or not, its parts, past runs (hub/clients.py)
@@ -222,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
     today: Today  # set in main(): his pillars, hours and line about the day (hub/today.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
+    outreach: Outreach | None = None  # set in main(): leads, research and their next moves (hub/outreach.py)
+    market: MarketMap  # set in main(): who could want a website in one city (hub/marketmap.py)
     eventscout: EventScout  # set in main(): the networking scout's runs (hub/eventscout.py)
     ux: Ux  # set in main(): how he uses Beacon (hub/ux.py)
     featuremap: FeatureMap  # set in main(): the Beacon map (hub/featuremap.py)
@@ -1167,6 +1171,30 @@ class Handler(BaseHTTPRequestHandler):
             log.warning('event marks: %s', e)
             return self.send_json(500, {'error': 'the mark could not be saved'})
 
+    def get_market(self, path, q):
+        """The market map: whom he is about to approach, so his login or the token only."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        try:
+            return MARKET_VIEWS[path.rsplit('/', 1)[-1]](self, q)
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+
+    def post_market_letter(self, path):
+        """His tap on "Write the letter": a task for the task agent, never a message to the firm."""
+        who, body = self.writer_body()
+        if not who or body is None:
+            return None
+        if who != 'owner':
+            return self.send_json(403, {'error': 'forbidden: only he hands a firm to the agent'})
+        try:
+            t = self.market.letter(str(body.get('id') or ''), str(body.get('note') or ''), OWNER_ID)
+        except LookupError as e:
+            return self.send_json(404, {'error': str(e)})
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+        return self.send_json(201, {'task': t['id'], 'title': t['title']})
+
     def post_xfeed(self, path):
         who, body = self.writer_body()
         if not who:
@@ -1419,6 +1447,20 @@ def _slow(service, method, fresh=15):
     return answer
 
 
+def send_shot(h, q):
+    ctype, body = h.market.shot(q.get('id') or '', bool(q.get('stale')))
+    return h.send_bytes(body, ctype, 'private, max-age=86400')
+
+
+# The market map by the last part of the path; a LookupError is a 404.
+MARKET_VIEWS = {
+    'market': lambda h, q: h.send_json(200, h.market.view()),
+    'firm': lambda h, q: h.send_json(200, h.market.firm(q.get('id') or '')),
+    'base': lambda h, q: h.send_json(200, h.market.base() or {'features': []}),
+    'shot': send_shot,
+}
+
+
 def get_brain(h, path, q):
     """Everything ⌘K draws and searches (hub/find.py brain): notes and calls only for him, as on /knowledge.
     Built at most every 30 s per audience; a source that is down leaves its kind out."""
@@ -1506,6 +1548,10 @@ GET_ROUTES = {
     '/api/job-runs/log': ('featuremap', Handler.get_job_runs),
     '/api/steamhits': ('steamhits', _view('steamhits', 'view')),
     '/api/eventscout': ('eventscout', Handler.get_eventscout),  # the networking scout's runs (hub/eventscout.py)
+    '/api/market': ('market', Handler.get_market),  # the market map and its parts (hub/marketmap.py)
+    '/api/market/firm': ('market', Handler.get_market),
+    '/api/market/base': ('market', Handler.get_market),
+    '/api/market/shot': ('market', Handler.get_market),
     '/api/xfeed': ('xfeed', _view('xfeed', 'view')),  # on-niche X posts for the TV wall (task 2193)
     '/api/notify': ('notify', _view('notify', 'view')),  # the inbox and its send log (task 1967)
     '/api/notify/vapid': ('webpush', lambda h, path, q: h.send_json(  # the key a phone subscribes with
@@ -1617,6 +1663,7 @@ POST_ROUTES = {
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/eventscout': ('eventscout', Handler.post_eventscout),
     '/api/eventscout/mark': ('eventscout', Handler.post_eventscout_mark),  # his Going / Not for me
+    '/api/market/letter': ('market', Handler.post_market_letter),
     '/api/xfeed': ('xfeed', Handler.post_xfeed),
     '/api/rank/ingest': ('rank', Handler.post_rank),
     '/api/ingest': (None, Handler.post_ingest),
@@ -1791,12 +1838,13 @@ def main():
     Handler.eventscout = Handler.labs.eventscout = EventScout(os.path.join(os.path.dirname(db), 'eventscout'), Handler.machines)
     # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
-    Handler.week, Handler.meetings, Handler.journey, Handler.today = (
+    Handler.week, Handler.meetings, Handler.journey, Handler.today, Handler.market = (
         Week(Handler.store, Handler.tasks, Handler.labs, Handler.machines, questions=Handler.questions),
         Meetings(Handler.store, Handler.tasks),
         Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines),
-        Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)))
-    Handler.labs.today = Handler.today  # its my_day source
+        Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)),
+        MarketMap(Handler.outreach.brain, Handler.outreach))
+    Handler.labs.today, Handler.labs.market = Handler.today, Handler.market  # its my_day and market sources
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)

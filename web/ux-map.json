@@ -65,6 +65,10 @@
    "label": "Meetings",
    "href": "/meetings"
   },
+  "market": {
+   "label": "Market",
+   "href": "/market"
+  },
   "events": {
    "label": "Events",
    "href": "/events"
@@ -1306,6 +1310,102 @@
    "label": "Kept fresh by the Wispr sync",
    "kind": "card",
    "selector": ".mt-fresh", "when": "the recordings open for the owner's login only"
+  },
+  {
+   "id": "market.hero",
+   "page": "market",
+   "label": "What the data says",
+   "kind": "card",
+   "selector": "#hero",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.funnel",
+   "page": "market",
+   "label": "From every firm to the first ones",
+   "kind": "card",
+   "selector": "#funnel",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.filters",
+   "page": "market",
+   "label": "Filter bar",
+   "kind": "filters",
+   "selector": "#filters",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.niches",
+   "page": "market",
+   "label": "Niches by money and need",
+   "kind": "card",
+   "selector": ".mk-chart",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.niche",
+   "page": "market",
+   "label": "Best niches, or the picked one",
+   "kind": "card",
+   "selector": ".mk-sidebox",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.kinds",
+   "page": "market",
+   "label": "Kinds of firm",
+   "kind": "filters",
+   "selector": ".mk-kinds",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.map",
+   "page": "market",
+   "label": "City map with a pin per firm",
+   "kind": "card",
+   "selector": ".mk-map",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.list",
+   "page": "market",
+   "label": "Who to approach",
+   "kind": "list",
+   "selector": ".mk-list",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.ai",
+   "page": "market",
+   "label": "Built with AI",
+   "kind": "card",
+   "selector": ".mk-ai",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.how",
+   "page": "market",
+   "label": "How this was made",
+   "kind": "control",
+   "selector": ".mk-how summary",
+   "when": "with a market file in, open for the owner's login only"
+  },
+  {
+   "id": "market.firm",
+   "page": "market",
+   "label": "One firm",
+   "kind": "card",
+   "selector": ".mk-d-body",
+   "when": "with a firm open, for the owner's login only"
+  },
+  {
+   "id": "market.letter",
+   "page": "market",
+   "label": "Draft the letter",
+   "kind": "control",
+   "selector": ".mk-letter",
+   "when": "with a firm open, for the owner's login only"
   },
   {
    "id": "events.worth",
