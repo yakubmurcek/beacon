@@ -45,6 +45,17 @@ class BaselineDirection(unittest.TestCase):
         self.assertTrue(self.raised({'lint': {'C901': 11}}, before={'C901': 10}))
         self.assertFalse(self.raised({'lint': {'C901': 10}}, before={'C901': 10}))
 
+    def test_a_value_that_is_no_finite_number_is_refused(self):
+        """NaN compares as neither worse nor better: it passed as "not raised" (review of #225)."""
+        for bad in (float('nan'), float('inf'), float('-inf'), '36', None, True, [36]):
+            for section, key in (('lint', 'C901'), ('at_most', 'pyright hub'), ('at_least', 'coverage hub %')):
+                now = json.loads(json.dumps(self.old))
+                now[section][key] = bad
+                with self.subTest(section=section, bad=bad), self.assertRaisesRegex(SystemExit, 'not a finite number'):
+                    self.raised(now)
+        with self.assertRaisesRegex(SystemExit, 'not a finite number'):
+            self.raised(self.old, before={'lint': {'C901': float('nan')}})
+
 
 class LintRatchet(unittest.TestCase):
     def run_main(self, found, baseline, *argv):
@@ -64,6 +75,10 @@ class LintRatchet(unittest.TestCase):
         code, _, said = self.run_main({'C901': 11}, {'C901': 10})
         self.assertEqual(code, 1)
         self.assertIn('adds lint findings', said)
+
+    def test_9999_findings_against_nan_do_not_pass(self):
+        with self.assertRaisesRegex(SystemExit, 'C901 is nan'):
+            self.run_main({'C901': 9999}, {'C901': float('nan')})
 
     def test_a_baseline_behind_the_count_fails_until_updated(self):
         # Two findings of slack let the 'too complex function' canary slip under C901.
@@ -87,6 +102,11 @@ class ScoreJudge(unittest.TestCase):
         with mock.patch.object(scores, 'BASELINE', tmp), mock.patch('builtins.print'):
             code = scores.judge(now, section, update)
         return code, json.loads(tmp.read_text())[section]
+
+    def test_a_score_against_nan_or_infinity_does_not_pass(self):
+        for section, bad in (('at_least', float('nan')), ('at_least', float('-inf')), ('at_most', float('inf'))):
+            with self.subTest(section=section, bad=bad), self.assertRaisesRegex(SystemExit, 'not a finite number'):
+                self.judge({'x': 1.0}, section, {'x': bad})
 
     def test_coverage_may_only_go_up(self):
         self.assertEqual(self.judge({'coverage hub %': 69.9}, 'at_least', {'coverage hub %': 70.0})[0], 1)

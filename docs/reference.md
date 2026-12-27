@@ -927,7 +927,9 @@ Loose ends, every run, quietly (a task note, no push):
   reach him instead of waiting unseen; it runs with the gate's passes (merge hours, below the day's cap).
   Beacon's own `.agent/automerge.json` (2026-12-01, tasks 2213, 2221): its autonomy line says it lands alone, but the
   unattended runs stop at a PR, so 27 finished PRs sat open. It denies the approval gate and merge machinery
-  (`client/tasks`, `client/task-agent`, `client/agentrun.py`), every file `scripts/check` counts as check
+  (all of `client/` but `cards-check`; `hub/server.py` and `hub/questions.py`, whose
+  tables decide who may read or write and what counts as his yes), money, the nav and `web/tokens.css` (every page looks
+  different), every file `scripts/check` counts as check
   configuration (a test parses that list), sign-in and proxy code, and the schema capture; a column added inside a
   `CREATE TABLE` fails `tests/test_sqlite_ddl.py` unless the denied capture changes too.
 - **Memory per product** (playbook move 6, 2026-11-28): `TASK_AGENT_MEMORY` (default `<work>/memory/<project>/`)
