@@ -1,5 +1,5 @@
 {
-  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; his notes: one branch main, no PR wait). Unattended agent runs stop at a PR; this file lets the PRs those runs opened, and the PRs a session handed over with `tasks ready` (both carry the agent-run label), merge when every check is green on current main and a fresh reviewer passes them against their task, at most 5 a day in working hours, never one that touches the paths below, adds the lines below (a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern), takes lines out of a test, carries a Quality-exception: commit or says BREAKING CHANGE; one reverted merge stops it. Auth, secrets, the approval gate and merge machinery, the checks and their config, the database shape and deleting data stay for a session or the owner. Read only from main on GitHub; changing it always needs a session's or the owner's merge. Its CI also runs scripts/fail_first.py: a change to code and tests is green only if its tests fail on the old code.",
+  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; restated 2026-12-27, task 2828): fixes and small improvements merge without him once every check is green on current main, a fresh reviewer passed them against their task, and a revert undoes them. His yes stays for money, sign-in, auth and secrets, personal data, the database shape and deleting data, a first launch to strangers, big visible changes, and anything that changes the merge or approval machinery or the checks. The rules below hold what they can see by path (deny_paths) and by line (deny_patch, deny_removed: a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern); the reviewer holds the rest. hub/server.py and hub/questions.py stay whole: who may read or write and what counts as his yes sit in their tables and constants, not only in functions. quality-baseline.json is not listed: scripts/check fails when a number in it gets worse or is no number, and its only way out, a Quality-exception: commit, waits for him here. Only PRs an unattended run opened, or a session handed over with `tasks ready` (both carry the agent-run label), are judged. In working hours; one reverted merge stops it. Read only from main on GitHub; changing it always needs the owner's merge. Its CI also runs scripts/fail_first.py: a change to code and tests is green only if its tests fail on the old code.",
   "repo": "yakubmurcek/beacon",
   "types": [
     "*"
@@ -38,7 +38,7 @@
     "^scripts/sqlite_ddl\\.py$",
     "^tests/test_sqlite_ddl\\.py$",
     "^canaries\\.json$",
-    "baseline",
+    "(^|/)(?!quality-baseline\\.json$)[^/]*baseline",
     "^ruff",
     "(^|/)\\.?ruff(\\.strict)?\\.toml$",
     "(^|/)pyproject\\.toml$",
@@ -59,16 +59,14 @@
     "^uv\\.toml$",
     "^\\.npmrc$",
     "^\\.gitleaks",
-    "^client/",
-    "^client/tasks$",
-    "^client/tasks-jail$",
-    "^client/task-agent$",
-    "^client/agentrun\\.py$",
+    "(^|/)\\.gitattributes$",
+    "^client/(?!cards-check$)",
     "auth",
     "secret",
     "^hub/whois\\.py$",
     "^hub/gate\\.py$",
     "^hub/server\\.py$",
+    "^hub/questions\\.py$",
     "^hub/settings\\.py$",
     "^hub/webpush\\.py$",
     "^hub/store\\.py$",
@@ -78,7 +76,10 @@
     "config\\.example\\.json$",
     "^ts/packages/db/",
     "drizzle",
-    "\\.sql$"
+    "\\.sql$",
+    "billing|payment|stripe|paypal|checkout|invoice|pricing|paywall|purchase|payout|refund|(^|/)prices?\\b",
+    "^scripts/nav\\.py$",
+    "^web/tokens\\.css$"
   ],
   "deny_patch": [
     "ALTER\\s+TABLE",
@@ -106,7 +107,10 @@
     "compare_digest",
     "(?-i:\\b[A-Z0-9_]*(TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY|_KEY)[A-Z0-9_]*\\b)",
     "(?-i:\\bMCP_KEY\\b)",
-    "@ts-(ignore|nocheck|expect-error)|eslint-disable|#\\s*noqa|type:\\s*ignore|pyright:\\s*(ignore|basic|standard)|biome-ignore"
+    "@ts-(ignore|nocheck|expect-error)|eslint-disable|#\\s*noqa|type:\\s*ignore|pyright:\\s*(ignore|basic|standard)|biome-ignore",
+    "\\b(import|require|from)\\b.*\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\bapi\\.(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\.\\w+[.(]",
+    "max-budget-usd|\\b(RUN|DAILY|WEEKLY|MONTHLY)_USD\\b|\\bWEEK_PCT\\b|\\bMAX_RUNS\\w*\\s*=|\\b(price|amount)_(cents|czk|usd|eur)\\b",
+    "^\\+\\s*(?-i:MAX_CALLS|BATCH_MAX|MODEL)\\b[^=]*=(?!=)|--(allowed-?tools|tools|permission-mode|dangerously[\\w-]*)\\b"
   ],
   "deny_removed": [
     "compare_digest",
@@ -116,6 +120,7 @@
     "secrets\\s+(get|set)",
     "\\bvault\\(",
     "\\bwhois\\b",
-    "pyright:\\s*strict"
+    "pyright:\\s*strict",
+    "\\bMAX_CALLS\\b|max-budget-usd|--(allowed-?tools|tools|permission-mode)\\b"
   ]
 }
