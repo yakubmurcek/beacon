@@ -115,7 +115,9 @@ def get(url, body=None, headers=None, tries=3, timeout=30):
     for i in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, data=raw, headers=hdr), timeout=timeout) as r:  # noqa: S310  (https boards)
-                return r.read().decode('utf-8', 'replace')
+                answer = r.read().decode('utf-8', 'replace')
+            data.keep_raw('scout', url, answer, body)
+            return answer
         except urllib.error.HTTPError as e:
             if e.code in (400, 401, 403, 404, 405, 410) or i == tries - 1:
                 raise
