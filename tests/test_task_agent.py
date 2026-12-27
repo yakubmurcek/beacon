@@ -3290,7 +3290,8 @@ class AutoMergeTest(unittest.TestCase):
         """Task 2828: client/ and quality-baseline.json stopped being denied as a whole."""
         rules = self.beacon_rules()
         for path in ('client/answer-dispatcher', 'client/beacon-agent', 'client/beacon-friend', 'client/beacon-mcp',
-                     'client/a-new-agent', 'client/tasks-sweep', 'client/endings-backstop', 'client/cards-check/x.py', '.gitattributes', 'hub/.gitattributes',
+                     'client/a-new-agent', 'client/tasks-sweep', 'client/endings-backstop',
+                     'client/cards-check/x.py', '.gitattributes', 'hub/.gitattributes',
                      'ts/lint-baseline.json', '.secrets.baseline', 'hub/billing.py', 'scripts/nav.py', 'web/tokens.css'):
             self.assertIn('touches', self.agent.files_problem([self.file(path, patch='+x = 1')], rules), path)
         for sign, said, lines in (
