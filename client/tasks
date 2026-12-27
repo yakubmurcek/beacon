@@ -19,6 +19,7 @@ Decisions for him (http://beacon/decisions), so an agent never stops a turn to a
   tasks questions [--answered|--all] [-k KIND] [--since DAYS] [--kinds] [--json]
   tasks answer ID "text" [-m NOTE] [--always] [--chat]   tasks withdraw ID [-m WHY]
   (--chat: he answered in your own chat. Log it that way, never withdraw a question he answered.)
+  (a card another session asked: add --about "<words of its question>", else answer and withdraw refuse)
   tasks block ID   you hold the work until he answers after all: the same card turns blocking (never ask twice)
 
 A task filed from inside a Claude Code session is linked to that session, so the hub can tell
@@ -3320,10 +3321,12 @@ def question_parsers(sub):
                          'rules otherwise come from his repeated answers, proposed to him)')
     an.add_argument('--chat', action='store_true',
                     help='he answered in the asking session\'s chat: log it, nobody else carries it out')
+    an.add_argument('--about', metavar='WORDS', help='words of its question: needed for a card another session asked')
     an.set_defaults(run=cmd_answer)
     wd = sub.add_parser('withdraw', help='the question is moot')
     wd.add_argument('id', type=question_id)
     wd.add_argument('-m', '--note', help='why')
+    wd.add_argument('--about', metavar='WORDS', help='words of its question: needed for a card another session asked')
     wd.set_defaults(run=cmd_withdraw)
 
 
@@ -3976,7 +3979,35 @@ def cmd_questions(a):
         print('nothing open' if q['status'] == 'open' else 'nothing logged')
 
 
+ABOUT_MIN = 12  # characters of the question an agent must repeat to settle a card it didn't ask
+
+
+def plain_words(v):
+    return ' '.join(re.findall(r'\w+', str(v or '').lower()))
+
+
+def own_card(a):
+    """Stops an agent from settling a card another session asked: on 2026-12-27 a session guessed the number of its
+    own card and logged his "It's ready" (his iPhone) on another session's "Is the Samsung T7 plugged into your Mac?".
+    Its own card passes; any other needs --about with the question's own words, which a guessed number can't have.
+    He at a terminal (no session) is not asked."""
+    sid = session_id()
+    if not sid:
+        return
+    q = call(f'/api/questions/{a.id}', auth=False)
+    if q.get('session_id') == sid:
+        return
+    about, asked = plain_words(a.about), plain_words(q['question'])
+    if len(about) >= min(ABOUT_MIN, len(asked)) and about in asked:
+        return
+    why = "those words are not in its question" if about else "another session asked it"
+    sys.exit(f"tasks: nothing logged. ?{q['id']} is not your card ({why}): \u201e{q['question']}\u201c\n"
+             f"Never guess a number: `tasks questions` lists the open cards. If he really answered THIS question, "
+             f"repeat its words: --about \"<part of the question>\"")
+
+
 def cmd_answer(a):
+    own_card(a)
     body = {'answer': a.text, 'standing': a.always}
     if a.chat:
         body['via'] = 'chat'
@@ -3986,6 +4017,7 @@ def cmd_answer(a):
 
 
 def cmd_withdraw(a):
+    own_card(a)
     print(qline(call(f'/api/questions/{a.id}/withdraw', {'note': a.note})))
 
 

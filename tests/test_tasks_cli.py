@@ -90,6 +90,9 @@ class FakeHub:
         return self.answer(path, body)
 
 
+MINE = {**QUESTION, 'session_id': 'Claude Code:abc12345-0000'}
+THEIRS = {**QUESTION, 'question': 'Is the Samsung T7 plugged into your Mac?',
+          'session_id': 'Claude Code:d3ffa27e-0000'}
 ANSWERED = {**QUESTION, 'status': 'answered', 'answer': 'Lighthouse', 'applied_at': None}
 CASES = [
     ('ls', [], {}),
@@ -155,8 +158,16 @@ CASES = [
     ('questions json', ['questions', '--all', '--json'], {}),
     ('questions kinds', ['questions', '--kinds', '--since', '1'], {}),
     ('questions kinds json', ['questions', '--kinds', '--json'], {}),
-    ('answer', ['answer', '41', 'Beacon', '-m', 'why', '--always', '--chat'], {}),
-    ('withdraw', ['withdraw', '41', '-m', 'moot'], {}),
+    ('answer', ['answer', '41', 'Beacon', '-m', 'why', '--always', '--chat'], {'/api/questions/41': MINE}),
+    ('withdraw', ['withdraw', '41', '-m', 'moot'], {'/api/questions/41': MINE}),
+    # a guessed number (2026-12-27): his iPhone "It's ready" was logged on another session's disk question
+    ('answer not my card', ['answer', '41', "It's ready", '--chat'], {'/api/questions/41': THEIRS}),
+    ('answer card with no session', ['answer', '41', "It's ready", '--chat'], {}),
+    ('answer wrong words', ['answer', '41', "It's ready", '--chat', '--about', 'Is the iPhone plugged in'],
+     {'/api/questions/41': THEIRS}),
+    ('answer too few words', ['answer', '41', "It's ready", '--chat', '--about', 'plugged'], {'/api/questions/41': THEIRS}),
+    ('answer theirs on purpose', ['answer', '41', 'Yes', '--about', 'samsung t7 plugged into'], {'/api/questions/41': THEIRS}),
+    ('withdraw not my card', ['withdraw', '41', '-m', 'moot'], {'/api/questions/41': THEIRS}),
     ('wait withdrawn', ['wait', '41'], {'/api/questions/41': {**QUESTION, 'status': 'withdrawn', 'answer_note': 'moot'}}),
     ('wait timeout', ['wait', '41', '--timeout', '10'], {}),
     ('wait claimed', ['wait', '41', '42'], {'/api/questions/41': ANSWERED, '/api/questions/41/claim': {'won': True}}),
@@ -226,6 +237,15 @@ class TasksCliTest(unittest.TestCase):
         for name, *_ in CASES:
             with self.subTest(name):
                 self.assertEqual(self.want[name], json.loads(json.dumps(self.got[name])))
+
+    def test_an_agent_never_settles_a_card_it_did_not_ask(self):
+        """Not left to the fixture alone: a re-record must not wave a silent write through."""
+        for name in ('answer not my card', 'answer card with no session', 'answer wrong words', 'answer too few words',
+                     'withdraw not my card'):
+            with self.subTest(name):
+                self.assertEqual([body for _, body, _ in self.got[name]['requests'] if body is not None], [])
+                self.assertIn('nothing logged', self.got[name]['exit'])
+        self.assertIsNone(self.got['answer theirs on purpose']['exit'])
 
     def test_the_cases_reach_every_subcommand(self):
         commands = {argv[0] if argv else 'ls' for _, argv, *_ in CASES}

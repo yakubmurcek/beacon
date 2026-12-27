@@ -1024,6 +1024,11 @@
  "answer": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/answer",
     {
      "answer": "Beacon",
@@ -1040,6 +1045,11 @@
  "withdraw": {
   "requests": [
    [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
     "/api/questions/41/withdraw",
     {
      "note": "moot"
@@ -1049,6 +1059,80 @@
   ],
   "stdout": "?41  Which name?  [beacon]  naming  answered\n",
   "exit": null
+ },
+ "answer not my card": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing logged. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If he really answered THIS question, repeat its words: --about \"<part of the question>\""
+ },
+ "answer card with no session": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing logged. ?41 is not your card (another session asked it): „Which name?“\nNever guess a number: `tasks questions` lists the open cards. If he really answered THIS question, repeat its words: --about \"<part of the question>\""
+ },
+ "answer wrong words": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing logged. ?41 is not your card (those words are not in its question): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If he really answered THIS question, repeat its words: --about \"<part of the question>\""
+ },
+ "answer too few words": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing logged. ?41 is not your card (those words are not in its question): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If he really answered THIS question, repeat its words: --about \"<part of the question>\""
+ },
+ "answer theirs on purpose": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ],
+   [
+    "/api/questions/41/answer",
+    {
+     "answer": "Yes",
+     "standing": false
+    },
+    true
+   ]
+  ],
+  "stdout": "?41  Which name?  [beacon]  naming  answered: Yes\n",
+  "exit": null
+ },
+ "withdraw not my card": {
+  "requests": [
+   [
+    "/api/questions/41",
+    null,
+    false
+   ]
+  ],
+  "stdout": "",
+  "exit": "tasks: nothing logged. ?41 is not your card (another session asked it): „Is the Samsung T7 plugged into your Mac?“\nNever guess a number: `tasks questions` lists the open cards. If he really answered THIS question, repeat its words: --about \"<part of the question>\""
  },
  "wait withdrawn": {
   "requests": [
