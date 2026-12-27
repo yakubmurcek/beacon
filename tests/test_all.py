@@ -889,15 +889,22 @@ class StoreTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = os.path.join(tmp.name, 'p', 's.jsonl')
+        home = tempfile.TemporaryDirectory(dir=os.path.dirname(__file__))  # not under /tmp: that is scratch
+        self.addCleanup(home.cleanup)
+        live = os.path.join(home.name, 'projects', '.wt', 'new-cart')
+        os.makedirs(live)
+        with open(os.path.join(live, '.git'), 'w') as f:
+            f.write(f'gitdir: {home.name}/projects/shop/.git/worktrees/new-cart\n')
+        cwds = ('/x/projects/shop-gone', live + '/web', '/x/projects/.wt/old-cart', '/x/projects/shop')
         write_jsonl(path, [{'type': 'user', 'timestamp': f'2026-09-24T10:0{i}:00Z', 'uuid': f'w{i}', 'cwd': cwd,
                             'message': {'role': 'user', 'content': f'ask {i}'}}
-                           for i, cwd in enumerate(('/x/projects/shop-gone', '/x/projects/.wt/new-cart', '/x/projects/shop'))])
+                           for i, cwd in enumerate(cwds)])
         state = collect.State(os.path.join(tmp.name, 'st.json'))
         state.pending = {}
         collect.collect_claude(state, 'pc', [tmp.name])
         state.data.update(state.pending)
         state.data.pop('claude-wt-v1')  # read by a collector from before the rule
-        for want in ({'new-cart'}, set()):  # a deleted sibling worktree keeps the project it was stored with
+        for want in ({'shop'}, set()):  # a deleted worktree keeps the project it was stored with
             state.pending = {}
             self.assertEqual({e['project'] for e in collect.collect_claude(state, 'pc', [tmp.name])}, want)
             state.data.update(state.pending)

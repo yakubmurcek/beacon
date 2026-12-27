@@ -297,7 +297,7 @@ CLAUDE_REREADS = (
     ('claude-effort-v1', lambda path, is_sub: recent(path, 8 * 86400) and file_has(path, b'"effort":"')),
 )
 WT_FLAG = 'claude-wt-v1'  # work in `projects/.wt/<worktree>` was all one project named ".wt"
-IN_WT = re.compile(r'projects[\\/]\.wt[\\/]', re.I)
+IN_WT = re.compile(r'^(.*projects[\\/]\.wt[\\/][^\\/]+)', re.I)
 CLAUDE_TITLES = {'custom-title': ('customTitle', 'custom'), 'ai-title': ('aiTitle', 'ai')}
 
 
@@ -321,13 +321,18 @@ def file_has(path, needle, chunk=1 << 20):
 
 
 def wt_events(path, machine, session, is_sub):
-    """Only what a log says was done under `projects/.wt/`: the rest of it stays as the hub has it, since a worktree
-    deleted since then would lose the repo it was counted for."""
+    """Only what a log says was done in a `projects/.wt/` worktree that still exists: a deleted one no longer names its
+    repo, and its folder name would show as a project of its own. The rest stays as the hub has it."""
     if not file_has(path, b'rojects/.wt/'):
         return []
     log = ClaudeLog(machine, session, is_sub, {}, {})
     lines, _ = read_new_lines(path, {path: {}})
-    return [e for o in lines for e in log.read([o]) if IN_WT.search(log.ctx.get('cwd') or '')]
+    return [e for o in lines for e in log.read([o]) if in_live_worktree(log.ctx.get('cwd') or '')]
+
+
+def in_live_worktree(cwd):
+    tree = IN_WT.match(cwd)
+    return bool(tree) and os.path.isfile(os.path.join(tree.group(1), '.git'))
 
 
 def collect_claude(state, machine, roots):

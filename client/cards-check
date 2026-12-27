@@ -326,11 +326,11 @@ def main() -> None:
             print(f"  #{d['id']} {clip(by[d['id']]['title'], 70)} | {clip(d['evidence'], 140)}")
     print(f'cost ${sum(COST):.2f} ({len(COST)} calls, {len(FAILED)} failed)')
     if a.apply:
-        save_checked(now)
         os.environ['TASKS_TOKEN'] = os.environ.get('TASKS_TOKEN') or token()
         print(f'withdrew {sum(withdraw(d) for d in moot)}')
         if old_moot:
             print('parking card filed' if propose_park(old_moot, by) else 'parking card failed')
+        save_checked(now)  # last: a full disk must not lose the withdrawals the calls paid for
     if FAILED and not COST:
         sys.exit(f'cards-check: every model call failed ({len(FAILED)}): is the Claude login alive?')
 
