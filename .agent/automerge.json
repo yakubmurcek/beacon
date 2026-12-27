@@ -60,7 +60,7 @@
     "^\\.npmrc$",
     "^\\.gitleaks",
     "(^|/)\\.gitattributes$",
-    "^client/(?!(cards-check|tasks-sweep|endings-backstop)$)",
+    "^client/(?!cards-check$)",
     "auth",
     "secret",
     "^hub/whois\\.py$",

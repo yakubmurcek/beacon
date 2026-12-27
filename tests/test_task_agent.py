@@ -3283,14 +3283,14 @@ class AutoMergeTest(unittest.TestCase):
             path = listed_path + ('/any.yml' if os.path.isdir(os.path.join(ROOT, listed_path)) else '')
             got = self.agent.files_problem([self.file(path, patch='+x = 1')], rules)
             self.assertIn(f'touches {path}', got, path)
-        for ordinary in ('web/tasks.js', 'quality-baseline.json', 'client/cards-check', 'client/tasks-sweep'):
+        for ordinary in ('web/tasks.js', 'quality-baseline.json', 'client/cards-check'):
             self.assertEqual(self.agent.files_problem([self.file(ordinary, patch='+x = 1')], rules), '', ordinary)
 
     def test_beacon_holds_what_the_narrower_rules_must_not_let_through(self):
         """Task 2828: client/ and quality-baseline.json stopped being denied as a whole."""
         rules = self.beacon_rules()
         for path in ('client/answer-dispatcher', 'client/beacon-agent', 'client/beacon-friend', 'client/beacon-mcp',
-                     'client/a-new-agent', 'client/tasks-sweep/x.py', '.gitattributes', 'hub/.gitattributes',
+                     'client/a-new-agent', 'client/tasks-sweep', 'client/endings-backstop', 'client/cards-check/x.py', '.gitattributes', 'hub/.gitattributes',
                      'ts/lint-baseline.json', '.secrets.baseline', 'hub/billing.py', 'scripts/nav.py', 'web/tokens.css'):
             self.assertIn('touches', self.agent.files_problem([self.file(path, patch='+x = 1')], rules), path)
         for sign, said, lines in (
