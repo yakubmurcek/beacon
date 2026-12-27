@@ -38,9 +38,9 @@ jobs:
           CREATED: ${{ github.event.pull_request.created_at }}
         run: |
           if [[ ! "$TITLE" =~ ^feat[\(!:] || "$CREATED" < "2026-12-28" ]]; then echo "ok: not a new feature"; exit 0; fi
-          line=$(grep -iE '^[-*# ]*(\*\*)?already exists:' <<<"$BODY" | head -1 | tr -d '\r' || true)
+          line=$(grep -iE '^[-*#>0-9. ]*already exists(\*\*)?:' <<<"$BODY" | head -1 | tr -d '\r' || true)
           if [[ ! "$line" =~ https?://[^[:space:]]+ || $(wc -w <<<"$line") -lt 8 ]]; then
-            echo "::error::A feat PR needs one line in its description: \"Already exists: <link to the closest ready-made tool or doc> - <why it is not used, or what this adds to it>\". Found a good one? Use it and close this PR."
+            echo "::error::A feat PR needs one line in its description: \"Already exists: <link to the closest ready-made tool or doc> - <why it is not used, or what this adds to it>\", on one line, 8 words or more. Nothing fits? Link the search you ran and say so. Found a good one? Use it and close this PR."
             exit 1
           fi
           echo "ok: $line"
