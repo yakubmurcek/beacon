@@ -38,9 +38,11 @@ SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
 # The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
 BRAIN_EMBED = os.path.expanduser(CONFIG['paths'].get('brain_embed') or '~/.gbrain/embed.py')
-# The owner's Mac job that tests his plugged-in iPhone, read from the setup repo's checkout on the hub's box
+# The owner's Mac job that tests his plugged-in iPhone, read from the setup repo's checkout on the hub's box: the repo
+# that holds the workflow registry (settings `workflows.registry`), unless settings `paths.iphone_watch` names the file
+SETUP_REPO = os.path.dirname(os.path.dirname(os.path.expanduser(CONFIG.get('workflows', {}).get('registry') or '')))
 IPHONE_WATCH = os.path.expanduser(CONFIG['paths'].get('iphone_watch')
-                                  or '~/projects/linux-setup/hosts/mac/files/iphone-watch.py')
+                                  or os.path.join(SETUP_REPO, 'hosts', 'mac', 'files', 'iphone-watch.py'))
 
 Limit = dict[str, str]
 Ctx = dict[str, Any]
