@@ -33,6 +33,7 @@ import threading
 import time
 
 from settings import CONFIG, local
+from store import not_a_prompt
 
 log = logging.getLogger('beacon.rank')
 
@@ -275,10 +276,9 @@ class Rank:
             except sqlite3.OperationalError:  # a hub without the tasks tables (tests)
                 pass
             seen = set()
-            for ts, machine, session in con.execute(
-                    "SELECT min(ts), machine, session FROM events WHERE kind='prompt' AND ts >= ? GROUP BY machine, session",
-                    (since_ts,)):
-                if (machine, session) in seen:
+            for ts, machine, session, text in con.execute(
+                    "SELECT ts, machine, session, text FROM events WHERE kind='prompt' AND ts >= ? ORDER BY ts", (since_ts,)):
+                if (machine, session) in seen or not_a_prompt(text):  # what Usage counts as typed
                     continue
                 seen.add((machine, session))
                 d = out.setdefault(self.store.local_date(ts), {})

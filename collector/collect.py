@@ -127,7 +127,10 @@ def project_of(cwd):
     if idx is not None:
         if idx + 1 >= len(parts):
             return '(projects root)'
-        j = idx + 2 if parts[idx + 1].lower() in ('parked', 'archive') and idx + 2 < len(parts) else idx + 1
+        if parts[idx + 1:] == ['.wt']:
+            return '(projects root)'
+        # `.wt/<name>` holds worktrees of any repo: its .git file names the repo; once removed, <name> is all that is left
+        j = idx + 2 if parts[idx + 1].lower() in ('parked', 'archive', '.wt') and idx + 2 < len(parts) else idx + 1
         name = worktree_repo('/'.join(parts[:j + 1]), parts[j], p.startswith('/'))
     elif parts and parts[-1] in ('.claude', '.grok', '.codex', '.gemini', '.omp'):
         return 'agent config'
@@ -293,6 +296,8 @@ CLAUDE_REREADS = (
     # Each call's effort wasn't sent; only the last 8 days' logs.
     ('claude-effort-v1', lambda path, is_sub: recent(path, 8 * 86400) and file_has(path, b'"effort":"')),
 )
+WT_FLAG = 'claude-wt-v1'  # work in `projects/.wt/<worktree>` was all one project named ".wt"
+IN_WT = re.compile(r'projects[\\/]\.wt[\\/]', re.I)
 CLAUDE_TITLES = {'custom-title': ('customTitle', 'custom'), 'ai-title': ('aiTitle', 'ai')}
 
 
@@ -315,6 +320,16 @@ def file_has(path, needle, chunk=1 << 20):
             tail = block[-len(needle):]
 
 
+def wt_events(path, machine, session, is_sub):
+    """Only what a log says was done under `projects/.wt/`: the rest of it stays as the hub has it, since a worktree
+    deleted since then would lose the repo it was counted for."""
+    if not file_has(path, b'rojects/.wt/'):
+        return []
+    log = ClaudeLog(machine, session, is_sub, {}, {})
+    lines, _ = read_new_lines(path, {path: {}})
+    return [e for o in lines for e in log.read([o]) if IN_WT.search(log.ctx.get('cwd') or '')]
+
+
 def collect_claude(state, machine, roots):
     rereads = [check for flag, check in CLAUDE_REREADS if not state.get(flag)]
     events = []
@@ -323,12 +338,14 @@ def collect_claude(state, machine, roots):
             session, is_sub = claude_log_session(root, path)
             if state.get(path) and any(check(path, is_sub) for check in rereads):
                 state.set(path, {})
+            if state.get(path) and not state.get(WT_FLAG):
+                events += wt_events(path, machine, session, is_sub)
             lines, new = read_new_lines(path, state)
             if new is None:
                 continue
             events += ClaudeLog(machine, session, is_sub, new['ctx'], state.names).read(lines)
             state.pending[path] = new
-    for flag, _ in CLAUDE_REREADS:
+    for flag in (WT_FLAG, *(f for f, _ in CLAUDE_REREADS)):
         state.pending[flag] = {'done': 1}
     return events
 

@@ -36,6 +36,7 @@ NEWS_FRESH = DAY         # news counts as unread this long ...
 NEWS_SHOWN = 3 * DAY     # ... and stays under News this long
 SETTLED = 3600           # the hub's alarm list is trusted about a trouble once its last notice is this old
 EARLIER_MAX = 80
+ANSWER_LATE = 900        # an answer nobody took for this long is what the "no run has started" alarm is about
 
 EMOJI = re.compile(r'^(?:[\U0001F1E6-\U0001F1FF]{2}|[←-⯿\U0001F000-\U0001FAFF])'
                    r'[️‍\U0001F000-\U0001FAFF♀♂]*\s*')
@@ -57,6 +58,8 @@ HANDS_WORDS = re.compile(r'\bsign(?:s|ed)? (?:in|out)\b|\blogin needs\b|no secon
 FOR_AGENT = '👉 reply here'  # the retired chat bridge's hint; nobody to reply to on this page
 MERGE = re.compile(r'\bMerge it, or tell me|\btap Merge\b')
 QUESTION = re.compile(r'\bone question:')
+GREEN = re.compile(r'\b(\d+) green PRs open')
+STUCK_PRS = 'stuck-prs-'  # the merge gate's key for them, then owner/repo (client/task-agent say_stuck)
 STUCK = re.compile(r'^The agent stopped short', re.M)
 TASK = re.compile(r'\(#(\d+)\)$')
 CLOSED = ('done', 'dropped', 'canceled', 'cancelled')
@@ -77,9 +80,11 @@ class Known:
     asked: set[int] | None = None   # tasks with an open card on Decisions; None: not known
     merging: set[int] | None = None  # tasks with an open pull request; None: not known
     prs: set[str] = field(default_factory=set[str])  # the addresses of the open pull requests
+    still: dict[str, tuple[int, bool]] = field(default_factory=dict[str, tuple[int, bool]])  # those -> (days old, red)
     noted: dict[int, set[str]] = field(default_factory=dict[int, set[str]])  # task -> the pull requests its notes name
     prs_at: float = 0.0  # when GitHub was last read: an ask younger than that read is not judged by it
     jobs: Jobs = field(default_factory=dict[str, tuple[str, str]])
+    answer_waits: float | None = None  # when he gave the oldest answer nobody took yet, 0: none waits; None: not known
 
     def __post_init__(self) -> None:
         self.wrong = {trouble({'key': k, 'source': '', 'title': ''}) for k in self.alarms or ()}  # the alarms, by trouble
@@ -108,6 +113,9 @@ def look(con: sqlite3.Connection, prs: Sequence[PR] | None, registry: Row, prs_a
                      "SELECT task_id FROM questions WHERE status = 'open' AND task_id IS NOT NULL")},
                  merging=None if prs is None else {int(t) for p in prs for t in p['tasks']},
                  prs={p['url'] for p in prs or ()}, prs_at=prs_at, noted=noted(con),
+                 still={p['url'].lower(): (p['age_days'], p['red']) for p in prs or ()},
+                 answer_waits=float(con.execute("SELECT min(answered_at) FROM questions WHERE status = 'answered' "
+                                                'AND applied_at IS NULL').fetchone()[0] or 0),
                  jobs=job_names(registry))
 
 
@@ -406,9 +414,30 @@ def task_over(tid: int, x: Row, known: Known) -> bool:
     return tid not in known.merging and bool(its) and not its & known.prs  # which pull request it is must be known
 
 
+def green_left(x: Row, known: Known) -> int | None:
+    """How many of the pull requests an "N green PRs open" notice counted wait now: the green ones, or, with none green,
+    those still open (a failed check does not end his ask). 0: every one is merged or closed. None: another notice, or
+    GitHub was not read since it."""
+    said = GREEN.search(str(x['title']))
+    key = str(x['key'])
+    if not said or not key.startswith(STUCK_PRS) or known.merging is None or known.prs_at <= x['created_at']:
+        return None
+    repo = f'https://github.com/{key.removeprefix(STUCK_PRS).lower()}/pull/'
+    days = (known.prs_at - x['created_at']) // DAY  # one opened since the notice was not in its count
+    reds = [red for url, (age, red) in known.still.items() if url.startswith(repo) and age >= days]
+    return min(int(said[1]), reds.count(False) or len(reds))
+
+
+def cause_gone(name: str, x: Row, known: Known, now: float) -> str:
+    """Why a trouble whose cause the hub reads itself is over, whoever forgot to say so ('' while it is on)."""
+    if name == 'dispatch-stuck' and known.answer_waits is not None:
+        return '' if known.answer_waits and now - known.answer_waits > ANSWER_LATE else 'fixed'
+    return 'closed' if green_left(x, known) == 0 else ''
+
+
 def ending(name: str, rows: list[Row], x: Row, known: Known, now: float) -> str:
-    """Why a trouble or an ask is over ('' while it is open). 'fixed' needs a 🟢; silence only says it was not reported
-    again. The hub's live alarm list wins over both."""
+    """Why a trouble or an ask is over ('' while it is open). 'fixed' needs a 🟢 or a cause the hub sees
+    gone; silence only says it was not reported again. The hub's live alarm list wins over both."""
     if name in known.wrong:
         return ''
     age = now - rows[-1]['created_at']
@@ -416,6 +445,8 @@ def ending(name: str, rows: list[Row], x: Row, known: Known, now: float) -> str:
         return 'fixed'
     if (m := TASK.search(str(x['title']))) and task_over(int(m[1]), x, known):
         return 'closed'
+    if gone := cause_gone(name, x, known, now):
+        return gone
     watched = any(str(r['source']).endswith('Machines') or str(r['key']).startswith('failed-') for r in rows)
     if watched and known.alarms is not None and age > SETTLED:
         return 'quiet'
@@ -438,7 +469,10 @@ def wording(x: Row, known: Known) -> str:
     """The entry's title: what happened, in a sentence."""
     m = TASK.search(str(x['title']))
     if not m:
-        return sentence(str(x['title']), str(x['key']), known.jobs)
+        title = str(x['title'])
+        if left := green_left(x, known):  # how many wait now, not on the day it was sent
+            title = GREEN.sub(f'{left} green PRs open', title)
+        return sentence(title, str(x['key']), known.jobs)
     said, body = TASK.sub('', split(str(x['title']))[1]).strip(), str(x['body'])
     if len(known.tasks.get(int(m[1]), ('', ''))[1]) > len(said):  # the sender cut it mid-word
         said = said.rsplit(' ', 1)[0].rstrip(' ,:;') + '…'
