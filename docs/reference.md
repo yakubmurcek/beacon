@@ -1431,7 +1431,8 @@ hours and `per_day` from the repo's `.agent/automerge.json` (and the gate's own 
 the file leaves one out), the task agent's quiet hours and run caps from its constants, the phone digests' hours and
 cap from `hub/notify.py`, the daily caps of Labs and the hub's model helpers (narration, team view, session names,
 decision rewording, 👎 lessons) from their modules and the hub's env. The nightly brain index's token cap comes from its
-installed script (settings `paths.brain_embed`). `/api/machines`
+installed script (settings `paths.brain_embed`), the hours and caps of the Mac job that tests his plugged-in iPhone from
+its script in the setup repo (settings `paths.iphone_watch`). `/api/machines`
 carries them as `limits`. A cap a box sets in its own unit's env (`TASK_AGENT_MAX_RUNS`) is not visible from the hub:
 the card says the default and that a box may set its own. `tests/test_limits.py` scans the hub and the task agent for
 an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY`/`DAY_CAP` constant or a rules file's
