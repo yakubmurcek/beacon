@@ -2,12 +2,11 @@
 // to approach first. Reads GET /api/market once (hub/marketmap.py; the numbers come from the brain, never from here) and
 // filters in the browser: one bar on top drives the bubbles, the map, the list and the AI block, and lives in the URL.
 import { $, api, dayMonth, emptyState, h, num, showError } from './shared.js';
-import { aiBlock, bestNiches, bubbles, funnel, nichePanel } from './market-charts.js';
+import { aiBlock, bestNiches, bubbles, byTargets, countUp, funnel, nichePanel, SOLID } from './market-charts.js';
 import { firmCard, firmDrawer } from './market-firm.js';
 import { cityMap } from './market-map.js';
-import { AI, cap, ic, KINDS, kindOf, mark, nicheIcon, outLink, RANK, STATES } from './market-parts.js';
+import { AI, cap, hue, ic, KINDS, kindOf, mark, nicheIcon, outLink, RANK, STATES } from './market-parts.js';
 
-const SOLID = 5;                                   // firms to go to first a niche needs before the headline names it
 const FEW = 12;                                    // cards drawn before "Show more", and by each tap on it
 /** @type {any} */ let data = null;
 /** @type {any[]} */ let firms = [];
@@ -115,21 +114,22 @@ function clear() {
 
 // ------------------------------------------------------------------ the parts under it
 
-const names = (list) => list.flatMap((n, i) => [i ? (i === list.length - 1 ? ' and ' : ', ') : '', h('a', { class: 'mk-name', href: `?niche=${encodeURIComponent(n.id)}`, onclick: (e) => { e.preventDefault(); set({ niche: n.id }); go('niches'); } }, n.label)]);
+const names = (list) => list.flatMap((n, i) => [i ? (i === list.length - 1 ? ' and ' : ', ') : '', h('a', { class: 'mk-name', style: hue(n), href: `?niche=${encodeURIComponent(n.id)}`, onclick: (e) => { e.preventDefault(); set({ niche: n.id }); go('niches'); } }, n.label)]);
 const go = (id) => $(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 
 function hero() {
-  const list = [...niches.values()].sort((a, b) => (b.appeal || 0) - (a.appeal || 0)), top = list.filter((n) => n.first >= SOLID).slice(0, 3), last = list.slice(-3).filter((n) => !top.includes(n));
+  const list = [...niches.values()].sort(byTargets), top = list.filter((n) => n.first >= SOLID).slice(0, 3);
   return h('section', { class: 'mk-hero', id: 'hero' }, h('div', { class: 'mk-say' },
     h('p', { class: 'mk-over' }, ic('pin'), `${data.city} · ${dayMonth(String(data.made))}`),
     h('h1', null, top.length ? ['Start with ', ...names(top), '.'] : `The website market of ${data.city}.`),
     top.length ? h('p', { class: 'mk-line good' }, ic('check'), h('span', null, 'They can pay, and their websites let them down.')) : null,
-    last.length ? h('p', { class: 'mk-line' }, ic('cross'), h('span', null, 'Leave for later: ', ...names(last), '.')) : null,
     h('div', { class: 'mk-go' }, h('button', { type: 'button', class: 'primary', onclick: () => { set({ segment: 'first' }); go('list'); } }, 'Who to go to first', ic('down')))),
-  funnel(data.funnel));
+  funnel(data.funnel, tip));
 }
 
-const section = (id, title, sub, ...kids) => h('section', { class: 'mk-sec', id }, h('header', null, h('h2', null, title), sub ? h('p', null, sub) : null), ...kids);
+const section = (id, title, ...kids) => h('section', { class: 'mk-sec', id }, h('h2', null, title), ...kids);
+/** A part plays its entrance when it comes into view, once. */
+const seen = new IntersectionObserver((all) => { for (const x of all) if (x.isIntersecting) { x.target.classList.add('seen'); seen.unobserve(x.target); } }, { rootMargin: '0px 0px -80px' });
 const chart = h('div', { class: 'mk-chart panel' }), side = h('div', { class: 'panel mk-sidebox' }), kinds = h('div', { class: 'mk-kinds', role: 'group', 'aria-label': 'Kinds of firm' }),
   cards = h('div', { class: 'mk-listbox' }), ai = h('div');
 const map = cityMap({ onFirm: (id) => show(id), nicheName: (id) => niches.get(id)?.label || 'Other' });
@@ -152,12 +152,12 @@ function paintNiches() {
   tip.hide();
   if (w > 0) chart.replaceChildren(bubbles({ niches: all, counts: tally(fitting('niche'), 'niche'), picked: st.niche, w: Math.round(w), onPick: (id) => toggle('niche', id), tip }));
   side.replaceChildren(n ? nichePanel(n, data.currency || 'Kč', { onShow: () => go('list'), onClose: () => set({ niche: '' }) })
-    : bestNiches(all, every, (id) => set({ niche: id }), () => { every = !every; paintNiches(); }));
+    : bestNiches(all, every, data.currency || 'Kč', { onPick: (id) => set({ niche: id }), onAll: () => { every = !every; paintNiches(); } }));
 }
 
 function paintKinds() {
   const n = tally(fitting('segment'), 'segment');
-  kinds.replaceChildren(...[...RANK].reverse().map((k) => h('button', { type: 'button', class: `chip${st.segment === k ? ' on' : ''}`, 'aria-pressed': String(st.segment === k), 'data-k': `kind:${k}`,
+  kinds.replaceChildren(...[...RANK].reverse().map((k) => h('button', { type: 'button', class: `chip k-${k}${st.segment === k ? ' on' : ''}`, 'aria-pressed': String(st.segment === k), 'data-k': `kind:${k}`,
     title: data.segments.find((x) => x.id === k)?.what || '', onclick: () => toggle('segment', k) }, mark(k), KINDS[k].label, h('b', null, num(n.get(k) || 0)))));
 }
 
@@ -174,7 +174,7 @@ function paintList(list) {
     return;
   }
   const order = ranked(list), more = Math.min(FEW, order.length - shown);
-  cards.replaceChildren(h('div', { class: 'mk-list' }, order.slice(0, shown).map((f) => firmCard(f, niches.get(f.niche), data.agents[f.id], query(f.id), () => show(f.id)))),
+  cards.replaceChildren(h('div', { class: 'mk-list' }, order.slice(0, shown).map((f, i) => firmCard(f, niches.get(f.niche), data.agents[f.id], { href: query(f.id), open: () => show(f.id), i }))),
     ...(more > 0 ? [h('button', { type: 'button', class: 'mk-more', 'data-k': 'more', onclick: () => { shown += FEW; paintList(fitting()); } }, `Show ${num(more)} more`)] : []));
 }
 
@@ -187,7 +187,7 @@ function made() {
   const src = data.sources.map((x) => h('li', null, x.url ? outLink(x.url, 'out', x.label) : h('b', null, x.label), h('span', null, cap(x.what || '')), x.date ? h('small', null, dayMonth(String(x.date))) : null));
   return h('details', { class: 'mk-how', id: 'how' }, h('summary', null, ic('right'), 'How this was made'), h('div', { class: 'mk-how-in' },
     h('section', null, h('h3', null, ic('book'), 'Sources'), h('ul', { class: 'mk-sources' }, src)),
-    data.limits.length ? h('section', null, h('h3', null, ic('alert'), 'What it can’t say'), h('ul', { class: 'mk-limits' }, data.limits.map((x) => h('li', null, x)))) : null));
+    h('section', null, h('h3', null, ic('alert'), 'What it can’t say'), h('ul', { class: 'mk-limits' }, ['The funnel gets narrower with the square root of each number, so its small end stays visible.', ...data.limits].map((x) => h('li', null, x))))));
 }
 
 // ------------------------------------------------------------------ painting
@@ -216,10 +216,12 @@ function show(id, push = true) {
 
 function build() {
   $('view').replaceChildren(hero(), bar,
-    section('niches', 'Which niche to sell to', 'Each bubble is a niche. Bigger means more firms.', h('div', { class: 'mk-two' }, chart, side)),
-    section('map', 'Where they are', 'Tap a pin to see the firm.', kinds, map.el),
-    section('list', 'Who to approach', 'Best first.', cards),
-    section('ai', 'Already built with AI', 'Tap one to see those firms on the map.', ai), made());
+    section('niches', 'Which niche to sell to', h('div', { class: 'mk-two' }, chart, side)),
+    section('map', 'Where they are', kinds, map.el),
+    section('list', 'Who to approach', cards),
+    section('ai', 'Already built with AI', ai), made());
+  for (const x of $('view').querySelectorAll('.mk-sec')) seen.observe(x);
+  countUp($('funnel'));
   document.body.append(drawer.el, tipBox);
   const top = /** @type {HTMLElement} */ (document.querySelector('.top'));  // the bar sticks under the header where that one sticks
   const under = () => document.documentElement.style.setProperty('--mk-top', getComputedStyle(top).position === 'sticky' ? `${top.offsetHeight}px` : '0px');

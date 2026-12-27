@@ -1,11 +1,11 @@
 // One firm on /market: its card in the list and the panel a tap opens, with why it can pay, why its site lets it down,
 // and one tap that files the approach letter for the agent. Nothing here writes to a firm.
 import { $, api, dayMonth, h, num, picture, toast } from './shared.js';
-import { AGENT, AI, cap, ic, kindOf, mark, meter, nicheIcon, outLink, STALE, STATES, SURE } from './market-parts.js';
+import { AGENT, AI, cap, gauge, hue, ic, kindOf, lack, mark, nicheIcon, outLink, pays, STALE, STATES, SURE, tile } from './market-parts.js';
 
 /** Its site as it looks, else its niche's icon. No logo is fetched: opening this page asks no firm's server for anything. */
 function face(f, niche, big = false) {
-  return h('span', { class: `mk-face${f.shot ? ' shot' : ''}${big ? ' big' : ''}` }, ic(nicheIcon(niche)),
+  return h('span', { class: `mk-face${f.shot ? ' shot' : ''}${big ? ' big' : ''}`, style: hue(niche) }, ic(nicheIcon(niche)),
     f.shot ? picture({ src: `/api/market/shot?id=${encodeURIComponent(f.id)}`, alt: `Website of ${f.name}`, loading: 'lazy' }) : null);
 }
 
@@ -16,29 +16,36 @@ function staleLine(f, stale) {
     h('p', null, h('b', null, ic('clock'), STALE[stale.kind] || 'Outdated hours'), stale.says ? h('span', null, cap(stale.says)) : null));
 }
 /** Money beside how well the site sells; the need itself only where nobody scored the site, or it says the same twice. */
-const meters = (f, sells) => h('div', { class: 'mk-meters' }, meter('coin', 'Money', f.money), sells != null ? meter('cart', 'Site sells', sells) : meter('broken', 'Need', f.need));
+const gauges = (f, sells) => h('div', { class: 'mk-gauges' }, sells != null ? gauge('Site sells', sells) : gauge('Need', f.need, '--rose'), gauge('Money', f.money, '--yellow'));
+const nicheChip = (niche) => h('span', { class: 'mk-niche-chip', style: hue(niche) }, tile(niche, 'tiny'), niche?.label || 'Other');
 const noWant = (why) => h('p', { class: 'mk-nowant' }, ic('cross'), h('span', null, `Not now: ${why || 'takes no new customers'}`));
 
 const kindChip = (id) => h('span', { class: `mk-kind k-${id}` }, mark(id), kindOf(id).label);
 const agentChip = (status) => (AGENT[status] ? h('span', { class: `mk-agent ${status}` }, ic('pen'), AGENT[status]) : null);
 
-/** @param {any} f a light row  @param {any} niche  @param {string} agent the letter's task state  @param {string} href  @param {() => void} open */
-export function firmCard(f, niche, agent, href, open) {
-  const why = (icon, text) => (text ? h('li', null, ic(icon), h('span', null, cap(text))) : null);
-  return h('a', { class: `mk-card${f.wants === 'no' ? ' no' : ''}`, href, 'data-k': `firm:${f.id}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); open(); } },
+/** Only what decides: how it looks, how it sells, whether they can pay, what is wrong. The rest is one tap away.
+ * @param {any} f a light row  @param {any} niche  @param {string} agent the letter's task state  @param {{ href: string, open: () => void, i: number }} o */
+export function firmCard(f, niche, agent, { href, open, i }) {
+  const wrong = f.lacks?.length ? f.lacks.slice(0, 2).map(lack) : [f.state !== 'works' && STATES[f.state] ? h('span', { class: 'mk-tag bad' }, ic('broken'), STATES[f.state]) : null];
+  return h('a', { class: `mk-card k-${f.segment}${f.wants === 'no' ? ' no' : ''}`, href, 'data-k': `firm:${f.id}`, style: `--i:${i % 12}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); open(); } },
     face(f, niche),
     h('div', { class: 'mk-card-b' },
       h('h3', null, mark(f.segment), h('span', null, f.name)),
-      h('p', { class: 'mk-meta' }, h('span', null, ic(nicheIcon(niche)), niche?.label || 'Other'), f.district ? h('span', null, ic('pin'), f.district) : null,
-        SURE[f.sure] ? h('span', null, ic('shield'), SURE[f.sure]) : null, f.ai ? h('span', null, ic('spark'), 'AI-built') : null),
-      f.money != null || f.need != null ? meters(f, f.sells) : null,
-      f.lacks?.length ? h('div', { class: 'mk-sells' }, f.lacks?.length ? h('span', { class: 'mk-lacks' }, f.lacks.map((x) => h('span', null, ic('cross'), x))) : null) : null,
-      f.wants === 'no' ? noWant(f.wants_why) : null, staleLine(f, { kind: f.stale, says: f.stale_says }),
-      h('ul', { class: 'mk-why' }, why('coin', f.money_why), f.lacks?.length ? null : why('broken', f.need_why || (f.state !== 'works' ? STATES[f.state] : ''))),
-      f.pitch ? h('p', { class: 'mk-pitch' }, ic('bulb'), h('span', null, cap(f.pitch))) : null, agentChip(agent)));
+      h('p', { class: 'mk-meta' }, nicheChip(niche), f.district ? h('span', null, ic('pin'), f.district) : null),
+      f.money != null || f.need != null ? gauges(f, f.sells) : null,
+      f.wants === 'no' ? noWant(f.wants_why) : h('div', { class: 'mk-tags' }, pays(f.money_why), wrong, STALE[f.stale] ? h('span', { class: 'mk-tag warn' }, ic('clock'), STALE[f.stale]) : null,
+        f.ai ? h('span', { class: 'mk-tag ai' }, ic('spark'), 'AI-built') : null, agentChip(agent))));
 }
 
 // ------------------------------------------------------------------ the panel
+
+const tags = (title, items) => (items.length ? h('section', { class: 'mk-reasons' }, h('h4', null, title), h('div', { class: 'mk-tags' }, items)) : null);
+/** The rest, folded: what was seen on the site beyond the tags above, and the plain facts. */
+function more(f) {
+  const seen = [f.eye, ...(f.sells?.missing ? (f.why_need || []).filter((x) => !f.sells.missing.includes(x)) : [])].filter(Boolean);
+  return h('details', { class: 'mk-how mk-more-facts' }, h('summary', null, ic('right'), 'More about them'),
+    seen.length ? h('ul', { class: 'mk-seen' }, seen.map((x) => h('li', null, cap(x)))) : null, factsOf(f));
+}
 
 const list = (title, icon, items, cls) => (items?.length ? h('section', { class: `mk-reasons ${cls}` }, h('h4', null, ic(icon), title), h('ul', null, items.map((x) => h('li', null, cap(x))))) : null);
 
@@ -75,7 +82,7 @@ function nextMove(f, reload) {
       toast(e.message);
     }
   } }, ic('pen'), 'Draft the letter'));
-  return h('div', { class: 'mk-next-row' }, go, h('small', null, 'An agent drafts it. Nothing is sent.'));
+  return h('div', { class: 'mk-next-row' }, go, h('small', null, 'Nothing is sent.'));
 }
 
 function staleSection(f) {
@@ -87,23 +94,20 @@ function staleSection(f) {
 
 /** Newer data only: does the site sell, does the firm want customers, is something outdated on it. */
 const extras = (f) => [staleSection(f),
-  list('What the site lacks to sell', 'cart', f.sells?.missing, 'need'),
   f.wants === 'yes' ? list('They want customers', 'check', [f.wants_why || 'Their site says so'], 'money') : null];
 
 function body(f, niche, city, reload) {
   const links = [f.url ? outLink(f.url, 'globe', 'Website') : null, outLink(mapsLink(f, city), 'pin', 'Google Maps'), f.ico ? outLink(registerLink(f.ico), 'book', 'Company register') : null,
     f.phone ? h('a', { class: 'mk-link', href: `tel:${String(f.phone).replaceAll(/[^\d+]/g, '')}` }, ic('phone'), f.phone) : null];
   return [face(f, niche, true),
-    h('div', { class: 'mk-d-head' }, h('h2', null, f.name), h('p', { class: 'mk-meta' }, kindChip(f.segment || 'unknown'), h('span', null, ic(nicheIcon(niche)), niche?.label || 'Other'),
-      SURE[f.sure] ? h('span', null, ic('shield'), SURE[f.sure]) : null)),
+    h('div', { class: 'mk-d-head' }, h('h2', null, f.name), h('p', { class: 'mk-meta' }, kindChip(f.segment || 'unknown'), nicheChip(niche),
+      f.sure === 'high' || !SURE[f.sure] ? null : h('span', null, ic('shield'), SURE[f.sure]))),
     h('div', { class: 'mk-links' }, links.filter(Boolean)),
     f.pitch ? h('p', { class: 'mk-pitch big' }, ic('bulb'), h('span', null, h('b', null, 'Show the owner first'), cap(f.pitch))) : null,
     f.wants === 'no' ? noWant(f.wants_why) : null, nextMove(f, reload),
-    f.money != null || f.need != null ? meters(f, f.sells?.score) : h('p', { class: 'mk-small' }, 'Not judged yet: only its place and site are known.'),
-    ...extras(f), list('Why they can pay', 'coin', f.why_money, 'money'), list('Where the site lets them down', 'broken', (f.why_need || []).filter((x) => !f.sells?.missing?.includes(x)), 'need'),
-    f.eye ? h('section', { class: 'mk-reasons' }, h('h4', null, ic('eye'), 'What we saw on it'), h('p', null, f.eye)) : null,
-    list('Watch out', 'alert', [...(f.watch || []), ...(niche?.limit ? [niche.limit] : [])], 'watch'),
-    h('section', { class: 'mk-reasons' }, h('h4', null, ic('book'), 'Facts'), factsOf(f))].filter(Boolean);
+    f.money != null || f.need != null ? gauges(f, f.sells?.score) : h('p', { class: 'mk-small' }, 'Not judged yet: only its place and site are known.'),
+    ...extras(f), tags('Why they can pay', (f.why_money || []).map(pays)), tags('What the site lacks', [...new Set(f.sells?.missing || f.why_need || [])].map(lack)),
+    list('Watch out', 'alert', [...(f.watch || []), ...(niche?.limit ? [niche.limit] : [])], 'watch'), more(f)].filter(Boolean);
 }
 
 /** The panel over the page. @param {{ onClose: () => void }} opts */
