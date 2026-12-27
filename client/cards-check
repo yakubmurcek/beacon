@@ -238,7 +238,7 @@ def run(*args: str) -> 'subprocess.CompletedProcess[str]':
 def withdraw(d: J) -> bool:
     q: J = d['card']
     why = clip(d['evidence'], 300)
-    r = run('withdraw', str(q['id']), '-m', f'{MARK}: moot, {why}')
+    r = run('withdraw', str(q['id']), '-m', f'{MARK}: moot, {why}', '--about', str(q['question']))
     if r.returncode == 0 and q.get('task_id'):
         run('note', str(q['task_id']), f"🧹 {MARK}: card ?{q['id']} „{clip(q['question'], 120)}“ left his deck as moot: {why}")
     return r.returncode == 0
