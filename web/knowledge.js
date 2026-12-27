@@ -660,7 +660,7 @@ function overviewView() {
       h('div', { class: 'note-grid kn-recent' }, recent.map(noteCard))) : null,
     h('section', { class: 'kn-part' },
       h('div', { class: 'kn-part-h' }, h('h2', {}, 'Sources'), quiet ? h('span', { class: 'kn-warn' }, icon('warn'), `${quiet} quiet`) : null, h('span', { class: 'muted' }, h('b', {}, num(total)), ' items')),
-      h('div', { class: 'kn-share', role: 'img', 'aria-label': parts.map(([k, n]) => `${srcLabel(k)} ${num(n)}`).join(', ') },
+      total === 0 ? null : h('div', { class: 'kn-share', role: 'img', 'aria-label': parts.map(([k, n]) => `${srcLabel(k)} ${num(n)}`).join(', ') },
         parts.map(([k, n]) => h('span', { style: `flex:${n} 1 0;background:${SRC[k].color}`, title: `${srcLabel(k)}: ${num(n)}` }))),
       h('div', { class: 'kn-tiles' }, tiles)),
     howFold(),

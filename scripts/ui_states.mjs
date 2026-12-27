@@ -17,7 +17,7 @@ const ONLY = (arg('--pages') || process.env.UI_PAGES)?.split(',') || PAGES;  // 
 const TILES = { phone: 2, desktop: 1 };  // screens per page: the top of a phone page and the next one down
 // Taps that open a state the plain page never shows: [page, name, what to tap]
 const MOMENTS = [
-  ['/decisions', 'mid-answer', '.qcard .opts button'],
+  ['/decisions', 'mid-answer', '.dopts button'],
   ['/tasks', 'task-open', '.task, [data-task], .row'],
 ];
 

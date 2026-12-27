@@ -69,8 +69,8 @@ function hero() {
       h('a', { href: '/map' }, 'Workflows'), '.'),
     h('div', { class: 'map-stats' },
       tile(fs.length, 'things it does', 'plain'),
-      tile(bad, bad === 1 ? 'needs a look' : 'need a look', bad ? 'bad' : 'ok'),
-      tile(blind, 'with no live check', blind ? 'warn' : 'ok'),
+      tile(bad, bad === 1 ? 'needs a look' : 'need a look', fs.some((f) => f.state === 'bad') ? 'bad' : bad ? 'warn' : 'ok'),  // the colour its stars have
+      tile(blind, 'with no live check', blind ? 'dim' : 'ok'),
       tile(data.mapped, 'drawn as a flow', 'accent')));
 }
 
@@ -133,10 +133,11 @@ function drawSky() {
 function clear(star, taken, y) {
   const name = /** @type {HTMLElement} */ (star.querySelector('b'));
   const at = name.getBoundingClientRect();
+  const disc = star.classList.contains('lit') ? 34 : 20;  // its star above the name, a lit one's ring too
   let down = 0;
   /** @param {DOMRect} o */
-  const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - 20 < o.bottom && at.bottom + down > o.top - 2;
-  for (let o = taken.find(hits); o && down < 240; o = taken.find(hits)) down = o.bottom - at.top + 21;
+  const hits = (o) => at.left < o.right + 3 && at.right > o.left - 3 && at.top + down - disc < o.bottom && at.bottom + down > o.top - 2;
+  for (let o = taken.find(hits); o && down < 240; o = taken.find(hits)) down = o.bottom - at.top + disc + 1;
   star.style.top = `${y + down}px`;
   taken.push(new DOMRect(at.x, at.y + down, at.width, at.height));
   return down;

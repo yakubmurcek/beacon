@@ -27,6 +27,7 @@ button.td-tile:hover { border-color: var(--pc); }
 .td-share { margin-top: var(--sp-2); color: var(--muted); }
 .td-share strong { color: var(--good); font: 700 var(--fs-xl)/1 var(--display); }
 .over .td-share strong { color: var(--warn); }
+.td-share .none { color: var(--faint); }
 
 /* the hours, and beside them sales and the diary */
 .td-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--gap); align-items: start; }

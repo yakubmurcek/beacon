@@ -303,6 +303,96 @@
     "if (l === 'sticky') { Object.assign(c.style, { position: 'relative', top: t + 'px' }); return; }"
    ],
    "pages": "/tasks"
+  },
+  {
+   "name": "floating button on the window's edge",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a floating button touches the edge",
+   "file": "web/app.css",
+   "replace": [
+    "right: 2px; width: calc(var(--gutter) - 4px);",
+    "right: 0; width: var(--gutter);"
+   ],
+   "pages": "/team"
+  },
+  {
+   "name": "name cut to a few letters",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a name is cut to a few letters",
+   "file": "web/machines.css",
+   "replace": [
+    ", .lg:has(.lg-btn.pri) {",
+    " {"
+   ],
+   "pages": "/machines"
+  },
+  {
+   "name": "green on a number nobody read",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "good or bad is shown where nothing was read",
+   "file": "web/today.css",
+   "replace": [
+    ".td-share .none { color: var(--faint); }",
+    ""
+   ],
+   "pages": "/today"
+  },
+  {
+   "name": "chart in a tile that was not read",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "a chart under",
+   "file": "web/rank.js",
+   "replace": [
+    "s.ok ? spark(s) : '<div class=\"spark\"></div>'",
+    "spark(s)"
+   ],
+   "pages": "/rank"
+  },
+  {
+   "name": "text faded until it is hard to read",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "text too faint to read",
+   "file": "web/rank.css",
+   "replace": [
+    ".sig.off { border-style: dashed;",
+    ".sig.off { opacity: .55;"
+   ],
+   "pages": "/rank"
+  },
+  {
+   "name": "one of something in the plural",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "\"1 tasks\"",
+   "file": "web/team.js",
+   "append": "\ndocument.querySelector('main')?.append('1 tasks finished');\n",
+   "pages": "/team"
+  },
+  {
+   "name": "word cut by a scroll box nobody scrolls",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "text is cut off",
+   "file": "web/usage.css",
+   "replace": [
+    "span.at-end {",
+    ".at-end {"
+   ],
+   "pages": "/usage"
+  },
+  {
+   "name": "words that run out of their card",
+   "check": "layout check (Chrome)",
+   "run": "layout",
+   "expect": "out of its card",
+   "file": "web/usage.css",
+   "append": "\n.usage-page .k-top { translate: 90%; }\n",
+   "pages": "/usage"
   }
  ]
 }

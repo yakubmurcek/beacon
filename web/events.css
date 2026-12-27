@@ -166,7 +166,7 @@ a.ev-status:hover { color: var(--text); }
 .ev-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
 .ev-day { display: grid; grid-template-rows: auto 1fr; justify-items: center; gap: var(--sp-1); min-width: 0; height: 104px; padding: 6px 0; border: 1px solid transparent;
   border-radius: var(--r-sm); background: none; color: var(--quiet); font: 500 var(--fs-xs)/1.2 var(--sans); font-variant-numeric: tabular-nums; }
-.ev-day.past { opacity: .45; }
+.ev-day.past { color: color-mix(in srgb, var(--quiet) 90%, var(--bg)); }
 .ev-day.has { background: var(--panel-2); color: var(--text); }
 .ev-day.has:hover { border-color: var(--line-strong); }
 .ev-day.today > span:first-child { color: var(--accent-ink); font-weight: 700; }

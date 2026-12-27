@@ -298,7 +298,7 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
 
 # The data each pass draws the pages with: the longest text agents write and many items, then a hub nobody has used
 # yet (empty states are where a page shows a bare header, "never ago" or a sentence with its number missing).
-STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('empty', None)]
+STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long', '--usage']), ('empty', None)]
 
 
 def main() -> int:

@@ -112,6 +112,10 @@ class StaticTest(LiveHub, unittest.TestCase):
         self.assertEqual((ask({}), ask({})), ((1, None), (2, None)))  # an agent: built now, every time
         page = {'X-Stale-Ok': '1'}
         self.assertEqual((ask(page), ask(page)), ((3, None), (3, None)))
+        # the rebuild a stale read starts would race with the ages set below, so it counts as already running
+        key = ('/api/machines', handler.machines)
+        self.server.CACHE._building.add(key)
+        self.addCleanup(self.server.CACHE._building.discard, key)
         self.server.CACHE._vals['/api/machines', handler.machines] = (time.time() - 300, {'n': 3})
         self.assertEqual(ask(page), (3, '1'))
         # the live address speaks HTTP/1.1, where a browser asks with the ETag it holds and keeps that answer's old headers
