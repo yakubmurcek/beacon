@@ -12,7 +12,7 @@ from test_tasks import LiveHub  # first: it puts hub/ on the path and the exampl
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from marketmap import COLS, FOLDER, MOVE, MarketMap, brief, runs_ads  # noqa: E402
+from marketmap import COLS, FOLDER, MOVE, MarketMap, runs_ads  # noqa: E402
 from outreach import Outreach  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
@@ -126,13 +126,12 @@ class ReadingTest(Brain, unittest.TestCase):
         self.assertFalse(any(firms[plain['id']].get(k) for k in ('wants', 'stale')))
         self.assertEqual(self.m.firm(rich['id'])['stale']['url'], '')
 
-    def test_what_troubles_the_owners_comes_per_niche_and_leads_the_letter(self):
+    def test_what_troubles_the_owners_comes_per_niche(self):
         niche = self.doc['niches'][0]['id']
         got = self.m.view()['problems'][niche]
         self.assertEqual([p['problem'] for p in got], [p['problem'] for p in fixture.PROBLEMS])
         self.assertEqual(got[0]['sources'], ['https://example.com/no-shows'])  # a web link or nothing
         self.assertEqual([c['slug'] for c in self.m.view()['cities']], ['exampleton'])  # the file is no city
-        self.assertIn('Often troubles this trade: Booked guests', brief(self.first, {}, 'Exampleton', got))
         os.remove(os.path.join(self.m.folder, '_problems.json'))
         self.assertEqual(self.m.view()['problems'], {})
 
@@ -221,7 +220,7 @@ class LetterTest(Brain, unittest.TestCase):
     def test_one_tap_files_one_draft_task_and_the_firm_shows_it(self):
         t = self.m.letter(self.first['id'], 'short please')
         body = self.tasks.get(t['id'])['body']
-        for text in (self.first['name'], self.first['pitch'], 'Send nothing', 'short please', MOVE):
+        for text in (self.first['name'], self.first['pitch'], 'Send nothing', 'short please', MOVE, 'trade: Booked guests'):
             self.assertIn(text, body)
         self.assertEqual(self.m.firm(self.first['id'])['agent']['task'], t['id'])
         self.assertEqual(list(self.m.view()['agents']), [self.first['id']])

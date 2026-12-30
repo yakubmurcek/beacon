@@ -293,7 +293,7 @@ def write(brain, doc, base=None, slug='exampleton'):
     with open(os.path.join(folder, f'{slug}.json'), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
     with open(os.path.join(folder, '_problems.json'), 'w', encoding='utf-8') as f:
-        json.dump({n['id']: PROBLEMS for n in doc['niches'][:3]}, f)
+        json.dump({n['id']: PROBLEMS for n in doc['niches']}, f)
     if isinstance(base, dict):
         with open(os.path.join(folder, f'{slug}.base.json'), 'w', encoding='utf-8') as f:
             json.dump(base, f)

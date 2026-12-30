@@ -63,7 +63,7 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
     mark(id) {
       now = id;
       const at = list.findIndex((f) => f.id === id);
-      while (at >= shown && at >= 0 && at < STEP * 10) more();   // far down the list it is marked once he gets there
+      if (at < STEP * 10) while (shown <= at) more();   // far down the list it is marked once he gets there
       for (const r of /** @type {NodeListOf<HTMLElement>} */ (rows.querySelectorAll('.mk-row'))) {
         const on = r.dataset.id === id;
         r.classList.toggle('on', on);
