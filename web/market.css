@@ -159,15 +159,21 @@
 .k-first { --k: var(--green); } .k-look { --k: var(--cyan); } .k-premium { --k: var(--violet); } .k-small { --k: var(--orange); } .k-skip, .k-unknown { --k: var(--dim); }
 .mk-kinds .chip { border-color: color-mix(in srgb, var(--k) 45%, transparent); background: color-mix(in srgb, var(--k) 12%, transparent); }
 .mk-kinds .chip.on { border-color: var(--k); background: color-mix(in srgb, var(--k) 30%, transparent); }
-.mk-map { position: relative; height: 560px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--deep); overflow: hidden; }
+/* the page's own dark is the country around the city; the canvas lifts the city out of it */
+.mk-map { position: relative; height: 100%; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg); overflow: hidden; }
 .mk-canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; touch-action: pan-y; cursor: grab; }
 .mk-canvas:active { cursor: grabbing; }
 .mk-beat { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .mk-map.full { position: fixed; inset: 0; z-index: 48; height: auto; border: 0; border-radius: 0; background: var(--bg); }
 .mk-map.full .mk-canvas { touch-action: none; }
-.mk-map-tools { position: absolute; right: var(--sp-3); top: var(--sp-3); display: grid; gap: var(--sp-1); }
-.mk-map-tools button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: var(--r-md); background: var(--overlay); }
-.mk-credit { position: absolute; left: var(--sp-3); bottom: var(--sp-2); color: var(--faint); font-size: var(--fs-xs); text-decoration: none; }
+/* one quiet strip, part of the map */
+.mk-map-tools { position: absolute; right: var(--sp-3); top: var(--sp-3); display: grid; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--overlay); overflow: hidden; }
+.mk-map-tools button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.mk-map-tools button:hover { background: var(--hover); color: var(--text); }
+.mk-map-tools button:focus-visible { outline-offset: -3px; }
+.mk-map-tools button + button { box-shadow: 0 -1px 0 var(--line); }
+.mk-credit { position: absolute; left: var(--sp-3); bottom: var(--sp-2); color: var(--quiet); font-size: var(--fs-xs); text-decoration: none; }
+.mk-credit:hover { color: var(--text); }
 .mk-map-none { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--overlay); white-space: nowrap; }
 .mk-tip .mk-mark { width: 12px; height: 12px; }
 .mk-pick { position: absolute; z-index: 2; display: grid; gap: var(--sp-1); width: min(280px, calc(100% - 16px)); padding: var(--sp-2); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--overlay); box-shadow: var(--shadow-3); font-size: var(--fs-sm); }
@@ -177,6 +183,11 @@
 .mk-pick button:hover { background: var(--hover); }
 .mk-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-pick small { color: var(--faint); }
+@media (max-width: 760px) {
+  .mk-map.full .mk-map-tools { top: var(--sp-3); bottom: auto; }   /* the page's own round button sits below */
+  .mk-map-tools button { width: 40px; height: 40px; }
+  .mk-map-tools button + button { box-shadow: -1px 0 0 var(--line); }
+}
 
 /* the cards */
 .mk-listbox { display: grid; gap: var(--sp-4); }

@@ -1,5 +1,10 @@
-// The city map on /market: a pin per firm on the city's own river, borders and roads, drawn on a canvas so nine thousand
-// pins pan and zoom smoothly. No map service and no script from elsewhere: the base is GeoJSON from the hub.
+// The city map on /market: a mark per firm on the city's own river, borders and roads. No map service and no script from
+// elsewhere: the base is GeoJSON from the hub.
+//
+// Two layers keep it smooth with twenty thousand firms. The sheet holds the ground and the crowd (everyone but the firms to
+// go to or look at first), is drawn once a little larger than the screen, and only slides while the map moves. The few firms
+// that matter and the district names are drawn on it in every frame, always crisp.
+// From afar the crowd is a glow like a city's lights; closer, once its marks have room, it comes apart into them.
 //
 // One finger scrolls the page and two move the map; opened to the full screen, one finger moves it. The wheel zooms with
 // ctrl (a trackpad pinch), after a click into the map, or on the full screen, so the page never gets stuck on it.
@@ -8,10 +13,37 @@ import { ic, KINDS, kindOf, mark, RANK } from './market-parts.js';
 
 const WORLD = 1000;                // the city's width in drawing units
 const MAX = 60;                    // deepest zoom against the whole city
+const CLOSE = 5;                   // how near the map goes to an open firm, against the whole city
 const TAP = 14;                    // how far from a pin a tap still counts, px
 const SAME = 3;                    // pins this close share one spot, px
+const SPARE = 160;                 // how far the sheet reaches past the screen, px
+const CELL = 2;                    // the glow's grain, in drawing units
+const TARGETS = ['look', 'first'];  // the firms the page is about; the rest is the crowd
+const CROWD = RANK.filter((k) => !TARGETS.includes(k));
+const TERRACES = [110, 70, 38, 15];  // steps of light around the city, in drawing units
+const NUDGES = [0, 12, 20, 28, 38, 50, 64].flatMap((d) => (d ? [90, 270, 0, 180, 45, 135, 225, 315] : [0])   // where a name may move to, px
+  .map((a) => [d * 1.3 * Math.cos(a * Math.PI / 180), d * Math.sin(a * Math.PI / 180)]));
 
-/** @param {{ onFirm: (id: string) => void, nicheName: (id: string) => string }} opts */
+/** Three box blurs, close enough to a soft round one. @param {Float32Array<ArrayBuffer>} from */
+function blur(from, w, hgt, r) {
+  let a = from, b = new Float32Array(from.length);
+  const pass = (lines, length, step, next) => {
+    for (let l = 0; l < lines; l++) {
+      let sum = 0;
+      const at = l * next;
+      for (let i = -r; i < length; i++) {
+        if (i + r < length) sum += a[at + (i + r) * step];
+        if (i - r - 1 >= 0) sum -= a[at + (i - r - 1) * step];
+        if (i >= 0) b[at + i * step] = sum / (2 * r + 1);
+      }
+    }
+    [a, b] = [b, a === from ? new Float32Array(from.length) : a];
+  };
+  for (let n = 0; n < 3; n++) { pass(hgt, w, 1, w); pass(w, hgt, w, 1); }
+  return a;
+}
+
+/** @param {{ onFirm: (id: string) => void, nicheName: (id: string) => string, onDistrict?: (name: string) => void }} opts */
 export function cityMap(opts) {
   const canvas = /** @type {HTMLCanvasElement} */ (h('canvas', { class: 'mk-canvas', role: 'img', tabindex: 0, 'aria-label': 'Map of the firms' }));
   const tip = h('div', { class: 'tooltip mk-tip', hidden: true });
@@ -26,15 +58,21 @@ export function cityMap(opts) {
   const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d')), over = /** @type {CanvasRenderingContext2D} */ (beat.getContext('2d'));
 
   /** @type {any[]} */ let firms = [];
+  /** @type {any[]} */ let everyone = [];                  // the open card's firm shows even when the filters leave it out
+  /** @type {Set<string>} */ let districts = new Set();      // the map may name some no firm is filed under
   /** @type {Map<string, any[]>} */ let byKind = new Map();
-  /** @type {{ x: number, y: number, name: string, size: number }[]} */ let labels = [];
+  /** @type {{ x: number, y: number, name: string, size: number, wide: number, to: number[] | null }[]} */ let labels = [];
   /** @type {Record<string, Path2D>} */ let paths = {};
   /** @type {(lon: number, lat: number) => [number, number]} */ let project = (lon, lat) => [lon, lat];
   let world = { x0: 0, y0: 0, x1: WORLD, y1: WORLD };
   const view = { k: 1, x: 0, y: 0 };                      // screen = world * k + (x, y)
-  let size = { w: 0, h: 0, dpr: 1 }, fitted = 1, frame = 0, active = false, hot = '';
+  let size = { w: 0, h: 0, dpr: 1 }, fitted = 1, frame = 0, active = false, hot = '', named = '', covered = 0;
   /** @type {any} */ let colors = null;
   const sprites = new Map();
+  /** The ground and the crowd as last drawn, and the view they were drawn for. @type {{ k: number, x: number, y: number } | null} */ let laid = null;
+  const sheet = document.createElement('canvas'), low = /** @type {CanvasRenderingContext2D} */ (sheet.getContext('2d'));
+  /** @type {HTMLCanvasElement | null} */ let glow = null;
+  /** @type {any} */ let settling;
 
   // ---------------------------------------------------------------- the base
 
@@ -46,26 +84,29 @@ export function cityMap(opts) {
     const squash = Math.cos(((s + n) / 2) * Math.PI / 180), unit = WORLD / Math.max(1e-6, (e - w) * squash);
     project = (lon, lat) => [(lon - w) * squash * unit, (n - lat) * unit];
     world = { x0: 0, y0: 0, x1: WORLD, y1: Math.max(1, (n - s) * unit) };
-    paths = { city: new Path2D(), district: new Path2D(), river: new Path2D(), road: new Path2D(), motorway: new Path2D() };
+    paths = { city: new Path2D(), district: new Path2D(), river: new Path2D(), road: new Path2D(), main: new Path2D() };
     labels = [];
+    laid = glow = null;
     for (const f of base?.features || []) addShape(f);
     for (const f of at) [f.x, f.y] = project(f.lon, f.lat);
+    everyone = at;
+    districts = new Set(at.map((f) => f.district));
     if (base?.credit) {
       credit.textContent = base.credit;
       if (base.credit_url) credit.setAttribute('href', base.credit_url);
       credit.hidden = false;
     }
-    Object.assign(view, fitAll());
-    draw();
+    fitAll();
+    settle();
   }
 
   function addShape({ properties: p, geometry: g }) {
     if (p.kind === 'label') {
       const [x, y] = project(g.coordinates[0], g.coordinates[1]);
-      labels.push({ x, y, name: p.name, size: p.size || 0 });
+      labels.push({ x, y, name: p.name, size: p.size || 0, wide: 0, to: null });
       return;
     }
-    const path = paths[p.level === 'motorway' ? 'motorway' : p.kind];
+    const path = paths[p.level === 'motorway' || p.level === 'trunk' ? 'main' : p.kind];
     if (!path) return;
     for (const line of g.type === 'Polygon' ? g.coordinates : [g.coordinates]) {
       line.forEach(([lon, lat], i) => { path[i ? 'lineTo' : 'moveTo'](...project(lon, lat)); });
@@ -78,7 +119,8 @@ export function cityMap(opts) {
   function palette() {
     const css = getComputedStyle(document.documentElement), at = (name) => css.getPropertyValue(name).trim();
     const own = Object.fromEntries(RANK.map((k) => [k, at(KINDS[k].color)]));
-    return { ...own, line: at('--line-strong'), edge: at('--dim'), road: at('--line'), river: at('--q2'), land: at('--panel'), text: at('--muted'), bg: at('--bg'), ring: at('--text') };
+    return { ...own, land: at('--panel-2'), edge: at('--quiet'), light: at('--violet'), border: at('--dim'), road: at('--line-strong'), river: at('--q2'), bank: at('--q3'),
+      text: at('--muted'), bg: at('--bg'), ring: at('--text'), dim: at('--dim'), quiet: at('--quiet') };
   }
 
   const shapes = {
@@ -92,7 +134,7 @@ export function cityMap(opts) {
   function sprite(kind, grow) {
     const key = `${kind}:${grow}:${size.dpr}`;
     if (sprites.has(key)) return sprites.get(key);
-    const { shape, r } = kindOf(kind), radius = r * grow, half = Math.ceil(radius * 1.2 + 3);
+    const { shape, r } = kindOf(kind), radius = r * grow, half = Math.ceil(radius * (kind === 'first' ? 2.8 : 1.2) + 3);
     const c = document.createElement('canvas'), p = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d'));
     c.width = c.height = 2 * half * size.dpr;
     p.scale(size.dpr, size.dpr);
@@ -101,9 +143,13 @@ export function cityMap(opts) {
     shapes[shape](p, radius);
     p.strokeStyle = colors.bg;                            // a ring of the page's colour keeps crossing pins apart
     const hollow = shape === 'ring' || shape === 'gem';
-    p.lineWidth = hollow ? radius * .6 + 2.4 : 2.4;
+    if (hollow) { p.fillStyle = colors.bg; p.fill(); }      // nothing shines through its middle
+    const rim = Math.min(2.4, radius * .8);
+    p.lineWidth = hollow ? radius * .6 + rim : rim;
+    if (kind === 'first') { p.shadowColor = colors.first; p.shadowBlur = radius * 1.6 * size.dpr; }   // the one mark that shines
     p.stroke();
-    if (hollow) { p.strokeStyle = colors[kind]; p.lineWidth = Math.max(1.6, radius * .5); p.stroke(); } else { p.fillStyle = colors[kind]; p.fill(); }
+    p.shadowBlur = 0;
+    if (hollow) { p.strokeStyle = colors[kind]; p.lineWidth = Math.max(1.2, radius * .5); p.stroke(); } else { p.fillStyle = colors[kind]; p.fill(); }
     const made = { c, half };
     sprites.set(key, made);
     return made;
@@ -113,86 +159,204 @@ export function cityMap(opts) {
   /** Pins grow slowly while the city grows fast. */
   const growth = () => Math.round((Math.max(.7, Math.min(1, size.w / 900)) + Math.log2(Math.max(1, zoom())) * .22) * 10) / 10;
 
-  function drawBase() {
+  // The sheet: the ground, then the crowd on it.
+
+  function drawGround() {
+    const { dpr } = size, all = (c) => c.setTransform(view.k * dpr, 0, 0, view.k * dpr, (view.x + SPARE) * dpr, (view.y + SPARE) * dpr);
+    const line = (path, color, px, alpha = 1) => { low.globalAlpha = alpha; low.strokeStyle = color; low.lineWidth = px / view.k; low.stroke(path); };
+    const water = (alpha) => {
+      line(paths.river, colors.bank, 3.4, alpha * .8);
+      low.globalAlpha = alpha;
+      low.fillStyle = colors.river;
+      low.fill(paths.river, 'evenodd');
+      line(paths.river, colors.river, 1.8, alpha);
+    };
+    const roads = (alpha) => { line(paths.road, colors.road, .5 + growth() * .4, alpha * .8); line(paths.main, colors.road, 1.2 + growth() * .9, alpha); };
+    all(low);
+    low.lineJoin = low.lineCap = 'round';
+    for (const far of TERRACES) line(paths.city, colors.light, 2 * far * view.k, .028);
+    water(.5);
+    roads(.5);
+    low.save();
+    low.globalAlpha = 1;
+    low.fillStyle = colors.land;
+    low.fill(paths.city);
+    low.clip(paths.city);
+    for (const px of [26, 14, 6]) line(paths.city, colors.light, px, .05);       // light caught on the inside of the edge
+    low.setLineDash([2.5 / view.k, 3.5 / view.k]);
+    line(paths.district, colors.border, 1, .75);
+    low.setLineDash([]);
+    roads(1);
+    drawGlow();
+    all(low);
+    water(1);
+    low.restore();
+    line(paths.city, colors.edge, 1.3, .9);
+  }
+
+  const crowdSize = () => CROWD.reduce((n, k) => n + (byKind.get(k)?.length || 0), 0);
+  /** How far the crowd has come apart into its marks: 0 = all glow, 1 = every firm on its own. The fewer there are, the
+   * sooner; a crowd he filtered to is what he came for, so it always shows. */
+  function apart() {
+    if (!TARGETS.some((k) => byKind.get(k)?.length)) return 1;
+    const from = Math.max(.9, fitted * 1.4) * Math.sqrt(crowdSize() / 18000);
+    return Math.max(0, Math.min(1, Math.log2(view.k / Math.max(1e-6, from)) / 2.2));
+  }
+
+  /** Where the crowd is dense, as light: once per filter, in the city's own units. */
+  function makeGlow() {
+    const w = Math.ceil(world.x1 / CELL), hgt = Math.ceil(world.y1 / CELL), count = new Float32Array(w * hgt), kinds = CROWD.filter((k) => byKind.get(k)?.length);
+    for (const kind of kinds) for (const f of byKind.get(kind) || []) {
+      const x = Math.floor(f.x / CELL), y = Math.floor(f.y / CELL);
+      if (x >= 0 && y >= 0 && x < w && y < hgt) count[y * w + x] += 1;
+    }
+    for (let i = 0; i < count.length; i++) count[i] = Math.log1p(count[i]);         // one address with a hundred firms is not a sun
+    const wide = blur(count, w, hgt, 6), fine = blur(count, w, hgt, 1), light = wide.map((v, i) => v * .6 + fine[i] * .4);
+    const top = Math.max(.12, [...light].filter((v) => v > .002).sort((a, b) => a - b).at(-Math.ceil(light.length * .004)) || 0);
+    const own = kinds.length === 1 && !['unknown', 'skip'].includes(kinds[0]) ? colors[kinds[0]] : '', tones = own ? [own, own, own] : [colors.dim, colors.light, colors.text];
+    const c = document.createElement('canvas'), p = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d'));
+    c.width = 256; c.height = 1;
+    const ramp = p.createLinearGradient(0, 0, 256, 0);
+    tones.forEach((tone, i) => { ramp.addColorStop([0, .5, 1][i], tone); });
+    p.fillStyle = ramp;
+    p.fillRect(0, 0, 256, 1);
+    const tone = p.getImageData(0, 0, 256, 1).data;
+    c.width = w; c.height = hgt;
+    const out = p.createImageData(w, hgt);
+    light.forEach((v, i) => {
+      const t = Math.min(1, v / top) ** .62, at = Math.round(t * 255) * 4;
+      out.data.set([tone[at], tone[at + 1], tone[at + 2], t * 185], i * 4);
+    });
+    p.putImageData(out, 0, 0);
+    return c;
+  }
+
+  function drawGlow() {
     const { dpr } = size;
-    ctx.setTransform(view.k * dpr, 0, 0, view.k * dpr, view.x * dpr, view.y * dpr);
-    const line = (path, color, px) => { ctx.strokeStyle = color; ctx.lineWidth = px / view.k; ctx.stroke(path); };
-    ctx.lineJoin = 'round';
-    ctx.fillStyle = colors.land;
-    ctx.fill(paths.city);
-    ctx.fillStyle = colors.river;
-    ctx.fill(paths.river, 'evenodd');
-    line(paths.river, colors.river, 1.2);
-    line(paths.road, colors.road, 1 + growth() * .4);
-    line(paths.motorway, colors.road, 1.6 + growth() * .8);
-    line(paths.district, colors.line, 1);
-    line(paths.city, colors.edge, 1.6);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    glow ||= makeGlow();
+    low.setTransform(dpr, 0, 0, dpr, SPARE * dpr, SPARE * dpr);
+    low.globalAlpha = 1 - apart() * .8;
+    low.imageSmoothingQuality = 'high';
+    low.drawImage(glow, view.x, view.y, glow.width * CELL * view.k, glow.height * CELL * view.k);
+  }
+
+  function drawCrowd() {
+    const { dpr } = size, marks = apart(), grow = Math.round(growth() * (.5 + marks * .5) * 10) / 10;   // they grow out of the light
+    low.setTransform(dpr, 0, 0, dpr, SPARE * dpr, SPARE * dpr);
+    low.globalAlpha = Math.min(1, marks * 2);
+    if (marks) for (const kind of CROWD) {                  // what matters most is drawn last, on top
+      const { shape, r, rim } = kindOf(kind), at = visible(kind, SPARE);
+      if (rim) drawStamps(low, at, sprite(kind, grow)); else drawDots(at, kind, r * grow, shape === 'square' || r * grow < 2);
+    }
+    low.globalAlpha = 1;
+  }
+  function drawStamps(c, at, { c: stamp, half }) {
+    for (const [x, y] of at) c.drawImage(stamp, x - half, y - half, 2 * half, 2 * half);
+  }
+  function drawDots(at, kind, r, square) {
+    low.fillStyle = colors[kind];
+    low.beginPath();
+    for (const [x, y] of at) {
+      if (square) low.rect(x - r, y - r, 2 * r, 2 * r); else { low.moveTo(x + r, y); low.arc(x, y, r, 0, 7); }
+    }
+    low.fill();
+  }
+
+  /** The firms of a kind that are on the screen now (or `past` its edge), with their place on it. */
+  function visible(kind, past = 24) {
+    const at = [];
+    for (const f of byKind.get(kind) || []) {
+      const x = f.x * view.k + view.x, y = f.y * view.k + view.y;
+      if (x > -past && y > -past && x < size.w + past && y < size.h + past) at.push([x, y]);
+    }
+    return at;
+  }
+
+  function lay() {
+    clearTimeout(settling);
+    const w = Math.round((size.w + 2 * SPARE) * size.dpr), hgt = Math.round((size.h + 2 * SPARE) * size.dpr);
+    if (sheet.width !== w || sheet.height !== hgt) { sheet.width = w; sheet.height = hgt; }
+    low.setTransform(1, 0, 0, 1, 0, 0);
+    low.clearRect(0, 0, w, hgt);
+    drawGround();
+    drawCrowd();
+    placeLabels();
+    laid = { ...view };
+  }
+
+  /** Puts the sheet under the screen. While he zooms it is stretched a little and drawn anew when he stops. */
+  function slide() {
+    const by = laid ? view.k / laid.k : 0;
+    let x = 0, y = 0;
+    if (laid) { x = view.x - (laid.x + SPARE) * by; y = view.y - (laid.y + SPARE) * by; }
+    const covers = x <= 0 && y <= 0 && x + (size.w + 2 * SPARE) * by >= size.w && y + (size.h + 2 * SPARE) * by >= size.h;
+    if (!laid || !covers || by > 1.4 || by < .7) { lay(); x = y = -SPARE; } else if (Math.abs(by - 1) > 1e-6) {
+      clearTimeout(settling);
+      settling = setTimeout(() => { laid = null; draw(); }, 120);
+    }
+    const now = laid && laid.k === view.k ? 1 : by;
+    ctx.drawImage(sheet, x, y, (size.w + 2 * SPARE) * now, (size.h + 2 * SPARE) * now);
+  }
+
+  // The names of the districts keep clear of the firms that matter and of each other; one with no room waits for a closer look.
+
+  const LETTERS = '500 11px Inter, sans-serif';
+  function placeLabels() {
+    ctx.font = LETTERS;
+    const grow = growth(), at = (o) => [o.x * view.k, o.y * view.k];
+    const pins = TARGETS.flatMap((k) => (byKind.get(k) || []).map((f) => [...at(f), kindOf(k).r * grow + 3]));
+    /** @type {number[][]} */ const taken = [];
+    for (const l of [...labels].sort((a, b) => b.size - a.size)) {
+      l.wide ||= ctx.measureText(l.name).width / 2;
+      const [x, y] = at(l), w = l.wide + 2, others = labels.filter((o) => o !== l).map(at);
+      const near = 12 + 60 * view.k, free = ([dx, dy]) => Math.hypot(dx, dy) < near && pins.every(([px, py, r]) => Math.abs(px - x - dx) > w + r || Math.abs(py - y - dy) > 6 + r)
+        && taken.every(([tx, ty, tw]) => Math.abs(tx - x - dx) > w + tw + 6 || Math.abs(ty - y - dy) > 18)
+        && others.every(([ox, oy]) => Math.hypot(ox - x - dx, oy - y - dy) > Math.hypot(dx, dy));   // still nearest to its own district
+      l.to = (l.to ? [l.to, ...NUDGES] : NUDGES).find(free) || null;
+      if (l.to) taken.push([x + l.to[0], y + l.to[1], w]);
+    }
   }
 
   function drawLabels() {
-    ctx.font = '600 11px Inter, sans-serif';
+    ctx.font = LETTERS;
     ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = colors.bg;
-    ctx.fillStyle = colors.text;
-    const taken = [];
-    for (const l of [...labels].sort((a, b) => b.size - a.size)) {
-      const x = l.x * view.k + view.x, y = l.y * view.k + view.y;
-      if (x < 0 || y < 0 || x > size.w || y > size.h) continue;
-      if (taken.some((t) => Math.abs(t.x - x) < 58 && Math.abs(t.y - y) < 18)) continue;
-      taken.push({ x, y });
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = colors.land;
+    for (const l of labels) {
+      if (!l.to) continue;
+      const x = l.x * view.k + view.x + l.to[0], y = l.y * view.k + view.y + l.to[1];
+      if (x < -60 || y < -20 || x > size.w + 60 || y > size.h + 20) continue;
+      ctx.globalAlpha = .85;
       ctx.strokeText(l.name, x, y);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = l.name === named ? colors.ring : colors.text;
       ctx.fillText(l.name, x, y);
     }
   }
 
-  /** The firms of a kind that are on the screen now, with their place on it. */
-  function visible(kind) {
-    return (byKind.get(kind) || []).map((f) => [f.x * view.k + view.x, f.y * view.k + view.y])
-      .filter(([x, y]) => x > -20 && y > -20 && x < size.w + 20 && y < size.h + 20);
-  }
-
-  /** The thousands of small marks go down as one shape per kind, the few hundred that matter as stamps with their own rim. */
-  function drawPins() {
-    const grow = growth(), crowd = Math.min(1, .5 + Math.log2(Math.max(1, zoom())) * .2);   // from afar the crowd is a haze
-    const some = (byKind.get('first')?.length || 0) + (byKind.get('look')?.length || 0) > 0;
-    for (const kind of RANK) {                            // what matters most is drawn last, on top
-      ctx.globalAlpha = some && kind !== 'first' && kind !== 'look' ? crowd : 1;
-      const { shape, r, rim } = kindOf(kind);
-      if (rim) drawStamps(visible(kind), sprite(kind, grow)); else drawDots(visible(kind), kind, r * grow, shape === 'square' || r * grow < 2);
-    }
-    ctx.globalAlpha = 1;
-  }
-  function drawStamps(at, { c, half }) {
-    for (const [x, y] of at) ctx.drawImage(c, x - half, y - half, 2 * half, 2 * half);
-  }
-  function drawDots(at, kind, r, square) {
-    ctx.fillStyle = colors[kind];
-    ctx.beginPath();
-    for (const [x, y] of at) {
-      if (square) ctx.rect(x - r, y - r, 2 * r, 2 * r); else { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, 7); }
-    }
-    ctx.fill();
-  }
-
   function paint() {
+    cancelAnimationFrame(frame);
     frame = 0;
     if (!size.w || !paths.river) return;
     colors ||= palette();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawBase();
-    drawPins();
+    ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+    ctx.clearRect(0, 0, size.w, size.h);
+    slide();
     drawLabels();
+    for (const kind of TARGETS) drawStamps(ctx, visible(kind), sprite(kind, growth()));
     drawHot();
   }
 
+  /** The firm whose card is open, with its own mark: from afar its neighbours may still be a glow. */
   function drawHot() {
-    const f = hot && firms.find((x) => x.id === hot);
+    const f = hot && everyone.find((x) => x.id === hot);
     if (!f) return;
+    const x = f.x * view.k + view.x, y = f.y * view.k + view.y, grow = Math.max(1, growth());
+    if (kindOf(f.segment).rim) drawStamps(ctx, [[x, y]], sprite(f.segment, grow));
     ctx.beginPath();
-    ctx.arc(f.x * view.k + view.x, f.y * view.k + view.y, 12, 0, 7);
+    ctx.arc(x, y, 9 + 4 * grow, 0, 7);
     ctx.strokeStyle = colors.ring;
     ctx.lineWidth = 2;
     ctx.stroke();
@@ -206,14 +370,14 @@ export function cityMap(opts) {
     over.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
     over.clearRect(0, 0, size.w, size.h);
     over.strokeStyle = colors.first;
-    over.lineWidth = 1.5;
+    over.lineWidth = 1.2;
     const grow = growth();
     visible('first').forEach(([x, y], i) => {
-      const t = ((now / 2600 + i * .37) % 1) * 1.6;
+      const t = ((now / 4800 + i * .37) % 1) * 2.6;
       if (t > 1) return;
-      over.globalAlpha = (1 - t) * .8;
+      over.globalAlpha = (1 - t) ** 2 * .6;
       over.beginPath();
-      over.arc(x, y, (6 + 14 * t) * grow, 0, 7);
+      over.arc(x, y, (7 + 11 * (1 - (1 - t) ** 2)) * grow, 0, 7);
       over.stroke();
     });
   }
@@ -251,8 +415,8 @@ export function cityMap(opts) {
     pick.hidden = true;
     draw();
   }
-  function zoomBy(by) {
-    const cx = size.w / 2, cy = size.h / 2, k = Math.max(fitted * .9, Math.min(fitted * MAX, view.k * by)), f = k / view.k;
+  function zoomBy(by, cx = size.w / 2, cy = size.h / 2) {
+    const k = Math.max(fitted * .9, Math.min(fitted * MAX, view.k * by)), f = k / view.k;
     glide(clamp({ k, x: cx - (cx - view.x) * f, y: cy - (cy - view.y) * f }));
   }
 
@@ -271,13 +435,31 @@ export function cityMap(opts) {
     gliding = requestAnimationFrame(step);
   }
 
-  /** Moves to where these firms are: a district he picked. The few far-off ones do not stretch the view. */
-  function focus(list) {
+  /** Where these firms are. The few far-off ones do not stretch the view. */
+  function around(list) {
     const at = list.filter((f) => f.x != null);
-    aim = list;
-    if (at.length < 2) return glide(fitAll());
+    if (at.length < 2) return fitAll();
     const cut = (key, p) => at.map((f) => f[key]).sort((a, b) => a - b)[Math.round((at.length - 1) * p)];
-    return glide(fit({ x0: cut('x', .03), x1: cut('x', .97), y0: cut('y', .03), y1: cut('y', .97) }, 14));
+    return fit({ x0: cut('x', .03), x1: cut('x', .97), y0: cut('y', .03), y1: cut('y', .97) }, 14);
+  }
+  /** Moves to a district he picked. */
+  function focus(list) {
+    aim = list;
+    if (size.w) glide(around(list));
+  }
+  /** The open firm in the middle of what its panel leaves free, close enough to see its street. */
+  function facing() {
+    const f = hot && everyone.find((x) => x.id === hot);
+    if (!f) return null;
+    const k = Math.max(view.k, fitted * CLOSE), room = size.w - covered < 120 ? size.w : size.w - covered;
+    return clamp({ k, x: room / 2 - f.x * k, y: size.h / 2 - f.y * k });
+  }
+  /** Straight to where the map should be: it just got its size or its base. */
+  function settle() {
+    if (!size.w) return;
+    cancelAnimationFrame(gliding);
+    Object.assign(view, facing() || around(aim));
+    draw();
   }
 
   function setFull(on) {
@@ -295,7 +477,9 @@ export function cityMap(opts) {
   /** The firms under a point: the most important kind there, nearest first. */
   function under(px, py, reach) {
     let best = -1, hits = [];
+    const crowd = apart() > .3;                            // a firm still in the glow can't be meant
     for (const f of firms) {
+      if (!crowd && !TARGETS.includes(f.segment)) continue;
       const d = Math.hypot(f.x * view.k + view.x - px, f.y * view.k + view.y - py);
       if (d > reach) continue;
       const rank = RANK.indexOf(f.segment);
@@ -307,12 +491,22 @@ export function cityMap(opts) {
     return top ? hits.map((x) => x.f).filter((f) => Math.hypot(f.x - top.x, f.y - top.y) * view.k <= SAME) : [];
   }
 
+  /** A tap into the lights goes in, to where they are firms. */
+  const inGlow = (px, py) => apart() <= .3 && firms.some((f) => Math.hypot(f.x * view.k + view.x - px, f.y * view.k + view.y - py) < TAP);
+
+  /** The district whose name is under a point. */
+  function nameAt(px, py) {
+    if (!opts.onDistrict) return '';
+    return labels.find((l) => l.to && districts.has(l.name) && Math.abs(l.x * view.k + view.x + l.to[0] - px) < l.wide + 6 && Math.abs(l.y * view.k + view.y + l.to[1] - py) < 12)?.name || '';
+  }
+
   function tapAt(px, py) {
     tip.hidden = true;
     const hits = under(px, py, TAP);
     if (hits.length < 2) {
       pick.hidden = true;
-      if (hits[0]) opts.onFirm(hits[0].id);
+      const name = nameAt(px, py);
+      if (hits[0]) opts.onFirm(hits[0].id); else if (name) opts.onDistrict?.(name); else if (inGlow(px, py)) zoomBy(3, px, py);
       return;
     }
     pick.replaceChildren(h('b', null, `${num(hits.length)} firms at this spot`), h('div', null, hits.slice(0, 30).map((f) =>
@@ -323,8 +517,9 @@ export function cityMap(opts) {
   }
 
   function hover(e) {
-    const r = canvas.getBoundingClientRect(), f = under(e.clientX - r.left, e.clientY - r.top, 8)[0];
-    canvas.style.cursor = f ? 'pointer' : '';
+    const r = canvas.getBoundingClientRect(), f = under(e.clientX - r.left, e.clientY - r.top, 8)[0], name = f ? '' : nameAt(e.clientX - r.left, e.clientY - r.top);
+    canvas.style.cursor = f || name ? 'pointer' : '';
+    if (name !== named) { named = name; draw(); }
     tip.hidden = !f;
     if (!f) return;
     tip.replaceChildren(h('b', null, f.name), h('div', { class: 'row' }, mark(f.segment), h('span', null, kindOf(f.segment).label)),
@@ -393,12 +588,14 @@ export function cityMap(opts) {
   function measure() {
     const w = box.clientWidth, hgt = box.clientHeight, dpr = Math.min(3, devicePixelRatio || 1);
     if (!w || (w === size.w && hgt === size.h && dpr === size.dpr)) return;
-    const whole = !size.w || Math.abs(view.k - fitted) < fitted * .02, cx = (size.w / 2 - view.x) / view.k, cy = (size.h / 2 - view.y) / view.k;
+    const first = !size.w, whole = first || Math.abs(view.k - fitted) < fitted * .02, cx = (size.w / 2 - view.x) / view.k, cy = (size.h / 2 - view.y) / view.k;
     size = { w, h: hgt, dpr };
     canvas.width = beat.width = Math.round(w * dpr);
     canvas.height = beat.height = Math.round(hgt * dpr);
+    laid = null;
     const all = fitAll();
     Object.assign(view, whole ? all : { k: view.k, x: w / 2 - cx * view.k, y: hgt / 2 - cy * view.k });
+    if (first) settle();                                  // it may have been asked to go somewhere while hidden
     paint();
   }
   new ResizeObserver(measure).observe(box);
@@ -410,13 +607,20 @@ export function cityMap(opts) {
     /** @param {any[]} list the firms that fit the filters */
     show(list) {
       firms = list.filter((f) => f.x != null);
+      laid = glow = null;
       byKind = new Map(RANK.map((k) => [k, firms.filter((f) => f.segment === k)]));
       none.hidden = firms.length > 0;
       pick.hidden = true;
       canvas.setAttribute('aria-label', `Map of ${num(firms.length)} firms. The list below holds the same firms.`);
       draw();
     },
-    /** Rings one firm: the one whose card is open. @param {string} id */
-    ring(id) { hot = id; draw(); },
+    /** Rings one firm, the one whose card is open, and glides to it; '' takes the ring off and stays put.
+     * @param {string} id  @param {{ right?: number }} [free] `right`: how much of the map the card covers, px */
+    ring(id, { right = 0 } = {}) {
+      hot = id;
+      covered = right;
+      const to = size.w ? facing() : null;
+      if (to) glide(to); else draw();
+    },
   };
 }
