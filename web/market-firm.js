@@ -88,7 +88,7 @@ function links(f, city) {
     go(f.phone && `tel:${String(f.phone).replaceAll(/[^\d+]/g, '')}`, 'phone', 'Call', { title: f.phone }));
 }
 
-function body(f, niche, city, reload) {
+function body(f, niche, city) {
   const rings = scores({ looks: f.looks?.score, looksWhy: f.looks?.why, sells: f.sells?.score, need: f.need, speed: f.speed?.shown, age: f.age, money: f.money });
   const lacks = [...new Set(f.sells?.missing || f.why_need || [])], seen = [f.looks?.why, f.eye].filter(Boolean);
   return [screens(f), h('div', { class: 'mk-d-head' }, screens(f) ? null : tile(niche, 'big'), h('div', null, h('h2', null, f.name), h('p', { class: 'mk-meta' }, kindChip(f.segment || 'unknown'), nicheChip(niche),
@@ -96,7 +96,7 @@ function body(f, niche, city, reload) {
     links(f, city),
     rings.length ? h('div', { class: 'mk-gauges' }, rings) : h('p', { class: 'mk-small' }, 'Not judged yet: only its place and site are known.'),
     f.pitch ? h('p', { class: 'mk-pitch' }, ic('bulb'), h('span', null, h('b', null, 'Show the owner first'), cap(f.pitch))) : null,
-    f.wants === 'no' ? noWant(f.wants_why) : null, nextMove(f, reload), ...extras(f),
+    f.wants === 'no' ? noWant(f.wants_why) : null, ...extras(f),
     tags('What the site lacks', lacks.map(lack)), tags('Why they can pay', (f.why_money || []).map(pays)),
     list('Seen on the site', 'eye', seen, 'seen'), list('Watch out', 'alert', [...(f.watch || []), ...(niche?.limit ? [niche.limit] : [])], 'watch'), ...facts(f)].filter(Boolean);
 }
@@ -106,7 +106,8 @@ function body(f, niche, city, reload) {
 export function firmPanel({ onClose, onStep, where }) {
   const inside = h('div', { class: 'mk-d-body' }), close = h('button', { type: 'button', class: 'mk-x', 'aria-label': 'Close', onclick: onClose }, ic('cross')), count = h('span', { class: 'mk-small' });
   const back = h('button', { type: 'button', class: 'mk-x', 'aria-label': 'The firm before', onclick: () => onStep(-1) }, ic('up')), on = h('button', { type: 'button', class: 'mk-x', 'aria-label': 'The next firm', onclick: () => onStep(1) }, ic('down'));
-  const scroll = h('div', { class: 'mk-d-scroll' }, inside), el = h('aside', { class: 'mk-d', id: 'mk-drawer', 'aria-label': 'Firm', hidden: true }, h('div', { class: 'mk-d-bar' }, back, on, count, close), scroll);
+  const foot = h('footer', { class: 'mk-d-foot', hidden: true }), scroll = h('div', { class: 'mk-d-scroll' }, inside), el = h('aside', { class: 'mk-d', id: 'mk-drawer', 'aria-label': 'Firm', hidden: true }, h('div', { class: 'mk-d-bar' }, back, on, count, close), scroll, foot);
+  const act = (move) => { foot.hidden = !move; foot.replaceChildren(...(move ? [move] : [])); };
   let now = '';
   /** @type {any} */ let opener = null;
   document.addEventListener('keydown', (e) => {
@@ -123,7 +124,7 @@ export function firmPanel({ onClose, onStep, where }) {
   async function load(id, niche, city) {
     try {
       const f = await api(marketUrl('firm', { id }));
-      if (now === id) inside.replaceChildren(...body(f, niche, city, () => void load(id, niche, city)));
+      if (now === id) inside.replaceChildren(...body(f, niche, city)); if (now === id) act(nextMove(f, () => void load(id, niche, city)));
     } catch (e) {
       if (now === id) inside.replaceChildren(h('p', { class: 'error' }, e.message));
     }

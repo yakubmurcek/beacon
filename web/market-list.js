@@ -29,10 +29,10 @@ function row(f, niche, agent, { href, on, i, open }) {
   h('span', { class: 'mk-row-r', title: kindOf(f.segment).label }, mark(f.segment)));
 }
 
-/** @param {{ onOpen: (id: string) => void, onSort: (key: string) => void, href: (id: string) => string, niche: (id: string) => any, agent: (id: string) => string, empty: () => HTMLElement }} o */
-export function firmList({ onOpen, onSort, href, niche, agent, empty }) {
+/** @param {{ onOpen: (id: string) => void, onSort: (key: string) => void, href: (id: string) => string, niche: (id: string) => any, agent: (id: string) => string, kinds: HTMLElement, empty: () => HTMLElement }} o */
+export function firmList({ onOpen, onSort, href, niche, agent, kinds, empty }) {
   const rows = h('div', { class: 'mk-rows' }), end = h('div', { class: 'mk-rows-end', 'aria-hidden': 'true' }), scroll = h('div', { class: 'mk-scroll', tabindex: -1 }, rows, end), head = h('div', { class: 'mk-list-head' });
-  const el = h('section', { class: 'mk-listcol', id: 'list', 'aria-label': 'Firms' }, head, scroll);
+  const el = h('section', { class: 'mk-listcol', id: 'list', 'aria-label': 'Firms' }, kinds, head, scroll);
   /** @type {any[]} */ let list = [];
   let shown = 0, now = '';
   const more = () => {

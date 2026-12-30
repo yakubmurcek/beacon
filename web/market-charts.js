@@ -1,7 +1,7 @@
 // The pictures of /market: the funnel, and what the
 // sites are built with. Each mark carries its own words; a tap filters the page (market.js).
 import { h, num } from './shared.js';
-import { AI, cap, compact, ic, madeWith, outLink } from './market-parts.js';
+import { AI, cap, compact, ic, madeWith, outLink, STATES } from './market-parts.js';
 
 // ------------------------------------------------------------------ the funnel
 
@@ -48,13 +48,15 @@ export function countUp(el) {
 // ------------------------------------------------------------------ what the sites are built with
 
 /** Which tool built each site, and how many an AI built. `count(key, value)`: the firms that filter would show.
- * @param {{ builders: [string, number][], unknown: number, ai: any, st: Record<string, string>, count: (key: string, v: string) => number, onPick: (key: string, v: string) => void, whole: boolean }} o */
-export function builtBlock({ builders, unknown, ai, st, count, onPick, whole }) {
+ * @param {{ builders: [string, number][], unknown: number, ai: any, st: Record<string, string>, count: (key: string, v: string) => number, onPick: (key: string, v: string) => void, whole: boolean, states: [string, number][] }} o */
+export function builtBlock({ builders, unknown, ai, st, count, onPick, whole, states }) {
   const bar = (key, v, name, n, max, cls, icon) => h('button', { type: 'button', class: `mk-hbar ${cls}${st[key] === v ? ' on' : ''}`, 'aria-pressed': String(st[key] === v), 'data-k': `${key}:${v}`, onclick: () => onPick(key, st[key] === v ? '' : v) },
     h('span', null, icon, name), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${100 * n / max}%` })), h('b', null, num(n)));
   const list = builders.slice(0, 12), top = Math.max(1, ...list.map(([, n]) => n)), sure = Object.keys(AI).map((k) => ({ k, n: count('ai', k) })), most = Math.max(1, ...sure.map((x) => x.n));
   const tools = (ai.tools || []).map((t) => ({ name: t.name, n: count('ai', `tool:${t.name}`) })).filter((t) => t.n).sort((a, b) => b.n - a.n).slice(0, 6), best = Math.max(1, ...tools.map((t) => t.n));
+  const widest = Math.max(1, ...states.map(([, n]) => n));
   return h('div', { class: 'mk-ai' },
+    h('section', null, h('h3', null, 'Do they have a website'), states.map(([k, n]) => bar('state', k, STATES[k], n, widest, 'state', ic('globe')))),
     h('section', null, h('h3', null, 'Built with'), list.length ? list.map(([name, n]) => bar('builder', name, name, n, top, 'made', madeWith(name))) : h('p', { class: 'mk-small' }, 'No tool recognised in this selection.'),
       unknown ? h('p', { class: 'mk-small' }, `${num(unknown)} more carry no mark we know`) : null),
     h('section', null, h('h3', null, 'Built by an AI: how sure'), sure.map((x) => bar('ai', x.k, AI[x.k], x.n, most, x.k, ic('spark'))),

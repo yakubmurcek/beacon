@@ -1,6 +1,6 @@
 // Market (/market): who in one city could want a new website, who already has an AI-built one, which niches pay, and whom
 // to approach first. Reads GET /api/market once (hub/marketmap.py; the numbers come from the brain, never from here) and
-// filters in the browser. One screen to work in: the filters on top, the firms on the left all the time, and on the right
+// filters in the browser. One screen to work in: the filters in one row, the firms (first those worth a letter) on the left all the time, and on the right
 // a picture of the same firms (niches, map, funnel, what they are built with) that filters them; a firm opens over it.
 // Every city the brain has a file for is a button on top; another city is another page load (?city=).
 import { $, api, dayMonth, emptyState, h, num, showError } from './shared.js';
@@ -9,16 +9,16 @@ import { firmPanel } from './market-firm.js';
 import { firmList, SORTS } from './market-list.js';
 import { cityMap } from './market-map.js';
 import { board, byTargets, nicheView, SOLID } from './market-niches.js';
-import { AI, at, cap, hue, ic, KINDS, mark, marketUrl, nicheIcon, OLD, outLink, RANK, SLOW, STATES, UGLY } from './market-parts.js';
+import { AI, at, cap, hue, ic, KINDS, mark, marketUrl, OLD, outLink, RANK, SLOW, STATES, UGLY } from './market-parts.js';
 
-const TABS = { niches: ['store', 'Niches'], map: ['pin', 'Map'], funnel: ['funnel', 'Funnel'], built: ['wrench', 'Built with'], sources: ['book', 'Sources'] };
+const TABS = { niches: ['store', 'Niches'], map: ['pin', 'Map'], funnel: ['funnel', 'Funnel'], built: ['globe', 'Websites'], sources: ['book', 'Sources'] };
 /** @type {any} */ let data = null;
 /** @type {any[]} */ let firms = [];
 /** @type {Map<string, any>} */ let niches = new Map();
-const EMPTY = { niche: '', segment: '', district: '', state: '', ai: '', ads: '', stale: '', builder: '', ugly: '', slow: '', old: '', q: '' };
+const EMPTY = { niche: '', segment: 'first', district: '', state: '', ai: '', ads: '', stale: '', builder: '', ugly: '', slow: '', old: '', q: '' };
 const KEYS = Object.keys(EMPTY);
 /** @type {Record<string, string>} */ const st = { ...EMPTY };
-let firm = '', open = '', tab = 'niches', sort = 'best';
+let firm = '', tab = 'niches', sort = 'best';
 
 const fold = (text) => String(text || '').normalize('NFD').replaceAll(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -26,7 +26,7 @@ const fold = (text) => String(text || '').normalize('NFD').replaceAll(/[\u0300-\
 
 const TESTS = {
   niche: (f, v) => f.niche === v,
-  segment: (f, v) => f.segment === v,
+  segment: (f, v) => v === 'all' || f.segment === v,
   district: (f, v) => f.district === v,
   state: (f, v) => (f.state || 'unknown') === v,
   ads: (f) => Boolean(f.ads),
@@ -42,9 +42,9 @@ const TESTS = {
   },
 };
 
-/** The firms that fit the bar; `skip` leaves one filter out, for the counts on that filter's own chips. */
-function fitting(skip = '') {
-  const on = KEYS.filter((k) => st[k] && k !== skip).map((k) => /** @type {[string, string]} */ ([k, k === 'q' ? fold(st[k].trim()) : st[k]]));
+/** The firms that fit the bar; `skip` leaves filters out, for the counts on their own chips. */
+function fitting(...skip) {
+  const on = KEYS.filter((k) => st[k] && !skip.includes(k)).map((k) => /** @type {[string, string]} */ ([k, k === 'q' ? fold(st[k].trim()) : st[k]]));
   return on.length ? firms.filter((f) => on.every(([k, v]) => TESTS[k](f, v))) : firms;
 }
 function tally(list, key) {
@@ -52,31 +52,28 @@ function tally(list, key) {
   for (const f of list) n.set(f[key], (n.get(f[key]) || 0) + 1);
   return n;
 }
-const filtered = () => KEYS.some((k) => st[k]);
+const filtered = () => KEYS.some((k) => k !== 'segment' && st[k]);
 
-const DIMS = {
-  niche: { icon: 'store', name: 'Niche', word: (v) => niches.get(v)?.label || v,
-    options: (n) => [...niches.values()].map((x) => ({ v: x.id, label: x.label, icon: ic(nicheIcon(x)), n: n.get(x.id) })).sort((a, b) => (b.n || 0) - (a.n || 0)) },
-  district: { icon: 'pin', name: 'District', word: (v) => v,
-    options: (n) => [...new Set(firms.map((f) => f.district).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((d) => ({ v: d, label: d, n: n.get(d) })) },
-  state: { icon: 'globe', name: 'Website', word: (v) => STATES[v] || v, options: (n) => Object.entries(STATES).map(([v, label]) => ({ v, label, n: n.get(v) })) },
-};
+/** A filter picked in a picture (a niche, a district, a tool), as a chip that takes it away again. @type {Record<string, [string, (v: string) => string]>} */
+const PICKED = { niche: ['store', (v) => niches.get(v)?.label || v], district: ['pin', (v) => v], state: ['globe', (v) => STATES[v] || v], builder: ['wrench', (v) => v],
+  ai: ['spark', (v) => (AI[v] ? `AI: ${AI[v]}` : v.replace('tool:', ''))] };
 
 /** A filter that is only on or off: its icon, its word. @type {[string, string, string][]} */
 const FLAGS = [['ugly', 'eye', 'Looks bad'], ['slow', 'bolt', 'Slow'], ['old', 'clock', 'Old'], ['ads', 'megaphone', 'Set up for ads'], ['stale', 'calendar', 'Outdated hours']];
 
 /** Changes the filters and paints. @param {Record<string, string>} change */
-function set(change, { keep = false } = {}) {
+function set(change) {
   Object.assign(st, change);
-  if (!keep) open = '';
   remember();
   paint();
   if ('district' in change || !filtered()) map.focus(st.district ? fitting() : []);
 }
-const toggle = (key, v) => set({ [key]: st[key] === v ? '' : v });
+const toggle = (key, v) => set({ [key]: st[key] === v ? EMPTY[key] : v });
+/** Opens a niche with the firms worth most in it; a niche without one shows all it has. */
+const pickNiche = (id) => set({ niche: id, segment: ['first', 'look'].find((k) => firms.some((f) => f.niche === id && f.segment === k)) || 'all' });
 
 function query(id = firm) {
-  const q = new URLSearchParams(KEYS.filter((k) => st[k]).map((k) => [k, st[k]]));
+  const q = new URLSearchParams(KEYS.filter((k) => st[k] !== EMPTY[k]).map((k) => [k, st[k]]));
   if (at.city !== data.cities[0].slug) q.set('city', at.city);
   if (tab !== 'niches') q.set('tab', tab);
   if (sort !== 'best') q.set('sort', sort);
@@ -86,7 +83,7 @@ function query(id = firm) {
 const remember = () => history.replaceState(history.state, '', query());
 function recall() {
   const q = new URLSearchParams(location.search);
-  for (const k of KEYS) st[k] = q.get(k) || '';
+  for (const k of KEYS) st[k] = q.get(k) || EMPTY[k];
   firm = q.get('firm') || '';
   tab = Object.hasOwn(TABS, q.get('tab') || '') ? String(q.get('tab')) : 'niches';
   sort = Object.hasOwn(SORTS, q.get('sort') || '') ? String(q.get('sort')) : 'best';
@@ -95,29 +92,18 @@ function recall() {
 // ------------------------------------------------------------------ the bar
 
 const search = /** @type {HTMLInputElement} */ (h('input', { type: 'search', class: 'mk-search', placeholder: 'Find a firm', 'aria-label': 'Find a firm', enterkeyhint: 'search',
-  oninput: () => { clearTimeout(typing); typing = setTimeout(() => set({ q: search.value }, { keep: true }), 120); } }));
+  oninput: () => { clearTimeout(typing); typing = setTimeout(() => set({ q: search.value, segment: search.value ? 'all' : EMPTY.segment }), 120); } }));
 /** @type {any} */ let typing;
-const pills = h('div', { class: 'mk-pills' }), kinds = h('div', { class: 'mk-kinds', role: 'group', 'aria-label': 'Kinds of firm' }), drop = h('div', { class: 'mk-drop', id: 'mk-drop', hidden: true });
-const bar = h('div', { class: 'mk-bar', id: 'filters' }, h('div', { class: 'mk-bar-in' }, h('label', { class: 'mk-find' }, ic('search'), search), pills), kinds, drop);
+const pills = h('div', { class: 'mk-pills' }), kinds = h('div', { class: 'mk-kinds', role: 'group', 'aria-label': 'Kinds of firm' });
+const bar = h('div', { class: 'mk-bar', id: 'filters' }, h('div', { class: 'mk-bar-in' }, h('label', { class: 'mk-find' }, ic('search'), search), pills));
 
 function paintBar() {
-  const pill = (k) => {
-    const d = DIMS[k];
-    return h('button', { type: 'button', class: `mk-pill${st[k] ? ' set' : ''}${open === k ? ' open' : ''}`, 'aria-expanded': String(open === k), 'aria-controls': 'mk-drop', 'data-k': `dim:${k}`,
-      onclick: () => { open = open === k ? '' : k; paintBar(); } }, ic(d.icon), st[k] ? d.word(st[k]) : d.name, ic('down'));
-  };
   const flag = ([k, icon, name]) => {
     const n = fitting(k).filter((f) => TESTS[k](f, '1')).length;
     return n || st[k] ? h('button', { type: 'button', class: `mk-pill${st[k] ? ' set' : ''}`, 'aria-pressed': String(Boolean(st[k])), 'data-k': `dim:${k}`, onclick: () => toggle(k, '1') }, ic(icon), name, h('b', null, num(n))) : null;
   };
-  const picked = [st.builder ? ['builder', 'wrench', st.builder] : null, st.ai ? ['ai', 'spark', AI[st.ai] ? `AI: ${AI[st.ai]}` : st.ai.replace('tool:', '')] : null].filter((x) => x != null);
-  pills.replaceChildren(...[...Object.keys(DIMS).map(pill), ...FLAGS.map(flag), ...picked.map(([k, icon, word]) => h('button', { type: 'button', class: 'mk-pill set', 'data-k': `dim:${k}`, onclick: () => set({ [k]: '' }) }, ic(icon), word, ic('cross'))),
-    filtered() ? h('button', { type: 'button', class: 'mk-pill clear', 'data-k': 'clear', onclick: clear }, ic('cross'), 'Clear') : null].filter((x) => x != null));
-  drop.hidden = !open;
-  if (!open) return;
-  const rest = fitting(open), by = tally(rest, open), choices = DIMS[open].options(by, rest).filter((o) => o.n || o.v === st[open]);
-  drop.replaceChildren(h('div', { class: 'filters', role: 'group', 'aria-label': DIMS[open].name }, choices.map((o) =>
-    h('button', { type: 'button', class: `chip${st[open] === o.v ? ' on' : ''}`, 'aria-pressed': String(st[open] === o.v), 'data-k': `${open}:${o.v}`, onclick: () => toggle(open, o.v) }, o.icon || null, o.label, h('b', null, num(o.n || 0))))));
+  const picked = Object.entries(PICKED).filter(([k]) => st[k]).map(([k, [icon, word]]) => h('button', { type: 'button', class: 'mk-pill set', 'data-k': `dim:${k}`, 'aria-label': `Take away ${word(st[k])}`, onclick: () => set({ [k]: '' }) }, ic(icon), word(st[k]), ic('cross')));
+  pills.replaceChildren(...[...picked, ...FLAGS.map(flag), filtered() ? h('button', { type: 'button', class: 'mk-pill clear', 'data-k': 'clear', onclick: clear }, ic('cross'), 'Clear') : null].filter((x) => x != null));
 }
 
 function clear() {
@@ -127,7 +113,7 @@ function clear() {
 
 // ------------------------------------------------------------------ the parts under it
 
-const names = (list) => list.flatMap((n, i) => [i ? (i === list.length - 1 ? ' and ' : ', ') : '', h('a', { class: 'mk-name', style: hue(n), href: `?niche=${encodeURIComponent(n.id)}`, onclick: (e) => { e.preventDefault(); show(''); set({ niche: n.id }); } }, n.label)]);
+const names = (list) => list.flatMap((n, i) => [i ? (i === list.length - 1 ? ' and ' : ', ') : '', h('a', { class: 'mk-name', style: hue(n), href: `?niche=${encodeURIComponent(n.id)}`, onclick: (e) => { e.preventDefault(); show(''); if (tab !== 'niches') turn('niches'); pickNiche(n.id); } }, n.label)]);
 
 function hero() {
   const top = [...niches.values()].sort(byTargets).filter((n) => n.first >= SOLID).slice(0, 3);
@@ -137,14 +123,14 @@ function hero() {
 }
 
 const map = cityMap({ onFirm: (id) => show(id), nicheName: (id) => niches.get(id)?.label || 'Other', onDistrict: (name) => toggle('district', name) });
-const list = firmList({ onOpen: (id) => show(id), onSort: (key) => { sort = key; remember(); list.show(fitting(), sort); list.mark(firm); }, href: (id) => query(id), niche: (id) => niches.get(id), agent: (id) => data.agents[id],
+const list = firmList({ onOpen: (id) => show(id), onSort: (key) => { sort = key; remember(); list.show(fitting(), sort); list.mark(firm); }, href: (id) => query(id), niche: (id) => niches.get(id), agent: (id) => data.agents[id], kinds,
   empty: () => emptyState('🔎', 'No firm fits these filters.', h('button', { type: 'button', onclick: clear }, 'Clear the filters')) });
 const panel = firmPanel({ onClose: () => { if (history.state?.firm) history.back(); else show(''); }, onStep: (by) => { const id = list.next(by); if (id) show(id); }, where: () => list.where() });
 
 /** The right side: one picture at a time, each filling the same room. */
-const nicheBox = h('div', { class: 'mk-view-scroll' }), built = h('div', { class: 'mk-view-scroll' }), funnelBox = h('div', { class: 'mk-view-scroll' }), sources = h('div', { class: 'mk-view-scroll' });
+const places = h('div', { class: 'mk-places', role: 'group', 'aria-label': 'District' }), nicheBox = h('div', { class: 'mk-view-scroll' }), built = h('div', { class: 'mk-view-scroll' }), funnelBox = h('div', { class: 'mk-view-scroll' }), sources = h('div', { class: 'mk-view-scroll' });
 /** @type {Record<string, HTMLElement>} */
-const views = { niches: h('div', { class: 'mk-view' }, nicheBox), map: h('div', { class: 'mk-view' }, map.el), funnel: h('div', { class: 'mk-view' }, funnelBox), built: h('div', { class: 'mk-view' }, built), sources: h('div', { class: 'mk-view' }, sources) };
+const views = { niches: h('div', { class: 'mk-view' }, nicheBox), map: h('div', { class: 'mk-view mk-mapview' }, places, map.el), funnel: h('div', { class: 'mk-view' }, funnelBox), built: h('div', { class: 'mk-view' }, built), sources: h('div', { class: 'mk-view' }, sources) };
 const tabs = h('div', { class: 'mk-tabs', role: 'tablist', 'aria-label': 'Picture of the market' });
 
 function turn(to) {
@@ -163,25 +149,36 @@ function turn(to) {
   if (to === 'built') paintBuilt();
 }
 
+/** The districts over the map, each with its firms: the names on the map itself come and go with the zoom. */
+function paintPlaces() {
+  const n = tally(fitting('district'), 'district'), all = [...new Set(firms.map((f) => f.district).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  places.replaceChildren(...all.map((d) => h('button', { type: 'button', class: `chip${st.district === d ? ' on' : ''}`, 'aria-pressed': String(st.district === d), 'data-k': `place:${d}`, onclick: () => toggle('district', d) }, d, h('b', null, num(n.get(d) || 0)))));
+}
+
 let drawn = '';
 function paintNiches() {
   const n = niches.get(st.niche), money = data.currency || 'Kč', onFirm = (id) => show(id);
-  nicheBox.replaceChildren(n ? nicheView(n, fitting(), money, { onClose: () => set({ niche: '' }), onFirm }) : board([...niches.values()], fitting(), money, { onPick: (id) => set({ niche: id }), onFirm }));
+  nicheBox.replaceChildren(n ? nicheView(n, fitting('segment'), money, { onClose: () => set({ niche: '', segment: EMPTY.segment }), onFirm }) : board([...niches.values()], fitting('segment'), money, { onPick: pickNiche, onFirm }));
   if (drawn !== st.niche) nicheBox.scrollTop = 0;
   drawn = st.niche;
 }
 
+/** The websites of all kinds of firm, whatever kind the list holds. */
 function paintBuilt() {
-  const rest = fitting('builder'), n = tally(rest.filter((f) => f.state === 'works' || f.state === 'free'), 'builder'), unknown = n.get(undefined) || n.get(null) || 0, ais = fitting('ai');
+  const n = tally(fitting('builder', 'segment').filter((f) => f.state === 'works' || f.state === 'free'), 'builder'), unknown = n.get(undefined) || n.get(null) || 0, ais = fitting('ai', 'segment'), by = tally(fitting('state', 'segment'), 'state');
   n.delete(undefined);
   n.delete(null);
-  built.replaceChildren(builtBlock({ builders: [...n].sort((a, b) => b[1] - a[1]), unknown, ai: data.ai, st, count: (k, v) => ais.filter((f) => TESTS[k](f, v)).length, onPick: (k, v) => set({ [k]: v }), whole: !filtered() }));
+  built.replaceChildren(builtBlock({ builders: [...n].sort((a, b) => b[1] - a[1]), unknown, ai: data.ai, st, states: Object.keys(STATES).map((k) => /** @type {[string, number]} */ ([k, (by.get(k) || 0) + (k === 'unknown' ? by.get(null) || 0 : 0)])).filter(([, x]) => x),
+    count: (k, v) => ais.filter((f) => TESTS[k](f, v)).length, onPick: (k, v) => set({ [k]: v, segment: v ? 'all' : EMPTY.segment }), whole: !filtered() }));
 }
 
+/** Which firms the list holds: the two kinds worth his time and all of them; what else there is shows under "All". */
 function paintKinds() {
-  const n = tally(fitting('segment'), 'segment');
-  kinds.replaceChildren(...[...RANK].reverse().map((k) => h('button', { type: 'button', class: `chip k-${k}${st.segment === k ? ' on' : ''}`, 'aria-pressed': String(st.segment === k), 'data-k': `kind:${k}`,
-    title: data.segments.find((x) => x.id === k)?.what || '', onclick: () => toggle('segment', k) }, mark(k), KINDS[k].label, h('b', null, num(n.get(k) || 0)))));
+  const n = tally(fitting('segment'), 'segment'), total = fitting('segment').length;
+  const kind = (k, cls) => h('button', { type: 'button', class: `${cls} k-${k}${st.segment === k ? ' on' : ''}`, 'aria-pressed': String(st.segment === k), 'data-k': `kind:${k}`, title: data.segments.find((x) => x.id === k)?.what || '', onclick: () => set({ segment: st.segment === k && cls === 'chip' ? 'all' : k }) }, mark(k), KINDS[k].label, h('b', null, num(n.get(k) || 0)));
+  const main = ['first', 'look'], more = [...RANK].reverse().filter((k) => !main.includes(k)), wide = !main.includes(st.segment);
+  kinds.replaceChildren(h('div', { class: 'mk-seg' }, main.map((k) => kind(k, 'mk-segb')), h('button', { type: 'button', class: `mk-segb${wide ? ' on' : ''}`, 'aria-pressed': String(wide), 'data-k': 'kind:all', onclick: () => set({ segment: 'all' }) }, 'All', h('b', null, num(total)))),
+    ...(wide ? [h('div', { class: 'mk-more' }, more.filter((k) => n.get(k) || st.segment === k).map((k) => kind(k, 'chip')))] : []));
 }
 
 function made() {
@@ -205,6 +202,7 @@ function paint() {
   paintKinds();
   if (tab === 'niches') paintNiches();
   if (tab === 'built') paintBuilt();
+  paintPlaces();
   map.show(now);
   list.show(now, sort);
   list.mark(firm);
@@ -225,7 +223,7 @@ function show(id, push = true) {
 function build() {
   for (const [k, el] of Object.entries(views)) { el.id = `view-${k}`; el.setAttribute('role', 'tabpanel'); el.setAttribute('aria-labelledby', `tab-${k}`); }
   const only = (change) => { search.value = ''; set({ ...EMPTY, ...change }); };
-  funnelBox.replaceChildren(funnel(data.funnel, { shows: { listed: { word: 'Show all of them', go: () => only({}) }, first: { word: 'Show them in the list', go: () => only({ segment: 'first' }) } } }));
+  funnelBox.replaceChildren(funnel(data.funnel, { shows: { listed: { word: 'Show all of them', go: () => only({ segment: 'all' }) }, first: { word: 'Show them in the list', go: () => only({ segment: 'first' }) } } }));
   sources.replaceChildren(made());
   $('view').replaceChildren(hero(), bar, h('div', { class: 'mk-work' }, list.el, h('section', { class: 'mk-stage', 'aria-label': 'Picture of the market' }, tabs, h('div', { class: 'mk-views' }, Object.values(views)), panel.el)));
   const top = /** @type {HTMLElement} */ (document.querySelector('.top'));
@@ -264,6 +262,4 @@ async function load() {
 }
 
 addEventListener('popstate', () => { if (!data) return; const was = tab; recall(); if (tab !== was) turn(tab); paint(); show(firm, false); });
-document.addEventListener('pointerdown', (e) => { if (open && !bar.contains(/** @type {Node} */ (e.target))) { open = ''; paintBar(); } });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) { open = ''; paintBar(); } });
 void load();
