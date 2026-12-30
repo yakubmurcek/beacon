@@ -44,6 +44,11 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
     rows.append(...list.slice(from, shown).map((f, i) => row(f, niche(f.niche), agent(f.id), { href: href(f.id), on: f.id === now, i, mixed, open: () => onOpen(f.id) })));
     end.hidden = shown >= list.length;
   };
+  /** Scrolls the list, and only the list, until the row shows. @param {HTMLElement} r */
+  const reveal = (r) => {
+    const y = r.offsetTop - scroll.offsetTop, room = scroll.clientHeight;
+    if (scroll.scrollHeight > room + 4 && (y < scroll.scrollTop || y + r.offsetHeight > scroll.scrollTop + room)) scroll.scrollTop = y - room / 3;
+  };
   new IntersectionObserver((all) => { if (all.some((x) => x.isIntersecting) && shown < list.length) more(); }, { rootMargin: '600px 0px' }).observe(end);
   return {
     el,
@@ -69,7 +74,7 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
         r.classList.toggle('on', on);
         if (on && r !== document.activeElement && rows.contains(document.activeElement)) r.focus({ preventScroll: true });   // the arrow keys take the focus along
         if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
-        if (on && scroll.scrollHeight > scroll.clientHeight + 4) { const a = r.offsetTop - scroll.offsetTop; if (a < scroll.scrollTop || a + r.offsetHeight > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = a - scroll.clientHeight / 3; }
+        if (on) reveal(r);
       }
     },
     /** The firm `by` rows away from the open one. */
