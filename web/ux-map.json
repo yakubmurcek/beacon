@@ -1338,17 +1338,17 @@
   {
    "id": "market.niches",
    "page": "market",
-   "label": "Niches by money and need",
+   "label": "Niches as cards, with their sites",
    "kind": "card",
-   "selector": ".mk-chart",
+   "selector": ".mk-board",
    "when": "with a market file in, open for the owner's login only"
   },
   {
    "id": "market.niche",
    "page": "market",
-   "label": "Best niches, or the picked one",
+   "label": "One niche, opened",
    "kind": "card",
-   "selector": ".mk-nichebox",
+   "selector": ".mk-one",
    "when": "with a market file in, open for the owner's login only"
   },
   {

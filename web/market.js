@@ -4,10 +4,11 @@
 // a picture of the same firms (niches, map, funnel, what they are built with) that filters them; a firm opens over it.
 // Every city the brain has a file for is a button on top; another city is another page load (?city=).
 import { $, api, dayMonth, emptyState, h, num, showError } from './shared.js';
-import { bestNiches, bubbles, builtBlock, byTargets, countUp, funnel, nichePanel, SOLID } from './market-charts.js';
+import { builtBlock, countUp, funnel } from './market-charts.js';
 import { firmPanel } from './market-firm.js';
 import { firmList, SORTS } from './market-list.js';
 import { cityMap } from './market-map.js';
+import { board, byTargets, nicheView, SOLID } from './market-niches.js';
 import { AI, at, cap, hue, ic, KINDS, mark, marketUrl, nicheIcon, OLD, outLink, RANK, SLOW, STATES, UGLY } from './market-parts.js';
 
 const TABS = { niches: ['store', 'Niches'], map: ['pin', 'Map'], funnel: ['funnel', 'Funnel'], built: ['wrench', 'Built with'], sources: ['book', 'Sources'] };
@@ -141,9 +142,9 @@ const list = firmList({ onOpen: (id) => show(id), onSort: (key) => { sort = key;
 const panel = firmPanel({ onClose: () => { if (history.state?.firm) history.back(); else show(''); }, onStep: (by) => { const id = list.next(by); if (id) show(id); }, where: () => list.where() });
 
 /** The right side: one picture at a time, each filling the same room. */
-const chart = h('div', { class: 'mk-chart' }), strip = h('div'), nicheBox = h('div', { class: 'mk-nichebox', hidden: true }), built = h('div', { class: 'mk-view-scroll' }), funnelBox = h('div', { class: 'mk-view-scroll' }), sources = h('div', { class: 'mk-view-scroll' });
+const nicheBox = h('div', { class: 'mk-view-scroll' }), built = h('div', { class: 'mk-view-scroll' }), funnelBox = h('div', { class: 'mk-view-scroll' }), sources = h('div', { class: 'mk-view-scroll' });
 /** @type {Record<string, HTMLElement>} */
-const views = { niches: h('div', { class: 'mk-view mk-niches' }, chart, strip, nicheBox), map: h('div', { class: 'mk-view' }, map.el), funnel: h('div', { class: 'mk-view' }, funnelBox), built: h('div', { class: 'mk-view' }, built), sources: h('div', { class: 'mk-view' }, sources) };
+const views = { niches: h('div', { class: 'mk-view' }, nicheBox), map: h('div', { class: 'mk-view' }, map.el), funnel: h('div', { class: 'mk-view' }, funnelBox), built: h('div', { class: 'mk-view' }, built), sources: h('div', { class: 'mk-view' }, sources) };
 const tabs = h('div', { class: 'mk-tabs', role: 'tablist', 'aria-label': 'Picture of the market' });
 
 function turn(to) {
@@ -162,25 +163,12 @@ function turn(to) {
   if (to === 'built') paintBuilt();
 }
 
-const tipBox = h('div', { class: 'tooltip mk-tip', hidden: true });
-const tip = {
-  show(e, title, rows, note = '') {
-    tipBox.replaceChildren(h('b', null, title), ...rows.map(([v, k]) => h('div', { class: 'row' }, h('strong', null, v), h('span', null, k))), ...(note ? [h('p', { class: 'mk-tipnote' }, note)] : []));
-    tipBox.hidden = false;
-    const r = e.currentTarget.getBoundingClientRect(), x = e.clientX || r.right, y = e.clientY || r.bottom;
-    tipBox.style.left = `${Math.max(8, Math.min(innerWidth - tipBox.offsetWidth - 8, x + 14))}px`;
-    tipBox.style.top = `${Math.max(8, Math.min(innerHeight - tipBox.offsetHeight - 8, y + 14))}px`;
-  },
-  hide() { tipBox.hidden = true; },
-};
-
+let drawn = '';
 function paintNiches() {
-  const all = [...niches.values()], n = niches.get(st.niche), w = chart.clientWidth, hgt = chart.clientHeight, money = data.currency || 'Kč', pick = (id) => toggle('niche', id);
-  tip.hide();
-  strip.replaceChildren(bestNiches(all, st.niche, money, pick));
-  if (w > 0 && hgt > 0) chart.replaceChildren(bubbles({ niches: all, counts: tally(fitting('niche'), 'niche'), picked: st.niche, w, hgt, currency: money, onPick: pick, tip }));
-  nicheBox.hidden = !n;
-  nicheBox.replaceChildren(...(n ? [nichePanel(n, money, { onClose: () => set({ niche: '' }) })] : []));
+  const n = niches.get(st.niche), money = data.currency || 'Kč', onFirm = (id) => show(id);
+  nicheBox.replaceChildren(n ? nicheView(n, fitting(), money, { onClose: () => set({ niche: '' }), onFirm }) : board([...niches.values()], fitting(), money, { onPick: (id) => set({ niche: id }), onFirm }));
+  if (drawn !== st.niche) nicheBox.scrollTop = 0;
+  drawn = st.niche;
 }
 
 function paintBuilt() {
@@ -203,7 +191,6 @@ function made() {
 }
 /** What this page itself adds or draws in its own way. */
 const LIMITS = ['The funnel gets narrower with the square root of each number, so its small end stays visible.',
-  'Niches that lie close together are drawn further apart: more money is always further right, but not to scale.',
   '“Looks” is an AI’s eye on two screenshots, scored twice without knowing the first score. Where the two disagreed there is no score.',
   '“To load” is the time until something shows, on a phone with a slow connection, the middle of three tries.',
   '“Untouched” is the year in the site’s footer. Most footers renew themselves, so a site without it can be old too.'];
@@ -241,14 +228,11 @@ function build() {
   funnelBox.replaceChildren(funnel(data.funnel, { shows: { listed: { word: 'Show all of them', go: () => only({}) }, first: { word: 'Show them in the list', go: () => only({ segment: 'first' }) } } }));
   sources.replaceChildren(made());
   $('view').replaceChildren(hero(), bar, h('div', { class: 'mk-work' }, list.el, h('section', { class: 'mk-stage', 'aria-label': 'Picture of the market' }, tabs, h('div', { class: 'mk-views' }, Object.values(views)), panel.el)));
-  document.body.append(tipBox);
   const top = /** @type {HTMLElement} */ (document.querySelector('.top'));
   const under = () => document.documentElement.style.setProperty('--mk-head', `${top.offsetHeight}px`);
   new ResizeObserver(under).observe(top);
   under();
   turn(tab);
-  let was = '';
-  new ResizeObserver(() => { const now = `${chart.clientWidth}x${chart.clientHeight}`; if (now !== was) { was = now; if (tab === 'niches') paintNiches(); } }).observe(chart);
 }
 
 function nothing() {

@@ -293,6 +293,7 @@ class PageTest(unittest.TestCase):
             'web/market-charts.js',
             'web/market-firm.js',
             'web/market-list.js',
+            'web/market-niches.js',
             'web/market-parts.js',
             'web/market.html',
         ):
