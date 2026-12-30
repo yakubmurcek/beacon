@@ -1190,8 +1190,10 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
   twice blind; no score when the two disagree), `speed` (seconds until something shows on a slow phone connection, middle of
   three), `builder` (WordPress, Wix, Lovable …), and `age`: years since the footer's year, shown from two years up, because
   a fresh year proves nothing (most footers renew themselves).
-- The page: filters on top, the firms on the left all the time, and on the right one tab at a time (niches, map, funnel,
-  built with, sources) that filters the same list. A firm opens over the tab; the arrow keys go through the list.
+- The page: one row of filters, the firms on the left all the time (first those to write to; "All" is a tap), and on the
+  right one tab at a time (niches as cards with their real sites, map, funnel, websites, sources) that filters the same list.
+  Nothing drops open, and a score is said in words, never as a bare number. A firm opens over the tab; the arrow keys go
+  through the list.
 - The page asks no firm's server for anything: no logo is fetched, a card without a picture shows its niche's icon.
 - Labs source `market`. Try it on made-up data: `python3 -m tests.market_fixture <brain folder> [base.json]`.
 

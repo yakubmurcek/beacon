@@ -53,7 +53,7 @@ function card({ n, its, first }, currency, i, { onPick, onFirm }) {
       n.value_high ? h('span', { class: 'mk-line' }, 'One client pays them ', h('b', null, `${brief(n)} ${currency}`)) : null,
       judged ? h('span', { class: 'mk-line' }, h('b', null, num(n.weak || 0)), ` of ${num(judged)} websites are bad`) : null));
 }
-const small = ({ n, its, first, look }, onPick) => h('button', { type: 'button', class: 'mk-small', style: hue(n), 'data-k': `niche:${n.id}`, onclick: () => onPick(n.id) }, tile(n, 'tiny'), n.label,
+const small = ({ n, its, first, look }, onPick) => h('button', { type: 'button', class: 'mk-nb', style: hue(n), 'data-k': `niche:${n.id}`, onclick: () => onPick(n.id) }, tile(n, 'tiny'), n.label,
   first ? [mark('first'), h('b', null, num(first))] : look ? [mark('look'), h('b', null, num(look))] : h('span', null, num(its.length)));
 
 /** Every niche, the best with their own bad websites on the card.
@@ -75,5 +75,5 @@ export function nicheView(n, list, currency, { onClose, onFirm }) {
         h('span', null, cap(n.value_note), MARGIN[n.margin] ? h('em', { class: n.margin }, MARGIN[n.margin]) : null), n.value_url ? outLink(n.value_url, 'out', 'Source') : null) : null,
       h('div', null, h('span', { class: 'mk-k' }, 'Their websites'), split([...sites(n), { name: 'Not checked', n: unread, cls: 'rest' }].filter((p) => p.n > 0), n.label))),
     n.limit ? h('p', { class: 'mk-limit' }, ic('alert'), h('span', null, cap(n.limit))) : null,
-    wall.length ? h('div', { class: 'mk-wall' }, wall.map((f) => h('figure', null, site(f, onFirm), h('figcaption', null, mark(f.segment), f.name)))) : h('p', { class: 'mk-small-note' }, 'No pictures of these sites yet. The firms are in the list.'));
+    wall.length ? h('div', { class: 'mk-wall' }, wall.map((f) => h('figure', null, site(f, onFirm), h('figcaption', null, mark(f.segment), f.name)))) : h('p', { class: 'mk-small' }, 'No pictures of these sites yet. The firms are in the list.'));
 }

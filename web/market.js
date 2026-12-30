@@ -177,7 +177,7 @@ function paintKinds() {
   const n = tally(fitting('segment'), 'segment'), total = fitting('segment').length;
   const kind = (k, cls) => h('button', { type: 'button', class: `${cls} k-${k}${st.segment === k ? ' on' : ''}`, 'aria-pressed': String(st.segment === k), 'data-k': `kind:${k}`, title: data.segments.find((x) => x.id === k)?.what || '', onclick: () => set({ segment: st.segment === k && cls === 'chip' ? 'all' : k }) }, mark(k), KINDS[k].label, h('b', null, num(n.get(k) || 0)));
   const main = ['first', 'look'], more = [...RANK].reverse().filter((k) => !main.includes(k)), wide = !main.includes(st.segment);
-  kinds.replaceChildren(h('div', { class: 'mk-seg' }, main.map((k) => kind(k, 'mk-segb')), h('button', { type: 'button', class: `mk-segb${wide ? ' on' : ''}`, 'aria-pressed': String(wide), 'data-k': 'kind:all', onclick: () => set({ segment: 'all' }) }, 'All', h('b', null, num(total)))),
+  kinds.replaceChildren(h('div', { class: 'mk-seg' }, main.map((k) => kind(k, 'mk-segb')), h('button', { type: 'button', class: `mk-segb all${wide ? ' on' : ''}`, 'aria-pressed': String(wide), 'data-k': 'kind:all', onclick: () => set({ segment: 'all' }) }, 'All', h('b', null, num(total)))),
     ...(wide ? [h('div', { class: 'mk-more' }, more.filter((k) => n.get(k) || st.segment === k).map((k) => kind(k, 'chip')))] : []));
 }
 

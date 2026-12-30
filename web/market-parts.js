@@ -126,7 +126,7 @@ export function mark(id) {
 
 // ------------------------------------------------------------------ words
 
-export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns visitors', none: 'No website found', platform: 'Only a profile page', free: 'Free builder address', unknown: 'Not checked' };
+export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns', none: 'None found', platform: 'Only a profile', free: 'Free address', unknown: 'Not checked' };
 export const AI = { proven: 'Proven', likely: 'Likely', maybe: 'Maybe' };
 export const SURE = { high: 'Sure', mid: 'Fairly sure', low: 'A guess' };
 export const STALE = { xmas: 'Old holiday hours', closure: 'Old closing notice', covid: 'Covid notice still up' };

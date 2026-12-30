@@ -13,7 +13,7 @@ from test_tasks import LiveHub  # first: it puts hub/ on the path and the exampl
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from marketmap import COLS, FOLDER, MOVE, MarketMap, age, runs_ads  # noqa: E402
+from marketmap import COLS, FOLDER, MOVE, MarketMap, runs_ads  # noqa: E402
 from outreach import Outreach  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
@@ -127,8 +127,9 @@ class ReadingTest(Brain, unittest.TestCase):
     def test_only_an_old_footer_tells_a_sites_age(self):
         for year, want in ((2013, 17), (2028, 2), (2029, None), (2030, None), (2035, None), (1903, None), (None, None)):
             with self.subTest(year=year):
-                self.assertEqual(age({'year': year}, '2030-01-01'), want)
-        self.assertIsNone(age({'year': 2013}, None))
+                self.doc['made'], self.doc['firms'][0]['year'] = '2030-01-01', year
+                fixture.write(self.brain, self.doc)
+                self.assertEqual(self.m.firm(self.doc['firms'][0]['id'])['age'], want)
 
     def test_looks_and_speed_travel_in_the_light_row(self):
         self.first.update(looks={'score': 20, 'why': 'tiny page'}, speed={'shown': 4.2, 'main': 6.0, 'kb': 900}, year=2013)
