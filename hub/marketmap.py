@@ -40,11 +40,10 @@ NO_ADS = re.compile(r"\b(no|not|without|never|don't|doesn't)\b", re.IGNORECASE)
 AD_TOOLS = {'google_ads_tag', 'sklik', 'meta_pixel'}  # the engine also lists mailing tools and chats: not ads
 WHOLE = ('city', 'made', 'center', 'currency', 'funnel', 'ai', 'segments', 'niches', 'sources', 'limits')
 # what the page needs of every firm to draw, filter, search and rank it; the rest comes with a tap
-COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'place', 'ads', 'ai_why', 'money',
-        'need', 'priority', 'sure', 'money_why', 'need_why', 'pitch', 'shot', 'sells', 'lacks', 'wants', 'wants_why', 'stale',
-        'stale_says', 'stale_shot', 'looks', 'age', 'speed', 'builder', 'screens',
-        'looks_why')
+COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'ads', 'ai_why', 'priority',
+        'lacks', 'wants', 'stale', 'looks', 'looks_why', 'age', 'speed', 'builder', 'screens')
 VIEWS = ('desk', 'phone')
+PROBLEMS = '_problems.json'  # what troubles the owners, per niche: the same in every city
 LEFT_ALONE = 2    # a footer this many years back or more says the site was left alone; a newer one says nothing
 WEB_BEGAN = 1995
 MOVE = 'approach-letter'
@@ -87,23 +86,18 @@ def age(firm: Obj, made: object) -> int | None:
 def said(firm: Obj) -> Obj:
     """What newer files add, each of it optional: how well the site sells and what it lacks for that, whether the firm
     wants customers at all, and an outdated notice still on its site."""
-    sells, stale, wants = obj(firm.get('sells')), obj(firm.get('stale')), firm.get('wants')
-    return {'sells': sells.get('score'), 'lacks': words(sells.get('missing'))[:3],
+    stale, wants = obj(firm.get('stale')), firm.get('wants')
+    return {'lacks': (words(obj(firm.get('sells')).get('missing')) or words(firm.get('why_need')))[:3],
             'wants': wants if wants in ('yes', 'no') else None,
-            'wants_why': firm.get('wants_why') if wants == 'no' else None,
-            'stale': stale.get('kind') or ('other' if stale else None), 'stale_says': stale.get('says'),
+            'stale': stale.get('kind') or ('other' if stale else None),
             'looks': obj(firm.get('looks')).get('score'),
             'looks_why': obj(firm.get('looks')).get('why'), 'speed': obj(firm.get('speed')).get('shown')}
 
 
-def short(firm: Obj, stale_shot: bool = False, screens: bool = False, made: object = '') -> list[Any]:
+def short(firm: Obj, screens: bool = False, made: object = '') -> list[Any]:
     """A firm as one row under COLS, its empty end left off: nine thousand of them travel on every open."""
-    values = {**firm, **said(firm), 'stale_shot': 1 if stale_shot else None, 'screens': 1 if screens else None,
-              'age': age(firm, made),
-              'segment': firm.get('segment') or 'unknown', 'ads': 1 if runs_ads(firm) else None,
-              'shot': 1 if firm.get('shot') else None, 'place': 'seat' if firm.get('place') == 'seat' else None,
-              'money_why': next(iter(words(firm.get('why_money'))), None),
-              'need_why': next(iter(words(firm.get('why_need'))), None)}
+    values = {**firm, **said(firm), 'screens': 1 if screens else None, 'age': age(firm, made),
+              'segment': firm.get('segment') or 'unknown', 'ads': 1 if runs_ads(firm) else None}
     row = [values.get(c) for c in COLS]
     while row and row[-1] in (None, '', []):
         row.pop()
@@ -128,6 +122,13 @@ def clean(doc: object) -> Obj:
     whole = {**{k: d.get(k) for k in WHOLE}, 'city': ' '.join(str(d['city']).split())}
     return {**whole, **linked, 'niches': niches, 'segments': [obj(x) for x in rows(d.get('segments'))],
             'ai': obj(d.get('ai')), 'limits': words(d.get('limits')), 'firms': firms}
+
+
+def troubles(doc: object) -> Obj:
+    """What troubles the owners of each niche: {niche: [{problem, fix, measure, ask, proof, sources}]}, the worst first."""
+    return {str(k): [{**{w: ' '.join(str(p.get(w) or '').split()) for w in ('problem', 'cost', 'fix', 'measure', 'proof')},
+                      'ask': words(p.get('ask')), 'sources': [u for x in rows(p.get('sources')) if (u := link(x))]}
+                     for p in map(obj, rows(v)) if p.get('problem')] for k, v in obj(doc).items()}
 
 
 class MarketMap:
@@ -184,11 +185,14 @@ class MarketMap:
             return {'city': None}
         agents = self.agents()
         on = {i: a['status'] for i, f in d['firms'].items() if (a := agents.get(self.mark(f, d['city'])))} if agents else {}
-        return {**{k: d[k] for k in WHOLE}, 'cols': COLS, 'slug': slug,
+        return {**{k: d[k] for k in WHOLE}, 'cols': COLS, 'slug': slug, 'problems': self.problems(),
                 'cities': [{'slug': s, 'city': c['city'], 'firms': len(c['firms'])} for s, c in self.cities()],
-                'firms': [short(f, bool(self.stale_path(f)), self.screens(f), d['made']) for f in d['firms'].values()],
+                'firms': [short(f, self.screens(f), d['made']) for f in d['firms'].values()],
                 'agents': on,
                 'base': os.path.isfile(os.path.join(self.folder, f'{slug}.base.json'))}
+
+    def problems(self) -> Obj:
+        return self.read(PROBLEMS, troubles) or {}
 
     def find(self, firm_id: str, city: str = '') -> tuple[Obj, Obj]:
         """(the firm, its market); LookupError when there is none."""
@@ -216,7 +220,7 @@ class MarketMap:
 
     def screen_path(self, firm: Obj, view: str) -> str:
         """One screen alone, named after the firm's picture: a.jpg has a.desk.jpg and a.phone.jpg beside it, or ''."""
-        stem = str(firm.get('shot') or '').rsplit('.', 1)[0]
+        stem = str(firm.get('shot') or '').rsplit('/', 1)[-1].rsplit('.', 1)[0]
         return self.picture(f'{stem}.{view}.jpg') if stem and view in VIEWS else ''
 
     def screens(self, firm: Obj) -> bool:
@@ -265,7 +269,8 @@ class MarketMap:
             raise ValueError('this firm says it takes no new customers')
         niches: list[Obj] = d['niches']
         niche = next((n for n in niches if n['id'] == firm.get('niche')), obj(None))
-        move = {'id': MOVE, 'label': 'Write the approach letter', 'project': 'business', 'brief': brief(firm, niche, d['city'])}
+        move = {'id': MOVE, 'label': 'Write the approach letter', 'project': 'business',
+                'brief': brief(firm, niche, d['city'], self.problems().get(str(firm.get('niche'))) or [])}
         return self.outreach.hand(self.lead(firm, d['city']), move, note, author)
 
     # ------------------------------------------------------------ Labs
@@ -288,7 +293,7 @@ class MarketMap:
                             'verdict': n.get('verdict')} for n in best]}
 
 
-def brief(firm: Obj, niche: Obj, city: str) -> str:
+def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
     """What the task agent gets: the goal, what we know, and that it only ever writes a draft."""
     facts = [('Site', firm.get('url') or firm.get('host')), ('Niche', niche.get('label')),
              ('Where', firm.get('street') or firm.get('district')),
@@ -298,6 +303,7 @@ def brief(firm: Obj, niche: Obj, city: str) -> str:
              ('The site lacks, to sell', '; '.join(words(obj(firm.get('sells')).get('missing')))),
              ('Outdated on the site', obj(firm.get('stale')).get('says')),
              ('Watch out', '; '.join(words(firm.get('watch')))),
+             *(('Often troubles this trade', f"{p['problem']}. Fix: {p['fix']} Prove it: {p['measure']}") for p in problems[:3]),
              ('Rule of the trade', niche.get('limit')), ('Company number', firm.get('ico'))]
     known = '\n'.join(f'- {k}: {" ".join(str(v).split())}' for k, v in facts if v)
     return f"""## Goal
@@ -309,8 +315,10 @@ A short approach letter to {firm['name']} ({city}) lies ready as a draft on its 
 ## Steps
 1. Look whether the firm is in Outreach already. A client, or one that was written to: stop and say so on this task.
 2. Open its site and check every claim above that the letter will use. One that no longer holds is left out.
-3. Write the letter in the firm's language, with the owner's writing skill and his cold outreach notes: one thing seen on
-   their own site, what it costs them, one easy next step. Keep to the rule of the trade above.
+3. Write the letter in the firm's language, with the owner's writing skill and his cold outreach notes. Start from the owner's
+   problem, not from the website: a trouble of the trade above that something seen today says this firm has too, what it
+   costs them, how we would fix it and the number that will show it worked, one easy next step. No sign of any of them:
+   ask about it, never claim it. The site's faults are only the proof. Keep to the rule of the trade above.
 4. Save it as a draft on the firm's row in Outreach's hand-kept list, with these facts and links.
 5. Send nothing: no mail, no form, no message. Sending is his own step.
 

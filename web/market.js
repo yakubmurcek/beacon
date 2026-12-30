@@ -6,7 +6,7 @@
 import { $, api, dayMonth, emptyState, h, num, showError } from './shared.js';
 import { builtBlock, countUp, funnel } from './market-charts.js';
 import { firmPanel, PHONE } from './market-firm.js';
-import { firmList, SORTS } from './market-list.js';
+import { best, firmList, SORTS } from './market-list.js';
 import { cityMap } from './market-map.js';
 import { board, nicheView } from './market-niches.js';
 import { AI, at, cap, ic, KINDS, mark, marketUrl, OLD, outLink, RANK, SLOW, STATES, UGLY } from './market-parts.js';
@@ -129,7 +129,7 @@ const panel = firmPanel({ onClose: () => { if (history.state?.firm) history.back
 /** The right side: one picture at a time, each filling the same room. */
 const places = h('div', { class: 'mk-places', role: 'group', 'aria-label': 'District' }), nicheBox = h('div', { class: 'mk-view-scroll' }), built = h('div'), funnelBox = h('div'), sources = h('div');
 /** @type {Record<string, HTMLElement>} */
-const views = { firm: h('div', { class: 'mk-view' }), niches: h('div', { class: 'mk-view' }, nicheBox), map: h('div', { class: 'mk-view mk-mapview' }, places, map.el), data: h('div', { class: 'mk-view' }, h('div', { class: 'mk-view-scroll mk-data' }, h('section', null, h('h3', null, 'From every firm to the ones to write to'), funnelBox), built, sources)) };
+const views = { firm: h('div', { class: 'mk-view' }), niches: h('div', { class: 'mk-view' }, nicheBox), map: h('div', { class: 'mk-view mk-mapview' }, places, map.el), data: h('div', { class: 'mk-view' }, h('div', { class: 'mk-view-scroll mk-data' }, funnelBox, built, sources)) };
 const tabs = h('div', { class: 'mk-tabs', role: 'tablist', 'aria-label': 'What to look at' });
 const stage = h('section', { class: 'mk-stage', 'aria-label': 'The market' }, tabs, h('div', { class: 'mk-views' }, Object.values(views), panel.el));
 
@@ -148,7 +148,15 @@ function turn(to) {
   if (fresh && to === 'data') countUp(funnelBox);
   if (to === 'niches') paintNiches();
   if (to === 'data') paintBuilt();
+  if (to === 'map') paintMap();
   if (fresh) settle();
+}
+
+/** The map draws only while it shows: with all firms on it that takes a while. */
+function paintMap(now = fitting()) {
+  paintPlaces();
+  map.show(now);
+  map.ring(firm);
 }
 
 /** The districts over the map, each with its firms: the names on the map itself come and go with the zoom. */
@@ -185,14 +193,14 @@ function paintKinds() {
 
 function made() {
   const src = data.sources.map((x) => h('li', null, x.url ? outLink(x.url, 'out', x.label) : h('b', null, x.label), h('span', null, cap(x.what || '')), x.date ? h('small', null, dayMonth(String(x.date))) : null));
-  return h('div', { class: 'mk-how' }, h('section', null, h('h3', null, ic('book'), 'Where it comes from'), h('ul', { class: 'mk-sources' }, src)),
+  return h('div', { class: 'mk-how' }, h('section', null, h('h3', null, ic('book'), `Where it comes from, ${dayMonth(String(data.made))}`), h('ul', { class: 'mk-sources' }, src)),
     h('section', null, h('h3', null, ic('alert'), 'What it can’t say'), h('ul', { class: 'mk-limits' }, [...LIMITS, ...data.limits].map((x) => h('li', null, x)))));
 }
 /** What this page itself adds or draws in its own way. */
 const LIMITS = ['The funnel gets narrower with the square root of each number, so its small end stays visible.',
-  '“Looks” is an AI’s eye on two screenshots, scored twice without knowing the first score. Where the two disagreed there is no score.',
-  '“To load” is the time until something shows, on a phone with a slow connection, the middle of three tries.',
-  '“Untouched” is the year in the site’s footer. Most footers renew themselves, so a site without it can be old too.'];
+  '“Looks bad” is an AI’s eye on two screenshots, scored twice without knowing the first score. Where the two disagreed there is no score.',
+  '“s to load” is the time until something shows, on a phone with a slow connection, the middle of three tries.',
+  '“Footer still says” is the year a visitor reads there. Most footers renew themselves, so a site without it can be old too.'];
 
 // ------------------------------------------------------------------ painting
 
@@ -204,8 +212,7 @@ function paint() {
   paintKinds();
   if (tab === 'niches') paintNiches();
   if (tab === 'data') paintBuilt();
-  paintPlaces();
-  map.show(now);
+  if (tab === 'map') paintMap(now);
   list.show(now, sort, mixed());
   list.mark(firm);
   settle();
@@ -226,17 +233,27 @@ function show(id, push = true) {
   if (!f && !firm && push) return;
   const wide = !SHEET.matches, leaves = push && Boolean(f) && wide && tab !== 'firm';
   firm = f ? id : '';
-  if (leaves) { map.leave(); history.pushState(null, '', query()); turn('firm'); }
+  if (push && f && !TESTS.segment(f, st.segment)) { st.segment = 'all'; paint(); }   // a picture of another kind of firm: the list has to hold it
+  if (leaves) { map.leave(); history.pushState(null, '', query()); list.mark(firm); turn('firm'); }
   if (push && f) history[wide || history.state?.firm ? 'replaceState' : 'pushState'](wide ? null : { firm: true }, '', query()); else if (push) history.replaceState(null, '', query()); else remember();
   list.mark(firm);
   if (f) panel.open(f, niches.get(f.niche), data.city); else panel.close();
-  map.ring(firm);
+  if (tab === 'map') map.ring(firm);
 }
+
+/** Across the width where a firm turns from a tab into a sheet: none stays open over a phone, one always is on a wide screen. */
+let last = '';
+SHEET.addEventListener('change', () => {
+  if (!data) return;
+  if (SHEET.matches) { last = firm; show('', false); return; }
+  document.documentElement.classList.toggle('mk-locked', Boolean(document.querySelector('.mk-map.full')));
+  if (!firm && last && fitting().some((f) => f.id === last)) show(last, false); else settle();
+});
 
 function build() {
   for (const [k, el] of Object.entries(views)) { el.id = `view-${k}`; el.setAttribute('role', 'tabpanel'); el.setAttribute('aria-labelledby', `tab-${k}`); }
   const only = (change) => { search.value = ''; set({ ...EMPTY, ...change }); };
-  funnelBox.replaceChildren(funnel(data.funnel, { shows: { listed: { word: 'Show all of them', go: () => only({ segment: 'all' }) }, first: { word: 'Show them in the list', go: () => only({ segment: 'first' }) } } }));
+  if (data.funnel.length) funnelBox.replaceChildren(h('h3', null, 'From every firm to the ones to write to'), funnel(data.funnel, { shows: { listed: { word: 'Show all of them', go: () => only({ segment: 'all' }) }, first: { word: 'Show them in the list', go: () => only({ segment: 'first' }) } } }));
   sources.replaceChildren(made());
   $('view').replaceChildren(hero(), h('div', { class: 'mk-work' }, list.el, stage));
   const top = /** @type {HTMLElement} */ (document.querySelector('.top'));
@@ -257,17 +274,18 @@ async function load() {
     if (!x.city) return nothing();
     data = x;
     at.city = x.slug;
-    niches = new Map(x.niches.map((n) => [n.id, n]));
-    firms = x.firms.map((row) => {
+    niches = new Map(x.niches.map((n) => [n.id, { ...n, problems: x.problems[n.id] || [] }]));
+    at.year = Number(String(x.made).slice(0, 4));
+    firms = best(x.firms.map((row) => {
       const f = Object.fromEntries(x.cols.map((c, i) => [c, row[i]]));
       return { ...f, segment: KINDS[f.segment] ? f.segment : 'unknown', find: fold(`${f.name} ${f.host || ''} ${f.district || ''} ${niches.get(f.niche)?.label || ''}`) };
-    });
+    }));
     recall();
     if (firm && !fitting().some((f) => f.id === firm)) Object.assign(st, EMPTY, { segment: 'all' });   // a link to a firm shows it whatever kind it is
     build();
     map.setBase(null, firms);
     paint();
-    if (x.base) void api(marketUrl('base')).then((b) => { map.setBase(b, firms); map.show(fitting()); if (st.district) map.focus(fitting()); }).catch(() => {});  // the pins stand without it
+    if (x.base) void api(marketUrl('base')).then((b) => { map.setBase(b, firms); if (tab === 'map') { paintMap(); if (st.district) map.focus(fitting()); } }).catch(() => {});  // the pins stand without it
     if (firm) show(firm, false);
   } catch (e) {
     $('view').replaceChildren();

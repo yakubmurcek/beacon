@@ -272,12 +272,28 @@ def market(count=60, city='Exampleton', center=(50.08, 14.43), seed=7):
     }
 
 
+PROBLEMS = [
+    {
+        'problem': 'Booked guests who never come',
+        'cost': 'Example: two empty hours a day',
+        'fix': '1) a text the day before; 2) a small deposit.',
+        'measure': 'No-shows a week, before and after.',
+        'ask': ['How many did not come last week?'],
+        'proof': 'strong',
+        'sources': ['https://example.com/no-shows', 'javascript:x'],
+    },
+    {'problem': 'Not enough skilled people', 'fix': '1) a jobs page.', 'measure': 'Applications a month.', 'ask': []},
+]
+
+
 def write(brain, doc, base=None, slug='exampleton'):
     """Puts the market where the hub looks for it in a brain checkout; returns that folder."""
     folder = os.path.join(brain, 'knowledge', 'reference', 'outreach', 'market')
     os.makedirs(os.path.join(folder, 'shots'), exist_ok=True)
     with open(os.path.join(folder, f'{slug}.json'), 'w', encoding='utf-8') as f:
         json.dump(doc, f, ensure_ascii=False)
+    with open(os.path.join(folder, '_problems.json'), 'w', encoding='utf-8') as f:
+        json.dump({n['id']: PROBLEMS for n in doc['niches'][:3]}, f)
     if isinstance(base, dict):
         with open(os.path.join(folder, f'{slug}.base.json'), 'w', encoding='utf-8') as f:
             json.dump(base, f)

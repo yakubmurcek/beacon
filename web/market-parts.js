@@ -4,7 +4,7 @@ import { LOGO } from './logos.js';
 import { h, num, s } from './shared.js';
 
 /** The city on the page (its file's name in the brain); every call for a part of the market names it. */
-export const at = { city: '' };
+export const at = { city: '', year: 0 };      // and the year its data was made
 /** @param {string} part @param {Record<string, string>} [q] */
 export const marketUrl = (part, q = {}) => `/api/market/${part}?${new URLSearchParams({ ...q, city: at.city })}`;
 
@@ -36,16 +36,9 @@ const ICONS = {
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   megaphone: '<path d="M4 10v4h3l9 4.5v-13L7 10z"/><path d="M8 14.5 9.5 20M19 9.5a4 4 0 0 1 0 5"/>',
   people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.6 2.6-6 6-6s6 2.4 6 6"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.8M17.5 14.4c2.2.8 3.5 2.8 3.5 5.6"/>',
-  coin: '<circle cx="12" cy="12" r="9"/><path d="M15 9.5a3 3 0 0 0-3-1.5c-1.7 0-3 .9-3 2s1.3 1.7 3 2 3 .9 3 2-1.3 2-3 2a3 3 0 0 1-3-1.5"/><path d="M12 6v2M12 16v2"/>',
-  broken: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18"/><path d="m9.5 12 5 5M14.5 12l-5 5"/>',
-  bulb: '<path d="M9 17h6M10 20.5h4"/><path d="M8.5 14.5a6 6 0 1 1 7 0c-.6.5-1 1.3-1 2.5h-5c0-1.2-.4-2-1-2.5z"/>',
-  shield: '<path d="M12 3.5 5 6v5.5c0 4.3 2.9 7.5 7 9 4.1-1.5 7-4.7 7-9V6z"/><path d="m9 12 2.2 2.2L15 10"/>',
   alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
   phone: '<path d="M6 3.5h3.5l1.5 4.5-2 1.5a12 12 0 0 0 5.5 5.5l1.5-2 4.5 1.5V18a2.5 2.5 0 0 1-2.7 2.5C10.5 20 4 13.5 3.5 6.2A2.5 2.5 0 0 1 6 3.5z"/>',
-  mobile: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.500h2"/>',
-  tag: '<path d="M4 4h8l8.500 8.500-8 8L4 12z"/><path d="M8.500 8.500h.01"/>',
-  cart: '<path d="M3 4h2.5l2.2 11h10l2-8H6.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="16.5" cy="19" r="1.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M8 7h7"/>',
   star: '<path d="m12 4 2.5 5.2 5.7.7-4.2 3.9 1.1 5.7L12 16.7 6.9 19.5 8 13.8 3.8 9.9l5.7-.7z"/>',
@@ -61,20 +54,12 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   fit: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
-  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/>',
   funnel: '<path d="M4 5h16l-6 7.500V19l-4 1.500v-8z"/>',
   bolt: '<path d="M13 3 5 13.500h6L10.500 21 19 10.500h-6z"/>',
   expand: '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>',
 };
 const paths = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.store}</svg>`;
 export const ic = (name) => h('span', { class: 'ic', 'aria-hidden': 'true', html: paths(name) });
-/** The icon inside an SVG drawing, centred on x, y. */
-export function icAt(name, x, y, size) {
-  const g = s('g', { transform: `translate(${x - size / 2} ${y - size / 2}) scale(${size / 24})`, class: 'mk-glyph' });
-  g.innerHTML = ICONS[name] || ICONS.store;
-  return g;
-}
-
 /** @type {[RegExp, string][]} the first that fits a niche's name or group gives its icon */
 const NICHE_ICONS = [[/dent/, 'tooth'], [/\bvet|animal|pet\b/, 'paw'], [/hair|barber|beaut|nail|cosmet|massage|salon|tattoo/, 'scissors'],
   [/law|notar|legal|attorney/, 'scale'], [/account|tax|financ|insur|mortgage|bookkeep/, 'coins'],
@@ -100,8 +85,8 @@ export const tile = (n, cls = '') => h('span', { class: `mk-tile ${cls}`, style:
 
 /** Later in this list = drawn on top. `r` is the mark's size on the map at the widest view; `rim` keeps it apart from its neighbours. */
 export const KINDS = {
-  unknown: { label: 'No site read', shape: 'dot', color: '--dim', r: 1.4 },
-  skip: { label: 'Nothing to fix', shape: 'square', color: '--dim', r: 1.6 },
+  unknown: { label: 'Not judged', shape: 'dot', color: '--dim', r: 1.4 },
+  skip: { label: 'Leave', shape: 'square', color: '--dim', r: 1.6 },
   small: { label: 'Small budget', shape: 'triangle', color: '--orange', r: 2.8, rim: true },
   premium: { label: 'Has money, good site', shape: 'ring', color: '--violet', r: 3, rim: true },
   look: { label: 'Worth a look', shape: 'gem', color: '--cyan', r: 4.4, rim: true },
@@ -141,17 +126,19 @@ export function compact(n) {
 /** What a site lacks, in two or three words. A wording not listed here shows as it came. @type {Record<string, string>} */
 const LACKS = { 'not made for phones': 'Does not fit a phone', 'no tap-to-call': 'No call button', 'no clear prices': 'No prices', "doesn't say what happens next": 'No next step',
   'old technology': 'Old technology', 'no easy way to ask for a quote': 'No quote form', "doesn't say who does the work": 'No faces', 'no finished jobs shown': 'No past jobs',
-  'no online booking': 'No online booking', 'no map': 'No map', 'no opening hours': 'No opening hours', 'no menu or offer to read': 'No menu' };
-export const lack = (text) => LACKS[String(text).toLowerCase()] || cap(text);
+  'no menu or offer to read': 'No menu', 'built with 2000s web technology': 'Old technology', 'no https': 'Browsers call it “Not secure”', 'no prices on the main pages': 'No prices', 'no phone number to tap on the website': 'No phone number',
+  'only a page on a free builder': STATES.free, 'browsers show a security warning instead of the site': STATES.warns };
+/** '' for the footer's year: that is told once, by `age`, and only when it is old enough to mean something. */
+export const lack = (text) => (/footer still says/i.test(text) ? '' : LACKS[String(text).toLowerCase().split(':')[0]] || cap(text));
 
 /** What is wrong with a site in a few words each, the worst first: a list row has room for one. @returns {string[]} */
 export function faults(f) {
   const out = f.state !== 'works' && f.state !== 'unknown' && STATES[f.state] ? [STATES[f.state]] : [];
   if (f.looks != null && f.looks < UGLY) out.push(cap(f.looks_why || 'Looks bad'));
-  if (f.age >= OLD) out.push(`Not touched for ${num(f.age)} years`);
+  if (f.age >= OLD) out.push(`Footer still says ${at.year - f.age}`);
   if (f.speed > SLOW) out.push(`${num(f.speed, 1)} s to load`);
   if (STALE[f.stale]) out.push(STALE[f.stale]);
-  return [...out, ...(f.lacks || []).map(lack)];
+  return [...out, ...(f.lacks || []).map(lack).filter(Boolean)];
 }
 
 /** @type {[RegExp, string][]} why a firm can pay: how the reason reads, and shorter words for it */

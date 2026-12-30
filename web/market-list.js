@@ -10,12 +10,15 @@ export const SORTS = { best: { name: 'Best', icon: 'star' }, looks: { name: 'Ugl
 const PLACE = { first: 0, look: 1, small: 2, premium: 3, skip: 4, unknown: 5 };
 const order = (f) => (f.wants === 'no' ? 6 : PLACE[f.segment]);
 
-/** Best first: the kind, then the engine's own order; last the ones that want no customers now. Or by one measured thing. */
-export function ranked(list, sort = 'best') {
-  const best = (a, b) => order(a) - order(b) || (b.priority || 0) - (a.priority || 0) || a.name.localeCompare(b.name), { by, low } = SORTS[sort] || SORTS.best;
-  if (!by) return [...list].sort(best);
+/** Best first: the kind, then the engine's own order; last the ones that want no customers now. Sorted once, for all of them:
+ * a filter keeps the order, and nineteen thousand names take a while to compare. */
+export const best = (list) => [...list].sort((a, b) => order(a) - order(b) || (b.priority || 0) - (a.priority || 0) || a.name.localeCompare(b.name));
+/** A list that is already best first, or by one measured thing. */
+function ranked(list, sort) {
+  const { by, low } = SORTS[sort] || SORTS.best;
+  if (!by) return list;
   const at = (f) => by(f) ?? (low ? Infinity : -Infinity);
-  return [...list].sort((a, b) => (at(a) === at(b) ? 0 : (at(a) - at(b)) * (low ? 1 : -1)) || best(a, b));
+  return [...list].sort((a, b) => (at(a) === at(b) ? 0 : (at(a) - at(b)) * (low ? 1 : -1)));
 }
 
 /** @param {any} f @param {any} niche @param {string} agent @param {{ href: string, on: boolean, i: number, mixed: boolean, open: () => void }} o */
@@ -64,6 +67,7 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
       for (const r of /** @type {NodeListOf<HTMLElement>} */ (rows.querySelectorAll('.mk-row'))) {
         const on = r.dataset.id === id;
         r.classList.toggle('on', on);
+        if (on && r !== document.activeElement && rows.contains(document.activeElement)) r.focus({ preventScroll: true });   // the arrow keys take the focus along
         if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
         if (on && scroll.scrollHeight > scroll.clientHeight + 4) { const a = r.offsetTop - scroll.offsetTop; if (a < scroll.scrollTop || a + r.offsetHeight > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = a - scroll.clientHeight / 3; }
       }

@@ -37,7 +37,7 @@ function facts(f) {
   const group = (title, rows) => (rows.some(Boolean) ? h('section', { class: 'mk-facts' }, h('h4', null, title), h('div', { class: 'mk-grid' }, rows)) : null);
   const made = f.builder ? [f.builder, f.builder_with].filter(Boolean).join(' + ') : '', left = f.age != null ? `${f.year}, ${num(f.age)} years ago` : '';
   return [group('The website', [one(f.builder ? madeWith(f.builder) : 'code', 'Built with', made), one('spark', 'Built by AI', AI[f.ai] ? `${AI[f.ai]}${f.ai_why ? `, ${f.ai_why}` : ''}` : ''),
-    one('pen', 'Made by', f.studio), one('clock', 'Last touched', left), one('bolt', 'All of it loaded', f.speed?.main ? `${num(f.speed.main, 1)} s on a slow phone` : ''),
+    one('pen', 'Made by', f.studio), one('clock', 'Year in the footer', left), one('bolt', 'All of it loaded', f.speed?.main ? `${num(f.speed.main, 1)} s on a slow phone` : ''),
     f.state !== 'works' ? one('globe', 'State', STATES[f.state]) : null, one('megaphone', 'Ads', f.ads ? 'Set up for ads' : ''), one('check', 'Checked', f.checked ? dayMonth(String(f.checked)) : '')]),
   group('The firm', [one('calendar', 'In business since', f.since && String(f.since)), one('people', 'Staff', String(f.staff || '').replace(/ staff$/, '')),
     one('star', 'Google reviews', f.reviews ? `${f.rating ? `${num(f.rating, 1)} from ` : ''}${num(f.reviews)}` : ''), one('pin', f.place === 'seat' ? 'Registered at' : 'Address', [f.street, f.district].filter(Boolean).join(', '))])];
@@ -72,22 +72,23 @@ function staleSection(f) {
     h('p', { class: 'mk-small' }, x.seen_at ? `Seen ${dayMonth(String(x.seen_at).slice(0, 10))} ` : '', x.url ? outLink(x.url, 'out', 'See it on their site') : null));
 }
 
+const lacking = (f) => [...(f.sells?.missing || []), ...(f.why_need || [])];
 /** What is wrong with their site, measured things first with their number. */
 function wrong(f) {
   const out = f.state !== 'works' && f.state !== 'unknown' && STATES[f.state] ? [STATES[f.state]] : [], looks = f.looks?.score, speed = f.speed?.shown;
   if (looks != null && looks < UGLY) out.push(f.looks.why ? `Looks bad: ${f.looks.why.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase())}` : 'Looks bad');
-  if (speed > SLOW) out.push(`${num(speed, 1)} s on a phone before anything shows`);
-  if (f.age >= OLD) out.push(`Not touched for ${num(f.age)} years`);
-  return [...new Set([...out, ...(f.sells?.missing || f.why_need || []).map(lack)])];
+  if (speed > SLOW) out.push(`${num(speed, 1)} s before anything shows, on a phone with a slow connection`);
+  if (f.age >= OLD) out.push(`The footer still says ${f.year}`);
+  return [...new Set([...out, ...lacking(f).map(lack), cap(f.eye)])].filter(Boolean);
 }
-const wealth = (f) => [...new Set([...(f.why_money || []).filter(Boolean).map(pays), ...(f.wants === 'yes' ? [cap(f.wants_why || 'Their site asks for customers')] : [])])];
+const wealth = (f) => [...new Set((f.why_money || []).filter(Boolean).map(pays))];
 
 /** Why them, in one sentence: what says they have money, and the two worst things about the site. '' when either is missing. */
 function reason(f) {
-  const staff = String(f.staff || '').replace(/ staff$/, ''), speed = f.speed?.shown, phone = (f.sells?.missing || f.why_need || []).some((x) => /not made for phones/i.test(x));
-  const firm = [f.since ? `in business since ${f.since}` : '', staff ? `${staff} people` : ''].filter(Boolean).join(', ');
+  const staff = String(f.staff || '').replace(/ staff$/, ''), speed = f.speed?.shown, phone = lacking(f).some((x) => /not made for phones/i.test(x));
+  const firm = [f.since ? `in business since ${f.since}` : '', /^\d/.test(staff) ? `${staff} people` : ''].filter(Boolean).join(', ');
   const site = [f.state === 'dead' ? 'is down' : '', f.state === 'warns' ? 'makes the browser warn' : '', f.looks?.score < UGLY ? 'looks bad' : '', phone ? 'does not fit a phone' : '',
-    speed > SLOW ? `takes ${num(speed, 1)} s to show anything` : '', f.age >= OLD ? `was last touched ${num(f.age)} years ago` : ''].filter(Boolean).slice(0, 2).join(' and ');
+    speed > SLOW ? `takes ${num(speed, 1)} s to show anything on a slow connection` : '', f.age >= OLD ? `has a footer from ${f.year}` : ''].filter(Boolean).slice(0, 2).join(' and ');
   return firm && site ? `${cap(firm)}, but the website ${site}.` : '';
 }
 
@@ -100,9 +101,11 @@ function head(f, niche, city) {
 }
 
 function body(f, niche, city) {
-  const bad = wrong(f), money = wealth(f), say = reason(f), watch = [f.sure === 'high' || !SURE[f.sure] ? '' : `Site matched to the firm: ${SURE[f.sure].toLowerCase()}`, ...(f.watch || []), niche?.limit].filter(Boolean).map(cap);
+  const bad = wrong(f), money = wealth(f), trade = (niche?.problems || []).slice(0, 3), say = reason(f), watch = [f.sure === 'high' || !SURE[f.sure] ? '' : `Site matched to the firm: ${SURE[f.sure].toLowerCase()}`, ...(f.watch || []), niche?.limit].filter(Boolean).map(cap);
   return [head(f, niche, city), f.wants === 'no' ? noWant(f.wants_why) : say ? h('p', { class: 'mk-say' }, say) : null, screens(f),
-    bad.length || money.length ? h('div', { class: 'mk-evs' }, list('What is wrong', bad, 'bad'), list('Why they can pay', money, 'gold')) : h('p', { class: 'mk-small' }, 'Not judged yet: only its place and site are known.'),
+    bad.length || money.length ? h('div', { class: 'mk-evs' }, list('What often troubles this trade', trade.map((p) => p.problem), ''), list('What is wrong with the site', bad, 'bad'), list('Why they can pay', money, 'gold')) : h('p', { class: 'mk-small' }, f.need != null || f.sells ? 'We found nothing wrong with the site.' : 'Not judged yet: only its place and site are known.'),
+    f.wants === 'yes' ? list('They want customers', [cap(f.wants_why || 'Their site says so')], 'show') : null,
+    list('Ask them first', trade.map((p) => p.ask[0]).filter(Boolean), ''),
     f.pitch ? list('Show the owner first', [cap(f.pitch)], 'show') : null, staleSection(f), list('Watch out', watch, 'watch'), ...facts(f)].filter(Boolean);
 }
 
@@ -116,7 +119,7 @@ export function firmPanel({ onClose, onStep, where }) {
   let now = '';
   /** @type {any} */ let opener = null;
   document.addEventListener('keydown', (e) => {
-    if (el.hidden || !el.offsetWidth || /** @type {Element} */ (e.target).matches?.('input, canvas')) return;
+    if (el.hidden || !el.offsetWidth || /** @type {Element} */ (e.target).matches?.('input, textarea, select, canvas, [contenteditable]')) return;
     if (e.key === 'Escape' && matchMedia(PHONE).matches) { e.stopPropagation(); onClose(); }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); onStep(e.key === 'ArrowDown' ? 1 : -1); }
     if (e.key === 'Tab' && matchMedia(PHONE).matches) stay(e);

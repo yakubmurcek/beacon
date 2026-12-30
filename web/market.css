@@ -160,6 +160,9 @@
 .mk-names span { display: inline-flex; align-items: center; gap: 6px; }
 .mk-names i { width: 8px; height: 8px; border-radius: 2px; }
 .mk-names b { color: var(--text); }
+.mk-troubles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-4) var(--sp-6); margin-top: var(--sp-2); }
+.mk-troubles > div { display: grid; align-content: start; justify-items: start; gap: 2px; }
+.mk-troubles p { color: var(--body); font-size: var(--fs-sm); } .mk-troubles .ask { color: var(--muted); } .mk-troubles small { color: var(--faint); }
 .mk-limit { display: flex; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
 .mk-limit .ic { color: var(--warn); }
 
@@ -217,7 +220,7 @@
 a.mk-window:hover { border-color: var(--accent); }
 .mk-window img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: cover; object-position: left top; }
 .mk-handset img { display: block; width: 100%; aspect-ratio: 390 / 740; object-fit: cover; object-position: top; }
-.mk-evs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
+.mk-evs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-5); }
 .mk-ev.show li { padding-left: 0; } .mk-ev.show li::before { display: none; }
 .mk-ev h3 { margin-bottom: var(--sp-1); }
 .mk-ev li { position: relative; padding: 3px 0 3px var(--sp-4); color: var(--body); }
@@ -245,7 +248,7 @@ a.mk-window:hover { border-color: var(--accent); }
 
 /* the data behind it: the funnel, what the sites are built with, the sources */
 .mk-data { display: grid; align-content: start; gap: var(--sp-8); }
-.mk-data > section > h3 { margin-bottom: var(--sp-3); }
+.mk-data > div > h3 { margin-bottom: var(--sp-3); }
 .mk-ai, .mk-how { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--sp-6) var(--sp-8); }
 .mk-ai section { display: grid; gap: 2px; align-content: start; }
 .mk-ai h3 { margin: 0 0 var(--sp-2) var(--sp-2); } .mk-ai h3.mk-gap { margin-top: var(--sp-6); }

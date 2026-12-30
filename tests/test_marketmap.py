@@ -1,7 +1,6 @@
 """The market map: what the hub reads from the brain and hands out, who may read it,
 the letter it files, and the page's wiring."""
 
-import glob
 import json
 import os
 import re
@@ -13,7 +12,7 @@ from test_tasks import LiveHub  # first: it puts hub/ on the path and the exampl
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from marketmap import COLS, FOLDER, MOVE, MarketMap, runs_ads  # noqa: E402
+from marketmap import COLS, FOLDER, MOVE, MarketMap, brief, runs_ads  # noqa: E402
 from outreach import Outreach  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
@@ -58,7 +57,7 @@ class ReadingTest(Brain, unittest.TestCase):
         self.assertEqual((v['city'], len(v['firms']), v['base']), ('Exampleton', 120, True))
         row = next(dict(zip(COLS, r, strict=False)) for r in v['firms'] if r[0] == self.first['id'])
         self.assertEqual(
-            (row['name'], row['segment'], row['money_why']), (self.first['name'], 'first', self.first['why_money'][0])
+            (row['name'], row['segment'], row['district']), (self.first['name'], 'first', self.first['district'])
         )
         self.assertNotIn('phone', v['cols'])
         self.assertTrue(all(r[-1] not in (None, '') for r in v['firms']), 'empty ends travel for nothing')
@@ -121,10 +120,21 @@ class ReadingTest(Brain, unittest.TestCase):
         rich['stale'] = {'kind': 'xmas', 'says': 'hours of 2019', 'url': 'javascript:x'}
         fixture.write(self.brain, self.doc)
         firms = {r[0]: dict(zip(COLS, r, strict=False)) for r in self.m.view()['firms']}
-        got = [firms[rich['id']][k] for k in ('sells', 'lacks', 'wants', 'wants_why', 'stale')]
-        self.assertEqual(got, [20, ['no booking'], 'no', 'full until spring', 'xmas'])
-        self.assertFalse(any(firms[plain['id']].get(k) for k in ('sells', 'lacks', 'wants', 'stale')))
+        got = [firms[rich['id']][k] for k in ('lacks', 'wants', 'stale')]
+        self.assertEqual(got, [['no booking'], 'no', 'xmas'])
+        self.assertEqual(firms[plain['id']].get('lacks') or [], plain.get('why_need', [])[:3])
+        self.assertFalse(any(firms[plain['id']].get(k) for k in ('wants', 'stale')))
         self.assertEqual(self.m.firm(rich['id'])['stale']['url'], '')
+
+    def test_what_troubles_the_owners_comes_per_niche_and_leads_the_letter(self):
+        niche = self.doc['niches'][0]['id']
+        got = self.m.view()['problems'][niche]
+        self.assertEqual([p['problem'] for p in got], [p['problem'] for p in fixture.PROBLEMS])
+        self.assertEqual(got[0]['sources'], ['https://example.com/no-shows'])  # a web link or nothing
+        self.assertEqual([c['slug'] for c in self.m.view()['cities']], ['exampleton'])  # the file is no city
+        self.assertIn('Often troubles this trade: Booked guests', brief(self.first, {}, 'Exampleton', got))
+        os.remove(os.path.join(self.m.folder, '_problems.json'))
+        self.assertEqual(self.m.view()['problems'], {})
 
     def test_only_an_old_footer_tells_a_sites_age(self):
         for year, want in ((2013, 17), (2028, 2), (2029, None), (2030, None), (2035, None), (1903, None), (None, None)):
@@ -243,7 +253,7 @@ class LetterTest(Brain, unittest.TestCase):
 
     def test_a_half_written_file_keeps_the_last_good_map(self):
         good = self.m.view()['firms']
-        path = next(p for p in glob.glob(os.path.join(self.brain, FOLDER, '*.json')) if not p.endswith('.base.json'))
+        path = os.path.join(self.brain, FOLDER, 'exampleton.json')
         with open(path, 'r+', encoding='utf-8') as f:
             f.truncate(200)
         self.assertEqual(self.m.view()['firms'], good)
@@ -284,7 +294,7 @@ class PageTest(unittest.TestCase):
 
     def test_nothing_is_loaded_from_elsewhere(self):
         self.assertNotRegex(read('web/market.html'), r'(src|href)="(https?:)?//')
-        for name in ('market', 'market-charts', 'market-firm', 'market-map', 'market-parts'):
+        for name in ('market', 'market-charts', 'market-firm', 'market-list', 'market-map', 'market-niches', 'market-parts'):
             with self.subTest(name=name):
                 self.assertNotRegex(read(f'web/{name}.js'), r"(from|import\(|fetch\(|src:)\s*['\"`]https?:")
 

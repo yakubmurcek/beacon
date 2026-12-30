@@ -23,6 +23,13 @@ function split(parts, label) {
 const MARGIN = { high: 'High margin', mid: 'Middling margin', low: 'Thin margin' };
 const price = (n, currency) => `${[n.value_low, n.value_high].filter((v) => v != null).map((v) => num(v)).join(' to ')} ${currency}`;
 
+/** The first of the fixes the research lists, "1) ...; 2) ...". */
+const firstFix = (text) => cap(String(text).replace(/^1\)\s*/, '').split(/;|(?<=\.)\s/)[0].replace(/\.$/, ''));
+/** What troubles the owners of this trade, the worst first, each with its first fix and what to ask them. */
+const troubles = (list) => (list?.length ? h('section', null, h('h3', null, 'What troubles the owners'), h('div', { class: 'mk-troubles' }, list.map((p) =>
+  h('div', null, h('b', null, p.problem), h('p', null, `Try: ${firstFix(p.fix)}`), p.ask[0] ? h('p', { class: 'ask' }, `Ask: “${p.ask[0]}”`) : null,
+    p.sources[0] ? outLink(p.sources[0], 'out', 'Source') : h('small', null, 'No public source'))))) : null);
+
 const site = (f, onFirm, cls = '') => h('a', { class: `mk-site ${cls}`, href: `?firm=${encodeURIComponent(f.id)}`, title: f.name, 'data-k': `site:${f.id}`, onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); onFirm(f.id); } },
   picture({ src: marketUrl('shot', { id: f.id, view: 'desk' }), alt: `The website of ${f.name}`, loading: 'lazy' }));
 const leads = (n) => h('b', { class: 'mk-leads' }, plural(n, 'lead'));
@@ -68,6 +75,7 @@ export function nicheView(n, list, currency, { onClose, onFirm }) {
       n.value_high != null ? h('div', { class: 'mk-value' }, h('span', { class: 'mk-k' }, 'One job brings them'), h('b', null, price(n, currency)),
         h('span', null, cap(n.value_note), MARGIN[n.margin] ? h('em', { class: n.margin }, MARGIN[n.margin]) : null), n.value_url ? outLink(n.value_url, 'out', 'Source') : null) : null,
       h('div', null, h('span', { class: 'mk-k' }, 'Their websites'), split([...sites(n), { name: 'Not checked', n: unread, cls: 'rest' }].filter((p) => p.n > 0), n.label))),
+    troubles(n.problems),
     n.limit ? h('p', { class: 'mk-limit' }, ic('alert'), h('span', null, cap(n.limit))) : null,
     wall.length ? h('div', { class: 'mk-wall' }, wall.map((f) => h('figure', null, site(f, onFirm), h('figcaption', null, f.name)))) : h('p', { class: 'mk-small' }, 'No pictures of these sites yet. The firms are in the list.'));
 }
