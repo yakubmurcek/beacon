@@ -162,10 +162,10 @@ function turn(to) {
   if (to === 'built') paintBuilt();
 }
 
-const tipBox = h('div', { class: 'tooltip', hidden: true });
+const tipBox = h('div', { class: 'tooltip mk-tip', hidden: true });
 const tip = {
-  show(e, title, rows) {
-    tipBox.replaceChildren(h('b', null, title), ...rows.map(([v, k]) => h('div', { class: 'row' }, h('strong', null, v), h('span', null, k))));
+  show(e, title, rows, note = '') {
+    tipBox.replaceChildren(h('b', null, title), ...rows.map(([v, k]) => h('div', { class: 'row' }, h('strong', null, v), h('span', null, k))), ...(note ? [h('p', { class: 'mk-tipnote' }, note)] : []));
     tipBox.hidden = false;
     const r = e.currentTarget.getBoundingClientRect(), x = e.clientX || r.right, y = e.clientY || r.bottom;
     tipBox.style.left = `${Math.max(8, Math.min(innerWidth - tipBox.offsetWidth - 8, x + 14))}px`;
@@ -178,7 +178,7 @@ function paintNiches() {
   const all = [...niches.values()], n = niches.get(st.niche), w = chart.clientWidth, hgt = chart.clientHeight, money = data.currency || 'Kč', pick = (id) => toggle('niche', id);
   tip.hide();
   strip.replaceChildren(bestNiches(all, st.niche, money, pick));
-  if (w > 0 && hgt > 0) chart.replaceChildren(bubbles({ niches: all, counts: tally(fitting('niche'), 'niche'), picked: st.niche, w, hgt, onPick: pick, tip }));
+  if (w > 0 && hgt > 0) chart.replaceChildren(bubbles({ niches: all, counts: tally(fitting('niche'), 'niche'), picked: st.niche, w, hgt, currency: money, onPick: pick, tip }));
   nicheBox.hidden = !n;
   nicheBox.replaceChildren(...(n ? [nichePanel(n, money, { onClose: () => set({ niche: '' }) })] : []));
 }

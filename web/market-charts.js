@@ -1,7 +1,7 @@
 // The pictures of /market: the funnel, the niches as bubbles (money across, need up), one niche's panel, and what the
 // sites are built with. Each mark carries its own words; a tap filters the page (market.js).
 import { h, num, s } from './shared.js';
-import { AI, cap, compact, hue, ic, icAt, madeWith, mark, nicheIcon, outLink, plural, sum, tile } from './market-parts.js';
+import { AI, cap, hue, ic, icAt, madeWith, mark, nicheIcon, outLink, plural, sum, tile } from './market-parts.js';
 
 // ------------------------------------------------------------------ the funnel
 
@@ -121,8 +121,8 @@ function between(niches, key, line, at) {
   return under.length && over.length ? (at(Math.max(...under)) + at(Math.min(...over))) / 2 : at(line);
 }
 
-/** @param {{ niches: any[], counts: Map<string, number>, picked: string, w: number, hgt: number, onPick: (id: string) => void, tip: any }} o */
-export function bubbles({ niches, counts, picked, w, hgt, onPick, tip }) {
+/** @param {{ niches: any[], counts: Map<string, number>, picked: string, w: number, hgt: number, currency: string, onPick: (id: string) => void, tip: any }} o */
+export function bubbles({ niches, counts, picked, w, hgt, currency, onPick, tip }) {
   const good = corner(niches), { all, X, Y, box } = layout(niches, counts, w, hgt), small = w < 520;
   const mx = between(niches, 'money', good.money, X), my = between(niches, 'need', good.need, Y);
   const word = (x, y, text, cls = '', anchor = 'start') => s('text', { x, y, class: `mk-corner ${cls}`, 'text-anchor': anchor }, text);
@@ -147,13 +147,17 @@ export function bubbles({ niches, counts, picked, w, hgt, onPick, tip }) {
     word(box.l, hgt - 6, 'Small budgets', 'axis'), word(box.r, hgt - 6, 'Can pay a lot →', 'axis', 'end'),
     s('text', { transform: `translate(14 ${box.b}) rotate(-90)`, class: 'mk-corner axis' }, 'Good sites'),
     s('text', { transform: `translate(14 ${box.t}) rotate(-90)`, class: 'mk-corner axis', 'text-anchor': 'end' }, 'Weak sites →'),
-    all.map((b, i) => bubble(b, i, { best: good.has(b.n), on: b.n.id === picked }, onPick, tip)), labels.filter(Boolean));
+    all.map((b, i) => bubble(b, i, { best: good.has(b.n), on: b.n.id === picked, currency }, onPick, tip)), labels.filter(Boolean));
 }
 
-function bubble(b, i, { best, on }, onPick, tip) {
-  const { n } = b, show = (e) => (e.pointerType === 'touch' || (e.type === 'focus' && !e.currentTarget.matches(':focus-visible'))) || tip.show(e, n.label, [[num(b.count), b.count === 1 ? 'firm' : 'firms'], [num(n.first), 'to go to first'], ...(n.value_high ? [[brief(n), 'a customer brings them']] : [])]);
+/** A niche in numbers anyone can read: no score of ours, only firms, sites and money. */
+const facts = ({ n, count }, currency) => [[num(count), count === 1 ? 'firm' : 'firms'], ...(n.first ? [[num(n.first), 'to write to first']] : []),
+  ...(n.judged ? [[`${num(n.weak || 0)} of ${num(n.judged)}`, 'sites are weak']] : []), ...(n.value_high ? [[`${brief(n)} ${currency}`, 'one customer brings them']] : [])];
+
+function bubble(b, i, { best, on, currency }, onPick, tip) {
+  const { n } = b, show = (e) => (e.pointerType === 'touch' || (e.type === 'focus' && !e.currentTarget.matches(':focus-visible'))) || tip.show(e, n.label, facts(b, currency), n.verdict);
   return s('g', { class: `mk-bubble${best ? ' best' : ''}${on ? ' on' : ''}${b.count ? '' : ' empty'}`, role: 'button', tabindex: 0, 'aria-pressed': String(on), 'data-k': `niche:${n.id}`, style: `${hue(n)};--i:${i};transform-origin:${b.x}px ${b.y}px`,
-    'aria-label': `${n.label}: ${plural(b.count, 'firm')}, money ${num(n.money)}, need ${num(n.need)}`,
+    'aria-label': `${n.label}: ${facts(b, currency).map((x) => x.join(' ')).join(', ')}`,
     onclick: () => onPick(n.id), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(n.id); } },
     onpointerenter: show, onpointermove: show, onfocus: show, onpointerleave: tip.hide, onblur: tip.hide },
   s('circle', { cx: b.x, cy: b.y, r: Math.max(14, b.r), class: 'hit' }), s('circle', { cx: b.x, cy: b.y, r: b.r }), n.first >= SOLID ? s('circle', { cx: b.x, cy: b.y, r: b.r + 4, class: 'mk-halo' }) : null,
@@ -170,8 +174,8 @@ export const byTargets = (a, b) => (b.first || 0) - (a.first || 0) || (b.appeal 
 export function bestNiches(niches, picked, currency, onPick) {
   return h('div', { class: 'mk-strip', role: 'group', 'aria-label': 'Best to sell to' }, [...niches].sort(byTargets).slice(0, FEW).map((n, i) =>
     h('button', { type: 'button', class: `mk-ncard${n.id === picked ? ' on' : ''}`, 'data-k': `row:${n.id}`, 'aria-pressed': String(n.id === picked), style: `${hue(n)};--i:${i}`, onclick: () => onPick(n.id) }, tile(n),
-      h('strong', null, n.label), h('span', { class: 'mk-first', title: `${num(n.first)} to go to first` }, mark('first'), h('b', null, num(n.first))),
-      h('span', { class: 'mk-worth', title: `What one customer brings them, ${currency}` }, n.value_high ? `${brief(n)} ${currency}` : ''))));
+      h('strong', null, n.label), h('span', { class: 'mk-first' }, mark('first'), h('b', null, num(n.first)), 'to write to first'),
+      h('span', { class: 'mk-worth', title: 'What one customer brings them' }, n.value_high ? `A client: ${brief(n)} ${currency}` : ''))));
 }
 /** 600K to 1.8M: what one customer brings, short. */
 function brief(n) {

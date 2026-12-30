@@ -179,21 +179,27 @@ export const SLOW = 3;
 export const UGLY = 40;   // a looks score under this is a bad-looking site
 export const OLD = 6;     // years since anybody touched the footer
 const speedTone = (v) => (v > SLOW ? '--bad' : v > 1.8 ? '--orange' : '--good');
-/** The site's scores as rings, only those that are known. In the last two more is worse, so the ring fills with the trouble.
+/** What a score means, in words: under the first number, under the second, or above both.
+ * @param {number} v @param {[number, number]} edges @param {string[]} words */
+const level = (v, edges, words) => words[edges.filter((x) => v >= x).length];
+const BUDGET = /** @type {[number, number]} */ ([41, 55]);   // half of all firms are under the first, nine in ten under the second
+/** What we know of a firm as rings that say it in words; a score itself is only in the hint, for nobody knows what "55 money"
+ * is. In speed and age more is worse, so the ring fills with the trouble.
  * @param {{ looks?: number, looksWhy?: string, sells?: number, need?: number, speed?: number, age?: number, money?: number }} x */
 export const scores = (x) => [
-  x.looks != null ? gauge('Looks', x.looks, '', { title: x.looksWhy ? cap(x.looksWhy) : 'How good it looks, 0 to 100' }) : null,
-  x.sells != null ? gauge('Sells', x.sells, '', { title: 'How well the site turns a visitor into a customer, 0 to 100' }) : x.need != null ? gauge('Need', x.need, '--rose') : null,
-  x.speed != null ? gauge('To load', 100 * x.speed / 6, speedTone(x.speed), { text: `${num(x.speed, 1)}s`, title: 'Seconds on a slow phone connection until something shows' }) : null,
+  x.looks != null ? gauge(level(x.looks, [UGLY, 60], ['Looks bad', 'Looks so-so', 'Looks good']), x.looks, '', { icon: 'eye', title: `${x.looksWhy ? `${cap(x.looksWhy)}. ` : ''}${num(x.looks)} of 100` }) : null,
+  x.sells != null ? gauge(level(x.sells, [40, 60], ['Sells badly', 'Sells so-so', 'Sells well']), x.sells, '', { icon: 'bag', title: `How well the site turns a visitor into a customer: ${num(x.sells)} of 100` })
+    : x.need != null ? gauge(level(x.need, [27, 60], ['Few faults', 'Some faults', 'Many faults']), x.need, '--rose', { icon: 'wrench', title: `How much is wrong with the site: ${num(x.need)} of 100` }) : null,
+  x.speed != null ? gauge(x.speed > SLOW ? 'Loads slowly' : 'Loads fast', 100 * x.speed / 6, speedTone(x.speed), { text: `${num(x.speed, 1)}s`, title: 'Seconds on a slow phone connection until something shows' }) : null,
   x.age != null ? gauge('Untouched', 100 * x.age / 15, x.age >= OLD ? '--bad' : '--orange', { text: `${num(x.age)}y`, title: `The year in its footer is ${num(x.age)} years old` }) : null,
-  x.money != null ? gauge('Money', x.money, '--yellow', { title: 'How much they can likely pay, 0 to 100' }) : null].filter(Boolean);
+  x.money != null ? gauge(level(x.money, BUDGET, ['Small budget', 'Can pay some', 'Can pay well']), x.money, '--yellow', { icon: 'coins', title: `How much they can likely pay: ${num(x.money)} of 100` }) : null].filter(Boolean);
 
-/** 0-100 as a ring with its number (or `text`). `tone` is a colour's name; without one, low is red and high is green. */
-export function gauge(word, n, tone = '', { text = '', title = '' } = {}) {
+/** 0-100 as a ring round an icon or a `text`. `tone` is a colour's name; without one, low is red and high is green. */
+export function gauge(word, n, tone = '', { text = '', icon = '', title = '' } = {}) {
   const v = Math.max(0, Math.min(100, n || 0)), fair = v < 60 ? '--orange' : '--good', c = tone || (v < 40 ? '--bad' : fair);
   const circle = (cls, more = {}) => s('circle', { cx: 20, cy: 20, r: 16, class: cls, ...more });
   return h('span', { class: 'mk-gauge', style: `--c:var(${c})`, title: title || null },
-    h('span', { class: 'mk-ring' }, s('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true' }, circle('rail'), circle('arc', { pathLength: 100, 'stroke-dasharray': `${v} 100` })), h('b', null, text || (n == null ? '?' : num(n)))),
+    h('span', { class: 'mk-ring' }, s('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true' }, circle('rail'), circle('arc', { pathLength: 100, 'stroke-dasharray': `${v} 100` })), icon ? ic(icon) : h('b', null, text)),
     h('span', null, word));
 }
 

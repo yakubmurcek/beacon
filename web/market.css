@@ -126,10 +126,11 @@
 .mk-ncard:hover, .mk-ncard.on { border-color: var(--c); }
 .mk-ncard .mk-tile { width: 28px; height: 28px; border-radius: var(--r-sm); }
 .mk-ncard strong { overflow: hidden; font-size: var(--fs-sm); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.mk-ncard .mk-first, .mk-ncard .mk-worth { grid-column: 1 / -1; }
 .mk-ncard .mk-worth { overflow: hidden; color: var(--faint); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
-.mk-first { display: inline-flex; align-items: center; gap: var(--sp-1); justify-self: center; }
+.mk-first { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
 .mk-first .mk-mark { width: 10px; height: 10px; }
-.mk-first b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mk-first b { color: var(--text); font-variant-numeric: tabular-nums; }
 .mk-tile { display: inline-grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: var(--r-md); background: color-mix(in srgb, var(--c) 20%, transparent); color: var(--c); }
 .mk-tile.tiny { width: 22px; height: 22px; border-radius: var(--r-sm); }
 .mk-tile.tiny .ic { width: 14px; height: 14px; }
@@ -162,11 +163,18 @@
 .mk-gauges { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); }
 .mk-gauge { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
 .mk-ring { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; }
-.mk-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.mk-ring > svg { position: absolute; inset: 0; transform: rotate(-90deg); }
 .mk-ring circle { fill: none; stroke-width: 4; }
 .mk-ring .rail { stroke: var(--line); }
 .mk-ring .arc { stroke: var(--c); stroke-linecap: round; animation: mk-fill .9s var(--ease) calc(var(--i, 0) * 40ms) backwards; }
+.mk-ring .ic { width: 20px; height: 20px; color: var(--c); }
 .mk-ring b { color: var(--text); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+
+/* what a bubble says under the pointer */
+.mk-tip:not([hidden]) { display: grid; grid-template-columns: auto auto; gap: 2px var(--sp-3); }
+.mk-tip b, .mk-tip p { grid-column: 1 / -1; }
+.mk-tip .row { display: contents; }
+.mk-tipnote { margin: var(--sp-1) 0 0; padding-top: var(--sp-1); border-top: 1px solid var(--line); max-width: 260px; }
 
 /* two words with a picture */
 .mk-tags { display: flex; flex-wrap: wrap; gap: 6px; }
