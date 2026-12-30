@@ -1,0 +1,74 @@
+// The firms on /market as a list that never goes away: the left column. A row says who, what trade and where, what is
+// wrong with the site, and how it looks. A tap opens the firm on the right; the arrow keys walk the list.
+import { h, num, picture } from './shared.js';
+import { AGENT, faults, hue, ic, kindOf, mark, marketUrl, nicheIcon } from './market-parts.js';
+
+const STEP = 40;                                   // rows drawn at once; the rest as he scrolls
+/** What stands first. A firm without the number goes last. @type {Record<string, { name: string, icon: string, by?: (f: any) => number | undefined, low?: boolean }>} */
+export const SORTS = { best: { name: 'Best', icon: 'star' }, looks: { name: 'Ugliest', icon: 'eye', by: (f) => f.looks, low: true },
+  speed: { name: 'Slowest', icon: 'bolt', by: (f) => f.speed }, age: { name: 'Oldest', icon: 'clock', by: (f) => f.age } };
+const PLACE = { first: 0, look: 1, small: 2, premium: 3, skip: 4, unknown: 5 };
+const order = (f) => (f.wants === 'no' ? 6 : PLACE[f.segment]);
+
+/** Best first: the kind, then the engine's own order; last the ones that want no customers now. Or by one measured thing. */
+export function ranked(list, sort = 'best') {
+  const best = (a, b) => order(a) - order(b) || (b.priority || 0) - (a.priority || 0) || a.name.localeCompare(b.name), { by, low } = SORTS[sort] || SORTS.best;
+  if (!by) return [...list].sort(best);
+  const at = (f) => by(f) ?? (low ? Infinity : -Infinity);
+  return [...list].sort((a, b) => (at(a) === at(b) ? 0 : (at(a) - at(b)) * (low ? 1 : -1)) || best(a, b));
+}
+
+/** @param {any} f @param {any} niche @param {string} agent @param {{ href: string, on: boolean, i: number, open: () => void }} o */
+function row(f, niche, agent, { href, on, i, open }) {
+  const wrong = faults(f), said = f.wants === 'no' ? 'Takes no new customers' : AGENT[agent];
+  return h('a', { class: `mk-row k-${f.segment}${on ? ' on' : ''}${f.wants === 'no' ? ' no' : ''}`, href, 'data-k': `firm:${f.id}`, 'data-id': f.id, 'aria-current': on ? 'true' : null, style: `--i:${i % STEP}`,
+    onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); open(); } },
+  h('span', { class: 'mk-thumb', style: hue(niche) }, ic(nicheIcon(niche)), f.screens ? picture({ src: marketUrl('shot', { id: f.id, view: 'desk' }), alt: '', loading: 'lazy' }) : null),
+  h('span', { class: 'mk-row-b' }, h('strong', null, f.name), h('small', null, [niche?.label || 'Other', f.district].filter(Boolean).join(' · ')),
+    said ? h('em', { class: 'said' }, ic(f.wants === 'no' ? 'cross' : 'pen'), said) : wrong.length ? h('em', null, wrong.slice(0, 2).map(([icon, word]) => h('span', null, ic(icon), word))) : null),
+  h('span', { class: 'mk-row-r', title: kindOf(f.segment).label }, mark(f.segment)));
+}
+
+/** @param {{ onOpen: (id: string) => void, onSort: (key: string) => void, href: (id: string) => string, niche: (id: string) => any, agent: (id: string) => string, empty: () => HTMLElement }} o */
+export function firmList({ onOpen, onSort, href, niche, agent, empty }) {
+  const rows = h('div', { class: 'mk-rows' }), end = h('div', { class: 'mk-rows-end', 'aria-hidden': 'true' }), scroll = h('div', { class: 'mk-scroll', tabindex: -1 }, rows, end), head = h('div', { class: 'mk-list-head' });
+  const el = h('section', { class: 'mk-listcol', id: 'list', 'aria-label': 'Firms' }, head, scroll);
+  /** @type {any[]} */ let list = [];
+  let shown = 0, now = '';
+  const more = () => {
+    const from = shown;
+    shown = Math.min(list.length, shown + STEP);
+    rows.append(...list.slice(from, shown).map((f, i) => row(f, niche(f.niche), agent(f.id), { href: href(f.id), on: f.id === now, i, open: () => onOpen(f.id) })));
+    end.hidden = shown >= list.length;
+  };
+  new IntersectionObserver((all) => { if (all.some((x) => x.isIntersecting) && shown < list.length) more(); }, { rootMargin: '600px 0px' }).observe(end);
+  return {
+    el,
+    /** @param {any[]} firms already filtered  @param {string} sort */
+    show(firms, sort) {
+      list = ranked(firms, sort);
+      shown = 0;
+      head.replaceChildren(h('p', { class: 'mk-count', role: 'status' }, h('b', null, num(list.length)), list.length === 1 ? ' firm' : ' firms'),
+        h('div', { class: 'mk-sorts', role: 'group', 'aria-label': 'What stands first' }, Object.entries(SORTS).map(([k, x]) =>
+          h('button', { type: 'button', class: k === sort ? 'on' : '', 'aria-pressed': String(k === sort), 'data-k': `sort:${k}`, onclick: () => onSort(k) }, x.name))));
+      rows.replaceChildren(...(list.length ? [] : [empty()]));
+      scroll.scrollTop = 0;
+      more();
+    },
+    /** Marks the open firm and brings its row into view. @param {string} id */
+    mark(id) {
+      now = id;
+      const at = list.findIndex((f) => f.id === id);
+      while (at >= shown && at >= 0 && at < STEP * 10) more();   // far down the list it is marked once he gets there
+      for (const r of /** @type {NodeListOf<HTMLElement>} */ (rows.querySelectorAll('.mk-row'))) {
+        const on = r.dataset.id === id;
+        r.classList.toggle('on', on);
+        if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
+        if (on && scroll.scrollHeight > scroll.clientHeight + 4) { const a = r.offsetTop - scroll.offsetTop; if (a < scroll.scrollTop || a + r.offsetHeight > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = a - scroll.clientHeight / 3; }
+      }
+    },
+    /** The firm `by` rows away from the open one. */
+    next: (by) => list[Math.max(0, Math.min(list.length - 1, list.findIndex((f) => f.id === now) + by))]?.id || '',
+    where: () => ({ at: list.findIndex((f) => f.id === now) + 1, of: list.length }),
+  };
+}

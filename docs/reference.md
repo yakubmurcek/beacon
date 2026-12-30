@@ -1168,24 +1168,30 @@ the example fails the tests.
 
 ## Market: http://beacon/market
 
-Who in one city could want a new website, who already has an AI-built one, which niches can pay, and whom to approach first
+Who in a city could want a new website, who already has an AI-built one, which niches can pay, and whom to approach first
 (`hub/marketmap.py`; page `web/market*.js`). The hub only reads: an engine outside this repo writes the files into the
 brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/reference/outreach/market/`:
 
 | File | What |
 |---|---|
-| `<city>.json` | the market: funnel, niches, firms, AI-built counts, sources, limits. The newest `made` day is shown |
+| `<city>.json` | the market: funnel, niches, firms, AI-built counts, sources, limits. Every city with a file is a button on the page; the one with the most firms comes first |
 | `<city>.base.json` | the map under the pins: GeoJSON of kinds `city`, `district`, `river`, `road`, `label`, with `credit` and `credit_url` |
-| `shots/` | pictures of some firms' sites, named by a firm's `shot`; `stale-<host>.jpg` shows its outdated notice |
+| `shots/` | pictures of some firms' sites, named by a firm's `shot`; `<shot>.desk.jpg` and `<shot>.phone.jpg` are its two screens alone; `stale-<host>.jpg` shows its outdated notice |
 
 - `GET /api/market` (every firm as a short row under `cols`), `/api/market/firm?id=`, `/api/market/base`,
-  `/api/market/shot?id=`: his login or the token. A missing or broken file is an empty page and a line in the log.
-- `POST /api/market/letter {"id", "note"}`: only he. Files the approach letter as a `claude` task through Outreach's own
+  `/api/market/shot?id=` (`&view=desk`, `phone` or `stale`): his login or the token. Each takes `&city=<file name>`; an unknown city is a 404. A missing or broken file is an empty page and a line in the log.
+- `POST /api/market/letter {"id", "note", "city"}`: only he. Files the approach letter as a `claude` task through Outreach's own
   next-move door (`Outreach.hand`), refused while one is open on the firm. The agent writes a draft and sends nothing.
 - "Set up for ads" (an ad tag on the site; it does not prove a running campaign) is a firm's `ads` field when the engine gives one, else a "can pay" reason that names ads.
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the
   page is the same.
+- Also optional, each empty when it was not measured, never guessed: `looks` (0-100, an AI's eye on two screenshots, scored
+  twice blind; no score when the two disagree), `speed` (seconds until something shows on a slow phone connection, middle of
+  three), `builder` (WordPress, Wix, Lovable …), and `age`: years since the footer's year, shown from two years up, because
+  a fresh year proves nothing (most footers renew themselves).
+- The page: filters on top, the firms on the left all the time, and on the right one tab at a time (niches, map, funnel,
+  built with, sources) that filters the same list. A firm opens over the tab; the arrow keys go through the list.
 - The page asks no firm's server for anything: no logo is fetched, a card without a picture shows its niche's icon.
 - Labs source `market`. Try it on made-up data: `python3 -m tests.market_fixture <brain folder> [base.json]`.
 

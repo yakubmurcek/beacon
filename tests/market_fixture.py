@@ -150,6 +150,8 @@ def firm(i, dice, districts):
             studio='',
             year=2010 + i % 15,
             checked='2030-01-01',
+            looks={'score': dice.randrange(5, 95, 5), 'why': 'Crowded page with small type'},
+            speed={'shown': round(dice.uniform(0.8, 7), 1), 'main': round(dice.uniform(2, 12), 1), 'kb': 900},
             eye='The first screen is one large photo with no way to book.' if i % 3 == 0 else '',
         )
         f['sells'] = {'score': dice.choice([None, 20, 35, 55, 80]), 'missing': dice.sample(LACKS, i % 4)}

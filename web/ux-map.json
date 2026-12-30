@@ -1324,7 +1324,7 @@
    "page": "market",
    "label": "From every firm to the first ones",
    "kind": "card",
-   "selector": "#funnel",
+   "selector": ".mk-funnel",
    "when": "with a market file in, open for the owner's login only"
   },
   {
@@ -1348,7 +1348,7 @@
    "page": "market",
    "label": "Best niches, or the picked one",
    "kind": "card",
-   "selector": ".mk-sidebox",
+   "selector": ".mk-nichebox",
    "when": "with a market file in, open for the owner's login only"
   },
   {
@@ -1372,7 +1372,7 @@
    "page": "market",
    "label": "Who to approach",
    "kind": "list",
-   "selector": ".mk-list",
+   "selector": ".mk-listcol",
    "when": "with a market file in, open for the owner's login only"
   },
   {
@@ -1386,9 +1386,9 @@
   {
    "id": "market.how",
    "page": "market",
-   "label": "How this was made",
-   "kind": "control",
-   "selector": ".mk-how summary",
+   "label": "Where it comes from",
+   "kind": "card",
+   "selector": ".mk-how",
    "when": "with a market file in, open for the owner's login only"
   },
   {

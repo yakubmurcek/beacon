@@ -1,5 +1,5 @@
 # pyright: strict
-"""The market map of one city, at http://beacon/market: who could want a new website, who already has an AI-built one,
+"""The market map, one city at a time, at http://beacon/market: who could want a new website, who already has an AI-built one,
 which niches pay, and whom to approach first.
 
 The numbers are made outside this repo (a site scorer) and lie in the owner's brain checkout, never here:
@@ -7,12 +7,14 @@ The numbers are made outside this repo (a site scorer) and lie in the owner's br
   <brain>/knowledge/reference/outreach/market/<city>.base.json   the map under the pins: GeoJSON with district borders,
                                                                  the river, main roads and a `credit`
   <brain>/knowledge/reference/outreach/market/shots/             a picture of some firms' sites
-The newest city by its `made` day is the one shown. Files are read again when they change.
+Every city with a file is in the switch; none is named here. &city=<the file's name> picks one, and without it the city
+with the most firms is shown. Files are read again when they change.
 
 GET  /api/market            everything but the firms' details: each firm is a short row under `cols`
 GET  /api/market/firm?id=   one whole firm, with the agent on its letter
 GET  /api/market/base       the map under the pins
-GET  /api/market/shot?id=   the picture of one firm's site; with &stale=1 the one of the outdated notice on it
+GET  /api/market/shot?id=   the picture of one firm's site; &view=desk or phone is that screen alone, &view=stale the
+                            outdated notice on it
 POST /api/market/letter     {"id", "note"}: his tap files the approach letter as a task for the task agent (a draft; the
                             agent sends nothing), through the same door as a lead's next move (hub/outreach.py hand)
 Reads need his login or the token: the list says whom he is about to approach.
@@ -40,7 +42,10 @@ WHOLE = ('city', 'made', 'center', 'currency', 'funnel', 'ai', 'segments', 'nich
 # what the page needs of every firm to draw, filter, search and rank it; the rest comes with a tap
 COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'place', 'ads', 'ai_why', 'money',
         'need', 'priority', 'sure', 'money_why', 'need_why', 'pitch', 'shot', 'sells', 'lacks', 'wants', 'wants_why', 'stale',
-        'stale_says', 'stale_shot')
+        'stale_says', 'stale_shot', 'looks', 'age', 'speed', 'builder', 'screens')
+VIEWS = ('desk', 'phone')
+LEFT_ALONE = 2    # a footer this many years back or more says the site was left alone; a newer one says nothing
+WEB_BEGAN = 1995
 MOVE = 'approach-letter'
 
 
@@ -69,6 +74,15 @@ def runs_ads(firm: Obj) -> bool:
     return any(ADS.search(w) and not NO_ADS.search(w) for w in words(firm.get('why_money')))
 
 
+def age(firm: Obj, made: object) -> int | None:
+    """How many years ago the site was last touched for sure, by the year in its own footer. Most footers renew
+    themselves, so a current year is no answer: None, never "new"."""
+    year, now = firm.get('year'), str(made or '')[:4]
+    if not isinstance(year, int) or not now.isdigit() or not WEB_BEGAN <= year <= int(now) - LEFT_ALONE:
+        return None
+    return int(now) - year
+
+
 def said(firm: Obj) -> Obj:
     """What newer files add, each of it optional: how well the site sells and what it lacks for that, whether the firm
     wants customers at all, and an outdated notice still on its site."""
@@ -76,12 +90,14 @@ def said(firm: Obj) -> Obj:
     return {'sells': sells.get('score'), 'lacks': words(sells.get('missing'))[:3],
             'wants': wants if wants in ('yes', 'no') else None,
             'wants_why': firm.get('wants_why') if wants == 'no' else None,
-            'stale': stale.get('kind') or ('other' if stale else None), 'stale_says': stale.get('says')}
+            'stale': stale.get('kind') or ('other' if stale else None), 'stale_says': stale.get('says'),
+            'looks': obj(firm.get('looks')).get('score'), 'speed': obj(firm.get('speed')).get('shown')}
 
 
-def short(firm: Obj, stale_shot: bool = False) -> list[Any]:
+def short(firm: Obj, stale_shot: bool = False, screens: bool = False, made: object = '') -> list[Any]:
     """A firm as one row under COLS, its empty end left off: nine thousand of them travel on every open."""
-    values = {**firm, **said(firm), 'stale_shot': 1 if stale_shot else None,
+    values = {**firm, **said(firm), 'stale_shot': 1 if stale_shot else None, 'screens': 1 if screens else None,
+              'age': age(firm, made),
               'segment': firm.get('segment') or 'unknown', 'ads': 1 if runs_ads(firm) else None,
               'shot': 1 if firm.get('shot') else None, 'place': 'seat' if firm.get('place') == 'seat' else None,
               'money_why': next(iter(words(firm.get('why_money'))), None),
@@ -141,47 +157,66 @@ class MarketMap:
         self.kept[name] = (version, doc)  # a broken version is not read again on every request
         return doc
 
-    def city(self) -> tuple[str, Obj | None]:
-        """(the file's name without .json, the market): the newest one by the day it was made."""
+    def cities(self) -> list[tuple[str, Obj]]:
+        """(the file's name without .json, the market) of every city, the one with the most firms first."""
         try:
             names = sorted(n for n in os.listdir(self.folder) if CITY.fullmatch(n))
         except OSError:
-            return '', None
+            return []
         read = [(n.removesuffix('.json'), d) for n in names if (d := self.read(n, clean))]
-        return max(read, key=lambda x: str(x[1]['made'] or ''), default=('', None))
+        return sorted(read, key=lambda x: (-len(x[1]['firms']), x[0]))
 
-    def view(self) -> Obj:
-        slug, d = self.city()
+    def city(self, slug: str = '') -> tuple[str, Obj | None]:
+        """The city asked for, or the first one; LookupError when it has no file."""
+        every = self.cities()
+        if not slug:
+            return every[0] if every else ('', None)
+        for c in every:
+            if c[0] == slug:
+                return c
+        raise LookupError('no such city')
+
+    def view(self, city: str = '') -> Obj:
+        slug, d = self.city(city)
         if not d:
             return {'city': None}
         agents = self.agents()
         on = {i: a['status'] for i, f in d['firms'].items() if (a := agents.get(self.mark(f, d['city'])))} if agents else {}
-        return {**{k: d[k] for k in WHOLE}, 'cols': COLS,
-                'firms': [short(f, bool(self.stale_path(f))) for f in d['firms'].values()], 'agents': on,
+        return {**{k: d[k] for k in WHOLE}, 'cols': COLS, 'slug': slug,
+                'cities': [{'slug': s, 'city': c['city'], 'firms': len(c['firms'])} for s, c in self.cities()],
+                'firms': [short(f, bool(self.stale_path(f)), self.screens(f), d['made']) for f in d['firms'].values()], 'agents': on,
                 'base': os.path.isfile(os.path.join(self.folder, f'{slug}.base.json'))}
 
-    def find(self, firm_id: str) -> tuple[Obj, Obj]:
+    def find(self, firm_id: str, city: str = '') -> tuple[Obj, Obj]:
         """(the firm, its market); LookupError when there is none."""
-        d = self.city()[1]
+        d = self.city(city)[1]
         firm = d['firms'].get(firm_id) if d else None
         if not d or not firm:
             raise LookupError('no such firm')
         return firm, d
 
-    def firm(self, firm_id: str) -> Obj:
-        firm, d = self.find(firm_id)
+    def firm(self, firm_id: str, city: str = '') -> Obj:
+        firm, d = self.find(firm_id, city)
         agent = self.agents().get(self.mark(firm, d['city']))
         return {**firm, 'shot': bool(self.shot_path(firm)), 'ads': runs_ads(firm), 'agent': agent,
-                'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
+                'screens': self.screens(firm), 'age': age(firm, d['made']), 'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
 
-    def base(self) -> Obj | None:
+    def base(self, city: str = '') -> Obj | None:
         def make(x: object) -> Obj:
             return {**obj(x), 'credit_url': link(obj(x).get('credit_url'))}
-        return self.read(f'{self.city()[0]}.base.json', make)
+        return self.read(f'{self.city(city)[0]}.base.json', make)
 
     def shot_path(self, firm: Obj) -> str:
         """The firm's picture inside shots/, or '': only its bare file name counts, whatever path the data gives."""
         return self.picture(str(firm.get('shot') or ''))
+
+    def screen_path(self, firm: Obj, view: str) -> str:
+        """One screen alone, named after the firm's picture: a.jpg has a.desk.jpg and a.phone.jpg beside it, or ''."""
+        stem = str(firm.get('shot') or '').rsplit('.', 1)[0]
+        return self.picture(f'{stem}.{view}.jpg') if stem and view in VIEWS else ''
+
+    def screens(self, firm: Obj) -> bool:
+        return all(self.screen_path(firm, v) for v in VIEWS)
 
     def stale_path(self, firm: Obj) -> str:
         """The picture of the outdated notice on the firm's site, named by its host, or ''."""
@@ -193,10 +228,10 @@ class MarketMap:
         full = os.path.realpath(os.path.join(root, name))
         return full if SHOT.fullmatch(name) and os.path.dirname(full) == root and os.path.isfile(full) else ''
 
-    def shot(self, firm_id: str, stale: bool = False) -> tuple[str, bytes]:
+    def shot(self, firm_id: str, view: str = '', city: str = '') -> tuple[str, bytes]:
         """(content type, the picture) of one firm's site; LookupError when there is none."""
-        firm = self.find(firm_id)[0]
-        path = self.stale_path(firm) if stale else self.shot_path(firm)
+        firm = self.find(firm_id, city)[0]
+        path = self.stale_path(firm) if view == 'stale' else self.screen_path(firm, view) if view else self.shot_path(firm)
         if not path:
             raise LookupError('no picture')
         with open(path, 'rb') as f:
@@ -217,11 +252,11 @@ class MarketMap:
     def agents(self) -> dict[str, Obj]:
         return self.outreach.agents() if self.outreach else {}
 
-    def letter(self, firm_id: str, note: str = '', author: str | None = None) -> Obj:
+    def letter(self, firm_id: str, note: str = '', author: str | None = None, city: str = '') -> Obj:
         """His tap on "Write the letter": a task for the task agent, refused while one is open on this firm."""
         if not self.outreach:
             raise ValueError('no task store')
-        firm, d = self.find(firm_id)
+        firm, d = self.find(firm_id, city)
         if firm.get('wants') == 'no':
             raise ValueError('this firm says it takes no new customers')
         niches: list[Obj] = d['niches']

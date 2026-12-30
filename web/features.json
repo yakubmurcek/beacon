@@ -176,7 +176,7 @@
    "jobs": []
   },
   {"id": "market", "area": "business", "title": "Who could want a new website",
-   "what": "One city's firms on a map: which niches pay, whose site is weak, whose an AI built, and whom to approach first. One tap has an agent draft the letter.",
+   "what": "One city at a time: the firms in a list that stays, beside a picture of them (niches, map, funnel, what they are built with). Each firm says how its site looks, loads, sells and how old it is. One tap has an agent draft the letter.",
    "parts": ["market.hero", "market.niches", "market.map", "market.list", "market.ai", "market.firm"], "code": ["hub/marketmap.py"], "jobs": []},
   {"id": "events", "area": "business", "title": "Events worth going to, found every week",
    "what": "The best events of the next weeks, a six-week calendar, and Going or Not for me on each. How the list was made is folded under it.",

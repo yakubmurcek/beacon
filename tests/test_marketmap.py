@@ -13,7 +13,7 @@ from test_tasks import LiveHub  # first: it puts hub/ on the path and the exampl
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from marketmap import COLS, FOLDER, MOVE, MarketMap, runs_ads  # noqa: E402
+from marketmap import COLS, FOLDER, MOVE, MarketMap, age, runs_ads  # noqa: E402
 from outreach import Outreach  # noqa: E402
 from store import Store  # noqa: E402
 from tasks import Tasks  # noqa: E402
@@ -75,9 +75,16 @@ class ReadingTest(Brain, unittest.TestCase):
         fixture.write(self.brain, self.doc)
         self.assertEqual(len(self.m.view()['firms']), 3)
 
-    def test_the_newest_city_is_shown(self):
+    def test_the_biggest_city_comes_first_and_any_can_be_asked_for(self):
         fixture.write(self.brain, {**fixture.market(5, 'Newtown'), 'made': '2031-05-05'}, None, 'newtown')
-        self.assertEqual((self.m.view()['city'], self.m.view()['base'], self.m.base()), ('Newtown', False, None))
+        first, other = self.m.view(), self.m.view('newtown')
+        self.assertEqual((first['slug'], other['slug'], other['city']), ('exampleton', 'newtown', 'Newtown'))
+        self.assertEqual([(c['slug'], c['firms']) for c in first['cities']], [('exampleton', len(self.doc['firms'])), ('newtown', 5)])
+        self.assertEqual((other['base'], self.m.base('newtown'), len(other['firms'])), (False, None, 5))
+        self.assertEqual(self.m.firm(other['firms'][0][0], 'newtown')['id'], other['firms'][0][0])
+        for ask in (self.m.view, self.m.base, lambda c: self.m.firm(self.first['id'], c), lambda c: self.m.shot(self.first['id'], '', c)):
+            with self.assertRaises(LookupError):
+                ask('../exampleton')
 
     def test_no_file_and_a_broken_file_are_an_empty_page_not_an_error(self):
         self.assertEqual(MarketMap(os.path.join(self.brain, 'nowhere')).view(), {'city': None})
@@ -117,6 +124,18 @@ class ReadingTest(Brain, unittest.TestCase):
         self.assertFalse(any(firms[plain['id']].get(k) for k in ('sells', 'lacks', 'wants', 'stale')))
         self.assertEqual(self.m.firm(rich['id'])['stale']['url'], '')
 
+    def test_only_an_old_footer_tells_a_sites_age(self):
+        for year, want in ((2013, 17), (2028, 2), (2029, None), (2030, None), (2035, None), (1903, None), (None, None)):
+            with self.subTest(year=year):
+                self.assertEqual(age({'year': year}, '2030-01-01'), want)
+        self.assertIsNone(age({'year': 2013}, None))
+
+    def test_looks_and_speed_travel_in_the_light_row(self):
+        self.first.update(looks={'score': 20, 'why': 'tiny page'}, speed={'shown': 4.2, 'main': 6.0, 'kb': 900}, year=2013)
+        fixture.write(self.brain, self.doc)
+        row = next(dict(zip(COLS, r, strict=False)) for r in self.m.view()['firms'] if r[0] == self.first['id'])
+        self.assertEqual((row['looks'], row['speed'], row['age']), (20, 4.2, 17))
+
     def test_a_firm_that_wants_no_customers_is_not_among_the_first(self):
         self.first['wants'] = 'no'
         fixture.write(self.brain, self.doc)
@@ -143,11 +162,24 @@ class ShotTest(Brain, unittest.TestCase):
         self.first.update(host='a.example.com', stale={'kind': 'xmas'})
         fixture.write(self.brain, self.doc)
         self.put('shots/stale-a.example.com.jpg', 'notice')
-        self.assertEqual(self.m.shot(self.first['id'], stale=True), ('image/jpeg', b'notice'))
+        self.assertEqual(self.m.shot(self.first['id'], 'stale'), ('image/jpeg', b'notice'))
         self.first['host'] = '../../secret'
         fixture.write(self.brain, self.doc)
         with self.assertRaises(LookupError):
-            self.m.shot(self.first['id'], stale=True)
+            self.m.shot(self.first['id'], 'stale')
+
+    def test_each_screen_has_its_own_picture(self):
+        self.put('shots/a.jpg', 'both')
+        self.first['shot'] = 'a.jpg'
+        self.put('shots/a.desk.jpg', 'desk')
+        fixture.write(self.brain, self.doc)
+        self.assertFalse(self.m.firm(self.first['id'])['screens'])  # one screen alone is not a pair
+        self.put('shots/a.phone.jpg', 'phone')
+        self.assertTrue(self.m.firm(self.first['id'])['screens'])
+        self.assertEqual(self.m.shot(self.first['id'], 'phone'), ('image/jpeg', b'phone'))
+        for view in ('../a', 'both', 'desk/../../secret'):
+            with self.subTest(view=view), self.assertRaises(LookupError):
+                self.m.shot(self.first['id'], view)
 
     def test_nothing_outside_the_pictures_is_served(self):
         self.put('secret.png', 'no')
@@ -182,6 +214,12 @@ class LetterTest(Brain, unittest.TestCase):
         self.assertEqual(list(self.m.view()['agents']), [self.first['id']])
         with self.assertRaisesRegex(ValueError, 'already'):
             self.m.letter(self.first['id'])
+
+    def test_a_letter_goes_to_the_firm_of_the_city_that_was_open(self):
+        other = fixture.market(5, 'Newtown')
+        other['firms'][0]['name'] = 'Only in Newtown'
+        fixture.write(self.brain, other, None, 'newtown')
+        self.assertIn('Only in Newtown', self.m.letter(other['firms'][0]['id'], city='newtown')['title'])
 
     def test_a_namesake_elsewhere_can_get_its_own_letter(self):
         twin = {**self.first, 'id': 'twin', 'street': 'Vzorova 9'}
@@ -254,6 +292,8 @@ class PageTest(unittest.TestCase):
             'web/market-map.js',
             'web/market-charts.js',
             'web/market-firm.js',
+            'web/market-list.js',
+            'web/market-parts.js',
             'web/market.html',
         ):
             with self.subTest(path=path):

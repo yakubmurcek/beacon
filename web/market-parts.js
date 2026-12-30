@@ -1,6 +1,12 @@
 // What the parts of /market share: icons, the five kinds of firm with their mark and colour, the words for a site's
 // state, and small bars. The marks here are the very ones the map draws (market-map.js), so no legend is needed.
+import { LOGO } from './logos.js';
 import { h, num, s } from './shared.js';
+
+/** The city on the page (its file's name in the brain); every call for a part of the market names it. */
+export const at = { city: '' };
+/** @param {string} part @param {Record<string, string>} [q] */
+export const marketUrl = (part, q = {}) => `/api/market/${part}?${new URLSearchParams({ ...q, city: at.city })}`;
 
 const ICONS = {
   // what a niche is
@@ -49,10 +55,14 @@ const ICONS = {
   cross: '<path d="M6 6l12 12M18 6 6 18"/>',
   out: '<path d="M8 16 17 7"/><path d="M9.5 7H17v7.5"/>',
   down: '<path d="m6 9.5 6 6 6-6"/>',
+  up: '<path d="m6 14.5 6-6 6 6"/>',
   right: '<path d="m9 6 6 6-6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   fit: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/>',
+  funnel: '<path d="M4 5h16l-6 7.500V19l-4 1.500v-8z"/>',
+  bolt: '<path d="M13 3 5 13.500h6L10.500 21 19 10.500h-6z"/>',
   expand: '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>',
 };
 const paths = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.store}</svg>`;
@@ -137,6 +147,18 @@ export function lack(text) {
   return h('span', { class: 'mk-tag bad', title: cap(text) }, ic(icon), word);
 }
 
+/** What is wrong with a site in a word each, the worst first: what a list row has room for. @returns {[string, string][]} */
+export function faults(f) {
+  /** @type {[string, string][]} */ const out = [];
+  if (f.state !== 'works' && f.state !== 'unknown' && STATES[f.state]) out.push(['broken', STATES[f.state]]);
+  const lacks = (f.lacks || []).map((x) => LACKS[String(x).toLowerCase()]).filter(Boolean);
+  if (f.looks != null && f.looks < UGLY) out.push(['eye', 'Looks bad']);
+  if (f.age >= OLD) out.push(['clock', `Untouched ${num(f.age)} years`]);
+  if (f.speed > SLOW) out.push(['bolt', `Slow, ${num(f.speed, 1)}s`]);
+  if (STALE[f.stale]) out.push(['clock', STALE[f.stale]]);
+  return [...out, ...lacks];
+}
+
 /** @type {[RegExp, string, string][]} why a firm can pay: how the reason reads, its icon, its short word ('' = as it came) */
 const PAYS = [[/paid ads/, 'megaphone', 'Set up for ads'], [/big tickets/, 'coin', 'Big jobs'], [/\bstaff\b/, 'people', ''], [/studio/, 'pen', 'Paid for a site before'], [/since \d{4}/, 'calendar', '']];
 export function pays(text) {
@@ -145,12 +167,33 @@ export function pays(text) {
   return h('span', { class: 'mk-tag gold', title: cap(text) }, ic(icon), word || cap(String(text).replace(/^in business /, '')));
 }
 
-/** 0-100 as a ring with its number. `tone` is a colour's name; without one, low is red and high is green. */
-export function gauge(word, n, tone = '') {
+/** What a site is built with: the product's own mark where there is one. */
+const MADE = { 'next.js': 'nextdotjs', 'asp.net': 'dotnet', typo3: 'typo3' };
+export function madeWith(name) {
+  const key = String(name || '').toLowerCase(), path = LOGO[MADE[key] || key.replaceAll(/[^a-z0-9]/g, '')];
+  return path ? h('span', { class: 'ic mk-logo', 'aria-hidden': 'true', html: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="${path}"/></svg>` }) : ic('code');
+}
+
+/** Seconds on a slow phone connection until something shows: up to 1.8 is good, over 3 is slow (web.dev's own lines for a phone). */
+export const SLOW = 3;
+export const UGLY = 40;   // a looks score under this is a bad-looking site
+export const OLD = 6;     // years since anybody touched the footer
+const speedTone = (v) => (v > SLOW ? '--bad' : v > 1.8 ? '--orange' : '--good');
+/** The site's scores as rings, only those that are known. In the last two more is worse, so the ring fills with the trouble.
+ * @param {{ looks?: number, looksWhy?: string, sells?: number, need?: number, speed?: number, age?: number, money?: number }} x */
+export const scores = (x) => [
+  x.looks != null ? gauge('Looks', x.looks, '', { title: x.looksWhy ? cap(x.looksWhy) : 'How good it looks, 0 to 100' }) : null,
+  x.sells != null ? gauge('Sells', x.sells, '', { title: 'How well the site turns a visitor into a customer, 0 to 100' }) : x.need != null ? gauge('Need', x.need, '--rose') : null,
+  x.speed != null ? gauge('To load', 100 * x.speed / 6, speedTone(x.speed), { text: `${num(x.speed, 1)}s`, title: 'Seconds on a slow phone connection until something shows' }) : null,
+  x.age != null ? gauge('Untouched', 100 * x.age / 15, x.age >= OLD ? '--bad' : '--orange', { text: `${num(x.age)}y`, title: `The year in its footer is ${num(x.age)} years old` }) : null,
+  x.money != null ? gauge('Money', x.money, '--yellow', { title: 'How much they can likely pay, 0 to 100' }) : null].filter(Boolean);
+
+/** 0-100 as a ring with its number (or `text`). `tone` is a colour's name; without one, low is red and high is green. */
+export function gauge(word, n, tone = '', { text = '', title = '' } = {}) {
   const v = Math.max(0, Math.min(100, n || 0)), fair = v < 60 ? '--orange' : '--good', c = tone || (v < 40 ? '--bad' : fair);
   const circle = (cls, more = {}) => s('circle', { cx: 20, cy: 20, r: 16, class: cls, ...more });
-  return h('span', { class: 'mk-gauge', style: `--c:var(${c})` },
-    h('span', { class: 'mk-ring' }, s('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true' }, circle('rail'), circle('arc', { pathLength: 100, 'stroke-dasharray': `${v} 100` })), h('b', null, n == null ? '?' : num(n))),
+  return h('span', { class: 'mk-gauge', style: `--c:var(${c})`, title: title || null },
+    h('span', { class: 'mk-ring' }, s('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true' }, circle('rail'), circle('arc', { pathLength: 100, 'stroke-dasharray': `${v} 100` })), h('b', null, text || (n == null ? '?' : num(n)))),
     h('span', null, word));
 }
 
