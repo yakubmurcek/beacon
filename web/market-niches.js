@@ -46,7 +46,7 @@ function sorted(niches, list) {
     return { n, its, first: count('first'), look: count('look'), rich: count('premium'), small: count('small') };
   }).filter((x) => x.its.length).sort((a, b) => b.first - a.first || b.look - a.look || b.its.length - a.its.length);
   const rest = all.filter((x) => x.first < CARD), cold = rest.filter((x) => !x.first && !x.look);
-  return { cards: all.filter((x) => x.first >= CARD), some: rest.filter((x) => x.first || x.look), rich: cold.filter((x) => x.rich > x.small), small: cold.filter((x) => x.rich <= x.small) };
+  return { cards: all.filter((x) => x.first >= CARD), some: rest.filter((x) => x.first || x.look), rich: cold.filter((x) => x.rich > x.small), small: cold.filter((x) => x.small && x.rich <= x.small), rest: cold.filter((x) => !x.rich && !x.small) };
 }
 
 function card({ n, its, first }, currency, i, { onPick, onFirm }) {
@@ -55,15 +55,17 @@ function card({ n, its, first }, currency, i, { onPick, onFirm }) {
     h('button', { type: 'button', class: 'mk-card-b', 'data-k': `niche:${n.id}`, onclick: () => onPick(n.id) }, h('strong', null, n.label), leads(first),
       n.value_high ? h('span', { class: 'mk-line' }, `One job: ${brief(n)} ${currency}`) : null));
 }
-const small = ({ n, its, first, look }, onPick) => h('button', { type: 'button', class: 'mk-nb', 'data-k': `niche:${n.id}`, onclick: () => onPick(n.id) }, n.label, h('b', null, num(first || look || its.length)));
+/** The number is only the firms the group's title speaks of. */
+const told = ({ its, first, look, rich, small: low }) => first || look || Math.max(rich, low) || its.length;
+const small = (x, onPick) => h('button', { type: 'button', class: 'mk-nb', 'data-k': `niche:${x.n.id}`, onclick: () => onPick(x.n.id) }, x.n.label, h('b', null, num(told(x))));
 
 /** Every niche, the best with one of their websites on the card.
  * @param {any[]} niches @param {any[]} list the firms that fit @param {string} currency @param {{ onPick: (id: string) => void, onFirm: (id: string) => void }} on */
 export function board(niches, list, currency, on) {
-  const { cards, some, rich, small: low } = sorted(niches, list);
-  const group = (title, what, all) => (all.length ? h('section', { class: 'mk-group' }, h('h3', null, title, h('small', null, what)), h('div', { class: 'mk-smalls' }, all.map((x) => small(x, on.onPick)))) : null);
+  const { cards, some, rich, small: low, rest } = sorted(niches, list);
+  const group = (title, what, all) => (all.length ? h('section', { class: 'mk-group' }, h('h3', null, title, h('small', null, what)), h('div', { class: 'mk-smalls' }, [...all].sort((x, y) => told(y) - told(x)).map((x) => small(x, on.onPick)))) : null);
   return h('div', { class: 'mk-board' }, cards.length ? h('div', { class: 'mk-cards' }, cards.map((x, i) => card(x, currency, i, on))) : null,
-    group('Smaller niches', 'a few firms worth a look', some), group('Good websites already', 'they have money; offer something else', rich), group('Small budgets', 'only a cheap, fast site', low));
+    group('Smaller niches', 'a few firms worth a look', some), group('Good websites already', 'they have money; offer something else', rich), group('Small budgets', 'only a cheap, fast site', low), group('Not judged', 'too little known about these firms', rest));
 }
 
 /** One niche, opened: what a client pays them, how their sites do, what not to say, and a wall of the sites. */

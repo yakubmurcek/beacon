@@ -129,7 +129,7 @@ const panel = firmPanel({ onClose: () => { if (history.state?.firm) history.back
 /** The right side: one picture at a time, each filling the same room. */
 const places = h('div', { class: 'mk-places', role: 'group', 'aria-label': 'District' }), nicheBox = h('div', { class: 'mk-view-scroll' }), built = h('div'), funnelBox = h('div'), sources = h('div');
 /** @type {Record<string, HTMLElement>} */
-const views = { firm: h('div', { class: 'mk-view' }), niches: h('div', { class: 'mk-view' }, nicheBox), map: h('div', { class: 'mk-view mk-mapview' }, places, map.el), data: h('div', { class: 'mk-view' }, h('div', { class: 'mk-view-scroll mk-data' }, funnelBox, built, sources)) };
+const views = { firm: h('div', { class: 'mk-view' }, h('p', { class: 'mk-idle' }, 'The website of the firm you pick shows here.')), niches: h('div', { class: 'mk-view' }, nicheBox), map: h('div', { class: 'mk-view mk-mapview' }, places, map.el), data: h('div', { class: 'mk-view' }, h('div', { class: 'mk-view-scroll mk-data' }, funnelBox, built, sources)) };
 const tabs = h('div', { class: 'mk-tabs', role: 'tablist', 'aria-label': 'What to look at' });
 const stage = h('section', { class: 'mk-stage', 'aria-label': 'The market' }, tabs, h('div', { class: 'mk-views' }, Object.values(views), panel.el));
 
@@ -186,7 +186,7 @@ function paintBuilt() {
 function paintKinds() {
   const n = tally(fitting('segment'), 'segment'), total = fitting('segment').length;
   const kind = (k, cls) => h('button', { type: 'button', class: `${cls} k-${k}${st.segment === k ? ' on' : ''}`, 'aria-pressed': String(st.segment === k), 'data-k': `kind:${k}`, title: data.segments.find((x) => x.id === k)?.what || '', onclick: () => set({ segment: st.segment === k && cls === 'chip' ? 'all' : k }) }, mark(k), KINDS[k].label, h('b', null, num(n.get(k) || 0)));
-  const main = ['first', 'look'], more = [...RANK].reverse().filter((k) => !main.includes(k)), wide = !main.includes(st.segment);
+  const main = ['first', 'look'].filter((k) => k === 'first' || st.segment === k || firms.some((f) => f.segment === k)), more = [...RANK].reverse().filter((k) => !main.includes(k)), wide = !main.includes(st.segment);
   kinds.replaceChildren(h('div', { class: 'mk-seg' }, main.map((k) => kind(k, 'mk-segb')), h('button', { type: 'button', class: `mk-segb all${wide ? ' on' : ''}`, 'aria-pressed': String(wide), 'data-k': 'kind:all', onclick: () => set({ segment: 'all' }) }, 'All', h('b', null, num(total)))),
     ...(wide ? [h('div', { class: 'mk-more' }, more.filter((k) => n.get(k) || st.segment === k).map((k) => kind(k, 'chip')))] : []));
 }

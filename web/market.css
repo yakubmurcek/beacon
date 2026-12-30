@@ -10,6 +10,7 @@
 .mk-mark { flex: none; width: 14px; height: 14px; }
 .mk-locked { overflow: hidden; }
 .mk-small { color: var(--faint); font-size: var(--fs-sm); }
+.mk-idle { display: grid; place-items: center; height: 100%; margin: 0; padding: var(--sp-4); color: var(--muted); }
 .mk-k { display: block; color: var(--faint); font-size: var(--fs-sm); }
 
 /* the screen: as tall as the window, only the list and the panel scroll */
@@ -44,7 +45,7 @@
 .mk-tabs { display: flex; flex: none; align-items: center; gap: var(--sp-1); height: 48px; padding: 0 var(--sp-3); border-bottom: 1px solid var(--line); }
 /* which kind of firm the list holds */
 .mk-kinds { display: grid; gap: var(--sp-2); }
-.mk-seg { display: grid; grid-template-columns: auto auto auto; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--deep); }
+.mk-seg { display: grid; grid-auto-flow: column; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--deep); }
 .mk-segb { display: flex; justify-content: center; align-items: center; gap: 6px; height: 32px; padding: 0 var(--sp-1); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
 .mk-segb b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .mk-segb:hover { color: var(--text); }

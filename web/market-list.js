@@ -38,9 +38,9 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
   const el = h('section', { class: 'mk-listcol', id: 'list', 'aria-label': 'Firms' }, bar, head, scroll);
   /** @type {any[]} */ let list = [];
   let shown = 0, now = '', mixed = false;
-  const more = () => {
+  const more = (to = shown + STEP) => {
     const from = shown;
-    shown = Math.min(list.length, shown + STEP);
+    shown = Math.min(list.length, to);
     rows.append(...list.slice(from, shown).map((f, i) => row(f, niche(f.niche), agent(f.id), { href: href(f.id), on: f.id === now, i, mixed, open: () => onOpen(f.id) })));
     end.hidden = shown >= list.length;
   };
@@ -57,8 +57,9 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
       mixed = kinds;
       list = ranked(firms, sort);
       shown = 0;
+      const sorts = Object.entries(SORTS).filter(([k, { by }]) => !by || k === sort || list.some((f) => by(f) != null));   // only what is measured here
       head.replaceChildren(h('p', { class: 'mk-count', role: 'status' }, h('b', null, num(list.length)), list.length === 1 ? ' firm' : ' firms'),
-        h('div', { class: 'mk-sorts', role: 'group', 'aria-label': 'What stands first' }, Object.entries(SORTS).map(([k, x]) =>
+        h('div', { class: 'mk-sorts', role: 'group', 'aria-label': 'What stands first', hidden: sorts.length < 2 }, sorts.map(([k, x]) =>
           h('button', { type: 'button', class: k === sort ? 'on' : '', 'aria-pressed': String(k === sort), 'data-k': `sort:${k}`, onclick: () => onSort(k) }, x.name))));
       rows.replaceChildren(...(list.length ? [] : [empty()]));
       scroll.scrollTop = 0;
@@ -68,7 +69,7 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
     mark(id) {
       now = id;
       const at = list.findIndex((f) => f.id === id);
-      if (at < STEP * 10) while (shown <= at) more();   // far down the list it is marked once he gets there
+      if (at >= shown && at < STEP * 10) more(at + STEP);   // far down the list it is marked once he gets there
       for (const r of /** @type {NodeListOf<HTMLElement>} */ (rows.querySelectorAll('.mk-row'))) {
         const on = r.dataset.id === id;
         r.classList.toggle('on', on);
