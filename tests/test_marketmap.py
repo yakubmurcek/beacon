@@ -79,10 +79,12 @@ class ReadingTest(Brain, unittest.TestCase):
         fixture.write(self.brain, {**fixture.market(5, 'Newtown'), 'made': '2031-05-05'}, None, 'newtown')
         first, other = self.m.view(), self.m.view('newtown')
         self.assertEqual((first['slug'], other['slug'], other['city']), ('exampleton', 'newtown', 'Newtown'))
-        self.assertEqual([(c['slug'], c['firms']) for c in first['cities']], [('exampleton', len(self.doc['firms'])), ('newtown', 5)])
+        listed = [(c['slug'], c['firms']) for c in first['cities']]
+        self.assertEqual(listed, [('exampleton', len(self.doc['firms'])), ('newtown', 5)])
         self.assertEqual((other['base'], self.m.base('newtown'), len(other['firms'])), (False, None, 5))
         self.assertEqual(self.m.firm(other['firms'][0][0], 'newtown')['id'], other['firms'][0][0])
-        for ask in (self.m.view, self.m.base, lambda c: self.m.firm(self.first['id'], c), lambda c: self.m.shot(self.first['id'], '', c)):
+        mine = other['firms'][0][0]
+        for ask in (self.m.view, self.m.base, lambda c: self.m.firm(mine, c), lambda c: self.m.shot(mine, '', c)):
             with self.assertRaises(LookupError):
                 ask('../exampleton')
 

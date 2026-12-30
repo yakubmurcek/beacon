@@ -138,35 +138,25 @@ export function compact(n) {
   return n >= 1e4 ? `${num(n / 1e3)}K` : num(n);
 }
 
-/** What a site lacks, in two words with a picture. A wording not listed here shows as it came. @type {Record<string, [string, string]>} */
-const LACKS = { 'not made for phones': ['mobile', 'Bad on phones'], 'no tap-to-call': ['phone', 'No call button'], 'no clear prices': ['tag', 'No prices'],
-  "doesn't say what happens next": ['right', 'No next step'], 'old technology': ['clock', 'Old tech'], 'no easy way to ask for a quote': ['pen', 'No quote form'],
-  "doesn't say who does the work": ['people', 'No faces'], 'no finished jobs shown': ['camera', 'No past jobs'], 'no online booking': ['calendar', 'No booking'],
-  'no map': ['pin', 'No map'], 'no opening hours': ['clock', 'No hours'], 'no menu or offer to read': ['book', 'No menu'] };
-export function lack(text) {
-  const [icon, word] = LACKS[String(text).toLowerCase()] || ['cross', String(text)];
-  return h('span', { class: 'mk-tag bad', title: cap(text) }, ic(icon), word);
-}
+/** What a site lacks, in two or three words. A wording not listed here shows as it came. @type {Record<string, string>} */
+const LACKS = { 'not made for phones': 'Does not fit a phone', 'no tap-to-call': 'No call button', 'no clear prices': 'No prices', "doesn't say what happens next": 'No next step',
+  'old technology': 'Old technology', 'no easy way to ask for a quote': 'No quote form', "doesn't say who does the work": 'No faces', 'no finished jobs shown': 'No past jobs',
+  'no online booking': 'No online booking', 'no map': 'No map', 'no opening hours': 'No opening hours', 'no menu or offer to read': 'No menu' };
+export const lack = (text) => LACKS[String(text).toLowerCase()] || cap(text);
 
-/** What is wrong with a site in a word each, the worst first: what a list row has room for. @returns {[string, string][]} */
+/** What is wrong with a site in a few words each, the worst first: a list row has room for one. @returns {string[]} */
 export function faults(f) {
-  /** @type {[string, string][]} */ const out = [];
-  if (f.state !== 'works' && f.state !== 'unknown' && STATES[f.state]) out.push(['broken', STATES[f.state]]);
-  const lacks = (f.lacks || []).map((x) => LACKS[String(x).toLowerCase()]).filter(Boolean);
-  if (f.looks != null && f.looks < UGLY) out.push(['eye', 'Looks bad']);
-  if (f.age >= OLD) out.push(['clock', `Untouched ${num(f.age)} years`]);
-  if (f.speed > SLOW) out.push(['bolt', `Slow, ${num(f.speed, 1)}s`]);
-  if (STALE[f.stale]) out.push(['clock', STALE[f.stale]]);
-  return [...out, ...lacks];
+  const out = f.state !== 'works' && f.state !== 'unknown' && STATES[f.state] ? [STATES[f.state]] : [];
+  if (f.looks != null && f.looks < UGLY) out.push(cap(f.looks_why || 'Looks bad'));
+  if (f.age >= OLD) out.push(`Not touched for ${num(f.age)} years`);
+  if (f.speed > SLOW) out.push(`${num(f.speed, 1)} s to load`);
+  if (STALE[f.stale]) out.push(STALE[f.stale]);
+  return [...out, ...(f.lacks || []).map(lack)];
 }
 
-/** @type {[RegExp, string, string][]} why a firm can pay: how the reason reads, its icon, its short word ('' = as it came) */
-const PAYS = [[/paid ads/, 'megaphone', 'Set up for ads'], [/big tickets/, 'coin', 'Big jobs'], [/\bstaff\b/, 'people', ''], [/studio/, 'pen', 'Paid for a site before'], [/since \d{4}/, 'calendar', '']];
-export function pays(text) {
-  if (!text) return null;
-  const [, icon, word] = PAYS.find(([re]) => re.test(text)) || [null, 'coin', ''];
-  return h('span', { class: 'mk-tag gold', title: cap(text) }, ic(icon), word || cap(String(text).replace(/^in business /, '')));
-}
+/** @type {[RegExp, string][]} why a firm can pay: how the reason reads, and shorter words for it */
+const PAYS = [[/paid ads/, 'Set up for ads'], [/big tickets/, 'Big jobs'], [/studio/, 'Paid for a site before']];
+export const pays = (text) => PAYS.find(([re]) => re.test(text))?.[1] || cap(text);
 
 /** What a site is built with: the product's own mark where there is one. */
 const MADE = { 'next.js': 'nextdotjs', 'asp.net': 'dotnet', typo3: 'typo3' };
@@ -179,31 +169,6 @@ export function madeWith(name) {
 export const SLOW = 3;
 export const UGLY = 40;   // a looks score under this is a bad-looking site
 export const OLD = 6;     // years since anybody touched the footer
-const speedTone = (v) => (v > SLOW ? '--bad' : v > 1.8 ? '--orange' : '--good');
-/** What a score means, in words: under the first number, under the second, or above both.
- * @param {number} v @param {[number, number]} edges @param {string[]} words */
-const level = (v, edges, words) => words[edges.filter((x) => v >= x).length];
-const BUDGET = /** @type {[number, number]} */ ([41, 55]);   // half of all firms are under the first, nine in ten under the second
-/** What we know of a firm as rings that say it in words; a score itself is only in the hint, for nobody knows what "55 money"
- * is. In speed and age more is worse, so the ring fills with the trouble.
- * @param {{ looks?: number, looksWhy?: string, sells?: number, need?: number, speed?: number, age?: number, money?: number }} x */
-export const scores = (x) => [
-  x.looks != null ? gauge(level(x.looks, [UGLY, 60], ['Looks bad', 'Looks so-so', 'Looks good']), x.looks, '', { icon: 'eye', title: `${x.looksWhy ? `${cap(x.looksWhy)}. ` : ''}${num(x.looks)} of 100` }) : null,
-  x.sells != null ? gauge(level(x.sells, [40, 60], ['Sells badly', 'Sells so-so', 'Sells well']), x.sells, '', { icon: 'bag', title: `How well the site turns a visitor into a customer: ${num(x.sells)} of 100` })
-    : x.need != null ? gauge(level(x.need, [27, 60], ['Few faults', 'Some faults', 'Many faults']), x.need, '--rose', { icon: 'wrench', title: `How much is wrong with the site: ${num(x.need)} of 100` }) : null,
-  x.speed != null ? gauge(x.speed > SLOW ? 'Loads slowly' : 'Loads fast', 100 * x.speed / 6, speedTone(x.speed), { text: `${num(x.speed, 1)}s`, title: 'Seconds on a slow phone connection until something shows' }) : null,
-  x.age != null ? gauge('Untouched', 100 * x.age / 15, x.age >= OLD ? '--bad' : '--orange', { text: `${num(x.age)}y`, title: `The year in its footer is ${num(x.age)} years old` }) : null,
-  x.money != null ? gauge(level(x.money, BUDGET, ['Small budget', 'Can pay some', 'Can pay well']), x.money, '--yellow', { icon: 'coins', title: `How much they can likely pay: ${num(x.money)} of 100` }) : null].filter(Boolean);
-
-/** 0-100 as a ring round an icon or a `text`. `tone` is a colour's name; without one, low is red and high is green. */
-export function gauge(word, n, tone = '', { text = '', icon = '', title = '' } = {}) {
-  const v = Math.max(0, Math.min(100, n || 0)), fair = v < 60 ? '--orange' : '--good', c = tone || (v < 40 ? '--bad' : fair);
-  const circle = (cls, more = {}) => s('circle', { cx: 20, cy: 20, r: 16, class: cls, ...more });
-  return h('span', { class: 'mk-gauge', style: `--c:var(${c})`, title: title || null },
-    h('span', { class: 'mk-ring' }, s('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true' }, circle('rail'), circle('arc', { pathLength: 100, 'stroke-dasharray': `${v} 100` })), icon ? ic(icon) : h('b', null, text)),
-    h('span', null, word));
-}
-
 export const outLink = (href, icon, text) => h('a', { class: 'mk-link', href, target: '_blank', rel: 'noopener noreferrer' }, ic(icon), text);
 /** A reason from the data starts like a sentence. */
 export const cap = (text) => String(text || '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());

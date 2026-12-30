@@ -18,34 +18,35 @@ export function ranked(list, sort = 'best') {
   return [...list].sort((a, b) => (at(a) === at(b) ? 0 : (at(a) - at(b)) * (low ? 1 : -1)) || best(a, b));
 }
 
-/** @param {any} f @param {any} niche @param {string} agent @param {{ href: string, on: boolean, i: number, open: () => void }} o */
-function row(f, niche, agent, { href, on, i, open }) {
+/** @param {any} f @param {any} niche @param {string} agent @param {{ href: string, on: boolean, i: number, mixed: boolean, open: () => void }} o */
+function row(f, niche, agent, { href, on, i, mixed, open }) {
   const wrong = faults(f), said = f.wants === 'no' ? 'Takes no new customers' : AGENT[agent];
   return h('a', { class: `mk-row k-${f.segment}${on ? ' on' : ''}${f.wants === 'no' ? ' no' : ''}`, href, 'data-k': `firm:${f.id}`, 'data-id': f.id, 'aria-current': on ? 'true' : null, style: `--i:${i % STEP}`,
     onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); open(); } },
   h('span', { class: 'mk-thumb', style: hue(niche) }, ic(nicheIcon(niche)), f.screens ? picture({ src: marketUrl('shot', { id: f.id, view: 'desk' }), alt: '', loading: 'lazy' }) : null),
   h('span', { class: 'mk-row-b' }, h('strong', null, f.name), h('small', null, [niche?.label || 'Other', f.district].filter(Boolean).join(' · ')),
-    said ? h('em', { class: 'said' }, ic(f.wants === 'no' ? 'cross' : 'pen'), said) : wrong.length ? h('em', null, wrong.slice(0, 2).map(([icon, word]) => h('span', null, ic(icon), word))) : null),
-  h('span', { class: 'mk-row-r', title: kindOf(f.segment).label }, mark(f.segment)));
+    said ? h('em', { class: 'said' }, ic(f.wants === 'no' ? 'cross' : 'pen'), said) : wrong.length ? h('em', null, wrong[0]) : null),
+  mixed ? h('span', { class: 'mk-row-r', title: kindOf(f.segment).label }, mark(f.segment)) : null);
 }
 
-/** @param {{ onOpen: (id: string) => void, onSort: (key: string) => void, href: (id: string) => string, niche: (id: string) => any, agent: (id: string) => string, kinds: HTMLElement, empty: () => HTMLElement }} o */
-export function firmList({ onOpen, onSort, href, niche, agent, kinds, empty }) {
+/** @param {{ onOpen: (id: string) => void, onSort: (key: string) => void, href: (id: string) => string, niche: (id: string) => any, agent: (id: string) => string, bar: HTMLElement, empty: () => HTMLElement }} o */
+export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
   const rows = h('div', { class: 'mk-rows' }), end = h('div', { class: 'mk-rows-end', 'aria-hidden': 'true' }), scroll = h('div', { class: 'mk-scroll', tabindex: -1 }, rows, end), head = h('div', { class: 'mk-list-head' });
-  const el = h('section', { class: 'mk-listcol', id: 'list', 'aria-label': 'Firms' }, kinds, head, scroll);
+  const el = h('section', { class: 'mk-listcol', id: 'list', 'aria-label': 'Firms' }, bar, head, scroll);
   /** @type {any[]} */ let list = [];
-  let shown = 0, now = '';
+  let shown = 0, now = '', mixed = false;
   const more = () => {
     const from = shown;
     shown = Math.min(list.length, shown + STEP);
-    rows.append(...list.slice(from, shown).map((f, i) => row(f, niche(f.niche), agent(f.id), { href: href(f.id), on: f.id === now, i, open: () => onOpen(f.id) })));
+    rows.append(...list.slice(from, shown).map((f, i) => row(f, niche(f.niche), agent(f.id), { href: href(f.id), on: f.id === now, i, mixed, open: () => onOpen(f.id) })));
     end.hidden = shown >= list.length;
   };
   new IntersectionObserver((all) => { if (all.some((x) => x.isIntersecting) && shown < list.length) more(); }, { rootMargin: '600px 0px' }).observe(end);
   return {
     el,
-    /** @param {any[]} firms already filtered  @param {string} sort */
-    show(firms, sort) {
+    /** @param {any[]} firms already filtered  @param {string} sort  @param {boolean} kinds more than one kind of firm in it */
+    show(firms, sort, kinds) {
+      mixed = kinds;
       list = ranked(firms, sort);
       shown = 0;
       head.replaceChildren(h('p', { class: 'mk-count', role: 'status' }, h('b', null, num(list.length)), list.length === 1 ? ' firm' : ' firms'),
@@ -69,6 +70,7 @@ export function firmList({ onOpen, onSort, href, niche, agent, kinds, empty }) {
     },
     /** The firm `by` rows away from the open one. */
     next: (by) => list[Math.max(0, Math.min(list.length - 1, list.findIndex((f) => f.id === now) + by))]?.id || '',
+    first: () => list[0]?.id || '',
     where: () => ({ at: list.findIndex((f) => f.id === now) + 1, of: list.length }),
   };
 }

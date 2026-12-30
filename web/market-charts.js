@@ -59,7 +59,7 @@ export function builtBlock({ builders, unknown, ai, st, count, onPick, whole, st
     h('section', null, h('h3', null, 'Do they have a website'), states.map(([k, n]) => bar('state', k, STATES[k], n, widest, 'state', ic('globe')))),
     h('section', null, h('h3', null, 'Built with'), list.length ? list.map(([name, n]) => bar('builder', name, name, n, top, 'made', madeWith(name))) : h('p', { class: 'mk-small' }, 'No tool recognised in this selection.'),
       unknown ? h('p', { class: 'mk-small' }, `${num(unknown)} more carry no mark we know`) : null),
-    h('section', null, h('h3', null, 'Built by an AI: how sure'), sure.map((x) => bar('ai', x.k, AI[x.k], x.n, most, x.k, ic('spark'))),
+    h('section', null, h('h3', null, 'Made with AI: how sure'), sure.map((x) => bar('ai', x.k, AI[x.k], x.n, most, x.k, ic('spark'))),
       whole && ai.read ? h('p', { class: 'mk-small' }, `Out of ${compact(ai.read)} sites. ${cap(ai.note || '')}`) : null,
       tools.length ? [h('h3', { class: 'mk-gap' }, 'With which AI tool'), ...tools.map((t) => bar('ai', `tool:${t.name}`, t.name, t.n, best, 'tool', ic('bot')))] : null));
 }

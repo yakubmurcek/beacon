@@ -66,7 +66,7 @@ export function cityMap(opts) {
   /** @type {(lon: number, lat: number) => [number, number]} */ let project = (lon, lat) => [lon, lat];
   let world = { x0: 0, y0: 0, x1: WORLD, y1: WORLD };
   const view = { k: 1, x: 0, y: 0 };                      // screen = world * k + (x, y)
-  let size = { w: 0, h: 0, dpr: 1 }, fitted = 1, frame = 0, active = false, hot = '', named = '', covered = 0;
+  let size = { w: 0, h: 0, dpr: 1 }, fitted = 1, frame = 0, active = false, hot = '', named = '';
   /** @type {any} */ let colors = null;
   const sprites = new Map();
   /** The ground and the crowd as last drawn, and the view they were drawn for. @type {{ k: number, x: number, y: number } | null} */ let laid = null;
@@ -451,7 +451,7 @@ export function cityMap(opts) {
   function facing() {
     const f = hot && everyone.find((x) => x.id === hot);
     if (!f) return null;
-    const k = Math.max(view.k, fitted * CLOSE), room = size.w - covered < 120 ? size.w : size.w - covered;
+    const k = Math.max(view.k, fitted * CLOSE), room = size.w;
     return clamp({ k, x: room / 2 - f.x * k, y: size.h / 2 - f.y * k });
   }
   /** Straight to where the map should be: it just got its size or its base. */
@@ -602,6 +602,8 @@ export function cityMap(opts) {
 
   return {
     el: box,
+    /** Back from the full screen, before the page shows something else. */
+    leave: () => { if (box.classList.contains('full')) setFull(false); },
     setBase,
     focus,
     /** @param {any[]} list the firms that fit the filters */
@@ -615,10 +617,9 @@ export function cityMap(opts) {
       draw();
     },
     /** Rings one firm, the one whose card is open, and glides to it; '' takes the ring off and stays put.
-     * @param {string} id  @param {{ right?: number }} [free] `right`: how much of the map the card covers, px */
-    ring(id, { right = 0 } = {}) {
+     * @param {string} id */
+    ring(id) {
       hot = id;
-      covered = right;
       const to = size.w ? facing() : null;
       if (to) glide(to); else draw();
     },

@@ -42,7 +42,8 @@ WHOLE = ('city', 'made', 'center', 'currency', 'funnel', 'ai', 'segments', 'nich
 # what the page needs of every firm to draw, filter, search and rank it; the rest comes with a tap
 COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'place', 'ads', 'ai_why', 'money',
         'need', 'priority', 'sure', 'money_why', 'need_why', 'pitch', 'shot', 'sells', 'lacks', 'wants', 'wants_why', 'stale',
-        'stale_says', 'stale_shot', 'looks', 'age', 'speed', 'builder', 'screens')
+        'stale_says', 'stale_shot', 'looks', 'age', 'speed', 'builder', 'screens',
+        'looks_why')
 VIEWS = ('desk', 'phone')
 LEFT_ALONE = 2    # a footer this many years back or more says the site was left alone; a newer one says nothing
 WEB_BEGAN = 1995
@@ -91,7 +92,8 @@ def said(firm: Obj) -> Obj:
             'wants': wants if wants in ('yes', 'no') else None,
             'wants_why': firm.get('wants_why') if wants == 'no' else None,
             'stale': stale.get('kind') or ('other' if stale else None), 'stale_says': stale.get('says'),
-            'looks': obj(firm.get('looks')).get('score'), 'speed': obj(firm.get('speed')).get('shown')}
+            'looks': obj(firm.get('looks')).get('score'),
+            'looks_why': obj(firm.get('looks')).get('why'), 'speed': obj(firm.get('speed')).get('shown')}
 
 
 def short(firm: Obj, stale_shot: bool = False, screens: bool = False, made: object = '') -> list[Any]:
@@ -184,7 +186,8 @@ class MarketMap:
         on = {i: a['status'] for i, f in d['firms'].items() if (a := agents.get(self.mark(f, d['city'])))} if agents else {}
         return {**{k: d[k] for k in WHOLE}, 'cols': COLS, 'slug': slug,
                 'cities': [{'slug': s, 'city': c['city'], 'firms': len(c['firms'])} for s, c in self.cities()],
-                'firms': [short(f, bool(self.stale_path(f)), self.screens(f), d['made']) for f in d['firms'].values()], 'agents': on,
+                'firms': [short(f, bool(self.stale_path(f)), self.screens(f), d['made']) for f in d['firms'].values()],
+                'agents': on,
                 'base': os.path.isfile(os.path.join(self.folder, f'{slug}.base.json'))}
 
     def find(self, firm_id: str, city: str = '') -> tuple[Obj, Obj]:
@@ -199,7 +202,8 @@ class MarketMap:
         firm, d = self.find(firm_id, city)
         agent = self.agents().get(self.mark(firm, d['city']))
         return {**firm, 'shot': bool(self.shot_path(firm)), 'ads': runs_ads(firm), 'agent': agent,
-                'screens': self.screens(firm), 'age': age(firm, d['made']), 'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
+                'screens': self.screens(firm), 'age': age(firm, d['made']),
+                'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
 
     def base(self, city: str = '') -> Obj | None:
         def make(x: object) -> Obj:
