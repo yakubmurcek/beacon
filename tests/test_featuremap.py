@@ -357,7 +357,7 @@ class Readers(unittest.TestCase):
             m = featuremap.FeatureMap(Store(), units=lambda: d)
             caps = m.task_agent({}, time.time())['caps']
         self.assertIsNone(caps['runs_a_day'], 'a cap of 100000 is no cap')
-        self.assertEqual(caps['runs_code_default'], '15')
+        self.assertEqual(caps['runs_code_default'], '30')
         self.assertEqual(caps['week_pct'], '100')
 
 

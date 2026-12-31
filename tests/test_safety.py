@@ -78,15 +78,17 @@ class Safety(unittest.TestCase):
         self.assertIn('1 waiting, 1 for later', self.rows('task-agent')['queue']['text'])
 
     def test_the_boxs_own_values_win(self):
-        self.assertIn('15 runs a day', self.rows('task-agent')['limit']['text'])
+        self.assertIn('30 runs a day', self.rows('task-agent')['limit']['text'])
         self.put('apps/task-agent/task-agent-2.service', '[Service]\nEnvironment=TASK_AGENT_SHARD=1/2\n'
                  'Environment=TASK_AGENT_MAX_RUNS=100000\n'
                  'Environment=TASK_AGENT_DAILY_USD=100000\nEnvironment=TASK_AGENT_TIMEOUT=600\n')
         text = self.rows('task-agent-2')['limit']['text']
         self.assertIn('10 min', text)
         self.assertIn('no daily limit', text)
-        self.put('apps/claude-remote-control/answer-dispatcher.service', 'Environment=APPLIER_RUNS_PER_HOUR=7\n')
+        self.put('apps/claude-remote-control/answer-dispatcher.service', 'Environment=APPLIER_RUNS_PER_HOUR=7\n'
+                 'Environment=BEACON_AGENTS_MAX=2\nEnvironment=BEACON_AGENTS_IDLE_H=0.5\n')
         self.assertIn('7 runs an hour', self.rows('answer-dispatcher')['limit']['text'])
+        self.assertIn('2 at most, closed after 0.5 h', self.rows('answer-dispatcher')['limit']['text'])
 
     def test_a_number_follows_the_file(self):
         self.assertIn('Each scout 55 min and $8', self.rows('event-scout')['limit']['text'])

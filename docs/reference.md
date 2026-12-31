@@ -822,8 +822,8 @@ default became Fable overnight and 72 unattended runs used it). Everything the a
 as one short line in his Beacon inbox (the `notify` command; a phone push), starting with the task and saying what an
 answer does (the agent's words are capped at 200 characters; the rest stays on the task). He answers its card on
 Decisions; answer-dispatcher runs `task-agent reply <id> "<his words>"`: `merge` merges the agent's PR (squash, branch deleted) and
-closes the task, `drop` drops it and closes the PR, `mine` keeps it his, anything else is noted
-as his answer or change request and hands the task back to the agent (which continues on its
+closes the task (it stays open while another PR its note names is), `drop` drops it and closes the PR,
+`mine` keeps it his (the router leaves it alone), anything else is noted as his answer or change request and hands the task back to the agent (which continues on its
 open PR's branch). Merging or closing the PR on GitHub instead works too (see the PR check
 below). At most 15 agent runs in 24 hours (a log in `~/.local/state/task-agent`).
 
@@ -873,6 +873,15 @@ Loose ends, every run, quietly (a task note, no push):
   with a later note (a review ask, a question) has moved past its PR and is left alone. Before this, a PR merged on GitHub left its task `doing` for good (34 of them on 2026-11-01).
 - Each housekeeping step (page answers, PR check, routing) fails on its own: a hub blip in one
   never stops the others or the queue. `task-agent --dry-run` shows the queue and the prompt.
+- **Goes on where it stopped**: each run writes its chat, folder and branch to `places/<task>.json` in the first
+  worker's state folder. The next run on that task (after a time limit, a stall, a reboot, or his answer) resumes the
+  same chat in the same worktree, unsaved work included. Past 600k tokens, or when the chat can't be resumed, a new chat
+  starts in that worktree and is told so. A repo with its own run setup still starts each attempt clean.
+  One worker at a time per task (`places/<task>.lock`). A chat he has open is left alone: the run is a new one, told which
+  folders hold unsaved work. A merged branch: the same chat goes on from the default branch.
+- **Too early**: a run that must wait calls `tasks handoff ID "<next step>" --at <time>` on its own task (or leaves a
+  `Not before` in the body). The task keeps its `claude` tag, a `⏰ Set for later` note says when, and the queue starts it
+  then. The 6th time in a row without a word from him it is given back.
 - **What the gate leaves to the owner** follows claude.dev "Rethinking Claude Code best practices" (2026-12-16): the files
   that decide what passes, sign-in and secrets, the database shape. A rule goes only when a replay of merged PRs shows it
   held safe ones (2026-12-22: token counts and lists of field names read as keys).
@@ -908,10 +917,11 @@ Loose ends, every run, quietly (a task note, no push):
   and a full day after it: the script's errors at most max(2, 5 %) of the day before → done with both numbers, else
   `📈 Po vydání chyba pořád padá` and back to the agent. That pass and that hand-back each start a new attempt count.
 - **Its guardrails** (task 1744, 2026-11-21): at most 2 fix attempts per bug (counted from the task's notes;
-  his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a $25
-  day cap at API prices, his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
-  a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch, also ends a run
-  going). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
+  his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a cap
+  of 30 runs in 24 h and $100 a day at API prices for all workers together (past either no new
+  run starts, the ones going finish; a tapped-moves instance counts its own), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
+  a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch: the agent
+  runs going end within 15 seconds, a regression suite that is playing plays out and nothing starts after it; `TASK_AGENT_STOP_DIR` lets another instance, task-agent-moves, obey the same stop). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
   him, no fix); its `suite` runs right before the fixer and after its claimed fix (worse = rejected); its `lock`
   re-checks Studio's Team Create before the checker. `task-agent scorecard` (per bug: runs, minutes, cost, verdict,
   his answer; Mondays a Czech summary); a report he leaves unanswered is recalled after 2 days, closed after 7.
@@ -953,10 +963,12 @@ Loose ends, every run, quietly (a task note, no push):
   without it, tests that assert nothing real, or far more tests than the change needs); the reviewer also follows the repo's `REVIEW.md` as it stands on the PR's base
   branch, never the PR's own copy (`review_rules` in `client/agentrun.py`; Anthropic's Code Review reads it the same way);
   no doing task names it = held. Merged with
-  `--match-head-commit`, the repo's `rollback` comment first. In `hours` only, every day (his call 2026-12-13: he works
-  weekends), at most `per_day`; a later
-  `Revert "<title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the state's
-  `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
+  `--match-head-commit` (his `merge` reply and a tapped move's own PR too: only the commit that was reviewed), the repo's
+  `rollback` comment first. A diff over 60,000 characters is held: the reviewer can't read it whole. A merge call that
+  failed or hung is looked up on GitHub, so one that landed still counts for the cap and the breaker.
+  In `hours` only, every day (his call 2026-12-13: he works weekends), at most `per_day`; a later `Revert "<title>` or
+  `revert(area): <title>` on the base stops that repo for good and alarms once (`_stopped`/`_titles` per repo in the
+  state's `automerged.json`); the kill switch stops it. The rules file sits under a denied path, so changing it always needs
   a session's or his merge. `task-agent sync-prs --dry-run [rules.json]` lists every open PR and why it is held,
   without reviewing, updating or merging (the file stands in for its repo's GitHub copy).
   Handed-over PRs it may never merge (a denied path, a denied line, a loosened check) get one `⏳ Needs you: merge …?`
@@ -1035,13 +1047,17 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
     after that a fork carries it on, and the chat's next prompt is told it was done elsewhere;
   - same work: that session is resumed with his answer (`claude -p --resume`, `--fork-session` while open,
     80 turns at most);
-  - other work (a card whose project differs from its task's), a session on another machine, past 200k tokens,
-    or 100k+ and idle past the cache life: one fresh run, told why it replaces the asker;
-  - the scoped task agent's task: `task-agent reply`; the default a non-blocking asker already went on with:
+  - other work (a card whose project differs from its task's), a session on another machine or past 600k tokens: one
+    fresh run, told why it replaces the asker. Size alone sent 10 of 21 answers to a new chat until 2026-12-26 (the
+    line was 200k, 100k when idle);
+  - answered while the asker's turn still runs: its Stop hook (`tasks hook-stop`) takes the answer when the turn ends and
+    the same chat goes on with it, on every machine (an idle chat on another machine can't be woken: a fresh run);
+  - the scoped task agent's task: `task-agent reply`; a merge there runs in a unit of its own (`answer-run-*`, 20 min),
+    since its review takes longer than a tick may; the default a non-blocking asker already went on with:
     only marked taken.
   Runs go in units of their own (`answer-run-*`, 5 at a time, 30 an hour, held only by the paid usage brake); a result
   becomes a task note, only a failure reaches his phone. An answer queued 2 hours behind the cap (not the brake)
-  sends one alarm.
+  sends one alarm, and so does one whose chat has been in the same turn for over 2 hours.
   Once taken, his answer is also a note on the task (`decisions`). An answer untaken for 15 minutes sends
   one alarm to his inbox (the watchdog).
 - **Asking** (`tasks ask "Q?" -o "my pick" -o "other" -k merge`): the agent's pick is the default
@@ -1082,6 +1098,7 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   or whose task stands on a 👤 step, needs a card too: a note is not enough, and only `tasks ask`, the next-step box
   or a card already open on its task lets it end (2026-12-15: an OK left in a note never reached Decisions). Waiting
   only on his Merge click is the exception: `tasks ask` refuses that as a card, so a task note is enough.
+  A command the hub or the CLI refused does not count as run.
   A plan the owner carries out himself (3+ list items that start with an order, `hands_plan`) goes back once when no
   task holds it: the session files the task with 🤖/👤 steps and asks his next 1-3 steps as a `--step` card; each
   "Done" resumes it for the next ones (task 1891: ideas used to die as a ✅ how-to in a chat).
@@ -1133,7 +1150,7 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   again) with the reason on the card and its task; age alone never counts. Age is only the fallback: a card nobody
   answered in 7 days leaves the deck. With `--tasks` (both timer runs; that pass keeps one of the 4 calls) it
   also reads to-do tasks untouched for a week and files one "Park N old tasks?" card; nothing is parked before
-  his yes, and a task proposed once waits a month.
+  his yes, and a task proposed once waits a month (a refused card proposes nothing and fails the run).
 - **Card rules** (`hub/cardrules.py`): the owner's rules about cards (a file outside the repo, settings
   `paths.card_rules`, `- ` lines under `## Rules`) plus one rule per 👎: Haiku reads the flagged card once (with
   his words, or after a few minutes without them) and either names the rule it already broke (a repeat) or
@@ -1816,7 +1833,7 @@ next-step box's, else "Go ahead"). One card per session ([hub/endings.py](../hub
   the toast), "Clear all" the lot. They leave after 3 days untouched.
 - A button tap (`POST /api/endings/<id>/act`) files an answered decision of kind `ending` on that session.
   answer-dispatcher carries it on at once (no live-chat grace, no "took the default" skip): `claude -p --resume` of
-  that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 200k tokens),
+  that very session when its log is on the home server (`--fork-session` while it is still open; a fresh run past 600k tokens),
   else a fresh run with the card's reply as context (Mac and the Windows PC sessions, for now).
 - `claude -p` automations post no card, except answer-dispatcher's runs (`BEACON_ENDINGS=1`); `TASKS_HOOKS=0` never.
   How a session was started is read from `ps`; on Windows, which has none, from the session's own log (`entrypoint`).

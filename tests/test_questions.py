@@ -1158,6 +1158,57 @@ class QuestionsCliTest(LiveHub, unittest.TestCase):
                     {'type': 'tool_use', 'name': name, 'input': inp}]}}) + '\n')
         return path
 
+    def test_an_answer_given_mid_turn_is_carried_out_when_that_turn_ends(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        qs, sid = self.server.Handler.questions, 'Claude Code:busy'
+        q = qs.create({'question': 'Monthly or yearly?', 'options': ['Monthly', 'Yearly'], 'session_id': sid, 'blocking': True})
+        ev = json.dumps({'session_id': 'busy', 'last_assistant_message': 'Still building.',
+                         'transcript_path': self._turn(('Bash', {'command': 'ls'}))})
+        self.assertEqual(self.run_cli('hook-stop', stdin=ev), '')  # not answered yet
+        qs.answer(q['id'], {'answer': 'Yearly'})
+        self.assertEqual(self.run_cli('hook-stop', stdin=ev), '')  # he can still undo it
+        with unittest.mock.patch.object(self.cli, 'UNDO', 0):
+            out = json.loads(self.run_cli('hook-stop', stdin=ev))
+            self.assertEqual(out['decision'], 'block')
+            self.assertIn('?1 answered: Yearly', out['reason'])
+            self.assertEqual(qs.get(q['id'])['taken_by'], 'Claude Code:busy (chat)')  # no second chat takes it
+            self.assertEqual(self.run_cli('hook-stop', stdin=ev), '')  # once
+
+    def test_an_answer_won_while_the_hub_was_slow_is_not_lost(self):
+        os.environ['HOME'] = tempfile.mkdtemp()
+        qs = self.server.Handler.questions
+        ev = json.dumps({'session_id': 'busy', 'last_assistant_message': 'Still building.',
+                         'transcript_path': self._turn(('Bash', {'command': 'ls'}))})
+        real = self.cli.quick
+        for away in (False, True):  # only the claim's reply is lost, or the hub stays away after it
+            with self.subTest(away=away), unittest.mock.patch.object(self.cli, 'UNDO', 0):
+                q = qs.create({'question': f'Monthly or yearly? {away}', 'options': ['Monthly', 'Yearly'],
+                               'session_id': 'Claude Code:busy', 'blocking': True})
+                qs.answer(q['id'], {'answer': 'Yearly'})
+
+                def slow(path, *a, qid=q['id'], away=away, **kw):
+                    got = real(path, *a, **kw)
+                    if path.endswith('/claim') or (away and path == f'/api/questions/{qid}'):
+                        raise TimeoutError('timed out')
+                    return got
+                with unittest.mock.patch.object(self.cli, 'quick', slow):
+                    out = self.run_cli('hook-stop', stdin=ev)
+                if away:
+                    self.assertEqual(out, '')
+                    out = self.run_cli('hook-stop', stdin=ev)  # the next stop hands it in
+                self.assertIn(f"?{q['id']} answered: Yearly", json.loads(out)['reason'])
+
+    def test_the_agents_own_run_may_put_its_task_off_but_only_to_a_time(self):
+        tasks = self.server.Handler.tasks
+        t = tasks.create({'title': 'Check the night run', 'status': 'doing', 'tags': ['claude']})
+        tasks.comment(t['id'], '🤖 Picked up by the agent on x (session abc-123, task-agent).', author='task-agent')
+        with self.assertRaises(SystemExit):
+            self.run_cli('handoff', str(t['id']), 'again')  # it would start itself again at once, for ever
+        with unittest.mock.patch.dict(os.environ, CLAUDE_CODE_SESSION_ID='other-1'), self.assertRaises(SystemExit):
+            self.run_cli('handoff', str(t['id']), 'mine now', '--at', '2999-01-02T06:00')
+        self.assertIn('after 2999-01-02 06:00', self.run_cli('handoff', str(t['id']), 'read it', '--at', '2999-01-02T06:00'))
+        self.assertEqual(tasks.get(t['id'])['tags'], ['claude'])
+
     def test_a_warning_reply_lands_the_plane_in_a_task(self):
         os.environ['HOME'] = tempfile.mkdtemp()
         tasks = self.server.Handler.tasks

@@ -108,6 +108,29 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(j['sum']['first'], 5)
         self.assertEqual({p['who']: p['minutes'] for p in j['sum']['parts']}, {'you': 0, 'ai': 49, 'code': 22, 'idle': 0})
 
+    def test_what_comes_after_the_end_changes_nothing_of_the_way(self):
+        """His thanks two days later made the finished way start over after its own end: -2880 minutes."""
+        tid = self.whole_story()
+        before = self.page().one(tid)['sum']
+        self.at('INSERT INTO task_comments (task_id, author, at, text) VALUES (?, ?, ?, ?)',
+                tid, OWNER_ID, self.t0 + 9.9 * DAY, 'Thanks, it works.')
+        j = self.page().one(tid)
+        self.assertEqual(j['sum'], before)
+        self.assertEqual([s['kind'] for s in j['steps'][-2:]], ['end', 'word'])
+        self.assertEqual([s['at'] for s in j['steps']], sorted(s['at'] for s in j['steps']))
+
+    def test_the_gates_merge_of_another_change_is_not_this_ones(self):
+        t = {'comments': [{'author': 'task-agent', 'text': f'\U0001f680 Merged by itself: {PR}5'}]}
+        pr = {'merged': 1, 'files': 0}
+        self.assertEqual(journey.merge_step(t, PR, pr)['who'], 'you')
+        self.assertEqual(journey.merge_step(t, PR + '5', pr)['who'], 'code')
+
+    def test_a_task_held_for_later_is_not_next_in_line(self):
+        for body in ('Now.', '**Not before 2999-01-01**', '**Not before 2001-01-01**'):
+            t = self.tasks.create({'title': body, 'project': 'demo', 'body': body})
+            self.tasks.update(t['id'], {'tags': ['claude']})
+        self.assertEqual(self.page().board()['queue'], 2)
+
     def test_a_run_shows_its_try_and_what_it_used_of_its_limits(self):
         may = {'tries': 3, 'minutes': 80, 'usd': 40}
         work = {'at': 0, 'until': 53 * MIN, 'usd': 4.777}

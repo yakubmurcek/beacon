@@ -105,6 +105,15 @@ class TasksStoreTest(unittest.TestCase):
         with self.assertRaises(ValueError):  # over since: not its own any more
             self.tasks.update(tid, mine)
 
+    def test_a_session_that_claims_its_task_again_is_its_newest(self):
+        tid = self.tasks.create({'title': 'x'})['id']
+        mine = {'status': 'doing', 'if_status': 'todo', 'claim': 'Claude Code:a'}
+        self.tasks.update(tid, mine)
+        self.tasks.link(tid, 'Claude Code:b')
+        self.tasks.update(tid, {'status': 'todo'})
+        self.tasks.update(tid, mine)
+        self.assertEqual([x['session_id'] for x in self.tasks.get(tid)['sessions']], ['Claude Code:b', 'Claude Code:a'])
+
     def test_the_list_is_open_tasks_with_newest_activity_first(self):
         a = self.tasks.create({'title': 'a'})
         self.tasks.create({'title': 'b'})

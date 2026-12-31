@@ -95,34 +95,41 @@ def answers_once(_job: Job) -> str:
 
 
 def answers_again(_job: Job) -> str:
-    proof(limits.source_text(DISPATCHER), "retried = os.path.join(STATE, 'retried', n)", 'if not os.path.exists(retried):',
+    proof(limits.source_text(DISPATCHER), "retried = os.path.join(STATE, 'retried', f'{qid}.json')",
+          'if not os.path.exists(retried) and',
           "/release', {'by': ME}", "note(task['id'], f\"🤖 Resumed after his answer")
     return 'Cut off: once more. Failed: a note on its task, then it is yours'
 
 
 def answers_limit(job: Job) -> str:
-    text, live = limits.source_text(DISPATCHER), limits.source_text(LIVE_AGENT)
+    text, live, env = limits.source_text(DISPATCHER), limits.source_text(LIVE_AGENT), job.env('claude-remote-control')
     proof(text, 'if len(recent_runs()) >= RUNS_PER_HOUR:', 'timeout=RUN_TIMEOUT)', "*agentrun.flags('answer')",
           "os.environ.get('BEACON_LIVE_AGENTS', '1')")
     proof(live, 'if live_count() >= MAX_LIVE:', 'if idle > IDLE_H * 3600')
     policy = guards.found(r"^    'answer': (\{.*\}),", limits.source_text(guards.AGENTRUN))
     proof(policy, "'budget': USD")
-    return (f"{number(text, 'RUNS_PER_HOUR', job.env('claude-remote-control')):g} runs an hour, "
+    return (f"{number(text, 'RUNS_PER_HOUR', env):g} runs an hour, "
             f"{number(text, 'RUN_TIMEOUT') / 60:g} min and ${guards.run_limits()['usd']} of work each. "
-            f"A live chat: no time limit, {number(live, 'MAX_LIVE'):g} at most, closed after {number(live, 'IDLE_H'):g} h idle")
+            f"A live chat: no time limit, {number(live, 'MAX_LIVE', env):g} at most, "
+            f"closed after {number(live, 'IDLE_H', env):g} h idle")
 
 
 # ------------------------------------------------------------ the task agent's workers
 
+def for_later(bodies: list[str]) -> int:
+    """How many of these tasks name a `Not before` still ahead (`tasks handoff --at`): no worker takes them yet."""
+    later = re.compile(guards.found(r"^NOT_BEFORE = re\.compile\(r'(.+)', re\.I\)$", limits.source_text(TASKS_CLI)), re.I)
+    now = datetime.now(ZoneInfo(TIMEZONE)).strftime('%Y-%m-%dT%H:%M')
+    return sum(any((f'{d}T{t.zfill(5)}' > now) if t else d > now[:10] for d, t in later.findall(body)) for body in bodies)
+
+
 def tasks_queue(job: Job) -> str:
     text = limits.source_text(limits.TASK_AGENT)
     proof(text, "WAITS = ('parked', 'needs-spec')", "and not cli.not_yet(t.get('body'))]", 'return work(ready[0]')
-    later = re.compile(guards.found(r"^NOT_BEFORE = re\.compile\(r'(.+)', re\.I\)$", limits.source_text(TASKS_CLI)), re.I)
     with job.store.connect() as con:
         rows = con.execute("SELECT body FROM tasks WHERE status = 'todo' AND tags LIKE '%\"claude\"%' "
                            "AND tags NOT LIKE '%\"parked\"%' AND tags NOT LIKE '%\"needs-spec\"%'").fetchall()
-    now = datetime.now(ZoneInfo(TIMEZONE)).strftime('%Y-%m-%dT%H:%M')
-    held = sum(any((f'{d}T{t.zfill(5)}' > now) if t else d > now[:10] for d, t in later.findall(r[0] or '')) for r in rows)
+    held = for_later([r[0] or '' for r in rows])
     workers = sum('TASK_AGENT_SHARD' in e for e in unit_env(os.path.join(job.setup, 'apps', 'task-agent')).values()) or 1
     return (waiting(len(rows) - held) + (f', {held} for later' if held else '')
             + (f', {workers} workers' if workers > 1 else '') + ', one task each')
@@ -145,13 +152,16 @@ def tasks_again(_job: Job) -> str:
 
 def tasks_limit(job: Job) -> str:
     text, env = limits.source_text(limits.TASK_AGENT), job.env('task-agent')
-    proof(text, 'if len(runs_today()) >= MAX_RUNS_A_DAY:', 'if spent >= DAILY_USD:', 'week >= WEEK_PCT:')
+    proof(text, 'sum(len(runs_today(d)) for d in counted_states()) >= MAX_RUNS_A_DAY', 'if spent >= DAILY_USD:',
+          'week >= WEEK_PCT:')
     usd = float(env.get('TASK_AGENT_RUN_USD') or guards.run_limits()['usd'])
     day = [words for n, words in ((number(text, 'MAX_RUNS_A_DAY', env), '{:g} runs a day'),
                                   (number(text, 'DAILY_USD', env), '${:g} of work a day')) if n < guards.NO_CAP
            for words in [words.format(n)]]
+    whose = '' if not day or env.get('TASK_AGENT_TAPPED') == '1' else ' for all workers together'
     week = number(text, 'WEEK_PCT', env)
-    return (f"{number(text, 'TIMEOUT', env) / 60:g} min and ${usd:g} of work a run, {' and '.join(day) or 'no daily limit'}. "
+    caps = (' and '.join(day) or 'no daily limit') + whose
+    return (f"{number(text, 'TIMEOUT', env) / 60:g} min and ${usd:g} of work a run, {caps}. "
             f"Stops when {'the' if week >= 100 else f'{week:g}% of the'} week's plan is used up")
 
 

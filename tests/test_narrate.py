@@ -39,6 +39,26 @@ class NarratorTest(unittest.TestCase):
         self.n.annotate(live)
         self.assertNotIn('now', live['machines'][0]['sessions'][0])
 
+    def test_with_more_at_work_than_one_call_holds_each_gets_its_turn(self):
+        self.n.model = lambda p: {str(i): {'now': f'Doing thing {i}'} for i in range(1, 13)}
+        for turn in range(2):
+            self.n.observe(snap(*({'id': f's{i}', 'doing': f'step {turn}'} for i in range(20))))
+            self.n.run_once()
+        self.assertEqual(len(self.n.said), 20)
+
+    def test_a_sentence_goes_once_the_work_moved_on_and_no_new_one_came(self):
+        def now():
+            live = {'machines': snap({'id': 'a'})}
+            return self.n.annotate(live)['machines'][0]['sessions'][0].get('now')
+        self.n.observe(snap({'id': 'a', 'doing': 'Editing a.py'}))
+        self.n.run_once()
+        self.n.said['a'] = (self.n.said['a'][0], 0, *self.n.said['a'][2:])
+        self.assertTrue(now())  # one long command: still what it does
+        self.n.model = lambda p: None  # no model answers any more
+        self.n.observe(snap({'id': 'a', 'doing': 'Reading b.py'}))
+        self.n.run_once()
+        self.assertIsNone(now())
+
     def test_the_daily_cap_holds(self):
         self.n.calls = [__import__('time').time()] * 400
         self.n.observe(snap({'id': 'a', 'doing': 'Editing a.py'}))

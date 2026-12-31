@@ -130,12 +130,19 @@ class AtLimit(Unfinished):
 LIMIT_HIT = re.compile(r'\bhit your\b.{0,40}\blimit\b|\busage limit reached\b', re.I)
 
 
+def ask(cmd: list[str], env: dict[str, str]) -> 'subprocess.CompletedProcess[str]':
+    """One call to GitHub; one that hangs or can't start reads as a failed one, so the gate still ends with an answer."""
+    try:
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(cmd, 124, '', str(e))
+
+
 def checks(pr: str, gh: str, env: dict[str, str]) -> tuple[str, str]:
     """(state, why): 'green' when every check passed or was skipped (a repo with no CI has nothing to be red),
     'pending' while one still runs, 'red' otherwise. `gh pr view --json statusCheckRollup`: the box's gh (2.46)
     has no `gh pr checks --json`."""
-    r = subprocess.run([gh, 'pr', 'view', pr, '--json', 'statusCheckRollup'], env=env, capture_output=True, text=True,
-                       timeout=60, check=False)
+    r = ask([gh, 'pr', 'view', pr, '--json', 'statusCheckRollup'], env)
     try:
         got: Any = json.loads(r.stdout or 'null')
         rollup: Any = cast(J, got).get('statusCheckRollup') if isinstance(got, dict) else None
@@ -192,9 +199,11 @@ def review_rules(pr: str, gh: str, env: dict[str, str]) -> str:
 def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> tuple[bool, list[str]]:
     """(passed, findings): a fresh reviewer that never saw the run, only the diff, the task's goal and (for a merge
     without him) the repo's merge policy."""
-    d = subprocess.run([gh, 'pr', 'diff', pr], env=env, capture_output=True, text=True, timeout=60, check=False)
+    d = ask([gh, 'pr', 'diff', pr], env)
     if d.returncode or not d.stdout.strip():
         return False, [Unfinished(f"the diff couldn't be read ({(d.stderr or '').strip()[:120]})")]
+    if policy and len(d.stdout) > DIFF_MAX:  # nobody else looks: a part nobody read never merges alone
+        return False, [f'the diff is too long to read whole ({len(d.stdout)} characters, {DIFF_MAX} at most)']
     diff = d.stdout if len(d.stdout) <= DIFF_MAX else d.stdout[:DIFF_MAX] + '\n… (diff cut here)'
     goal = (task.get('body') or '').strip()[:4000]
     prompt = (f"You review a pull request before it merges. You did not write it. Task: {task.get('title')}\n\n"
@@ -238,8 +247,7 @@ def merge_gate(pr: str, task: J, gh: str, claude: str, env: dict[str, str],
         return (None if isinstance(findings[0], AtLimit) else False), findings[0]
     body = ('Independent review: passed.' if passed else 'Independent review: not passed.') + \
         ''.join(f'\n- {f}' for f in findings)
-    subprocess.run([gh, 'pr', 'comment', pr, '--body', body], env=env, capture_output=True, text=True, timeout=60,
-                   check=False)
+    ask([gh, 'pr', 'comment', pr, '--body', body], env)  # a comment that fails never costs the verdict
     if not passed:
         return False, 'the independent review found: ' + ('; '.join(findings)[:300] or 'no reason given')
     return True, why + ', independent review passed'
