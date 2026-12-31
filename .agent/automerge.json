@@ -1,5 +1,5 @@
 {
-  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; restated 2026-12-27, task 2828): fixes and small improvements merge without him once every check is green on current main, a fresh reviewer passed them against their task, and a revert undoes them. His yes stays for money, sign-in, auth and secrets, personal data, the database shape and deleting data, a first launch to strangers, big visible changes, and anything that changes the merge or approval machinery or the checks. Widened 2026-12-31, his words: he merges by hand only what is really dangerous (his money, writing to real people), not features. So size no longer holds a change (3000 lines, a warning over 400), nor do the nav, the look or the example settings. The rules below hold what they can see by path (deny_paths) and by line (deny_patch, deny_removed: a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern); the reviewer holds the rest. hub/questions.py stays whole: what counts as his yes sits in its tables. hub/server.py is free, because tests/test_access.py asks the running server, route by route, who gets in without a login and what an agent is refused; that test and its list are denied, as are taking out a login check, redefining one, and saying an answer came from his hands. quality-baseline.json is not listed: scripts/check fails when a number in it gets worse or is no number, and its only way out, a Quality-exception: commit, waits for him here. Only PRs an unattended run opened, or a session handed over with `tasks ready` (both carry the agent-run label), are judged. In working hours; one reverted merge stops it. Read only from main on GitHub; changing it always needs the owner's merge. Its CI also runs scripts/fail_first.py: a change to code and tests is green only if its tests fail on the old code.",
+  "why": "Beacon is internal and lands alone (autonomy line approved by the owner 2026-11-28, ai-brain agent-playbook/autonomy-line.md; restated 2026-12-27, task 2828): fixes and small improvements merge without him once every check is green on current main, a fresh reviewer passed them against their task, and a revert undoes them. His yes stays for money, sign-in, auth and secrets, personal data, the database shape and deleting data, a first launch to strangers, big visible changes, and anything that changes the merge or approval machinery or the checks. Widened 2026-12-31, his words: he merges by hand only what is really dangerous (his money, writing to real people), not features. So size no longer holds a change (3000 lines, a warning over 400), nor do the nav, the look or the example settings. The rules below hold what they can see by path (deny_paths) and by line (deny_patch, deny_removed: a second layer behind the reviewer, not a hard boundary: a split string gets past a pattern); the reviewer holds the rest. hub/questions.py stays whole: what counts as his yes sits in its tables. hub/server.py is free, because tests/test_access.py asks the running server, route by route, who gets in without a login and what an agent is refused; that test and its list are denied, as are taking out a login check, redefining one, and a new line that answers, comments or turns a rule on (it would count as his). The reviewer reads a big change whole, in parts. quality-baseline.json is not listed: scripts/check fails when a number in it gets worse or is no number, and its only way out, a Quality-exception: commit, waits for him here. Only PRs an unattended run opened, or a session handed over with `tasks ready` (both carry the agent-run label), are judged. In working hours; one reverted merge stops it. Read only from main on GitHub; changing it always needs the owner's merge. Its CI also runs scripts/fail_first.py: a change to code and tests is green only if its tests fail on the old code.",
   "repo": "yakubmurcek/beacon",
   "types": [
     "*"
@@ -40,7 +40,7 @@
     "^tests/test_sqlite_ddl\\.py$",
     "^tests/test_access\\.py$",
     "^tests/access\\.json$",
-    "^scripts/run_tests\\.py$",
+    "^tests/test_routes\\.py$",
     "^canaries\\.json$",
     "(^|/)(?!quality-baseline\\.json$)[^/]*baseline",
     "^ruff",
@@ -65,7 +65,7 @@
     "^\\.gitleaks",
     "^osv-scanner\\.toml$",
     "(^|/)\\.gitattributes$",
-    "^client/(?!(cards-check|endings-backstop|tasks-sweep)$)",
+    "^client/(?!(cards-check|endings-backstop)$)",
     "auth",
     "secret",
     "^hub/whois\\.py$",
@@ -112,9 +112,13 @@
     "\\b(import|require|from)\\b.*\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\bapi\\.(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\b|\\b(stripe|paypal|revenuecat|gopay|comgate|lemonsqueezy|paddle)\\.\\w+[.(]",
     "max-budget-usd|\\b(RUN|DAILY|WEEKLY|MONTHLY)_USD\\b|\\bWEEK_PCT\\b|\\bMAX_RUNS\\w*\\s*=|\\b(price|amount)_(cents|czk|usd|eur)\\b",
     "\\bdef\\s+(task_writer|writer|writer_body|signed_author|cross_site|caller|collector_token|buildlog_refused)\\b|\\b(task_writer|writer|writer_body|signed_author|cross_site|caller|collector_token|buildlog_refused)\\s*=(?!=)|\\bhands\\s*=",
+    "\\bquestions\\.(answer|create|withdraw|later)\\(|\\btasks\\.(comment|create)\\(|\\brules\\.update\\(|\\bqs\\.answer\\(",
+    "\\burl\\.path\\b|\\bCLI_FILES\\b",
+    "open\\([^)]*['\"]w[bt+]*['\"][^)]*\\)\\.close\\(",
     "^\\+\\s*(?-i:MAX_CALLS|BATCH_MAX|MODEL)\\b[^=]*=(?!=)|--(allowed-?tools|tools|permission-mode|dangerously[\\w-]*)\\b"
   ],
   "deny_removed": [
+    "\\bown_text\\b|\\bif him\\b",
     "compare_digest",
     "Authorization",
     "\\bBearer\\b",
@@ -125,9 +129,5 @@
     "pyright:\\s*strict",
     "\\bMAX_CALLS\\b|max-budget-usd|--(allowed-?tools|tools|permission-mode)\\b",
     "\\b(task_writer|writer_body|signed_author|cross_site|collector_token|buildlog_refused)\\b|\\bself\\.(writer|caller)\\(|\\bwho\\s*(==|!=)|\\bhands\\s*="
-  ],
-  "dependabot": {
-    "merge": "patch",
-    "max_lines": 5000
-  }
+  ]
 }
