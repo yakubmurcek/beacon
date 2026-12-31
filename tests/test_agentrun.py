@@ -183,6 +183,22 @@ class GateTest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(isinstance(found[0], agentrun.Unfinished), unfinished, found)
 
+    def test_a_reviewer_that_hangs_is_asked_once_more(self):
+        good = subprocess.CompletedProcess([], 0, json.dumps({'structured_output': {'pass': True, 'findings': []}}), '')
+        for answers, passed in ((['hangs', good], True), (['hangs', 'hangs'], False)):
+            asked = []
+
+            def run(cmd, answers=answers, asked=asked, **k):
+                asked.append(k['timeout'])
+                if (said := answers[len(asked) - 1]) == 'hangs':
+                    raise subprocess.TimeoutExpired(cmd, k['timeout'])
+                return said
+            with unittest.mock.patch.object(agentrun.subprocess, 'run', run):
+                ok, found = agentrun.ask_reviewer('n', 'p', 'claude', {})
+            self.assertEqual((ok, asked), (passed, list(agentrun.REVIEW_SEC)))
+            self.assertEqual([type(f) for f in found], [] if passed else [agentrun.Unfinished])
+        self.assertLess(sum(agentrun.REVIEW_SEC), 600 - 120)  # the dispatcher waits 600 s for the whole gate
+
     def test_a_reviewer_at_the_plans_limit_is_asked_later(self):
         out = json.dumps({'is_error': True, 'result': "You've hit your 5-hour limit · resets 6pm (Europe/Prague)"})
         self.assertIsNone(self.gate(out, code=1)[0])

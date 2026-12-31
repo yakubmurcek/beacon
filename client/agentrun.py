@@ -116,6 +116,8 @@ REVIEW_SCHEMA = json.dumps({'type': 'object', 'required': ['pass', 'findings'], 
     'pass': {'type': 'boolean', 'description': 'true only when the change does what the task asks and nothing in it is a bug'},
     'findings': {'type': 'array', 'items': {'type': 'string'}, 'description': 'each real problem, one line'}}})
 DIFF_MAX = 60000   # characters one reviewer reads; a bigger change is read in parts, side by side, and every part must pass
+REVIEW_SEC = (150, 250)  # a reviewer answers within a minute (measured 2026-12-31) or hangs: a short try, then a longer
+# one; both together fit the dispatcher's 600 s
 PARTS_MAX = 8
 
 
@@ -286,9 +288,11 @@ def ask_reviewer(name: str, prompt: str, claude: str, env: dict[str, str]) -> tu
     """One reviewer's verdict on a whole change, or on one part of it."""
     env = {k: v for k, v in env.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
-        r = subprocess.run([claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA,
-                            '--name', name], input=prompt, env=env,
-                           capture_output=True, text=True, timeout=300, check=False)  # the gate fits the dispatcher's 600 s
+        cmd = [claude, '-p', *flags('review'), '--output-format', 'json', '--json-schema', REVIEW_SCHEMA, '--name', name]
+        try:
+            r = subprocess.run(cmd, input=prompt, env=env, capture_output=True, text=True, timeout=REVIEW_SEC[0], check=False)
+        except subprocess.TimeoutExpired:  # it never got an answer: asked once more, no verdict was given
+            r = subprocess.run(cmd, input=prompt, env=env, capture_output=True, text=True, timeout=REVIEW_SEC[1], check=False)
         if (r.returncode or '"is_error":true' in r.stdout) and LIMIT_HIT.search(r.stdout + r.stderr):
             return False, [AtLimit("the review waits for the plan's usage limit to reset")]
         out: J = json.loads(r.stdout or '{}')
