@@ -123,8 +123,45 @@ say(out);
 await open('?state=works&segment=all');
 const all = rows();
 tap('dim:state');
-say([all, rows(), location.search]);
-"""), ['abcdef', 'abc', '?firm=a'])
+const back = rows();
+tap('kind:look'); tap('tab:map'); tap('place:South'); tap('dim:district');         // a kind picked by hand stays
+say([all, back, rows(), location.search]);
+"""), ['abcdef', 'abc', 'd', '?segment=look&tab=map'])
+
+    def test_on_a_phone_one_tap_closes_the_firm_however_it_was_opened(self):
+        self.assertEqual(self.run_js(self.CITY + """
+global.matchMedia = () => ({ matches: true, addEventListener() {} });
+let steps = 0, backs = 0;
+const push = history.pushState;
+history.pushState = (...a) => { steps += 1; push(...a); }; history.back = () => { backs += 1; };
+const row = (i) => document.getElementById('list').querySelectorAll('.mk-row')[i].on.click({ preventDefault() {} });
+const cross = () => document.getElementById('view').all.find((e) => e.attrs['aria-label'] === 'Close');
+const close = () => cross().on.click({ preventDefault() {} });
+await open('?firm=a');
+row(1); const linked = location.search; close();
+const shut = [steps, backs, location.search];                                                // came by a link: no step to go back
+row(0); row(1); close();
+say([linked, shut, [steps, backs]]);                                                         // opened here: one step, one Back
+"""), ['?firm=b', [0, 0, ''], [1, 1]])
+
+    def test_two_numbers_are_two_links_and_one_with_a_slash_stays_one(self):
+        self.assertEqual(self.run_js("""
+const { phones } = await web('market-firm.js');
+say(['602/123 456', '602123456/603123456', '+420 1; +420 2; +420 3', null].map((phone) => phones({ phone })));
+"""), [['602/123 456'], ['602123456', '603123456'], ['+420 1', '+420 2'], []])
+
+    def test_a_picked_firm_stays_picked_on_the_other_tabs(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('');
+tap('tab:map');
+const own = location.search;                                                                 // opened by itself: not picked
+tap('tab:firm');
+document.getElementById('list').querySelectorAll('.mk-row')[1].on.click({ preventDefault() {} });
+tap('tab:map'); const there = location.search;
+tap('tab:firm'); const back = location.search;
+tap('tab:map'); tap('place:North');                       // b is in the South
+say([own, there, back, location.search]);
+"""), ['?tab=map', '?tab=map&firm=b', '?firm=b', '?district=North&tab=map'])
 
     def test_another_city_opens_on_the_tab_that_shows(self):
         self.assertEqual(self.run_js(self.CITY + """

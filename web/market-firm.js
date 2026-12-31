@@ -97,8 +97,12 @@ function reason(f) {
   return firm && site ? `${cap(firm)}, but the website ${site}.` : '';
 }
 
-/** A firm may list two numbers in one field: each is its own link, or neither can be called. @returns {string[]} */
-const phones = (f) => String(f.phone || '').split(/[;,/]/).map((n) => n.trim()).filter(Boolean).slice(0, 2);
+/** A firm may list two numbers in one field: each is its own link, or neither can be called. A slash parts two whole
+ * numbers; inside one ("602/123 456") it is only how it is written. @returns {string[]} */
+export function phones(f) {
+  const whole = (n) => n.replaceAll(/\D/g, '').length >= 9;
+  return String(f.phone || '').split(/[;,]/).flatMap((n) => (n.split('/').every(whole) ? n.split('/') : [n])).map((n) => n.trim()).filter(Boolean).slice(0, 2);
+}
 
 /** Who they are and where else to look, as words. */
 function head(f, niche, city) {
