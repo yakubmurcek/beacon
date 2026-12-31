@@ -8,6 +8,13 @@ import { AI, cap, compact, ic, madeWith, outLink, STATES } from './market-parts.
 const CALM = matchMedia('(prefers-reduced-motion: reduce)');
 const THIN = 3;                                     // the thinnest a step gets, % of the widest
 
+/** How many of the step before made it to this one, in words. @returns {[string, string]} */
+export function shareOf(x, before) {
+  if (!before) return ['Everybody', 'the whole city'];
+  const each = x.n ? before.n / x.n : 0;
+  return [each ? `1 in ${num(each, each < 10 ? 1 : 0, 0)}` : 'None', `of “${before.label}”`];
+}
+
 /** The funnel: a straight bar per step, joined by what gets through. A bar's width follows the square root of its number
  * (on a straight scale the last three would be thinner than a hair). A step under the pointer, the focus or a tap tells
  * what it is and how many made it there; one the page can show has a button for it.
@@ -25,7 +32,8 @@ export function funnel(steps, { shows }) {
     rows.forEach((r, i) => { r.classList.toggle('on', i === at); r.setAttribute('aria-pressed', String(i === at)); });
     const x = steps[at], before = steps[at - 1], show = shows[x.id];
     say.style.setProperty('--at', `${100 * at / Math.max(1, steps.length - 1)}%`);
-    say.replaceChildren(before && x.n ? h('p', { class: 'mk-fshare' }, h('b', null, `1 in ${num(before.n / x.n, before.n / x.n < 10 ? 1 : 0, 0)}`), h('span', null, `of “${before.label}”`)) : h('p', { class: 'mk-fshare' }, h('b', null, 'Everybody'), h('span', null, 'the whole city')),
+    const [part, whole] = shareOf(x, before);
+    say.replaceChildren(h('p', { class: 'mk-fshare' }, h('b', null, part), h('span', null, whole)),
       h('p', { class: 'mk-fnote' }, cap(x.note || x.label), x.source ? h('small', null, x.url ? outLink(x.url, 'out', x.source) : `Source: ${x.source}`) : null),
       show ? h('button', { type: 'button', class: 'primary', onclick: show.go }, show.word) : '');
   }

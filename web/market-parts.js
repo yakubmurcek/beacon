@@ -140,7 +140,7 @@ export function faults(f) {
   if (f.age >= OLD) out.push(`Footer still says ${at.year - f.age}`);
   if (f.speed > SLOW) out.push(`${num(f.speed, 1)} s to load`);
   if (STALE[f.stale]) out.push(STALE[f.stale]);
-  return [...out, ...(f.lacks || []).map(lack).filter(Boolean)];
+  return [...new Set([...out, ...(f.lacks || []).map(lack).filter(Boolean)])];   // the state and a lack can say the same
 }
 
 /** How much room a firm has for more clients, in a few words; '' when it was not measured. */

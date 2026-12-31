@@ -613,7 +613,7 @@ export function cityMap(opts) {
       byKind = new Map(RANK.map((k) => [k, firms.filter((f) => f.segment === k)]));
       none.hidden = firms.length > 0;
       pick.hidden = true;
-      canvas.setAttribute('aria-label', `Map of ${num(firms.length)} firms. The list below holds the same firms.`);
+      canvas.setAttribute('aria-label', `Map of ${num(firms.length)} firms. The list of firms beside it holds the same ones.`);
       draw();
     },
     /** Rings one firm, the one whose card is open, and glides to it; '' takes the ring off and stays put.

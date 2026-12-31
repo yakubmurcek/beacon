@@ -70,7 +70,7 @@ export function firmList({ onOpen, onSort, href, niche, agent, bar, empty }) {
     mark(id) {
       now = id;
       const at = list.findIndex((f) => f.id === id);
-      if (at >= shown && at < STEP * 10) more(at + STEP);   // far down the list it is marked once he gets there
+      if (at >= shown && at - shown < STEP * 10) more(at + STEP);   // a jump far down is marked once he gets there
       for (const r of /** @type {NodeListOf<HTMLElement>} */ (rows.querySelectorAll('.mk-row'))) {
         const on = r.dataset.id === id;
         r.classList.toggle('on', on);

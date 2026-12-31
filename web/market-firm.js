@@ -130,7 +130,7 @@ export function firmPanel({ onClose, onStep, where }) {
   const inside = h('div', { class: 'mk-d-body' }), close = h('button', { type: 'button', class: 'mk-x', 'aria-label': 'Close', onclick: onClose }, ic('cross')), count = h('span', { class: 'mk-small' });
   const back = h('button', { type: 'button', class: 'mk-x', title: 'The firm before (arrow up)', 'aria-label': 'The firm before', onclick: () => onStep(-1) }, ic('up')), on = h('button', { type: 'button', class: 'mk-x', title: 'The next firm (arrow down)', 'aria-label': 'The next firm', onclick: () => onStep(1) }, ic('down'));
   const foot = h('footer', { class: 'mk-d-foot', hidden: true }), scroll = h('div', { class: 'mk-d-scroll' }, inside), el = h('aside', { class: 'mk-d', id: 'mk-drawer', 'aria-label': 'Firm', hidden: true }, h('div', { class: 'mk-d-bar' }, close, count, back, on), scroll, foot);
-  const act = (move) => { foot.hidden = !move; foot.replaceChildren(...(move ? [move] : [])); };
+  const act = (move) => { foot.inert = false; foot.hidden = !move; foot.replaceChildren(...(move ? [move] : [])); };
   let now = '';
   /** @type {any} */ let opener = null;
   document.addEventListener('keydown', (e) => {
@@ -149,7 +149,7 @@ export function firmPanel({ onClose, onStep, where }) {
       const f = await api(marketUrl('firm', { id }));
       if (now === id) inside.replaceChildren(...body(f, niche, city)); if (now === id) act(nextMove(f, () => void load(id, niche, city)));
     } catch (e) {
-      if (now === id) inside.replaceChildren(h('p', { class: 'error' }, e.message));
+      if (now === id) { inside.replaceChildren(h('p', { class: 'error' }, e.message)); act(null); }
     }
   }
   return {
@@ -161,6 +161,7 @@ export function firmPanel({ onClose, onStep, where }) {
       if (now === f.id) return;
       if (el.hidden) opener = document.activeElement;
       now = f.id;
+      foot.inert = true;                                  // the last firm's letter button: dead until this one's is here
       if (el.hidden) inside.replaceChildren(h('header', { class: 'mk-d-head' }, h('h2', null, f.name)));   // stepping keeps the last one until the next is here: no blink
       el.hidden = false;
       scroll.scrollTop = 0;

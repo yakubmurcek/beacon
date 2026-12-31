@@ -147,7 +147,7 @@ function turn(to) {
   const fresh = to !== tab;
   tab = to;
   tabs.replaceChildren(...Object.entries(TABS).map(([k, [icon, word]]) => h('button', { type: 'button', role: 'tab', id: `tab-${k}`, 'aria-selected': String(k === tab), 'aria-controls': `view-${k}`, tabindex: k === tab ? 0 : -1, 'data-k': `tab:${k}`,
-    onclick: () => { show(''); turn(k); remember(); },
+    onclick: () => { if (k !== tab) { show(''); turn(k); remember(); } },
     onkeydown: (e) => {
       const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key], keys = Object.keys(TABS);
       if (!by) return;
