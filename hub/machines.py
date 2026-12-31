@@ -412,7 +412,7 @@ def machine_state(m, mine, reported, now):
 
 
 class Machines:
-    def __init__(self, store, alarms=None, runs=None):
+    def __init__(self, store, alarms=None, runs=None, used=None):
         self.store = store
         self.alarms = os.environ.get('HUB_ALARMS') == '1' if alarms is None else alarms
         self._ts = (0, {})
@@ -425,6 +425,7 @@ class Machines:
         self.flows = Flows()
         self.owners = lambda machines: {}  # (machine, job) -> its registry workflow (set by hub/featuremap.py)
         self.runs = runs  # every job's last runs (hub/jobruns.py JobRuns)
+        self.used = used  # setup parts that said they were used (hub/parts.py Used)
         if runs:
             runs.prune()
         self.uptime = Uptime()
@@ -574,10 +575,16 @@ class Machines:
     def setup(self, machines):
         """What the owner's setup can give each machine and which of it is on (hub/parts.py)."""
         try:
-            return parts.build(self.flows.registry.read(), machines)
+            return parts.build(self.flows.registry.read(), machines, used=self.used.read() if self.used else None)
         except Exception as e:  # a hand edit in the registry must not take the page down
             log.warning('setup parts: %s: %s', type(e).__name__, e)
             return []
+
+    def part_used(self, body):
+        """POST /api/setup/used: a part of the setup says it was just used on a machine."""
+        if not self.used:
+            raise ValueError('nowhere to keep it here')
+        return self.used.save(self.flows.registry.read(), body)
 
     def gate(self):
         """The merge gate's switches from the newest host block that carries them (collector/host.py gate), and when."""

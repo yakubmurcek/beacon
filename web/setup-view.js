@@ -1,7 +1,7 @@
 // The Setup tab on Machines: what his setup can give each machine, what is on, and the one command that adds a part.
 // Reads `setup` of GET /api/machines (hub/parts.py): the parts and their words come from his own setup repo, the state
 // from the jobs each machine reports. A machine that sends no reports says so; its parts are never guessed.
-import { copyText, dayMonth, emptyState, h, toast } from './shared.js';
+import { ago, copyText, dayMonth, emptyState, h, toast } from './shared.js';
 import { icon, logo } from './machines-panel.js';
 import { osOf } from './machines-words.js';
 
@@ -33,10 +33,9 @@ const PICTURE = {
   browser: 'M3 5h18v14H3zM3 9.5h18M9.5 12.5l5 4M14.5 12.5l-5 4',
 };
 const TINTS = 5;  // the topics' colours (setup.css .t-0 to .t-4)
-const WORD = { on: 'On', failing: 'Failing', off: 'Off', unknown: "Can't see" };
 
 /** @typedef {{id: string, title: string, group: string, icon: string, gives: string, state: string, why: string | null,
- *   add: string | null, after: string | null, undo: string | null}} Part */
+ *   used_at: number | null, add: string | null, after: string | null, undo: string | null}} Part */
 /** @typedef {{machine: string, label: string, role: string | null, os: string | null, reports: boolean, seen_at: number | null, parts: Part[]}} Box */
 
 const picture = (p, size) => icon(PICTURE[p.icon] || PICTURE.box, size);
@@ -49,9 +48,9 @@ async function copy(text, what) {
 
 /** What a machine's tile says under its name. @param {Box} b */
 function boxWords(b) {
-  if (!b.reports) return 'No reports';
-  const bad = having(b, 'failing');
-  return bad ? `${having(b, 'on')} on, ${bad} failing` : `${having(b, 'on')} on`;
+  const on = having(b, 'on'), bad = having(b, 'failing');
+  if (!b.reports && !on) return 'Nothing known';
+  return bad ? `${on} on, ${bad} failing` : `${on} on`;
 }
 
 /** One machine: its logo, how its parts are doing as a bar, and a word. @param {Box} b @param {boolean} open */
@@ -65,7 +64,7 @@ function boxTile(b, open) {
 
 /** A part he can add now: what he gets, the one command, and his steps in pictures. @param {Part} p @param {Box} b */
 function addCard(p, b) {
-  const steps = [['copy', 'Copy'], [PICTURE.terminal, `Paste in Terminal on the ${b.label}`], [PICTURE.lock, 'Mac password, GitHub sign-in'],
+  const steps = [['copy', 'Copy'], [PICTURE.terminal, `Paste in Terminal on the ${b.label}`], [PICTURE.lock, 'Your password, GitHub sign-in'],
     p.after ? ['check', p.after] : null].filter((x) => x !== null);
   return h('section', { class: 'panel su-add' },
     h('span', { class: 'su-big' }, picture(p, 34)),
@@ -75,20 +74,39 @@ function addCard(p, b) {
     h('ol', { class: 'su-steps' }, steps.map(([ic, words]) => h('li', {}, icon(ic, 16), words))));
 }
 
-/** One part as a line: a picture in its state's colour, its name, what it gives, the state in a word.
- * @param {Part} p @param {boolean} said the machine reports, so each part's own state is worth a word */
-function partRow(p, said) {
+/** The one word a part's line ends with. Off and not known are said once, by the heading over them. @param {Part} p */
+function stateWord(p) {
+  if (p.state === 'failing') return h('a', { class: 'su-st', href: '#/jobs', title: p.why || null }, 'Failing');
+  if (p.state === 'on') return h('span', { class: 'su-st' }, p.used_at ? `Used ${ago(p.used_at)}` : 'On');
+  return p.used_at ? h('span', { class: 'su-st' }, `Last used ${dayMonth(p.used_at)}`) : null;
+}
+
+/** One part as a line: its picture, its name, what it gives, its state. @param {Part} p */
+function partRow(p) {
   return h('li', { class: `su-part is-${p.state}` },
     h('span', { class: 'su-ic' }, picture(p, 18)),
     h('span', { class: 'su-txt' }, h('b', {}, p.title), h('small', {}, p.gives)),
-    !said ? null : p.state === 'failing' ? h('a', { class: 'su-st', href: '#/jobs', title: p.why || null }, WORD.failing) : h('span', { class: 'su-st' }, WORD[p.state]),
+    stateWord(p),
     p.undo && p.state === 'on' ? h('button', { type: 'button', class: 'su-undo', onclick: () => copy(p.undo, `Copied: it takes ${p.title} off again`) }, 'Copy undo') : null);
 }
 
 /** A machine that sends nothing: said once, instead of a guess on every part. @param {Box} b */
 function silent(b) {
+  const some = having(b, 'on') > 0;
   return h('p', { class: 'su-silent' }, icon('info', 18),
-    h('span', {}, h('b', {}, `No reports from ${b.label}`), b.seen_at ? ` since ${dayMonth(b.seen_at)}` : '', ': what is on it now can\'t be seen from here.'));
+    h('span', {}, h('b', {}, some ? `Little is known about ${b.label}.` : `Nothing is known about ${b.label}.`),
+      ` No reports${b.seen_at ? ` since ${dayMonth(b.seen_at)}` : ''}, so any ${some ? 'other part' : 'part below'} may be on or not.`));
+}
+
+/** The parts that can't be added alone, by what is known of them: [heading, parts]. @param {Box} b @param {Part[]} rest
+ * @returns {[string, Part[]][]} */
+function sections(b, rest) {
+  const of = (/** @type {string[]} */ ...st) => rest.filter((p) => st.includes(p.state));
+  const adds = b.parts.some((p) => p.add);
+  /** @type {[string, Part[]][]} */
+  const all = [['Active', of('failing', 'on')], ["Not on it, can't be added alone yet", of('off')],
+    [!b.reports && adds ? "Can't be added alone yet" : 'Not known', of('unknown')]];
+  return all.filter(([, ps]) => ps.length);
 }
 
 /** @param {Box[]} boxes @param {string | undefined} name @param {string} query */
@@ -98,15 +116,15 @@ export function setupView(boxes, name, query) {
   const parts = b.parts.filter((p) => !query || `${p.title} ${p.gives} ${p.group}`.toLowerCase().includes(query));
   const ready = parts.filter((p) => p.add && p.state !== 'on');
   const rest = parts.filter((p) => !ready.includes(p));
-  const all = [...new Set(boxes.flatMap((x) => x.parts.map((p) => p.group)))];  // a topic keeps its colour on every machine
-  const groups = [...new Set(rest.map((p) => p.group))];
+  const all = [...new Set(boxes.flatMap((x) => x.parts.map((p) => p.group)))].sort();  // a topic keeps its colour on every machine
+  /** @param {Part[]} ps */
+  const board = (ps) => h('div', { class: 'su-board' }, [...new Set(ps.map((p) => p.group))].map((g) =>
+    h('section', { class: `panel su-group t-${all.indexOf(g) % TINTS}` }, h('h3', {}, g), h('ul', {}, ps.filter((p) => p.group === g).map(partRow)))));
   return [
     h('nav', { class: 'su-boxes', 'aria-label': 'Machine' }, boxes.map((x) => boxTile(x, x === b))),
     b.reports ? null : silent(b),
-    ready.length ? h('h2', { class: 'su-h' }, 'Ready to add') : null, ready.map((p) => addCard(p, b)),
-    rest.length ? h('h2', { class: 'su-h' }, b.reports ? `What ${b.label} has` : b.parts.some((p) => p.add) ? 'Comes only with the full setup' : `What ${b.label} may have`) : null,
-    h('div', { class: 'su-board' }, groups.map((g) => h('section', { class: `panel su-group t-${all.indexOf(g) % TINTS}` }, h('h3', {}, g),
-      h('ul', {}, rest.filter((p) => p.group === g).map((p) => partRow(p, b.reports)))))),
+    ready.length ? h('h2', { class: 'su-h' }, 'Can be added now') : null, ready.map((p) => addCard(p, b)),
+    sections(b, rest).flatMap(([title, ps]) => [h('h2', { class: 'su-h' }, title), board(ps)]),
     parts.length ? null : emptyState('🔎', 'No part matches.'),
   ].flat().filter(Boolean);
 }

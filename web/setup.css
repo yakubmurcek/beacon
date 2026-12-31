@@ -1,4 +1,6 @@
-/* The Setup tab on Machines (web/setup-view.js): machines as tiles, one lit card to add a part, then a board by topic. */
+/* The Setup tab on Machines (web/setup-view.js): machines as tiles, one card with an accent edge to add a part, then a board by topic. */
+.machines-page #logins-slot:empty { display: none; }  /* only the map has sign-ins: elsewhere an empty row was a gap */
+.machines-page #view:has(> .su-boxes) { padding-top: 0; }
 .su-h { margin: var(--sp-3) 0 0; font: 700 var(--fs-xl)/1.2 var(--display); }
 .is-on { --st: var(--good); }
 .is-failing { --st: var(--bad); }

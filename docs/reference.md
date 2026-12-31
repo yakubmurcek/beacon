@@ -1531,6 +1531,24 @@ name>": "<machine here>"}}`; no setting = an empty list) and joins each step wit
 (no such job or workflow: the registry is wrong) and `unwatched` (nothing reports it). Only `bad` and `missing`
 colour a whole pipeline. A registry that does not parse keeps the last good copy and says why in `flows.error`.
 
+## Setup: what each machine can have (http://beacon/machines#/setup, `/api/machines` `setup`, task 2851)
+
+The owner's setup as parts, machine by machine: what is active, what can be added now with one command to copy, and what
+can't be added alone yet. The parts are the `[[part]]` tables of the workflow registry (the same file and settings as
+Workflows; the setup's own installer reads them too): `id`, `title`, `group`, `icon` (a name from `PICTURE` in
+`web/setup-view.js`), `gives`, `workflows` (whose jobs prove it is on), `machines` (where it exists when no job can prove
+it), `add` (machine: command), `after` (the owner's one step once it ran) and `undo`. `[prepare]` holds, per machine, what a
+fresh one needs first; the page copies both as one command. Beacon only shows the command, it never runs it.
+
+`hub/parts.py` reads each part's state from the jobs its machine reports: `on`, `failing`, `off` (the machine reports, the
+job is not there) or `unknown` (no reports, or no job to look at). A silent machine's last job list is not used, since it may
+have been reset: the page says nothing is known.
+
+A part with no job on a machine with no collector can say so itself: `POST /api/setup/used` `{"machine": "<registry name>",
+"part": "<id>"}` with the agents' token. The hub keeps machine, part and its own clock's time in `setup-used.json` beside its
+database (no table) and refuses a part the registry does not have there. Used in the last 30 days counts as on ("Used 2 h
+ago"); older shows "Last used <day>".
+
 ## Job runs: what each job did lately, and why it broke (`/api/job-runs`)
 
 [collector/runs.py](../collector/runs.py) reads each job's last runs from what its machine already keeps and sends

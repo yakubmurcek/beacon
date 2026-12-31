@@ -60,6 +60,7 @@ from narrate import Narrator
 from outcomes import Outcomes
 from outreach import Outreach, lead_id
 from outreach import logo as outreach_logo
+from parts import Used
 from progress import Progress, current_index, steps_of
 from questions import Questions
 from rank import Rank
@@ -211,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
     store: Store  # set in main()
     tasks = None
     questions = None
-    machines = None
+    machines: 'Machines | None' = None
     names = None
     steamhits: 'SteamHits | None' = None
     xfeed: 'XFeed | None' = None
@@ -1126,6 +1127,18 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send_json(400, {'error': f'bad request: {e}'})
 
+    def post_setup_used(self, path):
+        """A part of the owner's setup says it was just used on a machine (hub/parts.py)."""
+        who, body = self.writer_body()
+        if not who:
+            return
+        try:
+            if self.machines is None:
+                return self.send_json(404, {'error': 'not set up here'})
+            return self.send_json(200, self.machines.part_used(body))
+        except ValueError as e:
+            return self.send_json(400, {'error': f'bad request: {e}'})
+
     def post_steamhits(self, path):
         who, body = self.writer_body()
         if not who:
@@ -1659,6 +1672,7 @@ POST_ROUTES = {
     '/mcp': (None, Handler.post_mcp),
     '/api/gate/log': (None, Handler.post_gate_log),
     '/api/names': ('names', Handler.post_names),
+    '/api/setup/used': ('machines', Handler.post_setup_used),
     '/api/ux': ('ux', Handler.post_ux),
     '/api/steamhits': ('steamhits', Handler.post_steamhits),
     '/api/eventscout': ('eventscout', Handler.post_eventscout),
@@ -1811,7 +1825,9 @@ def main():
     Handler.progress = Progress(Handler.store, background=loops)
     Handler.studio = Studio(Handler.store, Handler.narrator, progress=Handler.progress, background=loops,
                             questions=Handler.questions)
-    Handler.machines = Machines(Handler.store, runs=JobRuns(os.path.join(os.path.dirname(os.path.abspath(db)), 'job-runs')))
+    beside = os.path.dirname(os.path.abspath(db))
+    Handler.machines = Machines(Handler.store, runs=JobRuns(os.path.join(beside, 'job-runs')),
+                                used=Used(os.path.join(beside, 'setup-used.json')))
     ROUTES.store = Handler.store  # the apps' routes come from the machines' reports (hub/routes.py)
     Handler.names = Names(Handler.store)
     Handler.ux = Ux(Handler.store)  # how he uses Beacon itself (task 2496)

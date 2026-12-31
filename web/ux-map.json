@@ -1663,7 +1663,7 @@
   {
    "id": "machines.views-tabs",
    "page": "machines",
-   "label": "Overview / Jobs / Backups / Storage / Names / Desk tabs",
+   "label": "Overview / Setup / Jobs / Backups / Storage / Names / Desk tabs",
    "kind": "nav",
    "selector": "#tabs"
   },
@@ -1681,6 +1681,30 @@
    "kind": "card",
    "selector": "#logins",
    "when": "#/ when a machine has a Claude sign-in"
+  },
+  {
+   "id": "machines.setup",
+   "page": "machines",
+   "label": "Setup, machine by machine",
+   "kind": "nav",
+   "selector": ".su-boxes",
+   "when": "#/setup when the settings name a parts list"
+  },
+  {
+   "id": "machines.setup-add",
+   "page": "machines",
+   "label": "A part he can add now",
+   "kind": "card",
+   "selector": ".su-add",
+   "when": "#/setup when the open machine has a part to add"
+  },
+  {
+   "id": "machines.setup-parts",
+   "page": "machines",
+   "label": "What a machine has",
+   "kind": "list",
+   "selector": ".su-board",
+   "when": "#/setup when the settings name a parts list"
   },
   {
    "id": "machines.map",
