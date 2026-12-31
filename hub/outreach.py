@@ -152,7 +152,7 @@ class Outreach:
         self.brain = os.path.realpath(os.path.expanduser(brain or os.environ.get('OUTREACH_BRAIN') or settings.p('brain')))
         self.projects = os.path.realpath(os.path.expanduser(projects or os.environ.get('OUTREACH_PROJECTS') or settings.p('projects')))
         self.lock = threading.Lock()
-        self.cache = (None, None)
+        self.cache: tuple[tuple | None, dict] = (None, {})
         self.dates = {}
         self._sources = (None, None)
         self.questions = questions  # the hub's Questions, for the open cards a lead group waits on
@@ -167,7 +167,7 @@ class Outreach:
         """Build the job-search group from this data folder (default: the deployment's, jobsearch/data.py)."""
         folder = jobdata.folder() if folder is None else folder
         self.job_search = folder if folder and os.path.isdir(folder) else ''
-        self.cache = (None, None)
+        self.cache = (None, {})
         return self
 
     def keep_calls(self, store):
