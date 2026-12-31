@@ -109,11 +109,13 @@ def firm(i, dice, districts):
         'district': name,
         'host': f'f{i}.example.com',
         'url': f'https://f{i}.example.com',
-        'state': dice.choices(['works', 'dead', 'none', 'platform', 'free', 'unknown'], [70, 4, 12, 6, 3, 5])[0],
+        'state': dice.choices(['works', 'dead', 'none', 'platform', 'free', 'unknown', 'lost'], [70, 4, 12, 6, 3, 3, 2])[0],
         'segment': 'unknown',
     }
     if f['state'] == 'none':
         f.update(host='', url='')
+    if f['state'] == 'lost':
+        f['lost'] = {'kind': ('betting', 'parked', 'other')[i % 3], 'to': 'other.example.com', 'seen': '2026-01-05'}
     if f['state'] == 'works' and dice.random() < 0.07:
         f.update(ai=dice.choices(['proven', 'likely', 'maybe'], [2, 3, 5])[0], ai_why=dice.choice(TOOLS))
     if dice.random() < 0.3:

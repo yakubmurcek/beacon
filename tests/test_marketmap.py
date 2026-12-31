@@ -257,6 +257,14 @@ class LetterTest(Brain, unittest.TestCase):
         self.assertEqual(row(own_words), {'room': None, 'dead_link': None})
         self.assertEqual(row({'busy': None, 'share': None, 'dead_link': True}), {'room': None, 'dead_link': 1})
 
+    def test_an_address_somebody_else_has_now_is_never_a_link(self):
+        self.first.update(state='lost', lost={'kind': 'betting', 'to': 'other.example.com'})
+        fixture.write(self.brain, self.doc)
+        self.assertEqual(self.m.firm(self.first['id'])['url'], '')
+        body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
+        self.assertIn(f"do not open it: {self.first['host']}", body)
+        self.assertNotIn('- Site:', body)
+
     def test_a_letter_knows_a_new_site_is_already_coming(self):
         self.first['rebuilding'] = {'says': 'A new website is on its way'}
         fixture.write(self.brain, self.doc)

@@ -124,6 +124,8 @@ def clean(doc: object) -> Obj:
     named = Counter(f['name'] for f in firms.values())
     for f in firms.values():
         f['twin'] = named[f['name']] > 1
+        if f.get('state') == 'lost':   # somebody else has the address now, often betting ads: never a link
+            f['url'] = ''
         if stale := obj(f.get('stale')):
             f['stale'] = {**stale, 'url': link(stale.get('url'))}
     niches = [{**n, **{k: link(n.get(k)) for k in ('value_url', 'why_now_url')}}
@@ -305,7 +307,9 @@ class MarketMap:
 
 def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
     """What the task agent gets: the goal, what we know, and that it only ever writes a draft."""
-    facts = [('Site', firm.get('url') or firm.get('host')), ('Niche', niche.get('label')),
+    lost = firm.get('state') == 'lost'
+    facts = [('Old address, not theirs any more: do not open it' if lost else 'Site', firm.get('url') or firm.get('host')),
+             ('Niche', niche.get('label')),
              ('Where', firm.get('street') or firm.get('district')),
              ('Can pay', '; '.join(words(firm.get('why_money')))),
              ('Site lets them down', '; '.join(words(firm.get('why_need')))),

@@ -2,7 +2,7 @@
 // phone, what is wrong with it and why they can pay, and one tap that files the approach letter for the agent. All of it
 // open, nothing folded. Nothing here writes to a firm.
 import { $, api, dayMonth, h, num, picture, toast } from './shared.js';
-import { AGENT, AI, at, cap, ic, lack, madeWith, marketUrl, OLD, outLink, pays, SLOW, STALE, STATES, SURE, UGLY } from './market-parts.js';
+import { AGENT, AI, at, cap, ic, lack, LOST, madeWith, marketUrl, OLD, outLink, pays, SLOW, STALE, STATES, SURE, UGLY } from './market-parts.js';
 
 export const PHONE = '(max-width: 1000px)';        // there the panel is a sheet over the page
 const shot = (f, view) => marketUrl('shot', { id: f.id, view });
@@ -75,7 +75,7 @@ function staleSection(f) {
 const lacking = (f) => [...(f.sells?.missing || []), ...(f.why_need || [])];
 /** What is wrong with their site, measured things first with their number. */
 function wrong(f) {
-  const out = f.state !== 'works' && f.state !== 'unknown' && STATES[f.state] ? [STATES[f.state]] : [], looks = f.looks?.score, speed = f.speed?.shown;
+  const out = f.state !== 'works' && f.state !== 'unknown' && STATES[f.state] ? [(f.state === 'lost' && LOST[f.lost?.kind]) || STATES[f.state]] : [], looks = f.looks?.score, speed = f.speed?.shown;
   if (looks != null && looks < UGLY) out.push(f.looks.why ? `Looks bad: ${f.looks.why.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase())}` : 'Looks bad');
   if (speed > SLOW) out.push(`${num(speed, 1)} s before anything shows, on a phone with a slow connection`);
   if (f.age >= OLD) out.push(`The footer still says ${f.year}`);
@@ -92,7 +92,7 @@ const wealth = (f) => [...new Set((f.why_money || []).filter(Boolean).map(pays))
 function reason(f) {
   const staff = String(f.staff || '').replace(/ staff$/, ''), speed = f.speed?.shown, phone = lacking(f).some((x) => /not made for phones/i.test(x));
   const firm = [f.since ? `in business since ${f.since}` : '', /^\d/.test(staff) ? `${staff} people` : ''].filter(Boolean).join(', ');
-  const site = [f.state === 'dead' ? 'is down' : '', f.state === 'warns' ? 'makes the browser warn' : '', f.looks?.score < UGLY ? 'looks bad' : '', phone ? 'does not fit a phone' : '',
+  const site = [f.state === 'dead' ? 'is down' : '', f.state === 'lost' ? 'is gone' : '', f.state === 'warns' ? 'makes the browser warn' : '', f.looks?.score < UGLY ? 'looks bad' : '', phone ? 'does not fit a phone' : '',
     speed > SLOW ? `takes ${num(speed, 1)} s to show anything on a slow connection` : '', f.age >= OLD ? `has a footer from ${f.year}` : ''].filter(Boolean).slice(0, 2).join(' and ');
   return firm && site ? `${cap(firm)}, but the website ${site}.` : '';
 }

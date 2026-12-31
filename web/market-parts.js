@@ -111,7 +111,9 @@ export function mark(id) {
 
 // ------------------------------------------------------------------ words
 
-export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns', none: 'None found', platform: 'Only a profile', free: 'Free address', unknown: 'Not checked' };
+export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns', none: 'None found', lost: 'Address lost', platform: 'Only a profile', free: 'Free address', unknown: 'Not checked' };
+/** An old address that is not the firm's any more: who has it now. @type {Record<string, string>} */
+export const LOST = { betting: 'Their old address shows betting ads now', parked: 'Their old address is empty or for sale', other: 'Their old address opens another site now' };
 export const AI = { proven: 'Proven', likely: 'Likely', maybe: 'Maybe' };
 export const SURE = { high: 'Sure', mid: 'Fairly sure', low: 'A guess' };
 export const STALE = { xmas: 'Old holiday hours', closure: 'Old closing notice', covid: 'Covid notice still up' };
