@@ -31,10 +31,10 @@ function chart(hist, width) {
   const W = Math.max(300, Math.round(width)), H = still ? 96 : W < 520 ? 210 : 260, L = 8, R = 8, T = 10, B = still ? 34 : 24;  // drawn at real pixels: text stays readable
   const x = (i) => L + (i / (hist.length - 1)) * (W - L - R);
   const y = (s) => T + (1 - (s - y0) / (y1 - y0)) * (H - T - B);
-  const bands = [];
+  const bands = [], names = [];
   for (let t = lo; t <= hi; t++) {
     bands.push(`<rect x="${L}" y="${y((t + 1) * 100)}" width="${W - L - R}" height="${y(t * 100) - y((t + 1) * 100)}" fill="${TIERS[t][2]}" opacity="${t % 2 ? 0.16 : 0.1}"/>`);
-    bands.push(`<text x="${L + 6}" y="${y((t + 1) * 100) + 15}" class="band-label" fill="${TIERS[t][2]}">${TIERS[t][1]}</text>`);
+    names.push(`<text x="${L + 6}" y="${y((t + 1) * 100) + 15}" class="band-label" fill="${TIERS[t][2]}">${TIERS[t][1]}</text>`);
   }
   let path = '';
   hist.forEach((h, i) => { path += `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(h.score).toFixed(1)}`; });
@@ -46,7 +46,7 @@ function chart(hist, width) {
       <span class="note">${still ? `${esc(hist[0].label)} every day` : 'your rank each day'}</span></div>
     <div class="chart-wrap"><svg id="rank-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Rank over the last 30 days">
       ${bands.join('')}<path d="${path}" fill="none" stroke="var(--text)" stroke-width="2.5" stroke-linejoin="round"/>
-      ${dots}${ticks}${hits}</svg><div class="tip" id="tip" hidden></div></div>
+      ${dots}${names.join('')}${ticks}${hits}</svg><div class="tip" id="tip" hidden></div></div>
   </section>`;
 }
 
@@ -73,13 +73,13 @@ function weekOf(s) {
 
 function signals(list) {
   return `<section class="signals">${list.map((s) => {
-    const [dir, week] = weekOf(s);
+    const [dir, week] = s.ok ? weekOf(s) : ['', 'Not read: its source is down'];
     return `<article class="sig ${s.ok ? '' : 'off'}" title="${esc(s.how)}">
       <div class="sig-top"><h3>${esc(s.label)}</h3>${s.unlocks ? `<span class="unlock" title="Counts for this tier">${esc(s.unlocks)}</span>` : ''}</div>
       <div class="big">${s.ok ? fmtV(s, s.value) : '–'}</div>
       <p class="sub">${s.unit === 'avg' ? 'a day, last 30 days' : 'last 30 days'}</p>
-      ${spark(s)}
-      <p class="wk ${dir}">${s.ok ? week : 'Not read: its source is down'}</p>
+      ${s.ok ? spark(s) : '<div class="spark"></div>'}
+      <p class="wk ${dir}">${week}</p>
     </article>`;
   }).join('')}</section>`;
 }

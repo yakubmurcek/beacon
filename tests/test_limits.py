@@ -72,6 +72,22 @@ class Limits(unittest.TestCase):
                     f.write('OTHER = 1\n')
                 self.assertEqual(by_id(at(12))['brain-embed']['state'], 'broken')
 
+    def test_the_iphone_job_shows_its_hours_and_caps(self):
+        with tempfile.TemporaryDirectory() as d:
+            script = os.path.join(d, 'iphone-watch.py')
+            with mock.patch.object(limits, 'IPHONE_WATCH', script):
+                self.assertNotIn('iphone-watch', by_id(at(12)))  # no such job here: no line
+                with open(script, 'w', encoding='utf-8') as f:
+                    f.write("HOURS = (9, 22)\nGAP_H = 3\nMAX_MIN = 60\nMAX_USD = 10\nTAG = 'iphone-test'\n")
+                line = by_id(at(12))['iphone-watch']
+                self.assertIn('Only 9:00 to 22:00, only when a task tagged iphone-test waits', line['rule'])
+                self.assertIn('3 h apart · each at most 60 min and 10 USD', line['rule'])
+                self.assertEqual(line['state'], 'open')
+                self.assertEqual(by_id(at(23))['iphone-watch']['state'], 'closed')
+                with open(script, 'w', encoding='utf-8') as f:
+                    f.write('OTHER = 1\n')
+                self.assertEqual(by_id(at(12))['iphone-watch']['state'], 'broken')
+
     def test_phone_and_labs_read_their_modules(self):
         sys_notify = limits.constants(limits.NOTIFY)
         phone = by_id(at(12))['phone']

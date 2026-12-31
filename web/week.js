@@ -60,10 +60,12 @@ function pill(cur, prev, what = '') {
 
 // ------------------------------------------------------------------ hero
 
+const tasksWord = (/** @type {number} */ n) => (n === 1 ? ' task' : ' tasks');
+
 function headline(x) {
   const left = x.on_him || 0;  // the header's number (hub/questions.py on_him); what stopped is counted in its own list
   return h('h1', { class: 'wk-h1' },
-    h('span', null, back ? `${num(x.hero.tasks_done)} tasks finished the week before.` : `${num(x.hero.tasks_done)} tasks finished this week.`),
+    h('span', null, `${num(x.hero.tasks_done)}${tasksWord(x.hero.tasks_done)} finished ${back ? 'the week before' : 'this week'}.`),
     ' ',
     h('span', { class: left ? 'wk-h1-warn' : null }, left ? `${num(left)} ${left === 1 ? 'question waits' : 'questions wait'} on you.` : 'No question waits on you.'));
 }
@@ -130,7 +132,7 @@ function hero(x) {
     h('div', { class: 'wk-hero-l' },
       periodSwitch(),
       headline(x),
-      h('p', { class: 'wk-sub' }, `${dayShort(x.period.from)} – ${dayShort(x.period.to)}, every machine and project`, pill(x.hero.tasks_done, x.hero.tasks_done_prev, ' tasks')),
+      h('p', { class: 'wk-sub' }, `${dayShort(x.period.from)} – ${dayShort(x.period.to)}, every machine and project`, pill(x.hero.tasks_done, x.hero.tasks_done_prev, tasksWord(x.hero.tasks_done_prev))),
       kpis(x)),
     h('div', { class: 'wk-hero-r' }, weekStrip(x.hero.days), endings(x.hero.states)));
 }

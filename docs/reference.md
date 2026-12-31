@@ -1084,7 +1084,8 @@ Any name serves the decisions page at `/decisions`; the old path `/questions` re
   deck. A session in a folder outside git (an Unreal game) files under that folder's name, like the usage
   collector names it.
 - **Relevance check** (`client/cards-check`, task 1989): twice a day Sonnet (at most 4 calls a run) reads every
-  open card older than an hour (10 to 20 cards a call; past 20 a call the newest wait for the next run) next to
+  open card older than an hour (10 to 20 cards a call; past 20 a call the rest wait for the next run: never-read cards
+  go first, then those read longest ago, `~/.local/state/cards-check/checked.json`) next to
   its task's latest notes, newer cards on that task (answered or withdrawn too) and the machines' live state,
   and withdraws the moot ones (what it asked already happened, can no longer matter, or the machine is fine
   again) with the reason on the card and its task; age alone never counts. Age is only the fallback: a card nobody
@@ -1446,7 +1447,8 @@ hours and `per_day` from the repo's `.agent/automerge.json` (and the gate's own 
 the file leaves one out), the task agent's quiet hours and run caps from its constants, the phone digests' hours and
 cap from `hub/notify.py`, the daily caps of Labs and the hub's model helpers (narration, team view, session names,
 decision rewording, 👎 lessons) from their modules and the hub's env. The nightly brain index's token cap comes from its
-installed script (settings `paths.brain_embed`). `/api/machines`
+installed script (settings `paths.brain_embed`), the hours and caps of the Mac job that tests his plugged-in iPhone from
+its script in the setup repo (the one with the workflow registry, or settings `paths.iphone_watch`). `/api/machines`
 carries them as `limits`. A cap a box sets in its own unit's env (`TASK_AGENT_MAX_RUNS`) is not visible from the hub:
 the card says the default and that a box may set its own. `tests/test_limits.py` scans the hub and the task agent for
 an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY`/`DAY_CAP` constant or a rules file's
@@ -1678,7 +1680,9 @@ rewritten for it: the entries are worked out from the stored notices at every re
 - **Earlier**: fixed, done, closed, gone quiet, old news.
 
 How an entry ends. The hub's live alarm list wins: what it still names stays open, whatever else was said. Else a 🟢 makes
-it "Fixed" (nothing else does); a closed task, an answered card, or a pull request gone from a GitHub read newer than the ask
+it "Fixed", and so does what the hub reads itself (`cause_gone`): no answer of his waits for a run. "N green pull
+requests" shows how many still wait today and is "Closed" once all are merged or closed. A closed task, an answered card,
+or a pull request gone from a GitHub read newer than the ask
 makes it "Closed"; an alarm the list no longer names, or one nobody repeated for 3 days (a one-off ask: 7), reads "Not
 reported again". A job self-repair gave up on (`repair:`) waits for its 🟢 or his Done, with no time limit. An open trouble
 keeps its highest level and his step, however mildly it is repeated, and what breaks again after its 🟢 is a new alarm. "Copy the command" is offered only for a sign-in on one of his own machines, never from self-repair's words.

@@ -184,7 +184,7 @@
   {"id": "job-search", "area": "business", "title": "Job search from your real mail",
    "what": "Every night new openings are found and rated; each application's card follows your real mail (who wrote last), and dead ads are dropped.",
    "parts": ["outreach.leads", "outreach.lead"],
-   "code": ["jobsearch/__init__.py", "jobsearch/scout.py", "jobsearch/adcheck.py", "jobsearch/cards.py", "jobsearch/data.py", "jobsearch/mailbox.py", "jobsearch/langfuse_log.py", "jobsearch/story.py"],
+   "code": ["jobsearch/__init__.py", "jobsearch/scout.py", "jobsearch/adcheck.py", "jobsearch/cards.py", "jobsearch/data.py", "jobsearch/mailbox.py", "jobsearch/langfuse_log.py", "jobsearch/market.py", "jobsearch/story.py"],
    "jobs": ["job-scout", "job-ad-check"]},
   {"id": "money", "area": "business", "title": "Money and other apps inside Beacon",
    "what": "Budget, Lighthouse and the build log run on other boxes and open under Beacon's name.",

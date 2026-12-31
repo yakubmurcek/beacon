@@ -18,6 +18,7 @@ function hours(min) {
 // a session no price was measured for says nothing, never "$0"
 const facts = (...xs) => xs.filter(Boolean).join(' · ');
 const cost = (n) => n ? usd(n) : '';
+const inLine = (d) => dayLabel(d).replace(/^(Today|Yesterday)$/, (w) => w.toLowerCase());  // "worked on yesterday"
 const dayLabel = (d) => d === pragueToday() ? 'Today' : d === pragueToday(-1) ? 'Yesterday' : dayLong(d);
 // replaceChildren with h()'s rules: arrays flatten, null and false leave nothing (not the word "null")
 const put = (el, ...kids) => el.replaceChildren(...kids.flat(2).filter((k) => k != null && k !== false));
@@ -38,8 +39,8 @@ function picker() {
       h('div', { class: 'cover' }, g.cover ? h('img', { src: img(g.cover, 480), alt: '', loading: 'lazy' }) : h('span', null, '🎮')),
       h('div', { class: 'g-text' },
         h('b', null, g.name),
-        h('span', null, `${g.days} days · ${hours(g.active_min)} · ${usd(g.cost)}`),
-        h('span', { class: 'when' }, g.last === pragueToday() ? 'worked on today' : `last ${dayLabel(g.last)}`)))));
+        h('span', null, `${g.days} day${g.days === 1 ? '' : 's'} · ${hours(g.active_min)} · ${usd(g.cost)}`),
+        h('span', { class: 'when' }, `worked on ${inLine(g.last)}`)))));
 }
 
 // ------------------------------------------------------------------ one game
@@ -47,7 +48,7 @@ function picker() {
 function tiles(g) {
   const t = (v, k, hint) => v === '0' ? null : h('div', { class: 'tile', title: hint }, h('div', { class: 'v' }, v), h('div', { class: 'k' }, k));
   return h('section', { class: 'tiles' },
-    t(String(g.days), 'days worked', 'Days with at least one session on this game'),
+    t(String(g.days), g.days === 1 ? 'day worked' : 'days worked', 'Days with at least one session on this game'),
     t(hours(g.active_min), 'agent time', 'Time Claude was working on it (active minutes, all sessions)'),
     t(usd(g.cost), 'API value', 'What the sessions would cost at API list prices (he pays a flat plan)'),
     t(String(g.shots), 'screenshots', 'Screens Claude captured while building and testing'),
@@ -65,7 +66,7 @@ function strip(days) {
   const max = Math.max(busiest.active_min, 1);
   return h('section', { class: 'panel strip-panel' },
     h('div', { class: 'row' }, h('h2', null, 'Agent time per day'),
-      h('span', { class: 'legend' }, h('span', null, h('i', { class: 'bar-key' }), `busiest ${dayLabel(busiest.date)}, ${hours(busiest.active_min)}`),
+      h('span', { class: 'legend' }, h('span', null, h('i', { class: 'bar-key' }), `busiest ${inLine(busiest.date)}, ${hours(busiest.active_min)}`),
         days.some((d) => d.changes.length) ? h('span', null, h('i', { class: 'dot-key' }), 'code changed') : null)),
     h('div', { class: 'daystrip', role: 'img', 'aria-label': `${days.length} days worked between ${first} and ${last}` },
       all.map((ds) => {
@@ -209,8 +210,9 @@ async function load() {
       api('/api/buildlog').then((f) => { games = f.games; snap.set('buildlog.games', games); }).catch(() => {});
     }
     if (!r.key) {
-      if (games.length) { location.replace('#/' + games[0].key); return; }
-      none();
+      if (!games.length) { none(); return; }
+      history.replaceState(null, '', '#/' + games[0].key);  // no hashchange: that would load the list a second time
+      await openGame(games[0].key);
       return;
     }
     if (r.session) {

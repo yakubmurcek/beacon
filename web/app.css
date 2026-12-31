@@ -269,7 +269,7 @@ body { isolation: isolate; }
 
 /* ---------- feedback: draw on a screenshot of the page, say what to change (feedback.js) ---------- */
 /* the bubble: round, bottom right, like a website's chat button. It never lies on the page: beside it on a wide screen,
-   a tab in the page's own margin where there is no room beside it, the last place in the phone's tab bar */
+   a whole pill in the page's own margin where there is no room beside it, the last place in the phone's tab bar */
 .fb-toggle { --fb-lift: 0px; position: fixed; z-index: 45; right: var(--sp-4);
   bottom: calc(var(--sp-4) + var(--fb-lift) + env(safe-area-inset-bottom));
   display: inline-grid; place-items: center; width: 52px; height: 52px; padding: 0; border-radius: 50%;
@@ -282,8 +282,8 @@ body { isolation: isolate; }
 @keyframes fb-pulse { to { opacity: .3; transform: scale(.85); } }
 body:has(.lab-composer) .fb-toggle { --fb-lift: 84px; }
 @media (min-width: 901px) and (max-width: 1450px) {
-  .fb-toggle { right: 0; width: var(--gutter); border-right: 0; border-radius: var(--r-lg) 0 0 var(--r-lg); transition: width var(--t-fast) var(--ease); }
-  .fb-toggle svg { width: 16px; height: 16px; }
+  .fb-toggle { right: 2px; width: calc(var(--gutter) - 4px); border-radius: var(--r-pill); transition: width var(--t-fast) var(--ease); }
+  .fb-toggle svg { width: 14px; height: 14px; }
   .fb-toggle:hover, .fb-toggle:focus-visible { width: 52px; transform: none; } }
 @media (max-width: 900px) {
   .fb-toggle, body:has(.lab-composer) .fb-toggle { --fb-lift: 0px; right: var(--sp-3); width: 44px; height: 44px;

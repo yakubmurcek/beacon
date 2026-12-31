@@ -38,6 +38,11 @@ SCOUT = os.path.join(ROOT, 'jobsearch', 'scout.py')
 STORY = os.path.join(ROOT, 'jobsearch', 'story.py')
 # The nightly paid step of the owner's search index, installed next to it on the hub's box (settings `paths.brain_embed`)
 BRAIN_EMBED = os.path.expanduser(CONFIG['paths'].get('brain_embed') or '~/.gbrain/embed.py')
+# The owner's Mac job that tests his plugged-in iPhone, read from the setup repo's checkout on the hub's box: the repo
+# that holds the workflow registry (settings `workflows.registry`), unless settings `paths.iphone_watch` names the file
+SETUP_REPO = os.path.dirname(os.path.dirname(os.path.expanduser(CONFIG.get('workflows', {}).get('registry') or '')))
+IPHONE_WATCH = os.path.expanduser(CONFIG['paths'].get('iphone_watch')
+                                  or os.path.join(SETUP_REPO, 'hosts', 'mac', 'files', 'iphone-watch.py'))
 
 Limit = dict[str, str]
 Ctx = dict[str, Any]
@@ -257,12 +262,28 @@ def brain_embed(_hour: int, _ctx: Ctx) -> list[Limit]:
              'state': 'info', 'now': '', 'source': os.path.basename(BRAIN_EMBED)}]
 
 
+def iphone_watch(hour: int, _ctx: Ctx) -> list[Limit]:
+    """The Mac job that starts waiting phone tests when his iPhone is plugged in: its hours and caps a run."""
+    if not os.path.exists(IPHONE_WATCH):  # a deployment without that job
+        return []
+    c = constants(IPHONE_WATCH)
+    lo, hi = need(c.get('HOURS'), 'hours')
+    state, now = now_words(merge_open(lo, hi, hour), 'A plug-in may start a test', 'A plug-in waits', hi, lo)
+    return [{'id': 'iphone-watch', 'icon': '🔌', 'title': 'iPhone plugged in: test',
+             'rule': f'Only {hhmm(lo)} to {hhmm(hi)}, only when a task tagged {need(c.get("TAG"), "tag")} waits · one run per '
+                     f'connection, {need(c.get("GAP_H"), "hours apart")} h apart · each at most '
+                     f'{need(c.get("MAX_MIN"), "minutes a run")} min and {need(c.get("MAX_USD"), "work a run")} USD of work '
+                     'at API prices',
+             'state': state, 'now': now, 'source': os.path.basename(IPHONE_WATCH)}]
+
+
 Builder = Callable[[int, Ctx], list[Limit]]
 BUILDERS: tuple[tuple[str, str, Builder], ...] = (
     ('merge-gate', 'Merge gate', merge_gate), ('task-agent', 'Task agent', agent_runs),
     ('phone', 'Phone pings', phone_pings), ('labs', 'Labs answers', labs),
     ('model-calls', 'Model calls a day', model_calls), ('job-scout', 'Job scout', job_scout),
-    ('brain-embed', 'Brain search by meaning', brain_embed))
+    ('brain-embed', 'Brain search by meaning', brain_embed),
+    ('iphone-watch', 'iPhone plugged in: test', iphone_watch))
 
 
 def view(now: float | None = None, gate: dict[str, Any] | None = None, gate_seen: float | None = None) -> list[Limit]:
