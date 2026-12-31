@@ -48,7 +48,7 @@ function sorted(niches, list) {
     const its = by.get(n.id) || [], count = (k) => its.filter((f) => f.segment === k).length;
     return { n, its, first: count('first'), look: count('look'), rank: n.rank || 999 };
   }).filter((x) => x.its.length).sort((a, b) => b.first - a.first || b.look - a.look || b.its.length - a.its.length);
-  const cards = [...all.filter((x) => x.first >= CARD), ...all.filter((x) => x.first < CARD && x.rank <= CARDS).sort((a, b) => a.rank - b.rank)].slice(0, CARDS);
+  const cards = [...all.filter((x) => x.first >= CARD), ...all.filter((x) => x.first < CARD && (x.rank <= CARDS || x.first) && shown(x.its).length).sort((a, b) => a.rank - b.rank || b.first - a.first)].slice(0, CARDS);
   /** @type {Map<string, any[]>} */ const areas = new Map();
   for (const x of all) if (!cards.includes(x)) areas.set(x.n.group || 'Other', [...(areas.get(x.n.group || 'Other') || []), x]);
   return { cards, areas: [...areas] };

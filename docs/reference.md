@@ -1187,7 +1187,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the
   page is the same.
-- Optional per niche: `rank` (1 = the best to sell to, the maker's judgment; the first nine get a card), `with_ads` (per cent of its
+- Optional per niche: `rank` (1 = the best to sell to, the maker's judgment; the first nine get a card, in a city where one of their sites has a picture), `with_ads` (per cent of its
   read sites with an ad tag, only from ten sites up), `why_now` and `why_now_url` (a dated reason to buy now).
 - `state` `lost` with `lost.kind` (`betting`, `parked`, `other`): the firm's old address belongs to somebody else now. `hacked`:
   somebody broke into the site, `hacked.says` in one sentence what was seen. The page says so and never links to either, and a letter's task is told not to open it.

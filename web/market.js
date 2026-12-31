@@ -172,7 +172,7 @@ function paintMap(now = fitting()) {
 /** The districts over the map, each with its firms: the names on the map itself come and go with the zoom. */
 function paintPlaces() {
   const n = tally(fitting('district'), 'district'), all = [...new Set(firms.map((f) => f.district).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-  places.replaceChildren(...all.map((d) => h('button', { type: 'button', class: `chip${st.district === d ? ' on' : ''}`, 'aria-pressed': String(st.district === d), 'data-k': `place:${d}`, onclick: () => toggle('district', d) }, d, h('b', null, num(n.get(d) || 0)))));
+  places.replaceChildren(...all.filter((d) => n.get(d) || st.district === d).map((d) => h('button', { type: 'button', class: `chip${st.district === d ? ' on' : ''}`, 'aria-pressed': String(st.district === d), 'data-k': `place:${d}`, onclick: () => toggle('district', d) }, d, h('b', null, num(n.get(d) || 0)))));
 }
 
 let drawn = '';
