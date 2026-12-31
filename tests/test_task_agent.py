@@ -3284,7 +3284,7 @@ class AutoMergeTest(unittest.TestCase):
             path = listed_path + ('/any.yml' if os.path.isdir(os.path.join(ROOT, listed_path)) else '')
             got = self.agent.files_problem([self.file(path, patch='+x = 1')], rules)
             self.assertIn(f'touches {path}', got, path)
-        for ordinary in ('web/tasks.js', 'quality-baseline.json', 'client/cards-check', 'client/tasks-sweep', 'hub/server.py',
+        for ordinary in ('web/tasks.js', 'quality-baseline.json', 'client/cards-check', 'hub/server.py',
                          'client/endings-backstop', 'config.example.json', 'scripts/nav.py', 'web/tokens.css'):
             self.assertEqual(self.agent.files_problem([self.file(ordinary, patch='+x = 1')], rules), '', ordinary)
 
@@ -3292,7 +3292,7 @@ class AutoMergeTest(unittest.TestCase):
         """Task 2828: client/ and quality-baseline.json stopped being denied as a whole."""
         rules = self.beacon_rules()
         for path in ('client/answer-dispatcher', 'client/beacon-agent', 'client/beacon-friend', 'client/beacon-mcp',
-                     'client/a-new-agent',
+                     'client/a-new-agent', 'client/tasks-sweep',
                      'client/cards-check/x.py', '.gitattributes', 'hub/.gitattributes',
                      'ts/lint-baseline.json', '.secrets.baseline', 'hub/billing.py'):
             self.assertIn('touches', self.agent.files_problem([self.file(path, patch='+x = 1')], rules), path)
@@ -3311,7 +3311,11 @@ class AutoMergeTest(unittest.TestCase):
         for path in ('hub/questions.py', 'tests/access.json', 'tests/test_access.py'):
             self.assertIn(f'touches {path}', self.agent.files_problem([self.file(path, patch='+x = 1')], rules))
         for line in ("    'answer': lambda qs, qid, body, who: qs.answer(qid, body, 'page', hands=True),",
-                     "Handler.task_writer = lambda self: 'owner'", '    def writer(self, cross_site_ok=True):'):
+                     "Handler.task_writer = lambda self: 'owner'", '    def writer(self, cross_site_ok=True):',
+                     # an agent's call that would count as his: these defaults sign as him
+                     '        return self.send_json(200, self.questions.answer(qid, body))', '    self.tasks.comment(1, text)',
+                     "    h.rules.update(1, {'on': True})", "        if url.path == '/api/calls':", "    open(path, 'w').close()",
+                     "CLI_FILES['/cli/usage.db'] = lambda: DB"):
             self.assertIn('it adds', self.agent.files_problem([self.file('hub/server.py', patch=f'+{line}')], rules), line)
         for line in ('        if not self.task_writer():', "        if who != 'owner':", '        if self.cross_site():',
                      '        who = self.writer()'):

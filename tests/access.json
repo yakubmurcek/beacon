@@ -45,6 +45,11 @@
   "GET /api/team/icon",
   "GET /api/xfeed",
   "GET /ca.crt",
+  "GET /cli/config.example.json",
+  "GET /cli/config.json",
+  "GET /cli/settings.py",
+  "GET /cli/tasks",
+  "GET /config.js",
   "GET /mcp",
   "GET /mcp/",
   "GET /outreach/doc",
@@ -68,8 +73,13 @@
   "POST /api/questions/1/flag",
   "POST /api/rank/ingest",
   "POST /api/rules/",
+  "POST /api/rules/1",
+  "POST /api/rules/uses/1/undo",
   "POST /api/rules/x",
   "POST /api/today/",
-  "POST /api/today/mark"
+  "POST /api/today/hour",
+  "POST /api/today/mark",
+  "POST /api/today/note",
+  "POST /api/today/sales"
  ]
 }
