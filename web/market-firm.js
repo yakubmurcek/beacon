@@ -159,13 +159,14 @@ export function firmPanel({ onClose, onStep, where }) {
       const n = where();
       count.textContent = n.at ? `${num(n.at)} of ${num(n.of)}` : '';
       if (now === f.id) return;
-      if (el.hidden) opener = document.activeElement;
+      const opening = el.hidden;
+      if (opening) opener = document.activeElement;
       now = f.id;
       foot.inert = true;                                  // the last firm's letter button: dead until this one's is here
-      if (el.hidden) inside.replaceChildren(h('header', { class: 'mk-d-head' }, h('h2', null, f.name)));   // stepping keeps the last one until the next is here: no blink
+      if (opening) inside.replaceChildren(h('header', { class: 'mk-d-head' }, h('h2', null, f.name)));   // stepping keeps the last one until the next is here: no blink
       el.hidden = false;
       scroll.scrollTop = 0;
-      if (matchMedia(PHONE).matches) { document.documentElement.classList.add('mk-locked'); close.focus({ preventScroll: true }); }
+      if (matchMedia(PHONE).matches) { document.documentElement.classList.add('mk-locked'); if (opening) close.focus({ preventScroll: true }); }   // stepping leaves the focus on the arrow
       void load(f.id, niche, city);
     },
     close() {

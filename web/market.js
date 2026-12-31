@@ -127,7 +127,7 @@ function paintBar() {
     const n = fitting(k, ...(WIDE.includes(k) ? ['segment', ...WIDE] : [])).filter((f) => TESTS[k](f, '1')).length;
     return n || st[k] ? h('button', { type: 'button', class: `mk-pill${st[k] ? ' set' : ''}`, 'aria-pressed': String(Boolean(st[k])), 'data-k': `dim:${k}`, onclick: () => (WIDE.includes(k) ? pickWide(k) : toggle(k, '1')) }, ic(icon), name, h('b', null, num(n))) : null;
   };
-  const picked = Object.entries(PICKED).filter(([k]) => st[k]).map(([k, [icon, word]]) => h('button', { type: 'button', class: 'mk-pill set', 'data-k': `dim:${k}`, 'aria-label': `Take away ${word(st[k])}`, onclick: () => set({ [k]: '' }) }, ic(icon), word(st[k]), ic('cross')));
+  const picked = Object.entries(PICKED).filter(([k]) => st[k]).map(([k, [icon, word]]) => h('button', { type: 'button', class: 'mk-pill set', 'data-k': `dim:${k}`, 'aria-label': `Take away ${word(st[k])}`, onclick: () => set({ [k]: '', segment: restKind({ [k]: '' }) }) }, ic(icon), word(st[k]), ic('cross')));
   pills.replaceChildren(...[...picked, ...FLAGS.map(flag), filtered() ? h('button', { type: 'button', class: 'mk-pill clear', 'data-k': 'clear', onclick: clear }, ic('cross'), 'Clear') : null].filter((x) => x != null));
 }
 

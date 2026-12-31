@@ -76,6 +76,7 @@ export function cityMap(opts) {
   /** @type {Map<string, any[]>} */ let byKind = new Map();
   /** @type {{ x: number, y: number, name: string, size: number, wide: number, to: number[] | null }[]} */ let labels = [];
   /** @type {Record<string, Path2D>} */ let paths = {};
+  let outlined = false;
   /** @type {(lon: number, lat: number) => [number, number]} */ let project = (lon, lat) => [lon, lat];
   let world = { x0: 0, y0: 0, x1: WORLD, y1: WORLD };
   const view = { k: 1, x: 0, y: 0 };                      // screen = world * k + (x, y)
@@ -100,6 +101,7 @@ export function cityMap(opts) {
     paths = { city: new Path2D(), district: new Path2D(), river: new Path2D(), road: new Path2D(), main: new Path2D() };
     labels = [];
     laid = glow = null;
+    outlined = (base?.features || []).some((f) => f.properties.kind === 'city');
     for (const f of base?.features || []) addShape(f);
     for (const f of at) [f.x, f.y] = project(f.lon, f.lat);
     everyone = at;
@@ -194,7 +196,7 @@ export function cityMap(opts) {
     low.globalAlpha = 1;
     low.fillStyle = colors.land;
     low.fill(paths.city);
-    low.clip(paths.city);
+    if (outlined) low.clip(paths.city);                 // no outline yet: an empty clip would hide the crowd
     for (const px of [26, 14, 6]) line(paths.city, colors.light, px, .05);       // light caught on the inside of the edge
     low.setLineDash([2.5 / view.k, 3.5 / view.k]);
     line(paths.district, colors.border, 1, .75);

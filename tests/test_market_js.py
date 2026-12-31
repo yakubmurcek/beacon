@@ -118,6 +118,14 @@ tap('kind:first'); await type('a'); tap('kind:look'); await type(''); out.push(r
 say(out);
 """), ['de', 'd', 'abc', 'd', 'd'])
 
+    def test_taking_a_filter_away_gives_back_the_firms_to_write_to(self):
+        self.assertEqual(self.run_js(self.CITY + """
+await open('?state=works&segment=all');
+const all = rows();
+tap('dim:state');
+say([all, rows(), location.search]);
+"""), ['abcdef', 'abc', '?firm=a'])
+
     def test_another_city_opens_on_the_tab_that_shows(self):
         self.assertEqual(self.run_js(self.CITY + """
 await open('?tab=map');
