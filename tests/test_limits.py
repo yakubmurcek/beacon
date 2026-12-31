@@ -76,7 +76,7 @@ class Limits(unittest.TestCase):
         self.assertIn('No limit on runs', self.agent_lines(task_agent={'MAX_RUNS': 100000})['agent-cap']['rule'])
 
     def test_caps_of_a_machine_not_read_here_are_said_to_be_unknown(self):
-        self.assertIn('its caps are not known · without its own: at most 30 runs', self.agent_lines()['agent-cap']['rule'])
+        self.assertIn('Its caps are not known here · without its own: at most 30 runs', self.agent_lines()['agent-cap']['rule'])
 
     def test_the_event_rides_show_the_planners_cap(self):
         cap = limits.constants(limits.TRIPS)['DAILY']

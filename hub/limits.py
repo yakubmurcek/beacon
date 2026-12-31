@@ -206,7 +206,7 @@ def worker_caps(text: str) -> str:
         ('MAX_RUNS_A_DAY', 'runs a day'), ('DAILY_USD', 'work a day'), ('WEEK_PCT', 'share of the week')))
     units = [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
     if not units:
-        return f'Its machine is not read here, so its caps are not known · without its own: {day_words(runs, usd)}'
+        return f'Its caps are not known here · without its own: {day_words(runs, usd)}'
     words = day_words(max(float(e.get('TASK_AGENT_MAX_RUNS') or runs) for e in units),
                       max(float(e.get('TASK_AGENT_DAILY_USD') or usd) for e in units))
     pct = max(float(e.get('TASK_AGENT_WEEK_PCT') or week) for e in units)
