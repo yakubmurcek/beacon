@@ -141,6 +141,12 @@ export function faults(f) {
   return [...out, ...(f.lacks || []).map(lack).filter(Boolean)];
 }
 
+/** How much room a firm has for more clients, in a few words; '' when it was not measured. */
+export function roomy(f) {
+  if (f.room != null) return `${f.room}% free online`;
+  return f.dead_link || f.demand?.dead_link ? 'Booking link is dead' : '';
+}
+
 /** @type {[RegExp, string][]} why a firm can pay: how the reason reads, and shorter words for it */
 const PAYS = [[/paid ads/, 'Set up for ads'], [/big tickets/, 'Big jobs'], [/studio/, 'Paid for a site before']];
 export const pays = (text) => PAYS.find(([re]) => re.test(text))?.[1] || cap(text);

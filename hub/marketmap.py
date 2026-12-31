@@ -41,11 +41,12 @@ AD_TOOLS = {'google_ads_tag', 'sklik', 'meta_pixel'}  # the engine also lists ma
 WHOLE = ('city', 'made', 'center', 'currency', 'funnel', 'ai', 'segments', 'niches', 'sources', 'limits')
 # what the page needs of every firm to draw, filter, search and rank it; the rest comes with a tap
 COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'ads', 'ai_why', 'priority',
-        'lacks', 'wants', 'stale', 'looks', 'looks_why', 'age', 'speed', 'builder', 'screens')
+        'lacks', 'wants', 'stale', 'looks', 'looks_why', 'age', 'speed', 'builder', 'screens', 'room', 'dead_link')
 VIEWS = ('desk', 'phone')
 PROBLEMS = '_problems.json'  # what troubles the owners, per niche: the same in every city
 LEFT_ALONE = 2    # a footer this many years back or more says the site was left alone; a newer one says nothing
 WEB_BEGAN = 1995
+HALF_EMPTY = 0.6  # this share of its places taken, or less: the firm has room for more clients
 MOVE = 'approach-letter'
 
 
@@ -91,7 +92,15 @@ def said(firm: Obj) -> Obj:
             'wants': wants if wants in ('yes', 'no') else None,
             'stale': stale.get('kind') or ('other' if stale else None),
             'looks': obj(firm.get('looks')).get('score'),
-            'looks_why': obj(firm.get('looks')).get('why'), 'speed': obj(firm.get('speed')).get('shown')}
+            'looks_why': obj(firm.get('looks')).get('why'), 'speed': obj(firm.get('speed')).get('shown'),
+            'room': room(firm), 'dead_link': 1 if obj(firm.get('demand')).get('dead_link') else None}
+
+
+def room(firm: Obj) -> int | None:
+    """The per cent of its places or hours free, counted in its public booking calendar; None unless it is about half
+    empty. A site that only says it takes new people is no measurement."""
+    share = obj(firm.get('demand')).get('share')
+    return round(100 * (1 - share)) if isinstance(share, (int, float)) and 0 <= share <= HALF_EMPTY else None
 
 
 def short(firm: Obj, screens: bool = False, made: object = '') -> list[Any]:
@@ -206,7 +215,7 @@ class MarketMap:
         firm, d = self.find(firm_id, city)
         agent = self.agents().get(self.mark(firm, d['city']))
         return {**firm, 'shot': bool(self.shot_path(firm)), 'ads': runs_ads(firm), 'agent': agent,
-                'screens': self.screens(firm), 'age': age(firm, d['made']),
+                'screens': self.screens(firm), 'age': age(firm, d['made']), 'room': room(firm),
                 'letter': self.outreach is not None, 'stale_shot': bool(self.stale_path(firm))}
 
     def base(self, city: str = '') -> Obj | None:
@@ -302,6 +311,8 @@ def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
              ('Seen by eye', firm.get('eye')), ('Show first', firm.get('pitch')),
              ('The site lacks, to sell', '; '.join(words(obj(firm.get('sells')).get('missing')))),
              ('Outdated on the site', obj(firm.get('stale')).get('says')),
+             ('How full they are', obj(firm.get('demand')).get('says')),
+             ('Booking', 'the booking link on their site is dead' if obj(firm.get('demand')).get('dead_link') else ''),
              ('They say a new site is coming', obj(firm.get('rebuilding')).get('says')),
              ('Watch out', '; '.join(words(firm.get('watch')))),
              *(('Often troubles this trade', f"{p['problem']}. Fix: {p['fix']} Prove it: {p['measure']}") for p in problems[:3]),

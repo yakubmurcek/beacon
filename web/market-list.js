@@ -1,12 +1,13 @@
 // The firms on /market as a list that never goes away: the left column. A row says who, what trade and where, what is
 // wrong with the site, and how it looks. A tap opens the firm on the right; the arrow keys walk the list.
 import { h, num, picture } from './shared.js';
-import { AGENT, faults, hue, ic, kindOf, mark, marketUrl, nicheIcon } from './market-parts.js';
+import { AGENT, faults, hue, ic, kindOf, mark, marketUrl, nicheIcon, roomy } from './market-parts.js';
 
 const STEP = 40;                                   // rows drawn at once; the rest as he scrolls
 /** What stands first. A firm without the number goes last. @type {Record<string, { name: string, icon: string, by?: (f: any) => number | undefined, low?: boolean }>} */
 export const SORTS = { best: { name: 'Best', icon: 'star' }, looks: { name: 'Ugliest', icon: 'eye', by: (f) => f.looks, low: true },
-  speed: { name: 'Slowest', icon: 'bolt', by: (f) => f.speed }, age: { name: 'Oldest', icon: 'clock', by: (f) => f.age } };
+  speed: { name: 'Slowest', icon: 'bolt', by: (f) => f.speed }, age: { name: 'Oldest', icon: 'clock', by: (f) => f.age },
+  room: { name: 'Emptiest', icon: 'calendar', by: (f) => f.room ?? (f.dead_link ? 0 : undefined) } };
 const PLACE = { first: 0, look: 1, small: 2, premium: 3, skip: 4, unknown: 5 };
 const order = (f) => (f.wants === 'no' ? 6 : PLACE[f.segment]);
 
@@ -23,7 +24,7 @@ function ranked(list, sort) {
 
 /** @param {any} f @param {any} niche @param {string} agent @param {{ href: string, on: boolean, i: number, mixed: boolean, open: () => void }} o */
 function row(f, niche, agent, { href, on, i, mixed, open }) {
-  const wrong = faults(f), said = f.wants === 'no' ? 'Takes no new customers' : AGENT[agent];
+  const free = roomy(f), wrong = [...(free ? [free] : []), ...faults(f)], said = f.wants === 'no' ? 'Takes no new customers' : AGENT[agent];
   return h('a', { class: `mk-row k-${f.segment}${on ? ' on' : ''}${f.wants === 'no' ? ' no' : ''}`, href, 'data-k': `firm:${f.id}`, 'data-id': f.id, 'aria-current': on ? 'true' : null, style: `--i:${i % STEP}`,
     onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); open(); } },
   h('span', { class: 'mk-thumb', style: hue(niche) }, ic(nicheIcon(niche)), f.screens ? picture({ src: marketUrl('shot', { id: f.id, view: 'desk' }), alt: '', loading: 'lazy' }) : null),

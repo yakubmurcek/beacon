@@ -16,7 +16,7 @@ const SHEET = matchMedia(PHONE);                    // there a firm is a sheet o
 /** @type {any} */ let data = null;
 /** @type {any[]} */ let firms = [];
 /** @type {Map<string, any>} */ let niches = new Map();
-const EMPTY = { niche: '', segment: 'first', district: '', state: '', ai: '', ads: '', stale: '', builder: '', ugly: '', slow: '', old: '', q: '' };
+const EMPTY = { niche: '', segment: 'first', district: '', state: '', ai: '', ads: '', stale: '', room: '', builder: '', ugly: '', slow: '', old: '', q: '' };
 const KEYS = Object.keys(EMPTY);
 /** @type {Record<string, string>} */ const st = { ...EMPTY };
 let firm = '', tab = 'firm', sort = 'best';
@@ -32,6 +32,7 @@ const TESTS = {
   state: (f, v) => (f.state || 'unknown') === v,
   ads: (f) => Boolean(f.ads),
   stale: (f) => Boolean(f.stale),
+  room: (f) => f.room != null || Boolean(f.dead_link),   // measured, never a guess from other signs
   builder: (f, v) => f.builder === v,
   ugly: (f) => f.looks != null && f.looks < UGLY,
   slow: (f) => f.speed > SLOW,
@@ -60,7 +61,7 @@ const PICKED = { niche: ['store', (v) => niches.get(v)?.label || v], district: [
   ai: ['spark', (v) => (AI[v] ? `AI: ${AI[v]}` : v.replace('tool:', ''))] };
 
 /** A filter that is only on or off: its icon, its word. What is measured (looks, speed, age) is a sort of the list. @type {[string, string, string][]} */
-const FLAGS = [['ads', 'megaphone', 'Set up for ads'], ['stale', 'calendar', 'Outdated hours']];
+const FLAGS = [['room', 'calendar', 'Room for clients'], ['ads', 'megaphone', 'Set up for ads'], ['stale', 'calendar', 'Outdated hours']];
 
 /** Changes the filters and paints. @param {Record<string, string>} change */
 function set(change) {
@@ -70,6 +71,12 @@ function set(change) {
   if ('district' in change || !filtered()) map.focus(st.district ? fitting() : []);
 }
 const toggle = (key, v) => set({ [key]: st[key] === v ? EMPTY[key] : v });
+/** The firms with free places, the emptiest first, of every kind: a good website and an empty room is still a client. */
+function pickRoom() {
+  const on = !st.room;
+  sort = on ? 'room' : 'best';
+  set({ room: on ? '1' : '', segment: on ? 'all' : EMPTY.segment });
+}
 /** Opens a niche with the firms worth most in it; a niche without one shows all it has. */
 const pickNiche = (id) => set({ niche: id, segment: ['first', 'look'].find((k) => firms.some((f) => f.niche === id && f.segment === k)) || 'all' });
 
@@ -100,8 +107,8 @@ const bar = h('div', { class: 'mk-bar', id: 'filters' }, h('label', { class: 'mk
 
 function paintBar() {
   const flag = ([k, icon, name]) => {
-    const n = fitting(k).filter((f) => TESTS[k](f, '1')).length;
-    return n || st[k] ? h('button', { type: 'button', class: `mk-pill${st[k] ? ' set' : ''}`, 'aria-pressed': String(Boolean(st[k])), 'data-k': `dim:${k}`, onclick: () => toggle(k, '1') }, ic(icon), name, h('b', null, num(n))) : null;
+    const n = fitting(k, ...(k === 'room' ? ['segment'] : [])).filter((f) => TESTS[k](f, '1')).length;
+    return n || st[k] ? h('button', { type: 'button', class: `mk-pill${st[k] ? ' set' : ''}`, 'aria-pressed': String(Boolean(st[k])), 'data-k': `dim:${k}`, onclick: () => (k === 'room' ? pickRoom() : toggle(k, '1')) }, ic(icon), name, h('b', null, num(n))) : null;
   };
   const picked = Object.entries(PICKED).filter(([k]) => st[k]).map(([k, [icon, word]]) => h('button', { type: 'button', class: 'mk-pill set', 'data-k': `dim:${k}`, 'aria-label': `Take away ${word(st[k])}`, onclick: () => set({ [k]: '' }) }, ic(icon), word(st[k]), ic('cross')));
   pills.replaceChildren(...[...picked, ...FLAGS.map(flag), filtered() ? h('button', { type: 'button', class: 'mk-pill clear', 'data-k': 'clear', onclick: clear }, ic('cross'), 'Clear') : null].filter((x) => x != null));
@@ -109,6 +116,7 @@ function paintBar() {
 
 function clear() {
   search.value = '';
+  if (st.room) sort = 'best';
   set({ ...EMPTY });
 }
 
@@ -200,6 +208,7 @@ function made() {
 const LIMITS = ['The funnel gets narrower with the square root of each number, so its small end stays visible.',
   '“Looks bad” is an AI’s eye on two screenshots, scored twice without knowing the first score. Where the two disagreed there is no score.',
   '“s to load” is the time until something shows, on a phone with a slow connection, the middle of three tries.',
+  '“Free online” compares the coming week with the same booking calendar weeks ahead, or counts the places in classes already over. Phone bookings are not in it, and few firms have a calendar anyone can read.',
   '“Footer still says” is the year a visitor reads there. Most footers renew themselves, so a site without it can be old too.'];
 
 // ------------------------------------------------------------------ painting

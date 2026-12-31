@@ -81,6 +81,11 @@ function wrong(f) {
   if (f.age >= OLD) out.push(`The footer still says ${f.year}`);
   return [...new Set([...out, ...lacking(f).map(lack), cap(f.eye)])].filter(Boolean);
 }
+/** Whether they have room for more clients: what was counted, a booking link that leads nowhere, or their own words. */
+function space(f) {
+  const x = f.demand || {}, seen = x.seen ? ` (seen ${dayMonth(String(x.seen))})` : '';
+  return [x.says ? `${cap(x.says)}${seen}` : '', x.dead_link ? 'The booking link on their site leads nowhere' : ''].filter(Boolean);
+}
 const wealth = (f) => [...new Set((f.why_money || []).filter(Boolean).map(pays))];
 
 /** Why them, in one sentence: what says they have money, and the two worst things about the site. '' when either is missing. */
@@ -101,8 +106,9 @@ function head(f, niche, city) {
 }
 
 function body(f, niche, city) {
-  const bad = wrong(f), money = wealth(f), trade = (niche?.problems || []).slice(0, 3), say = reason(f), watch = [f.sure === 'high' || !SURE[f.sure] ? '' : `Site matched to the firm: ${SURE[f.sure].toLowerCase()}`, f.rebuilding?.says ? 'Their site says a new one is on its way: ask before you offer one' : '', ...(f.watch || []), niche?.limit].filter(Boolean).map(cap);
+  const bad = wrong(f), money = wealth(f), trade = (niche?.problems || []).slice(0, 3), say = reason(f), watch = [f.sure === 'high' || !SURE[f.sure] ? '' : `Site matched to the firm: ${SURE[f.sure].toLowerCase()}`, f.rebuilding?.says ? 'Their site says a new one is on its way: ask before you offer one' : '', ...(f.watch || []), niche?.limit].filter(Boolean).map(cap).filter((x, i, all) => all.indexOf(x) === i);
   return [head(f, niche, city), f.wants === 'no' ? noWant(f.wants_why) : say ? h('p', { class: 'mk-say' }, say) : null, screens(f),
+    list(f.demand?.busy === 'full' ? 'Looks full now' : 'Room for more clients', space(f), 'show'),
     bad.length || money.length ? h('div', { class: 'mk-evs' }, list('What often troubles this trade', trade.map((p) => p.problem), ''), list('What is wrong with the site', bad, 'bad'), list('Why they can pay', money, 'gold')) : h('p', { class: 'mk-small' }, f.need != null || f.sells ? 'We found nothing wrong with the site.' : 'Not judged yet: only its place and site are known.'),
     f.wants === 'yes' ? list('They want customers', [cap(f.wants_why || 'Their site says so')], 'show') : null,
     list('Ask them first', trade.map((p) => p.ask[0]).filter(Boolean), ''),

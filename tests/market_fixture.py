@@ -159,6 +159,10 @@ def firm(i, dice, districts):
             f.update(wants='no', wants_why='takes no new customers until spring')
         elif i % 7 == 0:
             f.update(wants='yes', wants_why='"We have free places from May"')
+        if i % 9 == 0:
+            share = (0.5, 0.95, None)[i // 9 % 3]
+            f['demand'] = {'busy': 'full' if share == 0.95 else 'some room', 'share': share, 'dead_link': share is None,
+                           'says': f'{share:.0%} of 80 places taken in 6 classes' if share else '', 'seen': '2030-01-01'}
         if i % 13 == 0:
             f['stale'] = {
                 'kind': ('xmas', 'closure', 'covid')[i % 3],

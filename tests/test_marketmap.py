@@ -244,6 +244,18 @@ class LetterTest(Brain, unittest.TestCase):
         fixture.write(self.brain, self.doc)
         self.assertNotIn('\n## His note', self.tasks.get(self.m.letter(self.first['id'])['id'])['body'])
 
+    def test_only_a_counted_calendar_says_a_firm_has_room(self):
+        def row(demand):
+            self.first['demand'] = demand
+            fixture.write(self.brain, self.doc)
+            v = self.m.view()
+            got = next(r for r in v['firms'] if r[0] == self.first['id'])
+            return {c: got[i] if i < len(got) else None for i, c in enumerate(v['cols']) if c in ('room', 'dead_link')}
+        self.assertEqual(row({'busy': 'some room', 'share': 0.5}), {'room': 50, 'dead_link': None})
+        self.assertEqual(row({'busy': 'some room', 'share': 0.8}), {'room': None, 'dead_link': None})
+        self.assertEqual(row({'busy': 'some room', 'share': None, 'says': 'We take new people'}), {'room': None, 'dead_link': None})
+        self.assertEqual(row({'busy': None, 'share': None, 'dead_link': True}), {'room': None, 'dead_link': 1})
+
     def test_a_letter_knows_a_new_site_is_already_coming(self):
         self.first['rebuilding'] = {'says': 'A new website is on its way'}
         fixture.write(self.brain, self.doc)

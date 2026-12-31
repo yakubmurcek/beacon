@@ -1187,6 +1187,9 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
 - Optional per firm: `sells` (does the site sell: a score and what is missing), `wants` ("no" goes grey to the end of the
   list and gets no letter), `stale` (hours or a notice from another time: the "Outdated hours" filter). Without them the
   page is the same.
+- Optional `demand` (`busy`, `share` of places taken, `says`, `seen`, `from`, `dead_link`): how full the firm is, counted in its
+  public booking calendar. `room` (per cent free) is set only from a count at 60 % taken or less, never from the firm's own
+  words; it and a dead booking link are the "Room for clients" filter.
 - Also optional, each empty when it was not measured, never guessed: `looks` (0-100, an AI's eye on two screenshots, scored
   twice blind; no score when the two disagree), `speed` (seconds until something shows on a slow phone connection, middle of
   three), `builder` (WordPress, Wix, Lovable …), and `age`: years since the footer's year, shown from two years up, because
