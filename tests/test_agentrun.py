@@ -141,13 +141,30 @@ class GateTest(unittest.TestCase):
                 self.assertEqual((ok, isinstance(why, agentrun.Unfinished)), (False, unfinished), hung)
                 self.assertEqual('it breaks login' in why, not unfinished)
 
-    def test_a_diff_cut_for_the_reviewer_never_merges_without_him(self):
-        """The reviewer passed what it was shown; the rest of a long diff merged with nobody having read it."""
-        says, long = json.dumps({'structured_output': {'pass': True, 'findings': []}}), '+x' * agentrun.DIFF_MAX
-        self.assertTrue(self.gate(says, diff=long)[0])  # his own merge: he decides
-        ok, why = self.gate(says, diff=long, policy='alone')
-        self.assertEqual((ok, isinstance(why, agentrun.Unfinished)), (False, False))
-        self.assertIn('too long to read whole', why)
+    def test_a_big_change_is_read_whole_and_every_part_must_pass(self):
+        lines = [f'+line {i} ' + 'x' * 80 for i in range(3000)]
+        diff = ''.join(f'diff --git a/f{n} b/f{n}\n' + '\n'.join(lines[n::3]) + '\n' for n in range(3))
+        parts = agentrun.parts_of(diff + '+' + 'y' * 200_000)
+        self.assertTrue(all(len(x) <= agentrun.DIFF_MAX for x in parts))
+        self.assertEqual(sum(x.count('y') for x in parts), 200_000)
+        for line in lines:
+            self.assertTrue(any(line in x for x in parts), line[:12])
+        self.assertEqual(agentrun.parts_of('diff --git a/x b/x\n+y\n'), ['diff --git a/x b/x\n+y\n'])
+        for bad, passed in (('line 2999 ', False), ('nowhere', True)):  # a fault in the last lines only
+            read = []
+
+            def run(cmd, bad=bad, read=read, **k):
+                if cmd[0] == 'gh':
+                    return subprocess.CompletedProcess(cmd, 0, diff if 'diff' in cmd else '{}', '')
+                read.append(k['input'])
+                out = {'pass': bad not in k['input'], 'findings': ['a fault'] if bad in k['input'] else []}
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({'structured_output': out}), '')
+            with unittest.mock.patch.object(agentrun.subprocess, 'run', run):
+                got = agentrun.review('u', {'title': 'T'}, 'gh', 'claude', {})
+            self.assertEqual(got, (passed, [] if passed else ['a fault']))
+            self.assertGreater(len(read), 3)
+        with unittest.mock.patch.object(agentrun, 'PARTS_MAX', 2), unittest.mock.patch.object(agentrun.subprocess, 'run', run):
+            self.assertFalse(agentrun.review('u', {'title': 'T'}, 'gh', 'claude', {})[0])
 
     def test_a_reviewer_at_the_plans_limit_is_asked_later(self):
         out = json.dumps({'is_error': True, 'result': "You've hit your 5-hour limit · resets 6pm (Europe/Prague)"})
