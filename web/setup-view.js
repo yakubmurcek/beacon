@@ -116,7 +116,7 @@ export function setupView(boxes, name, query) {
   const parts = b.parts.filter((p) => !query || `${p.title} ${p.gives} ${p.group}`.toLowerCase().includes(query));
   const ready = parts.filter((p) => p.add && p.state !== 'on');
   const rest = parts.filter((p) => !ready.includes(p));
-  const all = [...new Set(boxes.flatMap((x) => x.parts.map((p) => p.group)))].sort();  // a topic keeps its colour on every machine
+  const all = [...new Set(boxes.flatMap((x) => x.parts.map((p) => p.group)))].sort((a, z) => a.localeCompare(z));  // a topic keeps its colour on every machine
   /** @param {Part[]} ps */
   const board = (ps) => h('div', { class: 'su-board' }, [...new Set(ps.map((p) => p.group))].map((g) =>
     h('section', { class: `panel su-group t-${all.indexOf(g) % TINTS}` }, h('h3', {}, g), h('ul', {}, ps.filter((p) => p.group === g).map(partRow)))));
