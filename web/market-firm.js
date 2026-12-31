@@ -89,10 +89,10 @@ function space(f) {
 const wealth = (f) => [...new Set((f.why_money || []).filter(Boolean).map(pays))];
 
 /** Why them, in one sentence: what says they have money, and the two worst things about the site. '' when either is missing. */
-function reason(f) {
+export function reason(f) {
   const staff = String(f.staff || '').replace(/ staff$/, ''), speed = f.speed?.shown, phone = lacking(f).some((x) => /not made for phones/i.test(x));
   const firm = [f.since ? `in business since ${f.since}` : '', /^\d/.test(staff) ? `${staff} people` : ''].filter(Boolean).join(', ');
-  const site = [f.state === 'dead' ? 'is down' : '', f.state === 'lost' ? 'is gone' : '', f.state === 'hacked' ? 'was hacked' : '', f.state === 'warns' ? 'makes the browser warn' : '', f.looks?.score < UGLY ? 'looks bad' : '', phone ? 'does not fit a phone' : '',
+  const site = [f.state === 'dead' ? 'is down' : '', f.state === 'lost' ? 'is gone' : '', f.state === 'hacked' ? 'was hacked' : '', f.state === 'warns' ? 'makes the browser warn' : '', f.looks?.score != null && f.looks.score < UGLY ? 'looks bad' : '', phone ? 'does not fit a phone' : '',
     speed > SLOW ? `takes ${num(speed, 1)} s to show anything on a slow connection` : '', f.age >= OLD ? `has a footer from ${f.year}` : ''].filter(Boolean).slice(0, 2).join(' and ');
   return firm && site ? `${cap(firm)}, but the website ${site}.` : '';
 }
