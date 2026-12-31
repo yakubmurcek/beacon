@@ -124,7 +124,7 @@ await open('?state=works&segment=all');
 const all = rows();
 tap('dim:state');
 const back = rows();
-tap('kind:look'); tap('tab:map'); tap('place:South'); tap('dim:district');                                    // a kind picked by hand stays
+tap('kind:look'); tap('tab:map'); tap('place:South'); tap('dim:district');         // a kind picked by hand stays
 say([all, back, rows(), location.search]);
 """), ['abcdef', 'abc', 'd', '?segment=look&tab=map'])
 
@@ -137,7 +137,7 @@ tap('tab:firm');
 document.getElementById('list').querySelectorAll('.mk-row')[1].on.click({ preventDefault() {} });
 tap('tab:map'); const there = location.search;
 tap('tab:firm'); const back = location.search;
-tap('tab:map'); tap('place:North');                                                          // b is in the South
+tap('tab:map'); tap('place:North');                       // b is in the South
 say([own, there, back, location.search]);
 """), ['?tab=map', '?tab=map&firm=b', '?firm=b', '?district=North&tab=map'])
 
