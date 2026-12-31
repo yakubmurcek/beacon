@@ -1312,7 +1312,9 @@ Design: [docs/design/2026-12-usage-sensing.md](design/2026-12-usage-sensing.md).
   that opened nothing (`web/cmdk.js`). Batches go to `POST /api/ux` (`hub/ux.py`) every 15 s and when the page hides;
   offline they wait in `localStorage`. The hub keeps a batch only from his own tailnet login, never from the agents'
   token, a tagged server or another site's page (204 either way), and a browser driven by a program sends nothing,
-  so screenshots and checks never fill his numbers. Raw events stay in `ux_events` forever; `GET /api/ux?days=&device=`
+  so screenshots and checks never fill his numbers. On a
+  computer, time counts only while the window has focus and he moved, typed or scrolled in the last minute (a tab
+  left on a second screen once counted 27 minutes). Raw events stay in `ux_events` forever; `GET /api/ux?days=&device=`
   counts them on read. Not covered yet: Money and Lighthouse (no `hub.js` there).
 - **Adapt** (not built): suggestions as decision cards, never applied by themselves, each change undone in one tap.
 
