@@ -1166,8 +1166,8 @@ A row labelled Phone gets its `tel:` link from the number in its text, so every 
 yes, Check first or Don't call, with the reason, as a word on its row, a box on its card and the Calls filter. The rules are
 Czech law (an offer by phone needs the firm's yes; the module's docstring has the source). `POST /api/outreach/call`
 `{"lead", "say": "no" | "yes" | "", "note"}` (his login only) keeps what the firm told him in `call_answers`, one row per answer,
-the newest counting for that lead and for every lead with the same number. A yes needs a note. A no takes the number's link
-off the page. Up next offers a call only where the state is OK.
+a lead's newest counting. A yes needs a note and is for that lead only. A no also holds for every lead with the same number,
+until the lead that said it takes it back, and takes the number's link off the page. Up next offers a call only where the state is OK.
 
 **Finished, not sent** is the first tile: every lead with status `drafted` whose ad is still open, the longest since it last
 moved (`touched`) first, with its next step. A next step saying "do not send" or "on hold" is only counted as held. The job

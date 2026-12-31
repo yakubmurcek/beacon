@@ -77,14 +77,46 @@ class CallRulesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.o.call(self.one('Map Firm')['id'], 'maybe')
 
+    def test_a_no_ends_only_where_it_was_said(self):
+        self.o.call(self.one('Book Firm')['id'], 'no')
+        both = self.one('Same Number')
+        self.assertEqual(both['call']['via'], 'Book Firm')
+        for say in ('yes', ''):  # it has a second number of its own: neither answer may bring the refused one back
+            self.o.call(both['id'], say, 'the owner')
+            self.assertEqual((self.state('Same Number'), self.state('Book Firm')), ('no', 'no'))
+        self.o.call(self.one('Book Firm')['id'], '')
+        self.assertEqual((self.state('Same Number'), self.state('Book Firm')), ('check', 'consent'))
+
+    def test_a_yes_is_not_lent_to_another_firm(self):
+        self.o.call(self.one('Same Number')['id'], 'yes', 'the owner')
+        self.assertEqual((self.state('Same Number'), self.state('Book Firm')), ('ok', 'consent'))
+
+    def test_a_renamed_firm_keeps_its_no_and_can_take_it_back(self):
+        detail = [{'rows': [{'url': 'tel:601000001', 'text': '601 000 001'}]}]
+        old = {**lead('Old Name', 'maps', ''), 'id': 'old', 'detail': detail}
+        rules = self.o.calls
+        rules.answer(old, 'no', '')
+        new = {**old, 'id': 'new', 'name': 'New Name'}
+        self.assertEqual(rules.mark([new])[0]['call']['via'], '')
+        rules.answer(new, '', '')
+        self.assertEqual(rules.mark([new])[0]['call']['state'], 'check')
+
     def test_the_job_search_sells_nothing_by_phone(self):
         job = {'id': 'a', 'project': 'job-search', 'detail': [{'rows': [{'url': 'tel:601000001', 'text': '601 000 001'}]}]}
         self.assertEqual(self.o.calls.mark([job], skip='job-search'), [job])
+        self.o.call(self.one('Site Firm')['id'], 'no')
+        firm = self.one('Site Firm')
+        got = self.o.calls.mark([job, firm], skip='job-search')[0]
+        self.assertNotIn('call', got)
+        self.assertNotIn('tel:', json.dumps(got))
 
     def test_numbers_read_the_same_however_they_are_written(self):
         self.assertEqual(number_key('+420 601 000 001'), number_key('601000001'))
         self.assertEqual(numbers({'detail': [{'rows': [{'url': 'tel:+420601000001', 'text': '601 000 001, +420 602 000 002'}]}]}),
                          ['601000001', '602000002'])
+        for text in ('601 000 001 (24/7)', '601 000 001 (8-16)', '601 000 001 602 000 002'):
+            self.assertIn('601000001', numbers({'detail': [{'rows': [{'url': 'tel:601000001', 'text': text}]}]}))
+        self.assertEqual(numbers({'detail': [{'rows': [{'url': 'tel:+420601000001;ext=12', 'text': 'call'}]}]}), ['601000001'])
 
 
 if __name__ == '__main__':

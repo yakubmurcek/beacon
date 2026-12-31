@@ -452,6 +452,11 @@ const rowsOf = (r) => (r.detail || []).flatMap((x) => x.rows || []);
 const addressIn = (text) => (/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(text || '') || [''])[0];  // "Ann Lee <ann@firm.cz>" -> ann@firm.cz
 const emailOf = (r) => addressIn(mailOf(r)?.to) || addressIn(rowsOf(r).find((y) => /^mailto:/.test(y.url || ''))?.url);
 const formOf = (r) => mailOf(r)?.where?.match(/https?:\/\/\S+/)?.[0] || '';
+/** A firm that said no has no number to tap, also in details kept from before it said so. */
+function silence(r) {
+  if (r.call?.state !== 'no') return;
+  r.detail = (r.detail || []).map((x) => (x.rows ? { ...x, rows: x.rows.map((y) => (/^tel:/.test(y.url || '') ? { ...y, url: '' } : y)) } : x));
+}
 function phoneOf(r) {  // the first number only, to call and to read: a row may name two
   const x = rowsOf(r).find((y) => /^tel:/.test(y.url || ''));
   if (!x) return null;
@@ -819,21 +824,27 @@ function leadPanel(r) {
 // ------------------------------------------------------------ may he call them
 // Where the number came from, what that means for a call with an offer, and what the firm itself said (hub/callrules.py).
 // He writes the answer down here; the open note uses st.moving, so a refresh waits for it like for a move's note.
+/** A note with words in it is open: back to it, so another tap never loses them. */
+function typedNote() {
+  if (!st.moving || !(st.moving.note || st.moving.quote)) return false;
+  /** @type {HTMLElement | null} */ (document.querySelector('.lpanel .mv-note'))?.focus();
+  return true;
+}
 function callBox(r) {
   if (!r.call) return null;
   const c = r.call, [col, icon] = CALL[c.state];
   const open = st.moving && st.moving.key === r.id && st.moving.where === 'call' ? st.moving : null;
-  const ask = (say) => () => { st.moving = { key: r.id, where: 'call', say }; rerender(); /** @type {HTMLElement | null} */ (document.querySelector('.callbox .mv-note'))?.focus(); };
+  const ask = (say) => () => { if (typedNote()) return; st.moving = { key: r.id, where: 'call', say }; rerender(); /** @type {HTMLElement | null} */ (document.querySelector('.callbox .mv-note'))?.focus(); };
   const facts = [c.from ? `Number from: ${c.from}` : '', c.said ? `Noted ${dayMonth(c.at)}${c.note ? `: ${c.note}` : ''}` : ''].filter(Boolean);
   return h('div', { class: 'callbox', style: `--cl:${col}` }, h('span', { class: 'ni' }, ic(icon)),
     h('div', null, h('div', { class: 'lab' }, 'Calling them with an offer'), h('b', { class: 'cw' }, c.word), h('p', null, c.why),
       facts.map((t) => h('p', { class: 'cf' }, t)),
       c.said ? null : h('p', { class: 'cf' }, 'Asking by phone, e-mail or SMS counts as an offer too: ask in person or by letter. ',
         h('a', { href: c.rules, target: '_blank', rel: 'noopener' }, 'The rules (Czech)')),
-      open ? callNote(r, open) : h('div', { class: 'moves' },
+      c.via ? null : open ? callNote(r, open) : h('div', { class: 'moves' },
         c.said === 'no' ? null : h('button', { type: 'button', class: 'mv', onclick: ask('no') }, ic('ban'), 'They said no'),
         c.said === 'yes' ? null : h('button', { type: 'button', class: 'mv', onclick: ask('yes') }, ic('check'), 'They said yes'),
-        c.said ? h('button', { type: 'button', class: 'mv ghost', onclick: (e) => saveCall(r, '', '', e.currentTarget) }, 'Take it back') : null)));
+        c.said ? h('button', { type: 'button', class: 'mv ghost', onclick: (e) => { if (!typedNote()) void saveCall(r, '', '', e.currentTarget); } }, 'Take it back') : null)));
 }
 function callNote(r, open) {
   const yes = open.say === 'yes';
@@ -847,9 +858,17 @@ function callNote(r, open) {
 }
 async function saveCall(r, say, note, btn) {
   btn.disabled = true;
+  const open = st.moving;
   try {
     await api('/api/outreach/call', { lead: r.id, say, note });
-    st.moving = null; painted = '';
+    if (st.moving === open) st.moving = null;  // else he opened another note meanwhile
+    painted = '';
+    if (say === 'no') {  // saved: the number goes now, whatever the reload does
+      const now = leadOf(r.id) || r;
+      now.call = { ...now.call, state: 'no', word: "Don't call", why: 'They said no.', said: 'no', note, at: Date.now() / 1000, via: '' };
+      silence(now);
+      if (!st.moving) renderSide();
+    }
     await load();  // draws the list and the open lead again: the same number may sit on another firm's row
   } catch (e) { btn.disabled = false; showError(e); }
 }
@@ -899,7 +918,7 @@ function movesFor(r, where) {
   if (open) return moveAsk(r, open);
   return h('div', { class: 'moves', onclick: (e) => e.stopPropagation() }, done,
     moves.map((m) => h('button', { type: 'button', class: `mv${m.primary ? ' go' : ''}`,
-      onclick: () => { st.moving = { key: r.id, move: m.id, where }; rerender(); } }, ic(m.icon || 'bot'),
+      onclick: () => { if (typedNote()) return; st.moving = { key: r.id, move: m.id, where }; rerender(); } }, ic(m.icon || 'bot'),
     where === 'mail' ? 'Change something…' : m.label)),
     where === 'mail' ? h('span', { class: 'mv-hint' }, 'or select a part of the text') : null);
 }
@@ -930,7 +949,7 @@ document.addEventListener('selectionchange', () => {
   hideSelChip();
   selChip = h('button', { type: 'button', class: 'sel-chip', style: `left:${Math.max(12, Math.min(innerWidth - 190, box.left + box.width / 2 - 85))}px;top:${Math.max(8, box.top - 46)}px`,
     onmousedown: (e) => e.preventDefault(),
-    onclick: () => { st.moving = { key: r.id, move: 'rewrite', where: 'mail', quote: text.slice(0, 1200), focus: true }; hideSelChip(); rerender(); } },
+    onclick: () => { if (typedNote()) { hideSelChip(); return; } st.moving = { key: r.id, move: 'rewrite', where: 'mail', quote: text.slice(0, 1200), focus: true }; hideSelChip(); rerender(); } },
   ic('pen'), 'Change this part');
   document.body.append(selChip);
 });
@@ -1055,11 +1074,17 @@ function drawView() {
 // What a tap on a lead opens, loaded behind the list (it is over half of the data): lead id -> its sections.
 let details = null;
 function withDetails(d) {
-  if (details) for (const r of d.leads) if (details[r.id]) r.detail = details[r.id];
+  for (const r of d.leads) {
+    if (details?.[r.id]) r.detail = details[r.id];
+    silence(r);
+  }
 }
+let asked = 0;  // an answer overtaken by a newer question is dropped
 async function loadDetails() {
+  const mine = ++asked;
   try {
     const got = (await api('/api/outreach?part=detail')).detail;
+    if (mine !== asked) return;
     const open = leadOf(st.lead);
     const redraw = open && JSON.stringify(got[open.id]) !== JSON.stringify(details?.[open.id]);
     details = got;

@@ -4,7 +4,8 @@
 Czech law since 2022 (Electronic Communications Act 127/2005, § 96) is a yes-list, not a no-list: an offer by phone
 needs the firm's yes, companies included, and a number taken from a public directory carries none unless the directory
 says so. The joint guidance of the three authorities (RULES, answers A6, B1, B2, B5) leaves out existing customers and
-numbers a firm put on its own website; the regulator has still fined calls to such numbers, so a website is no yes here.
+numbers a firm put on its own website; a law firm reports the regulator fined such a call anyway and called the guidance
+not binding (sedlakovalegal.cz/b2b-telemarketing, 2023), so a website is no yes here.
 Asking for the yes by phone, e-mail or SMS counts as an offer too.
 
 The state comes from where the number was found (a lead's `phone_from`, set by the list's reader) and from what the firm
@@ -16,8 +17,9 @@ told him, which wins:
 
 POST /api/outreach/call (his login only): {"lead": id, "say": "no" | "yes" | "", "note"}. A yes needs its note (who
 said it and when), because a yes that can't be shown counts for nothing. "" takes the last answer back. Every answer is
-a new row and the newest one counts, so what was said stays on file. It holds for the lead and for every lead with the
-same number, whatever list that one is in.
+a new row and a lead's newest one counts, so what was said stays on file. A yes is for that lead only. A no also holds for
+every lead with the same number, job search included, until the lead that said it takes it back; the answer of a lead no
+longer on the page passes to the one that has its number now.
 """
 import json
 import re
@@ -44,7 +46,8 @@ RULES = ('https://uoou.gov.cz/media/verejnost/'
          'telemarketing-vykladove-stanovisko-s-odpovedmi-na-nejcastejsi-dotazy-verejnosti.pdf')
 SAYS = ('no', 'yes', '')
 NOTE_MAX = 500
-PHONE = re.compile(r'\+?\d(?:[ ()-]{0,2}\d){8,14}')
+# Czech and Slovak: nine digits, and not the hours or extension after them
+PHONE = re.compile(r'(?<!\d)(?:(?:\+|00)?42[01][ -]?)?\d{3}[ -]?\d{3}[ -]?\d{3}(?!\d)')
 WORDS = {'ok': 'OK to call', 'consent': 'Only with their yes', 'check': 'Check first', 'no': "Don't call"}
 # where a number was found -> (what the card calls it, the state, why)
 FROM: dict[str, tuple[str, str, str]] = {
@@ -72,7 +75,7 @@ def numbers(lead: Obj) -> list[str]:
     """Every number the lead's phone rows name; one row may hold two."""
     found: list[str] = []
     for r in _phone_rows(lead):
-        found += [number_key(n) for n in (str(r['url'])[4:], *PHONE.findall(str(r.get('text') or '')))]
+        found += [number_key(n) for n in (*re.split(r'[;,/]', str(r['url'])[4:]), *PHONE.findall(str(r.get('text') or '')))]
     return sorted({n for n in found if len(n) == 9})
 
 
@@ -92,37 +95,51 @@ class CallRules:
         with store.connect() as con:
             con.executescript(SCHEMA)
 
-    def _answers(self) -> dict[str, Obj]:
-        """The newest answer under each lead id and each number."""
-        out: dict[str, Obj] = {}
+    def mark(self, leads: Iterable[Obj], skip: str = '') -> list[Obj]:
+        """The leads, each one with a number carrying `call`; the group `skip` (the job search) sells nothing by phone, so
+        it carries none, but a refused number is no link there either."""
+        page = list(leads)
+        here = {str(x['id']) for x in page}
+        rows: list[Obj] = []
         with self.store.connect() as con:
-            for r in con.execute('SELECT lead, numbers, say, note, at FROM call_answers ORDER BY id'):
-                for key in (str(r['lead']), *cast(list[str], json.loads(r['numbers']))):
-                    out[key] = {'say': str(r['say']), 'note': str(r['note']), 'at': float(r['at'])}
+            for r in con.execute('SELECT lead, name, numbers, say, note, at FROM call_answers ORDER BY id DESC'):
+                rows.append({**dict(r), 'numbers': set(json.loads(r['numbers'])), 'here': r['lead'] in here})
+        out: list[Obj] = []
+        for x in page:
+            got = self._one(x, rows)
+            out.append(got if x.get('project') != skip else _silenced(x) if got.get('call', {}).get('state') == 'no' else x)
         return out
 
-    def mark(self, leads: Iterable[Obj], skip: str = '') -> list[Obj]:
-        """The leads, each one with a number carrying `call`; the group `skip` (the job search) sells nothing by phone."""
-        answers = self._answers()
-        return [x if x.get('project') == skip else self._one(x, answers) for x in leads]
-
     @staticmethod
-    def _one(lead: Obj, answers: dict[str, Obj]) -> Obj:
+    def _heard(lead: Obj, nums: list[str], rows: list[Obj]) -> tuple[str, Obj]:
+        """(no | yes | '', its row): the lead's own newest answer, or a no from another lead with one of its numbers."""
+        mine = [r for r in rows if r['lead'] == lead['id'] or (not r['here'] and r['numbers'] & set(nums))]
+        if mine and mine[0]['say'] == 'no':
+            return 'no', mine[0]
+        newest: dict[str, Obj] = {}
+        for r in rows:
+            if r['here'] and r['lead'] != lead['id']:
+                newest.setdefault(str(r['lead']), r)
+        shared = next((r for r in newest.values() if r['say'] == 'no' and r['numbers'] & set(nums)), None)
+        if shared:
+            return 'no', {**shared, 'via': shared['name']}
+        return (str(mine[0]['say']), mine[0]) if mine else ('', {})
+
+    def _one(self, lead: Obj, rows: list[Obj]) -> Obj:
         nums = numbers(lead)
-        heard = [answers[k] for k in (str(lead['id']), *nums) if k in answers]
-        said = max(heard, key=lambda a: float(a['at']), default={'say': ''})
-        if not nums and not said['say']:
+        said, row = self._heard(lead, nums, rows)
+        if not nums and not said:
             return lead
         source, state, why = FROM.get(str(lead.get('phone_from') or ''), UNKNOWN)
         if lead.get('status') == 'client':
             state, why = 'ok', 'Already a client: the rule leaves out your own customers.'
-        if said['say'] == 'yes':
+        if said == 'yes':
             state, why = 'ok', 'They said yes.'
-        elif said['say'] == 'no':
-            state, why = 'no', 'They said no.'
+        elif said == 'no':
+            state, why = 'no', f'Same number as {row["via"]}, who said no.' if row.get('via') else 'They said no.'
         call = {'state': state, 'word': WORDS[state], 'why': why, 'from': source if nums else '', 'rules': RULES}
-        if said['say']:
-            call |= {'said': said['say'], 'note': said['note'], 'at': said['at']}
+        if said:
+            call |= {'said': said, 'note': row['note'], 'at': row['at'], 'via': row.get('via', '')}
         return {**(_silenced(lead) if state == 'no' else lead), 'call': call}
 
     def answer(self, lead: Obj, say: str, note: str) -> None:
