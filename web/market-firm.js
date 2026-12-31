@@ -97,12 +97,15 @@ function reason(f) {
   return firm && site ? `${cap(firm)}, but the website ${site}.` : '';
 }
 
+/** A firm may list two numbers in one field: each is its own link, or neither can be called. @returns {string[]} */
+const phones = (f) => String(f.phone || '').split(/[;,/]/).map((n) => n.trim()).filter(Boolean).slice(0, 2);
+
 /** Who they are and where else to look, as words. */
 function head(f, niche, city) {
   const out = { target: '_blank', rel: 'noopener noreferrer' }, link = (href, word, own = {}) => (href ? h('a', { href, ...own }, word) : null);
   return h('header', { class: 'mk-d-head' }, h('h2', null, f.name),
     h('p', { class: 'mk-meta' }, h('span', null, [niche?.label || 'Other', f.district].filter(Boolean).join(' · ')), link(f.url, f.host || 'Website', out), link(mapsLink(f, city), 'Maps', out),
-      link(f.ico && registerLink(f.ico), 'Register', out), link(f.phone && `tel:${String(f.phone).replaceAll(/[^\d+]/g, '')}`, f.phone)));
+      link(f.ico && registerLink(f.ico), 'Register', out), ...phones(f).map((n) => link(`tel:${n.replaceAll(/[^\d+]/g, '')}`, n))));
 }
 
 /** No fault and no money to tell of: how closely we looked. Only the firms to write to had their whole site read. */
