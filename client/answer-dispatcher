@@ -501,7 +501,7 @@ def live_sessions():
     command left in the background) or waiting (open, his next prompt due). One not mid-turn and left alone 15 min no
     longer counts."""
     try:
-        live = cli.call('/api/live', auth=False)
+        live = cli.call('/api/live')  # with the token: without it the hub leaves out `doing`, which mid_turn reads
     except SystemExit:
         return {}
     return {s['id']: s['state'] for m in live.get('machines') or [] if m.get('online')

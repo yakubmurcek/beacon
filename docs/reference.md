@@ -623,7 +623,9 @@ never from what a session said (`hub/loose.py` `asks`, `web/loose.js`, `GET /api
 - The counts of every open PR, red check and stalled task stay in the API (`counts`, `prs`, `stalled`) for Labs.
 - Doing means someone is on it now (task 2436): after each good GitHub read, a doing task untouched for 3 days, with
   no open PR named in its body or notes, no merge hold and no linked session at work, goes back to todo with a
-  `↩️` note (`release`). The `claude` tag comes off, so the task agent starts nothing by itself; Hand to agent or a
+  `↩️` note (`release`). A job's own task (`auto`) and one due later stay. The `claude` tag comes off (the note says so) and
+  the router never puts it back, so the task agent starts nothing by itself; the log line lists every moved task with its
+  old tags, the way back for a whole move. Hand to agent or a
   session's `tasks doing` takes it up again. A failed read releases nothing.
 - One paged `gh api graphql` search, cached 10 minutes, refreshed in the background (the page never waits); a failed
   read keeps the last one, says "GitHub not read" and retries in a minute.
@@ -977,7 +979,7 @@ Loose ends, every run, quietly (a task note, no push):
 - **Its guardrails** (task 1744, 2026-11-21): at most 2 fix attempts per bug (counted from the task's notes;
   his reply allows more), then ⛔ to his phone with what was tried; `--max-budget-usd` per run, a ledger and a cap
   of 30 runs in 24 h and $100 a day at API prices for all workers together (past either no new
-  run starts, the ones going finish; a tapped-moves instance counts its own), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
+  run starts, the ones going finish; a tapped-moves instance counts its own, with $25), his plan's week and paid extra usage (claude-usage poller) as hard stops; 3 failed runs in
   a row stop it (circuit breaker); `stop` / `start` replies or `task-agent stop|start` (kill switch: the agent
   runs going end within 15 seconds, a regression suite that is playing plays out and nothing starts after it; `TASK_AGENT_STOP_DIR` lets another instance, task-agent-moves, obey the same stop). The repo's `criteria_dir` holds each bug's frozen "Done when" (written at filing; none = a question for
   him, no fix); its `suite` runs right before the fixer and after its claimed fix (worse = rejected); its `lock`
@@ -1607,8 +1609,10 @@ cap from `hub/notify.py`, the daily caps of Labs and the hub's model helpers (na
 decision rewording, 👎 lessons) from their modules and the hub's env. The nightly brain index's token cap comes from its
 installed script (settings `paths.brain_embed`), the hours and caps of the Mac job that tests his plugged-in iPhone from
 its script in the setup repo (the one with the workflow registry, or settings `paths.iphone_watch`). `/api/machines`
-carries them as `limits`. A cap a box sets in its own unit's env (`TASK_AGENT_MAX_RUNS`) is not visible from the hub:
-the card says the default and that a box may set its own. `tests/test_limits.py` scans the hub and the task agent for
+carries them as `limits`. The task agent's caps are the ones its units set (`apps/task-agent/*.service` in the setup repo,
+`TASK_AGENT_MAX_RUNS`, `TASK_AGENT_DAILY_USD`, `TASK_AGENT_WEEK_PCT`), else the code's; a cap lifted there reads "No daily
+limit on runs or work", and with no units to read the card says the machine's own caps are not known. The tapped-moves instance has its
+own line (its unit's runs, and 25 USD of work a day in code). `tests/test_limits.py` scans the hub and the task agent for
 an hour comparison, a weekday check, a `QUIET`/`WAKE` hours constant, a `*_A_DAY`/`DAY_CAP` constant or a rules file's
 `per_day`; one whose function or constant is not in `limits.COVERS` fails it. It can't see a new window inside a
 function already listed, nor jobs outside this repo (linux-setup timers): those are for the review. The gate's

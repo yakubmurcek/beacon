@@ -55,6 +55,29 @@ class Limits(unittest.TestCase):
         self.assertEqual(quiet['state'], 'closed')
         self.assertEqual(by_id(at(12))['agent-quiet']['state'], 'open')
 
+    def agent_lines(self, **units):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(limits, 'units_dir', return_value=d):
+            for name, env in units.items():
+                with open(os.path.join(d, name.replace('_', '-') + '.service'), 'w', encoding='utf-8') as f:
+                    f.write('[Service]\n' + ''.join(f'Environment=TASK_AGENT_{k}={v}\n' for k, v in env.items()))
+            return by_id(at(12))
+
+    def test_the_task_agents_caps_are_its_units(self):
+        got = self.agent_lines(task_agent={'MAX_RUNS': 100000, 'DAILY_USD': 100000, 'WEEK_PCT': 100},
+                               task_agent_moves={'TAPPED': 1, 'MAX_RUNS': 10})
+        self.assertIn("No daily limit on runs or work · stops when the week's plan is used up", got['agent-cap']['rule'])
+        self.assertNotIn('30 runs', got['agent-cap']['rule'])
+        self.assertEqual(got['agent-moves']['rule'],
+                         'At most 10 runs in 24 h · stops for the day past 25 USD of work at API prices')
+        got = self.agent_lines(task_agent={'MAX_RUNS': 12}, task_agent_2={'MAX_RUNS': 12})
+        self.assertIn('At most 12 runs in 24 h · stops for the day past 100 USD', got['agent-cap']['rule'])
+        self.assertIn('90 % of the week', got['agent-cap']['rule'])
+        self.assertNotIn('agent-moves', got)
+        self.assertIn('No limit on runs', self.agent_lines(task_agent={'MAX_RUNS': 100000})['agent-cap']['rule'])
+
+    def test_caps_of_a_machine_not_read_here_are_said_to_be_unknown(self):
+        self.assertIn('its caps are not known · without its own: at most 30 runs', self.agent_lines()['agent-cap']['rule'])
+
     def test_the_event_rides_show_the_planners_cap(self):
         cap = limits.constants(limits.TRIPS)['DAILY']
         self.assertIn(f'At most {cap} questions a day', by_id(at(12))['event-rides']['rule'])

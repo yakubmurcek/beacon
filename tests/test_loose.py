@@ -5,8 +5,10 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 os.environ['BEACON_CONFIG'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.example.json')
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'hub'))
@@ -213,8 +215,32 @@ class LooseTest(unittest.TestCase):
         self.assertEqual(status, {idle: 'todo', fresh: 'doing', with_pr: 'doing', pr_closed: 'todo', live: 'doing'})
         t = self.tasks.get(idle)
         self.assertEqual(t['tags'], ['marketing'])  # no `claude`: the task agent starts nothing by itself
-        self.assertEqual(t['comments'][-1]['text'], loose.RELEASE_NOTE)
+        self.assertEqual(t['comments'][-1]['text'], loose.RELEASE_NOTE + ' Tag taken off: claude.')
         self.assertEqual(self.questions.list(limit=50), [])  # the note asks him nothing
+
+    def test_a_jobs_own_task_and_one_due_later_stay_and_the_log_can_undo_the_rest(self):
+        def new(title, **kw):
+            return self.tasks.create({'title': title, 'project': 'beacon', 'status': 'doing', **kw})['id']
+        job = new('A job filed this', tags=['auto', 'claude'])
+        later = new('Due in a while', due='2999-01-02')
+        timed = new('Due at an hour', due='2999-01-02T09:00')
+        past = new('Was due', due='2020-01-02', tags=['claude', 'marketing'])
+        plain = new('No tag', tags=['web'])
+        with self.store.connect() as con:
+            con.execute('UPDATE tasks SET updated_at = ?', (time.time() - 5 * 86400,))
+        lo, _ = self.make([])
+        with self.assertLogs('beacon.loose', 'INFO') as logged:
+            lo.refresh()
+        self.assertEqual({t: self.tasks.get(t)['status'] for t in (job, later, timed, past, plain)},
+                         {job: 'doing', later: 'doing', timed: 'doing', past: 'todo', plain: 'todo'})
+        self.assertEqual(self.tasks.get(plain)['comments'][-1]['text'], loose.RELEASE_NOTE)  # no tag off: none named
+        old = json.loads(next(x for x in logged.output if 'back to todo' in x).split('they had: ')[1])
+        self.assertEqual({int(k): sorted(v) for k, v in old.items()}, {past: ['claude', 'marketing'], plain: ['web']})
+
+    def test_a_due_day_counts_as_ahead_until_it_comes(self):
+        now = datetime(2026, 5, 4, 12, 0, tzinfo=ZoneInfo(loose.TIMEZONE)).timestamp()
+        ahead = [loose.still_ahead(d, now) for d in ('2026-05-05', '2026-05-04T13:00', '2026-05-04', '2026-05-04T11:00', '')]
+        self.assertEqual(ahead, [True, True, False, False, False])
 
     def test_a_held_task_or_a_blind_github_read_releases_nothing(self):
         tid, _, lo, _ = self.held_task()

@@ -875,6 +875,25 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
         self.assertEqual(open(self.seen + '.route').read().count('---'), 1)
         self.assertIn(str(t['id']), open(os.path.join(os.environ['TASK_AGENT_STATE'], 'routed')).read().split())
 
+    def test_a_task_the_hub_released_is_never_routed_again(self):
+        import loose
+        self.assertTrue(loose.RELEASE_NOTE.startswith(self.agent.RELEASED))
+        old, talked = (self.tasks.create({'title': t})['id'] for t in ('Old one', 'Old one with a word since'))
+        for tid in (old, talked):
+            self.tasks.comment(tid, loose.RELEASE_NOTE, author='beacon')
+        self.tasks.comment(talked, 'a later note by someone')
+        new = self.tasks.create({'title': 'New one'})['id']
+        self.assertEqual([t['id'] for t in self.agent.to_route()], [new])
+        self.assertEqual(self.agent.read_ids('routed'), {old, talked})  # read once, then remembered
+
+    def test_the_moves_instance_keeps_its_own_smaller_day_of_money(self):
+        code = 'import runpy, sys; print(runpy.run_path(sys.argv[1])["DAILY_USD"])'
+        tapped = {'TASK_AGENT_TAPPED': '1'}
+        for env, usd in (({}, 100), (tapped, 25), ({**tapped, 'TASK_AGENT_DAILY_USD': '7'}, 7)):
+            got = subprocess.run([sys.executable, '-c', code, os.path.join(ROOT, 'client', 'task-agent')],
+                                 env={**os.environ, **env}, capture_output=True, text=True, check=True).stdout
+            self.assertEqual(float(got), usd)
+
     def test_a_failed_run_waits_longer_each_time_and_the_third_one_is_his(self):
         os.environ['STUB_ROUTE'] = json.dumps({'route': 'agent', 'why': 'code'})
         tid, now = self.tasks.create({'title': 'Fix the export'})['id'], time.time()

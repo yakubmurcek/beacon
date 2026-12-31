@@ -14,7 +14,8 @@ what a session said:
 - stalled: tasks marked doing that nobody touched for STALL_HOURS.
 - released: doing means someone is on it now (task 2436, his "make it work for me"): a doing task nobody touched for
   IDLE_DAYS, with no open PR of its own and no session at work on it, goes back to todo with a note. The `claude` tag
-  comes off, so the task agent never starts runs on a pile of old tasks by itself; Hand to agent hands it back.
+  comes off, so the task agent never starts runs on a pile of old tasks by itself; Hand to agent hands it back. The
+  note names the tag, and the log line lists every moved task with its old tags, so a whole move can be undone.
 - waiting: decisions open on his deck.
 - asks: his own asks of the last few days, one true state each (needs him, red, stuck, unmerged, working, done),
   which is what the page shows (2026-12-14, his pick over the four count tiles: "it's not really helping me").
@@ -35,9 +36,10 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, TypedDict
+from zoneinfo import ZoneInfo
 
 from safety import for_later
-from settings import OWNER, PROJECT_NAMES
+from settings import OWNER, PROJECT_NAMES, TIMEZONE
 from tasks import HOLD_TAG
 
 log = logging.getLogger('beacon.loose')
@@ -52,7 +54,11 @@ ASK_DAYS = 3  # "Your asks": what he asked for in the last few days
 IDLE_DAYS = 3  # doing and untouched this long, nobody at work on it: back to todo (task 2436)
 RELEASE_NOTE = ('↩️ Nobody worked on it for 3 days, so it is back in todo: doing means someone is on it now. '
                 'Hand to agent, or take it in a session, to pick it up again.')
-KEEP_TAGS = ('parked', 'needs-spec', 'publish-wait')  # waits by design (task-agent WAITS, WAIT_TAG): never released
+AGENT_TAG = 'claude'  # the agent's queue
+TAG_OFF = f' Tag taken off: {AGENT_TAG}.'
+# never released: waits by design (task-agent WAITS, WAIT_TAG), and a job's own task (back in todo it would turn into an
+# idea, and the nightly sweep would drop it)
+KEEP_TAGS = ('parked', 'needs-spec', 'publish-wait', 'auto')
 STUCK_HOURS = 6  # doing, no session at work and no news this long: stuck
 NOT_ASKS = ('auto', 'decision', 'parked', 'idea')  # tags of tasks a job or a card filed, not his asks
 # the order a row's state is picked in, and the page's order: what needs him first, done last
@@ -155,6 +161,11 @@ def shape(node: dict[str, Any], linked: dict[str, set[int]], now: float) -> PR:
             'draft': bool(node.get('isDraft')), 'age_days': max(0, int((now - created) // 86400)),
             'path': 'gate' if repo.get('automerge') and repo.get('ci') else 'none',
             'red': checks in RED, 'tasks': sorted(marked | linked.get(url, set())), 'marked': sorted(marked)}
+
+
+def still_ahead(due: str, now: float) -> bool:
+    """A due date (YYYY-MM-DD, or with THH:MM) that has not come yet, in his time zone."""
+    return due > datetime.fromtimestamp(now, ZoneInfo(TIMEZONE)).strftime('%Y-%m-%dT%H:%M')[:len(due)]
 
 
 class Loose:
@@ -277,14 +288,14 @@ class Loose:
     def release(self, now: float) -> list[int]:
         """Doing tasks idle for IDLE_DAYS go back to todo, minus the `claude` tag (see the module doc). Kept doing: a
         task held for its merge, one with an open PR of its own (named in its notes or body, or naming it), one waiting
-        by design (KEEP_TAGS, or a `Not before` day still ahead), one with a question open on his deck, one with a
+        by design (KEEP_TAGS, a due date or a `Not before` day still ahead), one with a question open on his deck, one with a
         linked session at work right now. Returns the ids it moved."""
         if self.tasks is None or self.prs is None:
             return []
         open_prs = {p['url'] for p in self.prs}
         args = (now - IDLE_DAYS * 86400, f'%"{HOLD_TAG}"%')
         with self.store.connect() as con:
-            rows: list[Any] = con.execute("SELECT id, body, tags FROM tasks WHERE status = 'doing' AND updated_at < ? "
+            rows: list[Any] = con.execute("SELECT id, body, tags, due FROM tasks WHERE status = 'doing' AND updated_at < ? "
                                           'AND tags NOT LIKE ?', args).fetchall()
             if not rows:
                 return []
@@ -306,26 +317,28 @@ class Loose:
         busy |= {t for p in self.prs for t in p['tasks']}  # a PR that names the task in its body or branch
         busy |= {int(r['id']) for r in rows if set(json.loads(r['tags'] or '[]')) & set(KEEP_TAGS)}
         busy |= {int(r['id']) for r in rows if for_later([str(r['body'] or '')])}  # planned for a later day
+        busy |= {int(r['id']) for r in rows if still_ahead(str(r['due'] or ''), now)}
         busy |= {int(r['task_id']) for r in asked}  # a question open on his deck: the pause is his, not abandonment
         mine = f'https://github.com/{self.owner}/'
         for t, urls in named.items():  # a PR outside his repos is not in the search: ask GitHub, keep it when unsure
             if t not in busy and any(pr_state(u, self.run) in ('OPEN', None) for u in urls if not u.startswith(mine)):
                 busy.add(t)
-        moved: list[int] = []
+        moved: dict[int, list[str]] = {}  # with the tags it had: the log line is the way back
         for r in rows:
             tid = int(r['id'])
             if tid in busy:
                 continue
-            tags = [t for t in json.loads(r['tags'] or '[]') if t != 'claude']
+            old: list[str] = json.loads(r['tags'] or '[]')
+            tags = [t for t in old if t != AGENT_TAG]
             try:  # only while still doing: a claim or a close since the read wins
                 self.tasks.update(tid, {'status': 'todo', 'tags': tags, 'if_status': 'doing'})
             except ValueError:
                 continue
-            self.tasks.comment(tid, RELEASE_NOTE, author='beacon')
-            moved.append(tid)
+            self.tasks.comment(tid, RELEASE_NOTE + (TAG_OFF if AGENT_TAG in old else ''), author='beacon')
+            moved[tid] = old
         if moved:
-            log.info('loose ends: %d idle doing tasks back to todo', len(moved))
-        return moved
+            log.info('loose ends: %d idle doing tasks back to todo, with the tags they had: %s', len(moved), json.dumps(moved))
+        return list(moved)
 
     # ---- the page
 

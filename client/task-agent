@@ -268,7 +268,7 @@ def gh_env():
 
 def to_route():
     """New open tasks nobody has routed yet: todo, filed since ROUTE_SINCE but over ROUTE_GRACE
-    ago, not handed to the agent, not parked, and with no note from the router. Tasks once seen
+    ago, not handed to the agent, not parked, not released by the hub, and with no note from the router. Tasks once seen
     routed are remembered on this box, so a minute costs one list read, not one read per task."""
     tasks = cli.call('/api/tasks?status=todo&limit=2000', auth=False)['tasks']
     routed = read_ids('routed')
@@ -281,7 +281,7 @@ def to_route():
             seen.add(t['id'])
             continue
         full = cli.call(f"/api/tasks/{t['id']}", auth=False)
-        if any(c['author'] == ROUTER for c in full['comments']) or kept_by_him(full['comments']):
+        if any(c['author'] == ROUTER for c in full['comments']) or kept_by_him(full['comments']) or released(full['comments']):
             seen.add(t['id'])
             continue
         if taken_elsewhere(full) or too_soon(full, tries):
@@ -295,6 +295,13 @@ def to_route():
 
 
 KEEPS_IT = '👉 He takes it himself'
+# the hub took an idle task back to todo and the `claude` tag off (hub/loose.py RELEASE_NOTE)
+RELEASED = '↩️ Nobody worked on it'
+
+
+def released(comments):
+    """The hub put it back in todo after days with nobody on it: old work, his to hand out again, never the router's."""
+    return any(c['author'] == 'beacon' and c['text'].startswith(RELEASED) for c in comments)
 
 
 def kept_by_him(comments):
@@ -2367,6 +2374,9 @@ def tell(task, text, hint='', icon='🤖', sender='', photos=(), limit=TELL_CHAR
 MAX_ATTEMPTS = 2  # fix attempts per bug (a run and its after-reject retry are 2); each reply of his allows 2 more
 # API-price estimate of the day's runs, counted like MAX_RUNS_A_DAY
 DAILY_USD = float(os.environ.get('TASK_AGENT_DAILY_USD', '100'))
+MOVES_DAILY_USD = 25  # the tapped-moves instance's own day: his 100 is for the workers, not for this one
+if TAPPED_ONLY:
+    DAILY_USD = float(os.environ.get('TASK_AGENT_DAILY_USD') or MOVES_DAILY_USD)
 # His plan's weekly quota: past this the agent leaves the rest to him.
 WEEK_PCT = float(os.environ.get('TASK_AGENT_WEEK_PCT', '90'))
 FAILS_IN_A_ROW = 3  # failed runs in a row before it pauses itself (circuit breaker)

@@ -27,6 +27,7 @@ from datetime import datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from featuremap import WORKER, unit_env, units_dir
 from settings import CONFIG, TIMEZONE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -48,13 +49,14 @@ IPHONE_WATCH = os.path.expanduser(CONFIG['paths'].get('iphone_watch')
 
 Limit = dict[str, str]
 Ctx = dict[str, Any]
+NO_CAP = 10000  # a day's cap this high is no cap: say so
 GATE_FRESH = 15 * 60  # the gate's box reports every minute: older than this, its switches are not known now
 
 # The names (functions or constants) whose hour windows and daily caps this module shows; the test reads it.
 COVERS: dict[str, set[str]] = {
     'task-agent': {'merge_hours', 'automerge_repo', 'merge_round', 'quiet_now', 'QUIET', 'MAX_RUNS_A_DAY',
                    'working_days_since',
-                   'RETRIES_A_DAY', 'DAILY_USD', 'weekly'},
+                   'RETRIES_A_DAY', 'DAILY_USD', 'MOVES_DAILY_USD', 'weekly'},
     'narrate.py': {'DAILY_CALLS'}, 'studio.py': {'DAILY_CALLS'}, 'titles.py': {'DAILY_CALLS'},
     'endings.py': {'REWORD_DAILY'}, 'cardrules.py': {'DAILY'},
     'notify.py': {'awake', 'WAKE', 'DAY_CAP'},
@@ -187,11 +189,47 @@ def merge_gate(hour: int, ctx: Ctx) -> list[Limit]:
             'state': state, 'now': now, 'source': os.path.relpath(AUTOMERGE, ROOT)}]
 
 
+def day_words(runs: float, usd: float) -> str:
+    """A day's caps in words; one set so high that it is none is said to be none."""
+    many = '' if runs >= NO_CAP else f'at most {runs:g} runs in 24 h'
+    much = '' if usd >= NO_CAP else f'stops for the day past {usd:g} USD of work at API prices'
+    if not many and not much:
+        return 'no daily limit on runs or work'
+    return f"{many or 'no limit on runs'} · {much or 'no limit on work'}"
+
+
+def worker_caps(text: str) -> str:
+    """The workers' caps as their units set them (the setup repo's `apps/task-agent`, what systemd runs), else the
+    code's defaults. No unit to read here: the defaults, and that the machine's own are not known. Workers that differ:
+    the highest, the one that still runs when the others have stopped."""
+    runs, usd, week = (float(need(env_default(text, name)[0], what)) for name, what in (
+        ('MAX_RUNS_A_DAY', 'runs a day'), ('DAILY_USD', 'work a day'), ('WEEK_PCT', 'share of the week')))
+    units = [e for name, e in unit_env(units_dir()).items() if WORKER.match(name) and e.get('TASK_AGENT_TAPPED') != '1']
+    if not units:
+        return f'Its machine is not read here, so its caps are not known · without its own: {day_words(runs, usd)}'
+    words = day_words(max(float(e.get('TASK_AGENT_MAX_RUNS') or runs) for e in units),
+                      max(float(e.get('TASK_AGENT_DAILY_USD') or usd) for e in units))
+    pct = max(float(e.get('TASK_AGENT_WEEK_PCT') or week) for e in units)
+    whose = '' if words.startswith('no daily') else ', all workers together'
+    return (f'{words[0].upper()}{words[1:]}{whose} · stops when '
+            f"{'the' if pct >= 100 else f'{pct:g} % of the'} week's plan is used up")
+
+
+def tapped_moves(text: str) -> list[Limit]:
+    """The instance that works only the moves he tapped: its own count and its own money, from its unit."""
+    env = next((e for e in unit_env(units_dir()).values() if e.get('TASK_AGENT_TAPPED') == '1'), None)
+    if env is None:
+        return []
+    runs = float(env.get('TASK_AGENT_MAX_RUNS') or need(env_default(text, 'MAX_RUNS_A_DAY')[0], 'runs a day'))
+    usd = float(env.get('TASK_AGENT_DAILY_USD') or need(constants(TASK_AGENT).get('MOVES_DAILY_USD'), 'work a day'))
+    words = day_words(runs, usd)
+    return [{'id': 'agent-moves', 'icon': '👆', 'title': 'Moves you tapped', 'rule': f'{words[0].upper()}{words[1:]}',
+             'state': 'info', 'now': '', 'source': 'client/task-agent'}]
+
+
 def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
     text = source_text(TASK_AGENT)
     c = constants(TASK_AGENT)
-    cap, _var = env_default(text, 'MAX_RUNS_A_DAY')
-    usd, _var = env_default(text, 'DAILY_USD')
     quiet = need(c.get('QUIET'), 'quiet hours')
     retries = need(c.get('RETRIES_A_DAY'), 'retries a day')
     week = re.search(r'weekday\(\) != (\d) or now\.hour < (\d+)', text)
@@ -201,11 +239,9 @@ def agent_runs(hour: int, _ctx: Ctx) -> list[Limit]:
              'rule': f'Its phone messages wait {hhmm(quiet[0])} to {hhmm(quiet[1])}; the agent may still work',
              'state': state, 'now': now, 'source': 'client/task-agent'},
             {'id': 'agent-cap', 'icon': '🧮', 'title': 'Task agent runs',
-             'rule': f'At most {need(cap, "runs a day")} runs in 24 h, all workers together · stops for the day past '
-                     f'{need(usd, "work a day"):g} USD of work at API prices · a run that could not start is tried again at most '
-                     f'{retries} times in 24 h · its machine may set its own caps',
+             'rule': f'{worker_caps(text)} · a run that could not start is tried again at most {retries} times in 24 h',
              'state': 'info', 'now': (f'Weekly scorecard: {days[int(week.group(1))]} from {hhmm(week.group(2))}'
-                                      if week else ''), 'source': 'client/task-agent'}]
+                                      if week else ''), 'source': 'client/task-agent'}, *tapped_moves(text)]
 
 
 def phone_pings(hour: int, _ctx: Ctx) -> list[Limit]:

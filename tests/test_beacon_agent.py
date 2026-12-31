@@ -6,6 +6,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -616,6 +617,18 @@ class DispatcherTest(unittest.TestCase):
                 {'id': 'b', 'state': 'working', 'doing': 'Background: $ npm test', 'idle_s': 30}]
         with mock.patch.object(self.d.cli, 'call', return_value={'machines': [{'online': True, 'sessions': rows}]}):
             self.assertEqual(self.d.live_sessions(), {'b': 'working'})
+
+    def test_the_dispatcher_reads_the_live_view_with_its_token(self):
+        """Without it the hub leaves out what a chat is doing, and a command left behind reads as a turn at work."""
+        with mock.patch.object(sys, 'path', [os.path.join(ROOT, 'hub'), *sys.path]):
+            from server import Handler
+        rows = [{'id': 'a', 'state': 'working', 'doing': 'Background: $ npm run dev', 'idle_s': 3000}]
+
+        def hub(_path, _body=None, auth=True):
+            return {'machines': [{'online': True, 'sessions': rows if auth else [Handler.without_words(r) for r in rows]}]}
+        with mock.patch.object(self.d.cli, 'call', hub):
+            self.assertEqual(self.d.live_sessions(), {})
+            self.assertTrue(self.d.mid_turn(hub('/api/live', auth=False)['machines'][0]['sessions'][0]))  # what it saw before
 
     def test_a_turn_that_hangs_for_hours_is_told(self):
         busy = mock.Mock(return_value={self.q['session_id']: 'working'})
