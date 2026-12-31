@@ -150,6 +150,26 @@ const { phones } = await web('market-firm.js');
 say(['602/123 456', '602123456/603123456', '+420 1; +420 2; +420 3', null].map((phone) => phones({ phone })));
 """), [['602/123 456'], ['602123456', '603123456'], ['+420 1', '+420 2'], []])
 
+    def test_a_site_nobody_scored_is_never_called_ugly(self):
+        self.assertEqual(self.run_js("""
+const { reason } = await web('market-firm.js');
+const say2 = (looks) => reason({ since: 2012, state: 'works', age: 9, year: 2017, looks });
+say([say2({ score: null }), say2(null), say2({ score: 5 })]);
+"""), ['In business since 2012, but the website has a footer from 2017.'] * 2
+       + ['In business since 2012, but the website looks bad and has a footer from 2017.'])
+
+    def test_forward_to_a_firm_opened_from_another_tab_shows_that_firm(self):
+        self.assertEqual(self.run_js(self.CITY + """
+let moved = () => {};
+global.addEventListener = (k, f) => { if (k === 'popstate') moved = f; };
+await open('?tab=map');
+location.search = '?firm=b'; moved();
+const there = location.search;
+location.search = '?tab=map'; moved(); const back = [views(), location.search];
+location.search = '?firm=c'; moved();
+say([there, back, location.search]);
+"""), ['?firm=b', ['map', '?tab=map'], '?firm=c'])
+
     def test_a_picked_firm_stays_picked_on_the_other_tabs(self):
         self.assertEqual(self.run_js(self.CITY + """
 await open('');
