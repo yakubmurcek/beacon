@@ -62,6 +62,7 @@ from outcomes import Outcomes
 from outreach import Outreach, lead_id
 from outreach import logo as outreach_logo
 from progress import Progress, current_index, steps_of
+from project import Project
 from questions import Questions
 from rank import Rank
 from routes import ROUTES
@@ -118,6 +119,7 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
               '/market': 'market.html',  # who in one city could want a website, whom to approach first (hub/marketmap.py)
               '/today': 'today.html',  # his pillars in one tap, his hours filled in by themselves (hub/today.py)
+              '/project': 'project.html',  # one project: money, shipped, AI use, his time, diary (hub/project.py)
               '/meetings': 'meetings.html',  # every recorded meeting and note: talked through, tasks made (hub/meetings.py)
               '/clients': 'clients.html'}  # each app a client pays for: up or not, its parts, past runs (hub/clients.py)
 
@@ -225,6 +227,9 @@ class Handler(BaseHTTPRequestHandler):
     storage: Storage  # Handler.labs.storage, set in main()
     week: Week  # set in main(), like logins
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
+    project: Project  # set in main(): one project's own page (hub/project.py)
+    outcomes: Outcomes  # set in main(): the results on Team (hub/outcomes.py)
+    studio: Studio  # set in main(): who works on what (hub/studio.py)
     today: Today  # set in main(): his pillars, hours and line about the day (hub/today.py)
     factory: Factory  # set in main(): how work moves through Beacon (hub/factory.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
@@ -874,6 +879,23 @@ class Handler(BaseHTTPRequestHandler):
         if not self.task_writer():
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.labs.clients.view())
+
+    def get_project(self, path, q):
+        """One project's page, or every project without `k` (hub/project.py): what the agents wrote back is his to read."""
+        if not self.task_writer():
+            return self.send_json(401, {'error': 'unauthorized'})
+        key = (q.get('k') or '')[:80]
+        if not key:
+            return self.send_project('', self.project.index)
+        if not self.project.known(key):
+            return self.send_json(404, {'error': 'No project of that name has a task, a session or a place in the settings.'})
+        return self.send_project(key, lambda: self.project.view(key))
+
+    def send_project(self, key, build):
+        """A page drawn from an old base is old itself: built again until the base behind it is new."""
+        if self.headers.get('X-Stale-Ok') != '1':
+            self.project.base(stale=900)  # an agent's one read waits rather than get last week's hours
+        return self.send_cached(('project', key), build, fresh=60 if self.project.settled(key) else 0, stale=900)
 
     def get_today(self, path, q):
         """The Today page (hub/today.py): his own day, so his login or the token only."""
@@ -1565,6 +1587,7 @@ GET_ROUTES = {
     '/api/week': ('week', Handler.get_week),  # the Week page: done, open, waiting on him (hub/week.py)
     '/api/clients': ('labs', Handler.get_clients),  # the apps clients pay for (hub/clients.py)
     '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
+    '/api/project': ('project', Handler.get_project),  # one project's own page (hub/project.py)
     '/api/today': ('today', Handler.get_today),  # his pillars, hours and line about the day (hub/today.py)
     '/api/factory': ('factory', Handler.get_factory),  # how work moves through Beacon (hub/factory.py)
     '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
@@ -1832,12 +1855,20 @@ def start_background():
             svc = getattr(Handler, service)
             CACHE.warm((f'/api/{method if service == "featuremap" else service}', svc), getattr(svc, method))
         # After a deploy the pages he opens most come back first: usage history and meta, AI jobs, then Labs' 60 days.
-        Handler.store.warm()
+        # After the newest month, the project pages: his hours, the sessions' last words, the tools' usage. Behind all 800
+        # days they stayed cold for the whole warm-up, and a tap in it took 11 s (2026-12-26).
+        Handler.store.warm(then=Handler.project.warm)
         CACHE.get('meta', Handler.store.meta, fresh=10)
         Handler.aijobs.view()
         Handler.labs.warm(wait=True)
     Handler.store.warming = True  # already for a page that comes before the thread below gets to it
     threading.Thread(target=warm, daemon=True).start()
+
+
+def open_events(folder):
+    """The scout's runs and the trips to its events: one folder, one map of towns."""
+    trips = Trips(folder)
+    return trips, EventScout(folder, Handler.machines, trips.towns)
 
 
 def main():
@@ -1884,9 +1915,7 @@ def main():
     Handler.desk = Desk(Handler.store, Handler.questions, Handler.endings)  # the button box's switches and hands queue
     # its ai_jobs, beacon_use and beacon_map sources
     Handler.labs.aijobs, Handler.labs.ux, Handler.labs.featuremap = Handler.aijobs, Handler.ux, Handler.featuremap
-    scouted = os.path.join(os.path.dirname(db), 'eventscout')
-    Handler.trips = Trips(scouted)
-    Handler.eventscout = Handler.labs.eventscout = EventScout(scouted, Handler.machines, Handler.trips.towns)
+    Handler.trips, Handler.eventscout = open_events(os.path.join(os.path.dirname(db), 'eventscout'))
     # one reader, one cache: Labs and the Machines tab show the same rows
     Handler.backups, Handler.storage = Handler.labs.backups, Handler.labs.storage
     Handler.week, Handler.meetings, Handler.journey, Handler.today, Handler.market = (
@@ -1895,10 +1924,12 @@ def main():
         Journey(Handler.store, Handler.tasks, Handler.questions, Handler.machines),
         Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)),
         MarketMap(Handler.outreach.brain, Handler.outreach))
-    Handler.labs.today, Handler.labs.market = Handler.today, Handler.market  # its my_day and market sources
-    Handler.factory = Handler.labs.factory = Factory(
-        Handler.store, Handler.tasks, Handler.questions,
-        Sources(Handler.featuremap, Handler.loose, Handler.endings, Handler.journey, Handler.machines))
+    Handler.factory, Handler.project = (
+        Factory(Handler.store, Handler.tasks, Handler.questions,
+                Sources(Handler.featuremap, Handler.loose, Handler.endings, Handler.journey, Handler.machines)),
+        Project(Handler.store, Handler.studio, Handler.week, Handler.today.hours, Handler.outcomes))
+    for name in ('today', 'market', 'eventscout', 'factory', 'project'):  # each is also a Labs source
+        setattr(Handler.labs, name, getattr(Handler, name))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)

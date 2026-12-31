@@ -44,6 +44,7 @@
   {"id": "ai-runs", "from": "ai-jobs", "title": "Model jobs and their cost", "what": "Each job that runs a model by itself, its runs, model and cost.", "tables": ["job_runs"], "api": ["/api/ai"], "labs": ["ai_jobs", "ai_jobs_spend"]},
   {"id": "leads", "from": "outreach", "title": "Leads and research", "what": "Every lead and research report.", "tables": [], "api": ["/api/outreach"]},
   {"id": "knowledge", "from": "knowledge", "title": "Notes, calls and sources", "what": "What the agents know: notes, calls, sources and how they link.", "tables": [], "api": ["/api/knowledge/"]},
+  {"id": "project-month", "from": "project", "title": "One project's last 30 days", "what": "Its money, releases, AI use by model, your time and how its sessions ended, day by day.", "tables": [], "api": ["/api/project"], "labs": ["my_time_projects"]},
   {"id": "rank", "from": "rank", "title": "AI Rank scores", "what": "Daily build, ship, users and money numbers behind the rank.", "tables": ["rank_days", "rank_releases", "rank_meta"], "api": ["/api/rank"], "labs": ["rank"]},
   {"id": "steam-hits", "from": "steam-hits", "title": "New Steam hits", "what": "New indie Steam hits and the closest Roblox game for each.", "tables": ["steamhits_snapshot"], "api": ["/api/steamhits"], "labs": ["steam_hits"]},
   {"id": "workflow-states", "from": "workflows", "title": "Every job, its state and runs", "what": "Each background job from the registry with its live state, its past runs and their logs.", "tables": [], "api": ["/api/automations", "/api/job-runs", "/api/job-runs/log", "/api/repairs"]},
@@ -161,6 +162,10 @@
     "today.sales",
     "today.diary"
    ], "code": ["hub/today.py"], "jobs": []},
+  {"id": "project", "area": "see", "title": "One project's own page",
+   "what": "What a project earns, what went live, its AI use by model, your time on it and a diary, day by day.",
+   "parts": ["project.list", "project.numbers", "project.days", "project.diary", "project.money", "project.live", "project.models"],
+   "code": ["hub/project.py"], "jobs": []},
   {"id": "buildlog", "area": "see", "title": "Game build log",
    "what": "Every game's sessions as a day-by-day story, with playtest numbers.",
    "parts": ["buildlog.days"], "code": ["hub/buildlog.py", "hub/playtests.py"], "jobs": []},

@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+from typing import TYPE_CHECKING
 
 from backups import Backups
 from clients import Clients
@@ -41,6 +42,9 @@ from store import LAYER_FIELDS
 from today import Today
 from ux import Ux
 from xfeed import XFeed
+
+if TYPE_CHECKING:
+    from project import Project
 
 log = logging.getLogger('beacon.labs')
 
@@ -120,6 +124,7 @@ class Labs:
         self.factory: Factory | None = None  # hub/factory.py, set by the server: its factory source
         self.clients = Clients(lambda: machines.api()['flows'] if machines else {})  # shared with the Clients page
         self.today: Today | None = None  # hub/today.py, set by the server: its my_day source
+        self.project: Project | None = None  # hub/project.py, set by the server: its my_time_projects source
         self.eventscout: EventScout | None = None  # hub/eventscout.py, set by the server: its networking_events source
         self.market: MarketMap | None = None  # hub/marketmap.py, set by the server: its market source
         self.xfeed = XFeed(store)  # its x_feed source: what scripts/x_feed.py posts for the TV wall
@@ -363,6 +368,8 @@ class Labs:
         'prompts_days': ('messages he typed to agents per day', lambda s, d: s.series(d, 'prompts', 'messages')),
         'spend_projects': ('work value (API list price, not money spent) by project, $', lambda s, d: s.breakdown(d, 'by_project', 'cost', '$')),
         'time_projects': ('agent hours by project', lambda s, d: s.breakdown(d, 'by_project', 'active_min', 'h', 1 / 60)),
+        'my_time_projects': ('his own hours by project (prompting, reading, thinking; not the agents), last 30 days',
+                             lambda s, d: s.project.labs() if s.project else {'kind': 'breakdown', 'unit': 'h', 'items': []}),
         'spend_machines': ('work value (API list price, not money spent) by machine, $', lambda s, d: s.breakdown(d, 'by_machine', 'cost', '$')),
         'spend_models': ('work value (API list price, not money spent) by model family, $', lambda s, d: s.models(d)),
         'sessions_live': ('agent sessions open right now: working, or waiting for him', lambda s, d: s.sessions_live()),

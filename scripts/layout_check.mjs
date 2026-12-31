@@ -177,6 +177,17 @@ function inspect([finger]) {
       }
     }
   }
+  // a link's own arrow opens the link: nothing beside it takes the tap (Team's helpers' corner lay on it, 2026-12-26)
+  const y1 = scrollY;
+  for (const go of document.querySelectorAll('main a[href] .node-go')) {
+    if (!shown(go)) continue;
+    go.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = go.getBoundingClientRect(), link = go.closest('a');
+    const top = [0.1, 0.5, 0.9].map((f) => document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2))
+      .find((el) => el && !link.contains(el));
+    if (top) out.covered.push(`the arrow of ${name(link)} sits under ${name(top)}`);
+  }
+  scrollTo({ top: y1, behavior: 'instant' });
   // a decision's top line: the ⋯ beside the age and 👎, never alone on a second line
   for (const more of document.querySelectorAll('.dtop .qmore-btn')) {
     const age = more.closest('.dtop')?.querySelector('.dage');

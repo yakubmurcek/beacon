@@ -11,6 +11,7 @@ import collections
 import contextlib
 import datetime
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -208,6 +209,7 @@ def not_human(text):
 
 
 CACHE_MAX = 4000        # day aggregates kept (days x filter combinations)
+log = logging.getLogger('beacon.store')
 WARM_STEP = 30          # days read at once while warming up
 PALETTE_SIZE = 7        # projects with their own color; the rest are "Other"
 TOKEN_FIELDS = ('input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h', 'reasoning')
@@ -508,16 +510,22 @@ class Store:
                 out[(machine, sess)] = ('human', n)
         return out
 
-    def warm(self, days=800):
+    def warm(self, days=800, then=None):
         """Fill the cache for recent history so the first year view is fast: newest first and WARM_STEP days at a time,
         so a page that comes meanwhile finds the days it needs. In one go it held every event in memory and gave
-        nothing back until the end, and the first /api/meta read the same year beside it (112 s, 2026-12-23)."""
+        nothing back until the end, and the first /api/meta read the same year beside it (112 s, 2026-12-23).
+        `then`: another page's slow reads, done once the newest days are in and before the long tail of old ones."""
         self.warming = True
         try:
             today = datetime.date.fromisoformat(self.today())
             dates = [(today - datetime.timedelta(days=i)).isoformat() for i in range(days)]
             for i in range(0, days, WARM_STEP):
                 self.day_aggs(dates[i:i + WARM_STEP])
+                if then and not i:
+                    try:
+                        then()
+                    except Exception:  # that page then reads for itself; the rest of the history still comes in
+                        log.exception('warm: the reads after the newest days failed')
         finally:
             self.warming = False
 

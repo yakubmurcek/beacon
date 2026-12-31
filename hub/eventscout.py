@@ -492,8 +492,9 @@ class EventScout:
         before = self.earlier(runs, run) if run else []
         seen = Seen([e for r in before for e in r['events']])
         known = {e['club'] for e in out if e['gone'] or not before or seen.has(e)}
-        return run['at'] if run else None, [{**e, 'hidden': e['club'] in shut, 'signed': e['going_as'] in marks['signed'],
-                                             'new': e['club'] not in known, 'trip': trip(e['city'])} for e in out], marks, readable
+        dated = [{**e, 'hidden': e['club'] in shut, 'signed': e['going_as'] in marks['signed'],
+                  'new': e['club'] not in known, 'trip': trip(e['city'])} for e in out]
+        return run['at'] if run else None, dated, marks, readable
 
     def mark(self, body: object, now: str | None = None) -> Obj:
         """His tap on one event of the list; the answer is the list with it."""

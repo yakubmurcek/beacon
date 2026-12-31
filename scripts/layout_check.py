@@ -305,6 +305,8 @@ def throwaway_hub(root: str = ROOT, seed: list[str] | None = None) -> Generator[
 # The data each pass draws the pages with: the longest text agents write and many items, then a hub nobody has used
 # yet (empty states are where a page shows a bare header, "never ago" or a sentence with its number missing).
 STATES: list[tuple[str, list[str] | None]] = [('full', ['--many', '--long']), ('empty', None)]
+# Team draws its cards only from what the collectors send, so it alone is drawn once more on a hub that has that.
+TEAM: tuple[str, list[str] | None] = ('cards', ['--usage'])
 
 
 def main() -> int:
@@ -322,14 +324,15 @@ def main() -> int:
     def look(state: tuple[str, list[str] | None]) -> int:
         """Every check on one hub, one after another: they share its data, and the last one changes it."""
         name, seed = state
-        checks = [['layout_check.mjs', '--state', name]]
-        if seed is not None:  # how the pages load, on the hub that has something to show
+        checks, team = [['layout_check.mjs', '--state', name]], name == TEAM[0]
+        if seed is not None and not team:  # how the pages load, on the hub that has something to show
             checks.append(['loading_check.mjs'])
             if not pages or '/decisions' in pages:  # last: it answers a card of the made-up data
                 checks.append(['answer_check.mjs'])
         bad = 0
         with throwaway_hub(seed=seed) as (hub, env):
-            run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v}}
+            run_env = {**{k: v for k, v in env.items() if k not in chosen}, **{k: v for k, v in chosen.items() if v},
+                       **({'LAYOUT_PAGES': '/team'} if team else {})}
             for script, *flags in checks:
                 start = time.monotonic()
                 r = subprocess.run(['node', os.path.join(ROOT, 'scripts', script), hub, *flags], env=run_env, cwd=ROOT,
@@ -339,7 +342,7 @@ def main() -> int:
         return bad
 
     with concurrent.futures.ThreadPoolExecutor() as pool:  # side by side: each has a hub and a browser of its own
-        return max(pool.map(look, STATES))
+        return max(pool.map(look, [*STATES, *([TEAM] if not pages or '/team' in pages else [])]))
 
 
 if __name__ == '__main__':
