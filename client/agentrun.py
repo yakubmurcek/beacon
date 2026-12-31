@@ -221,6 +221,21 @@ def parts_of(diff: str) -> list[str]:
     return out
 
 
+def outline(diff: str) -> str:
+    """A big change on one page: each file with its line counts and the functions, classes and tests its hunks name."""
+    out: list[str] = []
+    for file in re.split(r'(?m)^(?=diff --git )', diff):
+        lines = file.splitlines()
+        if not lines or not lines[0].startswith('diff --git '):
+            continue
+        added = sum(x.startswith('+') and not x.startswith('+++ ') for x in lines)
+        removed = sum(x.startswith('-') and not x.startswith('--- ') for x in lines)
+        names = dict.fromkeys(m.group(1) for x in lines
+                              if (m := re.search(r'^[+-].*?\b((?:def|class|function|const|test|it)\b[^{=:]{1,90})', x)))
+        out.append(f'{lines[0][11:311]}: +{added} -{removed}' + ''.join(f'\n    {n.strip()}' for n in list(names)[:60]))
+    return '\n'.join(out)[:DIFF_MAX]
+
+
 def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: str = '') -> tuple[bool, list[str]]:
     """(passed, findings): a fresh reviewer that never saw the run, only the diff, the task's goal and (for a merge
     without him) the repo's merge policy. A diff over DIFF_MAX is read whole, by one reviewer a part; all must pass."""
@@ -234,16 +249,22 @@ def review(pr: str, task: J, gh: str, claude: str, env: dict[str, str], policy: 
     name = f"Review: {task.get('title') or pr}"[:60]
     if len(parts) == 1:
         return ask_reviewer(name, review_prompt(task, policy, rules, parts[0]), claude, env)
-    files = ', '.join(re.findall(r'(?m)^diff --git a/(\S+)', d.stdout))[:4000]
     asked = [review_prompt(task, policy, rules, f'(Part {n} of {len(parts)} of one change; other reviewers read the other '
-                           'parts. Judge what this part does; that something is missing here is no finding, it may be in '
-                           f'another part. All files of the change: {files})\n\n{part}') for n, part in enumerate(parts, 1)]
-    with ThreadPoolExecutor(4) as pool:
+                           'parts, and one judges whether the whole is complete and tested. Judge what this part does; that '
+                           'something is missing here is no finding, it may be in another part.)\n\n' + part)
+             for n, part in enumerate(parts, 1)]
+    asked.append(review_prompt(task, policy, rules, '(The change is too big for one reader: others read every line of it. '
+                               'This is its outline: each file, its added and removed lines, and the functions and tests it '
+                               'touches. Judge only the whole: does it do all the task asks, does each change in behaviour '
+                               'come with a test, does a file belong to something else.)\n\n' + outline(d.stdout)))
+    with ThreadPoolExecutor(len(asked)) as pool:  # all at once: the caller waits 600 s at most
         got = [x.result() for x in [pool.submit(ask_reviewer, name, prompt, claude, env) for prompt in asked]]
-    for _, found in got:
-        if found and isinstance(found[0], Unfinished):
-            return False, found  # one part nobody judged: the change is not judged
-    return all(ok for ok, _ in got), [f for _, found in got for f in found]
+    judged = [(ok, found) for ok, found in got if not (found and isinstance(found[0], Unfinished))]
+    if any(not ok for ok, _ in judged):  # a no is final, also when another part was not read: never asked again for a yes
+        return False, [f for ok, found in judged if not ok for f in found or ['a part of the change did not pass']]
+    if len(judged) < len(got):
+        return False, next(found for _, found in got if found and isinstance(found[0], Unfinished))
+    return True, [f for _, found in judged for f in found]
 
 
 def review_prompt(task: J, policy: str, rules: str, diff: str) -> str:

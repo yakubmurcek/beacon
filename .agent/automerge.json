@@ -83,6 +83,11 @@
     "billing|payment|stripe|paypal|checkout|invoice|pricing|paywall|purchase|payout|refund|(^|/)prices?\\b"
   ],
   "deny_patch": [
+    "\\b(path|page|rel|full)\\s*(==|in\\b)|\\b(path|page|rel)\\.startswith\\(",
+    "\\bdo_[A-Z]+\\b",
+    "return\\s+['\\\"](owner|agent)['\\\"]",
+    "\\bself\\.headers\\b",
+    "\\b(send_web_file|serve_static|send_generated)\\(",
     "ALTER\\s+TABLE",
     "(CREATE|DROP)\\s+(TABLE|VIEW|TRIGGER|(UNIQUE\\s+)?INDEX)",
     "DROP\\s+COLUMN",

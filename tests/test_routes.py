@@ -100,7 +100,9 @@ class RoutesTest(LiveHub, unittest.TestCase):
 
     def statuses(self, services):
         stubs = {name: Stub() if services else None for name in SERVICES}
-        with mock.patch.multiple(self.server.Handler, create=True, **stubs):
+        # its own answers, not what another test's stand-ins left in the cache
+        with mock.patch.multiple(self.server.Handler, create=True, **stubs), mock.patch.object(
+                self.server, 'CACHE', self.server.SWR()):
             return {(p, services, bool(h)): self.status(p, h) for p in PATHS for h in ({}, AGENT)}
 
     def test_every_route_keeps_its_status(self):
