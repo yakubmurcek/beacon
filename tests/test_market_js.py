@@ -135,7 +135,8 @@ let steps = 0, backs = 0;
 const push = history.pushState;
 history.pushState = (...a) => { steps += 1; push(...a); }; history.back = () => { backs += 1; };
 const row = (i) => document.getElementById('list').querySelectorAll('.mk-row')[i].on.click({ preventDefault() {} });
-const close = () => document.getElementById('view').all.find((e) => e.attrs['aria-label'] === 'Close').on.click({ preventDefault() {} });
+const cross = () => document.getElementById('view').all.find((e) => e.attrs['aria-label'] === 'Close');
+const close = () => cross().on.click({ preventDefault() {} });
 await open('?firm=a');
 row(1); const linked = location.search; close();
 const shut = [steps, backs, location.search];                                                // came by a link: no step to go back
