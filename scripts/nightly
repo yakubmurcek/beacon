@@ -22,7 +22,7 @@ run() {  # name, command...: runs it, keeps its exit code and the last lines of 
   local name=$1; shift
   "$@" > "$STATE/$name.log" 2>&1; echo $? > "$STATE/$name.code"
 }
-run check env CHECK_BASE=HEAD scripts/check
+run check env CHECK_BASE=HEAD CHECK_ALL=1 scripts/check
 run supply-chain scripts/supply-chain
 run canaries .venv/bin/python scripts/canaries.py --json "$STATE/canaries.json"
 # the deployment's own notes and Beacon memories (outside the repo) still name only files that exist

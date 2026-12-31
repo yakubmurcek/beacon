@@ -30,8 +30,9 @@ jobs:
           fi
           echo "ok: $TITLE"
   size:
-    # Small PRs get real review (SmartBear/Cisco study: 200-400 lines). Lockfiles and generated files do not count.
-    # A PR that must be bigger gets the "big-ok" label, which shows in the history.
+    # Small PRs get real review (SmartBear/Cisco study: 200-400 lines), so over WARN it says so; over LIMIT it fails (the
+    # owner's call 2026-12-31: a feature he asked for is not held for its size). Lockfiles and generated files do not count.
+    # A PR that must be bigger still gets the "big-ok" label, which shows in the history.
     name: PR size
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -42,13 +43,15 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           BIG_OK: ${{ contains(github.event.pull_request.labels.*.name, 'big-ok') }}
-          LIMIT: 400
+          WARN: 400
+          LIMIT: 3000
           SKIP: '(^|/)(package-lock\\.json|pnpm-lock\\.yaml|yarn\\.lock|bun\\.lockb?|uv\\.lock|poetry\\.lock|Cargo\\.lock|Podfile\\.lock|Package\\.resolved|Gemfile\\.lock|go\\.sum)$|\\.generated\\.|(^|/)generated/'
         run: |
           changed=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
             --jq ".[] | select(.filename | test(\"$SKIP\") | not) | .additions + .deletions" |
             awk '{s+=$1} END {print s+0}')
           echo "changed lines (without lockfiles and generated files): $changed, limit $LIMIT"
+          if [ "$changed" -gt "$WARN" ]; then echo "::warning::Over $WARN changed lines: split it when it can be split."; fi
           if [ "$changed" -gt "$LIMIT" ] && [ "$BIG_OK" != true ]; then
             echo "::error::This PR changes $changed lines (limit $LIMIT). Split it, or add the big-ok label if it cannot be split."
             exit 1
