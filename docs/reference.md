@@ -1190,7 +1190,7 @@ brain checkout (`OUTREACH_BRAIN`, else `paths.brain`), under `knowledge/referenc
 - Optional per niche: `rank` (1 = the best to sell to, the maker's judgment; the first nine get a card), `with_ads` (per cent of its
   read sites with an ad tag, only from ten sites up), `why_now` and `why_now_url` (a dated reason to buy now).
 - `state` `lost` with `lost.kind` (`betting`, `parked`, `other`): the firm's old address belongs to somebody else now. `hacked`:
-  somebody broke into the site. The page says so and never links to either, and a letter's task is told not to open it.
+  somebody broke into the site, `hacked.says` in one sentence what was seen. The page says so and never links to either, and a letter's task is told not to open it.
 - Optional `demand` (`busy`, `share` of places taken, `says`, `seen`, `from`, `dead_link`): how full the firm is, counted in its
   public booking calendar. `room` (per cent free) is set only from a count at 60 % taken or less, never from the firm's own
   words; it and a dead booking link are the "Room for clients" filter.

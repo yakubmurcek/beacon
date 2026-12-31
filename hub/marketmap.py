@@ -320,6 +320,7 @@ def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
              ('How full they are', obj(firm.get('demand')).get('says')),
              ('Booking', 'the booking link on their site is dead' if obj(firm.get('demand')).get('dead_link') else ''),
              ('They say a new site is coming', obj(firm.get('rebuilding')).get('says')),
+             ('Seen on the hacked site', obj(firm.get('hacked')).get('says')),
              ('Watch out', '; '.join(words(firm.get('watch')))),
              *(('Often troubles this trade', f"{p['problem']}. Fix: {p['fix']} Prove it: {p['measure']}") for p in problems[:3]),
              ('Rule of the trade', niche.get('limit')), ('Company number', firm.get('ico'))]
