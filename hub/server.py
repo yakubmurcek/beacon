@@ -41,7 +41,6 @@ from cardrules import CardRules
 from desk import Desk
 from endings import Endings
 from eventscout import EventScout
-from factory import Factory, Sources
 from featuremap import FeatureMap
 from feedback import Feedback
 from find import brain, find
@@ -112,7 +111,6 @@ PAGE_FILES = {'/decisions': 'questions.html', '/tasks': 'tasks.html', '/usage': 
               '/beacon-map': 'beacon-map.html',  # Labs: everything Beacon does, live (hub/featuremap.py, task 2497)
               '/inbox': 'inbox.html',  # every notice, pushed to the phone or held back (hub/notify.py)
               '/journey': 'journey.html',  # what the agents do now, what waits on him, any task's journey (hub/journey.py)
-              '/factory': 'factory.html',  # how work moves through Beacon, live (hub/factory.py)
               '/week': 'week.html',  # done, open and waiting on him, from the sessions themselves
               '/events': 'events.html',  # events worth going to, his marks, the scout's runs (hub/eventscout.py)
               '/market': 'market.html',  # who in one city could want a website, whom to approach first (hub/marketmap.py)
@@ -225,7 +223,6 @@ class Handler(BaseHTTPRequestHandler):
     week: Week  # set in main(), like logins
     journey: Journey  # set in main(): an agent task's timeline (hub/journey.py)
     today: Today  # set in main(): his pillars, hours and line about the day (hub/today.py)
-    factory: Factory  # set in main(): how work moves through Beacon (hub/factory.py)
     meetings: Meetings  # set in main(): every recorded meeting and note (hub/meetings.py)
     outreach: Outreach | None = None  # set in main(): leads, research and their next moves (hub/outreach.py)
     market: MarketMap  # set in main(): who could want a website in one city (hub/marketmap.py)
@@ -1106,13 +1103,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {'error': 'unauthorized'})
         return self.send_json(200, self.featuremap.view())
 
-    def get_factory(self, path, q):
-        """The factory map (hub/factory.py): it carries his own use of Beacon, so his login or the agents' token."""
-        if not self.task_writer():
-            return self.send_json(401, {'error': 'unauthorized'})
-        view = CACHE.get('factory', self.factory.view, fresh=15, stale=120)
-        return self.send_json(200, {**view, 'taps': self.factory.dead_taps()})
-
     def get_job_runs(self, path, q):
         """A job's last runs, or one run's log (hub/jobruns.py): private text, so his login or the token."""
         if not self.task_writer():
@@ -1531,7 +1521,6 @@ GET_ROUTES = {
     '/api/clients': ('labs', Handler.get_clients),  # the apps clients pay for (hub/clients.py)
     '/api/journey': ('journey', Handler.get_journey),  # agent tasks from ask to live (hub/journey.py)
     '/api/today': ('today', Handler.get_today),  # his pillars, hours and line about the day (hub/today.py)
-    '/api/factory': ('factory', Handler.get_factory),  # how work moves through Beacon (hub/factory.py)
     '/api/meetings': ('meetings', Handler.get_meetings),  # every recorded meeting and note (hub/meetings.py)
     # the feed's stuck and done cards (task 1857)
     '/api/endings': ('endings', lambda h, path, q: h.send_json(
@@ -1856,9 +1845,6 @@ def main():
         Today(Handler.store, Hours(Handler.store, Handler.tasks, Handler.labs)),
         MarketMap(Handler.outreach.brain, Handler.outreach))
     Handler.labs.today, Handler.labs.market = Handler.today, Handler.market  # its my_day and market sources
-    Handler.factory = Handler.labs.factory = Factory(
-        Handler.store, Handler.tasks, Handler.questions,
-        Sources(Handler.featuremap, Handler.loose, Handler.endings, Handler.journey, Handler.machines))
     # every page's next moves (task 1960): each page's own service is its data source
     sources = {k: getattr(Handler, k) for k in ('store', 'questions', 'machines', 'aijobs', 'knowledge', 'labs')}
     Handler.moves = Moves(Handler.tasks, live=sources.pop('store').live_now, **sources)
