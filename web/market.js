@@ -344,5 +344,5 @@ async function load() {
   }
 }
 
-addEventListener('popstate', () => { if (!data) return; const was = tab; recall(); if (tab !== was) turn(tab); paint(); show(firm, false);   // recall set the tab, so turn settles nothing by itself });
+addEventListener('popstate', () => { if (!data) return; const was = tab; recall(); if (tab !== was) turn(tab); paint(); show(firm, false); });   // recall set the tab, so turn settles nothing by itself
 void load();
