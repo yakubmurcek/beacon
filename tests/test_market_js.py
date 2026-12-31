@@ -144,6 +144,12 @@ row(0); row(1); close();
 say([linked, shut, [steps, backs]]);                                                         // opened here: one step, one Back
 """), ['?firm=b', [0, 0, ''], [1, 1]])
 
+    def test_two_numbers_are_two_links_and_one_with_a_slash_stays_one(self):
+        self.assertEqual(self.run_js("""
+const { phones } = await web('market-firm.js');
+say(['602/123 456', '602123456/603123456', '+420 1; +420 2; +420 3', null].map((phone) => phones({ phone })));
+"""), [['602/123 456'], ['602123456', '603123456'], ['+420 1', '+420 2'], []])
+
     def test_a_picked_firm_stays_picked_on_the_other_tabs(self):
         self.assertEqual(self.run_js(self.CITY + """
 await open('');
