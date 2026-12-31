@@ -265,6 +265,13 @@ class LetterTest(Brain, unittest.TestCase):
         self.assertIn(f"do not open it: {self.first['host']}", body)
         self.assertNotIn('- Site:', body)
 
+    def test_a_hacked_site_is_never_a_link(self):
+        self.first['state'] = 'hacked'
+        fixture.write(self.brain, self.doc)
+        self.assertEqual(self.m.firm(self.first['id'])['url'], '')
+        body = self.tasks.get(self.m.letter(self.first['id'])['id'])['body']
+        self.assertIn('Site somebody broke into: do not open it', body)
+
     def test_a_letter_knows_a_new_site_is_already_coming(self):
         self.first['rebuilding'] = {'says': 'A new website is on its way'}
         fixture.write(self.brain, self.doc)

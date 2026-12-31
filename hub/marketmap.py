@@ -40,6 +40,7 @@ NO_ADS = re.compile(r"\b(no|not|without|never|don't|doesn't)\b", re.IGNORECASE)
 AD_TOOLS = {'google_ads_tag', 'sklik', 'meta_pixel'}  # the engine also lists mailing tools and chats: not ads
 WHOLE = ('city', 'made', 'center', 'currency', 'funnel', 'ai', 'segments', 'niches', 'sources', 'limits')
 # what the page needs of every firm to draw, filter, search and rank it; the rest comes with a tap
+UNSAFE = {'lost': 'Old address, not theirs any more', 'hacked': 'Site somebody broke into'}
 COLS = ('id', 'name', 'niche', 'lat', 'lon', 'segment', 'district', 'state', 'ai', 'host', 'ads', 'ai_why', 'priority',
         'lacks', 'wants', 'stale', 'looks', 'looks_why', 'age', 'speed', 'builder', 'screens', 'room', 'dead_link')
 VIEWS = ('desk', 'phone')
@@ -124,7 +125,7 @@ def clean(doc: object) -> Obj:
     named = Counter(f['name'] for f in firms.values())
     for f in firms.values():
         f['twin'] = named[f['name']] > 1
-        if f.get('state') == 'lost':   # somebody else has the address now, often betting ads: never a link
+        if f.get('state') in UNSAFE:   # betting ads, or a site somebody broke into: never a link
             f['url'] = ''
         if stale := obj(f.get('stale')):
             f['stale'] = {**stale, 'url': link(stale.get('url'))}
@@ -307,8 +308,8 @@ class MarketMap:
 
 def brief(firm: Obj, niche: Obj, city: str, problems: list[Obj]) -> str:
     """What the task agent gets: the goal, what we know, and that it only ever writes a draft."""
-    lost = firm.get('state') == 'lost'
-    facts = [('Old address, not theirs any more: do not open it' if lost else 'Site', firm.get('url') or firm.get('host')),
+    unsafe = UNSAFE.get(str(firm.get('state')))
+    facts = [(f'{unsafe}: do not open it' if unsafe else 'Site', firm.get('url') or firm.get('host')),
              ('Niche', niche.get('label')),
              ('Where', firm.get('street') or firm.get('district')),
              ('Can pay', '; '.join(words(firm.get('why_money')))),

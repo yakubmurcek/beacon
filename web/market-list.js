@@ -24,7 +24,7 @@ function ranked(list, sort) {
 
 /** @param {any} f @param {any} niche @param {string} agent @param {{ href: string, on: boolean, i: number, mixed: boolean, open: () => void }} o */
 function row(f, niche, agent, { href, on, i, mixed, open }) {
-  const free = roomy(f), wrong = [...(free ? [free] : []), ...faults(f)], said = f.wants === 'no' ? 'Takes no new customers' : AGENT[agent];
+  const free = f.state === 'hacked' ? '' : roomy(f), wrong = [...(free ? [free] : []), ...faults(f)], said = f.wants === 'no' ? 'Takes no new customers' : AGENT[agent];
   return h('a', { class: `mk-row k-${f.segment}${on ? ' on' : ''}${f.wants === 'no' ? ' no' : ''}`, href, 'data-k': `firm:${f.id}`, 'data-id': f.id, 'aria-current': on ? 'true' : null, style: `--i:${i % STEP}`,
     onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); open(); } },
   h('span', { class: 'mk-thumb', style: hue(niche) }, ic(nicheIcon(niche)), f.screens ? picture({ src: marketUrl('shot', { id: f.id, view: 'desk' }), alt: '', loading: 'lazy' }) : null),

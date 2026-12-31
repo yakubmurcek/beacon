@@ -111,7 +111,7 @@ export function mark(id) {
 
 // ------------------------------------------------------------------ words
 
-export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns', none: 'None found', lost: 'Address lost', platform: 'Only a profile', free: 'Free address', unknown: 'Not checked' };
+export const STATES = { works: 'Has a website', dead: 'Site is down', warns: 'Browser warns', none: 'None found', lost: 'Address lost', hacked: 'Site was hacked', platform: 'Only a profile', free: 'Free address', unknown: 'Not checked' };
 /** An old address that is not the firm's any more: who has it now. @type {Record<string, string>} */
 export const LOST = { betting: 'Their old address shows betting ads now', parked: 'Their old address is empty or for sale', other: 'Their old address opens another site now' };
 export const AI = { proven: 'Proven', likely: 'Likely', maybe: 'Maybe' };
@@ -162,7 +162,7 @@ export function madeWith(name) {
 
 /** Seconds on a slow phone connection until something shows: up to 1.8 is good, over 3 is slow (web.dev's own lines for a phone). */
 export const SLOW = 3;
-export const UGLY = 40;   // a looks score under this is a bad-looking site
+export const UGLY = 30;   // under this a site looks bad to anybody: at 40 an independent reviewer disagreed on 5 sites of 15
 export const OLD = 6;     // years since anybody touched the footer
 export const outLink = (href, icon, text) => h('a', { class: 'mk-link', href, target: '_blank', rel: 'noopener noreferrer' }, ic(icon), text);
 /** A reason from the data starts like a sentence. */
