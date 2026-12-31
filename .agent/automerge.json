@@ -63,6 +63,7 @@
     "^uv\\.toml$",
     "^\\.npmrc$",
     "^\\.gitleaks",
+    "^osv-scanner\\.toml$",
     "(^|/)\\.gitattributes$",
     "^client/(?!(cards-check|endings-backstop|tasks-sweep)$)",
     "auth",

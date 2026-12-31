@@ -144,7 +144,7 @@ if [ -z "${STOP_CHECK:-}" ] && git rev-parse -q --verify "$BASE^{commit}" >/dev/
   done
   [ -n "$(git diff --name-only "$BASE" -- ruff.toml ruff.strict.toml biome.json .jscpd.json eslint.config.mjs knip.json vitest.config.mts tsconfig.base.json scripts/check-ts \
       pyrightconfig.json .coveragerc requirements-dev.in requirements-dev.txt uv.toml package.json package-lock.json .npmrc .gitleaksignore .github \
-      scripts/ratchet.py scripts/scores.py scripts/check scripts/run_tests.py scripts/fail_first.py scripts/supply-chain scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
+      scripts/ratchet.py scripts/scores.py scripts/check scripts/run_tests.py scripts/fail_first.py scripts/supply-chain osv-scanner.toml scripts/canaries.py scripts/nightly canaries.json .githooks)" ] \
     && problems+=("changes a check's configuration")
   python3 scripts/ratchet.py --raised-since "$BASE" || problems+=("loosens quality-baseline.json")
   if [ ${#problems[@]} -gt 0 ] && ! grep -q '^Quality-exception: .\+' <<<"$messages"; then

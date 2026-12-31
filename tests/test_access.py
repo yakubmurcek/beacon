@@ -39,7 +39,8 @@ def routes() -> list[Asked]:
                      *(f'/api/shown/{v}' for v in server.SHOWN_VIEWS)}
     post: set[str] = {*server.POST_ROUTES, *(p for p, _ in server.POST_PREFIXES), *server.TALK_ACTIONS, '/api/talk/hear',
                       '/api/tasks/1', '/api/tasks/1/comments', '/api/tasks/1/sessions', '/api/endings/1/act', '/api/rules/x',
-                      *(f'/api/questions/1/{a}' for a in server.QUESTION_ACTIONS), '/api/today/mark', '/api/logins/box/start', '/api/logins/box/code'}
+                      *(f'/api/questions/1/{a}' for a in server.QUESTION_ACTIONS), '/api/today/mark',
+                      '/api/logins/box/start', '/api/logins/box/code'}
     return [*(('GET', p) for p in sorted(get)), *(('POST', p) for p in sorted(post))]
 
 
@@ -54,10 +55,11 @@ class Hub:
 
     def __enter__(self) -> 'Hub':
         logging.disable(logging.CRITICAL)
-        self.tokens = mock.patch.multiple(server, TASKS_TOKEN=AGENT, TOKEN='another', MCP_KEY='a-third', TASKS_OWNER='')
+        keys = {'TASKS_TOKEN': AGENT, 'TOKEN': 'another', 'MCP_KEY': 'a-third', 'TASKS_OWNER': ''}
+        self.tokens: Any = cast(Any, mock.patch).multiple(server, **keys)
         self.tokens.start()
         handler = type('Handler', (server.Handler,), {**{s: mock.MagicMock() for s in services()},
-                                                      'log_message': lambda *_a: None})
+                                                      'log_message': mock.Mock()})
         self.httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), cast(Any, handler))
         threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
         return self
@@ -106,8 +108,7 @@ class Access(unittest.TestCase):
                          "an agent's token may do these now: only he may")
 
     def test_the_check_sees_a_login_taken_away(self) -> None:
-        opened = mock.patch.object(server.Handler, 'task_writer', lambda _self: 'owner')  # pyright: ignore[reportUnknownLambdaType]
-        with opened:
+        with cast(Any, mock.patch).object(server.Handler, 'task_writer', mock.Mock(return_value='owner')):
             self.assertGreater(len(set(seen()['open_to_anyone']) - set(self.approved['open_to_anyone'])), 20)
 
 
