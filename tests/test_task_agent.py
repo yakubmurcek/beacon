@@ -1754,11 +1754,11 @@ class TaskAgentTest(LiveHub, unittest.TestCase):
 
     def test_a_tapped_move_too_long_to_review_whole_is_not_merged(self):
         tid = self.move_with_pr()
-        with unittest.mock.patch.object(self.agent.agentrun, 'DIFF_MAX', 3):
+        with unittest.mock.patch.object(self.agent.agentrun, 'PARTS_MAX', 0):
             self.agent.land_moves()
         t = self.tasks.get(tid)
         self.assertEqual(t['status'], 'todo')
-        self.assertIn('too long to read whole', t['comments'][-1]['text'])
+        self.assertIn('too big to be read whole', t['comments'][-1]['text'])
         with open(self.gh_log) as f:
             self.assertNotIn('pr merge', f.read())
 
