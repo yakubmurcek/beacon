@@ -300,9 +300,14 @@
      "step": 1
     },
     true
+   ],
+   [
+    "/api/tasks/7",
+    null,
+    false
    ]
   ],
-  "stdout": "#7  Fix the login  [beacon]  high  due 2026-11-30  #claude\nPlan (## Steps):\n  ▶ 1. a\n    2. 👤 b\nWork the steps in order; starting each one, mark it: `tasks step 7 N` (the Team card shows it).\n",
+  "stdout": "#7  Fix the login  [beacon]  high  due 2026-11-30  #claude\nPlan (## Steps):\n  ▶ 1. a\n    2. 👤 b\nWork the steps in order; starting each one, mark it: `tasks step 7 N` (the Team card shows it).\n⚠️ Another live session holds #7 too: abc (working on box): . Read its latest notes (`tasks show 7`) and agree by a note who does what; his answers to its cards reach you as task news, never in your chat.\n",
   "exit": null
  },
  "doing parked": {
@@ -336,9 +341,14 @@
      "step": 1
     },
     true
+   ],
+   [
+    "/api/tasks/7",
+    null,
+    false
    ]
   ],
-  "stdout": "#7  Fix the login  [beacon]  high  due 2026-11-30  #claude\nPlan (## Steps):\n  ▶ 1. a\n    2. 👤 b\nWork the steps in order; starting each one, mark it: `tasks step 7 N` (the Team card shows it).\n",
+  "stdout": "#7  Fix the login  [beacon]  high  due 2026-11-30  #claude\nPlan (## Steps):\n  ▶ 1. a\n    2. 👤 b\nWork the steps in order; starting each one, mark it: `tasks step 7 N` (the Team card shows it).\n⚠️ Another live session holds #7 too: abc (working on box): . Read its latest notes (`tasks show 7`) and agree by a note who does what; his answers to its cards reach you as task news, never in your chat.\n",
   "exit": null
  },
  "doing no plan": {
@@ -356,9 +366,14 @@
      "session_id": "Claude Code:abc12345-0000"
     },
     true
+   ],
+   [
+    "/api/tasks/7",
+    null,
+    false
    ]
   ],
-  "stdout": "#7  Fix the login  [beacon]  high  due 2026-11-30  #claude\n⚠️ #7 has no ## Steps. Write the plan first, then work it: `tasks set 7 body=-` with the body plus a numbered ## Steps (🤖 agent / 👤 him); the Team card shows the step you are on.\n",
+  "stdout": "#7  Fix the login  [beacon]  high  due 2026-11-30  #claude\n⚠️ #7 has no ## Steps. Write the plan first, then work it: `tasks set 7 body=-` with the body plus a numbered ## Steps (🤖 agent / 👤 him); the Team card shows the step you are on.\n⚠️ Another live session holds #7 too: abc (working on box): . Read its latest notes (`tasks show 7`) and agree by a note who does what; his answers to its cards reach you as task news, never in your chat.\n",
   "exit": null
  },
  "step": {
